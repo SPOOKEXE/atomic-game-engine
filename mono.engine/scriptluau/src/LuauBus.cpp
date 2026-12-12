@@ -420,14 +420,9 @@ namespace engine::script {
 				// suspended again, `AwaitTicket` has already registered a new
 				// one, so the thread stays alive across the gap.
 				const int status = lua_resume(thread, nullptr, 3);
-				if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
-					const char *message = lua_tostring(thread, -1);
-					firstError = message != nullptr ? message : "a resumed store call failed";
-
-					if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-						firstError += "\n";
-						firstError += trace;
-					}
+				if (status != LUA_OK && status != LUA_YIELD) {
+					std::string failure = ReportFailedThread(thread, "a resumed store call failed");
+					if (firstError.empty()) firstError = std::move(failure);
 				}
 
 				ReleaseLuauValue(state, reference);

@@ -17,6 +17,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/TweenInfo.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -31,6 +32,7 @@
 #include <engine/script/Codec.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/Debris.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
@@ -109,6 +111,10 @@ namespace engine::script {
 		// state whose ordering rules a recording depends on, with the callables
 		// left opaque. See `Actions.hpp`.
 		virtual ActionStack &Actions() = 0;
+
+		// What `RunService:BindToRenderStep` has bound in this VM, for
+		// `Actions`' reason. See `RenderSteps.hpp`.
+		virtual RenderStepBindings &RenderSteps() = 0;
 
 		// The next draw number for `HttpService:GenerateGUID`.
 		//
@@ -244,6 +250,15 @@ namespace engine::script {
 
 		// An argument as a string. Raises when it is not one.
 		virtual std::string AsString(size_t index) = 0;
+
+		// An argument as an interned name. Raises when it is not a string.
+		//
+		// The same name `core::Name(AsString(index))` gives. An adapter may
+		// remember recent strings so a method called with the same name every
+		// tick skips the copy and the registry lookup.
+		virtual core::Name AsName(size_t index) {
+			return core::Name(AsString(index));
+		}
 
 		// Strict string arguments bounded before the owned copy. VM adapters also
 		// bound any encoding conversion; unsupported adapters refuse explicitly.
@@ -569,6 +584,9 @@ namespace engine::script {
 		// in Roblox. The pair that wanted it is `UserInputService`'s.
 		virtual void ReturnVector2(const core::Vector2 &value) = 0;
 
+		// One `Ray`, which is what `Camera:ViewportPointToRay` answers with.
+		virtual void ReturnRay(const core::Ray &value) = 0;
+
 		// One member of one enum, as an `EnumItem`.
 		//
 		// **The counterpart of `ReadEnum`, and a surface whose getter and setter
@@ -848,6 +866,12 @@ namespace engine::script {
 		// The body. Reads its arguments through `ScriptCall` and never
 		// `Subject()`: there is no instance behind a service call.
 		ScriptMethod Function;
+
+		// Reads nothing but its arguments and writes nothing, so a read-only
+		// pass (`World:ForEachParallel`, a pure NodeGraph node) may call it
+		// whatever its name says. Without it only a Get, Find, Has, Is, Count or
+		// Equals name is allowed there.
+		bool ReadsOnly = false;
 	};
 
 	// One live property on a service, written once.

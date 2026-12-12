@@ -122,7 +122,7 @@ namespace studio {
 		}
 
 		ImGui::SetNextWindowSize(ImVec2(900, 520), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Asset Pipeline", &ShowAssetPipeline)) {
+		if (!BeginPanel("Asset Pipeline", &ShowAssetPipeline)) {
 			ImGui::End();
 			return;
 		}

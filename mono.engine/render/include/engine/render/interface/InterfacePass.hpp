@@ -286,17 +286,9 @@ namespace engine::render {
 		// Records the screen layer and reports whether it completed.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *renderPass) override;
 
+		// Records the world-space collectors, scissored to the capture's rectangle.
 		uint32_t RecordWorld(
-			void *commandBuffer,
-			void *renderPass,
-			const glm::mat4 &viewProjection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
-			bool alwaysOnTop,
-			WorldColourTarget target = WorldColourTarget::Display
+			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 		) override;
 
 		// Records the world layer and reports whether it completed.
@@ -416,14 +408,7 @@ namespace engine::render {
 			const core::Vector2 *targetPixels
 		);
 		uint32_t RecordWorldRange(
-			void *commandBuffer,
-			void *renderPass,
-			const glm::mat4 &viewProjection,
-			const core::CFrame &camera,
-			const core::Color3 &ambient,
-			const core::Vector3 &sun,
-			uint32_t width,
-			uint32_t height,
+			const WorldInterfaceCapture &capture,
 			bool alwaysOnTop,
 			WorldColourTarget target,
 			size_t firstBatch,
@@ -487,6 +472,8 @@ namespace engine::render {
 		std::optional<ShapedGlyphAtlas> ShapedGlyphs;
 		std::vector<void *> ShapedAtlasTextures;
 		std::vector<void *> ShapedAtlasTransferBuffers;
+		// The atlas page revision each texture holds; zero before its first upload.
+		std::vector<uint64_t> ShapedAtlasRevisions;
 		uint64_t ShapedUse = 0;
 		InterfaceMesh Mesh;
 		void SubmitCommands(
@@ -519,6 +506,20 @@ namespace engine::render {
 			void *Target = nullptr;
 		};
 		std::vector<GroupLayer> GroupLayers;
+		// A group target no layer holds this frame, kept for a later group of the
+		// same size and format instead of creating a texture each frame.
+		struct SpareGroupTarget {
+			void *Target = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint32_t Format = 0;
+			uint64_t Parked = 0;
+		};
+		// How many group preparations a spare waits unused before it is freed.
+		static constexpr uint64_t SPARE_GROUP_FRAMES = 120;
+		std::vector<SpareGroupTarget> SpareGroupTargets;
+		// Counts `PrepareGroups` calls, for aging `SpareGroupTargets`.
+		uint64_t GroupFrame = 0;
 
 		struct ResolvedImage {
 			core::Name Name;

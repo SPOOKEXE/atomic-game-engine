@@ -35,7 +35,6 @@
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
-#include <engine/render/portal/PortalCaptureTreeCompose.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
@@ -55,6 +54,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -632,6 +632,21 @@ namespace engine::render {
 		// @since v0.19
 		bool Untextured() const;
 
+		// Default mesh LOD distance floors and offscreen cluster culling for
+		// every view this renderer draws, including surface, portal and
+		// viewport-frame captures.
+		//
+		// A part's own `scene::LODSettings` still wins over these distances.
+		// Distances that are not positive and strictly increasing leave the
+		// projected-area choice alone. A change advances `ResourceRevision`, so
+		// retained presentations redraw once with the new values; an unchanged
+		// call costs nothing.
+		//
+		// @param minimumDistances World distances that force levels one, two and three.
+		// @param cullOffscreen    Whether offscreen LOD clusters are dropped before drawing.
+		// @since v0.26
+		void SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen);
+
 		// What it is set to: zero for automatic, and zero before the renderer has
 		// a device.
 		//
@@ -640,41 +655,6 @@ namespace engine::render {
 		//
 		// @since v0.15
 		uint32_t SurfaceBounces() const;
-
-		// How deep the recursive portal pass goes.
-		//
-		// **Not `SurfaceBounces` under another name, and the two measure
-		// different things.** A bounce runs the whole surface pass again to let
-		// one frame's textures propagate between panes; a portal *level* is a
-		// scene rendered from a sub-camera derived from the level above it, with
-		// its own cull and its own target. Depth two is a hole seen through a
-		// hole, resolved inside the frame, from the right viewpoint at each
-		// level.
-		//
-		// **Costs one scene render per visible portal per level**, which is
-		// `portals ^ depth` in the worst case and is exactly why
-		// `graph::VisiblePane` is asked at every level rather than once for the
-		// eye. CodeParade's demo affords four because its portals are the whole
-		// scene; ours share a frame with mirrors, shadows and a world.
-		//
-		// **One by default, and that is a backend limit rather than a budget.**
-		// Above one, a level's target is rendered into once per hole at the level
-		// above - so within one command buffer the same texture is written,
-		// sampled, and written again, and SDL's Vulkan backend hangs the device on
-		// it. The default's comment in the source carries the measurement. Raising
-		// this draws correctly and is not currently safe to ship at.
-		//
-		// Zero draws every pane flat and runs no sub-render, which is the
-		// termination case made reachable rather than a separate switch.
-		//
-		// @param depth How many levels. Clamped to `MAX_PORTAL_DEPTH`.
-		// @since v0.15
-		void SetPortalDepth(uint32_t depth);
-
-		// What it is set to, or zero before the renderer has a device.
-		//
-		// @since v0.15
-		uint32_t PortalDepth() const;
 
 		// Sets every built-in lighting term for the world drawn next.
 		//
@@ -692,10 +672,9 @@ namespace engine::render {
 		// Which way the world's one directional light shines, and what reaches
 		// what it does not.
 		//
-		// **A knob rather than an argument to `Render`, for `SetPortalDepth`'s
-		// reason**: it is a property of the world being drawn rather than of one
-		// frame, and threading it through would put it in a signature every host
-		// calls to repeat the same two values every frame.
+		// **A knob rather than an argument to `Render`**: it is a property of the world being drawn rather
+		// than of one frame, and threading it through would put it in a signature every host calls to repeat
+		// the same two values every frame.
 		//
 		// A renderer that is never told draws with `scene::SUN_DIRECTION` and
 		// `scene::SUN_AMBIENT`, which are the numbers this engine has always
@@ -927,6 +906,23 @@ namespace engine::render {
 		// Whether a graph shader is registered under this name.
 		bool HasGraphShader(const core::Name &name) const;
 
+		// Registers a `Content` hook shader: its particle, GPU particle field,
+		// cloud, transparent-layer particle and weather fallback programs, in
+		// `ContentProgram` order. Emitters, fields and clouds whose
+		// `ContentEffect::Shader` names it draw through these. A cloud or
+		// fallback program that cannot be built leaves that path on the engine's.
+		//
+		// @return `false` when the particle or field pipelines cannot be built.
+		bool AddContentShader(
+			const core::Name &name, std::span<const std::span<const uint32_t>> spirv, core::Name owner = {}
+		);
+
+		// Removes a `Content` hook shader. @return `false` when none was held.
+		bool DropContentShader(const core::Name &name, core::Name owner = {});
+
+		// Whether a `Content` hook shader is held under this name.
+		bool HasContentShader(const core::Name &name, core::Name owner = {}) const;
+
 		// Registers one `LensShader` fragment module. Lens programs have exactly
 		// two sampler slots, HDR scene colour then linear depth, and one pushed
 		// `LensPassUniforms` block. They cannot choose targets or graph order.
@@ -1078,6 +1074,12 @@ namespace engine::render {
 		// but it takes the tracker's lock and is not a per-draw counter.
 		GpuMemoryStatistics MemoryStatistics() const;
 
+		// The same bytes split by the CPU heap tag open when each resource was
+		// made, largest first. One root row unless the allocator hooks are
+		// compiled in. Takes the tracker's lock and copies; sample it slowly.
+		// @since v0.26
+		std::vector<GpuMemoryTag> MemoryByTag() const;
+
 		// Reports resident rows and the latest staged delta for each mesh the
 		// renderer has seen. The snapshot is for diagnostics, not a draw path.
 		std::vector<AssetResidencyStatistics> AssetResidencies() const;
@@ -1182,15 +1184,6 @@ namespace engine::render {
 			std::span<uint64_t> handles,
 			bool replaceExisting
 		);
-		uint64_t ComposePortalBodyImageInternal(
-			const PortalImageCapture &capture,
-			const View &body,
-			const PortalImageBinding &output,
-			std::span<const scene::DrawInstance> apertureRows = {},
-			std::span<const core::CFrame> apertureJoints = {},
-			std::span<const PortalView> apertures = {},
-			bool freshOutput = false
-		);
 		// Records one prepared view for the graph batch. Kept private so a host
 		// cannot bypass graph-owned world grouping and frame dispatch.
 		FrameResult RenderView(
@@ -1209,7 +1202,6 @@ namespace engine::render {
 			std::span<const effects::RibbonRun> ribbonRuns,
 			std::span<const SceneLight> lights,
 			std::span<const scene::DrawInstance> foreign,
-			std::span<const PortalView> portals,
 			bool present,
 			core::Name pipeline,
 			uint64_t world

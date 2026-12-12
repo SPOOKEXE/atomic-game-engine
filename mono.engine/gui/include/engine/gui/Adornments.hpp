@@ -16,10 +16,11 @@
 //   - *what is this about?* An unset `Adornee` means "my parent", which is what
 //     makes a `SelectionBox` usable by parenting it to the thing it outlines
 //     and setting nothing else. Resolved once here rather than at each drawer.
-//   - *may it be drawn at all?* An adornment lives in `Workspace`, `StarterGui`
-//     or a player's `PlayerGui` - the same containment `Layout` applies to a
-//     `SurfaceGui`, and for the same reason: an adornment hangs off something
-//     in the world, so the world is a legal home for it.
+//   - *may it be drawn at all?* An adornment lives in `Workspace`, `StarterGui`,
+//     a player's `PlayerGui` or a plugin's `PluginGuiService` tree - the same
+//     containment `Layout` applies to a `SurfaceGui`, and for the same reason:
+//     an adornment hangs off something in the world, so the world is a legal
+//     home for it, and a plugin's own tree is where its unsaved visuals go.
 //
 // A drawer that skipped these would be a second answer to both, and the two
 // would disagree the first time one was fixed.
@@ -51,7 +52,7 @@ namespace engine::gui {
 	// Whether an adornment is somewhere it may be drawn from.
 	//
 	// The same containment `Layout` applies to the world-attached collectors:
-	// `Workspace`, `StarterGui` or a player's `PlayerGui`. An adornment under a
+	// `Workspace`, `StarterGui`, a player's `PlayerGui` or `PluginGuiService`. An adornment under a
 	// `Part` is *not* contained - the part is what it adorns, not where it
 	// lives - which is the distinction that would otherwise be discovered by
 	// somebody wondering why their handle vanished when they tidied the tree.
@@ -60,6 +61,16 @@ namespace engine::gui {
 	// @param adornment The adornment instance.
 	// @return Whether a drawer should draw it.
 	bool AdornmentDrawn(const ecs::Store &store, ecs::Entity adornment);
+
+	// Whether an instance sits under one of the containers an adornment may
+	// draw from: `Workspace`, `StarterGui`, a player's `PlayerGui` or
+	// `PluginGuiService`. `AdornmentDrawn` and `HighlightDrawn` both ask this,
+	// so the two cannot disagree about where a drawable world visual may live.
+	//
+	// @param store    The world.
+	// @param instance The adornment or highlight.
+	// @return Whether any ancestor is one of those containers.
+	bool InsideAdornmentContainer(const ecs::Store &store, ecs::Entity instance);
 
 	// Visits every adornment a drawer should draw, in `ZIndex` order.
 	//

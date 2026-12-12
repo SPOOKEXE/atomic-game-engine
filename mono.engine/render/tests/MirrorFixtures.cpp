@@ -1,4 +1,5 @@
 #include "RenderFixture.hpp"
+#include "portal/SurfaceCapturePlan.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <iostream>
 #include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.mirrorfixtures")
 
@@ -42,6 +44,21 @@ namespace {
 			}
 		}
 		return true;
+	}
+
+	// Renders `view` under a different ambient until every surface slot is
+	// built, which takes several frames for more slots than
+	// `MAX_SURFACE_ALLOCATIONS_PER_FRAME`. The view's own lighting then differs
+	// from what the slots hold, so the next frame captures every one of them.
+	void BuildSurfaces(engine::render::Renderer &renderer, engine::render::View &view) {
+		const auto ambient = view.Lighting.Ambient;
+		view.Lighting.Ambient = ambient * .5f;
+		engine::render::OverlayImage overlay;
+		bool built = false;
+		for (int frame = 0; frame < 64 && !built; ++frame)
+			built = renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfaceAllocations == 0;
+		view.Lighting.Ambient = ambient;
+		REQUIRE(built);
 	}
 }
 
@@ -185,6 +202,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			surfaces[index].Height = 2;
 		}
 		view.Surfaces = surfaces;
+		BuildSurfaces(renderer, view);
 		render::OverlayImage overlay;
 		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE_FALSE(frame.SurfaceBudgetExceeded);
@@ -239,6 +257,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		mirrorRows.push_back(redWall);
 		view.Instances = mirrorRows;
 		view.Surfaces = mirrorViews;
+		BuildSurfaces(renderer, view);
 		const auto lookupProbes = [] {
 			for (const auto &counter : core::Metrics::Snapshot().Counters)
 				if (counter.Name == core::Name("render.surface_lookup.probes")) return counter.Value;
@@ -265,7 +284,10 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				  << " dropped_spans=" << core::FrameGraph::Dropped() << '\n';
 		REQUIRE_FALSE(frame.SurfaceBudgetExceeded);
 		CHECK(frame.SurfacePasses == FACETS);
-		CHECK(lookupProbes() - probesBefore == FACETS * (FACETS - 1));
+		// The panes are coplanar, so each lies behind every other capture's clip
+		// plane, and the per-capture block and hull tests reject them before any
+		// pane lookup: the work no longer grows with the square of the panes.
+		CHECK(lookupProbes() - probesBefore < FACETS);
 		const auto image = render::test::CaptureResource(
 			renderer,
 			core::Name("scene-image"),
@@ -549,6 +571,46 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		}
 	}
 
+	SECTION("an occluded mirror stops capturing and resumes when uncovered") {
+		if (!renderer.Timed()) {
+			SKIP("GPU occlusion queries need the Vulkan timestamp access");
+		}
+		std::vector<scene::DrawInstance> rows(instances.begin(), instances.end());
+		// A wall between the eye and the mirror, and a far cube that moves each
+		// frame so the mirror's picture is never unchanged.
+		auto wall = instances[0];
+		wall.Source = 10;
+		wall.Surface = -1;
+		wall.Frame = core::CFrame({0, 0, -2});
+		wall.HalfExtent = {20, 20, .01f};
+		rows.push_back(wall);
+		const size_t wallRow = rows.size() - 1;
+		auto mover = instances[0];
+		mover.Source = 11;
+		mover.Surface = -1;
+		mover.HalfExtent = {.1f, .1f, .1f};
+		rows.push_back(mover);
+		render::OverlayImage overlay;
+		int step = 0;
+		// Renders until the mirror's capture runs (or stops) as wanted, and
+		// returns how many frames that took, or -1.
+		const auto renderUntil = [&](bool capturing) {
+			for (int frame = 0; frame < 240; ++frame) {
+				rows.back().Frame = core::CFrame({50.0f + float(++step) * 0.01f, 0, 50});
+				view.Instances = rows;
+				const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+				if ((result.SurfacePasses > 0) == capturing) {
+					return frame;
+				}
+				SDL_Delay(2);
+			}
+			return -1;
+		};
+		CHECK(renderUntil(false) >= 0);
+		rows[wallRow].Frame = core::CFrame({0, 0, 40});
+		CHECK(renderUntil(true) >= 0);
+	}
+
 	SECTION("visible mirrors refuse insufficient depth or pixels") {
 		for (const render::View::SurfaceCaptureBudget budget :
 			 {render::View::SurfaceCaptureBudget{0, 65 * 37}, render::View::SurfaceCaptureBudget{1, 1}}) {
@@ -574,7 +636,14 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		opposite.Second = {0, .5f, 0};
 		const auto secondEye = scene::ReflectCamera(opposite, {}, {});
 		REQUIRE(secondEye.Renders);
+		// At the smallest capture size, so screen-footprint sizing leaves each
+		// capture exactly 16 x 16 and the budgets below are exact.
+		constexpr uint32_t SIDE = render::MIN_MIRROR_CAPTURE_EXTENT;
 		std::array surfaces{surface, surface};
+		for (auto &each : surfaces) {
+			each.Width = SIDE;
+			each.Height = SIDE;
+		}
 		surfaces[1].Index = 1;
 		surfaces[1].Frame = secondEye.Frame;
 		surfaces[1].Projection = scene::SurfaceProjection(secondEye.Lens, secondEye.Frame);
@@ -585,7 +654,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Surfaces = surfaces;
 		view.Instances = corridor;
 		renderer.SetSurfaceBounces(2);
-		view.SurfaceBudget = render::View::SurfaceCaptureBudget{2, 4 * 65 * 37};
+		view.SurfaceBudget = render::View::SurfaceCaptureBudget{2, 4 * SIDE * SIDE};
 		render::OverlayImage overlay;
 		const auto complete = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		CHECK_FALSE(complete.SurfaceBudgetExceeded);
@@ -593,7 +662,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		const uint32_t captures = 2;
 		CHECK(complete.SurfacePasses == captures);
 		view.Lighting.Ambient = {.25f, .25f, .25f};
-		view.SurfaceBudget->Pixels = (captures - 1) * 65 * 37;
+		view.SurfaceBudget->Pixels = (captures - 1) * SIDE * SIDE;
 		const auto bounded = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		CHECK(bounded.SurfaceBudgetExceeded);
 		CHECK(bounded.SurfacePasses < captures);
@@ -628,4 +697,72 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
 		}
 	}
+}
+
+TEST_CASE(
+	"a view with many mirrors builds and resizes its surfaces a bounded number per frame",
+	"[render][gpu][mirror-fixture]"
+) {
+	// Every surface texture SDL creates is a submitted command buffer, so a
+	// view sizes its mirror slots over several frames, both when they are
+	// first built and when the view's target shrinks.
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultWorldHdrDocument(), pipeline, offender) ==
+		graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("mirror.many");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	constexpr int SIDE = 8;
+	std::vector<render::SurfaceView> surfaces;
+	for (int row = 0; row < SIDE; ++row) {
+		for (int column = 0; column < SIDE; ++column) {
+			scene::SurfacePane pane;
+			pane.Centre = {(column - SIDE / 2 + .5f) * .5f, (row - SIDE / 2 + .5f) * .5f, -4};
+			pane.Normal = {0, 0, 1};
+			pane.First = {.2f, 0, 0};
+			pane.Second = {0, .2f, 0};
+			const auto eye = scene::ReflectCamera(pane, {}, {});
+			REQUIRE(eye.Renders);
+			render::SurfaceView &surface = surfaces.emplace_back();
+			surface.Index = static_cast<int16_t>(surfaces.size() - 1);
+			surface.Frame = eye.Frame;
+			surface.Projection = scene::SurfaceProjection(eye.Lens, eye.Frame);
+			surface.PaneCentre = pane.Centre;
+			surface.PaneNormal = pane.Normal;
+			surface.PaneFirst = pane.First;
+			surface.PaneSecond = pane.Second;
+			surface.Width = 64;
+			surface.Height = 64;
+		}
+	}
+	render::SceneTarget target{256, 256};
+	render::View view;
+	view.Pipeline = pipelineName;
+	view.Target = &target;
+	view.Surfaces = surfaces;
+	render::OverlayImage overlay;
+
+	// Each phase sizes every slot once, never more than the cap in a frame.
+	const auto settle = [&]() {
+		uint32_t total = 0;
+		uint32_t frames = 0;
+		for (int frame = 0; frame < 16; ++frame) {
+			const render::FrameResult result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(result.SurfaceAllocations <= render::MAX_SURFACE_ALLOCATIONS_PER_FRAME);
+			total += result.SurfaceAllocations;
+			frames += result.SurfaceAllocations > 0 ? 1 : 0;
+		}
+		CHECK(total == surfaces.size());
+		CHECK(frames == surfaces.size() / render::MAX_SURFACE_ALLOCATIONS_PER_FRAME);
+	};
+	settle();
+	target = {64, 64};
+	settle();
 }

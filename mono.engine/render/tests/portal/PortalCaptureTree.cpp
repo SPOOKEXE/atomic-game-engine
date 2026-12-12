@@ -43,7 +43,8 @@ namespace {
 	}
 }
 TEST_CASE(
-	"capture trees retain independent nodes and aperture geometry transactionally", "[render][portal-tree]"
+	"capture trees from one root to the depth bound retain aperture geometry transactionally",
+	"[render][portal-tree]"
 ) {
 	auto tree = Tree();
 	for (auto &node : tree.Nodes) {
@@ -77,6 +78,13 @@ TEST_CASE(
 	wire.pop_back();
 	CHECK_FALSE(DecodePortalCaptureTree(wire, copy, error));
 	CHECK(copy == tree);
+	// A single root and the depth boundary remain usable.
+	for (size_t nodes : {size_t(1), size_t(5)}) {
+		const auto bounded = Tree(nodes);
+		REQUIRE(EncodePortalCaptureTree(bounded, wire, error));
+		REQUIRE(DecodePortalCaptureTree(wire, copy, error));
+		CHECK(copy == bounded);
+	}
 }
 TEST_CASE("capture trees reject malformed topology camera and cumulative budgets", "[render][portal-tree]") {
 	auto tree = Tree();
@@ -134,18 +142,6 @@ TEST_CASE("capture trees reject malformed topology camera and cumulative budgets
 	CHECK_FALSE(EncodePortalCaptureTree(tree, wire, error));
 	CHECK(wire == std::vector<std::byte>{std::byte{42}});
 }
-TEST_CASE("capture tree depth boundary and single root remain usable", "[render][portal-tree]") {
-	std::string error;
-	std::vector<std::byte> wire;
-	for (size_t nodes : {size_t(1), size_t(5)}) {
-		auto tree = Tree(nodes);
-		REQUIRE(EncodePortalCaptureTree(tree, wire, error));
-		PortalCaptureTree copy;
-		REQUIRE(DecodePortalCaptureTree(wire, copy, error));
-		CHECK(copy == tree);
-	}
-}
-
 TEST_CASE(
 	"capture tree program identity is shared while copied code bytes remain charged", "[render][portal-tree]"
 ) {
@@ -237,37 +233,4 @@ TEST_CASE("capture tree preflight charges expanded ambient planes", "[render][po
 	CHECK(measure.AmbientBytes == 2 * 32 * 32 * (directional ? 52 : 36));
 	CHECK_FALSE(DecodePortalCaptureTree(wire, decoded, error));
 	CHECK(decoded == tree);
-}
-
-TEST_CASE(
-	"capture trees bind retained body exclusion across every node", "[render][portal-tree][retained-body]"
-) {
-	auto tree = Tree();
-	for (auto &node : tree.Nodes)
-		node.RetainedBodyPlayer = "91";
-	std::vector<std::byte> wire;
-	std::string error;
-	REQUIRE(EncodePortalCaptureTree(tree, wire, error));
-	PortalCaptureTree decoded;
-	REQUIRE(DecodePortalCaptureTree(wire, decoded, error));
-	CHECK(decoded == tree);
-	const auto &root = tree.Nodes.front();
-	PortalCaptureTreeAdmission admission{
-		root.Layers.Opaque.Key,
-		1,
-		1,
-		root.Camera,
-		{root.Producer.World, root.Producer.Channel, root.Producer.Session, root.Producer.Generation},
-		4,
-		MAX_PORTAL_IMAGE_PIXELS,
-		"91"
-	};
-	PortalCaptureTreeMeasure measured;
-	REQUIRE(MatchPortalCaptureTree(wire, admission, [](auto) { return true; }, measured, error));
-	admission.RetainedBodyPlayer = "92";
-	CHECK_FALSE(MatchPortalCaptureTree(wire, admission, [](auto) { return true; }, measured, error));
-	tree.Nodes.back().RetainedBodyPlayer = "92";
-	CHECK_FALSE(EncodePortalCaptureTree(tree, wire, error));
-	tree.Nodes.back().RetainedBodyPlayer = "091";
-	CHECK_FALSE(ValidPortalCaptureTree(tree));
 }

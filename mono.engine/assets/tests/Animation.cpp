@@ -42,3 +42,55 @@ TEST_CASE("animation clips reject hostile counts and unordered keys", "[assets][
 	engine::core::ByteReader reader(writer.Bytes());
 	CHECK_FALSE(engine::assets::Animation::Read(reader, read));
 }
+
+TEST_CASE("animation clips carry markers and curves, and version 1 still loads", "[assets][animation]") {
+	auto clip = Clip();
+	clip.Markers = {{"Footstep", 0.5f}, {"Footstep", 1.5f}, {"Land", 1.5f}};
+	clip.Curves = {{"Plant", {{0.0f, 0.0f}, {2.0f, 1.0f}}}};
+	engine::core::ByteWriter writer;
+	REQUIRE(engine::assets::Animation::Write(writer, clip));
+
+	engine::assets::AnimationData read;
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(engine::assets::Animation::ReadChecked(reader, read) == engine::assets::AnimationReadError::None);
+	CHECK(reader.AtEnd());
+	REQUIRE(read.Markers.size() == 3);
+	CHECK(read.Markers[2].Name == "Land");
+	CHECK(read.Markers[2].Time == 1.5f);
+	REQUIRE(read.Curves.size() == 1);
+	CHECK(read.Curves[0].Keys[1].Value == 1.0f);
+
+	// A version 1 payload is the channels alone.
+	engine::core::ByteWriter old;
+	old.WriteUInt32(engine::assets::Animation::MAGIC);
+	old.WriteUInt16(1);
+	old.WriteFloat(2.0f);
+	old.WriteUInt32(1);
+	old.WriteUInt16(1);
+	old.WriteUInt32(1);
+	old.WriteFloat(0.0f);
+	for (const float value : {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f}) {
+		old.WriteFloat(value);
+	}
+	engine::assets::AnimationData legacy;
+	engine::core::ByteReader oldReader(old.Bytes());
+	REQUIRE(engine::assets::Animation::Read(oldReader, legacy));
+	CHECK(oldReader.AtEnd());
+	CHECK(legacy.Markers.empty());
+	CHECK(legacy.Channels.size() == 1);
+
+	// A marker past the end fails by name and leaves the output alone.
+	clip.Markers.back().Time = 3.0f;
+	CHECK_FALSE(clip.IsValid());
+	engine::core::ByteWriter bad;
+	clip.Markers.back().Time = 1.5f;
+	REQUIRE(engine::assets::Animation::Write(bad, clip));
+	std::vector<std::byte> bytes(bad.Bytes().begin(), bad.Bytes().end());
+	bytes.resize(bytes.size() - 6);
+	engine::core::ByteReader truncated(bytes);
+	CHECK(
+		engine::assets::Animation::ReadChecked(truncated, legacy) ==
+		engine::assets::AnimationReadError::Truncated
+	);
+	CHECK(legacy.Markers.empty());
+}

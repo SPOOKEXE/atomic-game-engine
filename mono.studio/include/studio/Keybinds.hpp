@@ -29,6 +29,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace studio {
 
@@ -69,7 +70,9 @@ namespace studio {
 		// wants them - which is what the Keybinds page is for.
 		ShowStatistics,
 		ShowFrameGraph,
+		ShowGpuFrameGraph,
 		ShowHeap,
+		ShowGpuHeap,
 		ShowPreferences,
 
 		// The four manipulators.
@@ -94,6 +97,10 @@ namespace studio {
 
 		// Opens the script search bar while the script editor owns the keyboard.
 		SearchAllReplaceAll,
+
+		// Saves a 1920x1080 PNG of the focused viewport's camera to
+		// `~/Documents/atomic-game-engine/screenshots`. See `client/Screenshot.hpp`.
+		TakeScreenshot,
 
 		Count,
 	};
@@ -133,12 +140,13 @@ namespace studio {
 	// @since v0.7
 	struct Chord {
 		// The key itself. `ImGuiKey_None` is what an unbound action carries,
-		// which is what `IsBound` reads.
+		// which is what `IsBound` reads. Never a modifier key: see `ModifierOf`.
 		ImGuiKey Key = ImGuiKey_None;
 
 		bool Ctrl = false;	// Whether Ctrl is held with it.
 		bool Shift = false; // Whether Shift is held with it.
 		bool Alt = false;	// Whether Alt is held with it.
+		bool Super = false; // Whether Super (Windows, Command) is held with it.
 
 		// Whether this chord names a key at all.
 		//
@@ -155,17 +163,112 @@ namespace studio {
 		// Whether two chords are the same key with the same modifiers.
 		//
 		// @param other The chord to compare against.
-		// @return `true` when the key and all three modifiers match.
+		// @return `true` when the key and all four modifiers match.
 		bool operator==(const Chord &other) const {
-			return Key == other.Key && Ctrl == other.Ctrl && Shift == other.Shift && Alt == other.Alt;
+			return Key == other.Key && Ctrl == other.Ctrl && Shift == other.Shift && Alt == other.Alt &&
+				   Super == other.Super;
 		}
+	};
+
+	// The modifier a key stands for, with left, right and imgui's own mod key
+	// folded into one.
+	//
+	// **imgui reports a held Shift twice**: as `ImGuiKey_LeftShift` and as the
+	// named key `ImGuiKey_ReservedForModShift`, whose name is "ModShift". A
+	// capture that walked the named keys therefore read `Shift+ModShift`. Every
+	// key that means a modifier answers here, so nothing downstream sees the
+	// difference between left, right and mod.
+	//
+	// @since v0.26
+	enum class Modifier : uint8_t {
+		None,
+		Ctrl,
+		Shift,
+		Alt,
+		Super,
+	};
+
+	// Which modifier a key is, if any.
+	//
+	// @param key Any `ImGuiKey`, including the `ImGuiMod_*` flags.
+	// @return The modifier, or `Modifier::None` for an ordinary key.
+	Modifier ModifierOf(ImGuiKey key);
+
+	// Whether a key can be part of a binding: a keyboard key or a modifier.
+	// Mouse buttons and gamepad inputs are named keys in imgui and are not, so
+	// the click that starts a capture is never captured.
+	//
+	// @param key The key.
+	// @return `true` for a keyboard key.
+	bool IsKeyboardKey(ImGuiKey key);
+
+	// Records a key combination over time, for the Keybinds page.
+	//
+	// **Committed after the keys settle, not when the first one goes down.**
+	// Binding on the first press made `Shift+P` impossible to set: Shift went
+	// down first and was taken as the chord. This gathers every key held, and
+	// commits once a key is held and nothing has changed for `SETTLE_SECONDS`,
+	// or at once when every key is released. Modifiers alone never commit.
+	//
+	// Pure state over a list of held keys and a clock, so the suite drives it
+	// without a keyboard. `Keybinds::HeldKeys` is the live list.
+	//
+	// @since v0.26
+	class KeyCapture {
+	  public:
+		// How long the held keys must stay unchanged before the chord commits.
+		static constexpr double SETTLE_SECONDS = 1.0;
+
+		// What `Update` decided.
+		enum class Outcome : uint8_t {
+			// Still gathering. `Text` says what is held so far.
+			Waiting,
+			// `Gathered` is the chord to bind.
+			Bound,
+			// Plain Escape was pressed: the row is to be unbound.
+			Cleared,
+		};
+
+		// Starts a capture.
+		//
+		// @param held Keys already down, which are ignored until released.
+		//             Enter that activated the row is the case this covers.
+		void Begin(std::span<const ImGuiKey> held);
+
+		// Feeds one frame of held keys.
+		//
+		// @param held        Every keyboard key down this frame, in any order.
+		// @param nowSeconds  A clock in seconds, for the settle time.
+		// @return What the capture decided this frame.
+		Outcome Update(std::span<const ImGuiKey> held, double nowSeconds);
+
+		// The chord gathered so far. Its key is unbound while only modifiers
+		// have been held.
+		//
+		// @return The chord.
+		Chord Gathered() const {
+			return Keys;
+		}
+
+		// The live combination for the row being captured: `Ctrl+Shift+P`, or
+		// `Ctrl+Shift` while only modifiers are down.
+		//
+		// @return The text, empty when nothing is held.
+		std::string Text() const;
+
+	  private:
+		Chord Keys;
+		std::vector<ImGuiKey> Held;
+		std::vector<ImGuiKey> Ignored;
+		double ChangedSeconds = 0.0;
 	};
 
 	// One row of the table.
 	//
 	// @since v0.7
 	struct Keybind {
-		// The action this row binds. `Action::Count` is the unset value.
+		// The action this row binds, or `Action::Count` for a row registered at
+		// run time with `Keybinds::Register`, such as a panel toggle.
 		Action Bound = Action::Count;
 
 		// The name in the file, which is not the display name.
@@ -174,13 +277,13 @@ namespace studio {
 		// page, and it has to survive `Action`'s members being reordered** -
 		// which an enum value cannot, because the number would then name a
 		// different command. This is the only thing written to disk.
-		const char *Id = "";
+		std::string Id;
 
 		// What the Keybinds page calls it.
-		const char *Name = "";
+		std::string Name;
 
 		// The line that page prints under the name.
-		const char *Description = "";
+		std::string Description;
 
 		// Where it applies. See `Scope`.
 		Scope Where = Scope::Global;
@@ -196,21 +299,42 @@ namespace studio {
 	// and the alternative is threading a binding table through every panel that
 	// wants to draw a shortcut in a menu.
 	//
+	// The first rows are one per `Action`, in a fixed order. Rows after them are
+	// registered at run time by id: every panel and plugin dock widget gets one
+	// so it can be bound like any action. See `Register`.
+	//
 	// @since v0.7
 	class Keybinds {
 	  public:
 		// Every binding, in the order the Keybinds page lists them.
 		//
-		// Mutable, because the page edits them in place.
+		// Mutable, because the page edits them in place. **Invalidated by
+		// `Register`**, which may grow the table.
 		//
 		// @return The table.
 		static std::span<Keybind> All();
 
-		// Finds a command by its stable persisted id.
+		// Finds a row by its stable persisted id.
 		//
 		// @param id The id written to the keybind file and exposed over MCP.
-		// @return Its row, or null when no command has that id.
+		// @return Its row, or null when no row has that id.
 		static const Keybind *Find(std::string_view id);
+
+		// Adds a bindable row that is not an `Action`, or finds the one that
+		// exists.
+		//
+		// **Rows arrive after the file is read.** Plugins start late and panels
+		// register from the editor, so `Load` keeps the chord of an id it has no
+		// row for, and this applies it when the row appears. Registered rows
+		// ship unbound.
+		//
+		// @param id          The stable id, written to the file.
+		// @param name        What the Keybinds page calls it.
+		// @param description The page's second line.
+		// @param where       Where it fires.
+		// @return The row, which is an action row when `id` names one.
+		static const Keybind &
+		Register(std::string_view id, std::string_view name, std::string_view description, Scope where);
 
 		// What an action is bound to.
 		//
@@ -220,10 +344,10 @@ namespace studio {
 
 		// Binds an action, unbinding anything else that held the same chord.
 		//
-		// **A chord belongs to one action.** Two actions on one key is a key
-		// that does two things at once, and the one somebody notices is
-		// whichever happens to be checked first - a bug that reads as the
-		// editor being haunted.
+		// **A chord belongs to one row.** Two rows on one key is a key that
+		// does two things at once, and the one somebody notices is whichever
+		// happens to be checked first - a bug that reads as the editor being
+		// haunted.
 		//
 		// This writes nothing on its own. `Save` is the write, and the editor
 		// calls it once on the way out rather than on every rebind - a file
@@ -234,7 +358,15 @@ namespace studio {
 		// @param chord  The chord, or an unbound one to clear it.
 		static void Set(Action action, Chord chord);
 
-		// Puts every binding back to the built-in default.
+		// Binds a row by id, with the same rule as `Set(Action, Chord)`.
+		//
+		// @param id    The row's id.
+		// @param chord The chord, or an unbound one to clear it.
+		// @return `false` when no row has that id.
+		static bool Set(std::string_view id, Chord chord);
+
+		// Puts every binding back to the built-in default. Registered rows
+		// stay, unbound.
 		static void Reset();
 
 		// Which panel the editor is working in, for this frame.
@@ -251,23 +383,25 @@ namespace studio {
 		// @return The scope set for this frame.
 		static Scope CurrentScope();
 
-		// Whether any other action holds this chord.
+		// Which row holds this chord.
 		//
 		// **For the page, so a conflict is shown before it is committed rather
 		// than discovered as a key that does the wrong thing.** `Set` already
 		// unbinds the loser; this is what lets the page say so first.
 		//
 		// @param chord  The chord to look for.
-		// @param ignore An action to skip, normally the row being edited.
-		// @return The action holding it, or `Count` when it is free.
-		static Action Holder(Chord chord, Action ignore = Action::Count);
+		// @param ignore The id of a row to skip, normally the row being edited.
+		// @return The row holding it, or null when it is free.
+		static const Keybind *Holder(Chord chord, std::string_view ignore = {});
 
-		// Reads bindings from a file, leaving unnamed actions alone.
+		// Reads bindings from a file, leaving unnamed rows alone.
 		//
 		// **Missing is not an error.** A fresh install has no file and every
 		// action keeps its default; an action the file has never heard of keeps
 		// its default too, which is what lets a build add a command without
-		// invalidating everybody's saved keys.
+		// invalidating everybody's saved keys. An id with no row yet is kept for
+		// `Register`, and written back by `Save` so a plugin that did not run
+		// this time keeps its keys.
 		//
 		// @param path Where to read from.
 		// @return `true` when a file was read.
@@ -294,12 +428,16 @@ namespace studio {
 		// @return `true` on the frame it fired.
 		static bool Fired(Action action);
 
-		// The chord being pressed right now, for the rebinding row.
+		// Whether a row's chord was pressed this frame, by id.
 		//
-		// Ignores the modifier keys themselves, so holding Ctrl to type
-		// `Ctrl+D` does not immediately bind `Ctrl`.
+		// @param id The row's id.
+		// @return `true` on the frame it fired; `false` for an unknown id.
+		static bool Fired(std::string_view id);
+
+		// Every keyboard key held right now, modifiers folded to their left
+		// key so each appears once. The live input for `KeyCapture`.
 		//
-		// @return The chord, or an unbound one when nothing usable is down.
-		static Chord Pressed();
+		// @return The keys, empty when nothing is down.
+		static std::vector<ImGuiKey> HeldKeys();
 	};
 }

@@ -10,9 +10,10 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
-#include "SeamLightSelection.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -70,6 +71,7 @@ namespace engine::render {
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
+			MeshDeform ? MeshDeform->DrawBuffer() : nullptr,
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
@@ -87,7 +89,7 @@ namespace engine::render {
 			}
 			buffer = EmptyStorageBuffer;
 		}
-		encoder.VertexStorage(0, storage, 5);
+		encoder.VertexStorage(0, storage, 6);
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -135,7 +137,8 @@ namespace engine::render {
 		// pipeline is bound. A run that ended on a variant would hand the next
 		// call somebody else's fragment shader.
 		SDL_GPUGraphicsPipeline *const base = ActivePipeline;
-		SDL_GPUGraphicsPipeline *bound = base;
+		const bool hold = HoldDrawPipelines && DrawPacketCapture == nullptr;
+		SDL_GPUGraphicsPipeline *bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
 		const WeatherGpuGeneration *cloudGeneration =
 			ActiveInstanceWorld ? WeatherFieldOf(ActiveInstanceWorld->Id, weatherPipeline) : nullptr;
 		const auto *cloudLighting =
@@ -145,16 +148,25 @@ namespace engine::render {
 					cloudGeneration->Shadows.Texture
 				? cloudGeneration->Shadows.Texture
 				: FallbackTexture,
-			OverlaySampler
+			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
-		if (base != TransparentLayerPipeline && base != TransparentLayerColourPipeline &&
-			base != PackedTransparentLayerPipeline && base != PackedTransparentLayerColourPipeline) {
-			const SDL_GPUTextureSamplerBinding reserved[2]{
-				{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
-			};
-			encoder.FragmentSamplers(13, reserved, 2);
-		}
+		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
+							   base == PackedTransparentLayerPipeline ||
+							   base == PackedTransparentLayerColourPipeline;
+		const SDL_GPUTextureSamplerBinding reserved[2]{
+			{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
+		};
+		if (!layerPass) encoder.FragmentSamplers(13, reserved, 2);
+		// An authored surface reads its part's `SurfaceWetness` state at 13 and
+		// the rain map at 14 (engine/wet, engine/rain); the engine's own
+		// pipelines hold plain stand-ins there, so the two are swapped as the
+		// pipeline changes. No authored variant draws in a layer pass.
+		bool rainBound = false;
+		const RainWorld *rain = ActiveRain;
+		SDL_GPUTexture *const rainMap =
+			rain != nullptr && rain->Valid && rain->Depth != nullptr ? rain->Depth : FallbackTexture;
+		SDL_GPUSampler *const rainSampler = ShadowSampler != nullptr ? ShadowSampler : OverlaySampler;
 		const auto packedPipeline = [&](SDL_GPUGraphicsPipeline *native) {
 			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
 			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
@@ -175,9 +187,13 @@ namespace engine::render {
 			if (native == WireframeGBufferPipeline)
 				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline);
 			if (native == DepthPeelPipeline) return EnsureDeferredPipeline(PackedDepthPeelPipeline);
-			if (native == ShadowPipeline) return EnsureDeferredPipeline(PackedMeshShadowPipeline);
+			if (native == ShadowPipeline || native == RainCasterPipeline)
+				return EnsureDeferredPipeline(PackedMeshShadowPipeline);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
+			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
+				if (native != nullptr && native == HighlightMaskPipelines[mode])
+					return PackedHighlightMaskPipelines[mode];
 			return static_cast<SDL_GPUGraphicsPipeline *>(nullptr);
 		};
 		struct PackedDescriptor {
@@ -308,6 +324,9 @@ namespace engine::render {
 			if (range.IndexCount == 0) {
 				return;
 			}
+			const WetnessEntry *const wetness = Rain && slot < SlotWetness.size() && SlotWetness[slot] != 0
+													? Rain->Find(WetnessOwnerOf(slot), SlotWetness[slot])
+													: nullptr;
 			if (lighting == nullptr && simpleShadow && shadowUniformsDirty) {
 				resetShadowUniforms();
 				shadowUniformsDirty = false;
@@ -477,8 +496,23 @@ namespace engine::render {
 					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
 					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
 					encoder.FragmentSamplers(0, authored, 13);
+					if (!layerPass) {
+						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
+						SDL_GPUTexture *state =
+							wetness != nullptr && wetness->State != nullptr ? wetness->State : array;
+						const SDL_GPUTextureSamplerBinding rained[2]{
+							{state != nullptr ? state : FallbackTexture, Textures.Sampler()},
+							{rainMap, rainSampler},
+						};
+						encoder.FragmentSamplers(13, rained, 2);
+						rainBound = true;
+					}
 				} else {
 					encoder.FragmentSamplers(0, samplers, materialSamplerCount);
+					if (rainBound) {
+						encoder.FragmentSamplers(13, reserved, 2);
+						rainBound = false;
+					}
 				}
 
 				LightingUniforms uniforms = *lighting;
@@ -530,6 +564,26 @@ namespace engine::render {
 					RefractionGuardTexture != nullptr ? 1.0f : 0.0f,
 					0.0f
 				};
+				if (rain != nullptr) {
+					uniforms.RainMapX = rain->Rows[0];
+					uniforms.RainMapY = rain->Rows[1];
+					uniforms.RainMapZ = rain->Rows[2];
+					uniforms.Rain = glm::vec4{rain->Falling.X, rain->Falling.Y, rain->Falling.Z, rain->Rate};
+					uniforms.RainState = glm::vec4{
+						rain->Exposed.Film,
+						rain->Exposed.Soak,
+						rain->Valid ? 1.0f / static_cast<float>(RAIN_MAP_RESOLUTION) : 0.0f,
+						rain->DepthUnitsPerMetre
+					};
+				}
+				if (wetness != nullptr && wetness->State != nullptr) {
+					uniforms.Wetness = glm::vec4{
+						wetness->Settings.Porosity,
+						wetness->Settings.Bead,
+						1.0f,
+						static_cast<float>(wetness->Width / std::max(wetness->Height, 1u))
+					};
+				}
 
 				// **The cell is per draw, not per instance**, which is the whole
 				// simplification: a sheet plays on the clock rather than on
@@ -550,35 +604,11 @@ namespace engine::render {
 				// coarsens over an afternoon is a bug nobody would reproduce.
 				uniforms.Mirror.y = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
 
-				// **The slot's own plane, and the run above guarantees they agree.**
-				// A run is broken wherever the plane changes, so every instance in
-				// this draw is cut the same way - which is what makes a per-instance
-				// fact expressible in a per-draw uniform.
-				uniforms.SeamPlane = SlotSeam[slot];
-				uniforms.SeamFirst = SlotSeamFirst[slot];
-				uniforms.SeamSecond = SlotSeamSecond[slot];
-				uniforms.SeamCentre = SlotSeamCentre[slot];
-
-				// **The far half of a body in a hole is lit by the sun turned the way
-				// the body was.** Its normals are the near half's rotated by the
-				// seam, so the world's own direction would shade one body with two
-				// suns a quarter apart. Set per draw for the same reason the plane is,
-				// and only where the row asked for it - a zero vector is every
-				// instance that is not half of something.
-				const glm::vec3 mapped{SlotSeamLight[slot]};
-				if (glm::dot(mapped, mapped) > 0.0f) {
-					uniforms.Direction = glm::vec4{mapped, 0.0f};
-				}
-
 				encoder.FragmentUniform(0, &uniforms, sizeof(uniforms));
 			} else if (!simpleShadow) {
-				// **Depth only, and it still has to know where the body is cut.** A
-				// half drawn whole into the shadow map casts a whole body's shadow,
-				// so the near half of somebody in a doorway would darken the floor as
-				// if none of them had gone through. `shadow.frag` takes the plane and
-				// discards on the same test `opaque.frag` makes. It also binds the
-				// colour map so a clipped surface casts its authored silhouette, but
-				// still needs only the compact shadow block rather than all lighting.
+				// Depth only, with the colour map bound so a clipped surface casts
+				// its authored silhouette. Needs only the compact shadow block
+				// rather than all lighting.
 				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
@@ -594,10 +624,6 @@ namespace engine::render {
 				encoder.FragmentSamplers(0, &sampler, 1);
 
 				ShadowUniforms uniforms;
-				uniforms.Plane = SlotSeam[slot];
-				uniforms.SeamFirst = SlotSeamFirst[slot];
-				uniforms.SeamSecond = SlotSeamSecond[slot];
-				uniforms.SeamCentre = SlotSeamCentre[slot];
 				uniforms.Material.x = colour[3];
 				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
 				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};
@@ -772,9 +798,10 @@ namespace engine::render {
 		};
 
 		uint32_t slot = first;
+		const std::span<const uint8_t> mask =
+			indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
-			return selection != SlotSelection::CharacterFree ||
-				   (candidate < SlotRig.size() && SeamLightCaptureIncludes(SlotRig[candidate]));
+			return candidate >= mask.size() || mask[candidate] != 0;
 		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
@@ -905,8 +932,8 @@ namespace engine::render {
 
 			uint32_t run = 1;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-			const bool plainShadow = simpleShadow && base == ShadowPipeline && indirect == nullptr &&
-									 !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
+			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
+									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
 			while (slot + run < first + count && scene::MatchesTags(SlotTags[slot + run], tagFilter) &&
 				   selected(slot + run)) {
 				const uint32_t next = slot + run;
@@ -995,8 +1022,11 @@ namespace engine::render {
 			slot += run;
 		}
 
-		// Put the pass's own pipeline back - see `base` above.
-		if (bound != base && base != nullptr) {
+		// Put the pass's own pipeline back - see `base` above - unless the
+		// caller holds it for the next call.
+		if (hold) {
+			HeldDrawPipeline = bound;
+		} else if (bound != base && base != nullptr) {
 			encoder.Pipeline(base);
 		}
 
@@ -1068,7 +1098,7 @@ namespace engine::render {
 		texelTarget.w = 1;
 		texelTarget.h = 1;
 		texelTarget.d = 1;
-		SDL_UploadToGPUTexture(copy, &texel, &texelTarget, false);
+		gpu::UploadTexture(copy, &texel, &texelTarget, false, sizeof(FALLBACK_TEXEL), "fallback texture");
 
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);

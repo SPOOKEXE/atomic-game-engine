@@ -312,3 +312,114 @@ TEST_CASE(
 	REQUIRE(canonical.size() == 2);
 	CHECK(canonical[1].ArtifactDigest == distantDigest);
 }
+
+TEST_CASE("identity tables compare by stable object id", "[procedural][scene]") {
+	const std::vector<script::ProceduralObjectRange> before{
+		{"house/1", "house", 0, 36, 0, 0}, {"road/a", "road", 36, 12, 0, 0}, {"tree/1", "tree", 48, 72, 0, 1}
+	};
+	const std::vector<script::ProceduralObjectRange> after{
+		{"tree/1", "tree", 0, 72, 0, 1}, {"house/1", "house", 72, 36, 0, 2}, {"tree/2", "tree", 108, 72, 0, 0}
+	};
+	const auto changes = script::CompareProceduralObjects(before, after);
+	CHECK(changes.Kept == 1);
+	CHECK(changes.Changed == 1);
+	CHECK(changes.Added == 1);
+	CHECK(changes.Removed == 1);
+}
+
+TEST_CASE(
+	"republishing a shown artifact skips the mesh edit and a source change diffs the identity table",
+	"[procedural][scene]"
+) {
+	SceneFixture fixture;
+	auto target = fixture.Target(SCOPES[0]);
+	script::ProceduralJobs jobs(fixture.Store);
+	std::array<uint64_t, 1> tickets{Ready(jobs, fixture.Store, target.Scope)};
+	REQUIRE(jobs.PublishSceneBatch(fixture.Store, tickets, std::span(&target, 1), fixture.Store.Time().Tick));
+	const auto first = *fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh);
+	const auto revision = fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Revision;
+	CHECK(first.MeshRevision == revision);
+	CHECK(first.Changes.Added == first.Objects.size());
+
+	jobs.ClearCompletions();
+	fixture.Rebind(target);
+	tickets[0] = Ready(jobs, fixture.Store, target.Scope);
+	REQUIRE(jobs.PublishSceneBatch(fixture.Store, tickets, std::span(&target, 1), fixture.Store.Time().Tick));
+	const auto *same = fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh);
+	CHECK(same->ArtifactDigest == first.ArtifactDigest);
+	CHECK(same->Changes.Kept == first.Objects.size());
+	CHECK(same->Objects.size() == first.Objects.size());
+	CHECK(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Revision == revision);
+	CHECK(jobs.Completions().front().Status == script::ProceduralJobStatus::Published);
+
+	jobs.ClearCompletions();
+	fixture.Rebind(target);
+	REQUIRE(
+		script::SetProceduralSource(
+			fixture.Store,
+			{procedural::SourceKind::Village, "oakstead", {9 * CELL, 8 * CELL}, ""},
+			fixture.Diagnostic
+		)
+	);
+	tickets[0] = Ready(jobs, fixture.Store, target.Scope);
+	REQUIRE(jobs.PublishSceneBatch(fixture.Store, tickets, std::span(&target, 1), fixture.Store.Time().Tick));
+	const auto *moved = fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh);
+	CHECK(moved->ArtifactDigest != first.ArtifactDigest);
+	CHECK(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Revision > revision);
+	CHECK(moved->MeshRevision == fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Revision);
+	const auto &changes = moved->Changes;
+	CHECK(changes.Kept + changes.Changed + changes.Removed == first.Objects.size());
+	CHECK(changes.Kept + changes.Changed + changes.Added == moved->Objects.size());
+	CHECK(changes.Kept + changes.Changed > 0);
+}
+
+TEST_CASE("a mesh edited after publication is rebuilt from the same artifact", "[procedural][scene]") {
+	SceneFixture fixture;
+	auto target = fixture.Target(SCOPES[0]);
+	script::ProceduralJobs jobs(fixture.Store);
+	const std::array<uint64_t, 1> tickets{Ready(jobs, fixture.Store, target.Scope)};
+	REQUIRE(jobs.PublishBatch(fixture.Store, tickets, fixture.Store.Time().Tick));
+	REQUIRE(
+		script::MaterializePublishedProceduralRegions(
+			fixture.Store, std::span(&target, 1), fixture.Diagnostic
+		)
+	);
+	const auto positions = fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions;
+	scene::EditableMeshUpdate wipe;
+	wipe.Instance = target.Mesh;
+	wipe.ExpectedRevision = fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Revision;
+	wipe.Prepared = scene::PrepareEditableMesh({});
+	REQUIRE(wipe.Prepared.Valid);
+	std::array<scene::EditableMeshUpdate, 1> updates{std::move(wipe)};
+	REQUIRE(scene::CommitEditableMeshBatch(fixture.Store, updates) == scene::EditableMeshCommit::Applied);
+	REQUIRE(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions.empty());
+	fixture.Rebind(target);
+	REQUIRE(
+		script::MaterializePublishedProceduralRegions(
+			fixture.Store, std::span(&target, 1), fixture.Diagnostic
+		)
+	);
+	CHECK(fixture.Store.Get<scene::EditableMesh>(target.Mesh)->Positions == positions);
+}
+
+TEST_CASE("a mesh showing one region refuses another region's publication", "[procedural][scene]") {
+	SceneFixture fixture;
+	auto target = fixture.Target(SCOPES[0]);
+	script::ProceduralJobs jobs(fixture.Store);
+	const std::array<uint64_t, 1> first{Ready(jobs, fixture.Store, SCOPES[0])};
+	REQUIRE(jobs.PublishSceneBatch(fixture.Store, first, std::span(&target, 1), fixture.Store.Time().Tick));
+	const auto digest = fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh)->ArtifactDigest;
+	jobs.ClearCompletions();
+	script::ProceduralSceneTarget other;
+	REQUIRE(
+		script::BindProceduralSceneTarget(
+			fixture.Store, SCOPES[1], target.Mesh, target.Part, other, fixture.Diagnostic
+		)
+	);
+	const std::array<uint64_t, 1> second{Ready(jobs, fixture.Store, SCOPES[1])};
+	CHECK_FALSE(
+		jobs.PublishSceneBatch(fixture.Store, second, std::span(&other, 1), fixture.Store.Time().Tick)
+	);
+	CHECK(jobs.LastDiagnostic().Field == "scene.region_owner");
+	CHECK(fixture.Store.Get<script::ProceduralSceneRegion>(target.Mesh)->ArtifactDigest == digest);
+}

@@ -173,10 +173,8 @@ namespace engine::render {
 					const bool consumesInstanceUploads =
 						node->Kind == core::Name("select-lod") ||
 						node->Kind == core::Name("surface-capture") ||
-						node->Kind == core::Name("mirror-capture") ||
-						node->Kind == core::Name("portal-capture") || node->Kind == core::Name("gbuffer") ||
+						node->Kind == core::Name("mirror-capture") || node->Kind == core::Name("gbuffer") ||
 						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
-						node->Kind == core::Name("portal-overlay") ||
 						node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") ||
 						node->Kind == core::Name("transparent-layer");
@@ -422,14 +420,13 @@ namespace engine::render {
 				std::string_view("delta-upload"),
 				std::string_view("select-lod")
 			};
-			static constexpr std::array shadowKinds{std::string_view("shadow")};
+			static constexpr std::array shadowKinds{
+				std::string_view("shadow"),
+				std::string_view("rain-exposure"),
+				std::string_view("surface-wetness")
+			};
 			static constexpr std::array mirrorKinds{
 				std::string_view("mirror-capture"), std::string_view("mirror-overlay")
-			};
-			static constexpr std::array portalKinds{
-				std::string_view("portal-capture"),
-				std::string_view("portal-tonemap"),
-				std::string_view("portal-overlay")
 			};
 			static constexpr std::array surfaceKinds{std::string_view("surface-capture")};
 			static constexpr std::array authoredKinds{
@@ -474,6 +471,7 @@ namespace engine::render {
 				std::string_view("weather-reconstruct"),
 				std::string_view("sky"),
 				std::string_view("fog"),
+				std::string_view("wormholes"),
 				std::string_view("shader-lenses"),
 				std::string_view("bloom"),
 				std::string_view("dof"),
@@ -498,7 +496,6 @@ namespace engine::render {
 				if (KindIn(node->Kind, uploadKinds)) families |= RetainedUpload;
 				if (KindIn(node->Kind, shadowKinds)) families |= RetainedShadow;
 				if (KindIn(node->Kind, mirrorKinds)) families |= RetainedMirror;
-				if (KindIn(node->Kind, portalKinds)) families |= RetainedPortal;
 				if (KindIn(node->Kind, surfaceKinds)) families |= RetainedSurface;
 				if (KindIn(node->Kind, authoredKinds)) families |= RetainedAuthored;
 				if (KindIn(node->Kind, shadingKinds)) families |= RetainedShading;

@@ -146,6 +146,14 @@ namespace engine::script {
 						aggregate.Indices.push_back(offset + vertex);
 					}
 				}
+				// The identity table is matched by Id on the next publication.
+				std::vector<std::string_view> ids;
+				ids.reserve(row.Region.Objects.size());
+				for (const auto &object : row.Region.Objects)
+					ids.push_back(object.Id);
+				std::sort(ids.begin(), ids.end());
+				if (std::adjacent_find(ids.begin(), ids.end()) != ids.end())
+					return Refuse(diagnostic, procedural::Status::InvalidInput, "scene.object_identity");
 				std::array<float, 3> minimum{}, maximum{};
 				if (!aggregate.Positions.empty()) {
 					minimum = {
@@ -186,6 +194,27 @@ namespace engine::script {
 			} catch (const std::bad_alloc &) {
 				return Refuse(diagnostic, procedural::Status::AllocationFailed, "scene.pack");
 			}
+		}
+
+		bool ShowsArtifact(
+			const ecs::Store &store, const ProceduralSceneTarget &target, const procedural::Digest &digest
+		) {
+			const auto *region = store.Get<ProceduralSceneRegion>(target.Mesh);
+			const auto *mesh = store.Get<scene::EditableMesh>(target.Mesh);
+			return region && mesh && region->ArtifactDigest != procedural::Digest{} &&
+				   region->ArtifactDigest == digest &&
+				   procedural_detail::SameScope(region->Scope, target.Scope) &&
+				   region->MeshRevision == mesh->Revision && target.MeshRevision == mesh->Revision;
+		}
+
+		StagedRegion UnchangedRegion(const ProceduralSceneTarget &target, const procedural::Digest &digest) {
+			StagedRegion row;
+			row.Mesh.Instance = target.Mesh;
+			row.Mesh.ExpectedRevision = target.MeshRevision;
+			row.Region.Scope = target.Scope;
+			row.Region.ArtifactDigest = digest;
+			row.Unchanged = true;
+			return row;
 		}
 
 		bool PackRegionGeometry(
@@ -268,6 +297,12 @@ namespace engine::script {
 					row.Mesh.ExpectedRevision != target.MeshRevision ||
 					!SameScope(row.Region.Scope, target.Scope))
 					return Refuse(diagnostic, procedural::Status::StaleArtifact, "scene.commit_target");
+				const auto *shown = store.Get<ProceduralSceneRegion>(target.Mesh);
+				if (shown && shown->ArtifactDigest != procedural::Digest{} &&
+					!SameScope(shown->Scope, target.Scope))
+					return Refuse(diagnostic, procedural::Status::InvalidInput, "scene.region_owner");
+				if (row.Unchanged && !ShowsArtifact(store, target, row.Region.ArtifactDigest))
+					return Refuse(diagnostic, procedural::Status::StaleArtifact, "scene.commit_unchanged");
 				for (size_t prior = 0; prior < index; ++prior)
 					if (target.Mesh == targets[prior].Mesh || target.Part == targets[prior].Part ||
 						SameScope(target.Scope, targets[prior].Scope))
@@ -279,13 +314,14 @@ namespace engine::script {
 				std::vector<scene::EditableMeshUpdate> updates;
 				updates.reserve(staged.size());
 				std::array<Destinations, ProceduralHostLimits::MaximumRetainedRequests> destinations{};
+				std::array<ProceduralObjectChanges, ProceduralHostLimits::MaximumRetainedRequests> changes{};
 				// Marker additions inherit Store::Set's structural exception guarantee.
 				// Finish every structural operation before retaining any component pointer.
 				for (const auto &target : targets)
 					if (!store.Has<ProceduralSceneRegion>(target.Mesh))
 						store.Set(target.Mesh, ProceduralSceneRegion{});
 				for (size_t index = 0; index < targets.size(); ++index) {
-					updates.push_back(std::move(staged[index].Mesh));
+					if (!staged[index].Unchanged) updates.push_back(std::move(staged[index].Mesh));
 					destinations[index] = {
 						store.GetMutable<scene::Transform>(targets[index].Part),
 						store.GetMutable<scene::PreviousTransform>(targets[index].Part),
@@ -295,11 +331,20 @@ namespace engine::script {
 						store.GetMutable<scene::Collider>(targets[index].Part)
 					};
 				}
+				for (size_t index = 0; index < targets.size(); ++index)
+					changes[index] = staged[index].Unchanged ? ProceduralObjectChanges{static_cast<uint32_t>(
+																   destinations[index].Region->Objects.size()
+															   )}
+															 : CompareProceduralObjects(
+																   destinations[index].Region->Objects,
+																   staged[index].Region.Objects
+															   );
 				auto *canonical = canonicalCandidate ? store.ResourceMutable<ProceduralPublished>() : nullptr;
 
 				// Scene obtains all mesh destinations before its first write and performs
 				// no structural operation, so the owner-local pointers above stay valid.
-				const auto committed = scene::CommitEditableMeshBatch(store, updates);
+				const auto committed = updates.empty() ? scene::EditableMeshCommit::Unchanged
+													   : scene::CommitEditableMeshBatch(store, updates);
 				if (committed != scene::EditableMeshCommit::Applied &&
 					committed != scene::EditableMeshCommit::Unchanged)
 					return Refuse(diagnostic, procedural::Status::StaleArtifact, "scene.commit");
@@ -312,12 +357,16 @@ namespace engine::script {
 					auto &row = staged[index];
 					destination.Visual->Fitted = targets[index].Content;
 					destination.Collider->Mask = spatial::LayerMask::None();
+					destination.Region->Changes = changes[index];
+					if (row.Unchanged) continue;
 					destination.Frame->Frame = row.Frame;
 					destination.Previous->Frame = row.Frame;
 					destination.Bounds->HalfExtent = row.HalfExtent;
 					destination.Region->Scope = row.Region.Scope;
 					destination.Region->ArtifactDigest = row.Region.ArtifactDigest;
 					destination.Region->Objects.swap(row.Region.Objects);
+					destination.Region->MeshRevision =
+						store.Get<scene::EditableMesh>(targets[index].Mesh)->Revision;
 				}
 				static_assert(std::is_nothrow_swappable_v<decltype(canonicalCandidate->Regions)>);
 				if (canonical) canonical->Regions.swap(canonicalCandidate->Regions);
@@ -367,6 +416,10 @@ namespace engine::script {
 					if (publication == candidate.Regions.end() ||
 						Hash(publication->ArtifactBytes) != publication->ArtifactDigest)
 						return Refuse(diagnostic, procedural::Status::InvalidInput, "scene.artifact");
+					if (ShowsArtifact(store, target, publication->ArtifactDigest)) {
+						staged.push_back(UnchangedRegion(target, publication->ArtifactDigest));
+						continue;
+					}
 					if (stagingBytes > MAXIMUM_STAGING_BYTES - MAXIMUM_REGION_STAGING)
 						return Refuse(diagnostic, procedural::Status::LimitExceeded, "scene.staging");
 					procedural::RegionResult result;
@@ -399,6 +452,41 @@ namespace engine::script {
 			}
 		}
 	} // namespace procedural_scene_detail
+
+	ProceduralObjectChanges CompareProceduralObjects(
+		std::span<const ProceduralObjectRange> previous, std::span<const ProceduralObjectRange> next
+	) {
+		const auto byId = [](std::span<const ProceduralObjectRange> table) {
+			std::vector<const ProceduralObjectRange *> sorted;
+			sorted.reserve(table.size());
+			for (const auto &object : table)
+				sorted.push_back(&object);
+			std::sort(sorted.begin(), sorted.end(), [](const auto *left, const auto *right) {
+				return left->Id < right->Id;
+			});
+			return sorted;
+		};
+		const auto before = byId(previous), after = byId(next);
+		ProceduralObjectChanges changes;
+		size_t left = 0, right = 0;
+		while (left < before.size() || right < after.size()) {
+			if (right == after.size() || (left < before.size() && before[left]->Id < after[right]->Id)) {
+				++changes.Removed;
+				++left;
+			} else if (left == before.size() || after[right]->Id < before[left]->Id) {
+				++changes.Added;
+				++right;
+			} else {
+				const auto &old = *before[left++];
+				const auto &now = *after[right++];
+				const bool same = old.Kind == now.Kind && old.Material == now.Material &&
+								  old.Variant == now.Variant && old.IndexCount == now.IndexCount;
+				++(same ? changes.Kept : changes.Changed);
+			}
+		}
+		return changes;
+	}
+
 	void RegisterProceduralSceneComponents() {
 		ecs::Components::Register<ProceduralSceneRegion>(
 			"script.ProceduralSceneRegion",

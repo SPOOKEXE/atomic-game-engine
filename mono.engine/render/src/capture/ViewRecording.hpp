@@ -49,6 +49,7 @@
 
 namespace engine::render {
 	struct WeatherShadowLightingUniforms;
+	struct AtlasQuadrant;
 
 	// One prepared view, exactly as `Renderer::Render` handed it over.
 	//
@@ -74,7 +75,6 @@ namespace engine::render {
 		std::span<const SceneLight> Lights;
 		std::span<const scene::DrawInstance> Foreign;
 		std::span<const core::CFrame> ForeignJointFrames;
-		std::span<const PortalView> Portals;
 		bool Present = false;
 		core::Name Pipeline;
 		uint64_t World = 0;
@@ -201,16 +201,19 @@ namespace engine::render {
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
 
-		// The camera every projection in this frame is built from, with the
-		// portal near plane already applied.
-		// arch-waiver ecs-copy: the camera this recording was built from, with the
-		// portal near plane already applied - so it is not the world's camera any
-		// more, and a projection built from the world's would be a different one.
+		// The camera every projection in this frame is built from.
+		// arch-waiver ecs-copy: the camera this recording was built from, held so
+		// every pass in the frame projects with the same copy.
 		scene::Camera DrawCamera;
-		float NearestPane = 0.0f;
 		scene::CameraMatrices Matrices;
 		scene::CameraMatrices BehaviourMatrices;
+		// The directional shadow fit. In a large world it is the near cascade,
+		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};
+		// The whole-world far cascade, drawn into the beam atlas and read beyond
+		// the near map's edge. Only meaningful while `SunCascade` is set.
+		glm::mat4 FarLightViewProjection{1.0f};
+		bool SunCascade = false;
 		core::AABB SceneBounds;
 		core::AABB DirectionalShadowBounds;
 
@@ -223,6 +226,10 @@ namespace engine::render {
 		scene::ScenePlan Plan;
 		uint32_t OwnCount = 0;
 		uint32_t SceneCount = 0;
+		// Whether any scene row, own or foreign, draws a skin or authored LOD.
+		static constexpr uint8_t SCENE_ROWS_SKINNED = 1;
+		static constexpr uint8_t SCENE_ROWS_AUTHORED_LOD = 2;
+		uint8_t SceneRowFlags = 0;
 		size_t SceneOpaque = 0;
 		uint32_t SceneTransparent = 0;
 		uint32_t SceneReflected = 0;
@@ -269,10 +276,14 @@ namespace engine::render {
 		core::Vector3 SceneEye;
 		double FrameSeconds = 0.0;
 
-		// The holes, by slot, claimed before the surfaces are.
-		const PortalView *PortalOf[scene::MAX_SURFACES] = {};
-		bool HavePortals = false;
-		uint32_t PortalLevels = 0;
+		// How many levels the shared capture tree may descend this frame.
+		uint32_t CaptureLevels = 0;
+
+		// Whether this frame's shared root captures draw into atlas cells,
+		// several to a render pass. Off while anything a capture draws needs its own
+		// pass or a target origin at zero: weather, ribbons, particles or a
+		// world-space interface. See `RecordNodeSurfaceCapture`.
+		bool AtlasCaptures = false;
 
 		// The panes, by slot, for the levels below the first.
 		scene::SurfacePane Panes[scene::MAX_SURFACES];
@@ -295,6 +306,7 @@ namespace engine::render {
 		LightUniforms SceneLights;
 		std::array<core::Name, MAX_SCENE_LIGHTS> SceneLightIds{};
 		std::array<bool, MAX_SCENE_LIGHTS> SceneLightShadows{};
+		std::array<float, MAX_SCENE_LIGHTS> SceneLightShadowNear{};
 		std::array<core::Name, 4> LocalLightCaptureIds{};
 		std::array<bool, 4> LocalLightCaptureMatched{};
 		std::array<bool, 4> LocalLightShadowCaptureAvailable{};
@@ -408,6 +420,9 @@ namespace engine::render {
 			const PbrUniforms *captureUniforms = nullptr,
 			const scene::WorldLighting *captureLighting = nullptr
 		);
+		// Whether `RecordCaptureWeather` would draw anything under `lighting`.
+		static bool CaptureWeatherVisible(const scene::WorldLighting &lighting);
+
 		// Applies the accepted world field to a completed local capture before its
 		// parent samples it. Captures use their own depth and no temporal history.
 		bool RecordCaptureWeather(
@@ -527,6 +542,9 @@ namespace engine::render {
 		// @param clearColour Overrides the fog clear. The seam light captures
 		//                    clear to the world's ambient - the lit void.
 		// @param storeDepth Retains local capture depth for subsequent weather sampling.
+		// @param loadColour  Keeps the colour target's texels instead of
+		//                    clearing it, for an atlas page whose other cells
+		//                    hold pictures still in use.
 		// @return The open pass.
 		SDL_GPURenderPass *OpenScenePass(
 			SDL_GPUTexture *colour,
@@ -536,10 +554,17 @@ namespace engine::render {
 			const LightUniforms &passLights,
 			const SDL_FColor *clearColour = nullptr,
 			WorldColourTarget target = WorldColourTarget::Display,
-			bool storeDepth = false
+			bool storeDepth = false,
+			bool loadColour = false
 		);
 
-		// Draws the requested editor grid after opaque depth, using this capture's camera and clip.
+		// The state `OpenScenePass` primes a pass with, again: what a capture
+		// sharing an atlas page pass needs before it draws, since the capture
+		// before it left its own pipeline and uniforms bound.
+		void
+		PrimeScenePass(SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target);
+
+		// Draws the requested editor grid over the opaque world, using this capture's camera and clip.
 		void DrawGroundGrid(
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
@@ -558,12 +583,7 @@ namespace engine::render {
 		// @param pass          The open pass.
 		// @param plainLighting Its per-draw lighting.
 		// @param filter        The tag filter this view draws through.
-		void DrawWorldInto(
-			SDL_GPURenderPass *pass,
-			const LightingUniforms &plainLighting,
-			uint32_t filter,
-			bool omitCharacters = false
-		);
+		void DrawWorldInto(SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter);
 
 		// The blended tail, minus the panes in it.
 		//
@@ -580,8 +600,7 @@ namespace engine::render {
 			const LightingUniforms &plainLighting,
 			uint32_t filter,
 			bool panesFollow,
-			WorldColourTarget target = WorldColourTarget::Display,
-			bool omitCharacters = false
+			WorldColourTarget target = WorldColourTarget::Display
 		);
 
 		// One fullscreen triangle into a colour target, named as a graph node.
@@ -615,6 +634,22 @@ namespace engine::render {
 		bool UploadCloudDensity();
 
 		static void RegisterWeatherShadowNodes(ContextNodeTable<ViewRecording> &frameNodes);
+		// `rain-exposure` and `surface-wetness`; see `nodes/RainNodes.cpp`.
+		static void RegisterRainNodes(ContextNodeTable<ViewRecording> &frameNodes);
+		bool RecordNodeRainExposure(const graph::RunContext &context);
+		bool RecordNodeSurfaceWetness(const graph::RunContext &context);
+		// Screen-space reflections over the lit image, when the world asks for
+		// them; run by deferred lighting before the passes scripts add.
+		bool RecordScreenSpaceReflections(core::Name name);
+		// The view's highlights over the transparent pass's finished image:
+		// a mask of the covered rows, then their fill and outline composited
+		// into `target`. Run by the transparent node after its last draw; see
+		// `nodes/HighlightNodes.cpp`.
+		//
+		// @param target The transparent node's output.
+		// @param depth  The scene depth the transparent pass tested against.
+		// @return False when a GPU pass could not open.
+		bool RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth);
 
 		// The renderer-owned texture a named resource role resolves to.
 		//
@@ -723,17 +758,33 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		bool RecordLocalLightShadow(const glm::mat4 &viewProjection);
+		// Clears `target` and draws every shadow caster into it with
+		// `viewProjection`, confined to `region` when one is given.
+		// @param clear Clears the whole target first; later tiles of one atlas load it.
+		bool RecordCasterDepth(
+			SDL_GPUTexture *target,
+			const glm::mat4 &viewProjection,
+			const AtlasQuadrant *region = nullptr,
+			bool clear = true,
+			SDL_GPUGraphicsPipeline *pipeline = nullptr
+		);
+
+		// Renders every shadow-casting local light's faces into the local shadow
+		// atlas that fog and particles read, and fills `LocalShadows`.
+		bool RecordLocalShadowAtlas();
+
+		// Records the atlas once per view, from the first graphics node that
+		// needs it, after `delta-upload` has landed this frame's instances. A
+		// failure leaves the atlas disabled rather than failing the node.
+		void EnsureLocalShadowAtlas();
+		bool LocalShadowAtlasRecorded = false;
 
 		// `mirror-capture` and `mirror-overlay`: what a pane shows, and the
 		// panes composited back over the frame.
 		static void RegisterMirrorNodes(ContextNodeTable<ViewRecording> &nodes);
 
-		// `portal-capture`, `portal-tonemap` and `portal-overlay`: the
-		// recursion through a hole, its display copy, and the mouths drawn over
-		// the frame.
-		static void RegisterPortalNodes(ContextNodeTable<ViewRecording> &nodes);
+		// `surface-capture`: the shared mirror capture tree.
 		static void RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes);
-		bool CaptureSeamLights(WorldColourTarget colour);
 
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
@@ -741,6 +792,8 @@ namespace engine::render {
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
 		// `sky`, `dof`, `god-rays`, `bloom` and `tonemap`: the screen-space chain over the material head.
 		static void RegisterShadingNodes(ContextNodeTable<ViewRecording> &nodes);
+		// The `wormholes` node, in `nodes/WormholeNodes.cpp`.
+		static void RegisterWormholeNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `raster` and `dispatch`: the two nodes a pipeline document can author
 		// a shader into.
@@ -787,12 +840,8 @@ namespace engine::render {
 		bool RecordNodeOverlay(const graph::RunContext &context);
 		bool RecordNodePresent(const graph::RunContext &context);
 		bool RecordNodeViewer(const graph::RunContext &context);
-		bool RecordNodeShadowCapture(const graph::RunContext &context);
 		bool RecordNodeCapture(const graph::RunContext &context);
 		bool RecordNodeOutputImage(const graph::RunContext &context);
-		bool RecordNodePortalCapture(const graph::RunContext &context);
-		bool RecordNodePortalTonemap(const graph::RunContext &context);
-		bool RecordNodePortalOverlay(const graph::RunContext &context);
 		bool RecordNodeAmbientComposition(const graph::RunContext &context);
 		bool RecordNodeColourCompose(const graph::RunContext &context);
 		bool RecordNodeDepthCompose(const graph::RunContext &context);
@@ -816,6 +865,7 @@ namespace engine::render {
 		bool RecordNodeSky(const graph::RunContext &context);
 		bool RecordNodeFog(const graph::RunContext &context);
 		bool RecordNodeShaderLenses(const graph::RunContext &context);
+		bool RecordNodeWormholes(const graph::RunContext &context);
 		bool RecordNodeBloom(const graph::RunContext &context);
 		bool RecordNodeDof(const graph::RunContext &context);
 		bool RecordNodeGodRays(const graph::RunContext &context);

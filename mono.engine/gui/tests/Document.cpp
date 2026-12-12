@@ -213,87 +213,91 @@ TEST_CASE("a GUI document retains supported modifier classes and their tree plac
 	CHECK_FALSE(ValidateDocument(rootModifier, report));
 }
 
-TEST_CASE("validation rejects invalid data before a caller can mutate a store", "[gui][document]") {
-	UiDocument document;
-	document.Roots.push_back(Node("one", "Frame", "First"));
-	document.Roots.push_back(Node("two", "TextLabel", "Second"));
-	DocumentProperty invalid;
-	invalid.Name = "TextSize";
-	invalid.Type = ecs::PropertyType::Float;
-	invalid.Value.Type = ecs::PropertyType::Float;
-	invalid.Value.Float = std::numeric_limits<float>::quiet_NaN();
-	document.Roots[1].Properties.push_back(invalid);
-	DocumentReport report;
-	CHECK_FALSE(ValidateDocument(document, report));
-	CHECK_FALSE(report.Ok());
-}
-
-TEST_CASE("document validation rejects unknown classes bad references and hostile sizes", "[gui][document]") {
-	UiDocument document;
-	document.Roots.push_back(Node("one", "NoSuchGui", "Bad"));
-	DocumentReport report;
-	CHECK_FALSE(ValidateDocument(document, report));
-
-	document.Roots.front().Class = "Frame";
-	DocumentProperty reference;
-	reference.Name = "NextSelectionDown";
-	reference.Type = ecs::PropertyType::Reference;
-	reference.Value.Type = ecs::PropertyType::Reference;
-	reference.Reference = "missing";
-	document.Roots.front().Properties.push_back(reference);
-	CHECK_FALSE(ValidateDocument(document, report));
-
-	document.Roots.front().Properties.clear();
-	DocumentLimits limits;
-	limits.MaximumStringBytes = 2;
-	CHECK_FALSE(ValidateDocument(document, report, limits));
-
-	document.Roots.front().Name = "\xC3";
-	CHECK_FALSE(ValidateDocument(document, report));
-}
-
-TEST_CASE("document validation stops at deep and wide hostile subtrees", "[gui][document]") {
-	UiDocument deep;
-	deep.Roots.push_back(Node("root", "Frame", "Root"));
-	DocumentNode *leaf = &deep.Roots.front();
-	for (uint32_t index = 0; index < DocumentLimits::HARD_MAXIMUM_DEPTH; index++) {
-		leaf->Children.push_back(Node("deep" + std::to_string(index), "Frame", "Node"));
-		leaf = &leaf->Children.back();
+TEST_CASE(
+	"document validation refuses bad, hostile, deep and wide input before any mutation", "[gui][document]"
+) {
+	SECTION("validation rejects invalid data before a caller can mutate a store") {
+		UiDocument document;
+		document.Roots.push_back(Node("one", "Frame", "First"));
+		document.Roots.push_back(Node("two", "TextLabel", "Second"));
+		DocumentProperty invalid;
+		invalid.Name = "TextSize";
+		invalid.Type = ecs::PropertyType::Float;
+		invalid.Value.Type = ecs::PropertyType::Float;
+		invalid.Value.Float = std::numeric_limits<float>::quiet_NaN();
+		document.Roots[1].Properties.push_back(invalid);
+		DocumentReport report;
+		CHECK_FALSE(ValidateDocument(document, report));
+		CHECK_FALSE(report.Ok());
 	}
-	DocumentReport report;
-	CHECK_FALSE(ValidateDocument(deep, report));
-	CHECK(report.Issues.size() == 1);
-	CHECK(report.Issues.front().Message == "hierarchy depth limit exceeded");
 
-	UiDocument wide;
-	wide.Roots.push_back(Node("root", "Frame", "Root"));
-	for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_CHILDREN; index++) {
-		wide.Roots.front().Children.push_back(Node("wide" + std::to_string(index), "Frame", "Node"));
-	}
-	CHECK_FALSE(ValidateDocument(wide, report));
-	CHECK(report.Issues.size() == 1);
-	CHECK(report.Issues.front().Message == "child limit exceeded");
-}
+	SECTION("document validation rejects unknown classes bad references and hostile sizes") {
+		UiDocument document;
+		document.Roots.push_back(Node("one", "NoSuchGui", "Bad"));
+		DocumentReport report;
+		CHECK_FALSE(ValidateDocument(document, report));
 
-TEST_CASE("document reports are bounded and export refuses a wide GUI subtree", "[gui][document]") {
-	UiDocument invalid;
-	for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_ISSUES; index++) {
-		invalid.Roots.push_back(Node("invalid" + std::to_string(index), "NoSuchGui", "Bad"));
-	}
-	DocumentReport report;
-	CHECK_FALSE(ValidateDocument(invalid, report));
-	CHECK(report.Truncated);
-	CHECK(report.Issues.size() == DocumentLimits::HARD_MAXIMUM_ISSUES);
+		document.Roots.front().Class = "Frame";
+		DocumentProperty reference;
+		reference.Name = "NextSelectionDown";
+		reference.Type = ecs::PropertyType::Reference;
+		reference.Value.Type = ecs::PropertyType::Reference;
+		reference.Reference = "missing";
+		document.Roots.front().Properties.push_back(reference);
+		CHECK_FALSE(ValidateDocument(document, report));
 
-	ecs::Store store("gui_document.export_wide");
-	RegisterGuiClasses();
-	const ecs::Entity root = store.CreateInstance(GuiClass("Frame"), "Root");
-	for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_CHILDREN; index++) {
-		store.SetParent(store.CreateInstance(GuiClass("TextLabel"), "Child"), root);
+		document.Roots.front().Properties.clear();
+		DocumentLimits limits;
+		limits.MaximumStringBytes = 2;
+		CHECK_FALSE(ValidateDocument(document, report, limits));
+
+		document.Roots.front().Name = "\xC3";
+		CHECK_FALSE(ValidateDocument(document, report));
 	}
-	UiDocument exported;
-	CHECK_FALSE(ExportDocument(store, root, exported, report));
-	CHECK(exported.Roots.empty());
+
+	SECTION("document validation stops at deep and wide hostile subtrees") {
+		UiDocument deep;
+		deep.Roots.push_back(Node("root", "Frame", "Root"));
+		DocumentNode *leaf = &deep.Roots.front();
+		for (uint32_t index = 0; index < DocumentLimits::HARD_MAXIMUM_DEPTH; index++) {
+			leaf->Children.push_back(Node("deep" + std::to_string(index), "Frame", "Node"));
+			leaf = &leaf->Children.back();
+		}
+		DocumentReport report;
+		CHECK_FALSE(ValidateDocument(deep, report));
+		CHECK(report.Issues.size() == 1);
+		CHECK(report.Issues.front().Message == "hierarchy depth limit exceeded");
+
+		UiDocument wide;
+		wide.Roots.push_back(Node("root", "Frame", "Root"));
+		for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_CHILDREN; index++) {
+			wide.Roots.front().Children.push_back(Node("wide" + std::to_string(index), "Frame", "Node"));
+		}
+		CHECK_FALSE(ValidateDocument(wide, report));
+		CHECK(report.Issues.size() == 1);
+		CHECK(report.Issues.front().Message == "child limit exceeded");
+	}
+
+	SECTION("document reports are bounded and export refuses a wide GUI subtree") {
+		UiDocument invalid;
+		for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_ISSUES; index++) {
+			invalid.Roots.push_back(Node("invalid" + std::to_string(index), "NoSuchGui", "Bad"));
+		}
+		DocumentReport report;
+		CHECK_FALSE(ValidateDocument(invalid, report));
+		CHECK(report.Truncated);
+		CHECK(report.Issues.size() == DocumentLimits::HARD_MAXIMUM_ISSUES);
+
+		ecs::Store store("gui_document.export_wide");
+		RegisterGuiClasses();
+		const ecs::Entity root = store.CreateInstance(GuiClass("Frame"), "Root");
+		for (uint32_t index = 0; index <= DocumentLimits::HARD_MAXIMUM_CHILDREN; index++) {
+			store.SetParent(store.CreateInstance(GuiClass("TextLabel"), "Child"), root);
+		}
+		UiDocument exported;
+		CHECK_FALSE(ExportDocument(store, root, exported, report));
+		CHECK(exported.Roots.empty());
+	}
 }
 
 TEST_CASE("a GUI document preserves visual property provenance", "[gui][document]") {
@@ -379,36 +383,126 @@ TEST_CASE("a GUI document retains an external collector theme", "[gui][document]
 	CHECK(importedTheme->Tokens.Find(core::Name("TextColor3"))->Color.B == 0.8f);
 }
 
-TEST_CASE("a GUI document binary codec is canonical and imports through its decode seam", "[gui][document]") {
-	ecs::Store source("gui_document.binary_source");
-	RegisterGuiClasses();
-	const ecs::Entity frame = source.CreateInstance(GuiClass("Frame"), "Panel");
-	const ecs::Entity label = source.CreateInstance(GuiClass("TextLabel"), "Title");
-	source.SetParent(label, frame);
-	Label text;
-	text.Text = "Hello binary";
-	source.Set(label, text);
+TEST_CASE(
+	"the GUI document binary codec is canonical and applies its limits before publishing", "[gui][document]"
+) {
+	SECTION("a GUI document binary codec is canonical and imports through its decode seam") {
+		ecs::Store source("gui_document.binary_source");
+		RegisterGuiClasses();
+		const ecs::Entity frame = source.CreateInstance(GuiClass("Frame"), "Panel");
+		const ecs::Entity label = source.CreateInstance(GuiClass("TextLabel"), "Title");
+		source.SetParent(label, frame);
+		Label text;
+		text.Text = "Hello binary";
+		source.Set(label, text);
 
-	UiDocument document;
-	DocumentReport report;
-	REQUIRE(ExportDocument(source, frame, document, report));
-	core::ByteWriter first;
-	REQUIRE(EncodeDocument(document, first, report));
+		UiDocument document;
+		DocumentReport report;
+		REQUIRE(ExportDocument(source, frame, document, report));
+		core::ByteWriter first;
+		REQUIRE(EncodeDocument(document, first, report));
 
-	core::ByteReader reader(first.Bytes());
-	UiDocument decoded;
-	REQUIRE(DecodeDocument(reader, decoded, report));
-	core::ByteWriter second;
-	REQUIRE(EncodeDocument(decoded, second, report));
-	CHECK(first.Bytes().size() == second.Bytes().size());
-	CHECK(std::equal(first.Bytes().begin(), first.Bytes().end(), second.Bytes().begin()));
+		core::ByteReader reader(first.Bytes());
+		UiDocument decoded;
+		REQUIRE(DecodeDocument(reader, decoded, report));
+		core::ByteWriter second;
+		REQUIRE(EncodeDocument(decoded, second, report));
+		CHECK(first.Bytes().size() == second.Bytes().size());
+		CHECK(std::equal(first.Bytes().begin(), first.Bytes().end(), second.Bytes().begin()));
 
-	ecs::Store destination("gui_document.binary_destination");
-	std::vector<ecs::Entity> roots;
-	core::ByteReader importReader(first.Bytes());
-	REQUIRE(DecodeAndImportDocument(destination, importReader, roots, report));
-	REQUIRE(roots.size() == 1);
-	CHECK(destination.InstanceNameOf(roots.front()).Text() == "Panel");
+		ecs::Store destination("gui_document.binary_destination");
+		std::vector<ecs::Entity> roots;
+		core::ByteReader importReader(first.Bytes());
+		REQUIRE(DecodeAndImportDocument(destination, importReader, roots, report));
+		REQUIRE(roots.size() == 1);
+		CHECK(destination.InstanceNameOf(roots.front()).Text() == "Panel");
+	}
+
+	SECTION("a GUI document binary codec rejects malformed bounded input without publishing output") {
+		UiDocument valid;
+		valid.Roots.push_back(Node("root", "Frame", "Root"));
+		DocumentReport report;
+		core::ByteWriter encoded;
+		REQUIRE(EncodeDocument(valid, encoded, report));
+
+		std::vector<std::byte> trailing(encoded.Bytes().begin(), encoded.Bytes().end());
+		trailing.push_back(std::byte{0});
+		UiDocument unchanged;
+		unchanged.Roots.push_back(Node("keep", "Frame", "Keep"));
+		core::ByteReader trailingReader(trailing);
+		CHECK_FALSE(DecodeDocument(trailingReader, unchanged, report));
+		CHECK(unchanged.Roots.front().Id == "keep");
+
+		core::ByteWriter hostile;
+		hostile.WriteUInt64(0x5549'444F'4355'4D45ull);
+		hostile.WriteUInt32(UI_DOCUMENT_VERSION);
+		hostile.WriteUInt32(0);
+		hostile.WriteUInt32(1);
+		hostile.WriteString("root");
+		hostile.WriteString("Frame");
+		hostile.WriteString("Root");
+		hostile.WriteUInt32(1);
+		hostile.WriteString("TextSize");
+		hostile.WriteUInt8(static_cast<uint8_t>(ecs::PropertyType::NumberSequence));
+		hostile.WriteUInt32(core::SEQUENCE_CAPACITY + 1);
+		core::ByteReader hostileReader(hostile.Bytes());
+		CHECK_FALSE(DecodeDocument(hostileReader, unchanged, report));
+		CHECK(hostileReader.Failed());
+		CHECK(unchanged.Roots.front().Id == "keep");
+
+		ecs::Store destination("gui_document.binary_failure_destination");
+		std::vector<ecs::Entity> roots{ecs::Entity{91}};
+		core::ByteReader failedImport(hostile.Bytes());
+		CHECK_FALSE(DecodeAndImportDocument(destination, failedImport, roots, report));
+		CHECK(roots == std::vector<ecs::Entity>{ecs::Entity{91}});
+	}
+
+	SECTION("a GUI document decoder applies binary limits before replacing its destination") {
+		UiDocument encoded;
+		encoded.Roots.push_back(Node("one", "Frame", "One"));
+		encoded.Roots.push_back(Node("two", "Frame", "Two"));
+		DocumentReport report;
+		core::ByteWriter writer;
+		REQUIRE(EncodeDocument(encoded, writer, report));
+
+		UiDocument unchanged;
+		unchanged.Roots.push_back(Node("keep", "Frame", "Keep"));
+		DocumentLimits countLimit;
+		countLimit.MaximumNodes = 1;
+		core::ByteReader countReader(writer.Bytes());
+		CHECK_FALSE(DecodeDocument(countReader, unchanged, report, countLimit));
+		CHECK(countReader.Failed());
+		REQUIRE(unchanged.Roots.size() == 1);
+		CHECK(unchanged.Roots.front().Id == "keep");
+
+		UiDocument nested;
+		nested.Roots.push_back(Node("root", "Frame", "Root"));
+		nested.Roots.front().Children.push_back(Node("child", "Frame", "Child"));
+		core::ByteWriter nestedWriter;
+		REQUIRE(EncodeDocument(nested, nestedWriter, report));
+		DocumentLimits depthLimit;
+		depthLimit.MaximumDepth = 1;
+		core::ByteReader depthReader(nestedWriter.Bytes());
+		CHECK_FALSE(DecodeDocument(depthReader, unchanged, report, depthLimit));
+		CHECK(depthReader.Failed());
+		CHECK(unchanged.Roots.front().Id == "keep");
+
+		core::ByteWriter invalidUtf8;
+		invalidUtf8.WriteUInt64(0x5549'444F'4355'4D45ull);
+		invalidUtf8.WriteUInt32(UI_DOCUMENT_VERSION);
+		invalidUtf8.WriteUInt32(0);
+		invalidUtf8.WriteUInt32(1);
+		invalidUtf8.WriteString("\xC3");
+		invalidUtf8.WriteString("Frame");
+		invalidUtf8.WriteString("Root");
+		invalidUtf8.WriteUInt32(0);
+		invalidUtf8.WriteUInt32(0);
+		invalidUtf8.WriteUInt32(0);
+		invalidUtf8.WriteUInt32(0);
+		core::ByteReader utf8Reader(invalidUtf8.Bytes());
+		CHECK_FALSE(DecodeDocument(utf8Reader, unchanged, report));
+		CHECK(unchanged.Roots.front().Id == "keep");
+	}
 }
 
 TEST_CASE("a GUI document round-trips authored component state outside properties", "[gui][document]") {
@@ -477,94 +571,4 @@ TEST_CASE("a GUI document round-trips authored component state outside propertie
 	CHECK(importedCollection->Page.First == 1);
 	CHECK(importedCollection->Page.Records.front().Key == "two");
 	CHECK(importedCollection->Overscan == 5);
-}
-
-TEST_CASE(
-	"a GUI document binary codec rejects malformed bounded input without publishing output", "[gui][document]"
-) {
-	UiDocument valid;
-	valid.Roots.push_back(Node("root", "Frame", "Root"));
-	DocumentReport report;
-	core::ByteWriter encoded;
-	REQUIRE(EncodeDocument(valid, encoded, report));
-
-	std::vector<std::byte> trailing(encoded.Bytes().begin(), encoded.Bytes().end());
-	trailing.push_back(std::byte{0});
-	UiDocument unchanged;
-	unchanged.Roots.push_back(Node("keep", "Frame", "Keep"));
-	core::ByteReader trailingReader(trailing);
-	CHECK_FALSE(DecodeDocument(trailingReader, unchanged, report));
-	CHECK(unchanged.Roots.front().Id == "keep");
-
-	core::ByteWriter hostile;
-	hostile.WriteUInt64(0x5549'444F'4355'4D45ull);
-	hostile.WriteUInt32(UI_DOCUMENT_VERSION);
-	hostile.WriteUInt32(0);
-	hostile.WriteUInt32(1);
-	hostile.WriteString("root");
-	hostile.WriteString("Frame");
-	hostile.WriteString("Root");
-	hostile.WriteUInt32(1);
-	hostile.WriteString("TextSize");
-	hostile.WriteUInt8(static_cast<uint8_t>(ecs::PropertyType::NumberSequence));
-	hostile.WriteUInt32(core::SEQUENCE_CAPACITY + 1);
-	core::ByteReader hostileReader(hostile.Bytes());
-	CHECK_FALSE(DecodeDocument(hostileReader, unchanged, report));
-	CHECK(hostileReader.Failed());
-	CHECK(unchanged.Roots.front().Id == "keep");
-
-	ecs::Store destination("gui_document.binary_failure_destination");
-	std::vector<ecs::Entity> roots{ecs::Entity{91}};
-	core::ByteReader failedImport(hostile.Bytes());
-	CHECK_FALSE(DecodeAndImportDocument(destination, failedImport, roots, report));
-	CHECK(roots == std::vector<ecs::Entity>{ecs::Entity{91}});
-}
-
-TEST_CASE(
-	"a GUI document decoder applies binary limits before replacing its destination", "[gui][document]"
-) {
-	UiDocument encoded;
-	encoded.Roots.push_back(Node("one", "Frame", "One"));
-	encoded.Roots.push_back(Node("two", "Frame", "Two"));
-	DocumentReport report;
-	core::ByteWriter writer;
-	REQUIRE(EncodeDocument(encoded, writer, report));
-
-	UiDocument unchanged;
-	unchanged.Roots.push_back(Node("keep", "Frame", "Keep"));
-	DocumentLimits countLimit;
-	countLimit.MaximumNodes = 1;
-	core::ByteReader countReader(writer.Bytes());
-	CHECK_FALSE(DecodeDocument(countReader, unchanged, report, countLimit));
-	CHECK(countReader.Failed());
-	REQUIRE(unchanged.Roots.size() == 1);
-	CHECK(unchanged.Roots.front().Id == "keep");
-
-	UiDocument nested;
-	nested.Roots.push_back(Node("root", "Frame", "Root"));
-	nested.Roots.front().Children.push_back(Node("child", "Frame", "Child"));
-	core::ByteWriter nestedWriter;
-	REQUIRE(EncodeDocument(nested, nestedWriter, report));
-	DocumentLimits depthLimit;
-	depthLimit.MaximumDepth = 1;
-	core::ByteReader depthReader(nestedWriter.Bytes());
-	CHECK_FALSE(DecodeDocument(depthReader, unchanged, report, depthLimit));
-	CHECK(depthReader.Failed());
-	CHECK(unchanged.Roots.front().Id == "keep");
-
-	core::ByteWriter invalidUtf8;
-	invalidUtf8.WriteUInt64(0x5549'444F'4355'4D45ull);
-	invalidUtf8.WriteUInt32(UI_DOCUMENT_VERSION);
-	invalidUtf8.WriteUInt32(0);
-	invalidUtf8.WriteUInt32(1);
-	invalidUtf8.WriteString("\xC3");
-	invalidUtf8.WriteString("Frame");
-	invalidUtf8.WriteString("Root");
-	invalidUtf8.WriteUInt32(0);
-	invalidUtf8.WriteUInt32(0);
-	invalidUtf8.WriteUInt32(0);
-	invalidUtf8.WriteUInt32(0);
-	core::ByteReader utf8Reader(invalidUtf8.Bytes());
-	CHECK_FALSE(DecodeDocument(utf8Reader, unchanged, report));
-	CHECK(unchanged.Roots.front().Id == "keep");
 }

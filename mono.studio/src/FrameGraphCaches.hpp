@@ -58,7 +58,6 @@ namespace studio::frame_graph_detail {
 		PassFlag{"DepthOfFieldActive", &engine::render::PassActivity::DepthOfField},
 		PassFlag{"GodRaysActive", &engine::render::PassActivity::GodRays},
 		PassFlag{"BloomActive", &engine::render::PassActivity::Bloom},
-		PassFlag{"PortalOverlayActive", &engine::render::PassActivity::PortalOverlay},
 		PassFlag{"MirrorOverlayActive", &engine::render::PassActivity::MirrorOverlay},
 		PassFlag{"TransparentActive", &engine::render::PassActivity::Transparent},
 		PassFlag{"GridActive", &engine::render::PassActivity::Grid},

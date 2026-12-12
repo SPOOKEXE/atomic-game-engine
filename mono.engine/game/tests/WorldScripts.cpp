@@ -1,5 +1,6 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
@@ -118,14 +119,17 @@ game.GetService('RunService').Heartbeat.Connect(function(delta) {
 	};
 }
 
-TEST_CASE("restored world script startup preserves cadence", "[game][world-scripts][clock]") {
+TEST_CASE(
+	"script startup preserves, initialises or resets the script clock", "[game][world-scripts][clock]"
+) {
 	using namespace world_scripts_test;
+	const script::ScriptClock restored{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7};
+
+	// A restored world keeps its cadence, in both languages.
 	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
 		Fixture fixture;
 		fixture.AddScript(language, "Runner", StartupSource(language));
-		fixture.Store.SetResource(
-			script::ScriptClock{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7}
-		);
+		fixture.Store.SetResource(restored);
 		auto runtime = game::StartWorldScripts(
 			fixture.Store,
 			fixture.Scheduler,
@@ -144,39 +148,39 @@ TEST_CASE("restored world script startup preserves cadence", "[game][world-scrip
 		CHECK(clock->Accumulator == 0.0125);
 		CHECK(clock->ObservedTick == 7);
 	}
-}
 
-TEST_CASE("script startup initializes an absent restored clock", "[game][world-scripts][clock]") {
-	using namespace world_scripts_test;
-	Fixture fixture;
-	REQUIRE(fixture.Store.Resource<script::ScriptClock>() == nullptr);
-	auto runtime = game::StartWorldScripts(
-		fixture.Store,
-		fixture.Scheduler,
-		fixture.Limits,
-		fixture.Error,
-		nullptr,
-		30.0,
-		game::ScriptClockStart::Preserve
-	);
-	REQUIRE(runtime != nullptr);
-	const auto *clock = fixture.Store.Resource<script::ScriptClock>();
-	REQUIRE(clock != nullptr);
-	CHECK(clock->Rate == 30.0);
-	CHECK(clock->Accumulator == 0.0);
-}
+	// Preserving a clock that was never saved starts a fresh one.
+	{
+		Fixture fixture;
+		REQUIRE(fixture.Store.Resource<script::ScriptClock>() == nullptr);
+		auto runtime = game::StartWorldScripts(
+			fixture.Store,
+			fixture.Scheduler,
+			fixture.Limits,
+			fixture.Error,
+			nullptr,
+			30.0,
+			game::ScriptClockStart::Preserve
+		);
+		REQUIRE(runtime != nullptr);
+		const auto *clock = fixture.Store.Resource<script::ScriptClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->Rate == 30.0);
+		CHECK(clock->Accumulator == 0.0);
+	}
 
-TEST_CASE("ordinary script startup resets an existing clock", "[game][world-scripts][clock]") {
-	using namespace world_scripts_test;
-	Fixture fixture;
-	fixture.Store.SetResource(script::ScriptClock{.Rate = 30.0, .Accumulator = 0.0125, .ObservedTick = 7});
-	auto runtime = fixture.Start(60.0);
-	REQUIRE(runtime != nullptr);
-	const auto *clock = fixture.Store.Resource<script::ScriptClock>();
-	REQUIRE(clock != nullptr);
-	CHECK(clock->Rate == 60.0);
-	CHECK(clock->Accumulator == 0.0);
-	CHECK(clock->ObservedTick == std::numeric_limits<uint64_t>::max());
+	// An ordinary start resets whatever clock the world held.
+	{
+		Fixture fixture;
+		fixture.Store.SetResource(restored);
+		auto runtime = fixture.Start(60.0);
+		REQUIRE(runtime != nullptr);
+		const auto *clock = fixture.Store.Resource<script::ScriptClock>();
+		REQUIRE(clock != nullptr);
+		CHECK(clock->Rate == 60.0);
+		CHECK(clock->Accumulator == 0.0);
+		CHECK(clock->ObservedTick == std::numeric_limits<uint64_t>::max());
+	}
 }
 
 TEST_CASE(
@@ -195,7 +199,8 @@ TEST_CASE(
 			REQUIRE(runtime != nullptr);
 			REQUIRE(fixture.Error.empty());
 			CHECK(runtime->Which() == language);
-			CHECK(fixture.Scheduler.SystemCount() == 1);
+			// The heartbeat, and the character tier, step and animate beside it.
+			CHECK(fixture.Scheduler.SystemCount() == 4);
 			CHECK(fixture.Number("TopRuns") == 1);
 			ecs::AttributeValue selected;
 			REQUIRE(fixture.Attribute("StartedLanguage", selected));
@@ -344,4 +349,218 @@ TEST_CASE("an empty world starts the runtime its host names", "[game][world-scri
 	auto runtime = game::StartWorldScripts(fixture.Store, fixture.Scheduler, fixture.Limits, fixture.Error);
 	REQUIRE(runtime != nullptr);
 	CHECK(runtime->Which() == script::Language::JavaScript);
+}
+
+namespace world_scripts_test {
+	// Counts its starts and beats on a `<name>Log` folder in Workspace, so a
+	// test can tell whether a script is running and how many copies started.
+	// A folder of its own rather than Workspace's attributes, because a
+	// `LocalScript` may not write an authoritative row.
+	std::string_view CounterSource(script::Language language) {
+		return language == script::Language::Luau ? R"(
+local name = script.Name
+local log = workspace:FindFirstChild(name .. 'Log')
+if log == nil then
+    log = Instance.new('Folder')
+    log.Name = name .. 'Log'
+    log.Parent = workspace
+end
+log:SetAttribute('Starts', (log:GetAttribute('Starts') or 0) + 1)
+game:GetService('RunService').Heartbeat:Connect(function()
+    log:SetAttribute('Beats', (log:GetAttribute('Beats') or 0) + 1)
+end)
+task.spawn(function()
+    while true do
+        task.wait()
+        log:SetAttribute('Waits', (log:GetAttribute('Waits') or 0) + 1)
+    end
+end)
+)"
+												  : R"(
+const name = script.Name;
+let log = workspace.FindFirstChild(name + 'Log');
+if (log === null || log === undefined) {
+    log = Instance.new('Folder');
+    log.Name = name + 'Log';
+    log.Parent = workspace;
+}
+log.SetAttribute('Starts', (log.GetAttribute('Starts') || 0) + 1);
+game.GetService('RunService').Heartbeat.Connect(function() {
+    log.SetAttribute('Beats', (log.GetAttribute('Beats') || 0) + 1);
+});
+)";
+	}
+
+	// One counter `CounterSource` keeps for the scripts called `name`.
+	double CountOr(const Fixture &fixture, std::string_view name, std::string_view counter) {
+		const auto log = fixture.Store.FindFirstChild(fixture.Workspace, std::string(name) + "Log");
+		ecs::AttributeValue value;
+		if (log == ecs::NULL_ENTITY || !ecs::GetAttribute(fixture.Store, log, core::Name(counter), value))
+			return 0.0;
+		switch (value.Type) {
+		case ecs::PropertyType::Int32:
+			return value.Int32;
+		case ecs::PropertyType::Int64:
+			return static_cast<double>(value.Int64);
+		case ecs::PropertyType::Float:
+			return value.Float;
+		default:
+			return value.Double;
+		}
+	}
+}
+
+TEST_CASE("a server Script added while the game runs starts once on the authority", "[game][world-scripts]") {
+	using namespace world_scripts_test;
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		Fixture fixture;
+		fixture.Limits.EmptyLanguage = language;
+		const auto runtime = fixture.Start();
+		REQUIRE(runtime != nullptr);
+		fixture.Tick(2);
+
+		fixture.AddScript(language, "Late", CounterSource(language));
+		fixture.Tick(1);
+		INFO(runtime->LastError());
+		CHECK(CountOr(fixture, "Late", "Starts") == 1);
+		CHECK(CountOr(fixture, "Late", "Beats") == 1);
+		fixture.Tick(3);
+		CHECK(CountOr(fixture, "Late", "Starts") == 1);
+		CHECK(CountOr(fixture, "Late", "Beats") == 4);
+	}
+}
+
+TEST_CASE("every Script in a subtree cloned in at runtime starts once", "[game][world-scripts]") {
+	using namespace world_scripts_test;
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		Fixture fixture;
+		const auto kit = fixture.Store.CreateInstance(ecs::Classes::Find(core::Name("Folder")), "Kit");
+		REQUIRE(kit != ecs::NULL_ENTITY);
+		REQUIRE(fixture.Store.SetParent(kit, fixture.Workspace));
+		fixture.Store.SetParent(fixture.AddScript(language, "First", CounterSource(language)), kit);
+		fixture.Store.SetParent(fixture.AddScript(language, "Second", CounterSource(language)), kit);
+		const auto runtime = fixture.Start();
+		REQUIRE(runtime != nullptr);
+		CHECK(CountOr(fixture, "First", "Starts") == 1);
+
+		const auto copy = fixture.Store.CloneInstance(kit);
+		REQUIRE(copy != ecs::NULL_ENTITY);
+		REQUIRE(fixture.Store.SetParent(copy, fixture.Workspace));
+		fixture.Tick(1);
+		INFO(runtime->LastError());
+		CHECK(CountOr(fixture, "First", "Starts") == 2);
+		CHECK(CountOr(fixture, "Second", "Starts") == 2);
+		fixture.Tick(2);
+		CHECK(CountOr(fixture, "First", "Starts") == 2);
+		CHECK(CountOr(fixture, "Second", "Starts") == 2);
+		// Both copies of each beat on every tick.
+		CHECK(CountOr(fixture, "First", "Beats") == 6);
+	}
+}
+
+TEST_CASE("disabling a running Script stops it and enabling it starts it again", "[game][world-scripts]") {
+	using namespace world_scripts_test;
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		Fixture fixture;
+		const auto counter = fixture.AddScript(language, "Toggle", CounterSource(language));
+		const auto runtime = fixture.Start();
+		REQUIRE(runtime != nullptr);
+		fixture.Tick(2);
+		CHECK(CountOr(fixture, "Toggle", "Beats") == 2);
+		const double waits = CountOr(fixture, "Toggle", "Waits");
+		if (language == script::Language::Luau) CHECK(waits > 0);
+
+		fixture.Store.Set(counter, script::Disabled{});
+		fixture.Tick(3);
+		CHECK(CountOr(fixture, "Toggle", "Starts") == 1);
+		CHECK(CountOr(fixture, "Toggle", "Beats") == 2);
+		// A waiting thread is released with its connections.
+		CHECK(CountOr(fixture, "Toggle", "Waits") == waits);
+
+		fixture.Store.Remove<script::Disabled>(counter);
+		fixture.Tick(2);
+		INFO(runtime->LastError());
+		CHECK(CountOr(fixture, "Toggle", "Starts") == 2);
+		CHECK(CountOr(fixture, "Toggle", "Beats") == 4);
+	}
+}
+
+TEST_CASE(
+	"a Script moved where it does not run stops, and destroying one stops it", "[game][world-scripts]"
+) {
+	using namespace world_scripts_test;
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		INFO(static_cast<int>(language));
+		Fixture fixture;
+		// Nothing under the StarterGui template runs anywhere.
+		fixture.Limits.Role = script::HostRole::OfBoth();
+		const auto starterGui = scene::ServiceOf(fixture.Store, ecs::Classes::Find(core::Name("StarterGui")));
+		REQUIRE(starterGui != ecs::NULL_ENTITY);
+		const auto moved = fixture.AddScript(language, "Moved", CounterSource(language));
+		const auto doomed = fixture.AddScript(language, "Doomed", CounterSource(language));
+		const auto runtime = fixture.Start();
+		REQUIRE(runtime != nullptr);
+		fixture.Tick(1);
+		CHECK(CountOr(fixture, "Moved", "Beats") == 1);
+		CHECK(CountOr(fixture, "Doomed", "Beats") == 1);
+
+		REQUIRE(fixture.Store.SetParent(moved, starterGui));
+		fixture.Store.DestroyInstance(doomed);
+		fixture.Tick(2);
+		CHECK(CountOr(fixture, "Moved", "Beats") == 1);
+		CHECK(CountOr(fixture, "Doomed", "Beats") == 1);
+
+		REQUIRE(fixture.Store.SetParent(moved, fixture.Workspace));
+		fixture.Tick(1);
+		INFO(runtime->LastError());
+		CHECK(CountOr(fixture, "Moved", "Starts") == 2);
+		CHECK(CountOr(fixture, "Moved", "Beats") == 2);
+	}
+}
+
+TEST_CASE("a server Script and its subtree are withheld from clients", "[game][world-scripts][replication]") {
+	using namespace world_scripts_test;
+	Fixture fixture;
+	const auto server = fixture.AddScript(script::Language::Luau, "Server", "return nil");
+	const auto helper = script::MakeModule(fixture.Store, "Helper.luau", "Helper");
+	REQUIRE(helper != ecs::NULL_ENTITY);
+	REQUIRE(fixture.Store.SetParent(helper, server));
+	const auto client = fixture.AddScript(script::Language::Luau, "Client", "return nil", true);
+	const auto shared = script::MakeModule(fixture.Store, "Shared.luau", "Shared");
+	REQUIRE(shared != ecs::NULL_ENTITY);
+	REQUIRE(fixture.Store.SetParent(
+		shared, scene::ServiceOf(fixture.Store, ecs::Classes::Find(core::Name("ReplicatedStorage")))
+	));
+
+	(void)scene::SyncReplicate(fixture.Store);
+	CHECK_FALSE(scene::VisibleToClients(fixture.Store, server));
+	CHECK_FALSE(scene::VisibleToClients(fixture.Store, helper));
+	CHECK(scene::VisibleToClients(fixture.Store, client));
+	CHECK(scene::VisibleToClients(fixture.Store, shared));
+}
+
+TEST_CASE("an authority with the client role leaves a guest's LocalScripts alone", "[game][world-scripts]") {
+	// Studio Play's authority is a server and a client with no local player.
+	// A joining player's PlayerScripts are theirs, so the authority neither
+	// runs them nor, by failing them, replicates them as Disabled.
+	using namespace world_scripts_test;
+	Fixture fixture;
+	fixture.Limits.Role = script::HostRole::OfBoth();
+	fixture.Limits.EmptyLanguage = script::Language::Luau;
+	const auto runtime = fixture.Start();
+	REQUIRE(runtime != nullptr);
+
+	const auto guest = scene::AddPlayer(fixture.Store, "Guest", false, 7);
+	REQUIRE(guest != ecs::NULL_ENTITY);
+	const auto scripts = fixture.Store.FindFirstChild(guest, scene::PLAYER_SCRIPTS_NAME);
+	REQUIRE(scripts != ecs::NULL_ENTITY);
+	const auto hud =
+		fixture.AddScript(script::Language::Luau, "GuestHud", "error('ran on the authority')", true);
+	REQUIRE(fixture.Store.SetParent(hud, scripts));
+	fixture.Tick(2);
+	CHECK(runtime->LastError().empty());
+	CHECK_FALSE(fixture.Store.Has<script::Disabled>(hud));
 }

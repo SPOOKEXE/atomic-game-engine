@@ -148,21 +148,63 @@ TEST_CASE("a SpawnLocation class stands a character exactly where the named part
 	CHECK(classed.Position.Z == Approx(named.Position.Z));
 }
 
-TEST_CASE("a player on no team still spawns", "[scene][teams]") {
+TEST_CASE("with no spawn a player stands on the highest solid part over the origin", "[scene][teams]") {
+	World world;
+	Store &store = world.Store_;
+	const auto block = [&](const Vector3 &where, const Vector3 &size) {
+		PartDesc desc;
+		desc.Frame = CFrame(where);
+		desc.Size = size;
+		desc.Simulated = false;
+		const Entity part = MakePart(store, desc);
+		REQUIRE(part != NULL_ENTITY);
+		store.SetParent(part, WorkspaceOf(store));
+		return part;
+	};
+
+	// An empty world has nothing to stand on, so the origin is the answer.
+	CHECK(FindSpawn(store).Position.Y == Approx(0.0f));
+
+	// A floor, a block beside the origin but under the body's footprint, as in
+	// a lattice with a gap at the origin, a taller tower clear of the body and
+	// a trigger above everything: the block's top face is the one to stand on.
+	block(Vector3{0.0f, -1.0f, 0.0f}, Vector3{64.0f, 2.0f, 64.0f});
+	block(Vector3{0.75f, 10.0f, -0.75f}, Vector3{1.0f, 2.0f, 1.0f});
+	block(Vector3{20.0f, 50.0f, 0.0f}, Vector3{4.0f, 100.0f, 4.0f});
+	const Entity zone = block(Vector3{0.0f, 40.0f, 0.0f}, Vector3{8.0f, 2.0f, 8.0f});
+	REQUIRE(store.GetMutable<engine::scene::Collider>(zone) != nullptr);
+	store.GetMutable<engine::scene::Collider>(zone)->Trigger = true;
+
+	const CFrame spawn = FindSpawn(store);
+	CHECK(spawn.Position.X == Approx(0.0f));
+	CHECK(spawn.Position.Y == Approx(11.0f));
+	CHECK(spawn.Position.Z == Approx(0.0f));
+	CHECK(engine::scene::SpawnFor(store, NULL_ENTITY) == NULL_ENTITY);
+}
+
+TEST_CASE("a player on no team spawns on a neutral pad, and a disabled pad takes nobody", "[scene][teams]") {
 	World world;
 	Store &store = world.Store_;
 
-	Pad(store, Vector3{5.0f, 8.0f, 5.0f}, SpawnLocationClass(), "Lobby");
+	const Entity pad = Pad(store, Vector3{9.0f, 8.0f, 0.0f}, SpawnLocationClass(), "Lobby");
+	store.GetMutable<SpawnLocation>(pad)->Enabled = false;
 
 	const Entity player = AddPlayer(store, "Nobody");
 	REQUIRE(player != NULL_ENTITY);
 	REQUIRE(TeamOf(store, player) == NULL_ENTITY);
 
+	// A disabled pad is not a spawn, so the only pad in the world sends the
+	// player to the origin.
+	CHECK(FindSpawn(store, player).Position.X == Approx(0.0f));
+
+	// **Turned off rather than destroyed**, which is the point of the flag: the
+	// geometry is still there and the pad starts working again with one write.
 	// A default `SpawnLocation` is neutral, so the ordinary world - one pad, no
-	// teams, nobody on a side - is unchanged by any of this.
+	// teams, nobody on a side - stands the body on its top face.
+	store.GetMutable<SpawnLocation>(pad)->Enabled = true;
 	const Vector3 stood = SpawnedAt(store, player);
 	CHECK(stood.Y == Approx(9.0f + engine::scene::CHARACTER_HEIGHT * 0.5f));
-	CHECK(stood.X == Approx(5.0f));
+	CHECK(stood.X == Approx(9.0f));
 }
 
 TEST_CASE("a team spawns on its own colour and never on another's", "[scene][teams]") {
@@ -202,22 +244,6 @@ TEST_CASE("a team spawns on its own colour and never on another's", "[scene][tea
 	CHECK(SpawnedAt(store, attacker).X == Approx(-20.0f));
 }
 
-TEST_CASE("a disabled pad is not a spawn", "[scene][teams]") {
-	World world;
-	Store &store = world.Store_;
-
-	const Entity closed = Pad(store, Vector3{9.0f, 0.0f, 0.0f}, SpawnLocationClass(), "Closed");
-	store.GetMutable<SpawnLocation>(closed)->Enabled = false;
-
-	const Entity player = AddPlayer(store, "Nobody");
-	CHECK(FindSpawn(store, player).Position.X == Approx(0.0f));
-
-	// **Turned off rather than destroyed**, which is the point of the flag: the
-	// geometry is still there and the pad starts working again with one write.
-	store.GetMutable<SpawnLocation>(closed)->Enabled = true;
-	CHECK(FindSpawn(store, player).Position.X == Approx(9.0f));
-}
-
 TEST_CASE("Player.Team is a reference and refuses anything that is not a team", "[scene][teams]") {
 	World world;
 	Store &store = world.Store_;
@@ -250,26 +276,6 @@ TEST_CASE("Player.Team is a reference and refuses anything that is not a team", 
 	// Clearing is how a game takes somebody off every side.
 	const Entity nothing = NULL_ENTITY;
 	CHECK(store.SetProperty(player, Name("Team"), &nothing, sizeof(nothing)));
-}
-
-TEST_CASE("the Teams service is a protected fixture and installs once", "[scene][teams]") {
-	World world;
-	Store &store = world.Store_;
-
-	const Entity teams = TeamsOf(store);
-	REQUIRE(teams != NULL_ENTITY);
-
-	// `InstallServices` is the only filler of `Store::Protect`, and a service
-	// that arrived after that rule was written has to be covered by it.
-	CHECK(store.Protected(teams));
-
-	// Idempotent, which is what lets the studio run it on every load.
-	CHECK(engine::scene::InstallServices(store) != NULL_ENTITY);
-	CHECK(TeamsOf(store) == teams);
-
-	size_t roots = 0;
-	store.EachRoot([&](Entity root) { roots += store.InstanceNameOf(root) == Name("Teams") ? 1u : 0u; });
-	CHECK(roots == 1);
 }
 
 TEST_CASE("a side and the pad that names it round-trip through a save", "[scene][teams]") {
@@ -323,12 +329,31 @@ TEST_CASE("two colours are one side within a tolerance and not beyond it", "[sce
 	CHECK_FALSE(SameTeamColour(RED, BLUE));
 }
 
-TEST_CASE("a team needs the service and a part is not a spawn", "[scene][teams]") {
+TEST_CASE(
+	"the Teams service is a protected fixture that installs once and a team needs it", "[scene][teams]"
+) {
+	World world;
+	Store &store = world.Store_;
+
+	const Entity teams = TeamsOf(store);
+	REQUIRE(teams != NULL_ENTITY);
+
+	// `InstallServices` is the only filler of `Store::Protect`, and every
+	// service it installs is covered by it.
+	CHECK(store.Protected(teams));
+
+	// Idempotent, which is what lets the studio run it on every load.
+	CHECK(engine::scene::InstallServices(store) != NULL_ENTITY);
+	CHECK(TeamsOf(store) == teams);
+
+	size_t roots = 0;
+	store.EachRoot([&](Entity root) { roots += store.InstanceNameOf(root) == Name("Teams") ? 1u : 0u; });
+	CHECK(roots == 1);
+
 	// A world nobody furnished. `AddTeam` refuses rather than minting the
 	// service on the way past, which is `AddPlayer`'s rule: quietly creating it
 	// would hide a caller who skipped `InstallServices`.
 	Store bare("teams-test.bare");
-	engine::scene::RegisterSceneClasses();
 	CHECK(AddTeam(bare, "Red", RED) == NULL_ENTITY);
 
 	// And `MakePart` refuses a class that is not a `BasePart`, so nothing can

@@ -3,6 +3,7 @@
 
 #include "fixtures/ReplicationRemote.hpp"
 
+#include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +21,17 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 	Remote victim;
 	REQUIRE(victim.Connect(shooter.Port));
 	REQUIRE(victim.Join(400));
+	// Waited for rather than assumed after a fixed number of ticks: the far
+	// side is a process sharing the machine's cores.
+	REQUIRE(shooter.Wait(
+		[&] {
+			victim.Tick();
+			return victim.Mine != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(shooter.World, victim.Mine) != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(shooter.World, shooter.Mine) != engine::ecs::NULL_ENTITY;
+		},
+		2000
+	));
 	Settle(shooter);
 	Settle(victim);
 
@@ -44,6 +56,22 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 
 	shooter.LookAlong(0.0f);
 	shooter.Hold({engine::scene::KeyCode::W}, 120, &victim);
+	// The server spends one held input a tick, so the walk outlasts the hold
+	// (and runs on off the pad); aim from where it ends, not from a pose the
+	// replica showed mid-walk.
+	{
+		engine::core::Vector3 last = shooter.MyPosition();
+		int still = 0;
+		for (int tick = 0; tick < 2000 && still < 60; ++tick) {
+			shooter.Tick();
+			victim.Tick();
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			const engine::core::Vector3 now = shooter.MyPosition();
+			still = (now - last).Magnitude() < 1e-4f ? still + 1 : 0;
+			last = now;
+		}
+		REQUIRE(still >= 60);
+	}
 	const auto *shooterAt = shooter.World.Get<Transform>(shooterRoot);
 	const auto *victimAt = shooter.World.Get<Transform>(victimRoot);
 	REQUIRE(shooterAt != nullptr);
@@ -165,6 +193,13 @@ TEST_CASE(
 	Remote viewer;
 	REQUIRE(viewer.Start(0, engine::examples::ExamplePath("Arena.luau")));
 	REQUIRE(viewer.Join(400));
+	REQUIRE(viewer.Wait(
+		[&] {
+			return viewer.Mine != engine::ecs::NULL_ENTITY &&
+				   engine::scene::CharacterOf(viewer.World, viewer.Mine) != engine::ecs::NULL_ENTITY;
+		},
+		2000
+	));
 	Settle(viewer);
 	const Entity character = engine::scene::CharacterOf(viewer.World, viewer.Mine);
 	const Character *rig = viewer.World.Get<Character>(character);
@@ -211,8 +246,21 @@ TEST_CASE(
 	auto runtime = engine::script::MakeRuntime(viewer.World, engine::script::Language::Luau, limits);
 	REQUIRE(runtime != nullptr);
 	const Entity playerScripts = viewer.World.FindFirstChild(viewer.Mine, "PlayerScripts");
-	REQUIRE(viewer.World.FindFirstChild(playerScripts, "DemoCamera") != engine::ecs::NULL_ENTITY);
-	REQUIRE(runtime->RunNewScripts(engine::script::ClientScriptsIn(viewer.World)) >= 1);
+	const Entity companion = viewer.World.FindFirstChild(playerScripts, "DemoCamera");
+	REQUIRE(companion != engine::ecs::NULL_ENTITY);
+	// The companion's program row can land after its instance (the join also
+	// carries the default PlayerModule's sources), and a replica skips a script
+	// without one until it arrives, so wait for it before starting scripts.
+	REQUIRE(viewer.Wait(
+		[&] {
+			engine::core::Name path;
+			std::string text, error;
+			return engine::script::ReadProgram(viewer.World, companion, path, text, error);
+		},
+		3000
+	));
+	// The companion and the engine's PlayerScriptsLoader.
+	REQUIRE(runtime->RunNewScripts(engine::script::ClientScriptsIn(viewer.World)) == 2);
 	INFO(runtime->LastError());
 
 	auto *input = viewer.World.ResourceMutable<engine::scene::InputState>();
@@ -385,6 +433,20 @@ end)
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
 	REQUIRE(second.Join(400));
+	for (Remote *client : {&first, &second}) {
+		Remote &other = client == &first ? second : first;
+		REQUIRE(client->Wait(
+			[&] {
+				other.Tick();
+				const Entity gui = client->Mine == engine::ecs::NULL_ENTITY
+									   ? engine::ecs::NULL_ENTITY
+									   : client->World.FindFirstChild(client->Mine, "PlayerGui");
+				return gui != engine::ecs::NULL_ENTITY &&
+					   engine::scene::CharacterOf(client->World, client->Mine) != engine::ecs::NULL_ENTITY;
+			},
+			2000
+		));
+	}
 	Settle(first);
 	Settle(second);
 	std::array<Remote *, 2> clients{&first, &second};
@@ -402,7 +464,8 @@ end)
 		);
 		const auto started = runtimes[index]->RunNewScripts(script::ClientScriptsIn(client.World));
 		INFO(runtimes[index]->LastError());
-		REQUIRE(started == 2);
+		// The two authored LocalScripts and the engine's PlayerScriptsLoader.
+		REQUIRE(started == 3);
 		const auto target = client.World.FindFirstChild(client.Mine, "PlayerGui");
 		persistent[index] =
 			gui::FindPlayerGuiCopy(client.World, client.World.FindFirstChild(target, "Persistent"));

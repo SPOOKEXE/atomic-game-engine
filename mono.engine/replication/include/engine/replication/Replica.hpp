@@ -25,6 +25,7 @@
 
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Audit.hpp>
+#include <engine/replication/Poses.hpp>
 #include <engine/replication/Protocol.hpp>
 
 #include <cstdint>
@@ -304,6 +305,16 @@ namespace engine::replication {
 			//
 			// @since v0.15
 			uint64_t Mismatched = 0;
+
+			// Pose-lane entries received and decoded, and those skipped because
+			// their slot or baseline was not held. A skipped entry leaves its
+			// publication incomplete, so the sender keeps it outstanding.
+			//
+			// @since v0.26
+			//@{
+			uint64_t Poses = 0;
+			uint64_t PoseMisses = 0;
+			//@}
 		};
 
 		// What this replica has seen.
@@ -313,6 +324,16 @@ namespace engine::replication {
 			return Stats_;
 		}
 
+		// Whether acknowledgements ask the sender for the pose lane. On by
+		// default; off keeps every row on the generic path, which is what the
+		// parity tests compare against.
+		//
+		// @since v0.26
+		void SetAcceptPoses(bool accept) {
+			AcceptPoses_ = accept;
+			if (!accept) Poses_.Clear();
+		}
+
 	  private:
 		ApplyStatus Apply(const SchemaChunk &chunk);
 		core::Name SchemaComponent;
@@ -320,7 +341,7 @@ namespace engine::replication {
 		std::vector<bool> SchemaReceived;
 		size_t SchemaOutstanding = 0;
 		ApplyStatus Apply(ecs::Store &store, const SnapshotChunk &chunk);
-		ApplyStatus Apply(ecs::Store &store, const replication::Delta &delta);
+		ApplyStatus Apply(ecs::Store &store, replication::Delta &delta);
 		uint64_t ResourceTick(core::Name component) const;
 		void RememberResource(core::Name component, uint64_t tick);
 		ApplyStatus Apply(ecs::Store &store, const replication::Structure &structure);
@@ -464,6 +485,15 @@ namespace engine::replication {
 		uint64_t ConsumedInput_ = 0;
 		bool Joined_ = false;
 		bool Prefaced_ = false;
+		bool AcceptPoses_ = true;
+		PoseSlots Poses_;
+
+		// Turns every pose-lane entry in `delta` into an ordinary row, in the
+		// component's `Entities` and `Values`.
+		//
+		// @return `false` when an entry is malformed; `whole` is cleared when
+		//         one could not be resolved.
+		bool ExpandPoses(replication::Delta &delta, uint64_t revision, bool &whole);
 
 		// Fired the moment the preface lands. See `OnPreface`.
 		std::function<void(ecs::Store &)> Preface_;

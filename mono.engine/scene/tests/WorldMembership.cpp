@@ -1,4 +1,5 @@
-// Instances outside Workspace carry `OutsideWorld`; instances in it do not.
+// Instances outside Workspace carry `OutsideWorld`, instances in it carry
+// `InsideWorld`, and rows that are not instances carry neither.
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -66,4 +67,87 @@ TEST_CASE("a world with no Workspace marks nothing", "[scene][world-membership]"
 	const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
 	CHECK(scene::SyncWorldMembership(store) == 0);
 	CHECK_FALSE(store.Has<scene::OutsideWorld>(part));
+	CHECK_FALSE(store.Has<scene::InsideWorld>(part));
+}
+
+TEST_CASE("instances in Workspace carry the inside marker", "[scene][world-membership]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("membership.inside");
+	scene::InstallServices(store);
+	const ecs::Entity workspace = scene::WorkspaceOf(store);
+	const ecs::Entity storage = Storage(store);
+	const ecs::Entity model = store.CreateInstance(scene::ModelClass(), "Model");
+	REQUIRE(store.SetParent(model, workspace));
+	const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+	REQUIRE(store.SetParent(part, model));
+	const ecs::Entity bare = store.Create();
+	store.Set(bare, scene::Transform{});
+
+	scene::SyncWorldMembership(store);
+	for (const ecs::Entity inside : {workspace, model, part}) {
+		CHECK(store.Has<scene::InsideWorld>(inside));
+		CHECK_FALSE(store.Has<scene::OutsideWorld>(inside));
+	}
+	CHECK(store.Has<scene::OutsideWorld>(storage));
+	CHECK_FALSE(store.Has<scene::InsideWorld>(storage));
+	// A row that is not an instance is neither.
+	CHECK_FALSE(store.Has<scene::InsideWorld>(bare));
+	CHECK_FALSE(store.Has<scene::OutsideWorld>(bare));
+
+	// Storage and back, through the subtree re-walk.
+	REQUIRE(store.SetParent(model, storage));
+	scene::SyncWorldMembership(store);
+	CHECK_FALSE(store.Has<scene::InsideWorld>(part));
+	CHECK(store.Has<scene::OutsideWorld>(part));
+	REQUIRE(store.SetParent(model, workspace));
+	scene::SyncWorldMembership(store);
+	CHECK(store.Has<scene::InsideWorld>(part));
+	CHECK_FALSE(store.Has<scene::OutsideWorld>(part));
+
+	// A Workspace that is no longer a root is no Workspace, and in a world
+	// without one every instance loses both markers.
+	REQUIRE(store.SetParent(workspace, storage));
+	REQUIRE(scene::WorkspaceOf(store) == ecs::NULL_ENTITY);
+	scene::SyncWorldMembership(store);
+	CHECK_FALSE(store.Has<scene::InsideWorld>(part));
+	CHECK(store.CountMatching<scene::InsideWorld>() == 0);
+	CHECK(store.CountMatching<scene::OutsideWorld>() == 0);
+}
+
+TEST_CASE("instances created and destroyed between syncs are marked", "[scene][world-membership]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("membership.churn");
+	scene::InstallServices(store);
+	const ecs::Entity workspace = scene::WorkspaceOf(store);
+	const ecs::Entity doomed = store.CreateInstance(scene::PartClass(), "Doomed");
+	REQUIRE(store.SetParent(doomed, workspace));
+	scene::SyncWorldMembership(store);
+
+	// The churn a spawner makes: some parented, one left without a parent,
+	// a model filled before it is parented, and an old part destroyed.
+	const ecs::Entity placed = store.CreateInstance(scene::PartClass(), "Placed");
+	REQUIRE(store.SetParent(placed, workspace));
+	const ecs::Entity loose = store.CreateInstance(scene::PartClass(), "Loose");
+	const ecs::Entity model = store.CreateInstance(scene::ModelClass(), "Model");
+	const ecs::Entity inner = store.CreateInstance(scene::PartClass(), "Inner");
+	REQUIRE(store.SetParent(inner, model));
+	REQUIRE(store.SetParent(model, workspace));
+	store.DestroyInstance(doomed);
+
+	scene::SyncWorldMembership(store);
+	for (const ecs::Entity inside : {placed, model, inner}) {
+		CHECK(store.Has<scene::InsideWorld>(inside));
+		CHECK_FALSE(store.Has<scene::OutsideWorld>(inside));
+	}
+	CHECK(store.Has<scene::OutsideWorld>(loose));
+	CHECK(store.Has<scene::Unpresented>(loose));
+	CHECK_FALSE(store.Has<scene::InsideWorld>(loose));
+
+	// A part created inside a model that stays unparented is storage too.
+	const ecs::Entity stored = store.CreateInstance(scene::ModelClass(), "Stored");
+	const ecs::Entity storedPart = store.CreateInstance(scene::PartClass(), "StoredPart");
+	REQUIRE(store.SetParent(storedPart, stored));
+	scene::SyncWorldMembership(store);
+	CHECK(store.Has<scene::OutsideWorld>(stored));
+	CHECK(store.Has<scene::OutsideWorld>(storedPart));
 }

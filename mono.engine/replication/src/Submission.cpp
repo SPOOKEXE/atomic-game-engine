@@ -72,6 +72,7 @@ namespace engine::replication {
 		// belongs to is rebuilt here through `SetParent` rather than written
 		// over. A store's sibling links are its own.
 		const ecs::ComponentId hierarchy = ecs::Components::Of<ecs::Hierarchy>();
+		const ecs::ComponentId attributes = ecs::Components::Assigned<ecs::AttributeTable>();
 
 		for (size_t index = 0; index < delta.Components.size(); index++) {
 			const ComponentDelta &component = delta.Components[index];
@@ -99,6 +100,32 @@ namespace engine::replication {
 
 			for (const ecs::Entity entity : component.Entities) {
 				const bool resource = entity == ecs::NULL_ENTITY;
+
+				// **An attribute row: one instance's changes, not a value of
+				// the table.** Only an authority sends these, so a sender that
+				// is being checked (`allow`) is refused, and the entry is still
+				// read through to keep the stream in step.
+				if (id == attributes && attributes.IsValid() && !resource) {
+					const bool writable = !allow && store.Alive(entity);
+					ecs::AttributeTable *table = nullptr;
+					if (writable) {
+						table = store.ResourceMutable<ecs::AttributeTable>();
+						if (table == nullptr) {
+							store.SetResource(ecs::AttributeTable{});
+							table = store.ResourceMutable<ecs::AttributeTable>();
+						}
+					}
+					if (!ecs::ReadAttributeChanges(values, table, static_cast<uint32_t>(entity.Id))) {
+						outcome.Status = ApplyStatus::Malformed;
+						return outcome;
+					}
+					if (allow)
+						outcome.Refused++;
+					else if (!writable)
+						outcome.Whole = false;
+					continue;
+				}
+
 				const bool permitted = !allow || (!resource && allow(component.Component, entity));
 
 				// A tag carries no value, so there is no stream to keep in step
@@ -146,18 +173,13 @@ namespace engine::replication {
 					if (id == ecs::Components::Assigned<ecs::AttributeTable>()) {
 						auto &incoming = *reinterpret_cast<ecs::AttributeTable *>(scratch.data());
 						if (const auto *local = store.Resource<ecs::AttributeTable>()) {
-							if (!local->Entities.empty() || !local->Revisions.empty()) {
+							if (!local->Rows().empty()) {
 								std::unordered_set<uint32_t> localOwners;
 								store.EachEntity([&](ecs::Entity owner) {
 									if (ecs::Store::IsPredicted(owner)) localOwners.insert(owner.Id);
 								});
-								for (const auto &[index, attributes] : local->Entities) {
-									if (localOwners.contains(index))
-										incoming.Entities.insert_or_assign(index, attributes);
-								}
-								for (const auto &[index, revisions] : local->Revisions) {
-									if (localOwners.contains(index))
-										incoming.Revisions.insert_or_assign(index, revisions);
+								for (const ecs::AttributeRow &row : local->Rows()) {
+									if (localOwners.contains(row.Entity)) incoming.ReplaceRow(row);
 								}
 							}
 							incoming.NextRevision = std::max(incoming.NextRevision, local->NextRevision);

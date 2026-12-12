@@ -1,3 +1,5 @@
+#include "RenderTypes.hpp"
+
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
@@ -9,7 +11,10 @@ TEST_DEPENDS("engine.graph.pipelinecatalogue")
 
 namespace engine::render::tests {
 
-	TEST_CASE("capability checks name each mandatory feature", "[render][capabilities]") {
+	TEST_CASE(
+		"capability checks name each mandatory feature and accept missing timestamps",
+		"[render][capabilities]"
+	) {
 		DeviceCaps caps;
 		graph::NodeRequirements needs;
 
@@ -36,13 +41,9 @@ namespace engine::render::tests {
 
 		caps.Formats.push_back(graph::ResourceFormat::RGBA16F);
 		CHECK(CheckCapabilities(caps, needs).Accepted());
-	}
 
-	TEST_CASE("timestamps are useful rather than mandatory", "[render][capabilities]") {
-		DeviceCaps caps;
-		graph::NodeRequirements needs;
+		// Timestamps are useful rather than mandatory.
 		needs.TimestampsUseful = true;
-
 		CHECK_FALSE(caps.HasTimestamps);
 		CHECK(CheckCapabilities(caps, needs).Accepted());
 	}
@@ -113,6 +114,29 @@ namespace engine::render::tests {
 		REQUIRE(tierC.Fallthrough.size() == 2);
 		CHECK(tierC.Fallthrough[1].Tier == DefaultPipelineTier::B);
 		CHECK(tierC.Fallthrough[1].Cause.Status == CapabilityStatus::MissingIndirectDraws);
+	}
+
+	TEST_CASE("graph scene depth allocates in the depth format the device has", "[render][capabilities]") {
+		// An AMD Vulkan driver: D32_FLOAT and D32_FLOAT_S8_UINT, no D24 formats.
+		const auto amd = [](SDL_GPUTextureFormat format) {
+			return format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
+				   format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+		};
+		const SDL_GPUTextureFormat depth = ChooseDepthFormat(amd);
+		CHECK(depth == SDL_GPU_TEXTUREFORMAT_D32_FLOAT);
+		CHECK(DeviceFormat(graph::ResourceFormat::D24S8, depth) == SDL_GPU_TEXTUREFORMAT_D32_FLOAT);
+		CHECK(DeviceFormat(graph::ResourceFormat::D32F, depth) == SDL_GPU_TEXTUREFORMAT_D32_FLOAT);
+
+		const auto d24Only = [](SDL_GPUTextureFormat format) {
+			return format == SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+		};
+		CHECK(ChooseDepthFormat(d24Only) == SDL_GPU_TEXTUREFORMAT_D24_UNORM);
+		CHECK(
+			DeviceFormat(graph::ResourceFormat::D24S8, ChooseDepthFormat(d24Only)) ==
+			SDL_GPU_TEXTUREFORMAT_D24_UNORM
+		);
+		const auto none = [](SDL_GPUTextureFormat) { return false; };
+		CHECK(ChooseDepthFormat(none) == SDL_GPU_TEXTUREFORMAT_D16_UNORM);
 	}
 
 	TEST_CASE("the non-compute default removes environment compute producers", "[render][capabilities]") {

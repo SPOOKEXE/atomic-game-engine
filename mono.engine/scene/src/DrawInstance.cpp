@@ -1,9 +1,11 @@
 #include <engine/core/Log.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace engine::scene {
 
@@ -124,13 +126,7 @@ namespace engine::scene {
 
 			// Preserve every slot bit, including the negative no-surface sentinel.
 			// Truncating to a byte aliases distinct captures in the retained image key.
-			a = MixSignature(
-				a,
-				Pair(
-					static_cast<uint16_t>(instance.Surface),
-					(instance.CastShadow ? 1u : 0u) | (instance.SurfaceIsPortal ? 2u : 0u)
-				)
-			);
+			a = MixSignature(a, Pair(static_cast<uint16_t>(instance.Surface), instance.CastShadow ? 1u : 0u));
 
 			// The three fields v0.9 added. Folded in for the reason every other
 			// field is: this signature answers "would drawing this again produce
@@ -142,7 +138,8 @@ namespace engine::scene {
 			c = MixSignature(
 				c,
 				Pair(
-					static_cast<uint32_t>(instance.Alpha) | (static_cast<uint32_t>(instance.Resample) << 8u),
+					static_cast<uint32_t>(instance.Alpha) | (static_cast<uint32_t>(instance.Resample) << 8u) |
+						(static_cast<uint32_t>(instance.Effect) << 16u),
 					BitsOf(instance.AlphaCutoff)
 				)
 			);
@@ -178,6 +175,7 @@ namespace engine::scene {
 				c, Pair(BitsOf(instance.LodTargetQuadArea), static_cast<uint32_t>(instance.LodStrategyMode))
 			);
 			d = MixSignature(d, Pair(instance.LodLevels, 0u));
+			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), 0u));
 			d = MixSignature(
 				d,
 				Pair(
@@ -192,23 +190,6 @@ namespace engine::scene {
 					BitsOf(instance.EmissiveTint.G) ^ BitsOf(instance.EmissiveTint.B)
 				)
 			);
-
-			// **And where it is cut, which is half of what a straddling body
-			// looks like.** A seam plane that moved changes which half of the
-			// body is drawn, so a surface holding the old image is holding a body
-			// cut somewhere it no longer is. Four more mixes on two lanes, paid
-			// only because the plane is on every row - a scene with no portal in
-			// it folds in four zeroes and gets the same answer every frame, which
-			// is what the skip wants.
-			d = MixSignature(d, Pair(BitsOf(instance.SeamNormal.X), BitsOf(instance.SeamNormal.Y)));
-			a = MixSignature(a, Pair(BitsOf(instance.SeamNormal.Z), BitsOf(instance.SeamOffset)));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamFirst.X), BitsOf(instance.SeamFirst.Y)));
-			c = MixSignature(c, Pair(BitsOf(instance.SeamFirst.Z), BitsOf(instance.SeamSecond.X)));
-			d = MixSignature(d, Pair(BitsOf(instance.SeamSecond.Y), BitsOf(instance.SeamSecond.Z)));
-			a = MixSignature(a, Pair(BitsOf(instance.SeamCentre.X), BitsOf(instance.SeamCentre.Y)));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamCentre.Z), instance.SeamMask));
-			b = MixSignature(b, Pair(BitsOf(instance.SeamLight.X), BitsOf(instance.SeamLight.Y)));
-			c = MixSignature(c, Pair(BitsOf(instance.SeamLight.Z), 0u));
 		}
 
 		// The four lanes as one value, in a fixed order.
@@ -226,11 +207,42 @@ namespace engine::scene {
 		// same function within one run; `scene/Registration.cpp` deliberately
 		// serialises a `RenderedSignature` as nothing and reads it back as a
 		// default, so there is no file and no wire carrying one.
-		SignatureLanes lanes;
-		for (const DrawInstance &instance : instances) {
-			FoldInstance(lanes, instance);
+		constexpr size_t SIGNATURE_GRAIN = 4096;
+		constexpr size_t SIGNATURE_PARALLEL_MINIMUM = 16'384;
+		if (instances.size() < SIGNATURE_PARALLEL_MINIMUM) {
+			SignatureLanes lanes;
+			for (const DrawInstance &instance : instances) {
+				FoldInstance(lanes, instance);
+			}
+			return CombineLanes(lanes);
 		}
-		return CombineLanes(lanes);
+		// A long list signs fixed ranges across the pool and folds them in
+		// order, so the value depends on the rows alone and not on how many
+		// threads ran. At 100,000 rows the serial fold cost 2 to 3 ms a frame.
+		const size_t ranges = (instances.size() + SIGNATURE_GRAIN - 1) / SIGNATURE_GRAIN;
+		static thread_local std::vector<uint64_t> rangeSignatures;
+		rangeSignatures.resize(ranges);
+		uint64_t *const out = rangeSignatures.data();
+		parallel::Jobs::For(
+			ranges,
+			1,
+			[&](size_t firstRange, size_t endRange) {
+				for (size_t range = firstRange; range < endRange; range++) {
+					SignatureLanes lanes;
+					const size_t end = std::min(instances.size(), (range + 1) * SIGNATURE_GRAIN);
+					for (size_t index = range * SIGNATURE_GRAIN; index < end; index++) {
+						FoldInstance(lanes, instances[index]);
+					}
+					out[range] = CombineLanes(lanes);
+				}
+			},
+			2
+		);
+		uint64_t signature = MixSignature(ranges, instances.size());
+		for (size_t range = 0; range < ranges; range++) {
+			signature = MixSignature(signature, out[range]);
+		}
+		return signature;
 	}
 
 	namespace {
@@ -564,5 +576,43 @@ namespace engine::scene {
 		}
 
 		return plan;
+	}
+
+	bool AnyLodHider(std::span<const DrawInstance> instances) {
+		return std::any_of(instances.begin(), instances.end(), [](const DrawInstance &instance) {
+			return instance.LodHideDistance > 0.0f;
+		});
+	}
+
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye) {
+		if (!(instance.LodHideDistance > 0.0f)) return false;
+		return (instance.Frame.Position - eye).Magnitude() >= instance.LodHideDistance;
+	}
+
+	void HideByDistance(
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<DrawInstance> &out,
+		std::span<const uint32_t> marked,
+		std::vector<uint32_t> *retained
+	) {
+		out.clear();
+		out.reserve(instances.size());
+		if (retained) {
+			retained->clear();
+			retained->reserve(marked.size());
+		}
+		size_t nextMark = 0;
+		for (size_t index = 0; index < instances.size(); ++index) {
+			const DrawInstance &instance = instances[index];
+			if (PastHideDistance(instance, eye)) continue;
+			if (retained) {
+				while (nextMark < marked.size() && marked[nextMark] < index)
+					++nextMark;
+				if (nextMark < marked.size() && marked[nextMark] == index)
+					retained->push_back(static_cast<uint32_t>(out.size()));
+			}
+			out.push_back(instance);
+		}
 	}
 }

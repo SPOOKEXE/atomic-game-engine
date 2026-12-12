@@ -2,6 +2,7 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/delivery/Cache.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/GroupCodec.hpp>
@@ -10,11 +11,16 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -85,7 +91,9 @@ namespace {
 			bool twoBundles = false
 		) {
 			std::error_code failed;
-			Root = fs::temp_directory_path() / ("atomic-relay-" + std::string(name));
+			// The random suffix keeps two processes running this suite apart.
+			Root = fs::temp_directory_path() /
+				   ("atomic-relay-" + std::string(name) + "-" + std::to_string(std::random_device{}()));
 			fs::remove_all(Root, failed);
 
 			std::optional<ChunkStore> store = ChunkStore::Open(Root, true);
@@ -258,31 +266,37 @@ namespace {
 	}
 }
 
-TEST_CASE("a bundle route round-trips its hash", "[delivery][relay]") {
-	const ContentHash bundle = Hasher::Of(Bytes("a bundle"));
-	const std::string route = BundleRoute(bundle);
+TEST_CASE(
+	"only an origin's three routes are relayable and a bundle route round-trips its hash", "[delivery][relay]"
+) {
+	// A bundle route round-trips its hash.
+	{
+		const ContentHash bundle = Hasher::Of(Bytes("a bundle"));
+		const std::string route = BundleRoute(bundle);
 
-	CHECK(route == "/bundle/" + bundle.ToHex());
-	REQUIRE(BundleOfRoute(route).has_value());
-	CHECK(*BundleOfRoute(route) == bundle);
-}
+		CHECK(route == "/bundle/" + bundle.ToHex());
+		REQUIRE(BundleOfRoute(route).has_value());
+		CHECK(*BundleOfRoute(route) == bundle);
+	}
 
-TEST_CASE("only the three routes an origin serves may be relayed", "[delivery][relay]") {
-	CHECK(RelayableRoute("/manifest"));
-	CHECK(RelayableRoute("/dictionary"));
-	CHECK(RelayableRoute(BundleRoute(Hasher::Of(Bytes("x")))));
+	// Only the three routes an origin serves may be relayed.
+	{
+		CHECK(RelayableRoute("/manifest"));
+		CHECK(RelayableRoute("/dictionary"));
+		CHECK(RelayableRoute(BundleRoute(Hasher::Of(Bytes("x")))));
 
-	// **A closed list rather than a prefix test.** Every one of these is a route
-	// something in this engine serves or might, and none of them is a route a
-	// game link was ever meant to carry - an ingest hop through a relay would be
-	// a client publishing through somebody else's credentials.
-	CHECK_FALSE(RelayableRoute("/health"));
-	CHECK_FALSE(RelayableRoute("/catalogue"));
-	CHECK_FALSE(RelayableRoute("/ingest/thing"));
-	CHECK_FALSE(RelayableRoute("/bundle/not-a-hash"));
-	CHECK_FALSE(RelayableRoute("/bundle/"));
-	CHECK_FALSE(RelayableRoute(""));
-	CHECK_FALSE(RelayableRoute("/manifest/../ingest"));
+		// **A closed list rather than a prefix test.** Every one of these is a route
+		// something in this engine serves or might, and none of them is a route a
+		// game link was ever meant to carry - an ingest hop through a relay would be
+		// a client publishing through somebody else's credentials.
+		CHECK_FALSE(RelayableRoute("/health"));
+		CHECK_FALSE(RelayableRoute("/catalogue"));
+		CHECK_FALSE(RelayableRoute("/ingest/thing"));
+		CHECK_FALSE(RelayableRoute("/bundle/not-a-hash"));
+		CHECK_FALSE(RelayableRoute("/bundle/"));
+		CHECK_FALSE(RelayableRoute(""));
+		CHECK_FALSE(RelayableRoute("/manifest/../ingest"));
+	}
 }
 
 TEST_CASE("a route fetcher serves a store's three routes", "[delivery][relay]") {
@@ -609,6 +623,62 @@ TEST_CASE("corrupt later bundle member publishes no earlier members", "[delivery
 		CHECK(client->StateOf(firstRequest) == RequestState::Failed);
 		CHECK(client->StateOf(secondRequest) == RequestState::Failed);
 	}
+}
+
+namespace {
+	// Counts error-level log lines while it is attached.
+	struct ErrorWatch {
+		std::atomic<int> Errors{0};
+		spdlog::sink_ptr Sink;
+		ErrorWatch() {
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					if (entry.level >= spdlog::level::err) Errors++;
+				}
+			);
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~ErrorWatch() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+		ErrorWatch(const ErrorWatch &) = delete;
+		ErrorWatch &operator=(const ErrorWatch &) = delete;
+	};
+}
+
+TEST_CASE("an empty local store fails requests without logging an error", "[delivery][direct]") {
+	const Published signer("empty-store-signer");
+	DeliverySettings settings;
+	settings.Publisher = signer.Publisher;
+
+	std::error_code failed;
+	const fs::path empty =
+		fs::temp_directory_path() / ("atomic-relay-empty-store-" + std::to_string(std::random_device{}()));
+	fs::remove_all(empty, failed);
+	REQUIRE(ChunkStore::Open(empty, true).has_value());
+
+	bool expectError = false;
+	SECTION("a store with nothing published is only empty") {
+		settings.Sources.push_back(
+			Source{
+				.Name = "empty", .Kind = SourceKind::Directory, .Location = empty.string(), .Enabled = true
+			}
+		);
+	}
+	SECTION("a manifest that does not verify is still an error") {
+		settings.Sources.push_back(signer.Directory());
+		settings.Publisher = Published("empty-store-other", "7c").Publisher;
+		expectError = true;
+	}
+
+	ErrorWatch watch;
+	auto client = MakeAssetClient(settings);
+	REQUIRE(client != nullptr);
+	const auto request = client->Request(signer.AssetName);
+	client->Pump();
+	CHECK(client->StateOf(request) == RequestState::Failed);
+	CHECK((watch.Errors.load() > 0) == expectError);
+	fs::remove_all(empty, failed);
 }
 
 TEST_CASE("request diagnostics separate settled records from active delivery", "[delivery][direct][relay]") {

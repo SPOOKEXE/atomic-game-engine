@@ -1,3 +1,6 @@
+#include "NodeCanvasChrome.hpp"
+#include "NodeCanvasPaint.hpp"
+#include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
 #include <engine/core/Log.hpp>
@@ -9,6 +12,7 @@
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Localization.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -25,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::gui {
@@ -508,7 +513,9 @@ namespace engine::gui {
 		}
 
 		uint64_t Fold(uint64_t running, const Button &value) {
-			return Fold(running, value.AutoButtonColor);
+			running = Fold(running, value.AutoButtonColor);
+			running = Fold(running, value.Modal);
+			return Fold(running, value.Selected);
 		}
 
 		uint64_t Fold(uint64_t running, const Scrolling &value) {
@@ -535,13 +542,24 @@ namespace engine::gui {
 			running = Fold(running, value.MinimumZoom);
 			running = Fold(running, value.MaximumZoom);
 			running = Fold(running, value.GridSize);
+			running = Fold(running, value.SnapToGrid);
 			return Fold(running, value.GridVisible);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasNodeStatus &value) {
+			running = Fold(running, value.State);
+			running = Fold(running, value.Progress);
+			return Fold(running, value.Text);
 		}
 
 		uint64_t Fold(uint64_t running, const NodeCanvasNode &value) {
 			running = Fold(running, value.Id);
 			running = Fold(running, value.Type);
 			running = Fold(running, value.Title);
+			running = Fold(running, value.Enabled);
+			running = Fold(running, value.BypassMode);
+			running = Fold(running, value.BypassInput);
+			running = Fold(running, value.BypassOutput);
 			running = Fold(running, value.MinimumSize);
 			running = Fold(running, value.Resizable);
 			return Fold(running, value.InputLayout);
@@ -571,6 +589,61 @@ namespace engine::gui {
 			running = Fold(running, value.LineColor);
 			running = Fold(running, value.LineTransparency);
 			return Fold(running, value.LineThickness);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasStyle &value) {
+			running = Fold(running, value.GridStyle);
+			running = Fold(running, value.GridColor);
+			running = Fold(running, value.GridTransparency);
+			return Fold(running, value.SelectionColor);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasNodeStyle &value) {
+			running = Fold(running, value.Accent);
+			running = Fold(running, value.TitleColor);
+			running = Fold(running, value.Icon);
+			running = Fold(running, value.Subtitle);
+			running = Fold(running, value.Footer);
+			running = Fold(running, value.Badge);
+			running = Fold(running, value.CornerRadius);
+			running = Fold(running, value.ShowHeader);
+			return Fold(running, value.Collapsed);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasPortStyle &value) {
+			running = Fold(running, value.Label);
+			running = Fold(running, value.Shape);
+			return Fold(running, value.ShowLabel);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasLinkStyle &value) {
+			running = Fold(running, value.Route);
+			running = Fold(running, value.Dashed);
+			running = Fold(running, value.ShowInsertButton);
+			running = Fold(running, value.BlendPortColors);
+			running = Fold(running, value.ValueText);
+			return Fold(running, value.ShowValue);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasWaypoint &value) {
+			running = Fold(running, value.Position);
+			return Fold(running, value.ShowValue);
+		}
+
+		uint64_t Fold(uint64_t running, const NodeCanvasWidget &value) {
+			running = Fold(running, value.Kind);
+			running = Fold(running, value.Checked);
+			running = Fold(running, value.Editing);
+			running = Fold(running, value.Precision);
+			running = Fold(running, value.Key);
+			running = Fold(running, value.Caption);
+			running = Fold(running, value.Value);
+			running = Fold(running, value.Minimum);
+			running = Fold(running, value.Maximum);
+			running = Fold(running, value.Step);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Color);
+			return Fold(running, value.Options);
 		}
 
 		uint64_t Fold(uint64_t running, const Entry &value) {
@@ -1000,10 +1073,13 @@ namespace engine::gui {
 
 			static const core::Name starter("StarterGui");
 			static const core::Name player("PlayerGui");
+			static const core::Name plugins(PLUGIN_GUI_SERVICE);
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
 				const core::Name name = store.InstanceNameOf(above);
-				if (name == starter) {
+				// A plugin's overlay draws over the edit view, which is the
+				// panel that shows `StarterGui`.
+				if (name == starter || (name == plugins && store.ParentOf(above) == ecs::NULL_ENTITY)) {
 					return source == ScreenGuiSource::StarterGui;
 				}
 				if (name == player) {
@@ -1141,6 +1217,28 @@ namespace engine::gui {
 		}
 
 		// Everything one element contributes to the list.
+		// Text smaller than this on screen inside a zoomed-out NodeCanvas is not
+		// drawn: it cannot be read, and shaping and painting it is most of what
+		// a large graph costs at that zoom.
+		constexpr float SMALLEST_CANVAS_TEXT = 4.0f;
+
+		// Below this NodeCanvas zoom a node draws without its children.
+		constexpr float NODE_DETAIL_ZOOM = 0.35f;
+
+		// The NodeCanvas a walk is inside: its zoom and the selected nodes under
+		// it, set while the canvas's subtree is walked and restored after, so a
+		// node deep in a group still finds them without a parent walk.
+		struct NodeCanvasScope {
+			float Zoom = 1.0f;
+			std::unordered_set<Entity> Selected;
+			// What a drag is moving and how far; drawn there until release.
+			std::unordered_set<Entity> Moving;
+			Vector2 Offset;
+			// Ports a drawn wire reaches, so their dots fill.
+			std::unordered_set<Entity> Linked;
+		};
+		thread_local const NodeCanvasScope *ActiveNodeCanvas = nullptr;
+
 		void Emit(
 			const Store &store,
 			Entity instance,
@@ -1182,14 +1280,17 @@ namespace engine::gui {
 			// above cannot say so, because on such a collector it is deliberately
 			// a rectangle that cuts nothing - so the canvas is asked directly,
 			// which is one lookup on a path that already makes several.
+			// NodeCanvas content is in the canvas's own space, where the
+			// collector's area is not where it looks; the canvas culls its nodes.
 			if (const Canvas *area = store.Get<Canvas>(collector);
-				area != nullptr && area->Area.Intersection(bounds).Empty()) {
+				area != nullptr && ActiveNodeCanvas == nullptr && area->Area.Intersection(bounds).Empty()) {
 				return;
 			}
 
 			out.Elements++;
 
 			float radius = 0.0f;
+			bool cornered = false;
 			const Stroke *stroke = nullptr;
 			Entity strokeInstance;
 			const Gradient *gradient = nullptr;
@@ -1200,6 +1301,7 @@ namespace engine::gui {
 					// of 0.5 turning a wide element into an ellipse.
 					radius =
 						corner->Radius.Resolve(std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y));
+					cornered = true;
 				}
 				if (stroke == nullptr) {
 					if (const Stroke *found = store.Get<Stroke>(child)) {
@@ -1214,6 +1316,23 @@ namespace engine::gui {
 					presentation = store.Get<PresentationState>(child);
 				}
 			});
+
+			// A node canvas node and port round themselves unless a `UICorner`
+			// says otherwise: the node by its style, the port by its shape.
+			bool turnedPort = false;
+			if (!cornered) {
+				if (store.Get<NodeCanvasNode>(instance) != nullptr) {
+					radius = detail::NodeCanvasNodeRadius(store, instance, resolved.AbsoluteSize);
+				} else if (store.Get<NodeCanvasPort>(instance) != nullptr) {
+					const NodeCanvasPortStyle *shape = store.Get<NodeCanvasPortStyle>(instance);
+					const float half = std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) * 0.5f;
+					const NodePortShape kind = shape != nullptr ? shape->Shape : NodePortShape::Circle;
+					radius = kind == NodePortShape::Circle	 ? half
+							 : kind == NodePortShape::Square ? 2.0f
+															 : 1.5f;
+					turnedPort = kind == NodePortShape::Diamond;
+				}
+			}
 
 			const auto presentationValue = [&](PresentationProperty property) -> const PresentationValue * {
 				const PresentationOverride *override = presentation != nullptr && presentation->Active
@@ -1251,6 +1370,12 @@ namespace engine::gui {
 				base.Rotation += rotation->Number;
 			}
 			base.CornerRadius = radius;
+			if (turnedPort) {
+				const Vector2 middle = bounds.Center();
+				const Vector2 half = (bounds.Max - bounds.Min) * (0.5f * 0.78f);
+				base.Bounds = Rect{middle - half, middle + half};
+				base.Rotation += 45.0f;
+			}
 
 			const auto tintByGroup = [&](const Color3 &colour) {
 				return Color3{
@@ -1340,6 +1465,20 @@ namespace engine::gui {
 					border.Transparency = fadeByGroup(transparency);
 					out.Commands.push_back(border);
 				}
+			}
+
+			// A node widget draws its track, box or switch over its background
+			// and under the label that shows its value.
+			if (store.Get<NodeCanvasWidget>(instance) != nullptr) {
+				detail::EmitNodeCanvasWidgetChrome(
+					store,
+					request,
+					instance,
+					collector,
+					resolved,
+					ActiveNodeCanvas != nullptr ? ActiveNodeCanvas->Zoom : 1.0f,
+					out
+				);
 			}
 
 			if (const Picture *picture = store.Get<Picture>(instance);
@@ -1524,8 +1663,16 @@ namespace engine::gui {
 					}
 				}
 
-				if (!shown.empty() && transparency < 1.0f) {
+				const bool legible =
+					ActiveNodeCanvas == nullptr ||
+					static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >= SMALLEST_CANVAS_TEXT;
+				// A node widget's value sits in its own part of the row.
+				const NodeCanvasWidget *widgetValue = store.Get<NodeCanvasWidget>(instance);
+				const Rect textBounds =
+					widgetValue != nullptr ? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds) : bounds;
+				if (!shown.empty() && transparency < 1.0f && legible && textBounds.Width() > 0.0f) {
 					DrawCommand run = base;
+					run.Bounds = textBounds;
 					run.Kind = DrawKind::Text;
 					run.Text = std::string(shown);
 					run.Tint = tintByGroup(colour);
@@ -1547,20 +1694,31 @@ namespace engine::gui {
 						);
 					}
 					if (request.Fonts != nullptr) {
-						run.Shaping = LayoutText(
-							*request.Fonts,
-							TextShapeRequest{
-								.Text = shown,
-								.Role = label->Font,
-								.Direction = TextDirection::Automatic,
-								.PixelSize = static_cast<float>(resolved.TextSize),
-							},
-							bounds.Width(),
-							label->Wrapped,
-							label->Truncate,
-							label->LineHeight,
-							shapeStyles
-						);
+						const TextShapeRequest shape{
+							.Text = shown,
+							.Role = label->Font,
+							.Direction = TextDirection::Automatic,
+							.PixelSize = static_cast<float>(resolved.TextSize),
+						};
+						// Unstyled runs come from the shaping cache, so a pan or a
+						// colour change does not reshape text whose words did not move.
+						run.Shaping = shapeStyles.empty() ? detail::LayoutTextCached(
+																*request.Fonts,
+																shape,
+																textBounds.Width(),
+																label->Wrapped,
+																label->Truncate,
+																label->LineHeight
+															)
+														  : LayoutText(
+																*request.Fonts,
+																shape,
+																textBounds.Width(),
+																label->Wrapped,
+																label->Truncate,
+																label->LineHeight,
+																shapeStyles
+															);
 						ApplyTextStyles(
 							run.Shaping,
 							shapeStyles,
@@ -1754,274 +1912,6 @@ namespace engine::gui {
 			if (!state->HorizontalThumb.Empty()) {
 				strip(state->HorizontalThumb, false);
 			}
-		}
-
-		struct NodeCanvasViewport {
-			Rect Bounds;
-			Rect Clip;
-			Vector2 Pan;
-			float Zoom = 1.0f;
-		};
-
-		bool
-		NodeCanvasViewportOf(const NodeCanvas &canvas, const Resolved &resolved, NodeCanvasViewport &out) {
-			if (!std::isfinite(canvas.Pan.X) || !std::isfinite(canvas.Pan.Y) || !std::isfinite(canvas.Zoom) ||
-				!std::isfinite(canvas.MinimumZoom) || !std::isfinite(canvas.MaximumZoom) ||
-				!(canvas.Zoom > 0.0f)) {
-				return false;
-			}
-
-			out.Bounds = Rect{
-				resolved.AbsolutePosition,
-				Vector2{
-					resolved.AbsolutePosition.X + resolved.AbsoluteSize.X,
-					resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y,
-				},
-			};
-			out.Clip = resolved.Clip.Intersection(out.Bounds);
-			out.Pan = canvas.Pan;
-			out.Zoom = canvas.Zoom;
-			return !out.Clip.Empty();
-		}
-
-		Vector2 NodeCanvasPoint(const NodeCanvasViewport &view, Vector2 point) {
-			return Vector2{
-				view.Bounds.Min.X + (point.X - view.Bounds.Min.X - view.Pan.X) * view.Zoom,
-				view.Bounds.Min.Y + (point.Y - view.Bounds.Min.Y - view.Pan.Y) * view.Zoom,
-			};
-		}
-
-		Rect NodeCanvasRect(const NodeCanvasViewport &view, const Rect &rect) {
-			return Rect{NodeCanvasPoint(view, rect.Min), NodeCanvasPoint(view, rect.Max)};
-		}
-
-		void EmitNodeCanvasGrid(
-			const NodeCanvas &canvas,
-			const NodeCanvasViewport &view,
-			Entity source,
-			Entity collector,
-			bool spatial,
-			DrawList &out
-		) {
-			if (!canvas.GridVisible || !std::isfinite(canvas.GridSize) || !(canvas.GridSize > 0.0f)) {
-				return;
-			}
-			const float spacing = canvas.GridSize * view.Zoom;
-			if (!std::isfinite(spacing) || spacing < 2.0f) {
-				return;
-			}
-
-			DrawCommand line;
-			line.Kind = DrawKind::Rectangle;
-			line.Source = source;
-			line.Collector = collector;
-			line.Spatial = spatial;
-			line.Clip = view.Clip;
-			line.Tint = Color3{0.18f, 0.18f, 0.18f};
-			line.Transparency = 0.5f;
-
-			constexpr size_t MAXIMUM_GRID_LINES = 4096;
-			const float startX =
-				std::floor(
-					(view.Pan.X + (view.Clip.Min.X - view.Bounds.Min.X) / view.Zoom) / canvas.GridSize
-				) *
-				canvas.GridSize;
-			for (float x = view.Bounds.Min.X + (startX - view.Pan.X) * view.Zoom;
-				 x <= view.Clip.Max.X && out.Commands.size() < MAXIMUM_GRID_LINES;
-				 x += spacing) {
-				line.Bounds = Rect{Vector2{x, view.Clip.Min.Y}, Vector2{x + 1.0f, view.Clip.Max.Y}};
-				out.Commands.push_back(line);
-			}
-
-			const float startY =
-				std::floor(
-					(view.Pan.Y + (view.Clip.Min.Y - view.Bounds.Min.Y) / view.Zoom) / canvas.GridSize
-				) *
-				canvas.GridSize;
-			for (float y = view.Bounds.Min.Y + (startY - view.Pan.Y) * view.Zoom;
-				 y <= view.Clip.Max.Y && out.Commands.size() < MAXIMUM_GRID_LINES * 2;
-				 y += spacing) {
-				line.Bounds = Rect{Vector2{view.Clip.Min.X, y}, Vector2{view.Clip.Max.X, y + 1.0f}};
-				out.Commands.push_back(line);
-			}
-		}
-
-		void TransformNodeCanvasContent(
-			DrawList &out, size_t commandStart, size_t gradientStart, const NodeCanvasViewport &view
-		) {
-			for (size_t index = commandStart; index < out.Commands.size(); index++) {
-				DrawCommand &command = out.Commands[index];
-				command.Bounds = NodeCanvasRect(view, command.Bounds);
-				command.Clip = command.Clip.Intersection(view.Clip);
-				command.Thickness *= view.Zoom;
-				command.CornerRadius *= view.Zoom;
-				command.Tile = command.Tile * view.Zoom;
-				if (command.TextSize > 0) {
-					command.TextSize =
-						std::max(1, static_cast<int32_t>(std::lround(command.TextSize * view.Zoom)));
-				}
-			}
-			std::erase_if(out.Commands, [&](const DrawCommand &command) {
-				return &command - out.Commands.data() >= static_cast<ptrdiff_t>(commandStart) &&
-					   command.Clip.Empty();
-			});
-
-			for (size_t index = gradientStart; index < out.Gradients.size(); index++) {
-				DrawGradient &gradient = out.Gradients[index];
-				gradient.Origin = NodeCanvasPoint(view, gradient.Origin);
-				gradient.Axis = gradient.Axis * view.Zoom;
-			}
-		}
-
-		bool FindNodeCanvasPort(
-			const Store &store,
-			Entity canvas,
-			core::Name nodeId,
-			core::Name portId,
-			NodePortDirection direction,
-			Vector2 &centre
-		) {
-			Entity node = ecs::NULL_ENTITY;
-			std::vector<Entity> pending{canvas};
-			while (!pending.empty() && node == ecs::NULL_ENTITY) {
-				const Entity current = pending.back();
-				pending.pop_back();
-				store.EachChild(current, [&](Entity child) {
-					if (node != ecs::NULL_ENTITY) {
-						return;
-					}
-					const NodeCanvasNode *candidate = store.Get<NodeCanvasNode>(child);
-					if (candidate != nullptr && candidate->Id == nodeId) {
-						node = child;
-						return;
-					}
-					pending.push_back(child);
-				});
-			}
-			if (node == ecs::NULL_ENTITY) {
-				return false;
-			}
-
-			bool found = false;
-			store.EachChild(node, [&](Entity child) {
-				const NodeCanvasPort *port = store.Get<NodeCanvasPort>(child);
-				const Resolved *resolved = store.Get<Resolved>(child);
-				if (!found && port != nullptr && port->Id == portId && port->Direction == direction &&
-					resolved != nullptr && resolved->Rendered) {
-					centre = {
-						resolved->AbsolutePosition.X + resolved->AbsoluteSize.X * 0.5f,
-						resolved->AbsolutePosition.Y + resolved->AbsoluteSize.Y * 0.5f,
-					};
-					found = true;
-				}
-			});
-			return found;
-		}
-
-		// Emits each graph wire before the canvas's GUI descendants. A segment is
-		// a rotated rectangle, so the existing shared draw list and backend draw
-		// it without a client-only line primitive.
-		void EmitNodeCanvasLinks(
-			const Store &store,
-			Entity canvas,
-			Entity collector,
-			const Resolved &resolved,
-			const Color3 &groupTint,
-			float groupOpacity,
-			DrawList &out
-		) {
-			const Rect canvasBounds{
-				resolved.AbsolutePosition,
-				Vector2{
-					resolved.AbsolutePosition.X + resolved.AbsoluteSize.X,
-					resolved.AbsolutePosition.Y + resolved.AbsoluteSize.Y,
-				},
-			};
-			const Rect clip = resolved.Clip.Intersection(canvasBounds);
-			if (clip.Empty()) {
-				return;
-			}
-
-			store.EachChild(canvas, [&](Entity linkEntity) {
-				const NodeCanvasLink *link = store.Get<NodeCanvasLink>(linkEntity);
-				if (link == nullptr || link->LineTransparency >= 1.0f || !(link->LineThickness > 0.0f)) {
-					return;
-				}
-				Vector2 from;
-				Vector2 to;
-				if (!FindNodeCanvasPort(
-						store, canvas, link->FromNode, link->FromPort, link->FromDirection, from
-					) ||
-					!FindNodeCanvasPort(store, canvas, link->ToNode, link->ToPort, link->ToDirection, to)) {
-					return;
-				}
-
-				const Vector2 delta{to.X - from.X, to.Y - from.Y};
-				const float length = std::hypot(delta.X, delta.Y);
-				if (!(length > 0.0f)) {
-					return;
-				}
-				const float halfThickness = link->LineThickness * 0.5f;
-				const Vector2 midpoint{(from.X + to.X) * 0.5f, (from.Y + to.Y) * 0.5f};
-
-				DrawCommand segment;
-				segment.Kind = DrawKind::Rectangle;
-				segment.Source = linkEntity;
-				segment.Collector = collector;
-				segment.Spatial = store.Get<SpatialCanvas>(collector) != nullptr;
-				segment.Bounds = Rect{
-					Vector2{midpoint.X - length * 0.5f, midpoint.Y - halfThickness},
-					Vector2{midpoint.X + length * 0.5f, midpoint.Y + halfThickness},
-				};
-				segment.Clip = clip;
-				segment.Rotation = std::atan2(delta.Y, delta.X) * 57.2957795f;
-				segment.Tint = Color3{
-					link->LineColor.R * groupTint.R,
-					link->LineColor.G * groupTint.G,
-					link->LineColor.B * groupTint.B,
-				};
-				segment.Transparency =
-					1.0f - (1.0f - std::clamp(link->LineTransparency, 0.0f, 1.0f)) * groupOpacity;
-				out.Commands.push_back(segment);
-			});
-		}
-
-		// Draws the wire the router is pulling: white while free, green over a
-		// port that takes it, red over one that refuses it.
-		void EmitNodeCanvasWire(
-			const Store &store,
-			const NodeCanvasWire &wire,
-			Entity canvas,
-			Entity collector,
-			const Resolved &resolved,
-			DrawList &out
-		) {
-			const Rect canvasBounds{
-				resolved.AbsolutePosition, resolved.AbsolutePosition + resolved.AbsoluteSize
-			};
-			const Rect clip = resolved.Clip.Intersection(canvasBounds);
-			const Vector2 delta{wire.To.X - wire.From.X, wire.To.Y - wire.From.Y};
-			const float length = std::hypot(delta.X, delta.Y);
-			if (clip.Empty() || !(length > 0.0f)) {
-				return;
-			}
-			constexpr float THICKNESS = 3.0f;
-			const Vector2 midpoint{(wire.From.X + wire.To.X) * 0.5f, (wire.From.Y + wire.To.Y) * 0.5f};
-			DrawCommand segment;
-			segment.Kind = DrawKind::Rectangle;
-			segment.Source = canvas;
-			segment.Collector = collector;
-			segment.Spatial = store.Get<SpatialCanvas>(collector) != nullptr;
-			segment.Bounds = Rect{
-				Vector2{midpoint.X - length * 0.5f, midpoint.Y - THICKNESS * 0.5f},
-				Vector2{midpoint.X + length * 0.5f, midpoint.Y + THICKNESS * 0.5f},
-			};
-			segment.Clip = clip;
-			segment.Rotation = std::atan2(delta.Y, delta.X) * 57.2957795f;
-			segment.Tint = !wire.OverPort ? Color3{1.0f, 1.0f, 1.0f}
-						   : wire.Accepts ? Color3{0.3f, 0.9f, 0.4f}
-										  : Color3{0.9f, 0.25f, 0.25f};
-			out.Commands.push_back(segment);
 		}
 
 		// Walks one subtree in paint order.
@@ -2275,6 +2165,11 @@ namespace engine::gui {
 					{kind, instance, collector, out.Commands.size(), visualBounds, facetResolved.Clip}
 				);
 			};
+			// A node or group a drag is moving: everything it emits, its
+			// children and overlay included, is shifted by the drag at the end.
+			const bool dragged = ActiveNodeCanvas != nullptr && ActiveNodeCanvas->Moving.contains(instance);
+			const size_t draggedCommands = out.Commands.size();
+			const size_t draggedGradients = out.Gradients.size();
 			bool masks = false;
 			store.EachChild(instance, [&](Entity child) {
 				const Mask *mask = store.Get<Mask>(child);
@@ -2296,6 +2191,17 @@ namespace engine::gui {
 				beginOperation(
 					DrawOperationKind::BeginGroup, 0.0f, std::clamp(group->Transparency, 0.0f, 1.0f)
 				);
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr) {
+				detail::EmitNodeCanvasNodeBackdrop(
+					store,
+					ActiveNodeCanvas->Selected,
+					instance,
+					collector,
+					facetResolved,
+					ActiveNodeCanvas->Zoom,
+					out
+				);
+			}
 			Emit(
 				store,
 				instance,
@@ -2309,15 +2215,20 @@ namespace engine::gui {
 				virtualKey,
 				virtualIndex
 			);
-			NodeCanvasViewport nodeCanvasView;
+			detail::NodeCanvasViewport nodeCanvasView;
 			const NodeCanvas *nodeCanvas = store.Get<NodeCanvas>(instance);
 			const bool transformsNodeCanvasContent =
-				nodeCanvas != nullptr && NodeCanvasViewportOf(*nodeCanvas, *resolved, nodeCanvasView);
+				nodeCanvas != nullptr && detail::NodeCanvasViewportOf(*nodeCanvas, *resolved, nodeCanvasView);
 			size_t nodeCanvasCommandStart = out.Commands.size();
 			size_t nodeCanvasGradientStart = out.Gradients.size();
+			// The canvas's selection and zoom, for the nodes walked below it.
+			std::optional<NodeCanvasScope> canvasScope;
+			std::optional<detail::NodeCanvasIndex> canvasIndex;
+			const NodeCanvasScope *outerScope = ActiveNodeCanvas;
 			if (transformsNodeCanvasContent) {
-				EmitNodeCanvasGrid(
+				detail::EmitNodeCanvasGrid(
 					*nodeCanvas,
+					store.Get<NodeCanvasStyle>(instance),
 					nodeCanvasView,
 					instance,
 					collector,
@@ -2326,26 +2237,121 @@ namespace engine::gui {
 				);
 				nodeCanvasCommandStart = out.Commands.size();
 				nodeCanvasGradientStart = out.Gradients.size();
-				EmitNodeCanvasLinks(store, instance, collector, *resolved, tint, opacity, out);
-				if (request.Wire.Canvas == instance) {
-					EmitNodeCanvasWire(store, request.Wire, instance, collector, *resolved, out);
+				canvasScope.emplace();
+				canvasScope->Zoom = nodeCanvasView.Zoom;
+				for (const Entity chosen : request.NodeSelection) {
+					if (store.IsDescendantOf(chosen, instance)) {
+						canvasScope->Selected.insert(chosen);
+					}
 				}
+				if (request.Drag.Canvas == instance) {
+					canvasScope->Moving.insert(request.Drag.Moving.begin(), request.Drag.Moving.end());
+					canvasScope->Offset = request.Drag.Offset;
+				}
+				canvasIndex.emplace(store, instance);
+				detail::EmitNodeCanvasLinks(
+					store,
+					request,
+					instance,
+					*canvasIndex,
+					collector,
+					nodeCanvasView,
+					canvasScope->Moving,
+					canvasScope->Offset,
+					tint,
+					opacity,
+					canvasScope->Linked,
+					detail::NodeCanvasLinkPass::Wires,
+					out
+				);
+				ActiveNodeCanvas = &*canvasScope;
 			}
+
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasGroup>(instance) != nullptr) {
+				detail::EmitNodeCanvasGroupTitle(
+					store, request, instance, collector, *resolved, ActiveNodeCanvas->Zoom, out
+				);
+			}
+
+			// A node's own chrome goes over its body and under its children; a
+			// port's ring and label go over its dot.
+			const bool canvasNode =
+				ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr;
+			if (canvasNode) {
+				detail::EmitNodeCanvasNodeChrome(
+					store, request, instance, collector, facetResolved, ActiveNodeCanvas->Zoom, out
+				);
+			}
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasPort>(instance) != nullptr) {
+				detail::EmitNodeCanvasPortChrome(
+					store,
+					request,
+					ActiveNodeCanvas->Linked,
+					instance,
+					collector,
+					facetResolved,
+					ActiveNodeCanvas->Zoom,
+					out
+				);
+			}
+			const NodeCanvasNodeStyle *nodeStyle =
+				canvasNode ? store.Get<NodeCanvasNodeStyle>(instance) : nullptr;
+			const bool collapsedNode = nodeStyle != nullptr && nodeStyle->Collapsed;
+
+			// Zoomed out past reading, a node is its own rectangle and overlay:
+			// its labels and ports are too small to see or press, and skipping
+			// them is what keeps a whole large graph on screen cheap.
+			const bool detailed = ActiveNodeCanvas == nullptr ||
+								  store.Get<NodeCanvasNode>(instance) == nullptr ||
+								  ActiveNodeCanvas->Zoom >= NODE_DETAIL_ZOOM;
 
 			std::vector<Entity> children;
 			store.EachChild(instance, [&](Entity child) {
-				if (const Resolved *below = store.Get<Resolved>(child); below != nullptr && below->Rendered) {
-					children.push_back(child);
+				if (!detailed) {
+					return;
 				}
+				const Resolved *below = store.Get<Resolved>(child);
+				if (below == nullptr || !below->Rendered) {
+					return;
+				}
+				// A collapsed node shows its header and ports, not its widgets.
+				if (collapsedNode && store.Get<NodeCanvasWidget>(child) != nullptr) {
+					return;
+				}
+				// A node wholly off the canvas is not walked at all, which is what
+				// keeps a large graph's compile proportional to what is on screen.
+				// The margin keeps its ports and status line.
+				if (transformsNodeCanvasContent && store.Get<NodeCanvasNode>(child) != nullptr) {
+					const Vector2 at =
+						below->AbsolutePosition +
+						(canvasScope->Moving.contains(child) ? canvasScope->Offset : Vector2{});
+					if (!detail::NodeCanvasShows(
+							nodeCanvasView,
+							Rect{at - Vector2{24.0f, 24.0f}, at + below->AbsoluteSize + Vector2{24.0f, 32.0f}}
+						)) {
+						return;
+					}
+				}
+				children.push_back(child);
 			});
 
 			// Stable, so siblings sharing a `ZIndex` keep insertion order -
 			// which is Roblox's tiebreak and the only one that does not make
-			// two overlapping panels swap between frames.
+			// two overlapping panels swap between frames. A selected node then
+			// paints over the unselected siblings at its `ZIndex`, so the node a
+			// person picked up is the one they see and the one a press finds.
+			const NodeCanvasScope *siblingScope =
+				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas
+																				   : nullptr;
 			std::stable_sort(children.begin(), children.end(), [&](Entity left, Entity right) {
 				const Element *a = store.Get<Element>(left);
 				const Element *b = store.Get<Element>(right);
-				return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+				const int32_t za = a != nullptr ? a->ZIndex : 0;
+				const int32_t zb = b != nullptr ? b->ZIndex : 0;
+				if (za != zb || siblingScope == nullptr) {
+					return za < zb;
+				}
+				return !siblingScope->Selected.contains(left) && siblingScope->Selected.contains(right);
 			});
 
 			for (const Entity child : children) {
@@ -2472,13 +2478,61 @@ namespace engine::gui {
 				}
 			}
 
+			// A node's overlay goes over its own children: the outlines, the
+			// progress bar and the status line belong to the node, not under it.
+			if (ActiveNodeCanvas != nullptr && store.Get<NodeCanvasNode>(instance) != nullptr) {
+				detail::EmitNodeCanvasNodeOverlay(
+					store,
+					request,
+					ActiveNodeCanvas->Selected,
+					instance,
+					collector,
+					*resolved,
+					ActiveNodeCanvas->Zoom,
+					out
+				);
+			}
+
+			if (dragged) {
+				const Vector2 offset = ActiveNodeCanvas->Offset;
+				// Clips move too: inside a canvas every clip is in its space.
+				for (size_t index = draggedCommands; index < out.Commands.size(); index++) {
+					DrawCommand &command = out.Commands[index];
+					command.Bounds = Rect{command.Bounds.Min + offset, command.Bounds.Max + offset};
+					command.Clip = Rect{command.Clip.Min + offset, command.Clip.Max + offset};
+				}
+				for (size_t index = draggedGradients; index < out.Gradients.size(); index++) {
+					out.Gradients[index].Origin = out.Gradients[index].Origin + offset;
+				}
+			}
+
 			// Scrollbars belong over the scrolled children. Emitting them after
 			// the subtree keeps that paint order without a renderer special case.
 			EmitScrollbars(store, instance, collector, *resolved, tint, opacity, out);
 			if (transformsNodeCanvasContent) {
-				TransformNodeCanvasContent(
+				// Wire tags, waypoints and `+` buttons sit over the nodes, so a
+				// tag near a port is not hidden by the node it runs into.
+				std::unordered_set<Entity> furnished;
+				detail::EmitNodeCanvasLinks(
+					store,
+					request,
+					instance,
+					*canvasIndex,
+					collector,
+					nodeCanvasView,
+					canvasScope->Moving,
+					canvasScope->Offset,
+					tint,
+					opacity,
+					furnished,
+					detail::NodeCanvasLinkPass::Furniture,
+					out
+				);
+				detail::EmitNodeCanvasPullOverlay(store, request, instance, collector, nodeCanvasView, out);
+				detail::TransformNodeCanvasContent(
 					out, nodeCanvasCommandStart, nodeCanvasGradientStart, nodeCanvasView
 				);
+				ActiveNodeCanvas = outerScope;
 			}
 			if (isolatesGroup) endOperation(DrawOperationKind::EndGroup);
 			if (masks) endOperation(DrawOperationKind::EndMask);
@@ -2535,10 +2589,34 @@ namespace engine::gui {
 			stamp = Fold(stamp, localInteraction(request.Wire.Canvas));
 			stamp = Fold(stamp, request.Wire.From);
 			stamp = Fold(stamp, request.Wire.To);
+			stamp = Fold(stamp, request.Wire.PulledFromOutput);
 			stamp = Fold(stamp, request.Wire.OverPort);
 			stamp = Fold(stamp, request.Wire.Accepts);
+			stamp = Fold(stamp, request.Wire.Target);
+			stamp = Fold(stamp, request.Wire.Reason);
+			stamp = Fold(stamp, static_cast<uint64_t>(request.Wire.Compatible.size()));
+			for (const Entity port : request.Wire.Compatible) {
+				stamp = Fold(stamp, port);
+			}
+			stamp = Fold(stamp, localInteraction(request.Menu.Canvas));
+			stamp = Fold(stamp, request.Menu.Widget);
+			stamp = Fold(stamp, request.Menu.Hovered);
+			stamp = Fold(stamp, localInteraction(request.Drag.Canvas));
+			stamp = Fold(stamp, request.Drag.Offset);
+			stamp = Fold(stamp, request.Drag.Boxing);
+			stamp = Fold(stamp, request.Drag.Box.Min);
+			stamp = Fold(stamp, request.Drag.Box.Max);
+			stamp = Fold(stamp, static_cast<uint64_t>(request.Drag.Moving.size()));
+			for (const Entity moving : request.Drag.Moving) {
+				stamp = Fold(stamp, moving);
+			}
+			stamp = Fold(stamp, static_cast<uint64_t>(request.NodeSelection.size()));
+			for (const Entity node : request.NodeSelection) {
+				stamp = Fold(stamp, localInteraction(node));
+			}
 			stamp = Fold(stamp, request.Viewer);
 			stamp = Fold(stamp, request.ScreenGuis);
+			stamp = Fold(stamp, request.PluginOverlays);
 
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
@@ -2564,9 +2642,16 @@ namespace engine::gui {
 			stamp = FoldRows<Scrolling>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvas>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasNode>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasNodeStatus>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasGroup>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasPort>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvasLink>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasNodeStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasPortStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasLinkStyle>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasWaypoint>(store, stamp, collector);
+			stamp = FoldRows<NodeCanvasWidget>(store, stamp, collector);
 			stamp = FoldRows<Entry>(store, stamp, collector);
 			stamp = FoldRows<BindingOutput>(store, stamp, collector);
 			stamp = FoldRows<VirtualCollection>(store, stamp, collector);
@@ -2644,6 +2729,7 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.Display.TopInset);
 			stamp = Fold(stamp, request.Locale);
 			stamp = Fold(stamp, request.StudioMissingLocalizationMarker);
+			stamp = Fold(stamp, request.PluginOverlays);
 			stamp = Fold(stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : uint64_t{0});
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
 			store.Each<const Element, const InstanceName>(
@@ -2690,7 +2776,15 @@ namespace engine::gui {
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
+			// With one collector the whole-world stamp already says whether it
+			// changed, so a rebuild does not scan every row a second time. A
+			// stamp folds more than the collector does, which can only damage
+			// more often - the safe direction.
+			const bool single = store.CountMatching<Layer>() == 1;
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](Entity collector) {
+					if (single) {
+						return Stamp;
+					}
 					bool moving = false;
 					return ScanSignature(store, request, collector, moving);
 				})) {
@@ -2706,6 +2800,10 @@ namespace engine::gui {
 		};
 
 		Asked++;
+		SyncButtonSelection(store);
+		// Node canvas rows and widget labels are settled before the signature
+		// is read, so a widget value or a new port reaches this very compile.
+		detail::ArrangeNodeCanvases(store);
 		if (!ValidCompileRequest(request)) {
 			// A rejected request must not leave a list built for a different
 			// locale or style table visible. Clearing it is bounded and lets the
@@ -2821,7 +2919,7 @@ namespace engine::gui {
 		};
 		if (layoutChanged) {
 			WorkDone.Layouts++;
-			Layout(store, request.Display, request.Seconds, resolution);
+			Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
 		}
 
 		List.Commands.clear();
@@ -2851,7 +2949,8 @@ namespace engine::gui {
 				continue;
 			}
 			if (store.IsA(collector, ids.Screen) &&
-				!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer)) {
+				(!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer) ||
+				 (!request.PluginOverlays && IsPluginOverlay(store, collector)))) {
 				continue;
 			}
 
@@ -3025,6 +3124,7 @@ namespace engine::gui {
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::ECS);
+		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;

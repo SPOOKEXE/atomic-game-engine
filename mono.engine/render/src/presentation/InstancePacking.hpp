@@ -75,15 +75,24 @@ namespace engine::render {
 		return glm::vec4{channel(0), channel(8), channel(16), channel(24)};
 	}
 
-	// Alpha mode in the low byte and cutoff as UNORM8 in the next one.
+	// Alpha mode in the low byte, cutoff as UNORM8 in the next one, the
+	// resample mode in the third and the `scene::SurfaceEffect` grade in bits
+	// 24 to 26, which `surface-effect.glsl` reads as `ContentEffectOf`.
 	inline uint32_t PackAppearance(
 		scene::AlphaMode mode,
 		float cutoff,
-		scene::SurfaceResampleMode resample = scene::SurfaceResampleMode::Default
+		scene::SurfaceResampleMode resample = scene::SurfaceResampleMode::Default,
+		scene::SurfaceEffect effect = scene::SurfaceEffect::None
 	) {
 		const uint32_t threshold =
 			static_cast<uint32_t>(std::lround(std::clamp(cutoff, 0.0f, 1.0f) * 255.0f));
-		return static_cast<uint32_t>(mode) | (threshold << 8) | (static_cast<uint32_t>(resample) << 16);
+		return static_cast<uint32_t>(mode) | (threshold << 8) | (static_cast<uint32_t>(resample) << 16) |
+			   ((static_cast<uint32_t>(effect) & 0x7u) << 24);
+	}
+
+	// The grade a packed appearance carries.
+	inline scene::SurfaceEffect UnpackSurfaceEffect(uint32_t packed) {
+		return static_cast<scene::SurfaceEffect>((packed >> 24u) & 0x7u);
 	}
 
 	inline scene::AlphaMode UnpackAlphaMode(uint32_t packed) {
@@ -234,7 +243,8 @@ namespace engine::render {
 			),
 			.Rotation = rotation,
 			.Scale = scale,
-			.Appearance = PackAppearance(instance.Alpha, instance.AlphaCutoff, instance.Resample),
+			.Appearance =
+				PackAppearance(instance.Alpha, instance.AlphaCutoff, instance.Resample, instance.Effect),
 			.SurfaceColour = PackColour(
 				glm::vec4{instance.SurfaceColour.R, instance.SurfaceColour.G, instance.SurfaceColour.B, 1.0f}
 			),

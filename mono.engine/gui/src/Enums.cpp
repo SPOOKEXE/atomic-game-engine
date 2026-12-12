@@ -254,6 +254,10 @@ namespace engine::gui {
 			return "Bottom";
 		case NodePortEdge::Corner:
 			return "Corner";
+		case NodePortEdge::Left:
+			return "Left";
+		case NodePortEdge::Right:
+			return "Right";
 		}
 		return "Top";
 	}
@@ -266,6 +270,8 @@ namespace engine::gui {
 			return "Separate";
 		case InputPortLayout::Squash:
 			return "Squash";
+		case InputPortLayout::Rows:
+			return "Rows";
 		}
 		return "Manual";
 	}
@@ -280,6 +286,80 @@ namespace engine::gui {
 			return "SmallestSpace";
 		}
 		return "Manual";
+	}
+
+	const char *Describe(NodeState value) {
+		switch (value) {
+		case NodeState::Idle:
+			return "Idle";
+		case NodeState::Running:
+			return "Running";
+		case NodeState::Succeeded:
+			return "Succeeded";
+		case NodeState::Warning:
+			return "Warning";
+		case NodeState::Failed:
+			return "Failed";
+		case NodeState::Bypassed:
+			return "Bypassed";
+		}
+		return "Idle";
+	}
+
+	const char *Describe(NodePortShape value) {
+		switch (value) {
+		case NodePortShape::Circle:
+			return "Circle";
+		case NodePortShape::Square:
+			return "Square";
+		case NodePortShape::Diamond:
+			return "Diamond";
+		}
+		return "Circle";
+	}
+
+	const char *Describe(NodeLinkRoute value) {
+		switch (value) {
+		case NodeLinkRoute::Bezier:
+			return "Bezier";
+		case NodeLinkRoute::Straight:
+			return "Straight";
+		case NodeLinkRoute::Orthogonal:
+			return "Orthogonal";
+		}
+		return "Bezier";
+	}
+
+	const char *Describe(NodeWidgetKind value) {
+		switch (value) {
+		case NodeWidgetKind::Slider:
+			return "Slider";
+		case NodeWidgetKind::Number:
+			return "Number";
+		case NodeWidgetKind::Toggle:
+			return "Toggle";
+		case NodeWidgetKind::Dropdown:
+			return "Dropdown";
+		case NodeWidgetKind::Text:
+			return "Text";
+		case NodeWidgetKind::Color:
+			return "Color";
+		case NodeWidgetKind::Step:
+			return "Step";
+		case NodeWidgetKind::Image:
+			return "Image";
+		}
+		return "Slider";
+	}
+
+	const char *Describe(NodeGridStyle value) {
+		switch (value) {
+		case NodeGridStyle::Lines:
+			return "Lines";
+		case NodeGridStyle::Dots:
+			return "Dots";
+		}
+		return "Lines";
 	}
 
 	const char *Describe(ViewportUpdateMode value) {
@@ -492,5 +572,15 @@ namespace engine::gui {
 			return "Front";
 		}
 		return "Front";
+	}
+
+	const char *Describe(HighlightDepthMode value) {
+		switch (value) {
+		case HighlightDepthMode::AlwaysOnTop:
+			return "AlwaysOnTop";
+		case HighlightDepthMode::Occluded:
+			return "Occluded";
+		}
+		return "AlwaysOnTop";
 	}
 }

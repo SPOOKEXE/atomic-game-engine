@@ -909,11 +909,6 @@ TEST_CASE(
 		joint.Part1 = assemblyLeaf;
 		store.Set<engine::scene::JointInstance>(assemblyLeaf, joint);
 
-		engine::scene::CameraController cameraController;
-		cameraController.Distance = 7.0f;
-		cameraController.MinimumDistance = 1.0f;
-		cameraController.MaximumDistance = 30.0f;
-		store.SetResource(cameraController);
 		engine::scene::ControllerState controllers;
 		controllers.Slots[0].Connected = true;
 		controllers.Slots[0].Mapped = true;
@@ -1009,7 +1004,6 @@ TEST_CASE(
 			CHECK(entity.at("joints").at(0).at("part1_id") == "physics/assembly-leaf");
 		}
 	}
-	CHECK(snapshot.at("camera_controller").at("distance_metres") == 7.0);
 	CHECK(snapshot.at("controllers").at(0).at("connected") == true);
 	CHECK(snapshot.at("controllers").at(0).at("axes").at(0) == 0.25);
 

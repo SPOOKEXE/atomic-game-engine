@@ -22,7 +22,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -76,15 +78,6 @@ namespace studio {
 				return {};
 			}
 			return directory;
-		}
-
-		const Keybind *BindingFor(Action action) {
-			for (const Keybind &binding : Keybinds::All()) {
-				if (binding.Bound == action) {
-					return &binding;
-				}
-			}
-			return nullptr;
 		}
 
 		json CameraPose(const engine::core::CFrame &frame) {
@@ -294,12 +287,8 @@ namespace studio {
 							 {"layout_revision",
 							  editor->DrawnParticles ? editor->DrawnParticles->LayoutRevision : 0}
 						 }},
-						{"portal_demand",
-						 json{
-							 {"requested_portals", editor->Portals.size()},
-							 {"submitted_passes", frame.PortalPasses},
-							 {"surface_budget_exceeded", frame.SurfaceBudgetExceeded}
-						 }},
+						{"surface_budget_exceeded", frame.SurfaceBudgetExceeded},
+						{"wormholes", json{{"drawn", editor->Renderer.ViewPassActivity(viewport).Wormholes}}},
 					};
 				},
 			}
@@ -310,7 +299,8 @@ namespace studio {
 				"world_run",
 				"Starts or stops one scene. `play` runs both halves in this process, `server` runs only "
 				"Script instances, and `edit` stops it and restores the snapshot taken when it started - "
-				"which is what makes running a scene non-destructive.",
+				"which is what makes running a scene non-destructive. Stopping rebuilds the scene "
+				"from that snapshot, so instance ids and the store identity change: call world_tree again.",
 				[] {
 					return json{
 						{"type", "object"},
@@ -442,7 +432,8 @@ namespace studio {
 		registration.Add(
 			Tool{
 				"list_command_palette",
-				"Lists Studio command-palette entries from the live operator table, including stable ids, "
+				"Lists Studio command-palette entries: every operator, panel, plugin widget and view toggle, "
+				"with stable ids, "
 				"shortcuts, availability and refusal reasons.",
 				[] {
 					return json{
@@ -465,22 +456,23 @@ namespace studio {
 
 					const std::string query = arguments.value("query", std::string());
 					json commands = json::array();
-					for (const Operator *op : editor->Operators.Matching(query)) {
-						const Keybind *binding = BindingFor(op->Id);
-						if (binding == nullptr) {
-							continue;
+					const std::vector<EditorCommand> palette = editor->PaletteCommands();
+					for (const CommandMatch &match : RankCommands(palette, query, editor->PaletteRecent)) {
+						const EditorCommand &command = palette[match.Index];
+						const Keybind *binding = Keybinds::Find(command.Id);
+						const Availability state = CommandAvailability(command, editor->Operators);
+						json entry{
+							{"id", command.Id},
+							{"name", CommandLabel(command)},
+							{"description", command.Description},
+							{"shortcut", binding != nullptr ? binding->Keys.Text() : std::string()},
+							{"ready", state.Ready},
+							{"reason", state.Reason},
+						};
+						if (IsToggle(command)) {
+							entry["checked"] = IsChecked(command);
 						}
-						const Availability state = op->Poll();
-						commands.push_back(
-							json{
-								{"id", binding->Id},
-								{"name", op->Name},
-								{"description", op->Description},
-								{"shortcut", binding->Keys.Text()},
-								{"ready", state.Ready},
-								{"reason", state.Reason},
-							}
-						);
+						commands.push_back(std::move(entry));
 					}
 					return json{{"commands", std::move(commands)}, {"query", query}};
 				},
@@ -506,26 +498,26 @@ namespace studio {
 					}
 
 					const std::string id = arguments["id"].get<std::string>();
-					const Keybind *binding = Keybinds::Find(id);
-					if (binding == nullptr) {
+					const std::vector<EditorCommand> palette = editor->PaletteCommands();
+					const auto found =
+						std::find_if(palette.begin(), palette.end(), [&](const EditorCommand &command) {
+							return command.Id == id;
+						});
+					if (found == palette.end()) {
 						failure = "no palette command has id '" + id + "'";
 						return nullptr;
 					}
-					const Operator *op = editor->Operators.Find(binding->Bound);
-					if (op == nullptr) {
-						failure = "palette command '" + id + "' has no operator";
-						return nullptr;
-					}
-					const Availability state = op->Poll();
+					const Availability state = CommandAvailability(*found, editor->Operators);
 					if (!state.Ready) {
 						failure = state.Reason;
 						return nullptr;
 					}
-					if (!editor->Operators.Run(binding->Bound)) {
+					if (!studio::RunCommand(*found, editor->Operators)) {
 						failure = "palette command became unavailable before it ran";
 						return nullptr;
 					}
-					return json{{"ran", true}, {"id", id}, {"name", op->Name}};
+					RememberCommand(editor->PaletteRecent, id);
+					return json{{"ran", true}, {"id", id}, {"name", CommandLabel(*found)}};
 				},
 			}
 		);
@@ -534,7 +526,9 @@ namespace studio {
 			Tool{
 				"screenshot",
 				"Queues BMP screenshots under the system temporary directory. `scene` captures visible "
-				"scene views separately, `studio` captures the complete Studio window, and `all` does both.",
+				"scene views separately, `studio` captures the complete Studio window, and `all` does both. "
+				"A whole window is large to view: crop to the panel or region in question and save that as "
+				"PNG, and view each image once.",
 				[] {
 					return json{
 						{"type", "object"},
@@ -726,6 +720,131 @@ namespace studio {
 						return nullptr;
 					}
 					return json{{"geometry", WindowGeometry(editor->Window)}};
+				},
+			}
+		);
+
+		// The device emulator, for an agent that wants to look at a game as a
+		// phone or a console sees it. Every field is optional: with none it only
+		// reports, so a caller can read the presets before choosing one.
+		registration.Add(
+			Tool{
+				"device_emulation",
+				"Read or set the device one viewport emulates: a phone, tablet, console, PC or VR headset "
+				"preset, its orientation, native resolution, guides and the input kinds a played world "
+				"is told it has. Answers the panel's state, its emulated canvas and every preset id.",
+				[] {
+					const json bit =
+						json{{"type", "string"}, {"enum", {"keyboard", "mouse", "touch", "gamepad", "vr"}}};
+					return json{
+						{"type", "object"},
+						{"additionalProperties", false},
+						{"properties",
+						 json{
+							 {"viewport",
+							  json{
+								  {"type", "integer"},
+								  {"minimum", 0},
+								  {"description", "Panel index; default the focused one."}
+							  }},
+							 {"device",
+							  json{
+								  {"type", "string"},
+								  {"description", "A preset id; `panel` emulates nothing."}
+							  }},
+							 {"landscape", json{{"type", "boolean"}}},
+							 {"native",
+							  json{{"type", "boolean"}, {"description", "Render at the device's pixels."}}},
+							 {"guides", json{{"type", "boolean"}}},
+							 {"stereo",
+							  json{{"type", "boolean"}, {"description", "Draw a headset's two eyes."}}},
+							 {"inputs",
+							  json{
+								  {"type", "array"},
+								  {"items", bit},
+								  {"description", "Replaces the preset's input kinds."}
+							  }},
+						 }},
+					};
+				},
+				[editor](const json &arguments, std::string &failure) -> json {
+					using engine::scene::DeviceInput;
+					static constexpr std::pair<const char *, DeviceInput> NAMES[] = {
+						{"keyboard", DeviceInput::Keyboard},
+						{"mouse", DeviceInput::Mouse},
+						{"touch", DeviceInput::Touch},
+						{"gamepad", DeviceInput::Gamepad},
+						{"vr", DeviceInput::Headset},
+					};
+
+					const size_t index = arguments.contains("viewport")
+											 ? arguments["viewport"].get<size_t>()
+											 : (editor->FocusedIsViewport ? editor->FocusedViewport : 0);
+					if (index > editor->Extras.size()) {
+						failure = "no viewport " + std::to_string(index);
+						return nullptr;
+					}
+					DeviceEmulation &device = editor->PanelPreview(index).Device;
+
+					if (arguments.contains("device")) {
+						const auto preset = FindDevicePreset(arguments["device"].get<std::string>());
+						if (!preset.has_value()) {
+							failure = "no device preset '" + arguments["device"].get<std::string>() + "'";
+							return nullptr;
+						}
+						device.Select(*preset);
+					}
+					if (arguments.contains("landscape")) device.Rotated = arguments["landscape"].get<bool>();
+					if (arguments.contains("native"))
+						device.NativeResolution = arguments["native"].get<bool>();
+					if (arguments.contains("guides")) device.ShowGuides = arguments["guides"].get<bool>();
+					if (arguments.contains("stereo")) device.Stereo = arguments["stereo"].get<bool>();
+					if (arguments.contains("inputs")) {
+						uint8_t inputs = 0;
+						for (const json &name : arguments["inputs"]) {
+							for (const auto &[label, input] : NAMES) {
+								if (name == label) inputs |= static_cast<uint8_t>(input);
+							}
+						}
+						device.Inputs = inputs;
+					}
+
+					const DevicePreset &selected = device.Selected();
+					const EmulatedDisplay display = ResolveEmulatedDisplay(device, 1.0f, 1.0f);
+					json inputs = json::array();
+					for (const auto &[label, input] : NAMES) {
+						if (device.Active() && device.Offers(input)) inputs.push_back(label);
+					}
+					json presets = json::array();
+					for (const DevicePreset &preset : DevicePresets()) {
+						presets.push_back(
+							json{
+								{"id", std::string(preset.Id)},
+								{"name", std::string(preset.Name)},
+								{"family", std::string(DeviceFamilyName(preset.Family))},
+							}
+						);
+					}
+					const engine::gui::DisplayInsets &safe = display.Screen.SafeArea;
+					return json{
+						{"viewport", index},
+						{"device", std::string(selected.Id)},
+						{"name", std::string(selected.Name)},
+						{"family", std::string(DeviceFamilyName(selected.Family))},
+						{"landscape", device.Rotated},
+						{"native", device.NativeResolution},
+						{"guides", device.ShowGuides},
+						{"stereo", device.StereoActive()},
+						{"inputs", std::move(inputs)},
+						{"canvas",
+						 device.Active()
+							 ? json{{"width", display.Screen.Width},
+									{"height", display.Screen.Height},
+									{"pixelRatio", display.Screen.DevicePixelRatio},
+									{"safeArea", {safe.Left, safe.Top, safe.Right, safe.Bottom}}}
+							 : json(nullptr)},
+						{"presets", std::move(presets)},
+					};
 				},
 			}
 		);

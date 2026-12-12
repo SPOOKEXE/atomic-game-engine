@@ -89,7 +89,9 @@ namespace studio {
 			if (edit.MoveCaretTo >= 0) {
 				data->CursorPos = std::min(edit.MoveCaretTo, data->BufTextLen);
 				data->SelectionStart = data->SelectionEnd = data->CursorPos;
+				if (edit.SelectFrom >= 0) data->SelectionStart = std::min(edit.SelectFrom, data->BufTextLen);
 				edit.MoveCaretTo = -1;
+				edit.SelectFrom = -1;
 			}
 
 			edit.Caret = data->CursorPos;
@@ -323,6 +325,12 @@ namespace studio {
 
 		ImGui::EndPopup();
 		return confirmed;
+	}
+
+	std::string_view ShownLabel(std::string_view label) {
+		const size_t marker = label.find("###");
+		if (marker == std::string_view::npos) return label;
+		return marker > 0 ? label.substr(0, marker) : label.substr(marker + 3);
 	}
 
 	bool FuzzyMatch(std::string_view query, std::string_view candidate, int &score) {

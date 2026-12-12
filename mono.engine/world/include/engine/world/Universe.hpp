@@ -218,8 +218,10 @@ namespace engine::world {
 		// Wall milliseconds the most recent driver tick took, end to end.
 		float LastTickMilliseconds = 0.0f;
 
-		// Simulation ticks run across every world in the most recent driver
-		// tick. The number that says whether the universe is keeping up.
+		// Every world's `WorldStatistics::Ticks` summed: the ticks each world
+		// has run since it was created, read at the most recent driver tick.
+		// A running total rather than a per-tick count, so a rate is the
+		// difference between two readings of one set of worlds.
 		uint64_t SimulationTicks = 0;
 
 		// Bus operations applied at the most recent barrier.
@@ -485,6 +487,18 @@ namespace engine::world {
 		// @param id The world to ask about.
 		// @return The statistics, or an empty record for an unknown world.
 		WorldStatistics StatisticsOf(WorldId id) const;
+
+		// Frame seconds until the next `Tick` would run a world: the least
+		// `World::SecondsUntilTick` across the worlds held here, idle ones at
+		// their idle rate. Zero when one is owed now; infinity when none would
+		// tick. A loop that calls `Tick` sleeps until then instead of polling.
+		// It counts the frame time `Tick` accumulates, so the deadline is this
+		// long after the moment the last `frameSeconds` was measured, not
+		// after the tick returned.
+		//
+		// @return Seconds, zero or more.
+		// @since v0.26
+		double SecondsUntilNextTick() const;
 
 		// Moves a world between Active, Idle and Suspended.
 		//

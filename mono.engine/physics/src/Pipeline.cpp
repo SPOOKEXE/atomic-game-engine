@@ -1,9 +1,12 @@
+#include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -12,8 +15,8 @@
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Continuous.hpp>
-#include <engine/physics/CopiedContacts.hpp>
 #include <engine/physics/Integrate.hpp>
+#include <engine/physics/Joints.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -26,6 +29,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 
 namespace engine::physics {
 
@@ -125,7 +129,102 @@ namespace engine::physics {
 		}
 	}
 
+	namespace {
+		// Opens a tick for each ViewportFrame root: its work count starts at
+		// zero under the primary root's limits, and its scheduled-tick flag
+		// follows the primary root's, so a direct stage call stays unlimited.
+		void BeginRootTicks(ecs::Store &store, PhysicsRootWorlds &worlds) {
+			const PhysicsWorkBudget *primary = PhysicsWorkBudgetOf(store);
+			for (auto &[id, state] : worlds.Roots) {
+				PhysicsWorkBudget &budget = state.Budget;
+				budget.Limits = primary != nullptr ? primary->Limits : PhysicsWorkLimits{};
+				budget.Tick = store.Time().Tick;
+				budget.Used = 0;
+				budget.GridEntriesUsed = 0;
+				budget.Windowed = false;
+				budget.Active.clear();
+				budget.ActiveBits.clear();
+				budget.InProgress = primary != nullptr && primary->InProgress;
+			}
+		}
+
+		void FinishRootTicks(PhysicsRootWorlds *worlds) {
+			if (worlds == nullptr) return;
+			for (auto &[id, state] : worlds->Roots)
+				state.Budget.InProgress = false;
+		}
+
+		// Runs `half` against each ViewportFrame root in id order. A root that
+		// runs out of budget stops stepping and Workspace goes on; its frame
+		// starts fresh when PhysicsEnabled is set again.
+		template <class Half> void EachRoot(PhysicsRootWorlds *worlds, Half &&half) {
+			if (worlds == nullptr) return;
+			for (auto &[id, state] : worlds->Roots) {
+				if (state.Failed) continue;
+				const PhysicsScope scope = RootScope(ecs::Entity(id), state);
+				try {
+					half(scope);
+				} catch (const std::runtime_error &error) {
+					state.Failed = true;
+					state.Budget.InProgress = false;
+					ENGINE_ERROR("physics root {} stopped: {}", id, error.what());
+				}
+			}
+		}
+
+		// The integration half of one step, up to the index rebuild.
+		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
+			ApplyPersistentLoads(store, scope);
+			IntegrateMotion(store, scope);
+			SolveRigidJoints(store, scope);
+			SweepFastBodies(store, scope);
+			SyncBroadphase(store, scope);
+		}
+
+		// The contact half of one step, from the pair list to the joints.
+		void StepContacts(ecs::Store &store, const PhysicsScope &scope) {
+			BroadPhase(store, scope);
+			NarrowPhase(store, scope);
+			Solve(store, scope);
+			Publish(store, scope);
+			SolveConstraintJoints(store, scope);
+			SolveRigidJoints(store, scope);
+		}
+	}
+
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc PHYSICS_COMPONENT_DOCS[] = {
+		{"physics.PhysicsClock",
+		 "Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the "
+		 "running step's length, and which step of the tick it is.",
+		 true},
+		{"physics.JointState",
+		 "Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, "
+		 "captured on the first step it is seen. Only these anchors outlive a step.",
+		 true},
+		{"physics.PhysicsWorkBudget",
+		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
+		 "status.",
+		 true},
+		{"physics.PhysicsRootWorlds",
+		 "Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, "
+		 "contacts, solver arrays, joint anchors and work budget, apart from Workspace's.",
+		 true},
+		{"physics.PhysicsWorld",
+		 "Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver "
+		 "arrays that one physics step builds and walks.",
+		 true},
+		{"physics.observation-log",
+		 "Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and "
+		 "completed-solver boundaries.",
+		 true},
+	};
+
 	void RegisterPhysicsComponents() {
+		ecs::Components::Document(PHYSICS_COMPONENT_DOCS);
+
 		// The components this module iterates belong to `scene` and have to
 		// carry `scene`'s explicit names. Registering them here first is
 		// idempotent, and it is what keeps a caller that only prepared physics
@@ -141,12 +240,8 @@ namespace engine::physics {
 			PHYSICS_WORLD_COMPONENT, WritePhysicsWorlds, ReadPhysicsWorlds
 		);
 
-		// **The character pass's own resource, which used to install itself.**
-		// It is declared in `Characters.cpp` and cannot be named from here, so
-		// it registers itself through an entry point rather than on first touch.
-		// See `RegisterCharacterComponents`.
-		RegisterCharacterComponents();
-		RegisterCopiedContactComponents();
+		RegisterJointComponents();
+		RegisterPhysicsRootWorlds();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
 
@@ -167,6 +262,7 @@ namespace engine::physics {
 		// say gets what physics did before the clock existed.
 		store.SetResource(PhysicsClock{});
 		PreparePhysicsObservations(store);
+		(void)PreparedJointStateMutable(store);
 
 		// Declared when the world is built, per `Store::Observe`: observing
 		// later moves every row already carrying the component into an
@@ -250,11 +346,9 @@ namespace engine::physics {
 				}
 			}
 
-			BeginCopiedContactStep(store);
 			ApplyPersistentLoads(store);
 			IntegrateMotion(store);
 			RecordPostIntegration(store);
-			SolveCopiedContactStep(store);
 			SolveRigidJoints(store);
 
 			// **Between the two, and the order is the whole of why it works.**
@@ -265,6 +359,15 @@ namespace engine::physics {
 			SweepFastBodies(store);
 
 			SyncBroadphase(store);
+
+			// **Each ViewportFrame root steps after Workspace, on its own
+			// state.** Nothing a root's stages touch belongs to another root,
+			// so the order between roots changes no answer.
+			if (PreparedWorld(store) == nullptr) return;
+			PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
+			if (roots == nullptr) return;
+			BeginRootTicks(store, *roots);
+			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
 		});
 
 		// The four `PostSimulation` steps are one system for the same reason,
@@ -301,14 +404,22 @@ namespace engine::physics {
 			Solve(store);
 			RecordCompletedSolver(store);
 			Publish(store);
+			SolveConstraintJoints(store);
 			SolveRigidJoints(store);
 
+			// The roots `physics.simulation` opened this tick; their
+			// observations are not recorded, which stay Workspace's.
+			PhysicsRootWorlds *roots =
+				PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
+					? store.ResourceMutable<PhysicsRootWorlds>()
+					: nullptr;
+			if (roots != nullptr && roots->Roots.empty()) roots = nullptr;
+			EachRoot(roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
+
 			while (BeginPhysicsStep(store)) {
-				BeginCopiedContactStep(store);
 				ApplyPersistentLoads(store);
 				IntegrateMotion(store);
 				RecordPostIntegration(store);
-				SolveCopiedContactStep(store);
 				SolveRigidJoints(store);
 				SweepFastBodies(store);
 				SyncBroadphase(store);
@@ -318,8 +429,14 @@ namespace engine::physics {
 				Solve(store);
 				RecordCompletedSolver(store);
 				Publish(store);
+				SolveConstraintJoints(store);
 				SolveRigidJoints(store);
+				EachRoot(roots, [&](const PhysicsScope &scope) {
+					StepIntegration(store, scope);
+					StepContacts(store, scope);
+				});
 			}
+			FinishRootTicks(roots);
 			FinishPhysicsWorkTick(store);
 		});
 	}

@@ -38,6 +38,12 @@ namespace engine::gui {
 	bool IsPlayerGuiSource(const ecs::Store &store, ecs::Entity instance);
 	// Reports whether an instance belongs to a projected viewer-local copy.
 	bool IsPlayerGuiCopy(const ecs::Store &store, ecs::Entity instance);
+	// Reports whether an instance is an authored row under a `PlayerGui` that
+	// is neither a viewer-local copy nor client-local: a server row the
+	// projection has not paired yet, or one it is about to. A client script
+	// sees only its own copies, as in Roblox, so it must not be handed one of
+	// these in the moment before the copy exists.
+	bool IsUnprojectedPlayerGuiRow(const ecs::Store &store, ecs::Entity instance);
 
 	// Exact node mapping. A locally destroyed copy has no replacement until respawn.
 	ecs::Entity FindPlayerGuiCopy(const ecs::Store &store, ecs::Entity source);

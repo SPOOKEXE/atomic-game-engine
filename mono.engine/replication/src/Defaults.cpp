@@ -249,14 +249,21 @@ namespace engine::replication {
 		// They are the same shape as `script.Program` one row up: an author
 		// writes the text and then leaves it alone for the life of the world, so
 		// the dirty bit is set on the tick somebody wrote and never again.
+		// `gui.NodeCanvasNodeStatus` carries a node's status line and is written
+		// when a graph run changes it, so its dirty bit is set per change too.
+		// The node canvas style rows and widgets are authored text in the same
+		// way; a link's value text changes once per run that changes it.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
 			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
-			   component == "gui.NodeCanvasGroup" || component == "gui.VirtualCollection" ||
-			   component == "script.Program" || component == "scene.EditableMesh" ||
-			   component == "scene.EditableImage" || component == "scene.TextContent" ||
-			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
-			   component == "scene.GpuParticleField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
+			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" ||
+			   component == "gui.NodeCanvasNodeStyle" || component == "gui.NodeCanvasPortStyle" ||
+			   component == "gui.NodeCanvasLinkStyle" || component == "gui.NodeCanvasWidget" ||
+			   component == "gui.VirtualCollection" || component == "script.Program" ||
+			   component == "scene.EditableMesh" || component == "scene.EditableImage" ||
+			   component == "scene.TextContent" || component == "scene.ShaderSource" ||
+			   component == "scene.ImageGraph" || component == "scene.GpuParticleField" ||
+			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
+			   component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -268,13 +275,16 @@ namespace engine::replication {
 			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
 			return true;
 		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
+		// A fit box belongs to the machine moving the mesh's vertices.
+		if (component == "scene.EditableMeshFit") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
 		// camera and points it there - a replica may not mint an authoritative
 		// entity - so a replicated `ActiveCamera` would be a second answer to
 		// which eye the world is seen through, and the two would fight every
-		// frame. `CameraController` is how a machine drives its own.
+		// frame. `LocalMoveIntent` and `RenderPose` are this machine's own
+		// request and drawn root.
 		//
 		// **`scene.Camera` itself must cross, and that is not a hedge.** It is a
 		// *lens*, not a viewpoint: a `SurfaceCamera` carries one, so a mirror
@@ -284,24 +294,16 @@ namespace engine::replication {
 		// hypothetical: excluding it broke `studio.playlink`'s "a mirror arrives
 		// on the client whole", which is the case that exists to catch exactly
 		// this. An authored `Camera` instance is scene content like any other.
-		// **A portal proxy is a piece of another room, made and unmade inside one
-		// tick.** It exists so a body standing in a hole has the far room's floor
-		// under it - `physics/Portals.hpp` - and it is never the same entity two
-		// ticks running, so replicating one would be a create and a destroy per
-		// tick per proxy on the wire, describing geometry the client already has
-		// on the other side of the pane.
-		if (component == "scene.PortalProxy") {
+		if (component == "scene.ActiveCamera" || component == "scene.LocalMoveIntent" ||
+			component == "scene.RenderPose") {
 			return true;
 		}
 
-		if (component == "scene.ActiveCamera" || component == "scene.CameraController") {
-			return true;
-		}
-
-		// A client's own input and its own identity. Sending the server's copy
+		// A client's own input, device and identity. Sending the server's copy
 		// would tell every client what some other machine is pressing.
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
-			component == "scene.LocalPlayer") {
+			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
+			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
 			return true;
 		}
 
@@ -319,10 +321,26 @@ namespace engine::replication {
 		// **`scene.CharacterChanges` is a *queue*, and the whole of it is
 		// per-machine.** Each side records its own transitions and drains them
 		// into its own VM - a client learns it has a character by receiving
-		// `PlayerCharacter` and rebuilding the link locally - so shipping the
+		// `PlayerCharacters` and rebuilding the link locally - so shipping the
 		// authority's list would fire every client's `CharacterAdded` twice, once
 		// for its own record and once for a copy of somebody else's.
 		if (component == "scene.PlayerRespawn" || component == "scene.CharacterChanges") {
+			return true;
+		}
+
+		// **Intent is input, and input travels as a message.** A client sends
+		// `game::MoveInput` and the authority writes the row under the player's
+		// lease, so a replicated row would be a second, later copy of what the
+		// client already said - and the lease inside it is the authority's.
+		if (component == "scene.CharacterIntent") {
+			return true;
+		}
+
+		// **The tier is the authority's scheduling, and it moves every step.**
+		// `LastStepTick` changes on each stepped tick, so a replicated row would
+		// be a delta per character per tick; a client picks its own pose cadence
+		// from its camera (`scene::CharacterPoseCadence`).
+		if (component == "scene.CharacterFidelity") {
 			return true;
 		}
 
@@ -333,6 +351,17 @@ namespace engine::replication {
 		// replicated one would be a client asking a server to keep a machine
 		// running.
 		if (component == "scene.AwakeWorld") {
+			return true;
+		}
+
+		// **A wet surface's runtime state, kept by each machine.** The strokes
+		// ring, the scripted drops and the reading are written by this machine's
+		// own `Splash`, `Wipe`, `SetDrops` and wetness sampling, and their
+		// serialisers write nothing ("never saved and never sent"). The strokes
+		// ring is 900 bytes, more than a delta message holds, so treating it as
+		// shared logged a refusal on every change.
+		if (component == "scene.SurfaceWetnessStrokes" || component == "scene.SurfaceWetnessDrops" ||
+			component == "scene.SurfaceWetnessReading") {
 			return true;
 		}
 
@@ -358,10 +387,12 @@ namespace engine::replication {
 			return true;
 		}
 
-		// The world-membership marker and its memo, for the same two reasons:
+		// The world-membership markers and their memo, for the same two reasons:
 		// every host derives its own from its own tree, and an arriving memo
 		// would let the first `SyncWorldMembership` skip a walk it owes.
-		if (component == "scene.OutsideWorld" || component == "scene.WorldMembershipMemo" ||
+		if (component == "scene.OutsideWorld" || component == "scene.InsideWorld" ||
+			component == "scene.Unpresented" || component == "scene.WorldMembershipMemo" ||
+			component == "scene.PhysicsRoot" || component == "scene.PhysicsRootMember" ||
 			component == "scene.SplitCollisionCell") {
 			return true;
 		}
@@ -384,9 +415,6 @@ namespace engine::replication {
 		if (component == "scene.PortalTransitSeen") {
 			return true;
 		}
-		// Camera crossing history belongs to this viewer and travels only with
-		// its explicit camera continuation during a player handoff.
-		if (component == "scene.CameraPortalView") return true;
 
 		// **A fact about this viewer's own camera, not about the part.**
 		// `scene::LocalTransparency` exists so a poppercam can thin out
@@ -413,8 +441,9 @@ namespace engine::replication {
 		// receiver then overwrites - wrong *and* wasteful, and wrong in a way
 		// that would only show on a second machine.
 		//
-		// `scene.Portal` is deliberately not here: which part a portal leads to
-		// is a fact about the scene, not about the viewer.
+		// `scene.Wormhole` is deliberately not here: its pairing, shape and
+		// throat are authored, and an observer's lens and cubes are rebuilt
+		// from them on every client rather than sent.
 		if (component == "scene.SurfaceLens") {
 			return true;
 		}
@@ -512,9 +541,13 @@ namespace engine::replication {
 				// Attributes are selected by visible owner. Workspace surface budgets
 				// have no owning entity, so their two values cross as world resources.
 				// `world.ServerClock` is the authority's Unix time, which a replica's
-				// `os.time()` and `Workspace:GetServerTimeNow()` read.
+				// `os.time()` and `Workspace:GetServerTimeNow()` read. `scene.Gravity`
+				// is what a client predicts its own character's fall with, and
+				// `scene.CharacterFidelitySettings` the distances it picks its pose
+				// cadence by.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
-									  name == "scene.SurfaceLimit" || name == "world.ServerClock";
+									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
+									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name);
 				if (!shared || LocalToTheClient(name)) {

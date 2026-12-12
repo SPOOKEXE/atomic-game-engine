@@ -12,6 +12,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Color3.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -86,17 +87,24 @@ namespace engine::scene {
 		int32_t Priority = 0;
 		// Resolved boundary geometry.
 		LensShape Shape = LensShape::Sphere;
+		// Tint handed to the lens program. White for a `ShaderLens`; a
+		// `LightEmitter` sets its glow colour here.
+		core::Color3 Colour{1.0f, 1.0f, 1.0f};
 	};
 
 	// A screen-space lens costs work per pixel, so the presentation snapshot is
 	// deliberately bounded even when an author has placed more instances.
 	inline constexpr size_t MAX_SCENE_SHADER_LENSES = 16;
 
-	// Resolves enabled, valid lenses in deterministic priority order. When the
-	// authored set exceeds `out`, the highest-priority entries win.
+	// Resolves enabled, valid lenses and light fields in deterministic order:
+	// lenses by priority, then every `LightEmitter` field, so a glow is added
+	// after the scene has been warped and is never bent by a lens. When the
+	// authored set exceeds `out`, light fields win, then the highest priorities.
+	// Lenses and fields marked `OutsideWorld` (see WorldMembership.hpp) are skipped.
 	size_t ResolveShaderLenses(const ecs::Store &store, std::span<ShaderLensState> out);
 
-	// Collects distinct lens shader names in stable Name-id order.
+	// Collects distinct lens shader names in stable Name-id order, including the
+	// light-field program while any enabled `LightEmitter` exists.
 	size_t DemandedLensShaders(const ecs::Store &store, std::vector<core::Name> &out);
 
 	// The lens shaders this engine ships, which a `ShaderLens.Shader` may name.

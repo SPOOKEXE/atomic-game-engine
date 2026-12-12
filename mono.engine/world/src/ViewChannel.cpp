@@ -1,6 +1,7 @@
 #include <engine/world/ViewChannel.hpp>
 
 #include <algorithm>
+#include <cstring>
 
 namespace engine::world {
 
@@ -26,33 +27,25 @@ namespace engine::world {
 		Grown.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	bool ViewChannel::Publish(const ViewHeader &header, std::span<const std::byte> payload) {
-		if (payload.size() > Maximum.load(std::memory_order_relaxed)) {
-			return false;
-		}
-
-		// The slot that is neither published nor being read. With three slots
-		// and at most one in each of those two states, there is always exactly
-		// one left.
+	uint32_t ViewChannel::FreeSlot() const {
+		// With three slots and at most one published and one held, there is
+		// always exactly one left.
 		const uint32_t published = Published_.load(std::memory_order_acquire);
 		const uint32_t holding = Holding.load(std::memory_order_acquire);
-
-		uint32_t write = 0;
 		for (uint32_t index = 0; index < SLOTS; index++) {
-			if (index != published && index != holding) {
-				write = index;
-				break;
-			}
+			if (index != published && index != holding) return index;
 		}
+		return 0;
+	}
 
+	void ViewChannel::Commit(uint32_t write, const ViewHeader &header, size_t bytes) {
 		Slot &slot = Slots[write];
 		slot.Header = header;
 		slot.Header.Serial = NextSerial++;
-		slot.Header.PayloadBytes = static_cast<uint32_t>(payload.size());
-		slot.Payload.assign(payload.begin(), payload.end());
+		slot.Header.PayloadBytes = static_cast<uint32_t>(bytes);
 
 		// The release pairs with the consumer's acquire: everything written
-		// above is visible to whoever takes this slot.
+		// into the slot is visible to whoever takes it.
 		const uint32_t previous = Published_.exchange(write, std::memory_order_release);
 
 		Count.fetch_add(1, std::memory_order_relaxed);
@@ -62,8 +55,12 @@ namespace engine::world {
 			// it is counted, because a figure that climbs is worth seeing.
 			Drops.fetch_add(1, std::memory_order_relaxed);
 		}
+	}
 
-		return true;
+	bool ViewChannel::Publish(const ViewHeader &header, std::span<const std::byte> payload) {
+		return PublishInPlace(header, payload.size(), [&](std::span<std::byte> slot) {
+			if (!payload.empty()) std::memcpy(slot.data(), payload.data(), payload.size());
+		});
 	}
 
 	bool ViewChannel::Acquire(ViewHeader &header, std::vector<std::byte> &payload) {

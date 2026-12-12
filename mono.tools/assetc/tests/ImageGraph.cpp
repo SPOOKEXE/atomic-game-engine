@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,10 @@ namespace {
 	struct Scratch {
 		fs::path Root;
 		explicit Scratch(const char *label)
-			: Root(fs::temp_directory_path() / (std::string("assetc-imagegraph-") + label)) {
+			: Root(
+				  fs::temp_directory_path() /
+				  (std::string("assetc-imagegraph-") + label + "-" + std::to_string(std::random_device{}()))
+			  ) {
 			std::error_code error;
 			fs::remove_all(Root, error);
 			fs::create_directories(Root / "in");
@@ -158,6 +162,90 @@ TEST_CASE("Assetc graph failures preserve the last successful texture", "[imageg
 	settings.ImageGraphOutput = "absent";
 	CHECK(Bake(settings).Failures == 1);
 	CHECK(Bytes(settings.Output / "sprite.atex") == bytes);
+}
+
+TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles", "[imagegraph]") {
+	Scratch scratch("calls");
+	auto settings = scratch.Settings();
+	Bitmap(settings.Input / "source.bmp");
+	// sprite flips the red-blue bitmap; caller reads sprite's output twice over.
+	Project(settings.Input / "sprite.imagegraph", "source.bmp", true);
+	Project(settings.Input / "caller.imagegraph", "sprite.imagegraph#sprite");
+	engine::imagegraph::Image image;
+	std::string failure;
+	REQUIRE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "unsaved.imagegraph",
+			"sprite.imagegraph#sprite",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+	REQUIRE(image.Width == 2);
+	// Flipped: blue first, then red.
+	CHECK(image.Pixels[2] == std::byte{255});
+	CHECK(image.Pixels[4] == std::byte{255});
+	REQUIRE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "unsaved.imagegraph",
+			"caller.imagegraph#sprite",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+	// Flipped twice: red first again.
+	CHECK(image.Pixels[0] == std::byte{255});
+	CHECK_FALSE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "unsaved.imagegraph",
+			"sprite.imagegraph",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+	CHECK(failure.find("explicitly") != std::string::npos);
+	CHECK_FALSE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "unsaved.imagegraph",
+			"source.bmp#sprite",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+
+	// a -> b -> a is refused wherever the chain starts.
+	Project(settings.Input / "a.imagegraph", "b.imagegraph#sprite");
+	Project(settings.Input / "b.imagegraph", "a.imagegraph#sprite");
+	CHECK_FALSE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "unsaved.imagegraph",
+			"a.imagegraph#sprite",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+	CHECK(failure.find("recursive") != std::string::npos);
+	CHECK_FALSE(
+		assetc::ReadImageGraphSourceFile(
+			settings.Input,
+			settings.Input / "a.imagegraph",
+			"b.imagegraph#sprite",
+			settings.Content,
+			image,
+			failure
+		)
+	);
+	CHECK(failure.find("recursive") != std::string::npos);
 }
 
 TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]") {

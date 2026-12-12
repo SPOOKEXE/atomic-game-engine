@@ -62,6 +62,14 @@ if [ ! -x "$stage/$program" ]; then
 	exit 1
 fi
 
+# An SDL built without its Wayland backend still opens a window, through
+# XWayland, where the compositor can show stale or partial viewport images.
+# SDL names libwayland-client whether it loads it at run time or links it.
+if ! grep -aq 'libwayland-client\.so' "$stage/libSDL3.so.0"; then
+	echo "$stage/libSDL3.so.0 has no Wayland backend - install libegl-dev and reconfigure." >&2
+	exit 1
+fi
+
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

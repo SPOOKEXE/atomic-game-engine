@@ -2,6 +2,7 @@
 
 #include <engine/core/Name.hpp>
 
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -22,12 +23,31 @@ namespace engine::render {
 	// may overwrite. The two must differ after the first image is published: an
 	// ImGui draw list already holds the readable texture when the render graph
 	// records the next preview update later in that frame.
+	//
+	// Each slot remembers the size its texture was made at. A source that changes
+	// size remakes only the writable texture, so the interface keeps drawing the
+	// last image until the resized one is published.
 	struct ResourcePreviewSlots {
 		uint8_t Visible = 0;
 		bool Ready = false;
+		std::array<uint32_t, 2> Width{};
+		std::array<uint32_t, 2> Height{};
 
 		uint8_t Writable() const {
 			return Ready ? static_cast<uint8_t>(Visible ^ 1u) : 0u;
+		}
+
+		// Whether a slot's texture was made at this size.
+		bool Fits(uint8_t slot, uint32_t width, uint32_t height) const {
+			assert(slot < 2);
+			return Width[slot] == width && Height[slot] == height;
+		}
+
+		// Records the size a slot's texture was made at, or 0 x 0 for none.
+		void Made(uint8_t slot, uint32_t width, uint32_t height) {
+			assert(slot < 2);
+			Width[slot] = width;
+			Height[slot] = height;
 		}
 
 		void Publish(uint8_t slot) {
@@ -36,9 +56,10 @@ namespace engine::render {
 			Ready = true;
 		}
 
-		void Reset() {
-			Visible = 0;
-			Ready = false;
+		// Width over height of the image the interface reads, or 0 before one.
+		float VisibleAspect() const {
+			if (!Ready || Height[Visible] == 0) return 0.0f;
+			return static_cast<float>(Width[Visible]) / static_cast<float>(Height[Visible]);
 		}
 	};
 

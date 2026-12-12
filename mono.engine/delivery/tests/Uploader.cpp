@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -64,7 +65,9 @@ namespace {
 		fs::path Root;
 
 		explicit TemporaryDirectory(std::string_view name) {
-			Root = fs::temp_directory_path() / ("atomic-uploader-" + std::string(name));
+			// The random suffix keeps two processes running this suite apart.
+			Root = fs::temp_directory_path() /
+				   ("atomic-uploader-" + std::string(name) + "-" + std::to_string(std::random_device{}()));
 			std::error_code failure;
 			fs::remove_all(Root, failure);
 			REQUIRE_FALSE(failure);

@@ -141,8 +141,7 @@ TEST_CASE("both cell sizes keep falling bodies on promoted and residual floors",
 						store,
 						core::Ray{core::Vector3{offset, 5.0f, 0.0f}, -core::Vector3::YAxis},
 						10.0f,
-						spatial::LayerMask::All(),
-						bodies[variant]
+						{.Ignore = {&bodies[variant], 1}}
 					);
 					REQUIRE(hit.has_value());
 					REQUIRE(hit->Owner == floors[variant]);

@@ -1,5 +1,6 @@
 #include "ConvexQuery.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -17,6 +18,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -26,6 +28,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace engine::physics {
@@ -40,6 +43,18 @@ namespace engine::physics {
 		}
 
 		const spatial::HashGrid::RangeDispatcher GRID_DISPATCHER{nullptr, &DispatchGridRanges};
+
+		// The calling thread's id buffer for the continuous pass's index queries,
+		// at least `width` long so a query never overflows. The gather, overlap
+		// and island walks share it: they run one after another and none of their
+		// bodies starts a nested dispatch, so a thread never needs two at once.
+		// One buffer instead of three holds worker scratch at 25 MiB rather than
+		// 60 MiB with 100,000 bodies on 24 threads (StressPhysics, dev).
+		std::span<uint64_t> WorkerFoundScratch(size_t width) {
+			static thread_local std::vector<uint64_t> found;
+			if (found.size() < width) found.resize(width);
+			return found;
+		}
 
 		// Bodies per gather batch: enough to amortise a dispatch, small enough
 		// that a clustered corner of the world spreads over several workers.
@@ -59,29 +74,39 @@ namespace engine::physics {
 			const core::Vector3 half = ShapeHalfExtent(collider.Shape, collider.Extent);
 			return std::min({half.X, half.Y, half.Z});
 		}
+
+		// How much of the rest of the step a body keeps after `hit`: the bite
+		// into a surface it reaches, or the depth allowed into one it already
+		// touches, as a fraction of the closing motion.
+		float BiteFraction(const ConvexSweep &hit, float delta) {
+			if (hit.ConservativeFallback) return 0.0f;
+			const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
+			return allowed / std::max(hit.ClosingSpeed * delta, allowed);
+		}
+
+		// Whether an event stops its bodies at the end of the step, which is
+		// where they already stand: running it writes 1 over 1 and schedules
+		// nothing, so it is left out of the islands and heaps. The unit its pop
+		// would have cost is still charged, so the work a tick reports and the
+		// point a budget runs dry are unchanged.
+		bool KeepsWholeStep(const ContinuousImpactEvent &event) {
+			return std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f) >= 1.0f;
+		}
 	}
 
 	void SweepFastBodies(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Continuous, 0);
+		SweepFastBodies(store, PrimaryScope(store));
+	}
+
+	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, 0);
 		ENGINE_PROFILE_CAT("physics.continuous", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
 
-		const auto sweep = [&](const ShapeInstance &first,
-							   const core::Vector3 &firstLinear,
-							   const core::Vector3 &firstAngular,
-							   const ShapeInstance &second,
-							   const core::Vector3 &secondLinear,
-							   const core::Vector3 &secondAngular,
-							   float seconds) {
-			ChargePhysicsPairWork(store, PhysicsWorkStage::Continuous, first, second);
-			return SweepConvexMotion(
-				first, firstLinear, firstAngular, second, secondLinear, secondAngular, seconds
-			);
-		};
 		const float delta = PhysicsStepSeconds(store);
 		if (!(delta > 0.0f)) {
 			return;
@@ -97,13 +122,21 @@ namespace engine::physics {
 		std::vector<float> &angularLinearSpeeds = PipelineInternals::ContinuousAngularLinearSpeeds(*world);
 		// A parked body (see `PhysicsWorkBudget::WindowTurn`) did not move this
 		// tick, so it has nothing to sweep and is left out; the narrow phase
-		// still resolves an active body that reaches it.
-		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		// still resolves an active body that reaches it. A character root
+		// (`scene::CharacterRoot`) was swept by its own step and is left out
+		// too: rewinding it here would undo a move this pass never made.
+		// A ViewportFrame root's walk also visits other such roots' rows,
+		// which are parked here like a windowed tick's.
+		const PhysicsWorkBudget *budget = scope.Budget;
 		const bool windowed = budget != nullptr && budget->InProgress && budget->Windowed;
+		const bool sharedRows = !scope.Primary;
 		const size_t rowCount =
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld>()
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
 				.Count();
 
 		// Each row's packed slot, or `PARKED`. Bodies keep row order, so the
@@ -112,10 +145,13 @@ namespace engine::physics {
 		static thread_local std::vector<uint32_t> ownerSlots;
 		std::vector<uint32_t> &slots = ownerSlots;
 		slots.resize(rowCount);
-		if (windowed) {
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::OutsideWorld>()
+		if (windowed || sharedRows) {
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
 				.EachBatchEntitiesParallel(
 					[&](size_t first,
 						size_t rows,
@@ -124,7 +160,10 @@ namespace engine::physics {
 						const scene::Motion *,
 						const scene::Collider *) {
 						for (size_t row = 0; row < rows; row++)
-							slots[first + row] = PhysicsBodyParked(budget, entities[row]) ? PARKED : 0;
+							slots[first + row] = PhysicsBodyParked(budget, entities[row]) ||
+														 !InScopeRow(store, entities[row], scope)
+													 ? PARKED
+													 : 0;
 					},
 					CONTINUOUS_ROW_GRAIN
 				);
@@ -135,7 +174,7 @@ namespace engine::physics {
 		for (uint32_t &slot : slots) {
 			if (slot != PARKED) slot = static_cast<uint32_t>(bodyCount++);
 		}
-		ChargePhysicsWork(store, PhysicsWorkStage::Continuous, bodyCount);
+		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, bodyCount);
 		// Exact reserves first: `resize` alone may double the capacity, and the
 		// world reports what it retains.
 		records.reserve(bodyCount);
@@ -148,9 +187,12 @@ namespace engine::physics {
 		reaches.resize(bodyCount);
 		angularLinearSpeeds.resize(bodyCount);
 
-		store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld>()
+		Scoped(
+			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+				.With<scene::Simulated>()
+				.Without<scene::CharacterRoot>(),
+			scope
+		)
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
@@ -221,7 +263,8 @@ namespace engine::physics {
 			narrowestThreshold = std::min(narrowestThreshold, thresholds[body]);
 			staticSweep = staticSweep || reaches[body] > thresholds[body];
 		}
-		const bool dynamicSweep = bodyCount > 1 && widestReach + nextReach > narrowestThreshold;
+		const bool dynamicSweep =
+			bodyCount > 1 && widestReach + nextReach > std::min(narrowestThreshold, CONTINUOUS_PAIR_REACH);
 		const std::vector<ColliderRecord> &staticRecords = PipelineInternals::StaticRecords(*world);
 		const std::vector<PlacedCollider> &staticShapes = PipelineInternals::StaticShapes(*world);
 		staticSweep = staticSweep && !staticRecords.empty() && staticShapes.size() == staticRecords.size();
@@ -229,11 +272,14 @@ namespace engine::physics {
 			return;
 		}
 
+		// A budgeted step charges every query, sweep and pop. The shortcuts
+		// below skip work whose answer is known and charge what it would have
+		// cost, so they apply either way.
+		const bool limited = PhysicsWorkActive(scope);
 		spatial::HashGrid &movingIndex = PipelineInternals::ContinuousIndex(*world);
 		if (dynamicSweep) {
-			RebuildPhysicsGridParallel(store, movingIndex, proxies, GRID_DISPATCHER);
+			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
 		}
-		const spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
 		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
 		const size_t widest = std::max(bodyCount, staticRecords.size());
 		if (candidates.size() < widest) {
@@ -246,32 +292,6 @@ namespace engine::physics {
 		uint64_t advanceFallbacks = 0;
 		uint64_t resweeps = 0;
 
-		const auto addEvent = [&](const ConvexSweep &hit,
-								  float fraction,
-								  size_t first,
-								  size_t second,
-								  bool dynamic,
-								  bool reswept = false) {
-			advanceFallbacks += hit.ConservativeFallback ? 1 : 0;
-			if (!hit.Hit) {
-				return;
-			}
-			const float bite = hit.ConservativeFallback
-								   ? 0.0f
-								   : CONTINUOUS_BITE / std::max(hit.ClosingSpeed * delta, CONTINUOUS_BITE);
-			ChargePhysicsWork(store, PhysicsWorkStage::Continuous, 1);
-			events.push_back(
-				ContinuousImpactEvent{
-					fraction,
-					bite,
-					static_cast<uint32_t>(first),
-					static_cast<uint32_t>(second),
-					dynamic,
-					reswept,
-				}
-			);
-		};
-
 		// Search, then apply. Every body's queries and sweeps read only the
 		// indexes and the gathered arrays, so batches of bodies run on workers,
 		// each writing its own events and counters. Work is drawn from one shared
@@ -279,6 +299,7 @@ namespace engine::physics {
 		// with static events first, which is the order the serial walk produced,
 		// so the event heap and every trajectory are unchanged.
 		uint64_t dynamicCandidates = 0;
+		uint64_t wholeStepEvents = 0;
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.gather", core::ProfileCategory::Physics);
 			struct GatherBatch {
@@ -286,6 +307,7 @@ namespace engine::physics {
 				std::vector<ContinuousImpactEvent> Dynamic;
 				uint64_t Fallbacks = 0;
 				uint64_t Candidates = 0;
+				uint64_t WholeStep = 0;
 				bool Exhausted = false;
 			};
 			// Owner-thread scratch. Workers reach it through this reference; naming
@@ -295,8 +317,7 @@ namespace engine::physics {
 			const size_t batchCount = (bodyCount + CONTINUOUS_GATHER_BATCH - 1) / CONTINUOUS_GATHER_BATCH;
 			if (batches.size() < batchCount) batches.resize(batchCount);
 
-			const bool limited = PhysicsWorkActive(store);
-			const PhysicsWorkBudget *status = PhysicsWorkBudgetOf(store);
+			const PhysicsWorkBudget *status = scope.Budget;
 			std::atomic<size_t> reservoir{
 				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
 			};
@@ -319,6 +340,7 @@ namespace engine::physics {
 				out.Dynamic.clear();
 				out.Fallbacks = 0;
 				out.Candidates = 0;
+				out.WholeStep = 0;
 				out.Exhausted = false;
 				spatial::TraversalBudget budget;
 				budget.Context = &reservoir;
@@ -332,11 +354,6 @@ namespace engine::physics {
 					}
 					return true;
 				};
-				const auto overlap =
-					[&](const spatial::HashGrid &index, const core::AABB &box, spatial::LayerMask mask) {
-						return limited ? spatial::OverlapBox(index, box, mask, found, budget)
-									   : spatial::OverlapBox(index, box, mask, found);
-					};
 				const auto cast = [&](const spatial::HashGrid &index,
 									  const core::AABB &box,
 									  const core::Vector3 &motion,
@@ -353,20 +370,19 @@ namespace engine::physics {
 					out.Fallbacks += hit.ConservativeFallback ? 1 : 0;
 					if (!hit.Hit) return true;
 					if (!charge(1)) return false;
-					const float bite =
-						hit.ConservativeFallback
-							? 0.0f
-							: CONTINUOUS_BITE / std::max(hit.ClosingSpeed * delta, CONTINUOUS_BITE);
-					events.push_back(
-						ContinuousImpactEvent{
-							hit.Fraction,
-							bite,
-							static_cast<uint32_t>(first),
-							static_cast<uint32_t>(second),
-							dynamic,
-							false
-						}
-					);
+					const ContinuousImpactEvent event{
+						hit.Fraction,
+						BiteFraction(hit, delta),
+						static_cast<uint32_t>(first),
+						static_cast<uint32_t>(second),
+						dynamic,
+						false
+					};
+					if (KeepsWholeStep(event)) {
+						out.WholeStep++;
+						return true;
+					}
+					events.push_back(event);
 					return true;
 				};
 
@@ -375,8 +391,20 @@ namespace engine::physics {
 				for (size_t first = begin; first < end; first++) {
 					const PlacedCollider &moving = shapes[first];
 					if (staticSweep && reaches[first] > thresholds[first]) {
-						const spatial::QueryResult hits =
-							overlap(staticIndex, proxies[first].Bounds, records[first].Mask);
+						const spatial::QueryResult hits = QueryStatic(
+							*world, found, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+								return limited ? spatial::OverlapBox(
+													 grid,
+													 proxies[first].Bounds,
+													 records[first].Mask,
+													 into,
+													 budget
+												 )
+											   : spatial::OverlapBox(
+													 grid, proxies[first].Bounds, records[first].Mask, into
+												 );
+							}
+						);
 						if (hits.BudgetExhausted) {
 							out.Exhausted = true;
 							return;
@@ -439,7 +467,9 @@ namespace engine::physics {
 							((moving.LinearVelocity - other.LinearVelocity).Magnitude() +
 							 angularLinearSpeeds[first] + angularLinearSpeeds[second]) *
 							delta;
-						if (relativeReach <= std::min(thresholds[first], thresholds[second])) continue;
+						if (relativeReach <=
+							std::min({thresholds[first], thresholds[second], CONTINUOUS_PAIR_REACH}))
+							continue;
 						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape))) return;
 						const ConvexSweep hit = SweepConvexMotion(
 							shapes[low].Shape,
@@ -459,8 +489,7 @@ namespace engine::physics {
 				batchCount,
 				1,
 				[&](size_t firstBatch, size_t lastBatch) {
-					static thread_local std::vector<uint64_t> found;
-					if (found.size() < candidateWidth) found.resize(candidateWidth);
+					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++)
 						gather(batch, found);
 				},
@@ -468,15 +497,16 @@ namespace engine::physics {
 			);
 
 			ChargePhysicsWork(
-				store, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
+				scope, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
 			for (size_t batch = 0; batch < batchCount; batch++) {
-				if (batches[batch].Exhausted) FailPhysicsWork(store, PhysicsWorkStage::Continuous);
+				if (batches[batch].Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
 			}
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				events.insert(events.end(), batches[batch].Static.begin(), batches[batch].Static.end());
 				advanceFallbacks += batches[batch].Fallbacks;
 				dynamicCandidates += batches[batch].Candidates;
+				wholeStepEvents += batches[batch].WholeStep;
 			}
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				events.insert(events.end(), batches[batch].Dynamic.begin(), batches[batch].Dynamic.end());
@@ -494,111 +524,377 @@ namespace engine::physics {
 			const uint64_t secondA = records[second.First].Owner.Id;
 			const uint64_t secondB =
 				second.Dynamic ? records[second.Second].Owner.Id : staticRecords[second.Second].Owner.Id;
-			return std::pair{std::min(firstA, firstB), std::max(firstA, firstB)} <
-				   std::pair{std::min(secondA, secondB), std::max(secondA, secondB)};
+			const auto firstPair = std::pair{std::min(firstA, firstB), std::max(firstA, firstB)};
+			const auto secondPair = std::pair{std::min(secondA, secondB), std::max(secondA, secondB)};
+			if (firstPair != secondPair) return firstPair < secondPair;
+			// A total order, so an island's own heap pops its events in the
+			// order one heap over every event would.
+			return std::tuple{first.BiteFraction, first.Dynamic, first.Reswept, first.First, first.Second} <
+				   std::tuple{
+					   second.BiteFraction, second.Dynamic, second.Reswept, second.First, second.Second
+				   };
 		};
 		const auto laterEvent = [&](const ContinuousImpactEvent &first, const ContinuousImpactEvent &second) {
 			return beforeEvent(second, first);
 		};
-		const size_t initialEvents = events.size();
-		std::make_heap(events.begin(), events.end(), laterEvent);
-		const auto scheduleAgainstFrozen = [&](size_t fixedIndex) {
-			if (!dynamicSweep || fractions[fixedIndex] >= 1.0f) {
-				return;
-			}
-			const spatial::QueryResult found = QueryPhysicsOverlap(
-				store, movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, candidates
-			);
-			for (size_t at = 0; at < found.Written; at++) {
-				const size_t movingIndexValue = static_cast<size_t>(candidates[at]);
-				if (movingIndexValue == fixedIndex || fractions[movingIndexValue] < 1.0f ||
-					!(reaches[movingIndexValue] > 0.0f) || shapes[movingIndexValue].Trigger ||
-					!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
-					world->RigidlyConnected(records[movingIndexValue].Owner, records[fixedIndex].Owner)) {
-					continue;
-				}
+		const size_t initialEvents = events.size() + wholeStepEvents;
 
-				const float start = fractions[fixedIndex];
-				const PlacedCollider &moving = shapes[movingIndexValue];
-				const PlacedCollider &fixed = shapes[fixedIndex];
-				const ShapeInstance movingAt{
-					Advanced(
-						moving.Shape.Frame, moving.LinearVelocity, moving.AngularVelocity, delta * start
-					),
-					moving.Shape.Extent,
-					moving.Shape.Shape,
-					moving.Shape.Hull,
-					moving.Shape.Mesh,
-				};
-				const ShapeInstance fixedAt{
-					Advanced(fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start),
-					fixed.Shape.Extent,
-					fixed.Shape.Shape,
-					fixed.Shape.Hull,
-					fixed.Shape.Mesh,
-				};
-				const float remaining = delta * (1.0f - start);
-				const ConvexSweep hit = sweep(
-					movingAt,
-					moving.LinearVelocity,
-					moving.AngularVelocity,
-					fixedAt,
-					core::Vector3::Zero,
-					core::Vector3::Zero,
-					remaining
-				);
-				resweeps++;
-				const size_t oldSize = events.size();
-				addEvent(
-					hit, start + hit.Fraction * (1.0f - start), movingIndexValue, fixedIndex, true, true
-				);
-				if (events.size() != oldSize) {
-					std::push_heap(events.begin(), events.end(), laterEvent);
-				}
-			}
+		// --- islands -----------------------------------------------------------
+		//
+		// Processing an event only ever reads and writes the fractions of bodies
+		// it can reach: its own pair, and through a freeze the moving bodies
+		// whose envelopes overlap the frozen one. So bodies are joined when
+		// their envelopes overlap and at least one moves, and a still body is
+		// joined only when an initial event names it (a resweep only ever pairs
+		// with a moving body). Layers are ignored here, which only joins more.
+		// Each island then runs its events through its own heap on a worker,
+		// in the order one heap over all of them would, because the event order
+		// is total.
+		//
+		// The walk a moving body makes here is also the one a freeze of that
+		// body makes, over the same index and bounds. So its moving hits are
+		// kept, in walk order, with what the walk charges, and a freeze reads
+		// them and charges the walk instead of walking again.
+		static thread_local std::vector<uint32_t> ownerParents;
+		static thread_local std::vector<uint8_t> ownerNamed;
+		static thread_local std::vector<uint32_t> ownerListStart;
+		static thread_local std::vector<uint32_t> ownerListCount;
+		static thread_local std::vector<uint64_t> ownerWalkCost;
+		std::vector<uint32_t> &parents = ownerParents;
+		std::vector<uint8_t> &named = ownerNamed;
+		std::vector<uint32_t> &listStart = ownerListStart;
+		std::vector<uint32_t> &listCount = ownerListCount;
+		std::vector<uint64_t> &walkCost = ownerWalkCost;
+		struct Overlaps {
+			std::vector<std::pair<uint32_t, uint32_t>> Pairs;
+			// Each walked body's moving hits, from `listStart` for `listCount`.
+			std::vector<uint32_t> Moving;
 		};
+		static thread_local std::vector<Overlaps> ownerOverlaps;
+		std::vector<Overlaps> &overlaps = ownerOverlaps;
+		bool listedNeighbours = false;
+		parents.resize(bodyCount);
+		for (size_t body = 0; body < bodyCount; body++)
+			parents[body] = static_cast<uint32_t>(body);
+		const auto rootOf = [&](uint32_t body) {
+			while (parents[body] != body) {
+				parents[body] = parents[parents[body]];
+				body = parents[body];
+			}
+			return body;
+		};
+		const auto join = [&](uint32_t first, uint32_t second) {
+			const uint32_t firstRoot = rootOf(first);
+			const uint32_t secondRoot = rootOf(second);
+			// The lower root wins, so the partition never depends on order.
+			if (firstRoot < secondRoot)
+				parents[secondRoot] = firstRoot;
+			else if (secondRoot < firstRoot)
+				parents[firstRoot] = secondRoot;
+		};
+		if (dynamicSweep && !events.empty()) {
+			ENGINE_PROFILE_CAT("physics.continuous.islands", core::ProfileCategory::Physics);
+			named.assign(bodyCount, 0);
+			for (const ContinuousImpactEvent &event : events) {
+				if (!event.Dynamic) continue;
+				named[event.First] = 1;
+				named[event.Second] = 1;
+				join(event.First, event.Second);
+			}
+			const size_t overlapBatches = (bodyCount + CONTINUOUS_GATHER_BATCH - 1) / CONTINUOUS_GATHER_BATCH;
+			if (overlaps.size() < overlapBatches) overlaps.resize(overlapBatches);
+			walkCost.resize(bodyCount);
+			listStart.resize(bodyCount);
+			listCount.resize(bodyCount);
+			const size_t candidateWidth = candidates.size();
+			parallel::Jobs::For(
+				overlapBatches,
+				1,
+				[&](size_t firstBatch, size_t lastBatch) {
+					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
+					for (size_t batch = firstBatch; batch < lastBatch; batch++) {
+						std::vector<std::pair<uint32_t, uint32_t>> &pairs = overlaps[batch].Pairs;
+						std::vector<uint32_t> &moving = overlaps[batch].Moving;
+						pairs.clear();
+						moving.clear();
+						const size_t begin = batch * CONTINUOUS_GATHER_BATCH;
+						const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
+						for (size_t body = begin; body < end; body++) {
+							if (!(reaches[body] > 0.0f)) continue;
+							// The bounded walk with a budget that cannot run dry
+							// finds what the plain one does and counts what it
+							// charges. A walk charges the same under any mask.
+							spatial::TraversalBudget counted;
+							counted.Remaining = std::numeric_limits<size_t>::max();
+							const spatial::QueryResult hits = spatial::OverlapBox(
+								movingIndex, proxies[body].Bounds, spatial::LayerMask::All(), found, counted
+							);
+							walkCost[body] = std::numeric_limits<size_t>::max() - counted.Remaining;
+							listStart[body] = static_cast<uint32_t>(moving.size());
+							for (size_t at = 0; at < hits.Written; at++) {
+								const size_t other = static_cast<size_t>(found[at]);
+								if (other != body && reaches[other] > 0.0f)
+									moving.push_back(static_cast<uint32_t>(other));
+								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
+								if (reaches[other] > 0.0f || named[other] != 0)
+									pairs.emplace_back(
+										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
+									);
+							}
+							listCount[body] = static_cast<uint32_t>(moving.size()) - listStart[body];
+						}
+					}
+				},
+				2
+			);
+			for (size_t batch = 0; batch < overlapBatches; batch++)
+				for (const auto &[first, second] : overlaps[batch].Pairs)
+					join(first, second);
+			listedNeighbours = true;
+		}
+
+		// Events grouped by island, keeping their gathered order inside each.
+		struct Island {
+			uint32_t Root = 0;
+			std::vector<ContinuousImpactEvent> Events;
+			uint64_t Fallbacks = 0;
+			uint64_t Resweeps = 0;
+			bool Exhausted = false;
+		};
+		static thread_local std::vector<Island> ownerIslands;
+		static thread_local std::vector<uint32_t> ownerIslandOf;
+		std::vector<Island> &islands = ownerIslands;
+		std::vector<uint32_t> &islandOf = ownerIslandOf;
+		size_t islandCount = 0;
+		{
+			constexpr uint32_t NO_ISLAND = std::numeric_limits<uint32_t>::max();
+			islandOf.assign(bodyCount, NO_ISLAND);
+			for (const ContinuousImpactEvent &event : events) {
+				const uint32_t root = rootOf(event.First);
+				if (islandOf[root] == NO_ISLAND) {
+					islandOf[root] = static_cast<uint32_t>(islandCount);
+					if (islands.size() <= islandCount) islands.emplace_back();
+					islands[islandCount].Root = root;
+					islands[islandCount].Events.clear();
+					islandCount++;
+				}
+				islands[islandOf[root]].Events.push_back(event);
+			}
+		}
 
 		{
 			ENGINE_PROFILE_CAT("physics.continuous.events", core::ProfileCategory::Physics);
-			while (!events.empty()) {
-				ChargePhysicsWork(store, PhysicsWorkStage::Continuous, 1);
-				std::pop_heap(events.begin(), events.end(), laterEvent);
-				const ContinuousImpactEvent event = events.back();
-				events.pop_back();
+			const PhysicsWorkBudget *status = scope.Budget;
+			std::atomic<size_t> reservoir{
+				limited ? static_cast<size_t>(status->Limits.WorkPerTick - status->Used) : 0
+			};
+			const size_t leasedInitial = reservoir.load(std::memory_order_relaxed);
+			const auto lease = [](void *context, size_t requested) -> size_t {
+				auto &remaining = *static_cast<std::atomic<size_t> *>(context);
+				size_t observed = remaining.load(std::memory_order_relaxed);
+				while (observed >= requested) {
+					if (remaining.compare_exchange_weak(
+							observed, observed - requested, std::memory_order_relaxed
+						))
+						return requested;
+				}
+				return 0;
+			};
+			const size_t candidateWidth = candidates.size();
 
-				const size_t first = event.First;
-				if (!event.Dynamic) {
-					if (fractions[first] >= 1.0f) {
-						fractions[first] = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
-						scheduleAgainstFrozen(first);
+			const auto runIsland = [&](Island &island,
+									   std::span<uint64_t> found,
+									   spatial::TraversalBudget &budget) {
+				island.Fallbacks = 0;
+				island.Resweeps = 0;
+				island.Exhausted = false;
+				std::vector<ContinuousImpactEvent> &heap = island.Events;
+				// False once the shared reservoir is dry; the island stops there.
+				const auto charge = [&](uint64_t units) {
+					if (!limited) return true;
+					if (units > std::numeric_limits<size_t>::max() ||
+						!budget.Consume(static_cast<size_t>(units))) {
+						island.Exhausted = true;
+						return false;
 					}
-					continue;
-				}
+					return true;
+				};
+				const auto scheduleAgainstFrozen = [&](size_t fixedIndex) {
+					if (!dynamicSweep || fractions[fixedIndex] >= 1.0f) return true;
+					const float start = fractions[fixedIndex];
+					const PlacedCollider &fixed = shapes[fixedIndex];
+					const ShapeInstance fixedAt{
+						Advanced(
+							fixed.Shape.Frame, fixed.LinearVelocity, fixed.AngularVelocity, delta * start
+						),
+						fixed.Shape.Extent,
+						fixed.Shape.Shape,
+						fixed.Shape.Hull,
+						fixed.Shape.Mesh,
+					};
+					// Resweeps one moving body against the frozen one; false once
+					// the reservoir is dry.
+					const auto resweep = [&](size_t movingIndexValue) {
+						// Reach first: only a moving candidate shares this island, so
+						// only its fraction may be read here.
+						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
+							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
+							!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
+							world->RigidlyConnected(
+								records[movingIndexValue].Owner, records[fixedIndex].Owner
+							)) {
+							return true;
+						}
 
-				const size_t second = event.Second;
-				const bool firstMoving = fractions[first] >= 1.0f;
-				const bool secondMoving = fractions[second] >= 1.0f;
-				if (!firstMoving && !secondMoving) {
-					continue;
-				}
-				if (firstMoving && secondMoving) {
-					const float stop = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
-					fractions[first] = stop;
-					fractions[second] = stop;
-					scheduleAgainstFrozen(first);
-					scheduleAgainstFrozen(second);
-					continue;
-				}
+						const PlacedCollider &moving = shapes[movingIndexValue];
+						const ShapeInstance movingAt{
+							Advanced(
+								moving.Shape.Frame,
+								moving.LinearVelocity,
+								moving.AngularVelocity,
+								delta * start
+							),
+							moving.Shape.Extent,
+							moving.Shape.Shape,
+							moving.Shape.Hull,
+							moving.Shape.Mesh,
+						};
+						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt))) return false;
+						const ConvexSweep hit = SweepConvexMotion(
+							movingAt,
+							moving.LinearVelocity,
+							moving.AngularVelocity,
+							fixedAt,
+							core::Vector3::Zero,
+							core::Vector3::Zero,
+							delta * (1.0f - start)
+						);
+						island.Resweeps++;
+						island.Fallbacks += hit.ConservativeFallback ? 1 : 0;
+						if (!hit.Hit) return true;
+						if (!charge(1)) return false;
+						const ContinuousImpactEvent event{
+							start + hit.Fraction * (1.0f - start),
+							BiteFraction(hit, delta),
+							static_cast<uint32_t>(movingIndexValue),
+							static_cast<uint32_t>(fixedIndex),
+							true,
+							true,
+						};
+						if (KeepsWholeStep(event)) return charge(1);
+						heap.push_back(event);
+						std::push_heap(heap.begin(), heap.end(), laterEvent);
+						return true;
+					};
 
-				if (!event.Reswept) {
-					// A fraction transition always schedules a fresh event against every
-					// moving neighbour. This initial event was made from two moving paths
-					// and is now stale.
-					continue;
+					// A moving body was walked and its hits kept; a still one an
+					// event names was not, so it walks.
+					if (listedNeighbours && reaches[fixedIndex] > 0.0f) {
+						if (!charge(walkCost[fixedIndex])) return false;
+						// The walk below filters by the frozen body's mask before
+						// anything else; the kept hits carry every layer.
+						const spatial::LayerMask mask = records[fixedIndex].Mask;
+						const uint32_t *list = overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() +
+											   listStart[fixedIndex];
+						for (uint32_t at = 0; at < listCount[fixedIndex]; at++) {
+							const uint32_t movingIndexValue = list[at];
+							if (proxies[movingIndexValue].Layers.Overlaps(mask) && !resweep(movingIndexValue))
+								return false;
+						}
+						return true;
+					}
+					const spatial::QueryResult hits =
+						limited ? spatial::OverlapBox(
+									  movingIndex,
+									  proxies[fixedIndex].Bounds,
+									  records[fixedIndex].Mask,
+									  found,
+									  budget
+								  )
+								: spatial::OverlapBox(
+									  movingIndex, proxies[fixedIndex].Bounds, records[fixedIndex].Mask, found
+								  );
+					if (hits.BudgetExhausted || budget.Exhausted) {
+						island.Exhausted = true;
+						return false;
+					}
+					for (size_t at = 0; at < hits.Written; at++) {
+						if (!resweep(static_cast<size_t>(found[at]))) return false;
+					}
+					return true;
+				};
+
+				std::make_heap(heap.begin(), heap.end(), laterEvent);
+				while (!heap.empty()) {
+					if (!charge(1)) return;
+					std::pop_heap(heap.begin(), heap.end(), laterEvent);
+					const ContinuousImpactEvent event = heap.back();
+					heap.pop_back();
+
+					const size_t first = event.First;
+					if (!event.Dynamic) {
+						if (fractions[first] >= 1.0f) {
+							fractions[first] = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
+							if (!scheduleAgainstFrozen(first)) return;
+						}
+						continue;
+					}
+
+					const size_t second = event.Second;
+					const bool firstMoving = fractions[first] >= 1.0f;
+					const bool secondMoving = fractions[second] >= 1.0f;
+					if (!firstMoving && !secondMoving) {
+						continue;
+					}
+					if (firstMoving && secondMoving) {
+						const float stop = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
+						fractions[first] = stop;
+						fractions[second] = stop;
+						if (!scheduleAgainstFrozen(first) || !scheduleAgainstFrozen(second)) return;
+						continue;
+					}
+
+					if (!event.Reswept) {
+						// A fraction transition always schedules a fresh event against every
+						// moving neighbour. This initial event was made from two moving paths
+						// and is now stale.
+						continue;
+					}
+					const size_t movingIndexValue = firstMoving ? first : second;
+					fractions[movingIndexValue] = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
+					if (!scheduleAgainstFrozen(movingIndexValue)) return;
 				}
-				const size_t movingIndexValue = firstMoving ? first : second;
-				fractions[movingIndexValue] = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
-				scheduleAgainstFrozen(movingIndexValue);
+			};
+			// The pops of the initial events left out as whole-step ones.
+			bool owedExhausted = false;
+			if (limited && wholeStepEvents != 0) {
+				spatial::TraversalBudget owed;
+				owed.Context = &reservoir;
+				owed.Lease = lease;
+				owedExhausted = wholeStepEvents > std::numeric_limits<size_t>::max() ||
+								!owed.Consume(static_cast<size_t>(wholeStepEvents));
+				reservoir.fetch_add(owed.Remaining, std::memory_order_relaxed);
+			}
+			parallel::Jobs::For(islandCount, 1, [&](size_t begin, size_t end) {
+				const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
+				for (size_t index = begin; index < end; index++) {
+					spatial::TraversalBudget budget;
+					budget.Context = &reservoir;
+					budget.Lease = lease;
+					runIsland(islands[index], found, budget);
+					// Unspent lease goes back, so the charge below is what was used.
+					if (limited) reservoir.fetch_add(budget.Remaining, std::memory_order_relaxed);
+				}
+			});
+
+			ChargePhysicsWork(
+				scope, PhysicsWorkStage::Continuous, leasedInitial - reservoir.load(std::memory_order_relaxed)
+			);
+			if (owedExhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
+			for (size_t index = 0; index < islandCount; index++) {
+				if (islands[index].Exhausted) FailPhysicsWork(scope, PhysicsWorkStage::Continuous);
+				advanceFallbacks += islands[index].Fallbacks;
+				resweeps += islands[index].Resweeps;
 			}
 		}
 		// Apply. Rows are found again through their packed slot, so each row
@@ -608,9 +904,12 @@ namespace engine::physics {
 		uint64_t swept = 0;
 		for (size_t body = 0; body < bodyCount; body++)
 			swept += fractions[body] < 1.0f ? 1 : 0;
-		store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
-			.With<scene::Simulated>()
-			.Without<scene::OutsideWorld>()
+		Scoped(
+			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
+				.With<scene::Simulated>()
+				.Without<scene::CharacterRoot>(),
+			scope
+		)
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,

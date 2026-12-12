@@ -13,21 +13,15 @@ layout(location = 4) in vec4 inWeights;
 // and the day one of them was edited and the other was not is the day a shadow
 // stopped matching the body casting it.
 #include "instance.glsl"
-#ifdef AUTHORED_VERTEX
 #include "editable-attributes.glsl"
-#endif
+#include "deformed-mesh.glsl"
 
 layout(set = 1, binding = 0) uniform Light {
 	mat4 ViewProjection;
 }
 light;
 
-// Where this vertex is in the world, for the seam cut in `shadow.frag`.
-//
-// **A depth-only pass that still has to know where a body was cut.** A half
-// drawn whole into the shadow map casts a whole body's shadow, so somebody
-// standing in a doorway would darken the near floor as if none of them had gone
-// through - and the far half would darken the far floor twice over.
+// Where this vertex is in the world.
 layout(location = 0) out vec3 outWorldPosition;
 layout(location = 1) out vec2 outTexCoord;
 layout(location = 2) flat out uint outAppearance;
@@ -38,7 +32,12 @@ void main() {
 	vec4 rotation = InstanceRotation(instance);
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
-	ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
+	vec4 channels[4];
+	// The deformed shape, so the shadow moves with every deformer.
+	bool deformed = false;
+	if (InstanceDeformed(InstanceSkinWord()))
+		deformed = LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels);
+	if (!deformed) ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 	vec4 world = vec4(
 		InstanceWorldPosition(rotation, InstanceScale(instance), InstancePosition(instance), meshPosition),
 		1.0
@@ -47,8 +46,7 @@ void main() {
 	outTexCoord = inTexCoord;
 #ifdef AUTHORED_VERTEX
 	// The colour pass's displacement, so the shadow follows the surface.
-	vec4 channels[4];
-	LoadEditableAttributes(uint(gl_VertexIndex), channels);
+	if (!deformed) LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	vec3 normal = InstanceWorldNormal(rotation, InstanceScale(instance), meshNormal);
 	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance));
 #endif

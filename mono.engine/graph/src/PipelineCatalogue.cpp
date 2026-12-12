@@ -293,7 +293,7 @@ namespace engine::graph {
 		}
 
 		ExecutionQueue QueueFor(const NodeKindSpec &spec) {
-			if (Named(spec.Kind, {"viewer", "capture", "shadow-capture", "output-image", "blit"})) {
+			if (Named(spec.Kind, {"viewer", "capture", "output-image", "blit"})) {
 				return ExecutionQueue::Transfer;
 			}
 			if (Named(
@@ -508,6 +508,8 @@ namespace engine::graph {
 				spec.Kind,
 				{"world",
 				 "shadow",
+				 "rain-exposure",
+				 "surface-wetness",
 				 "camera",
 				 "entities",
 				 "cull-frustum",
@@ -520,8 +522,6 @@ namespace engine::graph {
 				 "last-frame",
 				 "mirror-capture",
 				 "surface-capture",
-				 "portal-capture",
-				 "portal-tonemap",
 				 "forward",
 				 "gbuffer",
 				 "depth-peel",
@@ -554,13 +554,13 @@ namespace engine::graph {
 				 "deferred-lighting",
 				 "sky",
 				 "fog",
+				 "wormholes",
 				 "shader-lenses",
 				 "bloom",
 				 "dof",
 				 "god-rays",
 				 "tonemap",
 				 "eye-image",
-				 "portal-overlay",
 				 "mirror-overlay",
 				 "transparent",
 				 "exposure-grade",
@@ -575,7 +575,6 @@ namespace engine::graph {
 				 "present",
 				 "viewer",
 				 "capture",
-				 "shadow-capture",
 				 "overlay",
 				 "interface",
 				 "output-image",
@@ -614,8 +613,7 @@ namespace engine::graph {
 				 "raster",
 				 "dispatch",
 				 "viewer",
-				 "capture",
-				 "shadow-capture"}
+				 "capture"}
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
@@ -632,11 +630,11 @@ namespace engine::graph {
 				{"shadow",
 				 "mirror-capture",
 				 "surface-capture",
-				 "portal-capture",
 				 "select-lod",
 				 "gbuffer",
 				 "depth-peel",
-				 "transparent"}
+				 "transparent",
+				 "wormholes"}
 			);
 			if (spec.Kind == core::Name("gbuffer")) {
 				spec.Needs.ColourTargets = 8;
@@ -842,41 +840,40 @@ namespace engine::graph {
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
 			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."}},
-			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."},
-			  {"portal", K::Texture, HDR, true, "Root and child portal radiance."},
-			  {"light", K::Texture, HDR, true, "Each mouth's light field."}},
-			 "Captures a bounded mixed mirror and portal tree in child-first order, before composition."},
+			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
+			 "Captures a bounded mirror tree in child-first order, before composition."},
 
-			{"portal-capture",
-			 "Portal Capture",
+			{"rain-exposure",
+			 "Rain exposure",
 			 C::Draw,
-			 S::View,
-			 {{"shadow", K::Texture, D32, false, "Shadows, if any."},
-			  {"entities", K::Entities, F::R8, false, "What each portal view draws."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"portal", K::Texture, LDR, true, "One lit image per portal and recursion level."},
-			  {"light",
-			   K::Texture,
-			   LDR,
-			   false,
-			   "Each mouth's room rendered against a lit void: the seam's light field."}},
-			 "Captures recursively warped portal views with the lighting of the world being shown, and "
-			 "each seam's room against a lit void for the light-spill projection."},
+			 S::World,
+			 {{"entities", K::Entities, F::R8, false, "The casters that shelter what is under them."},
+			  {"meshes", K::Buffer, F::R8, true, "Resident ranges and world upload completion."}},
+			 // A token: the map is the renderer's own, sized by `Workspace`, not the view.
+			 {{"rain", K::Buffer, F::R8, true, "Depth along the rain's fall over a box round the eye."}},
+			 "Draws the casters along the rain's fall every few frames while it rains, so a surface "
+			 "under a roof reads as sheltered (`engine/rain`).",
+			 false},
 
-			{"portal-tonemap",
-			 "Portal Tone Map",
-			 C::Composite,
-			 S::View,
-			 {{"portal", K::Texture, LDR, true, "The linear-lit portal captures."}},
-			 {{"portal", K::Texture, LDR, true, "Portal captures in the scene display transform."}},
-			 "Applies the scene tone curve to the top portal level before it is projected over the "
-			 "tone-mapped scene."},
+			{"surface-wetness",
+			 "Surface wetness",
+			 C::Draw,
+			 S::World,
+			 {{"rain", K::Buffer, F::R8, false, "Where the rain reaches."},
+			  {"meshes", K::Buffer, F::R8, true, "Resident ranges and world upload completion."}},
+			 // A token too: each state image is sized by its SurfaceWetness.
+			 {{"wetness", K::Buffer, F::R8, true, "Each SurfaceWetness part's water over its UVs."}},
+			 "Steps every SurfaceWetness state image: film, soak, drops and dry clock from the rain, "
+			 "splashes and wipes, and the drops a script set.",
+			 false},
 
 			{"gbuffer",
 			 "G-buffer",
 			 C::Draw,
 			 S::View,
 			 {{"shadow", K::Texture, D32, false, "Shadows, if any."},
+			  {"rain", K::Buffer, F::R8, false, "The rain exposure map, if any."},
+			  {"wetness", K::Buffer, F::R8, false, "SurfaceWetness state images, if any."},
 			  {"entities", K::Entities, F::R8, false, "What to fill the buffers from."},
 			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
 			 // The fixed eight attachments include ID planes that the internal occlusion
@@ -938,7 +935,8 @@ namespace engine::graph {
 			 S::View,
 			 {{"depth", K::Texture, D24, true, "Visible opaque hardware depth."}},
 			 {{"velocity", K::Colour, RG16, true, "Current to preceding camera pixel displacement."}},
-			 "Reprojects visible static opaque or masked geometry through the preceding completed camera. "
+			 "Reprojects visible static opaque or masked geometry through the preceding completed "
+			 "camera. "
 			 "The first frame and a changed viewport extent have no temporal sample.",
 			 false,
 			 "camera-motion.frag"},
@@ -1168,12 +1166,7 @@ namespace engine::graph {
 			   K::Texture,
 			   RGBA16,
 			   false,
-			   "Cloud optical depth by height band for directional transmission."},
-			  {"portal-light",
-			   K::Texture,
-			   LDR,
-			   false,
-			   "Seam light-field captures, projected out of each portal entrance."}},
+			   "Cloud optical depth by height band for directional transmission."}},
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame."},
 			  {"lighting-baseline",
 			   K::Colour,
@@ -1186,7 +1179,8 @@ namespace engine::graph {
 			   false,
 			   "Directional radiance after fog/cloud transmission and before solid/portal visibility. "
 			   "Requires lighting-baseline."}},
-			 "Shades the G-buffer. Cloud transmission attenuates directional radiance before solid/portal "
+			 "Shades the G-buffer. Cloud transmission attenuates directional radiance before "
+			 "solid/portal "
 			 "visibility. "
 			 "One pass over the screen, however much geometry "
 			 "went into it.",
@@ -1299,7 +1293,8 @@ namespace engine::graph {
 			  {"indirect", K::Texture, RGBA16, false, "Optional one-bounce guide."},
 			  {"history", K::Texture, RGBA16, true, "Previous completed accumulation generation."}},
 			 {{"radiance", K::Storage, RGBA16, true, "One-sample screen-space transport estimate."}},
-			 "Builds a bounded, stochastic one-bounce estimate and blends the previous history generation. "
+			 "Builds a bounded, stochastic one-bounce estimate and blends the previous history "
+			 "generation. "
 			 "It has no acceleration structure or off-screen hits.",
 			 false,
 			 "pathtrace.comp"},
@@ -1313,6 +1308,22 @@ namespace engine::graph {
 			 {{"colour", K::Colour, RGBA16, true, "The frame with fog in it."}},
 			 "Froxel fog, composited over the frame. Use blue noise, not an "
 			 "interleaved gradient, or the pattern shows."},
+
+			{"wormholes",
+			 "Wormholes",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Texture, RGBA16, true, "The HDR scene around every mouth."},
+			  {"depth", K::Texture, R32, true, "Linear depth, so geometry in front of a mouth occludes it."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The world environment, shown where a cube saw only sky."}},
+			 {{"colour", K::Colour, RGBA16, true, "The scene with each mouth's lensed far side."}},
+			 "Captures an environment cube at each live mouth, opaque and transparent rows with the sky "
+			 "behind them, then lenses each mouth's screen bounds through the 4D throat. Scene depth is "
+			 "kept."},
 
 			{"shader-lenses",
 			 "Shader lenses",
@@ -1359,7 +1370,8 @@ namespace engine::graph {
 			 S::View,
 			 {{"source", K::Texture, RGBA16, true, "Linear colour to grade."}},
 			 {{"colour", K::Colour, RGBA16, true, "Exposure, contrast and gamma adjusted colour."}},
-			 "Applies exposure in stops, contrast around an authored pivot, and display-independent gamma.",
+			 "Applies exposure in stops, contrast around an authored pivot, and display-independent "
+			 "gamma.",
 			 false,
 			 "exposure-grade.frag"},
 
@@ -1488,7 +1500,8 @@ namespace engine::graph {
 			 {{"foreground", K::Colour, RGBA16, true, "Premultiplied overlay."},
 			  {"background", K::Colour, RGBA16, true, "Background radiance."}},
 			 {{"colour", K::Colour, RGBA16, true, "Premultiplied source-over result."}},
-			 "Blends a depth-free overlay over background radiance. Depth remains a separate graph resource.",
+			 "Blends a depth-free overlay over background radiance. Depth remains a separate graph "
+			 "resource.",
 			 false,
 			 "colour-compose.frag"},
 
@@ -1519,7 +1532,8 @@ namespace engine::graph {
 			  {"room-normal", K::Texture, LDR, true, "Retained room normal and validity."}},
 			 {{"depth", K::Colour, R32, true, "Merged native AO depth, far for background."},
 			  {"normal", K::Colour, LDR, true, "Visible surface normal and validity."}},
-			 "Selects room or body geometry in one room's depth domain before SSAO and aperture composition.",
+			 "Selects room or body geometry in one room's depth domain before SSAO and aperture "
+			 "composition.",
 			 false,
 			 "ambient-merge.frag"},
 			{"ambient-correct",
@@ -1565,9 +1579,11 @@ namespace engine::graph {
 			  {"background-depth", K::Colour, R32, true, "Distance in the same camera and world units."}},
 			 {{"colour", K::Colour, RGBA16, true, "Composed radiance; premultiplied in transparent mode."},
 			  {"depth", K::Colour, R32, true, "Opaque surface camera-forward distance."}},
-			 "Composes opaque layers sharing one capture projection, with matched extents within each pair. "
+			 "Composes opaque layers sharing one capture projection, with matched extents within each "
+			 "pair. "
 			 "Equal depths retain the background. "
-			 "Transparent mode blends straight-alpha foreground in front of opaque depth and preserves that "
+			 "Transparent mode blends straight-alpha foreground in front of opaque depth and preserves "
+			 "that "
 			 "depth. "
 			 "Apply transparent layers back to front, then spatial lenses.",
 			 false,
@@ -1610,19 +1626,6 @@ namespace engine::graph {
 			 "once.",
 			 false,
 			 "tonemap.frag"},
-
-			{"portal-overlay",
-			 "Portal Overlay",
-			 C::Composite,
-			 S::View,
-			 {{"colour", K::Texture, RGBA16, true, "The HDR scene below the portals."},
-			  {"depth", K::Depth, D24, true, "The opaque scene depth."},
-			  {"portal", K::Texture, RGBA16, true, "The HDR portal captures."},
-			  {"entities", K::Entities, F::R8, false, "The ordered portal panes."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
-			 {{"colour", K::Colour, RGBA16, true, "The scene with portal openings composed."}},
-			 "Projects portal captures onto their entrance geometry before lenses, tone mapping and "
-			 "transparent geometry."},
 
 			{"mirror-overlay",
 			 "Mirror Overlay",
@@ -1962,7 +1965,8 @@ namespace engine::graph {
 			 {},
 			 {{"meshes", K::Buffer, F::R8, true, "The resident mesh vertex and index ranges."}},
 			 "Admits pending mesh ranges and records their delta into this frame's command buffer. "
-			 "The graph owns the transfer, so a draw cannot observe a newly-resolved range before its bytes.",
+			 "The graph owns the transfer, so a draw cannot observe a newly-resolved range before its "
+			 "bytes.",
 			 true},
 
 			{"delta-upload",
@@ -2019,14 +2023,6 @@ namespace engine::graph {
 			 "Shows whatever is wired into it. Attach one to any wire to see what "
 			 "is on it - inspection as a node, which is Blender's idea and a good "
 			 "one."},
-
-			{"shadow-capture",
-			 "Capture directional shadow",
-			 C::Output,
-			 S::View,
-			 {{"shadow", K::Texture, D32, true, "Exact native directional shadow depth."}},
-			 {},
-			 "Copies native D32 depth and its producing light domain before another view overwrites it."},
 
 			{"capture",
 			 "Capture",

@@ -5,8 +5,11 @@
 This document describes future work. It extends the current SDL translator,
 world input resources, script services, client intent path, Studio keybinds,
 replication input channel, and recording tools. It does not claim that named
-game actions, touch controls, input profiles, local multiplayer, pen input, or
-XR input exist today. General scripted devices and external tracking ingress
+game actions, touch layouts, input profiles, local multiplayer, pen input, or
+XR input exist today. Raw touch exists: `input::Translator` records fingers,
+taps and pinches in `scene::TouchState`, `UserInputService` fires the touch
+signals, and the default `ControlModule` builds a script-owned thumbstick and
+jump button (see [player scripts](characters/player-scripts.md#touch-and-click-to-move)). General scripted devices and external tracking ingress
 are specified in the [VirtualDeviceService plan](virtual-device-service.md)
 and are also future work.
 
@@ -536,7 +539,7 @@ duplicate its semantic joint-to-bone and rest-pose map. Character
 `TrackingBinding` consumes neutral semantic targets through that planned pose
 pipeline and has no input-provider or physical-device dependency. Input
 provides samples and assignments; it never solves character IK or retargeting.
-See the [VR system plan](vr-system.md) and [tracked character poses](character-system.md#tracked-character-poses).
+See the [VR system plan](vr-system.md) and [tracked character poses](characters/animation.md#tracked-character-poses).
 
 ## Named and typed actions
 

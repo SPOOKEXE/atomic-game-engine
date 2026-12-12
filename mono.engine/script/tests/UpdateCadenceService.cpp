@@ -72,11 +72,16 @@ TEST_CASE("NPC cadence commits complete perception and movement at the fixed tic
 	const auto behaviour = BeginNpcUpdate(store, 17, actor, UpdateDomain::Behaviour, 1);
 	REQUIRE(behaviour.Due);
 	CHECK_FALSE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {2, 0, 0}, true));
-	CHECK(store.Get<NpcBehaviour>(actor)->MoveDirection == Vector3{});
+	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{});
 	REQUIRE(CommitNpcBehaviour(store, 17, actor, behaviour.Token, 1, {0, 0, 1}, true));
-	CHECK(store.Get<NpcBehaviour>(actor)->MoveDirection == Vector3{0, 0, 1});
-	CHECK(store.Get<engine::scene::Humanoid>(actor)->MoveDirection == Vector3{0, 0, 1});
+	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{0, 0, 1});
+	CHECK(engine::scene::DriverOf(store, actor) == engine::scene::DriverKind::Bot);
 	CHECK_FALSE(NpcCombatReady(store, actor, 1));
+	// The intent row is the only store of the direction: a later steer under the
+	// same lease is what the NPC reports.
+	const uint32_t lease = store.Get<engine::scene::CharacterIntent>(actor)->Generation;
+	REQUIRE(engine::scene::WriteIntent(store, actor, lease, Vector3{1, 0, 0}, false));
+	CHECK(engine::script::NpcMoveDirection(store, actor) == Vector3{1, 0, 0});
 }
 
 TEST_CASE(
@@ -225,7 +230,7 @@ TEST_CASE(
 	CHECK(replacement.Token != old.Token);
 	first.AdvanceTick(first.Time().Delta);
 	CHECK_FALSE(CommitNpcPerception(first, 41, left, replacement.Token, 1, true, {}, true));
-	CHECK(engine::script::UpdateCadenceServiceSurface().Methods.size() == 8);
+	CHECK(engine::script::UpdateCadenceServiceSurface().Methods.size() == 9);
 }
 
 TEST_CASE(

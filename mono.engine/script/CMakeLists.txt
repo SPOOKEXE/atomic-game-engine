@@ -45,6 +45,10 @@ mono_add_library(script
 		# L8. WeatherCompute:Sample reads the same accepted model as native consumers.
 		Engine::weather
 
+		# L9, lateral. `ClothLattice` methods read and nudge the particles
+		# `deform` simulates; nothing in `deform` knows a script exists.
+		Engine::deform
+
 		# L4, downward. NodeGraphService builds, runs and draws graphs with the
 		# same library every engine node graph uses.
 		Engine::angview
@@ -84,18 +88,59 @@ mono_add_library(script
 		# nothing in `physics` knows a script exists.
 		Engine::physics
 		Engine::parallel
-	# Its own translation unit so the contraction flag below reaches only it.
+	# The kernels are their own translation units so the contraction flag below
+	# reaches only them.
+	# These keep private argument and `Number` helpers under shared names, so
+	# a unity batch holding two of them would define the helpers twice.
 	NO_UNITY
 		src/MeshKernels.cpp
+		src/DeformKernels.cpp
+		src/GeometryKernels.cpp
+		src/RasterKernels.cpp
+		src/MeshTrackerMethods.cpp
+		src/WetnessMethods.cpp
+		src/KinematicsService.cpp
+		src/GeometryService.cpp
+		src/RigExport.cpp
+		src/ParticleEvents.cpp
+		src/NodeGraphService.cpp
 )
 
-# **`MeshKernels` promises identical bytes on every platform**, and GCC fuses
+# The engine's default player scripts, embedded from the `.luau` files the
+# typecheck reads. See `DefaultPlayerScripts.hpp`.
+set(default_player_scripts_dir "${CMAKE_CURRENT_SOURCE_DIR}/defaults/StarterPlayerScripts")
+set(default_player_scripts "${CMAKE_CURRENT_BINARY_DIR}/DefaultPlayerScriptFiles.cpp")
+file(GLOB_RECURSE default_player_script_files RELATIVE "${default_player_scripts_dir}" CONFIGURE_DEPENDS
+	"${default_player_scripts_dir}/*.luau")
+list(SORT default_player_script_files)
+list(JOIN default_player_script_files "|" default_player_script_entries)
+list(TRANSFORM default_player_script_files PREPEND "${default_player_scripts_dir}/"
+	OUTPUT_VARIABLE default_player_script_inputs)
+add_custom_command(
+	OUTPUT "${default_player_scripts}"
+	COMMAND "${CMAKE_COMMAND}"
+		"-DSOURCE_DIR=${default_player_scripts_dir}"
+		"-DOUTPUT=${default_player_scripts}"
+		"-DHEADER=engine/script/DefaultPlayerScripts.hpp"
+		"-DNAMESPACE=engine::script"
+		"-DFUNCTION=DefaultPlayerScriptFiles"
+		"-DFILES=${default_player_script_entries}"
+		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	DEPENDS ${default_player_script_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	COMMENT "Embedding default player scripts"
+	VERBATIM
+)
+target_sources(engine_script PRIVATE "${default_player_scripts}")
+
+# **The kernels promise identical bytes on every platform** (`MeshKernels`
+# across platforms; `DeformKernels` and `GeometryKernels`
+# also with the Luau loops they stand in for), and GCC fuses
 # `a * x + y` into an FMA by default (`-ffp-contract=fast`) on targets that have
 # one. A fused and an unfused sum round differently, so the kernels turn it off.
 if(MSVC)
-	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
-	set_source_files_properties(src/MeshKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+	set_source_files_properties(src/MeshKernels.cpp src/DeformKernels.cpp src/GeometryKernels.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 option(MONO_FUZZ_PROCEDURAL_STATE "Build procedural snapshot readers with libFuzzer and sanitizers" OFF)

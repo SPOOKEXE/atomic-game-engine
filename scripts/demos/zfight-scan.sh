@@ -64,9 +64,8 @@ cmake --build "$build" --target client > /dev/null
 scenes=("$@")
 if [ ${#scenes[@]} -eq 0 ]; then
 	scenes=(
-		Portals-1-world Tunnels PortalSeam PortalShadow PortalProbe
-		PortalLightMix PortalLightOut CrossWorldSeam ImmersivePortals
-		NonEuclidean MirrorCorridor MirrorDepth Mirrors-1-world StressMirrors
+		Portals-1-world Tunnels Hallway CrossWorldSeam ImmersivePortals
+		NonEuclidean WormholeDoors WormholeLight Mirrors-1-world StressMirrors
 	)
 fi
 

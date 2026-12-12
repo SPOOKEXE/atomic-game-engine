@@ -2,7 +2,7 @@
 #include "Modal.hpp"
 #include "ModalProjection.hpp"
 #include "NavigationAccess.hpp"
-#include "NodeCanvasGesture.hpp"
+#include "NodeCanvasEditor.hpp"
 #include "PointerFrameFacts.hpp"
 #include "PointerSelectors.hpp"
 #include "TargetedSemantic.hpp"
@@ -126,6 +126,7 @@ namespace engine::gui {
 
 			const bool takes = store.IsA(instance, ButtonClass()) || store.Get<Entry>(instance) != nullptr ||
 							   store.Get<NodeCanvasLink>(instance) != nullptr ||
+							   store.Get<NodeCanvasWaypoint>(instance) != nullptr ||
 							   (element != nullptr && element->Active);
 			if (!takes) {
 				return Reach::Through;
@@ -225,6 +226,9 @@ namespace engine::gui {
 			const Store &World;
 			std::array<Entry, SLOTS> Cache{};
 			size_t Count = 0;
+			// False when the caller knows the world has no modal scope, so the
+			// answer is null without walking each drawn command's ancestors.
+			bool Any = true;
 
 			size_t Slot(Entity entity) const {
 				size_t index = std::hash<uint64_t>{}(entity.Id) % SLOTS;
@@ -234,6 +238,9 @@ namespace engine::gui {
 			}
 
 			Entity Find(Entity entity) {
+				if (!Any) {
+					return NULL_ENTITY;
+				}
 				std::array<uint64_t, LIMIT> path;
 				size_t length = 0;
 				size_t steps = 0;
@@ -248,7 +255,8 @@ namespace engine::gui {
 						break;
 					}
 					path[length++] = entity.Id;
-					bool enabled = false;
+					const Button *button = World.Get<Button>(entity);
+					bool enabled = button != nullptr && button->Modal;
 					World.EachChild(entity, [&](Entity child) {
 						const ModalScope *scope = World.Get<ModalScope>(child);
 						enabled = enabled || (scope != nullptr && scope->Enabled);
@@ -274,6 +282,15 @@ namespace engine::gui {
 				return result;
 			}
 		};
+
+		// Whether any enabled scope root can exist: a `UIModalScope` or a
+		// button with `Modal` set. False lets a pass skip every ancestor walk.
+		bool AnyModalScope(Store &store) {
+			if (store.CountMatching<ModalScope>() != 0) return true;
+			bool any = false;
+			store.Each<const Button>([&](Entity, const Button &button) { any = any || button.Modal; });
+			return any;
+		}
 
 		bool PointerAllowsCollector(const Store &store, const Pointer &pointer, Entity collector) {
 			return (pointer.Collector == NULL_ENTITY || pointer.Collector == collector) &&
@@ -442,6 +459,37 @@ namespace engine::gui {
 			return left.Id > right.Id;
 		});
 		return found.size();
+	}
+
+	bool ScreenTakesInputAt(const Store &store, const Vector2 &point) {
+		bool taken = false;
+		std::vector<Entity> found;
+		// `Each` has no const overload; the walk reads `Layer` and nothing
+		// else, as `LivePointerAccess` above reads through the same cast.
+		const_cast<Store &>(store).Each<const Layer>([&](Entity collector, const Layer &layer) {
+			if (taken || !layer.Enabled || store.Get<SpatialCanvas>(collector) != nullptr ||
+				store.Get<Surface>(collector) != nullptr || store.Get<Billboard>(collector) != nullptr ||
+				IsPlayerGuiSource(store, collector))
+				return;
+			// `Resolved` is in the collector's logical canvas; undo the map the
+			// draw applies.
+			Vector2 local = point;
+			if (const auto *transform = store.Get<CanvasTransform>(collector);
+				transform != nullptr && transform->Scale.X != 0.0f && transform->Scale.Y != 0.0f) {
+				local = Vector2{
+					(point.X - transform->Origin.X) / transform->Scale.X,
+					(point.Y - transform->Origin.Y) / transform->Scale.Y,
+				};
+			}
+			ElementsAt(store, collector, local, found);
+			for (const Entity element : found) {
+				if (Reaches(store, element) != Reach::Through) {
+					taken = true;
+					return;
+				}
+			}
+		});
+		return taken;
 	}
 
 	namespace {
@@ -1102,6 +1150,7 @@ namespace engine::gui {
 
 	void Router::SyncModals(Store &store, const DrawList &list) {
 		ScopeLookup scopes{store};
+		scopes.Any = AnyModalScope(store);
 		const auto inside = [&](Entity entity, Entity scope) {
 			return entity != NULL_ENTITY && (entity == scope || store.IsDescendantOf(entity, scope));
 		};
@@ -1343,7 +1392,7 @@ namespace engine::gui {
 		state.Detector = owner(Detector);
 		state.Dragged = owner(Dragged);
 		state.Canvas = owner(Canvas);
-		state.Graph = owner(Graph != nullptr ? Graph->Canvas() : NULL_ENTITY);
+		state.Graph = owner(Graph != nullptr ? Graph->GestureCanvas() : NULL_ENTITY);
 		state.GraphDigest = Graph != nullptr ? Graph->Digest() : 0;
 		state.Over = Over;
 		state.Last = Last;
@@ -1936,6 +1985,28 @@ namespace engine::gui {
 			}
 		};
 
+		// The node canvas editor's bookkeeping: drop selected nodes that went
+		// away, remember where the pointer is over a canvas for Paste and
+		// Insert, and let a secondary press on a canvas pan or ask for the
+		// insert menu before anything else sees the pointer.
+		if (Graph != nullptr) {
+			Graph->Prune(store);
+			if (pointer.Inside) {
+				auto collectorOf = [&](Entity entity) { return CollectorOf(store, entity); };
+				auto allows = [&](Entity entity, Entity) { return AllowsModal(store, entity); };
+				LivePointerAccess access{store, list, allows, collectorOf};
+				if (const auto graph = detail::PointerGraph(access, pointer); graph.Target != NULL_ENTITY) {
+					Graph->Track(store, graph.Target, graph.Point, pointer.Position);
+					Graph->TrackMenu(store, graph.Point);
+				}
+			}
+		}
+		if (RouteSecondary(store, list, pointer)) {
+			Last = pointer.Position;
+			Started = true;
+			return Events;
+		}
+
 		const auto lostOwner = [&](Entity owner) {
 			return owner != NULL_ENTITY && (!store.Alive(owner) || CollectorOf(store, owner) == NULL_ENTITY);
 		};
@@ -1959,7 +2030,7 @@ namespace engine::gui {
 			ReleaseCanvas(store);
 			// A withdrawn contact keeps what a node drag or pan already wrote and
 			// makes no link: the same rule the element drag follows.
-			Graph.reset();
+			DropNodeCanvasGesture();
 			if (Detector != NULL_ENTITY && store.Alive(Detector)) {
 				const Vector2 point = dragPoint();
 				Events.push_back(
@@ -2055,13 +2126,13 @@ namespace engine::gui {
 		// **A held node canvas press.** Until it travels it is an ordinary press
 		// and falls through, so a click on a port still clicks; once it travels
 		// it owns the pointer, and the press it began as ends without activating.
-		if (pointer.Down && Graph != nullptr) {
-			if (!store.Alive(Graph->Canvas())) {
-				Graph.reset();
+		if (pointer.Down && Graph != nullptr && Graph->Pressing() && !Graph->SecondaryPress()) {
+			if (!store.Alive(Graph->GestureCanvas())) {
+				Graph->Drop();
 			} else {
-				const bool claimed = Graph->Active();
+				const bool claimed = Graph->Holding();
 				const Vector2 point =
-					LogicalPoint(list, CollectorOf(store, Graph->Canvas()), pointer.Position);
+					LogicalPoint(list, CollectorOf(store, Graph->GestureCanvas()), pointer.Position);
 				if (Graph->Move(store, point)) {
 					if (!claimed && Holding != NULL_ENTITY) {
 						emit(EventKind::InputEnded, Holding);
@@ -2147,9 +2218,31 @@ namespace engine::gui {
 				auto allows = [&](Entity entity, Entity) { return AllowsModal(store, entity); };
 				LivePointerAccess access{store, list, allows, collectorOf};
 				const auto graph = detail::PointerGraph(access, pointer);
-				Graph = graph.Target != NULL_ENTITY
-							? std::make_shared<detail::NodeCanvasGesture>(store, graph.Target, graph.Point)
-							: nullptr;
+				if (graph.Target != NULL_ENTITY) {
+					const DrawCommand *pressedCommand = found != NULL_ENTITY ? commandAt(found) : nullptr;
+					const std::string_view pressedKey = pressedCommand != nullptr
+															? std::string_view(pressedCommand->Key)
+															: std::string_view{};
+					const bool onWire =
+						store.Get<NodeCanvasLink>(found) != nullptr && store.ParentOf(found) == graph.Target;
+					// Control on a wire cuts it and Alt puts a waypoint on it; both
+					// are still ordinary presses. Then a waypoint, a wire's `+`, a
+					// widget or an open dropdown takes the press.
+					if (pointer.Control && onWire) {
+						Editor().CloseMenu();
+						Editor().CutLink(store, graph.Target, found);
+					} else if (pointer.Alt && onWire) {
+						Editor().CloseMenu();
+						Editor().AddWaypoint(store, graph.Target, found, graph.Point);
+					} else if (Editor().PressItem(
+								   store, graph.Target, found, pressedKey, graph.Point, pointer
+							   )) {
+					} else {
+						Editor().Press(store, graph.Target, graph.Point, pointer, false);
+					}
+				} else if (Graph != nullptr) {
+					Graph->PressedElsewhere();
+				}
 			}
 
 			Holding = found;
@@ -2187,7 +2280,13 @@ namespace engine::gui {
 			// `MouseLeave` precedes `MouseEnter`: a handler putting state back
 			// runs before the one reacting to the arrival.
 			const Entity had = FocusedTextBox(store);
-			const Entity wanted = store.Get<Entry>(found) != nullptr ? found : NULL_ENTITY;
+			// A node widget is a text box only for the kinds a person types into.
+			const Entry *pressedEntry = store.Get<Entry>(found);
+			const bool typable =
+				pressedEntry != nullptr &&
+				(store.Get<NodeCanvasWidget>(found) == nullptr ||
+				 (pressedEntry->TextEditable && (Graph == nullptr || !Graph->TookWidget(found))));
+			const Entity wanted = typable ? found : NULL_ENTITY;
 			if (wanted != had && Focus(store, wanted)) {
 				emit(EventKind::FocusReleased, had);
 				emit(EventKind::Focused, wanted);
@@ -2211,13 +2310,16 @@ namespace engine::gui {
 
 			// A node canvas gesture that travelled finishes here: a pulled wire
 			// dropped on a port that takes it becomes a link.
-			if (Graph != nullptr) {
-				if (Graph->Active() && store.Alive(Graph->Canvas())) {
+			if (Graph != nullptr && Graph->Pressing() && !Graph->SecondaryPress()) {
+				if (store.Alive(Graph->GestureCanvas())) {
 					Graph->Release(
-						store, LogicalPoint(list, CollectorOf(store, Graph->Canvas()), pointer.Position)
+						store,
+						LogicalPoint(list, CollectorOf(store, Graph->GestureCanvas()), pointer.Position),
+						pointer.Position,
+						Events
 					);
 				}
-				Graph.reset();
+				Graph->Drop();
 			}
 
 			// A drag ends the same way, and it is the one of the two that owes
@@ -2763,10 +2865,93 @@ namespace engine::gui {
 	}
 
 	ecs::Entity Router::GraphHeld() const {
-		return Graph != nullptr && Graph->Active() ? Graph->Canvas() : NULL_ENTITY;
+		return Graph != nullptr && Graph->Holding() ? Graph->GestureCanvas() : NULL_ENTITY;
 	}
 
 	NodeCanvasWire Router::NodeWire() const {
 		return Graph != nullptr ? Graph->Wire() : NodeCanvasWire{};
+	}
+
+	NodeCanvasDrag Router::NodeDrag() const {
+		return Graph != nullptr ? Graph->Drag() : NodeCanvasDrag{};
+	}
+
+	NodeCanvasMenu Router::NodeMenu() const {
+		return Graph != nullptr ? Graph->Menu() : NodeCanvasMenu{};
+	}
+
+	detail::NodeCanvasEditor &Router::Editor() {
+		if (Graph == nullptr) {
+			Graph = std::make_shared<detail::NodeCanvasEditor>();
+		}
+		return *Graph;
+	}
+
+	void Router::DropNodeCanvasGesture() {
+		if (Graph != nullptr) {
+			Graph->Drop();
+		}
+	}
+
+	bool Router::UpdateNodeCanvas(ecs::Store &store, NodeCanvasAction action, std::vector<GuiEvent> &events) {
+		return Graph != nullptr && Graph->Apply(store, action, events);
+	}
+
+	std::span<const ecs::Entity> Router::NodeSelection() const {
+		return Graph != nullptr ? Graph->Selection() : std::span<const ecs::Entity>{};
+	}
+
+	void
+	Router::SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes) {
+		Editor().Select(store, canvas, {nodes.begin(), nodes.end()});
+	}
+
+	ecs::Entity Router::NodeCanvasFocused() const {
+		return Graph != nullptr ? Graph->Focused() : NULL_ENTITY;
+	}
+
+	bool Router::RouteSecondary(ecs::Store &store, const DrawList &list, const Pointer &pointer) {
+		const bool held = Graph != nullptr && Graph->SecondaryPress();
+		if (pointer.SecondaryDown && !SecondaryWasDown && !pointer.Down && pointer.Inside) {
+			SecondaryWasDown = true;
+			auto collectorOf = [&](Entity entity) { return CollectorOf(store, entity); };
+			auto allows = [&](Entity entity, Entity) { return AllowsModal(store, entity); };
+			LivePointerAccess access{store, list, allows, collectorOf};
+			const auto graph = detail::PointerGraph(access, pointer);
+			if (graph.Target == NULL_ENTITY) {
+				return false;
+			}
+			// A secondary press on a waypoint takes it off its wire.
+			if (const Entity hit = detail::PointerPick(access, pointer);
+				hit != NULL_ENTITY && store.Get<NodeCanvasWaypoint>(hit) != nullptr &&
+				store.IsDescendantOf(hit, graph.Target)) {
+				Editor().RemoveWaypoint(store, graph.Target, hit);
+				return true;
+			}
+			Editor().CloseMenu();
+			Editor().Press(store, graph.Target, graph.Point, pointer, true);
+			return true;
+		}
+		if (!held) {
+			SecondaryWasDown = pointer.SecondaryDown;
+			return false;
+		}
+		const Entity canvas = Graph->GestureCanvas();
+		if (!store.Alive(canvas)) {
+			Graph->Drop();
+			SecondaryWasDown = pointer.SecondaryDown;
+			return false;
+		}
+		const Vector2 point = LogicalPoint(list, CollectorOf(store, canvas), pointer.Position);
+		if (pointer.SecondaryDown && !pointer.Cancelled) {
+			Graph->Move(store, point);
+			return true;
+		}
+		SecondaryWasDown = false;
+		if (!pointer.Cancelled) {
+			Graph->Release(store, point, pointer.Position, Events);
+		}
+		Graph->Drop();
+		return true;
 	}
 }

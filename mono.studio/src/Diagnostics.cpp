@@ -13,6 +13,7 @@
 // menu, and they read exactly the same `core::FrameGraph` the client's overlay
 // does - the data is shared even though the drawing is not.
 
+#include "EditorState.hpp"
 #include "FrameGraphCaches.hpp"
 #include "FrameGraphFlame.hpp"
 #include "FrameGraphGeometry.hpp"
@@ -20,9 +21,14 @@
 #include "FrameGraphTable.hpp"
 #include "ProfilerFlame.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -38,6 +44,7 @@
 #include <limits>
 #include <studio/Diagnostics.hpp>
 #include <studio/Editor.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <vector>
@@ -887,12 +894,22 @@ namespace studio {
 		}
 	}
 
+	namespace {
+		// One frame's headline figures from a frame graph panel's source.
+		struct FrameReading {
+			float Frame = 0.0f;
+			float Idle = 0.0f;
+			float Unmarked = 0.0f;
+			size_t Dropped = 0;
+		};
+	}
+
 	void Editor::DrawStatistics() {
 		if (!ShowStatistics) {
 			return;
 		}
 
-		if (!ImGui::Begin("Statistics", &ShowStatistics)) {
+		if (!BeginPanel("Statistics", &ShowStatistics)) {
 			ImGui::End();
 			return;
 		}
@@ -959,6 +976,39 @@ namespace studio {
 				Row("dropped",
 					"%llu ticks",
 					static_cast<unsigned long long>(Universe->StatisticsOf(world).DroppedTicks));
+
+				// Tier rows and the joint admission live on the world that
+				// simulates, which for a replica is its authority.
+				CharacterTierCounts tiers;
+				JointCapView joints;
+				Universe->Enter(VisualWorldOf(world), [&](engine::ecs::Store &store) {
+					tiers = CountCharacterTiers(store);
+					joints = ReadJointCap(store);
+				});
+				const uint32_t tiered = tiers.Tiers[0] + tiers.Tiers[1] + tiers.Tiers[2] + tiers.Tiers[3];
+				if (tiered + tiers.Untiered > 0) {
+					Row("characters",
+						"%u full, %u reduced, %u coarse, %u dormant",
+						tiers.Tiers[0],
+						tiers.Tiers[1],
+						tiers.Tiers[2],
+						tiers.Tiers[3]);
+					if (tiers.Untiered > 0) Row("untiered", "%u", tiers.Untiered);
+					// Process-wide gauges: with several worlds the last one ticked wins.
+					const auto micros = engine::core::Metrics::GetGauge("character.step.microseconds");
+					const auto stepped = engine::core::Metrics::GetGauge("character.step.stepped");
+					if (micros && stepped)
+						Row("character step", "%.0f us, %.0f stepped", micros->Value, stepped->Value);
+				}
+				if (joints.Joints > 0) {
+					if (joints.OverCap()) ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+					Row("joints",
+						"%llu of %llu cap, %llu inactive",
+						static_cast<unsigned long long>(joints.Joints),
+						static_cast<unsigned long long>(joints.Cap),
+						static_cast<unsigned long long>(joints.Inactive));
+					if (joints.OverCap()) ImGui::PopStyleColor();
+				}
 			}
 			ImGui::EndTable();
 		}
@@ -1011,20 +1061,37 @@ namespace studio {
 	}
 
 	void Editor::DrawFrameGraph() {
-		if (!ShowFrameGraph) {
+		DrawFrameGraphPanel(false);
+	}
+
+	void Editor::DrawGpuFrameGraph() {
+		DrawFrameGraphPanel(true);
+	}
+
+	// The CPU and GPU frame graphs share every control: the update interval,
+	// latest/average/max/min, pause, the flame graph and the table. Only where
+	// a frame's spans come from differs. The CPU panel reads `FrameGraph`; the
+	// GPU panel drains `GpuFrameGraph`, whose device ranges carry their own
+	// start offsets and are laid out on the timeline as ordinary spans.
+	void Editor::DrawFrameGraphPanel(bool gpu) {
+		bool &open = gpu ? ShowGpuFrameGraph : ShowFrameGraph;
+		bool &visible = gpu ? GpuFrameGraphVisible : FrameGraphVisible;
+		visible = false;
+		if (!open) {
 			return;
 		}
 
-		if (FocusFrameGraphFrames > 0) {
+		if (!gpu && FocusFrameGraphFrames > 0) {
 			FocusFrameGraphFrames--;
 			ImGui::SetNextWindowFocus();
 		}
-		if (!ImGui::Begin("Frame Graph", &ShowFrameGraph)) {
+		if (!BeginPanel(gpu ? "GPU FrameGraph" : "CPU FrameGraph###Frame Graph", &open)) {
 			ImGui::End();
 			return;
 		}
+		visible = true;
 
-		FrameGraphView &view = FrameGraphState;
+		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
 		frame_graph_detail::UpdateFrameGraphCounters(
 			view.PresentationSummary,
 			view.HasPresentationSummary,
@@ -1033,19 +1100,44 @@ namespace studio {
 			Statistics,
 			[this] { return Renderer.DroppedProfileMarks(); }
 		);
-		if (view.DroppedGpuMarks > 0) {
-			ImGui::TextColored(
-				ImVec4(1.0f, 0.55f, 0.2f, 1.0f),
-				"%zu GPU timestamp marks dropped; device rows are partial",
-				view.DroppedGpuMarks
-			);
-		}
-		if (ImGui::RadioButton("Frame timings", !view.ShowCascadedCaches)) {
+		if (gpu) {
+			ImGui::Checkbox("enabled", &GpuFrameGraphEnabled);
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("Write GPU timestamps while this panel is open. Off writes none.");
+			}
+			ImGui::SameLine();
+			ImGui::Checkbox("precise breakdown", &GpuFrameGraphPrecise);
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip(
+					"A timestamp range per shader pass. Off, each frame carries one range (gpu frame)\n"
+					"plus the compute producers' own totals, which costs the device two writes."
+				);
+			}
+			if (!Renderer.Timed()) {
+				ImGui::SameLine();
+				ImGui::TextDisabled("this device has no GPU timestamps");
+			}
+			if (!GpuFrameGraphEnabled) {
+				ImGui::TextDisabled("disabled - nothing is recorded");
+				ImGui::End();
+				return;
+			}
+			if (view.DroppedGpuMarks > 0) {
+				ImGui::TextColored(
+					ImVec4(1.0f, 0.55f, 0.2f, 1.0f),
+					"%zu GPU timestamp marks dropped; the pool grows for the next frame",
+					view.DroppedGpuMarks
+				);
+			}
 			view.ShowCascadedCaches = false;
-		}
-		ImGui::SameLine();
-		if (ImGui::RadioButton("Cascaded Cache Hits", view.ShowCascadedCaches)) {
-			view.ShowCascadedCaches = true;
+		} else {
+			if (ImGui::RadioButton("Frame timings", !view.ShowCascadedCaches)) {
+				view.ShowCascadedCaches = false;
+			}
+			ImGui::SameLine();
+			if (ImGui::RadioButton("Cascaded Cache Hits", view.ShowCascadedCaches)) {
+				view.ShowCascadedCaches = true;
+			}
 		}
 
 		if (view.ShowCascadedCaches) {
@@ -1236,10 +1328,9 @@ namespace studio {
 					view.CacheRecording.InstanceChunks
 				);
 				ImGui::Text(
-					"SurfaceCapturePlanWrite %s | surface passes %u | portal passes %u",
+					"SurfaceCapturePlanWrite %s | surface passes %u",
 					view.CacheRecording.SurfaceCapturePlanWrite ? "true" : "false",
-					view.CacheRecording.SurfacePasses,
-					view.CacheRecording.PortalPasses
+					view.CacheRecording.SurfacePasses
 				);
 				ImGui::Text(
 					"uploaded %" PRIu64 " B | scheduled writes %" PRIu64 " B | queue traffic %" PRIu64 " B",
@@ -1317,7 +1408,69 @@ namespace studio {
 
 		{
 			ENGINE_PROFILE_CAT("frame graph sampling", engine::core::ProfileCategory::Engine);
-			const std::vector<FrameSpan> &live = FrameGraph::Spans();
+
+			// This frame's reading from the panel's source. The GPU source has
+			// nothing new on most CPU frames (a query pool resolves a few frames
+			// late), and a frame with nothing new is skipped instead of sampled
+			// as an empty one.
+			bool fresh = true;
+			FrameReading reading;
+			if (gpu) {
+				engine::core::GpuFrameGraph::Drain(GpuSample);
+				fresh = GpuSample.Frames > 0;
+				const auto [first, last] = GpuSample.LastFrame;
+				GpuFrameSpans.assign(GpuSample.Spans.begin() + first, GpuSample.Spans.begin() + last);
+				float end = 0.0f;
+				float sum = 0.0f;
+				for (FrameSpan &span : GpuFrameSpans) {
+					// Device ranges are measured, not reported concurrently with
+					// a CPU parent, so the timeline places them by their start.
+					span.Category = ProfileCategory::Render;
+					span.Reported = false;
+					end = std::max(end, span.StartMilliseconds + span.Milliseconds);
+					sum += span.Milliseconds;
+				}
+				// One root over the device frame, the passes beneath it, so the
+				// flame lays them out on a timeline the way the CPU tree is.
+				// Passes that ran at the same time (async compute) each take
+				// the first row down whose last pass has ended, so none hides
+				// another.
+				if (GpuFrameSpans.size() > 1) {
+					std::stable_sort(
+						GpuFrameSpans.begin(),
+						GpuFrameSpans.end(),
+						[](const FrameSpan &a, const FrameSpan &b) {
+							return a.StartMilliseconds < b.StartMilliseconds;
+						}
+					);
+					std::vector<float> rowEnds;
+					for (FrameSpan &span : GpuFrameSpans) {
+						size_t row = 0;
+						while (row < rowEnds.size() && rowEnds[row] > span.StartMilliseconds + 1.0e-4f)
+							row++;
+						if (row == rowEnds.size()) rowEnds.push_back(0.0f);
+						rowEnds[row] = span.StartMilliseconds + span.Milliseconds;
+						span.Depth = static_cast<uint32_t>(row) + 1;
+						span.Parent = 0;
+					}
+					FrameSpan root;
+					root.Parent = engine::core::FrameGraph::NO_PARENT;
+					root.Name = "gpu frame";
+					root.Milliseconds = end;
+					root.SelfMilliseconds = std::max(end - sum, 0.0f);
+					root.Category = ProfileCategory::Render;
+					GpuFrameSpans.insert(GpuFrameSpans.begin(), root);
+				}
+				reading.Frame = end;
+				reading.Unmarked = std::max(end - sum, 0.0f);
+				reading.Dropped = GpuSample.Dropped;
+			} else {
+				reading.Frame = FrameGraph::FrameMilliseconds();
+				reading.Idle = FrameGraph::CategoryMilliseconds(ProfileCategory::Idle);
+				reading.Unmarked = FrameGraph::UnmarkedMilliseconds();
+				reading.Dropped = FrameGraph::Dropped();
+			}
+			const std::vector<FrameSpan> &live = gpu ? GpuFrameSpans : FrameGraph::Spans();
 
 			// One frame's spans, names copied - see `DiagnosticSpan`.
 			//
@@ -1343,18 +1496,18 @@ namespace studio {
 				}
 			};
 
-			const auto readScalars = [&view]() {
-				view.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-				view.IdleMilliseconds = FrameGraph::CategoryMilliseconds(ProfileCategory::Idle);
-				view.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-				view.Dropped = FrameGraph::Dropped();
+			const auto readScalars = [&view, &reading]() {
+				view.FrameMilliseconds = reading.Frame;
+				view.IdleMilliseconds = reading.Idle;
+				view.UnmarkedMilliseconds = reading.Unmarked;
+				view.Dropped = reading.Dropped;
 			};
 
 			// **The graph pauses itself on the frame the rule fired**, which is the
 			// frame worth reading. What is taken here is that frame rather than
 			// whatever an interval was accumulating: a mean over 250 ms with one bad
 			// frame in it is exactly the picture the rule exists to replace.
-			if (!view.Paused) {
+			if (!view.Paused && !gpu) {
 				if (const engine::core::FrameTriggerHit *hit = FrameGraph::Triggered(); hit != nullptr) {
 					snapshot(view.Spans);
 					view.DisplayDirty = true;
@@ -1367,7 +1520,7 @@ namespace studio {
 				}
 			}
 
-			if (!view.Paused) {
+			if (!view.Paused && fresh) {
 				if (interval <= 0.0f) {
 					// Every frame, which is what this panel always did.
 					snapshot(view.Spans);
@@ -1391,24 +1544,22 @@ namespace studio {
 							ENGINE_PROFILE_CAT(
 								"frame graph.average.scalars", engine::core::ProfileCategory::Engine
 							);
-							view.SummedFrameMilliseconds += FrameGraph::FrameMilliseconds();
-							view.SummedIdleMilliseconds +=
-								FrameGraph::CategoryMilliseconds(ProfileCategory::Idle);
-							view.SummedUnmarkedMilliseconds += FrameGraph::UnmarkedMilliseconds();
-							view.SummedDropped += FrameGraph::Dropped();
+							view.SummedFrameMilliseconds += reading.Frame;
+							view.SummedIdleMilliseconds += reading.Idle;
+							view.SummedUnmarkedMilliseconds += reading.Unmarked;
+							view.SummedDropped += reading.Dropped;
 						}
 						view.Frames++;
 					} else if (view.Mode != DiagnosticAggregation::Latest) {
-						const float frame = FrameGraph::FrameMilliseconds();
+						const float frame = reading.Frame;
 						if (ShouldReplaceDiagnosticSnapshot(
 								view.Mode, view.HasExtreme, view.ExtremeFrameMilliseconds, frame
 							)) {
 							snapshot(view.Extreme);
 							view.ExtremeFrameMilliseconds = frame;
-							view.ExtremeIdleMilliseconds =
-								FrameGraph::CategoryMilliseconds(ProfileCategory::Idle);
-							view.ExtremeUnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-							view.ExtremeDropped = FrameGraph::Dropped();
+							view.ExtremeIdleMilliseconds = reading.Idle;
+							view.ExtremeUnmarkedMilliseconds = reading.Unmarked;
+							view.ExtremeDropped = reading.Dropped;
 							view.HasExtreme = true;
 						}
 					}
@@ -1519,7 +1670,10 @@ namespace studio {
 		// The graph closes once per update-loop iteration. Presentation may span
 		// several of those iterations while the presentation schedule is waiting
 		// for its next opportunity, so this duration is not the inverse of FPS.
-		ImGui::Text(frameMs < 1.0f ? "update %.3f ms" : "update %.2f ms", static_cast<double>(frameMs));
+		// The GPU panel's frame is the device's: from its first timestamp to its
+		// last, with `unmarked` the gaps no range covered.
+		const char *frameLabel = gpu ? "device" : "update";
+		ImGui::Text(frameMs < 1.0f ? "%s %.3f ms" : "%s %.2f ms", frameLabel, static_cast<double>(frameMs));
 		ImGui::SameLine();
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 		if (frameMs < 1.0f) {
@@ -1552,9 +1706,11 @@ namespace studio {
 
 		ImGui::SameLine();
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-		if (VerticalSync) {
+		// The rate the loop actually schedules, which under Decoupled Display is
+		// the display rate rather than the four configured ceilings alone.
+		if (VerticalSync && !(DecoupledDisplay && !Settings.Headless)) {
 			ImGui::TextUnformatted("render cap display (vsync)");
-		} else if (const float cap = PacingCeiling(); cap > 0.0f) {
+		} else if (const float cap = ScheduledRate(); cap > 0.0f) {
 			ImGui::Text("render cap %.0f fps", static_cast<double>(cap));
 		} else {
 			ImGui::TextUnformatted("render cap unlimited");
@@ -1812,7 +1968,8 @@ namespace studio {
 		// Folded away by default: most sessions never write one, and an empty
 		// table above the flame graph would push the thing somebody opened the
 		// panel for off the screen.
-		if (ImGui::CollapsingHeader(view.Triggers.empty() ? "Event scheduler" : "Event scheduler (armed)")) {
+		if (!gpu &&
+			ImGui::CollapsingHeader(view.Triggers.empty() ? "Event scheduler" : "Event scheduler (armed)")) {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 			ImGui::TextWrapped(
 				"A rule stops the graph on the frame that meets it, so the picture left on "
@@ -2474,23 +2631,86 @@ namespace studio {
 	}
 
 	void Editor::DrawHeap() {
+		HeapVisible = false;
 		if (!ShowHeap) {
 			return;
 		}
 
-		if (!ImGui::Begin("Heap", &ShowHeap)) {
+		if (!BeginPanel("CPU Heap###Heap", &ShowHeap)) {
+			ImGui::End();
+			return;
+		}
+		HeapVisible = true;
+
+		ImGui::Checkbox("enabled", &HeapEnabled);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("Take a reading once a second while this panel is open.");
+		}
+		ImGui::SameLine();
+		ImGui::Checkbox("precise", &HeapPrecise);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip(
+				"Precise: the allocator tag tree (dev build).\n"
+				"Coarse: process resident bytes and each world's ECS storage."
+			);
+		}
+		if (!HeapEnabled) {
+			ImGui::TextDisabled("disabled - nothing is recorded");
 			ImGui::End();
 			return;
 		}
 
-		if (!engine::core::HeapProfile::IsCompiledIn()) {
-			// Not an empty tree. Every figure would read zero, and a heap panel
-			// reporting no bytes is a much more alarming thing than one saying
-			// it was left out of this build.
-			ImGui::TextUnformatted("The allocator hooks are not compiled into this build.");
-			ImGui::TextUnformatted(
-				"Configure with MONO_HEAP_PROFILE=ON, the dev preset, or the -dev archive of this release."
+		const bool precise = HeapPrecise && engine::core::HeapProfile::IsCompiledIn();
+		if (HeapPrecise && !precise) {
+			// Said rather than shown as zeroes: a heap panel reporting no bytes
+			// is a much more alarming thing than one saying it was left out.
+			ImGui::TextDisabled(
+				"precise needs the allocator hooks (MONO_HEAP_PROFILE=ON, the dev preset, or the -dev "
+				"archive); showing coarse figures"
 			);
+		}
+		if (!precise) {
+			const CoarseHeapView &coarse = CoarseHeap;
+			ImGui::Text(
+				"resident %s   peak %s",
+				FormatBytes(static_cast<double>(coarse.ResidentBytes)).c_str(),
+				FormatBytes(static_cast<double>(coarse.PeakResidentBytes)).c_str()
+			);
+			if (coarse.ResidentPlot.size() >= 2) {
+				ImGui::PlotLines(
+					"##resident",
+					coarse.ResidentPlot.data(),
+					static_cast<int>(coarse.ResidentPlot.size()),
+					0,
+					nullptr,
+					0.0f,
+					FLT_MAX,
+					ImVec2(-1.0f, ImGui::GetTextLineHeight() * 6.0f)
+				);
+				ImGui::TextDisabled("resident MiB, one reading a second");
+			} else {
+				ImGui::TextDisabled("collecting - the plot needs a second reading");
+			}
+			if (ImGui::BeginTable(
+					"coarse worlds",
+					3,
+					ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV
+				)) {
+				ImGui::TableSetupColumn("world", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+				ImGui::TableSetupColumn("entities");
+				ImGui::TableSetupColumn("ecs storage");
+				ImGui::TableHeadersRow();
+				for (const CoarseHeapView::World &world : coarse.Worlds) {
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(world.Name.c_str());
+					ImGui::TableNextColumn();
+					ImGui::Text("%zu", world.Entities);
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(FormatBytes(static_cast<double>(world.ResidentBytes)).c_str());
+				}
+				ImGui::EndTable();
+			}
 			ImGui::End();
 			return;
 		}
@@ -2611,25 +2831,6 @@ namespace studio {
 			FormatBytes(static_cast<double>(totals.PeakBytes)).c_str(),
 			FormatBytes(static_cast<double>(totals.OverheadBytes)).c_str()
 		);
-		ImGui::Text(
-			"GPU logical %s   peak %s   buffers %s   transfers %s   textures %s",
-			FormatBytes(static_cast<double>(view.Gpu.LiveBytes)).c_str(),
-			FormatBytes(static_cast<double>(view.Gpu.PeakBytes)).c_str(),
-			FormatBytes(static_cast<double>(view.Gpu.BufferBytes)).c_str(),
-			FormatBytes(static_cast<double>(view.Gpu.TransferBufferBytes)).c_str(),
-			FormatBytes(static_cast<double>(view.Gpu.TextureBytes)).c_str()
-		);
-		ImGui::Text(
-			"GPU churn %s allocated   %s released",
-			FormatBytes(static_cast<double>(view.Gpu.AllocatedBytes)).c_str(),
-			FormatBytes(static_cast<double>(view.Gpu.ReleasedBytes)).c_str()
-		);
-		ImGui::Text(
-			"GPU creates %" PRIu64 " buffers   %" PRIu64 " transfers   %" PRIu64 " textures",
-			view.Gpu.BufferAllocations,
-			view.Gpu.TransferBufferAllocations,
-			view.Gpu.TextureAllocations
-		);
 
 		if (totals.DroppedScopes > 0 || totals.ForeignFrees > 0) {
 			// A partial tree must not look complete, which is the same position
@@ -2659,19 +2860,6 @@ namespace studio {
 				ImVec2(-1.0f, ImGui::GetTextLineHeight() * 6.0f)
 			);
 			ImGui::Text("live MiB over %.0f s retained history, sampled once a second", view.HistorySeconds);
-			if (view.GpuPlot.size() >= 2) {
-				ImGui::PlotLines(
-					"##gpuheaplive",
-					view.GpuPlot.data(),
-					static_cast<int>(view.GpuPlot.size()),
-					0,
-					nullptr,
-					0.0f,
-					FLT_MAX,
-					ImVec2(-1.0f, ImGui::GetTextLineHeight() * 4.0f)
-				);
-				ImGui::TextDisabled("GPU logical live MiB on the same samples");
-			}
 		} else {
 			ImGui::TextDisabled("collecting - the plot needs a second reading");
 		}
@@ -2779,6 +2967,452 @@ namespace studio {
 			ImGui::EndTable();
 		}
 
+		ImGui::End();
+	}
+
+	void Editor::SampleHeaps() {
+		// The allocator's own sampler; a no-op unless its sampling is on.
+		(void)engine::core::HeapProfile::SampleIfDue();
+
+		constexpr size_t RETAINED = 600;
+		const auto keep = [](std::vector<float> &plot) {
+			if (plot.size() > RETAINED) plot.erase(plot.begin(), plot.begin() + (plot.size() - RETAINED));
+		};
+		constexpr float MIB = 1024.0f * 1024.0f;
+		const double now = engine::core::Clock::Seconds();
+
+		const bool coarseCpu =
+			HeapVisible && HeapEnabled && !(HeapPrecise && engine::core::HeapProfile::IsCompiledIn());
+		if (coarseCpu && now >= CoarseHeap.NextSample) {
+			CoarseHeap.NextSample = now + 1.0;
+			CoarseHeap.ResidentBytes = engine::parallel::ResidentBytes();
+			CoarseHeap.PeakResidentBytes = engine::parallel::PeakResidentBytes();
+			CoarseHeap.ResidentPlot.push_back(static_cast<float>(CoarseHeap.ResidentBytes) / MIB);
+			keep(CoarseHeap.ResidentPlot);
+			CoarseHeap.Worlds.clear();
+			if (Universe != nullptr) {
+				for (const WorldId world : Universe->Worlds()) {
+					if (Universe->IsRemote(world)) continue;
+					CoarseHeapView::World row;
+					row.Name = std::string(Universe->NameOf(world).Text());
+					Universe->Enter(world, [&row](engine::ecs::Store &store) {
+						row.Entities = store.EntityCount();
+						row.ResidentBytes = store.ResidentStorageBytes();
+					});
+					CoarseHeap.Worlds.push_back(std::move(row));
+				}
+			}
+		}
+
+		GpuHeapView &gpu = GpuHeapState;
+		if (GpuHeapVisible && gpu.Enabled && now >= gpu.NextSample) {
+			gpu.NextSample = now + 1.0;
+			gpu.Totals = Renderer.MemoryStatistics();
+			gpu.LivePlot.push_back(static_cast<float>(gpu.Totals.LiveBytes) / MIB);
+			gpu.BufferPlot.push_back(static_cast<float>(gpu.Totals.BufferBytes) / MIB);
+			gpu.TexturePlot.push_back(static_cast<float>(gpu.Totals.TextureBytes) / MIB);
+			keep(gpu.LivePlot);
+			keep(gpu.BufferPlot);
+			keep(gpu.TexturePlot);
+			if (gpu.Precise) {
+				gpu.Tags = Renderer.MemoryByTag();
+			} else {
+				gpu.Tags.clear();
+			}
+		}
+	}
+
+	void Editor::DrawGpuHeap() {
+		GpuHeapVisible = false;
+		if (!ShowGpuHeap) {
+			return;
+		}
+		if (!BeginPanel("GPU Heap", &ShowGpuHeap)) {
+			ImGui::End();
+			return;
+		}
+		GpuHeapVisible = true;
+		GpuHeapView &view = GpuHeapState;
+		ImGui::Checkbox("enabled", &view.Enabled);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("Take a reading once a second while this panel is open.");
+		}
+		ImGui::SameLine();
+		ImGui::Checkbox("precise", &view.Precise);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip(
+				"Precise: live GPU bytes per CPU heap tag open when each resource was made.\n"
+				"Coarse: buffer, transfer and texture totals."
+			);
+		}
+		if (!view.Enabled) {
+			ImGui::TextDisabled("disabled - nothing is recorded");
+			ImGui::End();
+			return;
+		}
+
+		// Logical payload bytes of the renderer's buffers and textures, not
+		// VRAM: driver-private allocations are not portable through SDL.
+		const engine::render::GpuMemoryStatistics &totals = view.Totals;
+		ImGui::Text(
+			"logical %s   peak %s",
+			FormatBytes(static_cast<double>(totals.LiveBytes)).c_str(),
+			FormatBytes(static_cast<double>(totals.PeakBytes)).c_str()
+		);
+		if (ImGui::BeginTable(
+				"gpu families",
+				4,
+				ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV
+			)) {
+			ImGui::TableSetupColumn("family", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+			ImGui::TableSetupColumn("live");
+			ImGui::TableSetupColumn("bytes");
+			ImGui::TableSetupColumn("created");
+			ImGui::TableHeadersRow();
+			const auto row = [](const char *name, uint64_t live, uint64_t bytes, uint64_t created) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(name);
+				ImGui::TableNextColumn();
+				ImGui::Text("%" PRIu64, live);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(FormatBytes(static_cast<double>(bytes)).c_str());
+				ImGui::TableNextColumn();
+				ImGui::Text("%" PRIu64, created);
+			};
+			row("buffers", totals.Buffers, totals.BufferBytes, totals.BufferAllocations);
+			row("transfers",
+				totals.TransferBuffers,
+				totals.TransferBufferBytes,
+				totals.TransferBufferAllocations);
+			row("textures", totals.Textures, totals.TextureBytes, totals.TextureAllocations);
+			ImGui::EndTable();
+		}
+		ImGui::Text(
+			"churn %s allocated   %s released",
+			FormatBytes(static_cast<double>(totals.AllocatedBytes)).c_str(),
+			FormatBytes(static_cast<double>(totals.ReleasedBytes)).c_str()
+		);
+		const auto plot = [](const char *id, const std::vector<float> &values, const char *label) {
+			if (values.size() < 2) return;
+			ImGui::PlotLines(
+				id,
+				values.data(),
+				static_cast<int>(values.size()),
+				0,
+				nullptr,
+				0.0f,
+				FLT_MAX,
+				ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.0f)
+			);
+			ImGui::TextDisabled("%s", label);
+		};
+		if (view.LivePlot.size() < 2) {
+			ImGui::TextDisabled("collecting - the plots need a second reading");
+		}
+		plot("##gpulive", view.LivePlot, "logical live MiB, one reading a second");
+		plot("##gpubuffers", view.BufferPlot, "buffer MiB");
+		plot("##gputextures", view.TexturePlot, "texture MiB");
+
+		if (view.Precise) {
+			ImGui::Separator();
+			if (!engine::core::HeapProfile::IsCompiledIn()) {
+				ImGui::TextDisabled(
+					"tags need the allocator hooks (dev build); every resource is on the root tag"
+				);
+			}
+			if (ImGui::BeginTable(
+					"gpu tags",
+					3,
+					ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY |
+						ImGuiTableFlags_BordersInnerV,
+					ImVec2(0.0f, ImGui::GetTextLineHeight() * 14.0f)
+				)) {
+				ImGui::TableSetupScrollFreeze(0, 1);
+				ImGui::TableSetupColumn("made under", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+				ImGui::TableSetupColumn("resources");
+				ImGui::TableSetupColumn("bytes");
+				ImGui::TableHeadersRow();
+				for (const engine::render::GpuMemoryTag &tag : view.Tags) {
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					const std::string path = tag.Tag == engine::core::HeapProfile::ROOT
+												 ? std::string("(untagged)")
+												 : engine::core::HeapProfile::Path(tag.Tag);
+					ImGui::TextUnformatted(path.c_str());
+					ImGui::TableNextColumn();
+					ImGui::Text("%" PRIu64, tag.Resources);
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(FormatBytes(static_cast<double>(tag.Bytes)).c_str());
+				}
+				ImGui::EndTable();
+			}
+		}
+		ImGui::End();
+	}
+
+	// --- GPU traffic ----------------------------------------------------------
+
+	namespace {
+		enum GpuTrafficColumn : ImGuiID {
+			TRAFFIC_SOURCE,
+			TRAFFIC_UP,
+			TRAFFIC_DOWN,
+			TRAFFIC_TRANSFERS,
+			TRAFFIC_WAITS,
+			TRAFFIC_WAIT_MILLISECONDS,
+			TRAFFIC_STREAK,
+			TRAFFIC_LONGEST,
+			TRAFFIC_ACTIVE,
+			TRAFFIC_TOTAL,
+		};
+
+		// The figure a column sorts by. Per-frame columns read the newest
+		// closed frame.
+		double GpuTrafficKey(const engine::core::GpuTrafficSource &source, ImGuiID column) {
+			switch (column) {
+			case TRAFFIC_UP:
+				return static_cast<double>(source.Last.UploadBytes);
+			case TRAFFIC_DOWN:
+				return static_cast<double>(source.Last.DownloadBytes);
+			case TRAFFIC_TRANSFERS:
+				return static_cast<double>(source.Last.Uploads + source.Last.Downloads);
+			case TRAFFIC_WAITS:
+				return static_cast<double>(source.Last.Waits);
+			case TRAFFIC_WAIT_MILLISECONDS:
+				return static_cast<double>(source.Last.WaitMicroseconds);
+			case TRAFFIC_STREAK:
+				return static_cast<double>(source.Streak);
+			case TRAFFIC_LONGEST:
+				return static_cast<double>(source.LongestStreak);
+			case TRAFFIC_ACTIVE:
+				return static_cast<double>(source.ActiveFrames);
+			case TRAFFIC_TOTAL:
+				return static_cast<double>(source.Total.UploadBytes + source.Total.DownloadBytes);
+			default:
+				return 0.0;
+			}
+		}
+
+		// Up bars above a centre line, down bars below it, both on one scale,
+		// and a tick along the top of every frame in which the CPU waited on
+		// the device. Newest frame on the right.
+		void DrawGpuTrafficGraph(const std::vector<engine::core::GpuTrafficFrame> &frames) {
+			const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
+			const float height = engine::ui::Scaled(96.0f);
+			const ImVec2 origin = ImGui::GetCursorScreenPos();
+			ImGui::InvisibleButton("##gpu traffic graph", ImVec2(width, height));
+			const bool hovered = ImGui::IsItemHovered();
+
+			const float barWidth =
+				std::max(width / static_cast<float>(engine::core::GpuTraffic::HISTORY), 1.0f);
+			const size_t shown = std::min(frames.size(), static_cast<size_t>(width / barWidth));
+			const size_t first = frames.size() - shown;
+			uint64_t peak = 1;
+			for (size_t index = first; index < frames.size(); index++) {
+				peak = std::max({peak, frames[index].UploadBytes, frames[index].DownloadBytes});
+			}
+
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			const float tick = engine::ui::Scaled(3.0f);
+			const float middle = origin.y + tick + (height - tick) * 0.5f;
+			const float half = (height - tick) * 0.5f;
+			const ImU32 up = engine::ui::AccentColour();
+			const ImU32 down = engine::ui::WarningColour();
+			const ImU32 wait = engine::ui::ErrorColour();
+			draw->AddLine(
+				ImVec2(origin.x, middle), ImVec2(origin.x + width, middle), engine::ui::MutedColour()
+			);
+			const float right = origin.x + width;
+			size_t hoveredIndex = SIZE_MAX;
+			for (size_t index = first; index < frames.size(); index++) {
+				const engine::core::GpuTrafficFrame &frame = frames[index];
+				const float left = right - static_cast<float>(frames.size() - index) * barWidth;
+				const float upHeight =
+					half * static_cast<float>(frame.UploadBytes) / static_cast<float>(peak);
+				const float downHeight =
+					half * static_cast<float>(frame.DownloadBytes) / static_cast<float>(peak);
+				if (frame.UploadBytes > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, middle - std::max(upHeight, 1.0f)), ImVec2(left + barWidth, middle), up
+					);
+				}
+				if (frame.DownloadBytes > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, middle),
+						ImVec2(left + barWidth, middle + std::max(downHeight, 1.0f)),
+						down
+					);
+				}
+				if (frame.Waits > 0) {
+					draw->AddRectFilled(
+						ImVec2(left, origin.y), ImVec2(left + barWidth, origin.y + tick), wait
+					);
+				}
+				const float mouse = ImGui::GetIO().MousePos.x;
+				if (hovered && mouse >= left && mouse < left + barWidth) hoveredIndex = index;
+			}
+			if (hoveredIndex != SIZE_MAX) {
+				const engine::core::GpuTrafficFrame &frame = frames[hoveredIndex];
+				ImGui::SetTooltip(
+					"%zu frames ago\nup %s in %u\ndown %s in %u\nwaits %u, %.2f ms",
+					frames.size() - 1 - hoveredIndex,
+					FormatBytes(static_cast<double>(frame.UploadBytes)).c_str(),
+					frame.Uploads,
+					FormatBytes(static_cast<double>(frame.DownloadBytes)).c_str(),
+					frame.Downloads,
+					frame.Waits,
+					static_cast<double>(frame.WaitMicroseconds) / 1000.0
+				);
+			}
+			ImGui::TextDisabled(
+				"peak %s/frame   up above, down below, red tick: CPU waited on the GPU",
+				FormatBytes(static_cast<double>(peak)).c_str()
+			);
+		}
+	}
+
+	void Editor::DrawGpuTraffic() {
+		GpuTrafficVisible = false;
+		if (!ShowGpuTraffic) {
+			return;
+		}
+		if (!BeginPanel("GPU Traffic", &ShowGpuTraffic)) {
+			ImGui::End();
+			return;
+		}
+		GpuTrafficVisible = true;
+
+		engine::core::GpuTrafficSample &sample = State->GpuTraffic;
+		ImGui::Checkbox("pause", &GpuTrafficPaused);
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("Hold what is shown. Recording carries on.");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("reset")) {
+			engine::core::GpuTraffic::Reset();
+		}
+		if (!GpuTrafficPaused) {
+			engine::core::GpuTraffic::Read(sample);
+		}
+		if (sample.Frames.empty()) {
+			ImGui::TextDisabled("collecting - no frame has closed yet");
+			ImGui::End();
+			return;
+		}
+
+		const engine::core::GpuTrafficFrame &last = sample.Frames.back();
+		engine::core::GpuTrafficFrame window;
+		for (const engine::core::GpuTrafficFrame &frame : sample.Frames) {
+			window.UploadBytes += frame.UploadBytes;
+			window.DownloadBytes += frame.DownloadBytes;
+			window.Waits += frame.Waits;
+		}
+		const double frames = static_cast<double>(sample.Frames.size());
+		ImGui::SameLine();
+		ImGui::Text(
+			"last up %s in %u, down %s in %u, waits %u (%.2f ms)",
+			FormatBytes(static_cast<double>(last.UploadBytes)).c_str(),
+			last.Uploads,
+			FormatBytes(static_cast<double>(last.DownloadBytes)).c_str(),
+			last.Downloads,
+			last.Waits,
+			static_cast<double>(last.WaitMicroseconds) / 1000.0
+		);
+		ImGui::TextDisabled(
+			"mean over %zu frames: up %s, down %s, waits %.2f",
+			sample.Frames.size(),
+			FormatBytes(static_cast<double>(window.UploadBytes) / frames).c_str(),
+			FormatBytes(static_cast<double>(window.DownloadBytes) / frames).c_str(),
+			static_cast<double>(window.Waits) / frames
+		);
+		DrawGpuTrafficGraph(sample.Frames);
+
+		const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+									  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Sortable |
+									  ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+		if (!ImGui::BeginTable("gpu traffic sources", 10, flags, ImVec2(0.0f, 0.0f))) {
+			ImGui::End();
+			return;
+		}
+		ImGui::TableSetupScrollFreeze(1, 1);
+		ImGui::TableSetupColumn("source", ImGuiTableColumnFlags_WidthStretch, 3.0f, TRAFFIC_SOURCE);
+		ImGui::TableSetupColumn("up", 0, 1.0f, TRAFFIC_UP);
+		ImGui::TableSetupColumn("down", 0, 1.0f, TRAFFIC_DOWN);
+		ImGui::TableSetupColumn("copies", 0, 0.7f, TRAFFIC_TRANSFERS);
+		ImGui::TableSetupColumn("waits", 0, 0.6f, TRAFFIC_WAITS);
+		ImGui::TableSetupColumn("wait ms", 0, 0.8f, TRAFFIC_WAIT_MILLISECONDS);
+		ImGui::TableSetupColumn(
+			"streak",
+			ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending,
+			0.7f,
+			TRAFFIC_STREAK
+		);
+		ImGui::TableSetupColumn("longest", 0, 0.7f, TRAFFIC_LONGEST);
+		ImGui::TableSetupColumn("active", 0, 0.7f, TRAFFIC_ACTIVE);
+		ImGui::TableSetupColumn("total", 0, 1.0f, TRAFFIC_TOTAL);
+		ImGui::TableHeadersRow();
+
+		// Sorted on every draw rather than when the specs change: the figures
+		// move every frame, and a stale order is a wrong order.
+		std::vector<engine::core::GpuTrafficSource> &rows = sample.Sources;
+		if (const ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount > 0) {
+			const ImGuiTableColumnSortSpecs &spec = specs->Specs[0];
+			const bool ascending = spec.SortDirection == ImGuiSortDirection_Ascending;
+			std::stable_sort(rows.begin(), rows.end(), [&](const auto &a, const auto &b) {
+				if (spec.ColumnUserID == TRAFFIC_SOURCE) return ascending ? a.Name < b.Name : b.Name < a.Name;
+				const double left = GpuTrafficKey(a, spec.ColumnUserID);
+				const double right = GpuTrafficKey(b, spec.ColumnUserID);
+				return ascending ? left < right : right < left;
+			});
+		}
+
+		const ImVec4 everyFrame = ImGui::ColorConvertU32ToFloat4(engine::ui::WarningColour());
+		const ImVec4 stalled = ImGui::ColorConvertU32ToFloat4(engine::ui::ErrorColour());
+		const double closed = static_cast<double>(std::max<uint64_t>(sample.ClosedFrames, 1));
+		for (const engine::core::GpuTrafficSource &source : rows) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			// A source that has moved data on every frame since the reset is
+			// the "always copying" case this panel exists to find.
+			const bool always = sample.ClosedFrames >= 2 && source.Streak >= sample.ClosedFrames;
+			if (always) {
+				ImGui::TextColored(
+					everyFrame, "%.*s", static_cast<int>(source.Name.size()), source.Name.data()
+				);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Moved data on every frame since the reset.");
+			} else {
+				ImGui::TextUnformatted(source.Name.data(), source.Name.data() + source.Name.size());
+			}
+			ImGui::TableNextColumn();
+			if (source.Last.UploadBytes > 0)
+				ImGui::TextUnformatted(FormatBytes(static_cast<double>(source.Last.UploadBytes)).c_str());
+			ImGui::TableNextColumn();
+			if (source.Last.DownloadBytes > 0)
+				ImGui::TextUnformatted(FormatBytes(static_cast<double>(source.Last.DownloadBytes)).c_str());
+			ImGui::TableNextColumn();
+			if (source.Last.Uploads + source.Last.Downloads > 0)
+				ImGui::Text("%u", source.Last.Uploads + source.Last.Downloads);
+			ImGui::TableNextColumn();
+			if (source.Last.Waits > 0) ImGui::TextColored(stalled, "%u", source.Last.Waits);
+			ImGui::TableNextColumn();
+			if (source.Last.Waits > 0)
+				ImGui::TextColored(
+					stalled, "%.2f", static_cast<double>(source.Last.WaitMicroseconds) / 1000.0
+				);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", source.Streak);
+			ImGui::TableNextColumn();
+			ImGui::Text("%u", source.LongestStreak);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.0f%%", 100.0 * static_cast<double>(source.ActiveFrames) / closed);
+			ImGui::TableNextColumn();
+			ImGui::TextUnformatted(
+				FormatBytes(static_cast<double>(source.Total.UploadBytes + source.Total.DownloadBytes))
+					.c_str()
+			);
+		}
+		ImGui::EndTable();
 		ImGui::End();
 	}
 }

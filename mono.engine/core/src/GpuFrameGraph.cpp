@@ -1,0 +1,129 @@
+#include <engine/core/GpuFrameGraph.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <set>
+#include <string>
+
+namespace engine::core {
+	namespace {
+		struct GpuState {
+			std::mutex Lock;
+			std::vector<FrameSpan> Pending;
+			// Interned names. A set node never moves, so a view into one lives
+			// for the process.
+			std::set<std::string, std::less<>> Names;
+			uint32_t Frames = 0;
+			size_t Dropped = 0;
+			// Where the open device frame starts in `Pending`, and the newest
+			// closed one.
+			size_t FrameBegin = 0;
+			std::pair<size_t, size_t> LastClosed{0, 0};
+			// End of the last placed span in the open device frame.
+			float Cursor = 0.0f;
+		};
+
+		GpuState &SharedGpu() {
+			static GpuState state;
+			return state;
+		}
+
+		constexpr size_t MAXIMUM_PENDING = 65536;
+
+		std::atomic<bool> Enabled{false};
+		std::atomic<bool> Precise{false};
+
+		std::string_view InternGpu(GpuState &state, std::string_view name) {
+			auto found = state.Names.find(name);
+			if (found == state.Names.end()) found = state.Names.emplace(name).first;
+			return *found;
+		}
+	}
+
+	void GpuFrameGraph::SetEnabled(bool enabled) {
+		if (Enabled.exchange(enabled) == enabled || enabled) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		state.Pending.clear();
+		state.Frames = 0;
+		state.Dropped = 0;
+		state.Cursor = 0.0f;
+		state.FrameBegin = 0;
+		state.LastClosed = {0, 0};
+	}
+
+	bool GpuFrameGraph::IsEnabled() {
+		return Enabled.load(std::memory_order_relaxed);
+	}
+
+	void GpuFrameGraph::SetPrecise(bool precise) {
+		Precise.store(precise, std::memory_order_relaxed);
+	}
+
+	bool GpuFrameGraph::IsPrecise() {
+		return Precise.load(std::memory_order_relaxed);
+	}
+
+	void GpuFrameGraph::Report(std::string_view name, float milliseconds, float startMilliseconds) {
+		if (!IsEnabled()) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		// A reader that stopped draining must not let this grow without end.
+		if (state.Pending.size() >= MAXIMUM_PENDING) {
+			state.Dropped++;
+			return;
+		}
+		FrameSpan span;
+		span.Name = InternGpu(state, name);
+		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
+		span.Milliseconds = milliseconds;
+		span.SelfMilliseconds = milliseconds;
+		span.Category = ProfileCategory::Gpu;
+		span.Reported = true;
+		state.Cursor = std::max(state.Cursor, span.StartMilliseconds + milliseconds);
+		state.Pending.push_back(span);
+	}
+
+	void GpuFrameGraph::EndDeviceFrame() {
+		if (!IsEnabled()) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		state.Frames++;
+		state.Cursor = 0.0f;
+		state.LastClosed = {state.FrameBegin, state.Pending.size()};
+		state.FrameBegin = state.Pending.size();
+	}
+
+	void GpuFrameGraph::ReportDropped(size_t count) {
+		if (!IsEnabled() || count == 0) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		state.Dropped += count;
+	}
+
+	void GpuFrameGraph::Drain(GpuFrameSample &into) {
+		into.Spans.clear();
+		GpuState &state = SharedGpu();
+		{
+			std::lock_guard lock(state.Lock);
+			into.Spans.swap(state.Pending);
+			into.Frames = state.Frames;
+			into.Dropped = state.Dropped;
+			into.LastFrame =
+				state.Frames > 0 ? state.LastClosed : std::pair<size_t, size_t>{0, into.Spans.size()};
+			// Spans of a frame still open move with this drain; the next
+			// frame starts at the front of the emptied buffer.
+			state.Frames = 0;
+			state.Dropped = 0;
+			state.FrameBegin = 0;
+			state.LastClosed = {0, 0};
+		}
+		// A producer that never closes a frame still delivered one.
+		if (into.Frames == 0 && !into.Spans.empty()) into.Frames = 1;
+		float total = 0.0f;
+		for (const FrameSpan &span : into.Spans)
+			total += span.Milliseconds;
+		into.Milliseconds = into.Frames > 0 ? total / static_cast<float>(into.Frames) : 0.0f;
+	}
+}

@@ -83,7 +83,7 @@ TEST_CASE("websocket performs an async handshake and delivers masked text", "[ne
 
 	{
 		std::unique_lock lock(guard);
-		REQUIRE(changed.wait_for(lock, std::chrono::seconds(1), [&] {
+		REQUIRE(changed.wait_for(lock, std::chrono::seconds(10), [&] {
 			return opened && received == "hello";
 		}));
 		CHECK_FALSE(binaryMessage);

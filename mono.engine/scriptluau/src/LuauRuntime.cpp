@@ -6,8 +6,11 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
@@ -17,7 +20,9 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
 #include <Luau/CodeGen.h>
@@ -25,6 +30,11 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#if defined(__x86_64__) || defined(__i386__)
+#include <x86intrin.h>
+#elif defined(_M_X64)
+#include <intrin.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -93,6 +103,59 @@ namespace engine::script {
 		void CompileNative(const LuauContext &context, lua_State *thread, bool debugging) {
 			if (!context.NativeCode || debugging) return;
 			Luau::CodeGen::compile(thread, -1, Luau::CodeGen::CodeGen_OnlyNativeModules);
+		}
+
+		// Compiles and loads `source` for `Run` to clone, and keeps it under
+		// `key`. Returns its registry ref, or `LUA_NOREF` with `error` set.
+		//
+		// **Loaded on a thread of its own, with no `script` global.** Luau
+		// resolves a chunk's global reads at load time into the compiled
+		// functions, so a chunk loaded on a run's thread would carry that
+		// run's `script` into every clone. Here `script` resolves to nothing
+		// at load, and each clone reads it from its own sandbox as it runs.
+		// The cache holds a clone on the main state, so no sandbox outlives
+		// its load. Bounded: past the limit it starts again, which costs a
+		// recompile and nothing else.
+		int LoadSharedChunk(
+			lua_State *state,
+			const std::string &chunkName,
+			std::string_view source,
+			lua_CompileOptions &options,
+			std::string key,
+			std::string &error
+		) {
+			constexpr size_t MAXIMUM_CHUNKS = 256;
+			LuauContext &context = ContextOf(state);
+
+			size_t bytecodeSize = 0;
+			char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+			if (bytecode == nullptr) {
+				error = "the compiler produced nothing";
+				return LUA_NOREF;
+			}
+			lua_State *loader = lua_newthread(state);
+			luaL_sandboxthread(loader);
+			const int loaded = luau_load(loader, chunkName.c_str(), bytecode, bytecodeSize, 0);
+			std::free(bytecode);
+			if (loaded != 0) {
+				// A compile error arrives as the loaded chunk's value.
+				error = lua_tostring(loader, -1) != nullptr ? lua_tostring(loader, -1)
+															: "could not load the script";
+				lua_pop(state, 1);
+				return LUA_NOREF;
+			}
+
+			if (context.LoadedChunks.size() >= MAXIMUM_CHUNKS) {
+				for (const auto &[text, reference] : context.LoadedChunks)
+					lua_unref(state, reference);
+				context.LoadedChunks.clear();
+			}
+			lua_xpush(loader, state, -1);
+			lua_clonefunction(state, -1);
+			const int reference = lua_ref(state, -1);
+			lua_pop(state, 3);
+			context.LoadedChunks.emplace(std::move(key), reference);
+			return reference;
 		}
 
 		// What the VM is allowed to hold, how far it may run, and everything it
@@ -620,14 +683,25 @@ namespace engine::script {
 		return BoundsOf(state).Context;
 	}
 
+	void GrantHostEntryBudget(lua_State *state) {
+		BoundsOf(state).StepsBase = BoundsOf(state).StepsTaken;
+	}
+
 	HostRole ExecutionRole(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		lua_Debug frame{};
 		for (int level = 0; lua_getinfo(state, level, "s", &frame) != 0; ++level) {
 			if (frame.what == nullptr || std::strcmp(frame.what, "C") == 0 || frame.source == nullptr)
 				continue;
+			if (frame.source == context.LastRoleSource &&
+				std::strcmp(frame.source, context.LastRole->first.c_str()) == 0)
+				return context.LastRole->second;
 			const auto found = context.SourceRoles.find(frame.source);
-			if (found != context.SourceRoles.end()) return found->second;
+			if (found != context.SourceRoles.end()) {
+				context.LastRoleSource = frame.source;
+				context.LastRole = &*found;
+				return found->second;
+			}
 		}
 		return context.Role;
 	}
@@ -670,6 +744,7 @@ namespace engine::script {
 	void FinishProfiledResume(lua_State *state, int status) {
 		LuauContext &context = ContextOf(state);
 		while (!context.ProfileSpans.empty() && context.ProfileSpans.back().Depth >= context.ResumeDepth) {
+			FlushBindingRecords(context);
 			context.ProfileSpans.pop_back();
 		}
 		if (context.ResumeDepth > 0) --context.ResumeDepth;
@@ -685,6 +760,42 @@ namespace engine::script {
 		}
 	}
 
+	namespace {
+		// A timestamp for the frame graph's binding records, in the units
+		// `BindingTicksToNanoseconds` converts. The cycle counter where there is
+		// one: two clock reads per call were most of what recording cost.
+		uint64_t BindingTicks() {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
+			return __rdtsc();
+#else
+			return core::Clock::Nanoseconds();
+#endif
+		}
+
+		// Both clocks read once as the program loads, so the rate below is
+		// measured over the whole run rather than over the first call.
+		const struct {
+			uint64_t Ticks = BindingTicks();
+			uint64_t Nanoseconds = core::Clock::Nanoseconds();
+		} BINDING_CLOCK_BASE;
+
+		// Converts a sum of `BindingTicks` intervals to nanoseconds, by the
+		// rate the counter and the clock have kept since the program loaded.
+		uint64_t BindingTicksToNanoseconds(uint64_t ticks) {
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
+			const uint64_t elapsedTicks = BindingTicks() - BINDING_CLOCK_BASE.Ticks;
+			const uint64_t elapsedNanoseconds = core::Clock::Nanoseconds() - BINDING_CLOCK_BASE.Nanoseconds;
+			if (elapsedTicks == 0 || elapsedNanoseconds == 0) return 0;
+			return static_cast<uint64_t>(
+				static_cast<double>(ticks) * static_cast<double>(elapsedNanoseconds) /
+				static_cast<double>(elapsedTicks)
+			);
+#else
+			return ticks;
+#endif
+		}
+	}
+
 	int InvokeProfiledBinding(lua_State *state) {
 		auto *binding = static_cast<LuauContext::Binding *>(lua_tolightuserdata(state, lua_upvalueindex(1)));
 		if (binding == nullptr || binding->Function == nullptr) {
@@ -695,25 +806,52 @@ namespace engine::script {
 		LuauContext &context = ContextOf(state);
 		const bool frameGraph = core::FrameGraph::RecordsOnThisThread();
 		const bool sourceProfile = context.Profiler != nullptr && context.Profiler->Enabled();
-		const bool collecting = frameGraph || sourceProfile;
-		const uint64_t started = collecting ? core::Clock::Nanoseconds() : 0;
+		if (!frameGraph && !sourceProfile) {
+			return binding->Function(state);
+		}
+
+		// The source profiler wants each call in nanoseconds, so it pays for
+		// the clock; the frame graph alone sums ticks and converts at the flush.
+		const uint64_t started = sourceProfile ? core::Clock::Nanoseconds() : BindingTicks();
 		const int results = binding->Function(state);
-		if (collecting) {
-			const uint64_t finished = core::Clock::Nanoseconds();
-			const uint64_t elapsed = finished - started;
-			const float milliseconds = static_cast<float>(elapsed) / 1'000'000.0f;
-			if (frameGraph) {
-				core::FrameGraph::RecordNamed(
-					"luau binding", binding->Name, core::ProfileCategory::Script, milliseconds
-				);
-			}
-			if (sourceProfile) {
-				context.Profiler->RecordBinding(
-					state, binding->Name, elapsed, lua_status(state) == LUA_YIELD
-				);
+		const uint64_t elapsed = (sourceProfile ? core::Clock::Nanoseconds() : BindingTicks()) - started;
+		if (frameGraph) {
+			(sourceProfile ? binding->PendingNanoseconds : binding->PendingTicks) += elapsed;
+			if (!binding->Pending) {
+				binding->Pending = true;
+				context.PendingBindings.push_back(binding);
 			}
 		}
+		if (sourceProfile) {
+			context.Profiler->RecordBinding(state, binding->Name, elapsed, lua_status(state) == LUA_YIELD);
+		}
 		return results;
+	}
+
+	namespace {
+		// Flushes the binding records a runtime entry made as it returns, under
+		// the span that called the entry.
+		struct BindingRecordFlush {
+			LuauContext &Context;
+			~BindingRecordFlush() {
+				FlushBindingRecords(Context);
+			}
+		};
+	}
+
+	void FlushBindingRecords(LuauContext &context) {
+		for (LuauContext::Binding *binding : context.PendingBindings) {
+			const uint64_t nanoseconds =
+				binding->PendingNanoseconds + BindingTicksToNanoseconds(binding->PendingTicks);
+			const float milliseconds = static_cast<float>(nanoseconds) / 1'000'000.0f;
+			core::FrameGraph::RecordNamed(
+				"luau binding", binding->Name, core::ProfileCategory::Script, milliseconds
+			);
+			binding->PendingNanoseconds = 0;
+			binding->PendingTicks = 0;
+			binding->Pending = false;
+		}
+		context.PendingBindings.clear();
 	}
 
 	LuauRuntime::LuauRuntime(ecs::Store &store, const RuntimeLimits &limits) : Runtime(store, limits) {
@@ -806,6 +944,12 @@ namespace engine::script {
 		OpenClock(State, IsPackageOnly());
 		OpenBaseExtras(State);
 		OpenMeshKernels(State);
+		OpenGeometry(State);
+		OpenPng(State);
+		OpenSpline(State);
+		OpenDeformKernels(State);
+		OpenGeometryKernels(State);
+		OpenRasterKernels(State);
 
 		// **After every engine surface and before `OpenRequire`**, so a host
 		// cannot replace one of the engine's globals by naming it - the table is
@@ -844,6 +988,7 @@ namespace engine::script {
 
 	bool LuauRuntime::DeliverRemoteEvent(std::span<const std::byte> bytes, ecs::Entity sender) {
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) return false;
 		if (!Role().Server) return false;
 		if (sender != ecs::NULL_ENTITY && (!Store.Alive(sender) || !Store.IsA(sender, scene::PlayerClass())))
@@ -923,6 +1068,7 @@ namespace engine::script {
 		MarkWorldSwapUsed();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {
 			return false;
 		}
@@ -948,19 +1094,7 @@ namespace engine::script {
 		// breakpoint is armed, so nothing else in the world pays for it.
 		// `ChunkOptions` applies it.
 
-		size_t bytecodeSize = 0;
-		char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
-		if (bytecode == nullptr) {
-			Error = "the compiler produced nothing";
-			return false;
-		}
-
-		// A sandboxed thread rather than the main one, so a script's globals are
-		// its own: assigning a global in one chunk does not leak into the next.
-		lua_State *thread = lua_newthread(State);
-		luaL_sandboxthread(thread);
 		LuauContext &executionContext = ContextOf(State);
-		executionContext.ThreadSources.insert_or_assign(thread, executionContext.PendingScript);
 		HostRole role = executionContext.Role;
 		if (executionContext.PendingScript != ecs::NULL_ENTITY && !executionContext.FixedRole) {
 			const bool client =
@@ -968,31 +1102,74 @@ namespace engine::script {
 			role.Server = !client;
 			role.Client = client;
 		}
+
+		// `=` tells Luau to use the name as-is rather than decorating it, so a
+		// traceback reads as the path somebody can open.
+		const std::string chunkName = ExecutionChunkName(executionContext, name, role);
+
+		// **A chunk loaded before under the same name from the same text is
+		// cloned rather than compiled.** The clone shares the compiled
+		// functions and takes this run's sandbox as its environment, so a scene
+		// that copies one script onto thousands of instances compiles it once
+		// and runs one copy of its code. Not while stepping or profiling, which
+		// compile differently, nor with native code or a data package.
+		int sharedChunk = LUA_NOREF;
+		if (!debugging && !executionContext.NativeCode && executionContext.Package == nullptr) {
+			std::string key;
+			key.reserve(chunkName.size() + 1 + source.size());
+			key.append(chunkName).append(1, '\0').append(source);
+			const auto found = executionContext.LoadedChunks.find(key);
+			if (found != executionContext.LoadedChunks.end()) {
+				sharedChunk = found->second;
+			} else {
+				sharedChunk = LoadSharedChunk(State, chunkName, source, options, std::move(key), Error);
+				if (sharedChunk == LUA_NOREF) return false;
+			}
+		}
+
+		char *bytecode = nullptr;
+		size_t bytecodeSize = 0;
+		if (sharedChunk == LUA_NOREF) {
+			bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+			if (bytecode == nullptr) {
+				Error = "the compiler produced nothing";
+				return false;
+			}
+		}
+
+		// A sandboxed thread rather than the main one, so a script's globals are
+		// its own: assigning a global in one chunk does not leak into the next.
+		lua_State *thread = lua_newthread(State);
+		luaL_sandboxthread(thread);
+		executionContext.ThreadSources.insert_or_assign(thread, executionContext.PendingScript);
 		OpenDataPackage(thread);
 
 		// **`script` goes on the thread, after the sandbox.** The state's global
 		// table is frozen and shared; the thread's is this chunk's alone, which
 		// is exactly the scoping `script` needs - two scripts in one world each
 		// see themselves and never each other.
-		if (LuauContext &context = ContextOf(State); context.PendingScript != ecs::NULL_ENTITY) {
-			PushInstanceValue(thread, context.PendingScript);
+		if (executionContext.PendingScript != ecs::NULL_ENTITY) {
+			PushInstanceValue(thread, executionContext.PendingScript);
 			lua_setglobal(thread, "script");
 		}
 
-		// `=` tells Luau to use the name as-is rather than decorating it, so a
-		// traceback reads as the path somebody can open.
-		const std::string chunkName = ExecutionChunkName(executionContext, name, role);
-		const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
-		std::free(bytecode);
+		if (sharedChunk != LUA_NOREF) {
+			lua_getref(thread, sharedChunk);
+			lua_clonefunction(thread, -1);
+			lua_remove(thread, -2);
+		} else {
+			const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
+			std::free(bytecode);
 
-		if (loaded != 0) {
-			// A compile error arrives as the loaded chunk's value.
-			Error =
-				lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1) : "could not load the script";
-			lua_pop(State, 1);
-			return false;
+			if (loaded != 0) {
+				// A compile error arrives as the loaded chunk's value.
+				Error = lua_tostring(thread, -1) != nullptr ? lua_tostring(thread, -1)
+															: "could not load the script";
+				lua_pop(State, 1);
+				return false;
+			}
+			CompileNative(executionContext, thread, debugging);
 		}
-		CompileNative(executionContext, thread, debugging);
 
 		// A fresh budget for this chunk, and the counter keeps running. Moving
 		// the mark rather than zeroing the count is what lets `RunWorldScripts`
@@ -1334,6 +1511,7 @@ namespace engine::script {
 
 	bool LuauRuntime::RunInstance(ecs::Entity instance) {
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {
 			return false;
 		}
@@ -1380,9 +1558,14 @@ namespace engine::script {
 		return ok;
 	}
 
+	void LuauRuntime::StopScript(ecs::Entity instance) {
+		if (instance != ecs::NULL_ENTITY) ReapLuauSources(State, instance);
+	}
+
 	bool LuauRuntime::Heartbeat(float delta) {
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {
 			return false;
 		}
@@ -1393,6 +1576,7 @@ namespace engine::script {
 		// it can arrange to be called.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		ContextOf(State).Clock.Beat(delta);
+		ContextOf(State).LoggedFailures.clear();
 
 		// **The order is the tick's own, and every step of it is a rule.**
 		//
@@ -1463,7 +1647,10 @@ namespace engine::script {
 			}
 		}
 
+		// Called as each step ends, inside that step's span, so the bindings
+		// the step called are recorded under it.
 		const auto note = [&](std::string message) {
+			FlushBindingRecords(ContextOf(State));
 			if (firstError.empty()) {
 				firstError = std::move(message);
 			}
@@ -1577,6 +1764,41 @@ namespace engine::script {
 			}
 		}
 		{
+			// Contactors that began pressing a SkinContact, as the presenting side read them back.
+			ENGINE_PROFILE_CAT("script skin contacts", core::ProfileCategory::Script);
+			for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+				PushInstanceValue(State, touch.Contactor);
+				note(FireSignal(State, SignalKind::SkinContactTouched, touch.Contact, 1));
+			}
+		}
+		{
+			// Interactions `AffordanceService:Interact` accepted since the last barrier.
+			ENGINE_PROFILE_CAT("script affordance interactions", core::ProfileCategory::Script);
+			for (const scene::AffordanceInteraction &interaction :
+				 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
+				PushScriptValue(State, AffordanceInteractionPayload(interaction));
+				if (Store.Alive(interaction.Character)) {
+					PushInstanceValue(State, interaction.Character);
+					lua_setfield(State, -2, "Character");
+				}
+				note(FireSignal(State, SignalKind::AffordanceInteracted, interaction.Part, 1));
+			}
+		}
+		{
+			// Chat entries logged since the last barrier: this host's own sends
+			// as `SendingMessage`, everything else as `MessageReceived`.
+			ENGINE_PROFILE_CAT("script text chat", core::ProfileCategory::Script);
+			const ecs::Entity chat = scene::ChatServiceOf(Store);
+			for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+				if (chat == ecs::NULL_ENTITY) continue;
+				PushScriptValue(State, TextChatMessagePayload(message));
+				const SignalKind kind = message.Status == TextChatStatus::Sending
+											? SignalKind::TextChatSendingMessage
+											: SignalKind::TextChatMessageReceived;
+				note(FireSignal(State, kind, chat, 1));
+			}
+		}
+		{
 			ENGINE_PROFILE_CAT("script changes", core::ProfileCategory::Script);
 			note(PumpChanges(State));
 		}
@@ -1609,6 +1831,54 @@ namespace engine::script {
 			// already agreed the model is there.
 			ENGINE_PROFILE_CAT("script characters", core::ProfileCategory::Script);
 			note(PumpCharacters(State));
+		}
+		{
+			// The track clock's markers, loops and stops from the last tick,
+			// after the tree so a handler finds the world those signals agreed on.
+			ENGINE_PROFILE_CAT("script animation", core::ProfileCategory::Script);
+			note(PumpAnimationEvents(State, AnimationEventCursor));
+		}
+		{
+			// The character step's state changes, beside the animation reports
+			// they usually explain.
+			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);
+			note(PumpCharacterStates(State, CharacterStateCursor));
+		}
+		{
+			// `CollectionService`'s tag edges, after the tree so a handler
+			// finds the instance where its tree signals already put it.
+			ENGINE_PROFILE_CAT("script tags", core::ProfileCategory::Script);
+			for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
+				const std::string_view tag = change.Tag.Text();
+				switch (change.Kind) {
+				case scene::TagChangeKind::InstanceAdded:
+				case scene::TagChangeKind::InstanceRemoved:
+					// A handler earlier in this loop may have destroyed it.
+					if (!Store.Alive(change.Instance)) break;
+					PushInstanceValue(State, change.Instance);
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::InstanceAdded
+							? SignalKind::CollectionInstanceAdded
+							: SignalKind::CollectionInstanceRemoved,
+						ecs::NULL_ENTITY,
+						1,
+						change.Tag
+					));
+					break;
+				case scene::TagChangeKind::TagRegistered:
+				case scene::TagChangeKind::TagReleased:
+					lua_pushlstring(State, tag.data(), tag.size());
+					note(FireSignal(
+						State,
+						change.Kind == scene::TagChangeKind::TagRegistered ? SignalKind::CollectionTagAdded
+																		   : SignalKind::CollectionTagRemoved,
+						ecs::NULL_ENTITY,
+						1
+					));
+					break;
+				}
+			}
 		}
 		{
 			// **Still inside step 2 - "what the previous barrier recorded" -
@@ -1668,6 +1938,22 @@ namespace engine::script {
 		}
 
 		Error = firstError;
+		ErrorLogged = !Error.empty() && ContextOf(State).LoggedFailures.contains(Error);
+		ContextOf(State).LoggedFailures.clear();
+		return Error.empty();
+	}
+
+	bool LuauRuntime::RenderStepped(float delta) {
+		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
+		if (!guard) {
+			return false;
+		}
+		// Its own budget: a frame's handlers are not the tick's.
+		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+		ENGINE_PROFILE_CAT("script render stepped", core::ProfileCategory::Script);
+		Error = PumpRenderStepped(State, delta);
+		FlushBindingRecords(ContextOf(State));
 		return Error.empty();
 	}
 
@@ -1682,6 +1968,13 @@ namespace engine::script {
 		// already captured `host` would not see its replacement.
 		ContextOf(State).Host = host;
 		OpenHost(State);
+
+		// A shared chunk resolved its globals when it was loaded, `host`
+		// among them, so the ones loaded before this are loaded again.
+		LuauContext &context = ContextOf(State);
+		for (const auto &[text, reference] : context.LoadedChunks)
+			lua_unref(State, reference);
+		context.LoadedChunks.clear();
 	}
 
 	bool LuauRuntime::Invoke(HostCallback callback, HostArguments arguments) {
@@ -1695,6 +1988,7 @@ namespace engine::script {
 	bool LuauRuntime::InvokeCallback(HostCallback callback, HostArguments arguments, HostValue *result) {
 		MarkWorldSwapUsed();
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {
 			return false;
 		}
@@ -1710,6 +2004,7 @@ namespace engine::script {
 	bool LuauRuntime::FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
 		MarkWorldSwapUsed();
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard || State == nullptr) {
 			return false;
 		}
@@ -1734,6 +2029,7 @@ namespace engine::script {
 
 	ScriptSurface LuauRuntime::Surface() const {
 		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {
 			return {};
 		}
@@ -1795,9 +2091,9 @@ namespace engine::script {
 		surface.InstanceMembers = TableMembers(State, -1);
 		lua_pop(State, 1);
 
-		// The signals, which are a branch chain rather than a table. This is the
-		// one member list in the module that is written down; `LuauInstances.cpp`
-		// keeps it beside the chain and `engine.script.vocabulary` checks it.
+		// The signals, which no Lua table holds. `LuauInstances.cpp` hands over
+		// the table its `InstanceIndex` searches, and `engine.script.vocabulary`
+		// checks each entry resolves.
 		for (const std::string_view signal : LuauInstanceSignalNames()) {
 			surface.InstanceMembers.emplace_back(signal);
 		}

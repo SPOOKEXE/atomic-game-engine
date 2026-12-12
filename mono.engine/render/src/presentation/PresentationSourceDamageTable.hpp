@@ -88,6 +88,8 @@ namespace engine::render {
 
 		// Component type, epoch slot, and damage class live together here. Adding
 		// a source cannot silently omit its invalidation check from the collector.
+		// The LOD and hider rows are revision-only because a `Model` or `Folder`
+		// holding one is not drawable itself, yet its rows reach every descendant.
 		constexpr auto SOURCE_TABLE = std::tuple{
 			Source<
 				scene::Transform,
@@ -148,17 +150,22 @@ namespace engine::render {
 				scene::LODAuto,
 				&DrawList::SourceRevisions::LODAuto,
 				DamageClass::Full,
-				ChangePolicy::ChangedRows>{},
+				ChangePolicy::RevisionOnly>{},
 			Source<
 				scene::LODCustom,
 				&DrawList::SourceRevisions::LODCustom,
 				DamageClass::Full,
-				ChangePolicy::ChangedRows>{},
+				ChangePolicy::RevisionOnly>{},
 			Source<
 				scene::LODSettings,
 				&DrawList::SourceRevisions::LODSettings,
 				DamageClass::Full,
-				ChangePolicy::ChangedRows>{},
+				ChangePolicy::RevisionOnly>{},
+			Source<
+				scene::LODHider,
+				&DrawList::SourceRevisions::LODHider,
+				DamageClass::Full,
+				ChangePolicy::RevisionOnly>{},
 			Source<
 				scene::RenderEffects,
 				&DrawList::SourceRevisions::RenderEffects,

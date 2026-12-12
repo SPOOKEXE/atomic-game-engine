@@ -7,8 +7,10 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
@@ -16,14 +18,20 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -267,10 +275,11 @@ namespace engine::scene {
 		// binding a model to a player is three rows and an ownership grant
 		// rather than one entity handle.
 		//
-		// **Computed rather than a field**, because a `Player` is registered
-		// with an empty component set: `PlayerCharacter` is added to the row
-		// when the first character is assigned and is absent before that, which
-		// a generated field property has no way to answer nil for.
+		// **Computed rather than a field**, because the possession is a
+		// transaction and not a handle write, and because `PlayerCharacters` is
+		// added to the row when the first character is assigned and is absent
+		// before that, which a generated field property has no way to answer
+		// nil for.
 		PropertyDescriptor CharacterProperty() {
 			PropertyDescriptor property;
 			property.Name = core::Name("Character");
@@ -281,7 +290,7 @@ namespace engine::scene {
 			// Names the row the answer comes from, so a `.Changed` listener
 			// fires when a player is given or loses a body. `CurrentCamera` says
 			// why naming the nearest component beats naming nothing.
-			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCharacter>()});
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCharacters>()});
 			property.Writes = property.Reads;
 
 			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
@@ -296,6 +305,36 @@ namespace engine::scene {
 				return SetPlayerCharacter(store, instance, *static_cast<const Entity *>(value));
 			};
 
+			return property;
+		}
+
+		// `StarterPlayer.CharacterOutfit`: the preset name `LoadCharacter` uses.
+		//
+		// Stored as a `CharacterOutfit` row on the service, added on the first
+		// write, so a world that never sets it stores nothing and reads
+		// `Default`. Any name is accepted; `LoadCharacter` falls back to
+		// `Default` for one that names no preset.
+		PropertyDescriptor StarterOutfitProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("CharacterOutfit");
+			property.Type = PropertyType::Name;
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Structural;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterOutfit>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const CharacterOutfit *chosen = store.Get<CharacterOutfit>(instance);
+				*static_cast<core::Name *>(out) = chosen != nullptr && chosen->Preset.IsValid()
+													  ? chosen->Preset
+													  : core::Name(DEFAULT_OUTFIT);
+				return true;
+			};
+
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				store.Set(instance, CharacterOutfit{*static_cast<const core::Name *>(value)});
+				return true;
+			};
 			return property;
 		}
 
@@ -412,7 +451,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 14> SERVICES{{
+		constexpr std::array<ServiceDesc, 16> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -469,6 +508,17 @@ namespace engine::scene {
 			// order, so appending here is the same rule
 			// `RegisterSceneComponents` keeps one file over.
 			{"Teams", ServiceScope::Shared, {}},
+
+			// **`Shared`, for `Teams`' reason.** The authority reads a send's
+			// membership from its `ChatChannel` and `ChatMember` rows, and a
+			// client lists the channels it may switch between from the same
+			// rows. See `Chat.hpp`.
+			{"ChatService", ServiceScope::Shared, {}},
+
+			// **`Shared`: player-free characters and their drivers.** The
+			// authority builds and drives them; a client may list the outfits
+			// and read who drives a body. See `script/src/CharacterMethods.hpp`.
+			{"CharacterService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -655,6 +705,41 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Workspace.Gravity`: the downward acceleration of every dynamic body,
+		// in metres per second squared, over the `Gravity` resource.
+		//
+		// **Down only, as Roblox's is**, so the property is one number and a
+		// sideways world stays a thing only C++ can author. Negative is up.
+		// The resource replicates, so a script turning it mid-game reaches
+		// every client and the fall each one predicts.
+		PropertyDescriptor GravityProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("Gravity");
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Resource;
+
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Gravity>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
+				const Gravity *held = store.Resource<Gravity>();
+				*static_cast<float *>(out) = -(held != nullptr ? *held : Gravity{}).Acceleration.Y;
+				return true;
+			};
+
+			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
+				const float down = *static_cast<const float *>(value);
+				if (!std::isfinite(down)) {
+					return false;
+				}
+				store.SetResource(Gravity{core::Vector3{0.0f, -down, 0.0f}});
+				return true;
+			};
+
+			return property;
+		}
+
 		// `Workspace.Terrain` resolves the one generated Terrain child. Keeping
 		// the reference as a tree lookup avoids storing an entity handle beside
 		// the hierarchy that already owns the relationship.
@@ -739,6 +824,77 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Player.CameraMode` and `StarterPlayer.CameraMode`, by member name.
+		PropertyDescriptor PlayerCameraModeProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("CameraMode");
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name("CameraMode");
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCameraSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<PlayerCameraSettings>(instance);
+				if (settings == nullptr) return false;
+				const core::Name member = ecs::EnumTable::MemberAt(
+					core::Name("CameraMode"), static_cast<size_t>(settings->CameraMode)
+				);
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<PlayerCameraSettings>(instance) ||
+					!ecs::EnumTable::OrdinalOf(
+						core::Name("CameraMode"), *static_cast<const core::Name *>(value), ordinal
+					))
+					return false;
+				store.GetMutable<PlayerCameraSettings>(instance)->CameraMode =
+					static_cast<PlayerCameraMode>(ordinal);
+				return true;
+			};
+			return property;
+		}
+
+		constexpr char DEV_COMPUTER_MOVEMENT_MODE[] = "DevComputerMovementMode";
+		constexpr char DEV_TOUCH_MOVEMENT_MODE[] = "DevTouchMovementMode";
+
+		// `DevComputerMovementMode` and `DevTouchMovementMode` on `Player` and
+		// `StarterPlayer`, by member name. The property and its enum share a
+		// name, as Roblox's do, and the enum's ordinals are `Mode`'s.
+		template <auto Field, typename Mode, const char *Spelling> PropertyDescriptor MovementModeProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name(Spelling);
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name(Spelling);
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<PlayerCameraSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<PlayerCameraSettings>(instance);
+				if (settings == nullptr) return false;
+				const core::Name member =
+					ecs::EnumTable::MemberAt(core::Name(Spelling), static_cast<size_t>(settings->*Field));
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<PlayerCameraSettings>(instance) ||
+					!ecs::EnumTable::OrdinalOf(
+						core::Name(Spelling), *static_cast<const core::Name *>(value), ordinal
+					))
+					return false;
+				store.GetMutable<PlayerCameraSettings>(instance)->*Field = static_cast<Mode>(ordinal);
+				return true;
+			};
+			return property;
+		}
+
 		constexpr std::array<std::string_view, 2> AMBIENT_OCCLUSION_QUALITIES{"Full", "Half"};
 
 		// `Lighting.AmbientOcclusionQuality`, by member name. Reads `Full` for a
@@ -777,6 +933,45 @@ namespace engine::scene {
 			return property;
 		}
 
+		constexpr std::array<std::string_view, 3> SCREEN_SPACE_REFLECTION_QUALITIES{"Off", "Half", "Full"};
+
+		// `Lighting.ScreenSpaceReflections`, by member name, as
+		// `AmbientOcclusionQualityProperty` is. Reads `Off` for a service that
+		// has never been given a choice.
+		PropertyDescriptor ScreenSpaceReflectionsProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("ScreenSpaceReflections");
+			property.Type = PropertyType::Enum;
+			property.EnumName = core::Name("ScreenSpaceReflectionsQuality");
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads =
+				&ecs::ComponentSet::Intern({ecs::Components::Of<ScreenSpaceReflectionSettings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto *settings = store.Get<ScreenSpaceReflectionSettings>(instance);
+				const size_t index = settings == nullptr ? 0 : static_cast<size_t>(settings->Quality);
+				if (index >= SCREEN_SPACE_REFLECTION_QUALITIES.size()) return false;
+				*static_cast<core::Name *>(out) = core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index]);
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const core::Name named = *static_cast<const core::Name *>(value);
+				for (size_t index = 0; index < SCREEN_SPACE_REFLECTION_QUALITIES.size(); index++) {
+					if (named != core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index])) continue;
+					const auto quality = static_cast<ScreenSpaceReflectionsQuality>(index);
+					if (auto *settings = store.GetMutable<ScreenSpaceReflectionSettings>(instance)) {
+						settings->Quality = quality;
+					} else {
+						store.Set(instance, ScreenSpaceReflectionSettings{quality});
+					}
+					return true;
+				}
+				return false;
+			};
+			return property;
+		}
+
 		// **`Lighting`'s reach, and `SurfaceBouncesProperty`'s exact shape** -
 		// `scene::PostProcessing` is a resource for `ActiveCamera`'s reason,
 		// so `instance` is unread here too.
@@ -801,6 +996,109 @@ namespace engine::scene {
 
 			return property;
 		}
+
+		// What each property does, shown when Studio's name cell is hovered.
+		// One table per declaring class, applied at the end of `RegisterServiceTree`.
+		constexpr ecs::PropertyDoc SERVICE_PROPERTY_DOCS[] = {
+			{"Scope", "Who may see this service's children: Shared, Server or Client."},
+			{"Fixture", "Read-only: an author may not delete or reparent this service."},
+		};
+
+		constexpr ecs::PropertyDoc WORKSPACE_PROPERTY_DOCS[] = {
+			{"CurrentCamera", "The camera the world is viewed through; only a Camera or nil may be set."},
+			{"SurfaceBounces", "How many mirror-in-mirror levels the world resolves; 0 picks automatically."},
+			{"MaxSurfaces", "Most surface panes drawn at once; 0 draws none."},
+			{"Gravity", "Downward acceleration of every dynamic body, in metres per second squared."},
+			{"Terrain", "Read-only: the world's Terrain instance."},
+		};
+
+		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
+			{"Seed", "Seed that makes two runs generate the same ground."},
+			{"Generator",
+			 "The height function by name, such as Flat, Hills or Ridges; unknown names give none."},
+			{"Enabled", "Whether the world has generated terrain; off keeps the other settings."},
+			{"ChunkExtent", "Width of one chunk, in metres, at most 1024."},
+			{"VerticalExtent", "How far above and below the origin the ground may reach, in metres."},
+			{"ViewDistance", "How far from a viewer chunks stay generated, in metres."},
+			{"ChunkResolution", "Samples along one chunk edge, at most 1024; memory grows with its square."},
+		};
+
+		constexpr ecs::PropertyDoc PLAYERS_PROPERTY_DOCS[] = {
+			{"LocalPlayer", "Read-only: this client's own Player; nil on a server."},
+			{"NumPlayers", "Read-only: how many players are connected."},
+			{"MaxPlayers", "Most players the world admits."},
+			{"RespawnTime", "Seconds a player waits for a new character; each new Player starts from this."},
+			{"CharacterAutoLoads",
+			 "Gives a player a new character after losing one without a script asking."},
+		};
+
+		constexpr ecs::PropertyDoc PLAYER_PROPERTY_DOCS[] = {
+			{"Character", "The model this player drives; set a model to possess it, nil for none."},
+			{"PlayerGui", "Read-only: this player's PlayerGui, where their ScreenGuis are drawn from."},
+			{"PlayerScripts",
+			 "Read-only: this player's PlayerScripts, filled from StarterPlayerScripts on join."},
+			{"Backpack", "Read-only: this player's Backpack, refilled from StarterGear on every respawn."},
+			{"StarterGear", "Read-only: tools copied into Backpack on every respawn."},
+			{"UserId", "Read-only: the stable number a game keys saved data by."},
+			{"DisplayName", "Name shown for this player instead of Name."},
+			{"RespawnTime", "Seconds this player waits for a new character after losing one."},
+			{"LocalSimulatedNetworkLatency",
+			 "Extra one-way replication delay simulated for this player, in milliseconds."},
+			{"Team", "The team this player is on, or nil; decides which SpawnLocation they respawn at."},
+		};
+
+		// Authored on `StarterPlayer` and copied to each `Player` on join.
+		constexpr ecs::PropertyDoc CAMERA_SETTINGS_PROPERTY_DOCS[] = {
+			{"CameraMinZoomDistance",
+			 "Closest the camera may zoom, in metres; at this distance it is first person."},
+			{"CameraMaxZoomDistance", "Furthest the camera may zoom, in metres."},
+			{"CameraMode",
+			 "Classic zooms between third and first person; LockFirstPerson stays in first person."},
+			{"DevEnableMouseLock", "Whether the player may toggle shift lock."},
+			{"DevComputerMovementMode",
+			 "How a keyboard and mouse player moves; Scriptable leaves it to the game."},
+			{"DevTouchMovementMode",
+			 "Which touch control the default ControlModule draws; Scriptable draws none."},
+		};
+
+		constexpr ecs::PropertyDoc STARTER_PLAYER_PROPERTY_DOCS[] = {
+			{"LoadDefaultPlayerScripts",
+			 "Installs the engine's default player scripts when there is no PlayerModule."},
+			{"CharacterController",
+			 "ModuleScript whose Step and Animate run for every character; nil for none."},
+			{"CharacterOutfit", "Outfit preset new characters are dressed in; unknown names use Default."},
+		};
+
+		constexpr ecs::PropertyDoc TEAM_PROPERTY_DOCS[] = {
+			{"TeamColor", "The team's colour, which a SpawnLocation's TeamColor is matched against."},
+		};
+
+		constexpr ecs::PropertyDoc CHAT_CHANNEL_PROPERTY_DOCS[] = {
+			{"AutoJoin", "Makes every player a member when they join."},
+			{"ReadOnly", "Only server code may post; members still receive."},
+		};
+
+		constexpr ecs::PropertyDoc CHAT_MEMBER_PROPERTY_DOCS[] = {
+			{"Player", "The player this membership admits to the parent channel."},
+			{"CanSend", "Whether this member may send; receiving needs only membership."},
+			{"Muted", "Refuses this member's sends until cleared; they still receive."},
+			{"UseDisplayName", "Names the sender by DisplayName; off names them by Name."},
+		};
+
+		constexpr ecs::PropertyDoc LIGHTING_PROPERTY_DOCS[] = {
+			{"Ambient", "Light colour in shadowed areas."},
+			{"OutdoorAmbient", "Ambient light colour outdoors."},
+			{"Brightness", "Strength of the sun."},
+			{"ClockTime", "Time of day in hours, 0 to 24, which places the sun."},
+			{"GeographicLatitude", "Latitude the sun's arc is computed for, in degrees."},
+			{"RenderFeatureEnableMask",
+			 "Render feature bits the world requests; cameras and parts may override."},
+			{"RenderFeatureDisableMask", "Render feature bits the world refuses; these win over requests."},
+			{"PostProcessShader", "Shader that draws the final frame; empty uses the engine's tonemap."},
+			{"AmbientOcclusionQuality",
+			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
+			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
+		};
 
 		ClassId RegisterServiceTree() {
 			// The root of everything, and the components these classes are sets
@@ -841,6 +1139,12 @@ namespace engine::scene {
 				ecs::Components::Of<PlayersServiceComponent>(),
 			};
 
+			const std::array starterPlayerSet{
+				ecs::Components::Of<ServiceComponent>(),
+				ecs::Components::Of<StarterPlayerComponent>(),
+				ecs::Components::Of<PlayerCameraSettings>(),
+			};
+
 			for (const ServiceDesc &desc : SERVICES) {
 				ClassId registered;
 				if (desc.Name == "Workspace") {
@@ -852,6 +1156,8 @@ namespace engine::scene {
 					registered = Classes::Register(desc.Name, service, lightingSet);
 				} else if (desc.Name == "Players") {
 					registered = Classes::Register(desc.Name, service, playersSet);
+				} else if (desc.Name == "StarterPlayer") {
+					registered = Classes::Register(desc.Name, service, starterPlayerSet);
 				} else {
 					registered = Classes::Register(desc.Name, service, {});
 				}
@@ -874,6 +1180,7 @@ namespace engine::scene {
 			const std::array playerSet{
 				ecs::Components::Of<PlayerIdentity>(),
 				ecs::Components::Of<PlayerNetworkComponent>(),
+				ecs::Components::Of<PlayerCameraSettings>(),
 			};
 			const ClassId player = Classes::Register("Player", instance, playerSet);
 
@@ -883,6 +1190,19 @@ namespace engine::scene {
 			// the class picker's service exclusion does not hide it.
 			const std::array teamSet{ecs::Components::Of<Team>()};
 			const ClassId team = Classes::Register("Team", instance, teamSet);
+
+			// Chat channels and their members, instances for `Team`'s reason: a
+			// game makes, mutes and removes them through the tree. See `Chat.hpp`.
+			const ClassId chatChannel =
+				Classes::Register("ChatChannel", instance, std::array{ecs::Components::Of<ChatChannel>()});
+			Classes::Property<&ChatChannel::AutoJoin>(chatChannel, "AutoJoin");
+			Classes::Property<&ChatChannel::ReadOnly>(chatChannel, "ReadOnly");
+			const ClassId chatMember =
+				Classes::Register("ChatMember", instance, std::array{ecs::Components::Of<ChatMember>()});
+			Classes::Property<&ChatMember::Player>(chatMember, "Player");
+			Classes::Property<&ChatMember::CanSend>(chatMember, "CanSend");
+			Classes::Property<&ChatMember::Muted>(chatMember, "Muted");
+			Classes::Property<&ChatMember::UseDisplayName>(chatMember, "UseDisplayName");
 
 			// **The one hook a game needs to make a character walk.** Setting it
 			// is what links a model to a player, and every consumer downstream -
@@ -916,6 +1236,9 @@ namespace engine::scene {
 			// being a coloured label.
 			Classes::Computed(player, TeamProperty());
 
+			// The preset `LoadCharacter` dresses a player's new body in.
+			Classes::Computed(Classes::Find(core::Name("StarterPlayer")), StarterOutfitProperty());
+
 			// **`TeamColor` and not `Colour`**, which is the spelling rule this
 			// codebase keeps: a script written against Roblox says
 			// `team.TeamColor`, and a second word for one thing is the debt
@@ -929,6 +1252,8 @@ namespace engine::scene {
 			Classes::Computed(workspace, CurrentCameraProperty());
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
+			Classes::Computed(workspace, GravityProperty());
+			RegisterRainWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
@@ -943,6 +1268,21 @@ namespace engine::scene {
 			Classes::Computed(terrain, TerrainExtentProperty<&Terrain::ViewDistance>("ViewDistance"));
 			Classes::Computed(terrain, TerrainChunkResolutionProperty());
 
+			// One streamed chunk of generated ground. Runtime-local so each host
+			// mints its own and none is saved or sent; see `TerrainGeneration.hpp`.
+			const ClassId terrainChunk = Classes::Register(
+				"TerrainChunk",
+				Classes::Find(core::Name("MeshPart")),
+				std::array{
+					ecs::Components::Of<EditableMesh>(),
+					ecs::Components::Of<EditableMeshFit>(),
+					ecs::Components::Of<TerrainChunk>()
+				}
+			);
+			Classes::SetCreatable(terrainChunk, false);
+			Classes::SetStudioVisible(terrainChunk, false);
+			Classes::SetRuntimeLocal(terrainChunk, true);
+
 			const ClassId players = Classes::Find(core::Name("Players"));
 			Classes::Computed(players, LocalPlayerProperty());
 			Classes::Computed(players, NumPlayersProperty());
@@ -950,6 +1290,40 @@ namespace engine::scene {
 			Classes::Property<&PlayersServiceComponent::RespawnTime>(players, "RespawnTime");
 			Classes::Property<&PlayersServiceComponent::CharacterAutoLoads>(players, "CharacterAutoLoads");
 			Classes::Computed(service, FixtureProperty());
+
+			const ClassId starterPlayer = Classes::Find(core::Name("StarterPlayer"));
+			Classes::Property<&StarterPlayerComponent::LoadDefaultPlayerScripts>(
+				starterPlayer, "LoadDefaultPlayerScripts"
+			);
+			Classes::Property<&StarterPlayerComponent::CharacterController>(
+				starterPlayer, "CharacterController"
+			);
+			// The camera settings, authored on `StarterPlayer` and copied to each
+			// `Player` on join.
+			for (const ClassId owner : {starterPlayer, player}) {
+				Classes::Property<&PlayerCameraSettings::CameraMinZoomDistance>(
+					owner, "CameraMinZoomDistance"
+				);
+				Classes::Property<&PlayerCameraSettings::CameraMaxZoomDistance>(
+					owner, "CameraMaxZoomDistance"
+				);
+				Classes::Computed(owner, PlayerCameraModeProperty());
+				Classes::Property<&PlayerCameraSettings::DevEnableMouseLock>(owner, "DevEnableMouseLock");
+				Classes::Computed(
+					owner,
+					MovementModeProperty<
+						&PlayerCameraSettings::DevComputerMovementMode,
+						ComputerMovementMode,
+						DEV_COMPUTER_MOVEMENT_MODE>()
+				);
+				Classes::Computed(
+					owner,
+					MovementModeProperty<
+						&PlayerCameraSettings::DevTouchMovementMode,
+						TouchMovementMode,
+						DEV_TOUCH_MOVEMENT_MODE>()
+				);
+			}
 
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
 			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
@@ -974,13 +1348,18 @@ namespace engine::scene {
 			Classes::Computed(lighting, PostProcessShaderProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
+			ecs::EnumTable::Register("ScreenSpaceReflectionsQuality", SCREEN_SPACE_REFLECTION_QUALITIES);
+			Classes::Computed(lighting, ScreenSpaceReflectionsProperty());
 
 			TagDeclaredProperties(service, core::Name("Behavior"));
 			TagDeclaredProperties(workspace, core::Name("World"));
 			TagDeclaredProperties(player, core::Name("Player"));
 			TagDeclaredProperties(team, core::Name("Player"));
+			TagDeclaredProperties(chatChannel, core::Name("Player"));
+			TagDeclaredProperties(chatMember, core::Name("Player"));
 			TagDeclaredProperties(terrain, core::Name("Terrain"));
 			TagDeclaredProperties(players, core::Name("Player"));
+			TagDeclaredProperties(starterPlayer, core::Name("Player"));
 			TagDeclaredProperties(lighting, core::Name("Lighting"));
 			TagProperty(player, "Character", "Character");
 			for (const std::string_view property : {"PlayerGui", "PlayerScripts", "Backpack", "StarterGear"})
@@ -1007,11 +1386,25 @@ namespace engine::scene {
 				 {"RenderFeatureEnableMask",
 				  "RenderFeatureDisableMask",
 				  "PostProcessShader",
-				  "AmbientOcclusionQuality"})
+				  "AmbientOcclusionQuality",
+				  "ScreenSpaceReflections"})
 				TagProperty(lighting, property, "Rendering");
 			for (const std::string_view property :
-				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain"})
+				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
+
+			Classes::Document(service, SERVICE_PROPERTY_DOCS);
+			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);
+			Classes::Document(terrain, TERRAIN_PROPERTY_DOCS);
+			Classes::Document(players, PLAYERS_PROPERTY_DOCS);
+			Classes::Document(player, PLAYER_PROPERTY_DOCS);
+			Classes::Document(player, CAMERA_SETTINGS_PROPERTY_DOCS);
+			Classes::Document(starterPlayer, CAMERA_SETTINGS_PROPERTY_DOCS);
+			Classes::Document(starterPlayer, STARTER_PLAYER_PROPERTY_DOCS);
+			Classes::Document(team, TEAM_PROPERTY_DOCS);
+			Classes::Document(chatChannel, CHAT_CHANNEL_PROPERTY_DOCS);
+			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
+			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
 
 			return service;
 		}
@@ -1022,29 +1415,107 @@ namespace engine::scene {
 		return service;
 	}
 
+	namespace {
+		// What the tree looked like when a service lookup was answered. Roots,
+		// sibling order and classes move only through `Hierarchy` and
+		// `InstanceClass` rows: a create, destroy, reparent or snapshot write
+		// advances one of their mutation epochs, and a load or apply changes the
+		// store's identity. A relocation that leaves both columns alone (a
+		// component added elsewhere) keeps the answer. A `ServiceOf` answer
+		// depends only on the roots of its class, so it carries the store's
+		// `RootRevision` instead of the column epochs when the store has one:
+		// a part made and parented under `Workspace` keeps it.
+		struct TreeStamp {
+			uint64_t Store = 0;
+			uint64_t Parents = 0;
+			uint64_t Classes = 0;
+			uint64_t ClassRevision = 0;
+			uint64_t Roots = 0;
+
+			bool operator==(const TreeStamp &) const = default;
+		};
+
+		// One remembered `ServiceOf` (Parent null) or `ServiceUnder` answer.
+		struct ServiceLookup {
+			TreeStamp Stamp;
+			uint64_t Parent = 0;
+			uint32_t Class = ClassId::INVALID;
+			Entity Found;
+		};
+
+		// Direct mapped per thread; a collision recomputes. Physics asks for
+		// the workspace several times a tick, and a studio runs an edit and a
+		// play world side by side, so a few slots cover every caller.
+		constexpr size_t SERVICE_LOOKUP_SLOTS = 32;
+		thread_local std::array<ServiceLookup, SERVICE_LOOKUP_SLOTS> serviceLookups{};
+
+		// The stamp for `store` now, or nullopt when a mutable pointer to
+		// either column has escaped and a write may have gone unrecorded.
+		// `parent` null asks for the roots of `klass` only.
+		std::optional<TreeStamp> StampOf(const Store &store, Entity parent, ClassId klass) {
+			if (parent == NULL_ENTITY) {
+				if (const uint64_t roots = store.RootRevision(klass); roots != 0)
+					return TreeStamp{store.Identity(), 0, 0, Classes::Revision(), roots};
+			}
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+			if (store.ComponentMutationEscaped(parents) || store.ComponentMutationEscaped(classes))
+				return std::nullopt;
+			return TreeStamp{
+				store.Identity(),
+				store.ComponentMutationVersion(parents),
+				store.ComponentMutationVersion(classes),
+				Classes::Revision(),
+			};
+		}
+
+		ServiceLookup &SlotFor(const TreeStamp &stamp, Entity parent, ClassId klass) {
+			uint64_t key = stamp.Store * 0x9E3779B97F4A7C15ull;
+			key ^= parent.Id + 0x7F4A7C159E3779B9ull + (key << 6) + (key >> 2);
+			key ^= klass.Index + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
+			return serviceLookups[key % SERVICE_LOOKUP_SLOTS];
+		}
+
+		// Runs `find` unless this thread already answered the same question
+		// while the tree stood still.
+		template <class Find>
+		Entity Remembered(const Store &store, Entity parent, ClassId klass, Find &&find) {
+			const std::optional<TreeStamp> stamp = StampOf(store, parent, klass);
+			if (!stamp) return find();
+			ServiceLookup &slot = SlotFor(*stamp, parent, klass);
+			if (slot.Stamp == *stamp && slot.Parent == parent.Id && slot.Class == klass.Index)
+				return slot.Found;
+			const Entity found = find();
+			slot = {*stamp, parent.Id, klass.Index, found};
+			return found;
+		}
+	}
+
 	Entity ServiceOf(const Store &store, ecs::ClassId klass) {
-		ENGINE_HEAP_SCOPE("scene service lookup");
 		if (!klass.IsValid()) {
 			return NULL_ENTITY;
 		}
 
-		Entity found = NULL_ENTITY;
-		// This lookup has no mutating callback. Scan the hierarchy directly and
-		// retain EachRoot's smallest-id tie-break without collecting its snapshot.
-		auto &mutableStore = const_cast<Store &>(store);
-		mutableStore.Each<const ecs::Hierarchy>([&](Entity root, const ecs::Hierarchy &node) {
-			if (node.Parent == NULL_ENTITY && store.IsA(root, klass) &&
-				(found == NULL_ENTITY || root.Id < found.Id))
-				found = root;
+		return Remembered(store, NULL_ENTITY, klass, [&] {
+			ENGINE_HEAP_SCOPE("scene service lookup");
+			Entity found = NULL_ENTITY;
+			// This lookup has no mutating callback. Scan the hierarchy directly and
+			// retain EachRoot's smallest-id tie-break without collecting its snapshot.
+			auto &mutableStore = const_cast<Store &>(store);
+			mutableStore.Each<const ecs::Hierarchy>([&](Entity root, const ecs::Hierarchy &node) {
+				if (node.Parent == NULL_ENTITY && store.IsA(root, klass) &&
+					(found == NULL_ENTITY || root.Id < found.Id))
+					found = root;
+			});
+			return found;
 		});
-		return found;
 	}
 
 	Entity ServiceUnder(const Store &store, Entity parent, ecs::ClassId klass) {
 		if (parent == NULL_ENTITY || !klass.IsValid()) {
 			return NULL_ENTITY;
 		}
-		return store.FindFirstChildWhichIsA(parent, klass);
+		return Remembered(store, parent, klass, [&] { return store.FindFirstChildWhichIsA(parent, klass); });
 	}
 
 	Entity WorkspaceOf(const Store &store) {
@@ -1053,6 +1524,10 @@ namespace engine::scene {
 
 	Entity PlayersOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("Players")));
+	}
+
+	Entity StarterPlayerOf(const Store &store) {
+		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
 	}
 
 	bool InReplicatedFirst(const Store &store, Entity instance) {
@@ -1112,7 +1587,7 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 11> ClientVisibleServiceClasses() {
+		std::array<ClassId, 13> ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1122,6 +1597,10 @@ namespace engine::scene {
 				Classes::Find(core::Name("StarterPack")),
 				Classes::Find(core::Name("Players")),
 				Classes::Find(core::Name("Teams")),
+				Classes::Find(core::Name("ChatService")),
+				// Roblox replicates it, and its `CharacterController` is the module
+				// a predicting client binds.
+				Classes::Find(core::Name("StarterPlayer")),
 				Classes::Find(core::Name("StarterPlayerScripts")),
 				Classes::Find(core::Name("StarterCharacterScripts")),
 				Classes::Find(core::Name("GuiService")),
@@ -1129,7 +1608,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 11> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 13> &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1167,10 +1646,13 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 11> &allowed
+			const std::array<ClassId, 13> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
-			if (store.Has<ecs::ClientLocal>(instance) || Classes::Describe(klass).RuntimeLocal) return false;
+			const ecs::ClassInfo &described = Classes::Describe(klass);
+			if (store.Has<ecs::ClientLocal>(instance) || described.RuntimeLocal) return false;
+			// A server `Script` and what it holds stay with the authority.
+			if (described.AuthorityOnly) return false;
 			if (store.Get<ServiceComponent>(instance) != nullptr)
 				return ServiceVisibleToClients(store, instance, allowed);
 			// Replicas own their cameras, so the authority's camera stays here.
@@ -1201,6 +1683,37 @@ namespace engine::scene {
 
 	size_t SyncReplicate(Store &store) {
 		ENGINE_PROFILE_CAT("scene.SyncReplicate", core::ProfileCategory::ECS);
+
+		// The walk reads parents (a reparent writes `Hierarchy`), which rows
+		// carry `Hierarchy`, `InstanceClass`, `ClientLocal` and
+		// `WithholdDescendants`, the values of `Replicate` and `ServiceComponent`,
+		// and the class table's locality flags. A store where none of those moved
+		// since its last walk has nothing to sync. Physics moving bodies between
+		// tables (sleep, contact tags) does not count. Remembered per thread and
+		// per store; a miss only costs a walk.
+		static thread_local std::unordered_map<uint64_t, std::array<uint64_t, 7>> walked;
+		const std::array<ecs::ComponentId, 6> read{
+			ecs::Components::Of<ecs::Hierarchy>(),
+			ecs::Components::Of<ecs::InstanceClass>(),
+			ecs::Components::Of<ecs::ClientLocal>(),
+			ecs::Components::Of<ecs::WithholdDescendants>(),
+			ecs::Components::Of<ecs::Replicate>(),
+			ecs::Components::Of<ServiceComponent>(),
+		};
+		bool trusted = true;
+		for (const ecs::ComponentId id : read)
+			trusted = trusted && !store.ComponentMutationEscaped(id);
+		const auto current = [&] {
+			std::array<uint64_t, 7> key{Classes::Revision()};
+			for (size_t at = 0; at < read.size(); at++)
+				key[at + 1] = store.ComponentMutationVersion(read[at]);
+			return key;
+		};
+		if (trusted) {
+			const auto found = walked.find(store.Identity());
+			if (found != walked.end() && found->second == current()) return 0;
+		}
+
 		const auto allowed = ClientVisibleServiceClasses();
 
 		// One walk down from every root. Each instance's answer is its own
@@ -1229,7 +1742,10 @@ namespace engine::scene {
 				attach.push_back(visit.At);
 			else if (!replicated && row != nullptr && row->Replicates)
 				detach.push_back(visit.At);
-			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, replicated}); });
+			// A withheld subtree is placed like one outside every service, so
+			// its rows go and replication forgets it for every client.
+			const bool shown = replicated && !store.Has<ecs::WithholdDescendants>(visit.At);
+			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, shown}); });
 		}
 
 		// Structural changes after the walk, never during it.
@@ -1237,6 +1753,12 @@ namespace engine::scene {
 			store.Set(entity, ecs::Replicate{});
 		for (const Entity entity : detach)
 			store.Remove<ecs::Replicate>(entity);
+		if (trusted) {
+			// A store seen once and gone is a few bytes; the table is cleared
+			// rather than allowed to grow without bound.
+			if (walked.size() > 256) walked.clear();
+			walked[store.Identity()] = current();
+		}
 		return attach.size() + detach.size();
 	}
 
@@ -1339,6 +1861,12 @@ namespace engine::scene {
 				store.ComponentChangeVersion<ecs::InstanceName>(),
 			};
 		}
+		// An instance's own `Replicate` as one byte: none, replicates, or withheld.
+		uint8_t ReplicateRow(const Store &store, Entity instance) {
+			const ecs::Replicate *row = store.Get<ecs::Replicate>(instance);
+			return row == nullptr ? 0 : (row->Replicates ? 1 : 2);
+		}
+
 		std::array<uint64_t, 2> VisibilityListVersions(const Store &store) {
 			return {
 				store.ComponentChangeVersion<ecs::Replicate>(),
@@ -1364,46 +1892,71 @@ namespace engine::scene {
 		const auto listVersions = VisibilityListVersions(store);
 		const auto byId = [](Entity left, Entity right) { return left.Id < right.Id; };
 		// In place only when every write since the last answer is still in the
-		// change lists (no clear dropped one) and no whole-list input moved.
-		bool incremental = same && listVersions == ListVersions &&
-						   store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
+		// change lists (no clear dropped one).
+		bool incremental = same && store.ComponentClearedChangeVersion<ecs::Hierarchy>() <= RowVersions[0] &&
 						   store.ComponentClearedChangeVersion<ecs::InstanceClass>() <= RowVersions[1] &&
-						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2];
+						   store.ComponentClearedChangeVersion<ecs::InstanceName>() <= RowVersions[2] &&
+						   store.ComponentClearedChangeVersion<ecs::Replicate>() <= ListVersions[0];
 		static thread_local std::vector<Entity> written;
+		static thread_local std::vector<Entity> roots;
 		if (incremental) {
 			written.clear();
+			roots.clear();
 			for (const auto changed :
 				 {store.ChangedEntitiesOf<ecs::Hierarchy>(),
 				  store.ChangedEntitiesOf<ecs::InstanceClass>(),
-				  store.ChangedEntitiesOf<ecs::InstanceName>()})
+				  store.ChangedEntitiesOf<ecs::InstanceName>(),
+				  store.ChangedEntitiesOf<ecs::Replicate>()})
 				written.insert(written.end(), changed.begin(), changed.end());
+			// A row gained or lost a `Replicate` without a write: compare each
+			// answered row's own `Replicate` with the one it was answered with.
+			if (listVersions[1] != ListVersions[1]) {
+				for (size_t at = 0; at < Instances.size(); at++)
+					if (store.Alive(Instances[at]) && ReplicateRow(store, Instances[at]) != Rows[at])
+						written.push_back(Instances[at]);
+			}
 			std::sort(written.begin(), written.end(), byId);
 			written.erase(std::unique(written.begin(), written.end()), written.end());
-			// A written row with children that changed its own parent or name
-			// may have moved a whole subtree, whose rows were not written
-			// themselves. Adding a child writes the parent too, so the write
-			// alone is not enough to say the subtree moved.
+			// A written row with children that changed its own parent, name,
+			// class or `Replicate` may have changed the answer for its whole
+			// subtree, whose rows were not written themselves. Adding a child
+			// writes the parent too, so the write alone is not enough to say
+			// the subtree moved. A row this cache never answered is a root
+			// whenever it has children.
+			const auto classes = store.ChangedEntitiesOf<ecs::InstanceClass>();
 			for (const Entity entity : written) {
 				if (!store.Alive(entity) || !store.HasChildren(entity)) continue;
 				const auto found = std::lower_bound(Instances.begin(), Instances.end(), entity, byId);
-				if (found == Instances.end() || *found != entity) continue;
-				const size_t at = static_cast<size_t>(found - Instances.begin());
-				if (store.ParentOf(entity) != Parents[at] || store.InstanceNameOf(entity) != Names[at]) {
-					incremental = false;
-					break;
+				if (found == Instances.end() || *found != entity) {
+					roots.push_back(entity);
+					continue;
 				}
+				const size_t at = static_cast<size_t>(found - Instances.begin());
+				if (store.ParentOf(entity) != Parents[at] || store.InstanceNameOf(entity) != Names[at] ||
+					ReplicateRow(store, entity) != Rows[at] ||
+					std::find(classes.begin(), classes.end(), entity) != classes.end())
+					roots.push_back(entity);
+			}
+			for (const Entity root : roots)
+				store.EachDescendant(root, [](Entity below) { written.push_back(below); });
+			if (!roots.empty()) {
+				std::sort(written.begin(), written.end(), byId);
+				written.erase(std::unique(written.begin(), written.end()), written.end());
 			}
 		}
 
 		static thread_local std::vector<Entity> parents;
 		static thread_local std::vector<core::Name> names;
+		static thread_local std::vector<uint8_t> rows;
 		parents.resize(instances.size());
 		names.resize(instances.size());
+		rows.resize(instances.size());
 		const auto record = [&](size_t index) {
 			const Entity instance = instances[index];
 			const bool alive = store.Alive(instance);
 			parents[index] = alive ? store.ParentOf(instance) : NULL_ENTITY;
 			names[index] = alive ? store.InstanceNameOf(instance) : core::Name{};
+			rows[index] = alive ? ReplicateRow(store, instance) : uint8_t{0};
 		};
 		if (incremental) {
 			Recompute.clear();
@@ -1417,6 +1970,7 @@ namespace engine::scene {
 					accepted[index] = Accepted[previous];
 					parents[index] = Parents[previous];
 					names[index] = Names[previous];
+					rows[index] = Rows[previous];
 				} else {
 					Recompute.push_back(instance);
 					record(index);
@@ -1444,6 +1998,7 @@ namespace engine::scene {
 		Accepted.assign(accepted.begin(), accepted.end());
 		Parents.assign(parents.begin(), parents.end());
 		Names.assign(names.begin(), names.end());
+		Rows.assign(rows.begin(), rows.end());
 	}
 
 	Entity PlayerOwning(const Store &store, Entity instance) {
@@ -1452,7 +2007,8 @@ namespace engine::scene {
 		// `PlayerGui` and what a script puts in it - and the answer for
 		// everything else is found by reaching a root that is not a player,
 		// which is the ordinary case and costs the same walk either way.
-		const ClassId player = Classes::Find(core::Name("Player"));
+		static const core::Name PLAYER("Player");
+		const ClassId player = Classes::Find(PLAYER);
 		if (!player.IsValid()) {
 			return NULL_ENTITY;
 		}
@@ -1494,6 +2050,45 @@ namespace engine::scene {
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.EntityId < right.EntityId;
 		});
+	}
+
+	namespace {
+		ClientVisibilitySurvey::Key SurveyKey(const Store &store, bool &escaped) {
+			const ecs::ComponentId watched[] = {
+				ecs::Components::Of<ecs::Hierarchy>(),
+				ecs::Components::Of<ecs::InstanceClass>(),
+				ecs::Components::Of<ecs::InstanceName>(),
+				ecs::Components::Of<ecs::Replicate>(),
+				ecs::Components::Of<ServiceComponent>(),
+			};
+			escaped = false;
+			for (const ecs::ComponentId id : watched)
+				escaped = escaped || store.ComponentMutationEscaped(id);
+			return {
+				.Identity = store.Identity(),
+				.Layout = store.LayoutRevision(),
+				.Parents = store.ComponentMutationVersion(watched[0]),
+				.Classes = store.ComponentMutationVersion(watched[1]),
+				.Names = store.ComponentMutationVersion(watched[2]),
+				.Replicates = store.ComponentMutationVersion(watched[3]),
+				.Services = store.ComponentMutationVersion(watched[4]),
+				.ClassRevision = Classes::Revision(),
+			};
+		}
+	}
+
+	bool RefreshClientVisibility(Store &store, ClientVisibilitySurvey &survey) {
+		bool escaped = false;
+		const ClientVisibilitySurvey::Key before = SurveyKey(store, escaped);
+		if (!escaped && survey.Valid && survey.Taken == before) return false;
+
+		CollectClientVisibilityExceptions(store, survey.Exceptions);
+		survey.Collections++;
+		// Taken after the collection, because `SyncReplicate` inside it moves
+		// the layout and the `Replicate` rows itself.
+		survey.Taken = SurveyKey(store, escaped);
+		survey.Valid = !escaped;
+		return true;
 	}
 
 	bool InPlayerGui(const Store &store, Entity instance, Entity player) {
@@ -1658,6 +2253,9 @@ namespace engine::scene {
 		// run time survives a death and one dropped straight into `Backpack`
 		// does not. `Services.hpp` carries the whole sequence.
 		const Entity starterPlayer = ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+		if (const auto *camera = store.Get<PlayerCameraSettings>(starterPlayer)) {
+			store.Set(player, *camera);
+		}
 		CloneChildrenInto(
 			store,
 			ServiceUnder(store, starterPlayer, Classes::Find(core::Name("StarterPlayerScripts"))),
@@ -1675,6 +2273,7 @@ namespace engine::scene {
 			// because "who am I" is a question with one answer.
 			store.SetResource(LocalPlayer{player});
 		}
+		JoinChatChannels(store, player);
 		return player;
 	}
 
@@ -1821,6 +2420,7 @@ namespace engine::scene {
 		}
 
 		(void)EnsureWorldCamera(store);
+		InstallChatChannels(store);
 
 		return workspace;
 	}

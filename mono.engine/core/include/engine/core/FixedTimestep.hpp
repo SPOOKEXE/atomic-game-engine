@@ -74,6 +74,11 @@ namespace engine::core {
 		// Where the render sits between the last tick and the next, 0..1.
 		float Alpha() const;
 
+		// Frame seconds still to accumulate before Advance() returns a tick at
+		// the current rate. Zero when a tick is already owed. A loop that feeds
+		// this timestep can sleep this long without making a tick late.
+		double SecondsUntilTick() const;
+
 		// The number of ticks returned by Advance() since construction or Reset().
 		uint64_t TotalTicks() const {
 			return Ticks;

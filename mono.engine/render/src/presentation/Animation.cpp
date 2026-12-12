@@ -3,8 +3,11 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
+#include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
 #include <glm/geometric.hpp>
@@ -12,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <vector>
 
 namespace engine::render {
@@ -21,7 +25,38 @@ namespace engine::render {
 		struct PlayingTrack {
 			const scene::AnimationTrack *State = nullptr;
 			const assets::AnimationData *Clip = nullptr;
+			// Joints the track reaches, or null for every joint.
+			const scene::AnimationJointMask *Mask = nullptr;
+			// A track this client loaded itself (`scene::LocalAnimationTrack`).
+			bool Local = false;
 		};
+
+		// A track's compiled mask against `rig`, rebuilt when the mask's
+		// revision or the rig changes, or null when the track has none.
+		const scene::AnimationJointMask *
+		CompiledTrackMask(ecs::Store &store, ecs::Entity track, ecs::Entity rig) {
+			const scene::AnimationTrackLayer *layer = store.Get<scene::AnimationTrackLayer>(track);
+			if (layer == nullptr || layer->Mask.empty()) {
+				return nullptr;
+			}
+			if (!store.HasResource<AnimationCatalogue>()) {
+				store.SetResource(AnimationCatalogue{});
+			}
+			auto &masks = store.ResourceMutable<AnimationCatalogue>()->Masks;
+			const auto found = masks.find(track);
+			if (found != masks.end() && found->second.Revision == layer->MaskRevision &&
+				found->second.Rig == rig) {
+				return &found->second.Joints;
+			}
+			AnimationCatalogue::CompiledMask &compiled = masks[track];
+			compiled.Revision = layer->MaskRevision;
+			compiled.Rig = rig;
+			// A name that no longer resolves leaves the track reaching nothing,
+			// which is visible, rather than everything, which is not.
+			compiled.Joints = scene::CompileAnimationMask(store, rig, layer->Mask, layer->MaskDescendants)
+								  .value_or(scene::AnimationJointMask{});
+			return &compiled.Joints;
+		}
 
 		const scene::UpdateCadence *
 		PolicyFor(const ecs::Store &store, ecs::Entity animator, ecs::Entity rig) {
@@ -34,9 +69,8 @@ namespace engine::render {
 
 		bool PlayerOwned(const ecs::Store &store, ecs::Entity subject) {
 			for (ecs::Entity walk = subject; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
-				const auto *character = store.Get<scene::Character>(walk);
 				const auto *owner = store.Get<scene::NetworkOwner>(walk);
-				if ((character != nullptr && character->Owner != ecs::NULL_ENTITY) ||
+				if (store.Has<scene::RosterMember>(walk) ||
 					(owner != nullptr && owner->Player != ecs::NULL_ENTITY))
 					return true;
 			}
@@ -113,19 +147,28 @@ namespace engine::render {
 			layer.Weight += weight;
 		}
 
-		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks) {
+		// Blends one joint's channel across the playing tracks. On joint 0,
+		// `rootMotion` of each sample's planar movement since the clip's start is
+		// removed, because `game::ApplyRootMotion` moved the body by that much.
+		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks, float rootMotion) {
 			std::array<Layer, PRIORITIES> layers{};
+			bool additive = false;
 			for (const PlayingTrack &playing : tracks) {
 				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
 				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
-				if (channel == nullptr || weight <= 0.0f) {
+				if (channel == nullptr || weight <= 0.0f ||
+					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
 					continue;
 				}
-				Accumulate(
-					layers[static_cast<size_t>(playing.State->Priority)],
-					Sample(*channel, ClipTime(*playing.State, *playing.Clip)),
-					weight
-				);
+				if (playing.State->BlendMode == scene::AnimationBlendMode::Additive) {
+					additive = true;
+					continue;
+				}
+				core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
+				if (joint == 0 && rootMotion > 0.0f) {
+					sample = scene::RemoveRootMotion(sample, Sample(*channel, 0.0f), rootMotion);
+				}
+				Accumulate(layers[static_cast<size_t>(playing.State->Priority)], sample, weight);
 			}
 
 			core::CFrame pose;
@@ -141,6 +184,26 @@ namespace engine::render {
 					glm::quat(rotation.w, rotation.x, rotation.y, rotation.z)
 				);
 				pose = pose.Lerp(blended, std::min(layer.Weight, 1.0f));
+			}
+			if (!additive) {
+				return pose;
+			}
+
+			// Each additive track's change from its channel's first key, in the
+			// joint's own space, scaled by weight and applied in track order.
+			for (const PlayingTrack &playing : tracks) {
+				if (playing.State->BlendMode != scene::AnimationBlendMode::Additive) {
+					continue;
+				}
+				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
+				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+				if (channel == nullptr || weight <= 0.0f ||
+					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
+					continue;
+				}
+				const core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
+				const core::CFrame delta = channel->Keys.front().Transform.Inverse() * sample;
+				pose = pose * core::CFrame().Lerp(delta, weight);
 			}
 			return pose;
 		}
@@ -178,6 +241,16 @@ namespace engine::render {
 			store.SetResource(AnimationCatalogue{});
 		}
 		store.ResourceMutable<AnimationCatalogue>()->Clips[name.Id()] = clip;
+		// The simulation samples joint 0 for root motion and cannot see this catalogue.
+		scene::RootMotionCurve root;
+		for (const assets::AnimationChannel &channel : clip.Channels) {
+			if (channel.Joint == 0) {
+				root = scene::RootMotionCurveOf(clip.Duration, channel.Keys);
+			}
+		}
+		scene::RecordRootMotion(store, name, std::move(root));
+		// The track clock reads length and markers, also without this catalogue.
+		scene::RecordClipTimeline(store, name, scene::ClipTimelineFromMarkers(clip.Duration, clip.Markers));
 		return true;
 	}
 
@@ -207,6 +280,11 @@ namespace engine::render {
 		}
 		// An editor's preview play heads stand in for the stored rows they name,
 		// and a previewed rig's pose goes to the preview table, never its rows.
+		if (auto *catalogue = store.ResourceMutable<AnimationCatalogue>(); catalogue != nullptr) {
+			std::erase_if(catalogue->Masks, [&](const auto &entry) {
+				return store.Get<scene::AnimationTrackLayer>(entry.first) == nullptr;
+			});
+		}
 		auto *preview = store.ResourceMutable<scene::AnimationPreview>();
 		if (preview != nullptr) {
 			preview->Poses.clear();
@@ -214,14 +292,25 @@ namespace engine::render {
 		}
 		// Each animator replaces the contents, but can reuse the previous capacity.
 		std::vector<PlayingTrack> tracks;
-		store.Each<const scene::Animator>([&](ecs::Entity animator, const scene::Animator &driver) {
+		// Clips this client's own tracks hold under the animator being posed.
+		std::vector<ecs::Entity> localClips;
+		// A rig in storage, neither in Workspace nor in a ViewportFrame, is
+		// never shown, so its tracks are not sampled.
+		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
+																					const scene::Animator
+																						&driver) {
 			const ecs::Entity rig = scene::RigFor(store, animator);
 			const scene::Skeleton *skeleton = store.Get<scene::Skeleton>(rig);
 			if (skeleton == nullptr || !std::isfinite(skeleton->PoseScale) || skeleton->PoseScale <= 0) {
 				return;
 			}
 
+			// An authored policy wins; a character without one samples at its
+			// tier's cadence through the same admission.
 			const auto *policy = PolicyFor(store, animator, rig);
+			std::optional<scene::UpdateCadence> tiered;
+			if (policy == nullptr && (tiered = scene::CharacterPoseCadence(store, animator)))
+				policy = &*tiered;
 			scene::DomainCadenceState *cadenceState = nullptr;
 			scene::CadenceDecision admission;
 			if (policy != nullptr && scene::ValidUpdateCadence(*policy)) {
@@ -266,6 +355,7 @@ namespace engine::render {
 			}
 
 			tracks.clear();
+			localClips.clear();
 			bool missingClip = false;
 			bool previewed = false;
 			store.EachDescendant(animator, [&](ecs::Entity entity) {
@@ -277,6 +367,10 @@ namespace engine::render {
 						previewed = true;
 					}
 				}
+				const bool local = track != nullptr && scene::LocalAnimationTrack(store, entity);
+				// Stopped or not, a local track holds its clip: the authority's
+				// copy of it stays hidden while this client's has faded out.
+				if (local && track->Clip != ecs::NULL_ENTITY) localClips.push_back(track->Clip);
 				if (track == nullptr || !track->Playing || track->Clip == ecs::NULL_ENTITY) {
 					return;
 				}
@@ -288,23 +382,33 @@ namespace engine::render {
 														? FindBufferedAnimation(store, reference->Buffer)
 														: FindAnimation(store, reference->Asset);
 				if (clip != nullptr) {
-					tracks.push_back(PlayingTrack{track, clip});
+					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig), local});
 				} else {
 					missingClip = true;
 				}
 			});
+			// A predicting client's own tracks stand in for the authority's
+			// tracks of the same clips, which arrive a round trip late.
+			if (!localClips.empty()) {
+				std::erase_if(tracks, [&](const PlayingTrack &playing) {
+					return !playing.Local &&
+						   std::ranges::find(localClips, playing.State->Clip) != localClips.end();
+				});
+			}
 			// A pending streamed clip cannot turn retained bones into a successful update.
 			if (cadenceState != nullptr && missingClip) {
 				history->Unavailable++;
 				return;
 			}
 
+			const float rootMotion =
+				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
 			store.EachDescendant(rig, [&](ecs::Entity entity) {
 				const scene::Bone *bone = store.Get<scene::Bone>(entity);
 				if (bone == nullptr || bone->Joint >= skeleton->JointCount) {
 					return;
 				}
-				core::CFrame pose = PoseOf(bone->Joint, tracks);
+				core::CFrame pose = PoseOf(bone->Joint, tracks, rootMotion);
 				pose.Position = pose.Position * skeleton->PoseScale;
 				if (previewed) {
 					preview->Poses.insert_or_assign(entity, pose);

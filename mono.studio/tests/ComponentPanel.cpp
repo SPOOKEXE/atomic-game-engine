@@ -12,6 +12,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -21,6 +22,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -557,6 +559,90 @@ TEST_CASE("component rows show attached storage and render effects default to No
 	const std::string defaultEffect = drawLog(part, {}, true);
 	CHECK(defaultEffect.find("ComputeEffectNode") != std::string::npos);
 	CHECK(defaultEffect.find("None") != std::string::npos);
+}
+
+TEST_CASE("the Components panel can attach and edit LOD storage", "[studio][components][lod]") {
+	Context context;
+	Jobs jobs;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	engine::scene::RegisterSceneClasses();
+	WorldSettings settings;
+	settings.Name = Name("LodComponentRows");
+	const WorldId world = editor.Universe->Create(settings);
+	Entity meshPart;
+	Entity model;
+	editor.Universe->Enter(world, [&](Store &store) {
+		meshPart = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Ball");
+		model = store.CreateInstance(engine::ecs::Classes::Find(Name("Model")), "Balls");
+	});
+	editor.SelectionWorld = world;
+	editor.ShowComponents = true;
+	editor.ShowProperties = true;
+
+	const auto drawLog = [&](Entity selected, bool properties = false) {
+		editor.Selection = {selected};
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20, 20), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(600, 500), ImGuiCond_Always);
+		if (properties) {
+			studio::ComponentPanelProbe::Properties(editor, "AutoLod");
+		} else {
+			studio::ComponentPanelProbe::Draw(editor);
+		}
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return log;
+	};
+
+	// The properties panel lists class properties whether or not their storage
+	// exists, while the Components panel lists attached storage. A fresh MeshPart
+	// holds no LOD row, which is why its LOD options were missing here.
+	CHECK(drawLog(meshPart, true).find("AutoLodStrategy") != std::string::npos);
+	const std::string fresh = drawLog(meshPart);
+	CHECK(fresh.find("LODAuto") == std::string::npos);
+	CHECK(fresh.find("Add component") != std::string::npos);
+
+	const ComponentId automatic = Components::Of<engine::scene::LODAuto>();
+	const ComponentId custom = Components::Of<engine::scene::LODCustom>();
+	const ComponentId hider = Components::Of<engine::scene::LODHider>();
+	editor.Universe->Enter(world, [&](Store &store) {
+		const auto offeredPart = studio::AttachableComponents(store, meshPart);
+		const auto offeredModel = studio::AttachableComponents(store, model);
+		const auto offers = [](const std::vector<ComponentId> &list, ComponentId component) {
+			return std::find(list.begin(), list.end(), component) != list.end();
+		};
+		CHECK(offers(offeredPart, automatic));
+		CHECK(offers(offeredPart, custom));
+		CHECK(offers(offeredPart, hider));
+		CHECK(offers(offeredModel, automatic));
+		CHECK(offers(offeredModel, hider));
+		CHECK_FALSE(offers(offeredModel, custom));
+		REQUIRE(
+			studio::AttachComponent(store, world, std::span(&model, 1), automatic, editor.Commands.get())
+		);
+		CHECK(store.Get<engine::scene::LODAuto>(model) != nullptr);
+	});
+
+	const std::string attached = drawLog(model);
+	CHECK(attached.find("LODAuto") != std::string::npos);
+	CHECK(attached.find("AutoLodStrategy") != std::string::npos);
+	CHECK(attached.find("AutoLodEnabled") != std::string::npos);
+
+	const auto holds = [&] {
+		bool result = false;
+		editor.Universe->Enter(world, [&](Store &store) {
+			result = store.Get<engine::scene::LODAuto>(model) != nullptr;
+		});
+		return result;
+	};
+	REQUIRE(editor.Commands->Undo());
+	CHECK_FALSE(holds());
+	REQUIRE(editor.Commands->Redo());
+	CHECK(holds());
 }
 
 TEST_CASE("component and property effect pickers save only matching graph nodes", "[studio][components]") {
@@ -1153,6 +1239,7 @@ TEST_CASE("component property editing stays with its selected world", "[studio][
 	editor.SelectionWorld = firstWorld;
 	editor.Selection = {first};
 	editor.ShowComponents = true;
+	editor.ShowHiddenComponents = true;
 	studio::ComponentPanelProbe::Filter(editor, "InstanceName");
 	const auto frame = [&] {
 		ImGui::NewFrame();
@@ -1224,6 +1311,7 @@ TEST_CASE(
 	editor.SelectionWorld = world;
 	editor.Selection.assign(selected.begin(), selected.end());
 	editor.ShowComponents = true;
+	editor.ShowHiddenComponents = true;
 	studio::ComponentPanelProbe::Filter(editor, "InstanceName");
 	size_t commits = 0;
 	size_t published = 0;
@@ -1603,8 +1691,10 @@ TEST_CASE(
 	studio::CommandLog commands(universe);
 	std::array<Entity, 3> selected;
 	universe.Enter(world, [&](Store &store) {
-		for (size_t i = 0; i < selected.size(); i++)
-			selected[i] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		// A folder carries tags as well as a part does.
+		selected[0] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		selected[1] = store.CreateInstance(engine::scene::PartClass(), "Tagged");
+		selected[2] = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Tagged");
 		REQUIRE(engine::scene::AddTag(store, selected[0], Name("old")));
 		REQUIRE(engine::scene::AddTag(store, selected[1], Name("old")));
 		REQUIRE(engine::scene::AddTag(store, selected[1], Name("existing")));
@@ -1648,8 +1738,11 @@ TEST_CASE(
 	universe.Enter(world, [&](Store &store) {
 		for (const Entity entity : selected)
 			CHECK(engine::scene::HasTag(store, entity, Name("existing")));
+		// Every name is held, so a full table has nothing to reclaim for the new one.
+		const Entity holder = store.CreateInstance(engine::scene::PartClass(), "Holder");
+		REQUIRE(engine::scene::AddTag(store, holder, Name("old")));
 		for (size_t i = engine::scene::TagsOf(store).Names.size(); i < engine::scene::TagTable::MAXIMUM; i++)
-			REQUIRE(engine::scene::TagsOf(store).Register(Name("fill-" + std::to_string(i))) != 0);
+			REQUIRE(engine::scene::AddTag(store, holder, Name("fill-" + std::to_string(i))));
 		CHECK_FALSE(
 			studio::ApplyCollectionTagEdit(
 				store, world, selected, {Name("existing"), Name("overflow"), true}, &commands
@@ -2080,4 +2173,61 @@ TEST_CASE("asset picker cannot edit a later selection", "[studio][components][in
 				});
 		}
 	}
+}
+
+TEST_CASE("hidden components are drawn only when View Hidden Components is on", "[studio][components]") {
+	Context context;
+	Jobs jobs;
+
+	const std::string componentName = "studio.component-panel.test.hidden";
+	const FieldSpec fields[] = {{"Revision", PropertyType::Int32}};
+	const Schemas::Result registered = Schemas::Register(componentName, fields);
+	REQUIRE(registered.Why == Schemas::Status::Ok);
+	const engine::ecs::ComponentDoc docs[] = {
+		{"studio.component-panel.test.hidden", "Bookkeeping nobody edits.", true}
+	};
+	Components::Document(docs);
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	WorldSettings settings;
+	settings.Name = Name("HiddenComponentScene");
+	const WorldId world = editor.Universe->Create(settings);
+
+	Entity selected;
+	editor.Universe->Enter(world, [&](Store &store) {
+		selected = store.CreateInstance(engine::scene::PartClass(), "SelectedPart");
+		const auto &descriptor = Components::Describe(registered.Id);
+		std::vector<std::byte> value(descriptor.Size);
+		descriptor.DefaultConstruct(value.data(), 1);
+		store.SetComponent(selected, registered.Id, value.data());
+		descriptor.Destruct(value.data(), 1);
+	});
+	editor.SelectionWorld = world;
+	editor.Selection = {selected};
+	editor.ShowComponents = true;
+
+	const auto drawLog = [&] {
+		ImGui::NewFrame();
+		ImGui::LogToBuffer();
+		ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(600.0f, 500.0f), ImGuiCond_Always);
+		studio::ComponentPanelProbe::Draw(editor);
+		const std::string log = GImGui->LogBuffer.c_str();
+		ImGui::LogFinish();
+		ImGui::Render();
+		return log;
+	};
+
+	const std::string hidden = drawLog();
+	CHECK(hidden.find("scene.Transform") != std::string::npos);
+	CHECK(hidden.find(componentName) == std::string::npos);
+	CHECK(hidden.find("ecs.InstanceClass") == std::string::npos);
+
+	editor.ShowHiddenComponents = true;
+	const std::string shown = drawLog();
+	CHECK(shown.find(componentName) != std::string::npos);
+	CHECK(shown.find("ecs.InstanceClass") != std::string::npos);
 }

@@ -329,3 +329,61 @@ hud.FindFirstChild('Status').Text = 'client-retained-hud';
 		CHECK(store.Alive(serverHud));
 	}
 }
+
+TEST_CASE("a local script edits and grows its own copy of a server node canvas", "[scripting][playergui]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	(void)script::ScriptClass();
+	ecs::Store store("playergui.nodecanvas");
+	scene::InstallServices(store);
+	const auto starter = store.FindFirstRoot("StarterGui");
+	const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Graphs");
+	store.SetParent(screen, starter);
+	const auto canvas = store.CreateInstance(gui::GuiClass("NodeCanvas"), "Canvas");
+	store.SetParent(canvas, screen);
+	const auto node = store.CreateInstance(gui::GuiClass("NodeCanvasNode"), "a");
+	store.SetParent(node, canvas);
+	store.GetMutable<gui::NodeCanvasNode>(node)->Id = core::Name("a");
+	const auto port = store.CreateInstance(gui::GuiClass("NodeCanvasPort"), "out:v");
+	store.SetParent(port, node);
+	*store.GetMutable<gui::NodeCanvasPort>(port) =
+		gui::NodeCanvasPort{core::Name("v"), core::Name("number"), gui::NodePortDirection::Output};
+	const auto path = "playergui-nodecanvas.luau";
+	const auto program = script::MakeScript(store, path, "Local", true);
+	store.SetParent(program, screen);
+	store.Set(program, script::Program{core::Name(path), R"(
+local canvas = script.Parent.Canvas
+local node = canvas.a
+node.State = Enum.NodeState.Running
+node.Subtitle = "local"
+node.Progress = 0.5
+local manager = NodeGraph.Manager.new(canvas, { Palette = false })
+manager:DefineNode({ Id = "sink", Inputs = { { Name = "in", Type = "number" } } })
+local sink = manager:AddNode("sink", Vector2.new(300, 0), "sink")
+local link = manager:Connect("a", "v", sink, "in")
+link.LineColor3 = Color3.new(1, 0, 0)
+manager:AddWaypoint(link, Vector2.new(150, 100), true)
+)"});
+	const auto player = scene::AddPlayer(store, "Ada", true);
+	REQUIRE(gui::ResetPlayerGui(store, player) == 1);
+	script::RuntimeLimits limits;
+	limits.Role = script::HostRole::OfBoth();
+	const auto runtime = script::MakeRuntime(store, script::Language::Luau, limits);
+	CHECK(runtime->RunWorldScripts() == 1);
+	INFO(runtime->LastError());
+	CHECK(runtime->LastError().empty());
+	const auto live = LocalGuiChild(store, store.FindFirstChild(player, "PlayerGui"), "Graphs");
+	const auto liveCanvas = store.FindFirstChild(live, "Canvas");
+	const auto liveNode = store.FindFirstChild(liveCanvas, "a");
+	CHECK(store.Get<gui::NodeCanvasNodeStatus>(liveNode)->State == gui::NodeState::Running);
+	CHECK(store.Get<gui::NodeCanvasNodeStyle>(liveNode)->Subtitle == "local");
+	// The template is untouched: the next player starts from it.
+	CHECK(store.Get<gui::NodeCanvasNodeStatus>(node)->State == gui::NodeState::Idle);
+	// What the script added stays through the next projection refreshes.
+	for (int refresh = 0; refresh < 3; ++refresh) {
+		(void)gui::RefreshPlayerGuiProjection(store, player, ecs::NULL_ENTITY);
+	}
+	CHECK(store.FindFirstChild(liveCanvas, "sink") != ecs::NULL_ENTITY);
+	CHECK(store.Get<gui::NodeCanvasNodeStyle>(liveNode)->Subtitle == "local");
+}

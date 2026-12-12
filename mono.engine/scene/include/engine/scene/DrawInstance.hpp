@@ -131,9 +131,7 @@ namespace engine::scene {
 		//
 		// **Invalid is the ordinary state and costs one compare.** The draw loop
 		// breaks a run wherever this changes, so a world where nothing selects a
-		// shader holds one value throughout and never breaks on it - the rule
-		// `SeamNormal` already established for a per-instance fact expressed as
-		// a per-draw one.
+		// shader holds one value throughout and never breaks on it.
 		//
 		// From `SurfaceAppearance::Shader`, which `ResolveMaterials` wrote from
 		// the `Material` child.
@@ -174,16 +172,8 @@ namespace engine::scene {
 		//
 		// **Sixteen bits since v0.17, and it cost nothing.** It was `int8_t`,
 		// which put a hard ceiling of a hundred and twenty-seven mirrors in the
-		// smallest field in the engine - a design limit hiding in a type. The
-		// three bytes here were followed by one of padding before `SeamNormal`,
-		// so widening it fills the hole and `sizeof(DrawInstance)` is unchanged;
-		// the `static_assert` below is what keeps that true.
+		// smallest field in the engine - a design limit hiding in a type.
 		int16_t Surface = -1;
-
-		// A linked portal also samples a surface slot, but maps a view into its
-		// partner instead of reflecting this side. Consumers that need a mirror
-		// must use this distinction rather than treating every surface as one.
-		bool SurfaceIsPortal = false;
 
 		// Whether this instance is drawn into the shadow map.
 		//
@@ -203,107 +193,22 @@ namespace engine::scene {
 		AlphaMode Alpha = AlphaMode::Opaque;
 		// Texture filtering override copied from the surface appearance.
 		SurfaceResampleMode Resample = SurfaceResampleMode::Default;
+		// The grade applied to this instance's final colour, from
+		// `SurfaceAppearance::Effect` or a physical particle field's
+		// `ContentEffect`.
+		SurfaceEffect Effect = SurfaceEffect::None;
 
-		// **`Movable` was here and is gone.** It said whether an instance was a
-		// thing in the world rather than the world, because the pass that copies
-		// a body onto the far side of a hole reads a draw list and could not ask.
-		// What replaced it is a better question asked of the same row: whether
-		// the body **fits through the hole**, which `scene::CutOfSeam` answers
-		// from the box and the pane's own rectangle. A room does not fit through
-		// its own doorway and a person does, which is the distinction `Movable`
-		// was standing in for - and unlike `Movable` it also admits an anchored
-		// crate resting in a seam, which is as much a thing standing in the hole
-		// as anything that walked there.
-		//
-		// `Alpha` and `CastShadow` took the padding bytes before it; `Texture`
-		// and `TagMask` did not fit and the type grew by eight for them. The
-		// fields below are the addition that widened it again, and the static
-		// assert in `tests/DrawInstance.cpp` is what says so out loud.
-
-		// The half-space this instance keeps, as a world plane: the unit normal
-		// and the offset along it, keeping `dot(p, SeamNormal) >= SeamOffset`.
-		//
-		// **A body standing in a portal is one body cut at the plane, not two
-		// bodies.** `CutAndCloneSeams` appends a copy of a straddler on the far
-		// side of the hole, and without a cut both copies are drawn whole: the
-		// original hangs out of the back of the pane into the room it is walking
-		// into, and the copy hangs out of the far pane back into the room it came
-		// from. A pane set into a thick wall hides both overhangs, which is why
-		// that survived three scenes; a free-standing pane shows two crates in a
-		// doorway. The near half and the far half meet at the plane with no
-		// overlap and no gap, and what fills the missing half of each is the
-		// picture in the hole.
-		//
-		// **A zero normal means whole**, which is every instance in an ordinary
-		// scene - the test in `opaque.frag` is behind that check, and the
-		// renderer breaks a draw run only where the plane changes, so a world
-		// with no portal in it pays nothing at all.
-		//
-		// **Two fields rather than one four-vector, because `core` has no
-		// `Vector4`** and a type the whole engine then has to have an opinion
-		// about is a poor price for a plane that lives on one row.
-		//
-		// @since v0.15
-		//@{
-		core::Vector3 SeamNormal{0.0f, 0.0f, 0.0f};
-		float SeamOffset = 0.0f;
-		//@}
-
-		// The aperture axes from the seam centre. A zero mask keeps the legacy
-		// plane-only rule. Source-complement retains points in front of the plane
-		// or outside this rectangle; destination-inside retains the other points.
-		//@{
-		core::Vector3 SeamFirst{0.0f, 0.0f, 0.0f};
-		core::Vector3 SeamSecond{0.0f, 0.0f, 0.0f};
-		core::Vector3 SeamCentre{0.0f, 0.0f, 0.0f};
-		uint8_t SeamMask = 0;
-		uint8_t SeamReserved[3] = {};
-		//@}
-
-		// Which way the sun comes from *for this half*, or zero for the world's.
-		//
-		// **A copy turned by `R` has to be lit by `R · L`.** The far half of a
-		// body standing in a hole is the near half mapped through the seam, so
-		// its normals are `R · n` - and shading those with the world's own `L`
-		// gives a body whose two halves are lit by two suns that differ by
-		// exactly the turn between the panes. On a quarter-turn pair that is a
-		// bright face meeting an olive one down the middle of a crate, which
-		// reads as the copy being a different object.
-		//
-		// `R · L` makes `dot(R n, R L)` equal `dot(n, L)` for every normal, so
-		// the two halves shade identically and the join is invisible. It is the
-		// cheapest half of light through a hole and the only one that needs
-		// nothing from the shadow pipeline - `docs/retired/NON-EUCLIDEAN.md` Part V.3.
-		//
-		// **The ambient and the upward bounce are not turned**, and cannot be
-		// without turning the world's up as well. They are the two terms that do
-		// not depend on the light's direction, so what is left is a fraction of
-		// a tone across the seam rather than a face.
-		//
-		// @since v0.15
-		core::Vector3 SeamLight{0.0f, 0.0f, 0.0f};
+		// First transform in the view's flat skinning palette. Meaningful only
+		// when `SkinCount` is non-zero.
+		uint32_t SkinFirst = 0;
 
 		// Which rig this row is a limb of, or zero for a row that is one thing.
-		//
-		// **A seam has to be able to cut a body once rather than a dozen
-		// times.** Whether a row may be cut by a hole is "does it fit the
-		// aperture", and a character is a dozen drawn rows: standing in a
-		// doorway, its root and its head are comfortably inside the rectangle
-		// and its feet sit on the bottom edge, where the box overhangs. Asked
-		// per row, that answers yes for most of the rig and no for the parts on
-		// the rim - and a row that answers no is drawn *whole* rather than cut,
-		// so the body is clipped at the plane from the waist up and pushed
-		// through the wall from the ankles down. `CutAndCloneSeams` asks the
-		// question once per rig instead, of the box that holds all of it.
+		// Lets a consumer treat a character's dozen rows as one body.
 		//
 		// `ecs::Entity::Id` rather than the handle, so this header keeps its
 		// present dependencies. Nothing here dereferences it: it is an identity
 		// to group by and the value is never looked up.
 		//
-		// First transform in the view's flat skinning palette. Meaningful only
-		// when `SkinCount` is non-zero.
-		uint32_t SkinFirst = 0;
-
 		// @since v0.19
 		uint64_t Rig = 0;
 
@@ -357,8 +262,14 @@ namespace engine::scene {
 		float LodRatios[LOD_LEVELS - 1] = {0.5f, 0.25f, 0.125f};
 		// Target projected quad area for automatic LOD choice.
 		float LodTargetQuadArea = 0.0f;
-		// Per-item distance floors. An all-zero row inherits the active view.
+		// Per-item distance floors. An all-zero row inherits the renderer's defaults.
 		float LodMinimumDistances[LOD_LEVELS - 1] = {};
+		// Inherited `LODHider::Distance`. Zero never hides; each view compares it
+		// with its own eye in `HideByDistance`.
+		float LodHideDistance = 0.0f;
+		// Explicit padding: the distance alone leaves the eight-aligned row with a
+		// four-byte tail hole.
+		uint32_t LodHideReserved = 0;
 		// Rule used to interpret the LOD inputs.
 		LodStrategy LodStrategyMode = LodStrategy::None;
 		// Number of valid levels including Mesh.
@@ -376,6 +287,56 @@ namespace engine::scene {
 		// Keeps the flat payload free of implicit tail padding.
 		uint16_t SkinReserved[5] = {};
 	};
+
+	// Puts a row's LOD, hide and effect state back to a fresh row's, so the
+	// state can be resolved again in place after the row's ancestry changed.
+	inline void ResetDrawRenderState(DrawInstance &instance) {
+		const DrawInstance fresh;
+		std::copy(std::begin(fresh.LodMeshes), std::end(fresh.LodMeshes), std::begin(instance.LodMeshes));
+		std::copy(std::begin(fresh.LodRatios), std::end(fresh.LodRatios), std::begin(instance.LodRatios));
+		std::copy(
+			std::begin(fresh.LodMinimumDistances),
+			std::end(fresh.LodMinimumDistances),
+			std::begin(instance.LodMinimumDistances)
+		);
+		instance.LodBillboard = fresh.LodBillboard;
+		instance.LodTargetQuadArea = fresh.LodTargetQuadArea;
+		instance.LodHideDistance = fresh.LodHideDistance;
+		instance.LodStrategyMode = fresh.LodStrategyMode;
+		instance.LodLevels = fresh.LodLevels;
+		instance.Effects = fresh.Effects;
+	}
+
+	// Copies an inherited hide distance into a draw row. Null never hides.
+	inline void ApplyDrawHider(DrawInstance &instance, const LODHider *hider) {
+		instance.LodHideDistance = hider == nullptr ? 0.0f : hider->Distance;
+	}
+
+	// Whether any row carries a hide distance. A view skips `HideByDistance` without one.
+	bool AnyLodHider(std::span<const DrawInstance> instances);
+
+	// Whether a row is past its hide distance for an eye.
+	//
+	// The comparison is `distance >= LodHideDistance`, the same edge the LOD
+	// distance floors use, and a distance of zero or below never hides.
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye);
+
+	// Copies the rows one view draws, dropping those past their hide distance.
+	// Marked indices are remapped exactly as `KeepLoaded` remaps them.
+	//
+	// @param instances The view's rows.
+	// @param eye       The view's culling eye.
+	// @param out       Cleared, then filled with the rows to draw.
+	// @param marked    Sorted indices into `instances` to carry across.
+	// @param retained  Cleared and filled with marked indices into `out`, when supplied.
+	// @since v0.26
+	void HideByDistance(
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<DrawInstance> &out,
+		std::span<const uint32_t> marked = {},
+		std::vector<uint32_t> *retained = nullptr
+	);
 
 	// Copies optional LOD and graph-effect state into an existing draw row.
 	//
@@ -608,7 +569,7 @@ namespace engine::scene {
 	// input, and a world asking for a million mirrors must reach a bound rather
 	// than an allocator.
 	//
-	// The bound covers a 320-facet mirror ball while retaining finite per-view
+	// The bound covers a 1,280-facet mirror ball while retaining finite per-view
 	// descriptor arrays. The renderer binds one surface texture per draw, so this
 	// does not enlarge a shader descriptor array or uniform block. Colour and
 	// depth textures are allocated only for captures that actually render.
@@ -618,7 +579,7 @@ namespace engine::scene {
 	// nothing, which is the failure that reads as a broken mirror.
 	//
 	// @since v0.8
-	constexpr uint16_t MAX_SURFACES = 512;
+	constexpr uint16_t MAX_SURFACES = 2048;
 	static_assert(MAX_SURFACES <= INT16_MAX, "Surface slots must fit the signed scene index.");
 
 	// Where one surface's instances sit in an ordered draw list.

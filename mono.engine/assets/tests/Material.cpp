@@ -26,30 +26,159 @@ namespace {
 	}
 }
 
-TEST_CASE("a material round-trips its colour map", "[assets]") {
-	MaterialData input;
-	input.ColourMap = "materials/ambientcg/Bricks075A_Color.atex";
+TEST_CASE("every material field round-trips, maps, channels, factors and shader values", "[assets]") {
+	// A material round-trips its colour map.
+	{
+		MaterialData input;
+		input.ColourMap = "materials/ambientcg/Bricks075A_Color.atex";
 
-	bool wrote = false;
-	bool read = false;
-	const MaterialData out = RoundTrip(input, wrote, read);
+		bool wrote = false;
+		bool read = false;
+		const MaterialData out = RoundTrip(input, wrote, read);
 
-	CHECK(wrote);
-	CHECK(read);
-	CHECK(out.ColourMap == input.ColourMap);
-}
+		CHECK(wrote);
+		CHECK(read);
+		CHECK(out.ColourMap == input.ColourMap);
+	}
 
-TEST_CASE("a material with no colour map is a material", "[assets]") {
-	// The null case is representable on purpose: a material somebody authored
-	// and has not textured yet is a different fact from no material at all, and
-	// refusing this would collapse the two. See `MaterialData::ColourMap`.
-	bool wrote = false;
-	bool read = false;
-	const MaterialData out = RoundTrip(MaterialData{}, wrote, read);
+	// A material with no colour map is a material.
+	{
+		// The null case is representable on purpose: a material somebody authored
+		// and has not textured yet is a different fact from no material at all, and
+		// refusing this would collapse the two. See `MaterialData::ColourMap`.
+		bool wrote = false;
+		bool read = false;
+		const MaterialData out = RoundTrip(MaterialData{}, wrote, read);
 
-	CHECK(wrote);
-	CHECK(read);
-	CHECK(out.ColourMap.empty());
+		CHECK(wrote);
+		CHECK(read);
+		CHECK(out.ColourMap.empty());
+	}
+
+	// A material round-trips the version 2 PBR maps.
+	{
+		// The four `ROADMAP.md` v0.10 published and nothing could name until the
+		// G-buffer existed to sample them.
+		MaterialData written;
+		written.ColourMap = "materials/bricks_colour.atex";
+		written.NormalMap = "materials/bricks_normal.atex";
+		written.RoughnessMap = "materials/bricks_roughness.atex";
+		written.OcclusionMap = "materials/bricks_occlusion.atex";
+		written.HeightMap = "materials/bricks_height.atex";
+
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		REQUIRE(Material::Read(reader, read));
+
+		CHECK(read.ColourMap == written.ColourMap);
+		CHECK(read.NormalMap == written.NormalMap);
+		CHECK(read.RoughnessMap == written.RoughnessMap);
+		CHECK(read.OcclusionMap == written.OcclusionMap);
+		CHECK(read.HeightMap == written.HeightMap);
+	}
+
+	// A material round-trips its emissive map.
+	{
+		// The sixth name, and the one with no CC0 source behind it - see
+		// `MaterialData::EmissiveMap` for why it is authored rather than fetched.
+		MaterialData written;
+		written.ColourMap = "signs/neon_colour.atex";
+		written.EmissiveMap = "signs/neon_emissive.atex";
+
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		REQUIRE(Material::Read(reader, read));
+
+		CHECK(read.ColourMap == written.ColourMap);
+		CHECK(read.EmissiveMap == written.EmissiveMap);
+	}
+
+	// A material round-trips its metalness map.
+	{
+		MaterialData written;
+		written.ColourMap = "metal/colour.atex";
+		written.MetalnessMap = "metal/metalness.atex";
+
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.MetalnessMap == written.MetalnessMap);
+	}
+
+	// A material round-trips selected packed PBR channels.
+	{
+		MaterialData written;
+		written.PackedPbrMap = "metal/ormh.atex";
+		written.OcclusionChannel = 0;
+		written.RoughnessChannel = 1;
+		written.MetalnessChannel = 2;
+
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.PackedPbrMap == written.PackedPbrMap);
+		CHECK(read.OcclusionChannel == 0);
+		CHECK(read.RoughnessChannel == 1);
+		CHECK(read.MetalnessChannel == 2);
+		CHECK(read.HeightChannel == 255);
+	}
+
+	// A material round-trips bounded scalar PBR factors.
+	{
+		MaterialData written;
+		written.SpecularFactor = 0.35f;
+		written.TransmissionFactor = 0.2f;
+		written.IndexOfRefraction = 2.4f;
+		written.Thickness = 1.25f;
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.SpecularFactor == written.SpecularFactor);
+		CHECK(read.TransmissionFactor == written.TransmissionFactor);
+		CHECK(read.IndexOfRefraction == written.IndexOfRefraction);
+		CHECK(read.Thickness == written.Thickness);
+
+		for (const float invalid : {-0.1f, 1.1f, std::numeric_limits<float>::infinity()}) {
+			written.SpecularFactor = invalid;
+			ByteWriter rejected;
+			CHECK_FALSE(Material::Write(rejected, written));
+			CHECK(rejected.Bytes().empty());
+		}
+	}
+
+	// A material round-trips its shader and the values it reads.
+	{
+		MaterialData written;
+		written.Shader = "skin";
+		written.Texture0 = "skin/detail.atex";
+		written.Texture1 = "udim:1001=a;1002=b";
+		written.Parameters[0] = 0.5f;
+		written.Parameters[15] = -2.0f;
+		written.ParameterMask = 0x8001;
+		bool wrote = false, read = false;
+		const MaterialData out = RoundTrip(written, wrote, read);
+		REQUIRE(wrote);
+		REQUIRE(read);
+		CHECK(out.Shader == written.Shader);
+		CHECK(out.Texture0 == written.Texture0);
+		CHECK(out.Texture1 == written.Texture1);
+		CHECK(out.Parameters[0] == 0.5f);
+		CHECK(out.Parameters[15] == -2.0f);
+		CHECK(out.ParameterMask == 0x8001);
+	}
 }
 
 TEST_CASE("anything that is not a material is refused", "[assets]") {
@@ -105,229 +234,120 @@ TEST_CASE("anything that is not a material is refused", "[assets]") {
 	}
 }
 
-TEST_CASE("a name past the ceiling is refused rather than written", "[assets]") {
-	// The bound is on both ends: a writer that emitted one would produce a file
-	// its own reader refuses, which is a corrupt buffer produced by the writer.
-	MaterialData input;
-	input.ColourMap = std::string(Material::MAXIMUM_NAME + 1, 'a');
+TEST_CASE("an over-long map name or a truncated material is refused", "[assets]") {
+	// A name past the ceiling is refused rather than written.
+	{
+		// The bound is on both ends: a writer that emitted one would produce a file
+		// its own reader refuses, which is a corrupt buffer produced by the writer.
+		MaterialData input;
+		input.ColourMap = std::string(Material::MAXIMUM_NAME + 1, 'a');
 
-	ByteWriter writer;
-	CHECK_FALSE(Material::Write(writer, input));
-	CHECK(writer.Bytes().empty());
-}
+		ByteWriter writer;
+		CHECK_FALSE(Material::Write(writer, input));
+		CHECK(writer.Bytes().empty());
+	}
 
-TEST_CASE("a material round-trips the version 2 PBR maps", "[assets]") {
-	// The four `ROADMAP.md` v0.10 published and nothing could name until the
-	// G-buffer existed to sample them.
-	MaterialData written;
-	written.ColourMap = "materials/bricks_colour.atex";
-	written.NormalMap = "materials/bricks_normal.atex";
-	written.RoughnessMap = "materials/bricks_roughness.atex";
-	written.OcclusionMap = "materials/bricks_occlusion.atex";
-	written.HeightMap = "materials/bricks_height.atex";
+	// Every material map obeys the name ceiling.
+	{
+		MaterialData input;
+		input.EmissiveMap = std::string(Material::MAXIMUM_NAME + 1, 'e');
+		ByteWriter writer;
+		CHECK_FALSE(Material::Write(writer, input));
+		CHECK(writer.Bytes().empty());
 
-	ByteWriter writer;
-	REQUIRE(Material::Write(writer, written));
+		input.EmissiveMap.clear();
+		input.MetalnessMap = std::string(Material::MAXIMUM_NAME + 1, 'm');
+		CHECK_FALSE(Material::Write(writer, input));
+		CHECK(writer.Bytes().empty());
+	}
 
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	REQUIRE(Material::Read(reader, read));
+	// A material truncated after its colour map is refused.
+	{
+		// **What the always-written maps buy.** A version 2 file that stops after
+		// the colour map is a truncation, and it has to fail as one rather than read
+		// back as a material whose other four names happen to be empty.
+		ByteWriter writer;
+		writer.WriteUInt32(Material::MAGIC);
+		writer.WriteUInt16(Material::VERSION);
+		writer.WriteString("materials/bricks_colour.atex");
 
-	CHECK(read.ColourMap == written.ColourMap);
-	CHECK(read.NormalMap == written.NormalMap);
-	CHECK(read.RoughnessMap == written.RoughnessMap);
-	CHECK(read.OcclusionMap == written.OcclusionMap);
-	CHECK(read.HeightMap == written.HeightMap);
-}
-
-TEST_CASE("a version 1 material is one with four empty maps", "[assets]") {
-	// **The older format is not a special case to translate.** A version 1 file
-	// is a colour map and nothing else, which is exactly this material with four
-	// absent names - so it is read by not reading them. See `Material::VERSION`.
-	//
-	// Hand-built rather than produced by an older writer, because there is no
-	// older writer to run: the point is that bytes already on disk still load.
-	ByteWriter writer;
-	writer.WriteUInt32(Material::MAGIC);
-	writer.WriteUInt16(1);
-	writer.WriteString("materials/old_colour.atex");
-
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-
-	// Seeded with rubbish, so "left empty" is a thing this can observe rather
-	// than the default it started at.
-	read.NormalMap = "not overwritten";
-
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.ColourMap == "materials/old_colour.atex");
-	CHECK(read.NormalMap.empty());
-	CHECK(read.RoughnessMap.empty());
-	CHECK(read.OcclusionMap.empty());
-	CHECK(read.HeightMap.empty());
-}
-
-TEST_CASE("a material truncated after its colour map is refused", "[assets]") {
-	// **What the always-written maps buy.** A version 2 file that stops after
-	// the colour map is a truncation, and it has to fail as one rather than read
-	// back as a material whose other four names happen to be empty.
-	ByteWriter writer;
-	writer.WriteUInt32(Material::MAGIC);
-	writer.WriteUInt16(Material::VERSION);
-	writer.WriteString("materials/bricks_colour.atex");
-
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	CHECK_FALSE(Material::Read(reader, read));
-}
-
-TEST_CASE("a material round-trips its emissive map", "[assets]") {
-	// The sixth name, and the one with no CC0 source behind it - see
-	// `MaterialData::EmissiveMap` for why it is authored rather than fetched.
-	MaterialData written;
-	written.ColourMap = "signs/neon_colour.atex";
-	written.EmissiveMap = "signs/neon_emissive.atex";
-
-	ByteWriter writer;
-	REQUIRE(Material::Write(writer, written));
-
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	REQUIRE(Material::Read(reader, read));
-
-	CHECK(read.ColourMap == written.ColourMap);
-	CHECK(read.EmissiveMap == written.EmissiveMap);
-}
-
-TEST_CASE("a material round-trips its metalness map", "[assets]") {
-	MaterialData written;
-	written.ColourMap = "metal/colour.atex";
-	written.MetalnessMap = "metal/metalness.atex";
-
-	ByteWriter writer;
-	REQUIRE(Material::Write(writer, written));
-
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.MetalnessMap == written.MetalnessMap);
-}
-
-TEST_CASE("a material round-trips selected packed PBR channels", "[assets]") {
-	MaterialData written;
-	written.PackedPbrMap = "metal/ormh.atex";
-	written.OcclusionChannel = 0;
-	written.RoughnessChannel = 1;
-	written.MetalnessChannel = 2;
-
-	ByteWriter writer;
-	REQUIRE(Material::Write(writer, written));
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.PackedPbrMap == written.PackedPbrMap);
-	CHECK(read.OcclusionChannel == 0);
-	CHECK(read.RoughnessChannel == 1);
-	CHECK(read.MetalnessChannel == 2);
-	CHECK(read.HeightChannel == 255);
-}
-
-TEST_CASE("a material round-trips bounded scalar PBR factors", "[assets]") {
-	MaterialData written;
-	written.SpecularFactor = 0.35f;
-	written.TransmissionFactor = 0.2f;
-	written.IndexOfRefraction = 2.4f;
-	written.Thickness = 1.25f;
-	ByteWriter writer;
-	REQUIRE(Material::Write(writer, written));
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.SpecularFactor == written.SpecularFactor);
-	CHECK(read.TransmissionFactor == written.TransmissionFactor);
-	CHECK(read.IndexOfRefraction == written.IndexOfRefraction);
-	CHECK(read.Thickness == written.Thickness);
-
-	for (const float invalid : {-0.1f, 1.1f, std::numeric_limits<float>::infinity()}) {
-		written.SpecularFactor = invalid;
-		ByteWriter rejected;
-		CHECK_FALSE(Material::Write(rejected, written));
-		CHECK(rejected.Bytes().empty());
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		CHECK_FALSE(Material::Read(reader, read));
 	}
 }
 
-TEST_CASE("a version 3 material is one with no metalness map", "[assets]") {
-	ByteWriter writer;
-	writer.WriteUInt32(Material::MAGIC);
-	writer.WriteUInt16(3);
-	writer.WriteString("materials/colour.atex");
-	writer.WriteString("materials/normal.atex");
-	writer.WriteString("materials/roughness.atex");
-	writer.WriteString("materials/occlusion.atex");
-	writer.WriteString("materials/height.atex");
-	writer.WriteString("materials/emissive.atex");
+TEST_CASE("an older material version reads with the maps it lacked left empty", "[assets]") {
+	// A version 1 material is one with four empty maps.
+	{
+		// **The older format is not a special case to translate.** A version 1 file
+		// is a colour map and nothing else, which is exactly this material with four
+		// absent names - so it is read by not reading them. See `Material::VERSION`.
+		//
+		// Hand-built rather than produced by an older writer, because there is no
+		// older writer to run: the point is that bytes already on disk still load.
+		ByteWriter writer;
+		writer.WriteUInt32(Material::MAGIC);
+		writer.WriteUInt16(1);
+		writer.WriteString("materials/old_colour.atex");
 
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	read.MetalnessMap = "not overwritten";
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.EmissiveMap == "materials/emissive.atex");
-	CHECK(read.MetalnessMap.empty());
-}
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
 
-TEST_CASE("every material map obeys the name ceiling", "[assets]") {
-	MaterialData input;
-	input.EmissiveMap = std::string(Material::MAXIMUM_NAME + 1, 'e');
-	ByteWriter writer;
-	CHECK_FALSE(Material::Write(writer, input));
-	CHECK(writer.Bytes().empty());
+		// Seeded with rubbish, so "left empty" is a thing this can observe rather
+		// than the default it started at.
+		read.NormalMap = "not overwritten";
 
-	input.EmissiveMap.clear();
-	input.MetalnessMap = std::string(Material::MAXIMUM_NAME + 1, 'm');
-	CHECK_FALSE(Material::Write(writer, input));
-	CHECK(writer.Bytes().empty());
-}
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.ColourMap == "materials/old_colour.atex");
+		CHECK(read.NormalMap.empty());
+		CHECK(read.RoughnessMap.empty());
+		CHECK(read.OcclusionMap.empty());
+		CHECK(read.HeightMap.empty());
+	}
 
-TEST_CASE("a version 2 material is one with no emissive map", "[assets]") {
-	// **Each version adds fields and never reorders them**, so reading an older
-	// file is reading fewer strings rather than a different layout. Version 2 is
-	// five names; this checks the sixth is absent rather than misread from
-	// whatever followed.
-	ByteWriter writer;
-	writer.WriteUInt32(Material::MAGIC);
-	writer.WriteUInt16(2);
-	writer.WriteString("materials/bricks_colour.atex");
-	writer.WriteString("materials/bricks_normal.atex");
-	writer.WriteString("materials/bricks_roughness.atex");
-	writer.WriteString("materials/bricks_occlusion.atex");
-	writer.WriteString("materials/bricks_height.atex");
+	// A version 2 material is one with no emissive map.
+	{
+		// **Each version adds fields and never reorders them**, so reading an older
+		// file is reading fewer strings rather than a different layout. Version 2 is
+		// five names; this checks the sixth is absent rather than misread from
+		// whatever followed.
+		ByteWriter writer;
+		writer.WriteUInt32(Material::MAGIC);
+		writer.WriteUInt16(2);
+		writer.WriteString("materials/bricks_colour.atex");
+		writer.WriteString("materials/bricks_normal.atex");
+		writer.WriteString("materials/bricks_roughness.atex");
+		writer.WriteString("materials/bricks_occlusion.atex");
+		writer.WriteString("materials/bricks_height.atex");
 
-	ByteReader reader(writer.Bytes());
-	MaterialData read;
-	read.EmissiveMap = "not overwritten";
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		read.EmissiveMap = "not overwritten";
 
-	REQUIRE(Material::Read(reader, read));
-	CHECK(read.NormalMap == "materials/bricks_normal.atex");
-	CHECK(read.HeightMap == "materials/bricks_height.atex");
-	CHECK(read.EmissiveMap.empty());
-}
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.NormalMap == "materials/bricks_normal.atex");
+		CHECK(read.HeightMap == "materials/bricks_height.atex");
+		CHECK(read.EmissiveMap.empty());
+	}
 
-TEST_CASE("a material round-trips its shader and the values it reads", "[assets]") {
-	MaterialData written;
-	written.Shader = "skin";
-	written.Texture0 = "skin/detail.atex";
-	written.Texture1 = "udim:1001=a;1002=b";
-	written.Parameters[0] = 0.5f;
-	written.Parameters[15] = -2.0f;
-	written.ParameterMask = 0x8001;
-	bool wrote = false, read = false;
-	const MaterialData out = RoundTrip(written, wrote, read);
-	REQUIRE(wrote);
-	REQUIRE(read);
-	CHECK(out.Shader == written.Shader);
-	CHECK(out.Texture0 == written.Texture0);
-	CHECK(out.Texture1 == written.Texture1);
-	CHECK(out.Parameters[0] == 0.5f);
-	CHECK(out.Parameters[15] == -2.0f);
-	CHECK(out.ParameterMask == 0x8001);
+	// A version 3 material is one with no metalness map.
+	{
+		ByteWriter writer;
+		writer.WriteUInt32(Material::MAGIC);
+		writer.WriteUInt16(3);
+		writer.WriteString("materials/colour.atex");
+		writer.WriteString("materials/normal.atex");
+		writer.WriteString("materials/roughness.atex");
+		writer.WriteString("materials/occlusion.atex");
+		writer.WriteString("materials/height.atex");
+		writer.WriteString("materials/emissive.atex");
+
+		ByteReader reader(writer.Bytes());
+		MaterialData read;
+		read.MetalnessMap = "not overwritten";
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.EmissiveMap == "materials/emissive.atex");
+		CHECK(read.MetalnessMap.empty());
+	}
 }

@@ -968,9 +968,10 @@ TEST_CASE("a partitioned solve gives the same answer twice", "[solvergroups]") {
 	// twenty-three threads waiting on an object the process is about to destroy.
 	// `benchmarks/Integrate.cpp` pairs the two in a static guard for the same
 	// reason.
+	// A fixed three workers, so a one-CPU machine still dispatches.
 	struct Pool {
 		Pool() {
-			engine::parallel::Jobs::Start(0);
+			engine::parallel::Jobs::Start(3);
 		}
 		~Pool() {
 			engine::parallel::Jobs::Stop();
@@ -1089,13 +1090,17 @@ TEST_CASE("a partitioned stack still stands up", "[solvergroups]") {
 											  ) { started.emplace_back(entity, placement.Frame.Position); });
 	REQUIRE(started.size() > 500);
 
+	// The towers settle and fall asleep inside the run, after which nothing is
+	// left to partition, so the partition is asserted on the ticks that had it.
+	bool partitioned = false;
 	for (int tick = 0; tick < 60; tick++) {
 		StepOnce(store);
+		partitioned = partitioned || store.ResourceMutable<PhysicsWorld>()->SolverGroupCount() > 1;
 		Publish(store);
 		IntegrateMotion(store);
 	}
 
-	REQUIRE(store.ResourceMutable<PhysicsWorld>()->SolverGroupCount() > 1);
+	REQUIRE(partitioned);
 
 	float furthest = 0.0f;
 	float deepest = 0.0f;

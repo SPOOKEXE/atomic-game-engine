@@ -531,8 +531,6 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"shadow",
 		"last-frame",
 		"mirror-views",
-		"portal-image",
-		"portal-light",
 		"world-entities",
 		"view-camera",
 		"view-entities",
@@ -577,12 +575,14 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"god-rays",
 		"bloom",
 		"tonemapped",
-		"portaled",
 		"mirrored",
 		"display",
+		"wormholed",
 		"scene-image",
 		"interface-image",
 		"composed-image",
+		"rain-exposure",
+		"surface-wetness",
 	};
 	CHECK(ResourceNames(installed->Graph) == expectedResources);
 
@@ -590,6 +590,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"world",
 		"mesh-residency",
 		"shadow",
+		"rain-exposure",
+		"surface-wetness",
 		"skybox-compute",
 		"clouds-compute",
 		"weather-residency",
@@ -614,9 +616,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"weather-history",
 		"weather-reconstruct",
 		"fog",
-		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -648,8 +650,10 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"skybox-compute",
 		"weather-residency",
 		"shadow",
+		"rain-exposure",
 		"clouds-compute",
 		"weather-field",
+		"surface-wetness",
 		"weather-summary",
 		"weather-shadow-map",
 	};
@@ -671,9 +675,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"weather-integrate",
 		"weather-reconstruct",
 		"fog",
-		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -692,8 +696,10 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"skybox-compute",
 		"weather-residency",
 		"shadow",
+		"rain-exposure",
 		"clouds-compute",
 		"weather-field",
+		"surface-wetness",
 		"weather-summary",
 		"weather-shadow-map",
 		"camera",
@@ -713,9 +719,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"weather-integrate",
 		"weather-reconstruct",
 		"fog",
-		"portal-overlay",
 		"mirror-overlay",
 		"transparent",
+		"wormholes",
 		"shader-lenses",
 		"dof",
 		"god-rays",
@@ -736,7 +742,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 9 ? Band::Shared : (index < 34 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 36 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -746,22 +752,27 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(resource.Name == Name(expectedResources[index]));
 		CHECK(resource.Allocation == installed->Aliases.AllocationOf(resource.Id));
 	}
-	CHECK(profile.At(25, 18) == Access::Write);
-	CHECK(profile.At(33, 18) == Access::Write);
-	CHECK(profile.At(33, 19) == Access::Read);
-	CHECK(profile.At(34, 20) == Access::Read);
-	CHECK(profile.At(53, 35) == Access::Write);
-	CHECK(profile.At(54, 37) == Access::Read);
-	CHECK(profile.Resources[11].Width == 1024);
-	CHECK(profile.Resources[11].Height == 512);
-	CHECK(profile.Resources[38].Width == 320);
-	CHECK(profile.Resources[38].Height == 240);
+	CHECK(profile.At(23, 20) == Access::Write);
+	CHECK(profile.At(31, 20) == Access::Write);
+	CHECK(profile.At(31, 21) == Access::Read);
+	CHECK(profile.At(32, 22) == Access::Read);
+	CHECK(profile.At(50, 36) == Access::Write);
+	CHECK(profile.At(51, 38) == Access::Read);
+	CHECK(profile.At(53, 5) == Access::Write);
+	CHECK(profile.At(53, 8) == Access::Read);
+	CHECK(profile.At(54, 8) == Access::Write);
+	CHECK(profile.At(53, 20) == Access::Read);
+	CHECK(profile.At(54, 20) == Access::Read);
+	CHECK(profile.Resources[9].Width == 1024);
+	CHECK(profile.Resources[9].Height == 512);
+	CHECK(profile.Resources[36].Width == 320);
+	CHECK(profile.Resources[36].Height == 240);
 	// Potential identity inputs stay alive for named previews and captures.
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
-	CHECK(profile.PeakBytes == 51'661'824);
-	CHECK(profile.TotalBytes == 75'623'424);
+	CHECK(profile.PeakBytes == 46'746'624);
+	CHECK(profile.TotalBytes == 71'322'624);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -769,8 +780,6 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	CHECK(installed->Aliases.PhysicalTargets == 25);
 	CHECK(installed->Aliases.AliasedResources == 3);
 	const std::vector<std::string> expectedAliases{
-		"-",
-		"-",
 		"-",
 		"-",
 		"-",
@@ -818,18 +827,20 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"god-rays",
 		"bloom",
 		"albedo",
-		"portaled",
 		"mirrored",
 		"display",
+		"wormholed",
 		"scene-image",
 		"-",
 		"composed-image",
+		"-",
+		"-",
 	};
 	CHECK(AliasOwnerNames(installed->Graph, installed->Aliases) == expectedAliases);
 	const std::vector<std::string> expectedWaves{
 		"concurrent:world@cpu:mesh-residency@graphics:skybox-compute@compute:weather-residency@graphics",
-		"concurrent:shadow@graphics:clouds-compute@compute:weather-field@compute",
-		"serial:weather-summary@compute:weather-shadow-map@compute",
+		"concurrent:shadow@graphics:rain-exposure@graphics:clouds-compute@compute:weather-field@compute",
+		"concurrent:surface-wetness@graphics:weather-summary@compute:weather-shadow-map@compute",
 		"serial:camera@cpu:last-frame@graphics:entities@cpu:weather-history@graphics",
 		"serial:cull-frustum@cpu",
 		"serial:order-draw@cpu",
@@ -843,9 +854,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:weather-integrate@compute",
 		"serial:weather-reconstruct@compute",
 		"serial:fog@graphics",
-		"serial:portal-overlay@graphics",
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
+		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
 		"serial:dof@graphics",
 		"serial:god-rays@graphics",
@@ -860,14 +871,14 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:0-0:skybox-compute",
 		"graphics:0-0:mesh-residency:weather-residency",
 		"compute:1-1:clouds-compute:weather-field",
-		"graphics:1-1:shadow",
+		"graphics:1-1:shadow:rain-exposure",
 		"compute:2-2:weather-summary:weather-shadow-map",
-		"graphics:3-6:last-frame:weather-history:delta-upload",
+		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
 		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
 		"compute:13-14:weather-integrate:weather-reconstruct",
-		"graphics:15-25:fog:portal-overlay:mirror-overlay:transparent:shader-lenses:dof:god-rays:bloom:"
-		"tonemap:present:interface:overlay",
+		"graphics:15-25:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
+		"present:interface:overlay",
 		"transfer:26-26:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
@@ -934,7 +945,7 @@ TEST_CASE(
 	"retained shadow correction requires its complete input group", "[render][graph][directional-correct]"
 ) {
 	using namespace engine::graph;
-	const auto base = DefaultPortalBodyDocument(false, true, true, true, false, 2, true);
+	const auto base = DefaultPortalBodyDocument(false, true, true, true, 2, true);
 	for (unsigned mask = 0; mask < 16; ++mask) {
 		CAPTURE(mask);
 		PipelineDocument document;
@@ -1477,7 +1488,6 @@ TEST_CASE("a batched frame result adds counters and de-duplicates nodes", "[rend
 	view.Triangles = 24;
 	view.SurfaceInstances = 2;
 	view.SurfacePasses = 1;
-	view.PortalPasses = 4;
 	view.RibbonVertices = 22;
 	view.Particles = 8;
 	view.Culled = 7;
@@ -1498,7 +1508,6 @@ TEST_CASE("a batched frame result adds counters and de-duplicates nodes", "[rend
 	CHECK(frame.Triangles == 36);
 	CHECK(frame.SurfaceInstances == 2);
 	CHECK(frame.SurfacePasses == 1);
-	CHECK(frame.PortalPasses == 4);
 	CHECK(frame.RibbonVertices == 22);
 	CHECK(frame.Particles == 8);
 	CHECK(frame.Culled == 7);

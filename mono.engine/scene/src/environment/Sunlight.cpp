@@ -1,3 +1,5 @@
+#include "LightingProviders.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Services.hpp>
@@ -91,6 +93,8 @@ namespace engine::scene {
 		if (const auto *occlusion = store.Get<AmbientOcclusionSettings>(service)) {
 			lighting.HalfResolutionAmbientOcclusion = occlusion->Quality == AmbientOcclusionQuality::Half;
 		}
+		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
+			lighting.ScreenSpaceReflections = reflections->Quality;
 
 		if (service != ecs::NULL_ENTITY) {
 			const ecs::ClassId bloomClass = ecs::Classes::Find(core::Name("BloomEffect"));
@@ -105,7 +109,9 @@ namespace engine::scene {
 			bool hasFog = false;
 			// The first provider of each class owns that effect, even when disabled.
 			// A fresh walk also observes mutation, removal and reparenting this frame.
-			store.EachDescendant(service, [&](ecs::Entity descendant) {
+			// Parts, models and rigs under Lighting are storage and are not
+			// entered; see `EachLightingProvider`.
+			EachLightingProvider(store, service, [&](ecs::Entity descendant) {
 				if (!hasBloom && store.IsA(descendant, bloomClass)) {
 					if (const BloomEffect *effect = store.Get<BloomEffect>(descendant)) {
 						hasBloom = true;
@@ -163,6 +169,13 @@ namespace engine::scene {
 		lighting.EnvironmentState = EnvironmentOf(store);
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
+		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
+		lighting.WormholeRiderCount = ResolveWormholeRiders(
+			store,
+			std::span<const WormholeState>(lighting.Wormholes.data(), lighting.WormholeCount),
+			lighting.WormholeRiders,
+			lighting.WormholeEye
+		);
 
 		if (const Sun *override = store.Resource<Sun>()) {
 			lighting.Direction = Normalised(override->Direction);

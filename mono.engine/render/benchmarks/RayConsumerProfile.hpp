@@ -279,7 +279,7 @@ namespace ray_consumer_bench {
 		core::HeapTotals HeapBefore, HeapAfter;
 		render::GpuMemoryStatistics Before, After;
 		std::optional<std::array<MemoryCheckpoint, 5>> MemoryStages;
-		uint64_t Dispatches = 0, Draws = 0, UploadBytes = 0, PortalPasses = 0, SurfacePasses = 0;
+		uint64_t Dispatches = 0, Draws = 0, UploadBytes = 0, SurfacePasses = 0;
 		uint64_t FramesWithSurfaceCaptures = 0;
 		size_t MissingQueries = 0, DroppedMarks = 0;
 	};
@@ -357,7 +357,6 @@ namespace ray_consumer_bench {
 			report.Dispatches += result.ComputeDispatches;
 			report.Draws += result.DrawCalls;
 			report.UploadBytes += result.UploadedBytes;
-			report.PortalPasses += result.PortalPasses;
 			report.SurfacePasses += result.SurfacePasses;
 			if (result.SurfacePasses > 0) ++report.FramesWithSurfaceCaptures;
 			report.DroppedMarks += device.Renderer.DroppedProfileMarks();
@@ -442,8 +441,7 @@ namespace ray_consumer_bench {
 			<< " compute=" << caps.HasCompute << " storage_textures=" << caps.HasStorageTextures
 			<< " timestamps=" << device.Renderer.Timed() << " unified_queue=" << caps.UnifiedQueue
 			<< " dispatches=" << report.Dispatches << " draws=" << report.Draws
-			<< " upload_bytes=" << report.UploadBytes << " portal_passes=" << report.PortalPasses
-			<< " mirror_passes=" << report.SurfacePasses;
+			<< " upload_bytes=" << report.UploadBytes << " mirror_passes=" << report.SurfacePasses;
 		if (!workload.empty()) {
 			out << " workload=" << workload;
 		}

@@ -38,6 +38,8 @@ These are critical to AI operations.
 
 Build ccache note:
 1. "The plugin agent cleared 8.4 GB of ccache entries because the cache was full and the build stopped." this is likely a cache miss bug. If it is NOT a cache miss bug, increase until satisfied and see the difference. If it consumes gigabytes, it is likely a cache miss bug and will need to be debugged and fixes.
+2. Found one: GCC writes different `.gch` bytes on every compile, so each PCH rebuild re-stored every object in its target. GCC + ccache now builds without PCH (see `CMakeLists.txt` launcher block). To find the next one, use `just cachemiss` (`mono.tools/cachemiss`).
+3. To see which sources are compiled twice in one tree, or apart in every preset, without building anything, use `just build-overlap` (`mono.tools/buildoverlap`).
 
 ---
 
@@ -119,6 +121,37 @@ Do NOT write benchmarks to file.
 If you are creating new benchmarks, add a `just` job for that benchmark.
 
 Ensure benchmark outputs are under where the builds are.
+
+---
+
+## Hooks
+
+A benchmark, test, data factory or MCP client reads a pipeline (render,
+physics, replication) through a **hook**: a named boundary that appends an
+owned value record to a bounded per-world ring. The plan, the families and
+what exists so far are in
+[`docs/system-plans/engine-hooks.md`](docs/system-plans/engine-hooks.md).
+
+**Add a hook** when you add a pipeline stage, or when a benchmark or test
+needs to read pipeline state:
+
+- Name it `<family>.<boundary>` (`physics.pre-solve`, `render.shadow`,
+  `test.frame-batch-submit-failure`). The string is the identity; enums stay
+  process-local.
+- Pick its family: data factory, render pipeline, physics pipeline,
+  replication pipeline or test. The family decides the compile gate and the
+  runtime switch, so test hooks never ship in `release` and a live server
+  enables only what a connected consumer asked for.
+- Record copies after the work: names, counts, timings, an availability mask.
+  No pointers, no callbacks on the solver or render thread, and nothing reads
+  a record to decide what the engine does.
+- List it in the registry and run its check (`just render-hooks-check` today,
+  see the plan for the shared `docs/hooks.toml`).
+- Cover it in the module's suite and read it from the benchmark that needed it.
+
+A benchmark or test that includes a module's `src/` header or calls
+`Metrics::Get` to read pipeline state is the gap a hook closes: add the hook
+and port the reader.
 
 ---
 
@@ -221,8 +254,37 @@ Three cases depart from the default deliberately:
   and it is checked by running the client rather than by a test. Do not add a
   mock renderer to close the gap on paper.
 
-Anything else without a suite is a gap, not a convention. Prefer to separate by subfolder and e2e for end-to-end,
-but flat is OK.
+Anything else without a suite is a gap, not a convention.
+
+**Two kinds of suite: unit and end-to-end.**
+
+- **Unit** suites check one part, one file per header as above. Keep them lean.
+- **End-to-end** suites live in `<module>/tests/e2e/<Goal>.cpp`, declare
+  `TEST_SUITE_ID("<prefix>.e2e.<goal>")` and `TEST_TIER("e2e")`, and run with
+  `just test-e2e`. Each drives a whole system through one goal and checks many
+  features on the way. Overlap is fine when goals differ: wormholes have one
+  for travelling through, one for travelling along the rim without entering,
+  and one for sitting in the middle. An e2e suite is never also `"fast"`.
+
+**How to write a test:**
+
+- **One case, many checks.** Build the setup once and assert the behaviours in
+  sequence. Use `SECTION`s only when a check truly needs fresh setup. Ten tiny
+  cases on one feature is one case.
+- **Test behaviour a caller sees.** No getter-returns-setter, constant-equals-
+  itself, or default-field cases. No "does not crash" case when another case
+  drives the same path with real assertions.
+- **Do not duplicate.** Before adding a case, check no other case already
+  asserts the same thing on the same path.
+- **Keep the cases that matter.** Error paths, bounds checks on untrusted input,
+  and the behaviour a fixed bug pinned. Do not keep a test that only asserts a
+  deleted feature stays deleted.
+- **Be deterministic.** Compare simulated floats with `WithinAbs`/`WithinRel`
+  and a one-line reason for the epsilon, never `==`. Use fixed timesteps or
+  step counts, never wall clock or `sleep`. Seed every random source, including
+  lossy transports. Assert results that do not depend on thread or job order.
+  A test must pass the same alone, in any order, and run three times over.
+- **Deleting a suite?** Grep its id in every `TEST_DEPENDS` and fix them.
 
 **Run the test tier that fits the moment.** Plan a test's cost as well as what it
 covers: cheap, fast suites carry the day-to-day loop, and longer validation
@@ -232,6 +294,7 @@ so a case that takes minutes is fenced off rather than paid on every push.
 | When | Command | What runs |
 |---|---|---|
 | While writing a feature | `just test-fast` | The `TEST_TIER("fast")` smoke set: one or a few suites per core module, no GPU. Seconds. |
+| After touching a system | `just test-e2e` | The `TEST_TIER("e2e")` end-to-end suites, GPU and `[slow]` cases included. |
 | Before each commit | `just test-pre-commit` | Every suite, no GPU cases, no `[slow]` cases. A few minutes. |
 | On a pull request | `just preset=ci check-pr` | The full suite with headless GPU cases, minus `[slow]`, plus format, architecture, source, shader, binding, typecheck, determinism, replay and smoke checks. `.githooks/pre-push` runs it too. |
 | Before a release or at a milestone's end | `just check` | `check-pr`, then every `[slow]` case through `just test-slow`. |

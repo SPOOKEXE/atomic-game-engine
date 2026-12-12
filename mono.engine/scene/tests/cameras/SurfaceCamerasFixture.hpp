@@ -2,6 +2,7 @@
 // using-declarations, and a world with a pane, a viewer and a surface camera.
 #pragma once
 
+#include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>

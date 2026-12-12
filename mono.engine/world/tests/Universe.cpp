@@ -8,6 +8,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -138,7 +139,7 @@ TEST_CASE("a fresh universe holds no worlds", "[world]") {
 	REQUIRE_FALSE(universe.Find(Name("nothing")).IsValid());
 }
 
-TEST_CASE("a world is created and found by name", "[world]") {
+TEST_CASE("a world is created under a unique, non-empty name and found by it", "[world]") {
 	Universe universe;
 
 	WorldStatus status = WorldStatus::NoSuchWorld;
@@ -150,6 +151,19 @@ TEST_CASE("a world is created and found by name", "[world]") {
 	REQUIRE(universe.Find(Name("world.lobby")) == id);
 	REQUIRE(universe.NameOf(id) == Name("world.lobby"));
 	REQUIRE(universe.StateOf(id) == WorldState::Active);
+
+	// A duplicate name returns the world already holding it.
+	const WorldId again = universe.Create(Named("world.lobby"), &status);
+	REQUIRE(status == WorldStatus::NameTaken);
+	REQUIRE(again == id);
+	REQUIRE(universe.Count() == 1);
+
+	// Everything crossing a boundary addresses a world by name, so one without
+	// a name cannot be reached by anything outside itself.
+	const WorldId nameless = universe.Create(WorldSettings{}, &status);
+	REQUIRE_FALSE(nameless.IsValid());
+	REQUIRE(status == WorldStatus::NoName);
+	REQUIRE(universe.Count() == 1);
 }
 
 TEST_CASE("renaming a world preserves its identity and bus memberships", "[world]") {
@@ -321,31 +335,6 @@ TEST_CASE("a world selects a rendering profile by stable name", "[world]") {
 	CHECK(universe.SetRenderingProfile(id, Name("Cinematic")) == WorldStatus::Ok);
 	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Cinematic"));
 	CHECK(universe.SetRenderingProfile(WorldId{999}, Name("Missing")) == WorldStatus::NoSuchWorld);
-}
-
-TEST_CASE("a world with no name is refused", "[world]") {
-	// Everything crossing a boundary addresses a world by name, so one without
-	// a name cannot be reached by anything outside itself.
-	Universe universe;
-
-	WorldStatus status = WorldStatus::Ok;
-	const WorldId id = universe.Create(WorldSettings{}, &status);
-
-	REQUIRE_FALSE(id.IsValid());
-	REQUIRE(status == WorldStatus::NoName);
-	REQUIRE(universe.Count() == 0);
-}
-
-TEST_CASE("a duplicate name returns the world already holding it", "[world]") {
-	Universe universe;
-	const WorldId first = universe.Create(Named("world.zone"));
-
-	WorldStatus status = WorldStatus::Ok;
-	const WorldId second = universe.Create(Named("world.zone"), &status);
-
-	REQUIRE(status == WorldStatus::NameTaken);
-	REQUIRE(second == first);
-	REQUIRE(universe.Count() == 1);
 }
 
 TEST_CASE("destroying a world frees its slot for reuse", "[world]") {
@@ -531,6 +520,31 @@ TEST_CASE("an idle world ticks at its idle rate", "[world]") {
 
 	// Not zero: crops grow and timers expire whether or not anyone is watching.
 	REQUIRE(universe.StatisticsOf(id).Ticks == 6);
+}
+
+TEST_CASE("the next tick is due when the soonest ticking world owes one", "[world]") {
+	Universe universe;
+	CHECK(universe.SecondsUntilNextTick() == std::numeric_limits<double>::infinity());
+
+	const WorldId fast = universe.Create(Named("world.next.fast", 50.0));
+	WorldSettings slowSettings = Named("world.next.slow", 10.0);
+	slowSettings.IdleTickRate = 2.0;
+	const WorldId slow = universe.Create(slowSettings);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.02));
+
+	// Each world keeps its own phase: the fast one ticked at 0.02 and is next
+	// due at 0.04, while the slow one is due at 0.1.
+	universe.Tick(0.03f);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.01).margin(1e-6));
+
+	// Only worlds that tick here count: a suspended world never does, and an
+	// idle one counts at its idle rate.
+	universe.SetState(fast, WorldState::Suspended);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.07).margin(1e-6));
+	universe.SetState(slow, WorldState::Idle);
+	CHECK(universe.SecondsUntilNextTick() == Catch::Approx(0.47).margin(1e-6));
+	universe.SetState(slow, WorldState::Suspended);
+	CHECK(universe.SecondsUntilNextTick() == std::numeric_limits<double>::infinity());
 }
 
 TEST_CASE("catch-up is capped rather than unbounded", "[world]") {

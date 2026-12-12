@@ -147,8 +147,10 @@ namespace engine::imagegraph {
 				authoredBytes += node.Id.size();
 				if (const auto *source = std::get_if<Source>(&node.Value))
 					authoredBytes += source->Path.size();
-				if (const auto *mesh = std::get_if<MeshAttribute>(&node.Value))
-					authoredBytes += mesh->Mesh.size();
+				if (const auto *mesh = MeshReference(node.Value)) authoredBytes += mesh->size();
+				if (const auto *capsules = std::get_if<MeshCapsules>(&node.Value))
+					authoredBytes +=
+						(capsules->Capsules.size() * 9 + capsules->Kinds.size() * 3) * sizeof(double);
 				if (const auto *ramp = std::get_if<Ramp>(&node.Value))
 					authoredBytes += ramp->Stops.size() * sizeof(RampStop);
 				for (const auto &input : node.Inputs) {

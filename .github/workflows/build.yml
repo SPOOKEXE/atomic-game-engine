@@ -213,6 +213,12 @@ jobs:
       # that has to appear for its own sake, and without it the configure stops
       # at "Couldn't find dependency package for XTEST" after a hundred
       # successful feature checks.
+      #
+      # **Wayland is the opposite: a missing piece drops the backend silently.**
+      # SDL wants the `egl` pkg-config module beside the wayland ones, and only
+      # libegl-dev provides it. Without it SDL builds X11 only and every window
+      # runs through XWayland, so `mono.build/MonoVendor.cmake` fails the
+      # configure when the backend is missing.
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -221,7 +227,7 @@ jobs:
             ninja-build ccache \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxfixes-dev libxss-dev libxkbcommon-dev libxtst-dev \
-            libwayland-dev wayland-protocols libdecor-0-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libibus-1.0-dev
 
       - name: Install macOS dependencies
@@ -434,7 +440,9 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cmake --preset ${{ matrix.preset }}
-          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher
+          # Keep going past a failed file, so one run reports every compile
+          # error on a platform nobody builds locally.
+          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher -- -k 0
 
       # The repository's own Windows entry point rather than a marketplace
       # action that sets the same variables. Every preset generates for Ninja,

@@ -1,0 +1,326 @@
+// The wormhole pass's device-free half: the cube face convention the capture
+// renders with and the shader samples with, and the per-view budget.
+
+#include "portal/WormholeLens.hpp"
+
+#include <engine/render/View.hpp>
+#include <engine/render/portal/PortalImageDemand.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.wormholelens")
+
+using namespace engine;
+using namespace engine::render;
+
+TEST_CASE("a cube face renders a direction where the strip samples it", "[render][wormhole]") {
+	const core::CFrame mouth(
+		core::Vector3{3.0f, -2.0f, 5.0f}, glm::angleAxis(0.7f, glm::normalize(glm::vec3(1, 2, 3)))
+	);
+	const glm::mat3 rotation = glm::mat3_cast(mouth.Rotation());
+	for (size_t index = 0; index < CUBE_FACES; ++index) {
+		const CubeFace face = CubeFace(index);
+		const CubeFaceBasis basis = FaceBasis(face);
+		INFO("face " << index);
+		CHECK(glm::length(glm::cross(basis.Right, basis.Up) + basis.Forward) < 1e-6f);
+		const glm::vec3 local = glm::normalize(basis.Forward + 0.5f * basis.Right + 0.25f * basis.Up);
+		const CubeStripCoordinate strip = StripCoordinate(local);
+		CHECK(strip.Face == face);
+		CHECK(strip.Uv.x == Catch::Approx(0.75f).margin(1e-5f));
+		CHECK(strip.Uv.y == Catch::Approx(0.375f).margin(1e-5f));
+		// The face camera puts that world direction at the same place: row 0
+		// is the top, which is clip +y.
+		const glm::vec3 world =
+			glm::vec3(mouth.Position.X, mouth.Position.Y, mouth.Position.Z) + rotation * local;
+		const glm::vec4 clip = CubeFaceViewProjection(mouth, face, 0.05f, 100.0f) * glm::vec4(world, 1.0f);
+		REQUIRE(clip.w > 0.0f);
+		CHECK(clip.x / clip.w == Catch::Approx(strip.Uv.x * 2.0f - 1.0f).margin(1e-4f));
+		CHECK(clip.y / clip.w == Catch::Approx(1.0f - strip.Uv.y * 2.0f).margin(1e-4f));
+	}
+}
+
+TEST_CASE("the wormhole budget keeps the nearest pairs and fits their cubes", "[render][wormhole]") {
+	scene::Camera camera;
+	camera.FieldOfViewRadians = 1.2f;
+	camera.NearPlane = 0.1f;
+	camera.FarPlane = 1000.0f;
+	const core::CFrame eyeFrame = core::CFrame::LookAt({0, 0, 0}, {0, 0, -1});
+	const glm::mat4 viewProjection = scene::ResolveCamera(eyeFrame, camera, 16.0f / 9.0f).ViewProjection;
+
+	std::array<scene::WormholeState, 6> pairs{};
+	const std::array<float, 6> distances{60.0f, 8.0f, 20.0f, 30.0f, 45.0f, -40.0f};
+	for (size_t index = 0; index < pairs.size(); ++index) {
+		pairs[index].FrameA = core::CFrame{core::Vector3{0.0f, 0.0f, -distances[index]}};
+		// Mouth B far behind the eye, so only mouth A is on screen.
+		pairs[index].FrameB = core::CFrame{core::Vector3{0.0f, 0.0f, 500.0f + float(index)}};
+		pairs[index].EntityA = 2 * index + 1;
+		pairs[index].EntityB = 2 * index + 2;
+	}
+	std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
+	const size_t live = PlanWormholes(
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0, 0, 0},
+		 .Width = 1920,
+		 .Height = 1080,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(live == MAX_LIVE_WORMHOLE_PAIRS);
+	CHECK(plans[0].Pair == 1);
+	CHECK(plans[1].Pair == 2);
+	CHECK(plans[2].Pair == 3);
+	CHECK(plans[3].Pair == 4);
+	uint64_t texels = 0;
+	for (size_t index = 0; index < live; ++index) {
+		texels += 12ull * plans[index].Face * plans[index].Face;
+		CHECK(plans[index].Face >= MIN_WORMHOLE_FACE);
+		CHECK(plans[index].Face <= MAX_WORMHOLE_FACE);
+		CHECK(plans[index].Mouths[0].Visible);
+		CHECK_FALSE(plans[index].Mouths[1].Visible);
+		if (index > 0) CHECK(plans[index].Face <= plans[index - 1].Face);
+	}
+	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+
+	// Inside a lens, the mouth covers the whole image and takes the largest face.
+	const std::array inside{pairs[1]};
+	const size_t near = PlanWormholes(
+		{.Pairs = inside,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0.0f, 0.0f, -7.0f},
+		 .Width = 1920,
+		 .Height = 1080,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(near == 1);
+	CHECK(plans[0].Mouths[0].EyeInside);
+	CHECK(plans[0].Mouths[0].Rect.Width == 1920);
+	CHECK(plans[0].Mouths[0].Rect.Height == 1080);
+	CHECK(plans[0].Face == MAX_WORMHOLE_FACE);
+	CHECK(plans[0].RefreshInterval == 1);
+}
+
+TEST_CASE("doorways side by side share the cube budget and stay as sharp as the view", "[render][wormhole]") {
+	// NonEuclidean's house: four 5 m doorways in a row, seen from 16 m.
+	scene::Camera camera;
+	camera.FieldOfViewRadians = glm::radians(70.0f);
+	camera.NearPlane = 0.1f;
+	camera.FarPlane = 1000.0f;
+	const core::CFrame eyeFrame = core::CFrame::LookAt({0, 5, 16}, {0, 4, 0});
+	const glm::mat4 viewProjection = scene::ResolveCamera(eyeFrame, camera, 16.0f / 9.0f).ViewProjection;
+	std::array<scene::WormholeState, 4> pairs{};
+	for (size_t index = 0; index < pairs.size(); ++index) {
+		scene::WormholeState &pair = pairs[index];
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {2.5f, 4.0f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.001f;
+		pair.FrameA = core::CFrame{core::Vector3{(float(index) - 1.5f) * 6.5f, 4.0f, 0.4f}};
+		pair.FrameB = core::CFrame{core::Vector3{(float(index) - 1.5f) * 30.0f, 4.0f, -500.0f}};
+		pair.EntityA = 2 * index + 1;
+		pair.EntityB = 2 * index + 2;
+	}
+	std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> plans{};
+	const size_t live = PlanWormholes(
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0, 5, 16},
+		 .Width = 960,
+		 .Height = 540,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(live == 4);
+	uint64_t texels = 0;
+	for (size_t index = 0; index < live; ++index) {
+		INFO("pair " << plans[index].Pair);
+		// Every doorway at one distance gets one face size; a 16 texel face
+		// (what the farthest got when the nearest kept theirs whole) smears
+		// a 160 pixel doorway into blocks.
+		CHECK(plans[index].Face == plans[0].Face);
+		CHECK(plans[index].Face >= 256);
+		texels += 12ull * plans[index].Face * plans[index].Face;
+	}
+	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+}
+
+TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]") {
+	CHECK(RefreshIntervalFor(0.5f) == 1);
+	CHECK(RefreshIntervalFor(6.0f) == 2);
+	CHECK(RefreshIntervalFor(40.0f) == 4);
+}
+
+TEST_CASE(
+	"a far world is asked for exactly the cube faces a local capture would draw", "[render][wormhole]"
+) {
+	const core::CFrame mouth(
+		core::Vector3{-4.0f, 1.0f, 9.0f}, glm::angleAxis(1.1f, glm::normalize(glm::vec3(-2, 1, 4)))
+	);
+	for (uint8_t face = 0; face < CUBE_FACE_COUNT; ++face) {
+		INFO("face " << int(face));
+		View camera;
+		camera.CameraFrame = WormholeCubeFaceFrame(mouth, face);
+		camera.Camera.FieldOfViewRadians = 3.14159265358979323846f * 0.5f;
+		camera.Camera.NearPlane = 0.05f;
+		camera.Camera.FarPlane = 100.0f;
+		const glm::mat4 requested =
+			scene::ResolveCamera(camera.CameraFrame, camera.Camera, 1.0f).ViewProjection;
+		const glm::mat4 captured = CubeFaceViewProjection(mouth, CubeFace(face), 0.05f, 100.0f);
+		for (int column = 0; column < 4; ++column)
+			for (int row = 0; row < 4; ++row)
+				CHECK(requested[column][row] == Catch::Approx(captured[column][row]).margin(1e-5f));
+		// The image runtime takes it as an ordinary eye demand.
+		PortalImageDemandSettings settings;
+		settings.Width = settings.Height = settings.MaximumExtent = 128;
+		settings.RecursionDepth = 0;
+		PortalImageDemand demand;
+		CHECK(
+			BuildPortalEyeDemand(core::Name("wormhole-face"), camera, settings, demand) ==
+			PortalDemandStatus::Ready
+		);
+		CHECK(demand.Request.Width == 128);
+		CHECK(demand.Request.Height == 128);
+	}
+}
+
+TEST_CASE(
+	"a throat rider is drawn shrunk toward the mouth on its side, limbs with it", "[render][wormhole]"
+) {
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{10.0f, 0.0f, 0.0f}};
+	pair.FrameB = core::CFrame{core::Vector3{-50.0f, 0.0f, 0.0f}};
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	std::array<scene::DrawInstance, 3> rows{};
+	rows[0].Source = 7;
+	rows[0].Rig = 70;
+	rows[0].Frame.Position = {10.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	rows[1] = rows[0];
+	rows[1].Source = 8;
+	rows[2].Source = 9;
+	rows[2].Frame.Position = {12.0f, 0.0f, 0.0f};
+	std::array<scene::WormholeRiderState, 1> riders{};
+	riders[0].Entity = 7;
+	riders[0].Position[3] = -0.125f;
+	std::array<glm::vec4, MAX_WORMHOLE_RIDER_SPHERES> spheres{};
+	const auto placed = PlaceWormholeRiders(rows, std::span(&pair, 1), riders, spheres);
+	REQUIRE(placed == 2);
+	for (size_t index = 0; index < 2; ++index) {
+		CHECK(rows[index].Frame.Position.X == Catch::Approx(10.25f));
+		CHECK(rows[index].HalfExtent.X == Catch::Approx(0.1f));
+	}
+	CHECK(spheres[0].x == Catch::Approx(10.25f));
+	CHECK(spheres[0].w == Catch::Approx(0.1f * std::sqrt(3.0f)));
+	CHECK(rows[2].Frame.Position.X == 12.0f);
+
+	// On side B the same depth shrinks toward mouth B instead.
+	rows[0].Frame.Position = {-49.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	riders[0].Position[3] = 0.125f;
+	(void)PlaceWormholeRiders(std::span(rows).first(1), std::span(&pair, 1), riders, spheres);
+	CHECK(rows[0].Frame.Position.X == Catch::Approx(-49.75f));
+}
+
+TEST_CASE("a rider whose root has no row still takes the limbs that name it", "[render][wormhole]") {
+	// A character's root part is invisible, so only its limbs are drawn, and
+	// each limb's rig is the root entity that rides the throat.
+	scene::WormholeState pair;
+	pair.FrameA = core::CFrame{core::Vector3{10.0f, 0.0f, 0.0f}};
+	pair.FrameB = core::CFrame{core::Vector3{-50.0f, 0.0f, 0.0f}};
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	std::array<scene::DrawInstance, 2> rows{};
+	rows[0].Source = 8;
+	rows[0].Rig = 7;
+	rows[0].Frame.Position = {10.5f, 0.0f, 0.0f};
+	rows[0].HalfExtent = {0.2f, 0.2f, 0.2f};
+	rows[1] = rows[0];
+	rows[1].Source = 9;
+	std::array<scene::WormholeRiderState, 1> riders{};
+	riders[0].Entity = 7;
+	riders[0].Position[3] = -0.125f;
+	std::array<glm::vec4, MAX_WORMHOLE_RIDER_SPHERES> spheres{};
+	REQUIRE(PlaceWormholeRiders(rows, std::span(&pair, 1), riders, spheres) == 2);
+	CHECK(rows[0].Frame.Position.X == Catch::Approx(10.25f));
+	CHECK(rows[1].HalfExtent.X == Catch::Approx(0.1f));
+	CHECK(InRiderBody(rows[0], 7, 0));
+	CHECK_FALSE(InRiderBody(rows[0], 0, 0));
+}
+
+namespace {
+	// The Tunnels skip doorway: mouth A at z = 14 facing +Z, mouth B at z = -14
+	// turned so a walk south through A comes out of B still heading south.
+	scene::WormholeState SkipDoorway() {
+		scene::WormholeState pair;
+		const core::CFrame turn = core::CFrame::Angles(0.0f, 3.14159265f, 0.0f);
+		pair.FrameA = core::CFrame{core::Vector3{-20.0f, 4.0f, 14.0f}} * turn;
+		pair.FrameB = core::CFrame{core::Vector3{-20.0f, 4.0f, -14.0f}} * turn;
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {3.0f, 4.0f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.001f;
+		return pair;
+	}
+}
+
+TEST_CASE("a doorway shows its partner's surroundings straight through", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	// A step past mouth B is a step past mouth A, seen from the north.
+	const glm::vec4 seen = ThroughDoorway(pair, 1) * glm::vec4(-20.0f, 3.0f, -15.0f, 1.0f);
+	CHECK(seen.x == Catch::Approx(-20.0f).margin(1e-4));
+	CHECK(seen.y == Catch::Approx(3.0f).margin(1e-4));
+	CHECK(seen.z == Catch::Approx(13.0f).margin(1e-4));
+	const glm::vec4 back = ThroughDoorway(pair, 0) * seen;
+	CHECK(back.z == Catch::Approx(-15.0f).margin(1e-4));
+}
+
+TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	std::array<scene::DrawInstance, 8> rows{};
+	// Two limbs of a character a stud past mouth B, and a third limb of it out
+	// of reach that goes with them.
+	rows[0].Rig = 7;
+	rows[0].Frame.Position = {-20.0f, 3.0f, -15.0f};
+	rows[0].HalfExtent = {1.0f, 1.0f, 0.5f};
+	rows[1] = rows[0];
+	rows[2] = rows[0];
+	rows[2].Frame.Position = {-20.0f, 3.0f, -40.0f};
+	// The floor through the doorway is bigger than the doorway: it stays.
+	rows[3].Frame.Position = {-20.0f, -0.5f, 0.0f};
+	rows[3].HalfExtent = {4.0f, 0.5f, 16.0f};
+	// So does a wall slab right past mouth B: scenery is no rig's, and the
+	// cube's parallax needs it.
+	rows[4].Frame.Position = {-16.0f, 3.0f, -14.5f};
+	rows[4].HalfExtent = {0.05f, 3.0f, 0.25f};
+	// Blended: a glass pane past mouth B bigger than the doorway goes, and a
+	// see-through limb of the character goes with its body wherever it is.
+	// Glass out of reach stays.
+	rows[5].Frame.Position = {-20.0f, 3.0f, -15.5f};
+	rows[5].HalfExtent = {6.0f, 6.0f, 0.05f};
+	rows[6] = rows[2];
+	rows[7].Frame.Position = {-20.0f, 3.0f, -60.0f};
+	rows[7].HalfExtent = {1.0f, 1.0f, 0.05f};
+	// Five opaque slots, then the blended run.
+	const std::array<uint32_t, 8> order{0, 1, 2, 3, 4, 5, 6, 7};
+	const DoorwaySlots slots{.Opaque = 5, .FirstBlended = 5, .Blended = 3};
+	std::vector<uint8_t> marked;
+	CHECK(MarkDoorwayBodies(rows, order, slots, pair, 1, marked) == 5);
+	CHECK(marked == std::vector<uint8_t>{1, 1, 1, 0, 0, 1, 1, 0});
+	// Nothing of it stands beside mouth A.
+	std::vector<uint8_t> atA;
+	CHECK(MarkDoorwayBodies(rows, order, slots, pair, 0, atA) == 0);
+	// A sphere mouth bends what it shows, so it keeps its cube whole.
+	scene::WormholeState sphere = pair;
+	sphere.Shape = scene::WormholeShape::Sphere;
+	sphere.Size = {3.0f, 3.0f, 3.0f};
+	std::vector<uint8_t> round;
+	CHECK(MarkDoorwayBodies(rows, order, slots, sphere, 1, round) == 0);
+}

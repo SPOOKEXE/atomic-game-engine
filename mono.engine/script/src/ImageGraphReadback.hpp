@@ -19,6 +19,9 @@ namespace engine::ecs {
 }
 
 namespace engine::script {
+	// Source and mesh resolvers over one world, as ReadImageGraph uses them: editable
+	// images, editable meshes and other instances' outputs. The store must outlive them.
+	imagegraph::Resolvers WorldResolvers(ecs::Store &store);
 	// Evaluates one output of an ImageGraph instance; empty output selects the
 	// instance's Output. Refusal fills diagnostic and leaves out unspecified.
 	bool ReadImageGraph(

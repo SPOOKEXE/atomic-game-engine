@@ -73,6 +73,40 @@ namespace {
 			});
 		}
 	}
+
+	// The default PBR graph with a `lighting-baseline` output written beside
+	// deferred lighting's colour, before or after it, at the colour's 65 by 37
+	// extent or a mismatched 33 by 19.
+	RenderGraph BaselineGraph(bool baselineFirst, bool matchingExtent) {
+		using engine::graph::EditKind;
+		engine::graph::PipelineDocument document;
+		document.Record(
+			{.Kind = EditKind::AddResource,
+			 .Name = Name("lighting-baseline"),
+			 .Resource = engine::graph::ResourceKind::Colour,
+			 .Format = engine::graph::ResourceFormat::RGBA32F,
+			 .Width = matchingExtent ? 65u : 33u,
+			 .Height = matchingExtent ? 37u : 19u}
+		);
+		const engine::graph::Edit baselineWrite{
+			.Kind = EditKind::Writes, .Target = Name("lighting-baseline"), .Key = Name("lighting-baseline")
+		};
+		const engine::graph::PipelineDocument base = engine::graph::DefaultPbrDocument();
+		for (auto edit : base.Edits()) {
+			if (edit.Kind == EditKind::AddResource && edit.Name == Name("lit")) {
+				edit.Width = 65;
+				edit.Height = 37;
+			}
+			const bool colourWrite = edit.Kind == EditKind::Writes && edit.Target == Name("lit");
+			if (colourWrite && baselineFirst) document.Record(baselineWrite);
+			document.Record(edit);
+			if (colourWrite && !baselineFirst) document.Record(baselineWrite);
+		}
+		RenderGraph graph;
+		Name offender;
+		REQUIRE(engine::graph::Build(document, graph, offender) == engine::graph::PipelineDocumentStatus::Ok);
+		return graph;
+	}
 }
 
 TEST_CASE("the default graph is dispatched in authored order", "[render][graph]") {
@@ -91,6 +125,8 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "world",
 				   "mesh-residency",
 				   "shadow",
+				   "rain-exposure",
+				   "surface-wetness",
 				   "skybox-compute",
 				   "clouds-compute",
 				   "weather-residency",
@@ -114,9 +150,9 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "weather-history@0",
 				   "weather-reconstruct@0",
 				   "fog@0",
-				   "portal-overlay@0",
 				   "mirror-overlay@0",
 				   "transparent@0",
+				   "wormholes@0",
 				   "shader-lenses@0",
 				   "dof@0",
 				   "god-rays@0",
@@ -128,7 +164,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 38);
+	CHECK(runner.Submitted() == 40);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 
@@ -450,41 +486,10 @@ TEST_CASE("registered handler refusal reports the authored node", "[render][grap
 }
 
 TEST_CASE("deferred baseline port extent follows its port in either order", "[render][graph]") {
-	using engine::graph::Edit;
-	using engine::graph::EditKind;
-	using engine::graph::PipelineDocument;
-	using engine::graph::PipelineDocumentStatus;
 	const bool baselineFirst = GENERATE(false, true);
 	const bool matchingExtent = GENERATE(false, true);
 	CAPTURE(baselineFirst, matchingExtent);
-
-	PipelineDocument document;
-	document.Record(
-		{.Kind = EditKind::AddResource,
-		 .Name = Name("lighting-baseline"),
-		 .Resource = engine::graph::ResourceKind::Colour,
-		 .Format = engine::graph::ResourceFormat::RGBA32F,
-		 .Width = matchingExtent ? 65u : 33u,
-		 .Height = matchingExtent ? 37u : 19u}
-	);
-	const Edit baselineWrite{
-		.Kind = EditKind::Writes, .Target = Name("lighting-baseline"), .Key = Name("lighting-baseline")
-	};
-	const engine::graph::PipelineDocument base = engine::graph::DefaultPbrDocument();
-	for (auto edit : base.Edits()) {
-		if (edit.Kind == EditKind::AddResource && edit.Name == Name("lit")) {
-			edit.Width = 65;
-			edit.Height = 37;
-		}
-		const bool colourWrite = edit.Kind == EditKind::Writes && edit.Target == Name("lit");
-		if (colourWrite && baselineFirst) document.Record(baselineWrite);
-		document.Record(edit);
-		if (colourWrite && !baselineFirst) document.Record(baselineWrite);
-	}
-
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(engine::graph::Build(document, graph, offender) == PipelineDocumentStatus::Ok);
+	const RenderGraph graph = BaselineGraph(baselineFirst, matchingExtent);
 	const engine::graph::Node *deferred = nullptr;
 	for (uint32_t value = 1; value <= graph.Count(); ++value) {
 		const auto *node = graph.Find(engine::graph::NodeId{value});
@@ -512,54 +517,6 @@ TEST_CASE("deferred baseline port extent follows its port in either order", "[re
 	CHECK(colourHeight == 37);
 	CHECK(baseline->Format == engine::graph::ResourceFormat::RGBA32F);
 	CHECK((baselineWidth == colourWidth && baselineHeight == colourHeight) == matchingExtent);
-}
-
-TEST_CASE(
-	"deferred baseline extent validation is independent of output port order",
-	"[render][gpu][graph][lighting-baseline-extent][.]"
-) {
-	using namespace engine;
-	const bool baselineFirst = GENERATE(false, true);
-	const bool matchingExtent = GENERATE(false, true);
-	CAPTURE(baselineFirst, matchingExtent);
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	auto &renderer = fixture.Render;
-	graph::PipelineDocument document;
-	document.Record(
-		{.Kind = graph::EditKind::AddResource,
-		 .Name = Name("lighting-baseline"),
-		 .Resource = graph::ResourceKind::Colour,
-		 .Format = graph::ResourceFormat::RGBA32F,
-		 .Width = matchingExtent ? 65u : 33u,
-		 .Height = matchingExtent ? 37u : 19u}
-	);
-	const graph::Edit baselineWrite{
-		.Kind = graph::EditKind::Writes, .Target = Name("lighting-baseline"), .Key = Name("lighting-baseline")
-	};
-	const auto base = graph::DefaultPbrDocument();
-	for (auto edit : base.Edits()) {
-		if (edit.Kind == graph::EditKind::AddResource && edit.Name == Name("lit")) {
-			edit.Width = 65;
-			edit.Height = 37;
-		}
-		const bool colourWrite = edit.Kind == graph::EditKind::Writes && edit.Target == Name("lit");
-		if (colourWrite && baselineFirst) document.Record(baselineWrite);
-		document.Record(edit);
-		if (colourWrite && !baselineFirst) document.Record(baselineWrite);
-	}
-	RenderGraph pipeline;
-	Name offender;
-	REQUIRE(graph::Build(document, pipeline, offender) == graph::PipelineDocumentStatus::Ok);
-	const Name pipelineName("baseline-extent");
-	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
-	render::SceneTarget target{65, 37};
-	render::View view;
-	view.Pipeline = pipelineName;
-	view.Target = &target;
-	render::OverlayImage overlay;
-	const auto report = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(report.Ran(Name("deferred-lighting")) == matchingExtent);
 }
 
 TEST_CASE("backend support and catalogue declarations stay in lockstep", "[render][graph]") {
@@ -608,7 +565,7 @@ TEST_CASE("GraphRunner owns profiling tiers and dropped mark accounting", "[rend
 	REQUIRE(engine::graph::ExecuteRenderStage(graph, execution, full, worlds));
 	// Bloom is a separate HDR graph pass and is profiled with the rest of the
 	// view chain, even when its authored intensity leaves it pass-through.
-	CHECK(opened == 37);
+	CHECK(opened == 39);
 	CHECK(closed == opened);
 	CHECK(full.DroppedProfileMarks() == 2);
 
@@ -628,77 +585,104 @@ TEST_CASE("GraphRunner owns profiling tiers and dropped mark accounting", "[rend
 }
 
 TEST_CASE(
-	"a backend-refused replacement preserves the installed projected render result", "[render][graph][gpu][.]"
+	"deferred baseline extents validate in either port order and a refused replacement keeps the last good "
+	"pipeline",
+	"[render][gpu][graph][lighting-baseline-extent][.]"
 ) {
 	using namespace engine;
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
-	const Name pipelineName("projected-last-good");
-	const auto pipeline = DefaultGraph();
-	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
-	const auto identity = fixture.Render.ResolvePipelineIdentity(pipelineName);
-	REQUIRE(identity);
-	scene::DrawInstance instance;
-	instance.Source = 1;
-	instance.Frame.Position = {0.0f, 0.0f, -4.0f};
-	instance.HalfExtent = {1.0f, 1.0f, 1.0f};
-	instance.Tint = {1.0f, 0.0f, 0.0f};
-	instance.CastShadow = false;
-	render::SceneTarget target{33, 25};
-	render::View view;
-	view.World = 991;
-	view.WorldName = Name("projected-last-good-world");
-	view.Pipeline = pipelineName;
-	view.Target = &target;
-	view.Instances = std::span(&instance, 1);
-	view.OverrideLighting = true;
-	view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
-	view.Lighting.OutdoorAmbient = {};
-	view.Lighting.Direct = {};
 	render::OverlayImage overlay;
-	const auto draw = [&] {
-		const auto report = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		REQUIRE(report.Ran(Name("gbuffer")));
-		REQUIRE(report.Ran(Name("deferred-lighting")));
-		REQUIRE(report.Ran(Name("tonemap")));
-		return render::test::CapturePresentationResource(
-			fixture.Render, Name("tonemapped"), 0, target.Width, target.Height
-		);
-	};
-	const auto before = draw();
-	auto refused = pipeline;
-	const auto storage =
-		refused.AddResource({.Name = Name("unsupported-result"), .Kind = graph::ResourceKind::Storage});
-	REQUIRE(storage.IsValid());
-	REQUIRE(refused
-				.AddNode(
-					{.Name = Name("unsupported-result"),
-					 .Kind = Name("unsupported-projection-test"),
-					 .Writes = {storage},
-					 .Scope = graph::NodeScope::Frame}
-				)
-				.IsValid());
-	const auto refusal = fixture.Render.SetPipelineWithResult(pipelineName, refused);
-	REQUIRE(refusal.Failure);
-	CHECK(refusal.Failure->Stage == render::PipelineAdmissionStage::Backend);
-	CHECK(refusal.Failure->Offender == Name("unsupported-projection-test"));
-	const auto retained = fixture.Render.ResolvePipelineIdentity(pipelineName);
-	REQUIRE(retained);
-	CHECK(retained->Revision == identity->Revision);
-	const auto after = draw();
-	const auto pixel = [](const render::test::CapturedImage &image) {
-		const auto *centre =
-			image.Bytes.data() + (image.Height / 2) * image.RowStrideBytes + (image.Width / 2) * 4;
-		return std::array{
-			std::to_integer<int>(centre[0]), std::to_integer<int>(centre[1]), std::to_integer<int>(centre[2])
+
+	// Deferred lighting runs only when its baseline matches the colour extent,
+	// whichever output port was declared first.
+	for (const bool baselineFirst : {false, true}) {
+		for (const bool matchingExtent : {false, true}) {
+			CAPTURE(baselineFirst, matchingExtent);
+			const Name pipelineName(
+				std::string("baseline-extent-") + (baselineFirst ? "first-" : "second-") +
+				(matchingExtent ? "matching" : "mismatched")
+			);
+			REQUIRE(fixture.Render.SetPipeline(pipelineName, BaselineGraph(baselineFirst, matchingExtent)));
+			render::SceneTarget target{65, 37};
+			render::View view;
+			view.Pipeline = pipelineName;
+			view.Target = &target;
+			const auto report = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			CHECK(report.Ran(Name("deferred-lighting")) == matchingExtent);
+		}
+	}
+
+	// A backend-refused replacement preserves the installed projected render result.
+	{
+		const Name pipelineName("projected-last-good");
+		const auto pipeline = DefaultGraph();
+		REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+		const auto identity = fixture.Render.ResolvePipelineIdentity(pipelineName);
+		REQUIRE(identity);
+		scene::DrawInstance instance;
+		instance.Source = 1;
+		instance.Frame.Position = {0.0f, 0.0f, -4.0f};
+		instance.HalfExtent = {1.0f, 1.0f, 1.0f};
+		instance.Tint = {1.0f, 0.0f, 0.0f};
+		instance.CastShadow = false;
+		render::SceneTarget target{33, 25};
+		render::View view;
+		view.World = 991;
+		view.WorldName = Name("projected-last-good-world");
+		view.Pipeline = pipelineName;
+		view.Target = &target;
+		view.Instances = std::span(&instance, 1);
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		view.Lighting.OutdoorAmbient = {};
+		view.Lighting.Direct = {};
+		const auto draw = [&] {
+			const auto report = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(report.Ran(Name("gbuffer")));
+			REQUIRE(report.Ran(Name("deferred-lighting")));
+			REQUIRE(report.Ran(Name("tonemap")));
+			return render::test::CapturePresentationResource(
+				fixture.Render, Name("tonemapped"), 0, target.Width, target.Height
+			);
 		};
-	};
-	const auto expected = pixel(before);
-	const auto actual = pixel(after);
-	CHECK(expected[0] > expected[1] + 32);
-	CHECK(expected[0] > expected[2] + 32);
-	for (size_t channel = 0; channel < expected.size(); channel++)
-		CHECK(std::abs(actual[channel] - expected[channel]) <= 1);
+		const auto before = draw();
+		auto refused = pipeline;
+		const auto storage =
+			refused.AddResource({.Name = Name("unsupported-result"), .Kind = graph::ResourceKind::Storage});
+		REQUIRE(storage.IsValid());
+		REQUIRE(refused
+					.AddNode(
+						{.Name = Name("unsupported-result"),
+						 .Kind = Name("unsupported-projection-test"),
+						 .Writes = {storage},
+						 .Scope = graph::NodeScope::Frame}
+					)
+					.IsValid());
+		const auto refusal = fixture.Render.SetPipelineWithResult(pipelineName, refused);
+		REQUIRE(refusal.Failure);
+		CHECK(refusal.Failure->Stage == render::PipelineAdmissionStage::Backend);
+		CHECK(refusal.Failure->Offender == Name("unsupported-projection-test"));
+		const auto retained = fixture.Render.ResolvePipelineIdentity(pipelineName);
+		REQUIRE(retained);
+		CHECK(retained->Revision == identity->Revision);
+		const auto after = draw();
+		const auto pixel = [](const render::test::CapturedImage &image) {
+			const auto *centre =
+				image.Bytes.data() + (image.Height / 2) * image.RowStrideBytes + (image.Width / 2) * 4;
+			return std::array{
+				std::to_integer<int>(centre[0]),
+				std::to_integer<int>(centre[1]),
+				std::to_integer<int>(centre[2])
+			};
+		};
+		const auto expected = pixel(before);
+		const auto actual = pixel(after);
+		CHECK(expected[0] > expected[1] + 32);
+		CHECK(expected[0] > expected[2] + 32);
+		for (size_t channel = 0; channel < expected.size(); channel++)
+			CHECK(std::abs(actual[channel] - expected[channel]) <= 1);
+	}
 }
 
 TEST_CASE("immutable renderer dispatch borrows each current recording", "[render][graph]") {

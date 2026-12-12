@@ -61,8 +61,10 @@ namespace {
 	}
 }
 
+// One renderer starts, shuts down, is cancelled mid-start and retries.
 TEST_CASE(
-	"native startup reports owner-thread progress and releases its device", "[render][gpu][startup][.]"
+	"native startup reports owner-thread progress and cancellation leaves the renderer retryable",
+	"[render][gpu][startup][.]"
 ) {
 	engine::render::test::FixtureDevice fixture;
 	REQUIRE(fixture.VideoReady);
@@ -81,29 +83,24 @@ TEST_CASE(
 	CHECK(fixture.Render.MemoryStatistics().LiveBytes > 0);
 	fixture.Render.Shutdown();
 	CheckReleased(fixture.Render);
-}
 
-TEST_CASE(
-	"native startup cancellation releases partial pipelines before a same-renderer retry",
-	"[render][gpu][startup][.]"
-) {
-	engine::render::test::FixtureDevice fixture;
-	REQUIRE(fixture.VideoReady);
+	// Cancellation releases partial pipelines before a same-renderer retry.
 	ProgressObservation cancelled;
 	bool requestedCancellation = false;
 	bool cancelledWhileActive = false;
-	const bool ready = fixture.Render.Initialise(nullptr, 1, false, 0, [&](const StartupProgress &progress) {
-		cancelled.Observe(progress);
-		// Cached startup can finish before the first planned progress snapshot.
-		// Cancellation still owns cleanup even when native compilation already ended.
-		if (!requestedCancellation && progress.Total > 0) {
-			cancelledWhileActive = progress.Completed < progress.Total;
-			requestedCancellation = true;
-		}
-		return !requestedCancellation;
-	});
+	const bool cancelledReady =
+		fixture.Render.Initialise(nullptr, 1, false, 0, [&](const StartupProgress &progress) {
+			cancelled.Observe(progress);
+			// Cached startup can finish before the first planned progress snapshot.
+			// Cancellation still owns cleanup even when native compilation already ended.
+			if (!requestedCancellation && progress.Total > 0) {
+				cancelledWhileActive = progress.Completed < progress.Total;
+				requestedCancellation = true;
+			}
+			return !requestedCancellation;
+		});
 	REQUIRE(requestedCancellation);
-	CHECK_FALSE(ready);
+	CHECK_FALSE(cancelledReady);
 	CheckProgress(cancelled);
 	if (cancelledWhileActive) CHECK_FALSE(cancelled.Completion);
 	CheckReleased(fixture.Render);

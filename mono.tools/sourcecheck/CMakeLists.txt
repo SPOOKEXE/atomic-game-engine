@@ -1,4 +1,5 @@
-# The four architecture rules that live in source text, not in the target graph.
+# The architecture rules that live in source text, not in the target graph, and
+# the unity-name build rule that reads the same text.
 #
 # A library plus a thin executable, the same shape as `linecount` and
 # `shadercheck` and for the same reason: the interesting half is a pure function

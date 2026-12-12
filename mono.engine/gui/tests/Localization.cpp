@@ -47,18 +47,32 @@ TEST_CASE("localization leaves malformed or unknown placeholders visible", "[gui
 	CHECK(catalogue.Resolve(message, "en", true) == "[missing menu.exit] Exit {player}");
 }
 
-TEST_CASE("localization bounds message arguments and catalogue entries", "[gui][localization]") {
-	LocalizedMessage message;
-	for (size_t index = 0; index < 8; index++) {
-		REQUIRE(message.AddArgument(LocalizedArgument{Name("argument" + std::to_string(index)), "value"}));
-	}
-	CHECK_FALSE(message.AddArgument(LocalizedArgument{Name("extra"), "value"}));
+TEST_CASE("localization bounds arguments, catalogues and formatted output", "[gui][localization]") {
+	SECTION("localization bounds message arguments and catalogue entries") {
+		LocalizedMessage message;
+		for (size_t index = 0; index < 8; index++) {
+			REQUIRE(
+				message.AddArgument(LocalizedArgument{Name("argument" + std::to_string(index)), "value"})
+			);
+		}
+		CHECK_FALSE(message.AddArgument(LocalizedArgument{Name("extra"), "value"}));
 
-	LocalizationCatalogue catalogue;
-	CHECK_FALSE(catalogue.Set(CatalogueEntry{"", Name("key"), "value"}));
-	CHECK_FALSE(catalogue.Set(CatalogueEntry{std::string(65, 'a'), Name("key"), "value"}));
-	CHECK_FALSE(catalogue.Set(CatalogueEntry{"en", Name("key"), std::string(4097, 'a')}));
-	CHECK_FALSE(catalogue.SetSourceLocale(std::string(65, 'a')));
+		LocalizationCatalogue catalogue;
+		CHECK_FALSE(catalogue.Set(CatalogueEntry{"", Name("key"), "value"}));
+		CHECK_FALSE(catalogue.Set(CatalogueEntry{std::string(65, 'a'), Name("key"), "value"}));
+		CHECK_FALSE(catalogue.Set(CatalogueEntry{"en", Name("key"), std::string(4097, 'a')}));
+		CHECK_FALSE(catalogue.SetSourceLocale(std::string(65, 'a')));
+	}
+
+	SECTION("localization bounds formatted output before appending arguments") {
+		LocalizationCatalogue catalogue;
+		LocalizedMessage message;
+		message.Key = Name("large");
+		message.Source = "{value}{value}{value}";
+		CHECK_FALSE(message.AddArgument(LocalizedArgument{Name("oversized"), std::string(8193, 'a')}));
+		REQUIRE(message.AddArgument(LocalizedArgument{Name("value"), std::string(4096, 'a')}));
+		CHECK(catalogue.Resolve(message, "en") == "[localization limit]");
+	}
 }
 
 TEST_CASE("localization CSV decoder is strict and can reuse its report", "[gui][localization]") {
@@ -94,16 +108,6 @@ TEST_CASE(
 	message.Source = "Hello";
 	CHECK(catalogue.Resolve(message, "fr-CA") == "Bonjour");
 	CHECK(catalogue.Resolve(message, "de-DE") == "G'day");
-}
-
-TEST_CASE("localization bounds formatted output before appending arguments", "[gui][localization]") {
-	LocalizationCatalogue catalogue;
-	LocalizedMessage message;
-	message.Key = Name("large");
-	message.Source = "{value}{value}{value}";
-	CHECK_FALSE(message.AddArgument(LocalizedArgument{Name("oversized"), std::string(8193, 'a')}));
-	REQUIRE(message.AddArgument(LocalizedArgument{Name("value"), std::string(4096, 'a')}));
-	CHECK(catalogue.Resolve(message, "en") == "[localization limit]");
 }
 
 TEST_CASE("localization formats typed plural select number and date arguments", "[gui][localization]") {

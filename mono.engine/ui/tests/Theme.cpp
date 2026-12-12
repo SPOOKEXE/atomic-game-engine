@@ -162,41 +162,43 @@ TEST_CASE("a palette chosen before a context survives to it", "[ui][theme]") {
 	engine::ui::SetPalette(engine::ui::Palette::Dark);
 }
 
-TEST_CASE("a colour survives a round trip through text", "[ui][theme]") {
-	// The text form is the only place the byte order differs from `IM_COL32`,
-	// and it is a boundary two files write and two read - the layout ini and
-	// `preferences.json`. A swap that is wrong in one direction only would show
-	// up as colours that drift a little further from what somebody chose every
-	// time the editor is restarted, which is the worst kind of bug to find.
-	const unsigned int packed = IM_COL32(0x2E, 0x34, 0x40, 0xC0);
+TEST_CASE("every colour has a name, and a colour survives a round trip through text", "[ui][theme]") {
+	SECTION("a colour survives a round trip through text") {
+		// The text form is the only place the byte order differs from `IM_COL32`,
+		// and it is a boundary two files write and two read - the layout ini and
+		// `preferences.json`. A swap that is wrong in one direction only would show
+		// up as colours that drift a little further from what somebody chose every
+		// time the editor is restarted, which is the worst kind of bug to find.
+		const unsigned int packed = IM_COL32(0x2E, 0x34, 0x40, 0xC0);
 
-	CHECK(engine::ui::ColourText(packed) == "2E3440C0");
-	CHECK(engine::ui::ParseColourText("2E3440C0") == packed);
-	CHECK(engine::ui::ParseColourText("#2e3440c0") == packed);
+		CHECK(engine::ui::ColourText(packed) == "2E3440C0");
+		CHECK(engine::ui::ParseColourText("2E3440C0") == packed);
+		CHECK(engine::ui::ParseColourText("#2e3440c0") == packed);
 
-	// Six digits is opaque, because that is what somebody pastes out of a
-	// palette and appending `FF` is a step they will forget once.
-	CHECK(engine::ui::ParseColourText("#2E3440") == IM_COL32(0x2E, 0x34, 0x40, 0xFF));
+		// Six digits is opaque, because that is what somebody pastes out of a
+		// palette and appending `FF` is a step they will forget once.
+		CHECK(engine::ui::ParseColourText("#2E3440") == IM_COL32(0x2E, 0x34, 0x40, 0xFF));
 
-	// **Refused rather than read as zero.** A typo would otherwise turn a panel
-	// black and look like a bug in the theme rather than one in the file.
-	CHECK(!engine::ui::ParseColourText("2E344"));
-	CHECK(!engine::ui::ParseColourText("2E3440GG"));
-	CHECK(!engine::ui::ParseColourText(""));
-}
-
-TEST_CASE("every colour has a name that parses back", "[ui][theme]") {
-	// The names are the key in two files and the argument a plugin passes to
-	// `SetWidgetColour`, so a name that does not parse back is a setting that
-	// writes and never reads.
-	for (size_t index = 0; index < engine::ui::THEME_COLOUR_COUNT; index++) {
-		const auto colour = static_cast<engine::ui::ThemeColour>(index);
-		INFO("colour: " << engine::ui::Describe(colour));
-		CHECK(engine::ui::ParseThemeColour(engine::ui::Describe(colour)) == colour);
+		// **Refused rather than read as zero.** A typo would otherwise turn a panel
+		// black and look like a bug in the theme rather than one in the file.
+		CHECK(!engine::ui::ParseColourText("2E344"));
+		CHECK(!engine::ui::ParseColourText("2E3440GG"));
+		CHECK(!engine::ui::ParseColourText(""));
 	}
 
-	CHECK(!engine::ui::ParseThemeColour("Surfaces"));
-	CHECK(!engine::ui::ParseThemeColour(""));
+	SECTION("every colour has a name that parses back") {
+		// The names are the key in two files and the argument a plugin passes to
+		// `SetWidgetColour`, so a name that does not parse back is a setting that
+		// writes and never reads.
+		for (size_t index = 0; index < engine::ui::THEME_COLOUR_COUNT; index++) {
+			const auto colour = static_cast<engine::ui::ThemeColour>(index);
+			INFO("colour: " << engine::ui::Describe(colour));
+			CHECK(engine::ui::ParseThemeColour(engine::ui::Describe(colour)) == colour);
+		}
+
+		CHECK(!engine::ui::ParseThemeColour("Surfaces"));
+		CHECK(!engine::ui::ParseThemeColour(""));
+	}
 }
 
 TEST_CASE("an override rides over the palette rather than replacing it", "[ui][theme]") {
@@ -240,54 +242,56 @@ TEST_CASE("an override rides over the palette rather than replacing it", "[ui][t
 	engine::ui::SetPalette(engine::ui::Palette::Dark);
 }
 
-TEST_CASE("a panel's colours are pushed and popped", "[ui][theme]") {
-	// `ScopedColours` is the per-widget half, and the two things that can go
-	// wrong with it are both silent: pushing nothing when something was asked
-	// for, and leaving the stack unbalanced - which imgui reports a frame later
-	// as an assertion in an unrelated window.
-	const Context context;
-	engine::ui::SetPalette(engine::ui::Palette::Dark);
-	engine::ui::ApplyEditorTheme();
+TEST_CASE("a panel's colours are pushed, drawn and popped", "[ui][theme]") {
+	SECTION("a panel's colours are pushed and popped") {
+		// `ScopedColours` is the per-widget half, and the two things that can go
+		// wrong with it are both silent: pushing nothing when something was asked
+		// for, and leaving the stack unbalanced - which imgui reports a frame later
+		// as an assertion in an unrelated window.
+		const Context context;
+		engine::ui::SetPalette(engine::ui::Palette::Dark);
+		engine::ui::ApplyEditorTheme();
 
-	const ImVec4 before = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+		const ImVec4 before = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
 
-	{
-		// Empty is a no-op, which is what every panel nobody recoloured gets.
-		const engine::ui::ScopedColours none{engine::ui::ThemeColours{}};
-		CHECK(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x == before.x);
+		{
+			// Empty is a no-op, which is what every panel nobody recoloured gets.
+			const engine::ui::ScopedColours none{engine::ui::ThemeColours{}};
+			CHECK(ImGui::GetStyle().Colors[ImGuiCol_WindowBg].x == before.x);
+		}
+
+		engine::ui::ThemeColours chosen;
+		chosen[engine::ui::ThemeColour::Surface] = IM_COL32(0x10, 0x40, 0x20, 0xFF);
+
+		{
+			const engine::ui::ScopedColours skin(chosen);
+
+			// The style imgui reads is the pushed one, and the whole ladder moved
+			// with it rather than the window alone.
+			const ImGuiStyle &style = ImGui::GetStyle();
+			CHECK(style.Colors[ImGuiCol_WindowBg].y > style.Colors[ImGuiCol_WindowBg].x);
+			CHECK(style.Colors[ImGuiCol_Button].y > style.Colors[ImGuiCol_WindowBg].y);
+		}
+
+		// And it is back, exactly, on the way out.
+		const ImVec4 after = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+		CHECK(after.x == before.x);
+		CHECK(after.y == before.y);
+		CHECK(after.z == before.z);
 	}
 
-	engine::ui::ThemeColours chosen;
-	chosen[engine::ui::ThemeColour::Surface] = IM_COL32(0x10, 0x40, 0x20, 0xFF);
+	SECTION("the drawn colours are the styled ones") {
+		// The accent is both a style entry and a packed constant, because a few
+		// things are drawn rather than styled - the explorer's selection band, the
+		// toolbar's run-state pill. Two spellings of one colour is the drift
+		// `Theme.cpp` exists to prevent, so this checks they still agree.
+		const Context context;
+		engine::ui::ApplyEditorTheme();
 
-	{
-		const engine::ui::ScopedColours skin(chosen);
+		const ImVec4 accent = ImGui::GetStyle().Colors[ImGuiCol_SliderGrab];
+		CHECK(ImGui::ColorConvertFloat4ToU32(accent) == engine::ui::AccentColour());
 
-		// The style imgui reads is the pushed one, and the whole ladder moved
-		// with it rather than the window alone.
-		const ImGuiStyle &style = ImGui::GetStyle();
-		CHECK(style.Colors[ImGuiCol_WindowBg].y > style.Colors[ImGuiCol_WindowBg].x);
-		CHECK(style.Colors[ImGuiCol_Button].y > style.Colors[ImGuiCol_WindowBg].y);
+		const ImVec4 muted = ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
+		CHECK(ImGui::ColorConvertFloat4ToU32(muted) == engine::ui::MutedColour());
 	}
-
-	// And it is back, exactly, on the way out.
-	const ImVec4 after = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
-	CHECK(after.x == before.x);
-	CHECK(after.y == before.y);
-	CHECK(after.z == before.z);
-}
-
-TEST_CASE("the drawn colours are the styled ones", "[ui][theme]") {
-	// The accent is both a style entry and a packed constant, because a few
-	// things are drawn rather than styled - the explorer's selection band, the
-	// toolbar's run-state pill. Two spellings of one colour is the drift
-	// `Theme.cpp` exists to prevent, so this checks they still agree.
-	const Context context;
-	engine::ui::ApplyEditorTheme();
-
-	const ImVec4 accent = ImGui::GetStyle().Colors[ImGuiCol_SliderGrab];
-	CHECK(ImGui::ColorConvertFloat4ToU32(accent) == engine::ui::AccentColour());
-
-	const ImVec4 muted = ImGui::GetStyle().Colors[ImGuiCol_TextDisabled];
-	CHECK(ImGui::ColorConvertFloat4ToU32(muted) == engine::ui::MutedColour());
 }

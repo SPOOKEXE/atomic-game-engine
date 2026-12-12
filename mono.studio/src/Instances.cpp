@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <imgui.h>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>
 
@@ -112,7 +113,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (!ImGui::Begin("Live Instances", &ShowLiveInstances)) {
+		if (!BeginPanel("Live Instances", &ShowLiveInstances)) {
 			ImGui::End();
 			return;
 		}

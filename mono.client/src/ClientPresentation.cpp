@@ -54,7 +54,6 @@ namespace client {
 		if (directory.Session != PlayDirectorySession || directory.Revision != PlayDirectoryRevision) {
 			std::erase_if(directory.Endpoints, [](const auto &endpoint) {
 				return endpoint.Channel != "portal-image-replies" &&
-					   endpoint.Channel != "portal-topology-replies" &&
 					   !endpoint.Channel.starts_with("portal-image-replies/");
 			});
 			PresentationStreamFrame frame;

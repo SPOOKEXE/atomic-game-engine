@@ -16,11 +16,44 @@ TEST_DEPENDS("engine.weather.assemblies")
 TEST_DEPENDS("engine.weather.residency")
 
 TEST_CASE(
-	"certified empty coverage has no field payload and revision changes invalidate it immediately",
+	"empty pages carry no field payload, uniform pages half, and revisions invalidate immediately",
 	"[render][weather]"
 ) {
 	using namespace engine;
 	using namespace engine::render;
+	{
+		// Uniform nonempty coarse coverage retains half of the dense field payload.
+		scene::WeatherCompute controls;
+		controls.FeatureCells = 1024;
+		controls.Coverage = 0.02f;
+		controls.VapourMixingRatio = controls.VapourScale;
+		controls.TemperatureVariationCelsius = 0;
+		controls.PressureVariationHectopascals = 0;
+		controls.TurbulenceMetresPerSecond = 0;
+		controls.ShearMetresPerSecond = 0;
+		controls.LiftMetresPerSecond = 0;
+		const auto compiled = weather::Compile(controls);
+		REQUIRE(compiled);
+		const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 100);
+		REQUIRE(time);
+		WeatherResidencyCache cache;
+		std::optional<WeatherResidencyPlan> plan;
+		for (uint64_t frame = 1; frame < 96; ++frame) {
+			plan = BuildWeatherResidency(cache, controls, *compiled, *time, 1, {}, frame);
+			REQUIRE(plan);
+			if (!plan->MaintenancePending) break;
+		}
+		REQUIRE(plan);
+		REQUIRE_FALSE(plan->MaintenancePending);
+		REQUIRE_FALSE(plan->Pages.empty());
+		CHECK(std::all_of(plan->PageKinds.begin(), plan->PageKinds.end(), [](uint8_t kind) {
+			return kind == 1;
+		}));
+		const uint64_t denseBytes = plan->Pages.size() * weather::BRICK_PAYLOAD_BYTES;
+		CHECK(static_cast<uint64_t>(plan->FieldWords) * sizeof(uint32_t) * 2 == denseBytes);
+		CHECK(plan->MetadataBytes > denseBytes);
+		CHECK(plan->MetadataBytes == WeatherResidencyMetadataBytes(cache));
+	}
 	scene::WeatherCompute controls;
 	controls.Coverage = 0;
 	auto compiled = weather::Compile(controls);
@@ -52,41 +85,6 @@ TEST_CASE(
 	CHECK(wet->Signature != emptySignature);
 	CHECK(wet->FieldWords > 0);
 	CHECK(std::any_of(wet->PageKinds.begin(), wet->PageKinds.end(), [](uint8_t kind) { return kind != 2; }));
-}
-
-TEST_CASE("uniform nonempty coarse coverage retains half of the dense field payload", "[render][weather]") {
-	using namespace engine;
-	using namespace engine::render;
-	scene::WeatherCompute controls;
-	controls.FeatureCells = 1024;
-	controls.Coverage = 0.02f;
-	controls.VapourMixingRatio = controls.VapourScale;
-	controls.TemperatureVariationCelsius = 0;
-	controls.PressureVariationHectopascals = 0;
-	controls.TurbulenceMetresPerSecond = 0;
-	controls.ShearMetresPerSecond = 0;
-	controls.LiftMetresPerSecond = 0;
-	const auto compiled = weather::Compile(controls);
-	REQUIRE(compiled);
-	const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 100);
-	REQUIRE(time);
-	WeatherResidencyCache cache;
-	std::optional<WeatherResidencyPlan> plan;
-	for (uint64_t frame = 1; frame < 96; ++frame) {
-		plan = BuildWeatherResidency(cache, controls, *compiled, *time, 1, {}, frame);
-		REQUIRE(plan);
-		if (!plan->MaintenancePending) break;
-	}
-	REQUIRE(plan);
-	REQUIRE_FALSE(plan->MaintenancePending);
-	REQUIRE_FALSE(plan->Pages.empty());
-	CHECK(std::all_of(plan->PageKinds.begin(), plan->PageKinds.end(), [](uint8_t kind) {
-		return kind == 1;
-	}));
-	const uint64_t denseBytes = plan->Pages.size() * weather::BRICK_PAYLOAD_BYTES;
-	CHECK(static_cast<uint64_t>(plan->FieldWords) * sizeof(uint32_t) * 2 == denseBytes);
-	CHECK(plan->MetadataBytes > denseBytes);
-	CHECK(plan->MetadataBytes == WeatherResidencyMetadataBytes(cache));
 }
 
 TEST_CASE(
@@ -267,7 +265,6 @@ TEST_CASE(
 			return Covers(page, probe);
 		}));
 	CHECK(plan->MotionMarginMetres >= inputs.Controls.CellSizeMetres * 4);
-	CHECK(sizeof(glm::ivec4) == 16);
 }
 
 TEST_CASE(
@@ -415,7 +412,8 @@ TEST_CASE("smooth sunlight completes weather residency maintenance", "[render][w
 }
 
 TEST_CASE(
-	"renderer view union ignores order and invalidates new portals teleports and quality", "[render][weather]"
+	"renderer view union ignores order, invalidates portals teleports and quality, and refuses bad input",
+	"[render][weather]"
 ) {
 	Inputs inputs;
 	WeatherResidencyCache cache;
@@ -449,6 +447,27 @@ TEST_CASE(
 	CHECK(timeline->Rebuilt);
 	inputs.Views[0].View.Key = inputs.Views[1].View.Key;
 	CHECK_FALSE(BuildWeatherResidency(cache, inputs.Controls, inputs.Compiled, inputs.Time, 2, inputs.Views));
+
+	{
+		// Invalid input fails and leaves the previous packet available.
+		Inputs fresh;
+		WeatherResidencyCache freshCache;
+		REQUIRE(
+			BuildWeatherResidency(freshCache, fresh.Controls, fresh.Compiled, fresh.Time, 1, fresh.Views)
+		);
+		const auto topology = freshCache.TopologySignature;
+		fresh.Views[0].ProjectionPixelsPerRadian = std::numeric_limits<float>::infinity();
+		CHECK_FALSE(
+			BuildWeatherResidency(freshCache, fresh.Controls, fresh.Compiled, fresh.Time, 1, fresh.Views)
+		);
+		CHECK(freshCache.TopologySignature == topology);
+		fresh.Views[0].ProjectionPixelsPerRadian = 640;
+		++fresh.Time.Revision;
+		CHECK_FALSE(
+			BuildWeatherResidency(freshCache, fresh.Controls, fresh.Compiled, fresh.Time, 1, fresh.Views)
+		);
+		CHECK(freshCache.TopologySignature == topology);
+	}
 }
 
 TEST_CASE(
@@ -492,18 +511,4 @@ TEST_CASE(
 	CHECK_FALSE(weather::PublishGeneration(state, generation->Generation, 4));
 	REQUIRE(weather::PublishGeneration(state, generation->Generation, 5));
 	CHECK(state.PublishedTick == inputs.Time.Tick);
-}
-
-TEST_CASE("renderer sparse input failures leave the previous packet available", "[render][weather]") {
-	Inputs inputs;
-	WeatherResidencyCache cache;
-	REQUIRE(BuildWeatherResidency(cache, inputs.Controls, inputs.Compiled, inputs.Time, 1, inputs.Views));
-	const auto signature = cache.TopologySignature;
-	inputs.Views[0].ProjectionPixelsPerRadian = std::numeric_limits<float>::infinity();
-	CHECK_FALSE(BuildWeatherResidency(cache, inputs.Controls, inputs.Compiled, inputs.Time, 1, inputs.Views));
-	CHECK(cache.TopologySignature == signature);
-	inputs.Views[0].ProjectionPixelsPerRadian = 640;
-	++inputs.Time.Revision;
-	CHECK_FALSE(BuildWeatherResidency(cache, inputs.Controls, inputs.Compiled, inputs.Time, 1, inputs.Views));
-	CHECK(cache.TopologySignature == signature);
 }

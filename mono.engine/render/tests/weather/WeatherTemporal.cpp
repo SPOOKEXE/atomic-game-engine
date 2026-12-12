@@ -26,18 +26,28 @@ namespace {
 	}
 }
 
-TEST_CASE("weather history accepts bounded camera and cloud movement", "[weather][temporal]") {
+TEST_CASE(
+	"weather history accepts bounded movement and rejects changed ownership and timeline",
+	"[weather][temporal]"
+) {
 	const auto previous = Frame();
-	auto current = previous;
-	current.Eye.x = 1;
-	current.Key.Tick++;
-	current.Key.DisplacementQ8[0] = 20;
-	CHECK(WeatherTemporalCompatible(previous, current));
-	CHECK(WeatherCloudDisplacement(previous.Key, current.Key).x == 5.0f);
-}
-
-TEST_CASE("weather history rejects changed ownership and timeline", "[weather][temporal]") {
-	const auto previous = Frame();
+	{
+		auto current = previous;
+		current.Eye.x = 1;
+		current.Key.Tick++;
+		current.Key.DisplacementQ8[0] = 20;
+		CHECK(WeatherTemporalCompatible(previous, current));
+		CHECK(WeatherCloudDisplacement(previous.Key, current.Key).x == 5.0f);
+	}
+	{
+		// Displacement stays continuous across integer wrapping.
+		auto wrapped = previous;
+		wrapped.Key.DisplacementQ8 = {UINT32_MAX - 9, 0, 3};
+		auto current = wrapped;
+		current.Key.DisplacementQ8 = {10, UINT32_MAX - 19, 3};
+		CHECK(WeatherCloudDisplacement(wrapped.Key, current.Key) == glm::vec3(5, -5, 0));
+		CHECK(WeatherTemporalCompatible(wrapped, current));
+	}
 	for (unsigned change = 0; change < 12; ++change) {
 		auto current = previous;
 		switch (change) {
@@ -91,16 +101,6 @@ TEST_CASE("weather history rejects changed ownership and timeline", "[weather][t
 	CHECK_FALSE(WeatherTemporalCompatible(previous, current));
 }
 
-TEST_CASE("weather displacement remains continuous across integer wrapping", "[weather][temporal]") {
-	auto previous = Frame();
-	previous.Key.DisplacementQ8 = {UINT32_MAX - 9, 0, 3};
-	auto current = previous;
-	current.Key.DisplacementQ8 = {10, UINT32_MAX - 19, 3};
-	const auto displacement = WeatherCloudDisplacement(previous.Key, current.Key);
-	CHECK(displacement == glm::vec3(5, -5, 0));
-	CHECK(WeatherTemporalCompatible(previous, current));
-}
-
 TEST_CASE("weather history publishes only its own submitted command", "[weather][temporal]") {
 	WeatherTemporalHistory history;
 	uint8_t firstCommand = 0;
@@ -124,16 +124,17 @@ TEST_CASE("weather history publishes only its own submitted command", "[weather]
 	CHECK(history.PendingCommand == nullptr);
 }
 
-TEST_CASE("weather reconstruction distinguishes occluder depths", "[weather][temporal]") {
+TEST_CASE(
+	"weather reconstruction distinguishes occluder depths and applies cloud transmittance once",
+	"[weather][temporal]"
+) {
 	CHECK(WeatherDepthCompatible(10, 11));
 	CHECK_FALSE(WeatherDepthCompatible(10, 20));
 	CHECK(WeatherDepthCompatible(1000, 1016));
 	CHECK_FALSE(WeatherDepthCompatible(1000, 1100));
 	CHECK_FALSE(WeatherDepthCompatible(10, std::numeric_limits<float>::infinity()));
 	CHECK_FALSE(WeatherDepthCompatible(-1, 1));
-}
-
-TEST_CASE("cloud-only reconstruction applies transmittance once", "[weather][temporal]") {
+	// Cloud-only reconstruction applies transmittance once.
 	const glm::vec4 scene{.8f, .4f, .2f, 1};
 	CHECK(WeatherCloudComposite(scene, {0, 0, 0, 1}) == scene);
 	CHECK(WeatherCloudComposite(scene, {.1f, .2f, .3f, 0}) == glm::vec4(.1f, .2f, .3f, 1));

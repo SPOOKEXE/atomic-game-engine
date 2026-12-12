@@ -211,4 +211,54 @@ namespace engine::control {
 			},
 		});
 	}
+
+	void Surface::AddTouchTools(TouchAutomationCallback callback) {
+		if (!callback) return;
+		Add(Tool{
+			"emulate_touch",
+			"Puts one finger down, moves it, lifts it, or taps it at client coordinates through this "
+			"program's input boundary. Omit phase for one complete tap.",
+			[] {
+				return Schema(
+					json{
+						{"x", json{{"type", "number"}}},
+						{"y", json{{"type", "number"}}},
+						{"finger", json{{"type", "integer"}, {"minimum", 0}, {"maximum", 9}}},
+						{"phase",
+						 json{{"type", "string"}, {"enum", json::array({"tap", "down", "move", "up"})}}}
+					},
+					json::array({"x", "y"})
+				);
+			},
+			[callback](const json &arguments, std::string &failure) {
+				TouchAutomationEvent event;
+				if (!Number(arguments, "x", event.X, failure) || !Number(arguments, "y", event.Y, failure))
+					return json(nullptr);
+				if (const auto finger = arguments.find("finger"); finger != arguments.end()) {
+					if (!finger->is_number_integer() || finger->get<int64_t>() < 0 ||
+						finger->get<int64_t>() > 9) {
+						failure = "finger must be an integer from 0 to 9";
+						return json(nullptr);
+					}
+					event.Finger = static_cast<uint32_t>(finger->get<int64_t>());
+				}
+				if (const auto phase = arguments.find("phase"); phase != arguments.end()) {
+					const std::string name = phase->is_string() ? phase->get<std::string>() : std::string();
+					if (name == "tap")
+						event.Phase = TouchAutomationPhase::Tap;
+					else if (name == "down")
+						event.Phase = TouchAutomationPhase::Down;
+					else if (name == "move")
+						event.Phase = TouchAutomationPhase::Move;
+					else if (name == "up")
+						event.Phase = TouchAutomationPhase::Up;
+					else {
+						failure = "phase must be tap, down, move or up";
+						return json(nullptr);
+					}
+				}
+				return callback(event, failure);
+			},
+		});
+	}
 }

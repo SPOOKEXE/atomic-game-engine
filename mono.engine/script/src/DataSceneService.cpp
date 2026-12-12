@@ -14,6 +14,7 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -437,20 +438,6 @@ namespace engine::script {
 				return "spot";
 			case scene::LightKind::Surface:
 				return "surface";
-			}
-			return "unknown";
-		}
-
-		const char *CameraModeName(scene::CameraMode mode) {
-			switch (mode) {
-			case scene::CameraMode::Classic:
-				return "classic";
-			case scene::CameraMode::LockFirstPerson:
-				return "lock_first_person";
-			case scene::CameraMode::ShiftLock:
-				return "shift_lock";
-			case scene::CameraMode::Scriptable:
-				return "scriptable";
 			}
 			return "unknown";
 		}
@@ -2142,12 +2129,14 @@ namespace engine::script {
 						{"move_direction_world", Vector(humanoid->MoveDirection)},
 						{"walk_speed_mps", Number(humanoid->WalkSpeed)},
 						{"jump_speed_mps", Number(humanoid->JumpSpeed)},
-						{"height_metres", Number(humanoid->Height)},
-						{"ground_tolerance_metres", Number(humanoid->GroundTolerance)},
+						{"hip_height_metres", Number(humanoid->HipHeight)},
+						{"ground_snap_distance_metres", Number(humanoid->GroundSnapDistance)},
+						{"step_height_metres", Number(humanoid->StepHeight)},
+						{"max_slope_angle_degrees", Number(humanoid->MaxSlopeAngle)},
 						{"health", Number(humanoid->Health)},
 						{"max_health", Number(humanoid->MaxHealth)},
 						{"grounded", Boolean(humanoid->Grounded)},
-						{"jump_requested", Boolean(humanoid->JumpRequested)},
+						{"jump_requested", Boolean(scene::CommandOf(store, entity).Jump)},
 						{"enabled", Boolean(humanoid->Enabled)},
 						{"auto_rotate", Boolean(humanoid->AutoRotate)},
 						{"units",
@@ -3003,27 +2992,6 @@ namespace engine::script {
 				 })},
 			})
 		);
-		if (const auto *controller = store.Resource<scene::CameraController>(); controller != nullptr) {
-			result.emplace_back(
-				"camera_controller",
-				Map({
-					{"mode", String(CameraModeName(controller->Mode))},
-					{"enabled", Boolean(controller->Enabled)},
-					{"angles_radians", Array({Number(controller->Angles.X), Number(controller->Angles.Y)})},
-					{"distance_metres", Number(controller->Distance)},
-					{"minimum_distance_metres", Number(controller->MinimumDistance)},
-					{"maximum_distance_metres", Number(controller->MaximumDistance)},
-					{"occluded_distance_metres", Number(controller->OccludedDistance)},
-					{"head_height_metres", Number(controller->HeadHeight)},
-					{"shoulder_offset_metres", Number(controller->ShoulderOffset)},
-					{"units",
-					 Map({
-						 {"distance", String("m")},
-						 {"angle", String("rad")},
-					 })},
-				})
-			);
-		}
 		if (const auto *controllers = store.Resource<scene::ControllerState>(); controllers != nullptr) {
 			std::vector<ScriptValue> slots;
 			for (size_t index = 0; index < scene::MAX_CONTROLLERS; index++) {

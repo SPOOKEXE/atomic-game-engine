@@ -109,7 +109,9 @@ TEST_CASE("a trail's history never reaches a file", "[effects][ribbon]") {
 	CHECK(saved == 82);
 }
 
-TEST_CASE("a trail restored from a file starts with no history", "[effects][ribbon]") {
+TEST_CASE(
+	"a restored trail or beam keeps its authored fields and drops history and handles", "[effects][ribbon]"
+) {
 	engine::effects::RegisterEffectComponents();
 
 	Trail full;
@@ -120,15 +122,15 @@ TEST_CASE("a trail restored from a file starts with no history", "[effects][ribb
 	full.Attachment0 = Entity{4};
 	full.Attachment1 = Entity{5};
 
-	const TypeDescriptor &type = Components::Describe(Components::Find(Name("effects.Trail")));
-	ByteWriter writer;
-	type.Write(writer, &full, 1);
+	const TypeDescriptor &trailType = Components::Describe(Components::Find(Name("effects.Trail")));
+	ByteWriter trailBytes;
+	trailType.Write(trailBytes, &full, 1);
 
 	Trail restored;
 	restored.Recorded = 9;
 	restored.Head = 2;
-	ByteReader reader(writer.Bytes());
-	type.Read(reader, &restored, 1);
+	ByteReader trailReader(trailBytes.Bytes());
+	trailType.Read(trailReader, &restored, 1);
 
 	// The authored half survives.
 	CHECK(restored.Lifetime == 2.5f);
@@ -141,28 +143,24 @@ TEST_CASE("a trail restored from a file starts with no history", "[effects][ribb
 	CHECK(restored.Head == 0u);
 	CHECK(restored.Attachment0 == engine::ecs::NULL_ENTITY);
 	CHECK(restored.Attachment1 == engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("a beam's attachments do not survive a file either", "[effects][ribbon]") {
-	engine::effects::RegisterEffectComponents();
 
 	Beam beam;
 	beam.Attachment0 = Entity{11};
 	beam.Attachment1 = Entity{12};
 	beam.Width0 = 3.0f;
 
-	const TypeDescriptor &type = Components::Describe(Components::Find(Name("effects.Beam")));
-	ByteWriter writer;
-	type.Write(writer, &beam, 1);
+	const TypeDescriptor &beamType = Components::Describe(Components::Find(Name("effects.Beam")));
+	ByteWriter beamBytes;
+	beamType.Write(beamBytes, &beam, 1);
 
-	Beam restored;
-	restored.Attachment0 = Entity{99};
-	ByteReader reader(writer.Bytes());
-	type.Read(reader, &restored, 1);
+	Beam restoredBeam;
+	restoredBeam.Attachment0 = Entity{99};
+	ByteReader beamReader(beamBytes.Bytes());
+	beamType.Read(beamReader, &restoredBeam, 1);
 
-	CHECK(restored.Width0 == 3.0f);
-	CHECK(restored.Attachment0 == engine::ecs::NULL_ENTITY);
-	CHECK(restored.Attachment1 == engine::ecs::NULL_ENTITY);
+	CHECK(restoredBeam.Width0 == 3.0f);
+	CHECK(restoredBeam.Attachment0 == engine::ecs::NULL_ENTITY);
+	CHECK(restoredBeam.Attachment1 == engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("decals and textures keep every authored field across a file", "[effects][ribbon]") {
@@ -353,27 +351,4 @@ TEST_CASE(
 	original.Runs.front().Count = UINT32_MAX;
 	CHECK_FALSE(effects::FaceRibbonVertices(original.Vertices, original.Runs, {}, child));
 	CHECK(child.front().Position == beforeRefusal);
-}
-
-TEST_CASE("portal ribbon projection cuts a transient strip at the seam", "[effects][ribbon][portal]") {
-	using namespace engine;
-	std::vector<effects::RibbonVertex> source;
-	for (float depth : {1.0f, -1.0f, -2.0f}) {
-		source.push_back({{-.5f, 0, depth}, {0, 0}, 0xffffffff});
-		source.push_back({{.5f, 0, depth}, {0, 1}, 0xffffffff});
-	}
-	effects::RibbonRun run;
-	run.Count = static_cast<uint32_t>(source.size());
-	std::vector<effects::RibbonVertex> projected;
-	std::vector<effects::RibbonRun> runs;
-	REQUIRE(
-		effects::ProjectRibbonsThroughPortal(
-			source, {&run, 1}, {}, core::Vector3::ZAxis, core::CFrame{}, 1, projected, runs
-		)
-	);
-	REQUIRE(runs.size() == 1);
-	CHECK(runs.front().First == 0);
-	CHECK(runs.front().Count == 6);
-	CHECK(projected.front().Position.Z == Catch::Approx(0.0f));
-	CHECK(projected.back().Position.Z == Catch::Approx(-2.0f));
 }

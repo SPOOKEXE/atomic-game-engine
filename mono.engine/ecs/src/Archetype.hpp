@@ -168,6 +168,18 @@ namespace engine::ecs {
 		// @return The new row's index.
 		size_t AdoptRow(Archetype &source, size_t sourceRow, Entity entity);
 
+		// Moves every row of `source` into this table, which must be empty, by
+		// taking over its columns instead of copying row by row.
+		//
+		// The same result as `AdoptRow` on each row in order, so components
+		// this table does not hold are dropped and ones the source did not hold
+		// are default-constructed. Rows keep their indices, and `source` is
+		// left empty. What a whole table costs is the new columns alone, which
+		// for a tag is nothing.
+		//
+		// @param source The table to empty into this one.
+		void AdoptAll(Archetype &source);
+
 		// Appends this table's rows to a writer: the entity ids, then every
 		// column in set order.
 		//

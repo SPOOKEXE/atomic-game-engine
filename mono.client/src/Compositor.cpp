@@ -1,5 +1,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
@@ -20,13 +21,27 @@ namespace client {
 		// host of any tier can write - but a view crossing a *process* boundary
 		// still needs a real encoding rather than this memcpy, because the
 		// `core::Name`s inside a draw instance are process-local ids.
-		struct Prefix {
+		struct alignas(alignof(engine::scene::DrawInstance)) Prefix {
 			engine::core::CFrame Frame;
 			engine::scene::Camera Camera;
 			uint32_t Instances = 0;
 			uint32_t Joints = 0;
 			uint64_t Rows = 0;
 		};
+
+		// The rows and joints sit right after the prefix, aligned, so a
+		// composed view with a single source can be drawn from the slot itself.
+		static_assert(sizeof(Prefix) % alignof(engine::scene::DrawInstance) == 0);
+		static_assert(sizeof(engine::scene::DrawInstance) % alignof(engine::core::CFrame) == 0);
+		static_assert(alignof(engine::scene::DrawInstance) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+
+		// Rows copied per batch in `Publish`, small enough that a batch is
+		// still in cache when its rows are stamped.
+		constexpr size_t STAMP_BATCH = 64;
+
+		// Rows per job when `Publish` spreads a large list over the pool. The
+		// copy is memory bound, so more threads means more loads in flight.
+		constexpr size_t PUBLISH_GRAIN = 2048;
 
 		size_t PayloadFor(size_t instances, size_t joints = 0) {
 			return sizeof(Prefix) + instances * sizeof(engine::scene::DrawInstance) +
@@ -65,6 +80,14 @@ namespace client {
 	}
 
 	bool Compositor::Untrack(engine::world::WorldId id) {
+		// The drawn rows may live in the slot about to go, and they stay
+		// readable until the next `Compose`, so they are copied out first.
+		if (Find(id) != nullptr && Drawn.data() != Combined.data()) {
+			Combined.assign(Drawn.begin(), Drawn.end());
+			CombinedJoints.assign(DrawnJoints.begin(), DrawnJoints.end());
+			Drawn = Combined;
+			DrawnJoints = CombinedJoints;
+		}
 		const auto removed = std::erase_if(Slots, [id](const Slot &slot) { return slot.State.Id == id; });
 		if (removed == 0) return false;
 		std::erase_if(States, [id](const ViewState &state) { return state.Id == id; });
@@ -88,6 +111,7 @@ namespace client {
 		std::span<const engine::core::CFrame> joints,
 		uint64_t rows
 	) {
+		ENGINE_PROFILE_CAT("Compositor::Publish", engine::core::ProfileCategory::Render);
 		Slot *slot = Find(id);
 		if (slot == nullptr) {
 			return false;
@@ -121,26 +145,12 @@ namespace client {
 			);
 		}
 
-		// One buffer, reused. A publisher that allocated inside its own render
-		// phase would be paying the allocator once a frame per world.
-		Scratch.resize(bytes);
-
 		Prefix prefix;
 		prefix.Frame = frame;
 		prefix.Camera = camera;
 		prefix.Instances = static_cast<uint32_t>(list.size());
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
-		std::memcpy(Scratch.data(), &prefix, sizeof(Prefix));
-
-		if (!list.empty()) {
-			std::memcpy(Scratch.data() + sizeof(Prefix), list.data(), list.size_bytes());
-		}
-		if (!joints.empty()) {
-			std::memcpy(
-				Scratch.data() + sizeof(Prefix) + list.size_bytes(), joints.data(), joints.size_bytes()
-			);
-		}
 
 		engine::world::ViewHeader header;
 		header.World = slot->State.World;
@@ -149,14 +159,43 @@ namespace client {
 		header.Camera = frame;
 		header.PayloadBytes = static_cast<uint32_t>(bytes);
 
-		return slot->Channel->Publish(header, Scratch);
+		// Written straight into the channel's free slot, and stamped there:
+		// every row gets this world as its source when it names none, and a
+		// skin range past the joints is dropped. Doing it here, while each
+		// batch is in cache, is what lets `Compose` draw a lone view from the
+		// slot without copying it again.
+		const engine::core::Name world = slot->State.World;
+		return slot->Channel->PublishInPlace(header, bytes, [&](std::span<std::byte> out) {
+			std::memcpy(out.data(), &prefix, sizeof(Prefix));
+			auto *rowsOut = reinterpret_cast<engine::scene::DrawInstance *>(out.data() + sizeof(Prefix));
+			engine::parallel::Jobs::For(list.size(), PUBLISH_GRAIN, [&](size_t begin, size_t end) {
+				for (size_t first = begin; first < end; first += STAMP_BATCH) {
+					const size_t count = std::min(STAMP_BATCH, end - first);
+					std::memcpy(
+						rowsOut + first, list.data() + first, count * sizeof(engine::scene::DrawInstance)
+					);
+					for (size_t at = first; at < first + count; at++) {
+						engine::scene::DrawInstance &row = rowsOut[at];
+						if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
+						if (row.SkinCount != 0 &&
+							static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints.size()) {
+							row.SkinFirst = 0;
+							row.SkinCount = 0;
+						}
+					}
+				}
+			});
+			if (!joints.empty()) {
+				std::memcpy(
+					out.data() + sizeof(Prefix) + list.size_bytes(), joints.data(), joints.size_bytes()
+				);
+			}
+		});
 	}
 
 	void Compositor::Compose(float spacing, engine::world::WorldId selected) {
 		ENGINE_PROFILE_CAT("Compositor::Compose", engine::core::ProfileCategory::Render);
 
-		Combined.clear();
-		CombinedJoints.clear();
 		// Composing is a pure function of each channel's rows and the layout
 		// below, so the combined revision folds exactly those inputs.
 		uint64_t revision = engine::scene::MixSignature(1, selected.Index);
@@ -168,6 +207,10 @@ namespace client {
 			ViewCamera = {};
 		}
 
+		// The views that contribute rows this frame, in slot order.
+		Parts.clear();
+		size_t totalInstances = 0;
+		size_t totalJoints = 0;
 		for (size_t index = 0; index < Slots.size(); index++) {
 			Slot &slot = Slots[index];
 
@@ -211,55 +254,66 @@ namespace client {
 				ViewCamera = prefix.Camera;
 			}
 
-			const size_t before = Combined.size();
-			const size_t jointBefore = CombinedJoints.size();
 			revised = revised && prefix.Rows != 0;
 			revision = engine::scene::MixSignature(revision, prefix.Rows);
 			revision = engine::scene::MixSignature(revision, index);
 			revision = engine::scene::MixSignature(revision, slot.State.World.Id());
 			revision = engine::scene::MixSignature(revision, count);
 			revision = engine::scene::MixSignature(revision, jointCount);
-			Combined.resize(before + count);
-			if (count > 0) {
-				std::memcpy(
-					Combined.data() + before,
-					slot.Payload.data() + sizeof(Prefix),
-					count * sizeof(engine::scene::DrawInstance)
-				);
-			}
-			CombinedJoints.resize(jointBefore + jointCount);
-			if (jointCount > 0) {
-				std::memcpy(
-					CombinedJoints.data() + jointBefore,
-					slot.Payload.data() + sizeof(Prefix) + instanceBytes,
-					jointCount * sizeof(engine::core::CFrame)
-				);
-			}
-			for (size_t at = before; at < Combined.size(); at++) {
-				if (!Combined[at].SourceWorld.IsValid()) {
-					Combined[at].SourceWorld = slot.State.World;
+
+			// `Publish` already stamped each row's source world and dropped
+			// skin ranges past its joints, so the slot's rows are drawable as
+			// they stand.
+			const auto *rows =
+				reinterpret_cast<const engine::scene::DrawInstance *>(slot.Payload.data() + sizeof(Prefix));
+			const auto *joints = reinterpret_cast<const engine::core::CFrame *>(
+				slot.Payload.data() + sizeof(Prefix) + instanceBytes
+			);
+			Parts.push_back({index, std::span(rows, count), std::span(joints, jointCount)});
+			totalInstances += count;
+			totalJoints += jointCount;
+		}
+
+		// **One view is drawn from its channel slot**, which the slot keeps
+		// valid until the next `Compose`. Only rows that must move or be
+		// renumbered need a combined copy: a view after the first is shifted
+		// by the spacing, and its skin ranges follow the earlier views' joints.
+		if (Parts.size() == 1 && (Parts[0].Index == 0 || spacing == 0.0f)) {
+			Drawn = Parts[0].Rows;
+			DrawnJoints = Parts[0].Joints;
+		} else {
+			// Sized once, so a steady list neither reallocates nor
+			// value-initialises rows it is about to overwrite.
+			Combined.resize(totalInstances);
+			CombinedJoints.resize(totalJoints);
+			size_t before = 0;
+			size_t jointBefore = 0;
+			for (const Part &part : Parts) {
+				if (!part.Rows.empty()) {
+					std::memcpy(Combined.data() + before, part.Rows.data(), part.Rows.size_bytes());
 				}
-				if (Combined[at].SkinCount != 0) {
-					const uint64_t end =
-						static_cast<uint64_t>(Combined[at].SkinFirst) + Combined[at].SkinCount;
-					if (end > jointCount) {
-						Combined[at].SkinFirst = 0;
-						Combined[at].SkinCount = 0;
-					} else {
-						Combined[at].SkinFirst += static_cast<uint32_t>(jointBefore);
+				if (!part.Joints.empty()) {
+					std::memcpy(
+						CombinedJoints.data() + jointBefore, part.Joints.data(), part.Joints.size_bytes()
+					);
+				}
+				// Placed, because two worlds' coordinates do not mean the same
+				// thing - nothing says they should, and overlaying them would
+				// draw two scenes inside each other and call it one.
+				const float offset =
+					part.Index > 0 && spacing != 0.0f ? spacing * static_cast<float>(part.Index) : 0.0f;
+				if (offset != 0.0f || jointBefore != 0) {
+					for (size_t at = before; at < before + part.Rows.size(); at++) {
+						Combined[at].Frame.Position.X += offset;
+						if (Combined[at].SkinCount != 0)
+							Combined[at].SkinFirst += static_cast<uint32_t>(jointBefore);
 					}
 				}
+				before += part.Rows.size();
+				jointBefore += part.Joints.size();
 			}
-
-			// Placed, because two worlds' coordinates do not mean the same
-			// thing - nothing says they should, and overlaying them would draw
-			// two scenes inside each other and call it one.
-			if (index > 0 && spacing != 0.0f) {
-				const float offset = spacing * static_cast<float>(index);
-				for (size_t at = before; at < Combined.size(); at++) {
-					Combined[at].Frame.Position.X += offset;
-				}
-			}
+			Drawn = Combined;
+			DrawnJoints = CombinedJoints;
 		}
 
 		// Framed so the whole row is visible rather than only the first world.

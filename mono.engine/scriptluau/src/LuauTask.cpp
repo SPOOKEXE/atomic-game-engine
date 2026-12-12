@@ -1,5 +1,7 @@
 #include "LuauBindings.hpp"
 
+#include <engine/core/Log.hpp>
+
 #include <cmath>
 #include <limits>
 #include <lualib.h>
@@ -11,6 +13,25 @@ namespace engine::script {
 		const auto &sources = ContextOf(state).ThreadSources;
 		const auto found = sources.find(state);
 		return found != sources.end() ? found->second : ecs::NULL_ENTITY;
+	}
+
+	std::string ReportFailedThread(lua_State *thread, std::string_view fallback) {
+		LuauContext &context = ContextOf(thread);
+		const char *message = lua_tostring(thread, -1);
+		std::string failure = message != nullptr ? message : std::string(fallback);
+		if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+			failure += "\n";
+			failure += trace;
+		}
+		const ecs::Entity source = ExecutionSource(thread);
+		const bool named = source != ecs::NULL_ENTITY && context.World->Alive(source);
+		ENGINE_ERROR(
+			"script '{}': {}",
+			named ? context.World->InstanceNameOf(source).Text() : std::string_view("?"),
+			failure
+		);
+		context.LoggedFailures.insert(failure);
+		return failure;
 	}
 
 	void TrackLuauThread(lua_State *parent, lua_State *thread) {
@@ -78,15 +99,24 @@ namespace engine::script {
 		return status;
 	}
 
-	void ReapLuauSources(lua_State *state) {
+	void ReapLuauSources(lua_State *state, ecs::Entity stopped) {
 		LuauContext &context = ContextOf(state);
+		const uint64_t identity = context.World->Identity();
+		const uint64_t layout = context.World->LayoutRevision();
+		if (stopped == ecs::NULL_ENTITY && context.ReapedIdentity == identity &&
+			context.ReapedLayout == layout)
+			return;
+		context.ReapedIdentity = identity;
+		context.ReapedLayout = layout;
 		std::vector<CallbackRef> dead;
 		for (const auto &[reference, value] : context.RetainedValues)
-			if (value.Source != ecs::NULL_ENTITY && !context.World->Alive(value.Source))
+			if (value.Source != ecs::NULL_ENTITY &&
+				(value.Source == stopped || !context.World->Alive(value.Source)))
 				dead.push_back(reference);
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);
+			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
 			context.Scopes.DropCallback(reference, true);
 			context.Tasks.Cancel(reference);
@@ -386,14 +416,9 @@ namespace engine::script {
 				return;
 			}
 
-			if (status != LUA_OK && firstError.empty()) {
-				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed task failed";
-
-				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					firstError += "\n";
-					firstError += trace;
-				}
+			if (status != LUA_OK) {
+				std::string failure = ReportFailedThread(thread, "a resumed task failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 
 			ReleaseThread(context, thread, reference);
@@ -411,5 +436,42 @@ namespace engine::script {
 
 	bool ThreadIsScheduled(LuauContext &context, lua_State *thread) {
 		return context.Threads.find(thread) != context.Threads.end();
+	}
+
+	LuauContext::HandlerThread AcquireHandlerThread(lua_State *state, ecs::Entity source) {
+		LuauContext &context = ContextOf(state);
+		LuauContext::HandlerThread handler;
+		if (!context.IdleThreads.empty()) {
+			handler = context.IdleThreads.back();
+			context.IdleThreads.pop_back();
+		} else {
+			handler.Thread = lua_newthread(state);
+			luaL_sandboxthread(handler.Thread);
+			handler.Registry = lua_ref(state, -1);
+			lua_pop(state, 1);
+		}
+		context.ThreadSources.insert_or_assign(handler.Thread, source);
+		return handler;
+	}
+
+	void ReleaseHandlerThread(lua_State *state, LuauContext::HandlerThread handler, int status) {
+		// Enough for handlers that fire signals from inside handlers; past it a
+		// thread is let go rather than kept.
+		constexpr size_t MAXIMUM_IDLE = 16;
+		LuauContext &context = ContextOf(state);
+
+		// A clean finish leaves the thread at its base with only its results
+		// on the stack, which is the state a new thread starts in. A thread a
+		// task queued is still someone's continuation, and a yielded or failed
+		// one is not at its base.
+		const bool reusable = status == LUA_OK && lua_status(handler.Thread) == LUA_OK &&
+							  context.IdleThreads.size() < MAXIMUM_IDLE &&
+							  !ThreadIsScheduled(context, handler.Thread);
+		if (reusable) {
+			lua_settop(handler.Thread, 0);
+			context.IdleThreads.push_back(handler);
+			return;
+		}
+		lua_unref(state, handler.Registry);
 	}
 }

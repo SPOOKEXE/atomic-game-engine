@@ -5,9 +5,11 @@
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/scene/Awake.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/SceneCount.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Enums.hpp>
@@ -38,8 +40,7 @@ namespace studio {
 		// is taller than most windows this editor is opened in - and an imgui
 		// menu that does not fit is clamped rather than scrolled, so the last
 		// entries are simply unreachable. A child with its own scrollbar
-		// behaves the same inside a menu and inside a popup, which is what lets
-		// the three places that offer this share one function.
+		// behaves the same inside a menu and inside a popup.
 		constexpr float EXAMPLE_LIST_WIDTH = 240.0f;
 		constexpr float EXAMPLE_LIST_HEIGHT = 360.0f;
 	}
@@ -80,15 +81,6 @@ namespace studio {
 		ImGui::EndChild();
 	}
 
-	void Editor::DrawExampleSceneMenu() {
-		// Enabled while a scene runs. Stop restores one world from its own
-		// document and cannot reach a scene created after the run began.
-		if (ImGui::BeginMenu("Create World From Demo")) {
-			DrawExampleSceneItems();
-			ImGui::EndMenu();
-		}
-	}
-
 	void Editor::RequestNewWorld() {
 		AskingNewWorld = true;
 		NewWorldError.clear();
@@ -120,7 +112,7 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 
-		if (!ImGui::Begin("Worlds", &ShowWorlds)) {
+		if (!BeginPanel("Worlds", &ShowWorlds)) {
 			ImGui::End();
 			return;
 		}
@@ -620,10 +612,10 @@ namespace studio {
 	}
 
 	size_t Editor::InstanceCountOf(WorldId world) {
-		// **Cached, because the honest version is a scan of every entity in the
-		// world and this panel draws sixty times a second.** A world of a
-		// hundred thousand parts would spend a frame counting them for a number
-		// nobody reads that fast - so it is recounted on a clock, which is the
+		// **Cached, because each count enters the world and walks Studio's
+		// plugin tree, and this panel draws sixty times a second.** That is
+		// work every frame for a number nobody reads that fast - so it is
+		// recounted on a clock, which is the
 		// trade `client::Client` already makes for the debug panels and for the
 		// same reason: a person cannot read a number that changes a thousand
 		// times a second.
@@ -636,23 +628,19 @@ namespace studio {
 			}
 		}
 
-		// **A span, because a periodic full scan is exactly the kind of cost
+		// **A span, because a periodic count is exactly the kind of cost
 		// that hides in a mean.** It runs twice a second rather than every
 		// frame, so it shows up as a spike in a panel that is otherwise flat -
 		// which is unreadable without a name on it.
 		ENGINE_PROFILE("count instances");
 
-		// Instances, not entities: a world holds rows that are not instances -
-		// the camera the client installs, a predicted entity - and counting
-		// those would report a number the explorer does not show. An instance
-		// is a row whose `InstanceClass` names a class, so this walks that one
-		// column rather than looking the class up per entity.
+		// The scene's instances, not every row: Studio's plugin tree and the
+		// viewport cameras follow the editor between worlds, and counting them
+		// would move a scene's number when another scene is opened. The same
+		// function answers `world_list`, so the two never disagree.
 		size_t counted = 0;
 		Universe->Enter(world, [&counted](Store &store) {
-			store.Each<const engine::ecs::InstanceClass>([&](engine::ecs::Entity,
-															 const engine::ecs::InstanceClass &declared) {
-				counted += declared.Class.IsValid() ? 1u : 0u;
-			});
+			counted = engine::scene::CountSceneInstances(store);
 		});
 
 		for (InstanceCount &entry : InstanceCounts) {

@@ -7,15 +7,12 @@
 // is what can be: that each scene builds the *inputs* those passes need, in the
 // world, through the same bindings a game would use.
 
-#include <engine/assets/Texture.hpp>
-#include <engine/core/Bytes.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/effects/Particles.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -24,22 +21,20 @@
 #include <engine/gui/NodeCanvas.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
-#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/EventNarratives.hpp>
@@ -200,6 +195,12 @@ namespace {
 				return child;
 			}
 		}
+		// A scene's own script runs from `ServerScriptService`.
+		if (const Entity scripts = store.FindFirstRoot("ServerScriptService");
+			scripts != engine::ecs::NULL_ENTITY) {
+			if (const Entity child = store.FindFirstChild(scripts, name); child != engine::ecs::NULL_ENTITY)
+				return child;
+		}
 		return store.FindFirstRoot(name);
 	}
 	// The staged assets root, not the test binary's own directory.
@@ -274,42 +275,6 @@ namespace {
 			if (found == engine::ecs::NULL_ENTITY && store.InstanceNameOf(entity) == Name(name)) {
 				found = entity;
 			}
-		});
-		return found;
-	}
-
-	// Loads `scene` as a host that also draws the screen, so the demo's client
-	// script runs and owns the handlers on the player's copy of the interface.
-	std::shared_ptr<engine::script::Runtime>
-	LoadWithClient(Store &store, Scheduler &systems, const char *scene, std::string &error) {
-		std::shared_ptr<engine::script::Runtime> runtime;
-		engine::script::RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfBoth();
-		if (!LoadScene(store, systems, ExamplePath(scene), error, &runtime, &limits)) return nullptr;
-		return runtime;
-	}
-
-	// How many of the local player's viewer-local GUI copies are named `name`.
-	size_t CountPlayerGuiElements(Store &store, const std::string &name) {
-		size_t found = 0;
-		store.Each<const engine::gui::Element>([&](Entity entity, const engine::gui::Element &) {
-			if (store.InstanceNameOf(entity) == Name(name) && engine::gui::IsPlayerGuiCopy(store, entity))
-				found++;
-		});
-		return found;
-	}
-
-	// The local player's viewer-local copy of the GUI element named `name`,
-	// which is what a client script writes and the player's screen draws.
-	Entity PlayerGuiElement(Store &store, const char *name) {
-		const auto *local = store.Resource<engine::scene::LocalPlayer>();
-		if (local == nullptr) return engine::ecs::NULL_ENTITY;
-		const Entity playerGui = store.FindFirstChild(local->Instance, "PlayerGui");
-		Entity found = engine::ecs::NULL_ENTITY;
-		store.EachDescendant(playerGui, [&](Entity entity) {
-			if (found == engine::ecs::NULL_ENTITY && store.InstanceNameOf(entity) == Name(name) &&
-				engine::gui::IsPlayerGuiCopy(store, entity))
-				found = entity;
 		});
 		return found;
 	}
@@ -464,6 +429,32 @@ TEST_CASE("the arena client preview keeps its targets and host guidance", "[exam
 	const Entity fire = store.FindFirstChild(storage, "ArenaFire");
 	REQUIRE(fire != engine::ecs::NULL_ENTITY);
 
+	// Dusk: a sunset sky through dusty Mars air, the first stars, and a lit
+	// torch on every wall top.
+	const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+	CHECK(lighting.EnvironmentState.SkyCompute.Shader == engine::scene::SkyboxComputeShader::Sunset);
+	CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+	CHECK(lighting.EnvironmentState.AirCompute.Shader == engine::scene::AtmosphereProceduralShader::Mars);
+	CHECK(lighting.Stars.Enabled);
+	CHECK(CountOfClass(store, "PointLight") == 16);
+
+	// The preview camera looks down the arena at the three targets.
+	const auto *view = store.Resource<ActiveCamera>();
+	REQUIRE(view != nullptr);
+	CHECK(store.InstanceNameOf(view->Entity) == Name("ArenaPreviewCamera"));
+	const auto *viewAt = store.Get<engine::scene::Transform>(view->Entity);
+	REQUIRE(viewAt != nullptr);
+	for (const char *name : {"TargetCenter", "TargetLeft", "TargetRight"}) {
+		INFO(name);
+		const auto *core = store.Get<engine::scene::Transform>(
+			store.FindFirstChild(store.FindFirstChild(workspace, name), "Core")
+		);
+		REQUIRE(core != nullptr);
+		const engine::core::Vector3 toward = (core->Frame.Position - viewAt->Frame.Position).Unit();
+		CHECK(toward.Dot(viewAt->Frame.LookVector()) > 0.9f);
+	}
+
 	// Re-run the mounted companion as a receiving client without its remote.
 	// Its bounded wait must finish without disabling the script.
 	const auto *local = store.Resource<engine::scene::LocalPlayer>();
@@ -586,802 +577,7 @@ TEST_CASE("the data factory demo rejects invalid capture chunks", "[examples][sc
 	}
 }
 
-TEST_CASE("the animation scene builds rigs around one procedural buffer", "[examples][scene][animation]") {
-	const StagedAssets assets;
-
-	Store store("animation");
-	Scheduler systems;
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("Animation.luau"), error));
-
-	const Entity rig = InScene(store, "AnimatedRig");
-	REQUIRE(rig != engine::ecs::NULL_ENTITY);
-	const auto *skeleton = store.Get<engine::scene::Skeleton>(rig);
-	REQUIRE(skeleton != nullptr);
-	CHECK(skeleton->Rig == Name("examples.SwingRig"));
-	CHECK(skeleton->JointCount == 1);
-
-	const Entity root = store.FindFirstChild(rig, "Root");
-	REQUIRE(root != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::scene::Bone>(root) != nullptr);
-	CHECK(store.CountMatching<engine::scene::Animator>() == 3);
-	CHECK(store.CountMatching<engine::scene::AnimationTrack>() == 3);
-	CHECK(store.CountMatching<engine::scene::AnimationBuffer>() == 1);
-	const Entity clipBuffer = InScene(store, "ProceduralSwing");
-	const auto *baked = store.Get<engine::scene::AnimationBuffer>(clipBuffer);
-	REQUIRE(baked != nullptr);
-	CHECK_FALSE(baked->Data.empty());
-	store.Each<const engine::scene::AnimationClip>([&](Entity, const engine::scene::AnimationClip &clip) {
-		CHECK(clip.Buffer == clipBuffer);
-		CHECK_FALSE(clip.Asset.IsValid());
-	});
-}
-
-TEST_CASE("the shaders scene authors and selects runtime shaders from Luau", "[examples][scene][shaders]") {
-	const StagedAssets assets;
-
-	Store store("shaders");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("Shaders.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	const engine::scene::ShaderText surface = engine::scene::ShaderTextOf(store, Name("ExampleSurface"));
-	const engine::scene::ShaderText post = engine::scene::ShaderTextOf(store, Name("ExamplePost"));
-	REQUIRE(surface.Found);
-	REQUIRE(post.Found);
-	CHECK(surface.Code.find("surfaceMap") != std::string::npos);
-	CHECK(post.Code.find("colourImage") != std::string::npos);
-	CHECK(surface.Revision > 0);
-	CHECK(post.Revision > 0);
-
-	const Entity mesh = InScene(store, "ShaderMesh");
-	const Entity meshMaterial = store.FindFirstChild(mesh, "ShaderMaterial");
-	REQUIRE(meshMaterial != engine::ecs::NULL_ENTITY);
-	const auto *meshSelection = store.Get<engine::scene::MaterialRef>(meshMaterial);
-	REQUIRE(meshSelection != nullptr);
-	CHECK(meshSelection->Shader == Name("ExampleSurface"));
-
-	const Entity pane = InScene(store, "ShaderSurface");
-	const Entity paneMaterial = store.FindFirstChild(pane, "SurfaceMaterial");
-	const Entity surfaceCamera = store.FindFirstChild(pane, "ShaderSurfaceCamera");
-	REQUIRE(paneMaterial != engine::ecs::NULL_ENTITY);
-	REQUIRE(surfaceCamera != engine::ecs::NULL_ENTITY);
-	const auto *surfaceSelection = store.Get<engine::scene::MaterialRef>(paneMaterial);
-	REQUIRE(surfaceSelection != nullptr);
-	CHECK(surfaceSelection->Shader == Name("ExampleSurface"));
-	CHECK(store.Get<SurfaceCamera>(surfaceCamera) != nullptr);
-
-	CHECK(engine::scene::PostProcessShaderOf(store) == Name("ExamplePost"));
-	const ActiveCamera *active = store.Resource<ActiveCamera>();
-	REQUIRE(active != nullptr);
-	CHECK(active->Entity == InScene(store, "ShaderCamera"));
-	const auto starter = store.FindFirstRoot("StarterPlayer");
-	const auto scripts = store.FindFirstChild(starter, "StarterPlayerScripts");
-	const auto templateCamera = store.FindFirstChild(scripts, "DemoCamera");
-	REQUIRE(templateCamera != engine::ecs::NULL_ENTITY);
-	const auto source = engine::script::ActiveSourceOf(store, templateCamera);
-	CHECK(source == Name("examples/scripts/client/DemoCameras/Shaders.client.luau"));
-
-	const Entity oldCamera = active->Entity;
-	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Shaders.luau"), error));
-	CHECK_FALSE(store.Alive(oldCamera));
-	active = store.Resource<ActiveCamera>();
-	REQUIRE(active != nullptr);
-	CHECK(store.Alive(active->Entity));
-	CHECK(active->Entity != oldCamera);
-	size_t viewerCount = 0;
-	store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {
-		if (store.ClassOf(entity) == engine::scene::CameraClass()) ++viewerCount;
-	});
-	CHECK(viewerCount == 1);
-}
-
-TEST_CASE("the mirrors scene builds what the render passes need", "[examples][scene]") {
-	const StagedAssets assets;
-
-	Store store("mirrors");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("Mirrors-1-world.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// The four walls, and the face each one points at the origin. **Stated here
-	// as a table rather than checked one wall at a time**, because the thing
-	// worth pinning is that all six `NormalId` axes resolve the same way: the
-	// walls are unrotated, so a face is the inward normal directly, and a
-	// regression that swapped `Left` and `Right` would leave a scene that still
-	// loads and reflects the outside of the room.
-	struct Wall {
-		const char *Name;
-		engine::scene::NormalId Face;
-	};
-	const Wall walls[] = {
-		{"MirrorNorth", engine::scene::NormalId::Back},
-		{"MirrorEast", engine::scene::NormalId::Left},
-		{"MirrorWest", engine::scene::NormalId::Right},
-		{"MirrorSouth", engine::scene::NormalId::Front},
-	};
-
-	Entity north = engine::ecs::NULL_ENTITY;
-	Entity lowest = engine::ecs::NULL_ENTITY;
-
-	for (const Wall &wall : walls) {
-		INFO(wall.Name);
-
-		const Entity pane = InScene(store, wall.Name);
-		REQUIRE(pane != engine::ecs::NULL_ENTITY);
-
-		// The surface camera **parented to the pane** rather than standing
-		// beside it in the workspace. That is the arrangement `SurfaceCamera` is
-		// for: the camera is placed off a face of its parent, so it is a child
-		// of the thing it reflects.
-		const Entity reflection = store.FindFirstChild(pane, "Reflection");
-		REQUIRE(reflection != engine::ecs::NULL_ENTITY);
-
-		const auto *surface = store.Get<SurfaceCamera>(reflection);
-		REQUIRE(surface != nullptr);
-		CHECK(surface->Face == wall.Face);
-
-		// **Wide rather than square, and all four the same** - because all four
-		// walls are the same shape, not because they share a target. Each index
-		// owns its own pair since v0.8.
-		CHECK(surface->Width == 2048);
-		CHECK(surface->Height == 512);
-
-		// **The pane is told what it shows by the aiming pass, not by the
-		// script.** Before it runs there is nothing to sample, which is why this
-		// asserts either side of the call rather than only after: a scene that
-		// arrived with `Surface` already set would pass the later check while
-		// proving nothing about the mechanism.
-		CHECK(store.Get<Visual>(pane)->Surface == -1);
-
-		if (lowest == engine::ecs::NULL_ENTITY || reflection.Id < lowest.Id) {
-			lowest = reflection;
-		}
-		if (std::string_view(wall.Name) == "MirrorNorth") {
-			north = reflection;
-		}
-	}
-
-	CHECK(lowest == north);
-
-	REQUIRE(engine::scene::AimSurfaceCameras(store) == 4);
-
-	bool seen[engine::scene::MAX_SURFACES] = {};
-	for (const Wall &wall : walls) {
-		INFO(wall.Name);
-
-		const Entity pane = InScene(store, wall.Name);
-		const Entity reflection = store.FindFirstChild(pane, "Reflection");
-		REQUIRE(reflection != engine::ecs::NULL_ENTITY);
-
-		const int16_t index = store.Get<SurfaceCamera>(reflection)->Surface;
-		REQUIRE(index >= 0);
-		REQUIRE(static_cast<size_t>(index) < engine::scene::MAX_SURFACES);
-
-		CHECK(store.Get<Visual>(pane)->Surface == index);
-
-		CHECK_FALSE(seen[index]);
-		seen[index] = true;
-	}
-
-	const auto *active = store.Resource<ActiveCamera>();
-	REQUIRE(active != nullptr);
-	CHECK(active->Entity == InScene(store, "Viewer"));
-	CHECK(active->Entity != north);
-
-	CHECK(InScene(store, "Baseplate") != engine::ecs::NULL_ENTITY);
-	CHECK(CountNamed(store, "Caster") == 24);
-
-	constexpr float FURTHEST = 13.0f;
-	size_t counted = 0;
-	store.Each<const engine::scene::Transform, const Visual>(
-		[&](Entity entity, const engine::scene::Transform &placement, const Visual &) {
-			if (store.InstanceNameOf(entity) != Name("Caster")) {
-				return;
-			}
-			counted++;
-			CHECK(std::abs(placement.Frame.Position.X) <= FURTHEST);
-			CHECK(std::abs(placement.Frame.Position.Z) <= FURTHEST);
-		}
-	);
-	CHECK(counted == 24);
-}
-
-TEST_CASE("the reflected camera is the eye mirrored through the plane", "[examples][scene]") {
-	const StagedAssets assets;
-
-	Store store("mirrors");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Mirrors-1-world.luau"), error));
-
-	REQUIRE(engine::scene::AimSurfaceCameras(store) == 4);
-
-	const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
-	REQUIRE(viewer != nullptr);
-
-	SECTION("the north wall, mirroring Z") {
-		const Entity pane_ = InScene(store, "MirrorNorth");
-		const auto *pane = store.Get<engine::scene::Transform>(pane_);
-		const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
-		const auto *reflected =
-			store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
-		REQUIRE(pane != nullptr);
-		REQUIRE(bounds != nullptr);
-		REQUIRE(reflected != nullptr);
-
-		const float plane = pane->Frame.Position.Z + bounds->HalfExtent.Z;
-
-		CHECK(reflected->Frame.Position.Z == Approx(2.0f * plane - viewer->Frame.Position.Z));
-
-		// And the two axes the plane does not mirror are unchanged.
-		CHECK(reflected->Frame.Position.X == Approx(viewer->Frame.Position.X));
-		CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
-	}
-
-	SECTION("the east wall, mirroring X") {
-		const Entity pane_ = InScene(store, "MirrorEast");
-		const auto *pane = store.Get<engine::scene::Transform>(pane_);
-		const auto *bounds = store.Get<engine::scene::Bounds>(pane_);
-		const auto *reflected =
-			store.Get<engine::scene::Transform>(store.FindFirstChild(pane_, "Reflection"));
-		REQUIRE(pane != nullptr);
-		REQUIRE(bounds != nullptr);
-		REQUIRE(reflected != nullptr);
-
-		const float plane = pane->Frame.Position.X - bounds->HalfExtent.X;
-
-		CHECK(reflected->Frame.Position.X == Approx(2.0f * plane - viewer->Frame.Position.X));
-		CHECK(reflected->Frame.Position.Y == Approx(viewer->Frame.Position.Y));
-		CHECK(reflected->Frame.Position.Z == Approx(viewer->Frame.Position.Z));
-	}
-}
-
-TEST_CASE("every portal shows the room it names", "[examples][scene]") {
-	// **The one thing about a portal a headless test can decide, and it is the
-	// thing that was wrong.** Where the camera stands is `scene`'s to assert and
-	// `scene/tests/cameras/SurfaceCameras.cpp` does; what a *scene* gets wrong is which
-	// part it points a hole at, and the failure is silent: `Face` is resolved on
-	// the destination as well, so naming a wall whose matching face points out of
-	// its room places a camera, fits a frustum, renders - and shows the empty
-	// space behind that wall. Every assertion this suite had before would have
-	// passed on it, and it did.
-	//
-	// The invariant that catches it needs no arithmetic from the scene: **the
-	// half-space the oblique clip keeps has to contain the middle of the room the
-	// hole leads to.** A hole aimed outward keeps the half-space on the other
-	// side, so the room it names is behind the camera's clip plane and the sign
-	// flips.
-	//
-	// This scene makes that easy to get wrong in a second way, which is why the
-	// case ends with a body rather than a camera: its two panes are
-	// perpendicular, so the destination carries a quarter turn, and a turn is
-	// the one part of a pairing that can be right for the picture and backwards
-	// for the walk.
-	const StagedAssets assets;
-
-	Store store("portals");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("Portals-1-world.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// The middles of the two rooms the pair joins. The third - the library -
-	// has no hole in it, because an ordinary doorway is what the walk uses to
-	// get there and that is the contrast the scene is built on.
-	const engine::core::Vector3 HALL{-20.0f, 7.5f, -20.0f};
-	const engine::core::Vector3 GARDEN{20.0f, 7.5f, 20.0f};
-
-	struct Hole {
-		const char *Pane;
-		const char *Destination;
-
-		// The middle of the room this hole leads to, and whether the scene's own
-		// viewer stands on the side of the pane that shows it.
-		//
-		// **Only one of a pair can be checked from one eye**, and that is a fact
-		// about holes rather than a gap in the test: the two panes are in two
-		// rooms, the surface pass places each from whichever side the viewer is
-		// on, and a pane seen from behind keeps the other half-space. The scene
-		// opens outside the west wall, which is in front of the hall's pane and
-		// behind the garden's.
-		engine::core::Vector3 Room;
-		bool Facing;
-	};
-	const Hole holes[] = {
-		{"HallSouth", "GardenWest", GARDEN, true},
-		{"GardenWest", "HallSouth", HALL, false},
-	};
-
-	// Found by component rather than by name, so renaming a portal in the scene
-	// is not a test failure - what it leads to is.
-	const auto portalOn = [&store](Entity pane) {
-		Entity found = engine::ecs::NULL_ENTITY;
-		store.EachChild(pane, [&](Entity child) {
-			if (found == engine::ecs::NULL_ENTITY && store.Get<engine::scene::Portal>(child) != nullptr) {
-				found = child;
-			}
-		});
-		return found;
-	};
-
-	for (const Hole &hole : holes) {
-		INFO(hole.Pane);
-
-		const Entity pane = InScene(store, hole.Pane);
-		REQUIRE(pane != engine::ecs::NULL_ENTITY);
-
-		const Entity portal = portalOn(pane);
-		REQUIRE(portal != engine::ecs::NULL_ENTITY);
-
-		// **A `Portal` is a `SurfaceCamera`**, which is what makes it cost the
-		// mirror's path and nothing more.
-		CHECK(store.Get<SurfaceCamera>(portal) != nullptr);
-		CHECK(store.Get<engine::scene::Portal>(portal)->Destination == InScene(store, hole.Destination));
-	}
-
-	REQUIRE(engine::scene::AimSurfaceCameras(store) == 2);
-
-	const auto *viewer = store.Get<engine::scene::Transform>(InScene(store, "Viewer"));
-	REQUIRE(viewer != nullptr);
-
-	bool seen[engine::scene::MAX_SURFACES] = {};
-
-	for (const Hole &hole : holes) {
-		INFO(hole.Pane);
-
-		const Entity pane = InScene(store, hole.Pane);
-		const Entity portal = portalOn(pane);
-
-		// A target each, as `MAX_SURFACES` allows sixteen of.
-		const int16_t index = store.Get<SurfaceCamera>(portal)->Surface;
-		REQUIRE(index >= 0);
-		REQUIRE(static_cast<size_t>(index) < engine::scene::MAX_SURFACES);
-		CHECK(store.Get<Visual>(pane)->Surface == index);
-		CHECK_FALSE(seen[index]);
-		seen[index] = true;
-
-		const auto *lens = store.Get<engine::scene::SurfaceLens>(portal);
-		REQUIRE(lens != nullptr);
-
-		// **The oblique clip is doing work, which a mirror's cannot show.** A
-		// portal's destination sits in a wall, so the plane is what stops the far
-		// side of that wall drawing over the whole hole.
-		REQUIRE(lens->ClipNormal.Magnitude() > 0.5f);
-
-		if (!hole.Facing) {
-			// Aimed from an eye behind this pane. Nothing about the half-space it
-			// keeps is meaningful, so it is only here to be counted.
-			continue;
-		}
-
-		// The room the hole leads to is in front of the clip plane.
-		const float room = lens->ClipNormal.Dot(hole.Room) - lens->ClipDistance;
-		INFO("clip half-space at the far room's middle: " << room);
-		CHECK(room > 0.0f);
-
-		const auto &placed = store.Get<engine::scene::Transform>(portal)->Frame;
-
-		// And the camera is outside that room looking into it, rather than
-		// standing in it looking out - the other half of the same mistake.
-		CHECK(lens->ClipNormal.Dot(placed.Position) - lens->ClipDistance < 0.0f);
-		CHECK(placed.LookVector().Dot(lens->ClipNormal) > 0.9f);
-
-		// **Rigid, which is what separates a portal from a badly scaled one.**
-		// The map is a rotation and a translation, so the camera stands as far
-		// from the destination's face as the eye does from the source's - and
-		// that is measured here rather than assumed, because a scale slipped into
-		// the matrix would leave every other check in this case passing.
-		const auto *source = store.Get<engine::scene::Transform>(pane);
-		const auto *bounds = store.Get<engine::scene::Bounds>(pane);
-		REQUIRE(source != nullptr);
-		REQUIRE(bounds != nullptr);
-
-		// **Rotated into the world, because one pane in this scene is turned.**
-		// The hall's south wall carries the quarter turn that makes the corner,
-		// so `NormalOf(Face)` is the axis in the *part's* frame and only the
-		// reach is measurable there - a test that treated the local normal as the
-		// world one would measure the wrong gap on exactly the pane the scene
-		// exists to demonstrate.
-		const engine::core::Vector3 local = engine::scene::NormalOf(store.Get<SurfaceCamera>(portal)->Face);
-		const engine::core::Vector3 normal = source->Frame.VectorToWorldSpace(local).Unit();
-		const engine::core::Vector3 reach{
-			std::abs(local.X) * bounds->HalfExtent.X,
-			std::abs(local.Y) * bounds->HalfExtent.Y,
-			std::abs(local.Z) * bounds->HalfExtent.Z,
-		};
-
-		const float eyeToFace =
-			std::abs((viewer->Frame.Position - source->Frame.Position).Dot(normal)) - reach.Magnitude();
-		const float cameraToFarFace = std::abs(lens->ClipNormal.Dot(placed.Position) - lens->ClipDistance);
-		CHECK(cameraToFarFace == Approx(eyeToFace).margin(1e-2f));
-	}
-
-	// Motion on the far side of every hole, six per room. A still portal is
-	// indistinguishable from a painted mural.
-	CHECK(CountNamed(store, "Drifter") == 18);
-
-	// The authored camera crosses through the engine too. This used to be a
-	// hand-written jump in the scene, which left a broken camera traversal path
-	// looking correct. A Camera prototype carries the tick-start frame and a
-	// free controller marks it as an independently moving eye.
-	const Entity sceneCamera = InScene(store, "Viewer");
-	REQUIRE(sceneCamera != engine::ecs::NULL_ENTITY);
-	REQUIRE(store.Get<engine::scene::PreviousTransform>(sceneCamera) != nullptr);
-	store.SetResource(engine::scene::CameraController{});
-	store.Set<engine::scene::PreviousTransform>(
-		sceneCamera,
-		engine::scene::PreviousTransform{engine::core::CFrame(engine::core::Vector3{3.0f, 6.0f, 20.0f})}
-	);
-	store.Set<engine::scene::Transform>(
-		sceneCamera, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{0.0f, 6.0f, 20.0f})}
-	);
-	REQUIRE(engine::scene::CrossPortals(store) >= 1);
-	const engine::core::Vector3 cameraLanded =
-		store.Get<engine::scene::Transform>(sceneCamera)->Frame.Position;
-	CHECK(cameraLanded.X == Approx(-20.0f).margin(1e-3f));
-	CHECK(cameraLanded.Y == Approx(6.0f).margin(1e-3f));
-	CHECK(cameraLanded.Z == Approx(-0.25f).margin(1e-3f));
-
-	const Entity demoCharacter = InScene(store, "PortalWalker");
-	REQUIRE(demoCharacter != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "HumanoidRootPart") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "Humanoid") != engine::ecs::NULL_ENTITY);
-
-	// **And the walk closes, which is the claim the pictures cannot make.**
-	// `scene/tests/cameras/SurfaceCameras.cpp` proves `CrossPortals` maps a body through
-	// the same matrix as the camera; what is scene-specific - and what a pair of
-	// perpendicular panes can get backwards while every image still looks right
-	// - is *which way round* the two ends are glued. Walk west out of the garden
-	// and the hall has to arrive ahead of you, not behind or beside you.
-	//
-	// It also pins the route the camera and demo character now cross through:
-	// neither has a hand-written jump that can conceal this arithmetic.
-	const Entity walker = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Walker");
-
-	// A camera follows the same body. West starts at a local yaw of a quarter
-	// turn; crossing the corner must carry its reference axes north so the next
-	// forward input still follows the route.
-	engine::scene::CameraController watching;
-	store.Set(sceneCamera, engine::scene::CameraSubject{.Target = walker, .Automatic = false});
-	watching.Angles = engine::core::Vector2{0.0f, std::numbers::pi_v<float> / 2.0f};
-	store.SetResource(watching);
-	CHECK_FALSE(engine::scene::FollowPortalTransit(store));
-
-	store.Set<engine::scene::Transform>(
-		walker, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{0.0f, 6.0f, 20.0f})}
-	);
-	store.Set<engine::scene::PreviousTransform>(
-		walker,
-		engine::scene::PreviousTransform{engine::core::CFrame(engine::core::Vector3{3.0f, 6.0f, 20.0f})}
-	);
-	// **Tumbling as well as walking, and about `X` rather than `Y`.** The pair in
-	// this building turns a corner, which is a yaw - so a body spinning about the
-	// world's up comes out spinning about it whatever the pass does, and the case
-	// proves nothing. End over end is the axis the corner actually moves.
-	store.Set<engine::scene::Motion>(
-		walker,
-		engine::scene::Motion{
-			engine::core::Vector3{-16.0f, 0.0f, 0.0f}, engine::core::Vector3{3.0f, 0.0f, 0.0f}
-		}
-	);
-
-	REQUIRE(engine::scene::CrossPortals(store) == 1);
-
-	// **As far past the hall's face as it went past the garden's**, at the
-	// height it left at, and at the middle of the wall because that is where it
-	// crossed. The panes are a quarter of a metre thick, so a body that stepped
-	// to the middle of one steps out an eighth past the other - the thinness is
-	// the scene's, and it is what stops "inside the pane" being somewhere a
-	// character can stand.
-	//
-	// **And exactly there, because `scene`'s `LANDING_CLEARANCE` is a floor
-	// rather than an offset.** A crosser whose step already ended clear of the
-	// plane gets nothing added - adding it unconditionally moved a body a little
-	// on every crossing, so walking through a hole and back landed you beside
-	// where you started.
-	const engine::core::Vector3 landed = store.Get<engine::scene::Transform>(walker)->Frame.Position;
-	CHECK(landed.X == Approx(-20.0f).margin(1e-3f));
-	CHECK(landed.Y == Approx(6.0f).margin(1e-3f));
-	CHECK(landed.Z == Approx(-0.25f).margin(1e-3f));
-
-	// **Turned with it, at the speed it had.** West became north, which is the
-	// quarter turn the building is missing. A pair glued the other way round
-	// sends this one south, back into the wall it came out of.
-	const engine::core::Vector3 speed = store.Get<engine::scene::Motion>(walker)->Linear;
-	CHECK(speed.X == Approx(0.0f).margin(1e-3f));
-	CHECK(speed.Z == Approx(-16.0f).margin(1e-3f));
-
-	// **And the tumble turned with it too, which went four versions unmapped.**
-	// The corner that sends the walk from west to north sends the spin from `X`
-	// to `Z`; a pass that maps `Linear` alone leaves this one end over end about
-	// an axis the hall has no reason to name, and what that looks like is a
-	// thrown crate that starts wobbling the moment it comes out of a doorway.
-	// **At the same rate**, because a spin is not a length and this pair is
-	// rigid anyway.
-	const engine::core::Vector3 spin = store.Get<engine::scene::Motion>(walker)->Angular;
-	CHECK(spin.X == Approx(0.0f).margin(1e-3f));
-	CHECK(spin.Y == Approx(0.0f).margin(1e-3f));
-	CHECK(std::abs(spin.Z) == Approx(3.0f).margin(1e-3f));
-
-	// **And the eye turns with it - on the machine the eye is on.** The
-	// crossing writes `scene::PortalTransit` on the body rather than reaching
-	// for a camera, because the host that moves a character and the host that
-	// draws for its player are two different worlds the moment a server is
-	// involved. `FollowPortalTransit` is the other end, and running it here is
-	// what a client's camera pass does every frame.
-	CHECK(store.Get<engine::scene::PortalTransit>(walker)->Serial == 1u);
-	CHECK(engine::scene::FollowPortalTransit(store));
-
-	// The carried basis faces north while retaining the user's local orbit angle.
-	CHECK(engine::scene::CameraHeading(*store.Resource<engine::scene::CameraController>()).Z < -0.999f);
-
-	// **Once, however many times it is asked.** A camera that turned again on
-	// the next frame would spin a quarter turn per frame for ever.
-	CHECK_FALSE(engine::scene::FollowPortalTransit(store));
-	CHECK(engine::scene::CameraHeading(*store.Resource<engine::scene::CameraController>()).Z < -0.999f);
-}
-
-TEST_CASE("the hallway camera and character enter its long tunnel", "[examples][scene]") {
-	const StagedAssets assets;
-
-	Store store("hallway");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("Hallway.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	const Entity camera = InScene(store, "Viewer");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	REQUIRE(store.Get<engine::scene::PreviousTransform>(camera) != nullptr);
-	store.SetResource(engine::scene::CameraController{});
-
-	// Cross the north mouth of the long corridor. The short corridor is at
-	// x=20 and only four metres long, so landing inside it distinguishes portal
-	// traversal from merely moving through the source pane.
-	store.Set<engine::scene::PreviousTransform>(
-		camera,
-		engine::scene::PreviousTransform{engine::core::CFrame(engine::core::Vector3{-20.0f, 4.0f, 16.5f})}
-	);
-	store.Set<engine::scene::Transform>(
-		camera, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{-20.0f, 4.0f, 15.5f})}
-	);
-	REQUIRE(engine::scene::CrossPortals(store) >= 1);
-
-	const engine::core::CFrame &arrived = store.Get<engine::scene::Transform>(camera)->Frame;
-	const engine::core::Vector3 landed = arrived.Position;
-	CHECK(landed.X == Approx(20.0f).margin(1e-3f));
-	CHECK(landed.Y == Approx(4.0f).margin(1e-3f));
-	CHECK(landed.Z < 2.0f);
-	CHECK(landed.Z > -2.0f);
-	CHECK(arrived.LookVector().X == Approx(0.0f).margin(1e-3f));
-	CHECK(arrived.LookVector().Z < -0.9f);
-
-	const Entity demoCharacter = InScene(store, "HallwayWalker");
-	REQUIRE(demoCharacter != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "HumanoidRootPart") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "Humanoid") != engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("the tunnels scene is shorter and longer inside than out", "[examples][scene]") {
-	// **The claim this scene makes is a pair of lengths, so the lengths are what
-	// is asserted.** Every other portal example can be checked by asking whether
-	// a hole renders; this one is only interesting if walking through a
-	// thirty-two stud building takes four studs and walking through a four stud
-	// one takes twenty-eight. Both are `CrossPortals` arithmetic against panes
-	// the script placed, which is exactly what a wrongly aimed pane breaks.
-	//
-	// It is also the one arrangement the other portal scenes do not have: panes
-	// part-way *down* a corridor rather than filling a doorway, two of them back
-	// to back a stud apart, and a long interior isolated from both visible
-	// shells.
-	const StagedAssets assets;
-
-	Store store("tunnels");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("Tunnels.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	const auto zOf = [&store](const char *name) {
-		const Entity found = InScene(store, name);
-		REQUIRE(found != engine::ecs::NULL_ENTITY);
-		return store.Get<engine::scene::Transform>(found)->Frame.Position.Z;
-	};
-
-	// The two shells, end to end. These are what an eye on the plain measures.
-	CHECK(store.Get<engine::scene::Bounds>(InScene(store, "LongFloor"))->HalfExtent.Z == Approx(16.0f));
-	CHECK(store.Get<engine::scene::Bounds>(InScene(store, "ShortFloor"))->HalfExtent.Z == Approx(2.0f));
-
-	const auto lampRange = [&store](const char *name) {
-		const Entity fitting = InScene(store, name);
-		const Entity bulb = store.FindFirstChild(fitting, "Bulb");
-		REQUIRE(bulb != engine::ecs::NULL_ENTITY);
-		const auto *light = store.Get<engine::scene::Light>(bulb);
-		REQUIRE(light != nullptr);
-		return light->Range;
-	};
-
-	// Each lamp reaches its one-stud stub, while the pair cannot span the solid
-	// skip between them.
-	const float northRange = lampRange("LongNorthLamp");
-	const float southRange = lampRange("LongSouthLamp");
-	CHECK(northRange > zOf("LongNorthLamp") - zOf("LongSkipNorth"));
-	CHECK(southRange > zOf("LongSkipSouth") - zOf("LongSouthLamp"));
-	CHECK(northRange + southRange < zOf("LongNorthLamp") - zOf("LongSouthLamp"));
-
-	// And the panes, which are what a body measures. The west tunnel's walk is
-	// its two stubs; the east tunnel's is its two studs plus its isolated
-	// interior.
-	const float westWalk = (16.0f - zOf("LongSkipNorth")) * 2.0f;
-	const float eastWalk = (2.0f - zOf("ShortNorth")) * 2.0f + zOf("ShortInteriorNorth") * 2.0f;
-
-	INFO("west walk " << westWalk << ", east walk " << eastWalk);
-	CHECK(westWalk == Approx(4.0f));
-	CHECK(eastWalk == Approx(28.0f));
-
-	// Something moving in each, because a still portal is indistinguishable from
-	// a painted mural - and because the timing of a crossing is the half of the
-	// illusion a screenshot cannot carry.
-	CHECK(CountNamed(store, "LongDrifter") == 1);
-	CHECK(CountNamed(store, "ShortDrifter") == 1);
-
-	// **Three pairs, six holes, each naming the other back.** A pane whose
-	// partner did not name it is a mirror, and a mirror in either of these
-	// tunnels is a wall across the walk.
-	//
-	// Checked by component rather than by aiming, because aiming needs an eye
-	// and this scene deliberately has no camera in it.
-	const auto portalOn = [&store](const char *name) {
-		const Entity pane = InScene(store, name);
-		REQUIRE(pane != engine::ecs::NULL_ENTITY);
-
-		Entity found = engine::ecs::NULL_ENTITY;
-		store.EachChild(pane, [&](Entity child) {
-			if (found == engine::ecs::NULL_ENTITY && store.Get<engine::scene::Portal>(child) != nullptr) {
-				found = child;
-			}
-		});
-		REQUIRE(found != engine::ecs::NULL_ENTITY);
-		return store.Get<engine::scene::Portal>(found)->Destination;
-	};
-
-	const char *const pairs[][2] = {
-		{"LongSkipNorth", "LongSkipSouth"},
-		{"ShortNorth", "ShortInteriorNorth"},
-		{"ShortSouth", "ShortInteriorSouth"},
-	};
-
-	for (const auto &pair : pairs) {
-		INFO(pair[0] << " <-> " << pair[1]);
-		CHECK(portalOn(pair[0]) == InScene(store, pair[1]));
-		CHECK(portalOn(pair[1]) == InScene(store, pair[0]));
-	}
-
-	// A body walking one step, put down where the step ended.
-	//
-	// **The seam is the pane's *face*, not its middle** - `GatherSeams` pushes
-	// the centre out by the reach along the normal - so a pane a quarter thick
-	// standing at `z` has its plane an eighth beyond that. Each step below ends
-	// five eighths past its plane and therefore lands five eighths past the far
-	// one: `LANDING_CLEARANCE` is a floor rather than an offset, and a step that
-	// already cleared it gets nothing added.
-	//
-	// Every walk is on the tunnel's centre line, so the half-turn in the map has
-	// no transverse offset to flip and the landing is a pure translation.
-	const Entity walker = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Walker");
-
-	const auto step = [&store, walker](engine::core::Vector3 from, engine::core::Vector3 to) {
-		store.Set<engine::scene::PreviousTransform>(
-			walker, engine::scene::PreviousTransform{engine::core::CFrame(from)}
-		);
-		store.Set<engine::scene::Transform>(walker, engine::scene::Transform{engine::core::CFrame(to)});
-		store.Set<engine::scene::Motion>(
-			walker, engine::scene::Motion{to - from, engine::core::Vector3::Zero}
-		);
-
-		REQUIRE(engine::scene::CrossPortals(store) == 1);
-		return store.Get<engine::scene::Transform>(walker)->Frame.Position;
-	};
-
-	// **Long outside, short inside.** Two studs into a thirty-two stud building
-	// and the walk is already at the far end's last two studs.
-	const engine::core::Vector3 skipped = step({-20.0f, 4.0f, 14.5f}, {-20.0f, 4.0f, 13.5f});
-	CHECK(skipped.X == Approx(-20.0f).margin(1e-3f));
-	CHECK(skipped.Y == Approx(4.0f).margin(1e-3f));
-	CHECK(skipped.Z == Approx(-14.75f).margin(1e-3f));
-
-	// **Short outside, long inside, and it lands in its own subspace.** One stud
-	// into a four stud box arrives in twenty-six studs of isolated corridor.
-	const engine::core::Vector3 entered = step({20.0f, 4.0f, 1.5f}, {20.0f, 4.0f, 0.5f});
-	CHECK(entered.X == Approx(54.0f).margin(1e-3f));
-	CHECK(entered.Y == Approx(4.0f).margin(1e-3f));
-	CHECK(entered.Z == Approx(12.25f).margin(1e-3f));
-
-	// And out the far end of the box it never left.
-	const engine::core::Vector3 left = step({54.0f, 4.0f, -12.5f}, {54.0f, 4.0f, -13.5f});
-	CHECK(left.X == Approx(20.0f).margin(1e-3f));
-	CHECK(left.Y == Approx(4.0f).margin(1e-3f));
-	CHECK(left.Z == Approx(-1.75f).margin(1e-3f));
-
-	// The long tunnel no longer lends physical space to the short one.
-	CHECK(InScene(store, "MiddleNorth") == engine::ecs::NULL_ENTITY);
-	CHECK(InScene(store, "MiddleSouth") == engine::ecs::NULL_ENTITY);
-	const Entity interiorFloor = InScene(store, "ShortInteriorFloor");
-	const Entity interiorCeiling = InScene(store, "ShortInteriorCeiling");
-	const Entity interiorPane = InScene(store, "ShortInteriorNorth");
-	REQUIRE(interiorFloor != engine::ecs::NULL_ENTITY);
-	REQUIRE(interiorCeiling != engine::ecs::NULL_ENTITY);
-	REQUIRE(interiorPane != engine::ecs::NULL_ENTITY);
-	const auto *floorPlacement = store.Get<engine::scene::Transform>(interiorFloor);
-	const auto *floorBounds = store.Get<engine::scene::Bounds>(interiorFloor);
-	const auto *ceilingPlacement = store.Get<engine::scene::Transform>(interiorCeiling);
-	const auto *ceilingBounds = store.Get<engine::scene::Bounds>(interiorCeiling);
-	const auto *panePlacement = store.Get<engine::scene::Transform>(interiorPane);
-	const auto *paneBounds = store.Get<engine::scene::Bounds>(interiorPane);
-	REQUIRE(floorPlacement != nullptr);
-	REQUIRE(floorBounds != nullptr);
-	REQUIRE(ceilingPlacement != nullptr);
-	REQUIRE(ceilingBounds != nullptr);
-	REQUIRE(panePlacement != nullptr);
-	REQUIRE(paneBounds != nullptr);
-	// **The pane fills the cross-section exactly**, which is the whole reason
-	// the tunnel is built as a shell rather than as a box with its ends taken
-	// off - see the scene's own note.
-	//
-	// **Measured against the floor and the ceiling rather than against 0 and
-	// 8.** The shell stands `INSIDE` above the plain outside it so that its
-	// floor is not coplanar with a baseplate, and heights pinned to absolutes
-	// would call that lift a regression while a crack along the bottom of every
-	// pane - the exact fault the shell exists to avoid - still passed.
-	const float floorTop = floorPlacement->Frame.Position.Y + floorBounds->HalfExtent.Y;
-	const float ceilingBottom = ceilingPlacement->Frame.Position.Y - ceilingBounds->HalfExtent.Y;
-	CHECK(panePlacement->Frame.Position.Y - paneBounds->HalfExtent.Y == Approx(floorTop).margin(1.0e-4f));
-	CHECK(
-		panePlacement->Frame.Position.Y + paneBounds->HalfExtent.Y == Approx(ceilingBottom).margin(1.0e-4f)
-	);
-	CHECK(ceilingBottom - floorTop == Approx(8.0f).margin(1.0e-4f));
-
-	// And the shell stands clear of the plain it is set into, or those two are
-	// the coplanar pair instead of the plain and a baseplate.
-	const Entity plain = InScene(store, "Ground");
-	REQUIRE(plain != engine::ecs::NULL_ENTITY);
-	const auto *plainPlacement = store.Get<engine::scene::Transform>(plain);
-	const auto *plainBounds = store.Get<engine::scene::Bounds>(plain);
-	REQUIRE(plainPlacement != nullptr);
-	REQUIRE(plainBounds != nullptr);
-	CHECK(floorTop > plainPlacement->Frame.Position.Y + plainBounds->HalfExtent.Y);
-
-	const Entity demoCharacter = InScene(store, "TunnelWalker");
-	REQUIRE(demoCharacter != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "HumanoidRootPart") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(demoCharacter, "Humanoid") != engine::ecs::NULL_ENTITY);
-
-	// Named views exist on both sides of both tunnels for independent Studio
-	// viewports and deterministic captures. None is selected by default, so a
-	// player still gets its character camera when Play starts.
-	for (const char *name : {"long-north", "long-south", "short-north", "short-south"}) {
-		const Entity camera = InScene(store, name);
-		REQUIRE(camera != engine::ecs::NULL_ENTITY);
-		CHECK(store.Get<engine::scene::Camera>(camera) != nullptr);
-	}
-	CHECK(InScene(store, "Viewer") == engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("tunnel drifters stay local while switching portal legs", "[examples][scene]") {
+TEST_CASE("tunnel drifters stay local while switching doorway legs", "[examples][scene]") {
 	const StagedAssets assets;
 	Store store("tunnels.drifters");
 	Scheduler systems;
@@ -1414,9 +610,9 @@ TEST_CASE("tunnel drifters stay local while switching portal legs", "[examples][
 	bool longCrossed = false, longReturned = false, shortCrossed = false, shortThirdLeg = false;
 	bool oneVisiblePerRoute = true, lampsMatchBodies = true, faceHandoffs = true;
 	float largestStep = 0.0f;
-	// These are the source and destination face positions at each route seam.
-	// The scripted blocks switch local parts here because portal cuts use the
-	// face, rather than the centre, of the quarter-stud pane slab.
+	// These are the positions either side of each doorway where a route
+	// switches part: PANE_FACE short of the mouth, so no part's centre enters
+	// a throat.
 	struct Handoff {
 		float From;
 		float To;
@@ -1483,7 +679,7 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// **A demonstration you cannot walk down demonstrates nothing**, and this
 	// one was blocked by its own props: the two drifting blocks travelled each
 	// tunnel's centre line at eye height, so a block stood in the mouth on the
-	// approach and was the first thing in the picture when a pane was looked
+	// approach and was the first thing in the picture when a doorway was looked
 	// through. The isolated corridor - the one space in the scene that only
 	// exists on the far side of a hole - had one running its whole length.
 	//
@@ -1491,12 +687,8 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// above the floor markings to over a character's head, nothing stands.
 	// `DRIFT_SIDE` is what the scene answers with, and this is what stops the
 	// answer being quietly reverted.
-	//
-	// **The panes are the one exception and they are excluded by construction,
-	// not by name.** A portal fills its cross-section - that is what makes it a
-	// hole rather than a window with a frame - and it is authored
-	// `CanCollide = false` so a walker passes through it. Anything else in the
-	// channel is furniture in a doorway.
+	// The doorways are wormholes, not parts, so nothing authored stands in
+	// them. Anything in the channel is furniture in a doorway.
 	//
 	// What a headless run cannot decide is what the tunnel *looks* like, and
 	// `scripts/demos/capture-tunnels.sh` is the half that can: it photographs
@@ -1528,6 +720,8 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	struct Corridor {
 		const char *What;
 		float X;
+		// Ground level of the space; the channel's floor and ceiling sit above it.
+		float Y;
 		float FromZ;
 		float ToZ;
 	};
@@ -1536,20 +730,9 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// of plain either side of each mouth - a prop parked outside a doorway
 	// blocks the approach as surely as one inside it.
 	const std::array<Corridor, 3> corridors{
-		Corridor{"the west tunnel", -20.0f, -22.0f, 22.0f},
-		Corridor{"the east tunnel", 20.0f, -8.0f, 8.0f},
-		Corridor{"the isolated interior", 256.0f, -13.0f, 13.0f},
-	};
-
-	// Whether this part is a portal pane. Asked of the part rather than of its
-	// name, because a pane is a part with a `Portal` on a child of it and that
-	// is what every one of the six is.
-	const auto isPane = [&store](Entity part) {
-		bool found = false;
-		store.EachChild(part, [&](Entity child) {
-			found = found || store.Get<engine::scene::Portal>(child) != nullptr;
-		});
-		return found;
+		Corridor{"the west tunnel", -20.0f, 0.0f, -22.0f, 22.0f},
+		Corridor{"the east tunnel", 20.0f, 0.0f, -8.0f, 8.0f},
+		Corridor{"the isolated interior", 0.0f, -40.0f, -13.0f, 13.0f},
 	};
 
 	size_t measured = 0;
@@ -1561,7 +744,7 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 			const Entity parent = store.ParentOf(part);
 			const bool characterBody = store.Get<engine::scene::CharacterLimb>(part) != nullptr ||
 									   store.Get<engine::scene::Character>(parent) != nullptr;
-			if (isPane(part) || characterBody) {
+			if (characterBody) {
 				return;
 			}
 
@@ -1581,7 +764,8 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 
 			for (const Corridor &corridor : corridors) {
 				const bool acrossX = std::abs(at.X - corridor.X) < CHANNEL_HALF_WIDTH + reach.X;
-				const bool throughY = at.Y + reach.Y > CHANNEL_FLOOR && at.Y - reach.Y < CHANNEL_CEILING;
+				const bool throughY = at.Y + reach.Y > corridor.Y + CHANNEL_FLOOR &&
+									  at.Y - reach.Y < corridor.Y + CHANNEL_CEILING;
 				const bool alongZ = at.Z + reach.Z > corridor.FromZ && at.Z - reach.Z < corridor.ToZ;
 
 				if (acrossX && throughY && alongZ) {
@@ -1601,113 +785,31 @@ TEST_CASE("the tunnels scene leaves its walk paths clear", "[examples][scene]") 
 	// this only has to be more than none.
 	CHECK(measured > 20);
 
+	// The isolated interior is seen only through its doorways: every part of it
+	// lies under the ground slab (top face y = 0.01, 90 studs square), so no view
+	// from the plain shows the room itself.
+	size_t buried = 0;
+	store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
+		[&](Entity part, const engine::scene::Transform &placement, const engine::scene::Bounds &bounds) {
+			if (!store.InstanceNameOf(part).Text().starts_with("ShortInterior")) return;
+			const engine::core::Vector3 at = placement.Frame.Position;
+			const engine::core::Vector3 half = bounds.HalfExtent;
+			INFO(
+				"'" << store.InstanceNameOf(part).Text() << "' at (" << at.X << ", " << at.Y << ", " << at.Z
+					<< ")"
+			);
+			CHECK(at.Y + half.Y < -1.0f);
+			CHECK(std::abs(at.X) + half.X < 45.0f);
+			CHECK(std::abs(at.Z) + half.Z < 45.0f);
+			buried++;
+		}
+	);
+	CHECK(buried > 4);
+
 	// And the props are still there rather than deleted, which is the other way
 	// to make the channels clear and is not the fix.
 	CHECK(CountNamed(store, "LongDrifter") == 1);
 	CHECK(CountNamed(store, "ShortDrifter") == 1);
-}
-
-TEST_CASE("the slide gives the ramp and riders their intended friction", "[examples][scene][physics]") {
-	const StagedAssets assets;
-	Store store("slide.friction");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("Slide.luau"), error));
-	systems.Tick(store, 0.5f);
-
-	const auto propertiesOf = [&store](const char *name) {
-		const Entity part = InScene(store, name);
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *properties = store.Get<engine::scene::PhysicsProperties>(part);
-		REQUIRE(properties != nullptr);
-		return *properties;
-	};
-
-	const engine::scene::PhysicsProperties floor = propertiesOf("Baseplate");
-	CHECK_FALSE(floor.Custom);
-
-	const engine::scene::PhysicsProperties segment = propertiesOf("Segment_1");
-	CHECK(segment.Custom);
-	CHECK(segment.Friction == Approx(0.05f));
-
-	const engine::scene::PhysicsProperties rail = propertiesOf("Rail_L_1");
-	CHECK(rail.Custom);
-	CHECK(rail.Friction == Approx(0.05f));
-
-	const engine::scene::PhysicsProperties rider = propertiesOf("Block_1");
-	CHECK(rider.Custom);
-	CHECK(rider.Friction == Approx(0.2f));
-}
-
-TEST_CASE("the interface scene builds and connects its buttons", "[examples][scene][gui]") {
-	const StagedAssets assets;
-
-	Store store("interface");
-	Scheduler systems;
-
-	std::string error;
-	const auto runtime = LoadWithClient(store, systems, "Interface.luau", error);
-	INFO(error);
-	REQUIRE(runtime != nullptr);
-	REQUIRE(runtime->Heartbeat(0.0f));
-	INFO(runtime->LastError());
-
-	CHECK(CountPlayerGuiElements(store, "Confirm") == 1);
-	CHECK(CountPlayerGuiElements(store, "Cancel") == 1);
-	for (int index = 1; index <= 6; index++) {
-		CHECK(CountPlayerGuiElements(store, "Swatch" + std::to_string(index)) == 1);
-	}
-	const Entity dragSelector = PlayerGuiElement(store, "DragSelector");
-	REQUIRE(dragSelector != engine::ecs::NULL_ENTITY);
-	const Entity dragDetector = store.FindFirstChild(dragSelector, "DragDetector");
-	REQUIRE(dragDetector != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::gui::DragDetector>(dragDetector) != nullptr);
-
-	// The client script connected the buttons and wrote the click count onto
-	// the player's copy.
-	const Entity hint = PlayerGuiElement(store, "Hint");
-	REQUIRE(hint != engine::ecs::NULL_ENTITY);
-	const engine::gui::Label *label = store.Get<engine::gui::Label>(hint);
-	REQUIRE(label != nullptr);
-	CHECK(label->Text.find("0 clicks") != std::string::npos);
-
-	engine::gui::Screen display;
-	display.Width = 1920.0f;
-	display.Height = 1080.0f;
-
-	const size_t rendered = engine::gui::Layout(store, display);
-	CHECK(rendered > 0);
-
-	const Entity card = PlayerGuiElement(store, "Card");
-	REQUIRE(card != engine::ecs::NULL_ENTITY);
-	const engine::gui::Element *cardElement = store.Get<engine::gui::Element>(card);
-	REQUIRE(cardElement != nullptr);
-	CHECK(cardElement->Automatic == engine::gui::AutomaticSize::Y);
-	const engine::gui::Resolved *cardPlacement = store.Get<engine::gui::Resolved>(card);
-	REQUIRE(cardPlacement != nullptr);
-	CHECK(cardPlacement->AbsoluteSize.Y == Approx(402.0f));
-
-	const engine::gui::Resolved *placed = store.Get<engine::gui::Resolved>(hint);
-	REQUIRE(placed != nullptr);
-	CHECK(placed->Rendered);
-	CHECK(placed->AbsoluteSize.X > 0.0f);
-
-	const Entity close = PlayerGuiElement(store, "Close");
-	REQUIRE(close != engine::ecs::NULL_ENTITY);
-
-	// Every copy of the screen: the template, the player's source and the
-	// player's local copy. Disabled, none of them is laid out.
-	size_t screens = 0;
-	store.Each<engine::gui::Layer>([&](Entity entity, engine::gui::Layer &layer) {
-		if (store.InstanceNameOf(entity) != engine::core::Name("InterfaceExample")) return;
-		CHECK(layer.Enabled);
-		layer.Enabled = false;
-		screens++;
-	});
-	REQUIRE(screens > 0);
-	CHECK(engine::gui::Layout(store, display) == 0);
-	CHECK_FALSE(store.Get<engine::gui::Resolved>(hint)->Rendered);
 }
 
 TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][scene][gui][nodecanvas]") {
@@ -1716,8 +818,8 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	std::string error;
 	REQUIRE(LoadScene(store, systems, ExamplePath("NodeGraph.luau"), error));
 	const Entity canvas = FirstElement(store, "ScriptGraph");
-	const Entity add = store.FindFirstChild(canvas, "add1");
-	const Entity scale = store.FindFirstChild(canvas, "scale1");
+	const Entity add = store.FindFirstChild(canvas, "add");
+	const Entity scale = store.FindFirstChild(canvas, "scale");
 	REQUIRE(add != engine::ecs::NULL_ENTITY);
 	REQUIRE(scale != engine::ecs::NULL_ENTITY);
 
@@ -1730,6 +832,7 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 		request.Hovered = router.Hovered();
 		request.Pressed = router.Pressed();
 		request.Wire = router.NodeWire();
+		request.Drag = router.NodeDrag();
 		list.Rebuild(store, request);
 		engine::gui::Pointer pointer;
 		pointer.Position = at;
@@ -1759,21 +862,37 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	};
 	send({0.0f, 0.0f}, false);
 
+	// A click on a node selects it.
+	send(centre(add), false);
+	send(centre(add), true);
+	send(centre(add), false);
+	REQUIRE(router.NodeSelection().size() == 1);
+	CHECK(router.NodeSelection().front() == add);
+
 	const float before = store.Get<engine::gui::Element>(add)->Position.X.Offset;
 	const Vector2 grab = centre(add) + Vector2{0.0f, 30.0f};
+	// The scene's canvas is zoomed, so screen travel is divided by its zoom.
+	const float zoom = store.Get<engine::gui::NodeCanvas>(canvas)->Zoom;
 	drag(grab, grab + Vector2{60.0f, 0.0f});
-	CHECK(store.Get<engine::gui::Element>(add)->Position.X.Offset == Approx(before + 60.0f));
+	CHECK(store.Get<engine::gui::Element>(add)->Position.X.Offset == Approx(before + 60.0f / zoom));
 
 	const auto *frame = store.Get<engine::gui::Resolved>(canvas);
 	const Vector2 empty = frame->AbsolutePosition + frame->AbsoluteSize - Vector2{20.0f, 20.0f};
+	const Vector2 panned = store.Get<engine::gui::NodeCanvas>(canvas)->Pan;
 	drag(empty, empty - Vector2{50.0f, 30.0f});
-	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.X == Approx(50.0f));
-	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.Y == Approx(30.0f));
+	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.X == Approx(panned.X + 50.0f / zoom));
+	CHECK(store.Get<engine::gui::NodeCanvas>(canvas)->Pan.Y == Approx(panned.Y + 30.0f / zoom));
 
+	// Cut the wire from Add to Scale, then pull it again from port to port.
 	std::vector<Entity> links;
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 1);
-	store.DestroyInstance(links.front());
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 0);
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
+	for (const Entity link : links) {
+		const auto *wire = store.Get<engine::gui::NodeCanvasLink>(link);
+		if (wire->FromNode == engine::core::Name("add") && wire->ToNode == engine::core::Name("scale")) {
+			store.DestroyInstance(link);
+		}
+	}
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 5);
 	send({0.0f, 0.0f}, false);
 	Entity output = engine::ecs::NULL_ENTITY;
 	Entity input = engine::ecs::NULL_ENTITY;
@@ -1790,10 +909,12 @@ TEST_CASE("the node graph scene drags nodes, pans and pulls wires", "[examples][
 	REQUIRE(output != engine::ecs::NULL_ENTITY);
 	REQUIRE(input != engine::ecs::NULL_ENTITY);
 	drag(centre(output), centre(input));
-	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 1);
+	REQUIRE(engine::gui::NodeCanvasLinks(store, canvas, links) == 6);
 }
 
-TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scene][gui][nodecanvas]") {
+TEST_CASE(
+	"the node graph scene draws a script graph with the built-in look", "[examples][scene][gui][nodecanvas]"
+) {
 	Store store("node_graph_scene");
 	Scheduler systems;
 	std::string error;
@@ -1807,305 +928,36 @@ TEST_CASE("the node graph scene draws a script graph two ways", "[examples][scen
 		nodes += store.Get<engine::gui::NodeCanvasNode>(child) != nullptr ? 1 : 0;
 		links += store.Get<engine::gui::NodeCanvasLink>(child) != nullptr ? 1 : 0;
 	});
-	CHECK(nodes == 2);
-	CHECK(links == 1);
-	// Blueprint paints the canvas blue rather than the default black.
+	CHECK(nodes == 7);
+	CHECK(links == 6);
+	// The Dark theme paints the canvas true black. The view names each node's
+	// def, lays it out in rows with its type's icon, labels each port, and
+	// gives each param a widget.
 	const auto *background = store.Get<engine::gui::Background>(canvas);
 	REQUIRE(background != nullptr);
-	CHECK(background->Color.B > background->Color.R);
-	const Entity painted = FirstElement(store, "PaintedGraph");
-	REQUIRE(painted != engine::ecs::NULL_ENTITY);
-	size_t boxes = 0;
-	store.EachChild(painted, [&](Entity) { ++boxes; });
-	CHECK(boxes > 2);
-}
-
-TEST_CASE("the gui interaction scene mounts labels, images, and emulated buttons", "[examples][scene][gui]") {
-	const StagedAssets assets;
-
-	Store store("gui_interaction");
-	Scheduler systems;
-
-	std::string error;
-	const auto runtime = LoadWithClient(store, systems, "GuiInteraction.luau", error);
-	INFO(error);
-	REQUIRE(runtime != nullptr);
-	REQUIRE(runtime->Heartbeat(0.0f));
-	INFO(runtime->LastError());
-	const auto inPlayerGui = [&](const char *name) { return PlayerGuiElement(store, name); };
-	const Entity panel = inPlayerGui("InteractionPanel");
-	const Entity textLabel = inPlayerGui("TextLabel");
-	const Entity imageLabel = inPlayerGui("ImageLabel");
-	const Entity textButton = inPlayerGui("TextButton");
-	const Entity imageButton = inPlayerGui("ImageButton");
-	const Entity textBox = inPlayerGui("TextBox");
-	const Entity status = inPlayerGui("InteractionStatus");
-	REQUIRE(panel != engine::ecs::NULL_ENTITY);
-	REQUIRE(textLabel != engine::ecs::NULL_ENTITY);
-	REQUIRE(imageLabel != engine::ecs::NULL_ENTITY);
-	REQUIRE(textButton != engine::ecs::NULL_ENTITY);
-	REQUIRE(imageButton != engine::ecs::NULL_ENTITY);
-	REQUIRE(textBox != engine::ecs::NULL_ENTITY);
-	REQUIRE(status != engine::ecs::NULL_ENTITY);
-
-	const engine::gui::Label *title = store.Get<engine::gui::Label>(textLabel);
-	const engine::gui::Picture *picture = store.Get<engine::gui::Picture>(imageLabel);
-	const engine::gui::Label *buttonText = store.Get<engine::gui::Label>(textButton);
-	const engine::gui::Picture *buttonImage = store.Get<engine::gui::Picture>(imageButton);
-	const engine::gui::Label *entryText = store.Get<engine::gui::Label>(textBox);
-	const engine::gui::Label *result = store.Get<engine::gui::Label>(status);
-	REQUIRE(title != nullptr);
-	REQUIRE(picture != nullptr);
-	REQUIRE(buttonText != nullptr);
-	REQUIRE(buttonImage != nullptr);
-	REQUIRE(entryText != nullptr);
-	REQUIRE(result != nullptr);
-	CHECK(title->Text == "GUI INTERACTION CHECK");
-	CHECK(picture->Image == Name("engine.Checker"));
-	CHECK(buttonText->Text == "TEXT BUTTON");
-	CHECK(buttonImage->Image == Name("engine.Checker"));
-	CHECK(entryText->Text == "TextBox component");
-	CHECK(result->Text == "PASS  TextButton 1   ImageButton 1");
-
-	engine::gui::Screen display;
-	display.Width = 1280.0f;
-	display.Height = 720.0f;
-	CHECK(engine::gui::Layout(store, display) > 0);
-	const engine::gui::Resolved *placed = store.Get<engine::gui::Resolved>(panel);
-	REQUIRE(placed != nullptr);
-	CHECK(placed->Rendered);
-}
-
-TEST_CASE(
-	"the image buffer demo imports formats into GUI, part and particle slots", "[examples][scene][image]"
-) {
-	const StagedAssets assets;
-	Store store("image.buffers");
-	Scheduler systems;
-	std::shared_ptr<engine::script::Runtime> runtime;
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("ImageBuffers.luau"), error, &runtime));
-	INFO(error);
-	REQUIRE(runtime != nullptr);
-	CHECK(runtime->LastError().empty());
-	const Entity rawImage = InScene(store, "RawBuffer");
-	REQUIRE(rawImage != engine::ecs::NULL_ENTITY);
-	const engine::scene::EditableImage *rawPixels = store.Get<engine::scene::EditableImage>(rawImage);
-	REQUIRE(rawPixels != nullptr);
-	CHECK(rawPixels->Width == 64);
-	CHECK(rawPixels->Height == 64);
-	CHECK(rawPixels->Space == engine::scene::EditableImageSpace::SRGB);
-	const Entity pngImage = InScene(store, "PngBase64");
-	REQUIRE(pngImage != engine::ecs::NULL_ENTITY);
-	const engine::scene::EditableImage *pngPixels = store.Get<engine::scene::EditableImage>(pngImage);
-	REQUIRE(pngPixels != nullptr);
-	CHECK(pngPixels->Width == 2);
-	CHECK(pngPixels->Height == 1);
-	CHECK(pngPixels->Space == engine::scene::EditableImageSpace::SRGB);
-	const Entity jpegImage = InScene(store, "JpegBase64");
-	REQUIRE(jpegImage != engine::ecs::NULL_ENTITY);
-	const engine::scene::EditableImage *jpegPixels = store.Get<engine::scene::EditableImage>(jpegImage);
-	REQUIRE(jpegPixels != nullptr);
-	CHECK(jpegPixels->Width == 16);
-	CHECK(jpegPixels->Height == 16);
-	CHECK(jpegPixels->Space == engine::scene::EditableImageSpace::SRGB);
-
-	for (const char *name : {"RGBA export", "PNG Base64", "PNG buffer", "JPEG Base64", "JPEG buffer"}) {
-		const Entity imageLabel = FirstElement(store, name);
-		REQUIRE(imageLabel != engine::ecs::NULL_ENTITY);
-		const engine::gui::Picture *picture = store.Get<engine::gui::Picture>(imageLabel);
-		REQUIRE(picture != nullptr);
-		CHECK(picture->Image.Text().starts_with("editable-image://"));
-	}
-
-	const Entity mesh = InScene(store, "PngMeshPart");
-	REQUIRE(mesh != engine::ecs::NULL_ENTITY);
-	const engine::scene::SurfaceAppearance *meshAppearance =
-		store.Get<engine::scene::SurfaceAppearance>(mesh);
-	REQUIRE(meshAppearance != nullptr);
-	CHECK(meshAppearance->ColourMap.Text().starts_with("editable-image://"));
-
-	const Entity texturedPart = InScene(store, "RawTexturePart");
-	REQUIRE(texturedPart != engine::ecs::NULL_ENTITY);
-	const Entity texture = store.FindFirstChild(texturedPart, "RawRGBA");
-	REQUIRE(texture != engine::ecs::NULL_ENTITY);
-	Name textureContent;
-	REQUIRE(store.GetProperty(texture, Name("Texture"), &textureContent, sizeof(textureContent)));
-	CHECK(textureContent.Text().starts_with("editable-image://"));
-
-	const Entity particleHost = InScene(store, "JpegParticleHost");
-	REQUIRE(particleHost != engine::ecs::NULL_ENTITY);
-	const Entity emitter = store.FindFirstChild(particleHost, "JpegParticles");
-	REQUIRE(emitter != engine::ecs::NULL_ENTITY);
-	const engine::effects::ParticleEmitter *particles = store.Get<engine::effects::ParticleEmitter>(emitter);
-	REQUIRE(particles != nullptr);
-	CHECK(particles->Texture.Text().starts_with("editable-image://"));
-}
-
-TEST_CASE("the world interface scene contains every collector and a nested scene", "[examples][scene][gui]") {
-	const StagedAssets assets;
-	Store store("interface_world");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("InterfaceWorld.luau"), error));
-
-	const Entity pane = InScene(store, "SurfacePanel");
-	const Entity marker = InScene(store, "BillboardMarker");
-	const Entity previewPane = InScene(store, "ViewportPanel");
-	REQUIRE(pane != engine::ecs::NULL_ENTITY);
-	REQUIRE(marker != engine::ecs::NULL_ENTITY);
-	REQUIRE(previewPane != engine::ecs::NULL_ENTITY);
-
-	const Entity surface = store.FindFirstChild(pane, "WorldControls");
-	const Entity billboard = store.FindFirstChild(marker, "MarkerLabel");
-	const Entity previewSurface = store.FindFirstChild(previewPane, "ViewportSurface");
-	const Entity viewport = store.FindFirstChild(previewSurface, "NestedScene");
-	REQUIRE(surface != engine::ecs::NULL_ENTITY);
-	REQUIRE(billboard != engine::ecs::NULL_ENTITY);
-	REQUIRE(viewport != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::gui::Surface>(surface) != nullptr);
-	CHECK(store.Get<engine::gui::Billboard>(billboard) != nullptr);
-
-	const engine::gui::Viewport *scene = store.Get<engine::gui::Viewport>(viewport);
-	REQUIRE(scene != nullptr);
-	CHECK(store.Get<engine::scene::Camera>(scene->CurrentCamera) != nullptr);
-	const Entity previewWorld = store.FindFirstChild(viewport, "PreviewWorld");
-	REQUIRE(previewWorld != engine::ecs::NULL_ENTITY);
-	CHECK(store.IsA(previewWorld, Classes::Find(Name("WorldRoot"))));
-	CHECK(store.FindFirstChild(previewWorld, "PreviewFloor") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(previewWorld, "PreviewCube") != engine::ecs::NULL_ENTITY);
-
-	engine::gui::Screen display;
-	display.Width = 1280.0f;
-	display.Height = 720.0f;
-	CHECK(engine::gui::Layout(store, display) > 0);
-	const engine::gui::Resolved *placed = store.Get<engine::gui::Resolved>(viewport);
-	REQUIRE(placed != nullptr);
-	CHECK(placed->Rendered);
-	CHECK(placed->AbsoluteSize.X == Approx(640.0f));
-	CHECK(placed->AbsoluteSize.Y == Approx(360.0f));
-}
-
-TEST_CASE("the value object demo loads every typed leaf", "[examples][scene][values]") {
-	const StagedAssets assets;
-	Store store("value_objects");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("ValueObjects.luau"), error));
-
-	const Entity target = InScene(store, "ValueTarget");
-	REQUIRE(target != engine::ecs::NULL_ENTITY);
-	const engine::ecs::ClassId valueBase = Classes::Find(Name("ValueBase"));
-	for (const char *name :
-		 {"Enabled", "Placement", "Tint", "Score", "Ratio", "Target", "Message", "Direction"}) {
-		const Entity value = store.FindFirstChild(target, name);
-		INFO(name);
-		REQUIRE(value != engine::ecs::NULL_ENTITY);
-		CHECK(store.IsA(value, valueBase));
-	}
-
-	const Entity object = store.FindFirstChild(target, "Target");
-	REQUIRE(store.Get<engine::scene::ObjectValue>(object) != nullptr);
-	CHECK(store.Get<engine::scene::ObjectValue>(object)->Value == target);
-	CHECK(store.Get<engine::scene::IntValue>(store.FindFirstChild(target, "Score"))->Value == 9000000000ll);
-	CHECK(
-		store.Get<engine::scene::TextContent>(store.FindFirstChild(target, "Message"))->Value ==
-		"value objects are live"
-	);
-}
-
-TEST_CASE("the adornment demo loads every concrete decoration", "[examples][scene][adornments]") {
-	const StagedAssets assets;
-	Store store("adornments");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("Adornments.luau"), error));
-
-	for (const char *klass : {
-			 "SelectionBox",
-			 "SelectionSphere",
-			 "BoxHandleAdornment",
-			 "SphereHandleAdornment",
-			 "CylinderHandleAdornment",
-			 "LineHandleAdornment",
-			 "ConeHandleAdornment",
-			 "Handles",
-			 "ArcHandles",
-		 }) {
-		INFO(klass);
-		CHECK(CountOfClass(store, klass) == 1);
-	}
-
-	size_t linked = 0;
-	store.Each<const engine::gui::Adornment>([&](Entity, const engine::gui::Adornment &adornment) {
-		if (adornment.Adornee != engine::ecs::NULL_ENTITY && store.Alive(adornment.Adornee)) {
-			linked++;
-		}
-	});
-	CHECK(linked == 9);
-}
-
-TEST_CASE("the weld demo loads both rigid joint families", "[examples][scene][welds]") {
-	const StagedAssets assets;
-	Store store("welds");
-	Scheduler systems;
-
-	std::string error;
-	INFO(error);
-	REQUIRE(LoadScene(store, systems, ExamplePath("Welds.luau"), error));
-
-	const Entity legacyRoot = InScene(store, "LegacyRoot");
-	const Entity directRoot = InScene(store, "DirectRoot");
-	REQUIRE(legacyRoot != engine::ecs::NULL_ENTITY);
-	REQUIRE(directRoot != engine::ecs::NULL_ENTITY);
-
-	const Entity legacy = store.FindFirstChild(legacyRoot, "OffsetWeld");
-	const Entity first = store.FindFirstChild(directRoot, "FirstLink");
-	REQUIRE(legacy != engine::ecs::NULL_ENTITY);
-	REQUIRE(first != engine::ecs::NULL_ENTITY);
-	const auto *joint = store.Get<engine::scene::JointInstance>(legacy);
-	const auto *constraint = store.Get<engine::scene::WeldConstraint>(first);
-	REQUIRE(joint != nullptr);
-	REQUIRE(constraint != nullptr);
-	CHECK(joint->Part0 == legacyRoot);
-	CHECK(constraint->Part0 == directRoot);
-	CHECK(CountOfClass(store, "WeldConstraint") == 2);
-}
-
-TEST_CASE("the four-world mirrors scene varies by world", "[examples][scene][worlds]") {
-	const StagedAssets assets;
-
-	const auto casterCount = [&](const char *worldName) {
-		Store store(worldName);
-		Scheduler systems;
-
-		std::string error;
-		const bool loaded = LoadScene(store, systems, ExamplePath("Mirrors-4-worlds.luau"), error);
-		INFO(error);
-		REQUIRE(loaded);
-
-		CHECK(CountNamed(store, "Baseplate") == 1);
-		CHECK(CountNamed(store, "Mirror") == 1);
-
-		size_t surfaces = 0;
-		store.Each<const SurfaceCamera>([&](Entity, const SurfaceCamera &) { surfaces++; });
-		CHECK(surfaces == 1);
-
-		return CountNamed(store, "Caster");
-	};
-
-	CHECK(casterCount("client.world") == 6);
-	CHECK(casterCount("client.world.1") == 9);
-	CHECK(casterCount("client.world.2") == 12);
-	CHECK(casterCount("client.world.3") == 15);
-
-	CHECK(casterCount("client.world.4") == 6);
+	CHECK(background->Color == engine::core::Color3{0.0f, 0.0f, 0.0f});
+	const Entity add = store.FindFirstChild(canvas, "add");
+	REQUIRE(add != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasNode>(add)->Type == engine::core::Name("math.add"));
+	CHECK(store.Get<engine::gui::NodeCanvasNode>(add)->InputLayout == engine::gui::InputPortLayout::Rows);
+	CHECK(store.Get<engine::gui::NodeCanvasNodeStyle>(add)->Icon == "math");
+	const Entity portA = store.FindFirstChild(add, "in:a");
+	REQUIRE(portA != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasPortStyle>(portA)->Label == "a");
+	const Entity format = store.FindFirstChild(canvas, "format");
+	REQUIRE(format != engine::ecs::NULL_ENTITY);
+	const Entity style = store.FindFirstChild(format, "param:style");
+	REQUIRE(style != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<engine::gui::NodeCanvasWidget>(style)->Kind == engine::gui::NodeWidgetKind::Dropdown);
+	// The Divide node divides by zero, so its run failed and says why.
+	const Entity divide = store.FindFirstChild(canvas, "divide");
+	REQUIRE(divide != engine::ecs::NULL_ENTITY);
+	const auto *status = store.Get<engine::gui::NodeCanvasNodeStatus>(divide);
+	REQUIRE(status != nullptr);
+	CHECK(status->State == engine::gui::NodeState::Failed);
+	CHECK(status->Text.find("divide by zero") != std::string::npos);
+	// The canvas the client half builds its agent pipeline on.
+	CHECK(FirstElement(store, "AgentGraph") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("the gui containment names match the services scene installs", "[examples][scene][gui]") {
@@ -2260,6 +1112,39 @@ namespace {
 			}
 		);
 		return chunks;
+	}
+
+	// One built terrain chunk: its part's centre, its mesh and its texture.
+	struct TerrainChunk {
+		engine::core::Vector3 Centre;
+		const engine::scene::EditableMesh *Mesh = nullptr;
+		const engine::scene::EditableImage *Image = nullptr;
+	};
+
+	// The chunk at chunk coordinate `(cx, cz)`, found through its part's mesh
+	// name and its texture's instance name. Any missing piece leaves a null.
+	TerrainChunk FindTerrainChunk(Store &store, int cx, int cz) {
+		TerrainChunk chunk;
+		const std::string suffix = std::to_string(cx) + "_" + std::to_string(cz);
+		const Entity part = InScene(store, "Terrain_" + suffix);
+		const Entity image = InScene(store, "TerrainTexture_" + suffix);
+		if (part == engine::ecs::NULL_ENTITY || image == engine::ecs::NULL_ENTITY) {
+			return chunk;
+		}
+		const auto *visual = store.Get<Visual>(part);
+		const auto *transform = store.Get<engine::scene::Transform>(part);
+		if (visual == nullptr || transform == nullptr) {
+			return chunk;
+		}
+		chunk.Centre = transform->Frame.Position;
+		chunk.Image = store.Get<engine::scene::EditableImage>(image);
+		store.Each<const engine::scene::EditableMesh>([&](Entity entity,
+														  const engine::scene::EditableMesh &mesh) {
+			if (engine::scene::EditableMeshContentName(store, entity) == visual->Mesh) {
+				chunk.Mesh = &mesh;
+			}
+		});
+		return chunk;
 	}
 
 	// Ticks until the scene has finished building, or gives up.
@@ -2438,195 +1323,6 @@ TEST_CASE("the planet is a pure function of its seed and tick", "[examples][scen
 	CHECK(first == second);
 }
 
-TEST_CASE("the PBR stone demo binds every map to its relief meshes", "[examples][scene][pbr]") {
-	const StagedAssets assets;
-
-	Store store("pbr.shader.material");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("PbrShaderMaterialDemo.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// Each relief mesh commits through the deterministic editable-mesh barrier,
-	// so advance past the four authored transactions before inspecting their
-	// bound material routes.
-	for (size_t tick = 0; tick < 4; tick++) {
-		systems.Tick(store, 1.0f / 60.0f);
-	}
-
-	const auto *active = store.Resource<ActiveCamera>();
-	REQUIRE(active != nullptr);
-	const Entity camera = active->Entity;
-	REQUIRE(store.Alive(camera));
-	CHECK(store.InstanceNameOf(camera) == Name("PbrShaderMaterialCamera"));
-	CHECK(Store::IsPredicted(camera));
-	CHECK(engine::ecs::IsClientLocalInstance(store, camera));
-	const auto *lens = store.Get<engine::scene::Camera>(camera);
-	REQUIRE(lens != nullptr);
-	CHECK(lens->FieldOfViewRadians == Approx(40.0f * std::numbers::pi_v<float> / 180.0f));
-	const auto *pose = store.Get<engine::scene::Transform>(camera);
-	REQUIRE(pose != nullptr);
-	CHECK(pose->Frame.Position == engine::core::Vector3{-5, 4.8f, 10});
-
-	// The renderer owns material resolution, so the generic scene loader leaves
-	// it unscheduled. Resolve once here to inspect the same derived draw inputs
-	// the client's pre-render phase consumes.
-	REQUIRE(engine::scene::ResolveMaterials(store) == 0);
-
-	const Entity sharedAssets =
-		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
-	REQUIRE(sharedAssets != engine::ecs::NULL_ENTITY);
-	const std::array maps{
-		"PbrDemo_Colour",
-		"PbrDemo_Normal",
-		"PbrDemo_Roughness",
-		"PbrDemo_Occlusion",
-		"PbrDemo_Metalness",
-		"PbrDemo_Emissive",
-	};
-	std::array<engine::core::Name, std::tuple_size_v<decltype(maps)>> contentIds{};
-	for (size_t index = 0; index < maps.size(); index++) {
-		const Entity image = store.FindFirstChild(sharedAssets, maps[index]);
-		REQUIRE(image != engine::ecs::NULL_ENTITY);
-		CHECK(store.ParentOf(image) == sharedAssets);
-		const auto *editable = store.Get<engine::scene::EditableImage>(image);
-		REQUIRE(editable != nullptr);
-		CHECK(editable->Width == 256);
-		CHECK(editable->Height == 256);
-		CHECK(editable->Revision > 0);
-		if (index < 4) {
-			const auto stonePixel = editable->Pixels.begin() + (160 * 256 + 160) * 4;
-			CHECK_FALSE(std::equal(editable->Pixels.begin(), editable->Pixels.begin() + 4, stonePixel));
-		}
-		contentIds[index] = engine::scene::EditableImageContentName(store, image);
-	}
-
-	for (const char *meshName :
-		 {"DefaultPbr_ReliefMesh",
-		  "CoolStonePbr_ReliefMesh",
-		  "FillStonePbr_ReliefMesh",
-		  "WarmStonePbr_ReliefMesh"}) {
-		const Entity meshEntity = store.FindFirstChild(sharedAssets, meshName);
-		REQUIRE(meshEntity != engine::ecs::NULL_ENTITY);
-		CHECK(store.ParentOf(meshEntity) == sharedAssets);
-		const auto *mesh = store.Get<engine::scene::EditableMesh>(meshEntity);
-		REQUIRE(mesh != nullptr);
-		CHECK(mesh->Positions.size() == 85 * 113);
-		CHECK(mesh->Indices.size() == 84 * 112 * 6);
-		const auto radius = [](const engine::core::Vector3 &point) { return point.Magnitude(); };
-		const auto [minimum, maximum] = std::minmax_element(
-			mesh->Positions.begin(), mesh->Positions.end(), [&](const auto &left, const auto &right) {
-				return radius(left) < radius(right);
-			}
-		);
-		REQUIRE(minimum != mesh->Positions.end());
-		REQUIRE(maximum != mesh->Positions.end());
-		CHECK(radius(*maximum) - radius(*minimum) > 0.07f);
-		const auto &a = mesh->Positions[mesh->Indices[29 * 3]];
-		const auto &b = mesh->Positions[mesh->Indices[29 * 3 + 1]];
-		const auto &c = mesh->Positions[mesh->Indices[29 * 3 + 2]];
-		CHECK((b - a).Cross(c - a).Dot(a) > 0.0f);
-	}
-
-	for (const char *partName : {"DefaultPbr", "CoolStonePbr", "FillStonePbr", "WarmStonePbr"}) {
-		const Entity part = InScene(store, partName);
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *lod = store.Get<engine::scene::LODAuto>(part);
-		CHECK(lod == nullptr);
-	}
-
-	const auto mapsOf = [&](const char *partName) {
-		const Entity part = InScene(store, partName);
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(part);
-		REQUIRE(appearance != nullptr);
-		CHECK(appearance->ColourMap == contentIds[0]);
-		CHECK(appearance->NormalMap == contentIds[1]);
-		CHECK(appearance->RoughnessMap == contentIds[2]);
-		CHECK(appearance->OcclusionMap == contentIds[3]);
-		CHECK_FALSE(appearance->HeightMap.IsValid());
-		CHECK(appearance->MetalnessMap == contentIds[4]);
-		CHECK(appearance->EmissiveMap == contentIds[5]);
-		CHECK(appearance->EmissiveStrength == Approx(2.2f));
-		return part;
-	};
-
-	const Entity defaultPbr = mapsOf("DefaultPbr");
-	const auto *defaultAppearance = store.Get<engine::scene::SurfaceAppearance>(defaultPbr);
-	REQUIRE(defaultAppearance != nullptr);
-	CHECK(!defaultAppearance->Shader.IsValid());
-
-	for (const char *partName : {"CoolStonePbr", "FillStonePbr", "WarmStonePbr"}) {
-		const Entity part = mapsOf(partName);
-		const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(part);
-		REQUIRE(appearance != nullptr);
-		CHECK_FALSE(appearance->Shader.IsValid());
-	}
-
-	for (const auto &[lampName, kind, brightness] : std::array{
-			 std::tuple{"CoolPointLamp", engine::scene::LightKind::Point, 260.0f},
-			 std::tuple{"WarmSpotLamp", engine::scene::LightKind::Spot, 100.0f},
-			 std::tuple{"StoneFillLamp", engine::scene::LightKind::Point, 110.0f},
-		 }) {
-		const Entity lamp = InScene(store, lampName);
-		REQUIRE(lamp != engine::ecs::NULL_ENTITY);
-		bool found = false;
-		store.EachChild(lamp, [&](Entity child) {
-			const auto *light = store.Get<engine::scene::Light>(child);
-			if (light == nullptr) {
-				return;
-			}
-			found = true;
-			CHECK(light->Kind == kind);
-			CHECK(light->Brightness == Approx(brightness));
-			CHECK(light->Enabled);
-		});
-		CHECK(found);
-	}
-}
-
-TEST_CASE("the packaged particle flipbook resolves without a CDN", "[examples][scene][particles]") {
-	const StagedAssets assets;
-	const std::filesystem::path path = engine::core::Paths::Assets() / "examples/effects/fox_dance.atex";
-	std::ifstream input(path, std::ios::binary | std::ios::ate);
-	REQUIRE(input.good());
-	const size_t size = static_cast<size_t>(input.tellg());
-	std::vector<std::byte> bytes(size);
-	input.seekg(0);
-	input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-	REQUIRE(input.good());
-
-	engine::assets::TextureData atlas;
-	engine::core::ByteReader reader(bytes);
-	REQUIRE(engine::assets::Texture::Read(reader, atlas));
-	CHECK(atlas.IsFlipbook());
-	CHECK(atlas.FlipbookSide == 8);
-	CHECK(atlas.FlipbookFrames == 64);
-	CHECK(atlas.FlipbookFrameRate == Approx(24.0f).margin(0.1f));
-
-	Store store("particle.flipbook.packaged");
-	Scheduler systems;
-	std::shared_ptr<engine::script::Runtime> runtime;
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("ParticleFlipbooks.luau"), error, &runtime));
-	REQUIRE(runtime != nullptr);
-	REQUIRE(
-		engine::scene::RecordTexture(
-			store,
-			Name("effects/fox_dance.atex"),
-			{.Side = atlas.FlipbookSide,
-			 .Frames = atlas.FlipbookFrames,
-			 .FrameRate = atlas.FlipbookFrameRate,
-			 .FrameDurations = atlas.FlipbookFrameDurations,
-			 .CumulativeEnds = {}}
-		)
-	);
-	systems.Tick(store, 1.0f / 60.0f);
-	CHECK(runtime->LastError().empty());
-}
-
 TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][scene]") {
 	const StagedAssets assets;
 
@@ -2676,26 +1372,42 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	CHECK(vertices == parts * 65 * 65);
 	CHECK(indices == parts * 64 * 64 * 2 * 3);
 
-	// **More than one colour, which is the whole of the "color them" ask.** The
-	// bands are cut from the field that was generated rather than from constants
-	// beside it, so this asserts that the scene painted *something* different
-	// somewhere rather than pinning which band a given corner fell in.
-	//
-	// It is also the only place this suite can see the colours at all: turning
-	// them into draw runs is `engine::render::BuildMeshData`'s job and `client` is two
-	// tiers above this one.
-	size_t distinct = 0;
+	// Every vertex carries a UV into its chunk's texture.
 	store.Each<const engine::scene::EditableMesh>([&](Entity, const engine::scene::EditableMesh &mesh) {
-		std::vector<std::array<float, 3>> seen;
-		for (const engine::core::Color3 &colour : mesh.Colours) {
-			const std::array<float, 3> entry{colour.R, colour.G, colour.B};
-			if (std::find(seen.begin(), seen.end(), entry) == seen.end()) {
-				seen.push_back(entry);
-			}
-		}
-		distinct = std::max(distinct, seen.size());
+		CHECK(mesh.UVs.size() == mesh.Positions.size());
 	});
-	CHECK(distinct > 1);
+
+	// Each chunk is painted into its own sRGB texture, named by the part's
+	// `TextureID`: 65 by 65 (one texel per vertex), or 260 by 260 once the
+	// chunk is near enough for detail. The image count equals the part count
+	// for the same leak reason as the meshes. The materials are blended from
+	// height, slope and moisture, so a ring of chunks holds many colours.
+	size_t images = 0;
+	std::vector<uint32_t> colours;
+	store.Each<const engine::scene::EditableImage>([&](Entity, const engine::scene::EditableImage &image) {
+		images++;
+		CHECK((image.Width == 65 || image.Width == 260));
+		CHECK(image.Height == image.Width);
+		CHECK(image.Space == engine::scene::EditableImageSpace::SRGB);
+		for (size_t texel = 0; texel + 3 < image.Pixels.size(); texel += 4) {
+			colours.push_back(
+				(uint32_t(image.Pixels[texel]) << 16) | (uint32_t(image.Pixels[texel + 1]) << 8) |
+				image.Pixels[texel + 2]
+			);
+		}
+	});
+	CHECK(images == parts);
+	std::sort(colours.begin(), colours.end());
+	colours.erase(std::unique(colours.begin(), colours.end()), colours.end());
+	CHECK(colours.size() > 1000);
+
+	const Entity origin = InScene(store, "Terrain_0_0");
+	REQUIRE(origin != engine::ecs::NULL_ENTITY);
+	const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(origin);
+	REQUIRE(appearance != nullptr);
+	const Entity originImage = InScene(store, "TerrainTexture_0_0");
+	REQUIRE(originImage != engine::ecs::NULL_ENTITY);
+	CHECK(appearance->ColourMap == engine::scene::EditableImageContentName(store, originImage));
 
 	// The camera the scene placed, flying over the field rather than orbiting
 	// an island - there is no island to orbit any more.
@@ -2718,6 +1430,101 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	// whatever the relief adds.
 	REQUIRE(store.Resource<WorldBounds>() != nullptr);
 	CHECK(store.Resource<WorldBounds>()->HalfExtent > 200.0f);
+}
+
+TEST_CASE("terrain chunks agree along their seams", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("terrain.seams");
+	Scheduler systems;
+
+	std::string error;
+	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Terrain.luau"), error));
+	BuildTerrain(store, systems, 49);
+
+	// Two neighbours compute their shared column from the same pure function,
+	// so its world height and its texel must match exactly on both sides. A
+	// crack or a colour step at a chunk edge fails here. Detail is painted only
+	// once the ring is built, so every texture here is still a base texture.
+	const TerrainChunk origin = FindTerrainChunk(store, 0, 0);
+	const TerrainChunk east = FindTerrainChunk(store, 1, 0);
+	const TerrainChunk south = FindTerrainChunk(store, 0, 1);
+	for (const TerrainChunk *chunk : {&origin, &east, &south}) {
+		REQUIRE(chunk->Mesh != nullptr);
+		REQUIRE(chunk->Image != nullptr);
+		REQUIRE(chunk->Mesh->Positions.size() == 65 * 65);
+		REQUIRE(chunk->Image->Width == 65);
+	}
+
+	const auto worldY = [](const TerrainChunk &chunk, size_t vertex) {
+		return chunk.Centre.Y + chunk.Mesh->Positions[vertex].Y;
+	};
+	const auto texel = [](const engine::scene::EditableImage &image, size_t column, size_t row) {
+		const size_t at = (row * image.Width + column) * 4;
+		return std::array<uint8_t, 4>{
+			image.Pixels[at], image.Pixels[at + 1], image.Pixels[at + 2], image.Pixels[at + 3]
+		};
+	};
+
+	for (size_t along = 0; along <= 64; along++) {
+		// The east edge of the origin is the west edge of its neighbour.
+		CHECK(worldY(origin, along * 65 + 64) == Approx(worldY(east, along * 65)).margin(1e-3));
+		CHECK(texel(*origin.Image, 64, along) == texel(*east.Image, 0, along));
+
+		// The south edge of the origin is the north edge of its neighbour.
+		CHECK(worldY(origin, 64 * 65 + along) == Approx(worldY(south, along)).margin(1e-3));
+		CHECK(texel(*origin.Image, along, 64) == texel(*south.Image, along, 0));
+	}
+
+	// The chunks near the subject are repainted at four texels a stud. Their
+	// texels sit on one world lattice of quarter studs, so a detailed chunk's
+	// last four columns are the same world points as its detailed neighbour's
+	// first four, and must hold the same colours.
+	const auto detailed = [&](int cx, int cz) {
+		const TerrainChunk chunk = FindTerrainChunk(store, cx, cz);
+		return chunk.Image != nullptr && chunk.Image->Width == 260 ? chunk.Image : nullptr;
+	};
+	const std::vector<uint8_t> originBase = origin.Image->Pixels;
+	bool eastPair = false;
+	bool southPair = false;
+	for (int tick = 0; tick < 600 && !(eastPair && southPair); tick++) {
+		systems.Tick(store, 1.0f / 60.0f);
+		for (int cz = -4; cz <= 4; cz++) {
+			for (int cx = -4; cx <= 8; cx++) {
+				const engine::scene::EditableImage *here = detailed(cx, cz);
+				if (here == nullptr) continue;
+				if (const engine::scene::EditableImage *right = detailed(cx + 1, cz);
+					right != nullptr && !eastPair) {
+					eastPair = true;
+					for (size_t row = 0; row < 260; row++)
+						for (size_t k = 0; k < 4; k++)
+							CHECK(texel(*here, 256 + k, row) == texel(*right, k, row));
+				}
+				if (const engine::scene::EditableImage *below = detailed(cx, cz + 1);
+					below != nullptr && !southPair) {
+					southPair = true;
+					for (size_t column = 0; column < 260; column++)
+						for (size_t k = 0; k < 4; k++)
+							CHECK(texel(*here, column, 256 + k) == texel(*below, column, k));
+				}
+			}
+		}
+	}
+	CHECK(eastPair);
+	CHECK(southPair);
+
+	// Once the subject has flown on, a chunk's detail is dropped and it shows
+	// its base texture again, unchanged.
+	bool restored = false;
+	bool wasDetailed = false;
+	for (int tick = 0; tick < 1500 && !restored; tick++) {
+		systems.Tick(store, 1.0f / 60.0f);
+		const TerrainChunk now = FindTerrainChunk(store, 0, 0);
+		if (now.Image == nullptr) break;
+		wasDetailed = wasDetailed || now.Image->Width == 260;
+		restored = wasDetailed && now.Image->Width == 65;
+		if (restored) CHECK(now.Image->Pixels == originBase);
+	}
+	CHECK(restored);
 }
 
 TEST_CASE("the terrain stream follows the camera that is actually active", "[examples][scene]") {
@@ -2813,15 +1620,17 @@ TEST_CASE("terrain places existing and arriving characters on its spawn", "[exam
 TEST_CASE("the terrain generator is a pure function of its seed", "[examples][scene]") {
 	const StagedAssets assets;
 
-	// **Rule 5, asserted rather than asserted-in-a-comment.** Every vertex on
-	// screen comes out of `HeightAt`, which means a recording replays if and
-	// only if two runs of that function agree. The integer hashing exists for
+	// **Rule 5, asserted rather than asserted-in-a-comment.** Every vertex and
+	// texel on screen comes out of `Sample`, which means a recording replays if
+	// and only if two runs of that function agree. The seeded noise exists for
 	// this, and a change that reached for `math.random` or wall time would pass
 	// every other check in this file.
 	std::vector<std::array<float, 3>> first;
 	std::vector<std::array<float, 3>> second;
+	std::vector<std::vector<uint8_t>> firstTextures;
+	std::vector<std::vector<uint8_t>> secondTextures;
 
-	for (std::vector<std::array<float, 3>> *into : {&first, &second}) {
+	for (auto [into, textures] : {std::pair{&first, &firstTextures}, std::pair{&second, &secondTextures}}) {
 		Store store("terrain.determinism");
 		Scheduler systems;
 
@@ -2844,11 +1653,17 @@ TEST_CASE("the terrain generator is a pure function of its seed", "[examples][sc
 		}
 
 		*into = TerrainVertices(store);
+		store.Each<const engine::scene::EditableImage>(
+			[&](Entity, const engine::scene::EditableImage &image) { textures->push_back(image.Pixels); }
+		);
+		std::sort(textures->begin(), textures->end());
 	}
 
 	REQUIRE(!first.empty());
 	REQUIRE(first.size() == second.size());
 	CHECK(first == second);
+	REQUIRE(!firstTextures.empty());
+	CHECK(firstTextures == secondTextures);
 }
 
 // **A world nobody loaded a scene into, which is the editor's shape.**
@@ -2866,11 +1681,11 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	engine::scene::RegisterSceneClasses();
 	engine::scene::InstallServices(store);
 
-	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("LibrariesScene"));
+	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("MagicTestsScene"));
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 	REQUIRE(store.FindFirstChild(holder, "MagicCore") == engine::ecs::NULL_ENTITY);
 
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Libraries.luau") == 2);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "MagicTests.luau") == 4);
 
 	const Entity magic = store.FindFirstChild(holder, "MagicCore");
 	REQUIRE(magic != engine::ecs::NULL_ENTITY);
@@ -2889,7 +1704,7 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	// **Twice is once**, which is what lets a host call it whatever the script's
 	// age: a module is cached per instance, so two trees under one script would
 	// give `require` two copies that share no state.
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Libraries.luau") == 0);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "MagicTests.luau") == 0);
 
 	size_t named = 0;
 	store.EachChild(holder, [&](Entity child) {
@@ -2898,7 +1713,7 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	CHECK(named == 1);
 }
 
-// A scene with no modules of its own gets none, which is every scene but three.
+// A scene with no modules of its own gets none, which is every scene but four.
 TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	const StagedAssets assets;
 
@@ -2909,44 +1724,6 @@ TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 
 	CHECK(engine::examples::MountSceneLibraries(store, holder, "Rings.luau") == 0);
-}
-
-TEST_CASE("the shipped Luau libraries mount and run", "[examples][scene]") {
-	const StagedAssets assets;
-
-	Store store("libraries");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadScene(store, systems, ExamplePath("Libraries.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// **Mounted under the script that requires them**, which is Rojo's own
-	// arrangement and the contract every `require(script.Parent.X)` inside the
-	// ported libraries was written against.
-	const Entity holder = InScene(store, "Libraries");
-	REQUIRE(holder != engine::ecs::NULL_ENTITY);
-
-	const Entity magic = store.FindFirstChild(holder, "MagicCore");
-	REQUIRE(magic != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(magic, "Compiler") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(magic, "SpellSolver") != engine::ecs::NULL_ENTITY);
-
-	// `Presets/init.luau` collapsed, so the presets are children of the module
-	// rather than of a folder beside it. Every preset reaches its library
-	// through `script.Parent.Parent`, which only resolves if this is right.
-	const Entity presets = store.FindFirstChild(magic, "Presets");
-	REQUIRE(presets != engine::ecs::NULL_ENTITY);
-	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
-	CHECK(store.FindFirstChild(presets, "ChainLightning") != engine::ecs::NULL_ENTITY);
-
-	const Entity terrain = store.FindFirstChild(holder, "TerrainCore");
-	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
-
-	// Scene loading reached the generated voxel geometry.
-	CHECK(CountNamed(store, "Voxels") > 0);
 }
 
 TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]") {
@@ -2965,6 +1742,29 @@ TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]")
 
 	CHECK(CountNamed(store, "MagicTestsPassed") == 1);
 	CHECK(CountNamed(store, "MagicTestsFailed") == 0);
+
+	// **Mounted under the script that requires them**, which is Rojo's own
+	// arrangement and the contract every `require(script.Parent.X)` inside the
+	// ported libraries was written against.
+	const Entity holder = InScene(store, "MagicTests");
+	REQUIRE(holder != engine::ecs::NULL_ENTITY);
+
+	const Entity magic = store.FindFirstChild(holder, "MagicCore");
+	REQUIRE(magic != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(magic, "Compiler") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(magic, "SpellSolver") != engine::ecs::NULL_ENTITY);
+
+	// `Presets/init.luau` collapsed, so the presets are children of the module
+	// rather than of a folder beside it. Every preset reaches its library
+	// through `script.Parent.Parent`, which only resolves if this is right.
+	const Entity presets = store.FindFirstChild(magic, "Presets");
+	REQUIRE(presets != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
+	CHECK(store.FindFirstChild(presets, "ChainLightning") != engine::ecs::NULL_ENTITY);
+
+	const Entity terrain = store.FindFirstChild(holder, "TerrainCore");
+	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]") {
@@ -2977,6 +1777,37 @@ TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]
 	const bool loaded = LoadScene(store, systems, ExamplePath("Magic.luau"), error);
 	INFO(error);
 	REQUIRE(loaded);
+
+	// The highland's sky, air, haze and the bloom the spell glow needs.
+	const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);
+	CHECK(lighting.EnvironmentState.SkyCompute.Shader == engine::scene::SkyboxComputeShader::Sunset);
+	CHECK(lighting.EnvironmentState.HasAtmosphereCompute);
+	CHECK(lighting.EnvironmentState.HasClouds);
+	CHECK(lighting.FogStart == Approx(120.0f));
+	CHECK(lighting.FogEnd == Approx(400.0f));
+	CHECK(lighting.BloomIntensity > 0.0f);
+
+	// The orbit frames the lanes: it circles the arena's centre further out
+	// than every casting post, so all five stay in shot as it turns.
+	const Entity starter = store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts");
+	const Entity eye = store.FindFirstChild(starter, "DemoCamera");
+	REQUIRE(eye != engine::ecs::NULL_ENTITY);
+	engine::ecs::AttributeValue centre;
+	engine::ecs::AttributeValue radius;
+	REQUIRE(engine::ecs::GetAttribute(store, eye, Name("OrbitCentre"), centre));
+	REQUIRE(engine::ecs::GetAttribute(store, eye, Name("OrbitRadius"), radius));
+	REQUIRE(radius.Type == engine::ecs::PropertyType::Double);
+	size_t posts = 0;
+	store.Each<const engine::scene::Transform>([&](Entity entity, const engine::scene::Transform &at) {
+		if (store.InstanceNameOf(entity) != Name("Muzzle")) return;
+		posts++;
+		const engine::core::Vector3 offset = at.Frame.Position - centre.Vector3;
+		const float across = std::sqrt(offset.X * offset.X + offset.Z * offset.Z);
+		CHECK(across > 20.0f);
+		CHECK(across < radius.Double * 0.75);
+	});
+	CHECK(posts == 5);
 
 	// The arena exists before the first beat.
 	const size_t terrainBefore = CountNamed(store, "Voxels");
@@ -3066,331 +1897,6 @@ TEST_CASE("the magic scene draws the effects its presets author", "[examples][sc
 	// centre for the emitters and the beam, two a body apart for the trail,
 	// plus one per lane on the muzzle post.
 	CHECK(CountOfClass(store, "Attachment") > 5);
-}
-
-TEST_CASE("the player list names everybody in the world", "[examples][scene][players]") {
-	// **The first scene that reads `Players` at all**, and the assertion is that
-	// it reads it *per player*. The panel is built into each player's own
-	// `PlayerGui` rather than into `StarterGui`, because a `StarterGui` is a
-	// template that `gui::ResetPlayerGui` clones at spawn - a list built there
-	// is correct for exactly one instant per player and stale for ever after.
-	//
-	// This is what a GPU is not needed for: whether the *rows exist* and say the
-	// right names is a question about the world, and whether they are painted
-	// is the one `AGENTS.md` refuses to answer with a mock renderer.
-	const StagedAssets assets;
-
-	Store store("playerlist");
-	Scheduler systems;
-
-	// **Players before the script runs**, which is the arrangement a hosted
-	// world is actually in: `Server::OnAdmitted` adds a player when a client is
-	// admitted, and a scene loaded afterwards has to find whoever is already
-	// there rather than waiting for a `PlayerAdded` that has already fired.
-	engine::scene::RegisterSceneComponents();
-	engine::scene::InstallServices(store);
-
-	const Entity first = engine::scene::AddPlayer(store, "Player1");
-	const Entity second = engine::scene::AddPlayer(store, "Player2");
-	REQUIRE(first != engine::ecs::NULL_ENTITY);
-	REQUIRE(second != engine::ecs::NULL_ENTITY);
-	const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "PlayerListTestCamera");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	store.Set<engine::scene::Transform>(
-		camera, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{0.0f, 7.0f, -18.0f})}
-	);
-	store.SetResource(ActiveCamera{camera});
-
-	std::string error;
-	const bool loaded = LoadSceneForViewer(store, systems, ExamplePath("PlayerList.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// Past the one-second repair clock. A stale table entry used to make that
-	// path build another ScreenGui every time it ran.
-	for (int tick = 0; tick < 70; tick++) {
-		systems.Tick(store, 1.0f / 60.0f);
-	}
-
-	// Camera motion used to be coupled to the list's visibility. Move the live
-	// camera through the same transform row the controls system writes, then let
-	// the scene run another tick before inspecting both private player layers.
-	const ActiveCamera *active = store.Resource<ActiveCamera>();
-	REQUIRE(active != nullptr);
-	REQUIRE(active->Entity != engine::ecs::NULL_ENTITY);
-	store.Set<engine::scene::Transform>(
-		active->Entity,
-		engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{18.0f, 9.0f, -24.0f})}
-	);
-	systems.Tick(store, 1.0f / 60.0f);
-
-	// One panel per player, in that player's own container - not two in one, and
-	// not one shared.
-	for (const Entity player : {first, second}) {
-		INFO(store.InstanceNameOf(player).Text());
-
-		const Entity container = store.FindFirstChild(player, "PlayerGui");
-		REQUIRE(container != engine::ecs::NULL_ENTITY);
-
-		size_t screens = 0;
-		store.EachChild(container, [&](Entity child) {
-			if (store.InstanceNameOf(child) == Name("PlayerList")) {
-				screens++;
-			}
-		});
-		CHECK(screens == 1);
-
-		const Entity screen = store.FindFirstChild(container, "PlayerList");
-		REQUIRE(screen != engine::ecs::NULL_ENTITY);
-		const auto *layer = store.Get<engine::gui::Layer>(screen);
-		REQUIRE(layer != nullptr);
-		CHECK(layer->Enabled);
-
-		const Entity card = store.FindFirstChild(screen, "Card");
-		REQUIRE(card != engine::ecs::NULL_ENTITY);
-
-		const Entity rows = store.FindFirstChild(card, "Rows");
-		REQUIRE(rows != engine::ecs::NULL_ENTITY);
-
-		// Two players, two rows. **Counted under this player's own panel**,
-		// which is what makes the count mean "everybody" rather than "somebody"
-		// - a global count of rows named `Row1` would be two whether the second
-		// panel held one row or none.
-		size_t named = 0;
-		store.EachChild(rows, [&](Entity row) {
-			const Entity label = store.FindFirstChild(row, "Name");
-			if (label == engine::ecs::NULL_ENTITY) {
-				return;
-			}
-			const auto *text = store.Get<engine::gui::Label>(label);
-			if (text == nullptr) {
-				return;
-			}
-			if (text->Text == "Player1" || text->Text == "Player2") {
-				named++;
-			}
-		});
-		CHECK(named == 2);
-	}
-}
-
-TEST_CASE("the portal lighting scenes author lamps a seam can carry", "[examples][scene]") {
-	// **What a scene gets wrong about portal lighting is placement, and it is
-	// silent.** The transport is the renderer's seam-light capture, and
-	// `mono.client/tests/PortalLighting.cpp` asserts its eligible portal views;
-	// what belongs here is that the two shipped scenes hand that pass what it
-	// needs - a linked pair
-	// of mouths, every lamp inside its own seam's reach, and a world dark
-	// enough that a capture of the far room measures transported light rather
-	// than the sun. A lamp authored a stud out of range would load, render,
-	// and quietly turn the far room into the dark frame the capture script
-	// calls a failure.
-	const StagedAssets assets;
-
-	struct Lamp {
-		engine::core::Vector3 Position;
-		float Range = 0.0f;
-	};
-
-	struct Authoring {
-		const char *Scene;
-		size_t Lamps;
-	};
-
-	for (const Authoring &expected : {Authoring{"PortalLightOut.luau", 1}, {"PortalLightMix.luau", 2}}) {
-		INFO(expected.Scene);
-
-		Store store("portal-lighting");
-		Scheduler systems;
-
-		std::string error;
-		const bool loaded = LoadScene(store, systems, ExamplePath(expected.Scene), error);
-		INFO(error);
-		REQUIRE(loaded);
-
-		// A linked pair, neither mouth crossing worlds, both enabled.
-		static thread_local std::vector<engine::scene::PortalSeam> seams;
-		REQUIRE(engine::scene::GatherPortalSeams(store, seams) == 2);
-		for (const engine::scene::PortalSeam &seam : seams) {
-			CHECK(!seam.Crosses);
-		}
-
-		// Every lamp within reach of at least one seam, or nothing crosses.
-		std::vector<Lamp> lamps;
-		store.Each<const engine::scene::Light>([&](Entity bulb, const engine::scene::Light &light) {
-			const auto *fitting = store.Get<engine::scene::Transform>(store.ParentOf(bulb));
-			REQUIRE(fitting != nullptr);
-			lamps.push_back({fitting->Frame.Position, light.Range});
-		});
-		REQUIRE(lamps.size() == expected.Lamps);
-
-		for (const Lamp &lamp : lamps) {
-			float nearest = std::numeric_limits<float>::infinity();
-			for (const engine::scene::PortalSeam &seam : seams) {
-				nearest = std::min(nearest, engine::scene::SeamDistance(seam, lamp.Position));
-			}
-			CHECK(nearest < lamp.Range);
-		}
-
-		// No sun and no ambient, so the far room's floor answers for the seam
-		// alone - the property both capture reports lean on.
-		bool dark = false;
-		store.Each<const engine::scene::LightingServiceComponent>(
-			[&](Entity, const engine::scene::LightingServiceComponent &lighting) {
-				dark = lighting.Brightness == 0.0f && lighting.Ambient.R == 0.0f &&
-					   lighting.OutdoorAmbient.R == 0.0f;
-			}
-		);
-		CHECK(dark);
-	}
-}
-
-TEST_CASE("the recursive mirror demo moves through a bounded history corridor", "[examples][scene]") {
-	const StagedAssets assets;
-	Store store("recursive_mirrors");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadScene(store, systems, ExamplePath("RecursiveMirrors.luau"), error));
-
-	const Entity cube = InScene(store, "RecursiveCube");
-	REQUIRE(cube != engine::ecs::NULL_ENTITY);
-	const engine::core::CFrame before = store.Get<engine::scene::Transform>(cube)->Frame;
-	systems.Tick(store, 0.25f);
-	const engine::core::CFrame after = store.Get<engine::scene::Transform>(cube)->Frame;
-	CHECK((after.Position - before.Position).Magnitude() > 0.1f);
-
-	static thread_local std::vector<engine::scene::SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == 2);
-	for (const engine::scene::SurfacePane &pane : panes) {
-		REQUIRE(store.Has<engine::scene::SurfaceCamera>(pane.Camera));
-		CHECK(store.Get<engine::scene::SurfaceCamera>(pane.Camera)->FPS == Approx(60.0f));
-	}
-	CHECK(engine::scene::SurfaceBouncesOf(store) == 3);
-	CHECK(engine::scene::SurfaceLimitOf(store) == 2);
-}
-
-// The mirror ball, and the two things about it that are arithmetic rather than
-// authoring.
-//
-// **The facets are placed by a formula and nothing else in the repository would
-// notice it going wrong.** A tile whose front face points *inward* reflects the
-// inside of the ball, which the renderer draws perfectly and which looks exactly
-// like a tile that is not reflecting at all - so the sign of `CFrame.lookAt`'s
-// look direction is a one-character mistake with no visible symptom and no test
-// but this one. `Mirrors-1-world.luau`'s case pins the same property for four
-// unrotated walls, where a face is an axis; here every facet is rotated
-// differently and the answer has to come out of the geometry.
-//
-// **And the stated bounce depth is a guard rather than a preference.** A ball is
-// the worst shape the automatic rule has: every pane can see most of the others,
-// so it says "deeper" at every level and climbs to `render::MAX_SURFACE_DEPTH`,
-// where the passes go as `panes x (panes - 1) ^ (levels - 1)` - 3,600 of them at
-// sixteen panes. A change that dropped the `workspace.SurfaceBounces = 1` line
-// would turn this scene from slow into a hang.
-TEST_CASE(
-	"the mirror ball mirrors every facet, faces them out and has no holes", "[examples][scene][mirrors]"
-) {
-	// Every facet is eligible to resolve. The surrounding room must remain
-	// reflected when rotation reveals panes that began behind the ball.
-	const StagedAssets assets;
-
-	Store store("mirrorball");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadScene(store, systems, ExamplePath("StressMirrors.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// Two subdivisions of an icosahedron is three hundred and twenty faces, and
-	// the count is checked rather than assumed because the midpoint cache is
-	// what makes it that - without the sharing every face would still be split
-	// into four and the vertex count would be wrong while this number stayed
-	// right.
-	size_t facets = 0;
-	float tiled = 0.0f;
-	store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
-		[&](Entity part, const engine::scene::Transform &, const engine::scene::Bounds &bounds) {
-			if (store.InstanceNameOf(part).Text().rfind("Facet_", 0) != 0) {
-				return;
-			}
-			facets++;
-
-			// The face of the tile that reflects, which is the one a mirror is
-			// projected onto. The third axis is the plate's thickness.
-			tiled += bounds.HalfExtent.X * 2.0f * bounds.HalfExtent.Y * 2.0f;
-		}
-	);
-	CHECK(facets == 320);
-
-	// The authored budget and renderer slots both cover all facets.
-	static thread_local std::vector<engine::scene::SurfacePane> panes;
-	REQUIRE(engine::scene::GatherSurfacePanes(store, panes) == facets);
-	CHECK(engine::scene::SurfaceLimitOf(store) == static_cast<int32_t>(facets));
-	std::vector<engine::scene::SurfaceSlot> slots;
-	REQUIRE(engine::scene::GatherSurfaceSlots(store, slots) == facets);
-	for (const auto &slot : slots)
-		CHECK(slot.Index >= 0);
-	for (const engine::scene::SurfacePane &pane : panes) {
-		REQUIRE(store.Get<engine::scene::SurfaceCamera>(pane.Camera) != nullptr);
-		CHECK(store.Get<engine::scene::SurfaceCamera>(pane.Camera)->FPS == Approx(60.0f));
-	}
-
-	// **And the tiles more than cover the ball, which is what closes the holes.**
-	// A rectangle circumscribing a triangle is twice the triangle's area, so a
-	// ball whose every facet is covered costs about twice its own surface in
-	// tile; the old squares came to four fifths of it, which is a shell that
-	// cannot close however the tiles are turned. The ratio separates the two
-	// arrangements without this test re-deriving the ico-sphere and disagreeing
-	// with the scene about what it built - the ball's own surface is measured
-	// from the core mesh the scene made, which is that ico-sphere scaled down a
-	// few per cent to sit under the plates.
-	float cored = 0.0f;
-	size_t meshes = 0;
-	const Entity sharedAssets =
-		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
-	REQUIRE(sharedAssets != engine::ecs::NULL_ENTITY);
-	store.Each<const engine::scene::EditableMesh>([&](Entity entity,
-													  const engine::scene::EditableMesh &mesh) {
-		CHECK(store.ParentOf(entity) == sharedAssets);
-		meshes++;
-		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
-			const engine::core::Vector3 &a = mesh.Positions[mesh.Indices[at]];
-			const engine::core::Vector3 &b = mesh.Positions[mesh.Indices[at + 1]];
-			const engine::core::Vector3 &c = mesh.Positions[mesh.Indices[at + 2]];
-			cored += (b - a).Cross(c - a).Magnitude() * 0.5f;
-		}
-	});
-
-	REQUIRE(meshes == 1);
-	REQUIRE(cored > 0.0f);
-
-	INFO(tiled << " of tile over " << cored << " of ball");
-	CHECK(tiled / cored > 1.8f);
-
-	// The ball's middle, taken from the core rather than from a literal - the
-	// scene's `RADIUS` and `HEIGHT` are free to change without this following
-	// them.
-	const Entity core = InScene(store, "Core");
-	REQUIRE(core != engine::ecs::NULL_ENTITY);
-	const auto *hub = store.Get<engine::scene::Transform>(core);
-	REQUIRE(hub != nullptr);
-
-	for (const engine::scene::SurfacePane &pane : panes) {
-		// Every pane on the sphere, facing away from its middle. The radius is
-		// not checked against a number for the same reason the centre is not;
-		// what matters is that the normal and the outward direction agree.
-		const engine::core::Vector3 outward = pane.Centre - hub->Frame.Position;
-		CHECK(outward.Magnitude() > 0.0f);
-		CHECK(outward.Dot(pane.Normal) > 0.0f);
-		const auto eye = pane.Centre + pane.Normal * 8.0f;
-		const auto reflection = engine::scene::ReflectCamera(pane, engine::core::CFrame{eye}, {});
-		CHECK(reflection.Renders);
-		CHECK((reflection.Frame.Position - (pane.Centre - pane.Normal * 8.0f)).Magnitude() < 0.0001f);
-	}
-
-	CHECK(engine::scene::SurfaceBouncesOf(store) == 1);
 }
 
 // What the studio's `World -> New Scene from Example` menu is built from.
@@ -3587,10 +2093,6 @@ end
 				);
 			};
 			checkActiveCamera("active camera after companion");
-			engine::scene::UpdateCameraControl(store);
-			engine::scene::FollowOwnCharacter(store);
-			engine::scene::PlaceCamera(store);
-			checkActiveCamera("active camera after camera systems");
 			const auto cameraCount = [&] {
 				size_t count = 0;
 				store.Each<const engine::scene::Camera>([&](Entity entity, const engine::scene::Camera &) {

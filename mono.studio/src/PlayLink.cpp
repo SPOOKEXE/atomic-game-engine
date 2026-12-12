@@ -1,6 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/gui/Services.hpp>
@@ -12,17 +13,23 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
 #include <client/Replicated.hpp>
+#include <optional>
 #include <string>
 #include <studio/PlayLink.hpp>
 #include <studio/Viewports.hpp>
@@ -46,6 +53,12 @@ namespace studio {
 			settings.BytesPerTick = 48 * 1024;
 			return settings;
 		}
+
+		// The most moves the client draws ahead of the newest snapshot. In a
+		// running link it is one or two; past this the authority has stopped
+		// answering, as it does while a body waits at a portal, and the drawn
+		// character waits for it rather than walking on alone.
+		constexpr size_t MAXIMUM_PREDICTED_MOVES = 8;
 
 		size_t PosedEntities(Store &store) {
 			return store.CountMatching<const engine::scene::Transform>();
@@ -117,10 +130,29 @@ namespace studio {
 		// The replica starts empty; its client runtime must speak the language the
 		// authority's scripts will arrive in.
 		universe.Enter(authority, [&](Store &store) {
+			bool found = false;
+			// Engine defaults run in whatever the game's language is, so they
+			// do not name it.
 			for (const engine::ecs::Entity script : engine::script::ScriptsIn(store, true, true)) {
-				if (!engine::script::ActiveSourceOf(store, script).IsValid()) continue;
+				if (!engine::script::ActiveSourceOf(store, script).IsValid() ||
+					engine::script::IsEngineDefaultScript(store, script))
+					continue;
 				limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, script);
+				found = true;
 				break;
+			}
+			// A game whose only scripts are player templates (StarterPlayerScripts,
+			// StarterGui) still names its language through them.
+			if (!found) {
+				store.Each<const engine::ecs::InstanceClass>([&](engine::ecs::Entity instance,
+																 const engine::ecs::InstanceClass &) {
+					if (found || !engine::script::IsSourceContainer(store, instance) ||
+						!engine::script::ActiveSourceOf(store, instance).IsValid() ||
+						engine::script::IsEngineDefaultScript(store, instance))
+						return;
+					limits.EmptyLanguage = engine::script::ActiveLanguageOf(store, instance);
+					found = true;
+				});
 			}
 		});
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
@@ -154,7 +186,7 @@ namespace studio {
 				// apart from what it mirrors.** This world is
 				// `"<authority> (client 1)"` so the registry can tell the copies
 				// apart, and every string a scene authored still says
-				// `"<authority>"` - a `Portal.DestinationWorld`, a teleport
+				// `"<authority>"` - a `Wormhole.DestinationWorld`, a teleport
 				// place. `client::SurveyWorlds` reads these two, so a hole drawn
 				// from inside this copy leads to this viewer's copy of the world
 				// it names rather than to nothing.
@@ -203,6 +235,15 @@ namespace studio {
 		// that alone would still admit the camera's instance, transform and lens
 		// into a joining client's snapshot. Filter the entity before structure and
 		// component replication so each replica keeps only its predicted viewer.
+		// A large world arrives around the player first: the nearest parts go
+		// in the preface ahead of the world blob. See `Authority::SetJoinNearness`.
+		Server.SetJoinNearness(
+			[this](engine::replication::ClientId, engine::ecs::Entity entity, const Store &store) {
+				return engine::scene::DistanceFromPlayer(store, Player_, entity);
+			},
+			engine::scene::JOIN_NEARBY_ENTITIES
+		);
+
 		Server.SetInterestBatch([this](
 									engine::replication::ClientId,
 									const Store &store,
@@ -219,8 +260,9 @@ namespace studio {
 				for (size_t index = 0; index < entities.size(); ++index)
 					accepted[index] = !engine::ecs::IsClientLocalInstance(store, entities[index]);
 			}
-			// Only viewport cameras carry the tag, so find each tagged entity in
-			// the ascending candidates rather than asking every candidate.
+			// Only viewport cameras and the plugin service carry the tag, so find
+			// each tagged entity in the ascending candidates rather than asking
+			// every candidate.
 			for (const engine::ecs::Entity entity : Transient_) {
 				const auto found = std::lower_bound(
 					entities.begin(),
@@ -514,6 +556,9 @@ namespace studio {
 					step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 					(void)link.Client.Receive(store, message);
 				}
+				// Out of view on the authority, so out of this world too.
+				client::ForgetReplicatedRows(store, link.Client.Forgotten());
+				link.Client.ClearForgotten();
 				for (const auto &anchor : step.ClockAnchors) {
 					++step.Report.Messages;
 					step.Report.Bytes += anchor.size();
@@ -577,25 +622,27 @@ namespace studio {
 				step.Report.TotalMessages = link->Last.TotalMessages;
 				step.Report.TotalBytes = link->Last.TotalBytes;
 
+				// **One move per replica tick, predicted locally as it is read.**
+				// The replica draws its own character from the prediction, so
+				// the key moves it on this frame rather than a snapshot buffer
+				// later. A frame that did not tick sends nothing new: the
+				// authority keeps the last direction, and the prediction has
+				// already advanced by exactly one tick for it.
 				engine::game::MoveInput arrived;
 				bool hasInput = false;
 				if (link->Player_ != engine::ecs::NULL_ENTITY) {
 					engine::game::MoveInput wanted;
-					universe.Enter(link->Replica_, [&wanted](Store &store) {
-						const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
-						wanted.Direction = intent.Direction;
-						wanted.Jump = intent.Jump;
-						// The crossing this view has followed, so the authority can
-						// turn a direction read before the view learned of a newer one.
-						if (const auto *view = store.Resource<engine::scene::CameraController>()) {
-							const glm::quat seen = view->TransitFrame.Rotation();
-							wanted.HasTransit = true;
-							wanted.TransitSerial = view->SeenTransit;
-							wanted.TransitRotation[0] = seen.x;
-							wanted.TransitRotation[1] = seen.y;
-							wanted.TransitRotation[2] = seen.z;
-							wanted.TransitRotation[3] = seen.w;
-						}
+					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
+						for (auto &send : engine::script::TakeTextChatOutbox(store))
+							link->ChatSends_.push_back(std::move(send));
+						const uint64_t tick = store.Time().Tick;
+						if (tick == link->MoveReadTick_) return;
+						link->MoveReadTick_ = tick;
+						// What the control script asked for this tick, stamped as a
+						// client stamps it: the possession this replica holds and
+						// the crossing it read the direction against.
+						wanted = engine::game::ReadLocalMove(store, link->Player_);
+						engine::scene::ConsumeLocalJump(store);
 						if (auto *input = store.ResourceMutable<engine::scene::InputState>();
 							input != nullptr) {
 							input->ConsumeTaps();
@@ -604,8 +651,15 @@ namespace studio {
 							controllers != nullptr) {
 							controllers->ConsumeTaps();
 						}
+						const std::vector<std::byte> encoded = engine::game::EncodeMoveInput(wanted);
+						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
+						if (hasInput) {
+							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							if (link->Moves_.Ahead() <= MAXIMUM_PREDICTED_MOVES) {
+								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
+							}
+						}
 					});
-					hasInput = engine::game::DecodeMoveInput(engine::game::EncodeMoveInput(wanted), arrived);
 				}
 
 				const auto actualState = universe.StateOf(link->Authority_);
@@ -649,17 +703,31 @@ namespace studio {
 						}
 						link->RemoteEvents_.clear();
 						link->RemoteEventBytes_ = 0;
+						// Chat as the server host carries it: the sender is this
+						// link's player, and only messages addressed to it come back.
+						engine::script::ReachTextChat(store).Fanout = true;
+						for (const auto &send : link->ChatSends_)
+							(void)engine::script::SubmitTextChat(
+								store, link->Player_, send.Channel, send.Text
+							);
+						link->ChatSends_.clear();
+						engine::script::DeliverTextChat(
+							store, link->Player_, [link](const engine::script::TextChatMessage &message) {
+								link->ChatInbox_.push_back(message);
+								return true;
+							}
+						);
 						if (hasInput) {
 							(void)engine::game::ApplyMoveInput(store, link->Player_, arrived);
+							link->MovesApplied_.push_back({link->MoveSequence_, store.Time().Tick});
 						}
 
 						spawned.clear();
-						if (engine::scene::UpdateRespawns(store, spawned) == 0) {
-							return;
-						}
+						(void)engine::scene::UpdateRespawns(store, spawned);
 						for (const engine::ecs::Entity player : spawned) {
 							(void)engine::script::ResetPlayerGui(store, player);
 						}
+						(void)engine::script::SyncNameplates(store);
 					}
 				);
 			}
@@ -700,6 +768,7 @@ namespace studio {
 				PlayLink &link = *step.Link;
 				const std::span<const std::vector<std::byte>> messages = link.Server.Outgoing(link.Handle);
 				step.Report.Messages = messages.size();
+				step.Report.Deferred = link.Server.Stats().Deferred;
 				step.Report.SignedRows = link.Server.Stats().SignedRows;
 				step.Report.SignedBytes = link.Server.Stats().SignedBytes;
 
@@ -711,6 +780,12 @@ namespace studio {
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					for (auto &message : link.ChatInbox_)
+						engine::script::AcceptTextChatMessage(store, std::move(message));
+					link.ChatInbox_.clear();
+					// Out of view on the authority, so out of this world too.
+					client::ForgetReplicatedRows(store, link.Client.Forgotten());
+					link.Client.ClearForgotten();
 					for (const auto &anchor : step.ClockAnchors) {
 						++step.Report.Messages;
 						step.Report.Bytes += anchor.size();
@@ -725,6 +800,31 @@ namespace studio {
 					step.Report.ClientEntities = PosedEntities(store);
 					client::RecordReplicatedTick(
 						store, step.Report.Applied, link.Client.PublicationRevision()
+					);
+					// The snapshot is the authority's correction: the local
+					// character restarts from it and replays what it has not seen.
+					// A move applied on an authority tick older than this
+					// snapshot's has been simulated into it. A publish that had
+					// nothing to send and deferred nothing answers for its tick
+					// too: nothing this client holds changed, so the moves before
+					// it are settled. Without that, a quiet world (nobody moving,
+					// no camera churning on the authority) leaves every move
+					// pending and the client stops predicting the first step.
+					const bool quiet = messages.empty() && step.Report.Deferred == 0;
+					const uint64_t answered =
+						quiet ? std::max(step.Report.Applied, step.Report.Tick) : step.Report.Applied;
+					auto &applied = link.MovesApplied_;
+					auto simulated = applied.begin();
+					while (simulated != applied.end() && simulated->second < answered) {
+						(void)link.Moves_.Reconcile(simulated->first);
+						++simulated;
+					}
+					applied.erase(applied.begin(), simulated);
+					const std::span<const engine::replication::Input> pending = link.Moves_.Pending();
+					client::ReconcileLocalPlayerPrediction(
+						store,
+						step.Report.Applied,
+						pending.first(std::min(pending.size(), MAXIMUM_PREDICTED_MOVES))
 					);
 					if (link.ArrivingCamera_.has_value()) {
 						const auto *active = store.Resource<engine::scene::ActiveCamera>();
@@ -820,5 +920,7 @@ namespace studio {
 		Handle = engine::replication::ClientId{};
 		RemoteEvents_.clear();
 		RemoteEventBytes_ = 0;
+		ChatSends_.clear();
+		ChatInbox_.clear();
 	}
 }

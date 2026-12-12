@@ -1,10 +1,12 @@
 #include "presentation/GpuQueueBatch.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
@@ -112,6 +114,13 @@ namespace engine::render {
 		Statistics Last;
 		DeviceStatistics CompletedDevice;
 		std::array<std::array<QueryBank, ATOMIC_GPU_QUEUE_COUNT>, 3> QueryBanks;
+		// Resolved times per recorder and queue, reused by `Collect`. Too large
+		// for the stack once pools can grow to `VulkanTimestamps::MARKS`.
+		std::vector<
+			std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>>
+			CollectTimes = std::vector<std::array<
+				std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>,
+				3>>(1);
 		std::array<std::array<uint32_t, ATOMIC_GPU_QUEUE_COUNT>, 3> FailedQuerySlots{};
 		PFN_vkCreateSemaphore CreateSemaphore = nullptr;
 		PFN_vkDestroySemaphore DestroySemaphore = nullptr;
@@ -250,11 +259,15 @@ namespace engine::render {
 		void Collect(bool wait) {
 			std::erase_if(Flights, [&](Flight &flight) {
 				if (!wait && !SDL_QueryGPUFence(Device, flight.Fence)) return false;
-				if (!SDL_WaitForGPUFences(Device, true, &flight.Fence, 1)) return false;
+				// Only a waiting collect can block; a polled one retires a fence
+				// already seen signalled, which is not a stall.
+				const bool retired =
+					wait ? gpu::WaitForFences(Device, true, &flight.Fence, 1, "queue batch collect")
+						 : SDL_WaitForGPUFences(Device, true, &flight.Fence, 1);
+				if (!retired) return false;
 				SDL_ReleaseGPUFence(Device, flight.Fence);
 				CompletedDevice = {.Sequence = flight.Sequence};
-				std::array<std::array<std::array<double, VulkanTimestamps::MARKS>, ATOMIC_GPU_QUEUE_COUNT>, 3>
-					times{};
+				auto &times = CollectTimes.front();
 				std::array<std::array<uint32_t, ATOMIC_GPU_QUEUE_COUNT>, 3> counts{};
 				for (const auto &timing : flight.Timings) {
 					auto &count = counts[timing.Recorder][timing.Queue];
@@ -271,10 +284,9 @@ namespace engine::render {
 						VulkanTimestamps::Between(values.data(), timing.From, timing.To) / 1000.0;
 					CompletedDevice.Microseconds[timing.Queue] += microseconds;
 					++CompletedDevice.Samples[timing.Queue];
-					core::FrameGraph::Report(
-						timing.Label, core::ProfileCategory::Gpu, static_cast<float>(microseconds / 1000.0)
-					);
+					core::GpuFrameGraph::Report(timing.Label, static_cast<float>(microseconds / 1000.0));
 				}
+				if (!flight.Timings.empty()) core::GpuFrameGraph::EndDeviceFrame();
 				for (auto semaphore : flight.Semaphores)
 					DestroySemaphore(Api->Device, semaphore, nullptr);
 				return true;
@@ -524,7 +536,7 @@ namespace engine::render {
 		Held->RequireOwner();
 		if (!Held->FailedRetirement) return true;
 		ENGINE_PROFILE_CAT("GPU failed batch retirement", core::ProfileCategory::Idle);
-		if (!SDL_WaitForGPUIdle(Held->Device)) return false;
+		if (!gpu::WaitForIdle(Held->Device, "queue batch failed retirement")) return false;
 		Held->FailedRetirement->Complete = true;
 		Held->FailedRetirement.reset();
 		for (auto semaphore : Held->FailedSemaphores)
@@ -863,7 +875,7 @@ namespace engine::render {
 			// A failed submission or cancellation can leave GPU work pending even when SDL reported failure.
 			if (Held->Last.HandoffAttempts != 0 || finalHandedOff || cancellationFailed) {
 				ENGINE_PROFILE_CAT("GPU partial submission drain", core::ProfileCategory::Idle);
-				if (Held->RefuseDrain || !SDL_WaitForGPUIdle(Held->Device)) {
+				if (Held->RefuseDrain || !gpu::WaitForIdle(Held->Device, "queue batch partial drain")) {
 					retirementKnown = false;
 					Held->FailedRetirement = Held->Retirement;
 					Held->Poisoned = true;

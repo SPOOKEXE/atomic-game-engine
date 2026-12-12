@@ -34,8 +34,6 @@ namespace engine::render {
 
 	// Completion outcomes for a requested resource image.
 	enum class ResourceImageStatus : uint8_t { Ok, Unsupported, Failed };
-	// Native image interpretation selected by the capture node.
-	enum class ResourceImageKind : uint8_t { Colour, DirectionalShadow };
 	// Native texture storage copied for a colour capture. Consumers must inspect
 	// this before assigning scalar or colour-space semantics to Pixels.
 	enum class ResourceImageFormat : uint8_t {
@@ -89,18 +87,6 @@ namespace engine::render {
 	// Transfer allocations retained by all capture slots share this bound. It
 	// matches one retained data-factory capture at its native 1280x720 extent.
 	inline constexpr size_t MAX_RESOURCE_IMAGE_STAGING_BYTES = 64 * 1024 * 1024;
-	// Shadow-map geometry and matrix returned with a directional capture.
-	struct ResourceShadowCapture {
-		// Empty sources have canonical zero SourceBounds, not the native fitting fallback.
-		bool SourceEmpty = false;
-		// Bounds of source geometry that contributed to the map.
-		core::AABB SourceBounds{};
-		// Bounds fitted into the shadow projection.
-		core::AABB DomainBounds{};
-		// Exact column-major matrix used by the producing shadow pass.
-		std::array<float, 16> LightViewProjection{};
-	};
-
 	// Owned readback and capture metadata from one renderer resource.
 	struct ResourceImage {
 		// Ticket and node selection that initiated this readback.
@@ -114,10 +100,6 @@ namespace engine::render {
 		core::Name Resource;
 		// Outcome of the resource copy.
 		ResourceImageStatus Status = ResourceImageStatus::Failed;
-		// Colour or directional-shadow interpretation of owned planes.
-		ResourceImageKind Kind = ResourceImageKind::Colour;
-		// Shadow fitting metadata for a directional-shadow image.
-		std::optional<ResourceShadowCapture> Shadow;
 		// Renderer-local frame that actually executed the capture, zero if it did
 		// not run. Compare within one live renderer only, never as a world tick.
 		uint64_t CaptureFrame = 0;
@@ -180,8 +162,6 @@ namespace engine::render {
 		// Owned top-left rows in the native Format, in little-endian order.
 		std::vector<std::byte> Pixels;
 		// Optional declared R32F capture input, copied in the same submission.
-		// DirectionalShadow instead owns only this plane: exact D32F device depth,
-		// with RowStride == Width * 4 and matching Shadow metadata.
 		// Tight top-left little-endian float32 rows; sample semantics belong to
 		// the named resource. The built-in linear-depth resource clears to FarPlane.
 		core::Name DepthResource;

@@ -29,6 +29,10 @@
 
 namespace engine::angview {
 
+	// Lowest zoom at which node titles still read. A host passes it to Frame()
+	// for a fit it makes on its own, so a long graph opens readable, not whole.
+	inline constexpr float READABLE_ZOOM = 0.7f;
+
 	enum class PointerButton : uint8_t { Left, Middle, Right };
 
 	enum class Key : uint8_t {
@@ -46,6 +50,7 @@ namespace engine::angview {
 		H,
 	};
 
+	// Modifier keys held during a pointer or key event.
 	struct Modifiers {
 		bool Shift = false;
 		bool Control = false;
@@ -54,6 +59,7 @@ namespace engine::angview {
 
 	enum class HitKind : uint8_t { None, Node, Port, Link, Group };
 
+	// What lies under a point: a node, port, link, group or nothing.
 	struct Hit {
 		HitKind Kind = HitKind::None;
 		std::string Node{};
@@ -101,6 +107,7 @@ namespace engine::angview {
 		std::string Note{};
 	};
 
+	// One interactive view of a Graph. A painter forwards input to it and draws Paint().
 	class View {
 	  public:
 		View(ang::Graph &graph, const ang::Registry &registry, Theme theme = Theme::Dark());
@@ -173,11 +180,17 @@ namespace engine::angview {
 		}
 		const Layout &Geometry();
 
-		// Hit test in view space.
+		// Hit test in view space. Nothing is hit on the timeline strip.
 		Hit HitTest(core::Vector2 view);
 
-		// Fits the selection, or every node, in the viewport.
-		void Frame();
+		// The part of the viewport that shows the graph, in view space: all of
+		// it, less the timeline strip along the bottom while a run is shown.
+		Rect GraphArea() const;
+
+		// Fits the selection, or every node, in GraphArea(). A fit that would
+		// zoom below `minimumZoom` stops there and shows the start (top left)
+		// of the bounds instead; an axis that still fits stays centred.
+		void Frame(float minimumZoom = 0.0f);
 
 		// Puts the selected nodes in a new group, as one edit. The group has no
 		// size, so it frames its members wherever they move. Returns its id, or
@@ -207,7 +220,8 @@ namespace engine::angview {
 		// --- Run feedback ---------------------------------------------------------------------
 		// Status, time and bytes per node from the last run of `plan`.
 		void SetRunReport(const ang::Plan &plan, const ang::RunReport &report);
-		// Draws the latest run as a strip along the bottom of the canvas.
+		// Draws the latest run as a strip along the bottom of the canvas. The
+		// strip takes its height from GraphArea(), so it never covers a node.
 		void SetTimeline(const ang::RunTimeline &timeline);
 		void ClearRunFeedback();
 		const NodeStatusView *StatusOf(std::string_view node) const;
@@ -232,10 +246,12 @@ namespace engine::angview {
 		// to tint headers by category.
 		std::function<std::optional<Rgba>(const ang::NodeInstance &)> NodeHeader{};
 
-		// Host geometry. When set, the view never lays nodes out from the theme:
-		// the source fills the layout, in graph space, every time the view needs
-		// it, and the view only offsets the nodes it is dragging.
-		std::function<void(Layout &)> GeometrySource{};
+		// Host geometry, in graph space. From this call on the view never lays
+		// nodes out from the theme and hit-tests these shapes as given; a node
+		// drag does not offset them, so a host that draws its own nodes follows
+		// `DraggedNodes` and `DragDelta`. Set once per change rather than asked
+		// for, so a large host graph is not copied on every pointer move.
+		void SetGeometry(Layout shapes);
 
 		// A left drag on empty space pans instead of box-selecting. Touch-first
 		// game canvases want this; editors keep box select.
@@ -264,6 +280,7 @@ namespace engine::angview {
 		Layout Shapes{};
 		uint64_t LayoutRevision = ~uint64_t{0};
 		bool LayoutStale = true;
+		bool HostGeometry = false;
 
 		core::Vector2 ViewportSize{800.0f, 600.0f};
 		core::Vector2 PanOffset{};

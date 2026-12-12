@@ -1,6 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
+#include <engine/scene/characters/Characters.hpp>
 
 #include <utility>
 #include <vector>
@@ -61,6 +62,25 @@ namespace engine::scene {
 			previous.Frame = placement.Frame;
 			snapped.emplace_back(entity, went.Serial);
 		});
+
+		// **And every limb hanging off a snapped root.** A limb keeps its own
+		// previous frame from the room the root left, and `PoseCharacters` puts
+		// it on the far side, so without this the body is drawn whole at the new
+		// position while its limbs streak across the gap. Placed from the root
+		// rather than copied from the limb's own `Transform`, which may not have
+		// been posed yet this frame.
+		if (!snapped.empty()) {
+			store.Each<const CharacterLimb, PreviousTransform>(
+				[&](ecs::Entity, const CharacterLimb &limb, PreviousTransform &previous) {
+					for (const auto &[entity, serial] : snapped) {
+						if (entity != limb.Root) continue;
+						if (const Transform *root = store.Get<Transform>(entity))
+							previous.Frame = root->Frame * CharacterLimbFrame(store, limb);
+						return;
+					}
+				}
+			);
+		}
 
 		for (const auto &[entity, serial] : snapped) {
 			store.Set(entity, PortalTransitSeen{serial});

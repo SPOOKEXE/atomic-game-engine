@@ -3,7 +3,7 @@
 // What one Render call did: pass activity, frame results and GPU memory statistics.
 
 #include <engine/core/Name.hpp>
-#include <engine/render/capture/SceneCapture.hpp>
+#include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -22,14 +22,14 @@ namespace engine::render {
 		bool Fog = false;
 		// Whether shader lens inputs were active for the recorded view.
 		bool ShaderLenses = false;
+		// Whether wormhole mouths were drawn in the recorded view.
+		bool Wormholes = false;
 		// Whether depth of field inputs were active for the recorded view.
 		bool DepthOfField = false;
 		// Whether god ray inputs were active for the recorded view.
 		bool GodRays = false;
 		// Whether bloom inputs were active for the recorded view.
 		bool Bloom = false;
-		// Whether portal overlay inputs were active for the recorded view.
-		bool PortalOverlay = false;
 		// Whether mirror overlay inputs were active for the recorded view.
 		bool MirrorOverlay = false;
 		// Whether transparent inputs were active for the recorded view.
@@ -40,6 +40,8 @@ namespace engine::render {
 		bool Particles = false;
 		// Whether ribbon inputs were active for the recorded view.
 		bool Ribbons = false;
+		// Whether the recorded view had highlights covering drawn rows.
+		bool Highlights = false;
 	};
 
 	// What one `Render` call submitted, and whether it reached the display.
@@ -93,17 +95,10 @@ namespace engine::render {
 		// @since v0.8
 		uint32_t SurfacePasses = 0;
 
-		// How many portal sub-renders this frame ran.
-		//
-		// **Reported separately from `SurfacePasses` because it is the number
-		// that goes up fastest.** A level is a whole scene rendered from a
-		// camera that did not exist a moment ago, and the count is holes times
-		// levels in the worst case - so this is where a corridor of portals
-		// shows up, and where `graph::VisiblePane` doing its job shows up as the
-		// same corridor costing two.
-		//
-		// @since v0.15
-		uint32_t PortalPasses = 0;
+		// How many surface slots had their textures built or resized this
+		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
+		// slots to size than that finishes over the following frames.
+		uint32_t SurfaceAllocations = 0;
 
 		// A requested visible subcapture could not fit its depth or pixel limit.
 		bool SurfaceBudgetExceeded = false;
@@ -283,6 +278,16 @@ namespace engine::render {
 		uint64_t TransferBufferAllocations = 0;
 		uint64_t TextureAllocations = 0;
 		//@}
+	};
+
+	// Live GPU bytes made while one CPU heap tag was open. Every resource lands
+	// on the root tag (0) unless the allocator hooks are compiled in, which is
+	// what makes this the dev-build breakdown of `GpuMemoryStatistics`.
+	// @since v0.26
+	struct GpuMemoryTag {
+		uint32_t Tag = 0;
+		uint64_t Bytes = 0;
+		uint64_t Resources = 0;
 	};
 
 	// One content mesh's live instance rows and the latest staged GPU delta.

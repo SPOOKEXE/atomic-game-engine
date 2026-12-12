@@ -12,6 +12,8 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -24,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -100,7 +103,7 @@ namespace {
 		result.BehaviourGeneration =
 			state->Domains[static_cast<size_t>(engine::scene::UpdateDomain::Behaviour)].Generation;
 		result.Visible = perception->Visible;
-		result.MoveDirection = behaviour->MoveDirection;
+		result.MoveDirection = engine::script::NpcMoveDirection(store, guard).value();
 		result.TargetHealth = health->Health;
 		return result;
 	}
@@ -155,8 +158,13 @@ namespace {
 		effects::RegisterEffectClasses();
 		Store store("town_cadence_same_world_crowd");
 		physics::PreparePhysicsWorld(store);
-		const auto runtime = script::MakeRuntime(store, language);
+		// The citizens walk by the default character controller, run in a Luau
+		// runtime beside a JavaScript town as a world's companion runs it.
+		scene::InstallServices(store);
+		REQUIRE(script::InstallDefaultPlayerScripts(store) != ecs::NULL_ENTITY);
+		const std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language);
 		REQUIRE(runtime != nullptr);
+		if (language != Language::Luau) runtime->SetCompanion(script::MakeRuntime(store, Language::Luau));
 		const Entity workspace = scene::WorkspaceOf(store);
 		REQUIRE(workspace != ecs::NULL_ENTITY);
 		ecs::AttributeValue population;
@@ -222,6 +230,7 @@ namespace {
 		ecs::Scheduler scheduler;
 		physics::RegisterPhysicsSystems(scheduler);
 		physics::RegisterCharacterSystems(scheduler);
+		script::InstallCharacterController(store, scheduler, runtime);
 
 		struct BeforeTick {
 			std::array<uint64_t, 2> Generations{};
@@ -344,11 +353,8 @@ namespace {
 						const auto expected = observed->Visible && previous.Difference.Magnitude() > 5
 												  ? previous.Difference.Unit()
 												  : core::Vector3{};
-						CHECK(CrowdNear(decision->MoveDirection, expected));
+						CHECK(CrowdNear(script::NpcMoveDirection(store, citizen.Model).value(), expected));
 					}
-					CHECK(CrowdNear(
-						store.Get<scene::Humanoid>(citizen.Humanoid)->MoveDirection, decision->MoveDirection
-					));
 					if (previous.Fighting) CHECK(script::NpcCombatReady(store, citizen.Model, 1));
 					const bool attack = previous.Fighting && tick >= previous.Deadline;
 					sample.TargetHealth = store.Get<scene::Humanoid>(citizen.TargetHumanoid)->Health;
@@ -361,7 +367,7 @@ namespace {
 					CHECK(std::isfinite(sample.Position.Y));
 					CHECK(sample.Position.Y > 0);
 					sample.TargetPosition = observed->TargetPosition;
-					sample.MoveDirection = decision->MoveDirection;
+					sample.MoveDirection = script::NpcMoveDirection(store, citizen.Model).value();
 					sample.Visible = observed->Visible;
 					sample.AnimationSeconds = store.Get<scene::AnimationTrack>(citizen.Track)->TimePosition;
 					CHECK(

@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::graph {
@@ -43,7 +44,8 @@ namespace engine::render {
 	class Renderer;
 
 	// Selects the active first-person Humanoid body, including a held camera's
-	// original rig. Clears both selections for other camera modes or subjects.
+	// original rig: the followed humanoid when the eye sits at its drawn head.
+	// Clears both selections for an eye further out or other subjects.
 	void SelectFirstPersonBody(const ecs::Store &store, View &view);
 
 	// Resolves EyePlayer against this world's current player-character links.
@@ -97,9 +99,19 @@ namespace engine::render {
 			SourceRevision LODCustom{};
 			// Source revision for level of detail settings.
 			SourceRevision LODSettings{};
+			// Source revision for LOD hide distances.
+			SourceRevision LODHider{};
+			// Source revision for the instance tree, which inherited LOD rows follow.
+			SourceRevision Hierarchy{};
 			// Source revision for render effects.
 			SourceRevision RenderEffects{};
 		};
+
+		// The parent of every instance on a drawn row's ancestor path, as it was
+		// when inherited LOD rows were last resolved. A tree edit re-resolves only
+		// the rows under an instance whose parent differs from this. Empty while
+		// the world holds no `LODAuto`, `LODSettings` or `LODHider` row.
+		std::unordered_map<uint64_t, uint64_t> LodResolvedParents;
 
 		// One row per visible scene instance.
 		std::vector<scene::DrawInstance> Instances;
@@ -202,9 +214,6 @@ namespace engine::render {
 	struct ParticleFrame {
 		// One batch per emitter with a live resident block.
 		std::vector<ParticleBatch> Batches;
-
-		// Same-world portal seams applied by the device particle step.
-		std::vector<ParticleSeam> Seams;
 
 		// Number of resident particle slots required for this world.
 		uint32_t Pool = 0;
@@ -312,8 +321,9 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform are skipped, then the result is capped
-	// by distance from their influence volume to visible receiver bounds. Portal
+	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// are skipped, then the result is capped by distance from their influence
+	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,
 	// keeping a wide local lamp from multiplying into point lights at every mouth.
 	// An empty receiver span falls back to the camera point for callers that do
@@ -368,29 +378,18 @@ namespace engine::render {
 	//
 	// Idempotent. Call before any store first asks for DrawList's component id.
 	void RegisterPresentationComponents();
-	// Copies shared seam geometry and traversal mappings for local portal captures.
-	size_t CollectPortalViews(
-		ecs::Store &store,
-		std::vector<PortalView> &portals,
-		std::span<const scene::SurfaceSlot> slots = {},
-		float alpha = 1.0f
-	);
-
 	// Applies request-local slots to copied rows from this world only. Rows from
 	// foreign presentation messages retain their independently owned indices.
 	void ApplySurfaceSlots(
-		std::span<scene::DrawInstance> instances,
-		std::span<const scene::SurfaceSlot> slots,
-		core::Name world,
-		std::span<const scene::PortalSeam> portals = {}
+		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
 	);
 
 	// Copies surface views in entity order. An explicit viewer derives mirror
 	// frames through scene::ReflectCamera without changing the active camera.
+	// A surface camera marked scene::OutsideWorld is skipped.
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,
-		std::span<const PortalView> portals = {},
 		const View *viewer = nullptr,
 		std::span<const scene::SurfaceSlot> slots = {}
 	);

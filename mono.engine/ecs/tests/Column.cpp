@@ -188,40 +188,30 @@ namespace column_test {
 
 using namespace column_test;
 
-TEST_CASE("a default column holds nothing and has no type", "[ecs]") {
-	Column column;
-	REQUIRE(column.Empty());
-	REQUIRE(column.Size() == 0);
-	REQUIRE_FALSE(column.Type().IsValid());
-	REQUIRE(column.ChunkCount() == 0);
-	REQUIRE(column.At(0) == nullptr);
-}
+TEST_CASE("rows push, read back and start value-initialised", "[ecs]") {
+	Column untyped;
+	REQUIRE(untyped.Empty());
+	REQUIRE_FALSE(untyped.Type().IsValid());
+	REQUIRE(untyped.ChunkCount() == 0);
+	REQUIRE(untyped.At(0) == nullptr);
 
-TEST_CASE("rows push, read back and count", "[ecs]") {
 	Column column(Components::Of<Point>());
-
 	const Point first{1.0f, 2.0f};
 	const Point second{3.0f, 4.0f};
 	REQUIRE(column.PushCopy(&first) == 0);
 	REQUIRE(column.PushCopy(&second) == 1);
 	REQUIRE(column.Size() == 2);
-
 	REQUIRE(ReadPoint(column, 0).X == 1.0f);
 	REQUIRE(ReadPoint(column, 1).Y == 4.0f);
-}
 
-TEST_CASE("a default-pushed row is value-initialised", "[ecs]") {
 	// Not merely "whatever was in the allocation". A component read before it
 	// is written should be its declared default, and padding bytes should be
 	// zero so that two identical worlds serialise identically.
-	Column column(Components::Of<Point>());
-
 	for (int index = 0; index < 32; index++) {
 		column.PushDefault();
 	}
-
 	size_t nonZero = 0;
-	for (size_t row = 0; row < column.Size(); row++) {
+	for (size_t row = 2; row < column.Size(); row++) {
 		const Point value = ReadPoint(column, row);
 		if (value.X != 0.0f || value.Y != 0.0f) {
 			nonZero++;
@@ -412,7 +402,7 @@ TEST_CASE("reserve never shrinks", "[ecs]") {
 	REQUIRE(column.Capacity() == reserved);
 }
 
-TEST_CASE("removal swaps the last row into the hole", "[ecs]") {
+TEST_CASE("removal swaps the last row into the hole and assign overwrites in place", "[ecs]") {
 	Column column(Components::Of<Point>());
 	for (int index = 0; index < 4; index++) {
 		const Point value{static_cast<float>(index), 0.0f};
@@ -420,48 +410,30 @@ TEST_CASE("removal swaps the last row into the hole", "[ecs]") {
 	}
 
 	column.RemoveSwapBack(1);
-
 	REQUIRE(column.Size() == 3);
 	REQUIRE(ReadPoint(column, 0).X == 0.0f);
 	REQUIRE(ReadPoint(column, 1).X == 3.0f); // the last row moved here
 	REQUIRE(ReadPoint(column, 2).X == 2.0f);
-}
 
-TEST_CASE("removing the last row does not move anything", "[ecs]") {
-	Column column(Components::Of<Point>());
-	for (int index = 0; index < 3; index++) {
-		const Point value{static_cast<float>(index), 0.0f};
-		column.PushCopy(&value);
-	}
-
+	// Removing the last row moves nothing.
 	column.RemoveSwapBack(2);
 	REQUIRE(column.Size() == 2);
 	REQUIRE(ReadPoint(column, 0).X == 0.0f);
-	REQUIRE(ReadPoint(column, 1).X == 1.0f);
-}
+	REQUIRE(ReadPoint(column, 1).X == 3.0f);
 
-TEST_CASE("removing the only row empties the column", "[ecs]") {
-	Column column(Components::Of<Point>());
-	column.PushDefault();
+	const Point value{9.0f, 8.0f};
+	column.Assign(0, &value);
+	REQUIRE(column.Size() == 2);
+	REQUIRE(ReadPoint(column, 0).X == 9.0f);
+	REQUIRE(ReadPoint(column, 0).Y == 8.0f);
 
+	column.RemoveSwapBack(1);
 	column.RemoveSwapBack(0);
 	REQUIRE(column.Empty());
 
 	// And removing from an empty column is a no-op rather than an underflow.
 	column.RemoveSwapBack(0);
 	REQUIRE(column.Size() == 0);
-}
-
-TEST_CASE("assign overwrites in place", "[ecs]") {
-	Column column(Components::Of<Point>());
-	column.PushDefault();
-
-	const Point value{9.0f, 8.0f};
-	column.Assign(0, &value);
-
-	REQUIRE(column.Size() == 1);
-	REQUIRE(ReadPoint(column, 0).X == 9.0f);
-	REQUIRE(ReadPoint(column, 0).Y == 8.0f);
 }
 
 TEST_CASE("assigning a component from its own address preserves its lifetime", "[ecs]") {
@@ -547,42 +519,31 @@ TEST_CASE("an over-aligned type is stored at its alignment in every chunk", "[ec
 
 // --- non-trivial lifetimes -----------------------------------------------
 
-TEST_CASE("a non-trivial type is destroyed exactly once per row", "[ecs]") {
+TEST_CASE("a non-trivial type survives growth and is destroyed exactly once per row", "[ecs]") {
 	const int before = Tracked::Live;
 
 	{
 		Column column(Components::Of<Tracked>());
 		REQUIRE_FALSE(column.Describe().Trivial);
 
-		for (int index = 0; index < 50; index++) {
+		const size_t count = 300;
+		for (size_t index = 0; index < count; index++) {
 			const Tracked value(std::string("row-") + std::to_string(index));
 			column.PushCopy(&value);
 		}
-		REQUIRE(column.Size() == 50);
-		REQUIRE(Tracked::Live == before + 50);
+
+		// Growth links new chunks rather than moving rows. Get that wrong and
+		// the strings are either doubled or freed twice.
+		REQUIRE(column.ChunkCount() > 4);
+		REQUIRE(Tracked::Live == before + static_cast<int>(count));
+		REQUIRE(ReadTracked(column, 0).Text == "row-0");
+		REQUIRE(ReadTracked(column, count - 1).Text == "row-299");
 	}
 
-	// The destructor released every row. A column that only freed its bytes
-	// would leave fifty strings allocated and this count high.
-	REQUIRE(Tracked::Live == before);
-}
-
-TEST_CASE("a non-trivial type survives reallocation", "[ecs]") {
-	const int before = Tracked::Live;
-
-	Column column(Components::Of<Tracked>());
-	for (int index = 0; index < 200; index++) {
-		const Tracked value(std::string("value-") + std::to_string(index));
-		column.PushCopy(&value);
-	}
-
-	// Growth move-constructs into the new block and destroys the old rows. Get
-	// that wrong and the strings are either doubled or freed twice.
-	REQUIRE(Tracked::Live == before + 200);
-	REQUIRE(ReadTracked(column, 0).Text == "value-0");
-	REQUIRE(ReadTracked(column, 199).Text == "value-199");
-
-	column.Clear();
+	// The destructor released every row of every chunk. `Destruct` takes a
+	// contiguous range, so one handed the whole row count from chunk zero's
+	// base would destroy garbage past the first chunk and leak every string
+	// after it; a column that only freed its bytes would leave all of them.
 	REQUIRE(Tracked::Live == before);
 }
 
@@ -631,7 +592,7 @@ TEST_CASE("moving a row between columns leaves one live object", "[ecs]") {
 	REQUIRE(Tracked::Live == before + 1); // only the local remains
 }
 
-TEST_CASE("a moved column leaves the source empty and typeless", "[ecs]") {
+TEST_CASE("moving a column hands over its rows and destroys what it replaced", "[ecs]") {
 	const int before = Tracked::Live;
 
 	Column source(Components::Of<Tracked>());
@@ -641,49 +602,29 @@ TEST_CASE("a moved column leaves the source empty and typeless", "[ecs]") {
 	Column destination(std::move(source));
 	REQUIRE(destination.Size() == 1);
 	REQUIRE(ReadTracked(destination, 0).Text == "carried");
-
 	REQUIRE(source.Size() == 0);
 	REQUIRE_FALSE(source.Type().IsValid());
 	REQUIRE(source.ChunkCount() == 0);
 
-	destination.Clear();
-	REQUIRE(Tracked::Live == before + 1);
-}
-
-TEST_CASE("move assignment destroys what it replaced", "[ecs]") {
-	const int before = Tracked::Live;
-
-	Column destination(Components::Of<Tracked>());
+	Column replaced(Components::Of<Tracked>());
 	for (int index = 0; index < 5; index++) {
-		const Tracked value("old");
-		destination.PushCopy(&value);
+		const Tracked old("old");
+		replaced.PushCopy(&old);
 	}
-
-	Column source(Components::Of<Tracked>());
-	const Tracked replacement("new");
-	source.PushCopy(&replacement);
-
-	destination = std::move(source);
+	replaced = std::move(destination);
 
 	// The five it held are gone, not leaked, and the one it took over is live.
-	REQUIRE(destination.Size() == 1);
-	REQUIRE(ReadTracked(destination, 0).Text == "new");
+	REQUIRE(replaced.Size() == 1);
+	REQUIRE(ReadTracked(replaced, 0).Text == "carried");
 	REQUIRE(Tracked::Live == before + 2); // the row plus the local
 
-	destination.Clear();
+	Column &alias = replaced;
+	replaced = std::move(alias);
+	REQUIRE(replaced.Size() == 1);
+	REQUIRE(ReadTracked(replaced, 0).Text == "carried");
+
+	replaced.Clear();
 	REQUIRE(Tracked::Live == before + 1);
-}
-
-TEST_CASE("self move assignment does not destroy the column", "[ecs]") {
-	Column column(Components::Of<Point>());
-	const Point value{5.0f, 6.0f};
-	column.PushCopy(&value);
-
-	Column &alias = column;
-	column = std::move(alias);
-
-	REQUIRE(column.Size() == 1);
-	REQUIRE(ReadPoint(column, 0).X == 5.0f);
 }
 
 // --- serialisation --------------------------------------------------------
@@ -777,41 +718,16 @@ TEST_CASE("column read tracks dynamic constructor failures one row at a time", "
 	REQUIRE(DynamicReadValue::Live == 0);
 }
 
-TEST_CASE("a column round-trips through bytes", "[ecs]") {
-	Column source(Components::Of<Point>());
-	for (int index = 0; index < 16; index++) {
-		const Point value{static_cast<float>(index), static_cast<float>(-index)};
-		source.PushCopy(&value);
-	}
-
-	ByteWriter writer;
-	REQUIRE(source.Write(writer));
-	REQUIRE(writer.Size() == 16 * sizeof(Point));
-
-	Column restored(Components::Of<Point>());
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Read(reader, 16));
-	REQUIRE(reader.AtEnd());
-
-	REQUIRE(restored.Size() == 16);
-	size_t differing = 0;
-	for (size_t row = 0; row < 16; row++) {
-		if (std::memcmp(restored.At(row), source.At(row), sizeof(Point)) != 0) {
-			differing++;
-		}
-	}
-	REQUIRE(differing == 0);
-}
-
-TEST_CASE("a column of several chunks round-trips as one stream", "[ecs]") {
-	// The bytes are the same stream a single contiguous column produced, so the
-	// snapshot format did not change when the storage did. A `Write` that took
-	// the whole row count from chunk zero would read past its end and a `Read`
-	// that did the same would write past it.
+TEST_CASE("a column of any length round-trips through bytes", "[ecs]") {
+	// Several chunks and not a whole number of them. The bytes are the same
+	// stream a single contiguous column produced, so the snapshot format did
+	// not change when the storage did. A `Write` that took the whole row count
+	// from chunk zero would read past its end and a `Read` that did the same
+	// would write past it.
 	Column source(Components::Of<Point>());
 	const size_t count = 1000;
 	for (size_t index = 0; index < count; index++) {
-		const Point value{static_cast<float>(index), static_cast<float>(-static_cast<int>(index))};
+		const Point value{static_cast<float>(index), -static_cast<float>(index)};
 		source.PushCopy(&value);
 	}
 
@@ -828,60 +744,34 @@ TEST_CASE("a column of several chunks round-trips as one stream", "[ecs]") {
 
 	size_t differing = 0;
 	for (size_t row = 0; row < count; row++) {
-		if (static_cast<const Point *>(restored.At(row))->X != static_cast<float>(row)) {
+		if (std::memcmp(restored.At(row), source.At(row), sizeof(Point)) != 0) {
 			differing++;
 		}
 	}
 	REQUIRE(differing == 0);
-}
 
-TEST_CASE("a non-trivial type spanning chunks is destroyed exactly once per row", "[ecs]") {
-	// `Destruct` takes a contiguous range, so a `Clear` that handed it the whole
-	// row count from chunk zero's base would destroy garbage past the first
-	// chunk and leak every string after it.
-	const int before = Tracked::Live;
+	// An empty column is nothing on the wire.
+	Column empty(Components::Of<Point>());
+	ByteWriter emptyWriter;
+	REQUIRE(empty.Write(emptyWriter));
+	REQUIRE(emptyWriter.Empty());
+	Column emptyRestored(Components::Of<Point>());
+	ByteReader emptyReader(emptyWriter.Bytes());
+	REQUIRE(emptyRestored.Read(emptyReader, 0));
+	REQUIRE(emptyRestored.Empty());
 
-	{
-		Column column(Components::Of<Tracked>());
-		const size_t count = 300;
-		for (size_t index = 0; index < count; index++) {
-			const Tracked value(std::string("row-") + std::to_string(index));
-			column.PushCopy(&value);
-		}
-		REQUIRE(column.ChunkCount() > 4);
-		REQUIRE(Tracked::Live == before + static_cast<int>(count));
-	}
-
-	REQUIRE(Tracked::Live == before);
-}
-
-TEST_CASE("an empty column round-trips as nothing", "[ecs]") {
-	Column source(Components::Of<Point>());
-
-	ByteWriter writer;
-	REQUIRE(source.Write(writer));
-	REQUIRE(writer.Empty());
-
-	Column restored(Components::Of<Point>());
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Read(reader, 0));
-	REQUIRE(restored.Empty());
-}
-
-TEST_CASE("a tag column round-trips as a row count", "[ecs]") {
-	Column source(Components::Of<Marker>());
+	// A tag column is a row count, and the count is the archetype's to record.
+	Column tags(Components::Of<Marker>());
 	for (int index = 0; index < 7; index++) {
-		source.PushDefault();
+		tags.PushDefault();
 	}
-
-	ByteWriter writer;
-	REQUIRE(source.Write(writer));
-	REQUIRE(writer.Empty()); // the count is the archetype's to record
-
-	Column restored(Components::Of<Marker>());
-	ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Read(reader, 7));
-	REQUIRE(restored.Size() == 7);
+	ByteWriter tagWriter;
+	REQUIRE(tags.Write(tagWriter));
+	REQUIRE(tagWriter.Empty());
+	Column tagsRestored(Components::Of<Marker>());
+	ByteReader tagReader(tagWriter.Bytes());
+	REQUIRE(tagsRestored.Read(tagReader, 7));
+	REQUIRE(tagsRestored.Size() == 7);
 }
 
 TEST_CASE("a truncated buffer leaves the column empty rather than half read", "[ecs]") {

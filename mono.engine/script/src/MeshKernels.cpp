@@ -1,7 +1,9 @@
 #include <engine/script/MeshKernels.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 // Contraction is also turned off for this file in `script/CMakeLists.txt`;
@@ -345,5 +347,212 @@ namespace engine::script::mesh_kernels {
 
 	bool Scatter(Bytes out, ConstBytes input, ConstBytes indices, uint32_t width) {
 		return Remap(out, input, indices, width, false);
+	}
+
+	namespace {
+		uint64_t Width(FieldType type) {
+			switch (type) {
+			case FieldType::U8:
+				return 1;
+			case FieldType::U16:
+				return 2;
+			case FieldType::U32:
+			case FieldType::F32:
+				return 4;
+			}
+			return 4;
+		}
+
+		double Read(const std::byte *at, FieldType type) {
+			switch (type) {
+			case FieldType::U8:
+				return double(uint8_t(*at));
+			case FieldType::U16: {
+				uint16_t value = 0;
+				std::memcpy(&value, at, 2);
+				return double(value);
+			}
+			case FieldType::U32: {
+				uint32_t value = 0;
+				std::memcpy(&value, at, 4);
+				return double(value);
+			}
+			case FieldType::F32: {
+				float value = 0;
+				std::memcpy(&value, at, 4);
+				return double(value);
+			}
+			}
+			return 0;
+		}
+
+		void Write(std::byte *at, FieldType type, double value) {
+			switch (type) {
+			case FieldType::U8:
+				*at = std::byte(uint8_t(int64_t(value)));
+				return;
+			case FieldType::U16: {
+				const uint16_t v = uint16_t(int64_t(value));
+				std::memcpy(at, &v, 2);
+				return;
+			}
+			case FieldType::U32: {
+				const uint32_t v = uint32_t(int64_t(value));
+				std::memcpy(at, &v, 4);
+				return;
+			}
+			case FieldType::F32: {
+				const float v = float(value);
+				std::memcpy(at, &v, 4);
+				return;
+			}
+			}
+		}
+	}
+
+	bool Interleave(
+		Bytes out,
+		const Field &to,
+		ConstBytes input,
+		const Field &from,
+		uint32_t components,
+		uint32_t count,
+		std::optional<ConstBytes> indices,
+		uint64_t indexOffset,
+		double multiply,
+		double divide
+	) {
+		if (count == 0 || components == 0) return true;
+		const uint64_t toWidth = Width(to.Type), fromWidth = Width(from.Type);
+		const uint64_t lastRow = uint64_t(count) - 1;
+		if (!Fits(out.size(), to.Offset + lastRow * to.Stride + components * toWidth)) return false;
+		if (indices && !Fits(indices->size(), indexOffset + uint64_t(count) * 4)) return false;
+		// Every source row checked before anything is written.
+		uint64_t highest = lastRow;
+		if (indices) {
+			highest = 0;
+			for (uint64_t r = 0; r < count; ++r) {
+				uint32_t index = 0;
+				std::memcpy(&index, indices->data() + indexOffset + r * 4, 4);
+				highest = std::max<uint64_t>(highest, index);
+			}
+		}
+		if (!Fits(input.size(), from.Offset + highest * from.Stride + components * fromWidth)) return false;
+		for (uint64_t r = 0; r < count; ++r) {
+			uint64_t row = r;
+			if (indices) {
+				uint32_t index = 0;
+				std::memcpy(&index, indices->data() + indexOffset + r * 4, 4);
+				row = index;
+			}
+			const std::byte *source = input.data() + from.Offset + row * from.Stride;
+			std::byte *target = out.data() + to.Offset + r * to.Stride;
+			for (uint64_t k = 0; k < components; ++k)
+				Write(
+					target + k * toWidth, to.Type, Read(source + k * fromWidth, from.Type) * multiply / divide
+				);
+		}
+		return true;
+	}
+
+	bool InnerDepth(
+		Bytes out,
+		ConstBytes positions,
+		ConstBytes normals,
+		ConstBytes triangles,
+		uint32_t triangleCount,
+		uint32_t vertexCount,
+		ConstBytes starts,
+		double limit,
+		double cell,
+		double inset
+	) {
+		if (!(cell > 0.0)) return false;
+		const uint64_t n = vertexCount;
+		if (!Fits(out.size(), n * 4) || !Fits(positions.size(), n * 12) || !Fits(normals.size(), n * 12) ||
+			!Fits(starts.size(), n * 4) || !Fits(triangles.size(), uint64_t(triangleCount) * 12))
+			return false;
+		std::vector<float> pScratch, nScratch, sScratch;
+		std::vector<uint32_t> tScratch;
+		const float *p = View<float>(positions, n * 3, pScratch);
+		const float *normal = View<float>(normals, n * 3, nScratch);
+		const float *start = View<float>(starts, n, sScratch);
+		const uint32_t *tri = View<uint32_t>(triangles, uint64_t(triangleCount) * 3, tScratch);
+		for (uint64_t i = 0; i < uint64_t(triangleCount) * 3; ++i)
+			if (tri[i] >= n) return false;
+
+		auto key = [](int64_t ix, int64_t iy, int64_t iz) {
+			return (ix + 512) + (iy + 512) * 1024 + (iz + 512) * 1048576;
+		};
+		std::unordered_map<int64_t, std::vector<uint32_t>> grid;
+		for (uint32_t t = 0; t < triangleCount; ++t) {
+			const uint32_t a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+			double lo[3], hi[3];
+			for (int k = 0; k < 3; ++k) {
+				const double va = p[a * 3 + k], vb = p[b * 3 + k], vc = p[c * 3 + k];
+				lo[k] = std::min({va, vb, vc});
+				hi[k] = std::max({va, vb, vc});
+			}
+			for (int64_t ix = int64_t(std::floor(lo[0] / cell)); ix <= int64_t(std::floor(hi[0] / cell));
+				 ++ix)
+				for (int64_t iy = int64_t(std::floor(lo[1] / cell)); iy <= int64_t(std::floor(hi[1] / cell));
+					 ++iy)
+					for (int64_t iz = int64_t(std::floor(lo[2] / cell));
+						 iz <= int64_t(std::floor(hi[2] / cell));
+						 ++iz)
+						grid[key(ix, iy, iz)].push_back(t);
+		}
+
+		std::vector<float> depth(n);
+		std::vector<uint8_t> seen(triangleCount, 0);
+		std::vector<uint32_t> marked;
+		for (uint32_t v = 0; v < vertexCount; ++v) {
+			const double dx = -double(normal[v * 3]), dy = -double(normal[v * 3 + 1]),
+						 dz = -double(normal[v * 3 + 2]);
+			// Start just inside so the vertex's own triangles are not hit.
+			const double ox = double(p[v * 3]) + dx * inset, oy = double(p[v * 3 + 1]) + dy * inset,
+						 oz = double(p[v * 3 + 2]) + dz * inset;
+			double best = limit;
+			for (const uint32_t t : marked)
+				seen[t] = 0;
+			marked.clear();
+			// A start at `limit` (as f32) skips the march outright.
+			const double from = start[v] >= float(limit) ? best : double(start[v]);
+			for (double s = from; s < best; s += cell * 0.5) {
+				const double px = ox + dx * s, py = oy + dy * s, pz = oz + dz * s;
+				const auto found = grid.find(
+					key(int64_t(std::floor(px / cell)),
+						int64_t(std::floor(py / cell)),
+						int64_t(std::floor(pz / cell)))
+				);
+				if (found == grid.end()) continue;
+				for (const uint32_t t : found->second) {
+					if (seen[t]) continue;
+					seen[t] = 1;
+					marked.push_back(t);
+					const uint32_t a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+					if (a == v || b == v || c == v) continue;
+					// Moller-Trumbore.
+					const double ax = p[a * 3], ay = p[a * 3 + 1], az = p[a * 3 + 2];
+					const double e1x = p[b * 3] - ax, e1y = p[b * 3 + 1] - ay, e1z = p[b * 3 + 2] - az;
+					const double e2x = p[c * 3] - ax, e2y = p[c * 3 + 1] - ay, e2z = p[c * 3 + 2] - az;
+					const double hx = dy * e2z - dz * e2y, hy = dz * e2x - dx * e2z, hz = dx * e2y - dy * e2x;
+					const double det = e1x * hx + e1y * hy + e1z * hz;
+					if (!(std::abs(det) > 1e-9)) continue;
+					const double f = 1 / det;
+					const double sx = ox - ax, sy = oy - ay, sz = oz - az;
+					const double u = f * (sx * hx + sy * hy + sz * hz);
+					if (!(u >= 0 && u <= 1)) continue;
+					const double qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+					const double w = f * (dx * qx + dy * qy + dz * qz);
+					if (!(w >= 0 && u + w <= 1)) continue;
+					const double d = f * (e2x * qx + e2y * qy + e2z * qz);
+					if (d > 0 && d < best) best = d;
+				}
+			}
+			depth[v] = float(best + inset);
+		}
+		std::memcpy(out.data(), depth.data(), n * 4);
+		return true;
 	}
 }

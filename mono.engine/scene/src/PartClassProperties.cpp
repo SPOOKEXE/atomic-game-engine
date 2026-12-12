@@ -401,6 +401,64 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `AutoLodEnabled`: whether this instance holds an automatic LOD policy.
+	//
+	// Presence is the switch, so a policy left at its defaults still saves and
+	// still reaches descendants. False removes the row; the other `AutoLod*`
+	// setters add one with defaults when they write.
+	PropertyDescriptor AutoLodEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("AutoLodEnabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODAuto>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			*static_cast<bool *>(out) = store.Get<LODAuto>(instance) != nullptr;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const bool enabled = *static_cast<const bool *>(value);
+			if (enabled == (store.Get<LODAuto>(instance) != nullptr)) return true;
+			if (enabled) {
+				store.Set(instance, LODAuto{});
+			} else {
+				store.Remove<LODAuto>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `LODHideDistance`: past this many world units the instance and its
+	// descendants are not drawn. Zero or below removes the row, so a cleared
+	// distance stops blocking an ancestor's.
+	PropertyDescriptor LodHideDistanceProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("LODHideDistance");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODHider>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const LODHider *hider = store.Get<LODHider>(instance);
+			*static_cast<float *>(out) = hider == nullptr ? 0.0f : hider->Distance;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float distance = *static_cast<const float *>(value);
+			if (std::isfinite(distance) && distance > 0.0f) {
+				store.Set(instance, LODHider{distance});
+			} else if (store.Get<LODHider>(instance) != nullptr) {
+				store.Remove<LODHider>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
 	template <size_t Slot, RenderEffectStage Stage>
 	PropertyDescriptor RenderEffectNodeProperty(const char *name) {
 		static_assert(Slot < MAX_RENDER_EFFECT_ATTACHMENTS);
@@ -508,6 +566,294 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// What each property does, shown when Studio's name cell is hovered.
+	// One table per declaring class, applied at the end of
+	// `RegisterClassProperties`.
+	constexpr ecs::PropertyDoc PV_INSTANCE_PROPERTY_DOCS[] = {
+		{"CFrame", "Position and rotation in the world."},
+		{"Position", "World position in metres; writing it keeps the rotation."},
+		{"Orientation", "Rotation as Y-X-Z turns in degrees; writing it keeps the position."},
+		{"PivotOffset", "Where the pivot handle sits, relative to this instance's own frame."},
+	};
+
+	constexpr ecs::PropertyDoc GPU_PARTICLE_FIELD_PROPERTY_DOCS[] = {
+		{"Enabled", "Whether the field is simulated and drawn."},
+		{"Source", "The WeatherCompute whose rain, snow and hail this field draws; empty for none."},
+		{"SourceScale", "Multiplier on the source weather's precipitation rates; negative acts as 0."},
+		{"Layers", "Bit mask of the three particle groups that are drawn, 0 to 7."},
+		{"RequestedCount", "Desired particle count, rounded to a supported preset up to fifty million."},
+		{"Seed", "Seed that picks the particle layout."},
+		{"Bounds", "Half size of the box particles recycle within, in metres, around the field."},
+		{"VelocityResponse", "How fast particles follow the nearest vector field; 0 does not follow."},
+		{"Definition", "Saved styles and spawn samples as encoded text; not scriptable."},
+	};
+
+	constexpr ecs::PropertyDoc BASE_PART_PROPERTY_DOCS[] = {
+		{"Size", "Full size of the part's box in metres, for both drawing and collision."},
+		{"CanCollide", "Whether contacts push other bodies; off still reports touches."},
+		{"CanTouch", "Whether contacts with this part fire touch events."},
+		{"CanQuery", "Whether raycasts, overlaps and shape casts can find this part."},
+		{"AffordanceId", "Stable name gameplay systems use to find this part's affordance."},
+		{"AffordanceKind", "Gameplay meaning of this part: Walkable, Climbable, Interactable or Cover."},
+		{"AffordanceEnabled", "Whether the affordance takes part in queries."},
+		{"Anchored", "Whether physics leaves the part in place."},
+		{"Kinematic", "Moved by scripts or animation and pushes bodies without being pushed back."},
+		{"Color", "Colour multiplied over whatever the surface produces."},
+		{"Visible", "Whether the part is drawn at all; a hidden part still collides."},
+		{"RenderFeatureEnableMask", "Render feature bits this part requests over the world and camera."},
+		{"RenderFeatureDisableMask", "Render feature bits this part refuses; a refusal beats any request."},
+		{"ComputeEffectNode", "Render graph node run as a compute effect on this part; empty for none."},
+		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
+		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
+		{"Material",
+		 "Material name that sets friction and bounce; the drawn look comes from a Material child."},
+		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
+		{"CustomPhysicalProperties",
+		 "Use Density, Friction and Elasticity instead of the material's values."},
+		{"Density", "Kilograms per cubic metre, used with CustomPhysicalProperties."},
+		{"Friction", "Friction coefficient, used with CustomPhysicalProperties."},
+		{"Elasticity",
+		 "Bounce, 0 for a dead stop to 1 for no energy lost, used with CustomPhysicalProperties."},
+		{"LinearDamping", "Drag on movement, per second; 0 is a vacuum."},
+		{"AngularDamping", "Drag on spin, per second; 0 is a vacuum."},
+		{"Mass", "Mass in kilograms, read-only; 0 while anchored."},
+		{"AlphaCutoff", "Texture alpha below which a fragment is cut out, 0 to 1."},
+		{"AlphaMode", "How the colour texture's alpha is used: Overlay, Transparency, TintMask or Opaque."},
+		{"SurfaceColor", "Surface tint separate from Color, which Overlay reveals the part colour under."},
+		{"EmissiveTint", "Colour of the light the surface gives off."},
+		{"EmissiveStrength", "How strongly the surface glows, 0 to 16."},
+		{"ResampleMode", "Texture filtering: Default smooths, Pixelated keeps hard pixel edges."},
+		{"Transparency", "How see-through the part is, 0 solid to 1 invisible; it still collides."},
+		{"LocalTransparency", "Transparency added on this machine only; read-only, set by method."},
+		{"CastShadow", "Whether the part casts shadows."},
+		{"Locked", "Stops Studio clicks from selecting the part; nothing else changes."},
+		{"CollisionGroup", "Registered collision group that decides which other groups it touches."},
+	};
+
+	// Declared on Folder, Model and BasePart, and inherited by everything below.
+	constexpr ecs::PropertyDoc INHERITED_LOD_PROPERTY_DOCS[] = {
+		{"AutoLodEnabled", "Holds an automatic LOD policy that reaches every drawable below."},
+		{"AutoLodStrategy", "How coarse levels are baked: Decimated, or Reduced, which keeps silhouettes."},
+		{"AutoLodLevels", "Number of LOD levels including the base mesh, 1 to 4."},
+		{"AutoLod1Ratio", "Share of source triangles baked into level 1, 0 to 1."},
+		{"AutoLod2Ratio", "Share of source triangles baked into level 2, 0 to 1."},
+		{"AutoLod3Ratio", "Share of source triangles baked into level 3, 0 to 1."},
+		{"AutoLodTargetQuadArea", "Screen pixels per triangle the level picker aims for; 0 uses 4."},
+		{"Lod1Distance", "Camera distance in metres that forces level 1; all three at 0 use the defaults."},
+		{"Lod2Distance", "Camera distance in metres that forces level 2; all three at 0 use the defaults."},
+		{"Lod3Distance", "Camera distance in metres that forces level 3; all three at 0 use the defaults."},
+		{"LODHideDistance",
+		 "Past this camera distance in metres, this and its descendants are not drawn; 0 never hides."},
+	};
+
+	constexpr ecs::PropertyDoc PART_PROPERTY_DOCS[] = {
+		{"Shape", "Built-in shape drawn and collided: Ball, Block, Cylinder, Wedge or CornerWedge."},
+	};
+
+	constexpr ecs::PropertyDoc VECTOR_FIELD_2D_PROPERTY_DOCS[] = {
+		{"Vector", "Constant XZ vector added at every point."},
+		{"Bounds", "Half size of the field on X and Z in metres; 0 on an axis is unbounded."},
+		{"Radial", "Outward strength that grows with distance from the centre; negative pulls in."},
+		{"Tangential", "Orbiting strength that grows with distance from the centre."},
+		{"Falloff", "Width of the fade at the bounds' edge, as a fraction of the field; 0 is a hard edge."},
+		{"LocalSpace", "Whether the bounds and terms turn with the field's rotation."},
+	};
+
+	constexpr ecs::PropertyDoc VECTOR_FIELD_3D_PROPERTY_DOCS[] = {
+		{"Vector", "Constant vector added at every point."},
+		{"Bounds", "Half size of the field on each axis in metres; 0 on an axis is unbounded."},
+		{"Axis", "Axis the tangential term orbits around."},
+		{"Radial", "Outward strength that grows with distance from the centre; negative pulls in."},
+		{"Tangential", "Orbiting strength around Axis."},
+		{"Falloff", "Width of the fade at the bounds' edge, as a fraction of the field; 0 is a hard edge."},
+		{"LocalSpace", "Whether the bounds and terms turn with the field's rotation."},
+	};
+
+	constexpr ecs::PropertyDoc STRING_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The text held, verbatim."},
+	};
+
+	constexpr ecs::PropertyDoc LOCALIZATION_TABLE_PROPERTY_DOCS[] = {
+		{"Value", "The table's CSV text, held verbatim."},
+	};
+
+	constexpr ecs::PropertyDoc BOOL_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The true or false value held."},
+	};
+
+	constexpr ecs::PropertyDoc CFRAME_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The position and rotation held."},
+	};
+
+	constexpr ecs::PropertyDoc COLOR3_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The colour held."},
+	};
+
+	constexpr ecs::PropertyDoc INT_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The whole number held."},
+	};
+
+	constexpr ecs::PropertyDoc NUMBER_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The number held."},
+	};
+
+	constexpr ecs::PropertyDoc OBJECT_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The instance referenced, or empty."},
+	};
+
+	constexpr ecs::PropertyDoc VECTOR3_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The vector held."},
+	};
+
+	constexpr ecs::PropertyDoc MESH_PART_PROPERTY_DOCS[] = {
+		{"MeshId", "Published mesh asset drawn; empty draws the default cube."},
+		{"TextureID", "Base colour texture multiplied by Color; empty uses the mesh's own."},
+		{"NormalMap", "Normal map texture; empty uses the mesh's normals."},
+		{"RoughnessMap", "Roughness texture; empty uses a constant."},
+		{"MetalnessMap", "Metalness texture; empty uses a constant."},
+		{"OcclusionMap", "Ambient occlusion texture; empty uses a constant."},
+		{"HeightMap", "Height texture used for a bounded parallax offset; empty keeps the plain UVs."},
+		{"EmissiveMap", "Texture of the light the surface gives off; empty gives off none."},
+		{"PackedPbrMap",
+		 "One texture holding several PBR channels, picked by the Packed*Channel properties."},
+		{"SpecularFactor", "Specular reflection strength, 0 to 1."},
+		{"TransmissionFactor", "How much light passes through the surface, 0 to 1."},
+		{"IndexOfRefraction", "How much light bends passing through the surface, 1 to 3."},
+		{"Thickness", "Thickness of the volume light passes through, 0 to 1000."},
+		{"MaterialTexture0", "First texture slot an authored shader declares."},
+		{"MaterialTexture1", "Second texture slot an authored shader declares."},
+		{"MaterialParameters", "Shader values set on this part, as index=value pairs joined by semicolons."},
+		{"PackedRoughnessChannel", "PackedPbrMap channel holding roughness, 0 to 3, or 255 for none."},
+		{"PackedOcclusionChannel", "PackedPbrMap channel holding occlusion, 0 to 3, or 255 for none."},
+		{"PackedHeightChannel", "PackedPbrMap channel holding height, 0 to 3, or 255 for none."},
+		{"PackedMetalnessChannel", "PackedPbrMap channel holding metalness, 0 to 3, or 255 for none."},
+		{"Lod1MeshId", "Authored mesh for LOD level 1; empty uses the automatic one."},
+		{"Lod2MeshId", "Authored mesh for LOD level 2; empty uses the automatic one."},
+		{"Lod3MeshId", "Authored mesh for LOD level 3; empty uses the automatic one."},
+		{"Lod1Ratio", "Share of source triangles baked into level 1, 0 to 1."},
+		{"Lod2Ratio", "Share of source triangles baked into level 2, 0 to 1."},
+		{"Lod3Ratio", "Share of source triangles baked into level 3, 0 to 1."},
+		{"LodTargetQuadArea", "Screen pixels per triangle the level picker aims for; 0 uses 4."},
+		{"LodBillboardTexture", "Authored texture drawn on a camera-facing quad at the last LOD level."},
+		{"AutoLod1MeshId", "Baked mesh for automatic LOD level 1, written by the bake step."},
+		{"AutoLod2MeshId", "Baked mesh for automatic LOD level 2, written by the bake step."},
+		{"AutoLod3MeshId", "Baked mesh for automatic LOD level 3, written by the bake step."},
+		{"AutoLodBillboardTexture", "Texture drawn on a camera-facing quad at the last automatic LOD level."},
+		{"CustomLod1MeshId", "Authored mesh for LOD level 1; empty uses the automatic one."},
+		{"CustomLod2MeshId", "Authored mesh for LOD level 2; empty uses the automatic one."},
+		{"CustomLod3MeshId", "Authored mesh for LOD level 3; empty uses the automatic one."},
+		{"CustomLod1Ratio", "Triangle share for level 1 over the automatic one; 0 inherits it."},
+		{"CustomLod2Ratio", "Triangle share for level 2 over the automatic one; 0 inherits it."},
+		{"CustomLod3Ratio", "Triangle share for level 3 over the automatic one; 0 inherits it."},
+		{"CustomLodTargetQuadArea", "Pixels per triangle target over the automatic one; 0 inherits it."},
+		{"CustomLodBillboardTexture",
+		 "Authored texture drawn on a camera-facing quad at the last LOD level."},
+		{"CustomLodLevels", "Number of levels in the authored ladder including the base mesh, 1 to 4."},
+		{"TrianglesCount", "Triangles in the drawn mesh, read-only; 0 when the mesh is not catalogued."},
+	};
+
+	constexpr ecs::PropertyDoc SPAWN_LOCATION_PROPERTY_DOCS[] = {
+		{"TeamColor", "Team colour whose players spawn here."},
+		{"Neutral", "Lets players on no team, or another team, spawn here too."},
+		{"Enabled", "Whether this is a spawn at all; off keeps the part."},
+		{"Forced", "Wins over every other enabled pad, team or not."},
+	};
+
+	constexpr ecs::PropertyDoc CAMERA_PROPERTY_DOCS[] = {
+		{"CFrame", "Position and rotation of the camera."},
+		{"Position", "Camera position in metres; writing it keeps the rotation."},
+		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
+		{"FieldOfView", "Vertical view angle, in degrees."},
+		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
+		{"CameraSubject", "The humanoid or instance the camera follows."},
+		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
+		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
+		{"NearPlaneZ", "Near clipping distance, in metres."},
+		{"FarPlaneZ", "Far clipping distance, in metres."},
+		{"MaxImageWidth", "Widest image the renderer may allocate for this camera, in pixels."},
+		{"MaxImageHeight", "Tallest image the renderer may allocate for this camera, in pixels."},
+		{"ImageWidth", "Fixed render width in pixels; 0 uses the host's width."},
+		{"ImageHeight", "Fixed render height in pixels; 0 uses the host's height."},
+		{"RenderFeatureEnableMask", "Render feature bits this view requests over the world's."},
+		{"RenderFeatureDisableMask", "Render feature bits this view refuses; a refusal beats any request."},
+		{"SurfaceSize", "Size in pixels of the texture this camera renders into; X or Y below 1 stops it."},
+	};
+
+	constexpr ecs::PropertyDoc SURFACE_CAMERA_PROPERTY_DOCS[] = {
+		{"ImageTransparency", "How much of the part shows through the image, 0 solid image to 1 none."},
+		{"FPS", "Most redraws per second; 0 redraws every frame."},
+		{"DoubleSided", "Whether the mirror also reflects for a viewer behind its face."},
+		{"Face", "Which face of the parent part the camera projects off."},
+		{"Effect", "Image grade applied where the pane shows the image, such as thermal."},
+		{"TagFilter",
+		 "Comma-separated tags an instance needs to appear in the image; empty draws everything."},
+	};
+
+	constexpr ecs::PropertyDoc SOUND_PROPERTY_DOCS[] = {
+		{"SoundId", "Published audio asset that plays."},
+		{"Volume", "Loudness, 1 as authored, 0 to 10."},
+		{"Pan", "Stereo placement, -1 full left to 1 full right."},
+		{"Looped", "Starts again when it ends."},
+		{"Playing", "Whether it is sounding now."},
+		{"RollOffMinDistance", "Distance in metres within which a positional sound is at full volume."},
+		{"RollOffMaxDistance", "Distance in metres at which a positional sound falls silent."},
+	};
+
+	constexpr ecs::PropertyDoc ATTACHMENT_PROPERTY_DOCS[] = {
+		{"CFrame", "Offset and rotation relative to the parent."},
+		{"Position", "Offset from the parent in metres; writing it keeps the rotation."},
+		{"WorldCFrame", "Position and rotation in the world, read-only."},
+		{"WorldPosition", "Position in the world in metres, read-only."},
+	};
+
+	constexpr ecs::PropertyDoc MATERIAL_PROPERTY_DOCS[] = {
+		{"MaterialId", "Published material asset the parent draws with; empty draws the default texture."},
+		{"Shader", "Shader that draws parts wearing this material; empty uses the engine's."},
+		{"Keywords", "Comma-separated shader switches to turn on."},
+		{"MaterialTexture0", "First texture slot the shader declares, over the asset's."},
+		{"MaterialTexture1", "Second texture slot the shader declares, over the asset's."},
+		{"Parameters", "Shader values over the asset's, as index=value pairs joined by semicolons."},
+	};
+
+	constexpr ecs::PropertyDoc LIGHT_PROPERTY_DOCS[] = {
+		{"Color", "Colour of the light."},
+		{"Enabled", "Whether the light is on."},
+		{"Shadows", "Requests shadows; the renderer may decline."},
+		{"Brightness", "Light strength, 1 by default, 0 to 10000."},
+		{"Range", "How far the light reaches in metres, a hard cutoff, 0 to 60."},
+	};
+
+	// Declared on both SpotLight and SurfaceLight.
+	constexpr ecs::PropertyDoc SHAPED_LIGHT_PROPERTY_DOCS[] = {
+		{"Angle", "Width of the light's cone, in degrees, 0 to 180."},
+		{"Face", "Which face of the parent part the light shines out of."},
+	};
+
+	constexpr ecs::PropertyDoc HUMANOID_PROPERTY_DOCS[] = {
+		{"RootPart", "The part this humanoid moves; empty moves the part it is on."},
+		{"MoveDirection", "World direction walked on the last step, read-only."},
+		{"Jump", "Whether a jump is requested for the next step."},
+		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
+		{"WalkSpeed", "Walking speed in metres per second."},
+		{"JumpPower", "Upward speed at take-off in metres per second."},
+		{"HipHeight", "Gap in metres between the ground and the bottom of the root part's legs."},
+		{"Enabled", "Whether the controller may move the character."},
+		{"AutoRotate", "Turns the body to face where it walks."},
+		{"StepHeight", "Tallest ledge walked up without jumping, in metres."},
+		{"MaxSlopeAngle", "Steepest ground stood on, in degrees from level."},
+		{"GroundSnapDistance", "How far below the feet ground is still stood on, in metres."},
+		{"GroundNormal",
+		 "Normal of the ground stood on at the last step, read-only; straight up in the air."},
+		{"ExternalVelocity", "Knockback in metres per second, decaying each step, read-only."},
+		{"Health", "Life left, 0 to MaxHealth; 0 is dead."},
+		{"MaxHealth", "Most life the humanoid can have; lowering it lowers Health too."},
+		{"Grounded", "Whether the last step found ground under the feet, read-only."},
+	};
+
+	constexpr ecs::PropertyDoc TOOL_PROPERTY_DOCS[] = {
+		{"Grip", "Where the handle sits relative to the hand's grip point."},
+	};
+
 	// Declares the properties of every class `RegisterTree` registered.
 	void RegisterClassProperties(const PartClasses &classes) {
 		const ecs::ClassId pvInstance = classes.pvInstance;
@@ -520,7 +866,6 @@ namespace engine::scene::part_detail {
 		const ecs::ClassId meshPart = classes.meshPart;
 		const ecs::ClassId cameraClass = classes.cameraClass;
 		const ecs::ClassId surfaceCameraClass = classes.surfaceCameraClass;
-		const ecs::ClassId portalClass = classes.portalClass;
 		const ecs::ClassId soundClass = classes.soundClass;
 		const ecs::ClassId attachmentClass = classes.attachmentClass;
 		const ecs::ClassId materialClass = classes.materialClass;
@@ -678,6 +1023,8 @@ namespace engine::scene::part_detail {
 		// the properties panel at all - a box was the only collider a part
 		// could ever have without a C++ call.
 		ecs::Classes::Computed(basePart, CollisionShapeProperty());
+		ecs::Classes::Computed(basePart, MaterialProperty());
+		ecs::Classes::Computed(classes.part, PartShapeProperty());
 		ecs::Classes::Computed(basePart, CollisionGeometryProperty());
 
 		ecs::Classes::Property<&PhysicsProperties::Custom>(basePart, "CustomPhysicalProperties");
@@ -877,21 +1224,35 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(meshPart, LodRatioProperty<LODAuto, 3>("Lod3Ratio"));
 		ecs::Classes::Computed(meshPart, LodTargetQuadAreaProperty<LODAuto>("LodTargetQuadArea"));
 		ecs::Classes::Computed(meshPart, LodBillboardProperty<LODCustom>("LodBillboardTexture"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<1>("Lod1Distance"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<2>("Lod2Distance"));
-		ecs::Classes::Computed(meshPart, LodDistanceProperty<3>("Lod3Distance"));
+
+		// Policy that may sit on any container or part and reaches every drawable
+		// below it; `ResolveInheritedLod` decides which row applies. Mesh names and
+		// billboards stay on `MeshPart`, because they belong to one base mesh.
+		const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+		for (auto property : {
+				 AutoLodEnabledProperty(),
+				 AutoLodStrategyProperty(),
+				 LodLevelsProperty<LODAuto>("AutoLodLevels"),
+				 LodRatioProperty<LODAuto, 1>("AutoLod1Ratio"),
+				 LodRatioProperty<LODAuto, 2>("AutoLod2Ratio"),
+				 LodRatioProperty<LODAuto, 3>("AutoLod3Ratio"),
+				 LodTargetQuadAreaProperty<LODAuto>("AutoLodTargetQuadArea"),
+				 LodDistanceProperty<1>("Lod1Distance"),
+				 LodDistanceProperty<2>("Lod2Distance"),
+				 LodDistanceProperty<3>("Lod3Distance"),
+				 LodHideDistanceProperty(),
+			 }) {
+			property.PropertiesTag = core::Name("LOD");
+			for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {
+				ecs::Classes::Computed(owner, property);
+			}
+		}
 
 		for (const auto &property : {
 				 LodMeshProperty<LODAuto, 1>("AutoLod1MeshId"),
 				 LodMeshProperty<LODAuto, 2>("AutoLod2MeshId"),
 				 LodMeshProperty<LODAuto, 3>("AutoLod3MeshId"),
-				 LodRatioProperty<LODAuto, 1>("AutoLod1Ratio"),
-				 LodRatioProperty<LODAuto, 2>("AutoLod2Ratio"),
-				 LodRatioProperty<LODAuto, 3>("AutoLod3Ratio"),
-				 LodTargetQuadAreaProperty<LODAuto>("AutoLodTargetQuadArea"),
 				 LodBillboardProperty<LODAuto>("AutoLodBillboardTexture"),
-				 LodLevelsProperty<LODAuto>("AutoLodLevels"),
-				 AutoLodStrategyProperty(),
 				 LodMeshProperty<LODCustom, 1>("CustomLod1MeshId"),
 				 LodMeshProperty<LODCustom, 2>("CustomLod2MeshId"),
 				 LodMeshProperty<LODCustom, 3>("CustomLod3MeshId"),
@@ -935,7 +1296,8 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
-		ecs::Classes::Property<&CameraSubject::Automatic>(cameraClass, "CameraSubjectAutomatic");
+		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
+		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");
 		ecs::Classes::Property<&Camera::FarPlane>(cameraClass, "FarPlaneZ");
 		ecs::Classes::Property<&Camera::MaxImageWidth>(cameraClass, "MaxImageWidth");
@@ -970,15 +1332,10 @@ namespace engine::scene::part_detail {
 		// a script that computes one gets the uncapped behaviour instead of
 		// a surface that never draws again.
 		ecs::Classes::Property<&SurfaceCamera::FPS>(surfaceCameraClass, "FPS");
+		ecs::Classes::Property<&SurfaceCamera::DoubleSided>(surfaceCameraClass, "DoubleSided");
 		ecs::Classes::Computed(surfaceCameraClass, FaceProperty());
 		ecs::Classes::Computed(surfaceCameraClass, SurfaceEffectProperty());
 		ecs::Classes::Computed(surfaceCameraClass, TagFilterProperty());
-
-		// The portal's authored link and activation state.
-		ecs::Classes::Computed(portalClass, DestinationProperty());
-		ecs::Classes::Computed(portalClass, DestinationWorldProperty());
-		ecs::Classes::Property<&Portal::Enabled>(portalClass, "Enabled");
-		ecs::Classes::Property<&Portal::Bidirectional>(portalClass, "Bidirectional");
 
 		// The sound's seven. All plain fields, which is unusual enough here
 		// to be worth saying: nothing about a sound is a doubled
@@ -1056,20 +1413,35 @@ namespace engine::scene::part_detail {
 		// half-extent or an angle in the wrong unit, so there is no conversion
 		// to write and no place for one to be wrong in one direction.
 		//
-		// **`MoveDirection` is writable, which is what makes a scripted
-		// character possible.** A game driving an NPC writes it directly and
-		// never installs `UpdateCharacterControl`; a player's character has
-		// that system writing it every frame instead. One field, two writers,
-		// and only one of them installed per character - which is the same
-		// shape `MoveCamera` and a scripted camera already have.
+		// **`MoveDirection` is the step's output and `Jump` is intent.** A
+		// script steers through `Humanoid:Move` and `Humanoid.Jump`, which write
+		// `CharacterIntent` under a lease, so a player's input and a script
+		// never both write one field.
 		// The root reference makes sibling humanoid rigs portable and cloneable.
 		ecs::Classes::Computed(humanoidClass, HumanoidRootPartProperty());
-		ecs::Classes::Property<&Humanoid::MoveDirection>(humanoidClass, "MoveDirection");
+		ecs::Classes::Computed(humanoidClass, MoveDirectionProperty());
+		ecs::Classes::Computed(humanoidClass, JumpProperty());
+		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
-		ecs::Classes::ClampedProperty<&Humanoid::Height, 0.1f, 100.0f>(humanoidClass, "HipHeight");
+		ecs::Classes::ClampedProperty<&Humanoid::HipHeight, 0.0f, 100.0f>(humanoidClass, "HipHeight");
 		ecs::Classes::Property<&Humanoid::Enabled>(humanoidClass, "Enabled");
 		ecs::Classes::Property<&Humanoid::AutoRotate>(humanoidClass, "AutoRotate");
+
+		// The three geometric limits `physics::MoveCharacter` applies, so a
+		// forked motor keeps them. A step no taller than the capsule and a
+		// slope short of a wall are the meaningful ranges.
+		ecs::Classes::ClampedProperty<&Humanoid::StepHeight, 0.0f, 100.0f>(humanoidClass, "StepHeight");
+		ecs::Classes::ClampedProperty<&Humanoid::MaxSlopeAngle, 0.0f, 89.0f>(humanoidClass, "MaxSlopeAngle");
+		ecs::Classes::ClampedProperty<&Humanoid::GroundSnapDistance, 0.0f, 100.0f>(
+			humanoidClass, "GroundSnapDistance"
+		);
+		ecs::Classes::Computed(
+			humanoidClass, HumanoidCommittedVector("GroundNormal", &Humanoid::GroundNormal)
+		);
+		ecs::Classes::Computed(
+			humanoidClass, HumanoidCommittedVector("ExternalVelocity", &Humanoid::ExternalVelocity)
+		);
 
 		// **The two that decide whether a character is alive**, and both are
 		// written conversions because each is clamped against the other. See
@@ -1093,6 +1465,38 @@ namespace engine::scene::part_detail {
 		// orthogonal by hand. A `CFrame` is a declared property type here and
 		// `Attachment.CFrame` already crosses as one.
 		ecs::Classes::Property<&Tool::Grip>(toolClass, "Grip");
+
+		ecs::Classes::Document(pvInstance, PV_INSTANCE_PROPERTY_DOCS);
+		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_PROPERTY_DOCS);
+		ecs::Classes::Document(basePart, BASE_PART_PROPERTY_DOCS);
+		for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {
+			ecs::Classes::Document(owner, INHERITED_LOD_PROPERTY_DOCS);
+		}
+		ecs::Classes::Document(classes.part, PART_PROPERTY_DOCS);
+		ecs::Classes::Document(vectorField2D, VECTOR_FIELD_2D_PROPERTY_DOCS);
+		ecs::Classes::Document(vectorField3D, VECTOR_FIELD_3D_PROPERTY_DOCS);
+		ecs::Classes::Document(stringValue, STRING_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(localizationTable, LOCALIZATION_TABLE_PROPERTY_DOCS);
+		ecs::Classes::Document(boolValue, BOOL_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(cframeValue, CFRAME_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(color3Value, COLOR3_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(intValue, INT_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(numberValue, NUMBER_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(objectValue, OBJECT_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(vector3Value, VECTOR3_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(meshPart, MESH_PART_PROPERTY_DOCS);
+		ecs::Classes::Document(spawnLocation, SPAWN_LOCATION_PROPERTY_DOCS);
+		ecs::Classes::Document(cameraClass, CAMERA_PROPERTY_DOCS);
+		ecs::Classes::Document(surfaceCameraClass, SURFACE_CAMERA_PROPERTY_DOCS);
+		ecs::Classes::Document(soundClass, SOUND_PROPERTY_DOCS);
+		ecs::Classes::Document(attachmentClass, ATTACHMENT_PROPERTY_DOCS);
+		ecs::Classes::Document(materialClass, MATERIAL_PROPERTY_DOCS);
+		ecs::Classes::Document(lightClass, LIGHT_PROPERTY_DOCS);
+		for (const ecs::ClassId shaped : {spotLightClass, surfaceLightClass}) {
+			ecs::Classes::Document(shaped, SHAPED_LIGHT_PROPERTY_DOCS);
+		}
+		ecs::Classes::Document(humanoidClass, HUMANOID_PROPERTY_DOCS);
+		ecs::Classes::Document(toolClass, TOOL_PROPERTY_DOCS);
 	}
 
 }

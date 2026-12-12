@@ -1,3 +1,4 @@
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -412,6 +413,11 @@ namespace engine::render {
 				gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(layer.Target));
 		}
 		GroupLayers.clear();
+		for (const SpareGroupTarget &spare : SpareGroupTargets) {
+			gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(spare.Target));
+		}
+		SpareGroupTargets.clear();
+		GroupFrame = 0;
 		Targets.Clear();
 		PendingTargetWrites.clear();
 		DirectTargetRanges.clear();
@@ -458,6 +464,7 @@ namespace engine::render {
 		AtlasTransferBuffer = nullptr;
 		ShapedAtlasTransferBuffers.clear();
 		ShapedAtlasTextures.clear();
+		ShapedAtlasRevisions.clear();
 		ShapedGlyphs.reset();
 		ShapedUse = 0;
 		Sampler = nullptr;
@@ -810,7 +817,7 @@ namespace engine::render {
 		region.h = Glyphs.Height();
 		region.d = 1;
 
-		SDL_UploadToGPUTexture(copy, &source, &region, false);
+		gpu::UploadTexture(copy, &source, &region, false, pixels.size(), "glyph atlas");
 		SDL_EndGPUCopyPass(copy);
 
 		AtlasUploaded = true;
@@ -850,11 +857,21 @@ namespace engine::render {
 				return false;
 			}
 			ShapedAtlasTransferBuffers.push_back(buffer);
+			ShapedAtlasRevisions.push_back(0);
 		}
+
+		// Only pages whose coverage changed since their last upload are sent.
+		bool changed = false;
+		for (size_t page = 0; page < pages; page++) {
+			changed |= ShapedAtlasRevisions[page] != ShapedGlyphs->Revision(static_cast<uint16_t>(page));
+		}
+		if (!changed) return true;
 
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(commandBuffer));
 		if (copy == nullptr) return false;
 		for (size_t page = 0; page < pages; page++) {
+			const uint64_t revision = ShapedGlyphs->Revision(static_cast<uint16_t>(page));
+			if (ShapedAtlasRevisions[page] == revision) continue;
 			const std::vector<uint8_t> &coverage = ShapedGlyphs->Coverage(static_cast<uint16_t>(page));
 			if (coverage.size() !=
 				static_cast<size_t>(ShapedGlyphAtlas::PAGE_EXTENT) * ShapedGlyphAtlas::PAGE_EXTENT) {
@@ -887,7 +904,8 @@ namespace engine::render {
 			target.w = ShapedGlyphAtlas::PAGE_EXTENT;
 			target.h = ShapedGlyphAtlas::PAGE_EXTENT;
 			target.d = 1;
-			SDL_UploadToGPUTexture(copy, &source, &target, false);
+			gpu::UploadTexture(copy, &source, &target, false, coverage.size() * 4, "shaped glyph atlas");
+			ShapedAtlasRevisions[page] = revision;
 			LastUploadBytes += coverage.size() * 4;
 		}
 		SDL_EndGPUCopyPass(copy);
@@ -953,11 +971,11 @@ namespace engine::render {
 		SDL_GPUBufferRegion target{};
 		target.buffer = static_cast<SDL_GPUBuffer *>(CompositeVertexBuffer);
 		target.size = sizeof(vertices);
-		SDL_UploadToGPUBuffer(copy, &source, &target, true);
+		gpu::UploadBuffer(copy, &source, &target, true, "interface composite");
 		source.offset = sizeof(vertices);
 		target.buffer = static_cast<SDL_GPUBuffer *>(CompositeIndexBuffer);
 		target.size = sizeof(indices);
-		SDL_UploadToGPUBuffer(copy, &source, &target, true);
+		gpu::UploadBuffer(copy, &source, &target, true, "interface composite");
 		SDL_EndGPUCopyPass(copy);
 		CompositeCanvas = Canvas;
 		LastUploadBytes += sizeof(vertices) + sizeof(indices);
@@ -1074,7 +1092,7 @@ namespace engine::render {
 		}
 
 		const uint32_t vertexBytes = vertices * sizeof(InterfaceVertex);
-		const uint32_t indexBytes = indices * sizeof(uint16_t);
+		const uint32_t indexBytes = indices * sizeof(uint32_t);
 
 		// **Grown and never shrunk.** An interface that opened a large panel
 		// once and closed it would otherwise reallocate on the frame it opened
@@ -1146,12 +1164,12 @@ namespace engine::render {
 		to.buffer = static_cast<SDL_GPUBuffer *>(VertexBuffer);
 		to.offset = 0;
 		to.size = vertexBytes;
-		SDL_UploadToGPUBuffer(copy, &from, &to, true);
+		gpu::UploadBuffer(copy, &from, &to, true, "interface vertices");
 
 		from.offset = vertexBytes;
 		to.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
 		to.size = indexBytes;
-		SDL_UploadToGPUBuffer(copy, &from, &to, true);
+		gpu::UploadBuffer(copy, &from, &to, true, "interface indices");
 
 		SDL_EndGPUCopyPass(copy);
 		MeshDirty = false;
@@ -1228,7 +1246,7 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
 		auto *atlas = static_cast<SDL_GPUTexture *>(AtlasTexture);
 		const auto targetFormat = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
@@ -1416,6 +1434,7 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(CompositeIndexBuffer);
+		// The composite quad keeps its own six 16-bit indices.
 		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 		const core::Vector2 extent = bounds.Max - bounds.Min;
 		if (extent.X <= 0.0f || extent.Y <= 0.0f) return;
@@ -1492,14 +1511,32 @@ namespace engine::render {
 	}
 
 	bool InterfacePass::PrepareGroups(void *commandBuffer) {
+		ENGINE_PROFILE_CAT("interface groups", core::ProfileCategory::Render);
 		constexpr size_t maximumGroups = 8;
 		constexpr uint64_t maximumBytes = 64ull * 1024 * 1024;
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+		// Last frame's group targets are parked as spares; each group below takes
+		// one of its size back, and its render pass cycles it, so a target still
+		// read by a frame in flight is not overwritten.
+		GroupFrame++;
 		for (const GroupLayer &layer : GroupLayers) {
-			if (layer.Target != nullptr)
-				gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(layer.Target));
+			if (layer.Target == nullptr) continue;
+			SpareGroupTargets.push_back(
+				SpareGroupTarget{
+					layer.Target,
+					static_cast<uint32_t>(layer.Pixels.X),
+					static_cast<uint32_t>(layer.Pixels.Y),
+					SwapchainFormat,
+					GroupFrame,
+				}
+			);
 		}
 		GroupLayers.clear();
+		std::erase_if(SpareGroupTargets, [&](const SpareGroupTarget &spare) {
+			if (spare.Parked + SPARE_GROUP_FRAMES >= GroupFrame) return false;
+			gpu::ReleaseTexture(gpu, static_cast<SDL_GPUTexture *>(spare.Target));
+			return true;
+		});
 		if (Pending.Operations.empty() || Canvas.X <= 0.0f || Canvas.Y <= 0.0f) return true;
 		// Groups retain their source commands when the shared composite geometry
 		// cannot be prepared. Returning success lets Record use that direct path
@@ -1574,15 +1611,29 @@ namespace engine::render {
 				);
 				continue;
 			}
-			SDL_GPUTextureCreateInfo texture{};
-			texture.type = SDL_GPU_TEXTURETYPE_2D;
-			texture.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
-			texture.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-			texture.width = width;
-			texture.height = height;
-			texture.layer_count_or_depth = 1;
-			texture.num_levels = 1;
-			auto *target = gpu::CreateTexture(gpu, &texture);
+			SDL_GPUTexture *target = nullptr;
+			// The most recently parked spare first: it is the likeliest match.
+			for (size_t at = SpareGroupTargets.size(); at-- > 0;) {
+				const SpareGroupTarget &spare = SpareGroupTargets[at];
+				if (spare.Width != width || spare.Height != height || spare.Format != SwapchainFormat) {
+					continue;
+				}
+				target = static_cast<SDL_GPUTexture *>(spare.Target);
+				SpareGroupTargets[at] = SpareGroupTargets.back();
+				SpareGroupTargets.pop_back();
+				break;
+			}
+			if (target == nullptr) {
+				SDL_GPUTextureCreateInfo texture{};
+				texture.type = SDL_GPU_TEXTURETYPE_2D;
+				texture.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
+				texture.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+				texture.width = width;
+				texture.height = height;
+				texture.layer_count_or_depth = 1;
+				texture.num_levels = 1;
+				target = gpu::CreateTexture(gpu, &texture);
+			}
 			if (target == nullptr) continue;
 			SDL_GPUColorTargetInfo colour{};
 			colour.texture = target;
@@ -1702,7 +1753,14 @@ namespace engine::render {
 				DirectTargetRanges.push_back(key);
 				continue;
 			}
-			RecordScreenRange(commandBuffer, pass, range.First, range.Count, nullptr);
+			// Scissored against the retained target's own pixels, which are
+			// the canvas's when the panel is smaller than it (an emulated phone
+			// fitted into a panel); the panel's would clip away all but its
+			// top-left corner.
+			const core::Vector2 retainedPixels{static_cast<float>(width), static_cast<float>(height)};
+			RecordScreenRange(
+				commandBuffer, pass, range.First, range.Count, nullptr, nullptr, &retainedPixels
+			);
 			SDL_EndGPURenderPass(pass);
 			PendingTargetWrites.push_back(key);
 		}
@@ -1765,33 +1823,9 @@ namespace engine::render {
 	}
 
 	uint32_t InterfacePass::RecordWorld(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
-		bool alwaysOnTop,
-		WorldColourTarget target
+		const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target
 	) {
-		return RecordWorldRange(
-			commandBuffer,
-			renderPass,
-			viewProjection,
-			camera,
-			ambient,
-			sun,
-			width,
-			height,
-			alwaysOnTop,
-			target,
-			0,
-			Mesh.Batches().size(),
-			false,
-			WorldCheck
-		);
+		return RecordWorldRange(capture, alwaysOnTop, target, 0, Mesh.Batches().size(), false, WorldCheck);
 	}
 
 	OverlayRecordStatus InterfacePass::RecordWorldChecked(
@@ -1806,18 +1840,7 @@ namespace engine::render {
 			}
 		} restore{WorldCheck, WorldCheck};
 		WorldCheck = &complete;
-		draws = RecordWorld(
-			capture.Command,
-			capture.Pass,
-			capture.ViewProjection,
-			capture.Camera,
-			capture.Ambient,
-			capture.Sun,
-			capture.Width,
-			capture.Height,
-			alwaysOnTop,
-			target
-		);
+		draws = RecordWorld(capture, alwaysOnTop, target);
 		if (typeid(*this) != typeid(InterfacePass)) return OverlayRecordStatus::Unknown;
 		return complete ? OverlayRecordStatus::Complete : OverlayRecordStatus::Failed;
 	}
@@ -1832,32 +1855,11 @@ namespace engine::render {
 	}
 
 	uint32_t InterfacePass::RecordWorldBatch(const WorldInterfaceCapture &capture, size_t batch) {
-		return RecordWorldRange(
-			capture.Command,
-			capture.Pass,
-			capture.ViewProjection,
-			capture.Camera,
-			capture.Ambient,
-			capture.Sun,
-			capture.Width,
-			capture.Height,
-			false,
-			WorldColourTarget::Hdr,
-			batch,
-			1,
-			true
-		);
+		return RecordWorldRange(capture, false, WorldColourTarget::Hdr, batch, 1, true);
 	}
 
 	uint32_t InterfacePass::RecordWorldRange(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
+		const WorldInterfaceCapture &capture,
 		bool alwaysOnTop,
 		WorldColourTarget target,
 		size_t firstBatch,
@@ -1866,8 +1868,13 @@ namespace engine::render {
 		bool *complete
 	) {
 		if (complete) *complete = true;
-		auto *command = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
-		auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
+		auto *command = static_cast<SDL_GPUCommandBuffer *>(capture.Command);
+		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
+		const glm::mat4 &viewProjection = capture.ViewProjection;
+		const core::CFrame &camera = capture.Camera;
+		const core::Color3 &ambient = capture.Ambient;
+		const core::Vector3 &sun = capture.Sun;
+		const uint32_t height = capture.Height;
 		void *spatialPipeline = target == WorldColourTarget::Hdr ? HdrSpatialPipeline : SpatialPipeline;
 		void *spatialTopPipeline =
 			target == WorldColourTarget::Hdr ? HdrSpatialTopPipeline : SpatialTopPipeline;
@@ -1884,9 +1891,16 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding index{};
 		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
-		const SDL_Rect whole{0, 0, static_cast<int>(width), static_cast<int>(height)};
+		// The capture's own rectangle: a cell of a shared atlas page must not
+		// spill into its neighbours.
+		const SDL_Rect whole{
+			static_cast<int>(capture.OriginX),
+			static_cast<int>(capture.OriginY),
+			static_cast<int>(capture.Width),
+			static_cast<int>(capture.Height)
+		};
 		SDL_SetGPUScissor(pass, &whole);
 
 		auto *atlas = static_cast<SDL_GPUTexture *>(AtlasTexture);

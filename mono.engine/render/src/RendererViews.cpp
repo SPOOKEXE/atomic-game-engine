@@ -7,6 +7,7 @@
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -31,7 +32,6 @@
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>
@@ -67,6 +67,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
@@ -372,28 +373,6 @@ namespace engine::render {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
 			return surface.Ready ? surface.Texture[surface.Slot] : nullptr;
 		}
-		if ((role == Impl::ResourceRole::PortalImage || role == Impl::ResourceRole::PortalDisplay) &&
-			slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					SDL_GPUTexture *texture =
-						role == Impl::ResourceRole::PortalImage ? portal.Colour : portal.Display;
-					if (texture != nullptr) {
-						return texture;
-					}
-				}
-			}
-			return nullptr;
-		}
-		if (role == Impl::ResourceRole::PortalLight && slot < State->SurfaceBanks.size()) {
-			for (const Impl::SeamLightTarget &seamLight : State->SurfaceBanks[slot].SeamLights) {
-				if (seamLight.Ready && seamLight.Colour != nullptr) {
-					return seamLight.Colour;
-				}
-			}
-			return nullptr;
-		}
 		if (slot >= State->PbrSlots.size()) {
 			return nullptr;
 		}
@@ -493,10 +472,7 @@ namespace engine::render {
 		const ResourcePreviewRoute route{pipeline, resource, slot};
 		for (const RendererAccess::Impl::ResourcePreviewTarget &preview : State->GraphResources.Previews) {
 			if (preview.Route == route) {
-				if (preview.Height == 0) {
-					return 0.0f;
-				}
-				return static_cast<float>(preview.Width) / static_cast<float>(preview.Height);
+				return preview.Slots.VisibleAspect();
 			}
 		}
 		return 0.0f;
@@ -647,9 +623,7 @@ namespace engine::render {
 		const RendererAccess::Impl::ResourceRole role = State->RoleFor(resource);
 		if (role == RendererAccess::Impl::ResourceRole::PreviousFrame ||
 			role == RendererAccess::Impl::ResourceRole::Shadow ||
-			role == RendererAccess::Impl::ResourceRole::Surface ||
-			role == RendererAccess::Impl::ResourceRole::PortalImage ||
-			role == RendererAccess::Impl::ResourceRole::PortalDisplay) {
+			role == RendererAccess::Impl::ResourceRole::Surface) {
 			return SceneExtent{1.0f, 1.0f};
 		}
 		if (role == RendererAccess::Impl::ResourceRole::Scene ||
@@ -697,8 +671,6 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
-		if (State && State->PortalTreeJob.Cancelled)
-			PollPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 		struct CompleteCapturesOnExit {
 			Impl &State;
 			~CompleteCapturesOnExit() {
@@ -706,6 +678,7 @@ namespace engine::render {
 			}
 		} completeCaptures{*State};
 		State->RunSurfaceBakes(views);
+		if (State->MeshDeform) State->MeshDeform->Run(views);
 		for (const View &view : views)
 			State->RequestTextureDetail(view);
 		State->Textures.UpdateStreaming();
@@ -724,7 +697,7 @@ namespace engine::render {
 		while (HeadlessFrames.size() > AllowedFramesInFlight) {
 			SDL_GPUFence *oldest = HeadlessFrames.front();
 			HeadlessFrames.pop_front();
-			(void)SDL_WaitForGPUFences(Device, true, &oldest, 1);
+			(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
 			SDL_ReleaseGPUFence(Device, oldest);
 		}
 	}
@@ -751,7 +724,6 @@ namespace engine::render {
 		std::span<const effects::RibbonRun> ribbonRuns,
 		std::span<const SceneLight> lights,
 		std::span<const scene::DrawInstance> foreign,
-		std::span<const PortalView> portals,
 		bool present,
 		core::Name pipeline,
 		uint64_t world
@@ -779,7 +751,10 @@ namespace engine::render {
 		// **The recording is declared before the table and outlives it**, which
 		// the handlers depend on: each of them captures the recording and is
 		// called while the graph runs.
-		ViewRecording recording(*this, *State, result);
+		// On the heap: its per-surface tables run to hundreds of kilobytes,
+		// which would crowd a 1 MB main-thread stack.
+		const auto ownedRecording = std::make_unique<ViewRecording>(*this, *State, result);
+		ViewRecording &recording = *ownedRecording;
 		struct ReleaseViewBinding {
 			GpuQueueBatch &Queues;
 			SDL_GPUCommandBuffer **Command;
@@ -814,7 +789,6 @@ namespace engine::render {
 			.Lights = lights,
 			.Foreign = foreign,
 			.ForeignJointFrames = source.ForeignJointFrames,
-			.Portals = portals,
 			.Present = present,
 			.Pipeline = pipeline,
 			.World = world,

@@ -181,6 +181,7 @@
         "computegraph",
         "control",
         "core",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -210,7 +211,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -244,6 +246,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graphcore",
@@ -257,7 +260,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "core": {
@@ -265,9 +269,35 @@
       "layer": 1,
       "links": []
     },
+    "buildoverlap": {
+      "tier": "shared",
+      "links": []
+    },
+    "cachemiss": {
+      "tier": "shared",
+      "links": []
+    },
     "deadcode": {
       "tier": "shared",
       "links": []
+    },
+    "deform": {
+      "tier": "shared",
+      "layer": 9,
+      "links": [
+        "ang",
+        "assets",
+        "collision",
+        "core",
+        "ecs",
+        "graphcore",
+        "parallel",
+        "physics",
+        "procedural",
+        "scene",
+        "spatial",
+        "wormhole"
+      ]
     },
     "delivery": {
       "tier": "shared",
@@ -326,7 +356,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "examples": {
@@ -339,6 +370,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -356,7 +388,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "game": {
@@ -370,6 +403,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -387,7 +421,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "graph": {
@@ -401,7 +436,8 @@
         "graphcore",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "graphcore": {
@@ -432,7 +468,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -446,6 +483,7 @@
         "computegraph",
         "control",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -464,7 +502,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -484,6 +523,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "game",
@@ -504,7 +544,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "msl": {
@@ -554,7 +595,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "procedural": {
@@ -580,6 +622,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -596,7 +639,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -631,13 +675,15 @@
         "core",
         "ecs",
         "parallel",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "script": {
       "tier": "shared",
       "layer": 9,
       "lateral": [
+        "deform",
         "imagegraph"
       ],
       "links": [
@@ -647,6 +693,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graphcore",
@@ -659,7 +706,8 @@
         "scene",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scripthost": {
@@ -672,6 +720,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graphcore",
@@ -687,7 +736,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scriptjs": {
@@ -700,6 +750,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graphcore",
@@ -713,7 +764,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "scriptcheck": {
@@ -732,6 +784,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graphcore",
@@ -745,7 +798,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ]
     },
     "server": {
@@ -761,6 +815,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -785,11 +840,16 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_SERVER"
     },
     "shadercheck": {
+      "tier": "shared",
+      "links": []
+    },
+    "smellscan": {
       "tier": "shared",
       "links": []
     },
@@ -822,6 +882,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -852,7 +913,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -875,6 +937,7 @@
         "collision",
         "computegraph",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -892,7 +955,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -912,6 +976,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -942,7 +1007,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -955,7 +1021,8 @@
         "ecs",
         "parallel",
         "scene",
-        "spatial"
+        "spatial",
+        "wormhole"
       ]
     },
     "world": {
@@ -965,6 +1032,13 @@
         "core",
         "ecs",
         "parallel"
+      ]
+    },
+    "wormhole": {
+      "tier": "shared",
+      "layer": 2,
+      "links": [
+        "core"
       ]
     },
     "audiocodec": {
@@ -1003,6 +1077,7 @@
         "computegraph",
         "control",
         "core",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -1020,7 +1095,8 @@
         "script",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CDN"
     },
@@ -1037,6 +1113,7 @@
         "computegraph",
         "control",
         "core",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -1066,7 +1143,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1080,6 +1158,7 @@
         "computegraph",
         "control",
         "core",
+        "deform",
         "ecs",
         "effects",
         "graph",
@@ -1098,7 +1177,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1115,6 +1195,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -1139,7 +1220,8 @@
         "scriptluau",
         "spatial",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_SERVER"
     },
@@ -1161,6 +1243,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -1191,7 +1274,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
@@ -1211,6 +1295,7 @@
         "control",
         "core",
         "datastore",
+        "deform",
         "delivery",
         "discord",
         "ecs",
@@ -1241,7 +1326,8 @@
         "spatial",
         "ui",
         "weather",
-        "world"
+        "world",
+        "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
     }

@@ -10,6 +10,7 @@
 #include "../SecondSurfaceDepth.hpp"
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
@@ -170,7 +171,7 @@ namespace engine::render {
 			0,
 			static_cast<uint32_t>(plan.Entries.size() * sizeof(GpuTessellationPlan))
 		};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "tessellation plans");
 		SDL_EndGPUCopyPass(copy);
 		if (State->Tessellation.Compute == nullptr)
 			State->Tessellation.Compute = State->LoadComputePipeline("tessellate.comp", 0, 3, 0, 3, 64, 1);
@@ -282,11 +283,7 @@ namespace engine::render {
 				entry.Instance >= State->SlotMetalnessMap.size() ||
 				entry.Instance >= State->SlotEmissiveMap.size() ||
 				entry.Instance >= State->SlotPackedPbrMap.size() ||
-				entry.Instance >= State->SlotPackedPbrChannels.size() ||
-				entry.Instance >= State->SlotSeam.size() || entry.Instance >= State->SlotSeamFirst.size() ||
-				entry.Instance >= State->SlotSeamSecond.size() ||
-				entry.Instance >= State->SlotSeamCentre.size() ||
-				entry.Instance >= State->SlotSeamLight.size())
+				entry.Instance >= State->SlotPackedPbrChannels.size())
 				continue;
 			const MeshEntry *mesh = State->SlotMesh[entry.Instance];
 			if (mesh == nullptr) continue;
@@ -407,7 +404,7 @@ namespace engine::render {
 					cloudLighting && Lighting.CloudShadow.Receiver.w != 0 && cloudGeneration->Shadows.Texture
 						? cloudGeneration->Shadows.Texture
 						: State->FallbackTexture,
-					State->OverlaySampler
+					State->WeatherSampler
 				};
 				SDL_BindGPUFragmentSamplers(pass, 15, &cloudMap, 1);
 				const SDL_GPUTextureSamplerBinding reserved[2]{
@@ -450,12 +447,6 @@ namespace engine::render {
 				const FlipbookCell cell = State->Textures.CellOf(texture, State->AnimationSeconds, owner);
 				material.Flipbook =
 					glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, static_cast<float>(tile)};
-				material.SeamPlane = State->SlotSeam[entry.Instance];
-				material.SeamFirst = State->SlotSeamFirst[entry.Instance];
-				material.SeamSecond = State->SlotSeamSecond[entry.Instance];
-				material.SeamCentre = State->SlotSeamCentre[entry.Instance];
-				const glm::vec3 seamLight{State->SlotSeamLight[entry.Instance]};
-				if (glm::dot(seamLight, seamLight) > 0.0f) material.Direction = glm::vec4{seamLight, 0.0f};
 				SDL_PushGPUFragmentUniformData(Command, 0, &material, sizeof(material));
 				SDL_DrawGPUIndexedPrimitivesIndirect(
 					pass, commands, command * TESSELLATION_COMMAND_WORDS * sizeof(uint32_t), 1
@@ -691,14 +682,16 @@ namespace engine::render {
 				encoder.VertexBuffers(0, &vertices, 1);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				encoder.IndexBuffer(indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+				SDL_GPUBuffer *deformed = State->MeshDeform ? State->MeshDeform->DrawBuffer() : nullptr;
 				SDL_GPUBuffer *const storage[]{
 					State->InstanceBuffer,
 					State->InstanceIndexBuffer,
 					State->SkinOffsetBuffer,
 					State->JointBuffer,
-					State->Meshes.Attributes()
+					State->Meshes.Attributes(),
+					deformed != nullptr ? deformed : State->Meshes.Attributes()
 				};
-				encoder.VertexStorage(0, storage, 5);
+				encoder.VertexStorage(0, storage, 6);
 				struct CaptureScope {
 					GpuDrawPacket *&Capture;
 					~CaptureScope() {
@@ -973,6 +966,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeTransparentLayer(const graph::RunContext &context) {
+		EnsureLocalShadowAtlas();
 		const auto *node = Pipeline->Graph.Find(context.Node);
 		if (!node || PlainTransparent != TransparentCount) return false;
 		TransparentLayerWork work{
@@ -1119,6 +1113,7 @@ namespace engine::render {
 						Result.Triangles,
 						Result.ParticlesDrawn,
 						Result.Culled,
+						SceneLights,
 						WorldColourTarget::Hdr,
 						layer
 					);
@@ -1245,6 +1240,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
+		EnsureLocalShadowAtlas();
 		if (!RecordTransparentDraws(context)) return false;
 		// Passes staged after transparent draws go over what this node wrote.
 		for (const graph::ResourceId resource : context.Writes) {
@@ -1327,8 +1323,9 @@ namespace engine::render {
 		State->RefractionGuardTexture = nullptr;
 		// A grid-only view publishes colour and grid together, preserving the
 		// incoming image for branches and captures without an extra scene copy.
+		const bool drawHighlights = recording.Activity.Highlights;
 		const bool gridOnly = recording.Activity.Grid && plainTransparent == 0 && !drawInterface &&
-							  particleCount == 0 && ribbonCount == 0;
+							  particleCount == 0 && ribbonCount == 0 && !drawHighlights;
 		if (gridOnly && !captureDepth && recording.ComposeGroundGrid(context.Name, source, target)) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
@@ -1407,7 +1404,7 @@ namespace engine::render {
 		const auto &grid = recording.Request.Source->Grid;
 		const bool drawGrid = grid.Enabled && grid.Strength != 0.0f;
 		if (!drawGrid && plainTransparent == 0 && !drawInterface && particleCount == 0 && ribbonCount == 0 &&
-			!captureDepth) {
+			!captureDepth && !drawHighlights) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
@@ -1472,7 +1469,7 @@ namespace engine::render {
 		const SDL_Rect scissor{0, 0, static_cast<int>(sceneWidth), static_cast<int>(sceneHeight)};
 		SDL_SetGPUScissor(pass, &scissor);
 
-		// The grid shares opaque depth and precedes every transparent draw.
+		// The grid overlays opaque parts and precedes every transparent draw.
 		recording.DrawGroundGrid(pass, matrices.ViewProjection, visibilityCameraFrame, worldTarget);
 
 		if (plainTransparent > 0 || drawInterface || particleCount > 0 || ribbonCount > 0) {
@@ -1605,6 +1602,7 @@ namespace engine::render {
 					result.Triangles,
 					result.ParticlesDrawn,
 					result.Culled,
+					recording.SceneLights,
 					worldTarget
 				);
 			}
@@ -1640,6 +1638,14 @@ namespace engine::render {
 		}
 
 		SDL_EndGPURenderPass(pass);
+		// Highlights go over everything the pass drew, and before the spatial
+		// capture so it records what the view shows.
+		if (drawHighlights && !recording.RecordHighlights(target, depthTarget.texture)) {
+			State->RefractionTexture = nullptr;
+			State->RefractionGuardTexture = nullptr;
+			State->RefractionSampler = nullptr;
+			return false;
+		}
 		if (captureDepth && recording.RecordSpatialDepth(depthTarget.texture))
 			recording.SnapshotNodeOutput = target.Texture;
 		// The deferred resolve has consumed the opaque G-buffer by this point.

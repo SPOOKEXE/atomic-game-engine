@@ -138,6 +138,15 @@ namespace engine::scene {
 		AmbientOcclusionQuality Quality = AmbientOcclusionQuality::Full;
 	};
 
+	// `Lighting.ScreenSpaceReflections`: a component of its own on the Lighting
+	// service for `AmbientOcclusionSettings`' reasons. A service without one
+	// traces none.
+	//
+	// @since v0.26
+	struct ScreenSpaceReflectionSettings {
+		ScreenSpaceReflectionsQuality Quality = ScreenSpaceReflectionsQuality::Off;
+	};
+
 	// What `Players` holds that no other service does.
 	//
 	// **A component of its own rather than fields on `ServiceComponent`**, for
@@ -178,9 +187,93 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
+	// What `StarterPlayer` holds: whether the engine installs its default
+	// player scripts, and which module drives characters.
+	//
+	// `script::InstallDefaultPlayerScripts` reads `LoadDefaultPlayerScripts`
+	// and fills `CharacterController` with the installed
+	// `PlayerModule.CharacterController` when it is empty. Saved and
+	// replicated like any authored property.
+	//
+	// @since v0.26
+	struct StarterPlayerComponent {
+		// The `ModuleScript` whose `Step` and `Animate` the engine calls for
+		// every character, or null for characters with no controller.
+		ecs::Entity CharacterController;
+
+		// Whether a world without a `PlayerModule` gets the engine's defaults.
+		bool LoadDefaultPlayerScripts = true;
+
+		// Explicit padding, so a save and a delta carry no unwritten bytes.
+		uint8_t Reserved[7] = {};
+	};
+
+	// `Player.CameraMode`: `Classic` lets the camera script zoom between third
+	// and first person, `LockFirstPerson` keeps it in first person.
+	//
+	// @since v0.26
+	enum class PlayerCameraMode : uint8_t {
+		Classic = 0,
+		LockFirstPerson = 1,
+	};
+
+	// `Player.DevComputerMovementMode`: how a player at a keyboard and mouse
+	// moves. `UserChoice` and `KeyboardMouse` walk with the keys,
+	// `ClickToMove` also walks to a clicked point, and `Scriptable` leaves
+	// movement to the game. Read by the default `ControlModule`.
+	//
+	// @since v0.26
+	enum class ComputerMovementMode : uint8_t {
+		UserChoice = 0,
+		KeyboardMouse = 1,
+		ClickToMove = 2,
+		Scriptable = 3,
+	};
+
+	// `Player.DevTouchMovementMode`: which touch control the default
+	// `ControlModule` draws. `UserChoice` and `DynamicThumbstick` put the stick
+	// where the thumb lands, `Thumbstick` keeps it in one place, `ClickToMove`
+	// walks to a tapped point, and `Scriptable` draws nothing.
+	//
+	// @since v0.26
+	enum class TouchMovementMode : uint8_t {
+		UserChoice = 0,
+		Thumbstick = 1,
+		DynamicThumbstick = 2,
+		ClickToMove = 3,
+		Scriptable = 4,
+	};
+
+	// The camera and movement settings a game authors on `StarterPlayer` and
+	// every `Player` receives a copy of on join, as Roblox does. The engine only
+	// stores them; the default `CameraController` and `ControlModule` scripts
+	// read the local player's copy.
+	//
+	// @since v0.26
+	struct PlayerCameraSettings {
+		// The closest the camera may zoom, in metres. At this distance the
+		// default camera is in first person.
+		float CameraMinZoomDistance = 0.5f;
+
+		// The furthest the camera may zoom, in metres.
+		float CameraMaxZoomDistance = 400.0f;
+
+		// Whether the camera may leave first person.
+		PlayerCameraMode CameraMode = PlayerCameraMode::Classic;
+
+		// Whether the player may toggle shift lock.
+		bool DevEnableMouseLock = true;
+
+		// How a keyboard and mouse player moves.
+		ComputerMovementMode DevComputerMovementMode = ComputerMovementMode::UserChoice;
+
+		// Which touch control a touch player gets.
+		TouchMovementMode DevTouchMovementMode = TouchMovementMode::UserChoice;
+	};
+
 	// Who one occupant is, held on the `Player`.
 	//
-	// **Separate from `PlayerCharacter` because the two have different
+	// **Separate from `PlayerCharacters` because the two have different
 	// lifetimes.** Who somebody is lasts as long as they are connected; what
 	// body they are driving is gone and remade on every respawn, and a component
 	// holding both would be written on every spawn for the sake of two fields
@@ -279,13 +372,22 @@ namespace engine::scene {
 	// `StarterCharacterScripts` to `StarterPlayer`. Those two are found through
 	// `ServiceUnder`.
 	//
+	// **Remembered while the roots of its class stand still.** The first call
+	// scans every root; a repeat on the same thread is a slot read until an
+	// instance of `klass` is made, destroyed or moved to or from the root, or a
+	// snapshot write, typed tree write or load lands (`Store::RootRevision`),
+	// so the physics stages and per-tick lookups that ask for the workspace do
+	// not each walk the world, even while a script makes and parents parts.
+	//
 	// @param store The world.
 	// @param klass The service's class.
 	// @return The instance, or `ecs::NULL_ENTITY`.
 	// @since v0.17
 	ecs::Entity ServiceOf(const ecs::Store &store, ecs::ClassId klass);
 
-	// The same, for a service that lives under another one.
+	// The same, for a service that lives under another one. Remembered until
+	// any create, destroy, reparent, snapshot write or load moves the
+	// `Hierarchy` or `InstanceClass` column.
 	//
 	// @param store  The world.
 	// @param parent The service it sits under.
@@ -305,6 +407,12 @@ namespace engine::scene {
 	// @param store The world.
 	// @return The service instance.
 	ecs::Entity PlayersOf(const ecs::Store &store);
+
+	// The world's `StarterPlayer` service, or a null entity when it has none.
+	//
+	// @param store The world.
+	// @return The service instance.
+	ecs::Entity StarterPlayerOf(const ecs::Store &store);
 
 	// Whether a client should be sent this instance ahead of the rest of the
 	// world.
@@ -532,13 +640,15 @@ namespace engine::scene {
 	//
 	// The location rule, applied once per instance from the top down: a
 	// client-local instance (marked, or of a runtime-local class) is never
-	// shown; a service is shown when it is exactly Workspace, Lighting,
-	// ReplicatedFirst, ReplicatedStorage, StarterGui, StarterPack, Players,
-	// Teams, StarterPlayerScripts or StarterCharacterScripts and its scope is
-	// not Server; the root GuiService is shown and its children are not; the
-	// world camera stays with its authority; anything else follows its parent,
-	// and an orphan is not shown. A row whose author set `Replicates` to false
-	// is kept wherever the instance is, so moving it back does not publish it.
+	// shown; an instance of an authority-only class (a server `Script`) is
+	// never shown, and neither is anything under it; a service is shown when
+	// it is exactly Workspace, Lighting, ReplicatedFirst, ReplicatedStorage,
+	// StarterGui, StarterPack, Players, Teams, StarterPlayerScripts or
+	// StarterCharacterScripts and its scope is not Server; the root GuiService is shown and its children are
+	// not; the world camera stays with its authority; anything else follows its parent, and an orphan is not
+	// shown. Everything under an instance carrying `ecs::WithholdDescendants` is not shown, whatever its own
+	// rows say. A row whose author set `Replicates` to false is kept wherever the instance is, so moving it
+	// back does not publish it.
 	//
 	// Hosts call this right before deciding what to send, after the tick's
 	// scripts have run; `CollectClientVisibilityExceptions` calls it itself.
@@ -584,9 +694,11 @@ namespace engine::scene {
 		static void Observe(ecs::Store &store);
 
 		// `SelectVisibleToPlayer`, reusing the last answer when it still holds.
-		// When the tree changed, only new candidates and rows written since the
-		// last call are selected again, unless a written row has children or a
-		// `Replicate` row changed, which redoes the whole list.
+		// When the tree changed, only new candidates, rows written since the
+		// last call and rows whose own `Replicate` changed are selected again,
+		// with the whole subtree of any such row with children whose parent,
+		// name, class or `Replicate` changed. A clear that dropped a write
+		// redoes the whole list.
 		void Select(
 			const ecs::Store &store,
 			ecs::Entity player,
@@ -606,9 +718,11 @@ namespace engine::scene {
 		// per-row inputs, and both versions of the whole-list `Replicate` input.
 		std::array<uint64_t, 3> RowVersions{};
 		std::array<uint64_t, 2> ListVersions{};
-		// Each answered row's parent and name, beside `Instances`.
+		// Each answered row's parent, name and own `Replicate` (none, yes or
+		// no), beside `Instances`.
 		std::vector<ecs::Entity> Parents;
 		std::vector<core::Name> Names;
+		std::vector<uint8_t> Rows;
 		std::vector<ecs::Entity> Recompute;
 		std::vector<uint8_t> Recomputed;
 		ecs::Entity Player;
@@ -640,6 +754,40 @@ namespace engine::scene {
 	// its capacity reused. A world with no ServiceComponent declares no restrictions,
 	// preserving the host's unscoped-world behaviour.
 	void CollectClientVisibilityExceptions(ecs::Store &store, std::vector<ClientVisibilityException> &out);
+
+	// One world's visibility survey, kept between ticks with what it was taken
+	// against. Process-local; a host holds one per world it publishes.
+	struct ClientVisibilitySurvey {
+		// What `CollectClientVisibilityExceptions` last produced.
+		std::vector<ClientVisibilityException> Exceptions;
+		// How many full collections this survey has run, for hosts and tests.
+		uint64_t Collections = 0;
+
+		// The store state the exceptions describe. Equal on the next call means
+		// nothing the survey reads can have moved.
+		struct Key {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Parents = 0;
+			uint64_t Classes = 0;
+			uint64_t Names = 0;
+			uint64_t Replicates = 0;
+			uint64_t Services = 0;
+			uint64_t ClassRevision = 0;
+			bool operator==(const Key &) const = default;
+		};
+		Key Taken;
+		bool Valid = false;
+	};
+
+	// Brings `survey` current, collecting again only when the tree could have
+	// changed what it says: a relocation, creation, removal or reparent (the
+	// layout), a parent, class, name, `ecs::Replicate` or service-scope write,
+	// or a class flag. A steady tick of property writes costs a few compares,
+	// however many instances a withheld subtree holds.
+	//
+	// @return Whether it collected on this call.
+	bool RefreshClientVisibility(ecs::Store &store, ClientVisibilitySurvey &survey);
 
 	// Which player's own subtree this instance is in, or a null entity.
 	//

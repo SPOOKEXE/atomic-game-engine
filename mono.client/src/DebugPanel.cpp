@@ -179,7 +179,22 @@ namespace client {
 		const float frameSeconds =
 			LastDrawNanoseconds == 0 ? 1.0f / 60.0f : static_cast<float>(now - LastDrawNanoseconds) * 1e-9f;
 		LastDrawNanoseconds = now;
-		if (!Paused) Held = sample;
+		if (!Paused) {
+			// Device frames resolve a few CPU frames late, so most samples carry
+			// none; keep the last one instead of blanking the tab.
+			if (!sample.GpuFresh) {
+				std::vector<DebugSpan> gpu = std::move(Held.GpuSpans);
+				const float gpuMilliseconds = Held.GpuMilliseconds;
+				Held = sample;
+				Held.GpuSpans = std::move(gpu);
+				Held.GpuMilliseconds = gpuMilliseconds;
+			} else {
+				Held = sample;
+			}
+		}
+		CpuTabShown = false;
+		GpuTabShown = false;
+		GpuHeapTabShown = false;
 		const DebugPanelSample &shown = Held;
 
 		Ui->Begin(frameSeconds);
@@ -193,7 +208,8 @@ namespace client {
 				"frame %.2f ms  unmarked %.2f ms", shown.FrameMilliseconds, shown.UnmarkedMilliseconds
 			);
 			if (ImGui::BeginTabBar("debug tabs")) {
-				if (ImGui::BeginTabItem("Frame Graph")) {
+				if (ImGui::BeginTabItem("CPU FrameGraph")) {
+					CpuTabShown = true;
 					ImGui::SetNextItemWidth(160);
 					ImGui::InputTextWithHint("##filter", "filter", SpanFilter.data(), SpanFilter.size());
 					ImGui::SameLine();
@@ -227,6 +243,50 @@ namespace client {
 							ImGui::Text("%.3f", span.SelfMilliseconds);
 						}
 						ImGui::EndTable();
+					}
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("GPU FrameGraph")) {
+					GpuTabShown = true;
+					ImGui::Checkbox("enabled", &GpuEnabled);
+					ImGui::SameLine();
+					ImGui::Checkbox("precise breakdown", &GpuPreciseBreakdown);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("A range per shader pass. Off, one range per frame.");
+					if (!GpuEnabled) {
+						ImGui::TextUnformatted("disabled - nothing is recorded");
+					} else {
+						ImGui::Text("device %.3f ms", shown.GpuMilliseconds);
+						if (shown.GpuDropped > 0) {
+							ImGui::SameLine();
+							ImGui::Text("  %zu marks dropped; the pool grows", shown.GpuDropped);
+						}
+						if (shown.GpuSpans.empty()) ImGui::TextUnformatted("no device frame resolved yet");
+						const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+													  ImGuiTableFlags_SizingStretchProp;
+						if (ImGui::BeginTable("gpu spans", 3, flags)) {
+							ImGui::TableSetupScrollFreeze(0, 1);
+							ImGui::TableSetupColumn("pass", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+							ImGui::TableSetupColumn("ms");
+							ImGui::TableSetupColumn("share");
+							ImGui::TableHeadersRow();
+							for (const DebugSpan &span : shown.GpuSpans) {
+								if (!Contains(span.Name, SpanFilter.data())) continue;
+								ImGui::TableNextRow();
+								ImGui::TableNextColumn();
+								ImGui::TextUnformatted(span.Name.c_str());
+								ImGui::TableNextColumn();
+								ImGui::Text("%.3f", span.Milliseconds);
+								ImGui::TableNextColumn();
+								ImGui::Text(
+									"%.0f%%",
+									shown.GpuMilliseconds > 0.0f
+										? 100.0f * span.Milliseconds / shown.GpuMilliseconds
+										: 0.0f
+								);
+							}
+							ImGui::EndTable();
+						}
 					}
 					ImGui::EndTabItem();
 				}
@@ -275,7 +335,7 @@ namespace client {
 					}
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Memory")) {
+				if (ImGui::BeginTabItem("CPU Heap")) {
 					size_t entities = 0;
 					size_t components = 0;
 					size_t storage = 0;
@@ -288,6 +348,7 @@ namespace client {
 						Row("entities", Number(entities));
 						Row("component types", Number(components));
 						Row("ecs storage", FormatBytes(storage));
+						Row("resident", FormatBytes(shown.ResidentBytes));
 						Row("cpu heap live",
 							shown.HeapCompiledIn
 								? FormatBytes(
@@ -299,12 +360,6 @@ namespace client {
 								"cpu heap peak",
 								FormatBytes(static_cast<uint64_t>(std::max<int64_t>(shown.Heap.PeakBytes, 0)))
 							);
-						Row("gpu live", FormatBytes(shown.Gpu.LiveBytes));
-						Row("gpu peak", FormatBytes(shown.Gpu.PeakBytes));
-						Row("gpu textures",
-							Number(shown.Gpu.Textures) + " / " + FormatBytes(shown.Gpu.TextureBytes));
-						Row("gpu buffers",
-							Number(shown.Gpu.Buffers) + " / " + FormatBytes(shown.Gpu.BufferBytes));
 						ImGui::EndTable();
 					}
 					ImGui::SetNextItemWidth(160);
@@ -358,6 +413,46 @@ namespace client {
 							ImGui::Text("%zu", component->Rows);
 							ImGui::TableNextColumn();
 							ImGui::TextUnformatted(FormatBytes(component->Bytes).c_str());
+						}
+						ImGui::EndTable();
+					}
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("GPU Heap")) {
+					GpuHeapTabShown = true;
+					ImGui::Checkbox("precise", &GpuHeapPreciseRows);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip(
+							"Bytes per CPU heap tag open when each resource was made (dev build)."
+						);
+					if (ImGui::BeginTable("gpu heap", 2, ImGuiTableFlags_SizingStretchProp)) {
+						Row("gpu live", FormatBytes(shown.Gpu.LiveBytes));
+						Row("gpu peak", FormatBytes(shown.Gpu.PeakBytes));
+						Row("gpu textures",
+							Number(shown.Gpu.Textures) + " / " + FormatBytes(shown.Gpu.TextureBytes));
+						Row("gpu buffers",
+							Number(shown.Gpu.Buffers) + " / " + FormatBytes(shown.Gpu.BufferBytes));
+						Row("gpu transfers",
+							Number(shown.Gpu.TransferBuffers) + " / " +
+								FormatBytes(shown.Gpu.TransferBufferBytes));
+						ImGui::EndTable();
+					}
+					if (GpuHeapPreciseRows && ImGui::BeginTable("gpu tags", 3, ImGuiTableFlags_RowBg)) {
+						ImGui::TableSetupColumn("made under", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+						ImGui::TableSetupColumn("resources");
+						ImGui::TableSetupColumn("bytes");
+						ImGui::TableHeadersRow();
+						for (const auto &tag : shown.GpuTags) {
+							ImGui::TableNextRow();
+							ImGui::TableNextColumn();
+							const std::string path = tag.Tag == engine::core::HeapProfile::ROOT
+														 ? std::string("(untagged)")
+														 : engine::core::HeapProfile::Path(tag.Tag);
+							ImGui::TextUnformatted(path.c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(Number(tag.Resources).c_str());
+							ImGui::TableNextColumn();
+							ImGui::TextUnformatted(FormatBytes(tag.Bytes).c_str());
 						}
 						ImGui::EndTable();
 					}

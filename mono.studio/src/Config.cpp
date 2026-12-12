@@ -2,6 +2,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/render/Renderer.hpp>
 
 #include <SDL3/SDL_video.h>
 
@@ -20,6 +21,10 @@
 namespace studio {
 	std::array<float, 3> LodMinimumDistances(const Preferences &preferences) {
 		return {preferences.LOD1Distance, preferences.LOD2Distance, preferences.LOD3Distance};
+	}
+
+	void ApplyLodPreferences(const Preferences &preferences, engine::render::Renderer &renderer) {
+		renderer.SetMeshLodDefaults(LodMinimumDistances(preferences), preferences.EnableLODCulling);
 	}
 
 	namespace {
@@ -379,6 +384,8 @@ namespace studio {
 		Scale = JsonNumber(document, "scale", Scale);
 		ShowGrid = Flag(document, "showGrid", ShowGrid);
 		ShowParticleEmitters = Flag(document, "showParticleEmitters", ShowParticleEmitters);
+		ShowHiddenServices = Flag(document, "showHiddenServices", ShowHiddenServices);
+		ShowHiddenComponents = Flag(document, "showHiddenComponents", ShowHiddenComponents);
 		ShowDirectionGizmo = Flag(document, "showDirectionGizmo", ShowDirectionGizmo);
 		ShowCursor = Flag(document, "showCursor", ShowCursor);
 		OrbitCamera = Flag(document, "orbitCamera", OrbitCamera);
@@ -420,6 +427,10 @@ namespace studio {
 				SourceEditor.Kind = *kind;
 			}
 			SourceEditor.Executable = Words(*sourceEditor, "executable", SourceEditor.Executable);
+			SourceEditor.Arguments = Words(*sourceEditor, "arguments", SourceEditor.Arguments);
+			SourceEditor.StagingFolder = Words(*sourceEditor, "stagingFolder", SourceEditor.StagingFolder);
+			SourceEditor.OpenOnOpen = Flag(*sourceEditor, "openExternally", SourceEditor.OpenOnOpen);
+			SourceEditor.SaveOnChange = Flag(*sourceEditor, "saveExternalChanges", SourceEditor.SaveOnChange);
 			ScriptMinimap = Flag(*sourceEditor, "minimap", ScriptMinimap);
 			if (const auto background = sourceEditor->find("background");
 				background != sourceEditor->end() && background->is_string()) {
@@ -685,6 +696,8 @@ namespace studio {
 			{"scale", Scale},
 			{"showGrid", ShowGrid},
 			{"showParticleEmitters", ShowParticleEmitters},
+			{"showHiddenServices", ShowHiddenServices},
+			{"showHiddenComponents", ShowHiddenComponents},
 			{"showDirectionGizmo", ShowDirectionGizmo},
 			{"showCursor", ShowCursor},
 			{"orbitCamera", OrbitCamera},
@@ -710,6 +723,10 @@ namespace studio {
 			 json{
 				 {"externalEditor", Describe(SourceEditor.Kind)},
 				 {"executable", SourceEditor.Executable},
+				 {"arguments", SourceEditor.Arguments},
+				 {"stagingFolder", SourceEditor.StagingFolder},
+				 {"openExternally", SourceEditor.OpenOnOpen},
+				 {"saveExternalChanges", SourceEditor.SaveOnChange},
 				 {"minimap", ScriptMinimap},
 			 }},
 			{"snap", SnapEnabled},
@@ -836,13 +853,17 @@ namespace studio {
 		// in place rather than half of them.
 		Prefs.Load();
 		Recent.Load();
+		ConfigurationLoaded = true;
 
 		ShowGrid = Prefs.ShowGrid;
 		ShowParticleEmitters = Prefs.ShowParticleEmitters;
+		ShowHiddenServices = Prefs.ShowHiddenServices;
+		ShowHiddenComponents = Prefs.ShowHiddenComponents;
 		ShowDirectionGizmo = Prefs.ShowDirectionGizmo;
 		ShowCursor = Prefs.ShowCursor;
 		OrbitCamera = Prefs.OrbitCamera;
 		DirectionLocked = Prefs.DirectionLocked;
+		ApplyLodPreferences(Prefs, Renderer);
 
 		// Armed here rather than when the panel first draws, because the panel
 		// may never be opened and a rule is worth arming either way - the point
@@ -908,12 +929,16 @@ namespace studio {
 	}
 
 	void Editor::SaveConfiguration() {
+		if (!ConfigurationLoaded) return;
+
 		// **From the live interface rather than from `Prefs`.** The panel
 		// toggles are the editor's own flags and the menu writes them directly;
 		// reading them back here is what makes "it remembered what I left open"
 		// true without every toggle having to write a file.
 		Prefs.ShowGrid = ShowGrid;
 		Prefs.ShowParticleEmitters = ShowParticleEmitters;
+		Prefs.ShowHiddenServices = ShowHiddenServices;
+		Prefs.ShowHiddenComponents = ShowHiddenComponents;
 		Prefs.ShowDirectionGizmo = ShowDirectionGizmo;
 		Prefs.ShowCursor = ShowCursor;
 		Prefs.OrbitCamera = OrbitCamera;

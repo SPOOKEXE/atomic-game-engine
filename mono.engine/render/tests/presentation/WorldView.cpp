@@ -15,6 +15,7 @@
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
@@ -383,18 +384,8 @@ TEST_CASE(
 			LastBatch = batch;
 			return 2;
 		}
-		uint32_t RecordWorld(
-			void *,
-			void *,
-			const glm::mat4 &,
-			const core::CFrame &,
-			const core::Color3 &,
-			const core::Vector3 &,
-			uint32_t,
-			uint32_t,
-			bool,
-			render::WorldColourTarget
-		) override {
+		uint32_t
+		RecordWorld(const render::WorldInterfaceCapture &, bool, render::WorldColourTarget) override {
 			++WorldDraws;
 			return 7;
 		}
@@ -405,9 +396,9 @@ TEST_CASE(
 	Hook spatial, screen;
 	render::WorldViewInterface composed(&spatial, &screen);
 	const auto recordWorld = [](render::WorldViewInterface &hook) {
-		return hook.RecordWorld(
-			nullptr, nullptr, glm::mat4(1), {}, {}, {}, 10, 10, true, render::WorldColourTarget::Display
-		);
+		render::WorldInterfaceCapture capture;
+		capture.Width = capture.Height = 10;
+		return hook.RecordWorld(capture, true, render::WorldColourTarget::Display);
 	};
 	CHECK(composed.AffectsScene());
 	const render::WorldInterfaceCapture capture;
@@ -552,8 +543,7 @@ TEST_CASE("world view owns a published replica pose and particle inputs", "[rend
 	CHECK(frame.Joints.empty());
 	CHECK(frame.Particles.Batches.empty());
 	CHECK(frame.Slots.empty());
-	CHECK(frame.Seams.empty());
-	CHECK(frame.Portals.empty());
+	CHECK_FALSE(frame.CrossWorld);
 }
 
 TEST_CASE(
@@ -835,6 +825,51 @@ TEST_CASE("frozen camera GUI collection preserves snapshot bytes", "[render][wor
 	CHECK(std::equal(before.Bytes().begin(), before.Bytes().end(), after.Bytes().begin()));
 	REQUIRE_FALSE(captured.SpatialCommands.Commands.empty());
 	CHECK(captured.SpatialCollectors.size() == 1);
+}
+
+TEST_CASE("camera GUI collection skips a world with no spatial collector", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("camera-gui-no-spatial");
+	const auto workspace = scene::InstallServices(store);
+	const auto part = PartAt(store, {0, 0, -10});
+	REQUIRE(store.SetParent(part, workspace));
+	const auto billboard = store.CreateInstance(gui::GuiClass("BillboardGui"), "WorldLabel");
+	REQUIRE(store.SetParent(billboard, part));
+	gui::Billboard label;
+	label.Size = {2, 0, 2, 0};
+	store.Set(billboard, label);
+	const auto panel = store.CreateInstance(gui::GuiClass("Frame"), "Panel");
+	REQUIRE(store.SetParent(panel, billboard));
+	gui::Element element;
+	element.Size = {1, 0, 1, 0};
+	store.Set(panel, element);
+	store.Set(panel, gui::Background{});
+
+	render::View eye;
+	render::WorldCameraFrame frame;
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	REQUIRE_FALSE(frame.SpatialCommands.Commands.empty());
+	const uint64_t drawn = frame.Compiled.Signature();
+
+	// The last spatial collector going must clear the commands and move the
+	// signature, or the spatial pass keeps drawing the list it last took.
+	store.DestroyInstance(billboard);
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.SpatialCommands.Commands.empty());
+	CHECK(frame.SpatialCollectors.empty());
+	CHECK(frame.Compiled.Signature() != drawn);
+	CHECK(frame.Compiled.Rebuilds() == 0);
+
+	// A screen interface alone is not compiled here; the client compiles it.
+	const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Hud");
+	REQUIRE(store.SetParent(screen, workspace));
+	const auto hud = store.CreateInstance(gui::GuiClass("Frame"), "Panel");
+	REQUIRE(store.SetParent(hud, screen));
+	store.Set(hud, element);
+	store.Set(hud, gui::Background{});
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.SpatialCommands.Commands.empty());
+	CHECK(frame.Compiled.Rebuilds() == 0);
 }
 
 TEST_CASE(
@@ -1126,4 +1161,31 @@ TEST_CASE(
 	render::CollectWorldView(store, owner, frame);
 	CHECK_FALSE(frame.WeatherSimulationLayer.IsValid());
 	CHECK(frame.WeatherTerrainRevision == 0);
+}
+
+TEST_CASE("a light field is collected as a shadow-casting light past its own part", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("light-field-collection");
+	const auto workspace = scene::InstallServices(store);
+	const auto anchor = PartAt(store, {3.0f, 1.0f, -2.0f});
+	REQUIRE(store.SetParent(anchor, workspace));
+	const auto field = store.CreateInstance(ecs::Classes::Find(core::Name("LightEmitter")), "glow");
+	REQUIRE(store.SetParent(field, anchor));
+	auto emitter = *store.Get<scene::LightEmitter>(field);
+	emitter.Colour = {1.0f, 0.5f, 0.25f};
+	emitter.Brightness = 4.0f;
+	emitter.Range = 9.0f;
+	store.Set(field, emitter);
+
+	std::vector<render::SceneLight> lights;
+	REQUIRE(render::CollectLights(store, {}, lights) == 1);
+	CHECK(lights[0].Position == core::Vector3{3.0f, 1.0f, -2.0f});
+	CHECK(lights[0].Range == 9.0f);
+	CHECK(lights[0].Colour.G == 2.0f);
+	CHECK(lights[0].Shadows);
+	CHECK(lights[0].ShadowNear > store.Get<scene::Bounds>(anchor)->HalfExtent.Magnitude());
+
+	emitter.Enabled = false;
+	store.Set(field, emitter);
+	CHECK(render::CollectLights(store, {}, lights) == 0);
 }

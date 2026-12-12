@@ -22,6 +22,8 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -68,10 +70,12 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrivePlayer(WorldId world, bool pointer, bool active, bool selected) {
+	bool
+	Editor::DrivePlayer(WorldId world, bool pointer, bool active, bool selected, DeviceEmulation *device) {
 		if (!world.IsValid() || !IsReplicaWorld(world)) {
 			return false;
 		}
+		using engine::scene::DeviceInput;
 
 		ImGuiIO &io = ImGui::GetIO();
 
@@ -84,9 +88,93 @@ namespace studio {
 		const bool driving = selected && !io.WantTextInput;
 		const bool ownsPointer = driving && (pointer || active);
 
+		// What the emulated device lets through. The panel preset lets
+		// everything through, so an unemulated panel plays as it always has.
+		const bool emulating = device != nullptr && device->Active();
+		const bool keyboard = !emulating || device->Offers(DeviceInput::Keyboard);
+		const bool mouse = !emulating || device->Offers(DeviceInput::Mouse);
+		const bool pad = emulating && device->Offers(DeviceInput::Gamepad);
+		const bool headset = emulating && device->Offers(DeviceInput::Headset);
+		const bool touch = emulating && device->Offers(DeviceInput::Touch);
+
+		// A headset's head and hands move before the frame is written, so the
+		// pose a script reads is this frame's.
+		if (headset && ownsPointer) {
+			HeadsetTarget target = HeadsetTarget::None;
+			if (io.KeyCtrl && io.KeyShift && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				target = HeadsetTarget::LeftHand;
+			} else if (io.KeyCtrl && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				target = HeadsetTarget::RightHand;
+			} else if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+				target = HeadsetTarget::Head;
+			}
+			const float wheel = target == HeadsetTarget::Head ? 0.0f : io.MouseWheel;
+			StepHeadsetRig(device->Headset, target, glm::vec2{io.MouseDelta.x, io.MouseDelta.y}, wheel);
+		}
+
+		// Right drag on a pad-only device is the right stick, at full tilt
+		// for a quick flick of the mouse.
+		constexpr float LOOK_PER_PIXEL = 0.08f;
+		glm::vec2 look{0.0f};
+		if (pad && !mouse && !headset && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+			look = glm::clamp(
+				glm::vec2{io.MouseDelta.x, io.MouseDelta.y} * LOOK_PER_PIXEL,
+				glm::vec2{-1.0f},
+				glm::vec2{1.0f}
+			);
+		}
+
 		bool drove = false;
 
 		Universe->Enter(world, [&](Store &store) {
+			// The device is the world's whether or not anybody is in it yet: a
+			// control script picks its scheme on start, before the body arrives.
+			if (device != nullptr) {
+				if (emulating) {
+					store.SetResource(DeviceProfileFor(*device));
+				} else if (store.HasResource<engine::scene::DeviceProfile>()) {
+					store.RemoveResource<engine::scene::DeviceProfile>();
+				}
+				if (headset) {
+					if (!store.HasResource<engine::scene::HeadsetState>()) {
+						engine::scene::HeadsetState fresh;
+						fresh.RecenterRequests = device->SeenRecenter;
+						store.SetResource(fresh);
+					}
+					auto *tracked = store.ResourceMutable<engine::scene::HeadsetState>();
+					// `VRService:RecenterUserHeadCFrame()` makes where the head
+					// is looking the new forward.
+					if (tracked->RecenterRequests != device->SeenRecenter) {
+						device->SeenRecenter = tracked->RecenterRequests;
+						device->Headset.Yaw = 0.0f;
+						device->Headset.Pitch = 0.0f;
+					}
+					WriteHeadset(device->Headset, *tracked);
+				} else if (store.HasResource<engine::scene::HeadsetState>()) {
+					store.RemoveResource<engine::scene::HeadsetState>();
+				}
+
+				// A touch device's fingers are the translator's, which
+				// `EmulateTouch` fed this frame. The ring carries its own read
+				// counts, so a whole copy loses nothing a script has not read.
+				if (touch) {
+					if (driving) {
+						engine::scene::TouchState fingers = PlayedInput->Translator.Touches();
+						fingers.Enabled = true;
+						store.SetResource(fingers);
+					} else if (!store.HasResource<engine::scene::TouchState>()) {
+						engine::scene::TouchState idle;
+						idle.Enabled = true;
+						store.SetResource(idle);
+					}
+				} else if (auto *fingers = store.ResourceMutable<engine::scene::TouchState>();
+						   fingers != nullptr && fingers->Enabled) {
+					// The replica keeps its touch row; a device without touch
+					// leaves it as a desktop's, with no screen and no fingers.
+					*fingers = engine::scene::TouchState{};
+				}
+			}
+
 			auto *input = store.ResourceMutable<InputState>();
 			if (input == nullptr || !HasBody(store)) {
 				return;
@@ -104,6 +192,12 @@ namespace studio {
 			// world.
 			input->PreviousLastSource = input->LastSource;
 
+			// Focus is an edge too (`WindowFocused`, `WindowFocusReleased`).
+			// Without this roll an unselected panel reports a release every
+			// frame and selecting it never reports a gain, which leaves the
+			// default `ControlModule` stopped.
+			input->PreviousFocused = input->Focused;
+
 			input->Down = {};
 			input->Buttons = 0;
 			input->MouseDelta = {};
@@ -112,12 +206,15 @@ namespace studio {
 			// **`Focused` means "this panel has the input", not "the window
 			// does".** A studio with two client views must have at most one of
 			// them walking, and the selected panel is the one somebody means -
-			// `scene::UpdateCharacterControl` reads this flag and stops
-			// the character dead when it is false, which is exactly the wanted
-			// behaviour for the other panel.
+			// the default `ControlModule` hears `WindowFocusReleased` and stops
+			// the character dead, which is exactly the wanted behaviour for the
+			// other panel.
 			input->Focused = driving;
 
 			if (!driving) {
+				if (device != nullptr) {
+					device->Pad = {};
+				}
 				input->Pressed = {};
 				input->PressedButtons = 0;
 				if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
@@ -136,29 +233,40 @@ namespace studio {
 			// a quick tap still reaches the world once.
 			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
 				input->Down.Set(key, true);
+			// While a TextBox has the keyboard, keys are typing: nobody moves
+			// and no `InputBegan` fires for them, as in the client.
+			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
+
+			// The keys as typed, before a device without a keyboard hides them:
+			// an emulated pad reads them.
+			InputState typed;
+			typed.Down = input->Down;
+			if (!keyboard) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
-			// Turning needs the right button held, which is `scene::
-			// UpdateCameraControl`'s rule and not this file's - it is repeated
-			// here only in the sense that the button state is forwarded.
-			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+			// The pointer moves the camera while the right button is held or a
+			// script has locked it, which is the camera script's rule; this
+			// forwards the motion in both cases and the button state.
+			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
 				input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
-				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 				input->LastSource = engine::scene::InputSource::MouseButton2;
 			}
+			if (mouse && ownsPointer &&
+				(ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+				 input->Behaviour != engine::scene::MouseBehavior::Default))
+				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
 
 			// **The left button as well, as of v0.15**, because a played world
-			// is a game and `scene::ReadAimIntent` reads this to decide whether
-			// the player fired. Forwarding only the right one made a studio Play
-			// a place where aiming worked and shooting silently did not - which
-			// is the class of divergence `just client-smoke` exists to catch, one
-			// input along.
-			if (ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+			// is a game and its scripts read clicks. Forwarding only the right
+			// one made a studio Play a place where aiming worked and shooting
+			// silently did not - which is the class of divergence `just
+			// client-smoke` exists to catch, one input along.
+			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
 				input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
 				input->LastSource = engine::scene::InputSource::MouseButton1;
 			}
 
-			input->WheelDelta = ownsPointer ? io.MouseWheel : 0.0f;
+			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
 			if (input->WheelDelta != 0.0f) {
 				input->LastSource = engine::scene::InputSource::MouseWheel;
 			}
@@ -172,8 +280,8 @@ namespace studio {
 			// that only jump travelled, wired by hand to one key.
 			//
 			// `InputState::Pressed` is that latch in the one place both hosts
-			// share, so jump is now an ordinary key: it goes into `Down` with W,
-			// A, S and D above and leaves through `ReadMoveIntent` with them.
+			// share, so jump is an ordinary key: it goes into `Down` with W, A,
+			// S and D above and the control script reads them together.
 			input->LatchPresses();
 
 			if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
@@ -185,6 +293,28 @@ namespace studio {
 				*controllers = PlayedInput->Translator.Controllers();
 				if (controllers->HasFrameEvents()) {
 					input->LastSource = PlayedInput->Translator.State().LastSource;
+				}
+
+				// A device with a pad gets the keyboard's in the first slot no
+				// real pad holds, so a pad that is plugged in but idle does not
+				// take the keyboard away, and plugging one in mid-play just works.
+				size_t free = 0;
+				while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
+					free++;
+				if (pad && free < engine::scene::MAX_CONTROLLERS) {
+					EmulateGamepad(typed, look, device->Pad);
+					controllers->Slots[free] = device->Pad;
+					const engine::scene::ControllerSlot &emulated = device->Pad;
+					bool changed = emulated.Connected != emulated.PreviousConnected ||
+								   emulated.Buttons != emulated.PreviousButtons;
+					for (size_t axis = 0; axis < static_cast<size_t>(engine::scene::ControllerAxis::Count);
+						 axis++)
+						changed = changed || emulated.Axes[axis] != emulated.PreviousAxes[axis];
+					if (changed) {
+						input->LastSource = static_cast<engine::scene::InputSource>(
+							static_cast<uint8_t>(engine::scene::InputSource::Gamepad1) + free
+						);
+					}
 				}
 				for (size_t index = 0; index < engine::scene::MAX_CONTROLLERS; index++) {
 					controllers->Slots[index].PressedButtons |= latched[index];
@@ -286,17 +416,10 @@ namespace studio {
 		view->SplitBeside = splitFrom + 1;
 		view->DockInto = 0;
 
-		// **The run's recorded mode follows the count, and the log says what
-		// that does not change.** A Server run started its scripts with
-		// `HostRole::OfServer`, so its `LocalScript`s did not run and adding a
-		// client does not make them: what a person gets is a real replica of a
-		// dedicated server, which is a useful thing and is not the same thing as
-		// Play. Saying so beats a mode label that quietly means two things.
-		if (run->Mode == RunMode::Server) {
-			run->Mode = RunMode::Play;
-			Say("this scene was started as a server, so its LocalScripts are not running - "
-				"Stop and press Play to run them");
-		}
+		// **The run's recorded mode follows the count.** Play and Server start
+		// the authority with the same server-only role, so a Server run with a
+		// client added is a Play run.
+		if (run->Mode == RunMode::Server) run->Mode = RunMode::Play;
 
 		run->Links.push_back(std::move(link));
 		StartPlaytestPlugins(replica, PluginRunTarget::PlaytestClient);

@@ -37,6 +37,15 @@ namespace client {
 	void BindDisplayedSceneFields(const ActiveScene *scene, engine::render::View &view) {
 		view.GpuParticles =
 			scene == nullptr || scene->Frame == nullptr ? std::nullopt : scene->Frame->GpuParticles;
+		if (scene == nullptr) return;
+		// The weather's falling rain and what it wets, as the scene's camera
+		// layers bound them; the particles are borrowed from those layers,
+		// which outlive the frame.
+		view.WeatherParticles = scene->View.WeatherParticles;
+		view.RainMillimetresPerHour = scene->View.RainMillimetresPerHour;
+		view.RainDirection = scene->View.RainDirection;
+		view.RainExposureExtentMetres = scene->View.RainExposureExtentMetres;
+		view.RainSeconds = scene->View.RainSeconds;
 	}
 
 	size_t ActiveSceneCollector::Collect(
@@ -99,7 +108,9 @@ namespace client {
 			engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
 			scene.View.CameraFrame = placement->Frame;
 			scene.View.Camera = *lens;
-			scene.View.Portals = scene.Frame->Portals;
+			// The camera layers read the world's lighting for its weather; the
+			// view is fresh each collect, so it takes the packet's before binding.
+			scene.View.Lighting = scene.Frame->Lighting;
 			engine::render::CollectWorldCamera(store, scene.View, extent, *scene.CameraLayers, frozen);
 			if (!engine::render::BindWorldView(
 					*scene.Frame,
@@ -145,8 +156,12 @@ namespace client {
 	) {
 		BatchTargets.clear();
 		BatchViews.clear();
-		BatchTargets.reserve(captureViews.size() + Collected.size() + (offscreenDisplayed ? 1 : 0));
-		BatchViews.reserve(captureViews.size() + Collected.size() + 1);
+		// Views hold pointers into BatchTargets, so it must never reallocate.
+		BatchTargets.reserve(
+			captureViews.size() + Collected.size() + (offscreenDisplayed ? 1 : 0) + (ScreenshotTarget ? 1 : 0)
+		);
+		BatchViews.reserve(captureViews.size() + Collected.size() + 2);
+		ScreenshotViewSlot = 0;
 		for (const engine::render::View &capture : captureViews) {
 			BatchTargets.push_back({std::max(width, 1u), std::max(height, 1u)});
 			engine::render::View view = capture;
@@ -163,6 +178,28 @@ namespace client {
 			view.Target = &BatchTargets.back();
 			view.Slot = BatchViews.size() + 1;
 			view.ForeignContentOwners = foreignContentOwners;
+			BatchViews.push_back(view);
+		}
+		if (ScreenshotTarget) {
+			BatchTargets.push_back(*ScreenshotTarget);
+			ScreenshotTarget.reset();
+			engine::render::View view = displayedView;
+			view.Target = &BatchTargets.back();
+			view.Slot = BatchViews.size() + 1;
+			view.ForeignContentOwners = foreignContentOwners;
+			// A fresh slot has nothing retained to reuse.
+			view.Damage = engine::render::PresentationDamage{
+				.Scene = true,
+				.GameInterface = true,
+				.HostInterface = true,
+				.Viewport = true,
+				.Overlay = true,
+				.Objects = true,
+				.Particles = true,
+				.Environment = true,
+				.Portals = true,
+			};
+			ScreenshotViewSlot = view.Slot;
 			BatchViews.push_back(view);
 		}
 		engine::render::View finalView = displayedView;

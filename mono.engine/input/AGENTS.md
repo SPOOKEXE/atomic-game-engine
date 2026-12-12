@@ -112,3 +112,18 @@ Since v0.19 the drop is a `debug` line under the `input` category carrying the
 SDL keycode, so `--log input=debug` names the key that would have to be added to
 the table. Keep it that way: if a key is worth mapping, the log is where the
 request comes from.
+
+## A finger is not a click
+
+SDL turns the first finger into mouse events marked `SDL_TOUCH_MOUSEID`.
+`HandleEvent` drops those, and `HandleFinger` records every finger in
+`scene::TouchState` instead. The first finger still moves `MousePosition` and
+drives the interface's primary pointer (`PrimaryHeld`), so a tap presses a GUI
+button, but it never sets a `Buttons` bit: a touch that also read as
+`MouseButton1` would fire every click handler a second time.
+
+`TouchState` is a ring with a write count, not a level with a `Previous`
+twin, so it needs no roll in `BeginFrame`. Taps and pinches are recognised
+here from the ordered samples, with thresholds at the top of the touch code.
+`ReleaseAll` and `CancelSyntheticInput` end fingers with an `Ended` event, so
+a held thumbstick lets go.

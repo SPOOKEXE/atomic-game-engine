@@ -14,6 +14,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/types/Spline.hpp>
 #include <engine/core/types/TweenInfo.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -87,6 +88,12 @@ namespace engine::script {
 		ecs::EnumTable::Register("EasingStyle", styles);
 		ecs::EnumTable::Register("EasingDirection", directions);
 		ecs::EnumTable::Register("Axis", axes);
+
+		std::array<std::string_view, core::SPLINE_KIND_COUNT> splineKinds{};
+		for (size_t index = 0; index < splineKinds.size(); index++) {
+			splineKinds[index] = core::Describe(static_cast<core::SplineKind>(index));
+		}
+		ecs::EnumTable::Register("SplineKind", splineKinds);
 	}
 
 	bool DirectionOfNormalId(core::Name member, core::Vector3 &out) {

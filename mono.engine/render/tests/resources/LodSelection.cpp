@@ -85,6 +85,14 @@ TEST_CASE("an authored ladder packs every mesh against the same part bounds", "[
 		CHECK(plan.Indices[level] == level);
 		CHECK(plan.SkinOffsets[level] == 17);
 	}
+
+	// A plain visual allocates no LOD draw.
+	const DrawInstance plain;
+	LodPlan plainPlan;
+	CHECK_FALSE(AppendAuthoredLod(plainPlan, 0, plain, levels));
+	CHECK(plainPlan.Commands.empty());
+	CHECK(plainPlan.Instances.empty());
+	CHECK(plainPlan.SkinOffsets.empty());
 }
 
 TEST_CASE("a resident billboard replaces the final LOD mesh and texture", "[render][lod]") {
@@ -160,7 +168,7 @@ TEST_CASE("material runs become consecutive indirect arguments per level", "[ren
 	CHECK(layout.Bytes == layout.Arguments + 3 * sizeof(SDL_GPUIndexedIndirectDrawCommand));
 }
 
-TEST_CASE("cluster metadata is std430 aligned and transformed before device selection", "[render][lod]") {
+TEST_CASE("resident mesh clusters become std430 GPU-selected indirect pages", "[render][lod]") {
 	DrawInstance instance;
 	instance.Frame = CFrame(Vector3(10.0f, 0.0f, 0.0f));
 	instance.HalfExtent = Vector3(4.0f, 2.0f, 2.0f);
@@ -186,31 +194,29 @@ TEST_CASE("cluster metadata is std430 aligned and transformed before device sele
 	// counts, so a selected page never makes a GPU-to-CPU trip.
 	CHECK(plan.Commands[0].num_instances == 0);
 	CHECK(plan.Commands[1].num_instances == 0);
-}
 
-TEST_CASE("resident mesh clusters become the GPU-selected indirect page set", "[render][lod]") {
-	DrawInstance instance;
-	instance.LodStrategyMode = LodStrategy::Reduced;
-	instance.LodLevels = 2;
-	MeshEntry detailed = Mesh(Vector3(), Vector3(1.0f, 1.0f, 1.0f), 12, 0);
-	detailed.Clusters = {
+	// Every cluster of every level becomes one page of consecutive commands.
+	DrawInstance paged;
+	paged.LodStrategyMode = LodStrategy::Reduced;
+	paged.LodLevels = 2;
+	MeshEntry pagedDetailed = Mesh(Vector3(), Vector3(1.0f, 1.0f, 1.0f), 12, 0);
+	pagedDetailed.Clusters = {
 		{{0, 18, 0}, Vector3(-0.5f, 0.0f, 0.0f), Vector3(0.5f, 1.0f, 1.0f), 3.0f, 0},
 		{{18, 18, 0}, Vector3(0.5f, 0.0f, 0.0f), Vector3(0.5f, 1.0f, 1.0f), 3.0f, 0},
 	};
-	MeshEntry coarse = Mesh(Vector3(), Vector3(1.0f, 1.0f, 1.0f), 4, 36);
-	coarse.Clusters = {{{36, 12, 36}, Vector3(), Vector3(1.0f, 1.0f, 1.0f), 4.0f, 0}};
-	const std::array<const MeshEntry *, 2> levels = {&detailed, &coarse};
+	MeshEntry pagedCoarse = Mesh(Vector3(), Vector3(1.0f, 1.0f, 1.0f), 4, 36);
+	pagedCoarse.Clusters = {{{36, 12, 36}, Vector3(), Vector3(1.0f, 1.0f, 1.0f), 4.0f, 0}};
+	const std::array<const MeshEntry *, 2> pagedLevels = {&pagedDetailed, &pagedCoarse};
 
-	LodPlan plan;
-	REQUIRE(AppendAuthoredLod(plan, 4, instance, levels));
-	REQUIRE(plan.Commands.size() == 3);
-	CHECK(plan.Draws[0].Clusters[0].size() == 2);
-	CHECK(plan.Draws[0].Clusters[1].size() == 1);
-	CHECK(plan.Draws[0].Clusters[0][1].Range.FirstIndex == 18);
-	CHECK(plan.Commands[2].first_instance == 1);
-}
+	LodPlan pagedPlan;
+	REQUIRE(AppendAuthoredLod(pagedPlan, 4, paged, pagedLevels));
+	REQUIRE(pagedPlan.Commands.size() == 3);
+	CHECK(pagedPlan.Draws[0].Clusters[0].size() == 2);
+	CHECK(pagedPlan.Draws[0].Clusters[1].size() == 1);
+	CHECK(pagedPlan.Draws[0].Clusters[0][1].Range.FirstIndex == 18);
+	CHECK(pagedPlan.Commands[2].first_instance == 1);
 
-TEST_CASE("a selected level keeps an onscreen cluster below its global area target", "[render][lod]") {
+	// A selected level keeps an onscreen cluster even below its global area target.
 	constexpr uint32_t selectedLevel = 1;
 	constexpr uint32_t clusterLevel = 1;
 	constexpr uint32_t clusterTriangles = 64;
@@ -223,61 +229,34 @@ TEST_CASE("a selected level keeps an onscreen cluster below its global area targ
 	CHECK_FALSE(ClusterVisibleAtSelectedLevel(selectedLevel, clusterLevel, 0.0f));
 }
 
-TEST_CASE("plain visuals do not allocate an LOD draw", "[render][lod]") {
-	DrawInstance instance;
-	MeshEntry first = Mesh(Vector3(), Vector3(0.5f, 0.5f, 0.5f), 12, 0);
-	MeshEntry second = Mesh(Vector3(), Vector3(0.5f, 0.5f, 0.5f), 6, 0);
-	const std::array<const MeshEntry *, 2> levels = {&first, &second};
-	LodPlan plan;
-
-	CHECK_FALSE(AppendAuthoredLod(plan, 0, instance, levels));
-	CHECK(plan.Commands.empty());
-	CHECK(plan.Instances.empty());
-	CHECK(plan.SkinOffsets.empty());
-}
-
-TEST_CASE("distance bands force a coarse LOD page without exceeding the resident ladder", "[render][lod]") {
+TEST_CASE("distance bands select an authored level no coarser than the resident ladder", "[render][lod]") {
 	engine::render::GpuLodSelection selection{};
 	selection.CentreTarget = {0.0f, 0.0f, -4.0f, 1.0f};
 	selection.ExtentLevels = {0.25f, 0.25f, 0.01f, 2.0f};
 	selection.Triangles = {2u, 1u, 0u, 0u};
-
 	const glm::mat4 projection{1.0f};
+
+	// Distance bands force a coarse page without exceeding the two resident levels.
 	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, {30.0f, 60.0f, 120.0f}, 64, 64) == 0);
 	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, {1.0f, 2.0f, 3.0f}, 64, 64) == 1);
-}
 
-TEST_CASE(
-	"per-item LOD distances override the view defaults only as a complete ordered ladder", "[render][lod]"
-) {
-	engine::render::GpuLodSelection selection{};
-	selection.CentreTarget = {0.0f, 0.0f, -4.0f, 1.0f};
-	selection.ExtentLevels = {0.25f, 0.25f, 0.01f, 4.0f};
-	selection.Triangles = {2u, 1u, 1u, 1u};
-	const glm::mat4 projection{1.0f};
-	const std::array<float, 3> defaults{30.0f, 60.0f, 120.0f};
-
-	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 0);
-	selection.MinimumDistances = {1.0f, 2.0f, 3.0f, 0.0f};
-	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 3);
-
-	// A partial saved override has no meaningful inheritance rule. Falling back
-	// to the complete view ladder keeps a bad row from forcing only one level.
-	selection.MinimumDistances = {1.0f, 0.0f, 3.0f, 0.0f};
-	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 0);
-}
-
-TEST_CASE("repeated camera oscillation keeps authored LOD selection current", "[render][lod]") {
-	engine::render::GpuLodSelection selection{};
-	selection.CentreTarget = {0.0f, 0.0f, -4.0f, 1.0f};
-	selection.ExtentLevels = {0.25f, 0.25f, 0.01f, 2.0f};
-	selection.Triangles = {2u, 1u, 0u, 0u};
-
-	const glm::mat4 projection{1.0f};
+	// Repeated camera oscillation keeps the selection current.
 	const std::array<float, 3> bands{5.0f, 15.0f, 30.0f};
 	for (uint32_t iteration = 0; iteration < 1'024; ++iteration) {
 		const Vector3 eye = iteration % 2 == 0 ? Vector3{} : Vector3{0.0f, 0.0f, 3.0f};
 		const uint8_t expected = iteration % 2 == 0 ? 0 : 1;
 		CHECK(SelectAuthoredLodLevel(selection, projection, eye, bands, 64, 64) == expected);
 	}
+
+	// Per-item distances override the view defaults only as a complete ordered ladder.
+	selection.ExtentLevels = {0.25f, 0.25f, 0.01f, 4.0f};
+	selection.Triangles = {2u, 1u, 1u, 1u};
+	const std::array<float, 3> defaults{30.0f, 60.0f, 120.0f};
+	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 0);
+	selection.MinimumDistances = {1.0f, 2.0f, 3.0f, 0.0f};
+	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 3);
+	// A partial saved override has no meaningful inheritance rule. Falling back
+	// to the complete view ladder keeps a bad row from forcing only one level.
+	selection.MinimumDistances = {1.0f, 0.0f, 3.0f, 0.0f};
+	CHECK(SelectAuthoredLodLevel(selection, projection, Vector3{}, defaults, 64, 64) == 0);
 }

@@ -12,6 +12,7 @@
 
 namespace studio {
 
+	// One graph editor's undo and redo stacks of applied edit records.
 	class GraphHistory {
 	  public:
 		// Oldest records are dropped past this many.

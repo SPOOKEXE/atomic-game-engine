@@ -146,12 +146,6 @@ namespace client {
 			object.BodyKeyHigh = row.BodyKeyHigh;
 			object.BodyKeyLow = row.BodyKeyLow;
 			object.BodyGeneration = row.BodyGeneration;
-			object.SeamNormal = row.SeamNormal;
-			object.SeamOffset = row.SeamOffset;
-			object.SeamFirst = row.SeamFirst;
-			object.SeamSecond = row.SeamSecond;
-			object.SeamCentre = row.SeamCentre;
-			object.SeamMask = row.SeamMask;
 			object.DrawIndex = index;
 			// Keep the renderer's source-world and variant gates: rig handles collide between worlds.
 			object.HiddenForEye =
@@ -324,18 +318,6 @@ namespace client {
 			}
 			observation->Image.Width = view.Target->Width;
 			observation->Image.Height = view.Target->Height;
-			if (!view.Projection) {
-				float nearestPane = std::numeric_limits<float>::infinity();
-				for (const auto &portal : view.Portals)
-					nearestPane = std::min(
-						nearestPane,
-						engine::scene::RectangleDistance(
-							portal.Centre, portal.First, portal.Second, view.CameraFrame.Position
-						)
-					);
-				observation->Image.Camera.NearPlane =
-					engine::scene::PortalNearPlane(view.Camera.NearPlane, nearestPane);
-			}
 			observation->Image.Projection =
 				view.Projection
 					? *view.Projection

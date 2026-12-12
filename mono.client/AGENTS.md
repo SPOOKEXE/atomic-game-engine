@@ -119,8 +119,8 @@ a draw list yes, a window no.
 ## The demo scene is gone, and what replaced it
 
 `Demo.hpp` and `Demo.cpp` were to go away when there was a game file to load a
-scene from. **There is one now**: `mono.engine/examples/Rings.luau` builds the
-ring scene through the same class table `Instance.new("Part")` resolves against,
+scene from. **There is one now**:
+`mono.engine/examples/assets/scripts/Rings.luau` builds the ring scene through the same class table `Instance.new("Part")` resolves against,
 and `--script` loads it. The C++ `BuildDemoWorld` is deleted and the files are
 `Scene.hpp` and `Scene.cpp`, which is what they now hold - the client's own half
 of loading a world, and no scene of their own.
@@ -183,29 +183,68 @@ Four things about it are deliberate and each hides a real failure:
   render-rate quantity written to a `Transform` would make the world this
   process replicates depend on the frame rate of whoever was watching it.
   `D00010`.
-- **It has no camera of its own and is looked at through the demo's.** A camera
-  is an entity, and an entity minted in a replica collides exactly with one the
-  authority minted - the collision `Store::SetAdoptOnly` refuses. A local row in
-  a replicated world is safe once the predicted-entity index range exists, and
-  not before.
-
-  **This is why a replicated world can be fully drawn and still not visible,
-  and it has cost somebody an afternoon.** The composited camera is world zero's
-  and is placed from *that* world's `WorldBounds`: the demo scene is about
-  twenty-four metres across, so the camera orbits roughly ten to twenty-four
-  metres out with a far plane of three times that. The server's placeholder
-  world is a hundred and twenty-eight metres across of one-metre cubes, offset
-  along X by `--view-spacing`. Most of it is past the far plane and the rest is
-  sub-pixel. `--view-spacing 0` overlays the two and brings it into view, which
-  is a workaround rather than the fix; the fix is the camera above.
-
-  The F4 panel and the `replica:` line at exit exist so this is one reading
-  rather than an afternoon: rows arrived, rows were drawn, and the scene is
-  still empty means it is being drawn and not being looked at.
+- **Its camera is its own, in the predicted-entity range.** `AimReplicaViewer`
+  makes it there, so it never collides with an index the authority mints, and
+  `ParentReplicaCamera` puts it under the Workspace that arrives. The client's
+  camera script places it each frame, and `wormhole.camera` carries it through
+  a throat like any presenting world's.
 
 Its view channel is tracked at the join rather than at connect, because a
 channel allocates its slots once and the only size this process has is what
 actually arrived.
+
+### What a replica registers, against a single-player world
+
+`BuildReplicatedWorld` is the only builder, and Studio's Play client, a
+`--connect` client and the portal approach and handoff copies add nothing
+after it. A single-player world is `InstallPresentation` plus
+`InstallClientWorldSystems` plus the script runtime. The systems both run
+(scripts, animation, effects, weather presentation, attachments, materials,
+surface cameras, presented membership) are left out.
+
+| System | Single-player | Replica | Why |
+| --- | --- | --- | --- |
+| `wormhole.camera` | yes | yes | The camera is this machine's; a scripted or following eye crosses a throat. |
+| `deform.cloth`, `deform.softbody`, `deform.strands` (presenting) | yes | yes | Secondary motion each presenter steps; the authority publishes no mesh. |
+| `replica-camera`, `replica-gui-services`, `replica-default-chat` | no | yes | The replica's own camera, `GuiService` and chat. |
+| `collect-instances`, `character.pose` | yes | as `collect-replicated`, `pose-characters` | The same work from received ticks. |
+| `capture-previous`, `snap-portal-transit` | yes | no | A replica draws between two received ticks with their chart, not from `PreviousTransform`. |
+| `sync-rendered`, `sync-rendered-tick` | yes | no | `collect-replicated` tests `Visual::Visible` and Workspace itself. |
+| `character-control` | yes | no | The host submits the move and predicts it (`PredictLocalPlayerMove`). |
+| `character.link` | yes | no | `scene.Character` arrives linked; reclaiming an orphan destroys an authority row. |
+| `move-camera` | fallback eye only | no | The replica has no fallback eye. |
+| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
+| `wormhole.ride` | yes | no | Steps simulated bodies. The local character's prediction rides a throat in its own steps instead (below). |
+| `wormhole.frames`, `scene.terrain` | yes | no | Frame boxes and terrain chunks are authority rows that arrive. |
+| `scene.ownership` | yes | no | Ownership is the host's answer (`scene/Ownership.hpp`). |
+| `teleport.admit`, `wormhole.transfer`, `portal.transfer.pump`, `portal.transfer.motion` | yes | no | Transfers are the authority's. |
+
+### The local character through a wormhole throat
+
+The prediction (`LocalPlayerPrediction`) carries its own throat state,
+`Throat`, and steps it with the rules `wormhole.ride` applies to a character
+rider, without a store write: a predicted step whose segment enters a mouth
+makes it a rider (`physics::CapturePredictedThroat`), and a riding prediction is
+steered along the throat by the move instead of stepped
+(`physics::StepPredictedThroat`). Through a stand-in it is held at the throat's
+edge, as the authority holds it for the handoff; it never crosses worlds.
+
+- **Reconcile.** The replay starts from the authority's pose and its published
+  `scene::WormholeRiding` of the root (`physics::AdoptPredictedThroat`). A replay
+  that lands in the same throat within 0.1 studs of the prediction keeps the
+  prediction (`KeepAgreeingThroat`): a throat point is drawn through the mouth on
+  its side of the centre, so a replay a hair across the centre would flash the
+  body to the other mouth for a tick.
+- **Drawn once.** `replica-camera` mirrors the riding prediction onto the root as
+  a client-local `scene::WormholeRider`, which the lens draws and a following
+  camera marches from; the authority's riding of a `RenderPose` root is not drawn.
+- **Turned with it.** Crossings the prediction made ahead of the row are composed
+  onto the row's `PortalTransit` in `RenderPose`; `scene::DrawnTransitOf` answers
+  `GetPortalTransit` and stamps the move, so the camera turns and a held key is
+  read when the body is drawn through.
+
+`tests/WormholeReplica.cpp` walks a character through a doorway pair and up to a
+cross-world doorway's handoff over a delayed loopback link.
 
 ## A replica runs the client's own scripts, and only those
 
@@ -222,8 +261,9 @@ build:
   host is deliberately not filtered that way; it owns the world it is in.
 - **The scripts arrive after the VM.** Every other host starts a world's scripts
   in one pass over a world it has already built. This one is empty when its
-  runtime opens, so `replica-scripts` asks each tick what has arrived and
-  `Runtime::RunNewScripts` starts each instance exactly once.
+  runtime opens, so the heartbeat's `Runtime::UpdateScripts` asks each tick
+  what has arrived and starts each instance exactly once - the same pass a
+  server runs for a `Script` cloned in at runtime.
 - **The refusals are `ecs::Store`'s and this directory adds none.** A client
   script cannot write a property - `Store::SetProperty` refuses in an adopt-only
   store - and cannot mint an instance, and both refusals reach the author as a
@@ -487,18 +527,16 @@ exactly the convenience it warns will be reached for.
 
 ## Another room is drawn from a local copy first
 
-A pane or an eye that looks into another world draws it from a local replica of
-that world whenever one is ready: the approach copy offered before a crossing,
-the successor being handed the player, or the retained copy of the room just
-left. A local copy draws any camera at once from replicated state, and keeps
+A wormhole mouth or an eye that looks into another world draws it from a local
+replica of that world whenever one is ready: the approach copy offered before a
+crossing, the successor being handed the player, or the retained copy of the
+room just left. A local copy draws any camera at once from replicated state, and keeps
 drawing its last received state while updates are late. `ResolveDestinationWorld`
 therefore prefers a world in this process over a remote endpoint of the same
-view, and the retained copy is kept while the eye's world still has a seam into
-it. A remote endpoint's image is the fallback, and its eye requests ask for
-layers without the body so the client composes the current body over them.
+view, and the retained copy is kept while the eye's world still has a wormhole
+mouth back into it. A remote endpoint's image is the fallback.
 
-Before any state for a room has arrived there is nothing to draw beyond the
-pane. An eye that crosses into such a room is held at the doorway on the side
-it came from (`HoldEyeAtDoorway`), where the source view shows the pane
-awaiting its image. Only that first contact may be empty.
+Before any state for a room has arrived there is nothing to draw through the
+mouth: a stand-in's cube stays black until all six of its faces have landed
+once. Only that first contact may be empty.
 

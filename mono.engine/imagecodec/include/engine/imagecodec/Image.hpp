@@ -48,6 +48,20 @@ namespace engine::imagecodec {
 		const Limits &limits = {}
 	);
 
+	// grug write 8-bit RGBA PNG from exactly width * height * 4 straight alpha
+	// bytes, top row first. each row take cheapest standard filter, then zlib
+	// deflate at `level` (0 store, 9 smallest). Decode read it back exact.
+	// failure leave out alone.
+	bool EncodePng(
+		uint32_t width,
+		uint32_t height,
+		std::span<const std::byte> pixels,
+		std::vector<std::byte> &out,
+		std::string &failure,
+		int level = 6,
+		const Limits &limits = {}
+	);
+
 	// grug copy exact width * height * 4 bytes. no colour conversion here.
 	bool DecodeRaw(
 		uint32_t width,

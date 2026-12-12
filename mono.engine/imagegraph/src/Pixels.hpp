@@ -45,6 +45,11 @@ namespace engine::imagegraph::detail {
 			pixel[channel] = Channel(image, offset + channel);
 		return pixel;
 	}
+	// The pixel at (x, y) with the image repeating past its edges.
+	template <class I> Pixel AtWrapped(const I &image, int64_t x, int64_t y) {
+		const int64_t width = image.Width, height = image.Height;
+		return At(image, ((x % width) + width) % width, ((y % height) + height) % height);
+	}
 	template <class I> void Put(I &image, uint32_t x, uint32_t y, const Pixel &pixel) {
 		const size_t offset = (static_cast<size_t>(y) * image.Width + x) * 4;
 		for (size_t channel = 0; channel < 4; channel++)
@@ -68,6 +73,31 @@ namespace engine::imagegraph::detail {
 		for (int64_t row = 0; row < 2; row++)
 			for (int64_t column = 0; column < 2; column++) {
 				const Pixel pixel = At(image, left + column, top + row, clamp);
+				const double weight = (column == 0 ? 1 - across : across) * (row == 0 ? 1 - down : down);
+				const double alpha = pixel[3] / 255.0;
+				for (size_t channel = 0; channel < 3; channel++)
+					total[channel] += pixel[channel] * alpha * weight;
+				total[3] += pixel[3] * weight;
+			}
+		if (total[3] > 0)
+			for (size_t channel = 0; channel < 3; channel++)
+				total[channel] *= 255.0 / total[3];
+		return total;
+	}
+	// Sample with the image repeating past its edges, as for a tiling image.
+	template <class I> Pixel SampleWrapped(const I &image, double x, double y, Sampling filter) {
+		if (!std::isfinite(x) || !std::isfinite(y)) return {};
+		if (filter == Sampling::Nearest)
+			return AtWrapped(image, static_cast<int64_t>(std::floor(x)), static_cast<int64_t>(std::floor(y)));
+		x -= 0.5;
+		y -= 0.5;
+		const int64_t left = static_cast<int64_t>(std::floor(x));
+		const int64_t top = static_cast<int64_t>(std::floor(y));
+		const double across = x - left, down = y - top;
+		Pixel total{};
+		for (int64_t row = 0; row < 2; row++)
+			for (int64_t column = 0; column < 2; column++) {
+				const Pixel pixel = AtWrapped(image, left + column, top + row);
 				const double weight = (column == 0 ? 1 - across : across) * (row == 0 ? 1 - down : down);
 				const double alpha = pixel[3] / 255.0;
 				for (size_t channel = 0; channel < 3; channel++)

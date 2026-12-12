@@ -87,7 +87,7 @@ test that needs it can link `src/` directly.
 
 **A component belongs to the ECS, not to a module's private vector.** Two copies
 of one fact drift the first time one of them is updated inside a branch. Every
-component also needs a line in `mono.tools/componentdoc/purposes.md`, or `just
+component also needs an entry in its module's `ecs::ComponentDoc` table, or `just
 components-check` fails.
 
 **A name crosses boundaries; a number does not.** Register a component with an

@@ -157,16 +157,11 @@ TEST_CASE("descriptor array constructors clean completed elements on failure", "
 	Element::Active = Element::Operation::None;
 }
 
-TEST_CASE("a type registers once and keeps its id", "[ecs]") {
-	const ComponentId first = Components::Of<Position>();
-	const ComponentId second = Components::Of<Position>();
-
-	REQUIRE(first.IsValid());
-	REQUIRE(first == second);
-	REQUIRE(Components::Of<Velocity>() != first);
-}
-
 TEST_CASE("one type has one id, whatever it is asked for by", "[ecs]") {
+	REQUIRE(Components::Of<Position>().IsValid());
+	REQUIRE(Components::Of<Position>() == Components::Of<Position>());
+	REQUIRE(Components::Of<Velocity>() != Components::Of<Position>());
+
 	// The defect this catches: the name table maps *names* to ids, so a type
 	// registered under a second name would take a second id - and an archetype
 	// built from one would silently not match a query built from the other.
@@ -175,7 +170,10 @@ TEST_CASE("one type has one id, whatever it is asked for by", "[ecs]") {
 		int Value = 0;
 	};
 
+	// Looking a name up registers nothing.
 	const size_t before = Components::Count();
+	REQUIRE_FALSE(Components::Find(Name("test.twice")).IsValid());
+	REQUIRE(Components::Count() == before);
 
 	const ComponentId explicitly = Components::Register<Twice>("test.twice");
 	const ComponentId automatically = Components::Of<Twice>();
@@ -191,6 +189,14 @@ TEST_CASE("one type has one id, whatever it is asked for by", "[ecs]") {
 	// fallback rather than a claim.
 	REQUIRE(Components::Describe(explicitly).Name == Name("test.twice"));
 	REQUIRE(Components::Find(Name("test.twice")) == explicitly);
+
+	// The corrupt-snapshot path: a file naming a component this build does not
+	// have resolves to an invalid id, and asking about it must be survivable.
+	REQUIRE_FALSE(ComponentId{}.IsValid());
+	const TypeDescriptor &missing = Components::Describe(ComponentId{});
+	REQUIRE(missing.Size == 0);
+	REQUIRE_FALSE(missing.Name.IsValid());
+	REQUIRE(Components::Describe(ComponentId{0xFFFF'FFF0u}).Size == 0);
 }
 
 TEST_CASE("an automatic registration yields to an explicit one", "[ecs]") {
@@ -240,36 +246,19 @@ TEST_CASE("an automatic registration yields to an explicit one", "[ecs]") {
 	CHECK(restored.Surface == source[0].Surface);
 }
 
-TEST_CASE("a name looks up without registering", "[ecs]") {
-	const size_t before = Components::Count();
-	REQUIRE_FALSE(Components::Find(Name("test.never.registered")).IsValid());
-	REQUIRE(Components::Count() == before);
-
-	struct Looked {
-		int Value = 0;
-	};
-	const ComponentId id = Components::Register<Looked>("test.lookup.looked");
-	REQUIRE(Components::Find(Name("test.lookup.looked")) == id);
-	REQUIRE(Components::Describe(id).Name == Name("test.lookup.looked"));
-}
-
-TEST_CASE("an invalid id describes as empty rather than crashing", "[ecs]") {
-	// The corrupt-snapshot path: a file naming a component this build does not
-	// have resolves to an invalid id, and asking about it must be survivable.
-	const TypeDescriptor &missing = Components::Describe(ComponentId{});
-	REQUIRE(missing.Size == 0);
-	REQUIRE_FALSE(missing.Name.IsValid());
-
-	const TypeDescriptor &past = Components::Describe(ComponentId{0xFFFF'FFF0u});
-	REQUIRE(past.Size == 0);
-}
-
-TEST_CASE("a descriptor carries size, alignment and triviality", "[ecs]") {
+TEST_CASE("a descriptor carries name, size, alignment and triviality", "[ecs]") {
 	const TypeDescriptor &position = Components::Describe(Components::Of<Position>());
 	REQUIRE(position.Size == sizeof(Position));
 	REQUIRE(position.Alignment == alignof(Position));
 	REQUIRE(position.Trivial);
 	REQUIRE(position.Serialisable);
+
+	// Not a mangled string: the point of the automatic name is that it is
+	// legible in a log and in the manifest that will be generated from it.
+	const std::string_view spelled = TypeNameOf<Position>();
+	REQUIRE(spelled.find("Position") != std::string_view::npos);
+	REQUIRE(TypeNameOf<Velocity>().find("Velocity") != std::string_view::npos);
+	REQUIRE(spelled != TypeNameOf<Velocity>());
 
 	const TypeDescriptor &label = Components::Describe(Components::Register<Label>("test.components.label"));
 	REQUIRE(label.Size == sizeof(Label));
@@ -279,13 +268,10 @@ TEST_CASE("a descriptor carries size, alignment and triviality", "[ecs]") {
 	// are a pointer into this process. Refusing is the only correct answer.
 	REQUIRE_FALSE(label.Serialisable);
 	REQUIRE(label.Write == nullptr);
-}
-
-TEST_CASE("a tag has no bytes", "[ecs]") {
-	const TypeDescriptor &frozen = Components::Describe(Components::Of<Frozen>());
 
 	// An empty type still occupies one byte in C++, but a column of them has
 	// nothing to store: the presence of the component is the whole value.
+	const TypeDescriptor &frozen = Components::Describe(Components::Of<Frozen>());
 	REQUIRE(frozen.Size == 0);
 	REQUIRE_FALSE(frozen.Serialisable);
 }
@@ -318,7 +304,7 @@ TEST_CASE("the lifetime hooks construct, copy, move and destroy", "[ecs]") {
 	REQUIRE(Counted::Live == before);
 }
 
-TEST_CASE("a trivially copyable type serialises as its bytes", "[ecs]") {
+TEST_CASE("a trivially copyable type serialises as its bytes, and a short read fails", "[ecs]") {
 	const TypeDescriptor &position = Components::Describe(Components::Of<Position>());
 
 	const Position source[] = {{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}};
@@ -329,26 +315,15 @@ TEST_CASE("a trivially copyable type serialises as its bytes", "[ecs]") {
 	Position destination[2] = {};
 	ByteReader reader(writer.Bytes());
 	position.Read(reader, destination, 2);
-
 	REQUIRE(reader.AtEnd());
 	REQUIRE(std::memcmp(source, destination, sizeof(source)) == 0);
-}
-
-TEST_CASE("a truncated column read fails rather than tearing", "[ecs]") {
-	const TypeDescriptor &position = Components::Describe(Components::Of<Position>());
-
-	const Position source[] = {{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}};
-	ByteWriter writer;
-	position.Write(writer, source, 2);
 
 	// One row's worth of bytes, but the reader is asked for two.
 	std::vector<std::byte> truncated(writer.Bytes().begin(), writer.Bytes().begin() + sizeof(Position));
-
-	Position destination[2] = {};
-	ByteReader reader(truncated);
-	position.Read(reader, destination, 2);
-
-	REQUIRE(reader.Failed());
+	Position torn[2] = {};
+	ByteReader shortReader(truncated);
+	position.Read(shortReader, torn, 2);
+	REQUIRE(shortReader.Failed());
 }
 
 TEST_CASE("a custom serialiser replaces the raw one", "[ecs]") {
@@ -389,17 +364,6 @@ TEST_CASE("a custom serialiser replaces the raw one", "[ecs]") {
 	REQUIRE(reader.AtEnd());
 	REQUIRE(destination[0].Surface == Name("test.material.stone"));
 	REQUIRE(destination[1].Surface == Name("test.material.wood"));
-}
-
-TEST_CASE("the automatic name spells the type out", "[ecs]") {
-	// Not a mangled string: the point of the automatic name is that it is
-	// legible in a log and in the manifest that will be generated from it.
-	const std::string_view spelled = TypeNameOf<Position>();
-	REQUIRE(spelled.find("Position") != std::string_view::npos);
-
-	const std::string_view velocity = TypeNameOf<Velocity>();
-	REQUIRE(velocity.find("Velocity") != std::string_view::npos);
-	REQUIRE(spelled != velocity);
 }
 
 TEST_CASE("sealing refuses a type nobody registered at startup", "[ecs]") {
@@ -454,14 +418,31 @@ TEST_CASE("concurrent first use of one type yields one id", "[ecs]") {
 	}
 }
 
-TEST_CASE("an id compares and orders by registration index", "[ecs]") {
-	const ComponentId invalid;
-	REQUIRE_FALSE(invalid.IsValid());
-	REQUIRE(invalid == ComponentId{});
+namespace components_test {
+	struct DocumentedEarly {
+		float X = 0.0f;
+	};
 
-	const ComponentId first{0};
-	const ComponentId second{1};
-	REQUIRE(first < second);
-	REQUIRE_FALSE(second < first);
-	REQUIRE(first != second);
+	struct DocumentedLate {
+		float X = 0.0f;
+	};
+}
+
+TEST_CASE("component documentation is keyed by name, before or after registration", "[ecs]") {
+	using engine::ecs::ComponentDoc;
+
+	const ComponentDoc before[] = {{"test.docs.early", "Documented first.", true}};
+	Components::Document(before);
+	const ComponentId early = Components::Register<components_test::DocumentedEarly>("test.docs.early");
+	const ComponentId late = Components::Register<components_test::DocumentedLate>("test.docs.late");
+	CHECK(Components::Description(late).empty());
+	CHECK_FALSE(Components::Hidden(late));
+
+	const ComponentDoc after[] = {{"test.docs.late", "Documented second."}};
+	Components::Document(after);
+	CHECK(Components::Description(early) == "Documented first.");
+	CHECK(Components::Hidden(early));
+	CHECK(Components::Description(late) == "Documented second.");
+	CHECK_FALSE(Components::Hidden(late));
+	CHECK(Components::Description(ComponentId{}).empty());
 }

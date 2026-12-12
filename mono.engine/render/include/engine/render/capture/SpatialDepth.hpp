@@ -14,7 +14,7 @@
 //
 // @tier L12 · client
 
-#include <engine/render/capture/SceneCapture.hpp>
+#include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <cstdint>
 #include <optional>

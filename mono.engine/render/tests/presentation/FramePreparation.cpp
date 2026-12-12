@@ -10,7 +10,8 @@ TEST_SUITE_ID("engine.render.framepreparation")
 TEST_TIER("fast")
 
 TEST_CASE(
-	"resolved fallback views stay adjacent across interleaved world requests", "[render][frame-prefix]"
+	"view groups keep resolved fallbacks adjacent and retained groups drop prior identities",
+	"[render][frame-prefix]"
 ) {
 	const int fallback = 0;
 	const int authored = 0;
@@ -40,16 +41,13 @@ TEST_CASE(
 	const auto single = engine::render::GroupFrameViews(one, true);
 	REQUIRE(single.size() == 1);
 	CHECK(single[0].Views == std::vector<size_t>{0});
-}
 
-TEST_CASE("retained view groups shrink and grow without keeping prior identities", "[render][frame-prefix]") {
-	const int first = 0, second = 1;
-	const std::array<engine::render::FrameViewIdentity, 5> views = {{
-		{7, &first},
-		{9, &first},
-		{7, &second},
-		{7, &first},
-		{9, &second},
+	const std::array<engine::render::FrameViewIdentity, 5> mixed = {{
+		{7, &fallback},
+		{9, &fallback},
+		{7, &authored},
+		{7, &fallback},
+		{9, &authored},
 	}};
 	std::vector<engine::render::FrameViewGroup> scratch;
 	const auto checkGroups = [&](std::span<const engine::render::FrameViewIdentity> input, bool present) {
@@ -67,18 +65,20 @@ TEST_CASE("retained view groups shrink and grow without keeping prior identities
 			CHECK(scratch[index].Identity.Pipeline == nullptr);
 		}
 	};
-	checkGroups(views, false);
+	checkGroups(mixed, false);
 	const size_t capacity = scratch.capacity();
-	checkGroups(std::span(views).first(1), true);
+	checkGroups(std::span(mixed).first(1), true);
 	CHECK(scratch.capacity() == capacity);
 	checkGroups({}, true);
-	checkGroups(std::span(views).first(4), true);
+	checkGroups(std::span(mixed).first(4), true);
 	REQUIRE(scratch[2].Views == std::vector<size_t>{0, 3});
-	checkGroups(views, true);
-	checkGroups(views, false);
+	checkGroups(mixed, true);
+	checkGroups(mixed, false);
 }
 
-TEST_CASE("only completed scene setup consumes a pipeline's frame preparation", "[render][frame-prefix]") {
+TEST_CASE(
+	"only completed scene setup consumes the resolved pipeline's frame preparation", "[render][frame-prefix]"
+) {
 	engine::render::FramePreparation prepared;
 	const int pipeline = 0;
 	CHECK(prepared.NeedsFrame(&pipeline));
@@ -99,12 +99,8 @@ TEST_CASE("only completed scene setup consumes a pipeline's frame preparation", 
 	prepared.Clear();
 	CHECK(prepared.NeedsFrame(&pipeline));
 	CHECK(prepared.NeedsWorld(&pipeline, 7));
-}
 
-TEST_CASE(
-	"setup identity follows the resolved pipeline rather than requested aliases", "[render][frame-prefix]"
-) {
-	engine::render::FramePreparation prepared;
+	// Setup identity follows the resolved pipeline rather than requested aliases.
 	const int fallback = 0;
 	const int authored = 0;
 	const void *missingFirst = &fallback;

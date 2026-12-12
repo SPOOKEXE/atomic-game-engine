@@ -29,6 +29,7 @@ namespace engine::angview {
 	enum class PortShape : uint8_t { Circle, Square, Diamond };
 	enum class WireStyle : uint8_t { Bezier, Straight, Orthogonal };
 
+	// Colours, sizes and shapes for every part of a node graph view.
 	struct Theme {
 		std::string Name{};
 
@@ -64,6 +65,12 @@ namespace engine::angview {
 		float CornerRadius = 4.0f;
 		float BorderWidth = 1.0f;
 		float SelectedBorderWidth = 2.0f;
+
+		// What a view drawn onto a NodeCanvas gives its nodes: their width,
+		// corner rounding and the accent their icon, progress and outline take.
+		float CanvasNodeWidth = 220.0f;
+		float CanvasCornerRadius = 10.0f;
+		Rgba Accent{0.29f, 0.87f, 0.50f, 1.0f};
 
 		float PortRadius = 5.0f;
 		PortShape DefaultPortShape = PortShape::Circle;

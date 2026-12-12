@@ -259,9 +259,8 @@ namespace {
 		}
 	}
 	void VerifyCompetitor(Fixture &fixture, const Queries &queries) {
-		const auto far = physics::Raycast(
-			*fixture.Store, queries.Rays[0], 20, spatial::LayerMask::All(), fixture.First[5]
-		);
+		const auto far =
+			physics::Raycast(*fixture.Store, queries.Rays[0], 20, {.Ignore = {&fixture.First[5], 1}});
 		Require(
 			far && far->Owner == fixture.Competitor && Near(far->Distance, 12.5f) &&
 				Near(far->Position, queries.Rays[0].PointAt(12.5f)) &&

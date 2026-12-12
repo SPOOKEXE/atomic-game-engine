@@ -25,7 +25,6 @@ using engine::graph::BoundsOfAll;
 using engine::graph::Cull;
 using engine::graph::CullAndBound;
 using engine::graph::FitDirectionalLight;
-using engine::graph::FitPortalLight;
 using engine::graph::Frustum;
 using engine::scene::Camera;
 using engine::scene::DrawInstance;
@@ -200,121 +199,91 @@ TEST_CASE("something nearer the light is nearer in the map", "[graph][shadow]") 
 	CHECK(high.z < low.z);
 }
 
-TEST_CASE("a portal light reaches scene bounds offset from its aperture", "[graph][shadow]") {
-	// The portal is at the origin while the room it lights is far along the
-	// beam. A radius derived from the room's size does not cover that distance:
-	// the fit has to project the room's position relative to the aperture.
-	const AABB bounds = AABB::FromCentre(Vector3{75.0f, 0.0f, 0.0f}, Vector3{5.0f, 4.0f, 4.0f});
-	const glm::mat4 light = FitPortalLight(
-		bounds, Vector3::Zero, Vector3{0.0f, 6.0f, 0.0f}, Vector3{0.0f, 0.0f, 6.0f}, Vector3{1.0f, 0.0f, 0.0f}
-	);
+TEST_CASE(
+	"the bounds of a draw list cover every instance, and an empty list is a unit box", "[graph][shadow]"
+) {
+	{
+		const std::vector<DrawInstance> instances{
+			At(Vector3{-10.0f, 0.0f, 0.0f}),
+			At(Vector3{10.0f, 0.0f, 0.0f}),
+			At(Vector3{0.0f, 5.0f, 0.0f}, 2.0f),
+		};
 
-	for (float along : {0.0f, bounds.Minimum.X, bounds.Maximum.X}) {
-		const glm::vec3 clip = Project(light, Vector3{along, bounds.Maximum.Y, bounds.Maximum.Z});
-		INFO("point at " << along << " projects to depth " << clip.z);
-		CHECK(clip.z >= 0.0f);
-		CHECK(clip.z <= 1.0f);
+		const AABB bounds = BoundsOfAll(instances);
+
+		CHECK(bounds.Minimum.X == Approx(-10.5f));
+		CHECK(bounds.Maximum.X == Approx(10.5f));
+		CHECK(bounds.Maximum.Y == Approx(7.0f));
+	}
+	{
+		// Nothing here accumulates from an empty sentinel - `AABB.hpp` says so and
+		// says why - and a light fitted to an inverted box frames nothing.
+		const AABB bounds = BoundsOfAll({});
+
+		CHECK(bounds.Minimum.X <= bounds.Maximum.X);
+		CHECK(bounds.Size().X == Approx(2.0f));
 	}
 }
 
-TEST_CASE("a portal light reaches scene bounds behind its aperture", "[graph][shadow]") {
-	// Portals are visible from both faces. Keeping the aperture in the fitted
-	// interval makes the same matrix valid when the scene bounds lie opposite
-	// the authored light direction.
-	const AABB bounds = AABB::FromCentre(Vector3{-75.0f, 0.0f, 0.0f}, Vector3{5.0f, 4.0f, 4.0f});
-	const glm::mat4 light = FitPortalLight(
-		bounds, Vector3::Zero, Vector3{0.0f, 6.0f, 0.0f}, Vector3{0.0f, 0.0f, 6.0f}, Vector3{1.0f, 0.0f, 0.0f}
-	);
+TEST_CASE("the fused cull and bound walk answers exactly what the two separate ones did", "[graph][shadow]") {
+	{
+		// **`CullAndBound` is an optimisation, so the only property worth pinning is
+		// that it changed nothing.** It exists because the two passes it replaces
+		// each derived the same `BoundsOf` per instance, and that bound is the
+		// expensive half of both.
+		//
+		// The box is compared for **exact** equality rather than approximately: the
+		// unions run over the same instances in the same order, so the floats have
+		// to be identical, and an `Approx` here would let a reordering through.
+		const std::vector<DrawInstance> instances{
+			At(Vector3{0.0f, 0.0f, -5.0f}),
+			At(Vector3{0.0f, 0.0f, 5.0f}),
+			At(Vector3{2.0f, 1.0f, -20.0f}, 1.5f),
+			At(Vector3{0.0f, 0.0f, -400.0f}),
+			At(Vector3{-3.0f, -2.0f, -8.0f}),
+		};
 
-	for (float along : {bounds.Minimum.X, bounds.Maximum.X, 0.0f}) {
-		const glm::vec3 clip = Project(light, Vector3{along, bounds.Minimum.Y, bounds.Minimum.Z});
-		INFO("point at " << along << " projects to depth " << clip.z);
-		CHECK(clip.z >= 0.0f);
-		CHECK(clip.z <= 1.0f);
+		const Frustum frustum = Looking();
+
+		std::vector<uint32_t> expected;
+		const size_t expectedCount = Cull(instances, frustum, expected);
+		const AABB expectedBounds = BoundsOfAll(instances);
+
+		std::vector<uint32_t> visible;
+		AABB bounds;
+		FrameGraph::SetEnabled(true);
+		FrameGraph::BeginFrame();
+		const size_t count = CullAndBound(instances, frustum, visible, bounds);
+		FrameGraph::EndFrame();
+		const bool recordedSerialScan = Recorded("cull-bound.serial scan");
+		FrameGraph::SetEnabled(false);
+
+		// Something has to survive and something has to be rejected, or this passes
+		// against a function that always says one thing.
+		REQUIRE(expectedCount > 0);
+		REQUIRE(expectedCount < instances.size());
+
+		CHECK(count == expectedCount);
+
+		// **The order, not just the membership.** `scene::OrderForDrawing` keeps the
+		// opaque head in world order so a recording replays as itself, and this list
+		// is where that order comes from.
+		CHECK(visible == expected);
+		CHECK(bounds == expectedBounds);
+		CHECK(recordedSerialScan);
 	}
-}
+	{
+		// The sentinel has one definition and both entry points have to reach it.
+		// Seeded with rubbish so a function that writes nothing fails here.
+		std::vector<uint32_t> visible{7, 7, 7};
+		AABB bounds{Vector3{5.0f, 5.0f, 5.0f}, Vector3{6.0f, 6.0f, 6.0f}};
 
-TEST_CASE("the bounds of a draw list cover every instance", "[graph][shadow]") {
-	const std::vector<DrawInstance> instances{
-		At(Vector3{-10.0f, 0.0f, 0.0f}),
-		At(Vector3{10.0f, 0.0f, 0.0f}),
-		At(Vector3{0.0f, 5.0f, 0.0f}, 2.0f),
-	};
+		const size_t count = CullAndBound({}, Looking(), visible, bounds);
 
-	const AABB bounds = BoundsOfAll(instances);
-
-	CHECK(bounds.Minimum.X == Approx(-10.5f));
-	CHECK(bounds.Maximum.X == Approx(10.5f));
-	CHECK(bounds.Maximum.Y == Approx(7.0f));
-}
-
-TEST_CASE("an empty draw list gives a unit box rather than an inverted one", "[graph][shadow]") {
-	// Nothing here accumulates from an empty sentinel - `AABB.hpp` says so and
-	// says why - and a light fitted to an inverted box frames nothing.
-	const AABB bounds = BoundsOfAll({});
-
-	CHECK(bounds.Minimum.X <= bounds.Maximum.X);
-	CHECK(bounds.Size().X == Approx(2.0f));
-}
-
-TEST_CASE("the fused walk answers exactly what the two separate ones did", "[graph][shadow]") {
-	// **`CullAndBound` is an optimisation, so the only property worth pinning is
-	// that it changed nothing.** It exists because the two passes it replaces
-	// each derived the same `BoundsOf` per instance, and that bound is the
-	// expensive half of both.
-	//
-	// The box is compared for **exact** equality rather than approximately: the
-	// unions run over the same instances in the same order, so the floats have
-	// to be identical, and an `Approx` here would let a reordering through.
-	const std::vector<DrawInstance> instances{
-		At(Vector3{0.0f, 0.0f, -5.0f}),
-		At(Vector3{0.0f, 0.0f, 5.0f}),
-		At(Vector3{2.0f, 1.0f, -20.0f}, 1.5f),
-		At(Vector3{0.0f, 0.0f, -400.0f}),
-		At(Vector3{-3.0f, -2.0f, -8.0f}),
-	};
-
-	const Frustum frustum = Looking();
-
-	std::vector<uint32_t> expected;
-	const size_t expectedCount = Cull(instances, frustum, expected);
-	const AABB expectedBounds = BoundsOfAll(instances);
-
-	std::vector<uint32_t> visible;
-	AABB bounds;
-	FrameGraph::SetEnabled(true);
-	FrameGraph::BeginFrame();
-	const size_t count = CullAndBound(instances, frustum, visible, bounds);
-	FrameGraph::EndFrame();
-	const bool recordedSerialScan = Recorded("cull-bound.serial scan");
-	FrameGraph::SetEnabled(false);
-
-	// Something has to survive and something has to be rejected, or this passes
-	// against a function that always says one thing.
-	REQUIRE(expectedCount > 0);
-	REQUIRE(expectedCount < instances.size());
-
-	CHECK(count == expectedCount);
-
-	// **The order, not just the membership.** `scene::OrderForDrawing` keeps the
-	// opaque head in world order so a recording replays as itself, and this list
-	// is where that order comes from.
-	CHECK(visible == expected);
-	CHECK(bounds == expectedBounds);
-	CHECK(recordedSerialScan);
-}
-
-TEST_CASE("the fused walk gives the same unit box for an empty draw list", "[graph][shadow]") {
-	// The sentinel has one definition and both entry points have to reach it.
-	// Seeded with rubbish so a function that writes nothing fails here.
-	std::vector<uint32_t> visible{7, 7, 7};
-	AABB bounds{Vector3{5.0f, 5.0f, 5.0f}, Vector3{6.0f, 6.0f, 6.0f}};
-
-	const size_t count = CullAndBound({}, Looking(), visible, bounds);
-
-	CHECK(count == 0);
-	CHECK(visible.empty());
-	CHECK(bounds == BoundsOfAll({}));
+		CHECK(count == 0);
+		CHECK(visible.empty());
+		CHECK(bounds == BoundsOfAll({}));
+	}
 }
 
 TEST_CASE("parallel cull and bound matches the serial contracts across chunks", "[graph][shadow]") {
@@ -348,4 +317,47 @@ TEST_CASE("parallel cull and bound matches the serial contracts across chunks", 
 	CHECK(recordedSetup);
 	CHECK(recordedScan);
 	CHECK(recordedMerge);
+}
+
+namespace {
+	// World-space width of one texel of a 2048 map fitted with `lightViewProjection`.
+	float TexelWidth(const glm::mat4 &lightViewProjection) {
+		const glm::vec3 row{lightViewProjection[0][0], lightViewProjection[1][0], lightViewProjection[2][0]};
+		return 2.0f / (glm::length(row) * 2048.0f);
+	}
+}
+
+TEST_CASE("a spread-out world keeps fine shadow texels around the eye", "[graph][shadow]") {
+	// The NonEuclidean demo builds its hidden rooms up to 1100 studs away. A
+	// whole-world fit gave 0.6-stud texels, so a character's shadow came out as
+	// several offset blocky copies with its feet biased away.
+	const AABB world{Vector3{-50.0f, -1.0f, -1130.0f}, Vector3{330.0f, 25.0f, 25.0f}};
+	const Vector3 direction{-0.45f, -0.8f, -0.4f};
+	const Vector3 eye{110.0f, 5.0f, 14.0f};
+
+	CHECK(TexelWidth(FitDirectionalLight(world, direction, 2048)) > 0.5f);
+
+	const AABB domain = engine::graph::DirectionalShadowDomain(world, eye);
+	const glm::mat4 light = FitDirectionalLight(domain, direction, 2048);
+	CHECK(TexelWidth(light) < 0.11f);
+
+	// A character a few studs from the eye lands well inside the map.
+	const glm::vec3 feet = Project(light, eye + Vector3{3.0f, -5.0f, -4.0f});
+	CHECK(std::abs(feet.x) < 0.5f);
+	CHECK(std::abs(feet.y) < 0.5f);
+	CHECK(feet.z > 0.0f);
+	CHECK(feet.z < 1.0f);
+
+	// Walking less than a texel leaves the raster where it was.
+	const glm::mat4 stepped = FitDirectionalLight(
+		engine::graph::DirectionalShadowDomain(world, eye + Vector3{0.001f, 0.0f, 0.0f}), direction, 2048
+	);
+	CHECK(stepped == light);
+}
+
+TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
+	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{30.0f, 2.0f, 30.0f});
+	const AABB domain = engine::graph::DirectionalShadowDomain(world, Vector3{200.0f, 0.0f, 0.0f});
+	CHECK(domain.Minimum == world.Minimum);
+	CHECK(domain.Maximum == world.Maximum);
 }

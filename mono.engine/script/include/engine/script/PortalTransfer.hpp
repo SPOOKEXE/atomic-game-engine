@@ -4,7 +4,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 
 #include <cstddef>
@@ -117,7 +117,7 @@ namespace engine::script {
 		// Current lifecycle stage of the transfer receipt.
 		PortalTransferStage Stage = PortalTransferStage::Preparing;
 		// Seam transform that maps source state into the destination world.
-		scene::SeamTransform Through;
+		scene::PortalTransform Through;
 		// Human-readable refusal or lifecycle diagnostic.
 		std::string Diagnostic;
 		// Record kind discriminator.
@@ -181,7 +181,7 @@ namespace engine::script {
 		ecs::Store &store,
 		ecs::Entity player,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep = std::nullopt
@@ -191,11 +191,25 @@ namespace engine::script {
 		ecs::Store &store,
 		ecs::Entity object,
 		std::string_view destination,
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		PortalTransferId &out,
 		std::string &failure,
 		std::optional<scene::PortalBodySweep> sweep = std::nullopt
 	);
+	// Starts a transfer of a throat rider on a cross-world wormhole pair to
+	// that pair's world. The offered body carries the rider's mouth-local
+	// state; the source keeps simulating until the rider passes the authority
+	// band, then seals that state, and the destination continues it as a rider
+	// of its own pair. The map is identity: the stand-in mouth is placed where
+	// the far mouth is.
+	bool
+	BeginWormholeTransfer(ecs::Store &store, ecs::Entity rider, PortalTransferId &out, std::string &failure);
+	// Drives wormhole handoffs from each rider's authority state, which is
+	// what `scene::WormholeCrossingLog` records: Offer (w past 0 toward a
+	// stand-in) begins a transfer, Commit (past the band) lets it seal, and
+	// Cancel (back across 0 first) cancels it. A refused offer is retried while
+	// the rider still wants to cross. Installed as `wormhole.transfer`.
+	void PumpWormholeTransfers(ecs::Store &store);
 	// Advances pending transfer stages at the world's tick boundary.
 	void PumpPortalTransfers(ecs::Store &store);
 	// Registers portal transfer systems.
@@ -223,7 +237,12 @@ namespace engine::script {
 		double stepSeconds = 0
 	);
 	// Native destination input takes over permanently from the previous host.
-	void ClosePortalPlayerMoveForwarding(ecs::Store &store, ecs::Entity destinationPlayer);
+	// With the native input's tick, forwarded rows from before that tick still
+	// count for one second (they can arrive after native input does), and rows at
+	// or after it are dropped; zero closes forwarding at once.
+	void ClosePortalPlayerMoveForwarding(
+		ecs::Store &store, ecs::Entity destinationPlayer, uint64_t nativeInputTick = 0
+	);
 	// Records that the source applied this player's input tick to its still-live
 	// body, so the sealed baseline tells the destination not to replay it.
 	void NotePortalPlayerInputApplied(ecs::Store &store, ecs::Entity sourcePlayer, uint64_t inputTick);
@@ -236,9 +255,10 @@ namespace engine::script {
 	// A portal input disposition value.
 	enum class PortalInputDisposition : uint8_t { Immediate, Queued, Refused };
 	// Queues timed native input against the last forwarded physics assignment.
-	// Forwarding from the previous host stays open until the first queued move
-	// is applied, so input sent there before takeover still fills that time.
-	// Untimed local control cancels pending input and applies immediately.
+	// Forwarding from the previous host drives the body until the first queued
+	// move is applied; after that late forwarded rows from before it still count
+	// (`ClosePortalPlayerMoveForwarding`). Untimed local control cancels pending
+	// input and applies immediately.
 	PortalInputDisposition SchedulePortalPlayerMove(
 		ecs::Store &store,
 		ecs::Entity player,

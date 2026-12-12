@@ -1,0 +1,175 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Screen-space reflections: each glossy pixel's mirror ray traced through the
+// nearest-depth pyramid (`hzb-reduce.comp` in nearest mode, over linear depth).
+// A cell the ray stays in front of is empty and skipped a level coarser; a
+// cell it reaches is refined until level zero says hit or behind. Rays that
+// leave the screen or meet nothing take the environment along the reflected
+// direction, dimmed where the rain map says something stands overhead, so a
+// puddle under a roof does not show the sky. Rough surfaces widen the read.
+//
+// Out: rgb the reflected radiance, a its weight (zero past the roughness
+// cutoff). `ssr-composite.frag` puts it over the lit image through Fresnel.
+
+#include "projection.glsl"
+#include "rain-common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D litImage;
+layout(set = 0, binding = 1) uniform sampler2D nearestDepth;
+layout(set = 0, binding = 2) uniform sampler2D normalImage;
+layout(set = 0, binding = 3) uniform sampler2D materialImage;
+layout(set = 0, binding = 4) uniform sampler2D environmentImage;
+layout(set = 0, binding = 5) uniform sampler2D rainExposureImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D reflection;
+layout(set = 2, binding = 0) uniform Trace {
+	mat4 ViewProjection;
+	mat4 InverseViewProjection;
+	// Dot with a homogeneous world point gives its axial camera depth.
+	vec4 CameraDepth;
+	// xyz the eye, w the far depth.
+	vec4 Eye;
+	// xy this image's size, zw its reciprocal.
+	vec4 Target;
+	// xy lit UV to G-buffer UV, z the pyramid's levels, w the most steps.
+	vec4 Geometry;
+	// xy the pyramid's level-zero size.
+	vec4 Pyramid;
+	// x the roughness past which nothing reflects, y thickness per metre of
+	// depth, z 1 with an environment image, w the near depth.
+	vec4 Options;
+	// The rain map, as `engine/rain` reads it.
+	vec4 RainMapX;
+	vec4 RainMapY;
+	vec4 RainMapZ;
+	vec4 RainState;
+} trace;
+
+float AxialDepth(vec3 world) {
+	return dot(trace.CameraDepth, vec4(world, 1.0));
+}
+
+vec2 ScreenUv(vec3 world) {
+	vec4 clip = trace.ViewProjection * vec4(world, 1.0);
+	vec2 ndc = clip.xy / clip.w;
+	return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+vec3 Environment(vec3 direction) {
+	if (trace.Options.z < 0.5) return vec3(0.0);
+	// The sky pass's equirect lookup.
+	vec2 uv = vec2(atan(direction.x, direction.z) / (2.0 * RAIN_PI) + 0.5, asin(clamp(direction.y, -1.0, 1.0)) / -RAIN_PI + 0.5);
+	return textureLod(environmentImage, uv, 0.0).rgb;
+}
+
+// Whether open sky is overhead, from the rain map when one was drawn.
+float SkyOpen(vec3 world) {
+	if (trace.RainState.z <= 0.0) return 1.0;
+	vec3 coordinate = RainMapCoordinate(trace.RainMapX, trace.RainMapY, trace.RainMapZ, world);
+	return RainMapOpen(rainExposureImage, coordinate, trace.RainState.z, 0.1 * trace.RainState.w);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(trace.Target.x) || pixel.y >= int(trace.Target.y)) return;
+	vec2 uv = (vec2(pixel) + 0.5) * trace.Target.zw;
+	float depth = textureLod(nearestDepth, uv, 0.0).r;
+	vec4 packed = textureLod(normalImage, uv * trace.Geometry.xy, 0.0);
+	float roughness = textureLod(materialImage, uv * trace.Geometry.xy, 0.0).r;
+	float cutoff = trace.Options.x;
+	if (depth >= trace.Eye.w * 0.999 || packed.a < 0.5 || roughness >= cutoff) {
+		imageStore(reflection, pixel, vec4(0.0));
+		return;
+	}
+	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
+	vec3 world = WorldAtLinearDepth(trace.InverseViewProjection, trace.CameraDepth, uv, depth);
+	vec3 view = normalize(world - trace.Eye.xyz);
+	vec3 ray = reflect(view, normal);
+
+	// The segment in screen space, interpolating reciprocal depth, which is
+	// linear across the screen. It ends at the near plane or far enough to
+	// cross the view.
+	float reach = max(depth, 4.0) * 2.0;
+	float along = dot(trace.CameraDepth.xyz, ray);
+	if (along < 0.0) reach = min(reach, (depth - trace.Options.w * 2.0) / -along);
+	vec3 end = world + ray * reach;
+	vec2 start = uv;
+	vec2 finish = ScreenUv(end);
+	float startInverse = 1.0 / depth;
+	float finishInverse = 1.0 / max(AxialDepth(end), trace.Options.w);
+	// Clip to the screen, so the walk never leaves the pyramid.
+	vec2 span = finish - start;
+	float limit = 1.0;
+	for (int axis = 0; axis < 2; axis++) {
+		if (span[axis] > 1e-6) limit = min(limit, (1.0 - start[axis]) / span[axis]);
+		else if (span[axis] < -1e-6) limit = min(limit, -start[axis] / span[axis]);
+	}
+	limit = max(limit, 0.0);
+
+	int levels = int(trace.Geometry.z);
+	int level = 0;
+	vec2 baseSize = trace.Pyramid.xy;
+	// One level-zero texel along the ray, in t.
+	float texel = 1.0 / max(length(span * baseSize), 1.0);
+	float t = 1.5 * texel;
+	bool hit = false;
+	float hitT = 0.0;
+	int steps = int(trace.Geometry.w);
+	for (int step = 0; step < steps && t < limit; step++) {
+		// A hair past t, so a t left on a cell's edge finds the next cell.
+		vec2 at = start + span * (t + 0.01 * texel);
+		vec2 size = max(floor(baseSize / exp2(float(level))), vec2(1.0));
+		vec2 cell = floor(at * size);
+		vec2 low = cell / size, high = (cell + 1.0) / size;
+		vec2 exits = vec2(
+			span.x > 0.0 ? (high.x - start.x) / span.x : span.x < 0.0 ? (low.x - start.x) / span.x : 1e9,
+			span.y > 0.0 ? (high.y - start.y) / span.y : span.y < 0.0 ? (low.y - start.y) / span.y : 1e9
+		);
+		float exit = min(min(exits.x, exits.y), limit) + 0.02 * texel;
+		float entering = 1.0 / mix(startInverse, finishInverse, t);
+		float leaving = 1.0 / mix(startInverse, finishInverse, min(exit, 1.0));
+		float closest = min(entering, leaving), farthest = max(entering, leaving);
+		float surface = texelFetch(nearestDepth, ivec2(cell), level).r;
+		if (farthest < surface) {
+			// The ray stays in front of everything in this cell: empty.
+			t = exit;
+			level = min(level + 1, levels - 1);
+		} else if (level > 0) {
+			level--;
+		} else {
+			// Its depths across the texel meet the surface's thin shell.
+			float thickness = trace.Options.y * surface + 0.05;
+			if (closest <= surface + thickness) {
+				// Where reciprocal depth meets the surface, inside this texel.
+				float crossing = (1.0 / surface - startInverse) / (finishInverse - startInverse);
+				hitT = clamp(crossing, t, exit);
+				hit = true;
+				break;
+			}
+			t = exit;
+		}
+	}
+
+	float weight = 1.0 - smoothstep(cutoff * 0.5, cutoff, roughness);
+	vec3 environment = Environment(ray) * SkyOpen(world + normal * 0.05);
+	vec3 colour = environment;
+	if (hit) {
+		vec2 at = start + span * hitT;
+		vec2 edge = min(at, 1.0 - at);
+		float confidence = smoothstep(0.0, 0.08, min(edge.x, edge.y));
+		// Rays turned back toward the eye see what the screen hides.
+		confidence *= 1.0 - smoothstep(0.3, 0.8, dot(ray, -view));
+		// Rough surfaces read a wider footprint.
+		float spread = roughness * roughness * 0.08 * hitT;
+		vec3 traced = textureLod(litImage, at, 0.0).rgb;
+		if (spread > trace.Target.z) {
+			traced = 0.25 * (traced + textureLod(litImage, at + vec2(spread, 0.0), 0.0).rgb +
+							 textureLod(litImage, at - vec2(spread, 0.0), 0.0).rgb +
+							 textureLod(litImage, at + vec2(0.0, spread), 0.0).rgb);
+		}
+		colour = mix(environment, traced, confidence);
+	}
+	imageStore(reflection, pixel, vec4(colour, weight));
+}

@@ -1,6 +1,6 @@
 #include "editable/EditablePackingProperties.hpp"
+#include "editable/SavedBlob.hpp"
 
-#include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -115,11 +115,14 @@ namespace engine::scene {
 		}
 
 		// The whole image as saved text, for an image a tool made rather than a
-		// script that will draw it again. `atomic-image-1:` and the base64 of
-		// width, height, colour space byte and the RGBA8 rows. Hidden from
+		// script that will draw it again: width, height, colour space byte and
+		// the RGBA8 rows, written zstd-packed behind `atomic-image-2:` and also
+		// read raw behind `atomic-image-1:` (see SavedBlob.hpp). Hidden from
 		// scripts, which have the drawing and buffer methods; written by
 		// documents only.
 		constexpr std::string_view PIXELS_PREFIX = "atomic-image-1:";
+		constexpr std::string_view PACKED_PIXELS_PREFIX = "atomic-image-2:";
+		constexpr size_t PIXELS_HEADER_BYTES = 9;
 
 		ecs::PropertyDescriptor PixelsProperty() {
 			ecs::PropertyDescriptor property;
@@ -139,14 +142,15 @@ namespace engine::scene {
 				for (const uint8_t byte : held->Pixels)
 					writer.WriteUInt8(byte);
 				*static_cast<std::string *>(out) =
-					std::string(PIXELS_PREFIX) + core::EncodeBase64(writer.Bytes());
+					detail::EncodeSavedBlob(PACKED_PIXELS_PREFIX, writer.Bytes());
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const std::string_view text = *static_cast<const std::string *>(value);
-				if (!text.starts_with(PIXELS_PREFIX)) return false;
+				constexpr size_t limit = PIXELS_HEADER_BYTES + size_t(MAXIMUM_EDITABLE_IMAGE_PIXELS) * 4;
 				std::vector<std::byte> bytes;
-				if (!core::DecodeBase64(text.substr(PIXELS_PREFIX.size()), bytes) || bytes.size() < 9)
+				if (!detail::DecodeSavedBlob(text, PIXELS_PREFIX, PACKED_PIXELS_PREFIX, limit, bytes) ||
+					bytes.size() < PIXELS_HEADER_BYTES)
 					return false;
 				core::ByteReader reader(bytes);
 				const uint32_t width = reader.ReadUInt32();
@@ -158,7 +162,7 @@ namespace engine::scene {
 					instance,
 					width,
 					height,
-					std::span<const std::byte>(bytes).subspan(9),
+					std::span<const std::byte>(bytes).subspan(PIXELS_HEADER_BYTES),
 					static_cast<EditableImageSpace>(space)
 				);
 			};
@@ -233,6 +237,19 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "Size", core::Name("Geometry"));
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "ContentId", core::Name("Identity"));
 			(void)ecs::Classes::SetPropertiesTag(editableImage, "ColorSpace", core::Name("Image"));
+			constexpr ecs::PropertyDoc IMAGE_PROPERTY_DOCS[] = {
+				{"Size", "Width and height in pixels, read-only."},
+				{"ContentId",
+				 "The texture name a ColourMap or GUI image uses to show this image, read-only."},
+				{"Pixels", "The whole image as saved text, for documents; scripts use the drawing methods."},
+				{"ColorSpace", "How the RGB bytes are read: linear or srgb; changing it converts nothing."},
+				{"PackingFormat",
+				 "Encoding asked for the image's draw copy; the renderer draws RGBA8 and refuses others."},
+				{"PackingAttributes", "Bit set of channels PackingFormat applies to: 8 colour, 16 alpha."},
+				{"PackingMinimum", "Value mapped to an integer format's lowest code."},
+				{"PackingMaximum", "Value mapped to an integer format's highest code."},
+			};
+			ecs::Classes::Document(editableImage, IMAGE_PROPERTY_DOCS);
 			return editableImage;
 		}
 	}

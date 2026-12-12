@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Verify and present captures from ``ui-visual-check.sh``.
 
-The checks intentionally read stable rendered regions instead of comparing a
-full golden image. Font rasterisation differs between GPU drivers, while the
-panel fill, its border and the checker texture are compositor contracts with
-large enough regions to catch a missing GUI pass. Two click captures are then
+The checks intentionally read stable rendered regions of Interface.luau's
+controls panel instead of comparing a full golden image. Font rasterisation
+differs between GPU drivers, while the panel fill, its border and the checker
+texture are compositor contracts with large enough regions to catch a missing
+GUI pass. The 3D station behind the HUD must reach the top-left corner. Two click captures are then
 compared with the no-click baseline in the counter and event-status regions.
 They change when the script receives ``Activated`` and redraws its visible state.
 """
@@ -22,8 +23,9 @@ except ImportError:  # pragma: no cover - helper dependency
 PANEL = (13, 16, 22)
 BORDER = (76, 92, 115)
 BLACK = (0, 0, 0)
-CHECKER_MAGENTA = (206, 65, 111)
-CHECKER_GRAY = (78, 78, 84)
+# engine.Checker's two cells, as assets/src/Builtin.cpp authors them.
+CHECKER_MAGENTA = (232, 138, 176)
+CHECKER_GRAY = (150, 150, 155)
 CYAN = (92, 224, 232)
 ORANGE = (255, 157, 78)
 PURPLE = (190, 132, 255)
@@ -38,8 +40,10 @@ def count_close(image, box, colour, tolerance=18):
     return sum(close(pixel, colour, tolerance) for pixel in image.crop(box).getdata())
 
 
+# The controls panel is 400x340, anchored 16 pixels in from the bottom-right
+# corner. Its child offsets below mirror Interface.luau.
 def panel_box(width, height):
-    return ((width - 620) // 2, (height - 410) // 2, 620, 410)
+    return (width - 16 - 400, height - 16 - 340, 400, 340)
 
 
 def responsive_panel_box(width, height):
@@ -55,8 +59,9 @@ def inspect(path):
     if width < 700 or height < 500:
         raise AssertionError(f"{path.name}: capture is too small for the fixed UI demo")
 
-    panel = (left + 8, top + 8, left + 180, top + 100)
-    checker = (left + 28, top + 122, left + 164, top + 258)
+    # The empty strip right of the ImageButton, and the ImageLabel's interior.
+    panel = (left + 264, top + 124, left + 392, top + 168)
+    checker = (left + 20, top + 80, left + 116, top + 176)
     # UIStroke centres itself on the panel edge, so the top row starts one
     # pixel outside the authored frame.
     border = (left - 1, top - 1, left + panel_width + 1, top + 1)
@@ -68,11 +73,11 @@ def inspect(path):
     background = image.getpixel((8, 8))
 
     checks = {
-        "black_background": close(background, BLACK),
-        "panel_fill": panel_pixels >= 8000,
+        "world_behind": not close(background, BLACK),
+        "panel_fill": panel_pixels >= 4000,
         "panel_border": border_pixels >= 300,
-        "checker_magenta_cells": magenta_checker >= 3000,
-        "checker_gray_cells": gray_checker >= 3000,
+        "checker_magenta_cells": magenta_checker >= 2500,
+        "checker_gray_cells": gray_checker >= 2500,
     }
     failed = [name for name, passed in checks.items() if not passed]
     if failed:
@@ -105,8 +110,8 @@ def interaction_differences(before, after):
     # Each comparison is restricted to the label it describes. It proves that
     # the visible result changed after the click, while a full-frame image stays
     # available for review instead of becoming a fragile golden assertion.
-    counter = (left + 194, top + 118, left + 596, top + 150)
-    event = (left + 194, top + 354, left + 596, top + 386)
+    counter = (left + 16, top + 248, left + 384, top + 272)
+    event = (left + 16, top + 310, left + 384, top + 332)
     return {
         "counter": changed_pixels(before, after, counter),
         "event_status": changed_pixels(before, after, event),
@@ -227,8 +232,8 @@ def font_shape_difference(row):
     return {"regular_width": regular_width, "code_width": code_width, "code_to_regular_width": width_ratio}
 
 
-def write_report(directory, rows, deltas, review_rows, text_rows, text_growth, font_shapes):
-    for row in rows + review_rows + text_rows:
+def write_report(directory, rows, deltas, text_rows, text_growth, font_shapes):
+    for row in rows + text_rows:
         preview = Path(row["file"]).with_suffix(".png").name
         Image.open(directory / row["file"]).convert("RGB").save(directory / preview)
         row["preview"] = preview
@@ -246,11 +251,6 @@ def write_report(directory, rows, deltas, review_rows, text_rows, text_growth, f
             **row
         )
         for row in rows
-    )
-    review_figures = "\n".join(
-        "<figure><a href=\"{file}\"><img src=\"{preview}\" alt=\"{file}\"></a>"
-        "<figcaption>{label}</figcaption></figure>".format(**row)
-        for row in review_rows
     )
     text_figures = "\n".join(
         "<figure><a href=\"{file}\"><img src=\"{preview}\" alt=\"{file}\"></a>"
@@ -273,9 +273,6 @@ def write_report(directory, rows, deltas, review_rows, text_rows, text_growth, f
         + delta_lines
         + "</ul>"
         + figures
-        + "<h2>Broader UI demo</h2><p>This still is for visual review. Its adaptive layout has no narrow "
-        "pixel assertion.</p>"
-        + review_figures
         + "<h2>Text, rich text, and scaling</h2><p>Coloured rich-text runs and regular/code face labels all "
         "have visible glyph pixels. TextScaled glyph bounds grew from the 960px capture by "
         f"{text_growth['width_ratio']:.2f}x wide and {text_growth['height_ratio']:.2f}x tall at 1280px.</p>"
@@ -307,10 +304,6 @@ def main(directory):
                 f"{name}: click did not visibly update both counter and event status ({changed})"
             )
         deltas[name] = changed
-    review_path = directory / "interface-1280.bmp"
-    if not review_path.is_file():
-        raise SystemExit(f"missing review capture: {review_path}")
-    review_rows = [{"file": review_path.name, "label": "Interface.luau at 1280x720"}]
     text_paths = [directory / "text-960.bmp", directory / "text-1280.bmp"]
     for path in text_paths:
         if not path.is_file():
@@ -321,7 +314,7 @@ def main(directory):
         Path(row["file"]).stem: font_shape_difference(row)
         for row in text_rows
     }
-    write_report(directory, rows, deltas, review_rows, text_rows, text_growth, font_shapes)
+    write_report(directory, rows, deltas, text_rows, text_growth, font_shapes)
     print(
         json.dumps(
             {

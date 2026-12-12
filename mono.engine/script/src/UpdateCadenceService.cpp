@@ -5,6 +5,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 
@@ -53,9 +54,8 @@ namespace engine::script {
 
 		bool NpcPlayerOwned(const ecs::Store &store, ecs::Entity actor) {
 			for (ecs::Entity walk = actor; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
-				const auto *character = store.Get<scene::Character>(walk);
 				const auto *owner = store.Get<scene::NetworkOwner>(walk);
-				if ((character != nullptr && character->Owner != ecs::NULL_ENTITY) ||
+				if (store.Has<scene::RosterMember>(walk) ||
 					(owner != nullptr && owner->Player != ecs::NULL_ENTITY))
 					return true;
 			}
@@ -154,32 +154,11 @@ namespace engine::script {
 			}
 		}
 
-		void WriteNpcBehaviours(core::ByteWriter &writer, const void *source, size_t count) {
-			const auto *rows = static_cast<const NpcBehaviour *>(source);
-			for (size_t index = 0; index < count; ++index) {
-				writer.WriteFloat(rows[index].MoveDirection.X);
-				writer.WriteFloat(rows[index].MoveDirection.Y);
-				writer.WriteFloat(rows[index].MoveDirection.Z);
-			}
-		}
-
-		void ReadNpcBehaviours(core::ByteReader &reader, void *destination, size_t count) {
-			auto *rows = static_cast<NpcBehaviour *>(destination);
-			for (size_t index = 0; index < count; ++index) {
-				NpcBehaviour value;
-				value.MoveDirection.X = reader.ReadFloat();
-				value.MoveDirection.Y = reader.ReadFloat();
-				value.MoveDirection.Z = reader.ReadFloat();
-				if (reader.Failed() || !NpcFinite(value.MoveDirection) ||
-					value.MoveDirection.Dot(value.MoveDirection) > 1.0001f) {
-					reader.Fail();
-					return;
-				}
-				rows[index] = value;
-			}
-		}
-
 		void WriteNpcPending(core::ByteWriter &, const void *, size_t) {}
+		// The behaviour marker has no payload; its presence is the saved state.
+		void WriteNpcBehaviours(core::ByteWriter &, const void *, size_t) {}
+		void ReadNpcBehaviours(core::ByteReader &, void *, size_t) {}
+
 		void ReadNpcPending(core::ByteReader &, void *destination, size_t count) {
 			auto *rows = static_cast<NpcCadencePending *>(destination);
 			for (size_t index = 0; index < count; ++index)
@@ -191,9 +170,7 @@ namespace engine::script {
 		ecs::Components::Register<NpcPerception>(
 			"script.NpcPerception", WriteNpcPerceptions, ReadNpcPerceptions, 13
 		);
-		ecs::Components::Register<NpcBehaviour>(
-			"script.NpcBehaviour", WriteNpcBehaviours, ReadNpcBehaviours, 12
-		);
+		ecs::Components::Register<NpcBehaviour>("script.NpcBehaviour", WriteNpcBehaviours, ReadNpcBehaviours);
 		ecs::Components::Register<NpcCadencePending>(
 			"script.NpcCadencePending", WriteNpcPending, ReadNpcPending
 		);
@@ -387,16 +364,28 @@ namespace engine::script {
 		if (humanoid == ecs::NULL_ENTITY || !store.Has<NpcBehaviour>(actor) ||
 			!store.Has<scene::UpdateCadenceState>(actor) || !store.Has<NpcCadencePending>(actor))
 			return false;
-		auto *output = store.GetMutable<NpcBehaviour>(actor);
-		auto *steering = store.GetMutable<scene::Humanoid>(humanoid);
+		// Steered through a `Bot` lease: taken when nobody drives the NPC,
+		// kept while this service holds it, refused while another driver does.
+		uint32_t lease = 0;
+		if (const auto *held = store.Get<scene::CharacterIntent>(humanoid);
+			held != nullptr && held->Kind == scene::DriverKind::Bot && held->Holder == ecs::NULL_ENTITY)
+			lease = held->Generation;
+		else
+			lease = scene::AcquireDriver(store, humanoid, scene::DriverKind::Bot, ecs::NULL_ENTITY);
 		auto *state = store.GetMutable<scene::UpdateCadenceState>(actor);
 		auto *pending = store.GetMutable<NpcCadencePending>(actor);
-		if (output == nullptr || steering == nullptr || state == nullptr || pending == nullptr) return false;
-		output->MoveDirection = moveDirection;
-		steering->MoveDirection = moveDirection;
+		if (lease == 0 || state == nullptr || pending == nullptr) return false;
+		if (!scene::WriteIntent(store, humanoid, lease, moveDirection, false)) return false;
 		state->Domains[NpcDomainIndex(scene::UpdateDomain::Behaviour)] = candidate;
 		pending->Domains[NpcDomainIndex(scene::UpdateDomain::Behaviour)] = {};
 		return true;
+	}
+
+	std::optional<core::Vector3> NpcMoveDirection(const ecs::Store &store, ecs::Entity actor) {
+		if (!store.Has<NpcBehaviour>(actor)) return std::nullopt;
+		const ecs::Entity humanoid = FindNpcHumanoid(store, actor);
+		if (humanoid == ecs::NULL_ENTITY) return std::nullopt;
+		return scene::CommandOf(store, humanoid).Move;
 	}
 
 	bool NpcCombatReady(const ecs::Store &store, ecs::Entity actor, uint64_t sourceRevision) {
@@ -593,12 +582,12 @@ namespace engine::script {
 		}
 
 		void ReadNpcServiceBehaviour(ScriptCall &call) {
-			const auto *state = call.World().Get<NpcBehaviour>(call.AsInstance(0));
-			if (state == nullptr) {
+			const auto direction = NpcMoveDirection(call.World(), call.AsInstance(0));
+			if (!direction) {
 				call.ReturnNil();
 				return;
 			}
-			call.ReturnVector3(state->MoveDirection);
+			call.ReturnVector3(*direction);
 		}
 
 		void ReadNpcServiceCombatReady(ScriptCall &call) {
@@ -607,7 +596,7 @@ namespace engine::script {
 			call.ReturnBoolean(NpcCombatReady(call.World(), actor, sourceRevision));
 		}
 
-		constexpr std::array<ServiceMethod, 8> NPC_CADENCE_METHODS{{
+		constexpr std::array<ServiceMethod, 9> NPC_CADENCE_METHODS{{
 			{"Configure", ConfigureNpcService},
 			{"SetCombat", SetNpcServiceCombat},
 			{"BeginUpdate", BeginNpcServiceUpdate},
@@ -616,6 +605,7 @@ namespace engine::script {
 			{"Perception", ReadNpcServicePerception},
 			{"Behaviour", ReadNpcServiceBehaviour},
 			{"CombatReady", ReadNpcServiceCombatReady},
+			{"Cover", NpcCoverServiceMethod},
 		}};
 	}
 

@@ -157,6 +157,11 @@ int main(int argc, char **argv) {
 	arguments.Flag("benchmark-wait-for-join", "Start benchmark measurement after the connected world joins");
 	arguments.Value("profile-snapshot", "PATH", "Write a frame-graph snapshot when the run ends");
 	arguments.Value(
+		"profile-snapshot-interval",
+		"SECONDS",
+		"Also write a numbered frame-graph snapshot every SECONDS, each covering only its interval"
+	);
+	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
 	arguments.Value("heap-growth-limit", "BYTES_PER_SECOND", "Exit 3 if a tag climbs faster than this");
@@ -169,6 +174,9 @@ int main(int argc, char **argv) {
 	arguments.Value("browse-seconds", "N", "How long to look before giving up (default 3)");
 	arguments.Value(
 		"reconnect-attempts", "N", "How many times to redial a server after the session is lost (default 5)"
+	);
+	arguments.Value(
+		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
 	);
 	arguments.Value("session-name", "NAME", "Join the session with this name rather than the first found");
 	arguments.Value("session-id", "HEX", "Join the session with this id - 32 hex characters");
@@ -379,6 +387,12 @@ int main(int argc, char **argv) {
 	if (auto snapshot = arguments.Get("profile-snapshot")) {
 		options.ProfileSnapshot = std::filesystem::path(*snapshot);
 	}
+	options.ProfileSnapshotInterval = arguments.GetNumber("profile-snapshot-interval", 0.0);
+	if (!std::isfinite(options.ProfileSnapshotInterval) || options.ProfileSnapshotInterval < 0.0 ||
+		(options.ProfileSnapshotInterval > 0.0 && options.ProfileSnapshot.empty())) {
+		std::fprintf(stderr, "--profile-snapshot-interval needs a positive number and --profile-snapshot\n");
+		return 2;
+	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
@@ -468,6 +482,7 @@ int main(int argc, char **argv) {
 	options.BrowseSeconds = arguments.GetNumber("browse-seconds", options.BrowseSeconds);
 	options.ReconnectAttempts =
 		static_cast<int>(arguments.GetNumber("reconnect-attempts", options.ReconnectAttempts));
+	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));
 	if (auto name = arguments.Get("session-name")) {
 		options.SessionName = std::string(*name);
 	}
@@ -554,7 +569,7 @@ int main(int argc, char **argv) {
 	}
 	if (auto key = arguments.Get("publisher-key")) {
 		options.ContentPublisherKey = std::string(*key);
-	} else if (options.ContentSources.size() == 1 &&
+	} else if (options.ContentPublisherKey.empty() && options.ContentSources.size() == 1 &&
 			   options.ContentSources.front() ==
 				   "dir:" + engine::assets::DefaultLocalPaths().Processed.string()) {
 		// **The development key, and only for the store on this machine.** A
@@ -571,7 +586,12 @@ int main(int argc, char **argv) {
 		// everybody knows is not a trust boundary and must never become one for
 		// content somebody else served. `engine::assets::DevelopmentSigningKey` carries the
 		// same argument from the publishing end.
+		//
+		// **And never a pin.** A server that names its own publisher replaces
+		// this key and this store together, because its content is what the
+		// session is about and the development key cannot verify it.
 		options.ContentPublisherKey = engine::assets::DevelopmentPublisher().ToHex();
+		options.ContentDevelopmentDefaults = true;
 	}
 
 	if (auto tab = arguments.Get("profiler-tab")) {

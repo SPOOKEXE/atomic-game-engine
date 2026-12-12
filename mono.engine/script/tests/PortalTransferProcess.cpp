@@ -35,6 +35,14 @@ TEST_SUITE_ID("engine.script.portaltransferprocess")
 TEST_DEPENDS("engine.script.portaltransfer")
 TEST_DEPENDS("engine.world.hostlink")
 
+namespace {
+	// The intent row a carried or applied move wrote, as the step reads it.
+	engine::scene::CharacterIntent &IntentOf(engine::ecs::Store &store, engine::ecs::Entity humanoid) {
+		REQUIRE(store.Has<engine::scene::CharacterIntent>(humanoid));
+		return *store.GetMutable<engine::scene::CharacterIntent>(humanoid);
+	}
+}
+
 using namespace engine;
 
 namespace {
@@ -103,8 +111,8 @@ TEST_CASE("portal transfer process child", "[.portal-transfer-child]") {
 		REQUIRE(scene::PlayerCount(store) == 1);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
 		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->Health == 57);
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, 1});
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->JumpRequested);
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, 1});
+		CHECK(IntentOf(store, rig.Humanoid).Jump);
 		CHECK(store.Get<scene::Motion>(rig.Root)->Linear == core::Vector3{3, 4, -8});
 		CHECK(store.Get<scene::Motion>(rig.Root)->Angular == core::Vector3{1, 2, 3});
 		CHECK(store.Get<scene::Transform>(rig.Root)->Frame.Position == core::Vector3{100, 12.5f, 20});
@@ -206,12 +214,9 @@ TEST_CASE(
 
 		store.GetMutable<scene::Humanoid>(rig.Humanoid)->Health = 57;
 		store.Set(rig.Root, scene::Motion{{3, 4, -8}, {1, 2, 3}});
-		store.Set(rig.Root, scene::Skeleton{});
-		const auto animator = store.CreateInstance(scene::AnimatorClass(), "animator");
-		store.SetParent(animator, rig.Root);
-		scene::Animator driver;
-		driver.Rig = rig.Root;
-		store.Set(animator, driver);
+		// The character's own R6 rig and animator.
+		const auto animator = scene::AnimatorFor(store, rig.Root);
+		REQUIRE(animator != ecs::NULL_ENTITY);
 		sharedClip = store.CreateInstance(ecs::Classes::Find(core::Name("Animation")), "shared clip");
 		sharedBuffer =
 			store.CreateInstance(ecs::Classes::Find(core::Name("AnimationBuffer")), "shared buffer");

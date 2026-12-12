@@ -44,7 +44,7 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 	LightSample sun;
 	sun.Direction = -normalize(lighting.Direction.xyz);
 	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
-	sun.Shadow = min(ShadowFactor(normalize(inNormal), sun.Direction), PortalBeamFactor(inWorldPosition));
+	sun.Shadow = ShadowFactor(normalize(inNormal), sun.Direction);
 	sun.IsSun = true;
 	lit += Light(s, sun);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
@@ -74,8 +74,6 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre))
-		discard;
 	SurfaceInput i;
 	i.MeshUV = inTexCoord;
 	i.UV = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;
@@ -114,19 +112,25 @@ void main() {
 #elif defined(SURFACE_GBUFFER)
 	outAlbedo = vec4(o.Albedo, o.Alpha);
 	outMaterial = vec4(o.Roughness, o.Metalness, o.Occlusion, clamp(o.Specular, 0.0, 1.0));
+	float effect = ContentEffectOf(inAppearance);
 	#ifdef SURFACE_LIT
 	// Normal alpha 1/3: a real normal on a pixel deferred lighting leaves alone.
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0 / 3.0);
-	outEmissive = vec4(ShadeAuthored(o), clamp(o.User, 0.0, 1.0));
+	outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), clamp(o.User, 0.0, 1.0));
 	#else
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0);
 	outEmissive = vec4(o.Emissive, 0.0);
+	if (effect > 0.5) {
+		// A graded surface is shaded here and handed on as final colour.
+		outNormal.a = 1.0 / 3.0;
+		outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), 0.0);
+	}
 	#endif
 	outObjectId = inLabels.x;
 	outSemanticId = inLabels.y;
 	outPartId = inLabels.z;
 	outMeshUv = inTexCoord;
 #else
-	outColour = vec4(Encode(ShadeAuthored(o)), o.Alpha);
+	outColour = vec4(Encode(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), i.Time)), o.Alpha);
 #endif
 }

@@ -25,13 +25,12 @@
 TEST_SUITE_ID("engine.render.bench.ray-consumers")
 TEST_DEPENDS("engine.render.hardrendergpu")
 TEST_DEPENDS("engine.render.volumegpu")
-TEST_DEPENDS("engine.render.portalfixtures")
 TEST_DEPENDS("engine.render.weather-fallback")
 
 namespace {
 	using namespace ray_consumer_bench;
-	constexpr std::array<const char *, 9> FAMILIES{
-		"trace", "volume", "environment", "fallback", "god-rays", "lens", "capture", "mirror", "refraction"
+	constexpr std::array<const char *, 8> FAMILIES{
+		"trace", "volume", "environment", "fallback", "god-rays", "lens", "mirror", "refraction"
 	};
 	constexpr std::array<const char *, 5> SCENES{"inactive", "empty", "simple", "busy", "complex"};
 	constexpr std::array<const char *, 13> PASSES{
@@ -276,7 +275,7 @@ namespace {
 				Require(graph.AddNode(*node).IsValid(), "frame node copy refused");
 		}
 		std::vector<const char *> pinned{
-			"tonemapped", "volume-lit", "display", "lens-b", "dof", "god-rays", "linear-depth", "portaled"
+			"tonemapped", "volume-lit", "display", "lens-b", "dof", "god-rays", "linear-depth"
 		};
 		if (family != "fallback") pinned.push_back("weather-lit");
 		if (family == "refraction") pinned.push_back("mirrored");
@@ -296,7 +295,6 @@ namespace {
 		render::View View;
 		render::OverlayImage Overlay;
 		std::vector<scene::DrawInstance> Instances;
-		std::vector<render::PortalView> Portals;
 		std::vector<render::SurfaceView> Mirrors;
 	};
 	void Weather(scene::Environment &environment, bool empty) {
@@ -374,7 +372,7 @@ namespace {
 		view.Grid.Enabled = false;
 		view.Lighting.Direction = {0, 0, 1};
 		scene.Instances.push_back(Plane(1, {0, 0, -6}, {1.5f, 1.5f, .01f}));
-		if (complex && family != "capture" && family != "mirror" && family != "lens") {
+		if (complex && family != "mirror" && family != "lens") {
 			for (uint32_t index = 0; index < 64; ++index)
 				scene.Instances.push_back(Plane(
 					index + 2,
@@ -383,7 +381,7 @@ namespace {
 					{float(index % 5) / 5, .4f, .8f}
 				));
 		}
-		if (busy && family != "capture" && family != "mirror" && family != "lens") {
+		if (busy && family != "mirror" && family != "lens") {
 			// Leave the central ray clear so every projection retains the six-metre depth oracle.
 			for (uint32_t index = 0; index < 16; ++index)
 				scene.Instances.push_back(Plane(
@@ -561,30 +559,6 @@ namespace {
 			}
 			view.LensTimeSeconds = 0;
 		}
-		if (family == "capture") {
-			scene.Instances.clear();
-			Weather(view.Lighting.EnvironmentState, empty);
-			view.Lighting.EnvironmentState.Weather.Enabled = !inactive;
-			view.CameraFrame = core::CFrame::LookAt({0, 0, 4}, {});
-			device.Renderer.SetPortalDepth(1);
-			const size_t count = complex ? 4 : busy ? 2 : 1;
-			const float halfWidth = complex ? .8f : busy ? 1.1f : 1.7f;
-			for (size_t index = 0; index < count; ++index) {
-				const float x = complex ? float(index) * 2 - 3 : busy ? float(index) * 3 - 1.5f : 0;
-				auto pane = Plane(index + 1, {x, 0, 0}, {halfWidth, 1.4f, .01f});
-				pane.Surface = int16_t(index);
-				scene.Instances.push_back(pane);
-				render::PortalView portal;
-				portal.Index = int16_t(index);
-				portal.Centre = {x, 0, 0};
-				portal.Normal = {0, 0, 1};
-				portal.First = {halfWidth, 0, 0};
-				portal.Second = {0, 1.4f, 0};
-				portal.Warp.Frame.Position = {100, 32, 32};
-				scene.Portals.push_back(portal);
-			}
-			scene.Instances.push_back(Plane(100, {100, 32, 28}, {20, 20, .01f}, {.8f, .2f, .1f}));
-		}
 		if (family == "mirror") {
 			scene.Instances.clear();
 			Weather(view.Lighting.EnvironmentState, empty);
@@ -637,7 +611,6 @@ namespace {
 			}
 		}
 		view.Instances = scene.Instances;
-		view.Portals = scene.Portals;
 		view.Surfaces = scene.Mirrors;
 		Projection(view, family, projection, width, height);
 	}
@@ -994,8 +967,6 @@ namespace {
 		const bool inactive = variant == "inactive", empty = variant == "empty";
 		const auto coldFrame = Submit(device, scene);
 		const auto oracleFrame = Submit(device, scene);
-		if (family == "capture")
-			Require(oracleFrame.PortalPasses > 0, "portal consumer fixture did not capture a portal");
 		if (family == "mirror")
 			Require(
 				coldFrame.SurfacePasses > 0,
@@ -1006,8 +977,7 @@ namespace {
 		const auto repeat = Output(device, scene);
 		// The native depth buffer is hardware depth; this input is the dedicated
 		// R32F axial distance produced by depth-linearise for these screen consumers.
-		if (variant != "complex" && family != "capture" && family != "mirror" &&
-			!(family == "trace" && empty)) {
+		if (variant != "complex" && family != "mirror" && !(family == "trace" && empty)) {
 			auto depth = Read(
 				device,
 				core::Name("linear-depth"),
@@ -1188,7 +1158,7 @@ namespace {
 				out << " lens_gradient=inward emission_red_correction=0.12";
 			}
 		}
-		if (family == "fallback" || family == "capture" || family == "mirror") {
+		if (family == "fallback" || family == "mirror") {
 			const bool enabled = scene.View.Lighting.EnvironmentState.Weather.Enabled;
 			scene.View.Lighting.EnvironmentState.Weather.Enabled = false;
 			Submit(device, scene);
@@ -1201,7 +1171,7 @@ namespace {
 				inactive || empty ? difference <= 2.0 / 255 : difference > 2.0 / 255,
 				"weather consuming path identity/effect oracle failed"
 			);
-			if ((family == "capture" || family == "mirror") && !inactive && !empty) {
+			if (family == "mirror" && !inactive && !empty) {
 				const auto matrices =
 					scene.View.Projection
 						? scene::ResolveSurfaceCamera(scene.View.CameraFrame, *scene.View.Projection)
@@ -1345,7 +1315,7 @@ namespace {
 					  [](const auto &row) { return row.TransmissionFactor > 0; }
 				  )
 			   << " lens_count=" << fixture.View.Lighting.ShaderLensCount
-			   << " portal_count=" << fixture.Portals.size() << " mirror_count=" << fixture.Mirrors.size()
+			   << " mirror_count=" << fixture.Mirrors.size()
 			   << " god_ray_radius=" << fixture.View.Lighting.GodRayRadius
 			   << " cloud_steps=" << fixture.View.Lighting.EnvironmentState.CloudVolume.Steps
 			   << " fallback_dispatches_including_warmup_and_drain="

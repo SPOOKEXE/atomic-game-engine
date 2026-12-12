@@ -669,6 +669,157 @@ namespace engine::gui {
 			}
 		}
 
+		void WriteNodeCanvasNodeStatuses(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *statuses = static_cast<const NodeCanvasNodeStatus *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasNodeStatus &status = statuses[index];
+				writer.WriteInt8(static_cast<int8_t>(status.State));
+				writer.WriteFloat(status.Progress);
+				writer.WriteString(status.Text);
+			}
+		}
+
+		void ReadNodeCanvasNodeStatuses(core::ByteReader &reader, void *destination, size_t count) {
+			auto *statuses = static_cast<NodeCanvasNodeStatus *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasNodeStatus &status = statuses[index];
+				status.State = static_cast<NodeState>(reader.ReadInt8());
+				status.Progress = reader.ReadFloat();
+				status.Text = std::string(reader.ReadString());
+			}
+		}
+
+		void WriteColour(core::ByteWriter &writer, const core::Color3 &colour) {
+			writer.WriteFloat(colour.R);
+			writer.WriteFloat(colour.G);
+			writer.WriteFloat(colour.B);
+		}
+
+		core::Color3 ReadColour(core::ByteReader &reader) {
+			core::Color3 colour;
+			colour.R = reader.ReadFloat();
+			colour.G = reader.ReadFloat();
+			colour.B = reader.ReadFloat();
+			return colour;
+		}
+
+		void WriteNodeCanvasNodeStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasNodeStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasNodeStyle &style = styles[index];
+				WriteColour(writer, style.Accent);
+				WriteColour(writer, style.TitleColor);
+				writer.WriteString(style.Icon);
+				writer.WriteString(style.Subtitle);
+				writer.WriteString(style.Footer);
+				writer.WriteString(style.Badge);
+				writer.WriteFloat(style.CornerRadius);
+				writer.WriteBool(style.ShowHeader);
+				writer.WriteBool(style.Collapsed);
+			}
+		}
+
+		void ReadNodeCanvasNodeStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasNodeStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasNodeStyle &style = styles[index];
+				style.Accent = ReadColour(reader);
+				style.TitleColor = ReadColour(reader);
+				style.Icon = std::string(reader.ReadString());
+				style.Subtitle = std::string(reader.ReadString());
+				style.Footer = std::string(reader.ReadString());
+				style.Badge = std::string(reader.ReadString());
+				style.CornerRadius = reader.ReadFloat();
+				style.ShowHeader = reader.ReadBool();
+				style.Collapsed = reader.ReadBool();
+			}
+		}
+
+		void WriteNodeCanvasPortStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasPortStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteString(styles[index].Label);
+				writer.WriteInt8(static_cast<int8_t>(styles[index].Shape));
+				writer.WriteBool(styles[index].ShowLabel);
+			}
+		}
+
+		void ReadNodeCanvasPortStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasPortStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				styles[index].Label = std::string(reader.ReadString());
+				styles[index].Shape = static_cast<NodePortShape>(reader.ReadInt8());
+				styles[index].ShowLabel = reader.ReadBool();
+			}
+		}
+
+		void WriteNodeCanvasLinkStyles(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *styles = static_cast<const NodeCanvasLinkStyle *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasLinkStyle &style = styles[index];
+				writer.WriteInt8(static_cast<int8_t>(style.Route));
+				writer.WriteBool(style.Dashed);
+				writer.WriteBool(style.ShowInsertButton);
+				writer.WriteBool(style.BlendPortColors);
+				writer.WriteString(style.ValueText);
+				writer.WriteBool(style.ShowValue);
+			}
+		}
+
+		void ReadNodeCanvasLinkStyles(core::ByteReader &reader, void *destination, size_t count) {
+			auto *styles = static_cast<NodeCanvasLinkStyle *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasLinkStyle &style = styles[index];
+				style.Route = static_cast<NodeLinkRoute>(reader.ReadInt8());
+				style.Dashed = reader.ReadBool();
+				style.ShowInsertButton = reader.ReadBool();
+				style.BlendPortColors = reader.ReadBool();
+				style.ValueText = std::string(reader.ReadString());
+				style.ShowValue = reader.ReadBool();
+			}
+		}
+
+		// `Editing` is not written: an edit in progress belongs to the viewer
+		// typing it, and a loaded widget starts showing its committed value.
+		void WriteNodeCanvasWidgets(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *widgets = static_cast<const NodeCanvasWidget *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const NodeCanvasWidget &widget = widgets[index];
+				writer.WriteInt8(static_cast<int8_t>(widget.Kind));
+				writer.WriteBool(widget.Checked);
+				writer.WriteInt32(widget.Precision);
+				writer.WriteName(widget.Key);
+				writer.WriteString(widget.Caption);
+				writer.WriteDouble(widget.Value);
+				writer.WriteDouble(widget.Minimum);
+				writer.WriteDouble(widget.Maximum);
+				writer.WriteDouble(widget.Step);
+				writer.WriteString(widget.Text);
+				WriteColour(writer, widget.Color);
+				writer.WriteString(widget.Options);
+			}
+		}
+
+		void ReadNodeCanvasWidgets(core::ByteReader &reader, void *destination, size_t count) {
+			auto *widgets = static_cast<NodeCanvasWidget *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				NodeCanvasWidget &widget = widgets[index];
+				widget.Kind = static_cast<NodeWidgetKind>(reader.ReadInt8());
+				widget.Checked = reader.ReadBool();
+				widget.Precision = reader.ReadInt32();
+				widget.Editing = false;
+				widget.Key = reader.ReadName();
+				widget.Caption = std::string(reader.ReadString());
+				widget.Value = reader.ReadDouble();
+				widget.Minimum = reader.ReadDouble();
+				widget.Maximum = reader.ReadDouble();
+				widget.Step = reader.ReadDouble();
+				widget.Text = std::string(reader.ReadString());
+				widget.Color = ReadColour(reader);
+				widget.Options = std::string(reader.ReadString());
+			}
+		}
+
 		void WriteNodeCanvasGroups(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *groups = static_cast<const NodeCanvasGroup *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -754,7 +905,254 @@ namespace engine::gui {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GUI_COMPONENT_DOCS[] = {
+		{"gui.Adornment",
+		 "The half of a 3D adornment this module owns: which instance a `SelectionBox` or handle adornment "
+		 "is drawn around, in what colour, and whether it draws."},
+		{"gui.AdornmentInteraction",
+		 "Opt-in pointer input for a 3D adornment. The renderer marks its geometry pickable only while "
+		 "enabled, so decorative adornments never steal scene input."},
+		{"gui.AnimationPlayback",
+		 "An authored `UIAnimation` clip: bounded typed tracks and markers, explicit timeline start, and "
+		 "whether its presentation sample is active."},
+		{"gui.AspectRatio",
+		 "`UIAspectRatioConstraint`: forces the parent element's resolved size to a width-over-height ratio, "
+		 "derived from whichever axis dominates."},
+		{"gui.Background",
+		 "The box a `GuiObject` draws for itself: fill colour and transparency, plus the border's colour, "
+		 "thickness and inset mode."},
+		{"gui.Binding",
+		 "A declarative attribute-to-text binding: its source, attribute, named target and fallback string."},
+		{"gui.BindingDependency",
+		 "Local resolved source and revision used to invalidate one binding when its input changes.",
+		 true},
+		{"gui.BindingOutput",
+		 "The local derived string and validity result of evaluating a `gui.Binding`.",
+		 true},
+		{"gui.Billboard",
+		 "What a `BillboardGui` adds: the adornee it hangs off, its stud and extents offsets, lighting, and "
+		 "the distance past which it stops drawing."},
+		{"gui.Button",
+		 "What makes a `GuiButton` a button: whether the fill shifts under the pointer and further on press, "
+		 "plus two reserved flags."},
+		{"gui.Canvas",
+		 "The screen-sized rectangle a `ScreenGui` collects onto, in pixels. Derived, because a screen gui "
+		 "authors no canvas: its canvas is the viewport.",
+		 true},
+		{"gui.CanvasTransform",
+		 "The derived scale and origin mapping a collector's logical canvas into presentation pixels.",
+		 true},
+		{"gui.Corner",
+		 "`UICorner`: the radius the parent element's corners are rounded by, resolved against the parent's "
+		 "smaller axis."},
+		{"gui.DragDetector",
+		 "`UIDragDetector`: makes the parent element draggable, deciding what a pointer drag does to "
+		 "`Element::Position` and how far it may move."},
+		{"gui.Element",
+		 "The base row every `GuiObject` has: position, size, anchor, rotation, draw order and the "
+		 "visibility, clipping and input flags the layout pass reads."},
+		{"gui.Entry",
+		 "What makes a `TextBox` editable: the placeholder text and colour, the multi-line and editable "
+		 "flags, and the caret and selection offsets."},
+		{"gui.FlexItem",
+		 "`UIFlexItem`, on the flexed child rather than on the layout: how one element grows into or shrinks "
+		 "out of a flexed list's spare room."},
+		{"gui.Gradient",
+		 "`UIGradient`: a colour and transparency ramp multiplied into whatever the parent already draws, at "
+		 "an authored angle and size-relative offset."},
+		{"gui.GridLayout",
+		 "`UIGridLayout`: places the parent's children in equal cells on a grid, with a cell size, cell "
+		 "padding, fill direction and start corner."},
+		{"gui.Group",
+		 "What a `CanvasGroup` composites its subtree with: one colour and one transparency applied to the "
+		 "whole group rather than to each child."},
+		{"gui.GuiServiceState",
+		 "`GuiService`'s own state: the selected element, the focused `TextBox`, whether a platform menu "
+		 "covers the game, and whether selection may seed itself.",
+		 true},
+		{"gui.HandleShape",
+		 "Where a `HandleAdornment` sits relative to its adornee, as a local `CFrame` and size-relative "
+		 "offset."},
+		{"gui.BoxHandleShape", "The three-dimensional size of a `BoxHandleAdornment`."},
+		{"gui.SphereHandleShape", "The radius of a `SphereHandleAdornment`."},
+		{"gui.CylinderHandleShape",
+		 "The outer radius, inner radius, height and arc angle of a `CylinderHandleAdornment`."},
+		{"gui.LineHandleShape", "The length and overlay thickness of a `LineHandleAdornment`."},
+		{"gui.ConeHandleShape", "The height, radius and hollow-base choice of a `ConeHandleAdornment`."},
+		{"gui.HandlesShape", "The face mask drawn by a `Handles` instance."},
+		{"gui.ArcHandlesShape", "The axis mask drawn by an `ArcHandles` instance."},
+		{"gui.Highlight",
+		 "What a `Highlight` draws over its adornee and everything under it: the fill tint, the "
+		 "silhouette outline, their transparencies, and whether it shows through what is in front."},
+		{"gui.Label",
+		 "The text a `TextLabel`, `TextButton` or `TextBox` shows: the string, font, size, colour and "
+		 "alignment, with the wrap, scale and rich-text flags."},
+		{"gui.LabelLocalizationArguments",
+		 "Named string, number and date values substituted into a localized label message."},
+		{"gui.LabelPresentation",
+		 "Optional text presentation metadata: a stable localization key and style class, plus the explicit "
+		 "choice to use the style text colour."},
+		{"gui.Layer",
+		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
+		 "whether it resets on spawn, and the top-bar inset."},
+		{"gui.Mask",
+		 "`UIMask`: enables a rounded rectangle clip around a `GuiObject` and its subtree, with a radius "
+		 "resolved from the element's extent."},
+		{"gui.ListLayout",
+		 "`UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, "
+		 "flex behaviour and wrapping."},
+		{"gui.ModalScope",
+		 "`UIModalScope`: marks the parent subtree as the active input scope while enabled."},
+		{"gui.NodeCanvas",
+		 "The view state of a typed graph editor: its pan, zoom and background grid policy, while graph "
+		 "nodes and links remain ordinary instances beneath it."},
+		{"gui.NodeCanvasNode",
+		 "The stable id, node kind, bypass state, title, resize policy and input-port layout of one graph "
+		 "node; links refer to its id rather than its local entity handle."},
+		{"gui.NodeCanvasNodeStatus",
+		 "What a graph node's work is doing, drawn over the node by its canvas: the state outline colour, a "
+		 "progress bar and one status line."},
+		{"gui.NodeCanvasGroup",
+		 "A named visual grouping of direct graph-node children, with optional edge-fitting or tight-fitting "
+		 "layout and ordinary Frame background colour."},
+		{"gui.NodeCanvasPort",
+		 "A stable typed input or output terminal beneath a graph node, with a connection limit, checked "
+		 "before a wire is made and positioned on a requested graph-node edge."},
+		{"gui.NodeCanvasLink",
+		 "A persistent, colourable wire between named node ports in one graph, stored with endpoint names "
+		 "rather than entity handles."},
+		{"gui.NodeCanvasStyle",
+		 "A node canvas's own look: dot or line grid, its colour and transparency, and the selection colour "
+		 "for nodes with no accent."},
+		{"gui.NodeCanvasNodeStyle",
+		 "How a graph node draws itself: accent, title colour, icon, subtitle, footer, badge, corner radius, "
+		 "whether its header shows and whether it is collapsed."},
+		{"gui.NodeCanvasPortStyle",
+		 "How a graph port draws: the shape of its dot and the label beside it inside the node."},
+		{"gui.NodeCanvasLinkStyle",
+		 "How a graph wire draws beyond colour and width: its route, dashes, port colour blending, the "
+		 "insert button and the value text it carries."},
+		{"gui.NodeCanvasWaypoint",
+		 "A point a graph wire is routed through, in the canvas's node coordinates, optionally carrying the "
+		 "wire's value tag."},
+		{"gui.NodeCanvasWidget",
+		 "One editable control on a graph node (slider, number, toggle, dropdown, text or colour) with its "
+		 "key, caption, range and value."},
+		{"gui.Padding",
+		 "`UIPadding`: space held back inside the parent element on each of its four edges before its "
+		 "children are placed."},
+		{"gui.PageLayout",
+		 "`UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a "
+		 "tween time, easing curve and circular wrap."},
+		{"gui.PageMotion",
+		 "Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and "
+		 "how far along the eased curve it is.",
+		 true},
+		{"gui.Picture",
+		 "The image an `ImageLabel` or `ImageButton` shows: the asset name, tint, scale mode, slice and tile "
+		 "settings, and the hover and pressed swaps."},
+		{"gui.PlayerGuiTemplateOrigin",
+		 "Stable path from a StarterGui template, used to reconnect a retained local collector when the "
+		 "server replaces its source rows.",
+		 true},
+		{"gui.PresentationState",
+		 "The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit "
+		 "UI timeline and never saved or replicated.",
+		 true},
+		{"gui.Resolved",
+		 "Where the layout pass actually put a 2D element: absolute position, size and rotation, the clip "
+		 "rectangle, the drawn text size and the paint order.",
+		 true},
+		{"gui.ResolvedStyle",
+		 "Viewer-local result of resolving theme tokens, class rules, interaction state and direct "
+		 "properties.",
+		 true},
+		{"gui.Scale",
+		 "`UIScale`: a factor multiplied into the parent's resolved size and text size after layout, so "
+		 "scaling a container does not re-flow its contents."},
+		{"gui.ScrollMotion",
+		 "Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, "
+		 "and the spring returning it after release.",
+		 true},
+		{"gui.ScrollState",
+		 "What the layout worked out about a `ScrollingFrame`: the pixel canvas extent, the visible window "
+		 "after any bar inset, and the two thumb rectangles.",
+		 true},
+		{"gui.Scrolling",
+		 "What a `ScrollingFrame` authors: the canvas size and position, which axes scroll, and the bars' "
+		 "thickness, colour, images and inset."},
+		{"gui.Selection",
+		 "Where a gamepad's selection goes from a `GuiObject` in each direction, which object is drawn over "
+		 "it while selected, and its seeding order."},
+		{"gui.SelectionOutline",
+		 "The box a `SelectionBox` or `SelectionSphere` draws: the line thickness, and the filled face's "
+		 "colour and transparency."},
+		{"gui.SettingsMenuExtensions",
+		 "Resource: script-authored actions appended to the local escape menu, with stable ids, labels and "
+		 "the callback token dispatched when a player activates one.",
+		 true},
+		{"gui.SizeLimits",
+		 "`UISizeConstraint`: clamps the parent element's resolved size between a minimum and a maximum, in "
+		 "pixels."},
+		{"gui.SpatialCanvas",
+		 "Where a `SurfaceGui` or `BillboardGui` was resolved to for the display looking at it: its pixel "
+		 "size, world plane, lighting and draw distance.",
+		 true},
+		{"gui.Stroke",
+		 "`UIStroke`: an outline drawn around the parent outside its own border, with its own colour, "
+		 "thickness, transparency, join and sizing."},
+		{"gui.StyleClass", "Stable style class names attached to one GUI element for bounded rule matching."},
+		{"gui.StyleDirect",
+		 "Authored mask recording which visual properties were explicitly assigned on an element.",
+		 true},
+		{"gui.Surface",
+		 "What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its "
+		 "lighting, z-offset and draw distance."},
+		{"gui.TableLayout",
+		 "`UITableLayout`: lays the parent's children out as rows and their children as cells, so one column "
+		 "is the same width in every row."},
+		{"gui.TextCompositionState",
+		 "Viewer-local input-method candidate text and range for the currently edited `TextBox`.",
+		 true},
+		{"gui.TextSizeLimits",
+		 "`UITextSizeConstraint`: clamps the pixel size a scaled label may pick between a floor and a "
+		 "ceiling."},
+		{"gui.ThemeBinding", "Authored reference selecting the UI theme for one collector."},
+		{"gui.UIStyle",
+		 "An authored bounded style rule with optional class, interaction state and typed declarations."},
+		{"gui.UITheme",
+		 "Authored typed tokens shared by GUI style rules through a collector's theme binding."},
+		{"gui.Viewport",
+		 "What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and "
+		 "directional light, and a tint over the result."},
+		{"gui.ViewportPhysicsEnabled",
+		 "Tag on a `ViewportFrame` whose `PhysicsEnabled` is true: the frame is the root of its own physics "
+		 "world, apart from Workspace."},
+		{"gui.VirtualAnchorState",
+		 "Viewer-local keyed scroll anchor preserved while a virtual page changes.",
+		 true},
+		{"gui.VirtualCollection",
+		 "A bounded keyed data page, total item count, extent policy and overscan for one virtual scrolling "
+		 "collection."},
+		{"gui.VirtualFocusState",
+		 "Viewer-local stable key and index used to restore focus after virtual row recycling.",
+		 true},
+		{"playergui.Projection",
+		 "Per-player runtime state mapping canonical GUI collectors to local copies and tracking character "
+		 "changes and locally destroyed copies until respawn.",
+		 true},
+		{"playergui.Source",
+		 "Marks an authoritative GUI source and links it to its viewer-local copy; the mapping is cleared "
+		 "when snapshot data is restored.",
+		 true},
+	};
+
 	void RegisterGuiComponents() {
+		ecs::Components::Document(GUI_COMPONENT_DOCS);
+
 		// Order is deliberate and not alphabetical, exactly as `scene`'s list
 		// is: it decides component ids, which decide the order archetypes
 		// iterate their columns in. **Add at the end.**
@@ -783,6 +1181,7 @@ namespace engine::gui {
 		ecs::Components::Register<Billboard>("gui.Billboard");
 		ecs::Components::Register<Group>("gui.Group");
 		ecs::Components::Register<Viewport>("gui.Viewport");
+		ecs::Components::Register<ViewportPhysicsEnabled>("gui.ViewportPhysicsEnabled");
 
 		ecs::Components::Register<Padding>("gui.Padding");
 		ecs::Components::Register<ListLayout>("gui.ListLayout");
@@ -957,5 +1356,33 @@ namespace engine::gui {
 		// and serialisable, while its resolved operation is compile output.
 		ecs::Components::Register<Mask>("gui.Mask");
 		RegisterPlayerGuiComponents();
+
+		// Appended for the same reason. A node's run state is authored by
+		// whoever runs the graph and crosses to every viewer; its text is
+		// written as text.
+		ecs::Components::Register<NodeCanvasNodeStatus>(
+			"gui.NodeCanvasNodeStatus", WriteNodeCanvasNodeStatuses, ReadNodeCanvasNodeStatuses
+		);
+
+		// Appended for the same reason. The node canvas presentation rows are
+		// authored like the graph rows and carry their strings as text.
+		ecs::Components::Register<NodeCanvasStyle>("gui.NodeCanvasStyle");
+		ecs::Components::Register<NodeCanvasNodeStyle>(
+			"gui.NodeCanvasNodeStyle", WriteNodeCanvasNodeStyles, ReadNodeCanvasNodeStyles
+		);
+		ecs::Components::Register<NodeCanvasPortStyle>(
+			"gui.NodeCanvasPortStyle", WriteNodeCanvasPortStyles, ReadNodeCanvasPortStyles
+		);
+		ecs::Components::Register<NodeCanvasLinkStyle>(
+			"gui.NodeCanvasLinkStyle", WriteNodeCanvasLinkStyles, ReadNodeCanvasLinkStyles
+		);
+		ecs::Components::Register<NodeCanvasWaypoint>("gui.NodeCanvasWaypoint");
+		ecs::Components::Register<NodeCanvasWidget>(
+			"gui.NodeCanvasWidget", WriteNodeCanvasWidgets, ReadNodeCanvasWidgets
+		);
+
+		// Appended for the same reason. Authored and trivially copied: the
+		// adornee is an entity, which `ecs::Store::Load` remaps.
+		ecs::Components::Register<Highlight>("gui.Highlight");
 	}
 }

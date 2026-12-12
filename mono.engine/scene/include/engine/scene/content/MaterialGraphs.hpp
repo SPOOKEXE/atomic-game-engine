@@ -48,6 +48,7 @@ namespace engine::scene {
 	// Most nodes one graph holds.
 	inline constexpr size_t MAX_GRAPH_NODES = 512;
 
+	// What CompileMaterialGraph produced: the GLSL, or the first error.
 	struct CompiledGraph {
 		// GLSL for a `ShaderScript`: declarations then a `Surface` function.
 		std::string Source;
@@ -65,6 +66,7 @@ namespace engine::scene {
 	// Compiled graphs by entity, rebuilt when a graph's revision moves. Derived
 	// and never saved.
 	struct CompiledGraphs {
+		// One graph's shader text and the source revision it was compiled from.
 		struct Entry {
 			uint32_t Revision = 0;
 			std::string Code;

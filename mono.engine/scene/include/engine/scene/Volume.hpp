@@ -132,7 +132,8 @@ namespace engine::scene {
 
 	// Copies enabled placed volumes into `out` in stable entity order. The fixed
 	// cap makes the screen-space cost explicit and keeps the presentation copy
-	// bounded regardless of authored hierarchy size.
+	// bounded regardless of authored hierarchy size. Both overloads skip a
+	// volume marked `OutsideWorld` (see WorldMembership.hpp).
 	size_t ResolveVolumes(const ecs::Store &store, std::span<VolumeState> out);
 
 	// Copies the enabled volumes nearest to visible receivers into `out`, using

@@ -267,7 +267,7 @@ namespace engine::weather {
 		) {
 			if (state.NextSequence == UINT64_MAX) return false;
 			const auto *groundQuery = store.Resource<WeatherGroundQuery>();
-			if (!groundQuery || !groundQuery->Height) return false;
+			if (!groundQuery || !groundQuery->Heights) return false;
 			StormEvent event;
 			event.Layer = layer.Layer;
 			event.Id = {state.Epoch, state.NextSequence, state.Seed};
@@ -285,8 +285,9 @@ namespace engine::weather {
 			};
 			// The source cell and seed stay canonical. Only the authority resolves the copied impact
 			// endpoint.
-			const auto height =
-				groundQuery->Height(store, event.StartMetres, MAX_GROUND_QUERY_DISTANCE_METRES);
+			const WeatherGroundProbe probe{event.StartMetres, MAX_GROUND_QUERY_DISTANCE_METRES};
+			std::optional<float> height;
+			groundQuery->Heights(store, {&probe, 1}, {&height, 1});
 			if (!height || !std::isfinite(*height) || *height > event.StartMetres.Y ||
 				event.StartMetres.Y - *height > MAX_GROUND_QUERY_DISTANCE_METRES)
 				return false;
@@ -315,7 +316,51 @@ namespace engine::weather {
 		return DesiredLayerName(store, provider);
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc WEATHER_COMPONENT_DOCS[] = {
+		{"weather.RuntimeState",
+		 "Persistent authoritative storm charge, hail growth and event sequence driven by canonical weather "
+		 "ticks.",
+		 true},
+		{"weather.Events",
+		 "Bounded copied authoritative lightning and hail journal with stable event identity, endpoints and "
+		 "delayed-thunder inputs.",
+		 true},
+		{"weather.RuntimeCache",
+		 "Disposable prepared weather arithmetic and changed-input epochs; definitions and timelines remain "
+		 "on their ECS rows.",
+		 true},
+		{"weather.Listener",
+		 "Local-only thunder listener cursor and bounded due events derived from accepted lightning "
+		 "observations.",
+		 true},
+		{"weather.StatefulState",
+		 "Authoritative full-precision canonical weather solver state with source budgets and forcing "
+		 "history; replicas reconstruct device-local state.",
+		 true},
+		{"weather.StatefulCheckpoint",
+		 "Complete versioned canonical stateful-weather checkpoint published at a bounded cadence for save, "
+		 "late join and replay.",
+		 true},
+		{"weather.GroundQuery",
+		 "Local host callback for authoritative storm impacts against accepted terrain and collider "
+		 "geometry; reset on load and excluded from replication.",
+		 true},
+		{"weather.EpochHistory",
+		 "Saved authoritative named-stream epoch high-water marks that prevent event identity reuse after "
+		 "provider deletion, recreation or renaming; excluded from replication.",
+		 true},
+		{"weather.StatefulInitializationFailure",
+		 "Saved authoritative initialization-refusal revision that allows corrective weather edits without "
+		 "publishing an invalid atmosphere or checkpoint; excluded from replication.",
+		 true},
+	};
+
 	void RegisterWeatherRuntimeComponents() {
+		ecs::Components::Document(WEATHER_COMPONENT_DOCS);
+
 		RegisterWeatherEpochHistory();
 		RegisterStatefulWeatherComponents();
 		ecs::Components::Register<WeatherRuntimeState>("weather.RuntimeState", WriteRuntime, ReadRuntime, 41);

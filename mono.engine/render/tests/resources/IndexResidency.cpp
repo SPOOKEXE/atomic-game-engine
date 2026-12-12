@@ -6,6 +6,7 @@
 #include <array>
 #include <numeric>
 #include <resources/IndexResidency.hpp>
+#include <span>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.indexresidency")
@@ -23,84 +24,65 @@ namespace {
 	};
 }
 
-TEST_CASE("an unchanged camera whitelist submits no resident index rows", "[render][residency]") {
+TEST_CASE("a camera whitelist submits only the resident index rows that changed", "[render][residency]") {
 	IndexResidency indices;
-	const std::array<uint32_t, 5> whitelist{8, 3, 5, 1, 13};
+	std::array<uint32_t, 5> whitelist{8, 3, 5, 1, 13};
 
 	indices.Plan(0, whitelist, true);
 	REQUIRE(indices.DirtyRanges().size() == 1);
 	CHECK(indices.DirtyCount() == whitelist.size());
 	indices.Acknowledge();
 
+	// Unchanged submits nothing.
 	indices.Plan(0, whitelist, false);
 	CHECK(indices.DirtyRanges().empty());
 	CHECK(indices.DirtyCount() == 0);
-}
-
-TEST_CASE("one camera whitelist edit submits only that resident index", "[render][residency]") {
-	IndexResidency indices;
-	std::array<uint32_t, 5> whitelist{8, 3, 5, 1, 13};
-
-	indices.Plan(0, whitelist, true);
 	indices.Acknowledge();
+
+	// One edit submits only that index.
 	whitelist[2] = 21;
 	indices.Plan(0, whitelist, false);
-
 	REQUIRE(indices.DirtyRanges().size() == 1);
 	CHECK(indices.DirtyRanges()[0].First == 2);
 	CHECK(indices.DirtyRanges()[0].Count == 1);
 	CHECK(indices.DirtyCount() == 1);
-}
-
-TEST_CASE("in-flight camera whitelists are acknowledged independently", "[render][residency]") {
-	IndexResidency indices;
-	const std::array<uint32_t, 3> whitelist{4, 7, 9};
-
-	for (uint32_t version = 0; version < IndexResidency::VERSIONS; version++) {
-		indices.Plan(version, whitelist, false);
-		CHECK(indices.DirtyCount() == whitelist.size());
-		indices.Acknowledge();
-	}
-
-	for (uint32_t version = 0; version < IndexResidency::VERSIONS; version++) {
-		indices.Plan(version, whitelist, false);
-		CHECK(indices.DirtyCount() == 0);
-		indices.Acknowledge();
-	}
-}
-
-TEST_CASE("growth and shrink keep only live camera whitelist rows", "[render][residency]") {
-	IndexResidency indices;
-	std::array<uint32_t, 4> whitelist{2, 4, 6, 8};
-
-	indices.Plan(0, std::span<const uint32_t>(whitelist).first(2), true);
 	indices.Acknowledge();
-	indices.Plan(0, whitelist, false);
+
+	// A replaced device whitelist is rebuilt in full.
+	indices.Plan(0, whitelist, true);
+	REQUIRE(indices.DirtyRanges().size() == 1);
+	CHECK(indices.DirtyRanges()[0].First == 0);
+	CHECK(indices.DirtyRanges()[0].Count == whitelist.size());
+	indices.Acknowledge();
+
+	// Growth submits only the new tail, and a shrink submits nothing.
+	const std::span<const uint32_t> rows(whitelist);
+	indices.Plan(0, rows.first(2), true);
+	indices.Acknowledge();
+	indices.Plan(0, rows.first(4), false);
 	REQUIRE(indices.DirtyRanges().size() == 1);
 	CHECK(indices.DirtyRanges()[0].First == 2);
 	CHECK(indices.DirtyRanges()[0].Count == 2);
 	indices.Acknowledge();
-
-	indices.Plan(0, std::span<const uint32_t>(whitelist).first(1), false);
+	indices.Plan(0, rows.first(1), false);
 	CHECK(indices.DirtyCount() == 0);
 	indices.Acknowledge();
-	indices.Plan(0, std::span<const uint32_t>(whitelist).first(1), false);
+	indices.Plan(0, rows.first(1), false);
 	CHECK(indices.DirtyCount() == 0);
+
+	// Each in-flight version is acknowledged on its own.
+	IndexResidency versions;
+	for (uint32_t version = 0; version < IndexResidency::VERSIONS; version++) {
+		versions.Plan(version, whitelist, false);
+		CHECK(versions.DirtyCount() == whitelist.size());
+		versions.Acknowledge();
+	}
+	for (uint32_t version = 0; version < IndexResidency::VERSIONS; version++) {
+		versions.Plan(version, whitelist, false);
+		CHECK(versions.DirtyCount() == 0);
+		versions.Acknowledge();
+	}
 }
-
-TEST_CASE("a replaced device whitelist is rebuilt in full", "[render][residency]") {
-	IndexResidency indices;
-	const std::array<uint32_t, 4> whitelist{2, 4, 6, 8};
-
-	indices.Plan(0, whitelist, true);
-	indices.Acknowledge();
-	indices.Plan(0, whitelist, true);
-
-	REQUIRE(indices.DirtyRanges().size() == 1);
-	CHECK(indices.DirtyRanges()[0].First == 0);
-	CHECK(indices.DirtyRanges()[0].Count == whitelist.size());
-}
-
 TEST_CASE("a large camera whitelist compares in chunks without widening its delta", "[render][residency]") {
 	const RunningJobs jobs;
 	IndexResidency indices;

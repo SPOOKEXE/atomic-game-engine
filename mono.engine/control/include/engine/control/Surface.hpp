@@ -137,6 +137,29 @@ namespace engine::control {
 	using InputAutomationCallback =
 		std::function<nlohmann::json(const InputAutomationEvent &, std::string &)>;
 
+	// What an emulated finger does. `Tap` is a down now and an up on the
+	// host's next input frame.
+	enum class TouchAutomationPhase : uint8_t {
+		Tap,
+		Down,
+		Move,
+		Up,
+	};
+
+	// One validated emulated finger, in client window coordinates.
+	struct TouchAutomationEvent {
+		// Which finger, 0 to 9. The same number names the same finger from
+		// `Down` to `Up`.
+		uint32_t Finger = 0;
+		TouchAutomationPhase Phase = TouchAutomationPhase::Tap;
+		float X = 0.0f;
+		float Y = 0.0f;
+	};
+
+	// Delivers a validated emulated finger to the host's input boundary.
+	using TouchAutomationCallback =
+		std::function<nlohmann::json(const TouchAutomationEvent &, std::string &)>;
+
 	// Something a client may read without calling a tool.
 	//
 	// **The difference from a tool is who decides to fetch it.** A tool is an
@@ -363,6 +386,10 @@ namespace engine::control {
 		// boundary that can consume them. The callback owns event delivery, so
 		// control remains usable in programs built without SDL.
 		void AddInputTools(InputAutomationCallback callback);
+
+		// Installs `emulate_touch` when the host can deliver fingers. Separate
+		// from `AddInputTools` so hosts with no touch path register nothing.
+		void AddTouchTools(TouchAutomationCallback callback);
 
 		// Installs pure capability and schema discovery for an external data
 		// factory. The result reports this surface's registered tools, while

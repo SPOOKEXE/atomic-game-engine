@@ -2,6 +2,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -9,6 +10,8 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
 
 TEST_SUITE_ID("engine.gui.playergui")
 
@@ -198,4 +201,49 @@ TEST_CASE("GUI copies pair only archivable children and start with local layout 
 	(void)gui::RefreshPlayerGuiProjection(store, player, ecs::NULL_ENTITY);
 	CHECK(gui::FindPlayerGuiCopy(store, kept) == localLabel);
 	CHECK(store.FindFirstChild(copy, "NotCopied") == ecs::NULL_ENTITY);
+}
+
+TEST_CASE("client-made GUI under a server source moves into the drawn copy", "[gui][playergui]") {
+	using namespace engine;
+	GuiWorld world;
+	const auto source = world.Source();
+	const auto sourceLabel = world.Authority.FindFirstChild(source, "Status");
+	const auto copy = world.Copy();
+	const auto button = world.Replica.CreatePredictedInstance(gui::GuiClass("ImageButton"), "Added");
+	REQUIRE(button != ecs::NULL_ENTITY);
+	world.Replica.Set(button, ecs::ClientLocal{});
+	REQUIRE(world.Replica.SetParent(button, source));
+	const auto nested = world.Replica.CreatePredictedInstance(gui::GuiClass("ImageButton"), "Nested");
+	REQUIRE(world.Replica.SetParent(nested, sourceLabel));
+	(void)gui::RefreshPlayerGuiProjection(world.Replica, world.Player, world.Character);
+	CHECK(world.Replica.ParentOf(button) == copy);
+	CHECK(world.Replica.ParentOf(nested) == gui::FindPlayerGuiCopy(world.Replica, sourceLabel));
+	CHECK_FALSE(gui::IsPlayerGuiSource(world.Replica, button));
+	// Studio's Duplicate on a client clones a source row, marker and all.
+	const auto duplicate = world.Replica.ClonePredictedInstance(sourceLabel);
+	REQUIRE(duplicate != ecs::NULL_ENTITY);
+	world.Replica.Set(duplicate, ecs::ClientLocal{});
+	REQUIRE(world.Replica.SetParent(duplicate, source));
+	CHECK(gui::IsPlayerGuiSource(world.Replica, duplicate));
+	(void)gui::RefreshPlayerGuiProjection(world.Replica, world.Player, world.Character);
+	CHECK(world.Replica.ParentOf(duplicate) == copy);
+	CHECK_FALSE(gui::IsPlayerGuiSource(world.Replica, duplicate));
+	auto element = *world.Replica.Get<gui::Element>(button);
+	element.Size = core::UDim2{0.0f, 40.0f, 0.0f, 40.0f};
+	world.Replica.Set(button, element);
+	// The copy is what the client draws, so the button reaches the draw list.
+	gui::CompileRequest request;
+	request.Display.Width = 800.0f;
+	request.Display.Height = 600.0f;
+	gui::Compiled compiled;
+	REQUIRE(compiled.Rebuild(world.Replica, request));
+	CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
+		return command.Source == button;
+	}));
+	CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const gui::DrawCommand &command) {
+		return command.Source == duplicate;
+	}));
+	world.Adopt();
+	CHECK(world.Replica.Alive(button));
+	CHECK(world.Replica.ParentOf(button) == copy);
 }

@@ -43,9 +43,13 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/world/Enums.hpp>
 
+#include <chrono>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <studio/StatusBar.hpp>
 #include <vector>
 
 namespace studio {
@@ -94,40 +98,6 @@ namespace studio {
 		return sceneRedrawn && redraw.Submitted ? redraw.Triangles : current;
 	}
 
-	// The slowly sampled values printed in Studio's always-visible status bar.
-	//
-	// The source counters change every frame even when the visible scene and
-	// editor state do not. Keeping the displayed snapshot stable between sample
-	// deadlines prevents diagnostic text from invalidating the retained Studio
-	// interface and every composition above it at an uncapped render rate.
-	struct StatusBarSnapshot {
-		// Sampling deadline, source viewport, visible counters, and validity.
-		//@{
-		double NextSample = 0.0;
-		size_t Viewport = 0;
-		uint32_t FramesPerSecond = 0;
-		uint32_t DrawCalls = 0;
-		uint64_t Triangles = 0;
-		uint32_t Culled = 0;
-		bool Valid = false;
-		//@}
-
-		// Simulation ticks per second of the world this snapshot describes.
-		// Sampled every frame by the caller; it refreshes once a second itself.
-		engine::core::RateMeter Simulation;
-
-		// Refreshes the visible values when their deadline expires or the
-		// focused viewport changes. Returns whether the snapshot was sampled.
-		bool Refresh(
-			double now,
-			size_t viewport,
-			uint32_t framesPerSecond,
-			uint32_t drawCalls,
-			uint64_t triangles,
-			uint32_t culled
-		);
-	};
-
 	// The presentation ceilings configured by Studio.
 	struct PresentationRates {
 		// Interface and renderer ceilings for active and inactive states.
@@ -139,7 +109,7 @@ namespace studio {
 		//@}
 
 		// Whether all four ceilings are bypassed.
-		bool Uncapped = true;
+		bool Uncapped = false;
 	};
 
 	// Resolves the one ceiling applied to the joined simulation and rendering
@@ -147,6 +117,54 @@ namespace studio {
 	// editor, so input-idle pacing applies only while editing a stopped scene.
 	float
 	PresentationCeiling(const PresentationRates &rates, bool focused, bool worldRunning, bool inputIdle);
+
+	// How Studio's loop presents, apart from the four rates.
+	struct DisplayPacing {
+		// A headless run has no swapchain and presents every update.
+		bool Headless = false;
+		// The display paces frames itself.
+		bool VerticalSync = false;
+		// Decoupled Display: frames go out at `DisplayRate` when an image is free.
+		bool Decoupled = false;
+		// Single-frame buffer: a decoupled loop renders every iteration.
+		bool LatestFrame = false;
+		// Frames a second a decoupled loop presents at.
+		float DisplayRate = 60.0f;
+	};
+
+	// The rate the loop schedules images at, from `PresentationCeiling` and the
+	// display mode. Zero means every update. A decoupled loop presents at the
+	// display rate, lowered by the ceiling, so an idle editor does not keep
+	// drawing at the monitor's rate; the single-frame buffer drops the display
+	// rate and keeps the ceiling. Vertical sync and headless runs leave pacing to
+	// the display and to the caller.
+	float ScheduledPresentationRate(const DisplayPacing &pacing, float ceiling);
+
+	// What Studio's loop has scheduled next, for `LoopWaitMilliseconds`.
+	struct LoopDeadlines {
+		// Until the next image is due: zero or less when one is due now.
+		std::chrono::nanoseconds UntilImage{};
+		// Until the universe next owes a tick: empty while no world ticks.
+		std::optional<std::chrono::nanoseconds> UntilTick;
+		// How long the loop takes to build and present an image. Zero when
+		// images are not paced by a rate and nothing should wait for a tick.
+		std::chrono::nanoseconds ImageCost{};
+	};
+
+	// Whether an image due now waits for a tick due before the image would be
+	// finished. Presenting first would hold the tick up by the rest of the
+	// image, a few milliseconds that land on some ticks and not others;
+	// waiting costs the image less than its own build time and shows the tick.
+	bool ImageWaitsForTick(const LoopDeadlines &deadlines);
+
+	// How many milliseconds Studio's loop waits for input before its next
+	// scheduled work: the next image or the next tick, whichever is sooner,
+	// or the tick when `ImageWaitsForTick`, and never more than `maximum`,
+	// which keeps the control socket and plugins served. Each deadline rounds
+	// up to SDL's whole-millisecond wait, so a tick runs up to a millisecond
+	// late and never early, and the loop does not spin toward a deadline under
+	// a millisecond away. Zero means work is due now.
+	int32_t LoopWaitMilliseconds(const LoopDeadlines &deadlines, int32_t maximum);
 
 	// Which alpha to present a world at.
 	//

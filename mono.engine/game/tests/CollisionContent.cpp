@@ -143,41 +143,49 @@ namespace {
 	}
 }
 
-TEST_CASE("a mesh bakes into both a hull and a triangle soup", "[game][collision]") {
-	// **Both, because which one a part wants is authoring.**
-	// `BasePart.CollisionShape` can change after the mesh has arrived, so baking
-	// only the kind in use when the bytes landed would leave the other
-	// unreachable until a reload.
-	CollisionShapes shapes;
-	AddCollisionShapes(shapes, Name("props/crate.amesh"), Box());
+TEST_CASE(
+	"a mesh bakes into both a hull and a triangle soup, and a nameless or empty one into nothing",
+	"[game][collision]"
+) {
+	// A mesh bakes into both a hull and a triangle soup.
+	{
+		// **Both, because which one a part wants is authoring.**
+		// `BasePart.CollisionShape` can change after the mesh has arrived, so baking
+		// only the kind in use when the bytes landed would leave the other
+		// unreachable until a reload.
+		CollisionShapes shapes;
+		AddCollisionShapes(shapes, Name("props/crate.amesh"), Box());
 
-	const auto *hull = shapes.FindHull(Name("props/crate.amesh"));
-	const auto *soup = shapes.FindMesh(Name("props/crate.amesh"));
-	REQUIRE(hull != nullptr);
-	REQUIRE(soup != nullptr);
+		const auto *hull = shapes.FindHull(Name("props/crate.amesh"));
+		const auto *soup = shapes.FindMesh(Name("props/crate.amesh"));
+		REQUIRE(hull != nullptr);
+		REQUIRE(soup != nullptr);
 
-	CHECK(hull->Solid());
-	CHECK(soup->TriangleCount() == 12);
-}
+		CHECK(hull->Solid());
+		CHECK(soup->TriangleCount() == 12);
+	}
 
-TEST_CASE("a nameless mesh puts no row in the table", "[game][collision]") {
-	// Nothing could ever ask for it, and the row would be one more thing every
-	// lookup walks past.
-	CollisionShapes shapes;
-	AddCollisionShapes(shapes, Name(), Box());
-	CHECK(shapes.HullCount() == 0);
-	CHECK(shapes.MeshCount() == 0);
-}
+	// A nameless mesh puts no row in the table.
+	{
+		// Nothing could ever ask for it, and the row would be one more thing every
+		// lookup walks past.
+		CollisionShapes shapes;
+		AddCollisionShapes(shapes, Name(), Box());
+		CHECK(shapes.HullCount() == 0);
+		CHECK(shapes.MeshCount() == 0);
+	}
 
-TEST_CASE("a mesh with no vertices registers nothing", "[game][collision]") {
-	// **Rather than an empty shape.** `SupportPoint` answers the origin for a
-	// hull with no points, so registering one gives a part a collider that is a
-	// single point at its own position - it stops nothing and says nothing. An
-	// unresolved name falls back to the part's bound, which is visible.
-	CollisionShapes shapes;
-	AddCollisionShapes(shapes, Name("props/empty.amesh"), MeshData{});
-	CHECK(shapes.HullCount() == 0);
-	CHECK(shapes.MeshCount() == 0);
+	// A mesh with no vertices registers nothing.
+	{
+		// **Rather than an empty shape.** `SupportPoint` answers the origin for a
+		// hull with no points, so registering one gives a part a collider that is a
+		// single point at its own position - it stops nothing and says nothing. An
+		// unresolved name falls back to the part's bound, which is visible.
+		CollisionShapes shapes;
+		AddCollisionShapes(shapes, Name("props/empty.amesh"), MeshData{});
+		CHECK(shapes.HullCount() == 0);
+		CHECK(shapes.MeshCount() == 0);
+	}
 }
 
 TEST_CASE("the built-in meshes have collision geometry", "[game][collision]") {
@@ -366,92 +374,102 @@ TEST_CASE("one unusable entry in a store costs only that entry", "[game][collisi
 	CHECK(shapes.FindHull(Name("props/absent.amesh")) == nullptr);
 }
 
-TEST_CASE("merging into a world keeps what the world already had", "[game][collision]") {
-	engine::scene::RegisterSceneComponents();
-	// **Read-modify-write, because `SetResource` replaces.** A world that lost
-	// its terrain the moment a crate streamed in would read as the terrain
-	// having no collision at all.
-	engine::ecs::Store store("collision.merge");
+TEST_CASE("merging keeps what a world or table already had, and the newer name wins", "[game][collision]") {
+	// Merging into a world keeps what the world already had.
+	{
+		engine::scene::RegisterSceneComponents();
+		// **Read-modify-write, because `SetResource` replaces.** A world that lost
+		// its terrain the moment a crate streamed in would read as the terrain
+		// having no collision at all.
+		engine::ecs::Store store("collision.merge");
 
-	CollisionShapes terrain;
-	AddCollisionShapes(terrain, Name("world/terrain.amesh"), Box());
-	MergeCollisionShapes(store, terrain);
+		CollisionShapes terrain;
+		AddCollisionShapes(terrain, Name("world/terrain.amesh"), Box());
+		MergeCollisionShapes(store, terrain);
 
-	CollisionShapes crate;
-	AddCollisionShapes(crate, Name("props/crate.amesh"), Box());
-	MergeCollisionShapes(store, crate);
+		CollisionShapes crate;
+		AddCollisionShapes(crate, Name("props/crate.amesh"), Box());
+		MergeCollisionShapes(store, crate);
 
-	const CollisionShapes *held = CollisionShapesOf(store);
-	REQUIRE(held != nullptr);
-	CHECK(held->FindHull(Name("world/terrain.amesh")) != nullptr);
-	CHECK(held->FindHull(Name("props/crate.amesh")) != nullptr);
-}
-
-TEST_CASE("a world gets the built-ins before any content exists", "[game][collision]") {
-	engine::scene::RegisterSceneComponents();
-	// The one call every host makes, whatever else it has.
-	engine::ecs::Store store("collision.builtins");
-	RecordBuiltinCollisionShapes(store);
-
-	const CollisionShapes *held = CollisionShapesOf(store);
-	REQUIRE(held != nullptr);
-	CHECK(held->FindHull(Name(engine::assets::BuiltinName(engine::assets::BuiltinMesh::Cube))) != nullptr);
-}
-
-TEST_CASE("a world holding baked shapes can still be snapshotted", "[game][collision]") {
-	// **The `engine::render::DrawList` trap, one resource along.** `Store::Save` refuses
-	// a resource with no serialisation rather than writing bytes that cannot be
-	// read back, and the studio snapshots a universe every time Play is pressed
-	// - so the moment every world got collision shapes, every snapshot failed.
-	// `scene::RegisterSceneComponents` gives the table an empty writer.
-	//
-	// **And what comes back is empty**, because a restored world is handed its
-	// shapes again by whichever host restored it.
-	engine::scene::RegisterSceneComponents();
-
-	engine::ecs::Store store("collision.snapshot");
-	RecordBuiltinCollisionShapes(store);
-	REQUIRE(CollisionShapesOf(store) != nullptr);
-	REQUIRE(CollisionShapesOf(store)->HullCount() != 0);
-
-	engine::core::ByteWriter writer;
-	REQUIRE(store.Save(writer));
-
-	engine::ecs::Store restored("collision.snapshot.back");
-	engine::core::ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-
-	const CollisionShapes *held = CollisionShapesOf(restored);
-	if (held != nullptr) {
-		CHECK(held->HullCount() == 0);
-		CHECK(held->MeshCount() == 0);
+		const CollisionShapes *held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(held->FindHull(Name("world/terrain.amesh")) != nullptr);
+		CHECK(held->FindHull(Name("props/crate.amesh")) != nullptr);
 	}
 
-	// The host puts them back, which is what every restore path does.
-	RecordBuiltinCollisionShapes(restored);
-	CHECK(CollisionShapesOf(restored)->HullCount() == engine::assets::BUILTIN_MESH_COUNT);
+	// Merging two tables keeps both, and the newer name wins.
+	{
+		CollisionShapes session;
+		AddCollisionShapes(session, Name("props/crate.amesh"), Box());
+
+		MeshData wider = Box();
+		for (MeshVertex &vertex : wider.Vertices) {
+			vertex.Position[0] *= 4.0f;
+		}
+		wider.ComputeBounds();
+
+		// A republish of the same name: the store's answer replaces, it does not
+		// accumulate a second row.
+		CollisionShapes republished;
+		AddCollisionShapes(republished, Name("props/crate.amesh"), wider);
+		AddCollisionShapes(republished, Name("props/barrel.amesh"), Box());
+
+		MergeCollisionShapes(session, republished);
+
+		CHECK(session.HullCount() == 2);
+		const auto *hull = session.FindHull(Name("props/crate.amesh"));
+		REQUIRE(hull != nullptr);
+		CHECK(hull->Bounds.Maximum.X > 3.0f);
+	}
 }
 
-TEST_CASE("merging two tables keeps both, and the newer name wins", "[game][collision]") {
-	CollisionShapes session;
-	AddCollisionShapes(session, Name("props/crate.amesh"), Box());
+TEST_CASE("a world gets the built-ins before any content and can still be snapshotted", "[game][collision]") {
+	// A world gets the built-ins before any content exists.
+	{
+		engine::scene::RegisterSceneComponents();
+		// The one call every host makes, whatever else it has.
+		engine::ecs::Store store("collision.builtins");
+		RecordBuiltinCollisionShapes(store);
 
-	MeshData wider = Box();
-	for (MeshVertex &vertex : wider.Vertices) {
-		vertex.Position[0] *= 4.0f;
+		const CollisionShapes *held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(
+			held->FindHull(Name(engine::assets::BuiltinName(engine::assets::BuiltinMesh::Cube))) != nullptr
+		);
 	}
-	wider.ComputeBounds();
 
-	// A republish of the same name: the store's answer replaces, it does not
-	// accumulate a second row.
-	CollisionShapes republished;
-	AddCollisionShapes(republished, Name("props/crate.amesh"), wider);
-	AddCollisionShapes(republished, Name("props/barrel.amesh"), Box());
+	// A world holding baked shapes can still be snapshotted.
+	{
+		// **The `engine::render::DrawList` trap, one resource along.** `Store::Save` refuses
+		// a resource with no serialisation rather than writing bytes that cannot be
+		// read back, and the studio snapshots a universe every time Play is pressed
+		// - so the moment every world got collision shapes, every snapshot failed.
+		// `scene::RegisterSceneComponents` gives the table an empty writer.
+		//
+		// **And what comes back is empty**, because a restored world is handed its
+		// shapes again by whichever host restored it.
+		engine::scene::RegisterSceneComponents();
 
-	MergeCollisionShapes(session, republished);
+		engine::ecs::Store store("collision.snapshot");
+		RecordBuiltinCollisionShapes(store);
+		REQUIRE(CollisionShapesOf(store) != nullptr);
+		REQUIRE(CollisionShapesOf(store)->HullCount() != 0);
 
-	CHECK(session.HullCount() == 2);
-	const auto *hull = session.FindHull(Name("props/crate.amesh"));
-	REQUIRE(hull != nullptr);
-	CHECK(hull->Bounds.Maximum.X > 3.0f);
+		engine::core::ByteWriter writer;
+		REQUIRE(store.Save(writer));
+
+		engine::ecs::Store restored("collision.snapshot.back");
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(restored.Load(reader));
+
+		const CollisionShapes *held = CollisionShapesOf(restored);
+		if (held != nullptr) {
+			CHECK(held->HullCount() == 0);
+			CHECK(held->MeshCount() == 0);
+		}
+
+		// The host puts them back, which is what every restore path does.
+		RecordBuiltinCollisionShapes(restored);
+		CHECK(CollisionShapesOf(restored)->HullCount() == engine::assets::BUILTIN_MESH_COUNT);
+	}
 }

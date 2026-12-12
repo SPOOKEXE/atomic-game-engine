@@ -175,6 +175,23 @@ namespace engine::script {
 
 	// Every script instance a host of this role should run, in a stable order.
 	//
+	// Roblox's containers, for every host. A `Script` runs on a server role
+	// under `Workspace`, `ServerScriptService` or a player's `Backpack`. A
+	// `LocalScript` runs on a client role under the world's `scene::LocalPlayer`
+	// (`PlayerScripts`, `PlayerGui`, `Backpack`, via `scene::PlayerOwning`),
+	// inside the character model that player drives (`scene::PlayerOf`), or
+	// under `ReplicatedFirst`. Anything else (`ServerStorage`,
+	// `ReplicatedStorage`, `Lighting`, `StarterGui`, `StarterPlayer`,
+	// `StarterPack`, `SoundService`, an unparented instance) is storage and runs
+	// nothing; Starter contents run once copied into a player or character. A
+	// single-process offline host is server and client at once and follows both
+	// rules, so a `LocalScript` in `Workspace` runs nowhere there either.
+	// `Script.RunContext` is not implemented: every `Script` is Legacy.
+	//
+	// The runtime re-selects whenever parents, classes or names change
+	// (`Runtime::UpdateScripts`), so a script moved into a running container
+	// starts and one moved out stops.
+	//
 	// **Ordered by entity id, which is creation order**, so a world loaded the
 	// same way twice runs its scripts in the same sequence. That matters more
 	// than it looks: one script may build what another expects to find, and an
@@ -196,35 +213,17 @@ namespace engine::script {
 
 	// Every script instance a client should run in a world it does not own.
 	//
-	// **A class rule and a container rule, because a replica needs both.**
-	// `ScriptsIn` answers the class half - a `Script` is the server's and a
-	// `LocalScript` is a client's - and that is the whole answer for a host that
-	// owns the world it is running. It is not the answer for a replica: the rows
-	// there are somebody else's, and a client that ran every `LocalScript` it
-	// could see would run the ones in *other people's* players and the ones in
-	// `StarterPlayerScripts`, which is a template rather than a program.
-	//
-	// **Roblox's containers, and no new vocabulary was needed for them.** A
-	// `LocalScript` runs when it is under the local player's own subtree -
-	// `scene::PlayerOwning` against `scene::LocalPlayer` - or under
-	// `ReplicatedFirst`, which is `scene::InReplicatedFirst`. `scene::AddPlayer`
-	// is what copies `StarterPlayerScripts` into a player's `PlayerScripts`, so
-	// the template's own children are excluded by being where they are rather
-	// than by being named here.
-	//
-	// **This is not `ScriptsIn` with an extra argument, and that is deliberate.**
-	// A single-player host is a server *and* a client and owns the world it is
-	// in; the containment rule there would stop a `LocalScript` an author parked
-	// in `Workspace` from ever running, which is a change to how every existing
-	// scene loads for the sake of a rule about a replica.
+	// `ScriptsIn` with the client role, which already keeps a replica to its
+	// own player's subtree and character and `ReplicatedFirst`, so it never
+	// runs the scripts in other people's players or in `StarterPlayerScripts`.
 	//
 	// **Nothing but `ReplicatedFirst` while a replica is still joining**
 	// (`world::Replica::Joined` false): the instance tree must have arrived and
 	// been built before scripts look into it. Its assets need not have loaded.
 	//
 	// @param store The replicated world.
-	// @return The instances to run, in creation order. Empty until the host has
-	//         said which player is this client's.
+	// @return The instances to run, in creation order. Only `ReplicatedFirst`
+	//         until the host has said which player is this client's.
 	// @since v0.15
 	std::vector<ecs::Entity> ClientScriptsIn(ecs::Store &store);
 

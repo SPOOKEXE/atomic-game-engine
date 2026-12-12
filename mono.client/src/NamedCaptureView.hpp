@@ -16,7 +16,6 @@ namespace client {
 		Abort &&abort
 	) {
 		engine::render::CollectWorldView(store, view.WorldName, frame);
-		view.Portals = frame.Portals;
 		engine::render::CollectWorldCamera(store, view, extent, camera, true);
 		if (engine::render::BindWorldView(frame, camera, binding, view)) return true;
 		abort();

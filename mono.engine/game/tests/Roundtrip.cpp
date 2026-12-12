@@ -7,6 +7,7 @@
 // values, the references, the script text, the world settings.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -37,6 +38,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
@@ -194,6 +197,51 @@ TEST_CASE("instance reader preflights before changing the world", "[game][roundt
 	CHECK(*source == "original");
 }
 
+TEST_CASE("a saved planar Portal is refused by name and the rest of the world loads", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	std::vector<std::string> warnings;
+	const auto sink =
+		std::make_shared<spdlog::sinks::callback_sink_mt>([&](const spdlog::details::log_msg &entry) {
+			warnings.emplace_back(entry.payload.data(), entry.payload.size());
+		});
+	engine::core::Log::Logger().sinks().push_back(sink);
+	Universe worlds;
+	std::string error;
+	const std::string document = "<World format=\"3\" name=\"OldPortals\">"
+								 "<Item class=\"Part\" name=\"Pane\" id=\"1\">"
+								 "<Item class=\"Portal\" name=\"Door\" id=\"2\">"
+								 "<Property name=\"Destination\" type=\"ref\">3</Property>"
+								 "<Item class=\"Part\" name=\"Inside\" id=\"4\"/></Item></Item>"
+								 "<Item class=\"Part\" name=\"Exit\" id=\"3\"/>"
+								 "</World>";
+	CHECK(
+		engine::game::ValidateInstanceDocument(
+			"<Instance format=\"3\"><Item class=\"Part\" name=\"Pane\" id=\"1\">"
+			"<Item class=\"Portal\" name=\"Door\" id=\"2\"/></Item></Instance>",
+			error
+		)
+	);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	std::erase(engine::core::Log::Logger().sinks(), sink);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		size_t roots = 0;
+		Entity pane = NULL_ENTITY;
+		store.EachRoot([&](Entity root) {
+			++roots;
+			if (store.GetFullName(root) == "Pane") pane = root;
+		});
+		CHECK(roots == 2);
+		REQUIRE(pane != NULL_ENTITY);
+		CHECK(store.FindFirstChild(pane, "Door", true) == NULL_ENTITY);
+		CHECK(store.FindFirstChild(pane, "Inside", true) == NULL_ENTITY);
+	});
+	CHECK(std::count_if(warnings.begin(), warnings.end(), [](const std::string &line) {
+			  return line.find("Portal 'Door' was not loaded: planar portals were replaced by Wormhole") !=
+					 std::string::npos;
+		  }) == 1);
+}
+
 TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][clouds]") {
 	engine::game::RegisterGameClasses();
 	const engine::ecs::ClassId cloudCompute = engine::ecs::Classes::Find(Name("CloudCompute"));
@@ -284,10 +332,6 @@ TEST_CASE("instance document preflight preserves reader exceptions", "[game][rou
 		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Part\" name=\"Part\">"
 				   "<Property name=\"RemovedProperty\" type=\"bool\">invalid</Property></Item></Instance>";
 	}
-	SECTION("viewer camera mode is ignored") {
-		document = "<Instance format=\"3\"><Item id=\"1\" class=\"WorldCamera\" name=\"Camera\">"
-				   "<Property name=\"CameraType\" type=\"bool\">invalid</Property></Item></Instance>";
-	}
 	SECTION("explicit terrain overrides legacy fields") {
 		document = "<Instance format=\"3\"><Item id=\"1\" class=\"Workspace\" name=\"Workspace\">"
 				   "<Property name=\"TerrainSeed\">invalid</Property>"
@@ -348,6 +392,70 @@ TEST_CASE("instance document identities follow emitted items across a rebuild", 
 	CHECK(target.ParentOf(restored(nested)) == restored(second));
 	CHECK(engine::game::ReadInstanceDocument(target, "bad", NULL_ENTITY, error, &after) == NULL_ENTITY);
 	CHECK(after.empty());
+}
+
+TEST_CASE(
+	"a world restored over itself keeps its instances' handles and never reissues others", "[game][roundtrip]"
+) {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Restored");
+	WorldId world = worlds.Create(settings);
+	Entity workspace = NULL_ENTITY;
+	Entity kept = NULL_ENTITY;
+	Entity lost = NULL_ENTITY;
+	worlds.Enter(world, [&](Store &store) {
+		workspace = engine::scene::InstallServices(store);
+		kept = store.CreateInstance(engine::scene::PartClass(), "Kept");
+		lost = store.CreateInstance(engine::scene::PartClass(), "Lost");
+		REQUIRE(store.SetParent(kept, workspace));
+		REQUIRE(store.SetParent(lost, workspace));
+	});
+
+	std::string error;
+	std::vector<engine::game::InstanceDocumentIdentity> written;
+	const std::string document = engine::game::WriteWorldDocument(worlds, world, error, &written);
+	INFO(error);
+	REQUIRE_FALSE(document.empty());
+
+	// What a run does between the snapshot and the restore: it destroys one
+	// written instance, mints others, and one of them recycles that index.
+	engine::game::WorldDocumentRestore restore;
+	std::vector<Entity> issued;
+	worlds.Enter(world, [&](Store &store) {
+		store.DestroyInstance(lost);
+		for (int index = 0; index < 6; ++index)
+			issued.push_back(store.CreateInstance(engine::scene::PartClass(), "Minted"));
+		for (const auto &identity : written) {
+			issued.push_back(identity.Instance);
+			if (store.Alive(identity.Instance)) restore.Keep.push_back(identity);
+		}
+		restore.Previous = store.Lineage();
+	});
+	issued.push_back(lost);
+	worlds.Destroy(world);
+
+	std::vector<engine::game::InstanceDocumentIdentity> restored;
+	world = engine::game::ReadWorldDocument(worlds, document, Name{}, error, &restored, &restore);
+	REQUIRE(world.IsValid());
+	REQUIRE(restored.size() == written.size());
+	worlds.Enter(world, [&](Store &store) {
+		// Every instance still alive at the restore is back at its own handle.
+		CHECK(store.InstanceNameOf(kept).Text() == "Kept");
+		CHECK(store.ParentOf(kept) == workspace);
+		CHECK(store.InstanceNameOf(workspace).Text() == "Workspace");
+		CHECK_FALSE(store.Alive(lost));
+
+		// The one destroyed during the run is back under a handle nobody held.
+		const Entity relost = store.FindFirstChild(workspace, "Lost");
+		REQUIRE(relost != NULL_ENTITY);
+		CHECK(std::find(issued.begin(), issued.end(), relost) == issued.end());
+		for (int index = 0; index < 16; ++index) {
+			const Entity fresh = store.CreateInstance(engine::scene::PartClass(), "Fresh");
+			CHECK(std::find(issued.begin(), issued.end(), fresh) == issued.end());
+		}
+	});
 }
 
 TEST_CASE("single-node documents expose references to surviving children", "[game][roundtrip]") {
@@ -708,71 +816,77 @@ TEST_CASE("a universe of worlds survives a save and a load", "[game][roundtrip]"
 	std::filesystem::remove(path);
 }
 
-TEST_CASE("workspace surface budgets survive a game save and load", "[game][roundtrip][surfacebudget]") {
-	RegisterEverything();
-
-	Universe source;
-	const WorldId world = AddWorld(source, "SurfaceBudget");
-	source.Enter(world, [](Store &store) {
-		engine::scene::InstallServices(store);
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		int32_t panes = 320;
-		int32_t bounces = 1;
-		REQUIRE(store.SetProperty(workspace, Name("MaxSurfaces"), &panes, sizeof(panes)));
-		REQUIRE(store.SetProperty(workspace, Name("SurfaceBounces"), &bounces, sizeof(bounces)));
-	});
-
-	const auto path = ScratchFile("engine-game-surface-budget.agame");
-	std::string error;
-	REQUIRE(SaveGame(source, Name("SurfaceBudget"), path, error));
-
-	Universe loaded;
-	GameInfo info;
-	REQUIRE(LoadGame(loaded, path, info, error));
-	const WorldId restored = loaded.Find(Name("SurfaceBudget"));
-	REQUIRE(restored.IsValid());
-	loaded.Enter(restored, [](Store &store) {
-		engine::scene::InstallServices(store);
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		CHECK(PropertyOf<int32_t>(store, workspace, "MaxSurfaces") == 320);
-		CHECK(PropertyOf<int32_t>(store, workspace, "SurfaceBounces") == 1);
-	});
-	std::filesystem::remove(path);
-}
-
 TEST_CASE(
-	"workspace surface resources survive an ECS snapshot", "[game][roundtrip][surfacebudget][snapshot]"
+	"workspace surface budgets survive a game save and a snapshot, and refuse negative reads",
+	"[game][roundtrip][surfacebudget]"
 ) {
-	RegisterEverything();
-	Store source("game.surfacebudget.snapshot.source");
-	source.SetResource(engine::scene::SurfaceLimit{320});
-	source.SetResource(engine::scene::SurfaceBounces{1});
-	engine::core::ByteWriter writer;
-	REQUIRE(source.Save(writer));
+	// Workspace surface budgets survive a game save and load.
+	{
+		RegisterEverything();
 
-	Store restored("game.surfacebudget.snapshot.restored");
-	engine::core::ByteReader reader(writer.Bytes());
-	REQUIRE(restored.Load(reader));
-	REQUIRE(restored.Resource<engine::scene::SurfaceLimit>() != nullptr);
-	REQUIRE(restored.Resource<engine::scene::SurfaceBounces>() != nullptr);
-	CHECK(restored.Resource<engine::scene::SurfaceLimit>()->Panes == 320);
-	CHECK(restored.Resource<engine::scene::SurfaceBounces>()->Levels == 1);
-}
+		Universe source;
+		const WorldId world = AddWorld(source, "SurfaceBudget");
+		source.Enter(world, [](Store &store) {
+			engine::scene::InstallServices(store);
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			int32_t panes = 320;
+			int32_t bounces = 1;
+			REQUIRE(store.SetProperty(workspace, Name("MaxSurfaces"), &panes, sizeof(panes)));
+			REQUIRE(store.SetProperty(workspace, Name("SurfaceBounces"), &bounces, sizeof(bounces)));
+		});
 
-TEST_CASE("workspace surface resource readers reject negative values", "[game][roundtrip][surfacebudget]") {
-	RegisterEverything();
-	const auto checkRejected = [](engine::ecs::ComponentId component, void *value) {
+		const auto path = ScratchFile("engine-game-surface-budget.agame");
+		std::string error;
+		REQUIRE(SaveGame(source, Name("SurfaceBudget"), path, error));
+
+		Universe loaded;
+		GameInfo info;
+		REQUIRE(LoadGame(loaded, path, info, error));
+		const WorldId restored = loaded.Find(Name("SurfaceBudget"));
+		REQUIRE(restored.IsValid());
+		loaded.Enter(restored, [](Store &store) {
+			engine::scene::InstallServices(store);
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			CHECK(PropertyOf<int32_t>(store, workspace, "MaxSurfaces") == 320);
+			CHECK(PropertyOf<int32_t>(store, workspace, "SurfaceBounces") == 1);
+		});
+		std::filesystem::remove(path);
+	}
+
+	// Workspace surface resources survive an ECS snapshot.
+	{
+		RegisterEverything();
+		Store source("game.surfacebudget.snapshot.source");
+		source.SetResource(engine::scene::SurfaceLimit{320});
+		source.SetResource(engine::scene::SurfaceBounces{1});
 		engine::core::ByteWriter writer;
-		writer.WriteInt32(-1);
-		engine::core::ByteReader reader(writer.Bytes());
-		engine::ecs::Components::Describe(component).Read(reader, value, 1);
-		CHECK(reader.Failed());
-	};
+		REQUIRE(source.Save(writer));
 
-	engine::scene::SurfaceLimit limit;
-	engine::scene::SurfaceBounces bounces;
-	checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceLimit>(), &limit);
-	checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceBounces>(), &bounces);
+		Store restored("game.surfacebudget.snapshot.restored");
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(restored.Load(reader));
+		REQUIRE(restored.Resource<engine::scene::SurfaceLimit>() != nullptr);
+		REQUIRE(restored.Resource<engine::scene::SurfaceBounces>() != nullptr);
+		CHECK(restored.Resource<engine::scene::SurfaceLimit>()->Panes == 320);
+		CHECK(restored.Resource<engine::scene::SurfaceBounces>()->Levels == 1);
+	}
+
+	// Workspace surface resource readers reject negative values.
+	{
+		RegisterEverything();
+		const auto checkRejected = [](engine::ecs::ComponentId component, void *value) {
+			engine::core::ByteWriter writer;
+			writer.WriteInt32(-1);
+			engine::core::ByteReader reader(writer.Bytes());
+			engine::ecs::Components::Describe(component).Read(reader, value, 1);
+			CHECK(reader.Failed());
+		};
+
+		engine::scene::SurfaceLimit limit;
+		engine::scene::SurfaceBounces bounces;
+		checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceLimit>(), &limit);
+		checkRejected(engine::ecs::Components::Of<engine::scene::SurfaceBounces>(), &bounces);
+	}
 }
 
 TEST_CASE("a multi-file universe restores authored settings and shader scripts", "[game][roundtrip]") {
@@ -921,54 +1035,60 @@ TEST_CASE("recursive universe discovery is ordered and does not walk links", "[g
 	std::filesystem::remove_all(outside);
 }
 
-TEST_CASE("a universe world reference cannot escape its directory", "[game][roundtrip]") {
-	RegisterEverything();
-
-	const std::filesystem::path directory = ScratchDirectory("atomic-multifile-contained");
-	const std::filesystem::path manifest = directory / "unsafe.auniverse";
+TEST_CASE(
+	"a universe manifest cannot point a world or a DataStore outside its directory", "[game][roundtrip]"
+) {
+	// A universe world reference cannot escape its directory.
 	{
-		std::ofstream file(manifest, std::ios::binary);
-		file << R"(<?xml version="1.0"?>
+		RegisterEverything();
+
+		const std::filesystem::path directory = ScratchDirectory("atomic-multifile-contained");
+		const std::filesystem::path manifest = directory / "unsafe.auniverse";
+		{
+			std::ofstream file(manifest, std::ios::binary);
+			file << R"(<?xml version="1.0"?>
 <UniverseManifest format="1" name="Unsafe" recursive="false">
 	<WorldFile path="../outside.aworld" />
 </UniverseManifest>
 )";
+		}
+
+		Universe loaded;
+		AddWorld(loaded, "Existing");
+		GameInfo info;
+		std::string error;
+		CHECK_FALSE(LoadGame(loaded, manifest, info, error));
+		CHECK(error.find("leaves the universe directory") != std::string::npos);
+		CHECK(loaded.Count() == 0);
+
+		std::filesystem::remove_all(directory);
 	}
 
-	Universe loaded;
-	AddWorld(loaded, "Existing");
-	GameInfo info;
-	std::string error;
-	CHECK_FALSE(LoadGame(loaded, manifest, info, error));
-	CHECK(error.find("leaves the universe directory") != std::string::npos);
-	CHECK(loaded.Count() == 0);
-
-	std::filesystem::remove_all(directory);
-}
-
-TEST_CASE("a universe DataStore path cannot escape its directory", "[game][roundtrip]") {
-	RegisterEverything();
-
-	const std::filesystem::path directory = ScratchDirectory("atomic-datastore-contained");
-	const std::filesystem::path manifest = directory / "unsafe.auniverse";
+	// A universe DataStore path cannot escape its directory.
 	{
-		std::ofstream file(manifest, std::ios::binary);
-		file << R"(<?xml version="1.0"?>
+		RegisterEverything();
+
+		const std::filesystem::path directory = ScratchDirectory("atomic-datastore-contained");
+		const std::filesystem::path manifest = directory / "unsafe.auniverse";
+		{
+			std::ofstream file(manifest, std::ios::binary);
+			file << R"(<?xml version="1.0"?>
 <UniverseManifest format="1" name="Unsafe" recursive="false">
 	<DataStore backend="binary" path="../outside" />
 </UniverseManifest>
 )";
+		}
+
+		Universe loaded;
+		AddWorld(loaded, "Existing");
+		GameInfo info;
+		std::string error;
+		CHECK_FALSE(LoadGame(loaded, manifest, info, error));
+		CHECK(error.find("leaves the universe directory") != std::string::npos);
+		CHECK(loaded.Count() == 0);
+
+		std::filesystem::remove_all(directory);
 	}
-
-	Universe loaded;
-	AddWorld(loaded, "Existing");
-	GameInfo info;
-	std::string error;
-	CHECK_FALSE(LoadGame(loaded, manifest, info, error));
-	CHECK(error.find("leaves the universe directory") != std::string::npos);
-	CHECK(loaded.Count() == 0);
-
-	std::filesystem::remove_all(directory);
 }
 
 TEST_CASE("a missing or future multi-file universe leaves no partial worlds", "[game][roundtrip]") {
@@ -1165,9 +1285,7 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 		const Entity camera = engine::scene::WorldCameraOf(store);
 		REQUIRE(camera != NULL_ENTITY);
 		store.GetMutable<engine::scene::Camera>(camera)->FieldOfViewRadians = 0.8f;
-		engine::scene::CameraController control;
-		control.Mode = engine::scene::CameraMode::Scriptable;
-		store.SetResource(control);
+		store.GetMutable<engine::scene::Camera>(camera)->Type = engine::scene::CameraType::Scriptable;
 		store.SetParent(store.CreateInstance(engine::scene::PartClass(), "Baseplate"), workspace);
 
 		const Entity storage = store.FindFirstRoot("ServerStorage");
@@ -1196,7 +1314,7 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 		engine::scene::InstallServices(store);
 		CHECK(engine::scene::WorldCameraOf(store) == camera);
 		CHECK(store.Resource<engine::scene::ActiveCamera>()->Entity == camera);
-		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
+		CHECK(store.Get<engine::scene::Camera>(camera)->Type == engine::scene::CameraType::Scriptable);
 
 		const Entity starter = store.FindFirstRoot("StarterPlayer");
 		REQUIRE(starter != NULL_ENTITY);
@@ -1371,14 +1489,18 @@ TEST_CASE("legacy viewer camera modes do not prevent loading", "[game][roundtrip
 	universe.Enter(world, [](Store &store) {
 		engine::scene::InstallServices(store);
 		CHECK(engine::scene::WorldCameraOf(store) != NULL_ENTITY);
-		CHECK(store.Resource<engine::scene::CameraController>() == nullptr);
 	});
 }
 
-TEST_CASE("legacy Workspace terrain properties import onto Workspace.Terrain", "[game][roundtrip][terrain]") {
-	RegisterEverything();
-	Universe universe;
-	const std::string legacy = R"(<World format="3" name="LegacyTerrain">
+TEST_CASE(
+	"legacy Workspace terrain properties import onto Workspace.Terrain unless one is authored",
+	"[game][roundtrip][terrain]"
+) {
+	// Legacy Workspace terrain properties import onto Workspace.Terrain.
+	{
+		RegisterEverything();
+		Universe universe;
+		const std::string legacy = R"(<World format="3" name="LegacyTerrain">
 		<Item class="Workspace" name="Workspace" id="1">
 			<Property name="TerrainEnabled" type="bool">true</Property>
 			<Property name="TerrainGenerator" type="string">terrain_test.Legacy</Property>
@@ -1387,34 +1509,33 @@ TEST_CASE("legacy Workspace terrain properties import onto Workspace.Terrain", "
 			<Property name="TerrainViewDistance" type="float">900</Property>
 		</Item>
 	</World>)";
-	std::string error;
-	const WorldId world = engine::game::ReadWorldDocument(universe, legacy, Name("LegacyTerrain"), error);
-	REQUIRE(world.IsValid());
+		std::string error;
+		const WorldId world = engine::game::ReadWorldDocument(universe, legacy, Name("LegacyTerrain"), error);
+		REQUIRE(world.IsValid());
 
-	universe.Enter(world, [](Store &store) {
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		REQUIRE(workspace != NULL_ENTITY);
-		engine::scene::InstallServices(store);
-		Entity terrain = NULL_ENTITY;
-		REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
-		REQUIRE(terrain != NULL_ENTITY);
-		const auto *recipe = store.Get<engine::scene::Terrain>(terrain);
-		REQUIRE(recipe != nullptr);
-		CHECK(recipe->Enabled);
-		CHECK(recipe->Generator == Name("terrain_test.Legacy"));
-		CHECK(recipe->Seed == static_cast<uint64_t>(-7));
-		CHECK(recipe->ChunkExtent == 48.0f);
-		CHECK(recipe->ViewDistance == 900.0f);
-		CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
-	});
-}
+		universe.Enter(world, [](Store &store) {
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			REQUIRE(workspace != NULL_ENTITY);
+			engine::scene::InstallServices(store);
+			Entity terrain = NULL_ENTITY;
+			REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
+			REQUIRE(terrain != NULL_ENTITY);
+			const auto *recipe = store.Get<engine::scene::Terrain>(terrain);
+			REQUIRE(recipe != nullptr);
+			CHECK(recipe->Enabled);
+			CHECK(recipe->Generator == Name("terrain_test.Legacy"));
+			CHECK(recipe->Seed == static_cast<uint64_t>(-7));
+			CHECK(recipe->ChunkExtent == 48.0f);
+			CHECK(recipe->ViewDistance == 900.0f);
+			CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
+		});
+	}
 
-TEST_CASE(
-	"explicit Workspace.Terrain wins over legacy Workspace terrain properties", "[game][roundtrip][terrain]"
-) {
-	RegisterEverything();
-	Universe universe;
-	const std::string mixed = R"(<World format="3" name="MixedTerrain">
+	// Explicit Workspace.Terrain wins over legacy Workspace terrain properties.
+	{
+		RegisterEverything();
+		Universe universe;
+		const std::string mixed = R"(<World format="3" name="MixedTerrain">
 		<Item class="Workspace" name="Workspace" id="1">
 			<Property name="TerrainEnabled" type="bool">true</Property>
 			<Item class="Terrain" name="Terrain" id="2">
@@ -1422,19 +1543,20 @@ TEST_CASE(
 			</Item>
 		</Item>
 	</World>)";
-	std::string error;
-	const WorldId world = engine::game::ReadWorldDocument(universe, mixed, Name("MixedTerrain"), error);
-	REQUIRE(world.IsValid());
+		std::string error;
+		const WorldId world = engine::game::ReadWorldDocument(universe, mixed, Name("MixedTerrain"), error);
+		REQUIRE(world.IsValid());
 
-	universe.Enter(world, [](Store &store) {
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		engine::scene::InstallServices(store);
-		Entity terrain = NULL_ENTITY;
-		REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
-		REQUIRE(terrain != NULL_ENTITY);
-		CHECK_FALSE(store.Get<engine::scene::Terrain>(terrain)->Enabled);
-		CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
-	});
+		universe.Enter(world, [](Store &store) {
+			const Entity workspace = engine::scene::WorkspaceOf(store);
+			engine::scene::InstallServices(store);
+			Entity terrain = NULL_ENTITY;
+			REQUIRE(store.GetProperty(workspace, Name("Terrain"), &terrain, sizeof(terrain)));
+			REQUIRE(terrain != NULL_ENTITY);
+			CHECK_FALSE(store.Get<engine::scene::Terrain>(terrain)->Enabled);
+			CHECK_FALSE(store.HasResource<engine::scene::Terrain>());
+		});
+	}
 }
 
 TEST_CASE("a format 1 file keeps its own settings", "[game][roundtrip]") {
@@ -1541,6 +1663,47 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 		CHECK(anchored);
 	});
 
+	std::filesystem::remove(path);
+}
+
+TEST_CASE("container LOD policy survives a save even at its defaults", "[game][roundtrip][lod]") {
+	RegisterEverything();
+	Universe source;
+	const WorldId world = AddWorld(source, "Start");
+	source.Enter(world, [&](Store &store) {
+		const Entity model = store.CreateInstance(engine::ecs::Classes::Find(Name("Model")), "Grove");
+		const Entity folder = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "Rocks");
+		const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Rock");
+		REQUIRE(store.SetParent(part, folder));
+		const bool enabled = true;
+		REQUIRE(store.SetProperty(model, Name("AutoLodEnabled"), &enabled, sizeof(enabled)));
+		const float distance = 250.0f;
+		REQUIRE(store.SetProperty(folder, Name("LODHideDistance"), &distance, sizeof(distance)));
+		const float ratio = 0.3f;
+		REQUIRE(store.SetProperty(part, Name("AutoLod1Ratio"), &ratio, sizeof(ratio)));
+	});
+
+	const auto path = ScratchFile("engine-game-lod.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Lod"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const Entity model = store.FindFirstRoot("Grove");
+		const Entity folder = store.FindFirstRoot("Rocks");
+		REQUIRE(model != NULL_ENTITY);
+		REQUIRE(folder != NULL_ENTITY);
+		CHECK(store.Get<engine::scene::LODAuto>(model) != nullptr);
+		const auto *hider = store.Get<engine::scene::LODHider>(folder);
+		REQUIRE(hider != nullptr);
+		CHECK(hider->Distance == 250.0f);
+		const Entity part = store.FindFirstChild(folder, "Rock");
+		REQUIRE(part != NULL_ENTITY);
+		const auto *policy = store.Get<engine::scene::LODAuto>(part);
+		REQUIRE(policy != nullptr);
+		CHECK(policy->Ratios[0] == 0.3f);
+	});
 	std::filesystem::remove(path);
 }
 
@@ -2107,67 +2270,73 @@ TEST_CASE("world document identities follow authored instances across a copy", "
 	CHECK(after.empty());
 }
 
-TEST_CASE("a world copies and renames without touching a disk", "[game][roundtrip]") {
-	// **What the studio's Duplicate and Rename are made of.** Both are a write
-	// followed by a read, and going through a temporary file to do them would
-	// make two ordinary editor actions depend on somewhere being writable.
-	RegisterEverything();
+TEST_CASE(
+	"a world copies and renames in memory, keeping a renamed world's handle and place", "[game][roundtrip]"
+) {
+	// A world copies and renames without touching a disk.
+	{
+		// **What the studio's Duplicate and Rename are made of.** Both are a write
+		// followed by a read, and going through a temporary file to do them would
+		// make two ordinary editor actions depend on somewhere being writable.
+		RegisterEverything();
 
-	Universe universe;
-	const WorldId original = AddWorld(universe, "Arena");
-	AddPart(universe, original, "Pillar");
+		Universe universe;
+		const WorldId original = AddWorld(universe, "Arena");
+		AddPart(universe, original, "Pillar");
 
-	std::string error;
-	const std::string document = engine::game::WriteWorldDocument(universe, original, error);
-	REQUIRE_FALSE(document.empty());
-	CHECK(error.empty());
+		std::string error;
+		const std::string document = engine::game::WriteWorldDocument(universe, original, error);
+		REQUIRE_FALSE(document.empty());
+		CHECK(error.empty());
 
-	// Duplicate: the same document, read back under a free name.
-	const WorldId copy = engine::game::ReadWorldDocument(universe, document, Name("Arena 2"), error);
-	REQUIRE(copy.IsValid());
-	CHECK(universe.Count() == 2);
+		// Duplicate: the same document, read back under a free name.
+		const WorldId copy = engine::game::ReadWorldDocument(universe, document, Name("Arena 2"), error);
+		REQUIRE(copy.IsValid());
+		CHECK(universe.Count() == 2);
 
-	universe.Enter(copy, [](Store &store) { CHECK(store.FindFirstRoot("Pillar") != NULL_ENTITY); });
+		universe.Enter(copy, [](Store &store) { CHECK(store.FindFirstRoot("Pillar") != NULL_ENTITY); });
 
-	// The original is untouched. A copy that moved what it copied would be a
-	// rename wearing a duplicate's name.
-	universe.Enter(original, [](Store &store) { CHECK(store.FindFirstRoot("Pillar") != NULL_ENTITY); });
+		// The original is untouched. A copy that moved what it copied would be a
+		// rename wearing a duplicate's name.
+		universe.Enter(original, [](Store &store) { CHECK(store.FindFirstRoot("Pillar") != NULL_ENTITY); });
 
-	// Reading it back under a name already in use is refused rather than
-	// producing two worlds nothing can tell apart.
-	CHECK_FALSE(engine::game::ReadWorldDocument(universe, document, Name("Arena"), error).IsValid());
-	CHECK_FALSE(error.empty());
-}
+		// Reading it back under a name already in use is refused rather than
+		// producing two worlds nothing can tell apart.
+		CHECK_FALSE(engine::game::ReadWorldDocument(universe, document, Name("Arena"), error).IsValid());
+		CHECK_FALSE(error.empty());
+	}
 
-TEST_CASE("a renamed world keeps its handle and its place", "[game][roundtrip]") {
-	// **The property that stops a rename reordering the save file.** The studio
-	// renames by destroying the world and reading it straight back;
-	// `Universe::Adopt` reuses the hole a destroyed world leaves, so the scene
-	// keeps its `WorldId` and its position among the others. Checked here
-	// because it is a fact about `world::Universe` that the editor depends on
-	// and neither module states in code.
-	RegisterEverything();
+	// A renamed world keeps its handle and its place.
+	{
+		// **The property that stops a rename reordering the save file.** The studio
+		// renames by destroying the world and reading it straight back;
+		// `Universe::Adopt` reuses the hole a destroyed world leaves, so the scene
+		// keeps its `WorldId` and its position among the others. Checked here
+		// because it is a fact about `world::Universe` that the editor depends on
+		// and neither module states in code.
+		RegisterEverything();
 
-	Universe universe;
-	AddWorld(universe, "First");
-	const WorldId middle = AddWorld(universe, "Middle");
-	AddWorld(universe, "Last");
+		Universe universe;
+		AddWorld(universe, "First");
+		const WorldId middle = AddWorld(universe, "Middle");
+		AddWorld(universe, "Last");
 
-	std::string error;
-	const std::string document = engine::game::WriteWorldDocument(universe, middle, error);
-	REQUIRE_FALSE(document.empty());
+		std::string error;
+		const std::string document = engine::game::WriteWorldDocument(universe, middle, error);
+		REQUIRE_FALSE(document.empty());
 
-	universe.Destroy(middle);
-	const WorldId renamed = engine::game::ReadWorldDocument(universe, document, Name("Centre"), error);
+		universe.Destroy(middle);
+		const WorldId renamed = engine::game::ReadWorldDocument(universe, document, Name("Centre"), error);
 
-	REQUIRE(renamed.IsValid());
-	CHECK(renamed == middle);
+		REQUIRE(renamed.IsValid());
+		CHECK(renamed == middle);
 
-	const auto worlds = universe.Worlds();
-	REQUIRE(worlds.size() == 3);
-	CHECK(universe.NameOf(worlds[0]) == Name("First"));
-	CHECK(universe.NameOf(worlds[1]) == Name("Centre"));
-	CHECK(universe.NameOf(worlds[2]) == Name("Last"));
+		const auto worlds = universe.Worlds();
+		REQUIRE(worlds.size() == 3);
+		CHECK(universe.NameOf(worlds[0]) == Name("First"));
+		CHECK(universe.NameOf(worlds[1]) == Name("Centre"));
+		CHECK(universe.NameOf(worlds[2]) == Name("Last"));
+	}
 }
 
 TEST_CASE(
@@ -2556,4 +2725,19 @@ TEST_CASE(
 		REQUIRE(subject != NULL_ENTITY);
 		CHECK_FALSE(store.HasComponent(subject, kept));
 	});
+}
+
+TEST_CASE("a loaded SoftBody starts hidden for its viewer", "[game][roundtrip][deform]") {
+	engine::game::RegisterGameClasses();
+	Store store("loaded soft body");
+	const std::string document = "<Instance format=\"3\"><Item class=\"SoftBody\" name=\"Blob\" id=\"1\">"
+								 "<Property name=\"Transparency\" type=\"float\">0</Property>"
+								 "</Item></Instance>";
+	std::string error;
+	const Entity body = engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(body != NULL_ENTITY);
+	// LocalTransparency is never saved, so a loaded body keeps the class
+	// default and draws no default cube before its first step.
+	CHECK(engine::scene::LocalTransparencyOf(store, body) == Catch::Approx(1.0f));
 }

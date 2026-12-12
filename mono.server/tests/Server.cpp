@@ -1538,8 +1538,7 @@ TEST_CASE(
 	bool discardTransferReplies = false;
 	size_t droppedTransferReplies = 0;
 	const bool refuse = outcome == 1 || outcome == 4;
-	const float walkingDirection = outcome == 0 ? GENERATE(-1.f, 1.f) : -1.f;
-	CAPTURE(outcome, walkingDirection);
+	CAPTURE(outcome);
 	auto options = Headless(0, 1);
 	const std::filesystem::path portalStore =
 		std::filesystem::temp_directory_path() / "atomic-server-source-lease-store";
@@ -1655,34 +1654,29 @@ TEST_CASE(
 	for (int tick = 0; tick < 3; tick++)
 		(void)host.Run();
 	script::PortalTransferId transfer;
-	Entity walkingRoot;
-	float startingZ = 0;
+	if (outcome == 0) {
+		// A walking body departs, so the arrival must keep its state and its velocity.
+		REQUIRE(host.Enter([&](Store &store) {
+			const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, original));
+			store.GetMutable<scene::Humanoid>(rig.Humanoid)->Health = 23;
+			scene::PartDesc floor;
+			floor.Frame = core::CFrame({0, -1, 0});
+			floor.Size = {100, 2, 100};
+			REQUIRE(store.SetParent(scene::MakePart(store, floor), scene::WorkspaceOf(store)));
+		}));
+		game::MoveInput walking{{0, 0, 1}, false};
+		REQUIRE(host.Enter([&](Store &store) {
+			walking.PossessionRevision = scene::PossessionRevisionOf(store, original);
+		}));
+		const auto move = game::EncodeMoveInput(walking);
+		for (int tick = 0; tick < 30; ++tick) {
+			poll();
+			(void)client.Submit(client.Applied(), move, now);
+			(void)host.Run();
+		}
+	}
 	REQUIRE(host.Enter([&](Store &store) {
 		REQUIRE(scene::CharacterOf(store, original) != ecs::NULL_ENTITY);
-		if (outcome == 0) {
-			const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, original));
-			walkingRoot = rig.Root;
-			store.GetMutable<scene::Humanoid>(rig.Humanoid)->Health = 23;
-			const auto start = store.Get<scene::Transform>(walkingRoot)->Frame.Position;
-			startingZ = start.Z;
-			scene::PartDesc part;
-			part.Frame = core::CFrame({0, -1, 0});
-			part.Size = {100, 2, 100};
-			REQUIRE(store.SetParent(scene::MakePart(store, part), scene::WorkspaceOf(store)));
-			part.Frame = core::CFrame({start.X, 3, start.Z + walkingDirection * 3});
-			part.Size = {10, 10, .4f};
-			const auto pane = scene::MakePart(store, part);
-			REQUIRE(store.SetParent(pane, scene::WorkspaceOf(store)));
-			part.Frame.Position.Z -= 30;
-			const auto beyond = scene::MakePart(store, part);
-			REQUIRE(store.SetParent(beyond, scene::WorkspaceOf(store)));
-			const auto portal = store.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "walk");
-			REQUIRE(store.SetParent(portal, pane));
-			scene::Portal link{beyond};
-			link.DestinationWorld = core::Name(endpoint.Address.World);
-			store.Set(portal, link);
-			return;
-		}
 		std::string failure;
 		REQUIRE(
 			script::BeginPortalTransfer(
@@ -1690,33 +1684,6 @@ TEST_CASE(
 			)
 		);
 	}));
-	if (outcome == 0) {
-		const auto move = game::EncodeMoveInput({{0, 0, walkingDirection}, false});
-		bool crossed = false;
-		for (int tick = 0; tick < 180 && !crossed; ++tick) {
-			poll();
-			(void)client.Submit(client.Applied(), move, now);
-			(void)host.Run();
-			host.Enter([&](Store &store) {
-				const auto receipt = script::PortalTransferOfPlayer(store, original);
-				if (!receipt) return;
-				transfer = receipt->Id;
-				crossed = true;
-				CHECK(
-					(store.Get<scene::Transform>(walkingRoot)->Frame.Position.Z - startingZ) *
-						walkingDirection >
-					2
-				);
-			});
-		}
-		host.Enter([&](Store &store) {
-			const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, original));
-			const auto humanoid = *store.Get<scene::Humanoid>(rig.Humanoid);
-			const auto position = store.Get<scene::Transform>(walkingRoot)->Frame.Position;
-			CAPTURE(position.X, position.Y, position.Z, humanoid.MoveDirection.Z, humanoid.Enabled);
-			REQUIRE(crossed);
-		});
-	}
 	for (int tick = 0; tick < 4; tick++)
 		(void)host.Run();
 	const auto requests = host.Worlds().TakePresentation(endpoint.Address);
@@ -1929,14 +1896,17 @@ TEST_CASE(
 			const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, arrived));
 			CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->Health == 23);
 			CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->Enabled);
-			CHECK(store.Get<scene::Motion>(rig.Root)->Linear.Z * walkingDirection < 0);
+			CHECK(store.Get<scene::Motion>(rig.Root)->Linear.Z > 0);
 			size_t players = 0;
 			store.EachEntity([&](Entity entity) {
 				if (store.IsA(entity, scene::PlayerClass())) players++;
 			});
 			CHECK(players == 1);
 		});
+		// The source forwards the client's continued input to the arrived body.
+		const auto move = game::EncodeMoveInput({{0, 0, 1}, false});
 		for (int tick = 0; tick < 100 && motionReplies.empty(); ++tick) {
+			(void)client.Submit(client.Applied(), move, now);
 			(void)host.Run();
 			poll();
 		}

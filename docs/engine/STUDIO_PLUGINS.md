@@ -123,6 +123,15 @@ a monotonic high-resolution clock on every call, so two reads around a loop
 time that loop. A plugin is not recorded, so it does not need the anchored
 clock a game script reads. See [SCRIPT_TIME.md](SCRIPT_TIME.md).
 
+A `ScreenGui` under `PluginGuiService` that no dock widget holds is an overlay
+on the edit view. When several views show the world, the overlay lays out and
+draws only in the view the pointer is over. `UserInputService:GetMouseLocation()`,
+`workspace.CurrentCamera.ViewportSize` and `Camera:ViewportPointToRay` use that
+view too. While the pointer is over no view of the world, the overlay stays in
+the last view it was over, as Roblox Studio keeps plugin overlays in the active
+view. Before the pointer has been over a view, the overlay is in the first open
+view of the world.
+
 `debug.profilebegin(label)` and `debug.profileend()` open and close a span in
 the frame graph (Script category, Studio owner). A span still open when the
 current callback returns or yields is closed there. The rest of Luau's `debug`
@@ -181,10 +190,10 @@ plugin.
 
 | Member | Notes |
 |---|---|
-| `plugin:CreateToolbar(name)` | Returns a `PluginToolbar`. |
+| `plugin:CreateToolbar(name, tab?)` | Returns a `PluginToolbar`. With `tab`, its buttons join that existing tab instead of a new one. See below. |
 | `toolbar:CreateButton(id, tooltip, icon, text?)` | Returns a `PluginToolbarButton`. `Click`, `SetActive`, `Enabled`, `Icon`, `ClickableWhenViewportHidden`. |
 | `plugin:CreatePluginAction(id, text, statusTip, icon?, allowBinding?)` | Listed in the Plugins menu. Choosing it fires `Triggered`. |
-| `plugin:CreateDockWidgetPluginGui(id, info)` | `info` is `DockWidgetPluginGuiInfo.new(state, enabled, override, w, h, minW, minH)`. The widget has `Title`, `Enabled` and `BindToClose`. `Top` docks in the centre. |
+| `plugin:CreateDockWidgetPluginGui(id, info)` | `info` is `DockWidgetPluginGuiInfo.new(state, enabled, override, w, h, minW, minH)`. The widget has `Title`, `Enabled`, `WindowsMenuSection` and `BindToClose`. `Top` docks in the centre. Every widget is listed under Plugins > Plugin Widgets. |
 | `widget:SetImageGraph(json)`, `widget:GetImageGraph()`, `widget.ImageGraphChanged` | Hosts the Image Composer node editor in the widget over an ImageGraph document. Each valid edit fires `ImageGraphChanged(json)`. `nil` removes the editor. See below. |
 | `plugin:GetSetting(key)`, `plugin:SetSetting(key, value)` | Persisted per plugin id in `ConfigRoot()/plugin-settings/<id>.json`. Booleans, numbers, strings and tables of them. |
 | `plugin:Activate(exclusiveMouse)`, `:Deactivate()`, `:IsActivated()`, `:IsActivatedWithExclusiveMouse()` | One plugin is active at a time. Activating another fires `Deactivation`. An exclusive mouse stops viewport selection. |
@@ -224,6 +233,42 @@ calls also accept in place of an index. `menu.ShowAsync()` returns a promise.
 `.js` files mirror like `.luau` ones, and `require` takes a `ModuleScript` or
 a relative path; a module's value is what its file `return`s. Only scripts in
 the main file's language run.
+
+## Buttons in an existing tab, and the Windows menu
+
+A toolbar can put its buttons into another plugin's tab instead of adding a
+tab of its own. Name the tab as `<plugin id>/<toolbar id>`. Studio's own tabs
+belong to Default Studio (`atomic.default-studio`): `transport` (the pinned
+row), `home`, `model`, `script`, `view` and `plugins`.
+
+```luau
+local toolbar = plugin:CreateToolbar("Tags", "atomic.default-studio/view")
+local button = toolbar:CreateButton("tags", "Show the tag editor", "", "Tags")
+
+local widget = plugin:CreateDockWidgetPluginGui("Tags", DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false))
+widget.Title = "Tags"
+widget.WindowsMenuSection = "General"
+button.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+```
+
+- The buttons come after the tab's own controls, on the tab's row of the same
+  name (the first row unless the toolbar declares others).
+- When the tab is not there, for example because its plugin is switched off,
+  the toolbar gets a tab of its own named after it. A tab that itself joins
+  another tab cannot be joined.
+- The Toolbar Editor and the saved layout treat the buttons like any other.
+- A malformed `tab` (no `/`, or an empty half) raises an error.
+
+`widget.WindowsMenuSection` lists the widget in Studio's Windows menu as a
+toggle under that section heading. `General`, `Script`, `Render` and `Engine`
+add it to Studio's own sections. Any other name makes a new section after them.
+An empty string, the default, leaves it out.
+
+The Explorer and Properties panels are made the same way, by the built-in
+native plugin `atomic.explorer-properties`. Its toolbar joins
+`atomic.default-studio/view` and its two widgets use the `General` section.
 
 ## Image graph editor
 
@@ -288,10 +333,97 @@ widget's render function and return its text. A field holds at most
 `maxBytes`, which defaults to and is capped at 64 KiB. A longer `value` is cut
 on a UTF-8 character boundary.
 
+## Undo
+
+Studio's undo history records what plugin scripts change in the scene they
+run against:
+
+- Between `ChangeHistoryService:TryBeginRecording` and `FinishRecording`,
+  every change to the scene is part of the recording. `Commit` makes it one
+  undo step, `Append` adds it to the step before, and `Cancel` puts the scene
+  back and records nothing.
+- After a plugin calls `SetWaypoint`, changes outside a recording are recorded
+  too, and each `SetWaypoint` makes the changes since the previous one into one
+  step. Changes made before the first `SetWaypoint` of a plugin session are not
+  recorded.
+- Other changes outside a recording are not recorded.
+
+Recorded: instances created and destroyed, `Parent`, writable saved
+properties, attributes, `CollectionService` tags and saved script components.
+Not recorded: anything that is not saved (a plugin's own instances, anything
+not archivable, viewer-local instances), worlds that are running, and computed
+properties such as `Position`, whose value `CFrame` carries. An undo of a
+destroy rebuilds the subtree as it was when it was destroyed.
+
+`ChangeHistoryService.OnUndo` and `OnRedo` fire with the step's name when
+Studio's history moves. Undo and redo that restore tags do not fire
+`CollectionService` signals.
+
+## Plugins that ship with Studio
+
+Studio also loads the plugins staged in `assets/plugins/` (`BundledPluginRoot()`,
+found the same way as the example scenes). The build copies the folders that
+`mono.studio/CMakeLists.txt` lists in `studio_bundled_plugins` from
+`mono.studio/plugins/`. Bundled plugins load first, then installed ones. An
+installed plugin with the same `id` as a bundled one replaces it, so a person
+can install their own copy.
+
+| Plugin | id |
+|---|---|
+| Collection Tags | `atomic.collection-tags` |
+
+### Collection Tags
+
+A dock panel for `CollectionService` tags, opened by its Tags toolbar button.
+
+- The list shows every tag that has settings or carriers, grouped by `Group`,
+  with a search box. `+` makes a tag from the search text.
+- The box at the left of a row adds the tag to every selected instance, or
+  removes it when all of them carry it. It shows `x` when all of the selection
+  carries the tag and `-` when only some do.
+- The colour square switches the tag's drawing in the viewport. The World switch
+  switches all drawing.
+- A tag whose name starts with `.` is hidden from the list and the tooltip. The
+  Hidden switch shows hidden tags.
+- The Tips switch shows a tooltip beside the pointer while it is over the edit
+  view: the name and class of the instance under it, and that instance's tags
+  in their colours and icons. The ray goes through parts with a transparency
+  of 0.9 or more. An instance with no tags shows the tags of its parent
+  `Model`. The tooltip hides while the pointer is over another panel.
+- Right-clicking a tag opens a menu: Settings, Select All, Draw as, and Delete.
+  Right-clicking a group opens a menu that switches the drawing of every tag in
+  it or ungroups them. The square on a group row switches its drawing too.
+- Clicking a name opens its settings: rename, group (with a button for each
+  existing group), icon (one or two characters), draw type (Box, Outline,
+  Sphere, Text, Icon, Highlight), depth testing, colour (hex, hue, saturation
+  and value strips, presets), Select (every carrier), Delete, and the carriers
+  by full name, up to 200. Clicking a carrier selects it. Selected carriers are bright.
+- The switches are saved in plugin settings: `tooltip` and `showHidden`.
+
+The settings are saved in the place, one `Configuration` per tag under
+`ServerStorage/TagList` with the attributes `Color`, `Icon`, `Group`,
+`DrawType`, `Visible` and `AlwaysOnTop`, which is the layout Roblox's Tag
+Editor uses. The viewport drawing is adornments under the plugin's own
+instance, which are not saved. The Highlight draw type puts one `Highlight` on
+each carrier, which tints and outlines every part under it. With depth testing
+off it uses `AlwaysOnTop`, otherwise `Occluded`. At most 31 highlights draw in
+a world at once, as in Roblox.
+
+Limits:
+
+- A world holds at most 32 tag names. A full table reuses the slot of a name
+  that nothing carries, and refuses a new name when every slot is held.
+- Each edit runs inside a `ChangeHistoryService` recording, so Ctrl+Z
+  reverses it as one step and Ctrl+Shift+Z puts it back.
+- `GetInstanceAddedSignal`, `GetInstanceRemovedSignal`, `TagAdded` and
+  `TagRemoved` fire for tag edits made on this machine. An undo that restores
+  tags fires nothing; the panel compares its tag list once a second to catch
+  those.
+
 ## Switching plugins on and off
 
 The ribbon's Plugins tab has a Manage button, and the main menu has a Plugins
-menu. Both list every installed plugin with a toggle. Switching one off
+menu. Both list every bundled and installed plugin with a toggle. Switching one off
 reloads plugins: its toolbars, widgets and actions go, and every script under
 its `Plugin` instance stops with its runtime. Switching it on loads it again.
 The state is saved in `ConfigRoot()/plugins.json`.

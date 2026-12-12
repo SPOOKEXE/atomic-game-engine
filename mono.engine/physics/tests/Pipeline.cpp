@@ -14,6 +14,9 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -436,6 +439,50 @@ TEST_CASE("a part authored the way a script authors one falls", "[physics][pipel
 	CHECK(store.Resource<PhysicsWorld>() != nullptr);
 }
 
+TEST_CASE("a block lands on generated terrain and rests there", "[physics][pipeline][terrain]") {
+	// The ground is streamed chunks of editable mesh and nothing else, so
+	// resting proves a chunk is baked and collided on the authority. A chunk
+	// is minted in the predicted range, so its id is above the block's and the
+	// pair is solved with the mesh second.
+	engine::scene::RegisterSceneClasses();
+	RegisterPhysicsComponents();
+	Store store("pipeline.terrain");
+
+	engine::scene::Terrain &recipe = engine::scene::TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.ChunkExtent = 32.0f;
+	recipe.ChunkResolution = 4;
+	recipe.ViewDistance = 16.0f;
+	recipe.Enabled = true;
+
+	const Entity eye = store.Create();
+	store.Set(eye, Transform{CFrame{Vector3{0.0f, 5.0f, 0.0f}}});
+	store.SetResource(engine::scene::ActiveCamera{eye});
+
+	const Entity block = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")));
+	REQUIRE(block != engine::ecs::NULL_ENTITY);
+	REQUIRE(store.SetParent(block, engine::scene::WorkspaceOf(store)));
+	const bool anchored = false;
+	REQUIRE(store.SetProperty(block, Name("Anchored"), &anchored, sizeof(anchored)));
+	const Vector3 size{2.0f, 2.0f, 2.0f};
+	REQUIRE(store.SetProperty(block, Name("Size"), &size, sizeof(size)));
+	const CFrame at{Vector3{3.0f, 6.0f, 3.0f}};
+	REQUIRE(store.SetProperty(block, Name("CFrame"), &at, sizeof(at)));
+
+	PreparePhysicsWorld(store);
+	Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	engine::scene::RegisterTerrainSystem(scheduler);
+	engine::scene::PrepareGravity(store);
+	engine::scene::RegisterGravitySystem(scheduler);
+
+	for (int tick = 0; tick < 180; tick++)
+		scheduler.Tick(store, TICK);
+
+	CHECK(store.Query<const engine::scene::TerrainChunk>().Count() == 4);
+	CHECK(store.Get<Transform>(block)->Frame.Position.Y == Approx(1.0f).margin(0.1));
+}
+
 TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[physics][pipeline]") {
 	// Roblox simulates only Workspace. A game that keeps its maps in
 	// ServerStorage had every stored part in the static index, colliding where
@@ -454,7 +501,10 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 		Collider collider;
 		collider.Extent = Vector3{0.5f, 0.5f, 0.5f};
 		store.Set<Collider>(entity, collider);
-		if (moving) store.Set<Motion>(entity, Motion{Vector3{0.0f, -5.0f, 0.0f}, Vector3::Zero});
+		if (moving) {
+			store.Set<Motion>(entity, Motion{Vector3{0.0f, -5.0f, 0.0f}, Vector3::Zero});
+			store.Set(entity, engine::scene::Simulated{});
+		}
 		REQUIRE(store.SetParent(entity, parent));
 		return entity;
 	};
@@ -464,6 +514,7 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
+	engine::scene::RegisterGravitySystem(scheduler);
 	for (int tick = 0; tick < 10; tick++)
 		scheduler.Tick(store, TICK);
 
@@ -471,6 +522,9 @@ TEST_CASE("parts stored outside Workspace are neither indexed nor moved", "[phys
 	CHECK(world.StaticColliders() == 1);
 	CHECK(world.DynamicColliders() == 0);
 	CHECK(store.Get<Transform>(stored)->Frame.Position.Y == Approx(5.0f));
+	// Gravity adds nothing to a body it never moves, so it does not leave
+	// storage carrying the speed of ten ticks of falling.
+	CHECK(store.Get<Motion>(stored)->Linear.Y == Approx(-5.0f));
 
 	// Brought into the world, it simulates from the next tick.
 	REQUIRE(store.SetParent(stored, workspace));

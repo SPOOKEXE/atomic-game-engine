@@ -71,7 +71,6 @@ namespace engine::render {
 			measured.MetadataBytes = sizeof(PortalCaptureTree) + nodes * sizeof(PortalCaptureTreeNode) +
 									 edges * sizeof(PortalCaptureTreeEdge);
 			size_t programBytes = 0, programs = 0, geometryBytes = 0, geometryRows = 0, geometryJoints = 0;
-			std::string_view rootRetainedBody;
 			std::array<assets::ContentHash, MAX_PORTAL_CAPTURE_LENSES> hashes{};
 			if (out) {
 				out->Nodes.resize(nodes);
@@ -86,12 +85,6 @@ namespace engine::render {
 				Read(reader, camera.Frustum);
 				Read(reader, camera.ClipPlane);
 				camera.Projection = static_cast<PortalImageProjection>(reader.ReadUInt8());
-				const auto retainedBody = reader.ReadString();
-				if (!ValidPortalPlayerIdentity(retainedBody)) return Fail(error);
-				if (i == 0)
-					rootRetainedBody = retainedBody;
-				else if (retainedBody != rootRetainedBody)
-					return Fail(error);
 				const auto length = reader.ReadUInt32();
 				const auto layer = reader.ReadRawView(length);
 				PortalLayerMeasure layerMeasure;
@@ -103,7 +96,6 @@ namespace engine::render {
 					if (i == 0) {
 						const auto &key = admission->Key;
 						if (endpoint != admission->Root || camera != admission->Camera ||
-							retainedBody != admission->RetainedBodyPlayer ||
 							layerMeasure.Width != admission->Width ||
 							layerMeasure.Height != admission->Height ||
 							layerMeasure.RequestId != key.RequestId ||
@@ -122,8 +114,7 @@ namespace engine::render {
 				measured.Images += layerMeasure.Match.ImageCount;
 				measured.DepthBytes += layerMeasure.Match.DepthBytes;
 				measured.AmbientBytes += layerMeasure.Match.AmbientBytes;
-				measured.MetadataBytes += world.size() + channel.size() + retainedBody.size() +
-										  layerMeasure.Match.MetadataBytes +
+				measured.MetadataBytes += world.size() + channel.size() + layerMeasure.Match.MetadataBytes +
 										  layerMeasure.Match.DiagnosticBytes +
 										  layerMeasure.Match.ImageCount * sizeof(PortalImageReply);
 				programBytes += layerMeasure.ProgramBytes;
@@ -143,7 +134,6 @@ namespace engine::render {
 					auto &node = out->Nodes[i];
 					node.Producer = {std::string(world), std::string(channel), session, generation};
 					node.Camera = camera;
-					node.RetainedBodyPlayer = retainedBody;
 					if (!DecodePortalImageLayerSet(layer, node.Layers, error)) return false;
 				}
 			}
@@ -256,9 +246,7 @@ namespace engine::render {
 		for (const auto &node : tree.Nodes) {
 			if (!CaptureTreeText(node.Producer.World) || !CaptureTreeText(node.Producer.Channel) ||
 				!node.Producer.Session || !node.Producer.Generation || !Camera(node.Camera) ||
-				!node.Layers.Opaque.CaptureLighting || !ValidPortalPlayerIdentity(node.RetainedBodyPlayer) ||
-				node.RetainedBodyPlayer != tree.Nodes.front().RetainedBodyPlayer ||
-				!ValidPortalImageLayerSet(node.Layers))
+				!node.Layers.Opaque.CaptureLighting || !ValidPortalImageLayerSet(node.Layers))
 				return false;
 			const auto &layers = node.Layers;
 			pixels += size_t(layers.Opaque.Width) * layers.Opaque.Height *
@@ -338,7 +326,6 @@ namespace engine::render {
 			Write(writer, node.Camera.Frustum);
 			Write(writer, node.Camera.ClipPlane);
 			writer.WriteUInt8(static_cast<uint8_t>(node.Camera.Projection));
-			writer.WriteString(node.RetainedBodyPlayer);
 			std::vector<std::byte> layer;
 			if (!EncodePortalImageLayerSet(node.Layers, layer, error)) return false;
 			if (writer.Bytes().size() > MAX_PORTAL_EXCHANGE_BYTES ||

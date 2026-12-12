@@ -23,7 +23,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/portals/CameraPortalTopology.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/PresentationStream.hpp>
 
@@ -39,6 +40,27 @@
 TEST_SUITE_ID("client.portalsession")
 TEST_DEPENDS("engine.game.portalsession")
 TEST_DEPENDS("client.frame-observation-channel")
+
+namespace {
+	// A cross-world wormhole mouth at `at` whose stand-in for the far mouth in
+	// `world` is at `standIn`.
+	void WormholeTo(
+		engine::ecs::Store &store, engine::core::Vector3 at, engine::core::Vector3 standIn, const char *world
+	) {
+		using namespace engine;
+		const auto mouth = [&](core::Vector3 position, const char *name) {
+			const auto made = store.CreateInstance(ecs::Classes::Find(core::Name("Wormhole")), name);
+			store.Set(made, scene::Transform{core::CFrame{position}});
+			REQUIRE(store.SetParent(made, scene::WorkspaceOf(store)));
+			return made;
+		};
+		const auto real = mouth(at, "Window");
+		const auto far = mouth(standIn, "Exit");
+		REQUIRE(store.SetProperty(real, core::Name("Destination"), &far, sizeof(far)));
+		REQUIRE(store.SetProperty(far, core::Name("Destination"), &real, sizeof(real)));
+		store.GetMutable<scene::Wormhole>(real)->DestinationWorld = core::Name(world);
+	}
+}
 
 static void RunPortalSuccessor(int outcome) {
 	using namespace engine;
@@ -63,23 +85,7 @@ static void RunPortalSuccessor(int outcome) {
 	scene::InstallServices(destination);
 	const auto original = scene::AddPlayer(source, "traveller", false, 71);
 	REQUIRE(scene::LoadCharacter(source, original) != ecs::NULL_ENTITY);
-	if (outcome == 0) {
-		scene::PartDesc part;
-		part.Frame = core::CFrame({0, 3, -5});
-		part.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(source, part);
-		part.Frame = core::CFrame({0, 3, -30});
-		const auto exit = scene::MakePart(source, part);
-		REQUIRE(source.SetInstanceName(pane, "Pane"));
-		REQUIRE(source.SetInstanceName(exit, "Exit"));
-		REQUIRE(source.SetParent(pane, scene::WorkspaceOf(source)));
-		REQUIRE(source.SetParent(exit, scene::WorkspaceOf(source)));
-		const auto portal = source.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
-		REQUIRE(source.SetParent(portal, pane));
-		source.Set(portal, scene::Portal{exit, core::Name("other-side")});
-	}
-	const auto root = source.Get<scene::Character>(scene::CharacterOf(source, original))->Root;
-	const auto startingRoot = source.Get<scene::Transform>(root)->Frame;
+	if (outcome == 0) WormholeTo(source, {0, 3, -5}, {0, 3, -30}, "other-side");
 	ecs::Entity arrived;
 	auto sourceSocket = net::MakeUdpTransport(0);
 	auto destinationSocket = net::MakeUdpTransport(0);
@@ -131,9 +137,10 @@ static void RunPortalSuccessor(int outcome) {
 	handoffFence.BaselineHash.Digest[0] = 1;
 	handoffFence.H = {"destination", 1, 1};
 	if (outcome == 0) {
-		std::vector<scene::PortalSeam> seams;
-		REQUIRE(scene::GatherPortalSeams(source, seams) == 1);
-		offer.Through = scene::SeamMapping(seams.front());
+		std::vector<scene::WormholeRoute> routes;
+		scene::GatherWormholeRoutes(source, routes);
+		REQUIRE(routes.size() == 1);
+		offer.Through.Frame = routes.front().StandInFrame * routes.front().MouthFrame.Inverse();
 	}
 	std::optional<replication::ClientId> sourcePeer;
 	std::optional<assets::PublicKey> sourceIdentity;
@@ -158,14 +165,11 @@ static void RunPortalSuccessor(int outcome) {
 		900,
 		1,
 		{{"source", "portal-image-requests", 900, 1},
-		 {"source", "portal-topology-requests", 900, 2},
-		 {offer.Claim.Destination, "portal-image-requests", 900, 3},
-		 {offer.Claim.Destination, "portal-topology-requests", 900, 4}}
+		 {offer.Claim.Destination, "portal-image-requests", 900, 3}}
 	};
 	world::PresentationDirectory sourceConsumers, destinationConsumers;
 	bool requestedImage = false, requestedEye = false, publishedRoutes = false;
-	uint64_t topologySequence = 0;
-	float walked = 0;
+	uint64_t replySequence = 0;
 	struct ContentPublication {
 		std::string Name;
 		std::string BundleRoute;
@@ -249,55 +253,22 @@ static void RunPortalSuccessor(int outcome) {
 		else
 			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
 	};
-	if (renderContent) contentWall(destination, destinationContent);
-	if (outcome == 0) {
-		// The arrival eye may look back through the far endpoint. Keep that route
-		// paired with the source seam instead of advertising an empty destination.
-		scene::PartDesc part;
-		part.Frame = core::CFrame({0, 3, -30});
-		part.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(destination, part);
-		part.Frame = core::CFrame({0, 3, -5});
-		const auto exit = scene::MakePart(destination, part);
-		REQUIRE(destination.SetInstanceName(pane, "Exit"));
-		REQUIRE(destination.SetInstanceName(exit, "Pane"));
-		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
-		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
-		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Window");
-		REQUIRE(destination.SetParent(portal, pane));
-		destination.Set(portal, scene::Portal{exit, core::Name("source")});
-		std::vector<scene::PortalSeam> sourceSeams, destinationSeams;
-		REQUIRE(scene::GatherPortalSeams(source, sourceSeams) == 1);
-		REQUIRE(scene::GatherPortalSeams(destination, destinationSeams) == 1);
-		const auto sourceToDestination = scene::SeamMapping(sourceSeams.front());
-		const auto destinationToSource = scene::SeamMapping(destinationSeams.front());
-		const core::Vector3 samplePoint{2, 5, -8};
-		const core::Vector3 sampleDirection{.3f, .5f, -.8f};
-		CHECK(
-			(destinationToSource.Point(sourceToDestination.Point(samplePoint)) - samplePoint).Magnitude() <
-			0.01f
-		);
-		CHECK(
-			(destinationToSource.Rotate(sourceToDestination.Rotate(sampleDirection)) - sampleDirection)
-				.Magnitude() < 0.001f
-		);
+	if (renderContent) {
+		contentWall(destination, destinationContent);
+		// The arrived player's prediction falls without a floor under it, and
+		// the eye would fall away from the wall.
+		scene::PartDesc floor;
+		floor.Frame.Position = {20, -1, 0};
+		floor.Size = {200, 2, 200};
+		floor.Simulated = false;
+		REQUIRE(destination.SetParent(scene::MakePart(destination, floor), scene::WorkspaceOf(destination)));
 	}
-	if (returnSeam) {
-		// The source observation remains live only while the successor has a
-		// linked return seam. Keep it outside the camera's prewarm radius so this
-		// content test retains the source without adding another eye request.
-		scene::PartDesc paneDesc;
-		paneDesc.Frame = core::CFrame({1000, 3, -5});
-		paneDesc.Size = {40, 40, .4f};
-		const auto pane = scene::MakePart(destination, paneDesc);
-		paneDesc.Frame = core::CFrame({1100, 3, -5});
-		const auto exit = scene::MakePart(destination, paneDesc);
-		REQUIRE(destination.SetParent(pane, scene::WorkspaceOf(destination)));
-		REQUIRE(destination.SetParent(exit, scene::WorkspaceOf(destination)));
-		const auto portal = destination.CreateInstance(ecs::Classes::Find(core::Name("Portal")), "Return");
-		REQUIRE(destination.SetParent(portal, pane));
-		destination.Set(portal, scene::Portal{exit, core::Name("source")});
-	}
+	// The arrival eye may look back through the far mouth.
+	if (outcome == 0) WormholeTo(destination, {0, 3, -30}, {0, 3, -5}, "source");
+	// The source observation remains live only while the successor has a
+	// mouth back to it. Keep it outside the camera's request reach so this
+	// content test retains the source without adding another eye request.
+	if (returnSeam) WormholeTo(destination, {1000, 3, -5}, {1100, 3, -5}, "source");
 	bool destinationContentRequestedBeforeAdoption = false;
 	const auto contentRequest =
 		[&](ContentPublication &published, replication::ClientId peer, std::span<const std::byte> bytes) {
@@ -363,43 +334,6 @@ static void RunPortalSuccessor(int outcome) {
 		REQUIRE(stream.Receive(bytes) == world::PresentationStreamReceive::Accepted);
 		for (auto &frame : stream.Take()) {
 			if (frame.Kind == world::PresentationStreamKind::Message) {
-				if (frame.Message.To.Channel == "portal-topology-requests") {
-					world::PresentationStreamFrame reply;
-					reply.Message.From = frame.Message.To;
-					reply.Message.To = frame.Message.From;
-					reply.Message.Sequence = ++topologySequence;
-					reply.Message.Correlation = frame.Message.Correlation;
-					std::string failure;
-					scene::CameraPortalTopology topology{frame.Message.To.World, topologySequence, {}};
-					ecs::Store *owner = nullptr;
-					if (frame.Message.To.World == "source") {
-						owner = &source;
-					} else if (frame.Message.To.World == offer.Claim.Destination) {
-						owner = &destination;
-					}
-					if (owner != nullptr) {
-						std::vector<scene::PortalSeam> seams;
-						scene::GatherPortalSeams(*owner, seams);
-						for (const auto &seam : seams) {
-							if (!seam.Crosses) continue;
-							scene::CameraPortalMouth mouth;
-							REQUIRE(
-								scene::CopyCameraPortalMouth(
-									owner->GetFullName(seam.Camera), seam, mouth, failure
-								)
-							);
-							topology.Mouths.push_back(std::move(mouth));
-						}
-					}
-					std::sort(
-						topology.Mouths.begin(),
-						topology.Mouths.end(),
-						[](const auto &left, const auto &right) { return left.Name < right.Name; }
-					);
-					REQUIRE(scene::EncodeCameraPortalTopology(topology, reply.Message.Payload, failure));
-					REQUIRE(stream.Queue(reply) == world::PresentationStatus::Ok);
-					continue;
-				}
 				REQUIRE(
 					std::find(
 						producerRoutes.Endpoints.begin(), producerRoutes.Endpoints.end(), frame.Message.To
@@ -442,7 +376,7 @@ static void RunPortalSuccessor(int outcome) {
 				world::PresentationStreamFrame reply;
 				reply.Message.From = frame.Message.To;
 				reply.Message.To = frame.Message.From;
-				reply.Message.Sequence = ++topologySequence;
+				reply.Message.Sequence = ++replySequence;
 				reply.Message.Correlation = frame.Message.Correlation;
 				REQUIRE(render::EncodePortalImageReply(image, reply.Message.Payload, failure));
 				REQUIRE(stream.Queue(reply) == world::PresentationStatus::Ok);
@@ -456,7 +390,6 @@ static void RunPortalSuccessor(int outcome) {
 				CHECK(endpoint.Generation != 0);
 				CHECK(
 					(endpoint.Channel == "portal-image-replies" ||
-					 endpoint.Channel == "portal-topology-replies" ||
 					 endpoint.Channel.starts_with("portal-image-replies/"))
 				);
 			}
@@ -807,12 +740,6 @@ end)
 			(outcome != 0 || requestedEye || tick > 1000))
 			offered = from.SendTo(*sourcePeer, game::EncodePortalSession(offer), now);
 		if (offered && !offerSentAt) offerSentAt = now;
-		if (outcome == 0 && requestedImage && !requestedEye && !proceeded) {
-			walked = std::min(walked + .1f, 40.f);
-			auto frame = startingRoot;
-			frame.Position.Z -= walked;
-			source.Set(root, scene::Transform{frame});
-		}
 		from.Publish(source, ++tick, now);
 		// Keep authentication and presentation discovery live while withholding
 		// the first successor snapshot. The replacement attempt may then join.
@@ -850,8 +777,13 @@ end)
 	if (observeContent) {
 		CHECK(lateContentAuthored);
 		CHECK(sourceManifestWaited);
-		// Delayed admission does not request the source bundle.
-		CHECK(sourceContent.BundleRequests == (delayedDestination ? 0 : 1));
+		// Without a mouth back, the client drops the source one display frame after
+		// the adoption frame. The late wall can still arrive and ask for its bundle
+		// inside those two frames, so a delayed admission asks at most once.
+		if (delayedDestination)
+			CHECK(sourceContent.BundleRequests <= 1);
+		else
+			CHECK(sourceContent.BundleRequests == 1);
 		if (renderContent) {
 			CHECK(destinationContentRequestedBeforeAdoption);
 			CHECK(destinationContent.BundleRequests == (lateLocalDemand ? 2 : 1));
@@ -868,12 +800,14 @@ end)
 			}
 			const auto &finalFrame = observations.Latest->Metadata;
 
-			CHECK(
-				finalFrame.at(meshContent ? "delivered_meshes" : "delivered_textures") ==
-				(refuseSourceContent || delayedDestination ? 1
-				 : lateLocalDemand						   ? 3
-														   : 2)
-			);
+			// Counts every delivery so far, dropped worlds included.
+			const auto delivered =
+				finalFrame.at(meshContent ? "delivered_meshes" : "delivered_textures").get<size_t>();
+			if (delayedDestination) {
+				CHECK(delivered >= 1);
+				CHECK(delivered <= 1 + sourceContent.BundleRequests);
+			} else
+				CHECK(delivered == (refuseSourceContent ? 1 : lateLocalDemand ? 3 : 2));
 			CHECK(finalFrame.at("pending_content") == 0);
 			if (retireSource) {
 				CHECK(sourceClosed);
@@ -941,7 +875,7 @@ end)
 	CHECK(destinationConsumers.Revision != 0);
 	CHECK(destinationConsumers.Endpoints.empty() == !portalConsumersExpected);
 	CHECK(destinationConsumers.Session == sourceConsumers.Session);
-	CHECK(requestedImage == (outcome == 0));
+	CHECK_FALSE(requestedImage);
 	CHECK(requestedEye == (outcome == 0));
 	CHECK(refusalSeen == retryRefusal);
 	CHECK(destinationRefusalSeen == (outcome == 2 || outcome == 3));

@@ -46,13 +46,8 @@ namespace ownership_test {
 		engine::scene::RegisterSceneComponents();
 	}
 
-	// **Named rather than a bare `PartDesc{}`, because ownership is only ever
-	// about a body the world may move.** A default `PartDesc` has been static
-	// since v0.18, and `SetNetworkOwner` refuses a static part on purpose -
-	// there is nothing to simulate, so there is nothing to hand out. Every case
-	// below that hands a part to a player wants a simulated one, and saying so
-	// once keeps the refusal a thing this file tests rather than a thing it
-	// trips over.
+	// A simulated part. A default `PartDesc` is static, and `SetNetworkOwner`
+	// refuses a static part on purpose: there is nothing to simulate.
 	engine::scene::PartDesc Dynamic() {
 		engine::scene::PartDesc desc;
 		desc.Simulated = true;
@@ -60,172 +55,95 @@ namespace ownership_test {
 	}
 }
 
-TEST_CASE("an unassigned body is the server's", "[scene][ownership]") {
-	ownership_test::Ready();
-
-	Store store("ownership.default");
-	InstallServices(store);
-
-	const Entity part = MakePart(store, ownership_test::Dynamic());
-
-	// **Both halves, because they are two claims.** The component is absent -
-	// which is what keeps ownership free for a game that never uses it - and
-	// the accessor reads that absence as the server rather than as an error.
-	CHECK_FALSE(store.Has<NetworkOwner>(part));
-	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
-}
-
-TEST_CASE("a body handed to a player names that player", "[scene][ownership]") {
+TEST_CASE(
+	"a moving body is the server's until handed to a player, and handing back clears it", "[scene][ownership]"
+) {
 	ownership_test::Ready();
 
 	Store store("ownership.assign");
 	InstallServices(store);
-
 	const Entity part = MakePart(store, ownership_test::Dynamic());
 	const Entity player = AddPlayer(store, "Ada");
 	REQUIRE(player != NULL_ENTITY);
 
-	REQUIRE(SetNetworkOwner(store, part, player));
-	CHECK(NetworkOwnerOf(store, part) == player);
-}
-
-TEST_CASE("a null owner gives the body back rather than storing a hole", "[scene][ownership]") {
-	ownership_test::Ready();
-
-	Store store("ownership.release");
-	InstallServices(store);
-
-	const Entity part = MakePart(store, ownership_test::Dynamic());
-	const Entity player = AddPlayer(store, "Ada");
-	REQUIRE(SetNetworkOwner(store, part, player));
-
-	REQUIRE(SetNetworkOwner(store, part, NULL_ENTITY));
-
-	// The component is gone, not set to a null entity. Absent and "owned by
-	// nobody" being one state is what stops a query having to check both.
+	// Absent is the server, which keeps ownership free for a game that never
+	// uses it.
 	CHECK_FALSE(store.Has<NetworkOwner>(part));
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
-}
 
-TEST_CASE("an anchored part is the server's and cannot be handed over", "[scene][ownership]") {
-	// **Ownership is about physics, so a part with no physics has nothing to
-	// hand over.** Anchoring removes the `RigidBody` - anchored decides
-	// presence rather than setting a flag - and an owner of a body that does
-	// not exist is a field that reads as live and moves nothing.
-	ownership_test::Ready();
-
-	Store store("ownership.anchored");
-	InstallServices(store);
-
-	PartDesc anchored;
-	anchored.Simulated = false;
-	const Entity fixed = MakePart(store, anchored);
-	REQUIRE_FALSE(store.Has<engine::scene::Simulated>(fixed));
-
-	// It keeps its body all the same, which is the v0.15 correction: what a
-	// part weighs is not the world's decision about whether it may move it.
-	REQUIRE(store.Get<engine::scene::RigidBody>(fixed) != nullptr);
-
-	const Entity player = AddPlayer(store, "Ada");
-
-	CHECK_FALSE(SetNetworkOwner(store, fixed, player));
-	CHECK(NetworkOwnerOf(store, fixed) == NULL_ENTITY);
-
-	// Giving it back is still legal, because that is always a legal thing to
-	// ask for - a script that anchored a part and then tidied up should not be
-	// told off for the order it did them in.
-	CHECK(SetNetworkOwner(store, fixed, NULL_ENTITY));
-}
-
-TEST_CASE("anchoring an owned body returns it to the server", "[scene][ownership]") {
-	// The other end of the same sentence. A script that anchors a part it
-	// handed out does not have to remember to take it back - and leaving the
-	// row on would keep a client authorised to write the transform of something
-	// the world has just declared immovable.
-	ownership_test::Ready();
-
-	Store store("ownership.reanchored");
-	InstallServices(store);
-
-	PartDesc desc;
-	desc.Simulated = true;
-	const Entity part = MakePart(store, desc);
-	const Entity player = AddPlayer(store, "Ada");
 	REQUIRE(SetNetworkOwner(store, part, player));
+	CHECK(NetworkOwnerOf(store, part) == player);
 
-	// Anchoring, as the property does it: the tag goes, the velocity goes, and
-	// the body stays.
-	store.Remove<engine::scene::Simulated>(part);
-	store.Remove<engine::scene::Motion>(part);
-
-	ReclaimAbandonedOwnership(store);
+	// A null owner removes the component rather than storing a hole, so absent
+	// and "owned by nobody" are one state a query need not check twice.
+	REQUIRE(SetNetworkOwner(store, part, NULL_ENTITY));
+	CHECK_FALSE(store.Has<NetworkOwner>(part));
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
-}
 
-TEST_CASE("a non-player is refused and writes nothing", "[scene][ownership]") {
-	ownership_test::Ready();
-
-	Store store("ownership.refuse");
-	InstallServices(store);
-
-	const Entity part = MakePart(store, ownership_test::Dynamic());
+	// Something that is not a player is refused and nothing is written: the
+	// reclaim only fires for an owner that was alive, so this one would never
+	// be cleared.
 	const Entity other = MakePart(store, ownership_test::Dynamic());
-
-	// **Refused rather than stored, because the reclaim below cannot save it.**
-	// That only fires for an owner that was alive and stopped being; a body
-	// handed to something that was never a player would carry an owner nothing
-	// could resolve for the rest of the session.
 	CHECK_FALSE(SetNetworkOwner(store, part, other));
 	CHECK_FALSE(store.Has<NetworkOwner>(part));
 }
 
-TEST_CASE("a body comes back to the server when its owner leaves", "[scene][ownership]") {
+TEST_CASE(
+	"an anchored part cannot be handed over, and anchoring takes an owned one back", "[scene][ownership]"
+) {
+	// Ownership is about who simulates a body, so a part the world will not
+	// move has nothing to hand over.
 	ownership_test::Ready();
 
-	Store store("ownership.reclaim");
+	Store store("ownership.anchored");
 	InstallServices(store);
-
-	const Entity part = MakePart(store, ownership_test::Dynamic());
 	const Entity player = AddPlayer(store, "Ada");
+
+	const Entity fixed = MakePart(store, PartDesc{});
+	REQUIRE_FALSE(store.Has<engine::scene::Simulated>(fixed));
+	REQUIRE(store.Get<engine::scene::RigidBody>(fixed) != nullptr);
+	CHECK_FALSE(SetNetworkOwner(store, fixed, player));
+	CHECK(NetworkOwnerOf(store, fixed) == NULL_ENTITY);
+	// Giving it back is always legal, whatever order a script tidied up in.
+	CHECK(SetNetworkOwner(store, fixed, NULL_ENTITY));
+
+	// Anchoring an owned body, as the property does it: leaving the owner on
+	// would keep a client authorised to write the transform of something the
+	// world has just declared immovable.
+	const Entity part = MakePart(store, ownership_test::Dynamic());
 	REQUIRE(SetNetworkOwner(store, part, player));
-
-	// Nothing to reclaim while the player is here - which is the half that
-	// says the walk is looking at liveness rather than at anything else.
+	store.Remove<engine::scene::Simulated>(part);
+	store.Remove<engine::scene::Motion>(part);
 	ReclaimAbandonedOwnership(store);
-	CHECK(NetworkOwnerOf(store, part) == player);
-
-	store.DestroyInstance(player);
-	REQUIRE_FALSE(store.Alive(player));
-
-	// **The row survives the disconnect and is cleared by the system**, not by
-	// the destroy. A player leaving is not told what it owned, so the sweep is
-	// what closes it, and the ordering here is exactly the ordering a tick has:
-	// the owner goes, and the next `PreSimulation` reclaims.
-	CHECK(store.Has<NetworkOwner>(part));
-	ReclaimAbandonedOwnership(store);
-
-	CHECK_FALSE(store.Has<NetworkOwner>(part));
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
 }
 
-TEST_CASE("the reclaim runs before anything simulates", "[scene][ownership]") {
+TEST_CASE(
+	"a body comes back to the server when its owner leaves, before anything simulates", "[scene][ownership]"
+) {
 	ownership_test::Ready();
 
 	engine::ecs::Scheduler scheduler;
 	engine::scene::RegisterOwnershipSystem(scheduler);
 
-	Store store("ownership.scheduled");
+	Store store("ownership.reclaim");
 	InstallServices(store);
-
 	const Entity part = MakePart(store, ownership_test::Dynamic());
 	const Entity player = AddPlayer(store, "Ada");
 	REQUIRE(SetNetworkOwner(store, part, player));
 
-	store.DestroyInstance(player);
+	// Nothing to reclaim while the player is here: the walk looks at liveness.
+	ReclaimAbandonedOwnership(store);
+	CHECK(NetworkOwnerOf(store, part) == player);
 
-	// Through the scheduler rather than by calling the body, because the phase
-	// is the claim: a body reclaimed in `PostSimulation` would have been
-	// simulated once by nobody first.
+	// A player leaving is not told what it owned, so the row survives the
+	// destroy and the next `PreSimulation` clears it. Run through the
+	// scheduler, because the phase is the claim: reclaimed in
+	// `PostSimulation`, the body would have been simulated once by nobody.
+	store.DestroyInstance(player);
+	REQUIRE_FALSE(store.Alive(player));
+	CHECK(store.Has<NetworkOwner>(part));
 	scheduler.RunPhases(store, engine::ecs::Phase::PreSimulation, engine::ecs::Phase::PreSimulation);
+	CHECK_FALSE(store.Has<NetworkOwner>(part));
 	CHECK(NetworkOwnerOf(store, part) == NULL_ENTITY);
 }

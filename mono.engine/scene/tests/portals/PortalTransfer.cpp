@@ -10,7 +10,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -21,68 +21,11 @@
 #include <limits>
 
 TEST_SUITE_ID("engine.scene.portaltransfer")
-TEST_DEPENDS("engine.scene.surfacecameras")
 
 using namespace engine::scene;
 using Catch::Approx;
 using engine::core::CFrame;
 using engine::core::Vector3;
-
-TEST_CASE(
-	"portal sweep selects the nearest local or foreign seam and keeps the full remainder",
-	"[scene][portal-transfer]"
-) {
-	std::array<PortalSeam, 2> seams;
-	for (auto &seam : seams) {
-		seam.Normal = {0, 0, 1};
-		seam.First = {3, 0, 0};
-		seam.Second = {0, 4, 0};
-		seam.Destination = CFrame::LookAt({20, 5, 10}, {21, 5, 10});
-		seam.Scale = 2;
-	}
-	seams[0].Centre = {0, 0, -5};
-	seams[1].Crosses = true;
-	seams[1].DestinationWorld = engine::core::Name("destination");
-	PortalHop hop;
-	size_t index = 99;
-	REQUIRE(NearestPortalCrossing(seams, {1, 2, 10}, {1, 2, -10}, true, hop, index));
-	REQUIRE(index == 1);
-	REQUIRE(hop.Share == Approx(0.5f));
-	const Vector3 hit{1, 2, 0};
-	const Vector3 end{1, 2, -10};
-	REQUIRE(
-		(hop.Through.Point(hit) + hop.Through.Carry(end - hit) - hop.Through.Point(end)).Magnitude() < 1e-5f
-	);
-	REQUIRE(hop.Through.Carry({0, 0, -10}).Magnitude() == Approx(20));
-	REQUIRE(hop.Through.Rotate({0, 0, -10}).Magnitude() == Approx(10));
-	REQUIRE(NearestPortalCrossing(seams, {1, 2, 10}, {1, 2, -10}, false, hop, index));
-	REQUIRE(index == 0);
-	REQUIRE(hop.Share == Approx(0.75f));
-}
-
-TEST_CASE(
-	"portal sweep refuses a rim miss backward one-way and malformed segment", "[scene][portal-transfer]"
-) {
-	PortalSeam seam;
-	seam.Normal = {0, 0, 1};
-	seam.First = {1, 0, 0};
-	seam.Second = {0, 1, 0};
-	seam.Bidirectional = false;
-	PortalHop hop;
-	hop.Share = 0.123f;
-	size_t index = 55;
-	const auto test = [&](Vector3 from, Vector3 to) {
-		REQUIRE_FALSE(NearestPortalCrossing(std::span(&seam, 1), from, to, true, hop, index));
-		REQUIRE(index == 55);
-		REQUIRE(hop.Share == Approx(0.123f));
-	};
-	test({2, 0, 1}, {2, 0, -1});
-	test({0, 0, -1}, {0, 0, 1});
-	test({0, 0, 1}, {0, 0, 1});
-	test({std::numeric_limits<float>::quiet_NaN(), 0, 1}, {0, 0, -1});
-	seam.First = {};
-	test({0, 0, 1}, {0, 0, -1});
-}
 
 TEST_CASE(
 	"portal body copy preserves the actual renamed rig and maps pose and both velocities",
@@ -113,7 +56,7 @@ TEST_CASE(
 	PortalBodyCopy decoded;
 	REQUIRE(ReadPortalBody(reader, decoded));
 	REQUIRE(reader.AtEnd());
-	const SeamTransform through{CFrame::LookAt({20, 30, 40}, {21, 30, 40}), {}, 2};
+	const PortalTransform through{CFrame::LookAt({20, 30, 40}, {21, 30, 40}), {}, 2};
 	REQUIRE(MapPortalBody(decoded, through, failure));
 	PortalBodyArrival arrived;
 	const bool admitted = AdmitPortalBody(destination, decoded, arrived, failure);
@@ -123,8 +66,10 @@ TEST_CASE(
 	REQUIRE(destination.InstanceNameOf(arrived.Humanoid).Text() == "custom steering");
 	REQUIRE(destination.Get<Humanoid>(arrived.Humanoid)->Health == 37);
 	REQUIRE(destination.Get<Humanoid>(arrived.Humanoid)->RootPart == arrived.Root);
-	REQUIRE(destination.Get<Character>(arrived.Character)->Owner == arrived.Player);
-	REQUIRE(destination.Get<PlayerCharacter>(arrived.Player)->Model == arrived.Character);
+	REQUIRE(PlayerOf(destination, arrived.Character) == arrived.Player);
+	REQUIRE(CharacterOf(destination, arrived.Player) == arrived.Character);
+	// The destination's possession granted a fresh lease; none crossed.
+	REQUIRE(DriverOf(destination, arrived.Humanoid) == DriverKind::Player);
 	REQUIRE(NetworkOwnerOf(destination, arrived.Root) == arrived.Player);
 	REQUIRE(
 		(destination.Get<Transform>(arrived.Root)->Frame.Position - through.Place(before).Position)
@@ -256,7 +201,7 @@ TEST_CASE(
 	REQUIRE(captured);
 	REQUIRE(body.Kind == PortalBodyKind::Object);
 	REQUIRE(body.Player.empty());
-	const SeamTransform seam{CFrame::LookAt({20, 30, 40}, {21, 30, 40}), {}, 2};
+	const PortalTransform seam{CFrame::LookAt({20, 30, 40}, {21, 30, 40}), {}, 2};
 	REQUIRE(MapPortalBody(body, seam, failure));
 	engine::core::ByteWriter writer;
 	REQUIRE(WritePortalBody(writer, body));
@@ -366,19 +311,12 @@ TEST_CASE(
 	const auto player = AddPlayer(source, "animated");
 	const auto character = LoadCharacter(source, player);
 	const auto rig = *source.Get<Character>(character);
-	source.Set(rig.Root, Skeleton{engine::core::Name("transfer.rig"), 1, {}});
-	const auto bone = source.CreateInstance(BoneClass(), "joint");
-	source.SetParent(bone, rig.Root);
-	Bone joint;
-	joint.Rest.Position = {0, 1, 0};
-	joint.Transform.Position = {0, 2, 0};
-	joint.InverseBind.Position = {0, -1, 0};
-	source.Set(bone, joint);
-	const auto animator = source.CreateInstance(AnimatorClass(), "animator");
-	source.SetParent(animator, rig.Humanoid);
-	Animator controller;
-	controller.Rig = rig.Root;
-	source.Set(animator, controller);
+	// The character's own R6 skeleton and animator, under a rig name of its own.
+	Skeleton renamed = *source.Get<Skeleton>(rig.Root);
+	renamed.Rig = engine::core::Name("transfer.rig");
+	source.Set(rig.Root, renamed);
+	const auto animator = AnimatorFor(source, rig.Root);
+	REQUIRE(animator != engine::ecs::NULL_ENTITY);
 	const auto clip =
 		source.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Animation")), "shared clip");
 	const auto buffer = source.CreateInstance(
@@ -516,7 +454,7 @@ TEST_CASE("portal body carries authored attachment frames", "[scene][portal-tran
 	const bool captured = CapturePortalBody(source, player, body, failure);
 	INFO(failure);
 	REQUIRE(captured);
-	const SeamTransform through{CFrame({10, 20, 30}), {}, 2};
+	const PortalTransform through{CFrame({10, 20, 30}), {}, 2};
 	REQUIRE(MapPortalBody(body, through, failure));
 	PortalBodyArrival arrival;
 	REQUIRE(AdmitPortalBody(destination, body, arrival, failure));
@@ -529,4 +467,28 @@ TEST_CASE("portal body carries authored attachment frames", "[scene][portal-tran
 		destination.Get<Attachment>(copied)->WorldFrame.Position ==
 		(destination.Get<Transform>(arrival.Root)->Frame * CFrame({2, 4, 6})).Position
 	);
+}
+
+TEST_CASE("a portal body arrives with health inside its ceiling", "[scene][portal-transfer]") {
+	RegisterSceneClasses();
+	engine::ecs::Store source("source"), destination("destination");
+	InstallServices(source);
+	InstallServices(destination);
+	const auto player = AddPlayer(source, "overfull", false, 7);
+	const Character rig = *source.Get<Character>(LoadCharacter(source, player));
+	source.GetMutable<Humanoid>(rig.Humanoid)->Health = 500;
+	PortalBodyCopy body;
+	std::string failure;
+	REQUIRE(CapturePortalBody(source, player, body, failure));
+	engine::core::ByteWriter writer;
+	REQUIRE(WritePortalBody(writer, body));
+	engine::core::ByteReader reader(writer.Bytes());
+	PortalBodyCopy decoded;
+	REQUIRE(ReadPortalBody(reader, decoded));
+	REQUIRE(MapPortalBody(decoded, PortalTransform{}, failure));
+	PortalBodyArrival arrived;
+	const bool admitted = AdmitPortalBody(destination, decoded, arrived, failure);
+	INFO(failure);
+	REQUIRE(admitted);
+	CHECK(destination.Get<Humanoid>(arrived.Humanoid)->Health == 100);
 }

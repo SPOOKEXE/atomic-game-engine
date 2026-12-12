@@ -1,5 +1,6 @@
 #include "PairSort.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -95,7 +96,6 @@ namespace engine::physics {
 			const spatial::HashGrid &dynamicIndex,
 			const spatial::DynamicBvh &dynamicTree,
 			bool dynamicTreeActive,
-			const spatial::HashGrid &staticIndex,
 			size_t begin,
 			size_t end,
 			std::span<uint64_t> candidates,
@@ -152,9 +152,12 @@ namespace engine::physics {
 					}
 				}
 
-				const spatial::QueryResult anchored =
-					budget ? spatial::OverlapBox(staticIndex, box, a.Mask, candidates, *budget)
-						   : spatial::OverlapBox(staticIndex, box, a.Mask, candidates);
+				const spatial::QueryResult anchored = QueryStatic(
+					world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
+									  : spatial::OverlapBox(grid, box, a.Mask, into);
+					}
+				);
 				if (anchored.BudgetExhausted) return Collection::Aborted;
 				if (anchored.Overflowed) {
 					output.clear();
@@ -182,10 +185,14 @@ namespace engine::physics {
 	}
 
 	void BroadPhase(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Broadphase, 0);
+		BroadPhase(store, PrimaryScope(store));
+	}
+
+	void BroadPhase(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Broadphase, 0);
 		ENGINE_PROFILE_CAT("physics.broadphase", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
@@ -207,9 +214,8 @@ namespace engine::physics {
 		const spatial::HashGrid &dynamicIndex = PipelineInternals::DynamicIndex(*world);
 		const spatial::DynamicBvh &dynamicTree = PipelineInternals::DynamicTree(*world);
 		const bool dynamicTreeActive = PipelineInternals::DynamicTreeActive(*world);
-		const spatial::HashGrid &staticIndex = PipelineInternals::StaticIndex(*world);
 		const float deltaSeconds = PhysicsStepSeconds(store);
-		const PhysicsWorkBudget *window = PhysicsWorkBudgetOf(store);
+		const PhysicsWorkBudget *window = scope.Budget;
 
 		// Sized to the widest possible answer, which is every proxy in one
 		// index, so no query can overflow and no query has to be retried. One
@@ -240,11 +246,11 @@ namespace engine::physics {
 					}
 					return true;
 				};
-				if (PhysicsWorkActive(store)) {
-					auto budget = PhysicsTraversalBudget(store);
+				if (PhysicsWorkActive(scope)) {
+					auto budget = PhysicsTraversalBudget(scope);
 					const size_t initial = budget.Remaining;
 					dynamicTree.ForEachOverlappingPair(visitPair, budget);
-					FinishPhysicsTraversal(store, PhysicsWorkStage::Broadphase, budget, initial);
+					FinishPhysicsTraversal(scope, PhysicsWorkStage::Broadphase, budget, initial);
 				} else
 					dynamicTree.ForEachOverlappingPair(visitPair);
 			}
@@ -259,8 +265,8 @@ namespace engine::physics {
 			batches.resize(batchCount);
 			overflowed.assign(batchCount, 0);
 
-			const bool limited = PhysicsWorkActive(store);
-			const auto *workStatus = PhysicsWorkBudgetOf(store);
+			const bool limited = PhysicsWorkActive(scope);
+			const auto *workStatus = scope.Budget;
 			const size_t available =
 				limited ? static_cast<size_t>(workStatus->Limits.WorkPerTick - workStatus->Used) : 0;
 			std::atomic<size_t> reservoir{available / BROADPHASE_BATCH_SIZE * BROADPHASE_BATCH_SIZE};
@@ -301,7 +307,6 @@ namespace engine::physics {
 							dynamicIndex,
 							dynamicTree,
 							dynamicTreeActive,
-							staticIndex,
 							begin,
 							end,
 							localCandidates,
@@ -318,11 +323,11 @@ namespace engine::physics {
 			if (std::find(overflowed.begin(), overflowed.end(), static_cast<uint8_t>(Collection::Aborted)) !=
 				overflowed.end()) {
 				ChargePhysicsWork(
-					store,
+					scope,
 					PhysicsWorkStage::Broadphase,
 					leasedInitial - reservoir.load(std::memory_order_relaxed)
 				);
-				FailPhysicsWork(store, PhysicsWorkStage::Broadphase);
+				FailPhysicsWork(scope, PhysicsWorkStage::Broadphase);
 			}
 
 			// A dense or deliberately adversarial patch may exceed the stack
@@ -345,7 +350,6 @@ namespace engine::physics {
 					dynamicIndex,
 					dynamicTree,
 					dynamicTreeActive,
-					staticIndex,
 					begin,
 					end,
 					candidates,
@@ -356,16 +360,16 @@ namespace engine::physics {
 				);
 				if (collected == Collection::Aborted) {
 					ChargePhysicsWork(
-						store,
+						scope,
 						PhysicsWorkStage::Broadphase,
 						leasedInitial - reservoir.load(std::memory_order_relaxed)
 					);
-					FailPhysicsWork(store, PhysicsWorkStage::Broadphase);
+					FailPhysicsWork(scope, PhysicsWorkStage::Broadphase);
 				}
 			}
 
 			ChargePhysicsWork(
-				store, PhysicsWorkStage::Broadphase, leasedInitial - reservoir.load(std::memory_order_relaxed)
+				scope, PhysicsWorkStage::Broadphase, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
 			size_t pairCount = sourced.size();
 			for (const std::vector<SourcedPair> &batch : batches) {

@@ -2,6 +2,7 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/imagegraph/Content.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
@@ -11,7 +12,9 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 
+#include <array>
 #include <client/ContentDemand.hpp>
+#include <cstddef>
 #include <unordered_set>
 
 namespace client {
@@ -55,6 +58,23 @@ namespace client {
 				out.push_back(name);
 			}
 		}
+
+		// Tells a row that names exactly what the previous row of the same walk
+		// named. Rows of one table mostly share their names, and wanting a name
+		// again adds nothing, so a repeat skips its lookups.
+		template <size_t N> class RepeatFilter {
+		  public:
+			bool Repeat(const std::array<engine::core::Name, N> &names) {
+				if (Any && names == Last) return true;
+				Any = true;
+				Last = names;
+				return false;
+			}
+
+		  private:
+			bool Any = false;
+			std::array<engine::core::Name, N> Last{};
+		};
 	}
 
 	uint64_t WantedContentRevision(engine::ecs::Store &store) {
@@ -95,12 +115,26 @@ namespace client {
 		store.Each<const engine::scene::ImageGraph>(
 			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
 				Want(out, seen, graph.Graph);
+				// A script graph that reads another instance's output demands that
+				// output like an image slot would, so the producer is evaluated.
+				if (graph.Document.empty() ||
+					graph.Document.find("imagegraph-instance://") == std::string::npos)
+					return;
+				engine::imagegraph::Document document;
+				engine::imagegraph::Diagnostic diagnostic;
+				if (!engine::imagegraph::Read(graph.Document, document, diagnostic)) return;
+				for (const auto &node : document.Nodes)
+					if (const auto *source = std::get_if<engine::imagegraph::Source>(&node.Value))
+						if (engine::imagegraph::IsInstanceSource(source->Path))
+							Want(out, seen, engine::core::Name(source->Path));
 			}
 		);
 
 		const auto *meshes = store.Resource<engine::scene::MeshCatalogue>();
+		RepeatFilter<1> visuals;
 		store.Each<const engine::scene::Visual>(
-			[&out, &seen, meshes](engine::ecs::Entity, const engine::scene::Visual &visual) {
+			[&out, &seen, &visuals, meshes](engine::ecs::Entity, const engine::scene::Visual &visual) {
+				if (visuals.Repeat({visual.Mesh})) return;
 				Want(out, seen, visual.Mesh);
 				if (meshes)
 					for (const auto texture : meshes->Sheets(visual.Mesh))
@@ -108,8 +142,10 @@ namespace client {
 			}
 		);
 
+		RepeatFilter<2> materials;
 		store.Each<const engine::scene::MaterialRef>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
+			[&out, &seen, &materials](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
+				if (materials.Repeat({material.Asset, material.Shader})) return;
 				Want(out, seen, material.Asset);
 				if (material.Shader.Text().ends_with(".ashader")) Want(out, seen, material.Shader);
 			}
@@ -125,12 +161,28 @@ namespace client {
 			}
 		);
 
+		RepeatFilter<10> appearances;
 		store.Each<const engine::scene::SurfaceAppearance>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::SurfaceAppearance &appearance) {
+			[&out,
+			 &seen,
+			 &appearances](engine::ecs::Entity, const engine::scene::SurfaceAppearance &appearance) {
 				// **Every map a part names, not just its colour.** A normal map
 				// nothing asked for is a texture that never arrives, and the
 				// G-buffer then samples the default for a material that has one
 				// - which looks like the map being wrong rather than missing.
+				if (appearances.Repeat(
+						{appearance.ColourMap,
+						 appearance.NormalMap,
+						 appearance.RoughnessMap,
+						 appearance.OcclusionMap,
+						 appearance.HeightMap,
+						 appearance.MetalnessMap,
+						 appearance.EmissiveMap,
+						 appearance.PackedPbrMap,
+						 appearance.MaterialTexture0,
+						 appearance.MaterialTexture1}
+					))
+					return;
 				Want(out, seen, appearance.ColourMap);
 				Want(out, seen, appearance.NormalMap);
 				Want(out, seen, appearance.RoughnessMap);

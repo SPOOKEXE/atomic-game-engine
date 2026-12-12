@@ -1,0 +1,44 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SkinContact, one workgroup per contactor: its deepest penetration into the
+// skinned surface, which sets the patch it influences.
+
+layout(local_size_x = 256) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+layout(set = 0, binding = 3, std430) readonly buffer Contactors {
+	vec4 rows[];
+} contactors;
+layout(set = 0, binding = 4, std430) readonly buffer Bricks {
+	float values[];
+} bricks;
+
+layout(set = 1, binding = 0, std430) writeonly buffer Depths {
+	vec4 rows[];
+} depths;
+
+#include "deform-contact.glsl"
+
+shared float deepest[256];
+
+void main() {
+	uint contactor = gl_WorkGroupID.x;
+	uint lane = gl_LocalInvocationID.x;
+	float best = 0.0;
+	for (uint vertex = lane; vertex < deform.Counts.x; vertex += 256u) {
+		vec3 gradient;
+		best = max(best, -ContactorDistance(contactor, deformed.rows[vertex * 3u].xyz, gradient));
+	}
+	deepest[lane] = best;
+	barrier();
+	for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+		if (lane < stride) deepest[lane] = max(deepest[lane], deepest[lane + stride]);
+		barrier();
+	}
+	if (lane == 0u) depths.rows[contactor] = vec4(deepest[0], 0.0, 0.0, 0.0);
+}

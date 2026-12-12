@@ -101,6 +101,7 @@ TEST_CASE("the default frame reports no warnings", "[graph][diagnostics]") {
 			<< " " << engine::graph::Describe(one.Kind) << " on '" << one.Node.Text() << "': " << one.Message
 		);
 		CHECK(one.Severity != DiagnosticSeverity::Warning);
+		CHECK(one.Kind != DiagnosticKind::SamplesOwnTarget);
 	}
 }
 
@@ -142,7 +143,7 @@ TEST_CASE("internal lens scratch does not hide unused final output", "[graph][di
 
 // --- fault 1 and 7: written and never read ---------------------------------------
 
-TEST_CASE("a resource nothing reads is reported", "[graph][diagnostics]") {
+TEST_CASE("a resource nothing reads is reported, and removing its pass silences it", "[graph][diagnostics]") {
 	Kinds();
 	RenderGraph graph;
 
@@ -166,61 +167,53 @@ TEST_CASE("a resource nothing reads is reported", "[graph][diagnostics]") {
 	// That is the whole point of the terminal exemption: `present`'s output
 	// leaves the graph.
 	CHECK_FALSE(Names(found, DiagnosticKind::DeadResource, "present"));
-}
 
-TEST_CASE("removing the dead pass silences it", "[graph][diagnostics]") {
-	Kinds();
-	RenderGraph graph;
-
-	const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
-	const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
-
-	Add(graph, "opaque", "opaque", {}, {colour});
-	Add(graph, "present", "present", {colour}, {window});
-
-	const std::vector<Diagnostic> found = Diagnose(graph);
-	CHECK(Count(found, DiagnosticKind::DeadResource) == 0);
-	CHECK(Count(found, DiagnosticKind::DeadNode) == 0);
+	RenderGraph fixed;
+	const ResourceId fixedColour = Declare(fixed, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
+	const ResourceId fixedWindow = Declare(fixed, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
+	Add(fixed, "opaque", "opaque", {}, {fixedColour});
+	Add(fixed, "present", "present", {fixedColour}, {fixedWindow});
+	const std::vector<Diagnostic> clean = Diagnose(fixed);
+	CHECK(Count(clean, DiagnosticKind::DeadResource) == 0);
+	CHECK(Count(clean, DiagnosticKind::DeadNode) == 0);
 }
 
 // --- fault 2: a clear whose every pixel is overwritten ----------------------------
 
-TEST_CASE("a write overwritten before any read is reported", "[graph][diagnostics]") {
+TEST_CASE(
+	"a write overwritten before any read is reported, and blending over it is not", "[graph][diagnostics]"
+) {
 	Kinds();
-	RenderGraph graph;
+	{
+		RenderGraph graph;
+		const ResourceId target = Declare(graph, "target", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
 
-	const ResourceId target = Declare(graph, "target", ResourceKind::Colour, ResourceFormat::RGBA16F);
-	const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
+		// Exactly the captured frame's opening: a clear, then a copy over the
+		// whole thing, and nothing read what the clear wrote.
+		Add(graph, "clear", "clear", {}, {target});
+		Add(graph, "fill", "opaque", {}, {target});
+		Add(graph, "present", "present", {target}, {window});
 
-	// Exactly the captured frame's opening: a clear, then a copy over the whole
-	// thing, and nothing read what the clear wrote.
-	Add(graph, "clear", "clear", {}, {target});
-	Add(graph, "fill", "opaque", {}, {target});
-	Add(graph, "present", "present", {target}, {window});
+		const std::vector<Diagnostic> found = Diagnose(graph);
+		CHECK(Names(found, DiagnosticKind::WastedWrite, "clear"));
+		CHECK_FALSE(Names(found, DiagnosticKind::WastedWrite, "fill"));
+	}
+	{
+		RenderGraph graph;
+		const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		const ResourceId depth = Declare(graph, "depth", ResourceKind::Depth, ResourceFormat::D24S8);
+		const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
 
-	const std::vector<Diagnostic> found = Diagnose(graph);
+		// **The case that makes the check usable.** `transparent` reads `colour`
+		// and writes it back, a refinement rather than a replacement; a check
+		// that only compared writers would report the whole standard frame.
+		Add(graph, "opaque", "opaque", {}, {colour, depth});
+		Add(graph, "transparent", "transparent", {colour, depth}, {colour});
+		Add(graph, "present", "present", {colour}, {window});
 
-	CHECK(Names(found, DiagnosticKind::WastedWrite, "clear"));
-	CHECK_FALSE(Names(found, DiagnosticKind::WastedWrite, "fill"));
-}
-
-TEST_CASE("a pass that blends over what it writes is not a wasted write", "[graph][diagnostics]") {
-	Kinds();
-	RenderGraph graph;
-
-	const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
-	const ResourceId depth = Declare(graph, "depth", ResourceKind::Depth, ResourceFormat::D24S8);
-	const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
-
-	// **The case that makes the check usable.** `transparent` reads `colour` and
-	// writes it back, which is a refinement rather than a replacement - a
-	// version of this check that only compared writers would report the whole
-	// standard frame.
-	Add(graph, "opaque", "opaque", {}, {colour, depth});
-	Add(graph, "transparent", "transparent", {colour, depth}, {colour});
-	Add(graph, "present", "present", {colour}, {window});
-
-	CHECK(Count(Diagnose(graph), DiagnosticKind::WastedWrite) == 0);
+		CHECK(Count(Diagnose(graph), DiagnosticKind::WastedWrite) == 0);
+	}
 }
 
 // --- reading what nothing wrote ---------------------------------------------------
@@ -362,7 +355,7 @@ TEST_CASE("an alpha channel no reader takes is reported", "[graph][diagnostics]"
 
 // --- fault 11: the list and the frame disagree -------------------------------------
 
-TEST_CASE("a pass declared before what feeds it is reported", "[graph][diagnostics]") {
+TEST_CASE("a pass declared before what feeds it is reported by name", "[graph][diagnostics]") {
 	Kinds();
 	RenderGraph graph;
 
@@ -377,57 +370,46 @@ TEST_CASE("a pass declared before what feeds it is reported", "[graph][diagnosti
 	const std::vector<Diagnostic> found = Diagnose(graph);
 	REQUIRE(Names(found, DiagnosticKind::OutOfOrder, "opaque"));
 
-	// **This check was written believing `Compile` would sort it silently** -
-	// which is what Unreal and Unity do, and what the assertion below was meant
-	// to prove. It refuses instead, which is the better behaviour and is what
-	// this case now records.
+	// `Compile` refuses this rather than sorting it silently.
 	engine::graph::CompiledGraph compiled;
 	Name offender;
 	CHECK(graph.Compile(compiled, offender) == engine::graph::GraphStatus::ReadsBeforeWrite);
 
-	// So the value here is not finding something the compiler misses. It is
-	// saying **which pass to move**: the compiler answers with a resource name
-	// and stops, and a panel showing "ReadsBeforeWrite (shadow)" has told
-	// somebody there is a problem and nothing about where.
+	// So the value here is saying **which pass to move**: the compiler answers
+	// with a resource name and stops, which says nothing about where.
 	const auto ordered = std::find_if(found.begin(), found.end(), [](const Diagnostic &one) {
 		return one.Kind == DiagnosticKind::OutOfOrder;
 	});
 	REQUIRE(ordered != found.end());
 	CHECK(ordered->Node == Name("opaque"));
 	CHECK(ordered->Message.find("shadow") != std::string::npos);
-}
 
-TEST_CASE("declaring them the right way round silences it", "[graph][diagnostics]") {
-	Kinds();
-	RenderGraph graph;
+	// The right way round is silent.
+	{
+		RenderGraph fixed;
+		const ResourceId fixedShadow = Declare(fixed, "shadow", ResourceKind::Depth, ResourceFormat::D32F);
+		const ResourceId fixedColour =
+			Declare(fixed, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		const ResourceId fixedWindow =
+			Declare(fixed, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
+		Add(fixed, "shadow", "shadow", {}, {fixedShadow});
+		Add(fixed, "opaque", "opaque", {fixedShadow}, {fixedColour});
+		Add(fixed, "present", "present", {fixedColour}, {fixedWindow});
+		CHECK(Count(Diagnose(fixed), DiagnosticKind::OutOfOrder) == 0);
+	}
 
-	const ResourceId shadow = Declare(graph, "shadow", ResourceKind::Depth, ResourceFormat::D32F);
-	const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
-	const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
-
-	Add(graph, "shadow", "shadow", {}, {shadow});
-	Add(graph, "opaque", "opaque", {shadow}, {colour});
-	Add(graph, "present", "present", {colour}, {window});
-
-	CHECK(Count(Diagnose(graph), DiagnosticKind::OutOfOrder) == 0);
-}
-
-TEST_CASE("a pass that refines what it reads is in order with itself", "[graph][diagnostics]") {
-	Kinds();
-	RenderGraph graph;
-
-	const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
-	const ResourceId depth = Declare(graph, "depth", ResourceKind::Depth, ResourceFormat::D24S8);
-	const ResourceId window = Declare(graph, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
-
-	// `transparent` appears in both the reader and the writer list for `colour`.
-	// A version of this check that did not exempt that would report the standard
-	// frame, which is the shape every one of these checks has to survive.
-	Add(graph, "opaque", "opaque", {}, {colour, depth});
-	Add(graph, "transparent", "transparent", {colour, depth}, {colour});
-	Add(graph, "present", "present", {colour}, {window});
-
-	CHECK(Count(Diagnose(graph), DiagnosticKind::OutOfOrder) == 0);
+	// A pass in both the reader and writer list of one resource is in order
+	// with itself, or the standard frame's `transparent` would be reported.
+	{
+		RenderGraph refining;
+		const ResourceId refined = Declare(refining, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		const ResourceId depth = Declare(refining, "depth", ResourceKind::Depth, ResourceFormat::D24S8);
+		const ResourceId out = Declare(refining, "window", ResourceKind::Colour, ResourceFormat::RGB10A2);
+		Add(refining, "opaque", "opaque", {}, {refined, depth});
+		Add(refining, "transparent", "transparent", {refined, depth}, {refined});
+		Add(refining, "present", "present", {refined}, {out});
+		CHECK(Count(Diagnose(refining), DiagnosticKind::OutOfOrder) == 0);
+	}
 }
 
 // --- the rules about the report itself ----------------------------------------------
@@ -492,8 +474,9 @@ TEST_CASE("warnings come before hints and the order is stable", "[graph][diagnos
 
 TEST_CASE("every diagnostic names a node and says something", "[graph][diagnostics]") {
 	Kinds();
-	RenderGraph graph;
+	CHECK(Diagnose(RenderGraph{}).empty());
 
+	RenderGraph graph;
 	const ResourceId colour = Declare(graph, "colour", ResourceKind::Colour, ResourceFormat::RGBA16F);
 	const ResourceId ghost = Declare(graph, "ghost", ResourceKind::Texture, ResourceFormat::RGBA8);
 	const ResourceId spare = Declare(graph, "spare", ResourceKind::Colour, ResourceFormat::RGBA16F);
@@ -514,89 +497,42 @@ TEST_CASE("every diagnostic names a node and says something", "[graph][diagnosti
 	}
 }
 
-TEST_CASE("an empty graph is not a faulty graph", "[graph][diagnostics]") {
+TEST_CASE(
+	"a pass that samples its own target is reported, and blending onto it is not", "[graph][diagnostics]"
+) {
+	// **The hazard SDL documents.** Every target this engine writes is cycled,
+	// and cycling leaves it undefined until written again, so a fullscreen pass
+	// sampling what it draws into reads undefined memory that looks plausible
+	// most of the time.
 	Kinds();
-	const RenderGraph graph;
-	CHECK(Diagnose(graph).empty());
-}
+	{
+		RenderGraph graph;
+		const ResourceId scene = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
+		Add(graph, "opaque", "opaque", {}, {scene});
+		// `raster`'s first input slot is a texture, so this one samples.
+		Add(graph, "blur", "raster", {scene}, {scene});
 
-TEST_CASE("a pass that samples its own target is refused", "[graph][diagnostics]") {
-	// **The hazard SDL documents and nothing was checking.** Every target this
-	// engine writes is cycled, and SDL's rule is that cycling leaves the
-	// resource undefined until written again. A fullscreen pass wired to sample
-	// what it draws into reads undefined memory - which on most drivers looks
-	// like a plausible frame most of the time, and is the worst way for a bug to
-	// behave.
-	engine::graph::RegisterRenderNodeKinds();
-
-	RenderGraph graph;
-	const ResourceId scene = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
-
-	Node opaque;
-	opaque.Name = Name("opaque");
-	opaque.Kind = Name("opaque");
-	opaque.Writes = {scene};
-	graph.AddNode(opaque);
-
-	// `raster`'s first input slot is a texture, so this one samples.
-	Node blur;
-	blur.Name = Name("blur");
-	blur.Kind = Name("raster");
-	blur.Reads = {scene};
-	blur.Writes = {scene};
-	graph.AddNode(blur);
-
-	const std::vector<Diagnostic> found = Diagnose(graph);
-
-	bool reported = false;
-	for (const Diagnostic &one : found) {
-		if (one.Kind == DiagnosticKind::SamplesOwnTarget && one.Node == Name("blur")) {
-			reported = true;
-			CHECK(one.Resource == Name("colour"));
-			CHECK(one.Severity == DiagnosticSeverity::Warning);
+		bool reported = false;
+		for (const Diagnostic &one : Diagnose(graph)) {
+			if (one.Kind == DiagnosticKind::SamplesOwnTarget && one.Node == Name("blur")) {
+				reported = true;
+				CHECK(one.Resource == Name("colour"));
+				CHECK(one.Severity == DiagnosticSeverity::Warning);
+			}
 		}
+		CHECK(reported);
 	}
-	CHECK(reported);
-}
-
-TEST_CASE("blending onto your own attachment is not the same mistake", "[graph][diagnostics]") {
-	// **`transparent` reads and writes `colour` and is perfectly correct.** It
-	// blends onto the attachment inside one render pass, which the hardware does
-	// natively - no sampling, no cycling hazard. A check that fired on "reads
-	// and writes the same resource" would report the standard frame as broken,
-	// which is how a diagnostic teaches people to ignore it.
-	engine::graph::RegisterRenderNodeKinds();
-
-	RenderGraph graph;
-	const ResourceId scene = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
-	const ResourceId depth = graph.AddResource({.Name = Name("depth"), .Kind = ResourceKind::Depth});
-
-	Node opaque;
-	opaque.Name = Name("opaque");
-	opaque.Kind = Name("opaque");
-	opaque.Writes = {scene, depth};
-	graph.AddNode(opaque);
-
-	Node blended;
-	blended.Name = Name("transparent");
-	blended.Kind = Name("transparent");
-	blended.Reads = {scene, depth};
-	blended.Writes = {scene};
-	graph.AddNode(blended);
-
-	for (const Diagnostic &one : Diagnose(graph)) {
-		INFO("reported " << Describe(one.Kind) << " on " << std::string(one.Node.Text()));
-		CHECK(one.Kind != DiagnosticKind::SamplesOwnTarget);
-	}
-}
-
-TEST_CASE("the standard frame samples nothing it writes", "[graph][diagnostics]") {
-	// The check that stops this becoming noise: our own frame must be clean, or
-	// nobody will read what the panel says about anybody else's.
-	engine::graph::RegisterRenderNodeKinds();
-
-	for (const Diagnostic &one : Diagnose(DefaultGraph())) {
-		INFO("reported " << Describe(one.Kind) << " on " << std::string(one.Node.Text()));
-		CHECK(one.Kind != DiagnosticKind::SamplesOwnTarget);
+	{
+		// `transparent` blends onto the attachment inside one render pass, which
+		// the hardware does natively: no sampling, no hazard.
+		RenderGraph graph;
+		const ResourceId scene = graph.AddResource({.Name = Name("colour"), .Kind = ResourceKind::Colour});
+		const ResourceId depth = graph.AddResource({.Name = Name("depth"), .Kind = ResourceKind::Depth});
+		Add(graph, "opaque", "opaque", {}, {scene, depth});
+		Add(graph, "transparent", "transparent", {scene, depth}, {scene});
+		for (const Diagnostic &one : Diagnose(graph)) {
+			INFO("reported " << Describe(one.Kind) << " on " << std::string(one.Node.Text()));
+			CHECK(one.Kind != DiagnosticKind::SamplesOwnTarget);
+		}
 	}
 }

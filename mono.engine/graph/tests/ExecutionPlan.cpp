@@ -308,36 +308,6 @@ TEST_CASE("adjacent waves of one queue class share a command buffer", "[graph][e
 	CHECK(buffers[1].LastWave == 1);
 }
 
-TEST_CASE("a seam light capture and the lit pass share one graphics buffer", "[graph][execution-plan]") {
-	// The portal light-field arrangement: portal-capture writes the captures,
-	// deferred-lighting reads them. Both are graphics work, so the traffic plan
-	// must keep them in one buffer with the capture recorded first - the order
-	// the renderer's seam-spill binding depends on.
-	RenderGraph graph;
-	const ResourceId portalLight =
-		Resource(graph, "portal-light", ResourceKind::Texture, ResourceFormat::RGBA8);
-	const ResourceId lit = Resource(graph, "lit", ResourceKind::Colour, ResourceFormat::RGBA16F);
-
-	Node capture = NodeOf("portal-capture", NodeScope::View);
-	capture.Writes = {portalLight};
-	capture.Parameters = {{Name("queue"), "graphics"}};
-	const NodeId captureId = graph.AddNode(capture);
-	Node lighting = NodeOf("deferred-lighting", NodeScope::View);
-	lighting.Reads = {portalLight};
-	lighting.Writes = {lit};
-	lighting.Parameters = {{Name("queue"), "graphics"}};
-	const NodeId lightingId = graph.AddNode(lighting);
-
-	const ExecutionSchedule schedule = Schedule(graph);
-	const std::vector<PlannedCommandBuffer> buffers = PlanCommandBuffers(schedule);
-
-	REQUIRE(buffers.size() == 1);
-	CHECK(buffers[0].Class == CommandBufferClass::Graphics);
-	REQUIRE(buffers[0].Nodes.size() == 2);
-	CHECK(buffers[0].Nodes[0] == captureId);
-	CHECK(buffers[0].Nodes[1] == lightingId);
-}
-
 TEST_CASE("a cpu-only schedule plans no command buffers", "[graph][execution-plan]") {
 	RenderGraph graph;
 	const ResourceId entities = Resource(graph, "entities", ResourceKind::Entities, ResourceFormat::R8);

@@ -53,7 +53,9 @@ namespace engine::script {
 		if (store.ParentOf(instance) != container) {
 			return ecs::NULL_ENTITY;
 		}
-		return scene::PlayerOf(store, instance);
+		// The possessor, not any keeper: `CharacterRemoving` is about the
+		// active character, and an idle roster entry leaving fires nothing.
+		return scene::PossessorOf(store, instance);
 	}
 
 }

@@ -13,12 +13,16 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterOutfits.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
+#include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
-#include <engine/scene/portals/PortalCrossing.hpp>
+#include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 
 #include <algorithm>
@@ -92,11 +96,15 @@ namespace engine::scene {
 			Tags,
 			Character,
 			CharacterLimb,
-			PlayerCharacter,
+			CharacterOutfit,
+			CharacterIntent,
+			CharacterState,
+			CharacterRoot,
 			Humanoid,
 			NetworkOwner,
 			PlayerIdentity,
 			PlayerNetworkComponent,
+			PlayerCameraSettings,
 			ServiceComponent,
 			PortalTransit,
 			BodyIdentity,
@@ -107,25 +115,27 @@ namespace engine::scene {
 			RigKeypoint,
 			Animator,
 			AnimationTrack,
+			AnimationTrackLayer,
 			AnimationClip,
 			AnimationBuffer,
 			Tool,
 			Attachment,
 			Accessory,
 			ecs::NotArchivable,
-			ecs::Replicate>;
+			ecs::Replicate,
+			ecs::WithholdDescendants>;
 
 		template <class T, class Visit> void References(T &value, Visit &&visit) {
 			if constexpr (std::is_same_v<T, Character>) {
 				visit(value.Root);
 				visit(value.Humanoid);
-				visit(value.Owner);
-			} else if constexpr (std::is_same_v<T, CharacterLimb>)
+			} else if constexpr (std::is_same_v<T, CharacterLimb>) {
 				visit(value.Root);
-			else if constexpr (std::is_same_v<T, PlayerCharacter>)
-				visit(value.Model);
-			else if constexpr (std::is_same_v<T, Humanoid>)
+				visit(value.Bone);
+			} else if constexpr (std::is_same_v<T, Humanoid>)
 				visit(value.RootPart);
+			else if constexpr (std::is_same_v<T, CharacterIntent>)
+				visit(value.Holder);
 			else if constexpr (std::is_same_v<T, NetworkOwner>)
 				visit(value.Player);
 			else if constexpr (std::is_same_v<T, Animator>)
@@ -161,10 +171,15 @@ namespace engine::scene {
 					   value.Extent.Z >= 0;
 			else if constexpr (std::is_same_v<T, CharacterLimb>)
 				return Finite(value.Offset);
+			else if constexpr (std::is_same_v<T, CharacterIntent>)
+				return Finite(value.MoveDirection) && Finite(value.FacingDirection) &&
+					   static_cast<uint8_t>(value.Kind) <= static_cast<uint8_t>(DriverKind::Replay);
 			else if constexpr (std::is_same_v<T, Humanoid>)
 				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.JumpSpeed) &&
-					   Finite(value.Height) && Finite(value.GroundTolerance) && Finite(value.Health) &&
-					   Finite(value.MaxHealth) && value.Height > 0;
+					   Finite(value.HipHeight) && Finite(value.GroundSnapDistance) &&
+					   Finite(value.StepHeight) && Finite(value.MaxSlopeAngle) &&
+					   Finite(value.GroundNormal) && Finite(value.ExternalVelocity) && Finite(value.Health) &&
+					   Finite(value.MaxHealth) && value.HipHeight >= 0;
 			else if constexpr (std::is_same_v<T, PhysicsProperties>)
 				return Finite(value.Density) && Finite(value.Friction) && Finite(value.Elasticity);
 			else if constexpr (std::is_same_v<T, Visual>)
@@ -176,6 +191,13 @@ namespace engine::scene {
 				return Finite(value.RespawnTime);
 			else if constexpr (std::is_same_v<T, PlayerNetworkComponent>)
 				return Finite(value.LocalSimulatedNetworkLatency);
+			else if constexpr (std::is_same_v<T, PlayerCameraSettings>)
+				return Finite(value.CameraMinZoomDistance) && Finite(value.CameraMaxZoomDistance) &&
+					   value.CameraMinZoomDistance >= 0 &&
+					   value.CameraMaxZoomDistance >= value.CameraMinZoomDistance &&
+					   value.CameraMode <= PlayerCameraMode::LockFirstPerson &&
+					   value.DevComputerMovementMode <= ComputerMovementMode::Scriptable &&
+					   value.DevTouchMovementMode <= TouchMovementMode::Scriptable;
 			else if constexpr (std::is_same_v<T, Skeleton>)
 				return value.JointCount <= MAX_JOINTS && Finite(value.PoseScale) && value.PoseScale > 0;
 			else if constexpr (std::is_same_v<T, Bone>)
@@ -190,8 +212,11 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, AnimationTrack>)
 				return Finite(value.TimePosition) && Finite(value.Speed) && Finite(value.Weight) &&
 					   Finite(value.WeightTarget) && Finite(value.FadeTime) && value.FadeTime >= 0 &&
-					   value.Weight >= 0 && value.Weight <= 1 && value.WeightTarget >= 0 &&
-					   value.WeightTarget <= 1 && value.Priority <= AnimationPriority::Override;
+					   Finite(value.FadeRemaining) && value.FadeRemaining >= 0 && value.Weight >= 0 &&
+					   value.Weight <= 1 && value.WeightTarget >= 0 && value.WeightTarget <= 1 &&
+					   value.Priority <= AnimationPriority::Override;
+			else if constexpr (std::is_same_v<T, AnimationTrackLayer>)
+				return value.Mask.size() <= AnimationTrackLayer::MAXIMUM_MASK_BONES;
 			else if constexpr (std::is_same_v<T, AnimationBuffer>)
 				return value.Data.size() <= MAXIMUM_PORTAL_ANIMATION_BYTES;
 			else if constexpr (std::is_same_v<T, Tool>)
@@ -216,8 +241,10 @@ namespace engine::scene {
 				return offset < bytes.size() && std::to_integer<unsigned>(bytes[offset]) <= 1;
 			};
 			if constexpr (std::is_same_v<T, Humanoid>)
-				return valid(offsetof(T, Grounded)) && valid(offsetof(T, JumpRequested)) &&
-					   valid(offsetof(T, Enabled)) && valid(offsetof(T, AutoRotate));
+				return valid(offsetof(T, Grounded)) && valid(offsetof(T, Enabled)) &&
+					   valid(offsetof(T, AutoRotate));
+			else if constexpr (std::is_same_v<T, CharacterIntent>)
+				return valid(offsetof(T, Jump));
 			else if constexpr (std::is_same_v<T, PhysicsProperties>)
 				return valid(offsetof(T, Custom));
 			else if constexpr (std::is_same_v<T, Animator>)
@@ -250,7 +277,10 @@ namespace engine::scene {
 				clear &= reference == NULL_ENTITY;
 				++count;
 			});
-			return clear && count == copy.References.size();
+			if (!clear || count != copy.References.size()) return false;
+			// The sender's health is held to its ceiling like any other write.
+			if constexpr (std::is_same_v<T, Humanoid>) ClampHealth(value);
+			return true;
 		}
 
 		template <class Callback, size_t... Index>
@@ -285,11 +315,23 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<Rendered>() ||
 				   id == ecs::Components::Assigned<RenderedSignature>() ||
 				   id == ecs::Components::Assigned<OutsideWorld>() ||
+				   id == ecs::Components::Assigned<InsideWorld>() ||
+				   id == ecs::Components::Assigned<Unpresented>() ||
 				   id == ecs::Components::Assigned<SplitCollisionCell>() ||
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||
 				   id == ecs::Components::Assigned<PortalTransitSeen>() ||
-				   id == ecs::Components::Assigned<PortalCrossingState>();
+				   // Throat state crosses as `PortalBodyCopy::Wormhole`, never as rows.
+				   id == ecs::Components::Assigned<WormholeRider>() ||
+				   id == ecs::Components::Assigned<WormholeRiding>() ||
+				   id == ecs::Components::Assigned<WormholeTraveller>() ||
+				   // Possession is the destination's to grant: the arriving player
+				   // is added to its roster there, which grants a fresh lease. The
+				   // intent row crosses so the move in flight carries on.
+				   id == ecs::Components::Assigned<PlayerCharacters>() ||
+				   id == ecs::Components::Assigned<RosterMember>() ||
+				   // The tier is the destination's to decide from its own viewers.
+				   id == ecs::Components::Assigned<CharacterFidelity>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {
@@ -421,7 +463,7 @@ namespace engine::scene {
 					return false;
 				for (const auto &node : body.Nodes) {
 					if (Component(node, "scene.Character") || Component(node, "scene.Humanoid") ||
-						Component(node, "scene.PlayerCharacter") || Component(node, "scene.CharacterLimb"))
+						Component(node, "scene.CharacterLimb"))
 						return false;
 					if (node.Key != body.Root &&
 						(Component(node, "scene.Motion") || Component(node, "scene.Simulated")))
@@ -436,7 +478,6 @@ namespace engine::scene {
 			const auto &character = *Find(body, body.Character);
 			const auto &root = *Find(body, body.Root);
 			const auto &humanoid = *Find(body, body.Humanoid);
-			const auto *playerLink = Component(player, "scene.PlayerCharacter");
 			const auto *characterLink = Component(character, "scene.Character");
 			const auto *steering = Component(humanoid, "scene.Humanoid");
 			const auto *ownership = Component(root, "scene.NetworkOwner");
@@ -445,11 +486,8 @@ namespace engine::scene {
 				!ecs::Classes::IsA(FindClass(root.Class), FindClass("BasePart")) ||
 				(body.Humanoid != body.Root &&
 				 !ecs::Classes::IsA(FindClass(humanoid.Class), HumanoidClass())) ||
-				!ecs::Classes::IsA(FindClass(player.Class), PlayerClass()) || playerLink == nullptr ||
-				playerLink->References != std::vector<std::string>{body.Character} ||
-				characterLink == nullptr ||
-				characterLink->References !=
-					std::vector<std::string>{body.Root, body.Humanoid, body.Player} ||
+				!ecs::Classes::IsA(FindClass(player.Class), PlayerClass()) || characterLink == nullptr ||
+				characterLink->References != std::vector<std::string>{body.Root, body.Humanoid} ||
 				steering == nullptr ||
 				steering->References !=
 					std::vector<std::string>{body.Root == body.Humanoid ? std::string() : body.Root} ||
@@ -468,10 +506,8 @@ namespace engine::scene {
 				if (node.Key != body.Root && Component(node, "scene.Motion") != nullptr) return false;
 				if (node.Key != body.Humanoid && Component(node, "scene.Humanoid") != nullptr) return false;
 				if (node.Key != body.Character && Component(node, "scene.Character") != nullptr) return false;
-				if (node.Key != body.Player && Component(node, "scene.PlayerCharacter") != nullptr)
-					return false;
 				if (const auto *limb = Component(node, "scene.CharacterLimb");
-					limb && limb->References != std::vector<std::string>{body.Root})
+					limb && (limb->References.size() != 2 || limb->References[0] != body.Root))
 					return false;
 				if (const auto *owner = Component(node, "scene.NetworkOwner");
 					owner && owner->References != std::vector<std::string>{body.Player})
@@ -511,6 +547,12 @@ namespace engine::scene {
 						writer.WriteString(reference);
 				}
 			}
+			// Appended last and only when present, so a body without one is
+			// byte-identical to the form journals already hold.
+			if (body.Wormhole) {
+				writer.WriteBool(true);
+				WriteWormholeCarry(writer, *body.Wormhole);
+			}
 		}
 	}
 
@@ -534,7 +576,7 @@ namespace engine::scene {
 			const Entity player = object ? NULL_ENTITY : subject;
 			const Entity model = object ? subject : CharacterOf(store, player);
 			const auto *rig = object ? nullptr : store.Get<Character>(model);
-			if (!object && (rig == nullptr || rig->Owner != player)) {
+			if (!object && rig == nullptr) {
 				failure = "portal transfer requires the player's actual character";
 				return false;
 			}
@@ -543,6 +585,10 @@ namespace engine::scene {
 			PortalBodyCopy body;
 			body.Kind = kind;
 			std::vector<Entity> entities;
+			// `PlayerScripts` crosses empty: it holds the source world's client
+			// code, and admission fills it from the destination's own.
+			const Entity playerScripts =
+				object ? NULL_ENTITY : store.FindFirstChild(player, PLAYER_SCRIPTS_NAME);
 			const auto gather = [&](auto &&self, Entity entity, std::string key, std::string parent) -> bool {
 				if (entities.size() >= MAXIMUM_PORTAL_NODES || !store.Alive(entity)) return false;
 				if (std::find(entities.begin(), entities.end(), entity) != entities.end()) return false;
@@ -557,9 +603,13 @@ namespace engine::scene {
 				entities.push_back(entity);
 				const std::string held = body.Nodes.back().Key;
 				bool valid = true;
+				if (entity == playerScripts) return valid;
 				size_t childIndex = 0;
+				// A non-archivable child is runtime-made (a nameplate) and stays
+				// behind, as it does in a clone; the destination makes its own.
 				store.EachChild(entity, [&](Entity child) {
-					if (valid) valid = self(self, child, held + "/" + std::to_string(childIndex++), held);
+					if (!valid || store.Has<ecs::NotArchivable>(child)) return;
+					valid = self(self, child, held + "/" + std::to_string(childIndex++), held);
 				});
 				return valid;
 			};
@@ -625,6 +675,8 @@ namespace engine::scene {
 							if (!valid) return;
 							value = *source;
 						}
+						// The support is the source world's; the destination finds its own.
+						if constexpr (std::is_same_v<T, Humanoid>) value.GroundEntity = NULL_ENTITY;
 						References(value, [&](Entity &reference) {
 							const std::string target =
 								reference == NULL_ENTITY ? std::string() : key(reference);
@@ -644,6 +696,18 @@ namespace engine::scene {
 							copy.Type;
 						return false;
 					}
+					body.Nodes[index].Components.push_back(std::move(copy));
+				}
+				// A throat rider's collider is parked on its rider; the copy
+				// carries it as an ordinary row so the class stays whole.
+				if (const auto *rider = store.Get<WormholeRider>(entity);
+					rider && rider->HadCollider && !store.Has<Collider>(entity)) {
+					PortalComponentCopy copy;
+					copy.Type = "scene.Collider";
+					ByteWriter writer;
+					ecs::Components::Describe(ecs::Components::Of<Collider>())
+						.Write(writer, &rider->Parked, 1);
+					copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
 					body.Nodes[index].Components.push_back(std::move(copy));
 				}
 				auto &components = body.Nodes[index].Components;
@@ -863,6 +927,14 @@ namespace engine::scene {
 			}
 			body.Nodes.push_back(std::move(node));
 		}
+		if (!input.Failed() && !input.AtEnd()) {
+			WormholeCarry carry;
+			if (!input.ReadBool() || !ReadWormholeCarry(input, carry)) {
+				reader.Fail();
+				return false;
+			}
+			body.Wormhole = std::move(carry);
+		}
 		std::string failure;
 		if (input.Failed() || !input.AtEnd() || !ValidatePortalBody(body, failure)) {
 			reader.Fail();
@@ -872,7 +944,7 @@ namespace engine::scene {
 		return true;
 	}
 
-	bool MapPortalBody(PortalBodyCopy &body, const SeamTransform &through, std::string &failure) {
+	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure) {
 		if (!Finite(through.Frame) || !Finite(through.Origin) || !Finite(through.Scale) ||
 			through.Scale <= 0 || !ValidatePortalBody(body, failure)) {
 			failure = "invalid portal similarity or body";
@@ -916,12 +988,18 @@ namespace engine::scene {
 						value.Frame.Position = value.Frame.Position * through.Scale;
 					} else if constexpr (std::is_same_v<T, Tool>)
 						value.Grip.Position = value.Grip.Position * through.Scale;
-					else if constexpr (std::is_same_v<T, Humanoid>) {
+					else if constexpr (std::is_same_v<T, CharacterIntent>) {
+						value.MoveDirection = through.Rotate(value.MoveDirection);
+						value.FacingDirection = through.Rotate(value.FacingDirection);
+					} else if constexpr (std::is_same_v<T, Humanoid>) {
 						value.MoveDirection = through.Rotate(value.MoveDirection);
 						value.WalkSpeed *= through.Scale;
 						value.JumpSpeed *= through.Scale;
-						value.Height *= through.Scale;
-						value.GroundTolerance *= through.Scale;
+						value.HipHeight *= through.Scale;
+						value.GroundSnapDistance *= through.Scale;
+						value.StepHeight *= through.Scale;
+						value.ExternalVelocity = through.Rotate(value.ExternalVelocity) * through.Scale;
+						value.GroundNormal = through.Rotate(value.GroundNormal);
 					}
 					const auto &descriptor = ecs::Components::Describe(ecs::Components::Assigned<T>());
 					ByteWriter writer;
@@ -1016,12 +1094,31 @@ namespace engine::scene {
 			return true;
 		}
 		store.SetParent(arrival.Character, WorkspaceOf(store));
-		store.Remove<PlayerCharacter>(arrival.Player);
+		// Possessing grants a fresh lease and writes neutral intent, so the move
+		// the player was making is written again under it.
+		const CharacterIntent *carried = store.Get<CharacterIntent>(arrival.Humanoid);
+		const CharacterIntent moving = carried != nullptr ? *carried : CharacterIntent{};
 		if (!SetPlayerCharacter(store, arrival.Player, arrival.Character)) {
 			rollback();
 			failure = "destination could not bind the transferred Humanoid";
 			return false;
 		}
+		if (moving.Kind == DriverKind::Player) {
+			(void)WriteIntent(
+				store,
+				arrival.Humanoid,
+				PlayerDriverOf(store, arrival.Humanoid, arrival.Player),
+				moving.MoveDirection,
+				moving.Jump,
+				moving.FacingDirection
+			);
+		}
+		// This world's client code, as a join copies it.
+		(void)CloneChildrenInto(
+			store,
+			ServiceUnder(store, StarterPlayerOf(store), FindClass("StarterPlayerScripts")),
+			store.FindFirstChild(arrival.Player, PLAYER_SCRIPTS_NAME)
+		);
 		store.SetParent(arrival.Player, PlayersOf(store));
 		out = arrival;
 		return true;

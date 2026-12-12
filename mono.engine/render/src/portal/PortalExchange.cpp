@@ -9,6 +9,7 @@
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -18,7 +19,7 @@
 namespace engine::render {
 	namespace {
 		constexpr uint32_t MAGIC = 0x474d4950; // PIMG
-		constexpr uint16_t VERSION = 19;
+		constexpr uint16_t VERSION = 20;
 		constexpr size_t MAX_KEY = 256;
 		constexpr size_t MAX_DIAGNOSTIC = 1024;
 		static_assert(
@@ -62,10 +63,7 @@ namespace engine::render {
 				 request.RecursionDepth > MAX_PORTAL_CAPTURE_TREE_DEPTH || request.KnownImage))
 				return false;
 			const bool eye = request.Projection == PortalImageProjection::Eye;
-			if (!ValidPortalPlayerIdentity(request.EyePlayer) ||
-				!ValidPortalPlayerIdentity(request.RetainedBodyPlayer) ||
-				(!request.RetainedBodyPlayer.empty() && !request.OrderedLayers))
-				return false;
+			if (!ValidPortalPlayerIdentity(request.EyePlayer)) return false;
 			if (eye && (request.Entrance || request.ClipPlane != std::array<float, 4>{})) return false;
 			if (request.Entrance) {
 				const auto &entrance = *request.Entrance;
@@ -89,7 +87,7 @@ namespace engine::render {
 				}
 			}
 			const auto &lens = request.Frustum;
-			return ValidKey(request.Key) && request.Scope <= PortalImageScope::SeamRadiance &&
+			return ValidKey(request.Key) && request.Scope <= PortalImageScope::OpaqueLighting &&
 				   Finite(request.Position) && Finite(request.Orientation) && Unit(request.Orientation) &&
 				   Finite(lens) && lens[0] < lens[1] && lens[2] < lens[3] && lens[4] > 0 &&
 				   lens[5] > lens[4] && Finite(request.ClipPlane) &&
@@ -219,7 +217,7 @@ namespace engine::render {
 			ENGINE_PROFILE("portal image validation");
 			if (!ValidAmbient(reply, normal, response, baseline, directional, digests) ||
 				(!normal.empty() && depth.empty()) || !ValidKey(reply.Key) ||
-				reply.Scope > PortalImageScope::SeamRadiance ||
+				reply.Scope > PortalImageScope::OpaqueLighting ||
 				!Text(reply.Diagnostic, MAX_DIAGNOSTIC, reply.Status == PortalImageStatus::Ok) ||
 				!ValidCaptureLighting(reply.CaptureLighting ? &*reply.CaptureLighting : nullptr)) {
 				return false;
@@ -311,7 +309,10 @@ namespace engine::render {
 				   std::isfinite(lens.Radius) && lens.Radius > 0 && std::isfinite(lens.InnerRadius) &&
 				   lens.InnerRadius >= 0 && lens.InnerRadius <= lens.Radius && std::isfinite(lens.Falloff) &&
 				   lens.Falloff >= 0 && lens.Falloff <= 1 && std::isfinite(lens.Strength) &&
-				   lens.Strength >= 0 && std::isfinite(lens.Spin);
+				   lens.Strength >= 0 && std::isfinite(lens.Spin) &&
+				   std::all_of(lens.Colour.begin(), lens.Colour.end(), [](float channel) {
+					   return std::isfinite(channel) && channel >= 0 && channel <= 1;
+				   });
 		}
 		bool ValidLensProgram(const assets::ContentHash &hash, std::span<const std::byte> code) {
 			if (code.size() < 5 * sizeof(uint32_t) || code.size() % sizeof(uint32_t) != 0 ||
@@ -342,6 +343,7 @@ namespace engine::render {
 				writer.WriteFloat(lens.Spin);
 				writer.WriteInt32(lens.Priority);
 				writer.WriteUInt8(lens.Shape);
+				Floats(writer, lens.Colour);
 			}
 		}
 		// A null destination validates borrowed text and code without allocating before inbox admission.
@@ -392,6 +394,7 @@ namespace engine::render {
 				lens.Spin = reader.ReadFloat();
 				lens.Priority = reader.ReadInt32();
 				lens.Shape = reader.ReadUInt8();
+				Floats(reader, lens.Colour);
 				if (reader.Failed() || !ValidCaptureLens(lens, shader)) return false;
 				if (programCount != 0) {
 					bool covered = false;
@@ -485,7 +488,7 @@ namespace engine::render {
 	static bool EncodeReceipt(
 		const PortalResidentReceipt &receipt, std::vector<std::byte> &out, std::string &error, uint8_t kind
 	) {
-		if (!ValidKey(receipt.Key) || receipt.Scope > PortalImageScope::SeamRadiance ||
+		if (!ValidKey(receipt.Key) || receipt.Scope > PortalImageScope::OpaqueLighting ||
 			!Extent(receipt.Width, receipt.Height) ||
 			!ValidCaptureLighting(receipt.CaptureLighting ? &*receipt.CaptureLighting : nullptr)) {
 			return Refuse(error, "invalid resident portal receipt");
@@ -527,7 +530,7 @@ namespace engine::render {
 		receipt.Width = reader.ReadUInt32();
 		receipt.Height = reader.ReadUInt32();
 		if (hasCaptureLighting) CaptureLighting(reader, receipt.CaptureLighting.emplace());
-		if (reader.Failed() || !reader.AtEnd() || receipt.Scope > PortalImageScope::SeamRadiance ||
+		if (reader.Failed() || !reader.AtEnd() || receipt.Scope > PortalImageScope::OpaqueLighting ||
 			!Extent(receipt.Width, receipt.Height) ||
 			!ValidCaptureLighting(receipt.CaptureLighting ? &*receipt.CaptureLighting : nullptr)) {
 			return Refuse(error, "invalid resident portal receipt");
@@ -585,7 +588,7 @@ namespace engine::render {
 		const auto status = static_cast<PortalImageStatus>(reader.ReadUInt8());
 		const auto replyScope = static_cast<PortalImageScope>(reader.ReadUInt8());
 		const auto encoding = reader.ReadUInt16();
-		if (status > PortalImageStatus::Failed || scope > PortalImageScope::SeamRadiance ||
+		if (status > PortalImageStatus::Failed || scope > PortalImageScope::OpaqueLighting ||
 			replyScope != scope || ((encoding & 16) && scope != PortalImageScope::OpaqueLighting) ||
 			encoding > 1023 || ((encoding & 512) && !(encoding & 256)) ||
 			((encoding & 256) && !(encoding & 16)) || ((encoding & 4) && !(encoding & 2)) ||
@@ -640,7 +643,6 @@ namespace engine::render {
 		writer.WriteUInt8(request.OrderedLayers);
 		writer.WriteUInt8(request.TransferEye);
 		writer.WriteString(request.EyePlayer);
-		writer.WriteString(request.RetainedBodyPlayer);
 		Floats(writer, request.Position);
 		Floats(writer, request.Orientation);
 		Floats(writer, request.Frustum);
@@ -689,10 +691,6 @@ namespace engine::render {
 		const auto eyePlayer = reader.ReadString();
 		if (reader.Failed() || eyePlayer.size() > 20) return Refuse(error, "invalid eye player identity");
 		request.EyePlayer = eyePlayer;
-		const auto retainedBodyPlayer = reader.ReadString();
-		if (reader.Failed() || retainedBodyPlayer.size() > 20)
-			return Refuse(error, "invalid retained body identity");
-		request.RetainedBodyPlayer = retainedBodyPlayer;
 		Floats(reader, request.Position);
 		Floats(reader, request.Orientation);
 		Floats(reader, request.Frustum);

@@ -176,7 +176,9 @@ namespace engine::graph {
 		RGBA32F,
 		//@}
 
-		// Depth, with and without a stencil channel.
+		// Depth. `D24S8` is the scene depth: a renderer allocates it in the best
+		// depth format its device has, so declaring it asks for no 24-bit depth
+		// and no stencil channel. `D32F` is exactly a 32-bit float depth.
 		//@{
 		D24S8,
 		D32F,

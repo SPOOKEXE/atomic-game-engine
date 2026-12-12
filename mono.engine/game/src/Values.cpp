@@ -1,4 +1,5 @@
 #include <engine/core/Chars.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
@@ -584,6 +585,80 @@ namespace engine::game {
 
 		reason = "unknown property type";
 		return false;
+	}
+
+	namespace {
+		// Copies the member `Type` selects between `PropertyValue` and
+		// `ecs::AttributeValue`, which spell every member the same.
+		template <typename From, typename To> bool CopyTypedValue(const From &from, To &to) {
+			to.Type = from.Type;
+			switch (from.Type) {
+			case PropertyType::Bool:
+				to.Bool = from.Bool;
+				return true;
+			case PropertyType::Int32:
+				to.Int32 = from.Int32;
+				return true;
+			case PropertyType::Int64:
+				to.Int64 = from.Int64;
+				return true;
+			case PropertyType::Float:
+				to.Float = from.Float;
+				return true;
+			case PropertyType::Double:
+				to.Double = from.Double;
+				return true;
+			case PropertyType::Name:
+			case PropertyType::Enum:
+				to.Name = from.Name;
+				return true;
+			case PropertyType::String:
+				to.String = from.String;
+				return true;
+			case PropertyType::Vector3:
+				to.Vector3 = from.Vector3;
+				return true;
+			case PropertyType::CFrame:
+				to.CFrame = from.CFrame;
+				return true;
+			case PropertyType::Color3:
+				to.Color3 = from.Color3;
+				return true;
+			case PropertyType::Vector2:
+				to.Vector2 = from.Vector2;
+				return true;
+			case PropertyType::UDim:
+				to.UDim = from.UDim;
+				return true;
+			case PropertyType::UDim2:
+				to.UDim2 = from.UDim2;
+				return true;
+			case PropertyType::Rect:
+				to.Rect = from.Rect;
+				return true;
+			case PropertyType::NumberRange:
+				to.NumberRange = from.NumberRange;
+				return true;
+			case PropertyType::NumberSequence:
+				to.NumberSequence = from.NumberSequence;
+				return true;
+			case PropertyType::ColorSequence:
+				to.ColorSequence = from.ColorSequence;
+				return true;
+			case PropertyType::Reference:
+			case PropertyType::Opaque:
+				return false;
+			}
+			return false;
+		}
+	}
+
+	bool AttributeToValue(const ecs::AttributeValue &attribute, PropertyValue &out) {
+		return CopyTypedValue(attribute, out);
+	}
+
+	bool ValueToAttribute(const PropertyValue &value, ecs::AttributeValue &out) {
+		return CopyTypedValue(value, out);
 	}
 
 	bool ValuesEqual(const PropertyValue &left, const PropertyValue &right) {

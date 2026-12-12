@@ -76,9 +76,10 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       `mono.tools/architecture/expected_graph.json`, with a `layer`?** The
       architecture test fails otherwise, and that failure is the point. A module
       with no layer is the program band, and nothing with a layer may link it.
-- [ ] **Is a new ECS component in `mono.tools/componentdoc/purposes.md`?**
-      `just components-check` fails otherwise. It is one line saying what the
-      component is for; everything mechanical is generated.
+- [ ] **Does a new ECS component have a `ComponentDoc` entry, and each new
+      property a `PropertyDoc`?** `just components-check` fails on a component
+      without one and `just component-descriptions` lists both. It is one
+      sentence saying what it is for, shown on hover in Studio.
 - [ ] **Does anything new cross a world boundary as a pointer?** It must be a
       copy, and the copy must be describable as a schema.
 - [ ] **Is there now a second way to do something that already existed?** Two
@@ -144,6 +145,13 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       is tens of thousands of rows. A/B it in `release` and record both numbers.
 - [ ] **Was the grain chosen or inherited?** `DEFAULT_GRAIN` suits a body that
       does almost nothing. Real work per row wants a much smaller one.
+- [ ] **Is a lookup written as a branch chain?** `if (name == "A") ... if
+      (name == "B") ...` costs one string comparison per branch on every miss,
+      and a property read in a script `__index` misses through all of them.
+      Use a sorted `constexpr` table and `std::ranges::lower_bound`, a hash
+      map built once, or a `switch` on an enum the caller already has.
+      `InstanceIndex` in `LuauInstances.cpp` searches `SIGNAL_MEMBERS` this
+      way. `just smellscan --rule compare-chain` lists candidates.
 
 ### Cascaded presentation caches
 
@@ -165,7 +173,7 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       acquire, submit or render must retry the same damage rather than turn it
       into a false hit.
 - [ ] **Are hits and writes profiled as counters rather than durations?** Use
-      the Frame Graph's `Cascaded Cache Hits` view. Use the timing graph for work
+      the CPU FrameGraph's `Cascaded Cache Hits` view. Use the timing graph for work
       that actually ran, and `FrameResult` plus GPU heap statistics for traffic
       and residency.
 - [ ] **Are absent optional layers excluded?** No selected environment, visible
@@ -273,6 +281,16 @@ Specific, and all of them appear in code that compiles and passes:
 ### Negative general practices
 
 - [ ] A magic number with no name and no comment saying where it came from.
+- [ ] An integer used as a selector: `case 0:`, `case 1:` over a `magic`,
+      an opcode or a mode, or `magic == 2 ? a : b`. Give the values an `enum
+      class`, switch on `static_cast<Enum>(value)` and pass
+      `static_cast<int>(Enum::Name)` where an API wants an int, as the QuickJS
+      `JS_*_MAGIC_DEF` rows in `JsSurface.cpp` do. List every enumerator and
+      drop `default:`, so `-Wswitch` names a case somebody forgot. Wire
+      formats keep their numbers, but as named constants. `just smellscan
+      --rule magic-switch` and `--rule magic-def` list candidates.
+- [ ] A list kept beside a branch chain so something can enumerate it. Make
+      the table the single source and have the branch read the table.
 - [ ] An error swallowed - a return value ignored, a failure logged and then
       continued past as though it had not happened.
 - [ ] A `TODO` with no version or owner. `TODO(v0.5):` is a plan; `TODO:` is a

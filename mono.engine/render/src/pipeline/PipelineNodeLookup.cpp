@@ -18,7 +18,7 @@ namespace engine::render::detail {
 				return node;
 			}
 		}
-		if (kind == core::Name("mirror-capture") || kind == core::Name("portal-capture")) {
+		if (kind == core::Name("mirror-capture")) {
 			return FindEnabledNodeByScan(graph, core::Name("surface-capture"));
 		}
 		return nullptr;
@@ -52,7 +52,7 @@ namespace engine::render::detail {
 		if (found != FirstEnabledByKind.end()) {
 			return graph.Find(found->second);
 		}
-		if (kind == core::Name("mirror-capture") || kind == core::Name("portal-capture")) {
+		if (kind == core::Name("mirror-capture")) {
 			return Enabled(graph, core::Name("surface-capture"));
 		}
 		return nullptr;

@@ -63,6 +63,9 @@ namespace engine::script {
 	class ProceduralEndpoint;
 	class DataScriptPackageContext;
 	struct DataScriptPackageRunResult;
+	struct CharacterStepFrame;
+	struct CharacterAnimateFrame;
+	class CharacterControllerBinding;
 
 	// Where a script is standing.
 	//
@@ -551,7 +554,8 @@ namespace engine::script {
 		// one file; a game has many, each parented somewhere, and this is the
 		// call that starts them - in creation order, skipping disabled ones, and
 		// filtered by `RuntimeLimits::Role` so a `LocalScript` does not run on a
-		// dedicated server.
+		// dedicated server. In a replica the selection is `ClientScriptsIn`, as
+		// it is for `UpdateScripts`.
 		//
 		// Every script runs even when one fails, for the reason every heartbeat
 		// connection does: a game where half the scripts silently did not start
@@ -579,10 +583,54 @@ namespace engine::script {
 		// Every script runs even when one fails, and the first failure is in
 		// `LastError` - `RunWorldScripts`' reason exactly.
 		//
+		// Hosts call `UpdateScripts` each tick, which selects and calls this;
+		// calling it directly starts one known instance now.
+		//
 		// @param wanted The instances to consider, in the order to run them.
 		// @return How many started on this call.
 		// @since v0.15
 		size_t RunNewScripts(std::span<const ecs::Entity> wanted);
+
+		// Starts the scripts this world gained and stops the ones it lost.
+		//
+		// **The one per-tick discovery pass, for every role.** A server whose
+		// script clones a `Script` into `Workspace`, a single-player host, a
+		// Studio Play authority and a replica the wire is filling all ask the
+		// same question here: which scripts should be running now that are
+		// not, and which are running that should not be. Each host's
+		// `script-heartbeat` calls it right before `Heartbeat`, so a script
+		// added on one tick connects in time for the next beat.
+		//
+		// **The selection is `ScriptsIn` for a world this host owns and
+		// `ClientScriptsIn` for a replica** (`ecs::Store::AdoptOnly`), the same
+		// one `RunWorldScripts` makes, so the start-up pass and this one never
+		// disagree about what belongs.
+		//
+		// **A started script that left the selection is stopped**: disabled,
+		// moved somewhere scripts do not run, or destroyed. Its connections,
+		// tasks and waits are released through `StopScript`; enabling it or
+		// moving it back starts it again from the top, once. A script that
+		// failed at its top level is `Disabled`, so it is stopped the same way.
+		//
+		// **Cheap when nothing moved.** The walk only happens when the layout,
+		// a parent, a class, a name, the local player or the replica's join
+		// state changed since the last call; a value write leaves all of those
+		// still, so a steady tick costs a handful of compares. Changing a
+		// script's source path does not restart it.
+		//
+		// @return How many started on this call.
+		size_t UpdateScripts();
+
+		// Releases everything one script instance left running in this VM.
+		//
+		// Its signal connections, scheduled tasks, waiting threads and retained
+		// callbacks go, exactly as they do when the instance is destroyed. The
+		// default releases nothing, for a runtime that never runs instances.
+		//
+		// @param instance The script instance to stop.
+		virtual void StopScript(ecs::Entity instance) {
+			(void)instance;
+		}
 
 		// Calls everything connected to `RunService.Heartbeat`.
 		//
@@ -602,6 +650,19 @@ namespace engine::script {
 		// @return `false` when a connected function raised, with `LastError`
 		//         filled in. Remaining connections still run.
 		virtual bool Heartbeat(float delta) = 0;
+
+		// Calls everything connected to `RunService.RenderStepped`, once per
+		// presented frame of a client world, with the frame's wall seconds.
+		// Presentation only: what a handler writes is drawn this frame and is
+		// not part of the simulation. A runtime without the signal does nothing.
+		//
+		// @param delta Wall seconds the frame took.
+		// @return `false` when a connected function raised, with `LastError`
+		//         filled in. Remaining connections still run.
+		virtual bool RenderStepped(float delta) {
+			(void)delta;
+			return true;
+		}
 
 		// Delivers one copied RemoteEvent envelope at the authority's script
 		// barrier. The host resolves the sender from its admitted connection,
@@ -686,6 +747,39 @@ namespace engine::script {
 		// @return The language.
 		virtual Language Which() const = 0;
 
+		// Restricts this runtime to the engine's default scripts
+		// (`IsEngineDefaultScript`) in its own language. A companion runtime is
+		// one: `game::StartWorldScripts` opens a Luau one beside a JavaScript
+		// world's runtime so the Luau defaults still run there. Call before
+		// `RunWorldScripts`.
+		void SelectEngineDefaultsOnly() {
+			EngineDefaultsOnly = true;
+		}
+
+		// The runtime that runs this world's Luau engine defaults beside this
+		// one, or null. Owned here, so it lives as long as this runtime.
+		Runtime *Companion() const {
+			return CompanionRuntime.get();
+		}
+
+		// Attaches `companion`; see `Companion`.
+		void SetCompanion(std::shared_ptr<Runtime> companion) {
+			CompanionRuntime = std::move(companion);
+		}
+
+		// The world's Luau runtime: this one when it is Luau, else its
+		// companion, else null. What engine code binding a Luau module from C++
+		// (`StarterPlayer.CharacterController`) calls on the runtime a host's
+		// `game::StartWorldScripts` returned.
+		Runtime *Luau() {
+			return Which() == Language::Luau ? this : CompanionRuntime.get();
+		}
+
+		// The `StarterPlayer.CharacterController` binding over `Luau()`, made
+		// on first use. Kept here so it lives exactly as long as the functions
+		// it binds; `InstallCharacterController` steps a world through it.
+		CharacterControllerBinding &CharacterController();
+
 		// Whether this runtime runs opted-in chunks as native code.
 		//
 		// True only for a Luau plugin runtime on a machine the native backend
@@ -727,6 +821,12 @@ namespace engine::script {
 		// @return The message, or empty when nothing has failed.
 		const std::string &LastError() const {
 			return Error;
+		}
+
+		// Whether `LastError` was already logged under its script's name, so a
+		// host reporting a failed beat need not log it again.
+		bool LastErrorLogged() const {
+			return ErrorLogged;
 		}
 
 		// Stack guard to prevent infinite recursion across the host/script boundary.
@@ -928,6 +1028,46 @@ namespace engine::script {
 			(void)callback;
 		}
 
+		// --- the character controller (`CharacterController.hpp`) -------------
+
+		// Requires `module` and caches the `Step` and `Animate` it returns.
+		// Modules in `reload` are dropped from the require cache first, so an
+		// edited source is required again. The default refuses: only a Luau
+		// runtime binds a controller.
+		//
+		// @return Whether a `Step` function is bound, with `error` filled when not.
+		virtual bool
+		BindCharacterController(ecs::Entity module, std::span<const ecs::Entity> reload, std::string &error) {
+			(void)module;
+			(void)reload;
+			error = "this runtime cannot run a character controller";
+			return false;
+		}
+
+		// Drops the bound `Step` and `Animate`.
+		virtual void UnbindCharacterController() {}
+
+		// Runs the bound `Step` with `frame` as `ctx`. A raise or a yield
+		// fails it, with `error` filled.
+		virtual bool StepCharacter(CharacterStepFrame &frame, std::string &error) {
+			(void)frame;
+			error = "this runtime cannot run a character controller";
+			return false;
+		}
+
+		// Runs the bound `Animate`, when the module returned one, with the
+		// character's persistent `ctx.Graph` table.
+		virtual bool AnimateCharacter(const CharacterAnimateFrame &frame, std::string &error) {
+			(void)frame;
+			(void)error;
+			return true;
+		}
+
+		// Releases what this runtime keeps for one character (its `ctx.Graph`).
+		virtual void ReleaseCharacter(ecs::Entity humanoid) {
+			(void)humanoid;
+		}
+
 		// How many VM steps this runtime has spent since it was made.
 		//
 		// **Steps rather than seconds, for the reason the budget is counted in
@@ -1075,6 +1215,8 @@ namespace engine::script {
 
 		// The last failure, or empty. Read through `LastError`.
 		std::string Error;
+		// See `LastErrorLogged`. Set by a runtime that names its failures.
+		bool ErrorLogged = false;
 
 		// What each script cost, rebuilt by every `RunWorldScripts`. Read
 		// through `Costs`.
@@ -1119,6 +1261,24 @@ namespace engine::script {
 		// delivered. Zero until the first pump, which starts at the log's end
 		// so a runtime never replays collisions from before it existed.
 		uint64_t ParticleCollisionCursor = 0;
+		// The next `scene::SkinContactLog` sequence this runtime has not
+		// delivered, started at the log's end like the collision cursor.
+		uint64_t SkinContactCursor = 0;
+		// The next `scene::AffordanceInteractionLog` sequence this runtime has
+		// not delivered. Starts at the log's end when the runtime is made.
+		uint64_t AffordanceInteractionCursor = 1;
+		// The next `TextChatState::Log` sequence this runtime has not
+		// delivered. Starts at the log's end when the runtime is made.
+		uint64_t TextChatCursor = 1;
+		// The next `scene::AnimationEvents` sequence this runtime has not
+		// delivered. The log holds one tick, so a new runtime sees at most that.
+		uint64_t AnimationEventCursor = 0;
+		// The next `scene::CharacterStateEvents` sequence this runtime has not
+		// delivered. The log holds one tick, as the animation log does.
+		uint64_t CharacterStateCursor = 0;
+		// The next `scene::TagTable::Changes` sequence this runtime has not
+		// delivered. Starts at the log's end when the runtime is made.
+		uint64_t TagChangeCursor = 1;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
@@ -1143,6 +1303,37 @@ namespace engine::script {
 		// @param instance The script instance.
 		// @return `true` the first time this runtime is asked about it.
 		bool RememberStarted(ecs::Entity instance);
+
+		// The scripts this host should be running in its world right now:
+		// `ClientScriptsIn` for a replica, `ScriptsIn` by role otherwise. An
+		// engine default in another language is left to the companion; a
+		// companion keeps only engine defaults in its own language.
+		std::vector<ecs::Entity> WantedScripts();
+
+		// What `UpdateScripts` last walked against. A repeat means nothing it
+		// reads can have changed, so the walk would find what it found then.
+		struct DiscoveryKey {
+			uint64_t Identity = 0;
+			uint64_t Layout = 0;
+			uint64_t Classes = 0;
+			uint64_t Parents = 0;
+			uint64_t Names = 0;
+			uint64_t Projections = 0;
+			uint64_t ClassRevision = 0;
+			ecs::Entity LocalPlayer;
+			bool Joining = false;
+			bool operator==(const DiscoveryKey &) const = default;
+		};
+		std::optional<DiscoveryKey> LastDiscovery;
+
+		// Set by `SelectEngineDefaultsOnly`.
+		bool EngineDefaultsOnly = false;
+
+		// Set by `SetCompanion`.
+		std::shared_ptr<Runtime> CompanionRuntime;
+
+		// Made by `CharacterController`.
+		std::unique_ptr<CharacterControllerBinding> ControllerBinding;
 
 		// Which script instances this runtime has already run, by entity id.
 		//

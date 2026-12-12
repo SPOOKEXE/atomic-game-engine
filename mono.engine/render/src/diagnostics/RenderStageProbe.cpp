@@ -1,5 +1,6 @@
 #include "diagnostics/RenderStageProbe.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -145,7 +146,7 @@ namespace engine::render {
 		return (stage == "gbuffer" && (resource == "albedo" || resource == "depth")) ||
 			   (stage == "deferred-lighting" && resource == "lit") ||
 			   (stage == "fog" && resource == "volume-lit") ||
-			   (stage == "portal-overlay" && resource == "portaled") ||
+			   (stage == "mirror-overlay" && resource == "mirrored") ||
 			   (stage == "present" && resource == "scene-image");
 	}
 	bool RenderStageProbe::Enabled(uint64_t frame, uint64_t view) const {
@@ -202,7 +203,7 @@ namespace engine::render {
 		destination.transfer_buffer = transfer;
 		destination.pixels_per_row = uint32_t(pitch / pixelBytes);
 		destination.rows_per_layer = height;
-		SDL_DownloadFromGPUTexture(copy, &source, &destination);
+		gpu::DownloadTexture(copy, &source, &destination, bytes, "render stage probe");
 		SDL_EndGPUCopyPass(copy);
 		Pending.push_back(
 			{transfer, stem, std::string(label), width, height, uint32_t(pitch), pixelBytes, format}
@@ -225,7 +226,7 @@ namespace engine::render {
 		}
 
 		ENGINE_PROFILE("render stage probe save");
-		if (!SDL_WaitForGPUIdle(device)) {
+		if (!gpu::WaitForIdle(device, "render stage probe")) {
 			ENGINE_ERROR("render probe GPU wait failed: {}", SDL_GetError());
 			Clear(device);
 			return;

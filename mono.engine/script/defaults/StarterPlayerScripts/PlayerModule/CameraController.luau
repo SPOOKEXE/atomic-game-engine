@@ -1,0 +1,622 @@
+--!strict
+-- The default camera policy. It runs on the local player's client, bound at
+-- `Enum.RenderPriority.Camera`, and places `workspace.CurrentCamera` around its
+-- subject. Disabled, it leaves the camera to the game.
+--
+-- Modes, by `Camera.CameraType`:
+--   Custom, Follow   orbit the subject: right-drag, a locked pointer, a
+--                    one-finger drag on the right half of a touch screen or
+--                    the right stick turns; the wheel, I/O and a pinch zoom
+--                    between the player's CameraMinZoomDistance and
+--                    CameraMaxZoomDistance. Zoomed to the minimum, or with
+--                    Player.CameraMode = LockFirstPerson, the eye sits at the
+--                    head (first person). Shift toggles shift lock when
+--                    Player.DevEnableMouseLock allows it.
+--   anything else    hands off: a script owns the pose.
+-- First person and shift lock lock the pointer and send the camera's heading as
+-- the body's facing (`Player:SetFacingDirection`), so the authority turns it.
+--
+-- The subject is `CurrentCamera.CameraSubject`; while CameraSubjectAutomatic is
+-- true the module keeps it on the local player's active character. Its root is
+-- read where it is drawn (`GetRenderCFrame`), which on a predicting client is the
+-- prediction. A portal crossing (`GetPortalTransit`) turns the orbit with the
+-- body. Walls between the head and the eye pull the eye in and fade the first
+-- one; the pull eases back out when they clear. An arm that enters a wormhole
+-- mouth is cast in two pieces (`workspace:GetWormholeArm`): up to the mouth,
+-- then on from the far mouth, which is where the engine carries the eye. A
+-- wall behind the near mouth is not in the way and one past the far mouth is,
+-- also in another world, where the engine casts that piece (`FarDistance`).
+--
+--   local cameras = require(Players.LocalPlayer.PlayerScripts.PlayerModule):GetCameras()
+--   cameras:SetMode("ShiftLock")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local CameraController = {}
+
+-- Where above the root the focus sits, in metres before portal scale.
+local HEAD_HEIGHT = 1.5
+-- How far right of the head a shift-locked eye sits.
+local SHOULDER_OFFSET = 1.75
+-- How far back the camera starts.
+local DEFAULT_DISTANCE = 12
+-- How far a camera is adopted from when the subject changes; further than this
+-- is a fresh view rather than a continuation.
+local ADOPT_DISTANCE = 60
+-- Distance above the minimum that counts as first person.
+local FIRST_PERSON_TOLERANCE = 0.01
+-- Just short of straight up and down, so the look never runs along the up axis.
+local PITCH_LIMIT = math.pi / 2 - 0.01
+-- Radians per pixel of pointer motion at MouseDeltaSensitivity 1.
+local RADIANS_PER_PIXEL = 0.0035
+-- Radians per second at full stick.
+local STICK_TURN_SPEED = 2.5
+-- Sticks below this read as centred.
+local STICK_DEADZONE = 0.2
+-- Metres per second I and O zoom while held.
+local KEY_ZOOM_SPEED = 8
+-- How far one wheel notch zooms: this fraction of the distance, at least the floor.
+local WHEEL_ZOOM_FRACTION = 0.15
+local WHEEL_ZOOM_FLOOR = 2
+-- How far short of a blocker the eye stops.
+local OCCLUSION_MARGIN = 0.15
+-- How fast a pulled-in arm eases back out, per second.
+local OCCLUSION_RECOVERY = 8
+-- How see-through the blocker between head and eye becomes.
+local OCCLUSION_FADE = 0.6
+-- Casts per frame before the arm stops looking past ignorable parts.
+local OCCLUSION_CASTS = 16
+-- The tag a part wears to be looked straight through.
+local IGNORE_TAG = "IgnorePoppercam"
+-- Radians per pixel of a one-finger touch drag.
+local TOUCH_RADIANS_PER_PIXEL = 0.006
+-- The ScreenGui whose size says where the screen's halves are. The default
+-- ControlModule builds it; the left half belongs to its thumbstick.
+local TOUCH_GUI = "TouchGui"
+
+type Mode = "Classic" | "FirstPerson" | "ShiftLock"
+
+local enabled = false
+local shiftLock = false
+-- Orbit angles in radians, relative to `basis`.
+local yaw = 0
+local pitch = -0.3
+-- The player's zoom, in metres before portal scale.
+local distance = DEFAULT_DISTANCE
+-- The arm actually used, after occlusion, before portal scale.
+local arm = DEFAULT_DISTANCE
+-- Portal-carried reference axes; rotation only.
+local basis = CFrame.identity
+local subjectRoot: BasePart? = nil
+-- The humanoid `followLocalCharacter` last made the subject, and whether any
+-- subject has been followed yet. The first character this module picks itself
+-- starts behind it; later ones, and a subject the camera arrived with (a
+-- `CameraContinuation`), continue from the camera's pose.
+local autoSubject: Instance? = nil
+local followedBefore = false
+local seenSerial = 0
+local seenFrame = CFrame.identity
+local scale = 1
+local fadedPart: BasePart? = nil
+local lockedPointer = false
+local sentFacing = false
+local wheelNotches = 0
+-- The finger turning the camera, and the motion it has made since the last frame.
+local turnTouch: InputObject? = nil
+local touchTurn = Vector2.new()
+-- The zoom distance when the current pinch began, or nil when none is.
+local pinchFrom: number? = nil
+
+local function localPlayer(): Player?
+	return Players.LocalPlayer :: Player?
+end
+
+local function settings(): (number, number, boolean, boolean)
+	local player = localPlayer()
+	if player == nil then
+		return 0.5, 400, false, true
+	end
+	local low = math.max(player.CameraMinZoomDistance, 0)
+	local high = math.max(player.CameraMaxZoomDistance, low)
+	return low, high, player.CameraMode == Enum.CameraMode.LockFirstPerson, player.DevEnableMouseLock
+end
+
+local function currentCamera(): Camera?
+	return workspace.CurrentCamera :: Camera?
+end
+
+-- Keeps an automatic camera on the local player's active character.
+local function followLocalCharacter(camera: Camera)
+	if not camera.CameraSubjectAutomatic then
+		return
+	end
+	local player = localPlayer()
+	local character = if player then player.Character else nil
+	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
+	if camera.CameraSubject ~= humanoid then
+		camera.CameraSubject = humanoid
+		autoSubject = humanoid
+		-- Writing the subject marks it explicit; this module is the automatic rule.
+		camera.CameraSubjectAutomatic = true
+	end
+end
+
+local function rootOf(subject: Instance?): BasePart?
+	if subject == nil then
+		return nil
+	end
+	if subject:IsA("Humanoid") then
+		return (subject :: Humanoid).RootPart :: BasePart?
+	end
+	if subject:IsA("BasePart") then
+		return subject :: BasePart
+	end
+	return nil
+end
+
+local function clearFade()
+	if fadedPart ~= nil then
+		-- The part may have been destroyed since it was faded.
+		local part = fadedPart
+		pcall(function()
+			part:SetLocalTransparency(0)
+		end)
+		fadedPart = nil
+	end
+end
+
+local function setPointerLocked(locked: boolean)
+	if locked then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		lockedPointer = true
+	elseif lockedPointer then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		lockedPointer = false
+	end
+end
+
+local function setFacing(direction: Vector3)
+	local player = localPlayer()
+	if player == nil then
+		return
+	end
+	if direction.Magnitude > 0 then
+		player:SetFacingDirection(direction)
+		sentFacing = true
+	elseif sentFacing then
+		player:SetFacingDirection(Vector3.zero)
+		sentFacing = false
+	end
+end
+
+-- Starts following a new root from wherever the camera is now, so a respawn
+-- or a camera carried in from another world continues rather than jumps. A
+-- `fresh` start, or a camera too far away, starts behind the root instead.
+local function adopt(camera: Camera, root: BasePart, focus: Vector3, fresh: boolean)
+	subjectRoot = root
+	local serial, frame, crossed = root:GetPortalTransit()
+	seenSerial = serial
+	seenFrame = frame.Rotation
+	scale = crossed
+	basis = CFrame.identity
+	clearFade()
+	local low, high = settings()
+	local offset = camera.CFrame.Position - focus
+	if not fresh and offset.Magnitude <= ADOPT_DISTANCE * scale then
+		local look = camera.CFrame.LookVector
+		yaw = math.atan2(-look.X, -look.Z)
+		pitch = math.clamp(math.asin(math.clamp(look.Y, -1, 1)), -PITCH_LIMIT, PITCH_LIMIT)
+		distance = math.clamp(offset.Magnitude / scale, low, high)
+	else
+		local look = root.CFrame.LookVector
+		yaw = math.atan2(-look.X, -look.Z)
+		pitch = -0.3
+		distance = math.clamp(DEFAULT_DISTANCE, low, high)
+	end
+	arm = distance
+end
+
+-- Turns the orbit by any portal crossings the root made since the last frame.
+local function followTransit(root: BasePart)
+	local serial, frame, crossed = root:GetPortalTransit()
+	if serial == seenSerial then
+		return
+	end
+	local through = frame.Rotation * seenFrame:Inverse()
+	basis = (through * basis).Rotation
+	seenSerial = serial
+	seenFrame = frame.Rotation
+	scale = crossed
+end
+
+local function isIgnored(part: Instance, character: Instance?): boolean
+	if character ~= nil and part:IsDescendantOf(character) then
+		return true
+	end
+	if part:HasTag(IGNORE_TAG) then
+		return true
+	end
+	return part:IsA("BasePart") and not (part :: BasePart).CanCollide
+end
+
+-- How far along a unit `direction` from `at` the ray leaves `part`'s box. A
+-- cast that starts inside a part hits it at once, so stepping past an ignored
+-- part means stepping out of it.
+local function exitAlong(part: BasePart, at: Vector3, direction: Vector3): number
+	local origin = part.CFrame:PointToObjectSpace(at)
+	local along = part.CFrame:VectorToObjectSpace(direction)
+	local half = part.Size / 2
+	local function slab(o: number, d: number, h: number): number
+		if d > 1e-6 then
+			return (h - o) / d
+		elseif d < -1e-6 then
+			return (-h - o) / d
+		end
+		return math.huge
+	end
+	local exit = math.min(slab(origin.X, along.X, half.X), slab(origin.Y, along.Y, half.Y), slab(origin.Z, along.Z, half.Z))
+	return math.max(exit, 0)
+end
+
+-- How far along a unit `direction` from `from` the arm may reach, at most
+-- `length`, and the first blocker. Ignorable parts (the character, anything
+-- tagged IgnorePoppercam, anything that does not collide) are looked through.
+local function clearReach(from: Vector3, direction: Vector3, length: number, character: Instance?): (number, BasePart?)
+	local travelled = 0
+	for _ = 1, OCCLUSION_CASTS do
+		local remaining = length - travelled
+		if remaining <= 0 then
+			return length, nil
+		end
+		local origin = from + direction * travelled
+		local hit = workspace:Raycast(origin, direction * remaining)
+		if hit == nil then
+			return length, nil
+		end
+		local reached = travelled + hit.Distance
+		local part = if hit.Instance:IsA("BasePart") then hit.Instance :: BasePart else nil
+		if not isIgnored(hit.Instance, character) then
+			return math.max(reached - OCCLUSION_MARGIN * scale, 0), part
+		end
+		if part == nil then
+			return length, nil
+		end
+		travelled = reached + exitAlong(part, from + direction * reached, direction) + 0.01
+	end
+	return length, nil
+end
+
+-- How far along `direction` from `from` the arm may reach, at most `length`,
+-- and the first blocker, following the arm through a wormhole mouth: the near
+-- piece is cast to the mouth, and the far piece on from the far mouth, in the
+-- far world when the mouth leads to another one. The reach counts the throat,
+-- so it is the arm length that puts the eye there.
+local function armReach(from: Vector3, direction: Vector3, length: number, character: Instance?): (number, BasePart?)
+	local arm = workspace:GetWormholeArm(from, direction * length)
+	if arm == nil then
+		return clearReach(from, direction, length, character)
+	end
+	local near, nearBlocker = clearReach(from, direction, arm.EntryDistance, character)
+	if nearBlocker ~= nil then
+		return near, nearBlocker
+	end
+	local exitPosition, exitDirection, exitLength = arm.ExitPosition, arm.ExitDirection, arm.ExitLength
+	if not arm.Exits or exitPosition == nil or exitDirection == nil or exitLength == nil then
+		-- The arm ends inside the throat, where nothing collides.
+		return length, nil
+	end
+	local throat = math.max(length - arm.EntryDistance - exitLength, 0)
+	if arm.ExitWorld ~= nil then
+		-- The far piece is in another world. The host casts it there a frame
+		-- behind; nothing there can be faded from here.
+		local farDistance = arm.FarDistance
+		if farDistance == nil then
+			return length, nil
+		end
+		return arm.EntryDistance + throat + math.max(farDistance - OCCLUSION_MARGIN * scale, 0), nil
+	end
+	local far, farBlocker = clearReach(exitPosition, exitDirection, exitLength, character)
+	if farBlocker == nil then
+		return length, nil
+	end
+	return arm.EntryDistance + throat + far, farBlocker
+end
+
+-- Where the screen's halves split, in pixels, or nil before TouchGui is laid out.
+local function touchSplit(): number?
+	local player = localPlayer()
+	local playerGui = if player then player:FindFirstChild("PlayerGui") else nil
+	local gui = if playerGui then playerGui:FindFirstChild(TOUCH_GUI) else nil
+	if gui == nil or not gui:IsA("ScreenGui") then
+		return nil
+	end
+	local width = (gui :: ScreenGui).AbsoluteSize.X
+	return if width > 0 then width / 2 else nil
+end
+
+local function pointerTurn(): Vector2
+	local turning = UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
+		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	if not turning then
+		return Vector2.new()
+	end
+	return UserInputService:GetMouseDelta()
+end
+
+local function activeGamepad(): EnumItem?
+	local pads = UserInputService:GetConnectedGamepads()
+	local last = UserInputService:GetLastInputType()
+	for _, pad in pads do
+		if pad == last then
+			return pad
+		end
+	end
+	return pads[1]
+end
+
+local function stick(keyCode: typeof(Enum.KeyCode.Thumbstick2)): Vector2
+	local pad = activeGamepad()
+	if pad == nil then
+		return Vector2.new()
+	end
+	for _, input in UserInputService:GetGamepadState(pad :: any) do
+		if input.KeyCode == keyCode then
+			local value = Vector2.new(input.Position.X, input.Position.Y)
+			return if value.Magnitude < STICK_DEADZONE then Vector2.new() else value
+		end
+	end
+	return Vector2.new()
+end
+
+local function step(delta: number)
+	local camera = currentCamera()
+	if camera == nil then
+		return
+	end
+	local cameraType = camera.CameraType
+	if cameraType ~= Enum.CameraType.Custom and cameraType ~= Enum.CameraType.Follow then
+		setPointerLocked(false)
+		setFacing(Vector3.zero)
+		clearFade()
+		return
+	end
+
+	followLocalCharacter(camera)
+	local subject = camera.CameraSubject
+	local root = rootOf(subject)
+	if root == nil then
+		setFacing(Vector3.zero)
+		clearFade()
+		return
+	end
+	local drawn = root:GetRenderCFrame()
+	if root ~= subjectRoot then
+		local _, _, crossed = root:GetPortalTransit()
+		local fresh = not followedBefore and subject == autoSubject
+		adopt(camera, root, drawn.Position + drawn.UpVector * HEAD_HEIGHT * crossed, fresh)
+		followedBefore = true
+	else
+		followTransit(root)
+	end
+
+	local low, high, lockFirstPerson, mouseLockAllowed = settings()
+	if not mouseLockAllowed then
+		shiftLock = false
+	end
+
+	-- Turning.
+	local turn = pointerTurn()
+	yaw -= turn.X * RADIANS_PER_PIXEL
+	pitch -= turn.Y * RADIANS_PER_PIXEL
+	yaw -= touchTurn.X * TOUCH_RADIANS_PER_PIXEL
+	pitch -= touchTurn.Y * TOUCH_RADIANS_PER_PIXEL
+	touchTurn = Vector2.new()
+	local right = stick(Enum.KeyCode.Thumbstick2)
+	yaw -= right.X * STICK_TURN_SPEED * delta
+	pitch -= right.Y * STICK_TURN_SPEED * delta
+	pitch = math.clamp(pitch, -PITCH_LIMIT, PITCH_LIMIT)
+
+	-- Zoom.
+	if wheelNotches ~= 0 then
+		distance -= wheelNotches * math.max(distance * WHEEL_ZOOM_FRACTION, WHEEL_ZOOM_FLOOR)
+		wheelNotches = 0
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.I) then
+		distance -= KEY_ZOOM_SPEED * delta
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.O) then
+		distance += KEY_ZOOM_SPEED * delta
+	end
+	distance = math.clamp(distance, low, high)
+	local firstPerson = lockFirstPerson or distance <= low + FIRST_PERSON_TOLERANCE
+
+	local orientation = basis * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+	local look = orientation.LookVector
+	local up = basis.UpVector
+	local focus = drawn.Position + drawn.UpVector * HEAD_HEIGHT * scale
+
+	local eye = focus
+	if firstPerson then
+		arm = 0
+		clearFade()
+	else
+		local wanted = distance * scale
+		local character = if subject ~= nil and subject:IsA("Humanoid") then subject.Parent else root
+		local reach, blocker = armReach(focus, -look, wanted, character)
+		if reach < arm * scale then
+			arm = reach / scale
+		else
+			arm += (reach / scale - arm) * (1 - math.exp(-OCCLUSION_RECOVERY * delta))
+		end
+		if blocker ~= fadedPart then
+			clearFade()
+			if blocker ~= nil then
+				blocker:SetLocalTransparency(OCCLUSION_FADE)
+				fadedPart = blocker
+			end
+		end
+		eye = focus - look * arm * scale
+		if shiftLock then
+			eye += orientation.RightVector * SHOULDER_OFFSET * scale
+		end
+	end
+
+	camera.CFrame = CFrame.new(eye) * orientation.Rotation
+
+	local turnsBody = firstPerson or shiftLock
+	setPointerLocked(turnsBody)
+	if turnsBody then
+		local flat = look - up * look:Dot(up)
+		setFacing(if flat.Magnitude > 1e-4 then flat.Unit else Vector3.zero)
+	else
+		setFacing(Vector3.zero)
+	end
+end
+
+local connections: { RBXScriptConnection } = {}
+
+local function onInputBegan(input: InputObject, processed: boolean)
+	if processed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
+		local _, _, _, allowed = settings()
+		if allowed then
+			shiftLock = not shiftLock
+		end
+	end
+end
+
+local function onInputChanged(input: InputObject, processed: boolean)
+	if not processed and input.UserInputType == Enum.UserInputType.MouseWheel then
+		wheelNotches += input.Position.Z
+	end
+end
+
+-- A finger landing on the right half, or anywhere when there is no TouchGui to
+-- split the screen, turns the camera until it lifts.
+local function onTouchStarted(input: InputObject, processed: boolean)
+	if processed or turnTouch ~= nil then
+		return
+	end
+	local split = touchSplit()
+	if split ~= nil and input.Position.X < split then
+		return
+	end
+	turnTouch = input
+end
+
+local function onTouchMoved(input: InputObject, _processed: boolean)
+	if input == turnTouch and pinchFrom == nil then
+		touchTurn += Vector2.new(input.Delta.X, input.Delta.Y)
+	end
+end
+
+local function onTouchEnded(input: InputObject, _processed: boolean)
+	if input == turnTouch then
+		turnTouch = nil
+	end
+end
+
+-- Spreading two fingers zooms in, pinching them zooms out.
+local function onTouchPinch(_positions: { Vector2 }, scale: number, _velocity: number, state: typeof(Enum.UserInputState.Begin), processed: boolean)
+	if state == Enum.UserInputState.Begin then
+		pinchFrom = if processed then nil else distance
+		return
+	end
+	local from = pinchFrom
+	if from ~= nil and scale > 0 then
+		local low, high = settings()
+		distance = math.clamp(from / scale, low, high)
+	end
+	if state == Enum.UserInputState.End then
+		pinchFrom = nil
+	end
+end
+
+-- Starts placing the camera.
+function CameraController:Enable()
+	if enabled then
+		return
+	end
+	enabled = true
+	subjectRoot = nil
+	RunService:BindToRenderStep("CameraController", Enum.RenderPriority.Camera, step)
+	table.insert(connections, UserInputService.InputBegan:Connect(onInputBegan))
+	table.insert(connections, UserInputService.InputChanged:Connect(onInputChanged))
+	table.insert(connections, UserInputService.TouchStarted:Connect(onTouchStarted))
+	table.insert(connections, UserInputService.TouchMoved:Connect(onTouchMoved))
+	table.insert(connections, UserInputService.TouchEnded:Connect(onTouchEnded))
+	table.insert(connections, UserInputService.TouchPinch:Connect(onTouchPinch))
+end
+
+-- Stops placing the camera and leaves it where it is.
+function CameraController:Disable()
+	if not enabled then
+		return
+	end
+	enabled = false
+	RunService:UnbindFromRenderStep("CameraController")
+	for _, connection in connections do
+		connection:Disconnect()
+	end
+	table.clear(connections)
+	turnTouch = nil
+	touchTurn = Vector2.new()
+	pinchFrom = nil
+	setPointerLocked(false)
+	setFacing(Vector3.zero)
+	clearFade()
+end
+
+-- `Enable` or `Disable` by flag.
+function CameraController:SetEnabled(on: boolean)
+	if on then
+		CameraController:Enable()
+	else
+		CameraController:Disable()
+	end
+end
+
+-- Whether the module is placing the camera.
+function CameraController:IsEnabled(): boolean
+	return enabled
+end
+
+-- "FirstPerson", "ShiftLock" or "Classic", by what the camera is doing.
+function CameraController:GetMode(): Mode
+	local low, _, lockFirstPerson = settings()
+	if lockFirstPerson or distance <= low + FIRST_PERSON_TOLERANCE then
+		return "FirstPerson"
+	end
+	return if shiftLock then "ShiftLock" else "Classic"
+end
+
+-- Switches mode: "FirstPerson" zooms to the minimum, "ShiftLock" turns shift lock
+-- on (when the player allows it), "Classic" turns it off and zooms out of first
+-- person.
+function CameraController:SetMode(mode: Mode)
+	local low, high, _, allowed = settings()
+	if mode == "FirstPerson" then
+		distance = low
+	elseif mode == "ShiftLock" then
+		shiftLock = allowed
+		if distance <= low + FIRST_PERSON_TOLERANCE then
+			distance = math.clamp(DEFAULT_DISTANCE, low, high)
+		end
+	else
+		shiftLock = false
+		if distance <= low + FIRST_PERSON_TOLERANCE then
+			distance = math.clamp(DEFAULT_DISTANCE, low, high)
+		end
+	end
+end
+
+-- The zoom limits in force, from the local player.
+function CameraController:GetZoomLimits(): (number, number)
+	local low, high = settings()
+	return low, high
+end
+
+return CameraController

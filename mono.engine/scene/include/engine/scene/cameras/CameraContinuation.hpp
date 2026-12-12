@@ -6,27 +6,21 @@
 
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <optional>
 #include <vector>
 
 namespace engine::scene {
-	struct SeamTransform;
-
 	// Camera state copied through a portal until a destination camera resumes it.
 	struct CameraContinuation {
 		// Authored lens settings copied into the destination camera.
 		Camera Lens;
-		// Eye pose mapped through the portal seam.
+		// Eye pose mapped through the portal seam. The destination's camera
+		// script adopts its angles and distance from this pose.
 		core::CFrame Frame;
-		// TransitSubject is null and the transit baseline is empty in captured values.
-		CameraController Control;
 		// Whether the destination camera resumes automatic subject following.
 		bool Automatic = true;
-		// Portal-view state retained across the world transition.
-		CameraPortalView PortalView;
 		// Explicit null differs from automatic follow awaiting a subject.
 		bool SubjectCleared = false;
 	};
@@ -98,7 +92,7 @@ namespace engine::scene {
 
 	// Maps a copied camera through one finite, positive-scale rigid seam. Invalid
 	// inputs leave the value untouched. Lens clipping distances scale with the room.
-	bool MapCameraContinuation(CameraContinuation &camera, const SeamTransform &through);
+	bool MapCameraContinuation(CameraContinuation &camera, const PortalTransform &through);
 
 	// Installs onto a live destination camera and subject after their snapshot arrives.
 	// An explicitly cleared selection installs without a subject. Other missing roots

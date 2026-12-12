@@ -35,7 +35,8 @@ height have to stay disjoint.
 
 ## The direction of every edge, and the one the build cannot check
 
-`core`, `parallel`, `ecs`, `spatial` and `scene`. All five are `shared`, so
+`core`, `parallel`, `ecs`, `collision`, `spatial`, `scene` and `wormhole`. All
+seven are `shared`, so
 `mono_check_all_tiers` catches none of them - by rule 6 of the root `AGENTS.md`
 that makes the heights a convention, and this is where it is written down.
 
@@ -269,9 +270,12 @@ them contributes three `Persisted` rows. That is the honest reading - each step
 did have that contact - and a consumer that wants one row per pair per tick has
 to say so. There is no consumer outside this module's suites yet.
 
-`character.control` and `character.pose` stay on the world's tick and are not
-stepped by this clock. A character controller is input-driven kinematic
-movement rather than a solved body, and the input arrives once per tick.
+`character.step` (in `script`, running the Luau `StarterPlayer.CharacterController`)
+and `character.pose` stay on the world's tick and are not stepped by this clock.
+A character is input-driven kinematic movement rather than a solved body, and
+the input arrives once per tick. Its root carries `scene::CharacterRoot`, which
+`IntegrateMotion` and the continuous sweep skip; `MoveCharacter` is the only
+thing here that moves it, and it writes nothing itself.
 
 ## The grain is measured and the default is wrong for this body
 
@@ -663,6 +667,113 @@ misses and it can over-report for a shape whose bound is much larger than
 itself. A first-time-of-impact sweep needs a distance function between two
 convex shapes, which is in the list below.
 
+## Wormhole riders move on the surface light takes
+
+`Wormholes.hpp` installs three systems: `PlaceWormholeFrames`
+(PreSimulation), `StepWormholeRiders` (PostSimulation, after the solver, as
+`wormhole.ride`) and `TraverseWormholeCameras` (PreRender). A body steps on the
+`wormhole` library's surface, so it goes where the lens showed it. Keep these:
+
+- **A moving mouth's velocity comes from its `PreviousTransform`.** Every mouth
+  is given one, so the next tick can tell how it moved. A body's velocity is
+  taken relative to the entry mouth and given the exit mouth's on release, and
+  a segment is captured against where the mouth was at the tick's start, so a
+  moving mouth sweeps up what it passes.
+- **Adoption covers every body a replica predicts.** The authority publishes
+  each rider as `scene::WormholeRiding`. A replica adopts one as its own rider
+  for a body it simulates, owns through `NetworkOwner`, or drives as its local
+  character's root, so prediction continues through the throat instead of
+  starting over.
+- **Doorway frame boxes start 1 cm outside the opening edge**
+  (`wormhole::FrameClearance`, or a tenth of the opening's inradius for a
+  smaller one). A body resting on a floor flush with the opening sits a
+  millimetre or so into it, and a frame face flush with the floor would stop
+  it at the doorway.
+- **A cross-world rider is not released here.** At the stand-in's flat sheet
+  it is held at the throat's edge, and `script`'s `wormhole.transfer` seals it.
+
+## One physics world per physics root
+
+A world has one physics scene per physics root (`scene::PhysicsRoot`):
+`Workspace`, and each `ViewportFrame` whose `PhysicsEnabled` property is true.
+`scene::SyncWorldMembership` keeps the markers. It puts `PhysicsRoot` on the
+roots and `PhysicsRootMember{Root}` on every instance below a physics-enabled
+frame (the nearest one wins). Workspace's bodies carry no member row, so a world
+without such a frame has the same archetypes it had before roots existed. A row
+that is `OutsideWorld` and has no member row is inert (`scene::PhysicsInert`).
+
+**Each root owns all of its state.** Workspace's state is the resources it
+always was: `PhysicsWorld`, `PhysicsWorkBudget`, `JointState`. A frame root's
+state is one `PhysicsRootState` in `PhysicsRootWorlds` (`src/RootScope.hpp`):
+its own `PhysicsWorld` (indexes, pairs, manifolds, islands, solver arrays,
+resting list, weld poses), its own budget, and its own joint anchors.
+`SyncPhysicsRoots` adds a fresh entry when a frame becomes a root and drops the
+entry when it stops being one, logging both. A snapshot carries none of it.
+Sleep is a body's `Motion` taken away plus a record in its root's world, so a
+body whose root changes (moved between roots, or its frame toggled off and on)
+gets its `Motion` back from `SyncWorldMembership` and arrives awake. Without
+that it would sit in the new world as static geometry.
+
+**Every stage takes a `PhysicsScope`.** The scope names the root and points at
+that root's state. A stage narrows each walk with `Scoped` (per archetype) and,
+for a frame root, `InScopeRow` (per row, because all frame roots share the
+member tag). A stage reads and writes only its own root's state and rows. The
+overloads without a scope run Workspace's root, so a direct call, a test or a
+benchmark works as before.
+
+Refuse:
+
+- **A stage that reaches `PreparedWorldMutable` or the budget resource
+  directly.** It must use `scope.World` and `scope.Budget`. The store lookup
+  always gives Workspace's state, and a frame root would then write
+  Workspace's arrays.
+- **A walk that keeps `Without<OutsideWorld>` alone.** Workspace's filter is
+  `Without<OutsideWorld, PhysicsRootMember>`, so that a physics-enabled frame
+  inside Workspace keeps its bodies out of Workspace's world.
+- **A joint or weld that joins two roots.** `SolveRigidJoints` and
+  `SolveConstraintJoints` refuse it and report it once per joint
+  (`ReportCrossRootJoint`). A row joining a simulated part to an inert one is
+  refused without a report, as a part in storage always was.
+
+**Stepping.** `physics.simulation` and `physics.contacts` run Workspace's root
+first, then each frame root in entity id order, for every physics step the
+world's clock owes. The clock and gravity are shared, read-only configuration.
+A frame root's budget takes Workspace's limits each tick and counts its own
+work. The moving-body window and the joint cap apply only to Workspace. A frame
+root that runs out of budget stops stepping and logs why; Workspace goes on.
+Observation records are Workspace's only.
+
+**Queries.** `RaycastFilter::Root` and the `root` argument of `OverlapBox`,
+`OverlapOrientedBox`, `OverlapSphere` and `ShapeCast` pick the world to ask.
+Null or Workspace asks Workspace's world, so every existing caller (scripts,
+characters, cameras) still asks Workspace. `PhysicsWorldOfRoot` reads one
+root's world. `BodyMotion.hpp` wakes a body in the world of its own root.
+
+**Cost of one root.** With no physics-enabled frame, the only additions are one
+more `Without` term per walk (decided per archetype, so free per row), one
+`PhysicsRoot` count per tick in `SyncPhysicsRoots`, and a scope made per stage.
+The budget pointer is now resolved once per stage instead of once per charge.
+Measured in the `bench` preset (`engine.physics.bench.stepping`, best of four
+interleaved runs, before and after the change): a tick of 1000 stacked bodies
+took 53.3 µs both times, and 4000 stacked bodies 222 µs before and 229 µs
+after, inside the run-to-run spread on a loaded machine. Queries and the
+stage-only cases moved by less than 5 percent either way.
+
+**What stays shared, and what separate processes or threads would need.** The
+stages share the `ecs::Store`: each root reads its own rows, but the rows live
+in one store, and `Publish` writes `Motion` and change marks to it. Gravity, the
+clock and the work limits are shared read-only configuration. `scene::
+CollisionShapes` (baked hulls and meshes) is shared and read-only during a step.
+To step roots on threads, the structural writes in `Publish` (taking `Motion`
+away from a sleeper, giving it back on wake) and `MarkChangedWhere` must be
+deferred and applied on the owner thread after the roots join. The parallel
+jobs inside each stage would also need their own pools or a pool that nests. To
+step a root in another process, that process needs a copy of the root's rows
+(transforms, colliders, bodies, joints, attachments) and the baked shapes it
+names, and it must send back transforms, motions and contact events. The
+per-root state already has no pointer into another root's state, so it can
+move as it is.
+
 ## Not here yet, so do not add half of one
 
 **An empty manifold list now means nothing touched.** It did not always: while
@@ -672,11 +783,11 @@ is, and `tests/PhysicsWorld.cpp` no longer holds the case that pinned it.
 
 What is still absent:
 
-- **Gravity.** There is no gravity row in §3.5, `scene::RigidBody` has no
-  gravity scale, and a world with no down - an orbital simulation, a top-down
-  game - should not have to switch one off. A host applies weight in its own
-  `PreSimulation` system, which is what `tests/Behaviour.cpp` does. Adding a
-  gravity term here is a change to the design note first.
+- **Gravity.** This module applies none, and `scene::RigidBody` has no gravity
+  scale: a world with no down should not have to switch one off. A host
+  registers `scene::RegisterGravitySystem`, which turns the `scene::Gravity`
+  row into acceleration in `PreSimulation`. Adding a gravity term here is a
+  change to the design note first.
 - **Speculative contacts.** Pairs separated by up to `SPECULATIVE_DISTANCE`
   (two millimetres, `NarrowPhase.hpp`) get a single-point solver *row* with a
   bias that stops them at the surface, and nothing else: no friction, no
@@ -684,11 +795,22 @@ What is still absent:
   the impulse cache is written (`SolverRememberConfirmed`, one total per
   dispatched cache-emission range), not in a second pass over the rows. Refuse
   a change that lets a speculative row carry friction or report a touch: a
-  private row that pushes sideways is a contact wearing a hat.
-- **Joints and constraints of any other kind.** The solver's row is a contact:
-  a normal, two friction directions and a correction. A distance joint or a
-  motor is a different row type and a different setup pass, and half of one is
-  worse than none.
+  private row that pushes sideways is a contact wearing a hat. Flush box pairs
+  (face to face, zero gap) also get a speculative row, so a stack placed flush
+  is held from its first tick instead of landing one layer per tick.
+- **Support pass, mass ratio cap and waking.** After the velocity sweeps, one
+  pass from the ground up holds each body still on the contacts under it,
+  skipping bodies at rest and supports moving faster than 1 m/s; each depth
+  level writes only its own bodies, so the pass is deterministic. A body
+  resting on one more than 4 times lighter is treated as 4 times heavier in that
+  contact (lower bodies feel less weight and friction than real). The wake test
+  reads the speed left after cached impulses, not raw gravity, so one tick of
+  gravity on a resting body does not wake its sleeping support.
+  `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard all three.
+- **Joints inside the contact solver.** Its row is a contact: a normal, two
+  friction directions and a correction. Motors, welds and constraint classes
+  are solved by their own passes in `src/Joints.cpp` (`SolveRigidJoints`,
+  `SolveConstraintJoints`), with their own row type.
 - **Continuous collision between two *moving* bodies.** `SweepFastBodies`
   pairs each moving body against the full dynamic index through
   `spatial::ShapeCast`, in canonical index order. A still body never queries:
@@ -702,12 +824,24 @@ What is still absent:
   the stale initial event is dropped (`Reswept`), never reswept. Refuse a
   change that sweeps one body against the other's start pose and calls it
   conservative: relative motion is not a straight line in either frame, so
-  that sweep misses exactly the cases it was added for.
+  that sweep misses exactly the cases it was added for. A dynamic pair is
+  swept once it closes by more than `CONTINUOUS_PAIR_REACH` (1 cm) in a step,
+  not only past half its thinnest extent as a body against a wall is, so a ball
+  driven into a resting ball never ends more than a centimetre inside it.
+  A pair that already touches at the start of the step is stopped
+  `CONTINUOUS_TOUCHING_DEPTH` (2 cm) further in along its contact normal
+  (the exact pair's, since GJK and EPA find none for a pair that only just
+  touches), measured by linear closing speed only; a touching pair that is separating
+  or closing slower, a resting body under gravity, is left to the solver.
+  Before this a touching start had no closing speed, its bite was the whole
+  step, and a ball pushed into the ball it rested against went through it.
+  `tests/Behaviour.cpp` drives a fast ball into resting balls at 30, 60, 144
+  and 240 Hz.
 - **Island-based sleeping.** Waking propagates one contact layer per tick
   rather than flooding an island at once. That is bounded and deterministic;
   what it is not is instant, and a tall stack takes as many ticks to wake as it
   is high.
-- **Lag-compensation rewind.** It needs a history of transforms per world, which
-  is a storage decision and not a physics one.
+- **Lag-compensation rewind.** `replication::Rewind` keeps a history of
+  positions. No query here runs against a past tick.
 - **Cross-platform determinism.** Not promised, and §3.5 says to document it as
   not promised. Same binary and same platform is the guarantee.

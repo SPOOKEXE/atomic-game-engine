@@ -182,6 +182,10 @@ namespace engine::script {
 				return JsOf(Context).Actions;
 			}
 
+			RenderStepBindings &RenderSteps() override {
+				return JsOf(Context).RenderSteps;
+			}
+
 			uint64_t NextGuid() override {
 				return JsOf(Context).NextGuid++;
 			}
@@ -976,6 +980,10 @@ namespace engine::script {
 				Set(MakeVector2(Context, value));
 			}
 
+			void ReturnRay(const core::Ray &value) override {
+				Set(MakeRay(Context, value));
+			}
+
 			void ReturnEnum(Name enumName, Name member) override {
 				Set(MakeJsEnumItem(Context, enumName, member));
 			}
@@ -1228,7 +1236,9 @@ namespace engine::script {
 		JSValue
 		NeutralJsServiceMethod(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int magic) {
 			const char *name = JsOf(context).ServiceMethodNames[static_cast<size_t>(magic)];
-			if (!ReadOnlyMethodName(name) && !JsWorldWritable(context, name)) return JS_EXCEPTION;
+			const bool readsOnly = JsOf(context).ServiceMethodReadsOnly[static_cast<size_t>(magic)];
+			if (!readsOnly && !ReadOnlyMethodName(name) && !JsWorldWritable(context, name))
+				return JS_EXCEPTION;
 			JsCall call(context, JsCall::OnService{}, argc, argv);
 
 			try {
@@ -1326,6 +1336,7 @@ namespace engine::script {
 			const auto row = static_cast<int>(rows.size());
 			rows.push_back(method.Function);
 			names.push_back(method.Name);
+			JsOf(context).ServiceMethodReadsOnly.push_back(method.ReadsOnly);
 
 			JS_SetPropertyStr(
 				context,

@@ -56,6 +56,7 @@
 #include <engine/assets/TexturePixel.hpp>
 #include <engine/bake/Image.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/render/Renderer.hpp>
 
 #include <algorithm>
 #include <array>

@@ -11,7 +11,6 @@
 // the suite runnable everywhere.
 
 #include "ScenarioChecks.hpp"
-#include "TunnelsScenario.hpp"
 #include "WorldSystems.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -55,6 +54,8 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -75,6 +76,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <string_view>
 #include <vector>
 
@@ -115,11 +117,22 @@ using engine::scene::WorldBounds;
 namespace {
 	constexpr uint32_t ENTITIES = 512;
 	constexpr float STEP = 1.0f / 60.0f;
-	// The authored world has one server script, one StarterPlayerScript, and
-	// its local-player copy in a combined host.
-	constexpr size_t BLADEBORNE_STARTUP_SCRIPT_COUNT = 2;
-	// The world loader puts each <Source> child in this cache.
-	constexpr size_t BLADEBORNE_SOURCE_COUNT = 14;
+	// Points `Paths::Assets` at the staged assets root for its lifetime and
+	// puts the previous root back after. A test binary sits in `tests/` while
+	// the examples stage into `assets/`, so the scene loaders have to be told;
+	// leaving the override behind would send a later test's client looking
+	// for its shaders there.
+	struct StagedAssets {
+		std::filesystem::path Previous = engine::core::Paths::Assets();
+		StagedAssets() {
+			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+		}
+		~StagedAssets() {
+			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+		StagedAssets(const StagedAssets &) = delete;
+		StagedAssets &operator=(const StagedAssets &) = delete;
+	};
 
 	// A world and the scheduler that ticks it. Nothing else - which is the
 	// point: after the scene loads, everything the tick reads and writes is
@@ -130,6 +143,7 @@ namespace {
 	// table, and this suite exercising the C++ path while the client ran the
 	// scripted one would have been testing something nothing shipped.
 	struct Session {
+		StagedAssets Assets;
 		Store World{"integration"};
 		Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Scripts;
@@ -137,12 +151,6 @@ namespace {
 		explicit Session(std::string_view scene = "Rings.luau", bool preparedPhysics = false) {
 			engine::parallel::Jobs::Start(2);
 
-			// **The staged assets root, not the test binary's own directory.**
-			// `Paths::Assets` defaults to where the running executable sits, and
-			// a test binary sits in `tests/` while the examples stage into
-			// `assets/`. A client finds them because a client stages beside
-			// them; this has to be told.
-			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
 			if (preparedPhysics) {
 				engine::physics::PreparePhysicsWorld(World, 8.0f);
 				engine::physics::SetPhysicsTickRate(World, 120.0);
@@ -280,8 +288,7 @@ TEST_CASE(
 					CHECK(state->Domains[domain].Generation > 0);
 					CHECK(state->Domains[domain].LastCommittedTick == 0);
 				}
-				CHECK(decision->MoveDirection.Magnitude() > 0.9f);
-				CHECK(store.Get<engine::scene::Humanoid>(humanoid)->MoveDirection == decision->MoveDirection);
+				CHECK(engine::scene::CommandOf(store, humanoid).Move.Magnitude() > 0.9f);
 				const auto position = store.Get<Transform>(root)->Frame.Position;
 				const auto direction = (observed->TargetPosition - position).Unit();
 				const auto hit = engine::physics::Raycast(
@@ -306,7 +313,7 @@ TEST_CASE(
 TEST_CASE("bare scene loading keeps physics optional", "[client][scripting][startup]") {
 	Store store("bare-script-loader");
 	Scheduler systems;
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 	CHECK(engine::physics::PhysicsClockOf(store) == nullptr);
 	std::string failure;
 	std::shared_ptr<engine::script::Runtime> runtime;
@@ -321,8 +328,10 @@ TEST_CASE("bare scene loading keeps physics optional", "[client][scripting][star
 	CHECK(store.Time().Tick == 0);
 }
 
-TEST_CASE("GuiInteraction routes client controls into visible scripted state", "[client][gui][scripting]") {
-	Session session("GuiInteraction.luau");
+TEST_CASE(
+	"the interface controls panel routes client input into visible scripted state", "[client][gui][scripting]"
+) {
+	Session session("Interface.luau");
 	Store &store = session.World;
 
 	const engine::ecs::Entity textButton = FirstGuiElement(store, "TextButton");
@@ -417,12 +426,16 @@ TEST_CASE("GuiInteraction routes client controls into visible scripted state", "
 	REQUIRE(text != nullptr);
 	CHECK(text->Text == "TextBox component checked");
 
-	// `Type` owns the string write and has no artificial GUI event. Moving the
-	// pointer outside the canvas proves the router, rather than a direct focus
-	// mutation, releases the keyboard and delivers the script's focus-lost signal.
+	// `Type` owns the string write and has no artificial GUI event. A press on
+	// open ground proves the router, rather than a direct focus mutation,
+	// releases the keyboard and delivers the script's focus-lost signal. The
+	// point is clear of every HUD panel and also of the world collectors'
+	// canvas rectangles: with no renderer here they are never placed in the
+	// world, so their commands stay in canvas pixels near the origin.
+	const engine::core::Vector2 open{700.0f, 100.0f};
 	frame(centre(textBox), false);
-	frame({0.0f, 0.0f}, false);
-	frame({0.0f, 0.0f}, true);
+	frame(open, false);
+	frame(open, true);
 	CHECK(engine::gui::FocusedTextBox(store) == engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<engine::gui::Label>(eventStatus)->Text == "TextBox focus lost");
 }
@@ -660,26 +673,11 @@ TEST_CASE(
 	Session session;
 	Store &store = session.World;
 	const auto workspace = engine::scene::WorkspaceOf(store);
-	engine::scene::PartDesc portalPart;
-	portalPart.Frame.Position = {0, 0, -8};
-	portalPart.Size = {2, 2, .1f};
-	const auto portalPane = engine::scene::MakePart(store, portalPart);
-	portalPart.Frame.Position = {8, 0, -8};
-	const auto portalDestination = engine::scene::MakePart(store, portalPart);
-	portalPart.Frame.Position = {-8, 0, -8};
-	const auto mirrorPane = engine::scene::MakePart(store, portalPart);
-	REQUIRE(store.SetParent(portalPane, workspace));
-	REQUIRE(store.SetParent(portalDestination, workspace));
+	engine::scene::PartDesc mirrorPart;
+	mirrorPart.Frame.Position = {-8, 0, -8};
+	mirrorPart.Size = {2, 2, .1f};
+	const auto mirrorPane = engine::scene::MakePart(store, mirrorPart);
 	REQUIRE(store.SetParent(mirrorPane, workspace));
-	const auto portalCamera =
-		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "PortalCamera");
-	REQUIRE(store.SetParent(portalCamera, portalPane));
-	auto portalSurface = *store.Get<engine::scene::SurfaceCamera>(portalCamera);
-	portalSurface.Surface = -1;
-	store.Set(portalCamera, portalSurface);
-	engine::scene::Portal portal;
-	portal.Destination = portalDestination;
-	store.Set(portalCamera, portal);
 	const auto mirrorCamera =
 		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "MirrorCamera");
 	REQUIRE(store.SetParent(mirrorCamera, mirrorPane));
@@ -737,13 +735,9 @@ TEST_CASE(
 	);
 	CHECK(capture.CameraFrame.Position.X == Approx(8));
 	CHECK(capture.Camera.FieldOfViewRadians == Approx(0.8f));
-	REQUIRE(capture.Portals.size() == 1);
-	CHECK(capture.Portals.data() == frame.Portals.data());
-	CHECK(capture.Portals[0].Index == 0);
-	CHECK(capture.Portals[0].Centre.X == Approx(0));
 	REQUIRE(capture.Surfaces.size() == 1);
 	CHECK(capture.Surfaces.data() == cameraFrame.Surfaces.data());
-	CHECK(capture.Surfaces[0].Index == 1);
+	CHECK(capture.Surfaces[0].Index == 0);
 	CHECK(capture.Surfaces[0].PaneCentre.X == Approx(-8));
 	REQUIRE_FALSE(cameraFrame.SpatialCommands.Commands.empty());
 	CHECK(cameraFrame.SpatialCommands.Commands[0].Collector == billboard);
@@ -966,12 +960,19 @@ namespace {
 	}
 }
 
-TEST_CASE("a built scene produces one instance per entity", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "instances");
-}
-
-TEST_CASE("the world holds the scene's state, not a scene object", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "resources");
+// One run of the rings scenario, checked against every property it records:
+// one instance per entity, the scene's state held as world resources rather
+// than a scene object, an instance buffer rebuilt rather than appended to,
+// entities that actually move, a camera that is a row the systems move,
+// rendering interpolated between the last two ticks, and alpha zero drawing the
+// previous tick exactly.
+TEST_CASE("the rings scenario draws, moves and interpolates its scene", "[demo]") {
+	const engine::testing::ScenarioReport report = RingsScenario();
+	for (const std::string_view check :
+		 {"instances", "resources", "bounded", "movement", "camera", "interpolation", "previous"}) {
+		INFO("check: " << check);
+		client::tests::CheckScenario(report, check);
+	}
 }
 
 TEST_CASE("two worlds tick independently", "[demo]") {
@@ -993,16 +994,8 @@ TEST_CASE("two worlds tick independently", "[demo]") {
 	REQUIRE(first.Drawn()[0].Frame.Position.X != Approx(second.Drawn()[0].Frame.Position.X));
 }
 
-TEST_CASE("the instance buffer is rebuilt, not appended to", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "bounded");
-}
-
-TEST_CASE("entities actually move", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "movement");
-}
-
-TEST_CASE("the animation demo advances a real track into a bone pose", "[demo][animation]") {
-	Session session("Animation.luau");
+TEST_CASE("the soft body demo's swing rigs advance a real track into a bone pose", "[demo][animation]") {
+	Session session("SoftBodies.luau");
 	const engine::ecs::Entity rig = InWorkspace(session.World, "AnimatedRig");
 	REQUIRE(rig != engine::ecs::NULL_ENTITY);
 	REQUIRE(session.World.Get<engine::scene::Skeleton>(rig) != nullptr);
@@ -1028,15 +1021,58 @@ TEST_CASE("the animation demo advances a real track into a bone pose", "[demo][a
 	CHECK(animation->Buffer != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("a scripted NPC is integrated and crosses a portal in a standalone client", "[demo][portal]") {
-	client::tests::CheckScenario(client::tests::TunnelsScenario(), "npc");
+namespace {
+	// Ticks until `root` jumps more than `stride` metres along `axis` in one
+	// tick, which only a doorway does. Returns whether it did.
+	bool CrossesDoorway(Session &session, engine::ecs::Entity root, int axis, float stride, int ticks) {
+		const auto at = [&] {
+			const engine::core::Vector3 position = session.World.Get<Transform>(root)->Frame.Position;
+			return axis == 0 ? position.X : position.Z;
+		};
+		float before = at();
+		for (int tick = 0; tick < ticks; ++tick) {
+			session.Tick(1);
+			const float after = at();
+			if (std::abs(after - before) > stride) return true;
+			before = after;
+		}
+		return false;
+	}
 }
 
-TEST_CASE("the tunnels remote portal destination fits the replicated world", "[demo][portal]") {
-	client::tests::CheckScenario(client::tests::TunnelsScenario(), "wire");
+TEST_CASE("a scripted NPC is integrated and crosses a doorway in a standalone client", "[demo][wormhole]") {
+	Session session("Tunnels.luau");
+	const engine::ecs::Entity character = InWorkspace(session.World, "TunnelWalker");
+	REQUIRE(character != engine::ecs::NULL_ENTITY);
+	const engine::ecs::Entity root = session.World.FindFirstChild(character, "HumanoidRootPart");
+	REQUIRE(root != engine::ecs::NULL_ENTITY);
+	// The skip doorway carries it twenty-eight studs down the west tunnel.
+	CHECK(CrossesDoorway(session, root, 2, 20.0f, 240));
 }
 
-TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[demo][portal]") {
+TEST_CASE("the tunnels' isolated interior fits the replicated world", "[demo][wormhole]") {
+	Session session("Tunnels.luau");
+	session.Tick(1);
+	const float limit = engine::scene::WIRE_POSITION_HALF_EXTENT_METRES;
+	size_t mouths = 0;
+	session.World.Each<const engine::scene::Wormhole, const Transform>(
+		[&](engine::ecs::Entity, const engine::scene::Wormhole &, const Transform &placed) {
+			++mouths;
+			const engine::core::Vector3 position = placed.Frame.Position;
+			CHECK(std::abs(position.X) <= limit);
+			CHECK(std::abs(position.Y) <= limit);
+			CHECK(std::abs(position.Z) <= limit);
+		}
+	);
+	CHECK(mouths == 6);
+	session.World.Each<const Transform>([&](engine::ecs::Entity, const Transform &placed) {
+		const engine::core::Vector3 position = placed.Frame.Position;
+		CHECK(std::abs(position.X) <= limit);
+		CHECK(std::abs(position.Z) <= limit);
+	});
+}
+
+TEST_CASE("the hallway camera and NPC cross doorways in a standalone client", "[demo][wormhole]") {
 	Session session("Hallway.luau");
 	const engine::ecs::Entity character = InWorkspace(session.World, "HallwayWalker");
 	REQUIRE(character != engine::ecs::NULL_ENTITY);
@@ -1049,14 +1085,13 @@ TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[d
 	session.Tick(100);
 	CHECK(session.World.Get<Transform>(camera)->Frame.Position.X == Approx(20.0f).margin(0.1f));
 
-	session.Tick(140);
-	const auto *characterTransit = session.World.Get<engine::scene::PortalTransit>(root);
-	REQUIRE(characterTransit != nullptr);
-	CHECK(characterTransit->Serial >= 1u);
+	// The long corridor's north mouth at x = -20 opens out of the short one's
+	// at x = 20: forty studs sideways in one tick.
+	CHECK(CrossesDoorway(session, root, 0, 30.0f, 240));
 
 	// The demonstration is a shuttle rather than a one-way walk. Wait for the
 	// authored controller to reverse at the south end, then prove the same body
-	// is walking north and has crossed another mouth on its return leg.
+	// crosses another mouth on its return leg.
 	bool returning = false;
 	for (int tick = 0; tick < 240 && !returning; tick++) {
 		session.Tick(1);
@@ -1064,13 +1099,7 @@ TEST_CASE("the hallway camera and NPC cross portals in a standalone client", "[d
 		returning = intent != nullptr && intent->MoveDirection.Z > 0.5f;
 	}
 	CHECK(returning);
-	const auto *returnTransit = session.World.Get<engine::scene::PortalTransit>(root);
-	REQUIRE(returnTransit != nullptr);
-	CHECK(returnTransit->Serial >= 2u);
-}
-
-TEST_CASE("the camera is a row the systems move, not a resource holding a value", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "camera");
+	CHECK(CrossesDoorway(session, root, 0, 30.0f, 360));
 }
 
 namespace {
@@ -1118,14 +1147,6 @@ TEST_CASE("the scene is a function of elapsed time, not of tick count", "[demo]"
 	REQUIRE(a.X == Approx(b.X).margin(1e-3));
 	REQUIRE(a.Y == Approx(b.Y).margin(1e-3));
 	REQUIRE(a.Z == Approx(b.Z).margin(1e-3));
-}
-
-TEST_CASE("rendering interpolates between the last two ticks", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "interpolation");
-}
-
-TEST_CASE("alpha zero draws the previous tick exactly", "[demo]") {
-	client::tests::CheckScenario(RingsScenario(), "previous");
 }
 
 TEST_CASE("a simulation system cannot reach the frame delta", "[demo]") {
@@ -1321,17 +1342,33 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// ground queries, event consumers, sourced volumes and physical particles
 	// run after physics, before collection. Visibility syncs once at the end
 	// of the tick and once before collection. World membership syncs before
-	// physics and again at the end of the tick.
-	REQUIRE(timings.size() == 41);
+	// physics, again at the end of the tick and once before collection. Wormhole frames precede
+	// simulation, riders follow physics and the eye follows the camera; cloth,
+	// soft bodies and strands step with simulation. Scripts get RenderStepped, where
+	// the camera script places the eye. Clip timelines, root motion and terrain
+	// streaming precede simulation, and the character controller's tier, step
+	// and animate run beside the script runtime.
+	REQUIRE(timings.size() == 50);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
 	CHECK(hasTiming("advance-animation-tracks"));
+	CHECK(hasTiming("deform.strands"));
 	CHECK(hasTiming("evaluate-animations"));
 	CHECK(hasTiming("resolve-bones"));
 	CHECK(hasTiming("sync-rendered-tick"));
 	CHECK(hasTiming("scene.world-membership"));
 	CHECK(hasTiming("scene.world-membership.late"));
+	CHECK(hasTiming("scene.world-membership.present"));
+	CHECK(hasTiming("script-render-stepped"));
+	CHECK(hasTiming("animation.clip-timelines"));
+	CHECK(hasTiming("animation.root-motion"));
+	CHECK(hasTiming("scene.terrain"));
+	for (const auto name :
+		 {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
+		CAPTURE(name);
+		CHECK(hasTiming(name));
+	}
 	for (const auto name :
 		 {"weather.clock",
 		  "weather.terrain",
@@ -1373,7 +1410,7 @@ TEST_CASE("a top-level pointer-mode write survives the install", "[demo]") {
 	// top-level write read back `Default` and the tick-three write read back
 	// `LockCenter`.
 	engine::parallel::Jobs::Start(2);
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 
 	const std::filesystem::path scene =
 		std::filesystem::temp_directory_path() / "client_scene_tick_pointer_mode.luau";
@@ -1401,7 +1438,7 @@ TEST_CASE("a top-level pointer-mode write survives the install", "[demo]") {
 
 TEST_CASE("a scripted client sees a local player and draws its completed PlayerGui", "[demo][gui]") {
 	engine::parallel::Jobs::Start(2);
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	const StagedAssets assets;
 
 	const std::filesystem::path scene =
 		std::filesystem::temp_directory_path() / "client_scene_tick_player_gui.luau";
@@ -1427,175 +1464,6 @@ TEST_CASE("a scripted client sees a local player and draws its completed PlayerG
 
 	std::filesystem::remove(scene);
 	engine::parallel::Jobs::Stop();
-}
-
-TEST_CASE("the shipped Bladeborne world runs both single-player roles", "[client][world][gui]") {
-	engine::parallel::Jobs::Start(2);
-	struct StopJobs {
-		~StopJobs() {
-			engine::parallel::Jobs::Stop();
-		}
-	} stopJobs;
-
-	const auto demo =
-		engine::examples::DemosLoader().Find(engine::examples::DemoKind::World, "BladeborneDemo.aworld");
-	REQUIRE(demo.has_value());
-
-	engine::world::Universe universe;
-	std::string error;
-	const engine::world::WorldId id =
-		engine::game::ImportWorld(universe, demo->Path, engine::core::Name{}, error);
-	INFO(error);
-	REQUIRE(id.IsValid());
-
-	std::shared_ptr<engine::script::Runtime> runtime;
-	const auto settings = universe.SettingsOf(id);
-	universe.Enter(id, [&](Store &store, Scheduler &systems) {
-		client::InstallPresentation(store, systems);
-		client::InstallClientWorldSystems(store, systems, settings.PhysicsTickRate);
-		REQUIRE(store.Resource<engine::physics::PhysicsWorld>());
-		(void)client::InstallDefaultCamera(store, systems);
-		const engine::ecs::Entity localPlayer = client::EnsureLocalPlayer(store);
-		REQUIRE(localPlayer != engine::ecs::NULL_ENTITY);
-
-		engine::script::RuntimeLimits limits;
-		limits.Role = engine::script::HostRole::OfBoth();
-		runtime = engine::game::StartWorldScripts(
-			store, systems, limits, error, nullptr, universe.SettingsOf(id).ScriptTickRate
-		);
-		INFO(error);
-		REQUIRE(error.empty());
-		REQUIRE(runtime != nullptr);
-		REQUIRE(runtime->Costs().size() == BLADEBORNE_STARTUP_SCRIPT_COUNT);
-		CHECK(std::ranges::all_of(runtime->Costs(), &engine::script::ScriptCost::Completed));
-		(void)engine::script::ResetPlayerGui(store, localPlayer);
-
-		const engine::ecs::Entity players = engine::scene::PlayersOf(store);
-		const auto *playerSettings = store.Get<engine::scene::PlayersServiceComponent>(players);
-		REQUIRE(playerSettings != nullptr);
-		CHECK(playerSettings->CharacterAutoLoads);
-		CHECK(engine::scene::CharacterOf(store, localPlayer) == engine::ecs::NULL_ENTITY);
-		auto *mutableSettings = store.GetMutable<engine::scene::PlayersServiceComponent>(players);
-		REQUIRE(mutableSettings != nullptr);
-		mutableSettings->CharacterAutoLoads = false;
-		std::vector<engine::ecs::Entity> spawned;
-		CHECK(engine::scene::UpdateRespawns(store, spawned) == 0);
-		CHECK(spawned.empty());
-		CHECK(engine::scene::CharacterOf(store, localPlayer) == engine::ecs::NULL_ENTITY);
-		mutableSettings->CharacterAutoLoads = true;
-		REQUIRE(engine::scene::LoadCharacter(store, localPlayer) != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity firstCharacter = engine::scene::CharacterOf(store, localPlayer);
-		REQUIRE(firstCharacter != engine::ecs::NULL_ENTITY);
-		CHECK(CountNamedDescendants(store, engine::scene::WorkspaceOf(store), "Player") == 1);
-		const auto *firstRig = store.Get<engine::scene::Character>(firstCharacter);
-		REQUIRE(firstRig != nullptr);
-		systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
-		const auto *active = store.Resource<engine::scene::ActiveCamera>();
-		REQUIRE(active != nullptr);
-		const auto *subject = store.Get<engine::scene::CameraSubject>(active->Entity);
-		REQUIRE(subject != nullptr);
-		CHECK(subject->Target == firstRig->Humanoid);
-		CHECK(engine::scene::CameraSubjectRoot(store, active->Entity) == firstRig->Root);
-		const auto *firstCameraTransform = store.Get<Transform>(active->Entity);
-		REQUIRE(firstCameraTransform != nullptr);
-		const engine::core::Vector3 firstCameraPosition = firstCameraTransform->Frame.Position;
-		systems.RunPhases(store, Phase::Simulation, Phase::Simulation);
-		const auto *simulatedCameraTransform = store.Get<Transform>(active->Entity);
-		REQUIRE(simulatedCameraTransform != nullptr);
-		CHECK(simulatedCameraTransform->Frame.Position == firstCameraPosition);
-
-		CHECK(engine::scene::RemoveCharacter(store, localPlayer));
-		CHECK(engine::scene::CharacterOf(store, localPlayer) == engine::ecs::NULL_ENTITY);
-		REQUIRE(engine::scene::LoadCharacter(store, localPlayer) != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity respawnedCharacter = engine::scene::CharacterOf(store, localPlayer);
-		REQUIRE(respawnedCharacter != engine::ecs::NULL_ENTITY);
-		CHECK(respawnedCharacter != firstCharacter);
-		CHECK(CountNamedDescendants(store, engine::scene::WorkspaceOf(store), "Player") == 1);
-		systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
-		const auto *respawnedRig = store.Get<engine::scene::Character>(respawnedCharacter);
-		REQUIRE(respawnedRig != nullptr);
-		const auto *respawnedSubject = store.Get<engine::scene::CameraSubject>(active->Entity);
-		REQUIRE(respawnedSubject != nullptr);
-		CHECK(respawnedSubject->Target == respawnedRig->Humanoid);
-		CHECK(engine::scene::CameraSubjectRoot(store, active->Entity) == respawnedRig->Root);
-		const auto *respawnedCameraTransform = store.Get<Transform>(active->Entity);
-		REQUIRE(respawnedCameraTransform != nullptr);
-		const engine::core::Vector3 respawnedCameraPosition = respawnedCameraTransform->Frame.Position;
-		systems.RunPhases(store, Phase::Simulation, Phase::Simulation);
-		const auto *simulatedRespawnCamera = store.Get<Transform>(active->Entity);
-		REQUIRE(simulatedRespawnCamera != nullptr);
-		CHECK(simulatedRespawnCamera->Frame.Position == respawnedCameraPosition);
-
-		const engine::script::SourceCache *sources = store.Resource<engine::script::SourceCache>();
-		REQUIRE(sources != nullptr);
-		CHECK(sources->Count() == BLADEBORNE_SOURCE_COUNT);
-
-		const engine::ecs::Entity arena = InWorkspace(store, "BladeborneArena");
-		REQUIRE(arena != engine::ecs::NULL_ENTITY);
-		CHECK(CountNamedDescendants(store, arena, "ServerProfileMarker") == 1);
-
-		const engine::ecs::Entity starterGui = store.FindFirstRoot(engine::gui::STARTER_GUI);
-		REQUIRE(starterGui != engine::ecs::NULL_ENTITY);
-		CHECK(store.FindFirstChild(starterGui, "BladeborneHUD") == engine::ecs::NULL_ENTITY);
-
-		const engine::ecs::Entity playerGui = store.FindFirstChild(localPlayer, engine::gui::PLAYER_GUI);
-		REQUIRE(playerGui != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity liveHud = store.FindFirstChild(playerGui, "BladeborneHUD");
-		REQUIRE(liveHud != engine::ecs::NULL_ENTITY);
-		CHECK(engine::scene::InPlayerGui(store, liveHud, localPlayer));
-		CHECK(CountNamedDescendants(store, liveHud, "Ability1") == 1);
-		CHECK(CountNamedDescendants(store, liveHud, "Minimap") == 1);
-		CHECK(CountNamedDescendants(store, liveHud, "HotbarSlot1") == 2);
-
-		engine::gui::Screen display;
-		display.Width = 1920.0f;
-		display.Height = 1080.0f;
-		CHECK(engine::gui::Layout(store, display) > 0);
-		engine::gui::CompileRequest request;
-		request.Display = display;
-		request.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
-		request.Viewer = localPlayer;
-		engine::gui::Compiled compiled;
-		REQUIRE(compiled.Rebuild(store, request));
-		CHECK(compiled.Commands().Elements > 0);
-		CHECK(std::ranges::any_of(compiled.Commands().Commands, [&](const auto &command) {
-			return command.Kind == engine::gui::DrawKind::Text && !command.Text.empty() &&
-				   store.IsDescendantOf(command.Source, liveHud);
-		}));
-		const bool opaqueScreenCover =
-			std::ranges::any_of(compiled.Commands().Commands, [&](const auto &command) {
-				return command.Kind == engine::gui::DrawKind::Rectangle && command.Transparency == 0.0f &&
-					   command.Bounds.Min.X <= 0.0f && command.Bounds.Min.Y <= 0.0f &&
-					   command.Bounds.Max.X >= display.Width && command.Bounds.Max.Y >= display.Height;
-			});
-		CHECK_FALSE(opaqueScreenCover);
-
-		const engine::ecs::Entity ability = FirstNamedDescendant(store, liveHud, "Ability1");
-		REQUIRE(ability != engine::ecs::NULL_ENTITY);
-		const engine::gui::Resolved *placed = store.Get<engine::gui::Resolved>(ability);
-		REQUIRE(placed != nullptr);
-		CHECK(placed->Rendered);
-
-		systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
-		const engine::render::DrawList *drawList = store.Resource<engine::render::DrawList>();
-		REQUIRE(drawList != nullptr);
-		for (const std::string_view name : std::array{
-				 "ArenaFloor",
-				 "CentralDais",
-				 "NorthMarker",
-				 "SouthMarker",
-				 "WestBlade",
-				 "EastBlade",
-				 "PlayerSpawn",
-				 "ServerProfileMarker",
-			 }) {
-			const engine::ecs::Entity part = FirstNamedDescendant(store, arena, name);
-			REQUIRE(part != engine::ecs::NULL_ENTITY);
-			CHECK(std::ranges::any_of(drawList->Instances, [part](const DrawInstance &instance) {
-				return instance.Source == part.Id;
-			}));
-		}
-	});
 }
 
 TEST_CASE(

@@ -2,8 +2,6 @@ renderpipeline 3
 resource "shadow" depth D32F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "last-frame" colour RGBA8_SRGB 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "mirror-views" colour RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "portal-image" texture RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "portal-light" texture RGBA16F 0 0 1 yes auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "world-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "view-camera" camera R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "view-entities" entities R8 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
@@ -37,7 +35,6 @@ resource "dof" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "god-rays" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "bloom" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "tonemapped" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
-resource "portaled" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "mirrored" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "display" colour RGBA16F 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
 resource "scene-image" colour RGBA8_SRGB 0 0 1 no auto 1 1 1 0 1 auto auto 0 transient "" 0
@@ -84,8 +81,6 @@ reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 writes "mirror-views" "surface"
-writes "portal-image" "portal"
-writes "portal-light" "light"
 node "gbuffer" "gbuffer" view no
 reads "shadow" "shadow"
 reads "ordered-entities" "entities"
@@ -122,7 +117,6 @@ reads "emissive" "emissive"
 reads "linear-depth" "depth"
 reads "occlusion" "occlusion"
 reads "shadow" "shadow"
-reads "portal-light" "portal-light"
 writes "lit" "colour"
 node "sky" "sky" view no
 reads "lit" "colour"
@@ -133,15 +127,8 @@ node "fog" "fog" view no
 reads "sky-lit" "colour"
 reads "depth" "depth"
 writes "volume-lit" "colour"
-node "portal-overlay" "portal-overlay" view no
-reads "volume-lit" "colour"
-reads "depth" "depth"
-reads "portal-image" "portal"
-reads "ordered-entities" "entities"
-reads "lod-instances" "instances"
-writes "portaled" "colour"
 node "mirror-overlay" "mirror-overlay" view no
-reads "portaled" "colour"
+reads "volume-lit" "colour"
 reads "depth" "depth"
 reads "mirror-views" "surface"
 reads "ordered-entities" "entities"

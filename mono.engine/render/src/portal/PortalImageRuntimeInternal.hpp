@@ -4,12 +4,10 @@
 
 #include "PortalRenderOperations.hpp"
 #include "TransparentLayerWork.hpp"
-#include "portal/PortalCaptureEntrance.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/PortalImageBudget.hpp"
 #include "portal/PortalPresentationClock.hpp"
 #include "portal/PortalResidentImages.hpp"
-#include "portal/PortalShadowTransport.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -23,7 +21,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/Overlay.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -122,7 +120,6 @@ namespace engine::render {
 		constexpr size_t MAX_CAPTURES = 4;
 		static_assert(MAX_PORTAL_TRANSPARENT_LAYERS + 2 == MAX_CAPTURES);
 		constexpr size_t MAX_WAITING_CAPTURES = 16;
-		constexpr std::string_view NESTED_REPLY_CHANNEL = "portal-image-replies/nested/";
 		inline PortalEndpointView Borrow(const world::PresentationAddress &address) {
 			return {address.World, address.Channel, address.Session, address.Generation};
 		}
@@ -133,19 +130,6 @@ namespace engine::render {
 				   address.Generation != 0;
 		}
 		inline std::optional<size_t> ReplySlot(std::string_view channel) {
-			if (channel.starts_with(NESTED_REPLY_CHANNEL)) {
-				channel.remove_prefix(NESTED_REPLY_CHANNEL.size());
-				size_t slot = 0;
-				const auto [end, error] =
-					std::from_chars(channel.data(), channel.data() + channel.size(), slot);
-				if (channel.empty() || (channel.size() > 1 && channel.front() == '0') ||
-					error != std::errc{} || end != channel.data() + channel.size() ||
-					slot >= MAX_WAITING_CAPTURES)
-					return {};
-				// Captures run serially in renderer slot zero. The reply endpoint and
-				// the prefixed portal key isolate each parent's imported images.
-				return 0;
-			}
 			if (channel == PORTAL_REPLY_CHANNEL) {
 				return 0;
 			}
@@ -178,15 +162,10 @@ namespace engine::render {
 		inline core::Name CapturePipeline(PortalImageScope scope, bool ordered = false) {
 			if (ordered) return core::Name("portal-image-layers");
 			if (scope == PortalImageScope::CompleteWorld) return core::Name("portal-image-world");
-			return core::Name(
-				scope == PortalImageScope::SeamRadiance ? "portal-image-seam-radiance" : "portal-image-opaque"
-			);
+			return core::Name("portal-image-opaque");
 		}
 		inline core::Name CaptureNode() {
 			return core::Name("portal-image-export");
-		}
-		inline core::Name ShadowCaptureNode() {
-			return core::Name("portal-shadow-export");
 		}
 		inline core::Name LayerCaptureNode(size_t layer) {
 			return core::Name("portal-layer-" + std::to_string(layer) + "-export");
@@ -348,13 +327,6 @@ namespace engine::render {
 				}
 				document.Record(
 					{.Kind = graph::EditKind::AddNode,
-					 .Name = ShadowCaptureNode(),
-					 .NodeKind = core::Name("shadow-capture"),
-					 .Scope = graph::NodeScope::View}
-				);
-				edge(graph::EditKind::Reads, "shadow", "shadow");
-				document.Record(
-					{.Kind = graph::EditKind::AddNode,
 					 .Name = core::Name("portal-overlay-export"),
 					 .NodeKind = core::Name("capture"),
 					 .Scope = graph::NodeScope::Frame}
@@ -474,9 +446,6 @@ namespace engine::render {
 		std::optional<size_t> ViewSlot = ReplySlot(Replies.Channel);
 		bool EyeDiagnostic = std::getenv("PORTAL_EYE_SOURCE_DIAGNOSTIC") != nullptr;
 		size_t EyeDiagnosticCount = 0;
-		std::optional<world::PresentationMessage> ShadowReply;
-		PortalCaptureTreeEndpoint ShadowReplyTarget;
-		bool ShadowReplyTargetWasCurrent = false;
 		std::optional<Time> LastTime;
 		bool EndpointCurrent(PortalEndpointView endpoint) const {
 			return CurrentPublishedEndpoint(Universe, EndpointBindings, endpoint);
@@ -510,7 +479,6 @@ namespace engine::render {
 			std::string CapturedEyePlayer{};
 			std::string CapturedEntranceWorld{};
 			bool CapturedWorldProvenanceKnown = true;
-			std::string RetainedBodyPlayer{}, CapturedRetainedBodyPlayer{};
 			bool OrderedLayers = false;
 			bool PayloadReady = false;
 			world::PresentationAddress ExpectedProducer;
@@ -539,7 +507,6 @@ namespace engine::render {
 				else
 					CapturedEntranceWorld.clear();
 				CapturedWorldProvenanceKnown = PendingRequest.RecursionDepth == 0 || Tree != 0;
-				CapturedRetainedBodyPlayer = RetainedBodyPlayer;
 			}
 		};
 		static bool SameRequestDemand(const PortalImageRequest &left, const PortalImageRequest &right) {

@@ -21,6 +21,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -116,6 +117,9 @@ namespace studio {
 		static void Redo(Editor &editor) {
 			editor.RedoEdit();
 		}
+		static void SetPlugins(Editor &editor, std::vector<PluginPresentation *> plugins) {
+			editor.Plugins = std::move(plugins);
+		}
 	};
 }
 
@@ -160,16 +164,16 @@ using studio::ToolbarPreferences;
 using studio::ToolbarTabPreference;
 
 namespace {
-	// A plugins folder, written per case and removed after it.
+	// A plugins folder, written per case and removed after it. Named by process
+	// and case, so two test runs at once never delete each other's files.
 	struct Folder {
 		std::filesystem::path Root;
 
 		Folder() {
+			static uint64_t cases = 0;
 			Root = std::filesystem::temp_directory_path() /
-				   ("atomic-studio-plugins-" +
-					std::to_string(
-						std::filesystem::hash_value(std::filesystem::temp_directory_path() / "studio-plugins")
-					));
+				   ("atomic-studio-plugins-" + std::to_string(engine::parallel::CurrentProcessId()) + "-" +
+					std::to_string(++cases));
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root);
 			studio::SetConfigRoot(Root / "config");
@@ -219,8 +223,7 @@ namespace {
 		return items;
 	}
 
-	studio::PluginPresentation DefaultPresentation() {
-		const studio::CppPluginDefinition definition = MakeDefaultStudioPlugin();
+	studio::PluginPresentation Present(const studio::CppPluginDefinition &definition) {
 		studio::PluginPresentation plugin;
 		plugin.Manifest = definition.Manifest;
 		plugin.Native = true;
@@ -230,6 +233,19 @@ namespace {
 		plugin.Running = definition.Open(context, error);
 		INFO(error);
 		return plugin;
+	}
+
+	studio::PluginPresentation DefaultPresentation() {
+		return Present(MakeDefaultStudioPlugin());
+	}
+
+	const studio::ToolbarTabView *TabWithId(const studio::ToolbarLayoutView &layout, const std::string &id) {
+		for (const studio::ToolbarTabView &tab : layout.Tabs) {
+			if (tab.Id == id) {
+				return &tab;
+			}
+		}
+		return nullptr;
 	}
 }
 
@@ -1180,6 +1196,49 @@ TEST_CASE("native heartbeat reload waits for plugin iteration", "[studio][plugin
 	CHECK(opened == 2);
 }
 
+// Stop destroys the active world and restores it from the snapshot. A Studio
+// plugin's Unloading handler must still see the world it ran against, which
+// holds a part the snapshot does not.
+TEST_CASE("stopping the active world unloads Studio plugins before destroying it", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	engine::parallel::Jobs::Start(1);
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "stop-unload";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Stop Unload"})";
+	std::ofstream(path / "main.luau")
+		<< "plugin.Unloading:Connect(function()\n"
+		   "\tplugin:SetSetting('runOnly', workspace:FindFirstChild('RunOnly') ~= nil)\n"
+		   "end)\n";
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Active = editor.Universe->Create({.Name = Name("stop-unload")});
+	editor.SelectionWorld = editor.Active;
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		(void)engine::scene::InstallServices(store);
+		(void)engine::gui::InstallGuiServices(store);
+	});
+	editor.LoadPlugins();
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	INFO(editor.ScriptPlugins.front().Error);
+	REQUIRE(editor.ScriptPlugins.front().Running);
+
+	REQUIRE(editor.BeginRun(editor.Active, studio::RunMode::Server));
+	editor.Universe->Enter(editor.Active, [](Store &store) {
+		REQUIRE(store.SetParent(
+			store.CreateInstance(engine::scene::PartClass(), "RunOnly"), engine::scene::WorkspaceOf(store)
+		));
+	});
+	editor.EndRun(editor.Active);
+
+	REQUIRE(editor.ScriptPlugins.size() == 1);
+	CHECK(editor.ScriptPlugins.front().Running);
+	std::ifstream settings(studio::PluginSettingsPath(editor.ScriptPlugins.front()));
+	REQUIRE(settings);
+	CHECK(nlohmann::json::parse(settings).at("runOnly") == true);
+}
+
 TEST_CASE("playtest plugin close reload waits for world removal", "[studio][plugins]") {
 	engine::scene::EnsureClassTree();
 	Folder folder;
@@ -1349,12 +1408,11 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 	CHECK(plugin.Builtin);
 	CHECK(plugin.Running);
 	CHECK(plugin.Manifest.Id == "atomic.default-studio");
+	CHECK(plugin.Manifest.Description == "Default Widgets");
 	REQUIRE(plugin.Toolbars.size() == 6);
-	REQUIRE(plugin.Widgets.size() == 5);
+	REQUIRE(plugin.Widgets.size() == 3);
 
 	const std::array expectedWidgets = {
-		std::tuple{"explorer", "Explorer", BuiltinStudioPanel::Explorer, PluginDock::Left},
-		std::tuple{"properties", "Properties", BuiltinStudioPanel::Properties, PluginDock::Right},
 		std::tuple{
 			"component-inspector", "Components", BuiltinStudioPanel::ComponentInspector, PluginDock::Right
 		},
@@ -1408,13 +1466,9 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 		std::pair{"cursor", BuiltinStudioTool::Cursor3D},
 		std::pair{"orbit", BuiltinStudioTool::OrbitAroundCursor},
 		std::pair{"direction-lock", BuiltinStudioTool::DirectionLock},
-		std::pair{"explorer", BuiltinStudioTool::ExplorerPanel},
-		std::pair{"properties", BuiltinStudioTool::PropertiesPanel},
 		std::pair{"output", BuiltinStudioTool::OutputPanel},
 		std::pair{"assets", BuiltinStudioTool::AssetsPanel},
 		std::pair{"statistics", BuiltinStudioTool::StatisticsPanel},
-		std::pair{"frame-graph", BuiltinStudioTool::FrameGraphPanel},
-		std::pair{"heap", BuiltinStudioTool::HeapPanel},
 		std::pair{"datasets", BuiltinStudioTool::DatasetEditorPanel},
 		std::pair{"camera", BuiltinStudioTool::CameraSpeed},
 	};
@@ -1423,6 +1477,44 @@ TEST_CASE("the default Studio plugin owns the standard toolbar", "[studio][plugi
 		CHECK(view->Buttons[index].Id == expected[index].first);
 		CHECK(view->Buttons[index].Kind == PluginControlKind::Builtin);
 		CHECK(view->Buttons[index].Builtin == expected[index].second);
+	}
+
+	const auto toolbarNamed = [&](std::string_view id) -> const PluginToolbar & {
+		const auto found =
+			std::find_if(plugin.Toolbars.begin(), plugin.Toolbars.end(), [&](const PluginToolbar &toolbar) {
+				return toolbar.Id == id;
+			});
+		REQUIRE(found != plugin.Toolbars.end());
+		return *found;
+	};
+
+	// Insert Object closes the Home tab; the selection modes it does not edit
+	// live on Model, which ends with the two viewport display toggles.
+	const PluginToolbar &home = toolbarNamed("home");
+	REQUIRE_FALSE(home.Buttons.empty());
+	CHECK(home.Buttons.back().Builtin == BuiltinStudioTool::InsertObject);
+	for (const PluginButton &button : home.Buttons) {
+		CHECK(button.Builtin != BuiltinStudioTool::ScaleFaces);
+		CHECK(button.Builtin != BuiltinStudioTool::Lock);
+		CHECK(button.Builtin != BuiltinStudioTool::Align);
+		CHECK(button.Builtin != BuiltinStudioTool::Facing);
+	}
+	const PluginToolbar &model = toolbarNamed("model");
+	const std::array modelTail = {
+		std::tuple{"scale-faces", "Faces", BuiltinStudioTool::ScaleFaces},
+		std::tuple{"lock", "Lock", BuiltinStudioTool::Lock},
+		std::tuple{"align", "Align", BuiltinStudioTool::Align},
+		std::tuple{"facing", "View Orientation", BuiltinStudioTool::Facing},
+		std::tuple{"wireframe", "Wireframe", BuiltinStudioTool::Wireframe},
+		std::tuple{"indicator", "Direction Gizmo", BuiltinStudioTool::ViewportIndicator},
+	};
+	REQUIRE(model.Buttons.size() >= modelTail.size());
+	const size_t tailStart = model.Buttons.size() - modelTail.size();
+	for (size_t index = 0; index < modelTail.size(); index++) {
+		const auto &[id, name, tool] = modelTail[index];
+		CHECK(model.Buttons[tailStart + index].Id == id);
+		CHECK(model.Buttons[tailStart + index].Name == name);
+		CHECK(model.Buttons[tailStart + index].Builtin == tool);
 	}
 }
 
@@ -1449,6 +1541,86 @@ TEST_CASE("a disabled Default Studio plugin contributes no toolbar", "[studio][p
 	const studio::ToolbarLayoutView layout = ComposeToolbar(plugins, {});
 	CHECK(layout.PinnedRows.empty());
 	CHECK(layout.Tabs.empty());
+}
+
+TEST_CASE("Explorer/Properties owns its panels and joins the View tab", "[studio][plugins]") {
+	studio::PluginPresentation defaults = DefaultPresentation();
+	const studio::CppPluginDefinition definition = studio::MakeExplorerPropertiesPlugin();
+	studio::PluginPresentation panels = Present(definition);
+	REQUIRE(panels.Running);
+	CHECK(panels.Manifest.Id == "atomic.explorer-properties");
+	CHECK_FALSE(panels.Builtin);
+
+	REQUIRE(panels.Widgets.size() == 2);
+	CHECK(panels.Widgets[0].BuiltinPanel == BuiltinStudioPanel::Explorer);
+	CHECK(panels.Widgets[1].BuiltinPanel == BuiltinStudioPanel::Properties);
+	for (const PluginWidget &widget : panels.Widgets) {
+		CHECK(widget.WindowsMenuSection == "General");
+		CHECK(widget.Open);
+	}
+	CHECK(std::none_of(defaults.Widgets.begin(), defaults.Widgets.end(), [](const PluginWidget &widget) {
+		return widget.BuiltinPanel == BuiltinStudioPanel::Explorer ||
+			   widget.BuiltinPanel == BuiltinStudioPanel::Properties;
+	}));
+	std::vector<studio::PluginPresentation *> both = {&defaults, &panels};
+	CHECK(studio::HostsBuiltinPanel(both, BuiltinStudioPanel::Explorer));
+	panels.Running = false;
+	CHECK_FALSE(studio::HostsBuiltinPanel(both, BuiltinStudioPanel::Explorer));
+	panels.Running = true;
+
+	REQUIRE(panels.Toolbars.size() == 1);
+	PluginToolbar &toolbar = panels.Toolbars[0];
+	CHECK(toolbar.Tab == "atomic.default-studio/view");
+	REQUIRE(toolbar.Buttons.size() == 2);
+	const std::string explorerKey = studio::PluginToolKey(panels, toolbar, 0, toolbar.Buttons[0], 0);
+	const std::string propertiesKey = studio::PluginToolKey(panels, toolbar, 0, toolbar.Buttons[1], 1);
+
+	// Both toggles land at the end of Default Studio's View tab, which gains no
+	// sibling tab for them.
+	const std::string viewKey = studio::PluginTabKey("atomic.default-studio/view");
+	const studio::ToolbarLayoutView joined = ComposeToolbar(both, {});
+	CHECK(joined.Tabs.size() == ComposeToolbar(std::vector{&defaults}, {}).Tabs.size());
+	const studio::ToolbarTabView *view = TabWithId(joined, viewKey);
+	REQUIRE(view != nullptr);
+	const auto items = ItemsOf(*view);
+	REQUIRE(items.size() >= 2);
+	CHECK(items[items.size() - 2].Key == explorerKey);
+	CHECK(items.back().Key == propertiesKey);
+
+	// A layout saved while Default Studio held the toggle still applies.
+	ToolbarPreferences saved;
+	ToolbarItemPreference &renamed = saved.Items.emplace_back();
+	renamed.Key = toolbar.Buttons[0].FormerKeys.front();
+	renamed.Tab = viewKey;
+	renamed.Visible = false;
+	const auto hidden = ItemsOf(*TabWithId(ComposeToolbar(both, saved), viewKey));
+	CHECK(std::none_of(hidden.begin(), hidden.end(), [&](const auto &item) {
+		return item.Key == explorerKey;
+	}));
+	CHECK(std::any_of(hidden.begin(), hidden.end(), [&](const auto &item) {
+		return item.Key == propertiesKey;
+	}));
+
+	// The toggle writes its widget, and the heartbeat reads a closed window back.
+	REQUIRE(toolbar.Buttons[0].NativeOnChanged);
+	const engine::script::HostValue off = engine::script::HostValue::Of(false);
+	toolbar.Buttons[0].NativeOnChanged(engine::script::HostArguments(&off, 1));
+	CHECK_FALSE(panels.Widgets[0].Open);
+	panels.Widgets[1].Open = false;
+	studio::CppPluginContext context;
+	context.Presentation = &panels;
+	std::string error;
+	REQUIRE(definition.Heartbeat(context, 0.0f, error));
+	CHECK_FALSE(toolbar.Buttons[1].Active);
+
+	// Without Default Studio there is nothing to join, so the toolbar keeps a tab.
+	std::vector<studio::PluginPresentation *> alone = {&panels};
+	const studio::ToolbarLayoutView own = ComposeToolbar(alone, {});
+	REQUIRE(own.Tabs.size() == 1);
+	CHECK(own.Tabs[0].Name == "Panels");
+	CHECK(studio::PluginTabKey("view").empty());
+	CHECK(studio::PluginTabKey("/view").empty());
+	CHECK(studio::PluginTabKey("atomic.default-studio/").empty());
 }
 
 TEST_CASE("toolbar composition uses stable overrides", "[studio][plugins]") {
@@ -1617,7 +1789,8 @@ TEST_CASE("toolbar grids preserve declared cells and flat plugin compatibility",
 	REQUIRE(layout.Tabs.front().Rows.size() == 1);
 	REQUIRE(layout.Tabs.front().Rows.front().Cells.size() == 2);
 	CHECK(ItemsOf(layout.Tabs.front()).size() == 2);
-	CHECK(layout.VisualRows == 3);
+	// Two pinned rows, the tab strip, and the tab's one row.
+	CHECK(layout.VisualRows == 4);
 
 	ToolbarPreferences hidden;
 	hidden.Tabs.push_back(
@@ -2936,6 +3109,7 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 		"widget.Title = 'Shape Panel'\n"
 		"assert(widget.Title == 'Shape Panel' and widget.Enabled)\n"
 		"assert(widget.Parent == game:GetService('PluginGuiService'))\n"
+		"Instance.new('Frame').Parent = widget\n"
 		"local action = plugin:CreatePluginAction('shape.make', 'Make Shape', 'Makes one', '', true)\n"
 		"assert(action.ActionId == 'shape.make')\n"
 		"assert(plugin.CreateToolbar ~= nil and type(plugin.CreateWidget) == 'function')\n"
@@ -2980,11 +3154,87 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 	);
 	const Entity widgetGui = plugin.Widgets[0].Gui;
 	const std::filesystem::path settingsPath = studio::PluginSettingsPath(plugin);
+	std::vector<Entity> made;
+	for (const Entity root : {plugin.Tree.Instance(), widgetGui})
+		store.EachDescendant(root, [&](Entity descendant) { made.push_back(descendant); });
+	REQUIRE(made.size() >= 3);
 	studio::UnloadPlugins(plugins);
 	CHECK(plugins.empty());
 	CHECK_FALSE(store.Alive(widgetGui));
+	// The plugin's whole tree goes, not only its roots: a toolbar or a widget's
+	// frame left behind would be an orphan root in the world the plugin left.
+	for (const Entity descendant : made)
+		CHECK_FALSE(store.Alive(descendant));
 	std::ifstream after(settingsPath);
 	CHECK(nlohmann::json::parse(after).at("unloaded") == true);
+}
+
+TEST_CASE(
+	"a Luau plugin joins an existing tab and lists its widget in the Windows menu", "[studio][plugins]"
+) {
+	engine::scene::EnsureClassTree();
+	Folder folder;
+	folder.Add(
+		"tags",
+		R"({"name": "Tags", "id": "tags"})",
+		"local toolbar = plugin:CreateToolbar('Tags', 'atomic.default-studio/view')\n"
+		"toolbar:CreateButton('tags', 'Show the tag editor', '', 'Tags')\n"
+		"assert(not pcall(function() plugin:CreateToolbar('Broken', 'view') end))\n"
+		"local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, true)\n"
+		"local widget = plugin:CreateDockWidgetPluginGui('TagEditor', info)\n"
+		"widget.Title = 'Tag Editor'\n"
+		"assert(widget.WindowsMenuSection == '')\n"
+		"widget.WindowsMenuSection = 'General'\n"
+		"assert(widget.WindowsMenuSection == 'General')\n"
+		"local other = plugin:CreateDockWidgetPluginGui('TagList', info)\n"
+		"other.Title = 'Tag List'\n"
+		"other.WindowsMenuSection = 'Tagging'\n"
+	);
+
+	studio::Editor editor;
+	Store store("plugin-tags");
+	std::vector<LoadedPlugin> plugins = DiscoverPlugins(folder.Root);
+	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
+		return studio::MakePluginSurface(editor, plugin, store);
+	});
+	REQUIRE(plugins.size() == 1);
+	LoadedPlugin &plugin = plugins.front();
+	INFO(plugin.Error);
+	REQUIRE(plugin.Running);
+	REQUIRE(plugin.Toolbars.size() == 1);
+	CHECK(plugin.Toolbars[0].Tab == "atomic.default-studio/view");
+
+	studio::PluginPresentation defaults = DefaultPresentation();
+	studio::PluginPresentation panels = Present(studio::MakeExplorerPropertiesPlugin());
+	std::vector<studio::PluginPresentation *> presented = {&defaults, &panels, &plugin};
+	const studio::ToolbarTabView *view =
+		TabWithId(ComposeToolbar(presented, {}), studio::PluginTabKey("atomic.default-studio/view"));
+	REQUIRE(view != nullptr);
+	const std::string tagsKey =
+		studio::PluginToolKey(plugin, plugin.Toolbars[0], 0, plugin.Toolbars[0].Buttons[0], 0);
+	CHECK(ItemsOf(*view).back().Key == tagsKey);
+
+	// Plugin widgets come from data: Explorer and Properties close Studio's
+	// General section, the Luau widget follows them, and a new section follows
+	// Studio's own.
+	studio::FactoryPluginProbe::SetPlugins(editor, presented);
+	const std::vector<studio::TopbarItem> window = editor.TopbarItems("Windows");
+	std::vector<std::pair<std::string, std::string>> rows;
+	for (const studio::TopbarItem &row : window) {
+		rows.emplace_back(row.Section, row.Label);
+	}
+	const auto at = [&](std::string_view section, std::string_view label) {
+		return std::find(rows.begin(), rows.end(), std::pair{std::string(section), std::string(label)}) -
+			   rows.begin();
+	};
+	CHECK(
+		std::count(rows.begin(), rows.end(), std::pair{std::string("General"), std::string("Explorer")}) == 1
+	);
+	CHECK(at("General", "Explorer") < at("General", "Properties"));
+	CHECK(at("General", "Properties") == at("General", "Tag Editor") - 1);
+	CHECK(at("General", "Tag Editor") < at("Script", "Debugger"));
+	CHECK(at("Tagging", "Tag List") == std::ssize(rows) - 1);
+	studio::FactoryPluginProbe::SetPlugins(editor, {});
 }
 
 TEST_CASE("plugin menus wait for a choice and selection changes are signals", "[studio][plugins]") {
@@ -3130,7 +3380,7 @@ TEST_CASE("every example plugin loads, answers its buttons and unloads", "[studi
 	studio::Editor editor;
 	Store store("example-plugins");
 	std::vector<LoadedPlugin> plugins = DiscoverPlugins(STUDIO_EXAMPLE_PLUGINS);
-	REQUIRE(plugins.size() == 4);
+	REQUIRE(plugins.size() == 5);
 	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
 		return studio::MakePluginSurface(editor, plugin, store);
 	});

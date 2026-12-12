@@ -5,6 +5,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/script/Datatypes.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -162,7 +163,8 @@ namespace engine::script {
 			// Roblox spells these upper case and a script author will type them
 			// that way. Lower case is accepted too rather than being a silent
 			// nil, because `v.x` is what every Lua habit reaches for first.
-			switch (field[0]) {
+			// Single-character names only, so `v.Xyz` is an error, not `v.X`.
+			switch (field[1] == '\0' ? field[0] : '\0') {
 			case 'X':
 			case 'x':
 				lua_pushnumber(state, value.X);
@@ -260,11 +262,55 @@ namespace engine::script {
 			return 1;
 		}
 
+		// Hue, saturation and value in `[0, 1]`, stored as is like `fromRGB`.
+		int Color3FromHsv(lua_State *state) {
+			*PushColor3(state) = Color3::FromHSV(
+				static_cast<float>(luaL_checknumber(state, 1)),
+				static_cast<float>(luaL_checknumber(state, 2)),
+				static_cast<float>(luaL_checknumber(state, 3))
+			);
+			return 1;
+		}
+
+		int Color3FromHex(lua_State *state) {
+			const char *text = luaL_checkstring(state, 1);
+			Color3 value;
+			if (!Color3::FromHex(text, value)) {
+				luaL_errorL(state, "Color3.fromHex: '%s' is not rrggbb or rgb", text);
+			}
+			*PushColor3(state) = value;
+			return 1;
+		}
+
+		// Both `Color3.toHSV(c)` and `c:ToHSV()`: three numbers.
+		int Color3ToHsv(lua_State *state) {
+			float hue = 0.0f, saturation = 0.0f, value = 0.0f;
+			CheckColor3(state, 1).ToHSV(hue, saturation, value);
+			lua_pushnumber(state, hue);
+			lua_pushnumber(state, saturation);
+			lua_pushnumber(state, value);
+			return 3;
+		}
+
+		int Color3ToHex(lua_State *state) {
+			const std::string text = CheckColor3(state, 1).ToHex();
+			lua_pushlstring(state, text.data(), text.size());
+			return 1;
+		}
+
+		int Color3Lerp(lua_State *state) {
+			const Color3 self = CheckColor3(state, 1);
+			const Color3 goal = CheckColor3(state, 2);
+			*PushColor3(state) = self.Lerp(goal, static_cast<float>(luaL_checknumber(state, 3)));
+			return 1;
+		}
+
 		int Color3Index(lua_State *state) {
 			const Color3 &value = CheckColor3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 
-			switch (field[0]) {
+			// Single-character names only, so `c.Red` is an error, not `c.R`.
+			switch (field[1] == '\0' ? field[0] : '\0') {
 			case 'R':
 			case 'r':
 				lua_pushnumber(state, value.R);
@@ -279,6 +325,18 @@ namespace engine::script {
 				return 1;
 			default:
 				break;
+			}
+
+			static const luaL_Reg METHODS[] = {
+				{"ToHSV", Color3ToHsv},
+				{"ToHex", Color3ToHex},
+				{"Lerp", Color3Lerp},
+			};
+			for (const luaL_Reg &method : METHODS) {
+				if (std::strcmp(field, method.name) == 0) {
+					lua_pushcfunction(state, method.func, method.name);
+					return 1;
+				}
 			}
 
 			luaL_errorL(state, "Color3 has no member '%s'", field);
@@ -638,58 +696,87 @@ namespace engine::script {
 		// The registry key the table above is parked under.
 		constexpr const char *CFRAME_METHOD_TABLE = "engine.cframe.methods";
 
+		// The fields `CFrameIndex` answers before it looks for a method.
+		enum class CFrameField { Position, Rotation, X, Y, Z, RightVector, UpVector, LookVector, ZVector };
+
+		struct CFrameMember {
+			std::string_view Name;
+			CFrameField Field;
+		};
+
+		// Sorted by name for `std::ranges::lower_bound`. `p` beside `Position`
+		// and lower-case axes for the reason `Vector3` accepts `x`: they are the
+		// spellings a long-standing Roblox habit reaches for, and a silent nil
+		// is a worse answer than an alias.
+		//
+		// **Six names for three columns, because Roblox has six.**
+		// `RightVector`/`UpVector` and `XVector`/`YVector` are the same
+		// directions under two spellings; `LookVector` and `ZVector` are the
+		// pair that differ, one being the negation of the other.
+		constexpr CFrameMember CFRAME_FIELDS[] = {
+			{"LookVector", CFrameField::LookVector},
+			{"Position", CFrameField::Position},
+			{"RightVector", CFrameField::RightVector},
+			{"Rotation", CFrameField::Rotation},
+			{"UpVector", CFrameField::UpVector},
+			{"X", CFrameField::X},
+			{"XVector", CFrameField::RightVector},
+			{"Y", CFrameField::Y},
+			{"YVector", CFrameField::UpVector},
+			{"Z", CFrameField::Z},
+			{"ZVector", CFrameField::ZVector},
+			{"p", CFrameField::Position},
+			{"x", CFrameField::X},
+			{"y", CFrameField::Y},
+			{"z", CFrameField::Z},
+		};
+
+		static_assert(
+			std::ranges::is_sorted(CFRAME_FIELDS, {}, &CFrameMember::Name),
+			"CFRAME_FIELDS must stay sorted by name"
+		);
+
+		// Pushes one field of `value`.
+		void PushCFrameField(lua_State *state, const CFrame &value, CFrameField field) {
+			switch (field) {
+			case CFrameField::Position:
+				*PushVector3(state) = value.Position;
+				return;
+			case CFrameField::Rotation:
+				*PushCFrame(state) = value.RotationOnly();
+				return;
+			case CFrameField::X:
+				lua_pushnumber(state, value.Position.X);
+				return;
+			case CFrameField::Y:
+				lua_pushnumber(state, value.Position.Y);
+				return;
+			case CFrameField::Z:
+				lua_pushnumber(state, value.Position.Z);
+				return;
+			case CFrameField::RightVector:
+				*PushVector3(state) = value.RightVector();
+				return;
+			case CFrameField::UpVector:
+				*PushVector3(state) = value.UpVector();
+				return;
+			case CFrameField::LookVector:
+				*PushVector3(state) = value.LookVector();
+				return;
+			case CFrameField::ZVector:
+				*PushVector3(state) = value.ZVector();
+				return;
+			}
+		}
+
 		int CFrameIndex(lua_State *state) {
 			const CFrame &value = CheckCFrame(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
 
-			// `p` alongside `Position` for the reason `Vector3` accepts `x`: it
-			// is the spelling a long-standing Roblox habit reaches for, and a
-			// silent nil is a worse answer than an alias.
-			if (name == "Position" || name == "p") {
-				*PushVector3(state) = value.Position;
-				return 1;
-			}
-
-			// The rotation alone, at the origin. Roblox's `CFrame.Rotation`.
-			if (name == "Rotation") {
-				*PushCFrame(state) = value.RotationOnly();
-				return 1;
-			}
-
-			if (name == "X" || name == "x") {
-				lua_pushnumber(state, value.Position.X);
-				return 1;
-			}
-			if (name == "Y" || name == "y") {
-				lua_pushnumber(state, value.Position.Y);
-				return 1;
-			}
-			if (name == "Z" || name == "z") {
-				lua_pushnumber(state, value.Position.Z);
-				return 1;
-			}
-
-			// **Six names for three columns, because Roblox has six.**
-			// `RightVector`/`UpVector` and `XVector`/`YVector` are the same
-			// directions under two spellings; `LookVector` and `ZVector` are the
-			// pair that differ, one being the negation of the other. A script
-			// reading all three columns wants the `*Vector` set and should not
-			// have to know which one to negate.
-			if (name == "RightVector" || name == "XVector") {
-				*PushVector3(state) = value.RightVector();
-				return 1;
-			}
-			if (name == "UpVector" || name == "YVector") {
-				*PushVector3(state) = value.UpVector();
-				return 1;
-			}
-			if (name == "LookVector") {
-				*PushVector3(state) = value.LookVector();
-				return 1;
-			}
-			if (name == "ZVector") {
-				*PushVector3(state) = value.ZVector();
+			const auto found = std::ranges::lower_bound(CFRAME_FIELDS, name, {}, &CFrameMember::Name);
+			if (found != std::end(CFRAME_FIELDS) && found->Name == name) {
+				PushCFrameField(state, value, found->Field);
 				return 1;
 			}
 
@@ -953,6 +1040,11 @@ namespace engine::script {
 		return value;
 	}
 
+	core::Ray *PushRay(lua_State *state) {
+		void *memory = NewTypedUserdata(state, sizeof(core::Ray), TAG_RAY, "Ray");
+		return new (memory) core::Ray();
+	}
+
 	core::UDim *PushUDim(lua_State *state) {
 		void *memory = NewTypedUserdata(state, sizeof(core::UDim), TAG_UDIM, "UDim");
 		auto *value = new (memory) core::UDim();
@@ -1111,7 +1203,12 @@ namespace engine::script {
 			{nullptr, nullptr}
 		};
 		static const luaL_Reg colorConstructors[] = {
-			{"new", Color3New}, {"fromRGB", Color3FromRgb}, {nullptr, nullptr}
+			{"new", Color3New},
+			{"fromRGB", Color3FromRgb},
+			{"fromHSV", Color3FromHsv},
+			{"fromHex", Color3FromHex},
+			{"toHSV", Color3ToHsv},
+			{nullptr, nullptr}
 		};
 		static const luaL_Reg frameConstructors[] = {
 			{"new", CFrameNew},

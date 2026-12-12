@@ -8,21 +8,25 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -63,11 +67,25 @@ TEST_CASE(
 	replica.Set(camera, scene::CameraSubject{.Target = rig.Humanoid, .Automatic = false});
 	replica.SetResource(scene::ActiveCamera{camera});
 	replica.SetResource(scene::LocalPlayer{player});
-	scene::CameraController controller;
-	controller.Mode = scene::CameraMode::LockFirstPerson;
-	replica.SetResource(controller);
+	// First person is an eye at the followed head, wherever a camera script
+	// put it; `back` metres behind it is third person.
+	const auto placeEye = [&](float back) {
+		core::CFrame drawn;
+		const auto root = scene::CameraSubjectRoot(replica, camera);
+		if (root == ecs::NULL_ENTITY || !scene::RenderFrameOf(replica, root, drawn)) return;
+		replica.Set(
+			camera,
+			scene::Transform{
+				core::CFrame(drawn.Position + drawn.UpVector() * 1.5f + core::Vector3{0, 0, back})
+			}
+		);
+	};
+	const auto select = [&](render::View &into) {
+		placeEye(0.0f);
+		render::SelectFirstPersonBody(replica, into);
+	};
 	render::View view;
-	render::SelectFirstPersonBody(replica, view);
+	select(view);
 	CHECK(view.EyeRig == rig.Root.Id);
 	REQUIRE(view.EyePlayer == 91);
 	REQUIRE(scene::PrepareCameraCharacterHold(replica, player, core::CFrame{}));
@@ -77,7 +95,7 @@ TEST_CASE(
 	REQUIRE(scene::ActivateCameraCharacterHold(replica));
 	const auto held = *replica.Resource<scene::CameraCharacterHold>();
 	CHECK(replica.GetFullName(held.Root) != replica.GetFullName(rig.Root));
-	render::SelectFirstPersonBody(replica, view);
+	select(view);
 	CHECK(view.EyeRig == rig.Root.Id);
 	CHECK(view.EyePlayer == 91);
 	render::ResolveEyeBody(authority, view);
@@ -85,13 +103,13 @@ TEST_CASE(
 
 	SECTION("retired source root preserves identity") {
 		replica.DestroyInstance(rig.Root);
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == held.Root.Id);
 		CHECK(view.EyePlayer == 91);
 		scene::CameraBodyPose retainedPose;
 		retainedPose.SourceRoot = held.SourceRoot;
 		replica.SetResource(std::move(retainedPose));
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == held.SourceRoot.Id);
 		CHECK(view.EyePlayer == 91);
 		render::ResolveEyeBody(authority, view);
@@ -105,17 +123,15 @@ TEST_CASE(
 	}
 	SECTION("changed subject clears the player identity") {
 		replica.Set(camera, scene::CameraSubject{});
-		render::SelectFirstPersonBody(replica, view);
+		select(view);
 		CHECK(view.EyeRig == 0);
 		CHECK_FALSE(view.EyePlayer);
 	}
-	SECTION("third-person and scriptable cameras show the body") {
-		for (const auto mode : {scene::CameraMode::Classic, scene::CameraMode::Scriptable}) {
-			replica.ResourceMutable<scene::CameraController>()->Mode = mode;
-			render::SelectFirstPersonBody(replica, view);
-			CHECK(view.EyeRig == 0);
-			CHECK_FALSE(view.EyePlayer);
-		}
+	SECTION("an eye away from the head shows the body") {
+		placeEye(5.0f);
+		render::SelectFirstPersonBody(replica, view);
+		CHECK(view.EyeRig == 0);
+		CHECK_FALSE(view.EyePlayer);
 	}
 	SECTION("unavailable player clears a previous resolution") {
 		view.EyePlayer = 92;
@@ -124,29 +140,149 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("eye body selection invalidates objects without changing the environment", "[render][eye-body]") {
+TEST_CASE(
+	"the object signature follows rows, revisions, eye body, joints, camera and renderer state",
+	"[render][presentation][damage]"
+) {
 	using namespace engine;
-	std::array<scene::DrawInstance, 1> rows{};
-	render::View view;
-	view.Instances = rows;
 	render::ScenePresentationState state;
+	const auto objects = [&](const render::View &view) {
+		return render::ScenePresentationSignaturesOf(view, state).Objects;
+	};
+
+	// An absent object layer signs zero whatever else the view and state hold.
+	render::View empty;
+	CHECK(objects(empty) == 0);
+	empty.CameraFrame.Position.X = 42.0f;
+	empty.World = 91;
+	state.Animation = 12;
+	state.Resources = 34;
+	state.Untextured = true;
+	state.Lighting.Ambient = {0.2f, 0.4f, 0.6f};
+	CHECK(objects(empty) == 0);
+	state = {};
+
+	std::array<scene::DrawInstance, 3> firstRows{};
+	std::array<scene::DrawInstance, 3> secondRows{};
+	for (size_t index = 0; index < firstRows.size(); index++) {
+		firstRows[index].Source = index + 1;
+		secondRows[index].Source = index + 1;
+	}
+	firstRows[0].SkinCount = 1;
+	std::array joints{core::CFrame{}};
+	render::View first;
+	first.Instances = firstRows;
+	first.JointFrames = joints;
+	render::View second;
+	second.Instances = secondRows;
+	const uint64_t firstBefore = objects(first);
+	const uint64_t secondBefore = objects(second);
+	REQUIRE(firstBefore != 0);
+	REQUIRE(secondBefore != 0);
+
+	// Camera views keep independent draw rows. An edit reaches the view whose
+	// frame is being signed, while an untouched camera stays reusable.
+	firstRows[1].Tint.R = 0.5f;
+	const uint64_t edited = objects(first);
+	CHECK(edited != firstBefore);
+	CHECK(objects(second) == secondBefore);
+
+	// A revision is the caller's promise: revised rows sign like unrevised ones,
+	// an edit under the same revision is not reread, and moving it rereads.
+	render::View revised = first;
+	revised.InstanceRevision = render::NextDrawRowsRevision();
+	CHECK(objects(revised) == edited);
+	firstRows[1].Tint.R = 0.25f;
+	CHECK(objects(revised) == edited);
+	revised.InstanceRevision = render::NextDrawRowsRevision();
+	const uint64_t reread = objects(revised);
+	CHECK(reread != edited);
+	CHECK(objects(first) == reread);
+
+	const uint64_t original = render::ScenePresentationSignature(first, state);
+	joints[0].Position.X = 1.0f;
+	CHECK(render::ScenePresentationSignature(first, state) != original);
+	joints[0].Position.X = 0.0f;
+	first.CameraFrame.Position.X = 1.0f;
+	CHECK(render::ScenePresentationSignature(first, state) != original);
+	first.CameraFrame.Position.X = 0.0f;
+	state.Untextured = true;
+	CHECK(render::ScenePresentationSignature(first, state) != original);
+	state.Untextured = false;
+	state.Wireframe = true;
+	CHECK(render::ScenePresentationSignature(first, state) != original);
+	state.Wireframe = false;
+	CHECK(render::ScenePresentationSignature(first, state) == original);
+
+	// Hiding the eye's own body changes the objects and leaves the environment.
 	state.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Textures;
 	state.Lighting.EnvironmentState.Textures.Enabled = true;
 	state.Lighting.EnvironmentState.Textures.Front = Name("eye-body.sky");
-	const auto before = render::ScenePresentationSignaturesOf(view, state);
+	const auto before = render::ScenePresentationSignaturesOf(first, state);
 	REQUIRE(before.Environment != 0);
-	view.EyeRig = 123;
-	const auto hidden = render::ScenePresentationSignaturesOf(view, state);
+	first.EyeRig = 123;
+	const auto hidden = render::ScenePresentationSignaturesOf(first, state);
 	CHECK(hidden.Objects != before.Objects);
 	CHECK(hidden.Environment == before.Environment);
-	view.EyeRig = 456;
-	CHECK(render::ScenePresentationSignaturesOf(view, state).Objects != hidden.Objects);
-	view.EyeRig = 0;
+	first.EyeRig = 456;
+	CHECK(objects(first) != hidden.Objects);
+	first.EyeRig = 0;
 	const std::array<uint32_t, 1> importedHidden{0};
-	view.EyeHiddenRows = importedHidden;
-	const auto imported = render::ScenePresentationSignaturesOf(view, state);
+	first.EyeHiddenRows = importedHidden;
+	const auto imported = render::ScenePresentationSignaturesOf(first, state);
 	CHECK(imported.Objects != before.Objects);
 	CHECK(imported.Environment == before.Environment);
+
+	// A camera that alternates between two poses never settles the cache.
+	render::PresentationDamageTracker tracker;
+	for (uint32_t iteration = 0; iteration < 512; ++iteration) {
+		second.CameraFrame.Position.Z = iteration % 2 == 0 ? 0.0f : 8.0f;
+		second.Camera.FieldOfViewRadians = iteration % 2 == 0 ? 0.61f : 0.5061455f;
+		const render::PresentationSignatures signatures{
+			.Scene = render::ScenePresentationSignaturesOf(second, state),
+		};
+		CHECK(tracker.Inspect(signatures).Scene);
+		tracker.Commit(signatures);
+	}
+}
+
+TEST_CASE("whole-eye images invalidate retained viewport composition", "[render][eye-presentation]") {
+	using engine::render::View;
+	View view;
+	view.EyeImageKey = Name("viewport-eye");
+	view.WorldName = Name("viewer");
+	view.World = 3;
+	view.Slot = 2;
+	const auto portals = [](const View &signed_) {
+		return engine::render::ScenePresentationSignaturesOf(signed_, {}).Portals;
+	};
+	const auto pending = portals(view);
+	view.EyeImage = 7;
+	view.EyeTransparentImages = {11, 13};
+	const auto accepted = portals(view);
+	REQUIRE(accepted != pending);
+	CHECK(portals(view) == accepted);
+
+	using Change = void (*)(View &);
+	const std::array<Change, 11> changes{
+		[](View &changed) { changed.EyeTransparentImages[0] = 12; },
+		[](View &changed) { changed.EyeSpatialOverlayImage = 17; },
+		[](View &changed) { changed.EyeTransparentImages[1] = 14; },
+		[](View &changed) { changed.EyeTransparentImages[0] = 0; },
+		[](View &changed) { std::swap(changed.EyeTransparentImages[0], changed.EyeTransparentImages[1]); },
+		[](View &changed) { changed.EyeImage = 8; },
+		[](View &changed) { changed.EyeImage = 0; },
+		[](View &changed) { changed.EyeImageKey = Name("other-eye"); },
+		[](View &changed) { changed.World = 4; },
+		[](View &changed) { changed.WorldName = Name("other-viewer"); },
+		[](View &changed) { changed.Slot = 4; },
+	};
+	for (size_t index = 0; index < changes.size(); ++index) {
+		CAPTURE(index);
+		View changed = view;
+		changes[index](changed);
+		CHECK(portals(changed) != accepted);
+	}
 }
 
 TEST_CASE("draw list rows revision moves with every row writer", "[render][presentation][cache]") {
@@ -208,130 +344,46 @@ TEST_CASE("draw list rows revision moves with every row writer", "[render][prese
 	CHECK(draw->RowsRevision > retired);
 }
 
-TEST_CASE("revised rows sign once and match an unrevised signature", "[render][presentation][damage]") {
-	using namespace engine;
-	std::array<scene::DrawInstance, 3> rows{};
-	render::View unrevised;
-	unrevised.Instances = rows;
-	render::View revised = unrevised;
-	revised.InstanceRevision = render::NextDrawRowsRevision();
-	const render::ScenePresentationState state;
-	const auto hashed = render::ScenePresentationSignaturesOf(unrevised, state).Objects;
-	CHECK(render::ScenePresentationSignaturesOf(revised, state).Objects == hashed);
-
-	// The revision is the caller's promise: an edit under the same revision is
-	// not reread, and moving the revision rereads the rows.
-	rows[1].Tint.R = 0.5f;
-	CHECK(render::ScenePresentationSignaturesOf(revised, state).Objects == hashed);
-	revised.InstanceRevision = render::NextDrawRowsRevision();
-	const auto edited = render::ScenePresentationSignaturesOf(revised, state).Objects;
-	CHECK(edited != hashed);
-	CHECK(render::ScenePresentationSignaturesOf(unrevised, state).Objects == edited);
-}
-
-TEST_CASE("a row edit invalidates only the camera given that edited row", "[render][presentation][damage]") {
-	using namespace engine;
-	std::array<scene::DrawInstance, 3> firstRows{};
-	std::array<scene::DrawInstance, 3> secondRows{};
-	for (size_t index = 0; index < firstRows.size(); index++) {
-		firstRows[index].Source = index + 1;
-		secondRows[index].Source = index + 1;
-	}
-
-	render::View first;
-	first.Instances = firstRows;
-	render::View second;
-	second.Instances = secondRows;
-	const render::ScenePresentationState state;
-	const uint64_t firstBefore = render::ScenePresentationSignaturesOf(first, state).Objects;
-	const uint64_t secondBefore = render::ScenePresentationSignaturesOf(second, state).Objects;
-	REQUIRE(firstBefore != 0);
-	REQUIRE(secondBefore != 0);
-
-	// Camera views keep independent draw rows. The edit must reach the view
-	// whose frame is being signed, while an untouched camera remains reusable.
-	firstRows[1].Tint.R = 0.5f;
-	CHECK(render::ScenePresentationSignaturesOf(first, state).Objects != firstBefore);
-	CHECK(render::ScenePresentationSignaturesOf(second, state).Objects == secondBefore);
-}
-
-TEST_CASE("whole-eye images invalidate retained viewport composition", "[render][eye-presentation]") {
-	engine::render::View view;
-	view.EyeImageKey = Name("viewport-eye");
-	view.WorldName = Name("viewer");
-	view.World = 3;
-	view.Slot = 2;
-	const auto pending = engine::render::ScenePresentationSignaturesOf(view, {}).Portals;
-	view.EyeImage = 7;
-	view.EyeTransparentImages = {11, 13};
-	const auto accepted = engine::render::ScenePresentationSignaturesOf(view, {}).Portals;
-	REQUIRE(accepted != pending);
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals == accepted);
-	SECTION("near transparent layer changed") {
-		view.EyeTransparentImages[0] = 12;
-	}
-	SECTION("spatial overlay arrived") {
-		view.EyeSpatialOverlayImage = 17;
-	}
-	SECTION("far transparent layer changed") {
-		view.EyeTransparentImages[1] = 14;
-	}
-	SECTION("transparent layer withdrawn") {
-		view.EyeTransparentImages[0] = 0;
-	}
-	SECTION("transparent layer order changed") {
-		std::swap(view.EyeTransparentImages[0], view.EyeTransparentImages[1]);
-	}
-	SECTION("changed image") {
-		view.EyeImage = 8;
-	}
-	SECTION("withdrawal") {
-		view.EyeImage = 0;
-	}
-	SECTION("different key") {
-		view.EyeImageKey = Name("other-eye");
-	}
-	SECTION("different world") {
-		view.World = 4;
-	}
-	SECTION("different world name") {
-		view.WorldName = Name("other-viewer");
-	}
-	SECTION("different viewport") {
-		view.Slot = 4;
-	}
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals != accepted);
-}
-
-TEST_CASE("presentation resources keep their stable saved identity", "[render][presentation]") {
-	engine::render::RegisterPresentationComponents();
-	engine::render::RegisterPresentationComponents();
-
-	const engine::ecs::ComponentId id = engine::ecs::Components::Find(Name("client.DrawList"));
-	REQUIRE(id.IsValid());
-	CHECK(id == engine::ecs::Components::Of<engine::render::DrawList>());
-}
-
-TEST_CASE("an empty world publishes an empty reusable particle snapshot", "[render][presentation]") {
+TEST_CASE(
+	"particle batches publish an empty reusable snapshot and carry an emitter's grade and hook shader",
+	"[render][presentation][effects]"
+) {
+	engine::effects::RegisterEffectClasses();
 	engine::effects::RegisterEffectComponents();
-	engine::ecs::Store store("empty-presentation");
+	engine::ecs::Store empty("empty-presentation");
 	engine::render::ParticleFrame frame;
 	frame.Pool = 64;
 	frame.BlockCount = 2;
 
-	CHECK(engine::render::CollectParticleBatches(store, frame) == 0);
+	CHECK(engine::render::CollectParticleBatches(empty, frame) == 0);
 	CHECK(frame.SourceWorld == Name("empty-presentation"));
 	CHECK(frame.Revision == 1);
 	CHECK(frame.Pool == 0);
 	CHECK(frame.BlockCount == 0);
-
-	CHECK(engine::render::CollectParticleBatches(store, frame) == 0);
+	CHECK(engine::render::CollectParticleBatches(empty, frame) == 0);
 	CHECK(frame.Revision == 1);
-
 	frame.Clear();
 	CHECK_FALSE(frame.SourceWorld.IsValid());
-	CHECK(engine::render::CollectParticleBatches(store, frame) == 0);
+	CHECK(engine::render::CollectParticleBatches(empty, frame) == 0);
 	CHECK(frame.Revision == 2);
+
+	engine::ecs::Store store("graded-particles");
+	engine::effects::InstallParticles(store, 4096);
+	const engine::ecs::Entity part = engine::scene::MakePart(store, engine::scene::PartDesc{});
+	const engine::ecs::Entity emitter =
+		store.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter")));
+	REQUIRE(store.SetParent(emitter, part));
+	const Name thermal("Thermal");
+	REQUIRE(store.SetProperty(emitter, Name("Effect"), &thermal, sizeof(thermal)));
+	const Name hook("SparkHook");
+	REQUIRE(store.SetProperty(emitter, Name("ContentShader"), &hook, sizeof(hook)));
+	engine::scene::ResolveAttachments(store);
+	engine::effects::RefreshEmitters(store);
+	engine::effects::StepParticles(store, 1.0f / 60.0f);
+	engine::render::ParticleFrame graded;
+	REQUIRE(engine::render::CollectParticleBatches(store, graded) == 1);
+	CHECK(graded.Batches.front().Effect == engine::scene::SurfaceEffect::Thermal);
+	CHECK(graded.Batches.front().Shader == hook);
 }
 
 TEST_CASE("fully transparent parts never enter the resident draw list", "[render][presentation]") {
@@ -512,6 +564,133 @@ TEST_CASE(
 	CHECK(world.Effects.Attachments[0].Node == Name("presentation.parity.outline"));
 }
 
+// Roblox draws Workspace and the contents of a ViewportFrame. A game's template
+// parts and lights kept in storage services are drawn by neither path.
+TEST_CASE(
+	"a part or light in storage is not drawn and the same one in Workspace or a ViewportFrame is",
+	"[render][presentation][viewportframe]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("presentation-storage");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	const ecs::ClassId pointLight = ecs::Classes::Find(Name("PointLight"));
+
+	// One part per storage service, each holding a lit point light.
+	std::vector<ecs::Entity> parts;
+	for (const char *service : {"ReplicatedStorage", "ServerStorage", "Lighting"}) {
+		const ecs::Entity parent = scene::ServiceOf(store, ecs::Classes::Find(Name(service)));
+		REQUIRE(parent != ecs::NULL_ENTITY);
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, parent));
+		const ecs::Entity light = store.CreateInstance(pointLight, "Lamp");
+		REQUIRE(store.SetParent(light, part));
+		scene::Light lit;
+		lit.Brightness = 1.0f;
+		lit.Range = 8.0f;
+		store.Set(light, lit);
+		parts.push_back(part);
+	}
+
+	const auto collect = [&] {
+		(void)scene::SyncWorldMembership(store);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		return store.Resource<render::DrawList>()->Instances;
+	};
+	std::vector<render::SceneLight> lights;
+	CHECK(collect().empty());
+	CHECK(render::CollectLights(store, {}, {}, lights) == 0);
+
+	REQUIRE(store.SetParent(parts[0], workspace));
+	const std::vector<scene::DrawInstance> drawn = collect();
+	REQUIRE(drawn.size() == 1);
+	CHECK(drawn.front().Source == parts[0].Id);
+	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
+
+	// A ViewportFrame draws its own contents and the world does not.
+	REQUIRE(store.SetParent(parts[1], viewport));
+	CHECK(collect().size() == 1);
+	std::vector<scene::DrawInstance> miniature;
+	render::CollectViewportInstances(store, viewport, miniature);
+	REQUIRE(miniature.size() == 1);
+	CHECK(miniature.front().Source == parts[1].Id);
+	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
+}
+
+TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][presentation][lod]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("presentation-inherited-lod");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity model = store.CreateInstance(ecs::Classes::Find(Name("Model")), "Grove");
+	REQUIRE(store.SetParent(model, workspace));
+	const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(part, model));
+	scene::Visual visual = *store.Get<scene::Visual>(part);
+	visual.Mesh = Name("presentation.inherited.tree");
+	store.Set(part, visual);
+
+	scene::LODAuto policy;
+	policy.Meshes[0] = Name("presentation.inherited.model-only");
+	policy.Levels = 2;
+	store.Set(model, policy);
+	store.Set(model, scene::LODHider{120.0f});
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	const auto row = [&]() -> const scene::DrawInstance & {
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		const auto *drawList = store.Resource<render::DrawList>();
+		REQUIRE(drawList != nullptr);
+		REQUIRE(drawList->Instances.size() == 1);
+		return drawList->Instances.front();
+	};
+	const scene::DrawInstance &inherited = row();
+	CHECK(inherited.LodStrategyMode == scene::LodStrategy::Decimated);
+	CHECK(inherited.LodLevels == 2);
+	CHECK(inherited.LodMeshes[0] == scene::AutoMeshLodArtifactName(visual.Mesh, 1, policy.Ratios[0]));
+	CHECK(inherited.LodHideDistance == 120.0f);
+
+	// An edit on the non-drawable holder still reaches the row.
+	store.Set(model, scene::LODHider{60.0f});
+	CHECK(row().LodHideDistance == 60.0f);
+
+	// Tree edits are answered from the damage pass without a rebuild: one outside
+	// every holder touches no row, and a move across a holder re-resolves only
+	// the moved rows in place.
+	auto *drawList = store.ResourceMutable<render::DrawList>();
+	const auto damage = [&] {
+		return render::CollectPresentationSourceDamage(store, *drawList, drawList->SourceEntityCount, 0, 0);
+	};
+	const uint64_t steady = drawList->RowsRevision;
+	const ecs::Entity spawned = store.CreateInstance(ecs::Classes::Find(Name("Folder")), "Spawned");
+	REQUIRE(store.SetParent(spawned, workspace));
+	const render::PresentationSourceDamage outside = damage();
+	CHECK_FALSE(outside.Full);
+	CHECK_FALSE(outside.Pose);
+	CHECK(drawList->RowsRevision == steady);
+
+	REQUIRE(store.SetParent(part, workspace));
+	const render::PresentationSourceDamage out = damage();
+	CHECK_FALSE(out.Full);
+	CHECK(drawList->RowsRevision != steady);
+	CHECK(drawList->Instances.front().LodStrategyMode == scene::LodStrategy::None);
+	CHECK(drawList->Instances.front().LodHideDistance == 0.0f);
+
+	REQUIRE(store.SetParent(part, spawned));
+	REQUIRE(store.SetParent(spawned, model));
+	const render::PresentationSourceDamage in = damage();
+	CHECK_FALSE(in.Full);
+	CHECK(drawList->Instances.front().LodHideDistance == 60.0f);
+	CHECK(row().LodHideDistance == 60.0f);
+}
+
 TEST_CASE("data-factory object labels sort stable ids by bytes", "[render][presentation]") {
 	engine::scene::RegisterSceneClasses();
 	engine::render::RegisterPresentationComponents();
@@ -622,15 +801,12 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 	paneDesc.Size = {16.0f, 9.0f, .4f};
 	const ecs::Entity pane = scene::MakePart(store, paneDesc);
 	REQUIRE(store.SetParent(pane, workspace));
-	paneDesc.Frame.Position.Z = -20.0f;
-	const ecs::Entity destination = scene::MakePart(store, paneDesc);
 	const ecs::Entity surface = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
 	REQUIRE(store.SetParent(surface, pane));
 	scene::SurfaceCamera camera;
 	camera.Face = scene::NormalId::Front;
 	camera.Surface = 0;
 	store.Set(surface, camera);
-	store.Set(surface, scene::Portal{destination});
 	scene::PartDesc bodyDesc;
 	bodyDesc.Frame.Position.Z = -.2f;
 	bodyDesc.Simulated = true;
@@ -662,15 +838,14 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 			CHECK(row.PartLabel == label);
 			bodyRows += row.Source == body.Id;
 		}
-		// The near row and its portal copy must carry the same authored labels.
-		CHECK(bodyRows == 2);
+		CHECK(bodyRows == 1);
 	};
 	authorLabels();
 	REQUIRE(scene::SyncRendered(store) == 2);
 	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
 	checkLabels(true);
 	store.ClearChanges();
-	SECTION("removing the resource during a pose update clears both halves") {
+	SECTION("removing the resource during a pose update clears the labels") {
 		store.RemoveResource<ecs::AttributeTable>();
 		auto placement = *store.Get<scene::Transform>(body);
 		placement.Frame.Position.X = .2f;
@@ -684,7 +859,7 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 			REQUIRE(ecs::SetAttribute(store, body, Name(name), ecs::AttributeValue{}));
 		const auto *attributes = store.Resource<ecs::AttributeTable>();
 		REQUIRE(attributes != nullptr);
-		REQUIRE(attributes->Entities.empty());
+		REQUIRE_FALSE(attributes->HasValues());
 	}
 	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
 	checkLabels(false);
@@ -696,21 +871,31 @@ TEST_CASE("empty attribute tables clear and restore cached capture labels", "[re
 	checkLabels(true);
 }
 
-TEST_CASE("ambiguous data-factory ids refuse an object label table", "[render][presentation]") {
+TEST_CASE(
+	"ambiguous data-factory ids refuse an object label table and shared semantic ids bound classes",
+	"[render][presentation]"
+) {
 	engine::scene::RegisterSceneClasses();
 	engine::render::RegisterPresentationComponents();
 	engine::ecs::Store store("duplicate-object-labels");
 	store.SetResource(engine::render::DrawList{});
 	const engine::ecs::Entity workspace = engine::scene::InstallServices(store);
-	for (size_t index = 0; index < 2; ++index) {
-		const auto entity = engine::scene::MakePart(store, engine::scene::PartDesc{});
-		REQUIRE(store.SetParent(entity, workspace));
+	const auto label = [&](engine::ecs::Entity entity, std::string_view name, std::string id) {
 		engine::ecs::AttributeValue value;
 		value.Type = engine::ecs::PropertyType::String;
-		value.String = "same";
-		REQUIRE(engine::ecs::SetAttribute(store, entity, Name("DataFactoryId"), value));
+		value.String = std::move(id);
+		REQUIRE(engine::ecs::SetAttribute(store, entity, Name(name), value));
+	};
+	// One more part than the object label limit, all sharing one semantic id,
+	// and the first two sharing one object id.
+	constexpr size_t PART_COUNT = engine::render::MAX_DATA_CAPTURE_OBJECT_LABELS + 1;
+	for (size_t index = 0; index < PART_COUNT; ++index) {
+		const auto entity = engine::scene::MakePart(store, engine::scene::PartDesc{});
+		REQUIRE(store.SetParent(entity, workspace));
+		if (index < 2) label(entity, "DataFactoryId", "same");
+		label(entity, "DataFactorySemanticId", "fixture/shared-box");
 	}
-	REQUIRE(engine::scene::SyncRendered(store) == 2);
+	REQUIRE(engine::scene::SyncRendered(store) == PART_COUNT);
 	engine::render::CollectInstances(store);
 	const auto *draw = store.Resource<engine::render::DrawList>();
 	REQUIRE(draw != nullptr);
@@ -718,28 +903,6 @@ TEST_CASE("ambiguous data-factory ids refuse an object label table", "[render][p
 	CHECK(draw->ObjectLabels.empty());
 	for (const auto &instance : draw->Instances)
 		CHECK(instance.ObjectLabel == 0);
-}
-
-TEST_CASE(
-	"shared semantic label tables bound unique classes rather than instances", "[render][presentation]"
-) {
-	engine::scene::RegisterSceneClasses();
-	engine::render::RegisterPresentationComponents();
-	engine::ecs::Store store("shared-semantic-labels");
-	store.SetResource(engine::render::DrawList{});
-	const engine::ecs::Entity workspace = engine::scene::InstallServices(store);
-	for (size_t index = 0; index < engine::render::MAX_DATA_CAPTURE_OBJECT_LABELS + 1; ++index) {
-		const auto entity = engine::scene::MakePart(store, engine::scene::PartDesc{});
-		REQUIRE(store.SetParent(entity, workspace));
-		engine::ecs::AttributeValue value;
-		value.Type = engine::ecs::PropertyType::String;
-		value.String = "fixture/shared-box";
-		REQUIRE(engine::ecs::SetAttribute(store, entity, Name("DataFactorySemanticId"), value));
-	}
-	REQUIRE(engine::scene::SyncRendered(store) == engine::render::MAX_DATA_CAPTURE_OBJECT_LABELS + 1);
-	engine::render::CollectInstances(store);
-	const auto *draw = store.Resource<engine::render::DrawList>();
-	REQUIRE(draw != nullptr);
 	CHECK(draw->SemanticLabelsValid);
 	REQUIRE(draw->SemanticLabels.size() == 1);
 	CHECK(draw->SemanticLabels[0].StableId == "fixture/shared-box");
@@ -840,89 +1003,6 @@ TEST_CASE("presentation retains visible changes across unpresented ticks", "[ren
 		CHECK_FALSE(afterClear.Pose);
 		CHECK_FALSE(afterClear.Full);
 	}
-}
-
-TEST_CASE("cached presentation discards obsolete portal cuts", "[render][presentation][cache][portal]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	render::RegisterPresentationComponents();
-	ecs::Store store("cached-portal-cuts");
-	store.SetResource(render::DrawList{});
-	const ecs::Entity workspace = scene::InstallServices(store);
-	scene::PartDesc paneDesc;
-	paneDesc.Size = {16.0f, 9.0f, .4f};
-	const ecs::Entity pane = scene::MakePart(store, paneDesc);
-	REQUIRE(store.SetParent(pane, workspace));
-	paneDesc.Frame.Position.Z = -20.0f;
-	const ecs::Entity destination = scene::MakePart(store, paneDesc);
-	const ecs::Entity surface = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
-	REQUIRE(store.SetParent(surface, pane));
-	scene::SurfaceCamera camera;
-	camera.Face = scene::NormalId::Front;
-	camera.Surface = 0;
-	store.Set(surface, camera);
-	scene::Portal portal{destination};
-	portal.DestinationWorld = Name("other-room");
-	store.Set(surface, portal);
-	scene::PartDesc bodyDesc;
-	bodyDesc.Frame.Position.Z = -.2f;
-	bodyDesc.Simulated = true;
-	const ecs::Entity body = scene::MakePart(store, bodyDesc);
-	REQUIRE(store.SetParent(body, workspace));
-	REQUIRE(scene::SyncRendered(store) == 2);
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	const auto bodyRow = [&]() -> const scene::DrawInstance & {
-		const auto *draw = store.Resource<render::DrawList>();
-		for (const auto &row : draw->Instances) {
-			if (row.Source == body.Id) return row;
-		}
-		FAIL("the presented body is missing");
-		return draw->Instances.front();
-	};
-	REQUIRE(bodyRow().SeamMask == 1);
-	REQUIRE(bodyRow().SeamNormal.Magnitude() > .9f);
-	store.ClearChanges();
-	const uint64_t cutRevision = store.Resource<render::DrawList>()->RowsRevision;
-	SECTION("the body leaves the aperture through a pose-only update") {
-		auto placement = *store.Get<scene::Transform>(body);
-		placement.Frame.Position.X = 30.0f;
-		store.Set(body, placement);
-	}
-	SECTION("the portal stops participating while geometry is unchanged") {
-		portal.Enabled = false;
-		store.Set(surface, portal);
-	}
-	SECTION("the aperture moves away while the body stays still") {
-		auto placement = *store.Get<scene::Transform>(pane);
-		placement.Frame.Position.X = 30.0f;
-		store.Set(pane, placement);
-	}
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	// Every route that removes the cut, including the seam writer alone, moves the revision.
-	CHECK(store.Resource<render::DrawList>()->RowsRevision != cutRevision);
-	CHECK(bodyRow().SeamMask == 0);
-	CHECK(bodyRow().SeamNormal.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamOffset == 0.0f);
-	CHECK(bodyRow().SeamFirst.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamSecond.Magnitude() == 0.0f);
-	CHECK(bodyRow().SeamCentre.Magnitude() == 0.0f);
-
-	// Reusing a restored source must derive the original cut again.
-	auto placement = *store.Get<scene::Transform>(body);
-	placement.Frame = bodyDesc.Frame;
-	store.Set(body, placement);
-	placement = *store.Get<scene::Transform>(pane);
-	placement.Frame = {};
-	store.Set(pane, placement);
-	portal.Enabled = true;
-	store.Set(surface, portal);
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	CHECK(bodyRow().SeamMask == 1);
-	CHECK(bodyRow().SeamNormal.Magnitude() > .9f);
-	store.ClearChanges();
-	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
-	CHECK(bodyRow().SeamMask == 1);
-	CHECK(bodyRow().SeamNormal.Magnitude() > .9f);
 }
 
 TEST_CASE("pose-only presentation preserves static draw metadata", "[render][presentation][cache]") {
@@ -1058,20 +1138,6 @@ TEST_CASE("optional LOD and effect rows reach the cached draw list", "[render][p
 	CHECK(drawList->Instances[0].Effects.Attachments[0].Node == Name("posterise"));
 }
 
-TEST_CASE("LOD view settings invalidate the object image", "[render][presentation][lod]") {
-	using namespace engine;
-	const std::array instances{scene::DrawInstance{}};
-	render::View view;
-	view.Instances = instances;
-	const auto signature = [&] { return render::ScenePresentationSignaturesOf(view, {}).Objects; };
-	const uint64_t original = signature();
-	view.LodMinimumDistances = {30.0f, 60.0f, 120.0f};
-	const uint64_t distance = signature();
-	CHECK(distance != original);
-	view.EnableLODCulling = false;
-	CHECK(signature() != distance);
-}
-
 TEST_CASE("a draw list flattens each rig palette beside its instance", "[render][presentation][skinning]") {
 	engine::scene::RegisterSceneClasses();
 	engine::render::RegisterPresentationComponents();
@@ -1149,46 +1215,6 @@ TEST_CASE("world pipeline selection is qualified and replaced in one engine cach
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("cinematic#17")});
 }
 
-TEST_CASE("scene presentation signature excludes viewport geometry", "[render][presentation][damage]") {
-	engine::scene::DrawInstance instance;
-	instance.Source = 7;
-	const std::array instances{instance};
-
-	engine::render::View view;
-	view.Instances = instances;
-	view.World = 9;
-	view.WorldName = Name("signature-world");
-	const engine::render::ScenePresentationState state;
-	const uint64_t scene = engine::render::ScenePresentationSignature(view, state);
-
-	CHECK(scene == engine::render::ScenePresentationSignature(view, state));
-	CHECK(
-		engine::render::ViewportPresentationSignature(800, 600) !=
-		engine::render::ViewportPresentationSignature(801, 600)
-	);
-	CHECK(scene == engine::render::ScenePresentationSignature(view, state));
-}
-
-TEST_CASE("camera and renderer state invalidate scene pixels", "[render][presentation][damage]") {
-	engine::scene::DrawInstance instance;
-	const std::array instances{instance};
-	engine::render::View view;
-	view.Instances = instances;
-	engine::render::ScenePresentationState state;
-	const uint64_t original = engine::render::ScenePresentationSignature(view, state);
-
-	view.CameraFrame.Position.X = 1.0f;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != original);
-
-	view.CameraFrame.Position.X = 0.0f;
-	state.Untextured = true;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != original);
-
-	state.Untextured = false;
-	state.Wireframe = true;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != original);
-}
-
 TEST_CASE(
 	"semantic override lighting ignores padding in the presentation signature", "[render][presentation]"
 ) {
@@ -1237,26 +1263,6 @@ TEST_CASE(
 	std::destroy_at(second);
 }
 
-TEST_CASE("camera oscillation never settles the scene presentation cache", "[render][presentation][damage]") {
-	engine::scene::DrawInstance instance;
-	const std::array instances{instance};
-	engine::render::View view;
-	view.Instances = instances;
-	engine::render::ScenePresentationState state;
-	engine::render::PresentationDamageTracker tracker;
-
-	for (uint32_t iteration = 0; iteration < 512; ++iteration) {
-		view.CameraFrame.Position.Z = iteration % 2 == 0 ? 0.0f : 8.0f;
-		view.Camera.FieldOfViewRadians = iteration % 2 == 0 ? 0.61f : 0.5061455f;
-		const engine::render::PresentationSignatures signatures{
-			.Scene = engine::render::ScenePresentationSignaturesOf(view, state),
-		};
-		const engine::render::PresentationDamage damage = tracker.Inspect(signatures);
-		CHECK(damage.Scene);
-		tracker.Commit(signatures);
-	}
-}
-
 TEST_CASE(
 	"content bindings and active lens captures invalidate their rendered scene",
 	"[render][presentation][damage]"
@@ -1271,234 +1277,190 @@ TEST_CASE(
 	render::ScenePresentationState state;
 	const auto signature = [&] { return render::ScenePresentationSignaturesOf(view, state).Objects; };
 	const auto initial = signature();
-	SECTION("owner bindings change which same-name resources are drawn") {
-		view.ContentOwner = Name("second-assets");
-		CHECK(signature() != initial);
-		view.ContentOwner = Name("first-assets");
-		CHECK(signature() == initial);
-		owners[0].Owner = Name("replacement-foreign-assets");
-		CHECK(signature() != initial);
-		owners[0].Owner = Name("foreign-assets");
-		owners[0].World = Name("another-foreign-world");
-		CHECK(signature() != initial);
-	}
-	SECTION("owner changes invalidate each resident world layer") {
+
+	// Owner bindings change which same-name resources are drawn.
+	view.ContentOwner = Name("second-assets");
+	CHECK(signature() != initial);
+	view.ContentOwner = Name("first-assets");
+	CHECK(signature() == initial);
+	owners[0].Owner = Name("replacement-foreign-assets");
+	CHECK(signature() != initial);
+	owners[0].Owner = Name("foreign-assets");
+	owners[0].World = Name("another-foreign-world");
+	CHECK(signature() != initial);
+	owners[0].World = Name("foreign-world");
+	REQUIRE(signature() == initial);
+
+	// Inactive lens overrides do not animate an otherwise unchanged scene.
+	view.LensTimeSeconds = 5;
+	view.LensPrograms = 18;
+	view.LensContentOwner = Name("unused-lenses");
+	CHECK(signature() == initial);
+	view.LensTimeSeconds = 6;
+	CHECK(signature() == initial);
+	view.LensPrograms = 0;
+	view.LensContentOwner = {};
+
+	// An owner change invalidates each resident world layer.
+	{
 		const std::array particles{render::ParticleBatch{}};
-		const std::array portals{render::PortalView{}};
-		view.Particles = particles;
-		view.Portals = portals;
-		state.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Textures;
-		state.Lighting.EnvironmentState.Textures.Front = Name("owner-sky");
-		const auto before = render::ScenePresentationSignaturesOf(view, state);
-		const auto visibility = render::ParticleVisibilitySignature(view);
-		view.ContentOwner = Name("second-assets");
-		const auto after = render::ScenePresentationSignaturesOf(view, state);
+		const std::array surfaces{render::SurfaceView{}};
+		render::View layered = view;
+		render::ScenePresentationState sky;
+		layered.Particles = particles;
+		layered.Surfaces = surfaces;
+		sky.Lighting.EnvironmentState.Skybox = scene::SkyboxSource::Textures;
+		sky.Lighting.EnvironmentState.Textures.Front = Name("owner-sky");
+		const auto before = render::ScenePresentationSignaturesOf(layered, sky);
+		const auto visibility = render::ParticleVisibilitySignature(layered);
+		layered.ContentOwner = Name("second-assets");
+		const auto after = render::ScenePresentationSignaturesOf(layered, sky);
 		CHECK(after.Objects != before.Objects);
 		CHECK(after.Environment != before.Environment);
 		CHECK(after.Particles != before.Particles);
 		CHECK(after.Portals != before.Portals);
-		CHECK(render::ParticleVisibilitySignature(view) != visibility);
+		CHECK(render::ParticleVisibilitySignature(layered) != visibility);
 	}
-	SECTION("inactive lens overrides do not animate an otherwise unchanged scene") {
-		view.LensTimeSeconds = 5;
-		view.LensPrograms = 18;
-		view.LensContentOwner = Name("unused-lenses");
-		CHECK(signature() == initial);
-		view.LensTimeSeconds = 6;
-		CHECK(signature() == initial);
-	}
-	SECTION("active lenses include captured time and effective program selection") {
-		state.Lighting.ShaderLensCount = 1;
-		state.Lighting.ShaderLenses[0].Shader = Name("warped-room");
-		view.LensTimeSeconds = 5;
-		const auto timed = signature();
-		view.LensTimeSeconds = 6;
-		CHECK(signature() != timed);
-		view.LensTimeSeconds = 5;
-		CHECK(signature() == timed);
-		view.LensContentOwner = Name("other-lens-owner");
-		CHECK(signature() != timed);
-		view.LensPrograms = 18;
-		const auto captured = signature();
-		view.LensContentOwner = Name("irrelevant-authored-owner");
-		CHECK(signature() == captured);
-		view.LensPrograms = 19;
-		CHECK(signature() != captured);
-		view.LensPrograms = 18;
-		state.Lighting.ShaderLenses[0].Strength = 2;
-		CHECK(signature() != captured);
-		view.Instances = {};
-		CHECK(signature() != 0);
-		view.OverrideLighting = true;
-		CHECK(signature() == 0);
-	}
+
+	// Active lenses include captured time and effective program selection.
+	state.Lighting.ShaderLensCount = 1;
+	state.Lighting.ShaderLenses[0].Shader = Name("warped-room");
+	view.LensTimeSeconds = 5;
+	const auto timed = signature();
+	view.LensTimeSeconds = 6;
+	CHECK(signature() != timed);
+	view.LensTimeSeconds = 5;
+	CHECK(signature() == timed);
+	view.LensContentOwner = Name("other-lens-owner");
+	CHECK(signature() != timed);
+	view.LensPrograms = 18;
+	const auto captured = signature();
+	view.LensContentOwner = Name("irrelevant-authored-owner");
+	CHECK(signature() == captured);
+	view.LensPrograms = 19;
+	CHECK(signature() != captured);
+	view.LensPrograms = 18;
+	state.Lighting.ShaderLenses[0].Strength = 2;
+	CHECK(signature() != captured);
+	view.Instances = {};
+	CHECK(signature() != 0);
+	view.OverrideLighting = true;
+	CHECK(signature() == 0);
 }
 
-TEST_CASE("a changed joint palette invalidates scene pixels", "[render][presentation][skinning]") {
-	engine::scene::DrawInstance instance;
-	instance.SkinCount = 1;
-	const std::array instances{instance};
-	std::array joints{engine::core::CFrame{}};
-	engine::render::View view;
-	view.Instances = instances;
-	view.JointFrames = joints;
-	const uint64_t original = engine::render::ScenePresentationSignature(view, {});
-
-	joints[0].Position.X = 1.0f;
-	CHECK(engine::render::ScenePresentationSignature(view, {}) != original);
-}
-
-TEST_CASE("absent object layer cannot invalidate scene pixels", "[render][presentation][damage]") {
-	engine::render::View view;
-	engine::render::ScenePresentationState state;
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, state).Objects == 0);
-
-	view.CameraFrame.Position.X = 42.0f;
-	view.World = 91;
-	state.Animation = 12;
-	state.Resources = 34;
-	state.Untextured = true;
-	state.Lighting.Ambient = {0.2f, 0.4f, 0.6f};
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, state).Objects == 0);
-}
-
-TEST_CASE("only selected environment state invalidates scene pixels", "[render][presentation][damage]") {
-	engine::render::View view;
-	engine::render::ScenePresentationState state;
-	const uint64_t original = engine::render::ScenePresentationSignature(view, state);
-
-	state.Lighting.EnvironmentState.CloudLayer.Cover = 0.9f;
-	state.Lighting.EnvironmentState.Air.Density = 0.8f;
-	CHECK(engine::render::ScenePresentationSignature(view, state) == original);
-
-	state.Lighting.EnvironmentState.HasAtmosphere = true;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != original);
-
-	state = {};
-	state.Lighting.EnvironmentState.Textures.Front = Name("unused.atex");
-	CHECK(engine::render::ScenePresentationSignature(view, state) == original);
-	state.Lighting.EnvironmentState.Skybox = engine::scene::SkyboxSource::Textures;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != original);
-
-	state.Lighting.EnvironmentState.Textures.Enabled = false;
-	const uint64_t disabled = engine::render::ScenePresentationSignature(view, state);
-	state.Lighting.EnvironmentState.Textures.Front = Name("still-unused.atex");
-	CHECK(engine::render::ScenePresentationSignature(view, state) == disabled);
-
-	state = {};
-	state.Lighting.EnvironmentState.HasAtmosphere = true;
-	state.Lighting.EnvironmentState.HasAtmosphereCompute = true;
-	state.Lighting.EnvironmentState.AirCompute.Enabled = false;
-	const uint64_t authoredAtmosphere = engine::render::ScenePresentationSignature(view, state);
-	state.Lighting.EnvironmentState.AirCompute.Shader = engine::scene::AtmosphereProceduralShader::Alien;
-	CHECK(engine::render::ScenePresentationSignature(view, state) == authoredAtmosphere);
-	state.Lighting.EnvironmentState.AirCompute.Enabled = true;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != authoredAtmosphere);
-
-	state = {};
-	state.Lighting.EnvironmentState.HasClouds = true;
-	state.Lighting.EnvironmentState.CloudLayer.Enabled = false;
-	const uint64_t authoredClouds = engine::render::ScenePresentationSignature(view, state);
-	state.Lighting.EnvironmentState.CloudVolume.Shader = engine::scene::CloudComputeShader::Voxel;
-	CHECK(engine::render::ScenePresentationSignature(view, state) == authoredClouds);
-	state.Lighting.EnvironmentState.CloudLayer.Enabled = true;
-	CHECK(engine::render::ScenePresentationSignature(view, state) != authoredClouds);
-}
-
-TEST_CASE("empty Lighting has no retained environment layer", "[render][presentation][cache]") {
+TEST_CASE(
+	"the environment layer and its signature follow only enabled selected providers",
+	"[render][presentation][cache]"
+) {
+	using engine::render::EnvironmentLayerPresent;
+	using engine::render::ScenePresentationSignature;
 	engine::scene::DrawInstance instance;
 	const std::array instances{instance};
-	engine::render::View view;
-	view.Instances = instances;
+	engine::render::View drawn;
+	drawn.Instances = instances;
+	const engine::render::View view;
 	engine::render::ScenePresentationState state;
-	CHECK_FALSE(engine::render::EnvironmentLayerPresent(state.Lighting));
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, state).Environment == 0);
+	auto &environment = state.Lighting.EnvironmentState;
+	const uint64_t original = ScenePresentationSignature(view, state);
 
+	// Empty Lighting has no retained environment layer, and ambient light is an
+	// object cause rather than an environment one.
+	CHECK_FALSE(EnvironmentLayerPresent(state.Lighting));
+	CHECK(engine::render::ScenePresentationSignaturesOf(drawn, state).Environment == 0);
 	state.Lighting.Ambient.R = 0.75f;
-	const engine::render::ScenePresentationSignatures changed =
-		engine::render::ScenePresentationSignaturesOf(view, state);
-	CHECK(changed.Environment == 0);
-	CHECK(changed.Objects != engine::render::ScenePresentationSignaturesOf(view, {}).Objects);
+	const auto ambient = engine::render::ScenePresentationSignaturesOf(drawn, state);
+	CHECK(ambient.Environment == 0);
+	CHECK(ambient.Objects != engine::render::ScenePresentationSignaturesOf(drawn, {}).Objects);
+	state = {};
+
+	// Cloud and air values without their provider selected sign nothing.
+	environment.CloudLayer.Cover = 0.9f;
+	environment.Air.Density = 0.8f;
+	CHECK(ScenePresentationSignature(view, state) == original);
+	environment.HasAtmosphere = true;
+	CHECK(EnvironmentLayerPresent(state.Lighting));
+	CHECK(ScenePresentationSignature(view, state) != original);
+	// Turning the environment on changes only its own cause.
+	const auto objectsOnly = engine::render::ScenePresentationSignaturesOf(view, {});
+	const auto withAtmosphere = engine::render::ScenePresentationSignaturesOf(view, state);
+	CHECK(withAtmosphere.Objects == objectsOnly.Objects);
+	CHECK(withAtmosphere.Particles == objectsOnly.Particles);
+	CHECK(withAtmosphere.Environment != objectsOnly.Environment);
+	CHECK(withAtmosphere.Portals == objectsOnly.Portals);
+
+	// A texture sky needs both the selection and a texture.
+	state = {};
+	environment.Textures.Front = Name("unused.atex");
+	CHECK(ScenePresentationSignature(view, state) == original);
+	environment.Skybox = engine::scene::SkyboxSource::Textures;
+	CHECK(EnvironmentLayerPresent(state.Lighting));
+	CHECK(ScenePresentationSignature(view, state) != original);
+	environment.Textures.Front = {};
+	CHECK_FALSE(EnvironmentLayerPresent(state.Lighting));
+	environment.Textures.Front = Name("unused.atex");
+	environment.Textures.Enabled = false;
+	const uint64_t disabled = ScenePresentationSignature(view, state);
+	environment.Textures.Front = Name("still-unused.atex");
+	CHECK(ScenePresentationSignature(view, state) == disabled);
+
+	// A disabled procedural atmosphere ignores its shader choice.
+	state = {};
+	environment.HasAtmosphere = true;
+	environment.HasAtmosphereCompute = true;
+	environment.AirCompute.Enabled = false;
+	CHECK_FALSE(EnvironmentLayerPresent(state.Lighting));
+	const uint64_t authoredAtmosphere = ScenePresentationSignature(view, state);
+	environment.AirCompute.Shader = engine::scene::AtmosphereProceduralShader::Alien;
+	CHECK(ScenePresentationSignature(view, state) == authoredAtmosphere);
+	environment.AirCompute.Enabled = true;
+	CHECK(ScenePresentationSignature(view, state) != authoredAtmosphere);
+
+	// Disabled clouds ignore their volume shader.
+	state = {};
+	environment.HasClouds = true;
+	environment.CloudLayer.Enabled = false;
+	CHECK_FALSE(EnvironmentLayerPresent(state.Lighting));
+	const uint64_t authoredClouds = ScenePresentationSignature(view, state);
+	environment.CloudVolume.Shader = engine::scene::CloudComputeShader::Voxel;
+	CHECK(ScenePresentationSignature(view, state) == authoredClouds);
+	environment.CloudLayer.Enabled = true;
+	CHECK(EnvironmentLayerPresent(state.Lighting));
+	CHECK(ScenePresentationSignature(view, state) != authoredClouds);
 }
 
-TEST_CASE("only enabled selected providers create an environment layer", "[render][presentation][cache]") {
-	engine::scene::WorldLighting lighting;
-	lighting.EnvironmentState.Skybox = engine::scene::SkyboxSource::Textures;
-	CHECK_FALSE(engine::render::EnvironmentLayerPresent(lighting));
-
-	lighting.EnvironmentState.Textures.Front = Name("front.atex");
-	CHECK(engine::render::EnvironmentLayerPresent(lighting));
-
-	lighting = {};
-	lighting.EnvironmentState.HasAtmosphere = true;
-	CHECK(engine::render::EnvironmentLayerPresent(lighting));
-	lighting.EnvironmentState.HasAtmosphereCompute = true;
-	lighting.EnvironmentState.AirCompute.Enabled = false;
-	CHECK_FALSE(engine::render::EnvironmentLayerPresent(lighting));
-
-	lighting = {};
-	lighting.EnvironmentState.HasClouds = true;
-	lighting.EnvironmentState.CloudLayer.Enabled = false;
-	CHECK_FALSE(engine::render::EnvironmentLayerPresent(lighting));
-	lighting.EnvironmentState.CloudLayer.Enabled = true;
-	CHECK(engine::render::EnvironmentLayerPresent(lighting));
-}
-
-TEST_CASE("scene cache causes are signed independently", "[render][presentation][cache]") {
-	engine::render::View view;
-	engine::effects::EmitterBlock block;
-	engine::render::ParticleBatch batch;
+TEST_CASE(
+	"particle signatures follow resident and device input, time and camera, apart from other causes",
+	"[render][presentation][cache]"
+) {
+	using namespace engine;
+	render::View view;
+	effects::EmitterBlock block;
+	render::ParticleBatch batch;
 	batch.Block = &block;
 	const std::array particlesInView{batch};
-	engine::render::ScenePresentationState state;
-	const engine::render::ScenePresentationSignatures original =
-		engine::render::ScenePresentationSignaturesOf(view, state);
+	const auto original = render::ScenePresentationSignaturesOf(view, {});
 
+	// Resident particles change only the particle cause.
 	view.Particles = particlesInView;
 	view.ParticleRevision++;
-	const engine::render::ScenePresentationSignatures particles =
-		engine::render::ScenePresentationSignaturesOf(view, state);
+	const auto particles = render::ScenePresentationSignaturesOf(view, {});
 	CHECK(particles.Objects == original.Objects);
 	CHECK(particles.Particles != original.Particles);
 	CHECK(particles.Environment == original.Environment);
 	CHECK(particles.Portals == original.Portals);
 
-	view.Particles = {};
-	view.ParticleRevision--;
-	state.Lighting.EnvironmentState.HasAtmosphere = true;
-	const engine::render::ScenePresentationSignatures environment =
-		engine::render::ScenePresentationSignaturesOf(view, state);
-	CHECK(environment.Objects == original.Objects);
-	CHECK(environment.Particles == original.Particles);
-	CHECK(environment.Environment != original.Environment);
-	CHECK(environment.Portals == original.Portals);
-}
-
-TEST_CASE(
-	"particle visibility ignores simulation time but notices camera and resident changes",
-	"[render][presentation][cache]"
-) {
-	engine::render::View view;
-	engine::effects::EmitterBlock block;
-	engine::render::ParticleBatch batch;
-	batch.Block = &block;
-	const std::array particles{batch};
-	view.Particles = particles;
-
-	const uint64_t original = engine::render::ParticleVisibilitySignature(view);
+	// Visibility ignores simulation time but notices the camera and residency.
+	const uint64_t visible = render::ParticleVisibilitySignature(view);
 	view.ParticleRevision++;
-	CHECK(engine::render::ParticleVisibilitySignature(view) == original);
-
+	CHECK(render::ParticleVisibilitySignature(view) == visible);
 	view.CameraFrame.Position.X = 1.0f;
-	CHECK(engine::render::ParticleVisibilitySignature(view) != original);
+	CHECK(render::ParticleVisibilitySignature(view) != visible);
 	view.CameraFrame.Position.X = 0.0f;
 	view.ParticleResidentRevision++;
-	CHECK(engine::render::ParticleVisibilitySignature(view) != original);
-}
+	CHECK(render::ParticleVisibilitySignature(view) != visible);
 
-TEST_CASE("device particle cache follows source input and simulation time", "[render][presentation][cache]") {
-	using namespace engine;
-	render::View view;
+	// A device field signs its spawn samples, flow, simulation time and camera.
+	view = {};
 	const auto absent = render::ScenePresentationSignaturesOf(view, {});
 	view.GpuParticles.emplace();
 	view.GpuParticles->Field.SpawnSamples.push_back({{1, 2, 3}, 10, {}, 0});
@@ -1532,8 +1494,8 @@ TEST_CASE("fitted projection changes invalidate every present image cause", "[re
 	engine::render::View view;
 	engine::scene::DrawInstance instance;
 	view.Instances = std::span(&instance, 1);
-	engine::render::PortalView portal;
-	view.Portals = std::span(&portal, 1);
+	engine::render::SurfaceView surface;
+	view.Surfaces = std::span(&surface, 1);
 	engine::effects::EmitterBlock block;
 	engine::render::ParticleBatch particle;
 	particle.Block = &block;
@@ -1571,32 +1533,6 @@ TEST_CASE("fitted projection changes invalidate every present image cause", "[re
 }
 
 TEST_CASE(
-	"imported portal generations and entrance bindings invalidate the retained portal image",
-	"[render][presentation][cache]"
-) {
-	engine::render::View view;
-	engine::render::PortalView portal;
-	view.Portals = std::span(&portal, 1);
-	const auto local = engine::render::ScenePresentationSignaturesOf(view, {});
-	portal.ExternalImage = true;
-	const auto unavailable = engine::render::ScenePresentationSignaturesOf(view, {});
-	CHECK(unavailable.Portals != local.Portals);
-	portal.ImportedImage = 123;
-	portal.ImagePortal = Name("import.entrance");
-	const auto accepted = engine::render::ScenePresentationSignaturesOf(view, {});
-	CHECK(accepted.Portals != unavailable.Portals);
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals == accepted.Portals);
-	portal.ImportedImage++;
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals != accepted.Portals);
-	portal.ImportedImage--;
-	portal.ImagePortal = Name("import.replaced-entrance");
-	CHECK(engine::render::ScenePresentationSignaturesOf(view, {}).Portals != accepted.Portals);
-	CHECK(accepted.Objects == 0);
-	CHECK(accepted.Environment == 0);
-	CHECK(accepted.Particles == 0);
-}
-
-TEST_CASE(
 	"request mirrors derive slots without an active camera or authored camera mutations",
 	"[render][presentation][surface-slots]"
 ) {
@@ -1622,14 +1558,14 @@ TEST_CASE(
 	viewer.CameraFrame.Position = {0, 0, 2};
 	viewer.VisibilityFrame = core::CFrame(core::Vector3{0, 0, 6});
 	std::vector<render::SurfaceView> surfaces;
-	REQUIRE(render::CollectSurfaceViews(store, surfaces, {}, &viewer) == 2);
+	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	CHECK(surfaces[0].Index == 0);
 	CHECK(surfaces[1].Index == 1);
 	const std::array<core::CFrame, 2> lockedFrames{surfaces[0].Frame, surfaces[1].Frame};
 	CHECK(viewer.CameraFrame.Position == core::Vector3{0, 0, 2});
 
 	viewer.VisibilityFrame.reset();
-	REQUIRE(render::CollectSurfaceViews(store, surfaces, {}, &viewer) == 2);
+	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	for (size_t index = 0; index < cameras.size(); ++index) {
 		CHECK(store.Get<scene::SurfaceCamera>(cameras[index])->Surface == -1);
 		CHECK(store.Get<scene::Transform>(cameras[index])->Frame.Position == core::Vector3{});
@@ -1650,10 +1586,7 @@ TEST_CASE(
 	scene::PartDesc part;
 	part.Frame.Position = {0, 0, -4};
 	const auto pane = scene::MakePart(store, part);
-	part.Frame.Position = {0, 0, -12};
-	const auto destination = scene::MakePart(store, part);
 	REQUIRE(store.SetParent(pane, workspace));
-	REQUIRE(store.SetParent(destination, workspace));
 	const auto cameraClass = ecs::Classes::Find(core::Name("SurfaceCamera"));
 	const auto first = store.CreateInstance(cameraClass, "First");
 	const auto second = store.CreateInstance(cameraClass, "Second");
@@ -1663,19 +1596,14 @@ TEST_CASE(
 		auto surface = *store.Get<scene::SurfaceCamera>(camera);
 		surface.Surface = -1;
 		store.Set(camera, surface);
-		scene::Portal portal;
-		portal.Destination = destination;
-		store.Set(camera, portal);
 	}
 	std::vector<scene::SurfaceSlot> slots;
 	REQUIRE(scene::GatherSurfaceSlots(store, slots) == 2);
 	REQUIRE(slots[0].Camera == first);
 	REQUIRE(slots[1].Camera == second);
-	std::vector<render::PortalView> portals;
-	REQUIRE(render::CollectPortalViews(store, portals, slots) == 2);
-	CHECK(portals[0].Index != portals[1].Index);
-	CHECK(portals[0].Index >= 0);
-	CHECK(portals[1].Index >= 0);
+	CHECK(slots[0].Index != slots[1].Index);
+	CHECK(slots[0].Index >= 0);
+	CHECK(slots[1].Index >= 0);
 	std::array<scene::DrawInstance, 3> instances{};
 	for (auto &instance : instances) {
 		instance.Source = pane.Id;
@@ -1683,18 +1611,10 @@ TEST_CASE(
 	}
 	instances[1].SourceWorld = core::Name("foreign-owner");
 	instances[2].SourceWorld = core::Name("request-slot-map");
-	std::vector<scene::PortalSeam> seams;
-	REQUIRE(scene::GatherPortalSeams(store, seams) == 2);
-	for (auto &seam : seams) {
-		for (const auto &slot : slots)
-			if (slot.Camera == seam.Camera) seam.Surface = slot.Index;
-	}
-	render::ApplySurfaceSlots(instances, slots, core::Name("request-slot-map"), seams);
+	render::ApplySurfaceSlots(instances, slots, core::Name("request-slot-map"));
 	CHECK(instances[0].Surface == 1);
-	CHECK(instances[0].SurfaceIsPortal);
 	CHECK(instances[1].Surface == -1);
 	CHECK(instances[2].Surface == 1);
-	CHECK(instances[2].SurfaceIsPortal);
 	CHECK(store.Get<scene::SurfaceCamera>(first)->Surface == -1);
 	CHECK(store.Get<scene::SurfaceCamera>(second)->Surface == -1);
 }

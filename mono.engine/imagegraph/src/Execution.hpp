@@ -49,7 +49,7 @@ namespace engine::imagegraph::detail {
 							  std::is_same_v<T, Crop> || std::is_same_v<T, Transform> ||
 							  std::is_same_v<T, Noise> || std::is_same_v<T, Voronoi> ||
 							  std::is_same_v<T, Gradient> || std::is_same_v<T, Wave> ||
-							  std::is_same_v<T, MeshAttribute>)
+							  std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshCapsules>)
 					return {value.Width, value.Height, size_t(value.Width) * value.Height * bytesPerPixel};
 				else
 					return {input.Width, input.Height, size_t(input.Width) * input.Height * bytesPerPixel};

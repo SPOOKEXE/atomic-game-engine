@@ -1,10 +1,14 @@
 #include "AssetPublication.hpp"
+#include "EditorState.hpp"
 #include "ProceduralPanel.hpp"
 
 #include <engine/assets/LocalStore.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/ProceduralScene.hpp>
@@ -96,6 +100,7 @@ namespace studio {
 		if ((ProceduralReleasePending || ProceduralWorld != world) && !ReleaseProceduralPreview()) return;
 		ProceduralWorld = world;
 		if (!ProceduralPanel) ProceduralPanel = std::make_unique<ProceduralPanelState>();
+		if (TakePanelClose("Procedural Generation")) ShowProcedural = false;
 		bool drawn = false;
 		if (Universe && world.IsValid())
 			Universe->Enter(world, [&](engine::ecs::Store &store) {

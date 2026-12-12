@@ -137,6 +137,19 @@ namespace studio {
 		// before the project syncs on top, the way `rojo build` combines a
 		// place's map with a project's code. Empty for code only.
 		std::filesystem::path BasePlace;
+		// A folder written by roblox-files' `rbxl download-assets`: part meshes
+		// as `<asset id>.mesh`, each union's baked mesh as `<asset id>.rbxm` and
+		// its PhysicalConfigData as `<asset id>.physics`. When set, a MeshPart
+		// whose MeshId names a mesh there draws it instead of the fallback, and
+		// a UnionOperation whose mesh is there imports as a MeshPart drawing it
+		// instead of a box. A union is found by its `AssetId`, or, when the
+		// place has lost that, by its PhysicalConfigData matching a `.physics`
+		// file byte for byte. Each mesh becomes one EditableMesh, in an
+		// `ImportedMeshes` Folder in ReplicatedStorage, that every part naming
+		// it shares. Images saved as `<asset id>.png` or `.jpg` likewise become
+		// shared EditableImages in `ImportedTextures`, drawn by every colour,
+		// normal, roughness and metalness map and Decal or Texture naming them.
+		std::filesystem::path RobloxAssets;
 	};
 
 	// Counts and diagnostics produced while building an edit world.
@@ -168,6 +181,23 @@ namespace studio {
 		// Triangles in the terrain's ground and water meshes.
 		size_t TerrainTriangles = 0;
 		size_t TerrainWaterTriangles = 0;
+		// Unions drawn from their baked meshes, and those meshes' triangles.
+		size_t UnionMeshes = 0;
+		size_t UnionTriangles = 0;
+		// Unions left as boxes while `RobloxAssets` was set; the notes say why.
+		size_t UnionBoxes = 0;
+		// Mesh parts drawn from a mesh in `RobloxAssets`, and those naming a
+		// Roblox mesh that was missing or unreadable; the notes say why.
+		size_t PartMeshes = 0;
+		size_t PartMeshesMissing = 0;
+		// Loose mesh parts and unions whose mesh has too many vertices for a
+		// hull collider, which collide as their box instead.
+		size_t BoxCollisions = 0;
+		// Images imported from `RobloxAssets`, the slots now drawing them, and
+		// slots naming a Roblox image that was missing or unreadable.
+		size_t Textures = 0;
+		size_t TextureSlots = 0;
+		size_t TextureSlotsMissing = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};

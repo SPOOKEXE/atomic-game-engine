@@ -3,6 +3,7 @@
 #include "compute/ImageGraphGpu.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
@@ -72,6 +73,10 @@ namespace engine::render {
 			}
 			return signature;
 		}
+		// Beside a kind's options in Control[3] (noise, voronoi, normal map,
+		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-nodes.glsl.
+		constexpr uint32_t SEAMLESS_BIT = 256;
+
 		bool FloatCoordinate(double value) {
 			return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max() &&
 				   (value == 0 || std::abs(value) >= std::numeric_limits<float>::denorm_min());
@@ -136,7 +141,8 @@ namespace engine::render {
 						};
 					};
 					if constexpr (std::is_same_v<T, imagegraph::Noise>) {
-						out.Control[3] = static_cast<uint32_t>(value.Type);
+						out.Control[3] =
+							static_cast<uint32_t>(value.Type) | (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0] = {
 							static_cast<float>(value.Scale),
 							static_cast<float>(value.Octaves),
@@ -154,7 +160,8 @@ namespace engine::render {
 						generator(value.Seed);
 					}
 					if constexpr (std::is_same_v<T, imagegraph::Voronoi>) {
-						out.Control[3] = static_cast<uint32_t>(value.Feature);
+						out.Control[3] =
+							static_cast<uint32_t>(value.Feature) | (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0] = {
 							static_cast<float>(value.Scale), static_cast<float>(value.Randomness), 0, 0
 						};
@@ -220,14 +227,20 @@ namespace engine::render {
 							out.Region[channel] = pick.Input < 0 ? pick.Input : pick.Input * 4 + pick.Channel;
 						}
 					if constexpr (std::is_same_v<T, imagegraph::Invert>) out.Control[3] = value.Channels;
+					// Control[3] is the blur's pass, so seamless rides in Values.
 					if constexpr (std::is_same_v<T, imagegraph::Blur>)
-						out.Values[0][0] = static_cast<float>(value.Radius);
+						out.Values[0] = {
+							static_cast<float>(value.Radius), value.Seamless ? 1.0f : 0.0f, 0, 0
+						};
 					if constexpr (std::is_same_v<T, imagegraph::NormalMap>) {
-						out.Control[3] = static_cast<uint32_t>(value.Height) | uint32_t(value.FlipY) << 4;
+						out.Control[3] = static_cast<uint32_t>(value.Height) | uint32_t(value.FlipY) << 4 |
+										 (value.Seamless ? SEAMLESS_BIT : 0);
 						out.Values[0][0] = static_cast<float>(value.Strength);
 					}
-					if constexpr (std::is_same_v<T, imagegraph::Warp>)
+					if constexpr (std::is_same_v<T, imagegraph::Warp>) {
 						out.Values[0][0] = static_cast<float>(value.Strength);
+						out.Control[3] = value.Seamless ? SEAMLESS_BIT : 0;
+					}
 					if constexpr (std::is_same_v<T, imagegraph::Lookup>) {
 						out.Control[3] = static_cast<uint32_t>(value.Wrap);
 						out.Values[0] = {
@@ -237,7 +250,8 @@ namespace engine::render {
 							static_cast<float>(value.OffsetY)
 						};
 					}
-					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute>)
+					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
+								  std::is_same_v<T, imagegraph::MeshCapsules>)
 						return Refuse(
 							diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 						);
@@ -384,9 +398,7 @@ namespace engine::render {
 			if (!Timestamps.Collect(slot, times.data(), count)) continue;
 			if (count >= 2) {
 				const double microseconds = VulkanTimestamps::Between(times.data(), 0, 1) / 1000.0;
-				core::FrameGraph::Report(
-					"gpu imagegraph", core::ProfileCategory::Gpu, static_cast<float>(microseconds / 1000.0)
-				);
+				core::GpuFrameGraph::Report("gpu imagegraph", static_cast<float>(microseconds / 1000.0));
 				if (TimingSequences[slot] >= Profile.GpuTimingSequence) {
 					Profile.GpuTimingSequence = TimingSequences[slot];
 					Profile.GpuMicroseconds = microseconds;
@@ -562,7 +574,7 @@ namespace engine::render {
 			if (candidate.Document.Storage == imagegraph::Precision::Wide && !wideAvailable)
 				return Refuse(diagnostic, {}, "wide precision needs rgba16 storage images");
 			for (const auto &node : candidate.Document.Nodes) {
-				if (std::holds_alternative<imagegraph::MeshAttribute>(node.Value))
+				if (imagegraph::MeshReference(node.Value) != nullptr)
 					return Refuse(
 						diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 					);
@@ -980,16 +992,40 @@ namespace engine::render {
 			return refuse({}, "published output count exceeded");
 		if (publication == graph.Publications.end() && State->Textures.Find(publishedTexture, owner))
 			return refuse({}, "output name already contains unrelated content");
-		// Graph-to-graph feedback can bypass document cycle validation. Publications are
-		// terminal images; importing any live graph output as a source is refused.
-		for (const auto &[otherKey, other] : state.Documents) {
-			(void)otherKey;
-			for (const auto &published : other.Publications)
-				for (size_t index : graph.Plan.Order)
-					if (sourceTextures[index] && sourceTextures[index] == published.Texture)
-						return refuse(
-							graph.Document.Nodes[index].Id, "live graph outputs cannot be source feedback"
-						);
+		// One graph may read another's published output as a source (scripts chain
+		// graphs with `imagegraph-instance://key#output`). A chain that leads back to
+		// this graph would be feedback that document cycle checks cannot see, so walk
+		// from each graph this one reads and refuse when the walk reaches this one.
+		const auto publisherOf = [&](core::Name texture,
+									 core::Name textureOwner) -> const ImageGraphGpuDocument * {
+			for (const auto &[otherKey, other] : state.Documents) {
+				(void)otherKey;
+				if (other.Owner != textureOwner) continue;
+				for (const auto &published : other.Publications)
+					if (published.Name == texture) return &other;
+			}
+			return nullptr;
+		};
+		for (size_t index : graph.Plan.Order) {
+			if (!needed[index] || !sourceTextures[index]) continue;
+			const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
+			const auto *binding = source ? SourceBinding(graph, *source) : nullptr;
+			const ImageGraphGpuDocument *first =
+				binding ? publisherOf(binding->Texture, binding->Owner) : nullptr;
+			if (first == nullptr) continue;
+			std::vector<const ImageGraphGpuDocument *> pending{first}, seen;
+			while (!pending.empty()) {
+				const ImageGraphGpuDocument *current = pending.back();
+				pending.pop_back();
+				if (current == &graph)
+					return refuse(
+						graph.Document.Nodes[index].Id, "graph sources form a cycle through other graphs"
+					);
+				if (std::find(seen.begin(), seen.end(), current) != seen.end()) continue;
+				seen.push_back(current);
+				for (const auto &read : current->Sources)
+					if (const auto *next = publisherOf(read.Texture, read.Owner)) pending.push_back(next);
+			}
 		}
 		auto pending = std::find_if(
 			state.PendingSubmissions.begin(), state.PendingSubmissions.end(), [](const auto &slot) {

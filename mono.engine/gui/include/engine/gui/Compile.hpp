@@ -101,6 +101,18 @@ namespace engine::gui {
 		// The wire the router is pulling across a NodeCanvas, if any.
 		NodeCanvasWire Wire;
 
+		// The nodes or group being dragged across a NodeCanvas, from
+		// `Router::NodeDrag`, drawn at their offset until the drag ends.
+		NodeCanvasDrag Drag;
+
+		// The dropdown open on a NodeCanvas, from `Router::NodeMenu`.
+		NodeCanvasMenu Menu;
+
+		// The NodeCanvas nodes the viewer has selected, from
+		// `Router::NodeSelection`. Viewer state like the hover: drawn as an
+		// outline and painted above unselected siblings, never stored.
+		std::vector<ecs::Entity> NodeSelection;
+
 		// The `Player` this list is being compiled for, or null.
 		//
 		// **Only `BillboardGui.PlayerToHideFrom` reads it, and that is enough to
@@ -121,6 +133,15 @@ namespace engine::gui {
 		// tools default to both; shipped clients select `PlayerGui`, and Studio
 		// selects the template only while editing.
 		ScreenGuiSource ScreenGuis = ScreenGuiSource::All;
+
+		// Whether plugin overlays (`IsPluginOverlay`) lay out and draw here.
+		//
+		// A host showing one world in several views sets it in the one view a
+		// plugin's overlay belongs to, which in Studio is the view the pointer
+		// is over. The other views leave the overlay's layout alone, so the
+		// rectangles a plugin reads are the drawn view's. Part of both
+		// signatures, so moving the overlay between views rebuilds each.
+		bool PluginOverlays = true;
 
 		// The caller's monotonic clock, in seconds.
 		//

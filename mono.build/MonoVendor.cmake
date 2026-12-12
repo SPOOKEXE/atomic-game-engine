@@ -194,6 +194,23 @@ if(MONO_BUILD_CLIENT)
 	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
 	set(SDL_REVISION "${mono_sdl_revision}" CACHE STRING "Pinned SDL source and project patches" FORCE)
 	add_subdirectory("${mono_sdl_source}" "${CMAKE_BINARY_DIR}/mono.vendor/sdl" EXCLUDE_FROM_ALL)
+
+	# SDL drops its Wayland backend without an error when one pkg-config module
+	# is missing (`egl` comes from libegl-dev, which nothing else pulls in). The
+	# result runs through XWayland, where the compositor can show stale or partial
+	# viewport images. Fail the configure instead of shipping that.
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		option(MONO_REQUIRE_WAYLAND "Fail the configure when SDL cannot build its Wayland backend" ON)
+		get_directory_property(mono_sdl_wayland DIRECTORY "${mono_sdl_source}" DEFINITION HAVE_WAYLAND)
+		if(MONO_REQUIRE_WAYLAND AND NOT mono_sdl_wayland)
+			message(FATAL_ERROR
+				"SDL found no Wayland backend. Install the development packages for "
+				"wayland-client, wayland-egl, wayland-cursor, egl and xkbcommon plus "
+				"wayland-scanner (Debian/Ubuntu: libwayland-dev libegl-dev libxkbcommon-dev), "
+				"or configure with -DMONO_REQUIRE_WAYLAND=OFF for an X11-only build.")
+		endif()
+	endif()
+
 	if(MONO_SDL_VULKAN_QUEUES)
 		target_compile_definitions(SDL3-shared PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
 		target_include_directories(SDL3-shared PRIVATE
@@ -1257,3 +1274,25 @@ mono_vendor_system(ngtcp2_static)
 # Vendor:: to match the rest. `ngtcp2_static` is upstream's own target name and
 # keeps working; this is the spelling the rest of the tree should use.
 add_library(Vendor::ngtcp2 ALIAS ngtcp2_static)
+
+# --- vendor sources compile without warnings --------------------------------
+# SYSTEM includes keep vendored headers quiet in our code; this keeps vendored
+# sources quiet in their own. GCC false positives in glslang (-Warray-bounds)
+# and Luau CodeGen (-Wnonnull) are upstream's to fix, and printing them on every
+# clean build only buries the first-party warnings that are ours. Runs last, so
+# every directory and target this file adds is covered, and before the root adds
+# any first-party directory, so none of those are.
+function(mono_vendor_quiet directory)
+	get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+	foreach(target IN LISTS targets)
+		get_target_property(type ${target} TYPE)
+		if(type MATCHES "^(STATIC|SHARED|MODULE|OBJECT)_LIBRARY$|^EXECUTABLE$")
+			target_compile_options(${target} PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
+		endif()
+	endforeach()
+	get_property(children DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
+	foreach(child IN LISTS children)
+		mono_vendor_quiet("${child}")
+	endforeach()
+endfunction()
+mono_vendor_quiet("${CMAKE_SOURCE_DIR}")

@@ -23,6 +23,7 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/RobloxImport.hpp>
+#include <studio/Termination.hpp>
 
 int main(int argc, char **argv) {
 	if (engine::script::ComputeWorkerRequested(argc, argv)) {
@@ -65,18 +66,25 @@ int main(int argc, char **argv) {
 
 	arguments.Value("game", "PATH", "Game file to open at startup (.agame or .auniverse)");
 	arguments.Value(
-		"demo", "NAME", "Add a world from this bundled demo at startup (for example Animation.luau)"
+		"demo", "NAME", "Add a world from this bundled demo at startup (for example SoftBodies.luau)"
 	);
 	arguments.Value("rojo", "PATH", "Sync this Rojo project or universe at startup ($ATOMIC_ROJO_PROJECT)");
-	arguments.Value("import-roblox", "PATH", "Convert one Roblox place without opening Studio");
-	arguments.Value("report-rows", "N", "Rows per section in the --import-roblox report (default 25)");
-	arguments.Flag("no-terrain", "Skip terrain for --import-roblox");
+	arguments.Value("rbxl-to-aworld", "PATH", "Convert one Roblox place to a .aworld without opening Studio");
+	arguments.Value("report-rows", "N", "Rows per section in the --rbxl-to-aworld report (default 25)");
+	arguments.Flag("no-terrain", "Skip terrain for --rbxl-to-aworld");
+	arguments.Value(
+		"roblox-assets",
+		"PATH",
+		"With --rbxl-to-aworld: a `rbxl download-assets` folder; meshes found there are drawn"
+	);
 	arguments.Value(
 		"roblox-place",
 		"PATH",
-		"With --import-roblox of a Rojo project: a place imported first, code synced on top"
+		"With --rbxl-to-aworld of a Rojo project: a place imported first, code synced on top"
 	);
-	arguments.Value("output-world", "PATH", "Write --import-roblox as this .aworld file");
+	arguments.Value(
+		"output-world", "PATH", "Write --rbxl-to-aworld here (default: the source path with .aworld)"
+	);
 	arguments.Value("config-root", "DIR", "Keep this run's Studio configuration in DIR");
 	arguments.Value("width", "PX", "Window width (default 1600)");
 	arguments.Value("height", "PX", "Window height (default 900)");
@@ -178,13 +186,16 @@ int main(int argc, char **argv) {
 	}
 	engine::parallel::ApplyFlags();
 
-	const auto robloxSource = arguments.Get("import-roblox");
-	const auto robloxDestination = arguments.Get("output-world");
-	if (robloxSource.has_value() != robloxDestination.has_value()) {
-		std::fputs("--import-roblox and --output-world must be given together\n", stderr);
+	const auto robloxSource = arguments.Get("rbxl-to-aworld");
+	if (!robloxSource && arguments.Get("output-world")) {
+		std::fputs("--output-world needs --rbxl-to-aworld\n", stderr);
 		return 2;
 	}
-	if (robloxSource && robloxDestination) {
+	if (robloxSource) {
+		const auto output = arguments.Get("output-world");
+		const std::filesystem::path robloxDestination =
+			output ? std::filesystem::path(*output)
+				   : std::filesystem::path(*robloxSource).replace_extension(".aworld");
 		studio::RobloxAssetMappings assetMappings;
 		studio::RobloxClassMappings classMappings;
 		std::string error;
@@ -202,10 +213,13 @@ int main(int argc, char **argv) {
 		if (auto place = arguments.Get("roblox-place")) {
 			portOptions.BasePlace = std::filesystem::path(*place);
 		}
+		if (auto assets = arguments.Get("roblox-assets")) {
+			portOptions.RobloxAssets = std::filesystem::path(*assets);
+		}
 		studio::RobloxWorldPortResult report;
 		if (!studio::PortRobloxPlace(
 				std::filesystem::path(*robloxSource),
-				std::filesystem::path(*robloxDestination),
+				robloxDestination,
 				assetMappings,
 				classMappings,
 				report,
@@ -366,6 +380,9 @@ int main(int argc, char **argv) {
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.Assets = std::filesystem::path(*assets);
 	}
+
+	// Before `Initialise` calls `SDL_Init`, so SDL keeps its hands off them.
+	studio::InstallTerminationHandlers();
 
 	studio::Editor editor;
 	if (!editor.Initialise(options)) {

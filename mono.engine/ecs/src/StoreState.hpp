@@ -318,6 +318,10 @@ namespace engine::ecs {
 		// barrier cannot offer, because by then it has gone.
 		std::shared_ptr<const std::function<void(Entity, Entity)>> BeforeRemoving;
 
+		// Called before a public `DestroyInstance` takes a subtree. See
+		// `Store::OnDestroyingInstance`.
+		std::shared_ptr<const std::function<void(Entity)>> BeforeDestroying;
+
 		// How many removal announcements are running, innermost last.
 		//
 		// A handler may destroy or reparent something, and that removal is
@@ -349,6 +353,21 @@ namespace engine::ecs {
 		};
 		std::array<RootLookup, 4> RootLookups{};
 		uint8_t NextRootLookup = 0;
+
+		// What `Store::RootRevision` reads. `ByClass[c]` counts parentless
+		// instances of `c` or a class derived from it made, destroyed or moved
+		// to or from the root. Only `RootWriteScope` writes are attributed to a
+		// class; any other `Hierarchy` or `InstanceClass` write (a snapshot
+		// apply, a clone, a typed `Set`) leaves the columns' versions apart from
+		// `Seen*`, and the next scope folds it into `Unattributed`, which every
+		// class's revision includes.
+		struct RootTracking {
+			std::vector<uint64_t> ByClass;
+			uint64_t Unattributed = 1;
+			uint64_t SeenParents = 0;
+			uint64_t SeenClasses = 0;
+		};
+		RootTracking Roots;
 
 		// Active authored deletion, scoped to its synchronous removal callbacks.
 		struct NestedDestroy {
@@ -530,6 +549,26 @@ namespace engine::ecs {
 	//         NULL_ENTITY when that range has issued every index it owns.
 	Entity CreateEntity(StoreState &state, EntityRange range = EntityRange::Authoritative);
 
+	// Brackets a tree write whose root changes are attributed by
+	// `MarkRootChanged`. Opening folds any unattributed write since the last
+	// scope into `RootTracking::Unattributed`; closing records the columns'
+	// versions as seen. No caller code may run inside one.
+	class RootWriteScope {
+	  public:
+		explicit RootWriteScope(StoreState &state);
+		~RootWriteScope();
+		RootWriteScope(const RootWriteScope &) = delete;
+		RootWriteScope &operator=(const RootWriteScope &) = delete;
+
+	  private:
+		StoreState &State;
+	};
+
+	// Advances the root revision of `id` and every class it derives from.
+	// Called inside a `RootWriteScope` when an instance of `id` joins or
+	// leaves the parentless set.
+	void MarkRootChanged(StoreState &state, ClassId id);
+
 	// Frees an entity's row, its name and its directory slot.
 	//
 	// Deferred when the world is collecting commands.
@@ -592,6 +631,21 @@ namespace engine::ecs {
 	// @param entity The entity to take it from.
 	// @param id     The component to remove.
 	void RemoveComponent(StoreState &state, Entity entity, ComponentId id);
+
+	// Adds a tag to, or removes it from, every listed entity: the result of
+	// `SetComponent` or `RemoveComponent` on each in turn.
+	//
+	// A table whose every row is listed, moving to a table with no rows yet,
+	// moves whole: its columns are handed over instead of copied a row at a
+	// time, so tagging an archetype of a hundred thousand rows allocates no
+	// second copy of them. Its rows keep their order. Everything else, and
+	// everything while commands are deferred, takes the one-row path.
+	//
+	// @param state    The world to write into.
+	// @param entities The entities to change.
+	// @param id       The tag, a component with no data.
+	// @param value    Any non-null pointer to add the tag, null to remove it.
+	void RetagEach(StoreState &state, std::span<const Entity> entities, ComponentId id, const void *value);
 
 	// Adds or replaces one world-scoped value.
 	//

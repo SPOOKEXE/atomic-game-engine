@@ -1,5 +1,6 @@
 #include "weather/WeatherGpu.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Metrics.hpp>
@@ -23,6 +24,41 @@ namespace engine::render {
 			std::max(1u, static_cast<uint32_t>(std::floor(width * scale))),
 			std::max(1u, static_cast<uint32_t>(std::floor(height * scale)))
 		};
+	}
+
+	WeatherLook WeatherLookOf(const scene::Environment &environment, const scene::WeatherCompute &controls) {
+		constexpr scene::CloudCompute defaults{};
+		const auto &cloud = environment.CloudVolume;
+		const auto &layer = environment.CloudLayer;
+		WeatherLook look;
+		look.Profile = static_cast<uint32_t>(cloud.Shader);
+		const float base = controls.BaseHeightMetres * cloud.Height / defaults.Height;
+		const float thickness =
+			controls.ThicknessMetres * std::max(cloud.Thickness, 0.001f) / defaults.Thickness;
+		const float scale = controls.ThicknessMetres / thickness;
+		look.Vertical = {scale, controls.BaseHeightMetres - base * scale, base, base + thickness};
+		const float period = std::max(cloud.CellSize, 0.001f) / defaults.CellSize;
+		look.Texture.x = period;
+		look.Texture.y = cloud.Detail / defaults.Detail;
+		// The texture's octaves sit at multiples of 0.05 cells whose least
+		// common multiple is 840 of them, and its lattice repeats every 1024
+		// noise cells (weather-profile.glsl), so this length wraps every octave.
+		const double wrap = 1024.0 * 840.0 * 0.05 * double(controls.CellSizeMetres) * double(period);
+		const double length = std::hypot(double(layer.WindDirection.X), double(layer.WindDirection.Y));
+		if (length > 0 && std::isfinite(length) && wrap > 0 && std::isfinite(environment.CloudTime)) {
+			const double travel = double(layer.WindSpeed) * environment.CloudTime / length;
+			look.Texture.z = float(std::fmod(double(layer.WindDirection.X) * travel, wrap));
+			look.Texture.w = float(std::fmod(double(layer.WindDirection.Y) * travel, wrap));
+		}
+		look.SeedKey = (cloud.Seed - defaults.Seed) * 0x9e3779b9u;
+		return look;
+	}
+
+	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look) {
+		uniforms.ImageExtent.z = look.Profile;
+		uniforms.Vertical = look.Vertical;
+		uniforms.Texture = look.Texture;
+		uniforms.LookKeys = {look.SeedKey, 0, 0, 0};
 	}
 
 	glm::vec4 WeatherHorizontalSpan(const scene::WeatherCompute &controls, const glm::vec3 &centre) {
@@ -283,7 +319,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{transfer, 0};
 		const SDL_GPUBufferRegion destination{pages, 0, info.size};
-		SDL_UploadToGPUBuffer(pass, &source, &destination, true);
+		gpu::UploadBuffer(pass, &source, &destination, true, "weather pages");
 		SDL_EndGPUCopyPass(pass);
 		gpu::ReleaseTransferBuffer(device, transfer);
 		core::Metrics::Count("render.weather.page_upload_bytes", info.size);
@@ -314,7 +350,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{transfer, 0};
 		const SDL_GPUBufferRegion destination{cells, 0, 8};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+		gpu::UploadBuffer(copy, &source, &destination, true, "weather cells");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(device, transfer);
 		core::Metrics::Count("render.weather.empty_binding_initialized_bytes", 8);
@@ -452,6 +488,17 @@ namespace engine::render {
 		return true;
 	}
 
+	SDL_GPUSamplerCreateInfo WeatherSamplerInfo() {
+		SDL_GPUSamplerCreateInfo sampler{};
+		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+		sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		return sampler;
+	}
+
 	void PlanWeatherBake(WeatherRayUniforms &uniforms) {
 		const float cell = uniforms.Minimum.w;
 		uniforms.BakeOrigin = {};
@@ -470,8 +517,11 @@ namespace engine::render {
 		const glm::vec3 capacity(WeatherBake::CAPACITY);
 		glm::vec3 counts = glm::min(maximum - minimum + 1.0f, capacity);
 		glm::vec3 origin = minimum;
-		// A band wider than the texture is baked around the eye.
-		const glm::vec3 eye = glm::floor(glm::vec3(uniforms.Eye) / cell);
+		// A band wider than the texture is baked around the eye, at the
+		// canonical height the march reads it from.
+		glm::vec3 canonicalEye(uniforms.Eye);
+		canonicalEye.y = canonicalEye.y * uniforms.Vertical.x + uniforms.Vertical.y;
+		const glm::vec3 eye = glm::floor(canonicalEye / cell);
 		for (int axis = 0; axis < 3; ++axis)
 			if (maximum[axis] - minimum[axis] + 1.0f > capacity[axis])
 				origin[axis] = glm::clamp(
@@ -495,7 +545,7 @@ namespace engine::render {
 			// in steps rather than every frame, and eyes close together (a view
 			// and the virtual eye of a portal looking into it) share one box.
 			const glm::vec3 step = glm::floor(detailCapacity * 0.25f);
-			const glm::vec3 centre = glm::floor(glm::vec3(uniforms.Eye) / voxel / step + 0.5f) * step;
+			const glm::vec3 centre = glm::floor(canonicalEye / voxel / step + 0.5f) * step;
 			glm::vec3 low = centre - glm::floor(detailCapacity * 0.5f);
 			low.y = std::floor(uniforms.Minimum.y / voxel) - 1.0f;
 			glm::vec3 high = low + detailCapacity - 1.0f;
@@ -560,12 +610,14 @@ namespace engine::render {
 		const SDL_GPUTextureSamplerBinding coarse{baked, sampler};
 		SDL_BindGPUComputeSamplers(pass, 0, &coarse, 1);
 		// Matches `Detail` in weather-detail.comp.
-		const std::array<glm::vec4, 5> block{
+		const std::array<glm::vec4, 7> block{
 			uniforms.BakeOrigin,
 			uniforms.BakeVoxels,
 			uniforms.DetailOrigin[level],
 			uniforms.DetailVoxels[level],
-			glm::vec4(uniforms.Minimum.y, uniforms.Maximum.y, float(uniforms.ImageExtent.z), 0.0f)
+			glm::vec4(uniforms.Minimum.y, uniforms.Maximum.y, float(uniforms.ImageExtent.z), 0.0f),
+			uniforms.Texture,
+			glm::vec4(std::bit_cast<float>(uniforms.LookKeys.x), 0.0f, 0.0f, 0.0f)
 		};
 		SDL_PushGPUComputeUniformData(command, 0, block.data(), sizeof(block));
 		const auto voxels = glm::uvec3(uniforms.DetailVoxels[level]);

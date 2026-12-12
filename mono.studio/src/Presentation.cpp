@@ -146,6 +146,37 @@ namespace studio {
 		return std::min(interface_, renderer);
 	}
 
+	float ScheduledPresentationRate(const DisplayPacing &pacing, float ceiling) {
+		ceiling = std::max(ceiling, 0.0f);
+		if (pacing.Headless) {
+			return 0.0f;
+		}
+		if (pacing.Decoupled) {
+			if (pacing.LatestFrame || pacing.DisplayRate <= 0.0f) {
+				return ceiling;
+			}
+			return ceiling > 0.0f ? std::min(ceiling, pacing.DisplayRate) : pacing.DisplayRate;
+		}
+		return pacing.VerticalSync ? 0.0f : ceiling;
+	}
+
+	bool ImageWaitsForTick(const LoopDeadlines &deadlines) {
+		constexpr std::chrono::nanoseconds NOW = std::chrono::nanoseconds::zero();
+		return deadlines.UntilImage <= NOW && deadlines.UntilTick.has_value() && *deadlines.UntilTick > NOW &&
+			   *deadlines.UntilTick < deadlines.ImageCost;
+	}
+
+	int32_t LoopWaitMilliseconds(const LoopDeadlines &deadlines, int32_t maximum) {
+		std::chrono::nanoseconds wait = deadlines.UntilImage;
+		if (ImageWaitsForTick(deadlines)) {
+			wait = *deadlines.UntilTick;
+		} else if (deadlines.UntilTick.has_value()) {
+			wait = std::min(wait, *deadlines.UntilTick);
+		}
+		const int64_t milliseconds = std::chrono::ceil<std::chrono::milliseconds>(wait).count();
+		return static_cast<int32_t>(std::clamp<int64_t>(milliseconds, 0, std::max(maximum, 0)));
+	}
+
 	float PresentationAlpha(bool advancing, engine::world::WorldState state, float accumulator) {
 		return advancing && engine::world::Ticks(state) ? accumulator : 1.0f;
 	}

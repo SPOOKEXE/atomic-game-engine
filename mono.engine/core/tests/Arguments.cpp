@@ -45,174 +45,184 @@ namespace {
 	}
 }
 
-TEST_CASE("a declared flag is absent until it is given", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{};
-
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE_FALSE(arguments.Has("stats"));
-}
-
-TEST_CASE("a flag is present when given", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--stats"};
-
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE(arguments.Has("stats"));
-}
-
-TEST_CASE("a value is accepted in both spellings", "[arguments]") {
-	SECTION("separated") {
+TEST_CASE("flags, values in both spellings, single dashes and positionals parse", "[arguments]") {
+	{
 		auto arguments = Declared();
-		CommandLine line{"--frames", "120"};
+		CommandLine line{};
 
 		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-		REQUIRE(arguments.GetInteger("frames", -1) == 120);
+		REQUIRE_FALSE(arguments.Has("stats"));
 	}
 
-	SECTION("joined") {
+	{
 		auto arguments = Declared();
-		CommandLine line{"--frames=120"};
+		CommandLine line{"--stats"};
 
 		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-		REQUIRE(arguments.GetInteger("frames", -1) == 120);
+		REQUIRE(arguments.Has("stats"));
+	}
+
+	{
+		SECTION("separated") {
+			auto arguments = Declared();
+			CommandLine line{"--frames", "120"};
+
+			REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+			REQUIRE(arguments.GetInteger("frames", -1) == 120);
+		}
+
+		SECTION("joined") {
+			auto arguments = Declared();
+			CommandLine line{"--frames=120"};
+
+			REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+			REQUIRE(arguments.GetInteger("frames", -1) == 120);
+		}
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"-stats"};
+
+		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+		REQUIRE(arguments.Has("stats"));
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--stats", "--", "--frames", "file.scene"};
+
+		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+		REQUIRE(arguments.Has("stats"));
+		REQUIRE(arguments.Positional().size() == 2);
+		REQUIRE(arguments.Positional()[0] == "--frames");
+		REQUIRE_FALSE(arguments.Has("frames"));
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"game.atomic"};
+
+		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+		REQUIRE(arguments.Positional().size() == 1);
+		REQUIRE(arguments.Positional()[0] == "game.atomic");
 	}
 }
 
-TEST_CASE("a single dash is the same option", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"-stats"};
+TEST_CASE(
+	"unknown options and missing or misplaced values are errors, and a bad number falls back", "[arguments]"
+) {
+	{
+		auto arguments = Declared();
+		CommandLine line{"--stat"};
 
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE(arguments.Has("stats"));
+		const auto result = arguments.Parse(line.Count(), line.Values());
+		REQUIRE_FALSE(result.Ok);
+		REQUIRE(result.Error.find("--stat") != std::string::npos);
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--frames"};
+
+		REQUIRE_FALSE(arguments.Parse(line.Count(), line.Values()).Ok);
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--frames", "--stats"};
+
+		const auto result = arguments.Parse(line.Count(), line.Values());
+		REQUIRE_FALSE(result.Ok);
+		REQUIRE(result.Error.find("--stats") != std::string::npos);
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--stats=1"};
+
+		REQUIRE_FALSE(arguments.Parse(line.Count(), line.Values()).Ok);
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--frames", "soon"};
+
+		REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
+		REQUIRE(arguments.GetInteger("frames", 60) == 60);
+	}
 }
 
-TEST_CASE("an unknown option is an error rather than silence", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--stat"};
+TEST_CASE("help and version are declared without being asked for", "[arguments]") {
+	{
+		auto arguments = Declared();
+		CommandLine line{"--help"};
 
-	const auto result = arguments.Parse(line.Count(), line.Values());
-	REQUIRE_FALSE(result.Ok);
-	REQUIRE(result.Error.find("--stat") != std::string::npos);
+		const auto result = arguments.Parse(line.Count(), line.Values());
+		REQUIRE(result.Ok);
+		REQUIRE(result.HelpRequested);
+
+		// Generated from the declarations, so an option cannot exist and be
+		// undocumented at the same time.
+		const std::string help = arguments.Help();
+		REQUIRE(help.find("--stats") != std::string::npos);
+		REQUIRE(help.find("--frames N") != std::string::npos);
+	}
+
+	{
+		auto arguments = Declared();
+		CommandLine line{"--version"};
+
+		const auto result = arguments.Parse(line.Count(), line.Values());
+		REQUIRE(result.Ok);
+		REQUIRE(result.VersionRequested);
+
+		// The program's own name and then a number, because that first line is what
+		// a bug report quotes and the name is what says which of the seventeen
+		// programs wrote it. The number itself is not asserted: it comes from the
+		// root VERSION file and a test that repeated it would have to be edited
+		// every release to keep saying nothing.
+		const std::string line_out = arguments.VersionLine();
+		REQUIRE(line_out.rfind("client ", 0) == 0);
+		REQUIRE(line_out.back() == '\n');
+		REQUIRE(line_out.find_first_of("0123456789") != std::string::npos);
+	}
 }
 
-TEST_CASE("a missing value is an error", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--frames"};
+TEST_CASE("describe carries what a form needs and escapes description text", "[arguments]") {
+	{
+		auto arguments = Declared();
+		CommandLine line{"--describe"};
 
-	REQUIRE_FALSE(arguments.Parse(line.Count(), line.Values()).Ok);
-}
+		const auto result = arguments.Parse(line.Count(), line.Values());
+		REQUIRE(result.Ok);
+		REQUIRE(result.DescribeRequested);
 
-TEST_CASE("a forgotten value does not swallow the next option", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--frames", "--stats"};
+		const std::string json = arguments.Describe();
 
-	const auto result = arguments.Parse(line.Count(), line.Values());
-	REQUIRE_FALSE(result.Ok);
-	REQUIRE(result.Error.find("--stats") != std::string::npos);
-}
+		// The two facts a launcher cannot get out of `Help()` without parsing its
+		// column layout: whether an option takes a value, and what that value is
+		// called. Everything else in this object is a convenience.
+		REQUIRE(json.find(R"({"name":"stats","takesValue":false,"valueName":"")") != std::string::npos);
+		REQUIRE(json.find(R"({"name":"frames","takesValue":true,"valueName":"N")") != std::string::npos);
 
-TEST_CASE("a value that takes no value is an error", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--stats=1"};
+		// Both surfaces are present even when the settings table is empty, so a
+		// reader never has to distinguish "no settings" from "old program".
+		REQUIRE(json.find(R"("settings":[)") != std::string::npos);
+		REQUIRE(json.back() == '\n');
+	}
 
-	REQUIRE_FALSE(arguments.Parse(line.Count(), line.Values()).Ok);
-}
+	{
+		Arguments arguments("client", "Test harness");
+		arguments.Value("path", "PATH", R"(Use "quotes" and a \backslash)");
 
-TEST_CASE("everything after -- is positional", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--stats", "--", "--frames", "file.scene"};
+		const std::string json = arguments.Describe();
 
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE(arguments.Has("stats"));
-	REQUIRE(arguments.Positional().size() == 2);
-	REQUIRE(arguments.Positional()[0] == "--frames");
-	REQUIRE_FALSE(arguments.Has("frames"));
-}
-
-TEST_CASE("a bare word is positional", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"game.atomic"};
-
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE(arguments.Positional().size() == 1);
-	REQUIRE(arguments.Positional()[0] == "game.atomic");
-}
-
-TEST_CASE("an unparseable number falls back rather than throwing", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--frames", "soon"};
-
-	REQUIRE(arguments.Parse(line.Count(), line.Values()).Ok);
-	REQUIRE(arguments.GetInteger("frames", 60) == 60);
-}
-
-TEST_CASE("help is declared without being asked for", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--help"};
-
-	const auto result = arguments.Parse(line.Count(), line.Values());
-	REQUIRE(result.Ok);
-	REQUIRE(result.HelpRequested);
-
-	// Generated from the declarations, so an option cannot exist and be
-	// undocumented at the same time.
-	const std::string help = arguments.Help();
-	REQUIRE(help.find("--stats") != std::string::npos);
-	REQUIRE(help.find("--frames N") != std::string::npos);
-}
-
-TEST_CASE("version is declared without being asked for", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--version"};
-
-	const auto result = arguments.Parse(line.Count(), line.Values());
-	REQUIRE(result.Ok);
-	REQUIRE(result.VersionRequested);
-
-	// The program's own name and then a number, because that first line is what
-	// a bug report quotes and the name is what says which of the seventeen
-	// programs wrote it. The number itself is not asserted: it comes from the
-	// root VERSION file and a test that repeated it would have to be edited
-	// every release to keep saying nothing.
-	const std::string line_out = arguments.VersionLine();
-	REQUIRE(line_out.rfind("client ", 0) == 0);
-	REQUIRE(line_out.back() == '\n');
-	REQUIRE(line_out.find_first_of("0123456789") != std::string::npos);
-}
-
-TEST_CASE("describe carries what a form needs and help conveys by layout", "[arguments]") {
-	auto arguments = Declared();
-	CommandLine line{"--describe"};
-
-	const auto result = arguments.Parse(line.Count(), line.Values());
-	REQUIRE(result.Ok);
-	REQUIRE(result.DescribeRequested);
-
-	const std::string json = arguments.Describe();
-
-	// The two facts a launcher cannot get out of `Help()` without parsing its
-	// column layout: whether an option takes a value, and what that value is
-	// called. Everything else in this object is a convenience.
-	REQUIRE(json.find(R"({"name":"stats","takesValue":false,"valueName":"")") != std::string::npos);
-	REQUIRE(json.find(R"({"name":"frames","takesValue":true,"valueName":"N")") != std::string::npos);
-
-	// Both surfaces are present even when the settings table is empty, so a
-	// reader never has to distinguish "no settings" from "old program".
-	REQUIRE(json.find(R"("settings":[)") != std::string::npos);
-	REQUIRE(json.back() == '\n');
-}
-
-TEST_CASE("describe escapes what a description may legally contain", "[arguments]") {
-	Arguments arguments("client", "Test harness");
-	arguments.Value("path", "PATH", R"(Use "quotes" and a \backslash)");
-
-	const std::string json = arguments.Describe();
-
-	// A description is prose somebody wrote, so it is the field that eventually
-	// contains a quote. Emitting it raw produces JSON that parses into the
-	// wrong shape rather than failing, which is the worse of the two outcomes.
-	REQUIRE(json.find(R"(Use \"quotes\" and a \\backslash)") != std::string::npos);
+		// A description is prose somebody wrote, so it is the field that eventually
+		// contains a quote. Emitting it raw produces JSON that parses into the
+		// wrong shape rather than failing, which is the worse of the two outcomes.
+		REQUIRE(json.find(R"(Use \"quotes\" and a \\backslash)") != std::string::npos);
+	}
 }
 
 TEST_CASE("argument declarations own temporary text used after registration", "[arguments]") {

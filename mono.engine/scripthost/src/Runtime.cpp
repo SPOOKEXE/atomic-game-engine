@@ -50,4 +50,9 @@ namespace engine::script {
 		}
 		return CheckLuauDataScriptPackageSource(source, entry, error);
 	}
+
+	std::vector<SourceDiagnostic> LintSource(const Language language, const std::string_view source) {
+		if (language != Language::Luau) return {};
+		return LintLuauSource(source);
+	}
 }

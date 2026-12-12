@@ -18,8 +18,6 @@ namespace engine::render {
 	struct ImportedPortalCaptureTreeNode {
 		// Authenticated endpoint that produced this capture node.
 		PortalCaptureTreeEndpoint Producer;
-		// Player body retained by the capture tree, if any.
-		std::string RetainedBodyPlayer;
 		// Capture camera expressed in the producer world.
 		PortalCaptureTreeCamera Camera;
 		// Imported image group bound to this capture node.

@@ -500,11 +500,6 @@ namespace engine::effects {
 		// this side means nothing in the instance stream is ever read back, so
 		// the step can write it straight to wherever the draw wants it rather
 		// than to a pool that then has to be gathered.
-		//
-		// It is also what keeps a particle carried through a portal honest: the
-		// seam moves the *drawn* position and leaves this one alone, so the
-		// spark goes on integrating in the space it was born in and is carried
-		// afresh each frame, which is exactly what the host-side carry did.
 		core::Vector3 Position;
 
 		// Which tenancy of its block this particle belongs to.
@@ -612,6 +607,7 @@ namespace engine::effects {
 		// independent of the number of quiet entities carrying those components.
 		//@{
 		uint64_t EmitterChangeVersion = 0;
+		uint64_t ContentEffectChangeVersion = 0;
 		uint64_t EmitterSlotChangeVersion = 0;
 		uint64_t TransformChangeVersion = 0;
 		uint64_t AttachmentChangeVersion = 0;
@@ -620,6 +616,9 @@ namespace engine::effects {
 		uint64_t VectorField2DChangeVersion = 0;
 		uint64_t VectorField3DChangeVersion = 0;
 		uint64_t HierarchyChangeVersion = 0;
+		// `scene::OutsideWorld` membership: an emitter whose ancestor left or
+		// entered Workspace changes eligibility without a row of its own changing.
+		uint64_t OutsideWorldMembership = 0;
 		//@}
 
 		// Caller-owned activation policy revision already applied to resident
@@ -782,6 +781,11 @@ namespace engine::effects {
 	//
 	// Registered in `PreSimulation`, before `StepParticles`, because a block
 	// handed out after the step is a block that emits nothing for one frame.
+	//
+	// An emitter marked `scene::OutsideWorld` (in storage, not in Workspace) is
+	// never eligible, whatever `activation` says, and the claim walk skips it.
+	// On leaving Workspace it gives its block back at once, live particles
+	// included, and any `Emit` queued while it is in storage is dropped.
 	//
 	// @param store              The world.
 	// @param activation         Optional caller policy for whether an emitter may own a block.

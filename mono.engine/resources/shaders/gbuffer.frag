@@ -49,10 +49,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Flipbook;
 	vec4 Mirror;
 	vec4 PaneNormal;
-	vec4 SeamPlane;
-	vec4 SeamFirst;
-	vec4 SeamSecond;
-	vec4 SeamCentre;
 	vec4 OutdoorAmbient;
 	vec4 FogColour;
 	vec4 Fog;
@@ -62,13 +58,12 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 PackedPbrChannels;
 } lighting;
 
-#include "seam-mask.glsl"
-
 float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
 }
 
 #include "opaque-eligibility.glsl"
+#include "surface-effect.glsl"
 
 void main() {
 	OpaqueSurfaceSample surface = SampleEligibleOpaqueSurface();
@@ -107,6 +102,16 @@ void main() {
 	outNormal = vec4(normal * 0.5 + 0.5, 1.0);
 	outMaterial = vec4(clamp(roughness, 0.045, 1.0), clamp(metalness, 0.0, 1.0), materialOcclusion, clamp(lighting.MaterialExtra.z, 0.0, 1.0));
 	outEmissive = vec4(emissive, clamp(lighting.MaterialExtra.w, 0.0, 1.0));
+	float effect = ContentEffectOf(inAppearance);
+	if (effect > 0.5) {
+		// A graded surface is shaded here, with the sun and ambient only, and
+		// handed to deferred lighting as final colour (normal alpha 1/3, the
+		// authored-lit convention), so the grade sees light rather than albedo.
+		float lambert = max(dot(normal, -normalize(lighting.Direction.xyz)), 0.0);
+		vec3 lit = albedo * (lighting.Ambient.rgb + lighting.Direct.rgb * lambert) + emissive;
+		outNormal.a = 1.0 / 3.0;
+		outEmissive = vec4(ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, lighting.Mirror.y), 0.0);
+	}
 	outObjectId = inLabels.x;
 	outSemanticId = inLabels.y;
 	outPartId = inLabels.z;

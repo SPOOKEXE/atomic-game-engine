@@ -50,6 +50,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/VirtualCollection.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 
@@ -194,6 +195,17 @@ namespace engine::script {
 		// physical device event. The router and this method therefore meet at the
 		// same `GuiActivated` signal, which keeps `Activated` and
 		// `MouseButton1Click` aliases in one route.
+		// `GuiService:IsTenFootInterface()`: the world is shown on a television
+		// across a room, which is a console's interface rule. Answers the
+		// emulated device's, and false on a desktop host.
+		void IsTenFootInterface(ScriptCall &call) {
+			if (call.Subject() != gui::GuiServiceOf(call.World())) {
+				call.Raise("IsTenFootInterface needs the GuiService");
+			}
+			const scene::DeviceProfile *device = scene::EmulatedDevice(call.World());
+			call.ReturnBoolean(device != nullptr && device->TenFoot);
+		}
+
 		void EmulateClick(ScriptCall &call) {
 			const ecs::ClassId button = ecs::Classes::Find(Name("GuiButton"));
 			if (!button.IsValid() || !call.World().IsA(call.Subject(), button)) {
@@ -743,8 +755,9 @@ namespace engine::script {
 		// nothing. What closing it needs is a topbar: a non-zero `TopInset` that
 		// something paints, and then this pair is the transparency of that paint.
 
-		constexpr std::array<InstanceMethod, 30> GUI_METHODS{{
+		constexpr std::array<InstanceMethod, 33> GUI_METHODS{{
 			{"GetGuiObjectsAtPosition", GetGuiObjectsAtPosition},
+			{"IsTenFootInterface", IsTenFootInterface},
 			{"Connect", ConnectNodePorts},
 			{"Disconnect", DisconnectNodeInput},
 			{"RefreshGroups", RefreshNodeCanvasGroups},
@@ -754,6 +767,10 @@ namespace engine::script {
 			{"VirtualMove", VirtualMove},
 			{"VirtualFocus", VirtualFocus},
 			{"VirtualUnfocus", VirtualUnfocus},
+			// Roblox's names for the same two: a script giving a box the
+			// keyboard, as the default chat window does on "/".
+			{"CaptureFocus", VirtualFocus},
+			{"ReleaseFocus", VirtualUnfocus},
 			{"VirtualText", VirtualText},
 			{"VirtualSubmit", VirtualSubmit},
 			{"VirtualScroll", VirtualScroll},

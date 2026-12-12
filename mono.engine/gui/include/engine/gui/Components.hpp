@@ -439,14 +439,22 @@ namespace engine::gui {
 		// depend on where the mouse is, which is a script bug nobody could see.
 		bool AutoButtonColor = true;
 
-		// Reserved for mouse-capture policy. It is not exposed as a property until
-		// the input router has a modal route to apply it to.
+		// Makes the button its own modal scope root, exactly as an enabled
+		// `UIModalScope` child would: while it draws, pointer, focus and
+		// selection in its collector stay inside the button's subtree.
 		bool Modal = false;
 
-		// Reserved for a per-button selection cache. `GuiService.SelectedObject`
-		// owns selection today, so exposing a second writable answer would let the
-		// two disagree.
+		// Whether this button is `GuiService.SelectedObject`. The two are kept
+		// equal by `SyncButtonSelection`, which every compile runs first: a
+		// script writing true selects the button, writing false on the selected
+		// button clears the selection, and any other selection change rewrites
+		// the flag to follow `SelectedObject`.
 		bool Selected = false;
+
+		// The `Selected` value the last sync left behind, so a script's write
+		// can be told apart from a selection that moved underneath it. Not a
+		// property.
+		bool SelectedSynced = false;
 	};
 
 	// What makes a scrolling frame scroll.
@@ -547,8 +555,11 @@ namespace engine::gui {
 		float GridSize = 32.0f;
 		// Whether the node canvas draws its optional background grid.
 		bool GridVisible = true;
+		// Whether dragged and resized nodes land on the grid. Takes a byte the
+		// padding below used to hold, so saved canvases read it as false.
+		bool SnapToGrid = false;
 		// Explicit padding retained in the serialized node-canvas view state.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[2] = {};
 	};
 
 	// The stable identity and presentation data of one graph node.
@@ -660,6 +671,167 @@ namespace engine::gui {
 		float LineTransparency = 0.0f;
 		// Link width in display pixels.
 		float LineThickness = 2.0f;
+	};
+
+	// What a node's work is doing, drawn over the node by its canvas: the
+	// outline colour, a progress bar along the bottom edge and one line of
+	// status text under the node.
+	//
+	// A component of its own rather than more `NodeCanvasNode` fields, so a
+	// world saved before it existed still reads. A runner writes it when the
+	// state changes; the compile only redraws on a change, so nothing here
+	// animates or repaints by itself.
+	//
+	// @since v0.26
+	struct NodeCanvasNodeStatus {
+		// Outline colour. `Idle` draws none.
+		NodeState State = NodeState::Idle;
+		// Explicit padding before `Progress`.
+		uint8_t Reserved[3] = {};
+		// 0 to 1 fills the bar; a negative value hides it.
+		float Progress = -1.0f;
+		// One line under the node, coloured by `State`. Empty draws nothing.
+		std::string Text;
+	};
+
+	// The canvas-wide look of a node canvas: the grid and the selection.
+	//
+	// Its own component so a canvas saved before it existed still reads; such
+	// a canvas reads its grid as `Lines` because that is all it ever drew.
+	//
+	// @since v0.26
+	struct NodeCanvasStyle {
+		// Dots at every grid point, or lines.
+		NodeGridStyle GridStyle = NodeGridStyle::Dots;
+		// Explicit padding before `GridColor`.
+		uint8_t Reserved[3] = {};
+		// Grid mark colour and its transparency. Every fourth mark is drawn
+		// stronger than the others.
+		core::Color3 GridColor{1.0f, 1.0f, 1.0f};
+		float GridTransparency = 0.88f;
+		// Colour a selected node's outline and glow take when the node has no
+		// accent of its own.
+		core::Color3 SelectionColor{1.0f, 1.0f, 1.0f};
+	};
+
+	// How a node draws itself: the header, its icon and title, an optional
+	// subtitle, badge and footer, and the accent its outline and glow take.
+	//
+	// The body is the node's own `BackgroundColor3`, `BackgroundTransparency`,
+	// `BorderColor3` and `BorderSizePixel`, rounded by `CornerRadius` unless a
+	// `UICorner` child says otherwise.
+	//
+	// @since v0.26
+	struct NodeCanvasNodeStyle {
+		// The node's colour: its icon, its progress fill, and its outline when
+		// selected or running.
+		core::Color3 Accent{0.29f, 0.87f, 0.50f};
+		// The title colour.
+		core::Color3 TitleColor{0.93f, 0.95f, 0.97f};
+		// A built-in icon name (`NodeCanvasIconNames`) or an image content id.
+		// Empty draws no icon chip.
+		std::string Icon;
+		// One line under the header, in code type.
+		std::string Subtitle;
+		// One line along the bottom, dim.
+		std::string Footer;
+		// A short tag beside the title, such as "cached" or "21 ms".
+		std::string Badge;
+		// Body corner radius in canvas pixels.
+		float CornerRadius = 10.0f;
+		// Whether the header row draws: icon, title, badge and state glyph.
+		bool ShowHeader = true;
+		// A collapsed node draws only its header, with every port on its
+		// header row. `Rows` layout shrinks it to that height.
+		bool Collapsed = false;
+		// Explicit padding after the flags.
+		uint8_t Reserved[2] = {};
+	};
+
+	// How a port draws: its dot's shape and the label beside it, inside the
+	// node. The dot's colour is the port's own `BackgroundColor3`.
+	//
+	// @since v0.26
+	struct NodeCanvasPortStyle {
+		// The label. Empty shows the port id.
+		std::string Label;
+		NodePortShape Shape = NodePortShape::Circle;
+		// Whether the label draws at all.
+		bool ShowLabel = true;
+		// Explicit padding after the flags.
+		uint8_t Reserved[2] = {};
+	};
+
+	// How a wire draws beyond its colour and width: its route, dashes, the
+	// insert button at its middle and the value it carries.
+	//
+	// @since v0.26
+	struct NodeCanvasLinkStyle {
+		NodeLinkRoute Route = NodeLinkRoute::Bezier;
+		// Dashed rather than solid.
+		bool Dashed = false;
+		// Whether a `+` sits on the wire. Pressing it fires the canvas's
+		// `InsertRequested` with this link, so a script can splice a node in.
+		bool ShowInsertButton = true;
+		// Whether the wire fades from its output port's colour to its input
+		// port's rather than taking `LineColor3` alone.
+		bool BlendPortColors = false;
+		// The value travelling the wire as text, shown as a tag at each
+		// waypoint that asks for it, or at the wire's middle when none does.
+		// A runner writes it; empty shows nothing.
+		std::string ValueText;
+		// Whether `ValueText` draws at all.
+		bool ShowValue = true;
+		// Explicit padding after the flag.
+		uint8_t Reserved[3] = {};
+	};
+
+	// A point a wire is routed through, in the canvas's node coordinates.
+	// A child instance of its `NodeCanvasLink`, in route order.
+	//
+	// @since v0.26
+	struct NodeCanvasWaypoint {
+		core::Vector2 Position;
+		// Whether the wire's `ValueText` shows at this point.
+		bool ShowValue = false;
+		// Explicit padding after the flag.
+		uint8_t Reserved[3] = {};
+	};
+
+	// One editable control on a node: a slider, number, toggle, dropdown,
+	// text field or colour. A child of its node; `Rows` layout gives it a row.
+	//
+	// The class also carries `Label` and `Entry`: the label is what the
+	// widget shows as its value and is the edit buffer while a person types
+	// into it. Leaving the field commits the text into the typed value.
+	//
+	// @since v0.26
+	struct NodeCanvasWidget {
+		NodeWidgetKind Kind = NodeWidgetKind::Slider;
+		// A toggle's state.
+		bool Checked = false;
+		// Whether the label buffer holds an edit in progress. Runtime state,
+		// not saved: a commit happens when focus leaves.
+		bool Editing = false;
+		// Explicit padding before `Precision`.
+		uint8_t Reserved[1] = {};
+		// Decimal places a number shows, 0 to 6.
+		int32_t Precision = 2;
+		// Stable key a script reads the value by, such as a parameter name.
+		core::Name Key;
+		// The name drawn on the left of the row.
+		std::string Caption;
+		// Slider and number value with its range. `Step` above zero snaps.
+		double Value = 0.0;
+		double Minimum = 0.0;
+		double Maximum = 1.0;
+		double Step = 0.0;
+		// Text field value and the chosen dropdown option.
+		std::string Text;
+		// Colour value.
+		core::Color3 Color{1.0f, 1.0f, 1.0f};
+		// Dropdown options, one per line.
+		std::string Options;
 	};
 
 	// What the layout worked out about a scrolling frame.
@@ -1193,6 +1365,16 @@ namespace engine::gui {
 		// `CurrentCamera` aligns the whole component to eight.
 		uint8_t Reserved[8] = {};
 	};
+
+	// On a `ViewportFrame` while its `PhysicsEnabled` property is true (an
+	// engine extension; Roblox frames never simulate). `scene::SyncWorldMembership`
+	// then makes the frame a physics root, so the parts inside fall, collide and
+	// joint with each other in their own physics world and never with
+	// Workspace. The `PhysicsEnabled` property attaches and detaches this tag;
+	// nothing else writes it. Found by name from `scene`, which does not link `gui`.
+	//
+	// @since v0.26
+	struct ViewportPhysicsEnabled {};
 
 	// --- the modifiers ------------------------------------------------------
 	//
@@ -1995,6 +2177,42 @@ namespace engine::gui {
 		uint32_t Axes = 0x7u;
 	};
 
+	// What a `Highlight` tints and outlines, and how.
+	//
+	// **Not an `Adornment`**, which is Roblox's tree as well: a `Highlight`
+	// derives from `Instance`, has no `Visible`, `ZIndex` or `Color3`, and
+	// covers everything under its adornee rather than one box. `Highlights.hpp`
+	// resolves the adornee and the drawn subtree; the renderer draws the fill
+	// over that subtree's geometry and the outline around its silhouette.
+	struct Highlight {
+		// What it covers, or null to mean "my parent". Resolved by
+		// `HighlightAdornee`, for `Adornment::Adornee`'s reason.
+		ecs::Entity Adornee;
+
+		// The tint laid over the adornee's surfaces.
+		core::Color3 FillColor{1.0f, 0.0f, 0.0f};
+
+		// 0 is opaque and 1 is invisible. Roblox's default lets the surface
+		// show through half way.
+		float FillTransparency = 0.5f;
+
+		// The line drawn around the adornee's silhouette on screen.
+		core::Color3 OutlineColor{1.0f, 1.0f, 1.0f};
+
+		// 0 is opaque and 1 is invisible.
+		float OutlineTransparency = 0.0f;
+
+		// Whether it is drawn at all.
+		bool Enabled = true;
+
+		// Whether it draws through what stands in front of the adornee.
+		HighlightDepthMode DepthMode = HighlightDepthMode::AlwaysOnTop;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		// `Adornee` aligns the whole component to eight.
+		uint8_t Reserved[6] = {};
+	};
+
 	// What `GuiService` holds.
 	//
 	// **A component on the service instance rather than a resource**, which is
@@ -2034,10 +2252,9 @@ namespace engine::gui {
 
 		// Whether a platform menu is covering the game.
 		//
-		// Set by a host, read by a script that wants to pause. Nothing in this
-		// engine opens one yet; it is here because a script asking "is the menu
-		// up" during a pause handler is the ordinary use and answering `false`
-		// truthfully is better than not answering.
+		// Set by a host through `SetMenuOpen`, read by a script that wants to
+		// pause. The shipped client writes it into its interface world when its
+		// ESC settings menu opens and closes.
 		bool MenuIsOpen = false;
 
 		// Whether moving the selection is allowed to pick something on its own.

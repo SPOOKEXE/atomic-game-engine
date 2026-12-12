@@ -833,14 +833,13 @@ world exists.
 client run when it does not own the world". Three rules a reviewer should hold
 to:
 
-- **It is a second selection, not an argument on the first.** `ScriptsIn`
-  answers Roblox's class rule - a `Script` is the server's, a `LocalScript` is a
-  client's - and that is the whole answer for a host that owns its world. A
-  replica needs the container rule as well: a `LocalScript` runs when it is under
-  the local player's own subtree or under `ReplicatedFirst`. Folding that into
-  `ScriptsIn` would stop a `LocalScript` an author parked in `Workspace` from
-  running in single player, which is a change to how every existing scene loads
-  for the sake of a rule about somebody else's world.
+- **One container rule for every host.** `ScriptsIn` applies Roblox's rule: a
+  `Script` runs in `Workspace`, `ServerScriptService` or a player's `Backpack`,
+  and a `LocalScript` under the local player's own subtree, inside the
+  character it drives, or under `ReplicatedFirst`. A single-player host follows
+  both rules, so a `LocalScript` in `Workspace` or `Lighting` runs nowhere, as
+  on Roblox. `ClientScriptsIn` is `ScriptsIn` with the client role plus the
+  joining rule: only `ReplicatedFirst` runs until the tree has arrived.
 - **No refusal is written here, and none should be.** A client script cannot
   write a property and cannot mint an instance, and both are `ecs::Store`'s
   refusals through `AdoptOnly` - `SetProperty` and `MayMintAuthoritative`. What
@@ -855,12 +854,51 @@ to:
   and logged "refusing CreateInstance" at error level on every join, which reads
   as a fault and is the ordinary state of a world that owns nothing.
 
-`Runtime::RunNewScripts` is the other half. `RunWorldScripts` is a host saying
-"start this game" and starts everything it finds, every time it is called; a
-replica fills from the wire, so what it has to ask each tick is what arrived.
+## Scripts start and stop on the tick, in every role
+
+`RunWorldScripts` is a host saying "start this game" and starts everything it
+finds, every time it is called. After that, **`Runtime::UpdateScripts` is the
+one per-tick pass**, and every host's `script-heartbeat` calls it right before
+`Heartbeat`: a dedicated server, a single-player host, Studio Play's authority,
+the examples host and a replica the wire is filling. There is no second
+discovery path for either role.
+
+- **One selection for start-up and for every tick.** `ScriptsIn` by role in a
+  world this host owns, `ClientScriptsIn` in a replica (`Store::AdoptOnly`). A
+  `Script` cloned into `Workspace` on a server starts on the next tick exactly as
+  a `LocalScript` arriving in a replica does, once.
+- **Leaving the selection stops a script.** Disabled, moved where its class does
+  not run (storage such as `ServerStorage` or `Lighting`, a template container,
+  a plugin root), or destroyed: `StopScript`
+  releases its connections, tasks and waits by their source instance, the same
+  reaping a destroyed instance already got. Enabling it or moving it back starts it again from its top. A script whose
+  top level failed is `Disabled`, so it stops the same way.
+- **Gated, not scanned.** The walk runs only when the layout, a parent, a class,
+  a name, a projection, the local player or the replica's join state moved since
+  the last call; a steady tick of value writes costs a few compares. A changed
+  source path does not restart a running script.
+
 The record of what has already started is the runtime's own - two VMs over one
 world would each answer it separately - which is why it is a member rather than
 a tag on the row.
+
+## A server `Script` never reaches a client
+
+`Script` is `ecs::Classes::SetAuthorityOnly`, so `scene::SyncReplicate` places a
+`Script` and its whole subtree like an instance outside every client-visible
+service: a client that held one is told to forget it, and a late joiner is never
+shown it. Two layers, and neither depends on the other:
+
+- **The text is never a component.** `MirrorSourcePrograms` writes no `Program`
+  row for a `Script`, so its program cannot cross however interest is set, in a
+  scoped world or not.
+- **The instance stays home in any world with services.** Its source path and
+  any `ModuleScript` under it are server code too. A `LocalScript` or a
+  `ModuleScript` a client requires lives in `ReplicatedStorage`,
+  `ReplicatedFirst`, `StarterPlayerScripts` or similar, never under a `Script`.
+  A world with no services declares no visibility restrictions at all (see
+  `scene::CollectClientVisibilityExceptions`), so there only the first layer
+  holds.
 
 ## Portal input follows the client's clock through a transfer
 
@@ -889,4 +927,21 @@ and each has a focused test.
 `PortalObservation.hpp` records crossings, arrivals, input routes and handoff
 stages into a bounded ring per world. Read it with `CopyPortalObservations`
 before guessing at a race; enabling trace logs changes the timing it depends on.
+
+## A wormhole handoff moves authority at the band, not at w = 0
+
+`wormhole.transfer` (PostSimulation, after `wormhole.ride`) runs
+`PumpWormholeTransfers` from each rider's authority state: `Offer` begins a
+transfer to the stand-in's world, `Commit` lets it seal, and `Cancel` cancels
+it while nothing is sealed. The source keeps simulating the rider until the
+band, so two rules keep a fast destination from sealing early:
+
+- **A `Prepared` reply that arrives before the rider commits is held**
+  (`HeldPrepared`, saved with the transfer state) and processed when the rider
+  commits. The source does not resend `Prepare` while one is held; a resend
+  only races the seal. A cancel drops the held reply.
+- **A stale `Prepare` is ignored.** Once a sealed baseline has replaced the
+  offered body, a late duplicate `Prepare` still carries the offered body. The
+  destination drops it without a reply when its revision is not newer, rather
+  than refusing the transfer as a changed fence.
 

@@ -276,6 +276,27 @@ namespace server {
 		return flushed;
 	}
 
+	bool CompactPortalJournal(const std::filesystem::path &path, std::vector<PortalJournalRecord> &records) {
+		std::vector<PortalJournalRecord> pending;
+		for (const auto &record : records)
+			if (record.Outcome == PortalJournalOutcome::Commit) pending.push_back(record);
+		if (pending.size() == records.size()) return true;
+		auto staged = path;
+		staged += ".compact";
+		std::error_code error;
+		std::filesystem::remove(staged, error);
+		if (!AppendPortalJournal(staged, pending)) return false;
+		if (pending.empty()) {
+			std::filesystem::remove(path, error);
+			if (error) return false;
+		} else {
+			std::filesystem::rename(staged, path, error);
+			if (error) return false;
+		}
+		records = std::move(pending);
+		return true;
+	}
+
 	bool PortalJournalContains(
 		std::span<const PortalJournalRecord> records, const engine::script::PortalTransferDecision &decision
 	) {

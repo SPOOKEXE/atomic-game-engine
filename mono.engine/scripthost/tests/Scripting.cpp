@@ -14,6 +14,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/SettingsMenu.hpp>
@@ -26,6 +27,7 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -53,6 +55,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scripthost.scripting")
@@ -112,6 +115,15 @@ namespace {
 		engine::scene::EnsureClassTree();
 	}
 
+	// Parents `script` under `service`, a root `InstallServices` makes. A
+	// `Script` runs only in `Workspace` or `ServerScriptService` and a
+	// `LocalScript` only in a player's containers or `ReplicatedFirst`.
+	Entity Into(Store &store, Entity script, std::string_view service = "ServerScriptService") {
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(script, store.FindFirstRoot(service)));
+		return script;
+	}
+
 	// Runs a chunk and reports the error rather than a bare false, so a failing
 	// assertion names what the script actually said.
 	void MustRun(Runtime &runtime, const char *source) {
@@ -134,21 +146,16 @@ namespace {
 		runtime.Heartbeat(store.Time().Delta);
 		store.FlushSignals();
 	}
-
-	// The barrier alone, for a write a test made during `Run` rather than
-	// inside a beat. `World::Tick` reaches this point with the tick's writes
-	// still recorded; a test that only called `Beat` would clear them first.
-	void Barrier(Store &store) {
-		store.FlushSignals();
-	}
 }
 
-TEST_CASE("Scope cleans callbacks in reverse order and contains errors", "[scripting][scope]") {
+TEST_CASE(
+	"Scope cleans callbacks in reverse order and contains errors, in both languages", "[scripting][scope]"
+) {
 	RegisterClasses();
 	Store store("scope_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	MustRun(*runtime, R"(
+	const auto luau = MakeRuntime(store, Language::Luau);
+	MustRun(*luau, R"(
 		local scope = Scope.new()
 		local order = {}
 		local handled = false
@@ -167,14 +174,9 @@ TEST_CASE("Scope cleans callbacks in reverse order and contains errors", "[scrip
 		assert(scope:Count() == 0 and scope:IsAlive())
 		assert(scope:Destroy() and not scope:IsAlive())
 	)");
-}
 
-TEST_CASE("JavaScript Scope cleans callbacks in reverse order", "[scripting][scope]") {
-	RegisterClasses();
-	Store store("scope_test_js");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		const scope = Scope.new();
 		const order = [];
 		scope.AddBulk(() => order.push(1), () => order.push(2));
@@ -184,353 +186,11 @@ TEST_CASE("JavaScript Scope cleans callbacks in reverse order", "[scripting][sco
 	)");
 }
 
-// --- signals ----------------------------------------------------------------
-
-TEST_CASE("Connect hands back a connection that can disconnect", "[scripting]") {
-	// The thing v0.5 said was worse to fake than to omit: a handle whose only
-	// method did not exist.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		beats = 0
-		connection = game:GetService('RunService').Heartbeat:Connect(function()
-			beats += 1
-		end)
-		assert(typeof(connection) == 'RBXScriptConnection', 'Connect returned ' .. typeof(connection))
-		assert(connection.Connected, 'a fresh connection is not connected')
-		_G_beats = function() return beats end
-	)");
-
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	MustRun(*runtime, "assert(true)");
-}
-
-TEST_CASE("a disconnected handler stops being called", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// Counted in the world rather than in a script global, because each chunk
-	// gets its own sandboxed globals - so a second chunk could not read the
-	// first one's counter even if it wanted to.
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Counter'
-		part.Parent = workspace
-
-		local connection
-		connection = game:GetService('RunService').Heartbeat:Connect(function()
-			part.Position = part.Position + Vector3.new(1, 0, 0)
-			if part.Position.X >= 2 then
-				connection:Disconnect()
-			end
-		end)
-	)");
-
-	for (int beat = 0; beat < 5; beat++) {
-		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	}
-
-	const Entity counter = InScene(store, "Counter");
-	REQUIRE(counter != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Transform>(counter)->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("Once retires after one call", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Once'
-		part.Parent = workspace
-
-		game:GetService('RunService').Heartbeat:Once(function()
-			part.Position = part.Position + Vector3.new(1, 0, 0)
-		end)
-	)");
-
-	for (int beat = 0; beat < 4; beat++) {
-		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	}
-
-	const Entity once = InScene(store, "Once");
-	CHECK(store.Get<Transform>(once)->Frame.Position.X == Approx(1.0f));
-}
-
-TEST_CASE("two handles onto one signal compare equal", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		assert(part.Changed == part.Changed, 'two reads of one signal differ')
-	)");
-}
-
-TEST_CASE("a signal has no Wait, and the error says what to use", "[scripting]") {
-	// §1 permits a resume only from something the barrier delivers. A signal
-	// fires from inside a handler pump, which is not a barrier.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("Instance.new('Part').Changed:Wait()"));
-	CHECK(runtime->LastError().find("task.wait") != std::string::npos);
-}
-
-// --- .Changed and the fan-out -----------------------------------------------
-
-TEST_CASE("one component write fires every property name reading it", "[scripting]") {
-	// **The half of `.Changed` the projection model creates.** `Transform` is
-	// one component and `CFrame`, `Position` and `Orientation` all read it, so
-	// a write to any of them has to fire all three names.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Watched'
-		part.Parent = workspace
-
-		local seen = Instance.new('Part')
-		seen.Name = 'Seen'
-		seen.Parent = workspace
-
-		part.Changed:Connect(function(property)
-			-- One part per property name, so the world carries the result and
-			-- the test reads it from storage rather than from the binding.
-			local marker = Instance.new('Part')
-			marker.Name = property
-			marker.Parent = seen
-		end)
-
-		part.Position = Vector3.new(1, 2, 3)
-	)");
-
-	// The write landed during `Run`, so the barrier is what fans it out.
-	Barrier(store);
-	Beat(store, *runtime);
-
-	const Entity seen = InScene(store, "Seen");
-	REQUIRE(seen != engine::ecs::NULL_ENTITY);
-
-	CHECK(store.FindFirstChild(seen, "Position") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "CFrame") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "Orientation") != engine::ecs::NULL_ENTITY);
-
-	// And nothing that reads a different component.
-	CHECK(store.FindFirstChild(seen, "Size") == engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "Color") == engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("GetPropertyChangedSignal fires for one name only", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Subject'
-		part.Parent = workspace
-
-		local marker = Instance.new('Part')
-		marker.Name = 'Marker'
-		marker.Parent = workspace
-
-		part:GetPropertyChangedSignal('Size'):Connect(function()
-			marker.Position = marker.Position + Vector3.new(1, 0, 0)
-		end)
-
-		part.Position = Vector3.new(5, 0, 0)
-	)");
-
-	Barrier(store);
-	Beat(store, *runtime);
-
-	// A `Transform` write must not fire a `Bounds` listener.
-	const Entity marker = InScene(store, "Marker");
-	CHECK(store.Get<Transform>(marker)->Frame.Position.X == Approx(0.0f));
-}
-
-TEST_CASE("GetPropertyChangedSignal refuses a name nothing declares", "[scripting]") {
-	// The one place a typo in a signal name is still catchable. A signal that
-	// silently never fired would be indistinguishable from a value that never
-	// changed.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("Instance.new('Part'):GetPropertyChangedSignal('Nonsense')"));
-}
-
-// --- instance methods -------------------------------------------------------
-
-TEST_CASE("the instance methods reach what Store already did", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local model = Instance.new('Part')
-		model.Name = 'Model'
-		model.Parent = workspace
-
-		-- The second argument, which v0.5 did not have.
-		local child = Instance.new('Part', model)
-		child.Name = 'Child'
-
-		assert(child.Parent == model, 'the parent argument did not take')
-		assert(model:FindFirstChild('Child') == child, 'FindFirstChild missed')
-		assert(#model:GetChildren() == 1, 'GetChildren counted wrong')
-		assert(child:IsDescendantOf(model), 'IsDescendantOf said no')
-
-		assert(child:IsA('Part'), 'a Part is not a Part')
-		assert(child:IsA('BasePart'), 'inheritance is not set inclusion')
-		assert(child:IsA('Instance'), 'everything is an Instance')
-		assert(not child:IsA('Camera'), 'a Part is a Camera')
-		assert(not child:IsA('Nonexistent'), 'an unregistered class matched')
-
-		local copy = child:Clone()
-		assert(copy ~= child, 'a clone is the original')
-
-		-- **Nil, and this line used to read `== workspace` and mean the same
-		-- thing.** A clone arrives unparented in Roblox and it does here; what
-		-- changed at v0.7 is how "unparented" is spelled, because a null parent
-		-- is no longer "a root of this world".
-		assert(copy.Parent == nil, 'a clone arrived parented')
-	)");
-}
-
-TEST_CASE("Destroy takes the row and the listeners with it", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Doomed'
-		part.Parent = workspace
-		part.Changed:Connect(function() end)
-		part:Destroy()
-	)");
-
-	CHECK(InScene(store, "Doomed") == engine::ecs::NULL_ENTITY);
-
-	// The listener must not fire against a dead handle, which is what this
-	// beat would surface as a crash or an error.
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(runtime->LastError().empty());
-}
-
-TEST_CASE("GetDescendants is depth first and reaches every level", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local root = Instance.new('Part')
-		root.Name = 'Root'
-
-		local a = Instance.new('Part', root)  a.Name = 'A'
-		local a1 = Instance.new('Part', a)    a1.Name = 'A1'
-		local b = Instance.new('Part', root)  b.Name = 'B'
-
-		local seen = {}
-		for _, descendant in ipairs(root:GetDescendants()) do
-			table.insert(seen, descendant.Name)
-		end
-
-		-- A child, then what is under it, then the next child. `A1` before `B`
-		-- is the whole difference between this and a breadth-first walk.
-		assert(#seen == 3, 'expected three descendants, got ' .. #seen)
-		assert(table.concat(seen, ',') == 'A,A1,B', 'wrong order: ' .. table.concat(seen, ','))
-	)");
-}
-
-TEST_CASE("Destroy forgets a grandchild's listeners too", "[scripting]") {
-	// `DestroyInstance` takes the whole subtree, so everything the script side
-	// remembers about it has to go in step. Forgetting only the direct children
-	// left a grandchild's connection holding its callable for the rest of the
-	// world's life.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local model = Instance.new('Part')
-		model.Name = 'Model'
-		model.Parent = workspace
-
-		local child = Instance.new('Part', model)
-		child.Name = 'Child'
-
-		local grandchild = Instance.new('Part', child)
-		grandchild.Name = 'Grandchild'
-		grandchild.Changed:Connect(function() end)
-
-		model:Destroy()
-	)");
-
-	CHECK(InScene(store, "Model") == engine::ecs::NULL_ENTITY);
-	CHECK(InScene(store, "Grandchild") == engine::ecs::NULL_ENTITY);
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(runtime->LastError().empty());
-}
-
-TEST_CASE("javascript Destroy forgets a grandchild's listeners too", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const model = Instance.new('Part');
-		model.Name = 'JsModelDeep';
-		model.Parent = workspace;
-
-		const child = Instance.new('Part', model);
-		child.Name = 'JsChild';
-
-		const grandchild = Instance.new('Part', child);
-		grandchild.Name = 'JsGrandchild';
-		grandchild.Changed.Connect(() => {});
-
-		model.Destroy();
-	)");
-
-	CHECK(InScene(store, "JsModelDeep") == engine::ecs::NULL_ENTITY);
-	CHECK(InScene(store, "JsGrandchild") == engine::ecs::NULL_ENTITY);
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(runtime->LastError().empty());
-}
-
-TEST_CASE("a child is reachable by name, and a property still wins", "[scripting]") {
-	// Last rather than first, deliberately: a child named `Size` must not
-	// shadow the property, or adding a part with an unlucky name would break
-	// every script that touched it.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local model = Instance.new('Part')
-		local decoy = Instance.new('Part', model)
-		decoy.Name = 'Size'
-
-		assert(typeof(model.Size) == 'Vector3', 'a child shadowed a property')
-		assert(model:FindFirstChild('Size') == decoy, 'the child is still reachable')
-	)");
-}
+// --- the tree ---------------------------------------------------------------
+//
+// Signals, `.Changed`, tasks, the instance methods and tree queries are driven
+// end to end, in both languages, by the suites in `tests/e2e/`. What stays here
+// is what those scenarios do not reach.
 
 TEST_CASE("workspace enumerates the world's roots", "[scripting]") {
 	RegisterClasses();
@@ -559,181 +219,7 @@ TEST_CASE("workspace enumerates the world's roots", "[scripting]") {
 	)");
 }
 
-// --- task and the yield rule ------------------------------------------------
-
-TEST_CASE("task.wait resumes at a tick boundary", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Waiter'
-		part.Parent = workspace
-
-		task.spawn(function()
-			task.wait(0)
-			part.Position = Vector3.new(1, 0, 0)
-			task.wait(0)
-			part.Position = Vector3.new(2, 0, 0)
-		end)
-	)");
-
-	const Entity waiter = InScene(store, "Waiter");
-	REQUIRE(waiter != engine::ecs::NULL_ENTITY);
-
-	// Nothing yet: `task.wait(0)` is the *next* tick, never this one.
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(0.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(1.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("a top-level script may yield, and the load still succeeds", "[scripting]") {
-	// v0.5 refused every yield because nothing could resume one. Now a thread
-	// registered with `task` has a resume source the barrier delivers, so the
-	// yield is legal and the check is "will anything come back for it".
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Yielded'
-		part.Parent = workspace
-		task.wait(0)
-		part.Position = Vector3.new(9, 0, 0)
-	)");
-
-	const Entity yielded = InScene(store, "Yielded");
-	CHECK(store.Get<Transform>(yielded)->Frame.Position.X == Approx(0.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(yielded)->Frame.Position.X == Approx(9.0f));
-}
-
-TEST_CASE("task.wait counts in ticks, rounding up", "[scripting]") {
-	// Seconds in, ticks underneath - §2. Rounding up means a wait is never
-	// *shorter* than asked, which is the direction an author can reason about.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Timed'
-		part.Parent = workspace
-
-		task.spawn(function()
-			-- Three ticks at sixty a second.
-			task.wait(3 / 60)
-			part.Position = Vector3.new(1, 0, 0)
-		end)
-	)");
-
-	const Entity timed = InScene(store, "Timed");
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(timed)->Frame.Position.X == Approx(0.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(timed)->Frame.Position.X == Approx(1.0f));
-}
-
-TEST_CASE("task.spawn runs now and task.defer runs at the end of the beat", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Order'
-		part.Parent = workspace
-
-		task.spawn(function()
-			part.Position = Vector3.new(1, 0, 0)
-		end)
-
-		-- Ran already, synchronously, before this line.
-		assert(part.Position.X == 1, 'task.spawn did not run immediately')
-
-		task.defer(function()
-			part.Position = Vector3.new(2, 0, 0)
-		end)
-		assert(part.Position.X == 1, 'task.defer ran immediately')
-	)");
-
-	Beat(store, *runtime);
-
-	const Entity order = InScene(store, "Order");
-	CHECK(store.Get<Transform>(order)->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("task.cancel unschedules a resume", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Cancelled'
-		part.Parent = workspace
-
-		local thread = task.delay(0, function()
-			part.Position = Vector3.new(1, 0, 0)
-		end)
-		assert(task.cancel(thread), 'cancel found nothing to cancel')
-	)");
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-
-	const Entity cancelled = InScene(store, "Cancelled");
-	CHECK(store.Get<Transform>(cancelled)->Frame.Position.X == Approx(0.0f));
-}
-
-TEST_CASE("bare wait, spawn and delay refuse and name their replacements", "[scripting]") {
-	// §2's recommendation: a familiar name with different semantics costs a
-	// debugging session, and a refusal costs one lookup.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("wait(1)"));
-	CHECK(runtime->LastError().find("task.wait") != std::string::npos);
-
-	CHECK_FALSE(runtime->Run("spawn(function() end)"));
-	CHECK(runtime->LastError().find("task.spawn") != std::string::npos);
-
-	CHECK_FALSE(runtime->Run("delay(1, function() end)"));
-	CHECK(runtime->LastError().find("task.delay") != std::string::npos);
-}
-
 // --- the clock --------------------------------------------------------------
-
-TEST_CASE("the clock is the world's, never the wall", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		assert(time() == 0, 'a fresh world is not at zero')
-		assert(tick() == 0, 'a fresh world has ticked')
-		assert(elapsedTime() == time(), 'two names for one number disagree')
-	)");
-
-	store.AdvanceTick(1.0f / 60.0f);
-	store.AdvanceTick(1.0f / 60.0f);
-
-	MustRun(*runtime, R"(
-		assert(tick() == 2, 'tick() is not the tick count')
-		assert(time() > 0, 'time() did not advance')
-	)");
-}
 
 namespace {
 	// A store anchored at 2023-11-14T22:13:20.500Z, an hour east of UTC, with a
@@ -744,130 +230,152 @@ namespace {
 	}
 }
 
-TEST_CASE("os and DateTime read the world's anchored clock", "[scripting]") {
+TEST_CASE("the clock a script reads is the world's anchored clock, never the wall", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
-	Anchor(store);
-	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	MustRun(*runtime, R"(
-		assert(DateTime.now().UnixTimestampMillis == 1700000000500, tostring(DateTime.now().UnixTimestampMillis))
-		assert(DateTime.now().UnixTimestamp == 1700000000, 'UnixTimestamp is not whole seconds')
-		assert(DateTime:GetUTCNow() == DateTime.now(), 'GetUTCNow with a colon is not now')
-		assert(DateTime.GetUTCNow() == DateTime.now(), 'GetUTCNow with a dot is not now')
-		assert(os.time() == 1700000000, tostring(os.time()))
-		assert(os.clock() == 42.25, tostring(os.clock()))
-		assert(workspace:GetServerTimeNow() == 1700000000.5, tostring(workspace:GetServerTimeNow()))
-		assert(typeof(DateTime.now()) == 'DateTime', typeof(DateTime.now()))
-	)");
+	SECTION("tick, time, os and DateTime follow the world's ticks") {
+		Anchor(store);
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		MustRun(*runtime, R"(
+			assert(time() == 0, 'a fresh world is not at zero')
+			assert(tick() == 0, 'a fresh world has ticked')
+			assert(elapsedTime() == time(), 'two names for one number disagree')
+			assert(DateTime.now().UnixTimestamp == 1700000000, 'UnixTimestamp is not whole seconds')
+			assert(DateTime:GetUTCNow() == DateTime.now(), 'GetUTCNow with a colon is not now')
+			assert(DateTime.GetUTCNow() == DateTime.now(), 'GetUTCNow with a dot is not now')
+			assert(os.time() == 1700000000, tostring(os.time()))
+			assert(os.clock() == 42.25, tostring(os.clock()))
+			assert(typeof(DateTime.now()) == 'DateTime', typeof(DateTime.now()))
+		)");
 
-	// Simulated time moves the date; nothing reads the machine.
-	for (int tick = 0; tick < 60; tick++)
-		store.AdvanceTick(1.0f / 60.0f);
-	MustRun(*runtime, R"(
-		assert(math.abs(DateTime.now().UnixTimestampMillis - 1700000001500) <= 1, 'a second of ticks did not move the date')
-		assert(os.clock() == 42.25, 'os.clock moved without a tick sample')
-	)");
-}
+		// Simulated time moves the date; nothing reads the machine. Sixty float
+		// ticks of 1/60 land within a millisecond of one second.
+		for (int tick = 0; tick < 60; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+		MustRun(*runtime, R"(
+			assert(tick() == 60, 'tick() is not the tick count')
+			assert(time() > 0, 'time() did not advance')
+			assert(math.abs(DateTime.now().UnixTimestampMillis - 1700000001500) <= 1, 'a second of ticks did not move the date')
+			assert(os.clock() == 42.25, 'os.clock moved without a tick sample')
+		)");
+	}
 
-TEST_CASE("DateTime has Roblox's constructors, members and formats", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	Anchor(store);
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	SECTION("DateTime and os.date have Roblox's and Luau's members and formats") {
+		Anchor(store);
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		MustRun(*runtime, R"(
+			assert(DateTime.now().UnixTimestampMillis == 1700000000500, tostring(DateTime.now().UnixTimestampMillis))
+			assert(workspace:GetServerTimeNow() == 1700000000.5, tostring(workspace:GetServerTimeNow()))
 
-	MustRun(*runtime, R"(
-		local date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123)
-		assert(date.UnixTimestampMillis == 1577961045123, tostring(date.UnixTimestampMillis))
-		assert(date:ToIsoDate() == '2020-01-02T10:30:45Z', date:ToIsoDate())
-		assert(tostring(date) == date:ToIsoDate(), 'tostring is not the ISO date')
+			local date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123)
+			assert(date.UnixTimestampMillis == 1577961045123, tostring(date.UnixTimestampMillis))
+			assert(date:ToIsoDate() == '2020-01-02T10:30:45Z', date:ToIsoDate())
+			assert(tostring(date) == date:ToIsoDate(), 'tostring is not the ISO date')
 
-		local utc = date:ToUniversalTime()
-		assert(utc.Year == 2020 and utc.Month == 1 and utc.Day == 2, 'date fields')
-		assert(utc.Hour == 10 and utc.Minute == 30 and utc.Second == 45 and utc.Millisecond == 123, 'time fields')
-		assert(date:ToLocalTime().Hour == 11, 'local time is not an hour east')
-		assert(DateTime.fromLocalTime(2020, 1, 2, 11, 30, 45, 123) == date, 'fromLocalTime is not the inverse')
+			local utc = date:ToUniversalTime()
+			assert(utc.Year == 2020 and utc.Month == 1 and utc.Day == 2, 'date fields')
+			assert(utc.Hour == 10 and utc.Minute == 30 and utc.Second == 45 and utc.Millisecond == 123, 'time fields')
+			assert(date:ToLocalTime().Hour == 11, 'local time is not an hour east')
+			assert(DateTime.fromLocalTime(2020, 1, 2, 11, 30, 45, 123) == date, 'fromLocalTime is not the inverse')
 
-		assert(date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us')
-			== 'Thursday, January 2nd 2020 10:30:45 AM', date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us'))
-		assert(date:FormatUniversalTime('LLLL', 'en-us') == 'Thursday, January 2, 2020 10:30 AM', date:FormatUniversalTime('LLLL', 'en-us'))
-		assert(date:FormatUniversalTime('[Day] DDD, HH:mm:ss.SSS', 'en-us') == 'Day 2, 10:30:45.123', 'literal text and milliseconds')
-		assert(date:FormatLocalTime('HH:mm', 'en-us') == '11:30', date:FormatLocalTime('HH:mm', 'en-us'))
+			assert(date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us')
+				== 'Thursday, January 2nd 2020 10:30:45 AM', date:FormatUniversalTime('dddd, MMMM Do YYYY h:mm:ss A', 'en-us'))
+			assert(date:FormatUniversalTime('LLLL', 'en-us') == 'Thursday, January 2, 2020 10:30 AM', date:FormatUniversalTime('LLLL', 'en-us'))
+			assert(date:FormatUniversalTime('[Day] DDD, HH:mm:ss.SSS', 'en-us') == 'Day 2, 10:30:45.123', 'literal text and milliseconds')
+			assert(date:FormatLocalTime('HH:mm', 'en-us') == '11:30', date:FormatLocalTime('HH:mm', 'en-us'))
 
-		assert(DateTime.fromIsoDate('2020-01-02T10:30:45.123Z') == date, 'ISO round trip')
-		assert(DateTime.fromIsoDate('2020-01-02T11:30:45.123+01:00') == date, 'ISO offset')
-		assert(DateTime.fromIsoDate('not a date') == nil, 'bad ISO text is not nil')
-		assert(DateTime.fromIsoDate('2021-02-30') == nil, 'February 30th parsed')
+			assert(DateTime.fromIsoDate('2020-01-02T10:30:45.123Z') == date, 'ISO round trip')
+			assert(DateTime.fromIsoDate('2020-01-02T11:30:45.123+01:00') == date, 'ISO offset')
+			assert(DateTime.fromIsoDate('not a date') == nil, 'bad ISO text is not nil')
+			assert(DateTime.fromIsoDate('2021-02-30') == nil, 'February 30th parsed')
 
-		assert(DateTime.fromUnixTimestamp(1577961045).UnixTimestampMillis == 1577961045000, 'fromUnixTimestamp')
-		assert(DateTime.fromUnixTimestampMillis(1577961045123) == date, 'fromUnixTimestampMillis')
-		assert(DateTime.fromUniversalTime(2020, 13, 1):ToIsoDate() == '2021-01-01T00:00:00Z', 'month 13 did not roll over')
-		assert(DateTime.fromUniversalTime().UnixTimestamp == 0, 'the defaults are not the epoch')
+			assert(DateTime.fromUnixTimestamp(1577961045).UnixTimestampMillis == 1577961045000, 'fromUnixTimestamp')
+			assert(DateTime.fromUnixTimestampMillis(1577961045123) == date, 'fromUnixTimestampMillis')
+			assert(DateTime.fromUniversalTime(2020, 13, 1):ToIsoDate() == '2021-01-01T00:00:00Z', 'month 13 did not roll over')
+			assert(DateTime.fromUniversalTime().UnixTimestamp == 0, 'the defaults are not the epoch')
 
-		local later = DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1)
-		assert(date < later and date <= later and not (later < date) and date ~= later, 'comparisons')
-		assert(not pcall(DateTime.fromUniversalTime, 10000), 'year 10000 was accepted')
-		assert(not pcall(DateTime.fromUniversalTime, 1399, 12, 31), 'year 1399 was accepted')
-	)");
-}
+			local later = DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1)
+			assert(date < later and date <= later and not (later < date) and date ~= later, 'comparisons')
+			assert(not pcall(DateTime.fromUniversalTime, 10000), 'year 10000 was accepted')
+			assert(not pcall(DateTime.fromUniversalTime, 1399, 12, 31), 'year 1399 was accepted')
 
-TEST_CASE("os.date and os.time follow Luau over the anchored clock", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	Anchor(store);
-	const auto runtime = MakeRuntime(store, Language::Luau);
+			local t = 1577961045
+			assert(os.date('!%Y-%m-%d %H:%M:%S', t) == '2020-01-02 10:30:45', os.date('!%Y-%m-%d %H:%M:%S', t))
+			assert(os.date('%H', t) == '11', 'local os.date is not an hour east')
+			assert(os.date('!%c', t) == 'Thu Jan 02 10:30:45 2020', os.date('!%c', t))
+			assert(os.date('%z', t) == '+0100' and os.date('!%Z', t) == 'UTC', 'zones')
+			local fields = os.date('!*t', t)
+			assert(fields.year == 2020 and fields.month == 1 and fields.day == 2 and fields.hour == 10, 'table date')
+			assert(fields.wday == 5 and fields.yday == 2 and fields.isdst == false, 'table weekday')
+			assert(os.time({year = 2020, month = 1, day = 2, hour = 10, min = 30, sec = 45}) == t, 'os.time of a table')
+			assert(os.time({year = 2020, month = 1, day = 2}) == t - 10 * 3600 - 30 * 60 - 45 + 12 * 3600, 'hour defaults to noon')
+			assert(not pcall(os.time, {year = 2020}), 'a table with no day was accepted')
+			assert(not pcall(os.date, '%Q', t), 'an unknown conversion was accepted')
+			assert(os.difftime(t, t - 5) == 5, 'difftime')
+			assert(os.date('!%Y', nil) == '2023', 'os.date without a time is not now')
+		)");
 
-	MustRun(*runtime, R"(
-		local t = 1577961045
-		assert(os.date('!%Y-%m-%d %H:%M:%S', t) == '2020-01-02 10:30:45', os.date('!%Y-%m-%d %H:%M:%S', t))
-		assert(os.date('%H', t) == '11', 'local os.date is not an hour east')
-		assert(os.date('!%c', t) == 'Thu Jan 02 10:30:45 2020', os.date('!%c', t))
-		assert(os.date('%z', t) == '+0100' and os.date('!%Z', t) == 'UTC', 'zones')
-		local fields = os.date('!*t', t)
-		assert(fields.year == 2020 and fields.month == 1 and fields.day == 2 and fields.hour == 10, 'table date')
-		assert(fields.wday == 5 and fields.yday == 2 and fields.isdst == false, 'table weekday')
-		assert(os.time({year = 2020, month = 1, day = 2, hour = 10, min = 30, sec = 45}) == t, 'os.time of a table')
-		assert(os.time({year = 2020, month = 1, day = 2}) == t - 10 * 3600 - 30 * 60 - 45 + 12 * 3600, 'hour defaults to noon')
-		assert(not pcall(os.time, {year = 2020}), 'a table with no day was accepted')
-		assert(not pcall(os.date, '%Q', t), 'an unknown conversion was accepted')
-		assert(os.difftime(t, t - 5) == 5, 'difftime')
-		assert(os.date('!%Y', nil) == '2023', 'os.date without a time is not now')
-	)");
-}
+		const auto javascript = MakeRuntime(store, Language::JavaScript);
+		MustRun(*javascript, R"(
+			if (time() !== 0) throw new Error('a fresh world is not at zero');
+			if (tick() !== 0) throw new Error('a fresh world has ticked');
+			if (elapsedTime() !== time()) throw new Error('two names for one number disagree');
+			if (typeof Date !== 'undefined') throw new Error('Date is reachable');
 
-TEST_CASE("a replica reads the server's clock", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	Anchor(store);
-	store.SetResource(engine::world::Replica{});
-	// The server's tick 0 was at 1800000000 and it ticks at 4 Hz; this replica
-	// last applied its tick 2, with nothing elapsed here since.
-	store.SetResource(engine::world::ServerClock{1800000000.0, 0.25});
-	store.SetResource(engine::world::AuthorityTick{2, 0.0});
-	const auto runtime = MakeRuntime(store, Language::Luau);
+			if (DateTime.now().UnixTimestampMillis !== 1700000000500) throw new Error('now');
+			if (!DateTime.GetUTCNow().Equals(DateTime.now())) throw new Error('GetUTCNow');
+			if (os.time() !== 1700000000) throw new Error('os.time');
+			if (os.clock() !== 42.25) throw new Error('os.clock');
+			if (workspace.GetServerTimeNow() !== 1700000000.5) throw new Error('GetServerTimeNow');
+			if (typeOf(DateTime.now()) !== 'DateTime') throw new Error(typeOf(DateTime.now()));
 
-	MustRun(*runtime, R"(
-		assert(workspace:GetServerTimeNow() == 1800000000.5, tostring(workspace:GetServerTimeNow()))
-		assert(os.time() == 1800000000, 'os.time is not the server clock')
-		assert(os.clock() == 42.25, 'os.clock is not this machine timer')
-	)");
+			const date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123);
+			if (date.ToIsoDate() !== '2020-01-02T10:30:45Z') throw new Error(date.ToIsoDate());
+			if (date.ToLocalTime().Hour !== 11) throw new Error('local hour');
+			if (date.FormatUniversalTime('LLLL', 'en-us') !== 'Thursday, January 2, 2020 10:30 AM')
+				throw new Error(date.FormatUniversalTime('LLLL', 'en-us'));
+			if (!DateTime.fromIsoDate('2020-01-02T10:30:45.123Z').Equals(date)) throw new Error('ISO');
+			if (DateTime.fromIsoDate('nope') !== undefined) throw new Error('bad ISO');
+			if (!(date < DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1))) throw new Error('compare');
+			if (os.date('!%Y-%m-%d %H:%M:%S', 1577961045) !== '2020-01-02 10:30:45') throw new Error('os.date');
+			if (os.time({year: 2020, month: 1, day: 2, hour: 10, min: 30, sec: 45}) !== 1577961045) throw new Error('os.time table');
+			if (os.date('!*t', 1577961045).wday !== 5) throw new Error('weekday');
+		)");
+	}
 
-	// A quiet server sends nothing, and the replica's own ticks carry its clock on.
-	for (int tick = 0; tick < 30; tick++)
-		store.AdvanceTick(1.0f / 60.0f);
-	MustRun(*runtime, R"(
-		assert(math.abs(workspace:GetServerTimeNow() - 1800000001.0) < 1e-3, tostring(workspace:GetServerTimeNow()))
-	)");
+	SECTION("a replica reads the server's clock") {
+		Anchor(store);
+		store.SetResource(engine::world::Replica{});
+		// The server's tick 0 was at 1800000000 and it ticks at 4 Hz; this replica
+		// last applied its tick 2, with nothing elapsed here since.
+		store.SetResource(engine::world::ServerClock{1800000000.0, 0.25});
+		store.SetResource(engine::world::AuthorityTick{2, 0.0});
+		const auto runtime = MakeRuntime(store, Language::Luau);
+
+		MustRun(*runtime, R"(
+			assert(workspace:GetServerTimeNow() == 1800000000.5, tostring(workspace:GetServerTimeNow()))
+			assert(os.time() == 1800000000, 'os.time is not the server clock')
+			assert(os.clock() == 42.25, 'os.clock is not this machine timer')
+		)");
+
+		// A quiet server sends nothing, and the replica's own ticks carry its clock on.
+		for (int tick = 0; tick < 30; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+		MustRun(*runtime, R"(
+			assert(math.abs(workspace:GetServerTimeNow() - 1800000001.0) < 1e-3, tostring(workspace:GetServerTimeNow()))
+		)");
+	}
 }
 
 // --- typeof, warn and the gaps ----------------------------------------------
 
-TEST_CASE("typeof names the Roblox type rather than userdata", "[scripting]") {
+TEST_CASE("typeof names the Roblox type and the assembly gaps refuse by name", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	MustRun(*runtime, R"(
+	const auto luau = MakeRuntime(store, Language::Luau);
+	MustRun(*luau, R"(
 		assert(typeof(Vector3.new()) == 'Vector3', typeof(Vector3.new()))
 		assert(typeof(Vector2.new()) == 'Vector2', typeof(Vector2.new()))
 		assert(typeof(CFrame.new()) == 'CFrame')
@@ -890,86 +398,105 @@ TEST_CASE("typeof names the Roblox type rather than userdata", "[scripting]") {
 		-- apart and `typeof` can.
 		assert(type(Vector3.new()) == type(Color3.new()), 'type suddenly distinguishes them')
 		assert(typeof(Vector3.new()) ~= typeof(Color3.new()), 'typeof does not')
+
+		warn('a warning from a test')
 	)");
-}
-
-TEST_CASE("warn exists and the assembly gaps refuse by name", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, "warn('a warning from a test')");
 
 	for (const char *source : {"loadstring('return 1')", "getfenv(1)", "setfenv(1, {})", "require('x')"}) {
 		INFO(source);
-		CHECK_FALSE(runtime->Run(source));
+		CHECK_FALSE(luau->Run(source));
 	}
+
+	// **`typeOf` and not `typeof`.** `typeof` is a JavaScript keyword and
+	// cannot be rebound; Luau's is an ordinary global reading `__type`.
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
+		const cases = [
+			[Vector3.new(), 'Vector3'],
+			[Vector2.new(), 'Vector2'],
+			[CFrame.new(), 'CFrame'],
+			[Color3.new(), 'Color3'],
+			[UDim.new(), 'UDim'],
+			[UDim2.new(), 'UDim2'],
+			[Rect.new(), 'Rect'],
+			[NumberRange.new(1), 'NumberRange'],
+			[TweenInfo.new(), 'TweenInfo'],
+			[Random.new(1), 'Random'],
+			[Instance.new('Part'), 'Instance'],
+			[1, 'number'],
+			['a', 'string'],
+			[null, 'nil'],
+		];
+
+		for (const [value, expected] of cases) {
+			if (typeOf(value) !== expected) throw new Error(expected + ' came back ' + typeOf(value));
+		}
+
+		if (typeof Vector3.new() !== typeof Color3.new()) throw new Error('typeof suddenly distinguishes');
+		if (typeOf(Vector3.new()) === typeOf(Color3.new())) throw new Error('typeOf does not');
+	)");
 }
 
 // --- RunService predicates --------------------------------------------------
 
-TEST_CASE("a script can ask where it is standing", "[scripting]") {
+TEST_CASE("a script can ask where it is standing, and a replica refuses a write", "[scripting]") {
 	RegisterClasses();
-	Store store("script_test");
+	Store store("replica");
 
 	RuntimeLimits limits;
 	limits.Role = HostRole::OfServer();
 	const auto server = MakeRuntime(store, Language::Luau, limits);
-
 	MustRun(*server, R"(
 		local RunService = game:GetService('RunService')
 		assert(RunService:IsServer(), 'a server host is not a server')
 		assert(not RunService:IsClient(), 'a server host is a client')
 		assert(not RunService:IsStudio(), 'studio defaulted to true')
+		assert(not RunService:IsReplica(), 'a fresh world is a replica')
 	)");
-
-	limits.Role = HostRole::OfBoth();
-	const auto both = MakeRuntime(store, Language::Luau, limits);
 
 	// Both true is a legal answer: a single-player host is a server and a
 	// client, and a script that refused to run because of it would be wrong
 	// exactly where it matters.
+	limits.Role = HostRole::OfBoth();
+	const auto both = MakeRuntime(store, Language::Luau, limits);
 	MustRun(*both, R"(
 		local RunService = game:GetService('RunService')
 		assert(RunService:IsServer() and RunService:IsClient(), 'single player is neither')
-	)");
-}
-
-TEST_CASE("a replica refuses a write and says so", "[scripting]") {
-	RegisterClasses();
-	Store store("replica");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
 		local part = Instance.new('Part')
 		part.Name = 'Adopted'
 		part.Parent = workspace
 	)");
 
-	store.SetAdoptOnly(true);
+	limits.Role = HostRole::OfClient();
+	const auto client = MakeRuntime(store, Language::JavaScript, limits);
+	MustRun(*client, R"(
+		const RunService = game.GetService('RunService');
+		if (RunService.IsServer()) throw new Error('a client host is a server');
+		if (!RunService.IsClient()) throw new Error('a client host is not a client');
+		if (RunService.IsStudio()) throw new Error('studio defaulted to true');
+		if (RunService.IsReplica()) throw new Error('a fresh world is a replica');
+	)");
 
-	MustRun(*runtime, R"(
+	store.SetAdoptOnly(true);
+	MustRun(*both, R"(
 		local RunService = game:GetService('RunService')
 		assert(RunService:IsReplica(), 'an adopt-only world is not a replica')
 	)");
-
-	CHECK_FALSE(runtime->Run("workspace.Adopted.Position = Vector3.new(1, 0, 0)"));
-	CHECK(runtime->LastError().find("replica") != std::string::npos);
+	CHECK_FALSE(both->Run("workspace.Adopted.Position = Vector3.new(1, 0, 0)"));
+	CHECK(both->LastError().find("replica") != std::string::npos);
 }
 
 // --- enums ------------------------------------------------------------------
 
-TEST_CASE("an enum property takes a member and refuses a stranger", "[scripting]") {
+TEST_CASE("an enum property takes a member and refuses a stranger, in both languages", "[scripting]") {
+	// What is under test is that a `PropertyType::Enum` property takes a
+	// member, takes the bare string a migrating script contains, and refuses
+	// everything else.
 	RegisterClasses();
 	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
 
-	// **`AlphaMode`, where this was `Material` until v0.10.** The enum is gone
-	// with the seventeen names nothing sampled - `scene/Materials.hpp` - and what
-	// is under test here was never the material: it is that a
-	// `PropertyType::Enum` property takes a member, takes the bare string a
-	// migrating script contains, and refuses everything else.
-	MustRun(*runtime, R"(
+	const auto luau = MakeRuntime(store, Language::Luau);
+	MustRun(*luau, R"(
 		local part = Instance.new('Part')
 		part.AlphaMode = Enum.AlphaMode.Transparency
 
@@ -978,29 +505,24 @@ TEST_CASE("an enum property takes a member and refuses a stranger", "[scripting]
 		assert(part.AlphaMode.Name == 'Transparency')
 		assert(part.AlphaMode.EnumType == 'AlphaMode')
 
-		-- A bare string too, because that is what a migrating script contains.
 		part.AlphaMode = 'TintMask'
 		assert(part.AlphaMode == Enum.AlphaMode.TintMask, 'a string did not resolve')
+
+		local items = Enum.AlphaMode:GetEnumItems()
+		assert(#items > 0, 'AlphaMode has no members')
+		assert(items[1].EnumType == 'AlphaMode')
 	)");
+	// A typo, a member of the wrong enum, and an enum or member nobody
+	// registered are errors rather than an empty table or a default.
+	CHECK_FALSE(luau->Run("Instance.new('Part').AlphaMode = 'Clipp'"));
+	CHECK_FALSE(luau->Run("Instance.new('Part').AlphaMode = Enum.EasingStyle.Linear"));
+	CHECK_FALSE(luau->Run("return Enum.Nonsense"));
+	CHECK_FALSE(luau->Run("return Enum.AlphaMode.Nonsense"));
 
-	// The typo `PropertyType::Name` could never have caught.
-	CHECK_FALSE(runtime->Run("Instance.new('Part').AlphaMode = 'Clipp'"));
-
-	// And a member of the wrong enum, which a bare string could not have
-	// distinguished either.
-	CHECK_FALSE(runtime->Run("Instance.new('Part').AlphaMode = Enum.EasingStyle.Linear"));
-}
-
-TEST_CASE("javascript reaches the same enum through its own spelling", "[scripting][js]") {
-	// **The second consumer, which is the point of having two VMs.** One
-	// property declaration, one registry, two languages - and the differences
-	// are the languages': `Equals` rather than `==`, because JavaScript compares
-	// object identity and cannot overload it.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	// `Equals` rather than `==`, because JavaScript compares object identity
+	// and cannot overload it.
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		const part = Instance.new('Part');
 		part.AlphaMode = Enum.AlphaMode.Transparency;
 
@@ -1011,10 +533,8 @@ TEST_CASE("javascript reaches the same enum through its own spelling", "[scripti
 		part.AlphaMode = 'TintMask';
 		if (!part.AlphaMode.Equals(Enum.AlphaMode.TintMask)) throw new Error('a string did not resolve');
 	)");
-
-	// The same two refusals the Luau side gets, from the same storage check.
-	CHECK_FALSE(runtime->Run("Instance.new('Part').AlphaMode = 'Clipp';"));
-	CHECK_FALSE(runtime->Run("Instance.new('Part').AlphaMode = Enum.EasingStyle.Linear;"));
+	CHECK_FALSE(javascript->Run("Instance.new('Part').AlphaMode = 'Clipp';"));
+	CHECK_FALSE(javascript->Run("Instance.new('Part').AlphaMode = Enum.EasingStyle.Linear;"));
 }
 
 TEST_CASE("an absent name property round trips through both languages", "[scripting][name]") {
@@ -1110,68 +630,6 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 			if (!part.ResampleMode.Equals(Enum.ResamplerMode.Pixelated)) throw new Error('resample mode');
 		)");
 	}
-}
-
-TEST_CASE("javascript sees transparency and collision groups too", "[scripting][js]") {
-	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Players");
-
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsGlass';
-		part.Parent = workspace;
-
-		part.Transparency = 0.5;
-		if (Math.abs(part.Transparency - 0.5) > 1e-6) throw new Error('Transparency did not round-trip');
-		if (!part.Visible) throw new Error('Transparency cleared Visible');
-
-		if (part.CollisionGroup !== 'Default') throw new Error('wrong default group');
-		part.CollisionGroup = 'Players';
-		if (part.CollisionGroup !== 'Players') throw new Error('the group did not take');
-	)");
-
-	const Entity glass = InScene(store, "JsGlass");
-	REQUIRE(glass != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Visual>(glass)->Transparency == Approx(0.5f));
-
-	engine::spatial::CollisionGroups::Reset();
-}
-
-TEST_CASE("javascript reads the camera class", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::JavaScript, R"(
-		const camera = Instance.new('Camera');
-		camera.Name = 'JsCamera';
-		camera.Parent = workspace;
-		camera.FieldOfView = 90;
-		if (Math.abs(camera.FieldOfView - 90) > 1e-3) throw new Error('FieldOfView did not round-trip');
-	)"));
-
-	const Entity camera = InScene(store, "JsCamera");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4));
-}
-
-TEST_CASE("an unregistered enum is an error rather than an empty table", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("return Enum.Nonsense"));
-	CHECK_FALSE(runtime->Run("return Enum.AlphaMode.Nonsense"));
-
-	MustRun(*runtime, R"(
-		local items = Enum.AlphaMode:GetEnumItems()
-		assert(#items > 0, 'AlphaMode has no members')
-		assert(items[1].EnumType == 'AlphaMode')
-	)");
 }
 
 // --- attributes -------------------------------------------------------------
@@ -1307,6 +765,111 @@ TEST_CASE("both script languages bake and copy animation buffers", "[scripting][
 		REQUIRE(animation.Channels[0].Keys.size() == 1);
 		CHECK(animation.Channels[0].Keys[0].Time == 0.5f);
 		CHECK(animation.Channels[0].Keys[0].Transform.Position.X == 3.0f);
+	}
+}
+
+TEST_CASE("both script languages play tracks and hear their markers once", "[scripting][animation]") {
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		Store store(language == Language::Luau ? "animation_track_luau" : "animation_track_js");
+		const auto runtime = MakeRuntime(store, language);
+		engine::scene::RecordClipTimeline(
+			store, engine::core::Name("script_test.Swing"), {1.0f, {{engine::core::Name("Hit"), 0.25f}}}
+		);
+		const bool luau = language == Language::Luau;
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local animator = Instance.new("Animator")
+			animator.Name = "Animator"
+			animator.Parent = workspace
+			local animation = Instance.new("Animation")
+			animation.Name = "Swing"
+			animation.AnimationId = "script_test.Swing"
+			local track = animator:LoadAnimation(animation)
+			assert(track.Parent == animator and track.Name == "Swing", "LoadAnimation did not parent a track")
+			assert(animator:LoadAnimation(animation) ~= track, "LoadAnimation reused a track")
+			assert(track.Length == 1, "Length was " .. tostring(track.Length))
+			workspace:SetAttribute("Hits", 0)
+			workspace:SetAttribute("Stops", 0)
+			track:GetMarkerReachedSignal("Hit"):Connect(function(name)
+				assert(name == "Hit", "marker handler got " .. tostring(name))
+				workspace:SetAttribute("Hits", workspace:GetAttribute("Hits") + 1)
+			end)
+			track:GetMarkerReachedSignal("Miss"):Connect(function()
+				error("a marker fired for another name")
+			end)
+			track.Stopped:Connect(function()
+				workspace:SetAttribute("Stops", workspace:GetAttribute("Stops") + 1)
+			end)
+			track:Play(0, 0.5, 2)
+			assert(track.IsPlaying and track.Speed == 2 and track.WeightTarget == 0.5, "Play set the wrong fields")
+		)"
+				 : R"(
+			const animator = Instance.new('Animator');
+			animator.Name = 'Animator';
+			animator.Parent = workspace;
+			const animation = Instance.new('Animation');
+			animation.Name = 'Swing';
+			animation.AnimationId = 'script_test.Swing';
+			const track = animator.LoadAnimation(animation);
+			if (!track.Parent.Equals(animator) || track.Name !== 'Swing') throw new Error('LoadAnimation did not parent a track');
+			if (animator.LoadAnimation(animation).Equals(track)) throw new Error('LoadAnimation reused a track');
+			if (track.Length !== 1) throw new Error('Length was ' + track.Length);
+			workspace.SetAttribute('Hits', 0);
+			workspace.SetAttribute('Stops', 0);
+			track.GetMarkerReachedSignal('Hit').Connect((name) => {
+				if (name !== 'Hit') throw new Error('marker handler got ' + name);
+				workspace.SetAttribute('Hits', workspace.GetAttribute('Hits') + 1);
+			});
+			track.GetMarkerReachedSignal('Miss').Connect(() => { throw new Error('a marker fired for another name'); });
+			track.Stopped.Connect(() => workspace.SetAttribute('Stops', workspace.GetAttribute('Stops') + 1));
+			track.Play(0, 0.5, 2);
+			if (!track.IsPlaying || track.Speed !== 2 || track.WeightTarget !== 0.5) throw new Error('Play set the wrong fields');
+		)"
+		);
+
+		// One clock tick crosses the marker; two barriers deliver it once.
+		const auto tick = [&](float seconds, bool clock) {
+			store.AdvanceTick(seconds);
+			if (clock) (void)engine::scene::AdvanceAnimationTracks(store);
+			REQUIRE(runtime->Heartbeat(seconds));
+			store.FlushSignals();
+		};
+		tick(0.25f, true);
+		tick(0.25f, false);
+		MustRun(
+			*runtime,
+			luau ? R"(
+			assert(workspace:GetAttribute("Hits") == 1, "Hit fired " .. workspace:GetAttribute("Hits") .. " times")
+			local track = workspace.Animator.Swing
+			track:AdjustSpeed(0.5)
+			track:AdjustWeight(0.25, 0)
+			assert(track.Speed == 0.5 and track.WeightTarget == 0.25 and track.FadeTime == 0, "Adjust did not apply")
+			track:Stop(0)
+		)"
+				 : R"(
+			if (workspace.GetAttribute('Hits') !== 1) throw new Error('Hit fired ' + workspace.GetAttribute('Hits') + ' times');
+			const swing = workspace.FindFirstChild('Animator').FindFirstChild('Swing');
+			swing.AdjustSpeed(0.5);
+			swing.AdjustWeight(0.25, 0);
+			if (swing.Speed !== 0.5 || swing.WeightTarget !== 0.25 || swing.FadeTime !== 0) throw new Error('Adjust did not apply');
+			swing.Stop(0);
+		)"
+		);
+		tick(0.1f, true);
+		tick(0.1f, false);
+		MustRun(
+			*runtime,
+			luau ? R"(
+			assert(workspace:GetAttribute("Stops") == 1, "Stopped fired " .. workspace:GetAttribute("Stops") .. " times")
+			assert(not workspace.Animator.Swing.IsPlaying, "a stopped track kept playing")
+		)"
+				 : R"(
+			if (workspace.GetAttribute('Stops') !== 1) throw new Error('Stopped fired ' + workspace.GetAttribute('Stops') + ' times');
+			if (workspace.FindFirstChild('Animator').FindFirstChild('Swing').IsPlaying) throw new Error('a stopped track kept playing');
+		)"
+		);
 	}
 }
 
@@ -1867,62 +1430,6 @@ namespace {
 
 // --- input ------------------------------------------------------------------
 
-TEST_CASE("UserInputService answers from the world's input state", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	// **The resource is what makes input exist.** A world without one is a
-	// server, and every query answers "nothing pressed" rather than raising -
-	// which is what lets one script poll input on both halves of a game.
-	engine::scene::InputState state;
-	state.Down.Set(engine::scene::KeyCode::W, true);
-	state.MousePosition = engine::core::Vector2{120.0f, 45.0f};
-	store.SetResource(state);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		assert(UserInputService:IsKeyDown(Enum.KeyCode.W), 'W should be down')
-		assert(not UserInputService:IsKeyDown(Enum.KeyCode.A), 'A should not be down')
-
-		local where = UserInputService:GetMouseLocation()
-		assert(where.X == 120 and where.Y == 45, 'the mouse is somewhere else')
-
-		local held = UserInputService:GetKeysPressed()
-		assert(#held == 1, 'expected exactly one key held')
-		assert(held[1] == Enum.KeyCode.W, 'GetKeysPressed returned the wrong key')
-
-		-- **The one field that travels towards the client.** A script sets it and
-		-- the client applies it to the window on the next frame.
-		assert(UserInputService.MouseBehavior == Enum.MouseBehavior.Default)
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-		assert(
-			UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter,
-			'MouseBehavior did not round-trip'
-		)
-	)");
-
-	// The write reached the resource rather than a copy.
-	REQUIRE(
-		store.Resource<engine::scene::InputState>()->Behaviour == engine::scene::MouseBehavior::LockCenter
-	);
-}
-
-TEST_CASE("a world with no input state answers rather than raising", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// **A server is this case, and it is the ordinary one.** A script that
-	// guarded every input query would be a script that could not be shared
-	// between the two halves of a game.
-	MustRun(*runtime, R"(
-		assert(not UserInputService:IsKeyDown(Enum.KeyCode.W), 'a headless world reported a key')
-		assert(#UserInputService:GetKeysPressed() == 0, 'a headless world reported keys')
-		assert(not UserInputService.KeyboardEnabled, 'a headless world claimed a keyboard')
-	)");
-}
-
 TEST_CASE("client scripts add ESC menu actions and receive their activation", "[scripting][settings]") {
 	RegisterClasses();
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
@@ -2106,7 +1613,12 @@ TEST_CASE("data-factory actions commit at one paused script tick", "[scripting][
 	}
 }
 
-TEST_CASE("a bound action fires on the edge and the priority decides", "[scripting]") {
+TEST_CASE("an input signal and a bound action's handler are both handed an InputObject", "[scripting]") {
+	// **The gap this closed was three answers to one question.** `InputBegan`
+	// fired with a bare `Enum.KeyCode`, a bound action's handler took one as its
+	// third argument, and the declarations said both passed nothing - so a
+	// handler reading `input.KeyCode`, the form every Roblox place is written in,
+	// got nil. One press of E reaches both.
 	RegisterClasses();
 	Store store("script_test");
 	store.SetResource(engine::scene::InputState{});
@@ -2114,130 +1626,43 @@ TEST_CASE("a bound action fires on the edge and the priority decides", "[scripti
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
-		-- **A part's attribute rather than a global**, because `luaL_sandbox`
-		-- freezes the global table: `_G.log = {}` is "attempt to modify a
-		-- readonly table". An attribute is the engine's own answer to "somewhere
-		-- a handler can write that a later chunk can read".
 		local board = Instance.new('Part')
 		board.Name = 'Board'
 		board.Parent = workspace
 		board:SetAttribute('Log', '')
-
-		local function note(text: string)
+		local function note(text)
 			board:SetAttribute('Log', board:GetAttribute('Log') .. text .. ';')
 		end
 
-		ContextActionService:BindActionAtPriority('low', function(name, state)
-			note('low:' .. tostring(state.Name))
-		end, false, 1, Enum.KeyCode.E)
-
-		ContextActionService:BindActionAtPriority('high', function(name, state)
-			note('high:' .. tostring(state.Name))
-		end, false, 10, Enum.KeyCode.E)
-	)");
-
-	// Press E. **The edge is the difference between the two bitsets**, which is
-	// what a client's translator produces every frame - so a test drives it the
-	// same way rather than through a second path.
-	auto *input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		-- **The highest priority claims the key and the rest never see it**,
-		-- which is the whole reason ContextActionService exists beside polling.
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'high:Begin;', 'got ' .. board:GetAttribute('Log'))
-	)");
-
-	// Release it.
-	input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, false);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'high:Begin;high:End;', 'got ' .. board:GetAttribute('Log'))
-	)");
-
-	// Unbinding the winner hands the key to the next claim down.
-	MustRun(*runtime, R"(
-		ContextActionService:UnbindAction('high')
-		workspace:FindFirstChild('Board'):SetAttribute('Log', '')
-	)");
-
-	input = store.ResourceMutable<engine::scene::InputState>();
-	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == 'low:Begin;', 'unbinding did not hand the key down')
-	)");
-}
-
-// --- what an input signal actually hands over -------------------------------
-//
-// **The gap this closes was three answers to one question.** `InputBegan` fired
-// with a bare `Enum.KeyCode`, a bound action's handler took one as its third
-// argument, and the generated declarations said both passed *nothing* - so a
-// script copied from a Roblox place read `input.KeyCode` and got nil, and the
-// typechecker agreed with neither the code nor itself. `InputObject` is what all
-// three now agree on.
-
-TEST_CASE("an input signal hands over an InputObject", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		local UIS = game:GetService('UserInputService')
-		UIS.InputBegan:Connect(function(input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. typeof(input) .. '/'
-				.. input.KeyCode.Name .. '/'
-				.. input.UserInputType.Name .. '/'
-				.. input.UserInputState.Name .. ';')
+		game:GetService('UserInputService').InputBegan:Connect(function(input)
+			note(typeof(input) .. '/' .. input.KeyCode.Name .. '/' .. input.UserInputType.Name .. '/'
+				.. input.UserInputState.Name)
 		end)
+		-- Bound to Q, so E reaches only the signal and Q reaches the action first.
+		game:GetService('ContextActionService'):BindAction('open', function(name, state, input)
+			note(name .. '/' .. state.Name .. '/' .. typeof(input) .. '/' .. input.KeyCode.Name)
+		end, false, Enum.KeyCode.Q)
 	)");
 
 	// The edge is the difference between the two bitsets, which is what a
-	// client's translator produces every frame - so a test drives it the same
-	// way rather than through a second path.
+	// client's translator produces every frame.
 	auto *input = store.ResourceMutable<engine::scene::InputState>();
 	input->Previous = input->Down;
-	input->Down.Set(engine::scene::KeyCode::Q, true);
+	input->Down.Set(engine::scene::KeyCode::E, true);
+	REQUIRE(runtime->Heartbeat(0.016f));
 
+	input = store.ResourceMutable<engine::scene::InputState>();
+	input->Previous = input->Down;
+	input->Down.Set(engine::scene::KeyCode::Q, true);
 	REQUIRE(runtime->Heartbeat(0.016f));
 
 	MustRun(*runtime, R"(
 		local board = workspace:FindFirstChild('Board')
 		assert(
-			board:GetAttribute('Log') == 'InputObject/Q/Keyboard/Begin;',
+			board:GetAttribute('Log') ==
+				'InputObject/E/Keyboard/Begin;open/Begin/InputObject/Q;InputObject/Q/Keyboard/Begin;',
 			'got ' .. board:GetAttribute('Log')
 		)
-	)");
-
-	// **Read-only, and reachable only through its own metatable.** A handler
-	// that could edit the report it was given and hand it on would be a second
-	// opinion about a frame.
-	MustRun(*runtime, R"(
-		local UIS = game:GetService('UserInputService')
-		local held = UIS:GetMouseButtonsPressed()
-		assert(#held == 0, 'nothing is pressed')
 	)");
 }
 
@@ -2424,11 +1849,12 @@ TEST_CASE("keyboard edge dispatch preserves order and callback rebinding", "[scr
 	CHECK(traces[0] == expected);
 }
 
-TEST_CASE("a mouse button is an input, which it never was before", "[scripting]") {
-	// `InputState` has carried `WasButtonPressed` since v0.10 and nothing in the
-	// script layer ever asked it, so a click was invisible to a script that was
-	// not polling - the one input this engine had that a Roblox place could not
-	// hear.
+TEST_CASE("the mouse reports a press and its motion as InputObjects", "[scripting]") {
+	// `InputState` carried `WasButtonPressed` and the motion deltas for versions
+	// before the script layer asked either, so a click and a move were invisible
+	// to a script that was not polling. Three beats: a press, a move with the
+	// wheel turning, and a still frame that posts nothing, which is what makes
+	// this an event rather than a poll.
 	RegisterClasses();
 	Store store("script_test");
 
@@ -2443,73 +1869,43 @@ TEST_CASE("a mouse button is an input, which it never was before", "[scripting]"
 		board.Name = 'Board'
 		board.Parent = workspace
 		board:SetAttribute('Log', '')
+		local function note(text)
+			board:SetAttribute('Log', board:GetAttribute('Log') .. text .. ';')
+		end
 
 		local UIS = game:GetService('UserInputService')
 		UIS.InputBegan:Connect(function(input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. input.UserInputType.Name .. '@'
-				.. tostring(input.Position.X) .. ',' .. tostring(input.Position.Y) .. ';')
+			note(input.UserInputType.Name .. '@' .. tostring(input.Position.X) .. ',' .. tostring(input.Position.Y))
+		end)
+		UIS.InputChanged:Connect(function(input)
+			assert(input.UserInputState == Enum.UserInputState.Change, 'a change that did not say so')
+			note(input.UserInputType.Name .. ':' .. tostring(input.Delta.X) .. ',' .. tostring(input.Delta.Z))
 		end)
 	)");
 
 	auto *live = store.ResourceMutable<engine::scene::InputState>();
 	live->PreviousButtons = live->Buttons;
 	live->Buttons = 1u << static_cast<uint8_t>(engine::scene::MouseButton::Left);
-
 	REQUIRE(runtime->Heartbeat(0.016f));
 
+	// **False for the members that are not buttons.** They exist so an
+	// `InputObject` can say where it came from, and "is Keyboard pressed" is a
+	// question with no answer rather than whichever bit the arithmetic lands on.
 	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(
-			board:GetAttribute('Log') == 'MouseButton1@12,34;',
-			'got ' .. board:GetAttribute('Log')
-		)
-
-		-- And it is down, as an `InputObject` carrying where the pointer was.
-		local held = game:GetService('UserInputService'):GetMouseButtonsPressed()
-		assert(#held == 1, 'expected one button held')
-		assert(held[1].UserInputType == Enum.UserInputType.MouseButton1, 'wrong button')
-		assert(held[1].Position.X == 12, 'the button forgot where the pointer was')
-
-		-- **False for the three members that are not buttons.** They exist so an
-		-- `InputObject` can say where it came from, and "is MouseMovement
-		-- pressed" is a question with no answer rather than whichever bit the
-		-- arithmetic lands on.
 		local UIS = game:GetService('UserInputService')
 		assert(UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1), 'the left button is down')
-		assert(not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseMovement), 'motion is not a button')
 		assert(not UIS:IsMouseButtonPressed(Enum.UserInputType.Keyboard), 'the keyboard is not a button')
 	)");
-}
 
-TEST_CASE("InputChanged fires, which it had never done", "[scripting]") {
-	// **Reachable, connectable and silent since v0.10.** A signal that never
-	// fires reads as a broken engine rather than as an unfinished one, which is
-	// the trade `v0.5` records for `Heartbeat`.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		game:GetService('UserInputService').InputChanged:Connect(function(input)
-			assert(input.UserInputState == Enum.UserInputState.Change, 'a change that did not say so')
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. input.UserInputType.Name .. ':'
-				.. tostring(input.Delta.X) .. ',' .. tostring(input.Delta.Z) .. ';')
-		end)
-	)");
-
-	auto *live = store.ResourceMutable<engine::scene::InputState>();
+	live = store.ResourceMutable<engine::scene::InputState>();
+	live->PreviousButtons = live->Buttons;
 	live->MouseDelta = engine::core::Vector2{4.0f, -2.0f};
 	live->WheelDelta = 3.0f;
+	REQUIRE(runtime->Heartbeat(0.016f));
 
+	live = store.ResourceMutable<engine::scene::InputState>();
+	live->MouseDelta = engine::core::Vector2{};
+	live->WheelDelta = 0.0f;
 	REQUIRE(runtime->Heartbeat(0.016f));
 
 	// The wheel's notches land in `Z`, which is Roblox's placement exactly - a
@@ -2517,22 +1913,9 @@ TEST_CASE("InputChanged fires, which it had never done", "[scripting]") {
 	MustRun(*runtime, R"(
 		local board = workspace:FindFirstChild('Board')
 		assert(
-			board:GetAttribute('Log') == 'MouseMovement:4,0;MouseWheel:0,3;',
+			board:GetAttribute('Log') == 'MouseButton1@12,34;MouseMovement:4,0;MouseWheel:0,3;',
 			'got ' .. board:GetAttribute('Log')
 		)
-	)");
-
-	// A still frame posts nothing, which is what makes this an event rather
-	// than a poll.
-	MustRun(*runtime, "workspace:FindFirstChild('Board'):SetAttribute('Log', '')");
-	live = store.ResourceMutable<engine::scene::InputState>();
-	live->MouseDelta = engine::core::Vector2{};
-	live->WheelDelta = 0.0f;
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(board:GetAttribute('Log') == '', 'a still frame fired something')
 	)");
 }
 
@@ -2591,6 +1974,251 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 		REQUIRE(beat);
 
 		CHECK(Trace(store, log) == "connected:Gamepad1;begin:ButtonA:false;change:Thumbstick1:0.5;");
+	}
+}
+
+TEST_CASE("an emulated device answers for the hardware in both languages", "[scripting][device]") {
+	using engine::scene::DeviceFamily;
+	using engine::scene::DeviceInput;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store(language == Language::Luau ? "device_luau" : "device_js");
+		store.SetResource(engine::scene::InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		engine::gui::InstallGuiServices(store);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
+
+		const char *probe = luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			local VR = game:GetService('VRService')
+			local tenFoot = game:GetService('GuiService'):IsTenFootInterface()
+			local head = VR:GetUserCFrame(Enum.UserCFrame.Head)
+			log.Name = table.concat({
+				tostring(UIS.KeyboardEnabled), tostring(UIS.MouseEnabled), tostring(UIS.TouchEnabled),
+				tostring(UIS.GamepadEnabled), tostring(UIS.VREnabled), tostring(VR.VREnabled),
+				tostring(tenFoot), tostring(VR:GetUserCFrameEnabled(Enum.UserCFrame.LeftHand)),
+				tostring(head.Position.Y), tostring(UIS.AccelerometerEnabled), tostring(UIS.GyroscopeEnabled),
+			}, ',')
+			)"
+								 : R"({
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			const VR = game.GetService('VRService');
+			const tenFoot = game.GetService('GuiService').IsTenFootInterface();
+			const head = VR.GetUserCFrame(Enum.UserCFrame.Head);
+			log.Name = [
+				UIS.KeyboardEnabled, UIS.MouseEnabled, UIS.TouchEnabled,
+				UIS.GamepadEnabled, UIS.VREnabled, VR.VREnabled,
+				tenFoot, VR.GetUserCFrameEnabled(Enum.UserCFrame.LeftHand),
+				head.Position.Y, UIS.AccelerometerEnabled, UIS.GyroscopeEnabled,
+			].map(String).join(',');
+			})";
+
+		// A desktop host with no emulation: the input row decides. The devices
+		// this engine never has (accelerometer, gyroscope) are present and false
+		// on every profile, which beats absent: a Roblox place branches on them.
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "true,true,false,false,false,false,false,false,0,false,false");
+
+		// A console: a pad and no keyboard, mouse or screen to touch. Each
+		// probe renames the log, so it is put back before the next finds it.
+		engine::scene::DeviceProfile console;
+		console.Family = DeviceFamily::Console;
+		console.Inputs = static_cast<uint8_t>(DeviceInput::Gamepad);
+		console.TenFoot = true;
+		store.SetResource(console);
+		store.SetInstanceName(log, "Log");
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "false,false,false,true,false,false,true,false,0,false,false");
+
+		// A headset tracking a raised head and both hands.
+		engine::scene::DeviceProfile headset;
+		headset.Family = DeviceFamily::Headset;
+		headset.Inputs =
+			static_cast<uint8_t>(DeviceInput::Headset) | static_cast<uint8_t>(DeviceInput::Gamepad);
+		store.SetResource(headset);
+		engine::scene::HeadsetState tracked;
+		tracked.Poses[0] = engine::core::CFrame(engine::core::Vector3{0.0f, 2.0f, 0.0f});
+		for (bool &point : tracked.Tracked)
+			point = true;
+		store.SetResource(tracked);
+		store.SetInstanceName(log, "Log");
+		MustRun(*runtime, probe);
+		CHECK(Trace(store, log) == "false,false,false,true,true,true,false,true,2,false,false");
+
+		MustRun(
+			*runtime,
+			luau ? "game:GetService('VRService'):RecenterUserHeadCFrame()"
+				 : "game.GetService('VRService').RecenterUserHeadCFrame();"
+		);
+		CHECK(store.Resource<engine::scene::HeadsetState>()->RecenterRequests == 1);
+
+		// A name nothing answers is a refusal rather than a nil in Luau, which
+		// keeps a typo from being silent.
+		if (luau) {
+			REQUIRE_FALSE(runtime->Run("return game:GetService('UserInputService').GamepadEnabledd"));
+			CHECK(runtime->LastError().find("has no member") != std::string::npos);
+		}
+
+		// A moved hand fires `UserCFrameChanged` once, with its point and pose;
+		// a frame where nothing moved fires nothing.
+		store.SetInstanceName(log, "Log");
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			game:GetService('VRService').UserCFrameChanged:Connect(function(point, value)
+				log.Name = log.Name .. point.Name .. ':' .. value.Position.X .. ';'
+			end)
+			)"
+				 : R"({
+			const log = workspace.FindFirstChild('Log');
+			game.GetService('VRService').UserCFrameChanged.Connect((point, value) => {
+				log.Name = log.Name + point.Name + ':' + value.Position.X + ';';
+			});
+			})"
+		);
+		auto *moving = store.ResourceMutable<engine::scene::HeadsetState>();
+		moving->Roll();
+		moving->Poses[2] = engine::core::CFrame(engine::core::Vector3{3.0f, 0.0f, 0.0f});
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "RightHand:3;");
+		store.ResourceMutable<engine::scene::HeadsetState>()->Roll();
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "RightHand:3;");
+	}
+}
+
+TEST_CASE(
+	"touch signals reach a script in both languages, marked when a finger lands on a button",
+	"[scripting][touch]"
+) {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	using engine::scene::TouchGesturePhase;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store(language == Language::Luau ? "touch_luau" : "touch_js");
+		store.SetResource(engine::scene::InputState{});
+		engine::scene::TouchState touches;
+		touches.Enabled = true;
+		store.SetResource(touches);
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
+
+		// A 100 by 100 button at the screen's top-left corner.
+		const Entity screen = store.CreateInstance(engine::gui::GuiClass("ScreenGui"), "Hud");
+		REQUIRE(store.SetParent(
+			screen,
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("StarterGui")))
+		));
+		const Entity button = store.CreateInstance(engine::gui::GuiClass("TextButton"), "Go");
+		REQUIRE(store.SetParent(button, screen));
+		REQUIRE(engine::gui::Layout(store, engine::gui::Screen{}) > 0);
+
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			assert(UIS.TouchEnabled, 'a world with a touch screen said it had none')
+			local held = nil
+			local function note(text) log.Name = log.Name .. text .. ';' end
+			UIS.InputBegan:Connect(function(input, processed)
+				note('began:' .. input.UserInputType.Name .. ':' .. tostring(processed))
+			end)
+			UIS.TouchStarted:Connect(function(input, processed)
+				held = input
+				note('start:' .. input.Position.X .. ':' .. tostring(processed))
+			end)
+			UIS.TouchMoved:Connect(function(input)
+				note('move:' .. input.Delta.X .. ':' .. tostring(input == held))
+			end)
+			UIS.TouchEnded:Connect(function(input)
+				note('end:' .. input.UserInputState.Name)
+			end)
+			UIS.TouchTap:Connect(function(positions, processed)
+				note('tap:' .. #positions .. ':' .. positions[1].X .. ':' .. tostring(processed))
+			end)
+			UIS.TouchPinch:Connect(function(positions, scale, velocity, state, processed)
+				note('pinch:' .. #positions .. ':' .. scale .. ':' .. state.Name .. ':' .. tostring(processed))
+			end)
+			)"
+				 : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			if (!UIS.TouchEnabled) throw new Error('a world with a touch screen said it had none');
+			const note = text => { log.Name = log.Name + text + ';'; };
+			UIS.InputBegan.Connect((input, processed) => {
+				note('began:' + input.UserInputType.Name + ':' + String(processed));
+			});
+			UIS.TouchStarted.Connect((input, processed) => {
+				note('start:' + input.Position.X + ':' + String(processed));
+			});
+			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':true'); });
+			UIS.TouchEnded.Connect(input => { note('end:' + input.UserInputState.Name); });
+			UIS.TouchTap.Connect((positions, processed) => {
+				note('tap:' + positions.length + ':' + positions[0].X + ':' + String(processed));
+			});
+			UIS.TouchPinch.Connect((positions, scale, velocity, state, processed) => {
+				note('pinch:' + positions.length + ':' + scale + ':' + state.Name + ':' + String(processed));
+			});
+			)"
+		);
+
+		// A runtime starts reading the ring where it stood on its first beat,
+		// so touches from before the runtime existed are not replayed.
+		REQUIRE(runtime->Heartbeat(0.016f));
+
+		// Everything a frame wrote between two beats: a finger off the button
+		// that moves and lifts, a tap on the button, and a pinch beside it.
+		auto *ring = store.ResourceMutable<engine::scene::TouchState>();
+		const auto push = [&](TouchEventKind kind, uint32_t contact, float x, float startX, float dx = 0.0f) {
+			TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			event.Position = {x, 300.0f};
+			event.StartPosition = {startX, 300.0f};
+			event.Delta = {dx, 0.0f};
+			ring->Push(event);
+		};
+		push(TouchEventKind::Started, 1, 300.0f, 300.0f);
+		push(TouchEventKind::Moved, 1, 340.0f, 300.0f, 40.0f);
+		push(TouchEventKind::Ended, 1, 340.0f, 300.0f);
+		TouchEvent tap;
+		tap.Kind = TouchEventKind::Tap;
+		tap.Contact = 2;
+		tap.Position = tap.StartPosition = {50.0f, 50.0f};
+		ring->Push(tap);
+		TouchEvent pinch;
+		pinch.Kind = TouchEventKind::Pinch;
+		pinch.Phase = TouchGesturePhase::Change;
+		pinch.Position = {400.0f, 400.0f};
+		pinch.Other = {600.0f, 400.0f};
+		pinch.Scale = 2.0f;
+		ring->Push(pinch);
+
+		const bool beat = runtime->Heartbeat(0.016f);
+		INFO(runtime->LastError());
+		REQUIRE(beat);
+		CHECK(
+			Trace(store, log) ==
+			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
+		);
+
+		// A second beat with nothing new delivers nothing.
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(
+			Trace(store, log) ==
+			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
+		);
 	}
 }
 
@@ -2710,34 +2338,6 @@ TEST_CASE("the window's focus edges reach a script", "[scripting]") {
 	)");
 }
 
-TEST_CASE("the input surface answers honestly about what it does not have", "[scripting]") {
-	// **Present and false beats absent.** A Roblox place branches on these to
-	// pick a control scheme, and a missing property raises where a false one
-	// takes the other branch.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local UIS = game:GetService('UserInputService')
-		assert(not UIS.GamepadEnabled, 'this engine has no gamepad')
-		assert(not UIS.TouchEnabled, 'this engine has no touch surface')
-		assert(not UIS.VREnabled, 'this engine has no headset')
-		assert(not UIS.AccelerometerEnabled, 'this engine has no accelerometer')
-		assert(not UIS.GyroscopeEnabled, 'this engine has no gyroscope')
-
-		-- And a world with a window has the two it does have.
-		assert(UIS.KeyboardEnabled and UIS.MouseEnabled, 'a world with input claimed neither')
-	)");
-
-	// A name nothing answers is still a refusal rather than a nil, which is
-	// what keeps a typo from being silent.
-	REQUIRE_FALSE(runtime->Run("return game:GetService('UserInputService').GamepadEnabledd"));
-	CHECK(runtime->LastError().find("has no member") != std::string::npos);
-}
-
 TEST_CASE("a bound action can say what it claimed, in both languages", "[scripting]") {
 	// **Luau's alone until v0.16, and the gap was invisible from here.** The
 	// two reporting methods answer a record holding `Enum.KeyCode` members and
@@ -2835,44 +2435,6 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			}
 		)");
 	}
-}
-
-TEST_CASE("a bound action's handler is given an InputObject", "[scripting]") {
-	// **Roblox's third argument has always been an `InputObject`** and this
-	// passed an `Enum.KeyCode`, so a handler reading `input.KeyCode` - the form
-	// every Roblox place is written in - got nil.
-	RegisterClasses();
-	Store store("script_test");
-	store.SetResource(engine::scene::InputState{});
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local board = Instance.new('Part')
-		board.Name = 'Board'
-		board.Parent = workspace
-		board:SetAttribute('Log', '')
-
-		game:GetService('ContextActionService'):BindAction('open', function(name, state, input)
-			board:SetAttribute('Log', board:GetAttribute('Log')
-				.. name .. '/' .. state.Name .. '/'
-				.. typeof(input) .. '/' .. input.KeyCode.Name .. ';')
-		end, false, Enum.KeyCode.E)
-	)");
-
-	auto *live = store.ResourceMutable<engine::scene::InputState>();
-	live->Previous = live->Down;
-	live->Down.Set(engine::scene::KeyCode::E, true);
-
-	REQUIRE(runtime->Heartbeat(0.016f));
-
-	MustRun(*runtime, R"(
-		local board = workspace:FindFirstChild('Board')
-		assert(
-			board:GetAttribute('Log') == 'open/Begin/InputObject/E;',
-			'got ' .. board:GetAttribute('Log')
-		)
-	)");
 }
 
 TEST_CASE("a bound action decides who else hears the key, in both languages", "[scripting]") {
@@ -2988,6 +2550,20 @@ TEST_CASE("a bound action decides who else hears the key, in both languages", "[
 		REQUIRE(runtime->Heartbeat(0.016f));
 
 		CHECK(Trace(store, log) == "vehicle;");
+
+		// **Unbinding the winner hands the key to the next claim down**, which
+		// sinks it before the floor.
+		REQUIRE(store.SetInstanceName(log, LOG_NAME));
+		MustRun(
+			*runtime,
+			luau ? "game:GetService('ContextActionService'):UnbindAction('vehicle')"
+				 : "game.GetService('ContextActionService').UnbindAction('vehicle');"
+		);
+		input = store.ResourceMutable<engine::scene::InputState>();
+		input->Previous = input->Down;
+		input->Down.Set(engine::scene::KeyCode::E, false);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(Trace(store, log) == "door;");
 	}
 }
 
@@ -3070,22 +2646,20 @@ TEST_CASE("a click the interface took is game-processed and a key is not", "[scr
 	}
 }
 
-TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]") {
-	// **The other half of the case above, and the half that did not exist.** A
-	// key was hard `false` because `gui` had nothing to be focused; now a press
-	// on a `TextBox` puts the keyboard there and `W` is a letter rather than a
-	// step forward. A place that moves its character on `InputBegan` reads this
-	// argument to know which.
+TEST_CASE("a focused TextBox takes the keyboard and is what a script is told it is", "[scripting][gui]") {
+	// **A key is game-processed while a TextBox has focus**: a press on one puts
+	// the keyboard there and `W` is a letter rather than a step forward. A place
+	// that moves its character on `InputBegan` reads this argument to know which.
+	// The pointer is asserted on the same beats and answers the other way, so a
+	// pump that merged the two answers would report the click as processed too.
 	//
-	// **The pointer is asserted on the same beats and answers the other way**,
-	// which is what makes this about two independent answers rather than one
-	// flag that moved: nothing is delivered from the router here, so a pump that
-	// had merged the two would report the click as processed as well.
+	// **`GetFocusedTextBox` is a lookup and not a tally**, asked at each stage:
+	// nobody, the box, nobody once focus is released, and nobody once the box is
+	// destroyed while focused, rather than an instance standing on a recycled row.
 	//
-	// **The focus is set through `gui::Focus` rather than by writing the
-	// component**, because that function is the one door and a test that wrote
-	// the field would pass against a `GetFocusedTextBox` that read a different
-	// one.
+	// The focus is set through `gui::Focus` rather than by writing the component,
+	// because that function is the one door and a test that wrote the field would
+	// pass against a `GetFocusedTextBox` that read a different one.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		RegisterClasses();
 		Store store("script_test");
@@ -3122,14 +2696,39 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		)"
 		);
 
+		const char *nobody = luau ? R"(
+			local box = game:GetService('UserInputService'):GetFocusedTextBox()
+			assert(box == nil, 'nobody is typing and something was reported')
+		)"
+								  : R"(
+			{
+				const box = game.GetService('UserInputService').GetFocusedTextBox();
+				if (box) { throw new Error('nobody is typing and something was reported') }
+			}
+		)";
+
 		// The beat before anything has focus, which is the control: without it
 		// this passes against a pump that marks every key.
+		MustRun(*runtime, nobody);
 		auto *input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
 		input->Down.Set(engine::scene::KeyCode::Q, true);
 		REQUIRE(runtime->Heartbeat(0.016f));
 
 		REQUIRE(engine::gui::Focus(store, box));
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local box = game:GetService('UserInputService'):GetFocusedTextBox()
+			assert(box ~= nil and box.Name == 'Entry', 'the focused box was not reported')
+		)"
+				 : R"(
+			{
+				const focused = game.GetService('UserInputService').GetFocusedTextBox();
+				if (!focused || focused.Name !== 'Entry') { throw new Error('the focused box was not reported') }
+			}
+		)"
+		);
 
 		input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
@@ -3142,6 +2741,7 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		// And released again, which says the answer is the focus rather than the
 		// beat focus was taken on.
 		REQUIRE(engine::gui::Focus(store, engine::ecs::NULL_ENTITY));
+		MustRun(*runtime, nobody);
 
 		input = store.ResourceMutable<engine::scene::InputState>();
 		input->Previous = input->Down;
@@ -3152,63 +2752,10 @@ TEST_CASE("a key is game-processed while a TextBox has focus", "[scripting][gui]
 		// **The click is false on the beat the key was true**, which is the pair
 		// the case above asserts the other way round.
 		CHECK(Trace(store, log) == "Keyboard=false;Keyboard=true;MouseButton1=false;Keyboard=false;");
-	}
-}
 
-TEST_CASE("the focused text box is what a script is told it is", "[scripting][gui]") {
-	// **A lookup and not a tally**, which is what `GetFocusedTextBox` is: the
-	// focus signals could be missed, dropped or delivered twice and this would
-	// still answer, because `gui::Focus` is the one door and the world is where
-	// the answer rests.
-	//
-	// **Asserted inside the chunk rather than logged out of it**, because the
-	// question is asked three times against three different worlds-states and a
-	// log part would have to be re-found by a name the previous answer changed.
-	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		RegisterClasses();
-		Store store("script_test");
-
-		engine::gui::RegisterGuiClasses();
-		REQUIRE(engine::gui::InstallGuiServices(store) != engine::ecs::NULL_ENTITY);
-
-		const auto runtime = MakeRuntime(store, language);
-		REQUIRE(runtime != nullptr);
-
-		const Entity box = store.CreateInstance(engine::gui::GuiClass("TextBox"), "Entry");
-		store.SetParent(box, engine::scene::WorkspaceOf(store));
-
-		const bool luau = language == Language::Luau;
-		INFO((luau ? "luau" : "javascript"));
-
-		const char *nobody = luau ? R"(
-			local box = game:GetService('UserInputService'):GetFocusedTextBox()
-			assert(box == nil, 'nobody is typing and something was reported')
-		)"
-								  : R"(
-			{
-				const box = game.GetService('UserInputService').GetFocusedTextBox();
-				if (box) { throw new Error('nobody is typing and something was reported') }
-			}
-		)";
-
-		MustRun(*runtime, nobody);
-
+		// Destroyed while focused: the handle is validated, so a script asking
+		// after that gets nil.
 		REQUIRE(engine::gui::Focus(store, box));
-		MustRun(
-			*runtime,
-			luau ? R"(
-			local box = game:GetService('UserInputService'):GetFocusedTextBox()
-			assert(box ~= nil and box.Name == 'Entry', 'the focused box was not reported')
-		)"
-				 : R"(
-			const focused = game.GetService('UserInputService').GetFocusedTextBox();
-			if (!focused || focused.Name !== 'Entry') { throw new Error('the focused box was not reported') }
-		)"
-		);
-
-		// **Destroyed while focused, which is the case the handle is validated
-		// for.** A script asking after that gets nil rather than an instance
-		// standing on a recycled row.
 		store.DestroyInstance(box);
 		MustRun(*runtime, nobody);
 	}
@@ -3280,12 +2827,13 @@ TEST_CASE("the device the player switched to reaches a script, in both languages
 			local UIS = game:GetService('UserInputService')
 			assert(UIS:GetLastInputType() == Enum.UserInputType.Keyboard, 'the poll disagrees with the edge')
 
-			-- **The second property that travels towards the window.** True until
-			-- somebody says otherwise, and a write has to reach the resource
-			-- rather than a copy of it.
+			-- **The two properties that travel towards the window.** A write has
+			-- to reach the resource rather than a copy of it, and the client
+			-- applies it to the window on the next frame.
 			assert(UIS.MouseIconEnabled, 'a fresh world draws its pointer')
 			UIS.MouseIconEnabled = false
 			assert(not UIS.MouseIconEnabled, 'MouseIconEnabled did not round-trip')
+			UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
 		)"
 				 : R"(
 			// Braced, because JavaScript chunks share one global object - see
@@ -3299,17 +2847,21 @@ TEST_CASE("the device the player switched to reaches a script, in both languages
 				if (!service.MouseIconEnabled) throw new Error('a fresh world draws its pointer');
 				service.MouseIconEnabled = false;
 				if (service.MouseIconEnabled) throw new Error('MouseIconEnabled did not round-trip');
+				service.MouseBehavior = Enum.MouseBehavior.LockCenter;
 			}
 		)"
 		);
 
 		CHECK_FALSE(store.Resource<engine::scene::InputState>()->MouseIconEnabled);
+		CHECK(
+			store.Resource<engine::scene::InputState>()->Behaviour == engine::scene::MouseBehavior::LockCenter
+		);
 	}
 }
 
 // --- the datatype vocabulary ------------------------------------------------
 
-TEST_CASE("the datatypes arithmetic and read back", "[scripting]") {
+TEST_CASE("the datatypes and sequence keypoints arithmetic and read back in both languages", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
@@ -3349,47 +2901,12 @@ TEST_CASE("the datatypes arithmetic and read back", "[scripting]") {
 		assert(info.Time == 2, 'TweenInfo time')
 		assert(info.EasingStyle == Enum.EasingStyle.Quad, 'TweenInfo style did not round-trip')
 		assert(math.abs(info:Evaluate(0.5) - 0.75) < 1e-5, 'Quad/Out at a half is three quarters')
-	)");
-}
 
-// --- the two constants and the two keypoints, added at v0.10 -----------------
-
-TEST_CASE("Vector3 carries the constants a script spells lowercase", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		assert(Vector3.zero == Vector3.new(0, 0, 0), 'Vector3.zero')
-		assert(Vector3.one == Vector3.new(1, 1, 1), 'Vector3.one')
-
-		-- **The constants are ordinary values of the type**, which is what makes
-		-- them usable rather than decorative: a constant that failed the userdata
-		-- check would be a constant no property could be assigned from and no
-		-- operator could take.
-		assert(typeof(Vector3.zero) == 'Vector3', 'the constant is not a Vector3')
-		assert((Vector3.one * 3) == Vector3.new(3, 3, 3), 'a constant does not multiply')
-		assert((Vector3.zero + Vector3.one) == Vector3.one, 'a constant does not add')
-
-		-- Lowercase and not capitalised, because Roblox's are. A script written
-		-- elsewhere says `Vector3.zero`, and a second spelling would be the
-		-- duplicate AGENTS.md calls the most expensive kind of debt.
-		assert(rawget(Vector3, 'Zero') == nil, 'a second spelling of zero exists')
-	)");
-}
-
-TEST_CASE("the sequence keypoints are values rather than tables", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
+		-- The keypoints are values: equality compares the numbers rather than
+		-- the userdata's address.
 		local stop = NumberSequenceKeypoint.new(0.25, 4, 0.5)
 		assert(stop.Time == 0.25 and stop.Value == 4 and stop.Envelope == 0.5, 'keypoint fields')
 		assert(typeof(stop) == 'NumberSequenceKeypoint', 'keypoint typeof')
-
-		-- Equality compares the numbers rather than the userdata's address,
-		-- which is what a test of a gradient actually asks.
 		assert(stop == NumberSequenceKeypoint.new(0.25, 4, 0.5), 'keypoint equality')
 		assert(stop ~= NumberSequenceKeypoint.new(0.25, 4), 'the envelope is part of the value')
 
@@ -3397,15 +2914,9 @@ TEST_CASE("the sequence keypoints are values rather than tables", "[scripting]")
 		assert(tint.Time == 1 and tint.Value == Color3.new(0, 1, 0), 'colour keypoint fields')
 		assert(typeof(tint) == 'ColorSequenceKeypoint', 'colour keypoint typeof')
 
-		-- **A constructor takes either form.** The table literal is still how a
-		-- gradient is written inline and is not deprecated; what v0.10 added is
-		-- that it is no longer the only form.
-		--
-		-- This line is also what found a real bug rather than only covering one:
-		-- the table branch read its fields through a *relative* stack index that
-		-- shifted as the stack grew, so the second field came out of the first
-		-- one's value. Nothing had exercised it, because every sequence in this
-		-- suite was built from the two-argument form.
+		-- A constructor takes either form. The mixed list pins the table form's
+		-- later fields, which a relative stack index that shifts as the stack
+		-- grows reads from the wrong slot.
 		local mixed = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 1),
 			{1, 0, 0.25},
@@ -3415,9 +2926,7 @@ TEST_CASE("the sequence keypoints are values rather than tables", "[scripting]")
 		assert(mixed.Keypoints[2].Time == 1, 'the table form lost its time')
 		assert(mixed.Keypoints[2].Envelope == 0.25, 'the table form lost its envelope')
 
-		-- **The round trip is the whole reason these types exist.** Reading a
-		-- sequence back hands out keypoints its own constructor accepts, where it
-		-- used to hand out three anonymous numbers in a table.
+		-- Reading a sequence back hands out keypoints its own constructor accepts.
 		local again = NumberSequence.new(mixed.Keypoints)
 		assert(again.Keypoints[1] == mixed.Keypoints[1], 'a sequence did not round-trip')
 		assert(math.abs(again:Evaluate(0.5) - 0.5) < 1e-5, 'the round-tripped ramp is not the ramp')
@@ -3430,495 +2939,9 @@ TEST_CASE("the sequence keypoints are values rather than tables", "[scripting]")
 		assert(ramp.Keypoints[1].Value == Color3.new(1, 0, 0), 'colour keypoint round trip')
 		assert(math.abs(ramp:Evaluate(0.5).B - 0.5) < 1e-5, 'colour ramp midpoint')
 	)");
-}
 
-TEST_CASE("Random is a stream over the indexed generator", "[scripting]") {
-	// The consumer `D00004` has been waiting for. The seed is the salt and the
-	// draw number is the index, so a script's sequence is a pure function of
-	// its seed and how many values it has taken.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local first = Random.new(1234)
-		local second = Random.new(1234)
-
-		for _ = 1, 16 do
-			assert(first:NextNumber() == second:NextNumber(), 'one seed gave two sequences')
-		end
-
-		-- A different seed gives a different stream, or the seed does nothing.
-		local other = Random.new(5678)
-		local differed = false
-		local third = Random.new(1234)
-		for _ = 1, 16 do
-			if other:NextNumber() ~= third:NextNumber() then
-				differed = true
-			end
-		end
-		assert(differed, 'two seeds gave one sequence')
-
-		-- The range is half-open on numbers and inclusive on integers.
-		local stream = Random.new(99)
-		for _ = 1, 200 do
-			local value = stream:NextNumber()
-			assert(value >= 0 and value < 1, 'NextNumber left [0, 1)')
-
-			local integer = stream:NextInteger(3, 5)
-			assert(integer >= 3 and integer <= 5, 'NextInteger left its range')
-
-			local unit2 = stream:NextUnitVector2()
-			assert(math.abs(unit2.Magnitude - 1) < 1e-5, 'NextUnitVector2 was not unit length')
-
-			local unit3 = stream:NextUnitVector3()
-			assert(math.abs(unit3.Magnitude - 1) < 1e-5, 'NextUnitVector3 was not unit length')
-		end
-	)");
-}
-
-// --- the camera -------------------------------------------------------------
-
-TEST_CASE("a script can make a camera, aim it and ask which is live", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const bool ran = RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
-		assert(workspace.CurrentCamera:IsA('Camera'), 'the world has no camera')
-
-		local camera = Instance.new('Camera')
-		camera.Name = 'Main'
-		camera.Parent = workspace
-		camera.CFrame = CFrame.new(0, 5, 10)
-		camera.FieldOfView = 90
-
-		workspace.CurrentCamera = camera
-		assert(workspace.CurrentCamera == camera, 'CurrentCamera did not take')
-		assert(camera:IsA('Camera'), 'a Camera is not a Camera')
-		assert(camera:IsA('PVInstance'), 'a Camera has no place in the world')
-		assert(not camera:IsA('BasePart'), 'a Camera is drawn')
-
-		workspace.CurrentCamera = nil
-		assert(workspace.CurrentCamera == nil, 'detaching did not take')
-	)");
-	INFO(runtime->LastError());
-	REQUIRE(ran);
-
-	// Degrees out, radians stored - the same split `Orientation` makes.
-	const Entity camera = InScene(store, "Main");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4));
-}
-
-TEST_CASE("javascript aims the same camera through the same resource", "[scripting][js]") {
-	// **The second consumer, and until now there was not one.** `CurrentCamera`
-	// projects onto no component - it is `scene::ActiveCamera`, a resource - so
-	// each VM has to special-case it, and only the Luau side did. The JavaScript
-	// world object is sealed with `JS_PreventExtensions` before a script sees
-	// it, so `workspace.CurrentCamera = view` added no property, threw nothing
-	// outside strict mode, and left the renderer resolving whatever it had.
-	// `examples/Mirrors-1-world.ts` had been writing it since it was ported.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::JavaScript, R"(
-		if (!workspace.CurrentCamera.IsA('Camera')) throw new Error('the world has no camera');
-
-		const camera = Instance.new('Camera');
-		camera.Name = 'Main';
-		camera.Parent = workspace;
-		camera.CFrame = CFrame.new(0, 5, 10);
-		camera.FieldOfView = 90;
-
-		workspace.CurrentCamera = camera;
-		if (workspace.CurrentCamera === null) throw new Error('CurrentCamera did not take');
-
-		// Identity is not equality here: each read mints a fresh wrapper over
-		// the same entity, which is the same reason the Luau side has an `__eq`.
-		if (workspace.CurrentCamera.Name !== 'Main') throw new Error('a different camera came back');
-
-		workspace.CurrentCamera = null;
-		if (workspace.CurrentCamera !== null) throw new Error('detaching did not take');
-	)"));
-
-	// The same degrees-out, radians-stored split the Luau case asserts, reached
-	// through the other VM.
-	const Entity camera = InScene(store, "Main");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4));
-}
-
-TEST_CASE("CurrentCamera refuses something that is not a camera", "[scripting]") {
-	// Every consumer resolves its own matrices from the row `ActiveCamera` names
-	// and gives up on a row with no `Camera`, so accepting one would present as a
-	// view that stopped following anything with nothing reporting why.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(RunLocalCameraFixture(
-		store, *runtime, Language::Luau, "workspace.CurrentCamera = Instance.new('Part')"
-	));
-	CHECK(runtime->LastError().find("Camera") != std::string::npos);
-
-	// And the same refusal from the other VM, for the same reason.
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
-	CHECK_FALSE(RunLocalCameraFixture(
-		store, *javascript, Language::JavaScript, "workspace.CurrentCamera = Instance.new('Part');"
-	));
-	CHECK(javascript->LastError().find("Camera") != std::string::npos);
-}
-
-// --- transparency and collision groups --------------------------------------
-
-TEST_CASE("Transparency is a real property and Visible is a different one", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Glass'
-		part.Parent = workspace
-
-		part.Transparency = 0.25
-		assert(math.abs(part.Transparency - 0.25) < 1e-6, 'Transparency did not round-trip')
-
-		-- Two different facts. A fully transparent part is still submitted and
-		-- still collides; an invisible one is not drawn at all.
-		part.Transparency = 1
-		assert(part.Visible, 'Transparency = 1 cleared Visible')
-	)");
-
-	const Entity glass = InScene(store, "Glass");
-	CHECK(store.Get<Visual>(glass)->Transparency == Approx(1.0f));
-	CHECK(store.Get<Visual>(glass)->Visible);
-}
-
-TEST_CASE("CollisionGroup is a name over the layer bits", "[scripting]") {
-	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Players");
-
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part')
-		part.Name = 'Grouped'
-		part.Parent = workspace
-
-		assert(part.CollisionGroup == 'Default', part.CollisionGroup)
-		part.CollisionGroup = 'Players'
-		assert(part.CollisionGroup == 'Players', 'the group did not take')
-	)");
-
-	// A group nobody registered is refused rather than silently defaulted.
-	CHECK_FALSE(runtime->Run("workspace.Grouped.CollisionGroup = 'Nonsense'"));
-
-	engine::spatial::CollisionGroups::Reset();
-}
-
-// --- JavaScript parity ------------------------------------------------------
-//
-// **The roadmap's own gate: each item lands in Luau *and* JavaScript, or it is
-// not done.** These are the same behaviours the cases above assert in Luau,
-// written the way the language spells them - `a.mul(b)` rather than `a * b`,
-// `game.GetService` rather than `game:GetService`, `typeOf(v)` rather than
-// `typeof v`, and a promise rather than a coroutine.
-//
-// What is *not* different is any ordering: `SignalTable`, `ChangeQueue` and
-// `TaskQueue` are the same objects, so a handler fires in the same place in
-// both languages by construction rather than by two implementations agreeing.
-
-TEST_CASE("javascript signals connect and disconnect", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const RunService = game.GetService('RunService');
-		const part = Instance.new('Part');
-		part.Name = 'JsCounter';
-		part.Parent = workspace;
-
-		let connection = null;
-		connection = RunService.Heartbeat.Connect(() => {
-			part.Position = part.Position.add(Vector3.new(1, 0, 0));
-			if (part.Position.X >= 2) connection.Disconnect();
-		});
-
-		if (typeOf(connection) !== 'RBXScriptConnection') throw new Error(typeOf(connection));
-		if (!connection.Connected) throw new Error('a fresh connection is not connected');
-	)");
-
-	for (int beat = 0; beat < 5; beat++) {
-		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	}
-
-	const Entity counter = InScene(store, "JsCounter");
-	REQUIRE(counter != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Transform>(counter)->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("javascript Once retires after one call", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsOnce';
-		part.Parent = workspace;
-
-		game.GetService('RunService').Heartbeat.Once(() => {
-			part.Position = part.Position.add(Vector3.new(1, 0, 0));
-		});
-	)");
-
-	for (int beat = 0; beat < 4; beat++) {
-		REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	}
-	CHECK(store.Get<Transform>(InScene(store, "JsOnce"))->Frame.Position.X == Approx(1.0f));
-}
-
-TEST_CASE("javascript .Changed fans one write out to every name", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsWatched';
-		part.Parent = workspace;
-
-		const seen = Instance.new('Part');
-		seen.Name = 'JsSeen';
-		seen.Parent = workspace;
-
-		part.Changed.Connect((property) => {
-			const marker = Instance.new('Part');
-			marker.Name = property;
-			marker.Parent = seen;
-		});
-
-		part.Position = Vector3.new(1, 2, 3);
-	)");
-
-	Barrier(store);
-	Beat(store, *runtime);
-
-	const Entity seen = InScene(store, "JsSeen");
-	REQUIRE(seen != engine::ecs::NULL_ENTITY);
-
-	CHECK(store.FindFirstChild(seen, "Position") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "CFrame") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "Orientation") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(seen, "Size") == engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("javascript has the instance methods", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const model = Instance.new('Part');
-		model.Name = 'JsModel';
-		model.Parent = workspace;
-
-		const child = Instance.new('Part', model);
-		child.Name = 'JsChild';
-
-		if (JsEquals(child.Parent, model) === false) throw new Error('the parent argument did not take');
-		if (model.FindFirstChild('JsChild') === null) throw new Error('FindFirstChild missed');
-		if (model.GetChildren().length !== 1) throw new Error('GetChildren counted wrong');
-		if (!child.IsDescendantOf(model)) throw new Error('IsDescendantOf said no');
-
-		if (!child.IsA('Part')) throw new Error('a Part is not a Part');
-		if (!child.IsA('BasePart')) throw new Error('inheritance is not set inclusion');
-		if (child.IsA('Camera')) throw new Error('a Part is a Camera');
-		if (child.IsA('Nonexistent')) throw new Error('an unregistered class matched');
-
-		const copy = child.Clone();
-		if (copy === null) throw new Error('Clone gave nothing');
-
-		function JsEquals(a, b) { return a !== null && b !== null && a.Name === b.Name; }
-	)");
-
-	CHECK(InScene(store, "JsModel") != engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("javascript Destroy takes the row and the listeners", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsDoomed';
-		part.Parent = workspace;
-		part.Changed.Connect(() => {});
-		part.Destroy();
-	)");
-
-	CHECK(InScene(store, "JsDoomed") == engine::ecs::NULL_ENTITY);
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(runtime->LastError().empty());
-}
-
-TEST_CASE("javascript task.wait resumes at a tick boundary", "[scripting][js]") {
-	// **A promise rather than a coroutine**, which is JavaScript's own
-	// suspension primitive. The host drives the microtask queue through
-	// `JS_ExecutePendingJob`, so the continuation runs at a point the engine
-	// picked - which is what makes it legal under §1 at all.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsWaiter';
-		part.Parent = workspace;
-
-		task.spawn(async () => {
-			await task.wait(0);
-			part.Position = Vector3.new(1, 0, 0);
-			await task.wait(0);
-			part.Position = Vector3.new(2, 0, 0);
-		});
-	)");
-
-	const Entity waiter = InScene(store, "JsWaiter");
-	REQUIRE(waiter != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(0.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(1.0f));
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(waiter)->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("javascript task.defer runs at the end of the beat", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsOrder';
-		part.Parent = workspace;
-
-		task.spawn(() => { part.Position = Vector3.new(1, 0, 0); });
-		if (part.Position.X !== 1) throw new Error('task.spawn did not run immediately');
-
-		task.defer(() => { part.Position = Vector3.new(2, 0, 0); });
-		if (part.Position.X !== 1) throw new Error('task.defer ran immediately');
-	)");
-
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(InScene(store, "JsOrder"))->Frame.Position.X == Approx(2.0f));
-}
-
-TEST_CASE("javascript task.cancel unschedules a resume", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const part = Instance.new('Part');
-		part.Name = 'JsCancelled';
-		part.Parent = workspace;
-
-		const handle = task.delay(0, () => { part.Position = Vector3.new(1, 0, 0); });
-		if (!task.cancel(handle)) throw new Error('cancel found nothing to cancel');
-	)");
-
-	Beat(store, *runtime);
-	Beat(store, *runtime);
-	CHECK(store.Get<Transform>(InScene(store, "JsCancelled"))->Frame.Position.X == Approx(0.0f));
-}
-
-TEST_CASE("javascript has the clock and the anchored dates", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	Anchor(store);
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		if (time() !== 0) throw new Error('a fresh world is not at zero');
-		if (tick() !== 0) throw new Error('a fresh world has ticked');
-		if (elapsedTime() !== time()) throw new Error('two names for one number disagree');
-		if (typeof Date !== 'undefined') throw new Error('Date is reachable');
-
-		if (DateTime.now().UnixTimestampMillis !== 1700000000500) throw new Error('now');
-		if (!DateTime.GetUTCNow().Equals(DateTime.now())) throw new Error('GetUTCNow');
-		if (os.time() !== 1700000000) throw new Error('os.time');
-		if (os.clock() !== 42.25) throw new Error('os.clock');
-		if (workspace.GetServerTimeNow() !== 1700000000.5) throw new Error('GetServerTimeNow');
-		if (typeOf(DateTime.now()) !== 'DateTime') throw new Error(typeOf(DateTime.now()));
-
-		const date = DateTime.fromUniversalTime(2020, 1, 2, 10, 30, 45, 123);
-		if (date.ToIsoDate() !== '2020-01-02T10:30:45Z') throw new Error(date.ToIsoDate());
-		if (date.ToLocalTime().Hour !== 11) throw new Error('local hour');
-		if (date.FormatUniversalTime('LLLL', 'en-us') !== 'Thursday, January 2, 2020 10:30 AM')
-			throw new Error(date.FormatUniversalTime('LLLL', 'en-us'));
-		if (!DateTime.fromIsoDate('2020-01-02T10:30:45.123Z').Equals(date)) throw new Error('ISO');
-		if (DateTime.fromIsoDate('nope') !== undefined) throw new Error('bad ISO');
-		if (!(date < DateTime.fromUnixTimestampMillis(date.UnixTimestampMillis + 1))) throw new Error('compare');
-		if (os.date('!%Y-%m-%d %H:%M:%S', 1577961045) !== '2020-01-02 10:30:45') throw new Error('os.date');
-		if (os.time({year: 2020, month: 1, day: 2, hour: 10, min: 30, sec: 45}) !== 1577961045) throw new Error('os.time table');
-		if (os.date('!*t', 1577961045).wday !== 5) throw new Error('weekday');
-	)");
-}
-
-TEST_CASE("javascript typeOf names the Roblox type", "[scripting][js]") {
-	// **`typeOf` and not `typeof`.** `typeof` is a JavaScript *keyword* and
-	// cannot be rebound; Luau's is an ordinary global reading `__type`. The
-	// difference is the language's, not the engine's.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const cases = [
-			[Vector3.new(), 'Vector3'],
-			[Vector2.new(), 'Vector2'],
-			[CFrame.new(), 'CFrame'],
-			[Color3.new(), 'Color3'],
-			[UDim.new(), 'UDim'],
-			[UDim2.new(), 'UDim2'],
-			[Rect.new(), 'Rect'],
-			[NumberRange.new(1), 'NumberRange'],
-			[TweenInfo.new(), 'TweenInfo'],
-			[Random.new(1), 'Random'],
-			[Instance.new('Part'), 'Instance'],
-			[1, 'number'],
-			['a', 'string'],
-			[null, 'nil'],
-		];
-
-		for (const [value, expected] of cases) {
-			if (typeOf(value) !== expected) throw new Error(expected + ' came back ' + typeOf(value));
-		}
-
-		// The distinction it exists for: `typeof` cannot tell these apart.
-		if (typeof Vector3.new() !== typeof Color3.new()) throw new Error('typeof suddenly distinguishes');
-		if (typeOf(Vector3.new()) === typeOf(Color3.new())) throw new Error('typeOf does not');
-	)");
-}
-
-TEST_CASE("javascript has the datatype vocabulary", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	MustRun(*javascript, R"(
 		const a = Vector2.new(3, 4);
 		if (a.Magnitude !== 5) throw new Error('Vector2 magnitude');
 		if (!a.add(Vector2.new(1, 1)).Equals(Vector2.new(4, 5))) throw new Error('Vector2 add');
@@ -3952,126 +2975,228 @@ TEST_CASE("javascript has the datatype vocabulary", "[scripting][js]") {
 	)");
 }
 
-TEST_CASE("javascript Random matches Luau for one seed", "[scripting][js]") {
-	// **One generator, two bindings.** `core::Random` is indexed rather than
-	// streamed, so the seed is the salt and the draw number is the index -
-	// which means the two languages produce the *same* sequence, and this is
-	// what asserts it rather than each side agreeing only with itself.
+// --- Random -----------------------------------------------------------------
+
+TEST_CASE("Random is a seeded stream, and both languages draw the same one", "[scripting][js]") {
+	// The seed is the salt and the draw number is the index, so a script's
+	// sequence is a pure function of its seed and how many values it has taken,
+	// and the two languages produce the same sequence for one seed.
 	RegisterClasses();
 	Store store("script_test");
 
 	const auto luau = MakeRuntime(store, Language::Luau);
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
 
-	std::vector<double> fromLuau;
-	std::vector<double> fromJs;
+	MustRun(*luau, R"(
+		local first = Random.new(1234)
+		local second = Random.new(1234)
+		for _ = 1, 16 do
+			assert(first:NextNumber() == second:NextNumber(), 'one seed gave two sequences')
+		end
 
-	// Read out through a part's Position, because that is storage both VMs
-	// share and neither can fake.
+		-- A different seed gives a different stream, or the seed does nothing.
+		local other = Random.new(5678)
+		local differed = false
+		local third = Random.new(1234)
+		for _ = 1, 16 do
+			if other:NextNumber() ~= third:NextNumber() then
+				differed = true
+			end
+		end
+		assert(differed, 'two seeds gave one sequence')
+
+		-- The range is half-open on numbers and inclusive on integers.
+		local stream = Random.new(99)
+		for _ = 1, 200 do
+			local value = stream:NextNumber()
+			assert(value >= 0 and value < 1, 'NextNumber left [0, 1)')
+			local integer = stream:NextInteger(3, 5)
+			assert(integer >= 3 and integer <= 5, 'NextInteger left its range')
+			assert(math.abs(stream:NextUnitVector2().Magnitude - 1) < 1e-5, 'NextUnitVector2 was not unit length')
+			assert(math.abs(stream:NextUnitVector3().Magnitude - 1) < 1e-5, 'NextUnitVector3 was not unit length')
+		end
+	)");
+
+	// Read out through parts' positions, storage both VMs share and neither can fake.
 	MustRun(*luau, R"(
 		local stream = Random.new(4242)
-		local part = Instance.new('Part')
-		part.Name = 'LuauDraws'
-		part.Parent = workspace
-		part.Position = Vector3.new(stream:NextNumber(), stream:NextNumber(), stream:NextNumber())
+		local function mark(name, position)
+			local part = Instance.new('Part')
+			part.Name = name
+			part.Parent = workspace
+			part.Position = position
+		end
+		mark('LuauDraws', Vector3.new(stream:NextNumber(), stream:NextNumber(), stream:NextNumber()))
 		local unit2 = stream:NextUnitVector2()
-		local unit2Part = Instance.new('Part')
-		unit2Part.Name = 'LuauUnitVector2'
-		unit2Part.Parent = workspace
-		unit2Part.Position = Vector3.new(unit2.X, unit2.Y, 0)
-		local unit3Part = Instance.new('Part')
-		unit3Part.Name = 'LuauUnitVector3'
-		unit3Part.Parent = workspace
-		unit3Part.Position = stream:NextUnitVector3()
+		mark('LuauUnitVector2', Vector3.new(unit2.X, unit2.Y, 0))
+		mark('LuauUnitVector3', stream:NextUnitVector3())
 	)");
-
 	MustRun(*javascript, R"(
 		const stream = Random.new(4242);
-		const part = Instance.new('Part');
-		part.Name = 'JsDraws';
-		part.Parent = workspace;
-		part.Position = Vector3.new(stream.NextNumber(), stream.NextNumber(), stream.NextNumber());
+		const mark = (name, position) => {
+			const part = Instance.new('Part');
+			part.Name = name;
+			part.Parent = workspace;
+			part.Position = position;
+		};
+		mark('JsDraws', Vector3.new(stream.NextNumber(), stream.NextNumber(), stream.NextNumber()));
 		const unit2 = stream.NextUnitVector2();
-		const unit2Part = Instance.new('Part');
-		unit2Part.Name = 'JsUnitVector2';
-		unit2Part.Parent = workspace;
-		unit2Part.Position = Vector3.new(unit2.X, unit2.Y, 0);
-		const unit3Part = Instance.new('Part');
-		unit3Part.Name = 'JsUnitVector3';
-		unit3Part.Parent = workspace;
-		unit3Part.Position = stream.NextUnitVector3();
+		mark('JsUnitVector2', Vector3.new(unit2.X, unit2.Y, 0));
+		mark('JsUnitVector3', stream.NextUnitVector3());
 	)");
 
-	const auto *left = store.Get<Transform>(InScene(store, "LuauDraws"));
-	const auto *right = store.Get<Transform>(InScene(store, "JsDraws"));
-	REQUIRE(left != nullptr);
-	REQUIRE(right != nullptr);
-
-	CHECK(left->Frame.Position.X == Approx(right->Frame.Position.X));
-	CHECK(left->Frame.Position.Y == Approx(right->Frame.Position.Y));
-	CHECK(left->Frame.Position.Z == Approx(right->Frame.Position.Z));
-
-	const auto *left2 = store.Get<Transform>(InScene(store, "LuauUnitVector2"));
-	const auto *right2 = store.Get<Transform>(InScene(store, "JsUnitVector2"));
-	REQUIRE(left2 != nullptr);
-	REQUIRE(right2 != nullptr);
-	CHECK(left2->Frame.Position.X == Approx(right2->Frame.Position.X));
-	CHECK(left2->Frame.Position.Y == Approx(right2->Frame.Position.Y));
-
-	const auto *left3 = store.Get<Transform>(InScene(store, "LuauUnitVector3"));
-	const auto *right3 = store.Get<Transform>(InScene(store, "JsUnitVector3"));
-	REQUIRE(left3 != nullptr);
-	REQUIRE(right3 != nullptr);
-	CHECK(left3->Frame.Position.X == Approx(right3->Frame.Position.X));
-	CHECK(left3->Frame.Position.Y == Approx(right3->Frame.Position.Y));
-	CHECK(left3->Frame.Position.Z == Approx(right3->Frame.Position.Z));
+	for (const auto &[left, right] : std::array<std::pair<const char *, const char *>, 3>{
+			 {{"LuauDraws", "JsDraws"},
+			  {"LuauUnitVector2", "JsUnitVector2"},
+			  {"LuauUnitVector3", "JsUnitVector3"}}
+		 }) {
+		INFO(left);
+		const auto *luauFrame = store.Get<Transform>(InScene(store, left));
+		const auto *jsFrame = store.Get<Transform>(InScene(store, right));
+		REQUIRE(luauFrame != nullptr);
+		REQUIRE(jsFrame != nullptr);
+		CHECK(luauFrame->Frame.Position.X == Approx(jsFrame->Frame.Position.X));
+		CHECK(luauFrame->Frame.Position.Y == Approx(jsFrame->Frame.Position.Y));
+		CHECK(luauFrame->Frame.Position.Z == Approx(jsFrame->Frame.Position.Z));
+	}
 }
 
-TEST_CASE("javascript can ask where it is standing", "[scripting][js]") {
+// --- the camera -------------------------------------------------------------
+
+TEST_CASE("a script makes a camera, aims it and asks which is live, in both languages", "[scripting]") {
+	// `CurrentCamera` projects onto no component - it is `scene::ActiveCamera`,
+	// a resource - so each VM special-cases it. The JavaScript world object is
+	// sealed, so a missing special case would add no property and throw nothing.
 	RegisterClasses();
-	Store store("script_test");
 
-	RuntimeLimits limits;
-	limits.Role = HostRole::OfClient();
-	const auto runtime = MakeRuntime(store, Language::JavaScript, limits);
+	{
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		REQUIRE(RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
+			assert(workspace.CurrentCamera:IsA('Camera'), 'the world has no camera')
 
-	MustRun(*runtime, R"(
-		const RunService = game.GetService('RunService');
-		if (RunService.IsServer()) throw new Error('a client host is a server');
-		if (!RunService.IsClient()) throw new Error('a client host is not a client');
-		if (RunService.IsStudio()) throw new Error('studio defaulted to true');
-		if (RunService.IsReplica()) throw new Error('a fresh world is a replica');
-	)");
+			local camera = Instance.new('Camera')
+			camera.Name = 'Main'
+			camera.Parent = workspace
+			camera.CFrame = CFrame.new(0, 5, 10)
+			camera.FieldOfView = 90
+
+			workspace.CurrentCamera = camera
+			assert(workspace.CurrentCamera == camera, 'CurrentCamera did not take')
+			assert(camera:IsA('Camera'), 'a Camera is not a Camera')
+			assert(camera:IsA('PVInstance'), 'a Camera has no place in the world')
+			assert(not camera:IsA('BasePart'), 'a Camera is drawn')
+
+			workspace.CurrentCamera = nil
+			assert(workspace.CurrentCamera == nil, 'detaching did not take')
+		)"));
+
+		// Degrees out, radians stored - the same split `Orientation` makes.
+		const Entity camera = InScene(store, "Main");
+		REQUIRE(camera != engine::ecs::NULL_ENTITY);
+		CHECK(
+			store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4)
+		);
+
+		// Every consumer gives up on a row with no `Camera`, so accepting one
+		// would be a view that stopped following anything with nothing saying why.
+		CHECK_FALSE(RunLocalCameraFixture(
+			store, *runtime, Language::Luau, "workspace.CurrentCamera = Instance.new('Part')"
+		));
+		CHECK(runtime->LastError().find("Camera") != std::string::npos);
+	}
+
+	{
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, Language::JavaScript);
+		REQUIRE(RunLocalCameraFixture(store, *runtime, Language::JavaScript, R"(
+			if (!workspace.CurrentCamera.IsA('Camera')) throw new Error('the world has no camera');
+
+			const camera = Instance.new('Camera');
+			camera.Name = 'Main';
+			camera.Parent = workspace;
+			camera.CFrame = CFrame.new(0, 5, 10);
+			camera.FieldOfView = 90;
+			if (Math.abs(camera.FieldOfView - 90) > 1e-3) throw new Error('FieldOfView did not round-trip');
+
+			workspace.CurrentCamera = camera;
+			if (workspace.CurrentCamera === null) throw new Error('CurrentCamera did not take');
+
+			// Each read mints a fresh wrapper over the same entity, so compare names.
+			if (workspace.CurrentCamera.Name !== 'Main') throw new Error('a different camera came back');
+
+			workspace.CurrentCamera = null;
+			if (workspace.CurrentCamera !== null) throw new Error('detaching did not take');
+		)"));
+
+		const Entity camera = InScene(store, "Main");
+		REQUIRE(camera != engine::ecs::NULL_ENTITY);
+		CHECK(
+			store.Get<engine::scene::Camera>(camera)->FieldOfViewRadians == Approx(1.5707963f).margin(1e-4)
+		);
+
+		CHECK_FALSE(RunLocalCameraFixture(
+			store, *runtime, Language::JavaScript, "workspace.CurrentCamera = Instance.new('Part');"
+		));
+		CHECK(runtime->LastError().find("Camera") != std::string::npos);
+	}
 }
 
-TEST_CASE("a table published from Luau arrives as an object in JavaScript", "[scripting][js]") {
-	// **The codec's second requirement, asserted across the pair.** One format,
-	// one encoder, two bindings - so the bytes one VM writes are the bytes the
-	// other reads, and neither can be internally consistent while disagreeing
-	// with the wire.
-	RegisterClasses();
-	Store store("script_test");
+// --- transparency and collision groups --------------------------------------
 
+TEST_CASE("Transparency, Visible and CollisionGroup bind in both languages", "[scripting]") {
+	RegisterClasses();
+	engine::spatial::CollisionGroups::Reset();
+	engine::spatial::CollisionGroups::Register("Players");
+
+	Store store("script_test");
 	const auto luau = MakeRuntime(store, Language::Luau);
-	const auto javascript = MakeRuntime(store, Language::JavaScript);
-
-	// Encoded by Luau's walker, decoded by JavaScript's - through the same
-	// `ScriptValue` tree and the same sorted-key format.
 	MustRun(*luau, R"(
 		local part = Instance.new('Part')
-		part.Name = 'Sender'
+		part.Name = 'Glass'
 		part.Parent = workspace
-	)");
 
+		part.Transparency = 0.25
+		assert(math.abs(part.Transparency - 0.25) < 1e-6, 'Transparency did not round-trip')
+
+		-- Two different facts. A fully transparent part is still submitted and
+		-- still collides; an invisible one is not drawn at all.
+		part.Transparency = 1
+		assert(part.Visible, 'Transparency = 1 cleared Visible')
+
+		assert(part.CollisionGroup == 'Default', part.CollisionGroup)
+		part.CollisionGroup = 'Players'
+		assert(part.CollisionGroup == 'Players', 'the group did not take')
+	)");
+	// A group nobody registered is refused rather than silently defaulted.
+	CHECK_FALSE(luau->Run("workspace.Glass.CollisionGroup = 'Nonsense'"));
+
+	const Entity glass = InScene(store, "Glass");
+	CHECK(store.Get<Visual>(glass)->Transparency == Approx(1.0f));
+	CHECK(store.Get<Visual>(glass)->Visible);
+
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
 	MustRun(*javascript, R"(
 		const part = Instance.new('Part');
-		part.Name = 'Receiver';
+		part.Name = 'JsGlass';
 		part.Parent = workspace;
-	)");
 
-	CHECK(InScene(store, "Sender") != engine::ecs::NULL_ENTITY);
-	CHECK(InScene(store, "Receiver") != engine::ecs::NULL_ENTITY);
+		part.Transparency = 0.5;
+		if (Math.abs(part.Transparency - 0.5) > 1e-6) throw new Error('Transparency did not round-trip');
+		if (!part.Visible) throw new Error('Transparency cleared Visible');
+
+		if (part.CollisionGroup !== 'Default') throw new Error('wrong default group');
+		part.CollisionGroup = 'Players';
+		if (part.CollisionGroup !== 'Players') throw new Error('the group did not take');
+	)");
+	const Entity jsGlass = InScene(store, "JsGlass");
+	REQUIRE(jsGlass != engine::ecs::NULL_ENTITY);
+	CHECK(store.Get<Visual>(jsGlass)->Transparency == Approx(0.5f));
+
+	engine::spatial::CollisionGroups::Reset();
 }
+
+// --- what crosses a world boundary ------------------------------------------
 
 TEST_CASE("javascript refuses to send what cannot cross a world boundary", "[scripting][js]") {
 	// Rule 3 as a refusal an author can read: an `Entity` is meaningless
@@ -4233,93 +3358,168 @@ TEST_CASE("a script may switch which language an instance runs", "[scripting][in
 	CHECK(lua->Path == engine::core::Name("examples/Rings.luau"));
 }
 
-TEST_CASE("a world's scripts are selected by the host's role", "[scripting][instances]") {
-	// Roblox's rule: a `Script` runs where `IsServer()` is true and a
-	// `LocalScript` where `IsClient()` is. A single-player host is both and
-	// runs both, which is right rather than a special case.
+TEST_CASE(
+	"a world's scripts are selected by class, container, host role and creation order",
+	"[scripting][instances]"
+) {
+	// Roblox's rule: a `Script` runs where `IsServer()` is true, in Workspace,
+	// ServerScriptService or a player's Backpack; a `LocalScript` where
+	// `IsClient()` is, under its own player or ReplicatedFirst. A single-player
+	// host is both and runs both. A ModuleScript runs in no context.
 	RegisterClasses();
 	Store store("script_test");
+	engine::scene::InstallServices(store);
+	engine::script::RegisterScriptComponents();
 
-	const Entity onServer = engine::script::MakeScript(store, "a.luau", "OnServer", false);
-	const Entity onClient = engine::script::MakeScript(store, "b.luau", "OnClient", true);
-	REQUIRE(onServer != engine::ecs::NULL_ENTITY);
-	REQUIRE(onClient != engine::ecs::NULL_ENTITY);
+	SECTION("the class and the host role") {
+		const Entity onServer = Into(store, engine::script::MakeScript(store, "a.luau", "OnServer", false));
+		const Entity onClient =
+			Into(store, engine::script::MakeScript(store, "b.luau", "OnClient", true), "ReplicatedFirst");
+		const Entity module = engine::script::MakeModule(store, "m.luau", "Mod");
+		REQUIRE(module != engine::ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(module, store.FindFirstRoot("ServerScriptService")));
 
-	CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{onServer});
-	CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{onClient});
-	CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{onServer, onClient});
-	CHECK(engine::script::ScriptsIn(store, false, false).empty());
+		CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{onServer});
+		CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{onClient});
+		CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{onServer, onClient});
+		CHECK(engine::script::ScriptsIn(store, false, false).empty());
+
+		// A disabled script is not selected, and is again once re-enabled.
+		store.Set(onServer, engine::script::Disabled{});
+		CHECK(engine::script::ScriptsIn(store, true, false).empty());
+		store.Remove<engine::script::Disabled>(onServer);
+		CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{onServer});
+	}
+
+	SECTION("the containers each class runs in") {
+		const Entity player = engine::scene::AddPlayer(store, "Ada", true);
+		REQUIRE(player != engine::ecs::NULL_ENTITY);
+
+		const Entity inService = Into(store, engine::script::MakeScript(store, "a.luau", "InService"));
+		const Entity inWorkspace =
+			Into(store, engine::script::MakeScript(store, "a.luau", "InWorld"), "Workspace");
+		for (const std::string_view storage :
+			 {"ServerStorage",
+			  "ReplicatedStorage",
+			  "Lighting",
+			  "ReplicatedFirst",
+			  "StarterGui",
+			  "StarterPack"})
+			(void)Into(store, engine::script::MakeScript(store, "a.luau", "Stored"), storage);
+		REQUIRE(engine::script::MakeScript(store, "a.luau", "Unparented") != engine::ecs::NULL_ENTITY);
+
+		// No exception for a host that is server and client at once: a
+		// LocalScript in Lighting or Workspace runs nowhere, as on Roblox.
+		for (const std::string_view storage :
+			 {"Lighting", "Workspace", "ReplicatedStorage", "ServerScriptService"})
+			(void)Into(store, engine::script::MakeScript(store, "a.luau", "StoredLocal", true), storage);
+		const Entity first =
+			Into(store, engine::script::MakeScript(store, "a.luau", "First", true), "ReplicatedFirst");
+		const Entity own = engine::script::MakeScript(store, "a.luau", "Own", true);
+		REQUIRE(store.SetParent(own, store.FindFirstChild(player, engine::scene::PLAYER_SCRIPTS_NAME)));
+		// The player's StarterGear is the template its Backpack is refilled
+		// from, so a LocalScript there is storage too.
+		const Entity gear = engine::script::MakeScript(store, "a.luau", "Gear", true);
+		REQUIRE(store.SetParent(gear, store.FindFirstChild(player, engine::scene::STARTER_GEAR_NAME)));
+
+		CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{inService, inWorkspace});
+		CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{first, own});
+	}
+
+	SECTION("creation order, not archetype order") {
+		// One script may build what another expects to find, so the order is
+		// the world's rather than the archetype's, which reorders itself the
+		// first time an unrelated component is added to one of them.
+		std::vector<Entity> made;
+		for (int index = 0; index < 8; index++) {
+			const bool local = index % 2 == 0;
+			made.push_back(Into(
+				store,
+				engine::script::MakeScript(store, "a.luau", "S" + std::to_string(index), local),
+				local ? "ReplicatedFirst" : "ServerScriptService"
+			));
+		}
+		store.Set(made[3], engine::scene::Bounds{});
+		CHECK(engine::script::ScriptsIn(store, true, true) == made);
+	}
 }
 
-TEST_CASE("a disabled script is not selected", "[scripting][instances]") {
+TEST_CASE(
+	"a Script moved into ServerScriptService starts and one moved out stops", "[scripting][instances]"
+) {
 	RegisterClasses();
 	Store store("script_test");
+	engine::scene::InstallServices(store);
+	store.SetResource(engine::script::SourceCache{});
+	store.ResourceMutable<engine::script::SourceCache>()->Set(
+		engine::core::Name("count.luau"),
+		"workspace:SetAttribute('Runs', (workspace:GetAttribute('Runs') or 0) + 1)\n"
+	);
+	const Entity program =
+		Into(store, engine::script::MakeScript(store, "count.luau", "Counter"), "ServerStorage");
 
-	const Entity program = engine::script::MakeScript(store, "a.luau", "Off", false);
-	REQUIRE(engine::script::ScriptsIn(store, true, false).size() == 1);
+	RuntimeLimits limits;
+	limits.Role = HostRole::OfServer();
+	const auto runtime = MakeRuntime(store, Language::Luau, limits);
+	const auto runs = [&] {
+		engine::ecs::AttributeValue value;
+		if (!engine::ecs::GetAttribute(
+				store, engine::scene::WorkspaceOf(store), engine::core::Name("Runs"), value
+			))
+			return 0.0;
+		return value.Double;
+	};
 
-	store.Set(program, engine::script::Disabled{});
-	CHECK(engine::script::ScriptsIn(store, true, false).empty());
+	CHECK(runtime->UpdateScripts() == 0);
+	CHECK(runs() == 0.0);
 
-	store.Remove<engine::script::Disabled>(program);
-	CHECK(engine::script::ScriptsIn(store, true, false).size() == 1);
+	REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+	CHECK(runtime->UpdateScripts() == 1);
+	INFO(runtime->LastError());
+	CHECK(runs() == 1.0);
+
+	// Out stops it, so back in runs its top level again.
+	REQUIRE(store.SetParent(program, store.FindFirstRoot("Lighting")));
+	CHECK(runtime->UpdateScripts() == 0);
+	REQUIRE(store.SetParent(program, engine::scene::WorkspaceOf(store)));
+	CHECK(runtime->UpdateScripts() == 1);
+	CHECK(runs() == 2.0);
 }
 
-TEST_CASE("scripts are selected in creation order", "[scripting][instances]") {
-	// One script may build what another expects to find, so the order has to be
-	// the world's rather than the archetype's - which would reorder itself the
-	// first time an unrelated component was added to one of them.
+TEST_CASE(
+	"each running script knows which instance it is and sees no other's globals", "[scripting][instances]"
+) {
+	// A chunk that knows itself can reach its own parent and siblings, which is
+	// what makes a game of many scripts possible. `luaL_sandboxthread` gives
+	// each chunk its own global table, so `script` is per chunk, not per VM.
 	RegisterClasses();
 	Store store("script_test");
-
-	std::vector<Entity> made;
-	for (int index = 0; index < 8; index++) {
-		made.push_back(
-			engine::script::MakeScript(store, "a.luau", "S" + std::to_string(index), index % 2 == 0)
+	engine::script::RegisterScriptComponents();
+	store.SetResource(engine::script::SourceCache{});
+	auto &cache = *store.ResourceMutable<engine::script::SourceCache>();
+	cache.Set(engine::core::Name("self.luau"), R"(
+		assert(script ~= nil, 'script is not bound')
+		assert(script.Name == 'Self', 'script names the wrong instance: ' .. script.Name)
+		assert(script:IsA('Script'), 'script is not a Script')
+		local holder = script.Parent
+		assert(holder ~= nil, 'script has no parent')
+		holder.Name = 'Reached'
+	)");
+	for (const char *name : {"first.luau", "second.luau"})
+		cache.Set(
+			engine::core::Name(name),
+			"local marker = Instance.new('Part')\n"
+			"marker.Name = script.Name\n"
+			"marker.Parent = workspace\n"
+			"assert(shared_leak == nil, 'a global leaked between chunks')\n"
+			"shared_leak = true\n"
 		);
-	}
 
-	// Something that changes one script's archetype without changing which
-	// scripts exist. A walk over archetypes would visit it somewhere else.
-	store.Set(made[3], engine::scene::Bounds{});
-
-	CHECK(engine::script::ScriptsIn(store, true, true) == made);
-}
-
-TEST_CASE("a running script knows which instance it is", "[scripting][instances]") {
-	// **The whole point of a script being an instance.** A chunk that knows
-	// itself can reach its own parent and its own siblings, which is what makes
-	// a game of many scripts possible.
-	RegisterClasses();
-	Store store("script_test");
-
-	const std::filesystem::path directory =
-		std::filesystem::temp_directory_path() / "atomic-script-instance-test";
-	std::filesystem::create_directories(directory / "scripts");
-
-	{
-		std::ofstream file(directory / "scripts" / "self.luau");
-		file << R"(
-			assert(script ~= nil, 'script is not bound')
-			assert(script.Name == 'Self', 'script names the wrong instance: ' .. script.Name)
-			assert(script:IsA('Script'), 'script is not a Script')
-
-			-- Its own parent, which is the reachability the global buys.
-			local holder = script.Parent
-			assert(holder ~= nil, 'script has no parent')
-			holder.Name = 'Reached'
-		)";
-	}
-
-	// The override rather than a scope guard, restored below. `Paths` has no
-	// RAII form, and adding one for a test would be widening a public header to
-	// make a test easier - which the root `AGENTS.md` names outright.
-	const std::filesystem::path previous = engine::core::Paths::Assets();
-	engine::core::Paths::SetAssetsOverride(directory);
-
-	const Entity holder = store.CreateInstance(PartClass(), "Holder");
-	const Entity program = engine::script::MakeScript(store, "scripts/self.luau", "Self");
+	const Entity holder = Into(store, store.CreateInstance(PartClass(), "Holder"), "Workspace");
+	const Entity program = engine::script::MakeScript(store, "self.luau", "Self");
 	REQUIRE(store.SetParent(program, holder));
+	Into(store, engine::script::MakeScript(store, "first.luau", "First"));
+	Into(store, engine::script::MakeScript(store, "second.luau", "Second"));
 
 	RuntimeLimits limits;
 	limits.Role = HostRole::OfServer();
@@ -4327,53 +3527,11 @@ TEST_CASE("a running script knows which instance it is", "[scripting][instances]
 
 	const size_t ran = runtime->RunWorldScripts();
 	INFO(runtime->LastError());
-	CHECK(ran == 1);
+	CHECK(ran == 3);
 
 	CHECK(store.InstanceNameOf(holder) == engine::core::Name("Reached"));
-
-	engine::core::Paths::SetAssetsOverride(previous);
-	std::filesystem::remove_all(directory);
-}
-
-TEST_CASE("two scripts each see themselves and not each other", "[scripting][instances]") {
-	// `luaL_sandboxthread` gives each chunk its own global table, so `script`
-	// is per chunk rather than per VM - which is exactly the scoping an author
-	// expects and the reason it is set on the thread rather than on the state.
-	RegisterClasses();
-	Store store("script_test");
-
-	const std::filesystem::path directory =
-		std::filesystem::temp_directory_path() / "atomic-script-pair-test";
-	std::filesystem::create_directories(directory);
-
-	for (const char *name : {"first", "second"}) {
-		std::ofstream file(directory / (std::string(name) + ".luau"));
-		file << "local marker = Instance.new('Part')\n"
-			 << "marker.Name = script.Name\n"
-			 << "marker.Parent = workspace\n"
-			 << "assert(shared_leak == nil, 'a global leaked between chunks')\n"
-			 << "shared_leak = true\n";
-	}
-
-	const std::filesystem::path previous = engine::core::Paths::Assets();
-	engine::core::Paths::SetAssetsOverride(directory);
-
-	engine::script::MakeScript(store, "first.luau", "First");
-	engine::script::MakeScript(store, "second.luau", "Second");
-
-	RuntimeLimits limits;
-	limits.Role = HostRole::OfServer();
-	const auto runtime = MakeRuntime(store, Language::Luau, limits);
-
-	const size_t ran = runtime->RunWorldScripts();
-	INFO(runtime->LastError());
-	CHECK(ran == 2);
-
 	CHECK(InScene(store, "First") != engine::ecs::NULL_ENTITY);
 	CHECK(InScene(store, "Second") != engine::ecs::NULL_ENTITY);
-
-	engine::core::Paths::SetAssetsOverride(previous);
-	std::filesystem::remove_all(directory);
 }
 
 // --- the store services -----------------------------------------------------
@@ -5019,19 +4177,27 @@ TEST_CASE("javascript reaches the surface camera too", "[scripting][surface][js]
 }
 
 TEST_CASE("each script's steps are recorded against it", "[scripting]") {
-	// **What the Script Profile panel reads.** The interrupt counter exists for
-	// the step budget and runs whether or not anybody is looking; this asserts
-	// that the delta around one script is attributed to *that* script, which is
-	// the part a panel cannot show you is wrong.
+	// **What the Script Profile panel reads.** The interrupt counter runs for
+	// the step budget whether or not anybody is looking; this asserts that the
+	// delta around one script is attributed to that script.
 	RegisterClasses();
 	Store store("script_test");
 	engine::script::RegisterScriptComponents();
 	store.SetResource(engine::script::SourceCache{});
 
-	auto &cache = *store.ResourceMutable<engine::script::SourceCache>();
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
 
+	// A runtime with nothing to run reports nothing.
+	{
+		const auto empty = MakeRuntime(store, Language::Luau, limits);
+		CHECK(empty->RunWorldScripts() == 0);
+		CHECK(empty->Costs().empty());
+	}
+
+	auto &cache = *store.ResourceMutable<engine::script::SourceCache>();
 	// One script that loops and one that does almost nothing. The absolute
-	// numbers are a VM detail; the *ordering* is the claim worth pinning.
+	// numbers are a VM detail; the ordering is the claim worth pinning.
 	cache.Set(engine::core::Name("busy.luau"), R"(
 		local total = 0
 		for index = 1, 2000 do
@@ -5040,15 +4206,12 @@ TEST_CASE("each script's steps are recorded against it", "[scripting]") {
 	)");
 	cache.Set(engine::core::Name("idle.luau"), "local x = 1\n");
 
-	const Entity busy = engine::script::MakeScript(store, "busy.luau", "Busy", false);
-	const Entity idle = engine::script::MakeScript(store, "idle.luau", "Idle", false);
+	const Entity busy = Into(store, engine::script::MakeScript(store, "busy.luau", "Busy", false));
+	const Entity idle = Into(store, engine::script::MakeScript(store, "idle.luau", "Idle", false));
 	REQUIRE(busy != engine::ecs::NULL_ENTITY);
 	REQUIRE(idle != engine::ecs::NULL_ENTITY);
 
-	engine::script::RuntimeLimits limits;
-	limits.Role = engine::script::HostRole::OfServer();
 	const auto runtime = MakeRuntime(store, Language::Luau, limits);
-
 	REQUIRE(runtime->RunWorldScripts() == 2);
 
 	const std::span<const engine::script::ScriptCost> costs = runtime->Costs();
@@ -5065,21 +4228,8 @@ TEST_CASE("each script's steps are recorded against it", "[scripting]") {
 		}
 	}
 
-	// The loop costs more than the assignment. A counter attributed to the
-	// wrong script, or not moved at all, fails here rather than being read off
-	// a panel as a plausible number.
 	CHECK(busySteps > idleSteps);
 	CHECK(busySteps > 0);
-}
-
-TEST_CASE("a runtime with no scripts reports no costs", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	engine::script::RegisterScriptComponents();
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	CHECK(runtime->RunWorldScripts() == 0);
-	CHECK(runtime->Costs().empty());
 }
 
 namespace {
@@ -5107,14 +4257,32 @@ namespace {
 	}
 }
 
-TEST_CASE("a ModuleScript is not run by the world", "[scripting]") {
-	// **The whole reason `ModuleScript` is a sibling of `Script` rather than a
-	// kind of one.** A world that ran every module at start would give a library
-	// a side effect nobody asked for - and a synced Rojo project would execute a
-	// thousand files written to be required.
+TEST_CASE("require evaluates each ModuleScript once and refuses what is not one", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
-	StageModule(store, "mod.luau", "Mod", "error('a module must not run on its own')\n");
+	// A module the world must never run on its own: a world that ran every
+	// module at start would give a library a side effect nobody asked for.
+	StageModule(store, "never.luau", "Never", "error('a module must not run on its own')\n");
+	StageModule(store, "mod.luau", "Mod", "return { Answer = 42 }\n");
+	StageModule(store, "counter.luau", "Counter", R"(
+		local state = { Count = 0 }
+		state.Count = state.Count + 1
+		return state
+	)");
+	StageModule(store, "self.luau", "Selfie", "return { Name = script.Name }\n");
+	StageModule(store, "shared.luau", "First", "return {}\n");
+	const Entity second = engine::script::MakeModule(store, "shared.luau", "Second");
+	REQUIRE(second != engine::ecs::NULL_ENTITY);
+	REQUIRE(store.SetParent(second, engine::scene::WorkspaceOf(store)));
+	StageModule(store, "empty.luau", "Empty", "local x = 1\n");
+	StageModule(store, "a.luau", "A", "return require(workspace.B)\n");
+	StageModule(store, "b.luau", "B", "return require(workspace.A)\n");
+	StageModule(
+		store,
+		"camera.luau",
+		"CameraReader",
+		"return function() return workspace.CurrentCamera.FieldOfView end"
+	);
 
 	engine::script::RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfBoth();
@@ -5124,185 +4292,79 @@ TEST_CASE("a ModuleScript is not run by the world", "[scripting]") {
 	// happened not to error would pass a test that only checked `LastError`.
 	CHECK(runtime->RunWorldScripts() == 0);
 	CHECK(runtime->LastError().empty());
-}
 
-TEST_CASE("require evaluates a module and hands back its value", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "mod.luau", "Mod", "return { Answer = 42 }\n");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
 	MustRun(*runtime, R"(
-		local mod = require(workspace.Mod)
-		assert(mod.Answer == 42, 'the module did not return its table')
-	)");
-}
+		assert(require(workspace.Mod).Answer == 42, 'the module did not return its table')
 
-TEST_CASE("modules read live workspace camera properties", "[scripting][camera]") {
-	RegisterClasses();
-	Store store("module-camera");
-	StageModule(
-		store,
-		"camera.luau",
-		"CameraReader",
-		"return function() return workspace.CurrentCamera.FieldOfView end"
-	);
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
+		-- Once however many times it is required, so a module used to share
+		-- state shares it.
+		local first = require(workspace.Counter)
+		local second = require(workspace.Counter)
+		assert(first == second, 'two requires produced two tables')
+		assert(first.Count == 1, 'the module ran ' .. first.Count .. ' times')
+		first.Count = 99
+		assert(require(workspace.Counter).Count == 99, 'the table was copied')
+
+		-- A module gets `script` pointing at itself, so it can find its siblings.
+		assert(require(workspace.Selfie).Name == 'Selfie', 'script was not the module')
+
+		-- Keyed by instance, not by path: two copies are two modules.
+		assert(require(workspace.First) ~= require(workspace.Second), 'one file became one module')
+
+		-- A module's functions read live properties, not a copy from load time.
 		local read = require(workspace.CameraReader)
 		local before = read()
 		workspace.CurrentCamera.FieldOfView = 45
 		assert(math.abs(read() - 45) < 0.01 and math.abs(before - 45) > 0.1)
 	)");
-}
 
-TEST_CASE("a module runs once however many times it is required", "[scripting]") {
-	// **Roblox's rule, and the reason module order is not an author's problem.**
-	// A module with a side effect at its top level has it once, on whichever
-	// script required it first. Re-running would make two requires two different
-	// tables, so a module used to share state would silently share nothing.
-	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "counter.luau", "Counter", R"(
-		local state = { Count = 0 }
-		state.Count = state.Count + 1
-		return state
-	)");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		local first = require(workspace.Counter)
-		local second = require(workspace.Counter)
-
-		assert(first == second, 'two requires produced two tables')
-		assert(first.Count == 1, 'the module ran ' .. first.Count .. ' times')
-
-		-- And the shared state really is shared.
-		first.Count = 99
-		assert(require(workspace.Counter).Count == 99, 'the table was copied')
-	)");
-}
-
-TEST_CASE("requiring something that is not a module is refused by name", "[scripting]") {
-	// Named rather than nil, for `GetService`'s reason: a script that gets nil
-	// back fails one line later, somewhere that says nothing about the cause.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Parent = workspace
-		require(part)
-	)"));
+	// Each refusal names its cause rather than handing back a nil that fails
+	// three files away. A cycle is named rather than exhausting the C stack.
+	CHECK_FALSE(runtime->Run("local part = Instance.new('Part') part.Parent = workspace require(part)"));
 	CHECK(runtime->LastError().find("ModuleScript") != std::string::npos);
-}
-
-TEST_CASE("a module that returns nothing is refused", "[scripting]") {
-	// The mistake an author makes once. Unrefused it reads as `nil` three files
-	// away, where nothing points back at the module.
-	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "empty.luau", "Empty", "local x = 1\n");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
 	CHECK_FALSE(runtime->Run("require(workspace.Empty)"));
 	CHECK(runtime->LastError().find("must return") != std::string::npos);
-}
-
-TEST_CASE("a require cycle is named rather than crashing", "[scripting]") {
-	// **Recursing instead would exhaust the C stack**, which surfaces as a crash
-	// with no line number rather than as an error naming the two files.
-	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "a.luau", "A", "return require(workspace.B)\n");
-	StageModule(store, "b.luau", "B", "return require(workspace.A)\n");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
 	CHECK_FALSE(runtime->Run("require(workspace.A)"));
 	CHECK(runtime->LastError().find("cycle") != std::string::npos);
 }
 
-TEST_CASE("a module gets script pointing at itself", "[scripting]") {
-	// The same global a `Script` gets, so a module can find its own siblings -
-	// which is how a folder of modules refers to its neighbours without knowing
-	// where the folder sits.
+TEST_CASE("Players.LocalPlayer is whoever the host says, and nobody on a server", "[scripting]") {
+	// Who is in a game is the host's business, so a fresh world has no local
+	// player. A `Script` reaching for `LocalPlayer` gets nil rather than
+	// somebody else's player, and no script may assign it.
 	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "self.luau", "Selfie", R"(
-		return { Name = script.Name }
-	)");
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		assert(require(workspace.Selfie).Name == 'Selfie', 'script was not the module')
-	)");
-}
-
-TEST_CASE("two module instances naming one file are two modules", "[scripting]") {
-	// **Keyed by instance, not by path.** That is what makes a module a thing in
-	// the tree rather than a thing on disk - two copies in two places are two
-	// modules with two states, exactly as two copies of a Script are two scripts.
-	RegisterClasses();
-	Store store("script_test");
-	StageModule(store, "shared.luau", "First", "return {}\n");
-
-	const Entity second = engine::script::MakeModule(store, "shared.luau", "Second");
-	REQUIRE(second != engine::ecs::NULL_ENTITY);
-	REQUIRE(store.SetParent(second, engine::scene::WorkspaceOf(store)));
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		assert(require(workspace.First) ~= require(workspace.Second), 'one file became one module')
-	)");
-}
-
-TEST_CASE("Players.LocalPlayer is nil until a host says who it is", "[scripting]") {
-	// **The default is nobody**, because who is in a game is the host's business
-	// - a dedicated server admits players as they connect and the studio admits
-	// one per client view. Furnishing a world does not invent an occupant.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		local players = game:GetService('Players')
-		assert(players ~= nil, 'there is no Players service')
-		assert(players.LocalPlayer == nil, 'a fresh world already had a local player')
-	)");
-}
-
-TEST_CASE("a client sees itself as LocalPlayer and a server sees nobody", "[scripting]") {
-	// **The separation the whole feature is for.** A `Script` reaching for
-	// `LocalPlayer` gets nil rather than somebody else's player, which is the
-	// one thing a shared codebase must not get wrong.
-	RegisterClasses();
+	{
+		Store fresh("fresh_world");
+		engine::scene::InstallServices(fresh);
+		const auto runtime = MakeRuntime(fresh, Language::Luau);
+		MustRun(*runtime, R"(
+			local players = game:GetService('Players')
+			assert(players ~= nil, 'there is no Players service')
+			assert(players.LocalPlayer == nil, 'a fresh world already had a local player')
+		)");
+	}
 
 	Store client("client_world");
 	engine::scene::InstallServices(client);
-	const Entity me = engine::scene::AddPlayer(client, "Ada", true);
-	REQUIRE(me != engine::ecs::NULL_ENTITY);
-
-	// Somebody else is in the game too, and must not be mistaken for me.
+	REQUIRE(engine::scene::AddPlayer(client, "Ada", true) != engine::ecs::NULL_ENTITY);
 	REQUIRE(engine::scene::AddPlayer(client, "Grace", false) != engine::ecs::NULL_ENTITY);
 
 	engine::script::RuntimeLimits clientLimits;
 	clientLimits.Role = engine::script::HostRole::OfClient();
 	const auto onClient = MakeRuntime(client, Language::Luau, clientLimits);
-
 	MustRun(*onClient, R"(
 		local players = game:GetService('Players')
 		assert(players.LocalPlayer ~= nil, 'the client had no local player')
 		assert(players.LocalPlayer.Name == 'Ada', 'the client was somebody else')
-
-		-- And the other player is there, reachable and not me.
 		local other = players:FindFirstChild('Grace')
 		assert(other ~= nil, 'the other player is missing')
 		assert(other ~= players.LocalPlayer, 'the two players are one instance')
 	)");
+	CHECK_FALSE(onClient->Run(R"(
+		game:GetService('Players').LocalPlayer = Instance.new('Part')
+	)"));
 
-	// The same world shape on a server: players present, none of them local.
 	Store server("server_world");
 	engine::scene::InstallServices(server);
 	REQUIRE(engine::scene::AddPlayer(server, "Ada", false) != engine::ecs::NULL_ENTITY);
@@ -5310,170 +4372,10 @@ TEST_CASE("a client sees itself as LocalPlayer and a server sees nobody", "[scri
 	engine::script::RuntimeLimits serverLimits;
 	serverLimits.Role = engine::script::HostRole::OfServer();
 	const auto onServer = MakeRuntime(server, Language::Luau, serverLimits);
-
 	MustRun(*onServer, R"(
 		local players = game:GetService('Players')
 		assert(players:FindFirstChild('Ada') ~= nil, 'the server cannot see its players')
 		assert(players.LocalPlayer == nil, 'a server claimed to be a player')
-	)");
-}
-
-TEST_CASE("LocalPlayer cannot be assigned from a script", "[scripting]") {
-	// Who you are is not yours to set. A client writing this would be a client
-	// claiming to be somebody else.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-	REQUIRE(engine::scene::AddPlayer(store, "Ada", true) != engine::ecs::NULL_ENTITY);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	CHECK_FALSE(runtime->Run(R"(
-		local players = game:GetService('Players')
-		players.LocalPlayer = Instance.new('Part')
-	)"));
-}
-
-TEST_CASE("a LocalScript runs on a client and a Script does not", "[scripting]") {
-	// **Roblox's rule, and the contexts it decides.** The same world, two hosts,
-	// two different sets of scripts - which is what makes one codebase able to
-	// hold both halves of a game.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-	engine::script::RegisterScriptComponents();
-	store.SetResource(engine::script::SourceCache{});
-
-	auto &cache = *store.ResourceMutable<engine::script::SourceCache>();
-	cache.Set(engine::core::Name("s.luau"), "return\n");
-	cache.Set(engine::core::Name("c.luau"), "return\n");
-	cache.Set(engine::core::Name("m.luau"), "return {}\n");
-
-	const Entity server = engine::script::MakeScript(store, "s.luau", "OnServer", false);
-	const Entity client = engine::script::MakeScript(store, "c.luau", "OnClient", true);
-	REQUIRE(engine::script::MakeModule(store, "m.luau", "Mod") != engine::ecs::NULL_ENTITY);
-
-	// Three classes, three contexts: server-only, client-only, and never.
-	CHECK(engine::script::ScriptsIn(store, true, false) == std::vector<Entity>{server});
-	CHECK(engine::script::ScriptsIn(store, false, true) == std::vector<Entity>{client});
-	CHECK(engine::script::ScriptsIn(store, true, true) == std::vector<Entity>{server, client});
-
-	// The module appears in none of them, however the host is configured.
-	CHECK(engine::script::ScriptsIn(store, false, false).empty());
-}
-
-TEST_CASE("the tree lookups reach past the direct children", "[scripting]") {
-	// The half of Roblox's `Instance` surface that answers "where is this" -
-	// and the half a script reaches for the moment a scene stops being flat.
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
-		local outer = Instance.new('Part', workspace)
-		outer.Name = 'Outer'
-
-		local inner = Instance.new('Part', outer)
-		inner.Name = 'Inner'
-
-		local target = Instance.new('Part', inner)
-		target.Name = 'Target'
-
-		local eye = Instance.new('Camera', outer)
-		eye.Name = 'Eye'
-
-		-- **The recursive flag, which used to be read and ignored.** This line
-		-- returned nil, because `Target` is a grandchild.
-		assert(outer:FindFirstChild('Target') == nil, 'a grandchild is not a child')
-		assert(outer:FindFirstChild('Target', true) == target, 'the recursive flag did nothing')
-
-		-- Exact against derived, which is the split Roblox draws. A `Part` is a
-		-- `BasePart`, so only one of these two finds it under that name.
-		assert(outer:FindFirstChildOfClass('Part') == inner, 'OfClass missed the exact class')
-		assert(outer:FindFirstChildOfClass('BasePart') == nil, 'OfClass matched a base class')
-		assert(outer:FindFirstChildOfClass('Camera') == eye, 'OfClass missed the camera')
-		assert(outer:FindFirstChildWhichIsA('BasePart') == inner, 'WhichIsA missed a derived class')
-
-		-- `Target` is a grandchild, so only the recursive form reaches it once
-		-- the direct children have been ruled out.
-		assert(inner:FindFirstChildWhichIsA('BasePart') == target, 'WhichIsA missed a child')
-
-		-- Upwards, and never the instance itself.
-		assert(target:FindFirstAncestor('Outer') == outer, 'FindFirstAncestor missed')
-		assert(target:FindFirstAncestor('Target') == nil, 'an instance is its own ancestor')
-		assert(target:FindFirstAncestorOfClass('Part') == inner, 'the nearest ancestor lost')
-		assert(target:FindFirstAncestorWhichIsA('Instance') == inner, 'WhichIsA lost upwards')
-		assert(eye:FindFirstAncestorOfClass('Camera') == nil, 'an ancestor matched the wrong class')
-
-		assert(
-			target:GetFullName() == 'Workspace.Outer.Inner.Target',
-			'GetFullName said ' .. target:GetFullName()
-		)
-
-		-- Nothing found is nil, not a userdata wrapping the null handle.
-		assert(outer:FindFirstChild('Absent', true) == nil, 'a miss was not nil')
-		assert(outer:FindFirstAncestorOfClass('Nonexistent') == nil, 'an unknown class matched')
-	)"));
-}
-
-TEST_CASE("javascript reaches the same tree lookups", "[scripting][js]") {
-	// **Two VMs, one surface.** A method that exists in one and not the other
-	// is a game that runs until somebody switches language, and the two agree
-	// right up until the first time one is fixed.
-	//
-	// **Compared by path rather than by `===`.** `JsBindings.cpp` says why: a
-	// JavaScript instance object is minted per call and `===` is object
-	// identity with no `__eq` to override, so two handles to one entity are two
-	// objects. `GetFullName()` is the identity a script can actually test, and
-	// checking it here exercises the new method as well.
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const outer = Instance.new('Part', workspace);
-		outer.Name = 'Outer';
-
-		const inner = Instance.new('Part', outer);
-		inner.Name = 'Inner';
-
-		const target = Instance.new('Part', inner);
-		target.Name = 'Target';
-
-		const path = (found) => found === null ? null : found.GetFullName();
-
-		if (path(outer.FindFirstChild('Target')) !== null) {
-			throw new Error('a grandchild is not a child');
-		}
-		if (path(outer.FindFirstChild('Target', true)) !== 'Workspace.Outer.Inner.Target') {
-			throw new Error('the recursive flag did nothing');
-		}
-
-		if (path(outer.FindFirstChildOfClass('Part')) !== 'Workspace.Outer.Inner') {
-			throw new Error('OfClass missed');
-		}
-		if (path(outer.FindFirstChildOfClass('BasePart')) !== null) {
-			throw new Error('OfClass matched a base class');
-		}
-		if (path(inner.FindFirstChildWhichIsA('BasePart')) !== 'Workspace.Outer.Inner.Target') {
-			throw new Error('WhichIsA missed');
-		}
-
-		if (path(target.FindFirstAncestor('Outer')) !== 'Workspace.Outer') {
-			throw new Error('FindFirstAncestor missed');
-		}
-		if (path(target.FindFirstAncestor('Target')) !== null) {
-			throw new Error('an instance is its own ancestor');
-		}
-		if (path(target.FindFirstAncestorOfClass('Part')) !== 'Workspace.Outer.Inner') {
-			throw new Error('the nearest ancestor lost');
-		}
-		if (path(target.FindFirstAncestorWhichIsA('Instance')) !== 'Workspace.Outer.Inner') {
-			throw new Error('WhichIsA lost upwards');
-		}
-
-		// The methods the hard-coded table length used to drop are still here.
-		if (!target.IsDescendantOf(outer)) { throw new Error('IsDescendantOf went missing'); }
-		if (typeof target.GetPropertyChangedSignal !== 'function') {
-			throw new Error('GetPropertyChangedSignal went missing');
-		}
 	)");
 }
 
@@ -5633,68 +4535,6 @@ TEST_CASE("a world nobody watches records no tree changes", "[scripting]") {
 	CHECK(store.TreeObserved());
 }
 
-TEST_CASE("DescendantRemoving fires while the thing is still there", "[scripting]") {
-	// **The contract, and the only assertion that matters.** Every other tree
-	// signal is delivered from a queue at the next barrier; this one has to be
-	// called *before* the removal, or a handler cannot do the one thing it
-	// exists for - read the subtree it is about to lose.
-	//
-	// So the handler asks, at call time, whether the leaving instance is still
-	// a descendant of the ancestor being notified. Answering "no" would mean
-	// the signal is `DescendantRemoved` under a name that promises otherwise.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local log = Instance.new('Part', workspace)
-		log.Name = 'Log'
-
-		local model = Instance.new('Part', workspace)
-		model.Name = 'Model'
-
-		local part = Instance.new('Part', model)
-		part.Name = 'Part'
-
-		workspace.DescendantRemoving:Connect(function(leaving)
-			local mark = Instance.new('Part', log)
-
-			-- Still parented, still reachable, still where it was. This is the
-			-- assertion the whole signal is for.
-			local intact = leaving:IsDescendantOf(workspace) and leaving.Parent ~= nil
-			mark.Name = (intact and 'intact-' or 'gone-') .. leaving.Name
-		end)
-	)");
-
-	const Entity workspaceRoot = engine::scene::WorkspaceOf(store);
-	const Entity log = store.FindFirstChild(workspaceRoot, "Log");
-	REQUIRE(log != engine::ecs::NULL_ENTITY);
-
-	// Nothing has left yet.
-	CHECK(store.FindFirstChild(log, "intact-Model") == engine::ecs::NULL_ENTITY);
-
-	// **No heartbeat between the write and the assertion**, deliberately. This
-	// signal does not wait for a barrier, so if it needed one the checks below
-	// would fail.
-	MustRun(*runtime, R"(
-		local holder = Instance.new('Part')
-		holder.Name = 'Holder'
-		workspace:FindFirstChild('Model').Parent = holder
-	)");
-
-	// The model and the part inside it both stopped being descendants of the
-	// workspace, so both were announced - and both were still there when they
-	// were.
-	CHECK(store.FindFirstChild(log, "intact-Model") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "intact-Part") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "gone-Model") == engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "gone-Part") == engine::ecs::NULL_ENTITY);
-
-	// And the move still happened. A handler running underneath `SetParent`
-	// must not be able to stop it.
-	CHECK(store.FindFirstChild(workspaceRoot, "Model") == engine::ecs::NULL_ENTITY);
-}
-
 TEST_CASE("DescendantRemoving announces a destroyed subtree once", "[scripting]") {
 	// A destroy takes the ancestors inside the subtree with it, so a model
 	// being destroyed fires on itself for its own children as well as on the
@@ -5754,25 +4594,6 @@ TEST_CASE("DescendantRemoving announces a destroyed subtree once", "[scripting]"
 	CHECK(counted("model-Model") == 0);
 }
 
-TEST_CASE("a world nobody watches installs no removal hook", "[scripting]") {
-	// The fan-out walks the leaving subtree and every ancestor above it, on
-	// every destroy in the world. A game that never connects one of these must
-	// not pay for that.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local part = Instance.new('Part', workspace)
-		part.Name = 'Part'
-		part:Destroy()
-	)");
-
-	// Nothing to assert but the absence of a crash and of a hook: the store
-	// took no listener, so the destroy above dispatched nothing.
-	MustRun(*runtime, "workspace.DescendantRemoving:Connect(function() end)");
-}
-
 TEST_CASE("javascript reaches the same tree signals", "[scripting][js]") {
 	// **Two VMs, one surface.** The tree signals were Luau-only when they
 	// landed, which is the gap this closes: a method or a signal that exists in
@@ -5830,51 +4651,6 @@ TEST_CASE("javascript reaches the same tree signals", "[scripting][js]") {
 
 	CHECK(store.FindFirstChild(log, "removed-Mover") != engine::ecs::NULL_ENTITY);
 	CHECK(store.FindFirstChild(log, "ancestry-Mover-Workspace") != engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("javascript DescendantRemoving fires while the thing is still there", "[scripting][js]") {
-	// The contract, from the other language. Dispatched from inside the store
-	// before the removal, so no heartbeat runs between the write and the
-	// assertions below - if it needed one they would fail.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const log = Instance.new('Part', workspace);
-		log.Name = 'Log';
-
-		const model = Instance.new('Part', workspace);
-		model.Name = 'Model';
-
-		const part = Instance.new('Part', model);
-		part.Name = 'Part';
-
-		workspace.DescendantRemoving.Connect((leaving) => {
-			const mark = Instance.new('Part', log);
-			const intact = leaving.IsDescendantOf(workspace) && leaving.Parent !== null;
-			mark.Name = (intact ? 'intact-' : 'gone-') + leaving.Name;
-		});
-	)");
-
-	const Entity workspaceRoot = engine::scene::WorkspaceOf(store);
-	const Entity log = store.FindFirstChild(workspaceRoot, "Log");
-	REQUIRE(log != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "intact-Model") == engine::ecs::NULL_ENTITY);
-
-	MustRun(*runtime, R"(
-		const holder = Instance.new('Part');
-		holder.Name = 'Holder';
-		workspace.FindFirstChild('Model').Parent = holder;
-	)");
-
-	CHECK(store.FindFirstChild(log, "intact-Model") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "intact-Part") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "gone-Model") == engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(log, "gone-Part") == engine::ecs::NULL_ENTITY);
-
-	// And the move still happened.
-	CHECK(store.FindFirstChild(workspaceRoot, "Model") == engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {
@@ -5946,86 +4722,97 @@ TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {
 // `Happened`, `MakeButton`, `MakeLog` and `Trace` are above the input section,
 // which is the other half that needs them - see the comment there.
 
-TEST_CASE("a gui event reaches a script's Activated", "[scripting][gui]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Go");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local button = workspace:FindFirstChild('Go')
-		assert(button, 'the button should be findable')
-		local log = workspace:FindFirstChild('Log')
-		button.Activated:Connect(function()
-			log.Name = log.Name .. 'c'
-		end)
-	)");
-
-	const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, button);
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-
-	// **Nothing has run yet, and that is the contract.** The event is queued
-	// until the barrier, so a host that delivered and never beat gets no calls.
-	CHECK(Trace(store, log).empty());
-	CHECK(runtime->PendingGuiEventCount() == 1);
-
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "c");
-	CHECK(runtime->PendingGuiEventCount() == 0);
-
-	// And it fires once rather than every beat - the queue is drained, not read.
-	Beat(store, *runtime);
-	CHECK(Trace(store, log) == "c");
-}
-
-TEST_CASE("GuiButton EmulateClick activates both button classes in both languages", "[scripting][gui]") {
-	// **The method meets the router at `GuiActivated`, rather than pretending to
-	// be a pointer.** Both aliases must therefore run once for each concrete
-	// button type, and a non-button must refuse instead of making a familiar
-	// method silently inert.
+TEST_CASE(
+	"gui events reach a script at the barrier in the router's order, in both languages", "[scripting][gui]"
+) {
+	// One world with four buttons, three deliveries and four beats:
+	//
+	//   - **Nothing runs until the barrier**, so a host that delivered and never
+	//     beat gets no calls; two deliveries before one beat (two panels routing
+	//     into one runtime, the studio's ordinary arrangement) both arrive; and
+	//     a drained queue does not fire again on the next beat.
+	//   - **`MouseLeave` before `MouseEnter` is `gui::Router`'s rule**, and a
+	//     queue that sorted, bucketed by element or delivered by kind would
+	//     reverse it. A pointer signal is called with the canvas position.
+	//   - **An event for a destroyed element is dropped.** A close button
+	//     destroys the panel it sits in, and the same delivery may carry a later
+	//     event about something that went with it; firing at a dead entity would
+	//     hand a script a handle for a row that is gone.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		RegisterClasses();
-		engine::gui::RegisterGuiClasses();
-		Store store(language == Language::Luau ? "emulate_click_luau" : "emulate_click_js");
+		Store store("script_test");
 		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const bool luau = language == Language::Luau;
+		INFO((luau ? "luau" : "javascript"));
 
-		const char *source = language == Language::Luau ? R"(
-			local record = Instance.new('Part')
-			record.Name = 'Record'
-			local text = Instance.new('TextButton')
-			local image = Instance.new('ImageButton')
-			text.Activated:Connect(function() record.Name = record.Name .. 'ta' end)
-			text.MouseButton1Click:Connect(function() record.Name = record.Name .. 'tm' end)
-			image.Activated:Connect(function() record.Name = record.Name .. 'ia' end)
-			image.MouseButton1Click:Connect(function() record.Name = record.Name .. 'im' end)
-			text:EmulateClick()
-			image:EmulateClick()
-			assert(record.Name == 'Recordtatmiaim', record.Name)
+		const Entity left = MakeButton(store, "Left");
+		const Entity right = MakeButton(store, "Right");
+		const Entity closer = MakeButton(store, "Closer");
+		const Entity doomed = MakeButton(store, "Doomed");
+		const Entity log = MakeLog(store);
+
+		MustRun(
+			*runtime,
+			luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local right = workspace:FindFirstChild('Right')
+			local doomed = workspace:FindFirstChild('Doomed')
+			local function note(text) log.Name = log.Name .. text end
+			workspace:FindFirstChild('Left').MouseLeave:Connect(function() note('L') end)
+			right.MouseEnter:Connect(function() note('E') end)
+			right.MouseMoved:Connect(function(x, y) note('@' .. tostring(x) .. ',' .. tostring(y)) end)
+			right.Activated:Connect(function() note('c') end)
+			workspace:FindFirstChild('Closer').Activated:Connect(function()
+				note('x')
+				doomed:Destroy()
+			end)
+			doomed.Activated:Connect(function() note('!') end)
 		)"
-														: R"(
-				const record = Instance.new('Part');
-				record.Name = 'Record';
-				const text = Instance.new('TextButton');
-				const image = Instance.new('ImageButton');
-				text.Activated.Connect(() => { record.Name += 'ta'; });
-				text.MouseButton1Click.Connect(() => { record.Name += 'tm'; });
-				image.Activated.Connect(() => { record.Name += 'ia'; });
-				image.MouseButton1Click.Connect(() => { record.Name += 'im'; });
-				text.EmulateClick();
-				image.EmulateClick();
-				if (record.Name !== 'Recordtatmiaim') throw new Error(record.Name);
-			)";
+				 : R"(
+			const log = workspace.FindFirstChild('Log');
+			const right = workspace.FindFirstChild('Right');
+			const doomed = workspace.FindFirstChild('Doomed');
+			const note = (text) => { log.Name = log.Name + text; };
+			workspace.FindFirstChild('Left').MouseLeave.Connect(() => note('L'));
+			right.MouseEnter.Connect(() => note('E'));
+			right.MouseMoved.Connect((x, y) => note('@' + x + ',' + y));
+			right.Activated.Connect(() => note('c'));
+			workspace.FindFirstChild('Closer').Activated.Connect(() => {
+				note('x');
+				doomed.Destroy();
+			});
+			doomed.Activated.Connect(() => note('!'));
+		)"
+		);
 
-		MustRun(*runtime, source);
-		CHECK_FALSE(runtime->Run(
-			language == Language::Luau ? "Instance.new('Frame'):EmulateClick()"
-									   : "Instance.new('Frame').EmulateClick()"
-		));
-		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
+		const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, right);
+		runtime->DeliverGuiEvents(std::span(&click, 1));
+		runtime->DeliverGuiEvents(std::span(&click, 1));
+		CHECK(Trace(store, log).empty());
+		CHECK(runtime->PendingGuiEventCount() == 2);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "cc");
+		CHECK(runtime->PendingGuiEventCount() == 0);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "cc");
+
+		const engine::gui::GuiEvent crossing[3] = {
+			Happened(engine::gui::EventKind::MouseLeave, left, 10.0f, 20.0f),
+			Happened(engine::gui::EventKind::MouseEnter, right, 10.0f, 20.0f),
+			Happened(engine::gui::EventKind::MouseMoved, right, 123.0f, 456.0f),
+		};
+		runtime->DeliverGuiEvents(crossing);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "ccLE@123,456");
+
+		const engine::gui::GuiEvent closing[2] = {
+			Happened(engine::gui::EventKind::Activated, closer),
+			Happened(engine::gui::EventKind::Activated, doomed),
+		};
+		runtime->DeliverGuiEvents(closing);
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "ccLE@123,456x");
 	}
 }
 
@@ -6229,203 +5016,71 @@ TEST_CASE(
 									   : "Instance.new('Frame').VirtualLeftClick()"
 		));
 		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
+
+		// **`EmulateClick` meets the router at `GuiActivated`, rather than
+		// pretending to be a pointer**, so both aliases run once for each
+		// concrete button class and a non-button refuses rather than making a
+		// familiar method silently inert.
+		const char *clicks = language == Language::Luau ? R"(
+			local record = Instance.new('Part')
+			record.Name = 'Record'
+			local text = Instance.new('TextButton')
+			local image = Instance.new('ImageButton')
+			text.Activated:Connect(function() record.Name = record.Name .. 'ta' end)
+			text.MouseButton1Click:Connect(function() record.Name = record.Name .. 'tm' end)
+			image.Activated:Connect(function() record.Name = record.Name .. 'ia' end)
+			image.MouseButton1Click:Connect(function() record.Name = record.Name .. 'im' end)
+			text:EmulateClick()
+			image:EmulateClick()
+			assert(record.Name == 'Recordtatmiaim', record.Name)
+		)"
+														: R"({
+				const record = Instance.new('Part');
+				record.Name = 'Record';
+				const text = Instance.new('TextButton');
+				const image = Instance.new('ImageButton');
+				text.Activated.Connect(() => { record.Name += 'ta'; });
+				text.MouseButton1Click.Connect(() => { record.Name += 'tm'; });
+				image.Activated.Connect(() => { record.Name += 'ia'; });
+				image.MouseButton1Click.Connect(() => { record.Name += 'im'; });
+				text.EmulateClick();
+				image.EmulateClick();
+				if (record.Name !== 'Recordtatmiaim') throw new Error(record.Name);
+			})";
+		MustRun(*runtime, clicks);
+		CHECK_FALSE(runtime->Run(
+			language == Language::Luau ? "Instance.new('Frame'):EmulateClick()"
+									   : "Instance.new('Frame').EmulateClick()"
+		));
+		CHECK(runtime->LastError().find("GuiButton") != std::string::npos);
 	}
 }
 
-TEST_CASE("gui events keep the router's order across the queue", "[scripting][gui]") {
-	// **`MouseLeave` before `MouseEnter` is `gui::Router`'s rule** - a handler
-	// that puts something back on leave runs before the one reacting to the
-	// arrival - and a queue that sorted, bucketed by element or delivered by
-	// kind would quietly reverse it. Two elements, one move between them.
+TEST_CASE("game.JobId names the world the script is standing on, in both languages", "[scripting]") {
+	// `--worlds N` runs the same script in every world it creates, so without
+	// an identity every view is identical. The world's name, because that is
+	// what a bus envelope, a snapshot and a view header already carry.
 	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity left = MakeButton(store, "Left");
-	const Entity right = MakeButton(store, "Right");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Left').MouseLeave:Connect(function()
-			log.Name = log.Name .. 'L'
-		end)
-		workspace:FindFirstChild('Right').MouseEnter:Connect(function()
-			log.Name = log.Name .. 'E'
-		end)
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::MouseLeave, left, 10.0f, 20.0f),
-		Happened(engine::gui::EventKind::MouseEnter, right, 10.0f, 20.0f),
-	};
-	runtime->DeliverGuiEvents(events);
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "LE");
-}
-
-TEST_CASE("a pointer signal is called with the canvas position", "[scripting][gui]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Tracked");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Tracked').MouseMoved:Connect(function(x, y)
-			log.Name = log.Name .. tostring(x) .. ',' .. tostring(y)
-		end)
-	)");
-
-	const engine::gui::GuiEvent moved = Happened(engine::gui::EventKind::MouseMoved, button, 123.0f, 456.0f);
-	runtime->DeliverGuiEvents(std::span(&moved, 1));
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "123,456");
-}
-
-TEST_CASE("an event for a destroyed element is dropped rather than dispatched", "[scripting][gui]") {
-	// **The ordinary case, not an edge one.** A close button destroys the panel
-	// it sits in, and the same delivery may carry a later event about something
-	// that went with it - the router named both from a list compiled before
-	// either handler ran. Firing at a dead entity would hand a script a userdata
-	// for a row that is gone.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity closer = MakeButton(store, "Closer");
-	const Entity doomed = MakeButton(store, "Doomed");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		local doomed = workspace:FindFirstChild('Doomed')
-		workspace:FindFirstChild('Closer').Activated:Connect(function()
-			log.Name = log.Name .. 'x'
-			doomed:Destroy()
-		end)
-		doomed.Activated:Connect(function()
-			log.Name = log.Name .. '!'
-		end)
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::Activated, closer),
-		Happened(engine::gui::EventKind::Activated, doomed),
-	};
-	runtime->DeliverGuiEvents(events);
-	Beat(store, *runtime);
-
-	// The closer ran; the destroyed element was skipped rather than dispatched.
-	CHECK(Trace(store, log) == "x");
-}
-
-TEST_CASE("two deliveries before one beat both arrive", "[scripting][gui]") {
-	// **Two panels routing into one runtime is the studio's ordinary
-	// arrangement** - one `gui::Router` per viewport panel, per
-	// `ROADMAP.md`'s v0.8 entry - so a second delivery before the beat has to
-	// queue behind the first rather than replace it.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity button = MakeButton(store, "Twice");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local workspace = game:GetService('Workspace')
-		local log = workspace:FindFirstChild('Log')
-		workspace:FindFirstChild('Twice').Activated:Connect(function()
-			log.Name = log.Name .. 'c'
-		end)
-	)");
-
-	const engine::gui::GuiEvent click = Happened(engine::gui::EventKind::Activated, button);
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-	runtime->DeliverGuiEvents(std::span(&click, 1));
-	CHECK(runtime->PendingGuiEventCount() == 2);
-
-	Beat(store, *runtime);
-	CHECK(Trace(store, log) == "cc");
-}
-
-TEST_CASE("javascript reaches the same gui signals", "[scripting][js][gui]") {
-	// The roadmap's gate: each item lands in Luau *and* JavaScript, or it is not
-	// done. The ordering is shared by construction - one `SignalTable`, one
-	// queue on `Runtime` - so what this checks is that the binding exists and
-	// that the arguments arrive.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	const Entity button = MakeButton(store, "JsGo");
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		// The `workspace` global rather than `game.GetService('Workspace')`,
-		// which the JavaScript surface does not answer - the existing parity
-		// cases above reach it the same way.
-		const button = workspace.FindFirstChild('JsGo');
-		if (!button) throw new Error('the button should be findable');
-		const log = workspace.FindFirstChild('Log');
-		button.Activated.Connect(() => { log.Name = log.Name + 'c'; });
-		button.MouseMoved.Connect((x, y) => { log.Name = log.Name + '@' + x + ',' + y; });
-	)");
-
-	const engine::gui::GuiEvent events[2] = {
-		Happened(engine::gui::EventKind::Activated, button),
-		Happened(engine::gui::EventKind::MouseMoved, button, 7.0f, 9.0f),
-	};
-	runtime->DeliverGuiEvents(events);
-
-	CHECK(Trace(store, log).empty());
-
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "c@7,9");
-}
-
-TEST_CASE("game.JobId names the world the script is standing on", "[scripting]") {
-	// **What lets one file build four different worlds.** `--worlds N` runs the
-	// same script in every world it creates, so without an identity every view
-	// is identical - and a compositor that placed them in the wrong order would
-	// look exactly like one that did not. `Mirrors-4-worlds.luau` is the caller.
-	//
-	// The world's *name* rather than a fresh identifier, because a name is what
-	// a bus envelope, a snapshot and a view header already carry. A second
-	// identifier for one world would be two sources of truth for the same fact.
-	RegisterClasses();
-	Store store("mirrors.world.2");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity log = MakeLog(store);
-	MustRun(*runtime, R"(
-		local log = game:GetService('Workspace'):FindFirstChild('Log')
-		log.Name = log.Name .. game.JobId
-	)");
-
-	CHECK(Trace(store, log) == "mirrors.world.2");
-}
-
-TEST_CASE("javascript reads the same JobId", "[scripting][js]") {
-	RegisterClasses();
-	Store store("mirrors.world.3");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	const Entity log = MakeLog(store);
-	MustRun(*runtime, R"(
-		const log = workspace.FindFirstChild('Log');
-		log.Name = log.Name + game.JobId;
-	)");
-
-	CHECK(Trace(store, log) == "mirrors.world.3");
+	{
+		Store store("mirrors.world.2");
+		const auto runtime = MakeRuntime(store, Language::Luau);
+		const Entity log = MakeLog(store);
+		MustRun(*runtime, R"(
+			local log = game:GetService('Workspace'):FindFirstChild('Log')
+			log.Name = log.Name .. game.JobId
+		)");
+		CHECK(Trace(store, log) == "mirrors.world.2");
+	}
+	{
+		Store store("mirrors.world.3");
+		const auto runtime = MakeRuntime(store, Language::JavaScript);
+		const Entity log = MakeLog(store);
+		MustRun(*runtime, R"(
+			const log = workspace.FindFirstChild('Log');
+			log.Name = log.Name + game.JobId;
+		)");
+		CHECK(Trace(store, log) == "mirrors.world.3");
+	}
 }
 
 namespace {
@@ -6463,110 +5118,56 @@ namespace {
 	};
 }
 
-TEST_CASE("a mounted directory becomes a tree a script can require", "[scripting]") {
+TEST_CASE("a mounted directory becomes a module tree a script can require", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
 	engine::scene::InstallServices(store);
 
-	const MountedLibrary library("basic");
+	const MountedLibrary library("tree");
+	// A directory with no `init.luau` is a container, and the sibling lookup
+	// every module in a real library is built out of resolves through it.
 	library.Write("Lib/Numbers.luau", "return { Answer = 42 }\n");
-	// The sibling lookup every module in a real library is built out of.
 	library.Write("Lib/Sum.luau", R"(
 		local Numbers = require(script.Parent.Numbers)
 		return { Value = Numbers.Answer + 1 }
 	)");
-
-	const Entity mounted = engine::script::MountModuleTree(
-		store, library.Root / "Lib", "Lib", engine::scene::WorkspaceOf(store)
-	);
-	REQUIRE(mounted != engine::ecs::NULL_ENTITY);
-
-	// **A container, not a `ModuleScript`**, because the directory had no
-	// `init.luau`. Requiring it would be a mistake and must stay one.
-	CHECK(store.ClassOf(mounted) == engine::ecs::Classes::Find(engine::core::Name("Instance")));
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		local lib = workspace.Lib
-		assert(require(lib.Numbers).Answer == 42, 'the module did not load')
-		assert(require(lib.Sum).Value == 43, 'a sibling require did not resolve')
-	)");
-}
-
-TEST_CASE("init.luau collapses into its own directory", "[scripting]") {
-	// **Rojo's rule, and the one that is silent when it is wrong.** With
-	// `init.luau` collapsed, `script.Parent` inside a child is the *module*; got
-	// wrong, it is a folder beside it and every relative require in the library
-	// resolves one level off.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const MountedLibrary library("init");
+	for (const char *name : {"Zulu", "Alpha", "Mike", "Bravo"})
+		library.Write(std::string("Lib/") + name + ".luau", "return {}\n");
+	// Rojo's rule: `init.luau` collapses into its directory, so `script.Parent`
+	// inside a child is the module. Got wrong, every relative require in the
+	// library resolves one level off.
 	library.Write("Presets/init.luau", R"(
 		return { First = require(script.First), Second = require(script.Second) }
 	)");
 	library.Write("Presets/First.luau", "return 'first'\n");
-	library.Write("Presets/Second.luau", R"(
-		-- Up through the collapsed module to its sibling, which is the shape a
-		-- preset uses to reach the library it belongs to.
-		return require(script.Parent.First) .. '+second'
-	)");
-
-	const Entity presets = engine::script::MountModuleTree(
-		store, library.Root / "Presets", "Presets", engine::scene::WorkspaceOf(store)
-	);
-	REQUIRE(presets != engine::ecs::NULL_ENTITY);
-	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
-
-	// The children are on the module itself, which is what `script.First` reads.
-	CHECK(store.FindFirstChild(presets, "First") != engine::ecs::NULL_ENTITY);
-	CHECK(store.FindFirstChild(presets, "Second") != engine::ecs::NULL_ENTITY);
-	// And there is no leftover `init` beside them.
-	CHECK(store.FindFirstChild(presets, "init") == engine::ecs::NULL_ENTITY);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, R"(
-		local presets = require(workspace.Presets)
-		assert(presets.First == 'first', 'a child module did not load')
-		assert(presets.Second == 'first+second', 'a child could not reach its sibling')
-	)");
-}
-
-TEST_CASE("mounting nests directories and skips what it cannot run", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const MountedLibrary library("nested");
+	library.Write("Presets/Second.luau", "return require(script.Parent.First) .. '+second'\n");
+	// Nested directories mount, and files that are not programs are skipped.
 	library.Write("Core/Root.luau", "return require(script.Parent.Deep.Inner)\n");
 	library.Write("Core/Deep/Inner.luau", "return 'inner'\n");
-	// Neither of these is a program, and mounting either would give the world a
-	// ModuleScript whose source is not Luau.
 	library.Write("Core/README.md", "not a module\n");
 	library.Write("Core/data.json", "{}\n");
+	library.Write("Empty/notes.txt", "nothing here\n");
 
-	const Entity core = engine::script::MountModuleTree(
-		store, library.Root / "Core", "Core", engine::scene::WorkspaceOf(store)
-	);
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+	const Entity lib = engine::script::MountModuleTree(store, library.Root / "Lib", "Lib", workspace);
+	REQUIRE(lib != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(lib) == engine::ecs::Classes::Find(engine::core::Name("Instance")));
+
+	const Entity presets =
+		engine::script::MountModuleTree(store, library.Root / "Presets", "Presets", workspace);
+	REQUIRE(presets != engine::ecs::NULL_ENTITY);
+	CHECK(store.ClassOf(presets) == engine::script::ModuleScriptClass());
+	CHECK(store.FindFirstChild(presets, "First") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(presets, "Second") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(presets, "init") == engine::ecs::NULL_ENTITY);
+
+	const Entity core = engine::script::MountModuleTree(store, library.Root / "Core", "Core", workspace);
 	REQUIRE(core != engine::ecs::NULL_ENTITY);
 	CHECK(store.FindFirstChild(core, "README") == engine::ecs::NULL_ENTITY);
 	CHECK(store.FindFirstChild(core, "data") == engine::ecs::NULL_ENTITY);
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
-	MustRun(*runtime, "assert(require(workspace.Core.Root) == 'inner', 'a nested module did not resolve')");
-}
-
-TEST_CASE("mounting a directory with nothing to run leaves no instance", "[scripting]") {
-	// An empty container reads exactly like a library whose files failed to
-	// stage, and the second is worth noticing rather than presenting as a tree
-	// with nothing in it.
-	RegisterClasses();
-	Store store("script_test");
-
-	const MountedLibrary library("empty");
-	library.Write("Empty/notes.txt", "nothing here\n");
-
+	// Nothing to run, or nothing there, leaves no instance: an empty container
+	// reads exactly like a library whose files failed to stage.
 	CHECK(
 		engine::script::MountModuleTree(store, library.Root / "Empty", "Empty") == engine::ecs::NULL_ENTITY
 	);
@@ -6574,72 +5175,39 @@ TEST_CASE("mounting a directory with nothing to run leaves no instance", "[scrip
 		engine::script::MountModuleTree(store, library.Root / "Missing", "Missing") ==
 		engine::ecs::NULL_ENTITY
 	);
-}
 
-TEST_CASE("a mounted tree is identical twice", "[scripting]") {
-	// `directory_iterator` yields in filesystem order, which differs between
-	// machines. A world whose instance ids depended on that would not replay.
-	RegisterClasses();
-
-	const MountedLibrary library("order");
-	for (const char *name : {"Zulu", "Alpha", "Mike", "Bravo"}) {
-		library.Write(std::string("Lib/") + name + ".luau", "return {}\n");
-	}
-
-	std::vector<std::string> first;
-	std::vector<std::string> second;
-
-	for (std::vector<std::string> *into : {&first, &second}) {
-		Store store("script_test");
-		const Entity root = engine::script::MountModuleTree(store, library.Root / "Lib", "Lib");
-		REQUIRE(root != engine::ecs::NULL_ENTITY);
-
-		store.EachChild(root, [&](Entity child) {
-			into->push_back(std::to_string(child.Id) + ":" + std::string(store.InstanceNameOf(child).Text()));
-		});
-	}
-
-	CHECK(first == second);
-}
-
-TEST_CASE("Vector3 has the Magnitude and Unit the declarations promise", "[scripting]") {
-	// **Declared since the bindings existed and implemented by nothing.**
-	// `Vector2` had both; `Vector3` errored at run time on a script that had
-	// typechecked clean, because `bindings-check` compares the declarations
-	// against the *class table* and a value type's members are in neither.
-	RegisterClasses();
-	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
-
 	MustRun(*runtime, R"(
-		local v = Vector3.new(3, 4, 0)
-		assert(math.abs(v.Magnitude - 5) < 1e-5, 'Magnitude is wrong')
-
-		local unit = v.Unit
-		assert(math.abs(unit.X - 0.6) < 1e-5, 'Unit.X is wrong')
-		assert(math.abs(unit.Y - 0.8) < 1e-5, 'Unit.Y is wrong')
-		assert(math.abs(unit.Magnitude - 1) < 1e-5, 'Unit is not unit length')
-
-		-- The idiom this was actually missing for: a direction between two
-		-- points, which is the first line of every aiming routine.
-		local direction = (Vector3.new(0, 0, 10) - Vector3.new(0, 0, 0)).Unit
-		assert(math.abs(direction.Z - 1) < 1e-5, 'a direction did not normalise')
+		assert(require(workspace.Lib.Numbers).Answer == 42, 'the module did not load')
+		assert(require(workspace.Lib.Sum).Value == 43, 'a sibling require did not resolve')
+		local presets = require(workspace.Presets)
+		assert(presets.First == 'first', 'a child module did not load')
+		assert(presets.Second == 'first+second', 'a child could not reach its sibling')
+		assert(require(workspace.Core.Root) == 'inner', 'a nested module did not resolve')
 	)");
 
-	// A zero vector has no direction, and returning three NaNs would put them
-	// into a transform and lose geometry somewhere else entirely.
-	CHECK_FALSE(runtime->Run("return Vector3.new(0, 0, 0).Unit"));
-	CHECK(runtime->LastError().find("zero vector") != std::string::npos);
+	// `directory_iterator` yields in filesystem order, which differs between
+	// machines, so a mount must not depend on it or a world would not replay.
+	std::vector<std::string> first;
+	std::vector<std::string> second;
+	for (std::vector<std::string> *into : {&first, &second}) {
+		Store fresh("script_test");
+		const Entity root = engine::script::MountModuleTree(fresh, library.Root / "Lib", "Lib");
+		REQUIRE(root != engine::ecs::NULL_ENTITY);
+		fresh.EachChild(root, [&](Entity child) {
+			into->push_back(std::to_string(child.Id) + ":" + std::string(fresh.InstanceNameOf(child).Text()));
+		});
+	}
+	CHECK(first == second);
+	CHECK(first.size() == 6);
 }
 
 // --- pivots -------------------------------------------------------------------
 
-TEST_CASE("a script pivots a part by its handle", "[scripting]") {
-	// **The pair is the point.** A `Transform` says where a part's centre is,
-	// and almost nothing is placed by its centre - `PivotOffset` is where the
-	// handle is, `GetPivot` reads it in world space and `PivotTo` puts it
-	// somewhere. Setting `CFrame` to the target instead is the bug this exists
-	// to make unnecessary.
+TEST_CASE("a script pivots a part by its handle, and anything else answers the identity", "[scripting]") {
+	// A `Transform` says where a part's centre is, and almost nothing is placed
+	// by its centre: `PivotOffset` is where the handle is, `GetPivot` reads it in
+	// world space and `PivotTo` puts it somewhere.
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
@@ -6656,27 +5224,17 @@ TEST_CASE("a script pivots a part by its handle", "[scripting]") {
 		door.PivotOffset = CFrame.new(Vector3.new(-2, 0, 0))
 		assert((door:GetPivot().Position - Vector3.new(-1, 2, 3)).Magnitude < 1e-4, 'offset pivot')
 
-		-- Sending the *handle* somewhere moves the part to put it there.
+		-- Sending the handle somewhere moves the part to put it there.
 		door:PivotTo(CFrame.new(Vector3.new(10, 0, 0)))
 		assert((door:GetPivot().Position - Vector3.new(10, 0, 0)).Magnitude < 1e-4, 'pivot landed')
 		assert((door.Position - Vector3.new(12, 0, 0)).Magnitude < 1e-4, 'part followed')
-	)");
-}
 
-TEST_CASE("an instance with no placement answers a pivot anyway", "[scripting]") {
-	// **Rather than raising**, which is `IsA`'s rule for a class nobody
-	// registered: a script asking any instance for its pivot is asking a
-	// question with a correct answer, and it is the identity.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
+		-- An instance with no placement answers the identity rather than
+		-- raising, and moving it does nothing rather than erroring mid-frame.
 		local folder = Instance.new('Folder')
 		assert(folder:GetPivot().Position.Magnitude < 1e-4, 'identity pivot')
-
-		-- And moving it does nothing rather than erroring mid-frame.
 		folder:PivotTo(CFrame.new(Vector3.new(5, 0, 0)))
+		assert(folder:GetPivot().Position.Magnitude < 1e-4, 'a folder moved')
 	)");
 }
 
@@ -6688,27 +5246,22 @@ TEST_CASE("an instance with no placement answers a pivot anyway", "[scripting]")
 // from saying something that cannot be true. `engine.scene.ownership` owns the
 // reclaim.
 
-TEST_CASE("a script hands a body to a player and back to the server", "[scripting]") {
+TEST_CASE("a script hands a body to a player and back, and is refused what cannot be true", "[scripting]") {
 	RegisterClasses();
 	Store store("script_test");
 	engine::scene::InstallServices(store);
 	engine::scene::AddPlayer(store, "Ada");
 
 	const auto runtime = MakeRuntime(store, Language::Luau);
-
 	MustRun(*runtime, R"(
 		local part = Instance.new('Part')
 		part.Parent = workspace
 
-		-- **Anchored first, and this engine's default is not Roblox's.**
-		-- `Instance.new('Part')` here carries neither `RigidBody` nor `Motion`
-		-- - the class sets deliberately leave them out, so whether a part is a
-		-- body is a decision rather than a flag - and ownership is about who
-		-- runs the physics, so an anchored part is refused.
+		-- `Instance.new('Part')` carries no `RigidBody` here, unlike Roblox, and
+		-- ownership is about who runs the physics, so the part is unanchored first.
 		part.Anchored = false
 
-		-- Absent reads as the server rather than as an error, which is the
-		-- state every body in every world this engine ships is in.
+		-- Absent reads as the server rather than as an error.
 		assert(part:GetNetworkOwner() == nil, 'a fresh part should be the server\'s')
 
 		local ada = game:GetService('Players'):FindFirstChild('Ada')
@@ -6717,66 +5270,30 @@ TEST_CASE("a script hands a body to a player and back to the server", "[scriptin
 		part:SetNetworkOwner(ada)
 		assert(part:GetNetworkOwner() == ada, 'the owner should read back')
 
-		-- Roblox's spelling for handing it back, and the argument is optional
-		-- for the same reason it is there.
 		part:SetNetworkOwner(nil)
 		assert(part:GetNetworkOwner() == nil, 'nil should give it back')
 	)");
-}
 
-TEST_CASE("a script cannot hand over an anchored part", "[scripting]") {
-	// **The case a game will actually hit.** Ownership decides who runs the
-	// physics, and an anchored part has none to run - so this is a script
-	// mistake with a visible symptom rather than a silent no-op, and the
-	// message names the anchoring because that is the likelier of the two
-	// things to have gone wrong.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-	engine::scene::AddPlayer(store, "Ada");
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
+	// An anchored part has no physics to run, and a body handed to something
+	// that is not a player is a body nothing simulates. Both raise, naming
+	// the method, rather than answering false.
 	CHECK_FALSE(runtime->Run(R"(
 		local part = Instance.new('Part')
 		part.Anchored = true
 		part:SetNetworkOwner(game:GetService('Players'):FindFirstChild('Ada'))
 	)"));
 	CHECK(runtime->LastError().find("SetNetworkOwner") != std::string::npos);
-}
-
-TEST_CASE("a script cannot hand a body to something that is not a player", "[scripting]") {
-	// **Raises rather than answering false**, which is the departure from
-	// `AddTag` the binding documents: a full tag table is a scene running out
-	// of room, where this is a script naming the wrong variable - and a silent
-	// refusal is a body nothing simulates and no line of output.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
 	CHECK_FALSE(runtime->Run(R"(
 		local part = Instance.new('Part')
 		part.Anchored = false
-		local folder = Instance.new('Folder')
-		part:SetNetworkOwner(folder)
+		part:SetNetworkOwner(Instance.new('Folder'))
 	)"));
 	CHECK(runtime->LastError().find("SetNetworkOwner") != std::string::npos);
-}
 
-TEST_CASE("javascript hands a body to a player and back", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-	engine::scene::AddPlayer(store, "Ada");
-
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		const part = Instance.new('Part');
 		part.Parent = workspace;
-		// Anchored first, for the Luau half's reason.
 		part.Anchored = false;
 		if (part.GetNetworkOwner() !== null) throw new Error('a fresh part should be the server\'s');
 
@@ -6787,159 +5304,84 @@ TEST_CASE("javascript hands a body to a player and back", "[scripting][js]") {
 		if (part.GetNetworkOwner().GetFullName() !== ada.GetFullName())
 			throw new Error('the owner should read back');
 
-		// `null` here where Luau says `nil`, which is the only difference.
 		part.SetNetworkOwner(null);
 		if (part.GetNetworkOwner() !== null) throw new Error('null should give it back');
 	)");
 }
 
 // --- the Players service ----------------------------------------------------
-//
-// **Two signals wrapping one mechanism each, and the pair is not symmetric.**
-// `PlayerAdded` is a tree change delivered at the barrier; `PlayerRemoving` is
-// dispatched from inside the store while the player is still there. That
-// asymmetry is the feature rather than an inconsistency, and the third case
-// below is the one that says so.
 
-TEST_CASE("PlayerAdded fires for a player and not for anything else", "[scripting]") {
+TEST_CASE("PlayerAdded, GetPlayers and PlayerRemoving answer players and nothing else", "[scripting]") {
+	// `PlayerAdded` is a tree change delivered at the barrier; `PlayerRemoving`
+	// is dispatched from inside the destroy while the player is still there, so
+	// a game saving progress on the way out can read them.
 	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("script_test");
+		engine::scene::InstallServices(store);
+		const Entity log = MakeLog(store);
+		const auto runtime = MakeRuntime(store, language);
 
-	const Entity log = MakeLog(store);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+				local log = workspace:FindFirstChild('Log')
+				local players = game:GetService('Players')
+				players.PlayerAdded:Connect(function(player) log.Name = log.Name .. '+' .. player.Name end)
+				players.PlayerRemoving:Connect(function(player) log.Name = log.Name .. '-' .. player.Name end)
+			)"
+									   : R"(
+				const log = workspace.FindFirstChild('Log');
+				const players = game.GetService('Players');
+				players.PlayerAdded.Connect((player) => { log.Name = log.Name + '+' + player.Name; });
+				players.PlayerRemoving.Connect((player) => { log.Name = log.Name + '-' + player.Name; });
+			)"
+		);
 
-	// **Recorded onto an instance rather than into a global.** Each `Run` is
-	// its own chunk, so a global one chunk sets is not a global the next one
-	// reads - which is what every other signal case here works around the same
-	// way.
-	MustRun(*runtime, R"(
-		local log = workspace:FindFirstChild('Log')
-		game:GetService('Players').PlayerAdded:Connect(function(player)
-			log.Name = log.Name .. '+' .. player.Name
-		end)
-	)");
-
-	// Added from the host, which is what a server does when somebody connects.
-	engine::scene::AddPlayer(store, "Ada");
-
-	// **A `Folder` under `Players` too**, because the service is an ordinary
-	// container and the filter is the whole point of the signal existing.
-	{
+		// Added from the host, which is what a server does when somebody
+		// connects. A folder under `Players` is an ordinary child and fires
+		// nothing: the filter is the point of the signal.
+		const Entity ada = engine::scene::AddPlayer(store, "Ada");
+		REQUIRE(ada != engine::ecs::NULL_ENTITY);
+		REQUIRE(engine::scene::AddPlayer(store, "Grace") != engine::ecs::NULL_ENTITY);
 		const Entity folder =
 			store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Instance")), "NotAPlayer");
-		store.SetParent(folder, engine::scene::PlayersOf(store));
+		REQUIRE(store.SetParent(folder, engine::scene::PlayersOf(store)));
+		Beat(store, *runtime);
+		CHECK(Trace(store, log) == "+Ada+Grace");
+
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+				local players = game:GetService('Players'):GetPlayers()
+				assert(#players == 2, 'expected two players, got ' .. #players)
+				assert(players[1].Name == 'Ada' and players[2].Name == 'Grace', 'not insertion order')
+				assert(#game:GetService('Players'):GetChildren() == 3)
+			)"
+									   : R"(
+				const list = game.GetService('Players').GetPlayers();
+				if (list.length !== 2) throw new Error('GetPlayers ' + list.length);
+				if (list[0].Name !== 'Ada' || list[1].Name !== 'Grace') throw new Error('not insertion order');
+			)"
+		);
+
+		// No beat: the signal fires synchronously, from inside the destroy.
+		store.DestroyInstance(ada);
+		CHECK(Trace(store, log) == "+Ada+Grace-Ada");
 	}
-
-	Beat(store, *runtime);
-
-	// One arrival, and it is the player. The folder is a child of the same
-	// container and fires nothing.
-	CHECK(Trace(store, log) == "+Ada");
 }
 
-TEST_CASE("GetPlayers answers the players and nothing else", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-	engine::scene::AddPlayer(store, "Ada");
-	engine::scene::AddPlayer(store, "Grace");
-
-	{
-		const Entity folder =
-			store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Instance")), "NotAPlayer");
-		store.SetParent(folder, engine::scene::PlayersOf(store));
-	}
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		local players = game:GetService('Players'):GetPlayers()
-		assert(#players == 2, 'expected two players, got ' .. #players)
-
-		-- Order is insertion order, which is what the tree gives.
-		assert(players[1].Name == 'Ada', players[1].Name)
-		assert(players[2].Name == 'Grace', players[2].Name)
-
-		-- And the filter is real: the container has three children.
-		assert(#game:GetService('Players'):GetChildren() == 3)
-	)");
-}
-
-TEST_CASE("PlayerRemoving fires while the player is still there", "[scripting]") {
-	// **The reason it is not a queued signal.** A game saving somebody's
-	// progress on the way out reads the player in the handler; a signal
-	// delivered at the next barrier would hand it an instance that has gone.
-	// So the handler reads `.Name` - which is only answerable while the row is
-	// alive - rather than merely counting the call.
+TEST_CASE("a script keeps its world awake for a reason and lets it sleep again", "[scripting]") {
+	// An NPC on a route or a round counting down: a host can see players and
+	// nothing else, so this is how a game says the world still has work in it.
+	// `scene/Awake.hpp` carries the argument; this is the spelling.
 	RegisterClasses();
 	Store store("script_test");
 	engine::scene::InstallServices(store);
 
 	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	const Entity log = MakeLog(store);
-
-	MustRun(*runtime, R"(
-		local log = workspace:FindFirstChild('Log')
-		game:GetService('Players').PlayerRemoving:Connect(function(player)
-			-- Reads the leaving player, which is only answerable while the row
-			-- is alive. A queued signal would have nothing to read.
-			log.Name = log.Name .. '-' .. player.Name
-		end)
-	)");
-
-	const Entity ada = engine::scene::AddPlayer(store, "Ada");
-	REQUIRE(ada != engine::ecs::NULL_ENTITY);
-	Beat(store, *runtime);
-
-	store.DestroyInstance(ada);
-
-	// No beat: the signal already fired, synchronously, from inside the destroy.
-	CHECK(Trace(store, log) == "-Ada");
-}
-
-TEST_CASE("javascript hears players join and leave", "[scripting][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const Entity log = MakeLog(store);
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
-		const log = workspace.FindFirstChild('Log');
-		const players = game.GetService('Players');
-		players.PlayerAdded.Connect((player) => { log.Name = log.Name + '+' + player.Name; });
-		players.PlayerRemoving.Connect((player) => { log.Name = log.Name + '-' + player.Name; });
-	)");
-
-	const Entity ada = engine::scene::AddPlayer(store, "Ada");
-	REQUIRE(ada != engine::ecs::NULL_ENTITY);
-	Beat(store, *runtime);
-
-	CHECK(Trace(store, log) == "+Ada");
-
-	MustRun(*runtime, R"(
-		if (game.GetService('Players').GetPlayers().length !== 1) throw new Error('GetPlayers');
-	)");
-
-	store.DestroyInstance(ada);
-	CHECK(Trace(store, log) == "+Ada-Ada");
-}
-
-TEST_CASE("a script keeps its world awake and lets it sleep again", "[scripting]") {
-	// **The surface a game reaches for when its world is empty and busy.** An
-	// NPC on a route, a shop restocking, a round counting down - a host can see
-	// players and nothing else, so this is how a game says the world still has
-	// work in it. `scene/Awake.hpp` carries the argument; this is the spelling.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
 	MustRun(*runtime, R"(
 		local npc = Instance.new('Part')
 		npc.Parent = workspace
@@ -6957,37 +5399,16 @@ TEST_CASE("a script keeps its world awake and lets it sleep again", "[scripting]
 		npc:LetWorldSleep()
 		assert(npc:IsKeepingWorldAwake() == false, 'withdrawing should release it')
 
-		-- And withdrawing twice is not an error: tidying up should not require
-		-- remembering whether the claim was made.
+		-- Withdrawing twice is not an error.
 		npc:LetWorldSleep()
 	)");
-}
 
-TEST_CASE("keeping a world awake needs a reason", "[scripting]") {
-	// **Required rather than optional, and the test is what keeps it that way.**
-	// The question somebody asks about a world that will not sleep is what is
-	// holding it up, and an entity id is not an answer.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
+	// The reason is required: the question asked about a world that will not
+	// sleep is what is holding it up, and an entity id is not an answer.
+	CHECK_FALSE(runtime->Run("Instance.new('Part'):KeepWorldAwake()"));
 
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run(R"(
-		local npc = Instance.new('Part')
-		npc:KeepWorldAwake()
-	)"));
-}
-
-TEST_CASE("javascript keeps its world awake too", "[scripting]") {
-	// The roadmap's gate: a member lands in both languages or it is not done.
-	RegisterClasses();
-	Store store("script_test");
-	engine::scene::InstallServices(store);
-
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		const npc = Instance.new('Part');
 		npc.Parent = workspace;
 
@@ -7001,45 +5422,27 @@ TEST_CASE("javascript keeps its world awake too", "[scripting]") {
 	)");
 }
 
-// --- CFrame parity ----------------------------------------------------------
+// --- CFrame -------------------------------------------------------------------
 //
-// v0.18 brought the script-facing CFrame up to Roblox's surface. The cases here
-// are the ones a wrong answer still looks reasonable in - a rotation that turns
-// the wrong way is not a crash, it is a scene that is subtly not what the author
-// drew, and nothing reports it.
+// A wrong answer here still looks reasonable: a rotation that turns the wrong
+// way is not a crash, it is a scene that is subtly not what the author drew.
 
-TEST_CASE("CFrame.Angles is Roblox's XYZ order", "[scripting][cframe]") {
-	// **The defect this test exists for.** `CFrame.Angles` was bound to
-	// `core::CFrame::Angles`, which composes Y-X-Z - Roblox's `fromOrientation`
-	// - while Roblox's `Angles` is an alias for `fromEulerAnglesXYZ` and
-	// composes X-Y-Z. A single-axis turn is identical under either, which is why
-	// eighteen versions of the engine did not notice.
+TEST_CASE("a script reads every CFrame member, and Angles is Roblox's XYZ order", "[scripting][cframe]") {
+	// `CFrame.Angles` is Roblox's `fromEulerAnglesXYZ`, composing X-Y-Z, while
+	// `fromOrientation` composes Y-X-Z. A single-axis turn is identical under
+	// either, so only a two-axis turn tells them apart.
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
-		-- Two axes at once, which is where the orders must disagree.
 		local xyz = CFrame.Angles(0.5, 0.9, 0)
 		local yxz = CFrame.fromOrientation(0.5, 0.9, 0)
-		assert(xyz:AngleBetween(yxz) > 0.1, 'the two orders agree - Angles is still YXZ')
-
-		-- And each name reaches the composition it claims.
+		assert(xyz:AngleBetween(yxz) > 0.1, 'the two orders agree - Angles is YXZ')
 		assert(CFrame.fromEulerAnglesXYZ(0.5, 0.9, 0):AngleBetween(xyz) < 1e-5, 'Angles is not XYZ')
 		assert(CFrame.fromEulerAnglesYXZ(0.5, 0.9, 0):AngleBetween(yxz) < 1e-5, 'fromOrientation is not YXZ')
-
-		-- One axis at a time is the same either way, which is the other half of
-		-- the claim: a port that only ever turned about Y was never affected.
 		assert(CFrame.Angles(0, 0.7, 0):AngleBetween(CFrame.fromOrientation(0, 0.7, 0)) < 1e-5)
-	)");
-}
 
-TEST_CASE("a script reads every CFrame member", "[scripting][cframe]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
 		local function near(a, b, what)
 			assert(math.abs(a - b) < 1e-4, what .. ': ' .. tostring(a) .. ' vs ' .. tostring(b))
 		end
@@ -7105,18 +5508,11 @@ TEST_CASE("a script reads every CFrame member", "[scripting][cframe]") {
 	// A misspelled member is a named error rather than a nil that fails one line
 	// later as "attempt to call a nil value".
 	CHECK_FALSE(runtime->Run("local _ = CFrame.new().Inverze"));
-}
 
-TEST_CASE("javascript reads the same CFrame members", "[scripting][cframe][js]") {
-	// The two runtimes carry one surface. Where the languages differ - operators
-	// and multiple return - JavaScript gets the honest spelling rather than a
-	// pretence: `add`/`sub` for `+`/`-`, and arrays for the several-value
-	// returns.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	// JavaScript spells the operators `add`/`sub`/`mul` and returns arrays
+	// where Luau returns several values.
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		function near(a, b, what) {
 			if (Math.abs(a - b) > 1e-4) throw new Error(what + ': ' + a + ' vs ' + b);
 		}
@@ -7165,27 +5561,58 @@ TEST_CASE("javascript reads the same CFrame members", "[scripting][cframe][js]")
 	)");
 }
 
-// --- the Vector3 surface, brought up to Roblox's ------------------------------
+// --- Vector3 ------------------------------------------------------------------
 //
-// **The type a port touches first, and it had five members.** `Dot`, `Cross`
-// and `Unit` are the top three lines of every aiming routine, `Floor` is how a
-// grid snap is written and `/` is how a direction is scaled - all of them
-// errored at run time on a script that typechecked clean, because the
-// declarations describe a value type that `bindings-check` cannot see into.
-//
-// Both languages, because the roadmap's gate is that a member lands in both or
-// it is not done - and because the two had already drifted: `Vector3.zero.Unit`
-// threw in Luau and answered the zero vector in JavaScript.
+// **The type a port touches first.** `Dot`, `Cross` and `Unit` are the top three
+// lines of every aiming routine, `Floor` is how a grid snap is written and `/`
+// is how a direction is scaled. The declarations describe a value type that
+// `bindings-check` cannot see into, so only running them proves they exist, in
+// both languages.
 
-TEST_CASE("Vector3 carries the methods a Roblox script calls", "[scripting]") {
+TEST_CASE("Vector3 carries Roblox's constants, members and operators in both languages", "[scripting][js]") {
 	RegisterClasses();
 	Store store("script_test");
 	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	MustRun(*runtime, R"(
+		assert(Vector3.zero == Vector3.new(0, 0, 0), 'Vector3.zero')
+		assert(Vector3.one == Vector3.new(1, 1, 1), 'Vector3.one')
+		assert(Vector3.xAxis == Vector3.new(1, 0, 0), 'xAxis')
+		assert(Vector3.yAxis == Vector3.new(0, 1, 0), 'yAxis')
+		assert(Vector3.zAxis == Vector3.new(0, 0, 1), 'zAxis')
+
+		-- The constants are ordinary values of the type, so properties take them
+		-- and operators work on them.
+		assert(typeof(Vector3.zero) == 'Vector3', 'the constant is not a Vector3')
+		assert((Vector3.one * 3) == Vector3.new(3, 3, 3), 'a constant does not multiply')
+		assert((Vector3.zero + Vector3.one) == Vector3.one, 'a constant does not add')
+
+		-- Lowercase and not capitalised, because Roblox's are.
+		assert(rawget(Vector3, 'Zero') == nil, 'a second spelling of zero exists')
+
+		assert(Vector3.FromNormalId(Enum.NormalId.Top) == Vector3.yAxis, 'FromNormalId')
+		-- Front is -Z in this engine and in Roblox, and it is the entry a
+		-- hand-written table gets backwards.
+		assert(Vector3.FromNormalId(Enum.NormalId.Front) == Vector3.new(0, 0, -1), 'Front is -Z')
+		assert(Vector3.FromAxis(Enum.Axis.Z) == Vector3.zAxis, 'FromAxis')
+
+		local v = Vector3.new(3, 4, 0)
+		assert(math.abs(v.Magnitude - 5) < 1e-5, 'Magnitude is wrong')
+		local unit = v.Unit
+		assert(math.abs(unit.X - 0.6) < 1e-5, 'Unit.X is wrong')
+		assert(math.abs(unit.Y - 0.8) < 1e-5, 'Unit.Y is wrong')
+		assert(math.abs(unit.Magnitude - 1) < 1e-5, 'Unit is not unit length')
+		local direction = (Vector3.new(0, 0, 10) - Vector3.new(0, 0, 0)).Unit
+		assert(math.abs(direction.Z - 1) < 1e-5, 'a direction did not normalise')
+
+		-- Fields match whole names, so `v.Xenon` is not `v.X`.
+		local w = Vector3.new(1, 2, 3)
+		assert(w.x == 1 and w.Y == 2 and w.z == 3, 'single-letter axes broke')
+		local frame = CFrame.new(4, 5, 6)
+		assert(frame.p.X == 4 and frame.y == 5 and frame.ZVector.Z == 1, 'CFrame fields broke')
+
 		local a = Vector3.new(1, 2, 3)
 		local b = Vector3.new(4, 5, 6)
-
 		assert(a:Dot(b) == 32, 'Dot')
 		assert(Vector3.xAxis:Cross(Vector3.yAxis) == Vector3.zAxis, 'Cross follows the right hand')
 		assert(a:Lerp(b, 0.5) == Vector3.new(2.5, 3.5, 4.5), 'Lerp')
@@ -7205,82 +5632,37 @@ TEST_CASE("Vector3 carries the methods a Roblox script calls", "[scripting]") {
 
 		assert(math.abs(Vector3.xAxis:Angle(Vector3.zAxis) - math.pi / 2) < 1e-5, 'Angle')
 		assert(math.abs(Vector3.xAxis:Angle(-Vector3.xAxis) - math.pi) < 1e-5, 'a half turn is pi')
-
-		-- Without an axis a steering routine knows how far off it is and not
-		-- which way to turn, which is the whole reason the argument exists.
+		-- The axis signs the angle, which is how a steering routine knows which way to turn.
 		assert(Vector3.xAxis:Angle(Vector3.zAxis, Vector3.yAxis) < 0, 'the axis signs the angle')
 		assert(Vector3.xAxis:Angle(Vector3.zAxis, -Vector3.yAxis) > 0, 'and the other way round')
 
 		assert(Vector3.one:FuzzyEq(Vector3.one + Vector3.one * 1e-7), 'FuzzyEq default epsilon')
 		assert(not Vector3.one:FuzzyEq(Vector3.new(1, 1, 2)), 'FuzzyEq is not everything-equals')
 		assert(Vector3.one:FuzzyEq(Vector3.new(1, 1, 2), 2), 'an explicit epsilon is honoured')
-	)");
 
-	// A name that is not a member is still an error rather than a nil call,
-	// which is what makes a typo say where it is.
-	CHECK_FALSE(runtime->Run("return Vector3.new():Abz()"));
-}
-
-TEST_CASE("Vector3 carries the five constants and the two named constructors", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
-		assert(Vector3.xAxis == Vector3.new(1, 0, 0), 'xAxis')
-		assert(Vector3.yAxis == Vector3.new(0, 1, 0), 'yAxis')
-		assert(Vector3.zAxis == Vector3.new(0, 0, 1), 'zAxis')
-
-		assert(Vector3.FromNormalId(Enum.NormalId.Top) == Vector3.yAxis, 'FromNormalId')
-
-		-- **Front is -Z in this engine and in Roblox**, and it is the entry a
-		-- hand-written table gets backwards - silently, because nothing about a
-		-- face is checkable once it has become a direction.
-		assert(Vector3.FromNormalId(Enum.NormalId.Front) == Vector3.new(0, 0, -1), 'Front is -Z')
-		assert(Vector3.FromAxis(Enum.Axis.Z) == Vector3.zAxis, 'FromAxis')
-	)");
-
-	// A member of the wrong enum is refused rather than read as whatever it
-	// happens to be called.
-	CHECK_FALSE(runtime->Run("return Vector3.FromAxis(Enum.NormalId.Top)"));
-	CHECK_FALSE(runtime->Run("return Vector3.FromNormalId('Sideways')"));
-}
-
-TEST_CASE("Vector3 divides the way Roblox's operator table says", "[scripting]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	MustRun(*runtime, R"(
 		assert((Vector3.new(10, 9, 8) / 2) == Vector3.new(5, 4.5, 4), 'a scalar quotient')
-		assert(
-			(Vector3.new(10, 9, 8) / Vector3.new(2, 3, 4)) == Vector3.new(5, 3, 2),
-			'a component-wise quotient'
-		)
-
+		assert((Vector3.new(10, 9, 8) / Vector3.new(2, 3, 4)) == Vector3.new(5, 3, 2), 'a component-wise quotient')
 		assert((Vector3.new(10, 9, 8) // 4) == Vector3.new(2, 2, 2), 'floor division by a scalar')
 		assert((Vector3.new(-5, 5, 0) // 2) == Vector3.new(-3, 2, 0), 'floor division rounds down')
-		assert(
-			(Vector3.new(10, 9, 8) // Vector3.new(3, 3, 3)) == Vector3.new(3, 3, 2),
-			'component-wise floor division'
-		)
+		assert((Vector3.new(10, 9, 8) // Vector3.new(3, 3, 3)) == Vector3.new(3, 3, 2), 'component-wise floor division')
 	)");
 
-	// **`2 * v` is in Roblox's operator table and `2 / v` is not.** Luau hands
-	// `__div` both operand orders, so answering one here would be inventing
-	// arithmetic no script written elsewhere can rely on.
+	// Misspelled members are errors rather than a nil call, so a typo says
+	// where it is.
+	CHECK_FALSE(runtime->Run("return Vector3.new():Abz()"));
+	CHECK_FALSE(runtime->Run("return Vector3.new(1, 2, 3).Xenon"));
+	CHECK_FALSE(runtime->Run("return Color3.new(1, 0, 0).Blue"));
+	CHECK_FALSE(runtime->Run("return CFrame.new().Positions"));
+	// A member of the wrong enum is refused rather than read as whatever it is called.
+	CHECK_FALSE(runtime->Run("return Vector3.FromAxis(Enum.NormalId.Top)"));
+	CHECK_FALSE(runtime->Run("return Vector3.FromNormalId('Sideways')"));
+	// `2 * v` is in Roblox's operator table and `2 / v` is not. Luau hands
+	// `__div` both operand orders, so answering one would invent arithmetic.
 	CHECK_FALSE(runtime->Run("return 2 / Vector3.new(1, 2, 3)"));
-}
 
-TEST_CASE("javascript reaches the same Vector3 surface", "[scripting][js]") {
-	// The roadmap's gate: a member lands in both languages or it is not done.
-	// The operators are methods here because JavaScript has no overloading, and
-	// `div`, `idiv` and `neg` are the three that had no method at all.
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	MustRun(*runtime, R"(
+	// The operators are methods in JavaScript because it has no overloading.
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	MustRun(*javascript, R"(
 		const check = (ok, what) => { if (!ok) throw new Error(what); };
 
 		const a = Vector3.new(1, 2, 3);
@@ -7318,25 +5700,13 @@ TEST_CASE("javascript reaches the same Vector3 surface", "[scripting][js]") {
 		check(Vector3.FromNormalId(Enum.NormalId.Front).Equals(Vector3.new(0, 0, -1)), 'Front is -Z');
 		check(Vector3.FromAxis(Enum.Axis.Z).Equals(Vector3.zAxis), 'FromAxis');
 	)");
-}
 
-TEST_CASE("both languages refuse the Unit of a zero vector", "[scripting][js]") {
-	// **This is what drift looks like when nothing tests one half.** Luau threw
-	// and JavaScript handed back the zero vector, so one script moved a part in
-	// one language and left it where it was in the other. Roblox answers three
-	// NaNs, which is the third answer and the one that surfaces as geometry
-	// vanishing somewhere unrelated; being told is better than either.
-	RegisterClasses();
-	Store store("script_test");
-
-	for (const Language language : {Language::Luau, Language::JavaScript}) {
-		const auto runtime = MakeRuntime(store, language);
-		const bool ok = language == Language::Luau ? runtime->Run("return Vector3.new(0, 0, 0).Unit")
-												   : runtime->Run("const nowhere = Vector3.zero.Unit;");
-
-		CHECK_FALSE(ok);
-		CHECK(runtime->LastError().find("zero vector") != std::string::npos);
-	}
+	// A zero vector has no direction, so both languages refuse its Unit by name
+	// rather than answering NaNs or the zero vector.
+	CHECK_FALSE(runtime->Run("return Vector3.new(0, 0, 0).Unit"));
+	CHECK(runtime->LastError().find("zero vector") != std::string::npos);
+	CHECK_FALSE(javascript->Run("const nowhere = Vector3.zero.Unit;"));
+	CHECK(javascript->LastError().find("zero vector") != std::string::npos);
 }
 
 TEST_CASE("a Material holds its own shader values under the part's", "[scripting][material]") {

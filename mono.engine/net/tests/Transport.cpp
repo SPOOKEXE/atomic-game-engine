@@ -73,10 +73,12 @@ namespace {
 	}
 
 	// Bounded, so a machine whose loopback interface is not up fails the case in
-	// a quarter of a second rather than hanging the suite. The loopback
-	// transport delivers within the call and never sleeps here.
+	// two seconds rather than hanging the suite. The bound is a liveness one:
+	// a busy machine may take a few milliseconds to deliver a real datagram,
+	// and only a lost one waits it out. The loopback transport delivers within
+	// the call and never sleeps here.
 	Transport::Inbound Await(Transport &transport, std::vector<std::byte> &datagram) {
-		constexpr int ATTEMPTS = 250;
+		constexpr int ATTEMPTS = 2000;
 		for (int attempt = 0; attempt < ATTEMPTS; ++attempt) {
 			const Transport::Inbound inbound = transport.Receive(datagram);
 			if (inbound.Status != TransportStatus::Empty) {

@@ -208,9 +208,11 @@ TEST_CASE("selected attribute exports include only visible authority owners", "[
 	}
 	const std::array owners{visible, localRoot, localChild, predicted, visible, NULL_ENTITY};
 	AttributeTable selected = SelectAttributes(source, owners);
-	REQUIRE(selected.Entities.size() == 1);
-	CHECK(selected.Entities.contains(visible.Id));
-	CHECK(selected.Revisions.empty());
+	REQUIRE(selected.Rows().size() == 1);
+	CHECK(selected.Rows()[0].Entity == static_cast<uint32_t>(visible.Id));
+	CHECK(selected.Rows()[0].Live == values.size());
+	for (const auto &slot : selected.Rows()[0].Slots)
+		CHECK(slot.Revision == 0);
 	AttributeValue changed;
 	changed.Type = PropertyType::String;
 	changed.String = "server edit after capture";
@@ -368,117 +370,73 @@ TEST_CASE("every attribute type survives being read straight back", "[ecs][attri
 	}
 }
 
-TEST_CASE("a reference is refused because it means nothing in another world", "[ecs][attributes]") {
-	// The one refusal `AttributeTypeAllowed` makes, and its reason: an
-	// `ecs::Entity` is a handle within one world and an attribute survives a
-	// save file, so storing one would write a number that means a different row
-	// when it is read back.
-	RegisterAttributeComponents();
-
-	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Reference));
-	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Opaque));
-	CHECK(AttributeTypeAllowed(PropertyType::String));
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue reference;
-	reference.Type = PropertyType::Reference;
-	CHECK_FALSE(SetAttribute(store, instance, Name("Target"), reference));
-}
-
-TEST_CASE("setting nothing is how an attribute is taken back", "[ecs][attributes]") {
-	// Roblox's `SetAttribute(name, nil)`, and the only spelling there is - a
-	// separate remove would be a second way to say it, and the two would drift.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue value;
-	value.Type = PropertyType::Int32;
-	value.Int32 = 5;
-	REQUIRE(SetAttribute(store, instance, Name("Score"), value));
-
-	AttributeValue nothing;
-	nothing.Type = PropertyType::Opaque;
-	REQUIRE(SetAttribute(store, instance, Name("Score"), nothing));
-
-	AttributeValue back;
-	CHECK_FALSE(GetAttribute(store, instance, Name("Score"), back));
-	CHECK(AttributeNames(store, instance).empty());
-}
-
-TEST_CASE("writing a second type over the first replaces it rather than merging", "[ecs][attributes]") {
-	// `AttributeValue` keeps every field and clears none of them, which is the
-	// discipline its own header states. What must not survive is the *type*: a
-	// reader trusting `Type` has to see the last thing written.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue number;
-	number.Type = PropertyType::Float;
-	number.Float = 3.5f;
-	REQUIRE(SetAttribute(store, instance, Name("Setting"), number));
-
-	AttributeValue text;
-	text.Type = PropertyType::String;
-	text.String = "now a string";
-	REQUIRE(SetAttribute(store, instance, Name("Setting"), text));
-
-	AttributeValue back;
-	REQUIRE(GetAttribute(store, instance, Name("Setting"), back));
-	CHECK(back.Type == PropertyType::String);
-	CHECK(back.String == "now a string");
-	CHECK(AttributeNames(store, instance).size() == 1);
-}
-
-TEST_CASE("names come back sorted rather than in hash order", "[ecs][attributes]") {
-	// Both callers - a script iterating and a document being written - want the
-	// same answer twice, which hash order does not promise between two runs.
-	RegisterAttributeComponents();
-
-	Store store("store");
-	const Entity instance = store.Create();
-
-	AttributeValue value;
-	value.Type = PropertyType::Bool;
-	value.Bool = true;
-
-	for (const char *name : {"zebra", "apple", "mango", "banana"}) {
-		REQUIRE(SetAttribute(store, instance, Name(name), value));
-	}
-
-	const std::vector<Name> names = AttributeNames(store, instance);
-	REQUIRE(names.size() == 4);
-	CHECK(names[0].Text() == "apple");
-	CHECK(names[1].Text() == "banana");
-	CHECK(names[2].Text() == "mango");
-	CHECK(names[3].Text() == "zebra");
-}
-
-TEST_CASE("clearing drops every attribute and says how many", "[ecs][attributes]") {
+TEST_CASE(
+	"an attribute table is written, replaced, listed in order, removed and cleared", "[ecs][attributes]"
+) {
 	RegisterAttributeComponents();
 
 	Store store("store");
 	const Entity instance = store.Create();
 	const Entity other = store.Create();
 
-	AttributeValue value;
-	value.Type = PropertyType::Int32;
-	value.Int32 = 1;
+	// The one refusal `AttributeTypeAllowed` makes, and its reason: an
+	// `ecs::Entity` is a handle within one world and an attribute survives a
+	// save file, so storing one would write a number that means a different
+	// row when it is read back.
+	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Reference));
+	CHECK_FALSE(AttributeTypeAllowed(PropertyType::Opaque));
+	CHECK(AttributeTypeAllowed(PropertyType::String));
+	AttributeValue reference;
+	reference.Type = PropertyType::Reference;
+	CHECK_FALSE(SetAttribute(store, instance, Name("Target"), reference));
 
-	REQUIRE(SetAttribute(store, instance, Name("A"), value));
-	REQUIRE(SetAttribute(store, instance, Name("B"), value));
-	REQUIRE(SetAttribute(store, other, Name("A"), value));
+	// `AttributeValue` keeps every field and clears none of them, which is the
+	// discipline its own header states. What must not survive a second write
+	// of another type is the *type*: a reader trusting `Type` has to see the
+	// last thing written.
+	AttributeValue number;
+	number.Type = PropertyType::Float;
+	number.Float = 3.5f;
+	REQUIRE(SetAttribute(store, instance, Name("zebra"), number));
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "now a string";
+	REQUIRE(SetAttribute(store, instance, Name("zebra"), text));
+	AttributeValue back;
+	REQUIRE(GetAttribute(store, instance, Name("zebra"), back));
+	CHECK(back.Type == PropertyType::String);
+	CHECK(back.String == "now a string");
 
-	CHECK(ClearAttributes(store, instance) == 2);
+	// Both callers - a script iterating and a document being written - want
+	// the same answer twice, which hash order does not promise between runs.
+	AttributeValue flag;
+	flag.Type = PropertyType::Bool;
+	flag.Bool = true;
+	for (const char *name : {"apple", "mango", "banana"}) {
+		REQUIRE(SetAttribute(store, instance, Name(name), flag));
+	}
+	REQUIRE(SetAttribute(store, other, Name("apple"), flag));
+	const std::vector<Name> names = AttributeNames(store, instance);
+	REQUIRE(names.size() == 4);
+	CHECK(names[0].Text() == "apple");
+	CHECK(names[1].Text() == "banana");
+	CHECK(names[2].Text() == "mango");
+	CHECK(names[3].Text() == "zebra");
+
+	// Roblox's `SetAttribute(name, nil)`, and the only spelling there is - a
+	// separate remove would be a second way to say it, and the two would
+	// drift.
+	AttributeValue nothing;
+	nothing.Type = PropertyType::Opaque;
+	REQUIRE(SetAttribute(store, instance, Name("mango"), nothing));
+	CHECK_FALSE(GetAttribute(store, instance, Name("mango"), back));
+	CHECK(AttributeNames(store, instance).size() == 3);
+
+	CHECK(ClearAttributes(store, instance) == 3);
 	CHECK(AttributeNames(store, instance).empty());
 
-	// The other instance keeps its own, which is what a map per entity buys and
-	// what a single map keyed by a pair would have made easy to get wrong.
+	// The other instance keeps its own, which is what a row per entity buys
+	// and what a single map keyed by a pair would have made easy to get wrong.
 	CHECK(AttributeNames(store, other).size() == 1);
 
 	// And clearing again is nothing rather than a second count.
@@ -523,58 +481,135 @@ TEST_CASE(
 		AttributeValue value;
 		value.Type = PropertyType::Int32;
 		value.Int32 = keptValue;
-		result.Entities[3][kept.Id()] = value;
+		result.SetValue(3, kept.Id(), value, 1);
 		value.Int32 = changedValue;
-		result.Entities[3][changed.Id()] = value;
-		if (withDropped) result.Entities[3][dropped.Id()] = value;
-		uint64_t revision = 1;
-		for (const auto &[name, ignored] : result.Entities[3]) {
-			(void)ignored;
-			result.Revisions[3][name] = revision++;
-		}
-		result.NextRevision = revision;
+		result.SetValue(3, changed.Id(), value, 2);
+		if (withDropped) result.SetValue(3, dropped.Id(), value, 3);
+		result.NextRevision = 4;
 		return result;
+	};
+	const auto revision = [](const AttributeTable &table, Name name) {
+		const auto *slot = table.FindSlot(3, name.Id());
+		return slot == nullptr ? uint64_t{0} : slot->Revision;
 	};
 
 	AttributeTable previous = table(1, 2, true);
 	AttributeTable incoming = table(1, 5, false);
 	CarryAttributeRevisions(previous, incoming);
 
-	CHECK(incoming.Revisions[3][kept.Id()] == previous.Revisions[3][kept.Id()]);
-	CHECK(incoming.Revisions[3][changed.Id()] >= previous.NextRevision);
-	CHECK(incoming.Revisions[3][dropped.Id()] >= previous.NextRevision);
-	CHECK(incoming.Entities[3].size() == 2);
-	CHECK(incoming.NextRevision > incoming.Revisions[3][changed.Id()]);
+	CHECK(revision(incoming, kept) == revision(previous, kept));
+	CHECK(revision(incoming, changed) >= previous.NextRevision);
+	CHECK(revision(incoming, dropped) >= previous.NextRevision);
+	CHECK(incoming.Find(3)->Live == 2);
+	AttributeValue gone;
+	CHECK_FALSE(incoming.Read(3, dropped.Id(), gone));
+	CHECK(incoming.NextRevision > revision(incoming, changed));
 
 	// Arriving again unchanged moves nothing.
 	AttributeTable again = table(1, 5, false);
 	const AttributeTable settled = incoming;
 	CarryAttributeRevisions(settled, again);
-	CHECK(again.Revisions[3][kept.Id()] == settled.Revisions.at(3).at(kept.Id()));
-	CHECK(again.Revisions[3][changed.Id()] == settled.Revisions.at(3).at(changed.Id()));
+	CHECK(revision(again, kept) == revision(settled, kept));
+	CHECK(revision(again, changed) == revision(settled, changed));
+
+	// A slot that held a sequence before its string compares as the string.
+	AttributeTable retyped;
+	AttributeValue sequence;
+	sequence.Type = PropertyType::NumberSequence;
+	(void)sequence.NumberSequence.Add(engine::core::NumberKeypoint{0.0f, 1.0f, 0.0f});
+	retyped.SetValue(3, kept.Id(), sequence, 6);
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "same";
+	retyped.SetValue(3, kept.Id(), text, 7);
+	retyped.NextRevision = 8;
+	AttributeTable arriving;
+	arriving.SetValue(3, kept.Id(), text, 0);
+	CarryAttributeRevisions(retyped, arriving);
+	CHECK(revision(arriving, kept) == 7);
 }
 
-TEST_CASE("a dead instance takes neither a read nor a write", "[ecs][attributes]") {
+TEST_CASE(
+	"a dead instance takes neither a read nor a write, and its index inherits nothing", "[ecs][attributes]"
+) {
+	// **`AttributeTable`'s rows are keyed by 32 bits of a 64-bit handle**, and
+	// this is the case that says why that is safe rather than lucky.
+	//
+	// `Entity::Id` carries an index in its low half and a generation in its
+	// high half; the map key is `instance.Id` narrowed to `uint32_t`, so it is
+	// the index alone and the generation is gone. Two *live* entities can never
+	// collide - an index is only handed out once at a time - but a destroyed
+	// entity's index is handed out again, and its row would be read by whoever
+	// gets it next.
+	//
+	// What makes that not happen is `StoreState.cpp`'s `DropAttributes`, which
+	// erases the row when the entity is destroyed. That is the invariant this
+	// case pins: delete the hook and the narrowing becomes a real leak, and
+	// nothing else in the suite would notice.
 	RegisterAttributeComponents();
 
 	Store store("store");
-	const Entity instance = store.Create();
+	const Entity first = store.Create();
 
-	AttributeValue value;
-	value.Type = PropertyType::Bool;
-	value.Bool = true;
-	REQUIRE(SetAttribute(store, instance, Name("Live"), value));
+	AttributeValue carried;
+	carried.Type = PropertyType::Int32;
+	carried.Int32 = 7;
+	REQUIRE(SetAttribute(store, first, Name("Carried"), carried));
 
-	store.Destroy(instance);
+	store.Destroy(first);
 
-	AttributeValue back;
-	CHECK_FALSE(GetAttribute(store, instance, Name("Live"), back));
-	CHECK_FALSE(SetAttribute(store, instance, Name("Live"), value));
+	AttributeValue read;
+	CHECK_FALSE(GetAttribute(store, first, Name("Carried"), read));
+	CHECK_FALSE(SetAttribute(store, first, Name("Carried"), carried));
 
-	// And a fresh entity reusing the index does not inherit them, which is what
-	// `StoreState::DropAttributes` is for.
-	const Entity reused = store.Create();
-	CHECK(AttributeNames(store, reused).empty());
+	// The directory hands a freed index back on the next mint.
+	const Entity second = store.Create();
+	REQUIRE((second.Id & 0xFFFF'FFFFull) == (first.Id & 0xFFFF'FFFFull));
+	REQUIRE(second != first);
+
+	// The index matches and the generation does not, which is exactly the pair
+	// a 32-bit key cannot tell apart.
+	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
+	CHECK(AttributeNames(store, second).empty());
+}
+
+TEST_CASE("every instance still finds its own attributes while others come and go", "[ecs][attributes]") {
+	// The table finds a row through an open-addressed index and moves the last
+	// row into an erased one's place. Destroying instances in an order unlike
+	// the one they were written in is what makes a probe run past a moved or
+	// shifted entry, so every survivor is read back after each round.
+	RegisterAttributeComponents();
+
+	Store store("attribute-churn");
+	const Name key("Index");
+	std::vector<Entity> alive;
+	for (int round = 0; round < 4; round++) {
+		for (int count = 0; count < 300; count++) {
+			const Entity instance = store.Create();
+			AttributeValue value;
+			value.Type = PropertyType::Int64;
+			value.Int64 = static_cast<int64_t>(instance.Id);
+			REQUIRE(SetAttribute(store, instance, key, value));
+			alive.push_back(instance);
+		}
+		std::vector<Entity> kept;
+		for (size_t index = 0; index < alive.size(); index++) {
+			if ((index * 7 + static_cast<size_t>(round)) % 3 == 0)
+				store.Destroy(alive[index]);
+			else
+				kept.push_back(alive[index]);
+		}
+		alive = std::move(kept);
+
+		size_t found = 0;
+		for (const Entity instance : alive) {
+			AttributeValue back;
+			if (GetAttribute(store, instance, key, back) && back.Int64 == static_cast<int64_t>(instance.Id))
+				found++;
+		}
+		CHECK(found == alive.size());
+		CHECK(store.Resource<AttributeTable>()->Rows().size() == alive.size());
+	}
 }
 
 TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs][attributes]") {
@@ -606,46 +641,126 @@ TEST_CASE("a truncated attribute table is refused rather than half-read", "[ecs]
 	}
 }
 
-TEST_CASE("a recycled entity does not inherit the dead one's attributes", "[ecs][attributes]") {
-	// **`AttributeTable::Entities` is keyed by 32 bits of a 64-bit handle**, and
-	// this is the case that says why that is safe rather than lucky.
-	//
-	// `Entity::Id` carries an index in its low half and a generation in its
-	// high half; the map key is `instance.Id` narrowed to `uint32_t`, so it is
-	// the index alone and the generation is gone. Two *live* entities can never
-	// collide - an index is only handed out once at a time - but a destroyed
-	// entity's index is handed out again, and its row would be read by whoever
-	// gets it next.
-	//
-	// What makes that not happen is `StoreState.cpp`'s `DropAttributes`, which
-	// erases the row when the entity is destroyed. That is the invariant this
-	// case pins: delete the hook and the narrowing becomes a real leak, and
-	// nothing else in the suite would notice.
-	RegisterAttributeComponents();
+TEST_CASE("the attribute journal lists each changed row once and only what changed", "[ecs][attributes]") {
+	AttributeTable table;
+	AttributeValue value;
+	value.Type = PropertyType::Double;
+	const uint32_t health = Name("Health").Id();
+	const uint32_t speed = Name("Speed").Id();
 
-	Store store("store");
+	for (uint32_t entity = 1; entity <= 100; entity++)
+		table.SetValue(entity, health, value, table.TakeRevision());
+	const uint64_t cursor = table.JournalCursor();
+	std::vector<uint32_t> changed;
+	table.ChangedSince(cursor, changed);
+	CHECK(changed.empty());
 
-	const Entity first = store.Create();
-	AttributeValue carried;
-	carried.Type = PropertyType::Int32;
-	carried.Int32 = 7;
-	REQUIRE(SetAttribute(store, first, Name("Carried"), carried));
-
-	store.Destroy(first);
-
-	// Recreate until the directory hands the index back. It does so immediately
-	// in practice; the loop is here so the case cannot hang on an allocator that
-	// defers reuse.
-	Entity second = store.Create();
-	for (int attempt = 0; attempt < 64 && (second.Id & 0xFFFF'FFFFull) != (first.Id & 0xFFFF'FFFFull);
-		 attempt++) {
-		second = store.Create();
+	// Rewritten many times, removed, and written on another name: still once,
+	// in the order of each row's newest change.
+	for (int round = 0; round < 50; round++) {
+		table.SetValue(7, health, value, table.TakeRevision());
+		table.SetValue(3, speed, value, table.TakeRevision());
 	}
-	REQUIRE((second.Id & 0xFFFF'FFFFull) == (first.Id & 0xFFFF'FFFFull));
-	REQUIRE(second != first);
+	table.SetValue(9, health, AttributeValue{}, table.TakeRevision());
+	table.SetValue(50, health, value, table.TakeRevision());
+	REQUIRE(table.EraseRow(50));
+	table.ChangedSince(cursor, changed);
+	CHECK(changed == std::vector<uint32_t>{7, 3, 9});
 
-	// The index matches and the generation does not, which is exactly the pair a
-	// 32-bit key cannot tell apart.
+	// Every row once, however many writes it has seen.
+	for (int round = 0; round < 10'000; round++)
+		table.SetValue(static_cast<uint32_t>(round % 100 + 1), health, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(0, changed);
+	CHECK(changed.size() == 100);
+
+	// A row written again straight after a reader caught up is listed again.
+	const uint64_t caught = table.JournalCursor();
+	table.SetValue(7, health, value, table.TakeRevision());
+	table.SetValue(7, speed, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(caught, changed);
+	CHECK(changed == std::vector<uint32_t>{7});
+	const uint64_t again = table.JournalCursor();
+	table.SetValue(7, health, value, table.TakeRevision());
+	changed.clear();
+	table.ChangedSince(again, changed);
+	CHECK(changed == std::vector<uint32_t>{7});
+
+	// A copy is a different journal, so a cursor into the original says
+	// nothing about it.
+	const AttributeTable copy = table;
+	CHECK(copy.JournalId() != table.JournalId());
+	AttributeTable cleared = table;
+	const uint64_t before = cleared.JournalId();
+	cleared.Clear();
+	CHECK(cleared.JournalId() != before);
+}
+
+TEST_CASE("attribute changes are written since a revision and read back onto a row", "[ecs][attributes]") {
+	using engine::ecs::ReadAttributeChanges;
+	using engine::ecs::WriteAttributeChanges;
+	AttributeTable server;
+	AttributeTable client;
+	const uint32_t entity = 4;
+	const auto write = [&](std::string_view name, const AttributeValue &value) {
+		server.SetValue(entity, Name(name).Id(), value, server.TakeRevision());
+	};
+	const auto send = [&](uint64_t after) {
+		ByteWriter writer;
+		const uint64_t through = WriteAttributeChanges(writer, *server.Find(entity), after);
+		ByteReader reader(writer.Bytes());
+		REQUIRE(ReadAttributeChanges(reader, &client, entity));
+		CHECK(reader.AtEnd());
+		return through;
+	};
+	const auto holds = [&](std::string_view name, double expected) {
+		AttributeValue read;
+		return client.Read(entity, Name(name).Id(), read) && read.Type == PropertyType::Double &&
+			   read.Double == expected;
+	};
+
+	AttributeValue number;
+	number.Type = PropertyType::Double;
+	number.Double = 1;
+	write("A", number);
+	write("B", number);
+	// A value the server never held: the whole row takes it away.
+	client.SetValue(entity, Name("Stale").Id(), number, client.TakeRevision());
+	const uint64_t whole = send(0);
+	CHECK(holds("A", 1));
+	CHECK(holds("B", 1));
+	CHECK_FALSE(client.Read(entity, Name("Stale").Id(), number));
+
+	// Since `whole`: one change, one removal, one type change.
+	number.Double = 2;
+	write("A", number);
+	write("B", AttributeValue{});
+	AttributeValue text;
+	text.Type = PropertyType::String;
+	text.String = "c";
+	write("C", text);
+	ByteWriter partial;
+	const uint64_t through = WriteAttributeChanges(partial, *server.Find(entity), whole);
+	CHECK(through > whole);
+	ByteReader reader(partial.Bytes());
+	REQUIRE(ReadAttributeChanges(reader, &client, entity));
+	CHECK(holds("A", 2));
+	CHECK_FALSE(client.Read(entity, Name("B").Id(), number));
 	AttributeValue read;
-	CHECK_FALSE(GetAttribute(store, second, Name("Carried"), read));
+	REQUIRE(client.Read(entity, Name("C").Id(), read));
+	CHECK(read.String == "c");
+
+	// Nothing newer, nothing written; an unchanged value keeps its revision.
+	ByteWriter none;
+	CHECK(WriteAttributeChanges(none, *server.Find(entity), through) == 0);
+	CHECK(none.Size() == 0);
+	const uint64_t revision = client.FindSlot(entity, Name("A").Id())->Revision;
+	ByteReader again(partial.Bytes());
+	REQUIRE(ReadAttributeChanges(again, &client, entity));
+	CHECK(client.FindSlot(entity, Name("A").Id())->Revision == revision);
+
+	// A truncated entry is refused.
+	ByteReader cut(std::span(partial.Bytes()).first(partial.Size() - 1));
+	CHECK_FALSE(ReadAttributeChanges(cut, nullptr, entity));
 }

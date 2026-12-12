@@ -396,6 +396,11 @@ namespace engine::ecs {
 		return IsEntityAlive(*State, entity);
 	}
 
+	Entity Store::LiveAt(uint32_t index) const {
+		if (!State->Directory.Live(index)) return NULL_ENTITY;
+		return EntityId::Pack(index, State->Directory.Generation(index));
+	}
+
 	bool Store::CreateAt(Entity entity) {
 		RequireOwningThread("CreateAt");
 
@@ -415,6 +420,32 @@ namespace engine::ecs {
 		// handle does not have to say which one it came from.
 		State->Directory.Adopt(key.Index, key.Generation);
 		return true;
+	}
+
+	bool Store::Reserve(Entity entity) {
+		RequireOwningThread("Reserve");
+
+		const EntityId key = EntityId::Of(entity);
+		if (entity == NULL_ENTITY || key.Index == SparseSet::NO_INDEX || State->Directory.Live(key.Index)) {
+			return false;
+		}
+		State->Directory.Adopt(key.Index, key.Generation);
+		return true;
+	}
+
+	StoreLineage Store::Lineage() const {
+		StoreLineage lineage;
+		lineage.NextGeneration = State->Directory.NextUnissuedGeneration();
+		lineage.AuthorityPages =
+			static_cast<uint32_t>(State->Directory.PagesEverHeld(EntityRange::Authoritative));
+		lineage.PredictedPages =
+			static_cast<uint32_t>(State->Directory.PagesEverHeld(EntityRange::Predicted));
+		return lineage;
+	}
+
+	void Store::Succeed(const StoreLineage &previous) {
+		RequireOwningThread("Succeed");
+		State->Directory.Succeed(previous.NextGeneration, previous.AuthorityPages, previous.PredictedPages);
 	}
 
 	void Store::EachEntity(const std::function<void(Entity)> &body) {
@@ -526,6 +557,10 @@ namespace engine::ecs {
 
 	void Store::RemoveRaw(Entity entity, ComponentId id) {
 		engine::ecs::RemoveComponent(*State, entity, id);
+	}
+
+	void Store::RetagEachRaw(std::span<const Entity> entities, ComponentId id, const void *value) {
+		engine::ecs::RetagEach(*State, entities, id, value);
 	}
 
 	// --- resources ---------------------------------------------------------
@@ -817,6 +852,14 @@ namespace engine::ecs {
 		return engine::ecs::CreateInstance(*State, id, name);
 	}
 
+	Entity Store::CreateInstanceAt(ClassId id, Entity entity, std::string_view name) {
+		RequireOwningThread("CreateInstanceAt");
+		if (Classes::Describe(id).RuntimeLocal) {
+			return NULL_ENTITY;
+		}
+		return engine::ecs::CreateInstanceAt(*State, id, entity, name);
+	}
+
 	Entity Store::CreatePredictedInstance(ClassId id, std::string_view name) {
 		RequireOwningThread("CreatePredictedInstance");
 
@@ -975,7 +1018,8 @@ namespace engine::ecs {
 		// Refused loudly rather than quietly, because a script author cannot
 		// see the difference between a write that was rejected and one that
 		// was applied and then replaced.
-		const bool localWrite = descriptor.PredictedWritable && IsPredicted(instance) && Alive(instance);
+		const bool localWrite = (descriptor.PredictedWritable && IsPredicted(instance) && Alive(instance)) ||
+								(descriptor.ReplicaLocalWrite && Alive(instance));
 		if (AdoptOnly() && !authored && !localWrite) {
 			ENGINE_ERROR(
 				"store '{}': refusing to set '{}' in a replica. Runtime writes require a live "
@@ -1095,6 +1139,15 @@ namespace engine::ecs {
 		return static_cast<bool>(State->BeforeRemoving);
 	}
 
+	void Store::OnDestroyingInstance(std::function<void(Entity)> body) {
+		RequireOwningThread("OnDestroyingInstance");
+		if (!body) {
+			State->BeforeDestroying.reset();
+			return;
+		}
+		State->BeforeDestroying = std::make_shared<const std::function<void(Entity)>>(std::move(body));
+	}
+
 	std::string Store::GetFullName(Entity instance) const {
 		return engine::ecs::GetFullName(*State, instance);
 	}
@@ -1168,6 +1221,12 @@ namespace engine::ecs {
 	void Store::DestroyInstance(Entity instance) {
 		RequireOwningThread("DestroyInstance");
 
+		// Held by copy, so an observer that replaces itself is not destroyed
+		// while it runs.
+		if (State->BeforeDestroying && Alive(instance)) {
+			const auto observer = State->BeforeDestroying;
+			(*observer)(instance);
+		}
 		engine::ecs::DestroyInstance(*State, instance);
 	}
 
@@ -1316,6 +1375,20 @@ namespace engine::ecs {
 
 	uint64_t Store::LayoutRevision() const {
 		return State->LayoutRevision;
+	}
+
+	uint64_t Store::RootRevision(ClassId klass) const {
+		const ComponentId parents = Components::Assigned<Hierarchy>();
+		const ComponentId classes = Components::Assigned<InstanceClass>();
+		const StoreState::RootTracking &roots = State->Roots;
+		if (ComponentMutationEscaped(parents) || ComponentMutationEscaped(classes) ||
+			ComponentMutationVersion(parents) != roots.SeenParents ||
+			ComponentMutationVersion(classes) != roots.SeenClasses)
+			return 0;
+		const uint64_t byClass =
+			klass.IsValid() && klass.Index < roots.ByClass.size() ? roots.ByClass[klass.Index] : 0;
+		// Both terms only increase, so the sum repeats only while each does.
+		return roots.Unattributed + byClass;
 	}
 
 	uint64_t Store::ComponentMutationVersion(ComponentId id) const {
@@ -1697,6 +1770,51 @@ namespace engine::ecs {
 		// and then hands back a pointer; the pointer is what this call does not
 		// want, and every other line of it is exactly right.
 		(void)engine::ecs::GetComponentMutable(*State, entity, component);
+	}
+
+	void Store::MarkChangedWhereRaw(
+		ComponentId component,
+		ComponentId with,
+		ComponentId without,
+		bool (*keep)(void *, Entity),
+		void *context
+	) {
+		RequireOwningThread("MarkChangedWhere");
+		if (!component.IsValid()) return;
+		if (State->ComponentMutations.size() <= component.Index) {
+			State->ComponentMutations.resize(static_cast<size_t>(component.Index) + 1);
+		}
+		const ComponentId bitsId = Components::Of<DirtyBits>();
+		const bool observed =
+			component.Index < State->ComponentChanges.size() && State->ComponentChanges[component.Index] != 0;
+
+		for (Archetype &table : State->Tables) {
+			if (table.Rows() == 0) continue;
+			const std::span<const ComponentId> ids = table.Set().Ids();
+			const auto at = std::lower_bound(ids.begin(), ids.end(), component);
+			if (at == ids.end() || *at != component) continue;
+			if (with.IsValid() && !std::binary_search(ids.begin(), ids.end(), with)) continue;
+			if (without.IsValid() && std::binary_search(ids.begin(), ids.end(), without)) continue;
+
+			// What `MarkWritten` does per row, with the table resolved once.
+			Column *bits = State->Watched.empty() ? nullptr : table.Find(bitsId);
+			const auto position = static_cast<size_t>(at - ids.begin());
+			const std::span<const Entity> entities = table.Entities();
+			for (size_t row = 0; row < table.Rows(); row++) {
+				const Entity entity = entities[row];
+				if (!keep(context, entity)) continue;
+				State->ComponentMutations[component.Index].Version++;
+				if (bits == nullptr) continue;
+				if (observed) {
+					auto *dirty = static_cast<DirtyBits *>(bits->At(row));
+					const bool firstWrite = !dirty->Test(position);
+					dirty->Mark(position);
+					State->ComponentChanges[component.Index]++;
+					if (firstWrite) ListChanged(*State, component, entity);
+				}
+				State->Changes++;
+			}
+		}
 	}
 
 	void Store::MarkAllChangedRaw(ComponentId component) {

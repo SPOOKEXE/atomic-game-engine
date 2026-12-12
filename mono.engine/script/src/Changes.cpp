@@ -3,6 +3,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
 
+#include <algorithm>
+
 namespace engine::script {
 
 	namespace {
@@ -10,6 +12,46 @@ namespace engine::script {
 		using ecs::Entity;
 		using ecs::PropertyDescriptor;
 		using ecs::Store;
+	}
+
+	bool ChangeQueue::KeySet::Insert(uint64_t key) {
+		if ((Count + 1) * 2 > Slots.size()) Grow();
+		const size_t mask = Slots.size() - 1;
+		// The entity index (the key's high half) picks the neighbourhood and the
+		// low half, a name folded with the generation, is spread over it, so
+		// one name recorded across instances in creation order fills
+		// neighbouring slots.
+		const uint64_t spread = static_cast<uint32_t>(key) * 0x9E3779B1ull;
+		for (size_t at = ((key >> 32) + (spread >> 16)) & mask;; at = (at + 1) & mask) {
+			Slot &slot = Slots[at];
+			if (slot.Stamp != Stamp) {
+				slot = Slot{key, Stamp};
+				Count++;
+				return true;
+			}
+			if (slot.Key == key) return false;
+		}
+	}
+
+	void ChangeQueue::KeySet::Clear() {
+		Count = 0;
+		if (++Stamp != 0) return;
+		// The stamp wrapped: every slot written under an old stamp is stale.
+		for (Slot &slot : Slots)
+			slot.Stamp = 0;
+		Stamp = 1;
+	}
+
+	void ChangeQueue::KeySet::Grow() {
+		std::vector<Slot> old;
+		old.swap(Slots);
+		Slots.assign(std::max<size_t>(64, old.size() * 2), Slot{});
+		const uint32_t live = Stamp;
+		Stamp = 1;
+		Count = 0;
+		for (const Slot &slot : old) {
+			if (slot.Stamp == live) Insert(slot.Key);
+		}
 	}
 
 	uint64_t ChangeQueue::KeyOf(Entity instance, core::Name property) {
@@ -71,13 +113,13 @@ namespace engine::script {
 		// Anything already queued for it is dropped too. A script that
 		// disconnected its last listener and then received the call it had just
 		// cancelled would be right to call that a bug.
-		std::erase_if(Pending, [&](const Change &change) {
-			if (change.Instance != instance) {
-				return false;
-			}
-			Queued.erase(KeyOf(change.Instance, change.Property));
-			return true;
-		});
+		const size_t before = Pending.size();
+		std::erase_if(Pending, [&](const Change &change) { return change.Instance == instance; });
+		if (Pending.size() != before) {
+			Queued.Clear();
+			for (const Change &change : Pending)
+				Queued.Insert(KeyOf(change.Instance, change.Property));
+		}
 	}
 
 	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
@@ -91,7 +133,7 @@ namespace engine::script {
 			// both read the whole `Transform`, so a pure rotation reports
 			// `Position` as well. A spurious call a script can ignore beats a
 			// missed one it can never recover from.
-			if (Queued.insert(KeyOf(instance, property.Name)).second) {
+			if (Queued.Insert(KeyOf(instance, property.Name))) {
 				Pending.push_back(Change{instance, property.Name});
 			}
 		}
@@ -100,7 +142,7 @@ namespace engine::script {
 	void ChangeQueue::Record(Entity instance, core::Name name) {
 		// The same dedup `Fan` uses, so an attribute written three times in one
 		// tick signals once with the value it ended at.
-		if (Queued.insert(KeyOf(instance, name)).second) {
+		if (Queued.Insert(KeyOf(instance, name))) {
 			Pending.push_back(Change{instance, name});
 		}
 	}
@@ -116,11 +158,16 @@ namespace engine::script {
 		// what it listens to, would never stop.
 		std::vector<Change> draining;
 		draining.swap(Pending);
-		Queued.clear();
+		Pending.swap(Spare);
+		Queued.Clear();
 
 		for (const Change &change : draining) {
 			body(change.Instance, change.Property);
 		}
+
+		// Kept for the drain after next, unless a nested drain left one.
+		draining.clear();
+		if (Spare.capacity() < draining.capacity()) Spare.swap(draining);
 	}
 
 	void ChangeQueue::Detach(Store &store) {
@@ -131,7 +178,7 @@ namespace engine::script {
 		Subscriptions.clear();
 		Subscribed.clear();
 		Watched.clear();
-		Queued.clear();
+		Queued.Clear();
 		Pending.clear();
 	}
 }

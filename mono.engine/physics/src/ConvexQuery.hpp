@@ -199,8 +199,14 @@ namespace engine::physics {
 		// converged contact.
 		bool ConservativeFallback = false;
 
-		// Witness-point closing speed at the hit, in metres per second.
+		// Witness-point closing speed at the hit, in metres per second. For a
+		// pair that already overlaps at the start, the speed along the contact
+		// normal, zero when they are separating.
 		float ClosingSpeed = 0.0f;
+
+		// The shapes already overlapped at the start of the motion, so `Fraction`
+		// is zero and `Normal` is the penetration normal.
+		bool StartedOverlapping = false;
 	};
 
 	// The first moment a translating convex shape touches another.

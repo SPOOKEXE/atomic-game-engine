@@ -288,4 +288,35 @@ namespace engine::parallel {
 	// The most memory this process has had resident at once, in bytes. Zero
 	// when the platform does not say.
 	uint64_t PeakResidentBytes();
+
+	// The memory this process has resident now, in bytes. Zero when the
+	// platform does not say. Needs no allocator hooks, so a release build can
+	// show it.
+	// @since v0.26
+	uint64_t ResidentBytes();
+
+	// This process's id, the number `Process::Id` reports for a child.
+	uint64_t CurrentProcessId();
+
+	// Ties this process's life to the process that started it.
+	//
+	// **For a helper a program launched and must not outlive it**, such as the
+	// studio's team test server and clients. A parent that crashes never runs
+	// its `Process` destructors, so the child has to notice for itself. On
+	// Linux the kernel is asked to send `SIGTERM` when the parent dies, which a
+	// program that stops cleanly on `SIGTERM` needs nothing else for. Every
+	// platform also gets `ParentGone`, for the program loop to poll.
+	//
+	// @param parent The parent's id, as `CurrentProcessId` reported it there.
+	// @return `false` when that process is already gone.
+	// @since v0.26
+	bool WatchParent(uint64_t parent);
+
+	// Whether the process given to `WatchParent` has ended.
+	//
+	// A system call and nothing more, so a loop can ask every frame.
+	//
+	// @return `false` when nothing is watched.
+	// @since v0.26
+	bool ParentGone();
 }

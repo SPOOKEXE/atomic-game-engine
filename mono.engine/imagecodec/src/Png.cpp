@@ -6,6 +6,7 @@
 #include <cryptopp/filters.h>
 #include <cryptopp/zlib.h>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -293,7 +294,8 @@ namespace engine::imagecodec {
 					);
 				} else if (colourType == GREY || colourType == RGB) {
 					const size_t samples = colourType == GREY ? 1 : 3;
-					if (length != samples * 2 || (depth != 8 && depth != 16)) {
+					const bool greySubByte = colourType == GREY && (depth == 1 || depth == 2 || depth == 4);
+					if (length != samples * 2 || (depth != 8 && depth != 16 && !greySubByte)) {
 						failure = "png: malformed colour-key transparency";
 						return false;
 					}
@@ -302,7 +304,7 @@ namespace engine::imagecodec {
 							(static_cast<uint16_t>(data[channel * 2]) << 8) |
 							static_cast<uint16_t>(data[channel * 2 + 1])
 						);
-						if (depth == 8 && transparentColour[channel] > 255) {
+						if (depth < 16 && transparentColour[channel] >= (1u << depth)) {
 							failure = "png: transparency sample exceeds bit depth";
 							return false;
 						}
@@ -342,11 +344,12 @@ namespace engine::imagecodec {
 			failure = "png: no header chunk";
 			return false;
 		}
-		if (depth != 8 && depth != 16) {
-			// Sub-byte depths pack several pixels into one byte, which is a
-			// different unfilter stride and a different expansion. Refused
-			// rather than approximated.
-			failure = "png: only 8 and 16 bits a channel are supported";
+		// The depths the PNG specification allows: 1, 2 and 4 bits pack
+		// several pixels into a byte and are legal only for greyscale and
+		// palette images; 16 bits is not legal for a palette.
+		const bool subByte = depth == 1 || depth == 2 || depth == 4;
+		if (!subByte && depth != 8 && depth != 16) {
+			failure = "png: bit depth must be 1, 2, 4, 8 or 16";
 			return false;
 		}
 
@@ -355,9 +358,13 @@ namespace engine::imagecodec {
 			failure = "png: unknown colour type";
 			return false;
 		}
+		if (subByte && colourType != GREY && colourType != PALETTE) {
+			failure = "png: bit depths below 8 are only valid for greyscale and palette images";
+			return false;
+		}
 		if (colourType == PALETTE) {
-			if (depth != 8) {
-				failure = "png: only 8-bit palettes are supported";
+			if (depth == 16) {
+				failure = "png: a palette image cannot be 16 bits";
 				return false;
 			}
 			if (palette.empty() || palette.size() % 3 != 0) {
@@ -370,9 +377,13 @@ namespace engine::imagecodec {
 			return false;
 		}
 
-		const size_t bytesPerSample = depth / 8;
+		// A sub-byte row is rounded up to whole bytes, and filters then work a
+		// byte at a time, as the specification's "bytes per pixel, at least
+		// one" says.
+		const size_t bytesPerSample = subByte ? 1 : depth / 8;
 		const size_t bytesPerPixel = channels * bytesPerSample;
-		const uint64_t rowCount = static_cast<uint64_t>(width) * bytesPerPixel;
+		const uint64_t rowCount = subByte ? (static_cast<uint64_t>(width) * depth + 7) / 8
+										  : static_cast<uint64_t>(width) * bytesPerPixel;
 		const uint64_t inflatedCount = (rowCount + 1) * height;
 		if (inflatedCount > std::numeric_limits<size_t>::max()) {
 			failure = "png: inflated rows exceed addressable bytes";
@@ -399,7 +410,13 @@ namespace engine::imagecodec {
 			std::byte *destination = decoded.Pixels.data() + static_cast<size_t>(row) * width * 4;
 
 			for (uint32_t column = 0; column < width; column++) {
-				const uint8_t *pixel = source + static_cast<size_t>(column) * bytesPerPixel;
+				const uint8_t *pixel = source + (subByte ? 0 : static_cast<size_t>(column) * bytesPerPixel);
+				// A sub-byte pixel, most significant bits first within its byte.
+				const auto packed = [&]() -> uint8_t {
+					const size_t bit = static_cast<size_t>(column) * depth;
+					const unsigned shift = 8u - depth - static_cast<unsigned>(bit % 8);
+					return static_cast<uint8_t>((source[bit / 8] >> shift) & ((1u << depth) - 1u));
+				};
 
 				// Sixteen-bit samples are truncated to their high byte rather
 				// than rounded. The engine's texture format has no 16-bit
@@ -418,8 +435,15 @@ namespace engine::imagecodec {
 				uint8_t red = 0, green = 0, blue = 0, alpha = 255;
 				switch (colourType) {
 				case GREY:
-					red = green = blue = sample(0);
-					if (haveTransparency && completeSample(0) == transparentColour[0]) alpha = 0;
+					if (subByte) {
+						const uint8_t value = packed();
+						// Scaled so the brightest value is 255.
+						red = green = blue = static_cast<uint8_t>(value * 255u / ((1u << depth) - 1u));
+						if (haveTransparency && value == transparentColour[0]) alpha = 0;
+					} else {
+						red = green = blue = sample(0);
+						if (haveTransparency && completeSample(0) == transparentColour[0]) alpha = 0;
+					}
 					break;
 				case RGB:
 					red = sample(0);
@@ -431,7 +455,7 @@ namespace engine::imagecodec {
 						alpha = 0;
 					break;
 				case PALETTE: {
-					const size_t entry = sample(0);
+					const size_t entry = subByte ? packed() : sample(0);
 					if (entry * 3 + 2 >= palette.size()) {
 						failure = "png: palette index past the end of the palette";
 						return false;
@@ -465,6 +489,109 @@ namespace engine::imagecodec {
 		}
 
 		out = std::move(decoded);
+		failure.clear();
+		return true;
+	}
+
+	namespace {
+		void PutBigEndian32(std::vector<std::byte> &out, uint32_t value) {
+			for (int shift = 24; shift >= 0; shift -= 8)
+				out.push_back(static_cast<std::byte>((value >> shift) & 0xFFu));
+		}
+
+		// grug length, type, payload, then CRC over type and payload.
+		void
+		PutChunk(std::vector<std::byte> &out, const char (&type)[5], std::span<const std::byte> payload) {
+			PutBigEndian32(out, static_cast<uint32_t>(payload.size()));
+			const size_t typeAt = out.size();
+			for (int i = 0; i < 4; ++i)
+				out.push_back(static_cast<std::byte>(type[i]));
+			out.insert(out.end(), payload.begin(), payload.end());
+			CryptoPP::CRC32 crc;
+			crc.Update(reinterpret_cast<const CryptoPP::byte *>(out.data() + typeAt), 4 + payload.size());
+			CryptoPP::byte digest[4];
+			crc.Final(digest);
+			// grug CryptoPP CRC32 digest is little-endian; PNG wants big-endian.
+			PutBigEndian32(
+				out,
+				uint32_t(digest[0]) | (uint32_t(digest[1]) << 8) | (uint32_t(digest[2]) << 16) |
+					(uint32_t(digest[3]) << 24)
+			);
+		}
+	}
+
+	bool EncodePng(
+		uint32_t width,
+		uint32_t height,
+		std::span<const std::byte> pixels,
+		std::vector<std::byte> &out,
+		std::string &failure,
+		int level,
+		const Limits &limits
+	) {
+		if (!ValidateExtent(width, height, limits, failure)) return false;
+		const size_t stride = size_t(width) * 4;
+		if (pixels.size() != stride * height) {
+			failure = "png: pixel bytes are not width * height * 4";
+			return false;
+		}
+		level = std::clamp(level, 0, 9);
+
+		// grug pick per row the filter with smallest sum of signed residuals,
+		// the usual cheap guess for what deflate likes best.
+		std::vector<std::byte> filtered((stride + 1) * height);
+		std::vector<uint8_t> candidate(stride);
+		const auto *bytes = reinterpret_cast<const uint8_t *>(pixels.data());
+		for (uint32_t y = 0; y < height; ++y) {
+			const uint8_t *row = bytes + y * stride;
+			const uint8_t *above = y > 0 ? row - stride : nullptr;
+			uint64_t bestScore = std::numeric_limits<uint64_t>::max();
+			std::byte *target = filtered.data() + y * (stride + 1);
+			for (uint8_t filter = 0; filter < 5; ++filter) {
+				uint64_t score = 0;
+				for (size_t i = 0; i < stride; ++i) {
+					const int a = i >= 4 ? row[i - 4] : 0, b = above ? above[i] : 0;
+					const int c = (i >= 4 && above) ? above[i - 4] : 0;
+					const int predicted = filter == 0	? 0
+										  : filter == 1 ? a
+										  : filter == 2 ? b
+										  : filter == 3 ? (a + b) / 2
+														: Paeth(a, b, c);
+					candidate[i] = uint8_t(row[i] - predicted);
+					score += uint64_t(std::abs(int(int8_t(candidate[i]))));
+				}
+				if (score < bestScore) {
+					bestScore = score;
+					target[0] = std::byte(filter);
+					std::memcpy(target + 1, candidate.data(), stride);
+				}
+			}
+		}
+
+		std::string compressed;
+		try {
+			CryptoPP::ZlibCompressor compressor(new CryptoPP::StringSink(compressed), unsigned(level));
+			compressor.Put(reinterpret_cast<const CryptoPP::byte *>(filtered.data()), filtered.size());
+			compressor.MessageEnd();
+		} catch (const CryptoPP::Exception &error) {
+			failure = std::string("png: deflate failed: ") + error.what();
+			return false;
+		}
+
+		std::vector<std::byte> encoded;
+		encoded.reserve(compressed.size() + 64);
+		for (uint8_t value : SIGNATURE)
+			encoded.push_back(std::byte(value));
+		std::vector<std::byte> header;
+		PutBigEndian32(header, width);
+		PutBigEndian32(header, height);
+		// grug 8-bit depth, RGBA, deflate, adaptive filtering, no interlace.
+		for (uint8_t value : {uint8_t(8), uint8_t(RGBA), uint8_t(0), uint8_t(0), uint8_t(0)})
+			header.push_back(std::byte(value));
+		PutChunk(encoded, "IHDR", header);
+		PutChunk(encoded, "IDAT", std::as_bytes(std::span(compressed.data(), compressed.size())));
+		PutChunk(encoded, "IEND", {});
+		out = std::move(encoded);
 		failure.clear();
 		return true;
 	}

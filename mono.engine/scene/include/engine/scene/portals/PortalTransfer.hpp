@@ -7,7 +7,8 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/ComponentId.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 #include <cstddef>
 #include <optional>
@@ -87,6 +88,9 @@ namespace engine::scene {
 		// Latest client input tick whose effect this copy's state already includes.
 		// The destination skips forwarded input at or before it. Zero is unknown.
 		uint64_t AppliedInputTick = 0;
+		// The root's throat state when it crosses through a wormhole mouth. The
+		// destination makes the root a rider of its own pair from it.
+		std::optional<WormholeCarry> Wormhole;
 	};
 
 	// Local handles returned after admission. Objects return only Root.
@@ -101,7 +105,9 @@ namespace engine::scene {
 		ecs::Entity Humanoid;
 	};
 
-	// The host may explicitly retain components that belong only to this world's control state.
+	// Captures a player and its active character. `PlayerScripts` is copied
+	// empty. The host may explicitly retain components that belong only to
+	// this world's control state.
 	bool CapturePortalBody(
 		const ecs::Store &store,
 		ecs::Entity player,
@@ -121,8 +127,10 @@ namespace engine::scene {
 	// Decodes one bounded portal body without partial output on failure.
 	bool ReadPortalBody(core::ByteReader &reader, PortalBodyCopy &out);
 	// Transforms copied poses and motion through a portal seam.
-	bool MapPortalBody(PortalBodyCopy &body, const SeamTransform &through, std::string &failure);
-	// Creates a destination subtree and returns its local entity handles.
+	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure);
+	// Creates a destination subtree and returns its local entity handles. An
+	// arriving player's `PlayerScripts` is filled from this world's
+	// `StarterPlayerScripts`, as a join fills it.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	);

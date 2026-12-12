@@ -659,8 +659,8 @@ account identity merely because Discord delivered the event.
 
 ### Channel model
 
-Add `TextChatService` with named channel instances or handles. Initial channel
-kinds are:
+Add `ChatService` with `ChatChannel` instances, each holding one `ChatMember`
+per player in it (`CanSend`, `Muted`). Initial channel kinds are:
 
 - world;
 - team;
@@ -845,7 +845,7 @@ Preserve current methods and add:
 Multi-player teleports reserve the group atomically by default. A game must opt
 into partial transfer.
 
-### `TextChatService`
+### `ChatService`
 
 Expose:
 

@@ -105,6 +105,17 @@ namespace engine::game {
 
 		// Client to host: claim the player a handoff reserved here.
 		TeleportClaim = 12,
+
+		// Client to host: send this text on a chat channel. `game/TextChat.hpp`.
+		//
+		// @since v0.26
+		TextChatSend = 13,
+
+		// Host to client: one chat message, or the refusal of this client's
+		// own send. `game/TextChat.hpp`.
+		//
+		// @since v0.26
+		TextChatMessage = 14,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous
@@ -187,7 +198,7 @@ namespace engine::game {
 	//
 	// @since v0.14
 	struct MoveInput {
-		// The direction, in world space, as `scene::Humanoid::MoveDirection`
+		// The direction, in world space, as `scene::CharacterIntent::MoveDirection`
 		// means it.
 		//
 		// **A direction and never a velocity**, so how fast the character walks
@@ -217,6 +228,17 @@ namespace engine::game {
 		uint64_t TransitSerial = 0;
 		float TransitRotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 		//@}
+
+		// Which way the sender wants the body to face, zero for "face the walk".
+		// The camera script's shift lock and first person send its heading here,
+		// so the authority turns the body the way the sender's view does.
+		core::Vector3 FacingDirection{};
+
+		// The sender's `scene::PlayerCharacters::Revision` when it read this
+		// input. The host refuses a move whose revision is not the player's
+		// current possession, so input meant for a body the player has since
+		// left never reaches the one they now hold.
+		uint32_t PossessionRevision = 0;
 	};
 
 	// Packs a join notice.
@@ -249,9 +271,15 @@ namespace engine::game {
 	// copies of "which field does a move touch" is the shape that drifts and
 	// then only drifts in the editor, which is the worst place to notice.
 	//
-	// The jump is latched rather than assigned, exactly as
-	// `scene::UpdateCharacterControl` latches it: a jump arriving between two
-	// simulation ticks must survive until the step reads it.
+	// The move is written as `scene::CharacterIntent` under the `Player` lease
+	// the possession transaction granted, so a body the player does not
+	// possess is never touched. The jump is latched rather than assigned: a
+	// jump arriving between two simulation ticks must survive until the step
+	// reads it.
+	//
+	// **A stale possession is refused.** A move whose `PossessionRevision` is
+	// not the player's current one was read against another body and is
+	// dropped, so a swap never steers the new character with the old one's keys.
 	//
 	// @param store  The world holding the player.
 	// @param player The `Player` instance.
@@ -259,6 +287,17 @@ namespace engine::game {
 	// @param inputTick Originating client tick; zero for unstamped local control.
 	// @return Whether applied locally or queued for the player's portal transfer.
 	bool ApplyMoveInput(ecs::Store &store, ecs::Entity player, const MoveInput &move, uint64_t inputTick = 0);
+
+	// The move a sender submits for `player` this tick, from the world's
+	// `scene::LocalMoveIntent` (what `Player:Move`, `Player:SetFacingDirection`
+	// and `Humanoid.Jump` wrote): direction, facing, the portal crossing the
+	// direction was read against, the possession revision and the step. The
+	// pending jump stays latched: the caller clears it with
+	// `scene::ConsumeLocalJump` once the move is actually sent, so a failed
+	// send does not drop a tap. The client and the studio both read it.
+	//
+	// @since v0.26
+	MoveInput ReadLocalMove(const ecs::Store &store, ecs::Entity player);
 
 	// Packs a move input.
 	//

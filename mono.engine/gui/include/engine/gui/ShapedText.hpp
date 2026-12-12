@@ -165,7 +165,8 @@ namespace engine::gui {
 		uint32_t SourceEnd = 0;
 		// Horizontal line advance in logical pixels.
 		float Advance = 0.0f;
-		// Baseline offset from the line's top.
+		// The line's top, measured from the top of the first line. The pen's
+		// baseline on this line is `Baseline + Ascent`.
 		float Baseline = 0.0f;
 		// The line box comes from every resolved span, not from the label's
 		// default size. Painters use it for vertical alignment without measuring.

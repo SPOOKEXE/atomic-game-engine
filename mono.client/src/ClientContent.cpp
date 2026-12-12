@@ -1,6 +1,5 @@
 #include "ContentSequence.hpp"
 #include "FrameObservation.hpp"
-#include "PortalEyeHandoff.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/ContentForm.hpp>
@@ -170,25 +169,7 @@ namespace client {
 		ContentWorlds.assign(Simulated.begin(), Simulated.end());
 		if (ReportedJoin) ContentWorlds.push_back(Replicated);
 		PumpContent(*ContentState, ContentWorlds);
-		// Suppress new source demand only when the same tracked eye path will retire it.
-		// An untracked headless observation still serves independently of that path.
-		if (PortalPrevious && (!PortalEyeTracked(
-								   *Universe_,
-								   Replicated,
-								   {.Joined = ReportedJoin,
-									.Observing = ObservationEnabled(*this, Settings.CaptureSequence),
-									.Windowed = Windowed,
-									.ImagesAvailable = PortalImages != nullptr}
-							   ) ||
-							   PortalObservationNeeded(
-								   *Universe_,
-								   Replicated,
-								   PortalPrevious->Authored,
-								   PortalImages.get(),
-								   std::chrono::steady_clock::now(),
-								   PortalObservationUse::ContentDemand
-							   )))
-			PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
+		if (PortalPrevious) PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
 		if (PortalNext && PortalNext->Content && PortalNext->World.IsValid())
 			PumpContent(*PortalNext->Content, std::span(&PortalNext->World, 1));
 	}
@@ -197,8 +178,18 @@ namespace client {
 		engine::delivery::DeliverySettings settings;
 		settings.CachePath = Settings.ContentCache;
 		settings.AllowedHosts = Settings.ContentAllowedHosts;
-		settings.Sources = MergeContentSources(
+		// **A key pinned here is kept and a server's is only ever a fallback.** A
+		// pinned client refuses rather than downgrades, which is the same position
+		// `ConnectorSettings::ServerIdentity` takes one module along. The
+		// development defaults are not a pin and give way to a server's key.
+		const ContentTrust trust = ChooseContentTrust(
 			Settings.ContentSources,
+			Settings.ContentPublisherKey,
+			Settings.ContentDevelopmentDefaults,
+			content.PublisherKey
+		);
+		settings.Sources = MergeContentSources(
+			trust.Configured,
 			content.OfferedSources,
 			content.Relay ? std::string_view(content.RelayName) : std::string_view()
 		);
@@ -209,12 +200,7 @@ namespace client {
 			settings.Sources = engine::delivery::DeliverySettings::Default(Settings.ContentCache).Sources;
 		}
 
-		// **A key pinned here is kept and a server's is only ever a fallback.** A
-		// pinned client refuses rather than downgrades, which is the same position
-		// `ConnectorSettings::ServerIdentity` takes one module along.
-		const std::string &publisher =
-			Settings.ContentPublisherKey.empty() ? content.PublisherKey : Settings.ContentPublisherKey;
-		if (const auto key = engine::assets::PublicKey::FromHex(publisher)) {
+		if (const auto key = engine::assets::PublicKey::FromHex(trust.PublisherKey)) {
 			settings.Publisher = *key;
 		} else {
 			ENGINE_ERROR("content delivery needs --publisher-key, 64 hex characters");
@@ -396,7 +382,8 @@ namespace client {
 				ENGINE_PROFILE_CAT("content.demand.references", engine::core::ProfileCategory::Assets);
 				RequestWantedContent(content, worlds);
 			}
-		}
+		} else
+			RecordGraphReferences(content, worlds);
 
 		{
 			// Apply completions between frames, outside render passes.
@@ -779,7 +766,10 @@ namespace client {
 		content.Pending.insert(content.Pending.end(), content.Issued.begin(), content.Issued.end());
 		content.Issued.clear();
 
-		if (content.Requested && content.Pending.empty() && !content.Reported) {
+		// Once the replicated world is here too: a catalogue that is ready
+		// before the join has had nothing named yet, and would report zero.
+		const bool worldHere = Connection == nullptr || Connection->Joined();
+		if (content.Requested && content.Pending.empty() && !content.Reported && worldHere) {
 			content.Reported = true;
 			ENGINE_INFO(
 				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s) and {} sound(s) "
@@ -865,6 +855,31 @@ namespace client {
 			CollectWantedContent(store, content.Wanted);
 			content.GraphReferences[owner.Id()].clear();
 		});
+	}
+
+	void
+	Client::RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
+		ENGINE_PROFILE_CAT("content.graph-references", engine::core::ProfileCategory::Assets);
+		std::vector<engine::core::Name> wanted;
+		for (const engine::world::WorldId world : worlds) {
+			if (!world.IsValid()) continue;
+			const auto owner = Universe_->NameOf(world);
+			bool changed = false;
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				const uint64_t revision = WantedContentRevision(store);
+				auto &scanned = content.GraphScannedAtRevision[world.Index];
+				if (scanned == revision) return;
+				scanned = revision;
+				changed = true;
+				wanted.clear();
+				CollectWantedContent(store, wanted);
+			});
+			if (!changed) continue;
+			content.GraphReferences[owner.Id()].clear();
+			// Only references: a plain asset name waits for the catalogue.
+			for (const engine::core::Name &name : wanted)
+				if (engine::imagegraph::IsReference(name.Text())) RequestAsset(content, name, owner);
+		}
 	}
 
 	void

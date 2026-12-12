@@ -767,115 +767,9 @@ TEST_CASE("a raycast respects the layer mask", "[physics][query]") {
 	Index(store);
 
 	const std::optional<ColliderHit> hit =
-		Raycast(store, Ray{Vector3::Zero, Vector3::XAxis}, 20.0f, LayerMask::Only(2));
+		Raycast(store, Ray{Vector3::Zero, Vector3::XAxis}, 20.0f, {.Mask = LayerMask::Only(2)});
 	REQUIRE(hit.has_value());
 	CHECK(hit->Owner == wanted);
-}
-
-TEST_CASE("a raycast carries on out of the far side of a portal", "[physics][query]") {
-	// **The floor a body in the seam is standing on is in the other room.** A
-	// pane is a hole - `scene::OpenPortals` takes its collider out of the solver
-	// so a body can be inside one - so a character halfway through has the near
-	// room's floor under it only for as long as that floor reaches the doorway.
-	// A ray that stopped at the glass answered "nothing under you" for a
-	// character everybody can see standing on something, and
-	// `physics::GroundCharacters` reads that answer directly: what it looks like
-	// is falling out of the world in the one metre where you should not.
-	//
-	// Pane A sits at the origin with its `Front` face at `z = -0.2`; pane B is a
-	// hundred units along X with its own face at `(100, 0, -0.2)`. Nothing is on
-	// the near side at all, and a slab sits behind B.
-	Store store("query.portalray");
-	PreparePhysicsWorld(store, 2.0f);
-	engine::scene::RegisterSceneClasses();
-
-	// **The panes keep their colliders**, because that is what a real one has:
-	// `scene::OpenPortals` turns a portal's pane into a *trigger* rather than
-	// removing it, so contacts are still reported and `Raycast` still answers
-	// with it. A test that deleted them would pass while every portal ray in the
-	// engine stopped on the glass.
-	const auto part = [&](const char *name, const Vector3 &at, const Vector3 &half) {
-		const Entity entity = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), name);
-		store.Set<Transform>(entity, Transform{CFrame(at)});
-		store.Set<engine::scene::Bounds>(entity, engine::scene::Bounds{half});
-
-		Collider collider;
-		collider.Extent = half;
-		store.Set<Collider>(entity, collider);
-		return entity;
-	};
-
-	const Entity paneA = part("PaneA", Vector3::Zero, Vector3{8.0f, 4.5f, 0.2f});
-	const Entity paneB = part("PaneB", Vector3{100.0f, 0.0f, 0.0f}, Vector3{8.0f, 4.5f, 0.2f});
-
-	const Entity camera = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-	store.Set<engine::scene::SurfaceCamera>(camera, engine::scene::SurfaceCamera{});
-	store.Set<engine::scene::Portal>(camera, engine::scene::Portal{paneB});
-	store.SetParent(camera, paneA);
-
-	// **The return pane, because a hole is a pair.** Without it B is ordinary
-	// scenery and the ray that comes out of it hits its own glass - which is
-	// what `OpenPortals` exists to stop, and is only ever true of a pane nobody
-	// linked back.
-	const Entity mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Mouth");
-	store.Set<engine::scene::SurfaceCamera>(mouth, engine::scene::SurfaceCamera{});
-	store.Set<engine::scene::Portal>(mouth, engine::scene::Portal{paneA});
-	store.SetParent(mouth, paneB);
-
-	// The far room's slab, one and a third metres past B's face. **On the side
-	// the hole actually opens onto**: the map carries a pane's front hemisphere
-	// to the far pane's back one, so a ray that goes in the back of A comes out
-	// the front of B travelling away from it.
-	const Entity beyond =
-		Place(store, Placed{.Position = Vector3{100.0f, 0.0f, 1.6f}, .Extent = Vector3{4.0f, 4.0f, 0.5f}});
-	Index(store);
-
-	const Ray down{Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, -1.0f}};
-
-	REQUIRE(engine::scene::OpenPortals(store) == 2);
-	Index(store);
-
-	// **The near room holds nothing but the pane**, so what an ordinary raycast
-	// finds is the glass - which is the whole obstacle this exists to look past,
-	// and is why the case is the one it claims to be rather than a hit that
-	// would have happened anyway.
-	const std::optional<ColliderHit> plain = Raycast(store, down, 5.0f);
-	REQUIRE(plain.has_value());
-	CHECK(plain->Owner == paneA);
-
-	// A metre and a fifth to the glass, then one and three tenths on the far
-	// side. **Measured from the original origin**, so a caller comparing against
-	// its own reach never has to know a hole was involved.
-	const std::optional<ColliderHit> through = engine::physics::RaycastThroughPortals(store, down, 5.0f);
-	REQUIRE(through.has_value());
-	CHECK(through->Owner == beyond);
-	CHECK(through->Distance == Approx(2.5f).margin(1e-3f));
-
-	// **In the far room's own space**, which is the useful answer: the normal is
-	// the surface a body actually rests on, and mapping it back would describe a
-	// face that is not there.
-	CHECK(through->Position.X == Approx(100.0f).margin(1e-3f));
-
-	// **A reach that stops short of the plane crosses nothing, and the pane is
-	// then just a pane.** The continuation is a continuation and not a second
-	// free query: what is cast on the far side is the remainder, and a ray that
-	// never reaches the hole has no remainder to spend. Looking past the glass
-	// is something a *crossing* earns, which is what keeps the frame of a hole,
-	// and the wall it is cut in, solid.
-	const std::optional<ColliderHit> shortOf = engine::physics::RaycastThroughPortals(store, down, 1.0f);
-	REQUIRE(shortOf.has_value());
-	CHECK(shortOf->Owner == paneA);
-
-	// **Something solid before the glass wins.** Continuing past it would let
-	// every ray in the room see through geometry, which is the one thing a hole
-	// must not make true of everything else.
-	const Entity wall =
-		Place(store, Placed{.Position = Vector3{0.0f, 0.0f, 0.5f}, .Extent = Vector3{4.0f, 4.0f, 0.1f}});
-	Index(store);
-
-	const std::optional<ColliderHit> stopped = engine::physics::RaycastThroughPortals(store, down, 5.0f);
-	REQUIRE(stopped.has_value());
-	CHECK(stopped->Owner == wall);
 }
 
 TEST_CASE("a raycast with no direction or no distance finds nothing", "[physics][query]") {
@@ -1385,17 +1279,17 @@ TEST_CASE("a raycast can look straight through the thing casting it", "[physics]
 	REQUIRE(itself.has_value());
 	CHECK(itself->Owner == caster);
 
-	const std::optional<ColliderHit> ground = Raycast(store, under, 0.25f, LayerMask::All(), caster);
+	const std::optional<ColliderHit> ground = Raycast(store, under, 0.25f, {.Ignore = {&caster, 1}});
 	REQUIRE(ground.has_value());
 	CHECK(ground->Owner == floor);
 
-	// **Ignoring something that is not in the way changes nothing**, and a null
-	// entity ignores nobody - which is what makes the parameter safe to default.
-	const std::optional<ColliderHit> unaffected = Raycast(store, under, 0.25f, LayerMask::All(), floor);
+	// **Ignoring something that is not in the way changes nothing**, and an
+	// empty list ignores nobody - which is what makes the filter safe to default.
+	const std::optional<ColliderHit> unaffected = Raycast(store, under, 0.25f, {.Ignore = {&floor, 1}});
 	REQUIRE(unaffected.has_value());
 	CHECK(unaffected->Owner == caster);
 
-	CHECK(Raycast(store, under, 0.25f, LayerMask::All(), Entity{})->Owner == caster);
+	CHECK(Raycast(store, under, 0.25f, {})->Owner == caster);
 }
 
 TEST_CASE(

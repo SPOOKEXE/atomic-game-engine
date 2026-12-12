@@ -120,9 +120,10 @@ setup: install-hooks
 # somebody else set - a hook you did not install running on your push is worse
 # than no hook.
 #
-# Installs `.githooks/pre-push`, which runs `just preset=ci check-pr` before a push.
+# Installs `.githooks/pre-commit`, a few seconds of checks scoped to the staged
+# paths, and `.githooks/pre-push`, which runs `just preset=ci check-pr`.
 [group('setup')]
-[doc("Install the repository pre-push hook.")]
+[doc("Install the repository pre-commit and pre-push hooks.")]
 install-hooks:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -134,8 +135,8 @@ install-hooks:
     fi
     git config --local core.hooksPath .githooks
     chmod +x .githooks/*
-    echo "hooks installed - .githooks/pre-push runs 'just preset=ci check-pr' before a push."
-    echo "Escape one deliberately with: git push --no-verify"
+    echo "hooks installed - .githooks/pre-commit checks the staged paths, .githooks/pre-push runs 'just preset=ci check-pr'."
+    echo "Escape one deliberately with --no-verify on the commit or push"
 
 # Compiler cache status, and its size. The build uses ccache or sccache when
 # one is on PATH, shared across every preset - and the ccache default 5 GB cap
@@ -343,6 +344,7 @@ test-all *args: (test "--all" args)
 # **Three tiers, cheapest first.** Pick the one that matches the moment:
 #
 #   test-fast        while writing a feature  - the TEST_TIER("fast") smoke set, seconds
+#   test-e2e         after touching a system  - the TEST_TIER("e2e") end-to-end set, GPU included
 #   test-pre-commit  before each commit       - every suite, no GPU, no [slow] cases, minutes
 #   test-pr          before a pull request    - test-pre-commit plus headless GPU cases
 #
@@ -355,6 +357,12 @@ test-all *args: (test "--all" args)
 [group('test')]
 [doc('Run the `TEST_TIER("fast")` smoke suites, without GPU cases. Use while writing a feature.')]
 test-fast *args: (test "--tier" "fast" "--all" args)
+
+# The TEST_TIER("e2e") end-to-end suites, GPU and [slow] cases included. Each
+# one drives a whole system through one goal; they live in `<module>/tests/e2e/`.
+[group('test')]
+[doc('Run the `TEST_TIER("e2e")` end-to-end suites, GPU and `[slow]` cases included.')]
+test-e2e *args: (test "--tier" "e2e" "--all" "--gpu-tests" args)
 
 # Every suite without GPU or [slow] cases. Run before committing.
 [group('test')]
@@ -765,9 +773,10 @@ check-one-node-graph:
 # padding a raw writer would leak into a file - is already in `ecs::Components`.
 # The tool walks that table.
 #
-# The one thing the table cannot know is what a component is *for*, so that
-# lives in `mono.tools/componentdoc/purposes.md`, one line per component, and
-# **that is the file to edit.** `docs/engine/ECS_COMPONENTS.md` is output.
+# What a component is *for* is written in code: an `ecs::ComponentDoc` table
+# beside each module's component registration, which Studio also shows on
+# hover. **That table is what to edit.** `docs/engine/ECS_COMPONENTS.md` is
+# output.
 #
 # The tool builds in a `server` preset as well as a `dev` one: every module it
 # links is `shared`, which is correct rather than incidental - a dedicated
@@ -777,17 +786,24 @@ check-one-node-graph:
 components: (build "componentdoc")
     ./{{build}}/tools/componentdoc
 
-# The catalogue against the registry, and the registry against the purposes.
+# The catalogue against the registry.
 #
-# Three ways to fail, and the third is the one worth having: the checked-in
-# catalogue is stale; a purpose line names a component nothing registers, which
-# is what a rename leaves behind; or a registered component has no purpose line,
-# which is what adding one leaves behind. Without the third, adding a component
-# would regenerate a row reading "undocumented" and nothing would object.
+# Two ways to fail, and the second is the one worth having: the checked-in
+# catalogue is stale, or a registered component or class property has no
+# description, which is what adding one leaves behind. Without the second, adding a component would
+# regenerate a row reading "undocumented" and nothing would object.
 [group('check')]
 [doc("Check component documentation.")]
 components-check: (build "componentdoc")
     ./{{build}}/tools/componentdoc --check
+
+# Every component and every class property without a description, with counts,
+# failing when any are missing. Property descriptions are `ecs::PropertyDoc`
+# tables beside each class's declarations; `components-check` requires both.
+[group('check')]
+[doc("List components and class properties without a description.")]
+component-descriptions: (build "componentdoc")
+    ./{{build}}/tools/componentdoc --missing
 
 # Regenerate the scripting manifest, the type declarations and the engine API
 # dump (`api-dump.json`), which Studio's completion embeds.
@@ -840,7 +856,7 @@ bindings-check: (build "bindings")
 typecheck: (build "scriptcheck")
     #!/usr/bin/env bash
     set -euo pipefail
-    ./{{build}}/tools/scriptcheck mono.engine/examples/assets/scripts/*.luau mono.engine/examples/assets/scripts/client/DemoCameras/*.luau mono.studio/plugins
+    ./{{build}}/tools/scriptcheck mono.engine/examples/assets/scripts/*.luau mono.engine/examples/assets/scripts/client/DemoCameras/*.luau mono.engine/script/defaults mono.studio/plugins
 
     if command -v bun > /dev/null; then
         bun install --silent
@@ -975,8 +991,8 @@ format-check:
 #
 # `mono.vendor/` is out for `format-check`'s reason: their code, their style.
 # `mono.tools/emdash/` is out because one file in it holds a planted em dash on
-# purpose, and `.claude/RESUME.md` is out because Claude Code writes it and would
-# put the character straight back.
+# purpose, and `.claude/` is out because it holds agent skills and Claude Code
+# state written elsewhere, which would put the character straight back.
 #
 # **The seven files agents may not edit are in scope, and that is the point.**
 # `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `README.md` and the three
@@ -1005,8 +1021,7 @@ em-dash-check:
     mapfile -t files < <(
         git ls-files -c -o --exclude-standard -- \
             '*.cpp' '*.hpp' '*.luau' '*.ts' '*.cmake' '*.md' '*CMakeLists.txt' '*Justfile' \
-        | grep -Ev '^(mono\.vendor/|mono\.tools/emdash/)' \
-        | grep -Fxv '.claude/RESUME.md' \
+        | grep -Ev '^(mono\.vendor/|mono\.tools/emdash/|\.claude/)' \
         | while IFS= read -r file; do
             # A tracked path deleted in the worktree remains in `git ls-files`
             # until the change is staged. It has no prose left to inspect.
@@ -1258,6 +1273,15 @@ ui-lab *args: (build "client")
 demo-check frames="120": (build "client")
     python3 scripts/demos/check-demos.py --build "{{build}}" --frames "{{frames}}"
 
+# Profile every staged demo on the release build: one frame-graph snapshot per
+# interval under `.cache/build/release/demo-profile/`, then the top spans per
+# demo and the spans most demos share. Frame rate is capped at 120.
+[group('integration')]
+[doc("Profile every staged demo with periodic frame-graph snapshots, then rank spans.")]
+demo-profile seconds="10" interval="1" only="":
+    cmake --build --preset release --target client -j 4
+    nice -n 19 python3 scripts/demos/profile-demos.py --build .cache/build/release --seconds "{{seconds}}" --interval "{{interval}}" {{ if only == "" { "" } else { "--only '" + only + "'" } }}
+
 # The editor, driven with no display at all.
 #
 # **What makes the studio checkable by something that is not a person.** It
@@ -1284,7 +1308,7 @@ studio-smoke game="" out=".cache/studio-smoke.bmp" meshes=".cache/studio-meshes.
     @rm -f {{out}} {{meshes}}
     ./{{build}}/studio/studio --headless --frames 60 --run play         {{ if game == "" { "" } else { "--game " + game } }}         --capture {{out}} --width 960 --height 540
     @test -s {{out}} || (echo "FAIL: the headless editor wrote no capture" && exit 1)
-    ./{{build}}/studio/studio --headless --frames 700 --run play         --capture-world MeshGrid --capture {{meshes}} --width 1280 --height 900
+    ./{{build}}/studio/studio --headless --frames 700 --run play         --demo MeshGrid.luau --capture-world MeshGrid --capture {{meshes}} --width 1280 --height 900
     @test -s {{meshes}} || (echo "FAIL: the headless editor wrote no mesh capture" && exit 1)
     @echo "studio ok - loaded, played and rendered with no display, into {{out}} and {{meshes}}"
 
@@ -1448,7 +1472,7 @@ client-exit: (build "client")
 #   just heap-soak 60 8192 15 "Stress"     # one scene, everything spelled out
 [group('integration')]
 [doc("Detect client heap growth.")]
-heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles Meshes Interface StressPhysics": (build "client")
+heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles MeshGrid Interface StressPhysics": (build "client")
     #!/usr/bin/env bash
     set -uo pipefail
     mkdir -p .cache
@@ -1502,16 +1526,6 @@ heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles Meshes I
 [doc("Check Studio window resizing.")]
 studio-resize: (build "studio")
     ./scripts/studio-resize-test.sh ./{{build}}/studio/studio
-
-# Server and client Play panels must retain different renderer slots after
-# focus moves between the docked halves. The script owns a private X display,
-# then retains both scene BMPs and host captures under the selected build.
-#
-# It is not part of `just check`: it requires X11, a Vulkan device and xdotool.
-[group('integration')]
-[doc("Check Studio viewport isolation.")]
-studio-viewport-isolation: (build "studio")
-    ./scripts/studio-viewport-isolation-test.sh ./{{build}}/studio/studio
 
 # Captures the View-menu virtual-camera position lock, a translation-only free
 # inspection view, a recapture and an unlock. The script retains scene BMPs,
@@ -1622,19 +1636,6 @@ replay-check entities="256" ticks="120": (build "server")
     @echo "replay ok - {{ticks}} barriers reproduced, byte-identical"
     @rm -f .cache/replay-source.rec .cache/replay-again.rec
 
-# Runs the portal product acceptance matrix and writes one reviewable report
-# under the release-tests build: product walks at every rate, the stall schedule,
-# the 24-cell impairment grid, matched seam captures and uncaptured timing. It
-# exits nonzero unless every row passed.
-[group('integration')]
-[doc("Run the portal product acceptance matrix into one report.")]
-portal-product-acceptance:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cmake --preset release-tests > /dev/null
-    cmake --build --preset release-tests --target client server test_client test_script
-    python3 scripts/demos/portal-product-acceptance.py --build .cache/build/release-tests
-
 # Stress and soak.
 
 # Two hundred real clients against one server, and a flamegraph of what it cost.
@@ -1712,6 +1713,37 @@ volume-light-stress frames="120":
 [doc("Run the 256 point, 256 spot, 256 fog volume scene.")]
 lighting-stress-scene frames="720": (build "client")
     ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/LightingStress.luau --frames {{frames}} --stats --graph --uncapped
+
+# Runs 4,200 hinge, ball socket and weld chain joints against the 4,096 joint
+# cap. The joints past it sit out; the scene prints the active and inactive
+# counts and the end-of-run statistics print to the terminal.
+[group('stress')]
+[doc("Run the joint and weld chains past the 4,096 joint cap.")]
+joint-chain-stress frames="600": (build "client")
+    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/JointChainStress.luau --frames {{frames}} --stats
+
+# A plaza of 300 R6 characters under bot leases, half in a skinned body,
+# tiered by distance from the camera. The scene prints the characters, each
+# tier's count and the last `character.step` time every two seconds.
+[group('stress')]
+[doc("Run the 300 character crowd with simulation and animation LOD.")]
+crowd-stress frames="600": (build "client")
+    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/CrowdStress.luau --frames {{frames}} --stats
+
+# The crowd's authority tick with 300 walkers and tiers off, then on: prints
+# the tick and `character.step` per tick and the tier counts for the preset it
+# ran on. Use the release preset for numbers worth quoting.
+[group('stress')]
+[doc("Measure the 300 character crowd tick with and without simulation LOD.")]
+crowd-tick-cost: (build "test_game")
+    ./{{build}}/tests/test_game "crowd tick cost with and without simulation LOD"
+
+# The bound Luau controller's step with 300 characters walking on a floor:
+# prints microseconds per character per tick for the preset it ran on.
+[group('stress')]
+[doc("Measure the character controller step per character with 300 walkers.")]
+character-step-cost: (build "test_game")
+    ./{{build}}/tests/test_game "character step cost with 300 walkers"
 
 # Repeatedly activate and remove the real capture tool provider around a
 # synthetic 64 KiB pending ticket, then report live-byte slope and ownership.
@@ -1900,6 +1932,45 @@ render-hooks-check:
 [doc("Write `docs/schema.toml` and `docs/schema-data.toml`.")]
 schema-dump: (build "schemadump")
     ./{{build}}/tools/schemadump --schema docs/schema.toml --data docs/schema-data.toml
+
+# Advisory scan for the dispatch smells in docs/CODE_BAD_PRACTICES.md:
+# string-comparison chains, integer case labels and QuickJS magic numbers.
+# `just smellscan mono.engine/scriptjs --strict` exits 1 on any finding.
+[group('docs')]
+[doc("Scan C++ for string-comparison chains and unnamed integer dispatch.")]
+smellscan *args: (build "smellscan")
+    @./{{build}}/tools/smellscan {{args}}
+
+# Which input changed when ccache missed an object it had already stored.
+#
+# Build twice with `CCACHE_DEBUG=1 CCACHE_DEBUGDIR=<dir>` (clean the target in
+# between, change nothing), then `just cachemiss <dir>`. A changed key with no
+# real change is a cache-miss bug; the top cause in the report is the one to fix.
+[group('build-check')]
+[doc("Name the hashed input behind repeated ccache misses.")]
+cachemiss *args: (build "cachemiss")
+    @./{{build}}/tools/cachemiss {{args}}
+
+# Sources compiled more than once, without building: inside each tree, and
+# between every pair of trees, with the flags that keep their ccache keys
+# apart. No arguments compares every configured tree under .cache/build.
+# `--target NAME` narrows the walk; `--causes N` and `--examples N` the report.
+[group('build-check')]
+[doc("Find sources compiled more than once, within or across build trees, without building.")]
+build-overlap *args: (build "buildoverlap")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=({{args}})
+    has_tree=0
+    for arg in "${args[@]}"; do
+        if [[ "$arg" != --* && -f "$arg/build.ninja" ]]; then has_tree=1; fi
+    done
+    if [ "$has_tree" = 0 ]; then
+        for tree in .cache/build/*/; do
+            if [ -f "$tree/build.ninja" ]; then args+=("${tree%/}"); fi
+        done
+    fi
+    ./{{build}}/tools/buildoverlap "${args[@]}"
 
 # How much of the repository is code, comment and blank, as markdown.
 #
@@ -2468,6 +2539,14 @@ ray-gpu-bench samples="1" build_preset="bench" width="1920" height="1080" family
     cmake --build --preset {{build_preset}} --target bench_render
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_RAY_GPU_BENCH=1 MONO_RAY_GPU_BENCH_WIDTH={{width}} MONO_RAY_GPU_BENCH_HEIGHT={{height}} MONO_RAY_GPU_BENCH_CASE={{family}} MONO_RAY_GPU_BENCH_SCENE={{scene}} MONO_RAY_GPU_BENCH_FRAMES={{frames}} MONO_RAY_GPU_BENCH_PROJECTION={{projection}} MONO_RAY_GPU_BENCH_VOLUME_BOUNDARIES={{boundaries}} ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.ray-consumers --samples {{samples}} --warmup-samples 0
 
+# Wormhole cost gate: four visible mouths of mixed shape, frames paced to `fps`.
+[group('bench-render')]
+[doc("Measure wormhole march steps per lensed pixel, lens pass and cube update GPU time at 4K with four mouths of mixed shape.")]
+wormhole-gpu-bench build_preset="bench" width="3840" height="2160" frames="120" fps="30" jobs="4":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    nice -n 19 ionice -c3 cmake --build --preset {{build_preset}} --target bench_render -j {{jobs}}
+    SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_WORMHOLE_GPU_BENCH=1 MONO_WORMHOLE_GPU_BENCH_WIDTH={{width}} MONO_WORMHOLE_GPU_BENCH_HEIGHT={{height}} MONO_WORMHOLE_GPU_BENCH_FRAMES={{frames}} MONO_WORMHOLE_GPU_BENCH_FPS={{fps}} nice -n 19 ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.wormholes --samples 1 --warmup-samples 0
+
 # Higher-frequency local-volume control; no claim that every noise sample misses.
 [group('bench-render')]
 [doc("Time the complex local-volume scene with `NoiseScale=4`, keeping 16 volumes, 64 view steps and 32 shadow steps.")]
@@ -2516,14 +2595,6 @@ portal-ambient-profile samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_render
     MONO_PORTAL_CODEC_PROFILE=1 ./.cache/build/bench/bench/bench_render --suite engine.render.bench.portal-ambient --samples {{samples}}
-
-# Complete CPU ray queries through retained portal colliders.
-[group('bench-portal')]
-[doc("Complete CPU ray queries through retained portal colliders.")]
-portal-query-bench samples="101" build_preset="bench":
-    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
-    cmake --build --preset {{build_preset}} --target bench_physics
-    MONO_BENCH_LATENCY=1 ./.cache/build/{{build_preset}}/bench/bench_physics --suite engine.physics.bench.portal-queries --samples {{samples}}
 
 # Weather benchmarks.
 
@@ -2647,6 +2718,16 @@ persistent-manifold-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.narrowphase --all --samples {{samples}}
 
+# What a cloth step costs under XPBD and VBD (with and without offset self
+# contact, on the job system and serial) for 32 x 32 and 64 x 64 lattices at 4
+# substeps of 3 iterations, against cloth-contact.md's estimates.
+[group('bench')]
+[doc("Measure cloth steps under XPBD and VBD.")]
+cloth-solver-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_deform
+    ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-solvers --samples {{samples}}
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]
@@ -2654,6 +2735,16 @@ physics-pile-cell-bench samples="1":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.pile-cells --samples {{samples}}
+
+# Whole-tick time plus settled quality (drift, overlap, leftover speed and
+# energy, scatter, sleepers) for the xyz, stacks, mass-ratio and impact scenes.
+# `only` picks one layout; `large=1` adds 20,000 boxes. Output stays on stdout.
+[group('bench-physics')]
+[doc("Measure rigid solver time and stack quality.")]
+physics-rigid-quality only="" large="0" ticks="60" replay="240":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    MONO_RIGID_QUALITY=1 MONO_RIGID_QUALITY_ONLY="{{only}}" MONO_RIGID_QUALITY_LARGE={{large}} MONO_RIGID_QUALITY_TICKS={{ticks}} MONO_RIGID_QUALITY_REPLAY={{replay}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.rigid-quality --samples 1 --warmup-samples 0
 
 # Separated closing pairs through speculative generation, with and without the
 # broad-phase sync and query. Output remains on the terminal.
@@ -3179,6 +3270,15 @@ gui-pointer-bench samples="101" memory="0":
     cmake --preset bench -B "$pointer_build" -DMONO_HEAP_PROFILE="$pointer_heap" > /dev/null
     cmake --build "$pointer_build" --target bench_client --parallel 2
     VK_DRIVER_FILES=/dev/null VK_ICD_FILENAMES=/dev/null VK_LOADER_DRIVERS_DISABLE='*' VK_LOADER_LAYERS_DISABLE='~all~' MONO_GUI_POINTER_MEMORY={{memory}} MONO_BENCH_LATENCY=1 "$pointer_build/bench/bench_client" --suite client.bench.gui-pointer --samples {{samples}} --warmup-samples 8
+
+# A 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire
+# pull frames, with real fonts. No GPU. Output stays on the terminal.
+[group('bench-ui')]
+[doc("Measure a large NodeCanvas's idle, pan, drag and wire frames.")]
+node-canvas-bench samples="7":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_gui
+    ./.cache/build/bench/bench/bench_gui --suite engine.gui.bench.nodecanvas --samples {{samples}}
 
 # Measure ordinary GUI copy refresh with a real 1080p EditableImage payload.
 # Heap counters cover C++ allocations; reports remain on the terminal.

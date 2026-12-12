@@ -235,8 +235,12 @@ namespace engine::scene {
 	//
 	// What a closed list *does* buy is exactly what a mirror wants: a camera
 	// feed, a scope, a scanner. Each is a grade over an image that is already
-	// rendered, so each is a handful of lines in `opaque.frag` and costs nothing
-	// for the surfaces that do not ask.
+	// rendered, so each is a handful of lines in `surface-effect.glsl` and costs
+	// nothing for the surfaces that do not ask.
+	//
+	// The same list grades content directly through `ContentEffect`: parts
+	// wearing a `Material`, particle emitters, physical and GPU particle fields
+	// and clouds each carry an `Effect` that grades their own final colour.
 	//
 	// **The ordinals are on the wire**, so an entry may be appended and never
 	// reordered - `AlphaMode`'s rule, and for the same reason.

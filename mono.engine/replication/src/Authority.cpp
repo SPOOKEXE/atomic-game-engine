@@ -85,6 +85,9 @@ namespace engine::replication {
 
 		constexpr size_t ENTRY_OVERHEAD = 100;
 
+		// Pose-lane sends kept for one client while it has not acknowledged them.
+		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
+
 		size_t WireBytes(const ecs::TypeDescriptor &descriptor) {
 			return descriptor.Wire.Present() ? descriptor.Wire.Size : descriptor.Size;
 		}
@@ -154,6 +157,21 @@ namespace engine::replication {
 			),
 			Rows.end()
 		);
+	}
+
+	void Authority::OutstandingSet::EmplaceSorted(std::span<const uint64_t> entities) {
+		if (entities.empty()) return;
+		Merged.clear();
+		Merged.reserve(Rows.size() + entities.size());
+		size_t at = 0;
+		for (const uint64_t entity : entities) {
+			while (at < Rows.size() && Rows[at].Entity < entity)
+				Merged.push_back(Rows[at++]);
+			if (at < Rows.size() && Rows[at].Entity == entity) continue;
+			Merged.push_back(Row{entity, Outstanding{}});
+		}
+		Merged.insert(Merged.end(), Rows.begin() + static_cast<ptrdiff_t>(at), Rows.end());
+		Rows.swap(Merged);
 	}
 
 	void Authority::OutstandingSet::Erase(uint64_t entity) {
@@ -330,6 +348,13 @@ namespace engine::replication {
 
 	void Authority::SetPreface(std::function<bool(ecs::Entity, const ecs::Store &)> predicate) {
 		Preface = std::move(predicate);
+	}
+
+	void Authority::SetJoinNearness(
+		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
+	) {
+		JoinNearness = std::move(nearness);
+		JoinNearbyCount = count;
 	}
 
 	ClientId Authority::Admit() {
@@ -534,6 +559,8 @@ namespace engine::replication {
 				crossing.Descriptor = nullptr;
 				crossing.Sendable = false;
 				crossing.Resource = false;
+				crossing.Attributes = false;
+				crossing.Pose = false;
 				crossing.Changed.clear();
 				crossing.ObservedFull = false;
 
@@ -549,6 +576,8 @@ namespace engine::replication {
 				crossing.Descriptor = &ecs::Components::Describe(id);
 				if (id != previousId) crossing.Description = ecs::Schemas::Of(id);
 				crossing.Resource = Resources[slot];
+				crossing.Attributes =
+					crossing.Resource && id == ecs::Components::Assigned<ecs::AttributeTable>();
 				if (crossing.Description != nullptr && crossing.Definition.empty()) {
 					core::ByteWriter definition;
 					if (crossing.Descriptor->Name.Text().size() >
@@ -582,6 +611,8 @@ namespace engine::replication {
 					);
 				} else {
 					crossing.Sendable = true;
+					crossing.Pose = !crossing.Resource && name == Settings_.PoseComponent &&
+									descriptor.Wire.Present() && descriptor.Wire.Size == POSE_CODE_BYTES;
 				}
 
 				Resolved.push_back(id);
@@ -742,7 +773,15 @@ namespace engine::replication {
 				}
 				if (current) break;
 			}
-			const uint64_t membership = store.ComponentMutationVersion(crossing.Id);
+			// Carriers change only with membership. An observed component has a
+			// membership epoch that value writes leave still, so a column written
+			// every tick (a moving Transform) is not walked again; otherwise the
+			// mutation epoch, which also moves on writes, is the safe key. The top
+			// bit keeps the two counters from ever comparing equal.
+			const uint64_t membershipEpoch = store.ComponentMembershipVersion(crossing.Id);
+			const uint64_t membership =
+				membershipEpoch != 0 ? (membershipEpoch | (uint64_t{1} << 63))
+									 : (store.ComponentMutationVersion(crossing.Id) & ~(uint64_t{1} << 63));
 			if (crossing.CarrierStoreIdentity != store.Identity() || crossing.CarrierVersion != membership) {
 				std::vector<uint64_t> carriers;
 				if (current)
@@ -759,7 +798,9 @@ namespace engine::replication {
 								carriers.push_back(entities[row].Id);
 						}
 					);
-					std::sort(carriers.begin(), carriers.end());
+					// Tables hand rows back in id order unless the world churned.
+					if (!std::is_sorted(carriers.begin(), carriers.end()))
+						std::sort(carriers.begin(), carriers.end());
 				}
 				std::set_difference(
 					crossing.Carriers.begin(),
@@ -782,7 +823,17 @@ namespace engine::replication {
 				crossing.CarrierStoreIdentity = store.Identity();
 				crossing.CarrierVersion = membership;
 			}
-			if (crossing.Resource) {
+			if (crossing.Attributes) {
+				// Read through the table's journal rather than encoded whole:
+				// what changed is the rows, and what a client is sent is too.
+				const bool present = store.ResourceById(crossing.Id) != nullptr;
+				crossing.ResourceChanged =
+					crossing.ResourceStoreIdentity != store.Identity() || crossing.ResourcePresent != present;
+				crossing.ResourcePresent = present;
+				crossing.ResourceStoreIdentity = store.Identity();
+				crossing.ResourceBytes.clear();
+				SurveyAttributes(store, crossing);
+			} else if (crossing.Resource) {
 				const void *value = store.ResourceById(crossing.Id);
 				const bool present = value != nullptr;
 				std::vector<std::byte> bytes;
@@ -829,13 +880,25 @@ namespace engine::replication {
 				if (!crossing.Resource && store.ComponentMutationEscaped(crossing.Id) &&
 					crossing.Descriptor->Size > 0) {
 					const Signature &signature = Signatures[slot];
+					// `Changed` is sorted and rows usually arrive in id order, so
+					// a forward cursor answers most rows in a step or two; a row
+					// below the cursor searches the whole list again.
+					auto cursor = signature.Changed.begin();
 					for (const ColumnRun &run : signature.Runs) {
 						size_t row = 0;
 						while (row < run.Rows) {
 							const auto changed = [&](size_t at) {
-								return std::binary_search(
-									signature.Changed.begin(), signature.Changed.end(), run.Entities[at].Id
-								);
+								const uint64_t id = run.Entities[at].Id;
+								const auto end = signature.Changed.end();
+								if (cursor != signature.Changed.begin() && *std::prev(cursor) >= id) {
+									cursor = std::lower_bound(signature.Changed.begin(), end, id);
+								} else {
+									for (int step = 0; step < 8 && cursor != end && *cursor < id; ++step)
+										++cursor;
+									if (cursor != end && *cursor < id)
+										cursor = std::lower_bound(cursor, end, id);
+								}
+								return cursor != end && *cursor == id;
 							};
 							while (row < run.Rows && !changed(row))
 								++row;
@@ -890,6 +953,57 @@ namespace engine::replication {
 				crossing.ObservedStoreIdentity = store.Identity();
 				crossing.ObservedVersion = store.ComponentChangeVersion(crossing.Id);
 			}
+		}
+		GatherPoses(store, shared);
+	}
+
+	void Authority::GatherPoses(ecs::Store &store, std::span<Authority *const> shared) {
+		ENGINE_PROFILE_CAT("Authority::GatherPoses", core::ProfileCategory::Network);
+		for (size_t slot = 0; slot < Crossings.size(); slot++) {
+			Crossing &crossing = Crossings[slot];
+			crossing.Poses.clear();
+			if (!crossing.Pose || Detection[slot] != ChangeDetection::Observed) continue;
+			const ecs::ComponentId suppressor =
+				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+
+			// Another authority over this store has already encoded the same rows.
+			bool copied = false;
+			for (Authority *source : shared) {
+				if (source == this) continue;
+				for (size_t other = 0; other < source->Crossings.size() && !copied; ++other) {
+					const Crossing &candidate = source->Crossings[other];
+					const ecs::ComponentId theirs = other < source->ResolvedSuppressors.size()
+														? source->ResolvedSuppressors[other]
+														: ecs::ComponentId{};
+					if (!candidate.Pose || candidate.Id != crossing.Id || theirs != suppressor ||
+						candidate.PosesIdentity != store.Identity() ||
+						candidate.PosesVersion != crossing.ObservedVersion)
+						continue;
+					crossing.Poses = candidate.Poses;
+					copied = true;
+				}
+				if (copied) break;
+			}
+			crossing.PosesIdentity = store.Identity();
+			crossing.PosesVersion = crossing.ObservedVersion;
+			if (copied) continue;
+
+			for (const ColumnRun &run : crossing.Changed) {
+				for (size_t row = 0; row < run.Rows; row++) {
+					const ecs::Entity entity = run.Entities[row];
+					if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) continue;
+					PoseRow pose{entity.Id, {}};
+					if (EncodePose(
+							*crossing.Descriptor, run.Values + row * crossing.Descriptor->Size, pose.Code
+						))
+						crossing.Poses.push_back(pose);
+				}
+			}
+			std::sort(
+				crossing.Poses.begin(), crossing.Poses.end(), [](const PoseRow &left, const PoseRow &right) {
+					return left.Entity < right.Entity;
+				}
+			);
 		}
 	}
 
@@ -1345,7 +1459,8 @@ namespace engine::replication {
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 
-	void Authority::BeginSnapshot(Lane &lane, Client &client, ecs::Store &store, uint64_t tick) {
+	void
+	Authority::BeginSnapshot(Lane &lane, ClientId handle, Client &client, ecs::Store &store, uint64_t tick) {
 		StageSchemas(client, store, lane.Visible);
 		client.SchemaRevision = SchemaRevision;
 		// **Both blobs are taken at one tick, from one world, in one call.** The
@@ -1359,6 +1474,36 @@ namespace engine::replication {
 				if (Preface(entity, store)) {
 					Preceding.push_back(entity);
 				}
+			}
+		}
+		// The nearest visible entities join the preface, nearest first by
+		// distance then id. Kept in `Visible` order inside the blob, which is
+		// the order the rest of the preface already uses. A world no bigger
+		// than the count arrives whole in its one blob, so it gets no preface.
+		if (JoinNearness && JoinNearbyCount != 0 && lane.Visible.size() > JoinNearbyCount) {
+			std::vector<std::pair<float, uint64_t>> near;
+			near.reserve(lane.Visible.size());
+			for (const ecs::Entity entity : lane.Visible) {
+				const float distance = JoinNearness(handle, entity, store);
+				if (std::isfinite(distance)) near.emplace_back(distance, entity.Id);
+			}
+			const size_t keep = std::min(JoinNearbyCount, near.size());
+			std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(keep), near.end());
+			near.resize(keep);
+			std::vector<uint64_t> chosen;
+			chosen.reserve(keep);
+			for (const auto &[distance, id] : near)
+				chosen.push_back(id);
+			std::sort(chosen.begin(), chosen.end());
+			std::vector<uint64_t> already;
+			already.reserve(Preceding.size());
+			for (const ecs::Entity entity : Preceding)
+				already.push_back(entity.Id);
+			std::sort(already.begin(), already.end());
+			for (const ecs::Entity entity : lane.Visible) {
+				if (std::binary_search(chosen.begin(), chosen.end(), entity.Id) &&
+					!std::binary_search(already.begin(), already.end(), entity.Id))
+					Preceding.push_back(entity);
 			}
 		}
 
@@ -1401,6 +1546,10 @@ namespace engine::replication {
 		for (OutstandingSet &unconfirmed : client.Unconfirmed) {
 			unconfirmed.Clear();
 		}
+		SettleAttributes(store, client, lane.Visible);
+		// Every slot is bound again after a snapshot; a binding replaces
+		// whatever the receiver held in that slot.
+		ResetPoses(client);
 
 		// Cleared here rather than where it is read: a world blob carries every
 		// value at any size, so whatever the oversized list was asking for is
@@ -1408,25 +1557,102 @@ namespace engine::replication {
 		client.Oversize.clear();
 	}
 
+	void Authority::SurveyAttributes(ecs::Store &store, Crossing &crossing) {
+		crossing.AttributeChanged.clear();
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) {
+			if (AttributeJournal != 0) {
+				AttributeJournal = 0;
+				AttributeEpoch++;
+			}
+			return;
+		}
+
+		// **A table this authority has not read before is read whole, once.**
+		// A copy, a load or another store carries revisions no client's
+		// `AttributeAcked` was measured against, so the epoch moves and every
+		// client is sent its rows again whole.
+		AttributeIndices.clear();
+		if (table->JournalId() != AttributeJournal || store.Identity() != AttributeStore) {
+			for (const ecs::AttributeRow &row : table->Rows())
+				AttributeIndices.push_back(row.Entity);
+			AttributeJournal = table->JournalId();
+			AttributeStore = store.Identity();
+			AttributeEpoch++;
+		} else {
+			table->ChangedSince(AttributeCursor, AttributeIndices);
+		}
+		AttributeCursor = table->JournalCursor();
+
+		// Filtered here once for every client, by the rule `SelectAttributes`
+		// applies to a snapshot's table.
+		for (const uint32_t index : AttributeIndices) {
+			const ecs::Entity entity = store.LiveAt(index);
+			if (entity == ecs::NULL_ENTITY || ecs::Store::IsPredicted(entity) ||
+				ecs::IsClientLocalInstance(store, entity))
+				continue;
+			crossing.AttributeChanged.push_back(entity.Id);
+		}
+		if (!std::is_sorted(crossing.AttributeChanged.begin(), crossing.AttributeChanged.end()))
+			std::sort(crossing.AttributeChanged.begin(), crossing.AttributeChanged.end());
+	}
+
+	void Authority::SettleAttributes(
+		const ecs::Store &store, Client &client, std::span<const ecs::Entity> carried
+	) {
+		client.AttributeAcked.clear();
+		if (client.AttributeEpoch != AttributeEpoch) {
+			// Entries offered against an older table would acknowledge
+			// revisions that mean nothing in this one.
+			for (size_t slot = 0; slot < Crossings.size() && slot < client.Unconfirmed.size(); ++slot)
+				if (Crossings[slot].Attributes) client.Unconfirmed[slot].Clear();
+			client.AttributeEpoch = AttributeEpoch;
+		}
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) return;
+		// Every revision handed out so far is at most this one.
+		const uint64_t through = table->NextRevision - 1;
+		for (const ecs::Entity entity : carried) {
+			if (client.Known.contains(entity.Id) && table->Find(static_cast<uint32_t>(entity.Id)) != nullptr)
+				client.AttributeAcked[entity.Id] = through;
+		}
+	}
+
+	// Slots are independent: each writes only its own `Unconfirmed` map and
+	// reads `Known`, the crossings and the store through const calls, so they
+	// run as one parallel batch. Every map is filled in the same order as a
+	// serial pass. A joining client of a world that changes every row pays
+	// this each tick until its snapshot lands.
 	void Authority::RetainStreamingChanges(const ecs::Store &store, Client &client, uint64_t tick) {
+		ENGINE_PROFILE_CAT("Authority::RetainStreaming", core::ProfileCategory::Network);
 		client.Unconfirmed.resize(Components.size());
-		for (size_t slot = 0; slot < Components.size(); ++slot) {
+		const auto retainSlot = [&](size_t slot) {
 			const Crossing &crossing = Crossings[slot];
-			if (!crossing.Sendable) continue;
+			if (!crossing.Sendable) return;
 			const ecs::ComponentId suppressor =
 				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+			auto &unconfirmed = client.Unconfirmed[slot];
 			const auto retain = [&](ecs::Entity entity, bool removed = false) {
-				if (entity != ecs::NULL_ENTITY && (!client.Known.contains(entity.Id) ||
-												   (!removed && !store.HasComponent(entity, crossing.Id))))
+				// An attribute row is not a component the entity carries, and
+				// `AttributeChanged` lists only rows that exist.
+				if (entity != ecs::NULL_ENTITY &&
+					(!client.Known.contains(entity.Id) ||
+					 (!removed && !crossing.Attributes && !store.HasComponent(entity, crossing.Id))))
 					return;
 				if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) return;
-				auto &pending = client.Unconfirmed[slot][entity.Id];
+				auto &pending = unconfirmed[entity.Id];
 				// An acknowledgement for the superseded value cannot cover this change.
 				pending.SentAt = 0;
 				pending.SentRevision = 0;
 				pending.Removal = removed;
 				if (pending.WaitingSince == 0) pending.WaitingSince = tick;
 			};
+			if (crossing.Attributes) {
+				if (crossing.ResourceChanged && !crossing.ResourcePresent) retain(ecs::NULL_ENTITY, true);
+				for (const uint64_t changed : crossing.AttributeChanged)
+					retain(ecs::Entity{changed});
+				return;
+			}
 			if (crossing.Resource && crossing.ResourceChanged) retain(ecs::NULL_ENTITY, true);
 			for (const uint64_t removed : crossing.Removed)
 				retain(ecs::Entity{removed}, true);
@@ -1438,7 +1664,11 @@ namespace engine::replication {
 					for (size_t row = 0; row < run.Rows; ++row)
 						retain(run.Entities[row]);
 			}
-		}
+		};
+		parallel::Jobs::For(Components.size(), 1, [&](size_t begin, size_t end) {
+			for (size_t slot = begin; slot < end; ++slot)
+				retainSlot(slot);
+		});
 	}
 
 	void
@@ -1467,6 +1697,25 @@ namespace engine::replication {
 			return;
 		}
 
+		// **The ancestors the client knows go in with it.** A row created this
+		// tick may have a parent whose own hierarchy row is still waiting in a
+		// delta, and no delta goes out while this slice is owed - so a slice
+		// naming that parent could never be ordered on arrival, and would be
+		// refused and resent for ever.
+		const size_t named = Preceding.size();
+		for (size_t at = 0; at < named; ++at) {
+			for (ecs::Entity parent = store.ParentOf(Preceding[at]);
+				 parent != ecs::NULL_ENTITY && client.Known.contains(parent.Id);
+				 parent = store.ParentOf(parent))
+				Preceding.push_back(parent);
+		}
+		if (Preceding.size() != named) {
+			std::sort(Preceding.begin(), Preceding.end(), [](ecs::Entity left, ecs::Entity right) {
+				return left.Id < right.Id;
+			});
+			Preceding.erase(std::unique(Preceding.begin(), Preceding.end()), Preceding.end());
+		}
+
 		// **The preface slot, and it cannot collide with a join.** The caller
 		// only reaches here with nothing owed, so both staged blobs are empty -
 		// and a join beginning later overwrites this one deliberately, because a
@@ -1481,6 +1730,8 @@ namespace engine::replication {
 		if (resources) {
 			SelectVisible(lane, handle, store);
 			staged.Bytes = Capture(store, Preceding, true, lane.Visible, client.OversizeResourceHashes);
+			// The overlay replaces the client's attribute table with this one.
+			SettleAttributes(store, client, lane.Visible);
 		} else
 			staged.Bytes = Capture(store, Preceding, true);
 		staged.Tick = tick;
@@ -1704,12 +1955,14 @@ namespace engine::replication {
 		// exactly one index per candidate. Both answer the same question; only
 		// one of them reads memory in the order it is laid out, and this runs
 		// per client per tick over every row in the world.
+		// A pose-lane row carries no entity handle; any other row does.
 		size_t shortest = SIZE_MAX;
 		for (const Candidate &candidate : lane.Candidates) {
-			shortest = std::min(shortest, static_cast<size_t>(candidate.Bytes));
+			const size_t handle = candidate.Pose == NO_POSE ? sizeof(uint64_t) : 0;
+			shortest = std::min(shortest, handle + candidate.Bytes);
 		}
 
-		const size_t leastRow = sizeof(uint64_t) + (shortest == SIZE_MAX ? 0 : shortest);
+		const size_t leastRow = std::max<size_t>(1, shortest == SIZE_MAX ? sizeof(uint64_t) : shortest);
 		const size_t reachable = spend / leastRow + 1;
 
 		{
@@ -1759,7 +2012,8 @@ namespace engine::replication {
 		size_t carried = 0;
 		size_t spent = 0;
 		while (carried < ordered && spent < spend) {
-			spent += sizeof(uint64_t) + lane.Candidates[lane.Order[carried]].Bytes;
+			const Candidate &row = lane.Candidates[lane.Order[carried]];
+			spent += (row.Pose == NO_POSE ? sizeof(uint64_t) : 0) + row.Bytes;
 			carried++;
 		}
 
@@ -1906,7 +2160,8 @@ namespace engine::replication {
 		bool room = true;
 		for (size_t position = 0; room && position < lane.Order.size(); position++) {
 			const Candidate &candidate = lane.Candidates[lane.Order[position]];
-			const size_t perEntity = sizeof(uint64_t) + candidate.Bytes;
+			// A pose entry names its slot inside its own bytes.
+			const size_t perEntity = (candidate.Pose == NO_POSE ? sizeof(uint64_t) : 0) + candidate.Bytes;
 
 			size_t entry = lane.OpenEntry[candidate.Entry];
 			size_t needs = perEntity + (entry == NOWHERE ? ENTRY_OVERHEAD : 0);
@@ -1931,12 +2186,15 @@ namespace engine::replication {
 			}
 
 			ComponentDelta &into = piece.Components[entry];
-			if (candidate.Removed)
+			std::vector<std::byte> &bytes = candidate.Pose == NO_POSE ? into.Values : into.Poses;
+			if (candidate.Pose != NO_POSE)
+				into.PoseCount++;
+			else if (candidate.Removed)
 				into.Removed.push_back(candidate.Entity);
 			else
 				into.Entities.push_back(candidate.Entity);
-			into.Values.insert(
-				into.Values.end(),
+			bytes.insert(
+				bytes.end(),
 				source.Values.begin() + static_cast<ptrdiff_t>(candidate.Offset),
 				source.Values.begin() + static_cast<ptrdiff_t>(candidate.Offset + candidate.Bytes)
 			);
@@ -2244,12 +2502,111 @@ namespace engine::replication {
 		return true;
 	}
 
+	template <class Offer>
+	void Authority::OfferAttributes(
+		Lane &lane,
+		const ecs::Store &store,
+		const Crossing &crossing,
+		Client &client,
+		OutstandingSet &unconfirmed,
+		uint64_t tick,
+		Offer &&offer
+	) {
+		// The server's table was replaced since this client's revisions were
+		// taken, so they say nothing: every row it is shown goes again whole.
+		bool everything = false;
+		if (client.AttributeEpoch != AttributeEpoch) {
+			client.AttributeAcked.clear();
+			unconfirmed.Clear();
+			client.AttributeEpoch = AttributeEpoch;
+			everything = true;
+		}
+
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		if (table == nullptr) {
+			// Gone whole, which the resource removal says.
+			if (crossing.ResourceChanged || unconfirmed.Contains(0)) offer(ecs::NULL_ENTITY, nullptr, true);
+			return;
+		}
+
+		lane.Dropping.clear();
+		// Offers `entity`'s row when the client lacks part of it, and reports
+		// whether it did.
+		const auto offerRow = [&](uint64_t entity) {
+			const ecs::Entity handle{entity};
+			const ecs::AttributeRow *row = table->Find(static_cast<uint32_t>(entity));
+			if (row == nullptr || !client.Known.contains(entity) || !store.Alive(handle)) return false;
+			if (ecs::Store::IsPredicted(handle) || ecs::IsClientLocalInstance(store, handle)) return false;
+			const auto acked = client.AttributeAcked.find(entity);
+			const uint64_t after = acked == client.AttributeAcked.end() ? 0 : acked->second;
+			bool owed = after == 0;
+			for (size_t at = 0; !owed && at < row->Slots.size(); ++at)
+				owed = row->Slots[at].Revision > after;
+			if (!owed) return false;
+			const AttributeOffer pending{row, after};
+			offer(handle, &pending);
+			return true;
+		};
+
+		// **Rows this client has just been told about go whole**, and an entry
+		// left from before the instance left its view is reset, so an old
+		// acknowledgement cannot move its revision.
+		lane.AttributeRows.clear();
+		for (const uint64_t appearing : lane.Appearing) {
+			client.AttributeAcked.erase(appearing);
+			if (table->Find(static_cast<uint32_t>(appearing)) == nullptr) continue;
+			Outstanding &pending = unconfirmed[appearing];
+			pending = Outstanding{};
+			pending.Initial = true;
+			lane.AttributeRows.push_back(appearing);
+		}
+
+		std::sort(lane.AttributeRows.begin(), lane.AttributeRows.end());
+		unconfirmed.EmplaceSorted(lane.AttributeRows);
+		for (const uint64_t entity : lane.AttributeRows) {
+			if (!offerRow(entity)) lane.Dropping.push_back(entity);
+		}
+
+		// **Changed rows are owed, not offered.** Each goes into the
+		// unconfirmed set with its last send forgotten, since an
+		// acknowledgement of that send cannot cover this change, and the
+		// bounded walk below offers them. A world rewriting thousands of rows
+		// a tick then costs each client the walk's bound, not every row: the
+		// message fits a few hundred anyway, and the walk's rotation is fair.
+		lane.Recovering.clear();
+		if (everything) {
+			for (const uint64_t known : client.Known)
+				if (table->Find(static_cast<uint32_t>(known)) != nullptr) lane.Recovering.push_back(known);
+			std::sort(lane.Recovering.begin(), lane.Recovering.end());
+		} else {
+			for (const uint64_t changed : crossing.AttributeChanged)
+				if (client.Known.contains(changed)) lane.Recovering.push_back(changed);
+		}
+		unconfirmed.EmplaceSorted(lane.Recovering);
+		for (const uint64_t entity : lane.Recovering) {
+			Outstanding &pending = unconfirmed[entity];
+			pending.SentAt = 0;
+			pending.SentRevision = 0;
+			if (pending.WaitingSince == 0) pending.WaitingSince = tick;
+		}
+
+		// The bounded walk, which carries changes and lost entries alike.
+		unconfirmed.SelectRecovering(ObservationRound, Settings_.RecoveryRowsPerTick, lane.Recovering);
+		for (const uint64_t entity : lane.Recovering) {
+			if (!offerRow(entity)) lane.Dropping.push_back(entity);
+		}
+		std::sort(lane.Dropping.begin(), lane.Dropping.end());
+		lane.Dropping.erase(std::unique(lane.Dropping.begin(), lane.Dropping.end()), lane.Dropping.end());
+		unconfirmed.EraseSorted(lane.Dropping);
+	}
+
 	void
 	Authority::BuildComponents(Lane &lane, ecs::Store &store, Client &client, Delta &delta, uint64_t tick) {
 		client.Unconfirmed.resize(Components.size());
 		client.OversizeResourceHashes.resize(Components.size());
 
 		lane.Candidates.clear();
+		lane.Poses.clear();
 		lane.SourceSlot.clear();
 
 		for (size_t slot = 0; slot < Components.size(); slot++) {
@@ -2321,9 +2678,14 @@ namespace engine::replication {
 
 			const uint32_t entry = static_cast<uint32_t>(delta.Components.size());
 			const size_t before = lane.Candidates.size();
+			const bool poses = crossing.Pose && client.PosesAccepted;
 
 			core::ByteWriter values;
-			const auto offer = [&](ecs::Entity entity, const void *value, bool removed = false) {
+			// `code` is the row's pose code when the survey already encoded it.
+			const auto offer = [&](ecs::Entity entity,
+								   const void *value,
+								   bool removed = false,
+								   const PoseCode *code = nullptr) {
 				Outstanding &pending = unconfirmed[entity.Id];
 				if (pending.WaitingSince == 0) {
 					pending.WaitingSince = tick;
@@ -2332,8 +2694,37 @@ namespace engine::replication {
 				pending.Removal = removed;
 
 				const size_t at = values.Bytes().size();
+				uint32_t pose = NO_POSE;
+				if (poses && !removed) {
+					PoseCode encoded{};
+					if (code != nullptr)
+						pose = OfferPose(lane, client, entity, *code, values);
+					else if (EncodePose(descriptor, value, encoded))
+						pose = OfferPose(lane, client, entity, encoded, values);
+				}
+				if (pose != NO_POSE) {
+					lane.Candidates.push_back(
+						Candidate{
+							entry,
+							static_cast<uint32_t>(at),
+							static_cast<uint32_t>(values.Bytes().size() - at),
+							entity,
+							pending.WaitingSince,
+							NOWHERE,
+							0.0f,
+							pending.Initial,
+							false,
+							pose
+						}
+					);
+					component.PoseCount++;
+					return;
+				}
 				if (!removed && descriptor.Size > 0) {
-					if (crossing.Resource && id != ecs::Components::Assigned<ecs::AttributeTable>())
+					if (crossing.Attributes) {
+						const auto &row = *static_cast<const AttributeOffer *>(value);
+						pending.Through = ecs::WriteAttributeChanges(values, *row.Row, row.After);
+					} else if (crossing.Resource)
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
 					else
 						WriteValue(values, descriptor, value);
@@ -2371,6 +2762,14 @@ namespace engine::replication {
 				const size_t wrote = values.Bytes().size() - at;
 				if (MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t) + wrote > Settings_.ChunkBytes) {
 					unconfirmed.Erase(entity.Id);
+					if (crossing.Attributes) {
+						// No message holds this row, so the table goes whole in an
+						// overlay, which `StageOversize` stages for the resource
+						// marker and `SettleAttributes` accounts for.
+						client.Oversize.push_back(0);
+						lane.Stats.Oversized++;
+						return;
+					}
 					if (crossing.Resource) {
 						const auto hash = HashBytes(values.Bytes().data() + at, wrote);
 						if (client.OversizeResourceHashes[slot] == hash) return;
@@ -2401,19 +2800,29 @@ namespace engine::replication {
 					component.Entities.push_back(entity);
 			};
 
-			if (crossing.Resource) {
-				const bool attributes = id == ecs::Components::Assigned<ecs::AttributeTable>();
-				if (attributes || crossing.ResourceChanged || unconfirmed.Size() != 0) {
-					if (const void *value = store.ResourceById(id)) {
-						if (attributes) {
-							const auto selected = ecs::SelectAttributes(store, lane.Visible);
-							offer(ecs::NULL_ENTITY, &selected);
-						} else
-							offer(ecs::NULL_ENTITY, value);
-					} else if (crossing.ResourceChanged || unconfirmed.Size() != 0)
-						offer(ecs::NULL_ENTITY, nullptr, true);
+			if (crossing.Attributes) {
+				{
+					const Lane::Timed timed(lane, Lane::Phase::Attributes);
+					OfferAttributes(lane, store, crossing, client, unconfirmed, tick, offer);
 				}
 				if (component.Entities.empty() && component.Removed.empty()) {
+					lane.Candidates.resize(before);
+					continue;
+				}
+				component.Values = values.TakeBytes();
+				lane.SourceSlot.push_back(slot);
+				delta.Components.push_back(std::move(component));
+				continue;
+			}
+
+			if (crossing.Resource) {
+				if (crossing.ResourceChanged || unconfirmed.Size() != 0) {
+					if (const void *value = store.ResourceById(id))
+						offer(ecs::NULL_ENTITY, value);
+					else
+						offer(ecs::NULL_ENTITY, nullptr, true);
+				}
+				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
 					continue;
 				}
@@ -2460,6 +2869,17 @@ namespace engine::replication {
 
 						offer(entity, value);
 					}
+				} else if (poses) {
+					// The survey's dense rows: ascending, suppressed rows left out
+					// and codes already encoded. The known ones go into the
+					// unconfirmed set in one merge rather than one insert each.
+					lane.Recovering.clear();
+					for (const PoseRow &row : crossing.Poses)
+						if (client.Known.contains(row.Entity)) lane.Recovering.push_back(row.Entity);
+					unconfirmed.EmplaceSorted(lane.Recovering);
+					for (const PoseRow &row : crossing.Poses)
+						if (client.Known.contains(row.Entity))
+							offer(ecs::Entity{row.Entity}, nullptr, false, &row.Code);
 				} else {
 					// **The runs `Survey` gathered, not a walk of the store per
 					// client.** What moved is a fact about the world, so it is
@@ -2535,7 +2955,7 @@ namespace engine::replication {
 
 			{
 				const Lane::Timed timed(lane, Lane::Phase::CommitRows);
-				if (component.Entities.empty() && component.Removed.empty()) {
+				if (component.Entities.empty() && component.Removed.empty() && component.PoseCount == 0) {
 					lane.Candidates.resize(before);
 					continue;
 				}
@@ -2546,6 +2966,89 @@ namespace engine::replication {
 				delta.Components.push_back(std::move(component));
 			}
 		}
+	}
+
+	bool Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
+		static thread_local core::ByteWriter encoded;
+		encoded.Clear();
+		descriptor.Wire.Write(encoded, value, 1);
+		if (encoded.Bytes().size() != POSE_CODE_BYTES) return false;
+		std::memcpy(code.data(), encoded.Bytes().data(), POSE_CODE_BYTES);
+		return true;
+	}
+
+	uint32_t Authority::OfferPose(
+		Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
+	) const {
+		Client::PoseSent sent;
+		sent.Code = code;
+
+		const auto found = client.PoseSlotOf.find(entity.Id);
+		if (found != client.PoseSlotOf.end()) {
+			sent.Slot = found->second;
+		} else if (!client.FreePoseSlots.empty()) {
+			sent.Slot = client.FreePoseSlots.back();
+			client.FreePoseSlots.pop_back();
+		} else if (client.PoseSlots.size() < MAXIMUM_POSE_SLOTS) {
+			sent.Slot = static_cast<uint32_t>(client.PoseSlots.size());
+			client.PoseSlots.emplace_back();
+		} else {
+			return NO_POSE;
+		}
+		if (found == client.PoseSlotOf.end()) {
+			client.PoseSlotOf.emplace(entity.Id, sent.Slot);
+			client.PoseSlots[sent.Slot] = Client::PoseSlot{.Entity = entity.Id};
+		}
+
+		const Client::PoseSlot &slot = client.PoseSlots[sent.Slot];
+		const uint64_t age = slot.HasBase ? ObservationRound - slot.BaseRevision : UINT64_MAX;
+		sent.Revision = ObservationRound;
+		sent.Entity = entity.Id;
+		sent.Bind = !slot.Bound;
+		WritePose(
+			into,
+			sent.Slot,
+			sent.Code,
+			slot.HasBase ? &slot.Base : nullptr,
+			age,
+			sent.Bind ? entity : ecs::Entity{}
+		);
+		lane.Poses.push_back(sent);
+		return static_cast<uint32_t>(lane.Poses.size() - 1);
+	}
+
+	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
+		for (const ecs::Entity entity : entities) {
+			const auto found = client.PoseSlotOf.find(entity.Id);
+			if (found == client.PoseSlotOf.end()) continue;
+			client.PoseSlots[found->second] = Client::PoseSlot{};
+			client.FreePoseSlots.push_back(found->second);
+			client.PoseSlotOf.erase(found);
+		}
+	}
+
+	void Authority::AcknowledgePoses(Client &client, uint64_t revision) {
+		// Publications older than the acknowledged one were either lost or
+		// superseded, and the receiver acknowledges only forwards.
+		while (!client.PosesSent.empty() && client.PosesSent.front().Revision <= revision) {
+			const Client::PoseSent &sent = client.PosesSent.front();
+			if (sent.Revision == revision && sent.Slot < client.PoseSlots.size() &&
+				client.PoseSlots[sent.Slot].Entity == sent.Entity) {
+				Client::PoseSlot &slot = client.PoseSlots[sent.Slot];
+				slot.Bound = slot.Bound || sent.Bind;
+				slot.HasBase = true;
+				slot.BaseRevision = revision;
+				slot.Base = sent.Code;
+			}
+			client.PosesSent.pop_front();
+		}
+	}
+
+	void Authority::ResetPoses(Client &client) {
+		client.PoseSlots.clear();
+		client.PoseSlotOf.clear();
+		client.FreePoseSlots.clear();
+		client.PosesSent.clear();
 	}
 
 	void Authority::Record(Lane &lane, Client &client, const Placement &placed, uint64_t tick) {
@@ -2581,6 +3084,11 @@ namespace engine::replication {
 				pending.SentAt = tick;
 				pending.SentRevision = ObservationRound;
 				pending.WaitingSince = 0;
+				if (candidate.Pose != NO_POSE) {
+					client.PosesSent.push_back(lane.Poses[candidate.Pose]);
+					// A receiver that never acknowledges cannot grow this for ever.
+					if (client.PosesSent.size() > MAXIMUM_POSES_SENT) client.PosesSent.pop_front();
+				}
 				continue;
 			}
 
@@ -2683,10 +3191,14 @@ namespace engine::replication {
 				}
 				for (const ecs::Entity entity : structure.Destroyed) {
 					client.Known.erase(entity.Id);
+					client.AttributeAcked.erase(entity.Id);
 				}
 				for (const ecs::Entity entity : structure.Forgotten) {
 					client.Known.erase(entity.Id);
+					client.AttributeAcked.erase(entity.Id);
 				}
+				ReleasePoses(client, structure.Destroyed);
+				ReleasePoses(client, structure.Forgotten);
 
 				if (!structure.Created.empty() || !structure.Destroyed.empty() ||
 					!structure.Forgotten.empty())
@@ -3102,7 +3614,7 @@ namespace engine::replication {
 					// used to run for every client on every tick of every join.
 					SelectVisible(owner, handle, store);
 					Stats_.Visible += owner.Visible.size();
-					BeginSnapshot(owner, client, store, tick);
+					BeginSnapshot(owner, handle, client, store, tick);
 				} else if (Owed(client) == 0 && !client.Oversize.empty()) {
 					// **After the two above and never beside them.** A join or a
 					// re-snapshot carries these entities in the world blob, so
@@ -3164,6 +3676,7 @@ namespace engine::replication {
 		}
 
 		if (Steady.empty()) {
+			core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
 			return;
 		}
 
@@ -3238,6 +3751,9 @@ namespace engine::replication {
 		}
 
 		ReportPhases(lanes);
+		// Every byte this publish built, snapshot chunks included, so a headless
+		// server's `--metrics-every` shows what each tick put on the wire.
+		core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
 	}
 
 	// Folds every lane's phase timings into the frame graph and the metrics
@@ -3261,6 +3777,7 @@ namespace engine::replication {
 					{"Authority::Pack", "replication.publish.pack"},
 					{"Authority::Record", "replication.publish.record"},
 					{"Authority::EmitAudit", "replication.publish.audit"},
+					{"Authority::Attributes", "replication.publish.attributes"},
 				}};
 
 		for (size_t phase = 0; phase < PHASES.size(); phase++) {
@@ -3383,6 +3900,7 @@ namespace engine::replication {
 				found->Known.insert(edit.Entity);
 			} else {
 				found->Known.erase(edit.Entity);
+				found->AttributeAcked.erase(edit.Entity);
 			}
 		}
 		if (carried.Count > 0) found->KnownRevision++;
@@ -3491,10 +4009,15 @@ namespace engine::replication {
 				read.Applied.Revision > found->IssuedRevision)
 				return finish(false);
 			found->AcknowledgedInput = std::max(found->AcknowledgedInput, read.Applied.ConsumedInput);
+			if (const bool poses = (read.Applied.Lanes & LANE_POSES) != 0; poses != found->PosesAccepted) {
+				found->PosesAccepted = poses;
+				ResetPoses(*found);
+			}
 			if (read.Applied.Revision > found->AppliedRevision) {
 				if (read.Applied.Tick < found->Applied) return finish(false);
 				found->AppliedRevision = read.Applied.Revision;
 				found->Applied = read.Applied.Tick;
+				AcknowledgePoses(*found, found->AppliedRevision);
 
 				// A later publication may omit rows under the recovery budget.
 				// Only retire rows carried by the publication actually acknowledged.
@@ -3503,8 +4026,17 @@ namespace engine::replication {
 				for (OutstandingSet &unconfirmed : found->Unconfirmed) {
 					const auto slot = size_t(&unconfirmed - found->Unconfirmed.data());
 					const bool traceSlot = traceRows && Components[slot].Text() == "scene.Humanoid";
+					const bool attributes = slot < Crossings.size() && Crossings[slot].Attributes;
 					const uint64_t applied = found->AppliedRevision;
 					unconfirmed.EraseIf([&, applied](const OutstandingSet::Row &row) {
+						// An acknowledged attribute entry brings the client's row up
+						// to the revision it carried. Only for an instance still
+						// known: one that left gets its whole row when it returns.
+						if (attributes && row.Value.SentRevision == applied && row.Value.Through != 0 &&
+							found->Known.contains(row.Entity)) {
+							uint64_t &acked = found->AttributeAcked[row.Entity];
+							acked = std::max(acked, row.Value.Through);
+						}
 						if (traceSlot && row.Value.SentRevision == applied)
 							ENGINE_LOG(
 								core::LogLevel::Trace,
@@ -3579,6 +4111,15 @@ namespace engine::replication {
 		if (!Ownership) {
 			Stats_.Refused++;
 			return false;
+		}
+
+		// Pose slots are the server's numbering for one client, so a client
+		// has none to name.
+		for (const ComponentDelta &component : delta.Components) {
+			if (component.PoseCount != 0 || !component.Poses.empty()) {
+				Stats_.Refused++;
+				return false;
+			}
 		}
 
 		// **Older than what this client has already said is refused.** A

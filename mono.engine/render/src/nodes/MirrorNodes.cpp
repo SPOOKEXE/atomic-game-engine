@@ -137,6 +137,7 @@ namespace engine::render {
 						result.Triangles,
 						result.ParticlesDrawn,
 						result.Culled,
+						recording.SceneLights,
 						captureTarget
 					);
 				}
@@ -212,8 +213,7 @@ namespace engine::render {
 
 				// **Per pane per level, which is what stops the cost being
 				// `panes ^ depth`.** A mirror behind this level's camera costs
-				// nothing, and in a room most of them are. `graph::VisiblePane` is
-				// the portal pass's test unchanged - the question is the same one.
+				// nothing, and in a room most of them are.
 				if (!graph::VisiblePane(from, pane.Centre, pane.First, pane.Second)) {
 					continue;
 				}
@@ -276,9 +276,7 @@ namespace engine::render {
 				}
 
 				// **Not cycled, unlike a surface slot.** A level is written once
-				// and sampled once, by the pass above it, in that order - see
-				// `Impl::PortalTarget`, where cycling anyway made the device hang
-				// more often rather than less.
+				// and sampled once, by the pass above it, in that order.
 				SDL_GPURenderPass *const pass =
 					openScenePass(target->Colour, target->Depth, false, nullptr, lightUniforms);
 
@@ -299,7 +297,7 @@ namespace engine::render {
 				// without adding another same-frame scene draw. A pane with no
 				// history yet draws as its own lit material for the first frame.
 				//
-				// **The opaque runs only, exactly as the portal pass does it.** A
+				// **The opaque runs only.** A
 				// pane that went transparent left the opaque head, and
 				// `drawBlendedInto` excludes the panes in the tail - so a *faded*
 				// mirror inside a deep reflection shows as glass rather than as a
@@ -374,14 +372,16 @@ namespace engine::render {
 				recording.DrawGroundGrid(pass, matrices.ViewProjection, eye.Frame, captureTarget);
 				if (drawInterface) {
 					result.DrawCalls += gameInterfaceHook->RecordWorld(
-						command,
-						pass,
-						matrices.ViewProjection,
-						eye.Frame,
-						core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
-						core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-						paneWidth[slot],
-						paneHeight[slot],
+						WorldInterfaceCapture{
+							command,
+							pass,
+							matrices.ViewProjection,
+							eye.Frame,
+							core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+							core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+							paneWidth[slot],
+							paneHeight[slot]
+						},
 						false,
 						captureTarget
 					);
@@ -392,14 +392,16 @@ namespace engine::render {
 
 				if (drawInterface) {
 					result.DrawCalls += gameInterfaceHook->RecordWorld(
-						command,
-						pass,
-						matrices.ViewProjection,
-						eye.Frame,
-						core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
-						core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
-						paneWidth[slot],
-						paneHeight[slot],
+						WorldInterfaceCapture{
+							command,
+							pass,
+							matrices.ViewProjection,
+							eye.Frame,
+							core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+							core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+							paneWidth[slot],
+							paneHeight[slot]
+						},
 						true,
 						captureTarget
 					);
@@ -621,7 +623,7 @@ namespace engine::render {
 					// `SurfaceView::InstanceCount` says why this bypasses the plan:
 					// the plan partitions *this* world's draw list and knows nothing
 					// about the tail behind it, so a foreign surface is one plain run
-					// and no mirror runs at all. That is what lets a portal in one
+					// and no mirror runs at all. That is what lets a surface in one
 					// world show a live second world.
 					//
 					// **`ownCount` is what turns the host's index into a slot.** The
@@ -822,14 +824,16 @@ namespace engine::render {
 
 					if (drawInterface && accepted[index].View->InstanceCount == 0) {
 						result.DrawCalls += gameInterfaceHook->RecordWorld(
-							command,
-							pass,
-							state.ViewProjection,
-							accepted[index].View->Frame,
-							surfaceWorldLighting.Ambient,
-							surfaceWorldLighting.Direction,
-							state.Width,
-							state.Height,
+							WorldInterfaceCapture{
+								command,
+								pass,
+								state.ViewProjection,
+								accepted[index].View->Frame,
+								surfaceWorldLighting.Ambient,
+								surfaceWorldLighting.Direction,
+								state.Width,
+								state.Height
+							},
 							false,
 							captureTarget
 						);
@@ -849,14 +853,16 @@ namespace engine::render {
 
 					if (drawInterface && accepted[index].View->InstanceCount == 0) {
 						result.DrawCalls += gameInterfaceHook->RecordWorld(
-							command,
-							pass,
-							state.ViewProjection,
-							accepted[index].View->Frame,
-							surfaceWorldLighting.Ambient,
-							surfaceWorldLighting.Direction,
-							state.Width,
-							state.Height,
+							WorldInterfaceCapture{
+								command,
+								pass,
+								state.ViewProjection,
+								accepted[index].View->Frame,
+								surfaceWorldLighting.Ambient,
+								surfaceWorldLighting.Direction,
+								state.Width,
+								state.Height
+							},
 							true,
 							captureTarget
 						);
@@ -938,7 +944,6 @@ namespace engine::render {
 		const bool haveInstances = recording.HaveInstances;
 		const auto &claimed = recording.Claimed;
 		Impl::SurfaceBank &bank = *recording.Bank;
-		const auto &portalOf = recording.PortalOf;
 		const glm::mat4 &lightViewProjection = recording.LightViewProjection;
 		const uint32_t surfaceInCamera = recording.SurfaceInCamera;
 		const auto &cameraRuns = recording.CameraRuns;
@@ -1008,6 +1013,20 @@ namespace engine::render {
 		depthTarget.cycle = false;
 
 		recording.InvalidateBackgroundTexture(depthTarget.texture);
+		// Each pane's covered pixels are counted, outside the pass for the
+		// pool reset, so a pane nothing sees can skip its capture later.
+		SurfaceOcclusion &visibility = State->SurfaceVisibility;
+		visibility.Collect();
+		const bool measure = visibility.Begin(
+			command, uint32_t(recording.Request.TargetSlot), State->FrameCounter, behaviourFrame
+		);
+		struct EndMeasure {
+			SurfaceOcclusion &Visibility;
+			bool Active;
+			~EndMeasure() {
+				if (Active) Visibility.End();
+			}
+		} endMeasure{visibility, measure};
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &colourTarget, 1, &depthTarget);
 		if (pass == nullptr) return false;
 		SDL_PushGPUFragmentUniformData(command, 1, &lightUniforms, sizeof(lightUniforms));
@@ -1038,11 +1057,18 @@ namespace engine::render {
 			const bool surfaceImagesEnabled = graphEnabled(core::Name("mirror-capture"));
 			LightingUniforms mirroredUniforms{};
 
+			// Each slot's view, for the pane rectangle its measurement records.
+			static thread_local std::vector<const SurfaceView *> viewOf;
+			viewOf.assign(scene::MAX_SURFACES, nullptr);
+			for (const SurfaceView &candidate : recording.Request.Surfaces) {
+				if (candidate.Index >= 0 && size_t(candidate.Index) < viewOf.size() &&
+					viewOf[size_t(candidate.Index)] == nullptr) {
+					viewOf[size_t(candidate.Index)] = &candidate;
+				}
+			}
+
 			const auto drawMirrors = [&](bool blended) {
 				for (size_t index = 0; index < scene::MAX_SURFACES; index++) {
-					if (portalOf[index] != nullptr) {
-						continue;
-					}
 					const scene::SurfaceRun &run = cameraRuns[index];
 					const uint32_t count = blended ? run.BlendedCount : run.OpaqueCount;
 					const uint32_t first = blended ? run.BlendedFirst : run.OpaqueFirst;
@@ -1076,11 +1102,21 @@ namespace engine::render {
 						mirroredUniforms.Mirror.z =
 							!hdr && shown.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ? 1.0f : 0.0f;
 						SDL_PushGPUVertexUniformData(command, 0, &mirrorFrame, sizeof(mirrorFrame));
+						// A slot's cell of a capture atlas page binds the
+						// same texture as its neighbours, so consecutive
+						// panes share one descriptor set.
+						const Impl::SurfaceImageView view = State->SurfaceImage(bank, shown);
+						mirroredUniforms.SurfaceRect = view.Rect;
 						paneLighting = &mirroredUniforms;
-						image = shown.Texture[shown.Slot];
+						image = view.Texture;
 						result.SurfaceInstances += count;
 					}
 
+					const SurfaceView *view = viewOf[index];
+					const uint32_t query =
+						measure && view != nullptr
+							? visibility.Open(command, int16_t(index), view->PaneCentre, view->PaneNormal)
+							: SurfaceOcclusion::QUERIES;
 					result.DrawCalls += State->DrawSlots(
 						command,
 						pass,
@@ -1098,12 +1134,18 @@ namespace engine::render {
 						Impl::VisibilityPass::MainCamera,
 						Pipeline->Name
 					);
+					visibility.Close(command, query);
 					SDL_PushGPUVertexUniformData(command, 0, &frameUniforms, sizeof(frameUniforms));
 				}
 			};
 
+			// The panes all draw through the same few pipelines, so each run of
+			// calls keeps the variant bound rather than binding it and the
+			// pass's own pipeline again per pane.
 			if (surfaceInCamera > 0) {
+				State->HoldDrawPipelines = true;
 				drawMirrors(false);
+				State->ReleaseDrawPipelines(pass);
 			}
 			if (transparentSurfaces > 0) {
 				State->BindPipeline(
@@ -1111,7 +1153,9 @@ namespace engine::render {
 					hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
 					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent
 				);
+				State->HoldDrawPipelines = true;
 				drawMirrors(true);
+				State->ReleaseDrawPipelines(pass);
 			}
 		}
 

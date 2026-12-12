@@ -47,190 +47,198 @@ namespace channel_test {
 
 using namespace channel_test;
 
-TEST_CASE("a frame goes in whole and comes out whole", "[channel]") {
-	auto [left, right] = MakeLocalChannel();
+TEST_CASE(
+	"frames cross whole and in order, each direction separately, with Empty instead of blocking", "[channel]"
+) {
+	{
+		auto [left, right] = MakeLocalChannel();
 
-	REQUIRE(left->Send(Bytes("hello")) == ChannelStatus::Ok);
+		REQUIRE(left->Send(Bytes("hello")) == ChannelStatus::Ok);
 
-	std::vector<std::byte> frame;
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(Text(frame) == "hello");
-}
-
-TEST_CASE("frames arrive in the order they were sent", "[channel]") {
-	// Ordering is the property the whole bus design rests on: the barrier
-	// applies traffic in a defined order, and a transport that reordered would
-	// undo that after the fact.
-	auto [left, right] = MakeLocalChannel();
-
-	for (int index = 0; index < 100; index++) {
-		REQUIRE(left->Send(Bytes(std::to_string(index))) == ChannelStatus::Ok);
-	}
-
-	for (int index = 0; index < 100; index++) {
 		std::vector<std::byte> frame;
 		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-		REQUIRE(Text(frame) == std::to_string(index));
+		REQUIRE(Text(frame) == "hello");
 	}
-}
 
-TEST_CASE("the two directions are independent", "[channel]") {
-	// A full inbound queue must not stop the outbound one, or a busy host would
-	// silence the driver that is trying to tell it to slow down.
-	auto [left, right] = MakeLocalChannel();
+	{
+		// Ordering is the property the whole bus design rests on: the barrier
+		// applies traffic in a defined order, and a transport that reordered would
+		// undo that after the fact.
+		auto [left, right] = MakeLocalChannel();
 
-	REQUIRE(left->Send(Bytes("to-right")) == ChannelStatus::Ok);
-	REQUIRE(right->Send(Bytes("to-left")) == ChannelStatus::Ok);
+		for (int index = 0; index < 100; index++) {
+			REQUIRE(left->Send(Bytes(std::to_string(index))) == ChannelStatus::Ok);
+		}
 
-	std::vector<std::byte> frame;
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(Text(frame) == "to-right");
+		for (int index = 0; index < 100; index++) {
+			std::vector<std::byte> frame;
+			REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+			REQUIRE(Text(frame) == std::to_string(index));
+		}
+	}
 
-	REQUIRE(left->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(Text(frame) == "to-left");
-}
+	{
+		// A full inbound queue must not stop the outbound one, or a busy host would
+		// silence the driver that is trying to tell it to slow down.
+		auto [left, right] = MakeLocalChannel();
 
-TEST_CASE("an empty channel reports Empty rather than blocking", "[channel]") {
-	// A send or receive that waited would stall a job worker, and with it every
-	// other world in the host.
-	auto [left, right] = MakeLocalChannel();
+		REQUIRE(left->Send(Bytes("to-right")) == ChannelStatus::Ok);
+		REQUIRE(right->Send(Bytes("to-left")) == ChannelStatus::Ok);
 
-	std::vector<std::byte> frame;
-	REQUIRE(right->Receive(frame) == ChannelStatus::Empty);
-	REQUIRE(right->Pending() == 0);
-	REQUIRE(right->PendingBytes() == 0);
-}
+		std::vector<std::byte> frame;
+		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(Text(frame) == "to-right");
 
-TEST_CASE("an empty frame is a frame", "[channel]") {
-	// Not a sentinel for "nothing". A bus signal with no payload is a real
-	// message and has to arrive as one.
-	auto [left, right] = MakeLocalChannel();
+		REQUIRE(left->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(Text(frame) == "to-left");
+	}
 
-	REQUIRE(left->Send({}) == ChannelStatus::Ok);
-	REQUIRE(right->Pending() == 1);
+	{
+		// A send or receive that waited would stall a job worker, and with it every
+		// other world in the host.
+		auto [left, right] = MakeLocalChannel();
 
-	std::vector<std::byte> frame{std::byte{0xAB}};
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(frame.empty());
-}
+		std::vector<std::byte> frame;
+		REQUIRE(right->Receive(frame) == ChannelStatus::Empty);
+		REQUIRE(right->Pending() == 0);
+		REQUIRE(right->PendingBytes() == 0);
+	}
 
-TEST_CASE("pending counts track what is queued", "[channel]") {
-	auto [left, right] = MakeLocalChannel();
+	{
+		// Not a sentinel for "nothing". A bus signal with no payload is a real
+		// message and has to arrive as one.
+		auto [left, right] = MakeLocalChannel();
 
-	left->Send(Bytes("aaa"));
-	left->Send(Bytes("bbbbb"));
+		REQUIRE(left->Send({}) == ChannelStatus::Ok);
+		REQUIRE(right->Pending() == 1);
 
-	REQUIRE(right->Pending() == 2);
-	REQUIRE(right->PendingBytes() == 8);
+		std::vector<std::byte> frame{std::byte{0xAB}};
+		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(frame.empty());
+	}
 
-	std::vector<std::byte> frame;
-	right->Receive(frame);
-	REQUIRE(right->Pending() == 1);
-	REQUIRE(right->PendingBytes() == 5);
+	{
+		auto [left, right] = MakeLocalChannel();
+
+		left->Send(Bytes("aaa"));
+		left->Send(Bytes("bbbbb"));
+
+		REQUIRE(right->Pending() == 2);
+		REQUIRE(right->PendingBytes() == 8);
+
+		std::vector<std::byte> frame;
+		right->Receive(frame);
+		REQUIRE(right->Pending() == 1);
+		REQUIRE(right->PendingBytes() == 5);
+	}
 }
 
 // --- bounds ---------------------------------------------------------------
 
-TEST_CASE("a frame past the maximum is refused whole", "[channel]") {
-	// Refused rather than truncated: half a frame is worse than none, because
-	// the reader cannot tell it is half.
-	ChannelSettings settings;
-	settings.MaximumFrame = 16;
-	auto [left, right] = MakeLocalChannel(settings);
+TEST_CASE("an oversized frame and a full channel are refused, and draining makes room", "[channel]") {
+	{
+		// Refused rather than truncated: half a frame is worse than none, because
+		// the reader cannot tell it is half.
+		ChannelSettings settings;
+		settings.MaximumFrame = 16;
+		auto [left, right] = MakeLocalChannel(settings);
 
-	REQUIRE(left->Send(Pattern(1, 17)) == ChannelStatus::TooLarge);
-	REQUIRE(right->Pending() == 0);
+		REQUIRE(left->Send(Pattern(1, 17)) == ChannelStatus::TooLarge);
+		REQUIRE(right->Pending() == 0);
 
-	// And the boundary itself is accepted.
-	REQUIRE(left->Send(Pattern(2, 16)) == ChannelStatus::Ok);
-}
-
-TEST_CASE("a full channel refuses rather than growing", "[channel]") {
-	// A producer that outran its consumer would otherwise grow the queue until
-	// the host died, which is a crash a long way from its cause.
-	ChannelSettings settings;
-	settings.Capacity = 100;
-	auto [left, right] = MakeLocalChannel(settings);
-
-	size_t accepted = 0;
-	for (int attempt = 0; attempt < 50; attempt++) {
-		if (left->Send(Pattern(static_cast<uint32_t>(attempt), 10)) == ChannelStatus::Ok) {
-			accepted++;
-		}
+		// And the boundary itself is accepted.
+		REQUIRE(left->Send(Pattern(2, 16)) == ChannelStatus::Ok);
 	}
 
-	REQUIRE(accepted == 10);
-	REQUIRE(right->PendingBytes() == 100);
-	REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Full);
-}
+	{
+		// A producer that outran its consumer would otherwise grow the queue until
+		// the host died, which is a crash a long way from its cause.
+		ChannelSettings settings;
+		settings.Capacity = 100;
+		auto [left, right] = MakeLocalChannel(settings);
 
-TEST_CASE("draining a full channel makes room again", "[channel]") {
-	ChannelSettings settings;
-	settings.Capacity = 30;
-	auto [left, right] = MakeLocalChannel(settings);
+		size_t accepted = 0;
+		for (int attempt = 0; attempt < 50; attempt++) {
+			if (left->Send(Pattern(static_cast<uint32_t>(attempt), 10)) == ChannelStatus::Ok) {
+				accepted++;
+			}
+		}
 
-	REQUIRE(left->Send(Pattern(1, 30)) == ChannelStatus::Ok);
-	REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Full);
+		REQUIRE(accepted == 10);
+		REQUIRE(right->PendingBytes() == 100);
+		REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Full);
+	}
 
-	std::vector<std::byte> frame;
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Ok);
+	{
+		ChannelSettings settings;
+		settings.Capacity = 30;
+		auto [left, right] = MakeLocalChannel(settings);
+
+		REQUIRE(left->Send(Pattern(1, 30)) == ChannelStatus::Ok);
+		REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Full);
+
+		std::vector<std::byte> frame;
+		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Ok);
+	}
 }
 
 // --- closing --------------------------------------------------------------
 
-TEST_CASE("closing one end stops sends from both", "[channel]") {
-	auto [left, right] = MakeLocalChannel();
+TEST_CASE("closing either end stops sends both ways but still drains what was queued", "[channel]") {
+	{
+		auto [left, right] = MakeLocalChannel();
 
-	left->Close();
+		left->Close();
 
-	REQUIRE_FALSE(left->Open());
-	REQUIRE_FALSE(right->Open());
-	REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Closed);
-	REQUIRE(right->Send(Bytes("x")) == ChannelStatus::Closed);
-}
+		REQUIRE_FALSE(left->Open());
+		REQUIRE_FALSE(right->Open());
+		REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Closed);
+		REQUIRE(right->Send(Bytes("x")) == ChannelStatus::Closed);
+	}
 
-TEST_CASE("a closed channel still drains what was already queued", "[channel]") {
-	// A host that exits cleanly should not strip the driver of the last thing
-	// it said.
-	auto [left, right] = MakeLocalChannel();
+	{
+		// A host that exits cleanly should not strip the driver of the last thing
+		// it said.
+		auto [left, right] = MakeLocalChannel();
 
-	left->Send(Bytes("first"));
-	left->Send(Bytes("second"));
-	left->Close();
+		left->Send(Bytes("first"));
+		left->Send(Bytes("second"));
+		left->Close();
 
-	std::vector<std::byte> frame;
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(Text(frame) == "first");
-	REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
-	REQUIRE(Text(frame) == "second");
+		std::vector<std::byte> frame;
+		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(Text(frame) == "first");
+		REQUIRE(right->Receive(frame) == ChannelStatus::Ok);
+		REQUIRE(Text(frame) == "second");
 
-	// Only once drained does it report closed.
-	REQUIRE(right->Receive(frame) == ChannelStatus::Closed);
-}
+		// Only once drained does it report closed.
+		REQUIRE(right->Receive(frame) == ChannelStatus::Closed);
+	}
 
-TEST_CASE("closing twice is harmless", "[channel]") {
-	auto [left, right] = MakeLocalChannel();
-	left->Close();
-	left->Close();
-	right->Close();
-	REQUIRE_FALSE(left->Open());
-}
+	{
+		auto [left, right] = MakeLocalChannel();
+		left->Close();
+		left->Close();
+		right->Close();
+		REQUIRE_FALSE(left->Open());
+	}
 
-TEST_CASE("an endpoint outliving its peer does not crash", "[channel]") {
-	// The peer's destructor closes it. The survivor still has to be usable -
-	// a supervisor holding a channel to a host that died must be able to notice
-	// rather than fault.
-	auto [left, right] = MakeLocalChannel();
+	{
+		// The peer's destructor closes it. The survivor still has to be usable -
+		// a supervisor holding a channel to a host that died must be able to notice
+		// rather than fault.
+		auto [left, right] = MakeLocalChannel();
 
-	left->Send(Bytes("last words"));
-	right.reset();
+		left->Send(Bytes("last words"));
+		right.reset();
 
-	REQUIRE_FALSE(left->Open());
-	REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Closed);
+		REQUIRE_FALSE(left->Open());
+		REQUIRE(left->Send(Bytes("x")) == ChannelStatus::Closed);
 
-	std::vector<std::byte> frame;
-	REQUIRE(left->Receive(frame) == ChannelStatus::Closed);
+		std::vector<std::byte> frame;
+		REQUIRE(left->Receive(frame) == ChannelStatus::Closed);
+	}
 }
 
 // --- concurrency ----------------------------------------------------------

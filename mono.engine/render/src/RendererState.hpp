@@ -1,8 +1,8 @@
 #pragma once
 #include "capture/SpatialDepthFrames.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "pipeline/GraphHistory.hpp"
-#include "portal/PortalCaptureTreeWork.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherCapture.hpp"
@@ -18,12 +18,14 @@
 // public header is what confines it to `src/`.
 
 #include "RenderTypes.hpp"
+#include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
+#include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
-#include "portal/PortalShadowImageImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "presentation/GpuQueueBatch.hpp"
@@ -38,6 +40,7 @@
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -85,6 +88,11 @@
 
 namespace engine::render {
 	class StartupCompilation;
+	struct WormholeResources;
+	struct RainResources;
+	struct RainWorld;
+	struct ReflectionResources;
+	struct HighlightResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
 
@@ -210,9 +218,6 @@ namespace engine::render {
 			Depth,
 			Shadow,
 			Surface,
-			PortalImage,
-			PortalDisplay,
-			PortalLight,
 			Albedo,
 			Normal,
 			Material,
@@ -243,21 +248,10 @@ namespace engine::render {
 				return ResourceRole::PreviousFrame;
 			}
 			if (node->Kind == core::Name("surface-capture")) {
-				constexpr std::array roles{
-					ResourceRole::Surface, ResourceRole::PortalImage, ResourceRole::PortalLight
-				};
-				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
+				return output == 0 ? ResourceRole::Surface : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("mirror-capture")) {
 				return ResourceRole::Surface;
-			}
-			if (node->Kind == core::Name("portal-capture")) {
-				// Output 0 is the recursion pool, output 1 the seam
-				// light-field atlas - the default document's order.
-				return output == 0 ? ResourceRole::PortalImage : ResourceRole::PortalLight;
-			}
-			if (node->Kind == core::Name("portal-tonemap")) {
-				return ResourceRole::PortalDisplay;
 			}
 			if (node->Kind == core::Name("gbuffer")) {
 				constexpr std::array roles{
@@ -524,6 +518,11 @@ namespace engine::render {
 		};
 
 		VulkanTimestamps Timestamps;
+
+		// Per-mirror pixel counts from the main views' mirror passes, which
+		// let an unseen mirror skip its capture. Shares the timers' Vulkan
+		// access, so it is off wherever they are.
+		SurfaceOcclusion SurfaceVisibility;
 		std::array<std::vector<PassMarks>, VulkanTimestamps::SLOTS> PendingMarks;
 		std::array<std::vector<CaptureTimingMarks>, VulkanTimestamps::SLOTS> PendingCaptureTimings;
 		std::unordered_map<uint64_t, CaptureTiming> CaptureTimings;
@@ -535,6 +534,18 @@ namespace engine::render {
 		std::unordered_map<uint32_t, double> WallTimings;
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
+
+		// Whether passes get their own timestamp range. Off while the GPU frame
+		// graph is open without its precise breakdown: the frame then carries one
+		// range, `gpu frame`, from `FrameOpenedMark` to its submit.
+		bool PassMarksWanted() const {
+			return ProfileTier == ProfilingTier::Full &&
+				   (!core::GpuFrameGraph::IsEnabled() || core::GpuFrameGraph::IsPrecise());
+		}
+		bool FrameMarkWanted() const {
+			return ProfileTier == ProfilingTier::Full && !PassMarksWanted();
+		}
+		uint32_t FrameOpenedMark = VulkanTimestamps::MARKS;
 		size_t DroppedProfileMarks = 0;
 
 		// The frame-graph span name for each pass's *device* time, keyed by the
@@ -683,6 +694,11 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
+		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
+		// mouth. Built with the PBR fullscreen set.
+		SDL_GPUGraphicsPipeline *WormholePipeline = nullptr;
+		// wormhole-ambient.frag: each mouth's light on the scene around it.
+		SDL_GPUGraphicsPipeline *WormholeAmbientPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *GodRaysPipeline = nullptr;
@@ -704,6 +720,9 @@ namespace engine::render {
 		SDL_GPUComputePipeline *WeatherDetailCompute = nullptr;
 		// Fills the march's 3D binding where no world bake exists (captures).
 		WeatherBake WeatherFallbackBake;
+		// Linear and clamped; every weather texture read uses it. See
+		// `WeatherSamplerInfo`.
+		SDL_GPUSampler *WeatherSampler = nullptr;
 		SDL_GPUComputePipeline *WeatherTemporalCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherReconstructCompute = nullptr;
 		struct WeatherTemporalTarget {
@@ -746,6 +765,11 @@ namespace engine::render {
 			return false;
 		}
 		void ForgetWeatherWorld(uint64_t world);
+		// Drops every world's weather state kept under a pipeline whose graph
+		// resources are being released. A generation points at that pipeline's
+		// page, field and shadow resources, so one left behind would hand a
+		// reinstalled pipeline of the same name freed buffers and textures.
+		void ForgetWeatherPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -890,6 +914,10 @@ namespace engine::render {
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
 		void ReleaseEnvironments();
+		// Drops the signatures recorded for a graph image about to be released,
+		// so a closed world's sky does not stay listed and a later image at the
+		// same address does not inherit them.
+		void ForgetEnvironmentTexture(SDL_GPUTexture *texture);
 		void CommitEnvironmentWrites(SDL_GPUCommandBuffer *command);
 		void DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command = nullptr);
 
@@ -967,8 +995,6 @@ namespace engine::render {
 				ResourcePreviewRoute Route;
 				std::array<SDL_GPUTexture *, 2> Textures{};
 				ResourcePreviewSlots Slots;
-				uint32_t Width = 0;
-				uint32_t Height = 0;
 				bool ReverseSpectrum = false;
 				bool Refresh = true;
 			};
@@ -1050,6 +1076,8 @@ namespace engine::render {
 
 		// One device owner accounts for ordinary graph buffers and every compute VM.
 		std::shared_ptr<ScriptComputeBridge> ComputeRegistry{};
+		// The post-skin deformation stage, created with the device.
+		std::unique_ptr<MeshDeformStage> MeshDeform{};
 		uint64_t GraphBufferBytes() const;
 		uint64_t ComputeBufferBytes() const;
 		// Bound unchecked width, height and stride before resource allocation.
@@ -1213,13 +1241,12 @@ namespace engine::render {
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a
-		// fullscreen triangle that finds the ground plane per pixel and writes
-		// its own `gl_FragDepth`, so the hardware depth test is what hides it
-		// behind a wall. Null when the shader failed to build, which disables
-		// the grid and nothing else.
+		// fullscreen triangle that finds the ground plane per pixel and draws
+		// over opaque parts with no depth test. Null when the shader failed to
+		// build, which disables the grid and nothing else.
 		SDL_GPUGraphicsPipeline *GridPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *HdrGridPipeline = nullptr;
-		// Grid-only composition reads the immutable colour and depth in one draw.
+		// Grid-only composition reads the immutable colour in one draw.
 		SDL_GPUGraphicsPipeline *HdrGridCompositePipeline = nullptr;
 
 		// --- shader variants --------------------------------------------------
@@ -1333,6 +1360,56 @@ namespace engine::render {
 		bool VariantsReady = false;
 		//@}
 
+		// What a `Content` hook shader is drawn with: its own particle, field
+		// and cloud programs, built from the engine pipelines' descriptions
+		// below. Particles index blended, additive, HDR blended, HDR additive;
+		// fields SDR then HDR.
+		struct ContentVariant {
+			assets::ContentHash CodeHash;
+			std::array<SDL_GPUGraphicsPipeline *, 4> Particle{};
+			std::array<SDL_GPUGraphicsPipeline *, 2> Field{};
+			SDL_GPUComputePipeline *Clouds = nullptr;
+			SDL_GPUComputePipeline *WeatherClouds = nullptr;
+			// Transparent-layer particles: nearest, blended, additive. Built from
+			// `LayerSpirV` on first use.
+			std::array<SDL_GPUGraphicsPipeline *, 3> Layer{};
+			std::vector<uint32_t> LayerSpirV{};
+			// The weather fallback's full-screen pass.
+			SDL_GPUGraphicsPipeline *WeatherFallback = nullptr;
+		};
+		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
+		// The hook variant for `shader` in `owner`'s namespace, or null.
+		const ContentVariant *ContentVariantFor(core::Name shader, core::Name owner) const;
+		// The shader namespace of the view being recorded, for content hooks.
+		core::Name ActiveShaderOwner;
+		void ReleaseContentVariant(ContentVariant &variant);
+		std::array<SDL_GPUGraphicsPipeline *, 3>
+		ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const;
+		// The transparent-layer particle pipelines of hook `shader`, built on
+		// first use since the layer itself is; null when it has none.
+		const ContentVariant *ContentLayerFor(core::Name shader);
+		// The weather reconstruction a cloud with hook `shader` composites with.
+		SDL_GPUComputePipeline *WeatherReconstructFor(core::Name shader) const {
+			const ContentVariant *content = ContentVariantFor(shader, ActiveShaderOwner);
+			return content != nullptr && content->WeatherClouds != nullptr ? content->WeatherClouds
+																		   : WeatherReconstructCompute;
+		}
+
+		// The engine particle and field descriptions a content variant copies,
+		// with the arrays they point into, for `VariantOpaqueInfo`'s reason.
+		//@{
+		SDL_GPUShader *ParticleVertexShader = nullptr;
+		SDL_GPUShader *FieldVertexShader = nullptr;
+		SDL_GPUVertexBufferDescription ContentParticleBuffers[1]{};
+		SDL_GPUVertexAttribute ContentParticleAttributes[5]{};
+		SDL_GPUColorTargetDescription ContentParticleTargets[2]{};
+		SDL_GPUGraphicsPipelineCreateInfo ContentParticleInfo{};
+		SDL_GPUVertexBufferDescription ContentFieldBuffers[1]{};
+		SDL_GPUVertexAttribute ContentFieldAttributes[2]{};
+		SDL_GPUColorTargetDescription ContentFieldTarget{};
+		SDL_GPUGraphicsPipelineCreateInfo ContentFieldInfo{};
+		//@}
+
 		// Which family the open pass last bound, so `DrawSlots` knows which
 		// variant a slot's shader means and what to put back afterwards.
 		enum class PipelineFamily : uint8_t {
@@ -1351,6 +1428,23 @@ namespace engine::render {
 
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
 		SDL_GPUGraphicsPipeline *ActivePipeline = nullptr;
+
+		// While `HoldDrawPipelines` is set, `DrawSlots` leaves the last
+		// pipeline it chose bound in `HeldDrawPipeline` rather than binding
+		// `ActivePipeline` again, and starts the next call from it, so a run of
+		// calls that all pick the same variant binds it once. Only for a caller
+		// that issues nothing but `DrawSlots`, uniform pushes and queries in
+		// between; `ReleaseDrawPipelines` puts the pass's own pipeline back.
+		bool HoldDrawPipelines = false;
+		SDL_GPUGraphicsPipeline *HeldDrawPipeline = nullptr;
+		void ReleaseDrawPipelines(SDL_GPURenderPass *pass) {
+			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline &&
+				ActivePipeline != nullptr) {
+				SDL_BindGPUGraphicsPipeline(pass, ActivePipeline);
+			}
+			HoldDrawPipelines = false;
+			HeldDrawPipeline = nullptr;
+		}
 
 		// The submission order, rebuilt each frame and kept so it is not
 		// reallocated per frame. See `scene::OrderForDrawing`.
@@ -1382,6 +1476,10 @@ namespace engine::render {
 		// allocating after its first one - the rule every buffer here follows.
 		std::vector<scene::DrawInstance> Drawable;
 		std::vector<uint32_t> DrawableHidden;
+		// The rows left after `scene::HideByDistance`, and the eye-hidden indices
+		// remapped into them. Filled only when a row carries a hide distance.
+		std::vector<scene::DrawInstance> DrawableNear;
+		std::vector<uint32_t> DrawableNearHidden;
 
 		// The same, for the rows belonging to *other* worlds - see `Render`'s
 		// `foreign` argument. A separate buffer rather than a tail on `Drawable`
@@ -1396,6 +1494,8 @@ namespace engine::render {
 		// it can reuse their resident slots instead of resolving and packing each
 		// visible instance a second time.
 		std::vector<uint32_t> SceneSlotOfSource;
+		// Per copy range `ViewRecording::SceneRowFlags`, folded after the parallel copy.
+		std::vector<uint8_t> SceneRangeFlags;
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();
@@ -1482,38 +1582,6 @@ namespace engine::render {
 		// the list.
 		uint32_t SurfaceLimit = static_cast<uint32_t>(scene::DEFAULT_SURFACE_LIMIT);
 
-		// How many levels the recursive portal pass goes to.
-		//
-		// **Two, which is a hole seen through a hole resolved inside the frame
-		// from the right viewpoint at each level.** That is what the recursive
-		// pass exists for; one level draws the nested pane flat.
-		//
-		// **This used to be one, and the comment that held it there described a
-		// device hang that no longer happens.** It reported twenty of twenty
-		// runs of `Portals-1-world.luau` hanging in `SDL_WaitForGPUIdle` at
-		// shutdown at depth two against none of thirteen at depth one, and
-		// blamed a write-after-read inside one command buffer: a level-zero
-		// target rendered into once per level-one hole, then sampled, then
-		// written again. It named the fix it was waiting for as a command
-		// buffer per top-level hole, so that each level-zero target would be
-		// written once and read once.
-		//
-		// **It got that property another way, and the comment was never
-		// revisited.** `PortalTarget` carries a `Display` texture beside its
-		// `Colour` one now: `portal-tonemap` copies the finished level into
-		// `Display` and `portal-overlay` samples `Display`, so the target a
-		// level writes is not the texture a pane reads and the chain the hang
-		// was pinned to is gone.
-		//
-		// Re-measured at v0.19 on the same scene at the same twenty frames,
-		// `release` preset: twenty of twenty headless runs and five of five
-		// windowed runs exit zero at depth two. The default is what the shipped
-		// engine draws with, because **nothing calls `SetPortalDepth`** - the
-		// knob is public and unclamped below `MAX_PORTAL_DEPTH`, and no host has
-		// ever turned it. Depths three and four are therefore unreachable and
-		// unmeasured; raising this past two wants its own run of the same test.
-		uint32_t PortalDepth = 2;
-
 		// The world's directional light, as the shader wants it.
 		//
 		// **Held rather than taken per frame, for `SetSurfaceBounces`' reason**:
@@ -1548,11 +1616,45 @@ namespace engine::render {
 		std::vector<scene::CloudDensityGpuNode> CloudDensityUploadedNodes;
 		std::array<scene::ShaderLensState, scene::MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		size_t ShaderLensCount = 0;
+		std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> Wormholes{};
+		size_t WormholeCount = 0;
+		// Parked riders and the eye's own throat state, for the wormhole pass.
+		std::array<scene::WormholeRiderState, scene::MAX_SCENE_WORMHOLE_RIDERS> WormholeRiders{};
+		size_t WormholeRiderCount = 0;
+		scene::WormholeEyeState WormholeEye{};
+		// This frame's riders at their apparent place, as bounding spheres
+		// (`PlaceWormholeRiders`); the lens pass leaves them in front.
+		std::array<glm::vec4, 8> WormholeRiderSpheres{};
+		size_t WormholeRiderSphereCount = 0;
+		// Per-mouth environment cubes and sphere lens tables, owned by
+		// `nodes/WormholeNodes.cpp`. Shared rather than unique so the complete
+		// type stays in that file; nothing else holds a reference.
+		std::shared_ptr<WormholeResources> WormholeCache;
+		// Rain exposure maps and `SurfaceWetness` state images, owned by
+		// `weather/RainGpu.hpp`; shared for `WormholeCache`'s reason.
+		std::shared_ptr<RainResources> Rain;
+		RainResources &RainState();
+		// The rain of the world being drawn, set by the `rain-exposure` node;
+		// `DrawSlots` hands its map and uniforms to every draw.
+		RainWorld *ActiveRain = nullptr;
+		// The screen-space reflection pyramid, trace and composite, owned by
+		// `nodes/ReflectionNodes.cpp`.
+		std::shared_ptr<ReflectionResources> Reflections;
+		// The highlight mask, its pipelines and the composite, owned by
+		// `nodes/HighlightNodes.cpp`.
+		std::shared_ptr<HighlightResources> Highlights;
+		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
+		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
+		// by `Highlights`; null until the first highlight draws.
+		std::array<SDL_GPUGraphicsPipeline *, 2> HighlightMaskPipelines{};
+		std::array<SDL_GPUGraphicsPipeline *, 2> PackedHighlightMaskPipelines{};
 		// The world feature layer and occlusion quality from the last
 		// `SetLighting`, kept so `CurrentLighting` hands every pass what the
 		// world authored rather than defaults.
 		scene::RenderFeaturePolicy WorldRenderFeatures;
 		bool HalfResolutionAmbientOcclusion = false;
+		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
+			scene::ScreenSpaceReflectionsQuality::Off;
 
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
@@ -1589,7 +1691,7 @@ namespace engine::render {
 		std::vector<core::Name> SlotMaterialTexture1;
 		std::vector<MaterialValues> SlotMaterialValues;
 		std::vector<scene::SurfaceResampleMode> SlotResample;
-		// Whether a shadow run needs per-material alpha or seam state.
+		// Whether a shadow run needs per-material alpha state.
 		std::vector<uint8_t> SlotShadowDetail;
 		// Whether the slot is a surface's part and draws both faces.
 		std::vector<uint8_t> SlotTwoSided;
@@ -1602,31 +1704,22 @@ namespace engine::render {
 		// lookup happens once per run, where the pipeline is bound.
 		std::vector<core::Name> SlotShader;
 
+		// The part each slot draws when it has a `SurfaceWetness` state image,
+		// else zero; empty while no part has one. Refreshed every pack while
+		// any does (one lookup a slot), and compared by the run loop so two
+		// parts never share one image.
+		std::vector<uint64_t> SlotWetness;
+		// The owner a slot's `SurfaceWetness` is synced under: its content owner,
+		// or, in a view whose content is shared (Studio's), the world the row
+		// came from, which is the name that host passes to `SyncSurfaceWetness`.
+		core::Name WetnessOwnerOf(uint32_t slot) const {
+			const core::Name owner = SlotContentOwner[slot];
+			return owner.IsValid() ? owner : SlotImageGraphWorld[slot];
+		}
+
 		// Each slot's tag mask, for the surface passes that filter by one.
 		std::vector<uint32_t> SlotTags;
 
-		// A nonzero rig belongs to a character. Seam-light probes omit these rows so
-		// a nearby player cannot become an accidental occluder for portal transport.
-		std::vector<uint64_t> SlotRig;
-
-		// The half-space each slot keeps, as a world plane: xyz the unit normal,
-		// w the offset, and a zero normal for "whole".
-		//
-		// **A per-slot plane rather than a run of its own in the plan.** A body
-		// standing in a portal is cut at the pane and its far half is drawn in the
-		// room beyond; the cut is per instance and every uniform here is per frame
-		// or per draw, so it is carried the way the tag mask is - the run breaks
-		// where the plane changes, exactly as it breaks where the mesh does. A
-		// world with no hole in it holds one value throughout and pays one compare
-		// per instance for it. See `scene::DrawInstance::SeamNormal`.
-		std::vector<glm::vec4> SlotSeam;
-		std::vector<glm::vec4> SlotSeamFirst;
-		std::vector<glm::vec4> SlotSeamSecond;
-		std::vector<glm::vec4> SlotSeamCentre;
-
-		// Which way the sun comes from for each slot, or a zero vector for the
-		// world's own. `scene::DrawInstance::SeamLight` carries the argument.
-		std::vector<glm::vec4> SlotSeamLight;
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
 		std::vector<uint32_t> SlotLod;
@@ -1692,6 +1785,11 @@ namespace engine::render {
 			// CPU mirror of the selected pages for FrameResult's triangle estimate.
 			std::vector<uint8_t> SelectedLevels;
 			bool Ready = false;
+			// Distance floors every view uses where a part has none. Set by
+			// `Renderer::SetMeshLodDefaults`; negative leaves the area rule alone.
+			std::array<float, 3> DefaultDistances{-1.0f, -1.0f, -1.0f};
+			// Whether offscreen LOD clusters are dropped before indirect drawing.
+			bool CullOffscreen = true;
 		};
 		LodState Lod;
 		LodPlan LodFrame;
@@ -1701,8 +1799,6 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
 			core::Vector3 eye,
-			std::array<float, 3> minimumDistances,
-			bool cullOffscreen,
 			uint32_t width,
 			uint32_t height
 		);
@@ -1848,10 +1944,8 @@ namespace engine::render {
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
 				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
-				   SlotSeam[next] == SlotSeam[slot] && SlotSeamFirst[next] == SlotSeamFirst[slot] &&
-				   SlotSeamSecond[next] == SlotSeamSecond[slot] &&
-				   SlotSeamCentre[next] == SlotSeamCentre[slot] &&
-				   SlotSeamLight[next] == SlotSeamLight[slot] && SlotTwoSided[next] == SlotTwoSided[slot];
+				   SlotTwoSided[next] == SlotTwoSided[slot] &&
+				   (SlotWetness.size() <= next || SlotWetness[next] == SlotWetness[slot]);
 		}
 
 		// One phase of the occlusion-culled pass for `DrawSlots`: where its
@@ -1921,6 +2015,10 @@ namespace engine::render {
 
 			scene::GpuParticleField Field;
 			scene::WorldLighting Lighting;
+			// The source's `scene::ContentEffect` grade, refreshed every prepare.
+			scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+			// The source's `Content` hook shader, refreshed with the grade.
+			core::Name Shader;
 			bool ResetPending = true;
 			bool SubmissionPending = false;
 			uint64_t PreparedFrame = std::numeric_limits<uint64_t>::max();
@@ -1970,7 +2068,9 @@ namespace engine::render {
 			const core::CFrame &eye,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
-			WorldColourTarget target
+			const LightUniforms &lights,
+			WorldColourTarget target,
+			float captureCorner
 		);
 		uint32_t DrawGpuParticleField(
 			SDL_GPUCommandBuffer *command,
@@ -1979,9 +2079,20 @@ namespace engine::render {
 			const core::CFrame &eye,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
-			WorldColourTarget target
+			const LightUniforms &lights,
+			WorldColourTarget target,
+			float captureCorner
 		);
 		void ReleaseGpuParticleField();
+		// The splashes rain left where it landed, over the weather's falling
+		// drops; see `rain-splash.vert`.
+		uint32_t DrawRainSplashes(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
+			const core::CFrame &eye,
+			WorldColourTarget target
+		);
 
 		// One run of particles that share every uniform and every binding.
 		//
@@ -2073,6 +2184,10 @@ namespace engine::render {
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
+		// @param firstVertex Where the runs' vertices start in `RibbonBuffer`,
+		//        for captures that share one upload of several faced copies.
+		// @param captureCorner A capture atlas cell's corner, as `DrawParticles`
+		//        takes it.
 		// @return How many draw calls were issued.
 		uint32_t DrawRibbons(
 			SDL_GPUCommandBuffer *command,
@@ -2082,7 +2197,9 @@ namespace engine::render {
 			std::span<const effects::RibbonRun> runs,
 			uint64_t &triangles,
 			WorldColourTarget target = WorldColourTarget::Display,
-			TransparentLayerPhase layer = TransparentLayerPhase::None
+			TransparentLayerPhase layer = TransparentLayerPhase::None,
+			uint32_t firstVertex = 0,
+			float captureCorner = 0.0f
 		);
 
 		// --- the device-resident pool -----------------------------------------
@@ -2170,13 +2287,6 @@ namespace engine::render {
 			std::vector<uint32_t> CurveRevision;
 			//@}
 
-			// The portal panes, if the scene has any.
-			//@{
-			SDL_GPUBuffer *Seams = nullptr;
-			SDL_GPUTransferBuffer *SeamStaging = nullptr;
-			uint32_t SeamCapacity = 0;
-			//@}
-
 			// One bounded table of distinct variable timelines for this world.
 			// Offset zero is the fixed-rate sentinel.
 			SDL_GPUBuffer *Timeline = nullptr;
@@ -2192,7 +2302,6 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
-			uint32_t SeamCount = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2226,7 +2335,6 @@ namespace engine::render {
 			std::vector<uint32_t> PreparedOrder;
 			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
 			bool VariableTimeline = false;
-			bool PreparedCullingSafe = true;
 
 			// Emitter bounds and their folded runs are host facts. Keep the last
 			// camera's plan until one of those facts changes or an old-bound
@@ -2277,7 +2385,7 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t seams);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -2325,6 +2433,10 @@ namespace engine::render {
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
+		// @param captureCorner Where a capture drawn into an atlas cell starts
+		//        in its page, packed as `CapturePixel` reads it, so content
+		//        grades land where they would in a texture of the capture's
+		//        own. Zero for every other target.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -2334,11 +2446,14 @@ namespace engine::render {
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			uint32_t &culled,
+			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
-			TransparentLayerPhase layer = TransparentLayerPhase::None
+			TransparentLayerPhase layer = TransparentLayerPhase::None,
+			float captureCorner = 0.0f
 		);
 
-		// Chosen once so pipelines and depth textures use one supported format.
+		// Chosen once by `ChooseDepthFormat` so pipelines and depth textures,
+		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
 		SDL_GPUTexture *DepthTexture = nullptr;
@@ -2522,17 +2637,7 @@ namespace engine::render {
 		// has recorded it. Keep its observation facts beside that target rather
 		// than attributing every readback to the batch's final view.
 		std::vector<DataCaptureSource> DataCaptureSources;
-		bool HasShadowCaptureRequest(core::Name pipeline, size_t viewSlot) const;
 		bool EnsureResourceImageTransfer(ResourceImageSlot &slot, uint32_t bytes);
-		void RecordShadowResourceImages(
-			SDL_GPUCommandBuffer *command,
-			core::Name pipeline,
-			core::Name node,
-			size_t viewSlot,
-			core::Name resource,
-			const NamedTexture &source,
-			const ResourceShadowCapture &metadata
-		);
 		void RecordResourceImages(
 			SDL_GPUCommandBuffer *command,
 			const RenderObservationContext &observation,
@@ -2677,6 +2782,7 @@ namespace engine::render {
 					}
 				);
 				if (!setAside) continue;
+				ForgetEnvironmentTexture(target.Texture);
 				gpu::ReleaseTexture(Device, target.Texture);
 				targets.erase(targets.begin() + static_cast<ptrdiff_t>(index - 1));
 			}
@@ -2807,10 +2913,13 @@ namespace engine::render {
 				ENGINE_PROFILE_CAT("display waiting", core::ProfileCategory::Idle);
 				// A poll asks once and never sleeps: no free image is a null
 				// texture, handled below like a minimised window.
-				acquired =
-					PollAcquire
-						? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
-						: SDL_WaitAndAcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height);
+				acquired = PollAcquire
+							   ? SDL_AcquireGPUSwapchainTexture(command, Window, &swapchain, &width, &height)
+							   : gpu::RecordWait("swapchain acquire", [&] {
+									 return SDL_WaitAndAcquireGPUSwapchainTexture(
+										 command, Window, &swapchain, &width, &height
+									 );
+								 });
 			}
 
 			if (!acquired || swapchain == nullptr) {
@@ -2936,28 +3045,27 @@ namespace engine::render {
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
 		SDL_GPUGraphicsPipeline *ShadowPipeline = nullptr;
+		// The shadow pipeline with neither face culled, for the rain map.
+		SDL_GPUGraphicsPipeline *RainCasterPipeline = nullptr;
 		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedShadowPipeline = nullptr;
 		SDL_GPUTexture *ShadowTexture = nullptr;
+
+		// Depth tiles for every shadow-casting local light, kept for the frame
+		// so particle draws can sample them. Created on first use.
+		SDL_GPUTexture *LocalShadowAtlas = nullptr;
+		LocalShadowUniforms LocalShadows{};
+		bool EnsureLocalShadowAtlas();
+		// The atlas when this frame filled it, else the fallback texture.
+		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
-		// The beams: up to six holes' worth of shadow, in one 2x3 atlas.
-		//
-		// **One texture rather than six, because a fragment binds samplers and
-		// not maps.** Every fragment tests every live beam, so six textures
-		// would be six more samplers on every draw in the frame to serve a
-		// handful of pixels near a doorway. The atlas costs one sub-rectangle per
-		// beam in the uniform and one viewport per beam in the pass.
+		// The shadow atlas the far sun cascade is drawn into, bound at the
+		// authored `beamMap` slot. Its upper 2x3 tile block is unused.
 		SDL_GPUTexture *BeamTexture = nullptr;
 
-		// What every pass pushes, whether or not anything crossed. A count of
-		// zero is the ordinary case and the shader's loop ends immediately.
+		// What every pass pushes. Only the sun cascade fields are written; the
+		// portal fields stay zero so the authored `Beams` layout keeps its shape.
 		BeamUniforms Beams;
-
-		// The largest overflow already reported. Portal counts are stable for
-		// most scenes, so logging the same capacity decision every frame only
-		// hides later rendering diagnostics in thousands of duplicate lines.
-		size_t MaximumBeamCandidatesWarned = MAX_PORTAL_BEAMS;
 
 		// --- the surface target ----------------------------------------------
 		//
@@ -2969,6 +3077,13 @@ namespace engine::render {
 			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
+
+			// The slot's cell in its bank's `RootPages`, when the shared capture
+			// path placed it in the atlas. Such a slot owns no texture
+			// (`Texture` and `Depth` are null): its picture is the cell's
+			// top-left `Width` x `Height` texels, written and then sampled in
+			// place within a frame, so it needs no pair. See `SurfaceImage`.
+			std::optional<CaptureCells::Cell> Atlas;
 
 			// Which of the pair this frame wrote. The other is what a surface
 			// pass samples, and it holds the frame before.
@@ -3074,39 +3189,7 @@ namespace engine::render {
 			bool Ready = false;
 		};
 		std::array<ImportedPortalImage, MAX_IMPORTED_PORTAL_IMAGES> ImportedPortals;
-		struct ImportedPortalShadow {
-			uint64_t Handle = 0;
-			PortalShadowImageBinding Binding;
-			std::vector<std::byte> Pending;
-			SDL_GPUTexture *Texture = nullptr;
-			std::vector<uint32_t> PackedPending;
-			SDL_GPUBuffer *Packed = nullptr;
-			SDL_GPUTransferBuffer *Staging = nullptr;
-			bool DedicatedStaging = false;
-			size_t GpuBytes = 0;
-			SDL_GPUCommandBuffer *Recorded = nullptr;
-			bool Ready = false;
-		};
-		std::array<ImportedPortalShadow, MAX_PORTAL_CAPTURE_TREE_NODES * 2> ImportedPortalShadows;
-		ImportedPortalShadow *FindPortalShadow(uint64_t handle);
-		const ImportedPortalShadow *FindPortalShadow(uint64_t handle) const;
-		bool ValidPortalShadowView(const View &view, const glm::mat4 &lightProjection) const;
-		bool RecordPortalShadowImport(SDL_GPUCommandBuffer *command, ImportedPortalShadow &image);
-		void FinishPortalShadowImports(SDL_GPUCommandBuffer *command, bool submitted);
-		void ReleasePortalShadow(ImportedPortalShadow &image);
 		std::array<ImportedPortalCaptureTree, MAX_IMPORTED_PORTAL_CAPTURE_TREES> ImportedPortalTrees;
-		PortalTreeCompositionJob PortalTreeJob;
-		std::array<PortalPreparedTree, 2> PortalPreparedTrees;
-		uint64_t NextPortalPreparation = 1;
-		PortalPreparedTree *FindPortalPreparedTree(uint64_t token);
-		void ReapPortalPreparedTrees(Renderer &renderer);
-		void CancelPortalPreparedTrees(Renderer &renderer, uint64_t tree);
-		PortalTreeCompositionStatus UploadPortalPreparedShadow(PortalPreparedTree &prepared);
-		void ReleasePortalPreparedShadowAssembly(PortalPreparedTree &prepared);
-
-		void ReleasePortalTreeShadowAssembly();
-		uint64_t NextPortalTreeJob = 1;
-
 		SDL_GPUTransferBuffer *PortalImportStaging = nullptr;
 		// This buffer shares the aggregate staging budget with per-shadow buffers,
 		// but its capacity is independent of their combined charge.
@@ -3117,62 +3200,12 @@ namespace engine::render {
 		void ReleasePortalImport(ImportedPortalImage &image, bool keepResidentCache = false);
 		void RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot);
 		void FinishPortalImports(SDL_GPUCommandBuffer *command, bool submitted);
-		ImportedPortalImage *FindPortalImport(
-			const View &view,
-			size_t viewSlot,
-			const PortalView &portal,
-			SDL_GPUCommandBuffer *command,
-			bool seamRadiance = false
-		);
-
-		// One level of one portal's recursion: the picture seen through that hole
-		// from the camera the level above stands at.
-		//
-		// **No ping-pong pair, unlike a surface slot, and the difference is what
-		// makes the pass a recursion rather than an iteration.** A surface reads
-		// its neighbours' textures while they read its, so a pair is the only way
-		// to stop a pass sampling what another pass is writing in the same
-		// bounce. A portal level is written by the recursion and read exactly
-		// once, by the level above it, after that write has finished - depth-first
-		// order is the ordering, so there is nothing to alternate between.
-		//
-		// **No signature, no rate cap and no `Ready` either.** All three are ways
-		// of keeping a texture across frames, and a level's contents are only
-		// meaningful for the camera that produced them - which is this frame's.
-		struct PortalTarget {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Display = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-		};
-
-		// The pool, indexed by level and then by slot.
-		//
-		// **Per level per slot, and both indices are needed.** Per level alone
-		// would be enough if a level were consumed the instant it was written -
-		// which it is not: level `L` renders the scene and *then* draws every
-		// hole visible from it, so all of level `L-1` has to survive until the
-		// last of them is drawn. Per slot alone would have two levels of one hole
-		// writing the same texture.
-		//
-		// Allocated on the frame a level is first reached and kept after, for
-		// `SurfaceBank`'s reason: a viewer who walks away from a corridor of
-		// holes and back again should not pay two full-screen allocations for it.
-		struct PortalLevel {
-			PortalTarget Targets[scene::MAX_SURFACES];
-		};
 
 		// One level of one *mirror's* recursion: the pane's picture as seen from
 		// the camera the level above stands at.
 		//
-		// **A pane-shaped `PortalTarget`, and the two are separate for the reason
-		// their passes are.** A hole's sub-render is the screen's own frustum
-		// skewed, so its target is the screen's size and the pane reads the texel
-		// it is standing on. A mirror's is fitted to its pane, so its target is
-		// the pane's authored size and the pane reads it by projecting its own
-		// world position - which is why this carries a matrix and a portal level
-		// does not.
+		// Fitted to its pane, so its target is the pane's authored size and the
+		// pane reads it by projecting its own world position through `Sampling`.
 		//
 		// **`Sampling` is the whole point of the type.** It is the matrix that
 		// *rendered* this texture, and the level above binds it to project the
@@ -3183,7 +3216,7 @@ namespace engine::render {
 		// That flat slab in a mirror's reflection is the defect this exists to
 		// remove.
 		//
-		// **No ping-pong pair and no signature**, for `PortalTarget`'s reasons: a
+		// **No ping-pong pair and no signature**: a
 		// level is written by the recursion and read exactly once, by the level
 		// above it, after that write has finished. Depth-first order *is* the
 		// ordering, so there is nothing to alternate between and nothing worth
@@ -3220,6 +3253,38 @@ namespace engine::render {
 			MirrorTarget Targets[scene::MAX_SURFACES];
 		};
 
+		// A mirror target's textures set aside by `EnsureMirror` when its slot
+		// was asked for another size. One frame's capture plan can visit a slot
+		// at one level several times, each sized to that pane's footprint in a
+		// different parent, so the slot's size alternates within the frame; a
+		// spare of the asked size is taken back instead of creating textures.
+		// `Parked` is the bank's `SpareFrame` when it was last set aside.
+		struct SpareMirror {
+			SDL_GPUTexture *Colour = nullptr;
+			SDL_GPUTexture *Depth = nullptr;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint64_t Parked = 0;
+		};
+
+		// A surface slot's colour pair and depth set aside by `EnsureSurface`
+		// on a resize, for whichever slot next asks for that size: the facets
+		// of a turning mirror ball trade the same few footprint sizes every
+		// frame. `Parked` as for `SpareMirror`.
+		struct SpareSurface {
+			SDL_GPUTexture *Texture[2] = {nullptr, nullptr};
+			SDL_GPUTexture *Depth = nullptr;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			uint64_t Parked = 0;
+		};
+
+		// How many of a bank's frames a spare target waits unused before
+		// `ReleaseStaleSpares` frees it.
+		static constexpr uint64_t SPARE_TARGET_FRAMES = 120;
+
 		// One portal mouth-side's light-field capture, rendered against a lit void
 		// from a stand-in eye in that receiving half-space.
 		//
@@ -3228,29 +3293,6 @@ namespace engine::render {
 		// a rectangle the capture was not taken at throws another room's light
 		// onto this one's floor, at an angle nothing authored.
 		//
-		// `Ready` is retired after each portal pass when its spill no longer
-		// reaches the camera or its mouth disappears. Live fields keep their
-		// slots through small camera moves, so the fixed capture budget cannot
-		// blink a whole light pool on a ranking tie.
-		struct SeamLightTarget {
-			SDL_GPUTexture *Colour = nullptr;
-			SDL_GPUTexture *Depth = nullptr;
-			// Imported cross-world probes are owned by ImportedPortalImage rather
-			// than this per-view cache.
-			bool Borrowed = false;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			bool Ready = false;
-
-			// The projector, in world space: xyz centre / w unused, xyz unit
-			// normal toward the lit room / w spill range, and the two half axes.
-			glm::vec4 Centre{};
-			glm::vec4 Outward{};
-			glm::vec4 First{};
-			glm::vec4 Second{};
-		};
-
 		// Every surface a viewport owns.
 		//
 		// **Indexed by surface number, and never released short of shutdown.**
@@ -3265,25 +3307,30 @@ namespace engine::render {
 			WeatherCaptureScratch WeatherCapture;
 			SurfaceCapturePlan CapturePlan;
 			SurfaceCaptureCache CaptureCache;
-			std::vector<effects::RibbonVertex> CaptureRibbonSource;
 			std::vector<effects::RibbonVertex> CaptureRibbons;
-			std::vector<effects::RibbonRun> CaptureRibbonRuns;
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
 
-			// **Grown to the depth actually reached**, so a world with no holes
-			// in it costs one empty vector per viewport and nothing else.
-			std::vector<PortalLevel> Portals;
-
-			// The same, for mirrors. Two pools rather than one, because the two
-			// passes size their targets differently - see `MirrorTarget`.
+			// **Grown to the depth actually reached**, so a world with no
+			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
 
-			// The seam light-field captures, one for each side of each mouth slot.
-			// Fixed at `SEAM_LIGHT_RESOLUTION` rather than pooled by level: each
-			// receiving half-space captures its far room once per frame however
-			// deep the picture recursion goes.
-			SeamLightTarget SeamLights[MAX_SEAM_LIGHT_TARGETS];
+			// Textures not held by any slot now, any size; see `SpareMirror`
+			// and `SpareSurface`.
+			std::vector<SpareMirror> SpareMirrors;
+			std::vector<SpareSurface> SpareSurfaces;
+
+			// Counts the frames this bank was drawn, for aging the spares.
+			uint64_t SpareFrame = 0;
+
+			// Root captures' shared colour pages and the cells handed out of
+			// them; see `SurfaceSlotState::Atlas`. Pages stay until shutdown,
+			// as slot textures do.
+			CaptureCells RootCells;
+			std::vector<SDL_GPUTexture *> RootPages;
+
+			// The depth every atlas page pass clears and draws against.
+			SDL_GPUTexture *AtlasDepth = nullptr;
 
 			// What the last frame drawn into this bank reached, which is what an
 			// automatic depth reads.
@@ -3365,33 +3412,65 @@ namespace engine::render {
 		// of a pane wrapping to the far side of the picture.
 		bool EnsureSurfaceSampler();
 
+		// Sizes one surface slot's colour pair and depth. False when the slot
+		// has nothing to draw into this frame: the device refused a first
+		// build, or this frame already spent `MAX_SURFACE_ALLOCATIONS_PER_FRAME`
+		// and the slot waits, keeping whatever pair and picture it had.
+		//
+		// With `atlas`, the slot takes a cell of its bank's root pages instead of
+		// textures of its own (see `SurfaceSlotState::Atlas`); a slot changing
+		// between the two counts as a resize.
 		bool EnsureSurface(
-			size_t viewport, size_t index, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+			size_t viewport,
+			size_t index,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format,
+			bool atlas = false
 		);
 
-		// One portal level's colour and depth, at the size of the attachment the
-		// level above draws into.
-		//
-		// **The attachment's size and not the viewport's**, which is what makes
-		// `opaque.frag`'s screen-position lookup exact: the pane divides its own
-		// `gl_FragCoord` by `textureSize`, so the texel it reads is the pixel it
-		// is standing on only while the two rectangles are the same. A level
-		// rendered at anything else would need a scale factor pushed to the
-		// shader, which is a uniform that can be wrong.
-		//
-		// @return `false` when either texture could not be made, which drops that
-		//         hole to a flat pane for the frame rather than the frame.
-		PortalTarget *
-		EnsurePortal(size_t viewport, uint32_t level, size_t index, uint32_t width, uint32_t height);
+		// What a pane samples for `surface`: the texture its picture is in and
+		// the picture's rectangle there, in texture UV (x, y, width, height).
+		struct SurfaceImageView {
+			SDL_GPUTexture *Texture = nullptr;
+			glm::vec4 Rect{0.0f, 0.0f, 1.0f, 1.0f};
+		};
+		SurfaceImageView SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const;
+
+		// Gives back every atlas cell `bank`'s slots hold, leaving those slots
+		// empty and not ready. For the capture path that draws slots one
+		// texture each, which cannot write a cell.
+		void ReleaseSurfaceAtlas(SurfaceBank &bank);
+
+		// Page `index` of `pages`, made on first use. Null when the device
+		// refused it.
+		SDL_GPUTexture *EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index);
+
+		// The bank's atlas depth, made on first use.
+		bool EnsureAtlasDepth(SurfaceBank &bank);
+
+		// The colour format of every atlas page: the shared capture path's HDR.
+		static constexpr SDL_GPUTextureFormat CAPTURE_ATLAS_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+		// Fills the viewport with one colour and leaves depth alone: how an
+		// atlas page pass clears a cell without clearing the page. Made on
+		// first use, for `CAPTURE_ATLAS_FORMAT` targets.
+		SDL_GPUGraphicsPipeline *CaptureClearPipeline = nullptr;
+		bool EnsureCaptureClearPipeline();
+
+		// Surface slots built or resized during frame `FrameCounter`.
+		uint32_t SurfaceAllocationsThisFrame();
+		uint64_t SurfaceAllocationFrame = 0;
+		uint32_t SurfaceAllocations = 0;
 
 		// One mirror level's colour and depth, at the pane's own size.
 		//
-		// **The pane's size and not the viewport's**, which is the one line of
-		// difference from `EnsurePortal` and follows from how the two are read.
-		// A hole's picture is sampled by screen position, so it has to be the
-		// screen's shape; a mirror's is sampled by projecting the pane's world
-		// position through the matrix that drew it, so it can be any size at all
-		// and the authored one is what the scene asked for.
+		// **The pane's size and not the viewport's**: a mirror's picture is
+		// sampled by projecting the pane's world position through the matrix
+		// that drew it, so it can be any size and the authored one is used.
+		//
+		// A target of another size is parked in the bank's `SpareMirrors`, and a
+		// spare of the asked size is taken back before any texture is created.
 		//
 		// @return `null` when either texture could not be made, which drops that
 		//         level to a flat pane for the frame rather than the frame.
@@ -3404,17 +3483,9 @@ namespace engine::render {
 			SDL_GPUTextureFormat format
 		);
 
-		// One mouth-side's light-field capture pair, at `SEAM_LIGHT_RESOLUTION`.
-		//
-		// @return `null` when either texture could not be made, which loses the
-		//         mouth's spill for the frame rather than the frame.
-		SeamLightTarget *EnsureSeamLight(
-			size_t viewport, size_t index, SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID
-		);
-		// Binds an imported radiance plane for this frame without transferring its ownership.
-		SeamLightTarget *BorrowSeamLight(
-			size_t viewport, size_t index, SDL_GPUTexture *texture, uint32_t width, uint32_t height
-		);
+		// Starts a frame of `bank`'s spare targets: counts the frame and frees
+		// the spares no slot has taken for `SPARE_TARGET_FRAMES` frames.
+		void ReleaseStaleSpares(SurfaceBank &bank);
 
 		// One opaque white texel, bound wherever a real texture is missing.
 		//
@@ -3579,7 +3650,6 @@ namespace engine::render {
 		enum class SlotSelection : uint8_t {
 			All,
 			LodOnly,
-			CharacterFree,
 		};
 
 		// Issues the draws for one contiguous run of instance-buffer slots.
@@ -3610,6 +3680,13 @@ namespace engine::render {
 		// @param triangles  Incremented by what was actually drawn.
 		// @return How many draw calls were issued.
 		enum class VisibilityPass : uint8_t { Secondary, MainCamera };
+
+		// One byte per packed slot: zero skips the slot in `DrawSlots`, and a
+		// slot past its end is drawn. Empty draws every slot. A surface capture
+		// sets it around its world draw, to drop what its frustum cannot see,
+		// and around its batched terminal panes; indirect phases ignore it,
+		// because their argument buffers count every slot.
+		std::span<const uint8_t> SecondarySlotMask;
 
 		uint32_t DrawSlots(
 			SDL_GPUCommandBuffer *command,

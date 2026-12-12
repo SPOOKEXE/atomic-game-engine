@@ -68,34 +68,27 @@ namespace {
 	};
 }
 
-TEST_CASE("a content root mounts a directory that exists", "[cdn][contentroot]") {
+TEST_CASE("a content root mounts only a directory that exists, canonicalised", "[cdn][contentroot]") {
 	Tree tree;
 
 	const auto mounted = cdn::ContentRoot::Mount(tree.Root);
 	REQUIRE(mounted.has_value());
 	CHECK(mounted->Directory() == fs::canonical(tree.Root));
-}
-
-TEST_CASE("a content root canonicalises what it was given", "[cdn][contentroot]") {
-	Tree tree;
 
 	// The same directory, spelled the long way round. Two roots that compare
 	// unequal would make containment depend on how the deployment spelled its
 	// own configuration.
-	const auto mounted = cdn::ContentRoot::Mount(tree.Root / "meshes" / ".." / ".");
-	REQUIRE(mounted.has_value());
-	CHECK(mounted->Directory() == fs::canonical(tree.Root));
-}
+	const auto longWay = cdn::ContentRoot::Mount(tree.Root / "meshes" / ".." / ".");
+	REQUIRE(longWay.has_value());
+	CHECK(longWay->Directory() == fs::canonical(tree.Root));
 
-TEST_CASE("a missing or non-directory root is refused at mount", "[cdn][contentroot]") {
-	Tree tree;
-
+	// A missing or non-directory root is refused at mount.
 	CHECK_FALSE(cdn::ContentRoot::Mount(tree.Root / "no-such-directory").has_value());
 	CHECK_FALSE(cdn::ContentRoot::Mount(tree.Root / "manifest.bin").has_value());
 	CHECK_FALSE(cdn::ContentRoot::Mount({}).has_value());
 }
 
-TEST_CASE("a name inside the root resolves", "[cdn][contentroot]") {
+TEST_CASE("a name inside the root resolves and only a regular file exists", "[cdn][contentroot]") {
 	Tree tree;
 	const cdn::ContentRoot root = tree.Mount();
 
@@ -106,19 +99,23 @@ TEST_CASE("a name inside the root resolves", "[cdn][contentroot]") {
 	const auto mesh = root.Resolve("meshes/rock.mesh");
 	REQUIRE(mesh.has_value());
 	CHECK(*mesh == fs::canonical(tree.Root / "meshes" / "rock.mesh"));
-}
 
-TEST_CASE("a name that does not exist yet still resolves", "[cdn][contentroot]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
-	// May-it-be-served and is-it-there are different questions. Answering the
-	// first with the second would make an upload racy against its own manifest.
+	// A name that does not exist yet still resolves. May-it-be-served and is-it-there are different
+	// questions. Answering the first with the second would make an upload racy against its own manifest.
 	CHECK(root.Resolve("meshes/not-cooked-yet.mesh").has_value());
 	CHECK_FALSE(root.Exists("meshes/not-cooked-yet.mesh"));
+
+	// Exists answers for regular files only, and the root itself is not
+	// content.
+	CHECK(root.Exists("manifest.bin"));
+	CHECK(root.Exists("meshes/rock.mesh"));
+	CHECK_FALSE(root.Exists("meshes"));
+	CHECK_FALSE(root.Exists("missing.bin"));
+	CHECK_FALSE(root.Exists("../outside/secret.txt"));
+	CHECK_FALSE(root.Resolve(".").has_value());
 }
 
-TEST_CASE("a traversing name is refused", "[cdn][contentroot]") {
+TEST_CASE("a traversing, absolute or empty name is refused", "[cdn][contentroot]") {
 	Tree tree;
 	const cdn::ContentRoot root = tree.Mount();
 
@@ -130,31 +127,15 @@ TEST_CASE("a traversing name is refused", "[cdn][contentroot]") {
 	// manifest keys for one piece of content.
 	CHECK_FALSE(root.Resolve("meshes/../manifest.bin").has_value());
 	CHECK_FALSE(root.Resolve("./manifest.bin").has_value());
-}
 
-TEST_CASE("an absolute name is refused", "[cdn][contentroot]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
+	// An absolute name.
 	CHECK_FALSE(root.Resolve(tree.Root.string() + "/manifest.bin").has_value());
 	CHECK_FALSE(root.Resolve((tree.Outside / "secret.txt").string()).has_value());
 	CHECK_FALSE(root.Resolve("/etc/passwd").has_value());
-}
 
-TEST_CASE("an empty name is refused", "[cdn][contentroot]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
+	// An empty name.
 	CHECK_FALSE(root.Resolve("").has_value());
 	CHECK_FALSE(root.Exists(""));
-}
-
-TEST_CASE("the root itself is not content", "[cdn][contentroot]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
-	CHECK_FALSE(root.Resolve(".").has_value());
-	CHECK_FALSE(root.Exists("meshes"));
 }
 
 TEST_CASE("a symlink out of the root is refused", "[cdn][contentroot]") {
@@ -195,17 +176,6 @@ TEST_CASE("a symlink staying inside the root is served", "[cdn][contentroot]") {
 	REQUIRE(current.has_value());
 	CHECK(*current == fs::canonical(tree.Root / "manifest.bin"));
 	CHECK(root.Exists("current.bin"));
-}
-
-TEST_CASE("Exists answers for regular files only", "[cdn][contentroot]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
-	CHECK(root.Exists("manifest.bin"));
-	CHECK(root.Exists("meshes/rock.mesh"));
-	CHECK_FALSE(root.Exists("meshes"));
-	CHECK_FALSE(root.Exists("missing.bin"));
-	CHECK_FALSE(root.Exists("../outside/secret.txt"));
 }
 
 // ---------------------------------------------------------------------------
@@ -253,21 +223,22 @@ namespace {
 	}
 }
 
-TEST_CASE("resolution reports itself to the frame graph", "[cdn][contentroot][framegraph]") {
+TEST_CASE(
+	"a mount and a served or refused resolve report to the frame graph", "[cdn][contentroot][framegraph]"
+) {
 	Tree tree;
+
+	const Collected mounting = Collect([&tree] { (void)cdn::ContentRoot::Mount(tree.Root); });
+	REQUIRE(mounting.Named("ContentRoot::Mount"));
+
 	const cdn::ContentRoot root = tree.Mount();
+	const Collected served = Collect([&root] { (void)root.Resolve("manifest.bin"); });
+	REQUIRE(served.Named("ContentRoot::Resolve"));
 
-	const Collected collected = Collect([&root] { (void)root.Resolve("manifest.bin"); });
-
-	REQUIRE(collected.Named("ContentRoot::Resolve"));
-}
-
-TEST_CASE("a mount reports itself to the frame graph", "[cdn][contentroot][framegraph]") {
-	Tree tree;
-
-	const Collected collected = Collect([&tree] { (void)cdn::ContentRoot::Mount(tree.Root); });
-
-	REQUIRE(collected.Named("ContentRoot::Mount"));
+	// A refusal that costs nothing to measure is a refusal nobody can see
+	// costing something. Somebody walking the origin should show up as work.
+	const Collected refused = Collect([&root] { (void)root.Resolve("../outside/secret.txt"); });
+	REQUIRE(refused.Named("ContentRoot::Resolve"));
 }
 
 TEST_CASE("Exists nests its resolve inside itself", "[cdn][contentroot][framegraph]") {
@@ -286,17 +257,6 @@ TEST_CASE("Exists nests its resolve inside itself", "[cdn][contentroot][framegra
 	// costs and double-count the resolve against the frame.
 	CHECK(inner->Depth == outer->Depth + 1);
 	CHECK(inner->Milliseconds <= outer->Milliseconds);
-}
-
-TEST_CASE("a refused name is profiled like a served one", "[cdn][contentroot][framegraph]") {
-	Tree tree;
-	const cdn::ContentRoot root = tree.Mount();
-
-	// A refusal that costs nothing to measure is a refusal nobody can see
-	// costing something. Somebody walking the origin should show up as work.
-	const Collected collected = Collect([&root] { (void)root.Resolve("../outside/secret.txt"); });
-
-	REQUIRE(collected.Named("ContentRoot::Resolve"));
 }
 
 TEST_CASE("served and refused names are counted apart", "[cdn][contentroot][metrics]") {

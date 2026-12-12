@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Post-skin stage, per vertex: the normal and tangent gathered over the
+// vertex's smoothing ring (`RebuildNormals` on the CPU). A gather, so the
+// sum's order is the ring's, fixed when the topology was built.
+
+layout(local_size_x = 64) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Frames {
+	vec4 rows[];
+} frames;
+
+layout(set = 1, binding = 0, std430) buffer Deformed {
+	vec4 rows[];
+} deformed;
+
+void main() {
+	uint vertex = gl_GlobalInvocationID.x;
+	if (vertex >= deform.Counts.x) return;
+	vec3 normal = vec3(0.0), alongU = vec3(0.0), alongV = vec3(0.0);
+	uint first = TopologyWord(TOPOLOGY_NORMAL_START, vertex), last = TopologyWord(TOPOLOGY_NORMAL_START, vertex + 1u);
+	for (uint at = first; at < last; ++at) {
+		uint triangle = TopologyWord(TOPOLOGY_NORMAL_RING, at);
+		normal += frames.rows[triangle * 4u].xyz;
+		alongU += frames.rows[triangle * 4u + 1u].xyz;
+		alongV += frames.rows[triangle * 4u + 2u].xyz;
+	}
+	normal = SafeNormalize(normal, vec3(0.0, 1.0, 0.0));
+	vec3 tangent = alongU - normal * dot(normal, alongU);
+	if (dot(tangent, tangent) < 1e-24) {
+		vec3 axis = abs(normal.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+		tangent = axis - normal * dot(normal, axis);
+	}
+	tangent = SafeNormalize(tangent, vec3(1.0, 0.0, 0.0));
+	float handedness = dot(cross(normal, tangent), alongV) < 0.0 ? -1.0 : 1.0;
+	deformed.rows[vertex * 3u + 1u] = vec4(normal, 0.0);
+	deformed.rows[vertex * 3u + 2u] = vec4(tangent, handedness);
+}

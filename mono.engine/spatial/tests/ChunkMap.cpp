@@ -201,7 +201,7 @@ TEST_CASE("an empty rebuild leaves a map nothing can subscript past", "[chunkmap
 	CHECK(map.MembersOf(0).size() == 1);
 }
 
-TEST_CASE("a size change empties the map", "[chunkmap]") {
+TEST_CASE("a size change empties the map unless the size is the same", "[chunkmap]") {
 	// Every membership is a function of the spacing, so a map that kept them
 	// across a change would answer against chunks that no longer exist.
 	const std::vector<Proxy> proxies{At(0, 0.5f, 0.5f, 0.5f), At(1, 2.5f, 0.5f, 0.5f)};
@@ -210,34 +210,24 @@ TEST_CASE("a size change empties the map", "[chunkmap]") {
 	map.Rebuild(proxies);
 	REQUIRE(map.ChunkCount() == 2);
 
+	// What makes calling it every tick free: the answer is usually the same
+	// size, and clearing unconditionally would throw away a map about to be
+	// rebuilt identically.
+	map.SetChunkSize(UNIT_CHUNK);
+	CHECK(map.ChunkCount() == 2);
+
 	map.SetChunkSize(8.0f);
 	CHECK(map.ChunkCount() == 0);
 	CHECK(map.ChunkSize() == 8.0f);
 
 	map.Rebuild(proxies);
 	CHECK(map.ChunkCount() == 1);
-}
 
-TEST_CASE("a size change to the size it already has drops nothing", "[chunkmap]") {
-	// What makes calling it every tick free. The caller asks whenever the set
-	// changes and the answer is usually the same one; a version that cleared
-	// unconditionally would throw away a map that was about to be rebuilt
-	// identically.
-	const std::vector<Proxy> proxies{At(0, 0.5f, 0.5f, 0.5f)};
-
-	ChunkMap map(UNIT_CHUNK);
-	map.Rebuild(proxies);
-	map.SetChunkSize(UNIT_CHUNK);
-	CHECK(map.ChunkCount() == 1);
-}
-
-TEST_CASE("a size at or below zero is refused in favour of the default", "[chunkmap]") {
-	// The alternative is a reciprocal that is an infinity, and every chunk
-	// coordinate after it is a wrong answer rather than a failure.
+	// A size at or below zero takes the default. The alternative is a
+	// reciprocal that is an infinity, and every chunk coordinate after it is a
+	// wrong answer rather than a failure.
 	CHECK(ChunkMap(0.0f).ChunkSize() == ChunkMap::DEFAULT_CHUNK_SIZE);
 	CHECK(ChunkMap(-4.0f).ChunkSize() == ChunkMap::DEFAULT_CHUNK_SIZE);
-
-	ChunkMap map(2.0f);
 	map.SetChunkSize(-1.0f);
 	CHECK(map.ChunkSize() == ChunkMap::DEFAULT_CHUNK_SIZE);
 }
@@ -304,22 +294,19 @@ TEST_CASE("a suggested size is quantised so it stops moving", "[chunkmap]") {
 	CHECK(std::exp2(std::round(std::log2(before))) == before);
 }
 
-TEST_CASE("a suggestion for one group asks for no subdivision", "[chunkmap]") {
-	// The honest answer to "put everything in a group", and it costs nothing to
-	// produce - a caller with one worker should not pay for a partition it will
-	// not use.
-	const std::vector<Proxy> proxies{At(0, 0.0f, 0.0f, 0.0f), At(1, 1000.0f, 0.0f, 0.0f)};
-	CHECK(SuggestChunkSize(proxies, 1) == ChunkMap::MAXIMUM_CHUNK_SIZE);
-	CHECK(SuggestChunkSize(proxies, 0) == ChunkMap::MAXIMUM_CHUNK_SIZE);
+TEST_CASE("a degenerate suggestion asks for no subdivision or takes the default", "[chunkmap]") {
+	// One group is the honest answer to "put everything in a group", and a
+	// caller with one worker should not pay for a partition it will not use.
+	const std::vector<Proxy> spread{At(0, 0.0f, 0.0f, 0.0f), At(1, 1000.0f, 0.0f, 0.0f)};
+	CHECK(SuggestChunkSize(spread, 1) == ChunkMap::MAXIMUM_CHUNK_SIZE);
+	CHECK(SuggestChunkSize(spread, 0) == ChunkMap::MAXIMUM_CHUNK_SIZE);
 	CHECK(SuggestChunkSize({}, 16) == ChunkMap::DEFAULT_CHUNK_SIZE);
-}
 
-TEST_CASE("a suggestion over centres that are all one place takes the default", "[chunkmap]") {
-	// There is nothing to cut and no size that would cut it. A zero extent
-	// divided into groups is zero, and a chunk size of zero is the reciprocal
-	// that reaches every later answer as a NaN.
-	const std::vector<Proxy> proxies{At(0, 3.0f, 3.0f, 3.0f), At(1, 3.0f, 3.0f, 3.0f)};
-	CHECK(SuggestChunkSize(proxies, 16) == ChunkMap::DEFAULT_CHUNK_SIZE);
+	// Centres all in one place have nothing to cut. A zero extent divided into
+	// groups is a chunk size of zero, whose reciprocal reaches every later
+	// answer as a NaN.
+	const std::vector<Proxy> stacked{At(0, 3.0f, 3.0f, 3.0f), At(1, 3.0f, 3.0f, 3.0f)};
+	CHECK(SuggestChunkSize(stacked, 16) == ChunkMap::DEFAULT_CHUNK_SIZE);
 }
 
 TEST_CASE("a centre that is not a number is left out of the extent", "[chunkmap]") {

@@ -40,7 +40,7 @@ namespace {
 	}
 }
 
-TEST_CASE("Strip keeps every offset", "[sourcecheck]") {
+TEST_CASE("Strip keeps every offset and leaves raw strings alone", "[sourcecheck]") {
 	const std::string source = "int A; // a comment\nint B;\n";
 	const std::string stripped = Strip(source);
 
@@ -49,15 +49,12 @@ TEST_CASE("Strip keeps every offset", "[sourcecheck]") {
 	// The offset of `int B` has to be the same in both, or every line number
 	// this tool reports is the line number of something else.
 	CHECK(stripped.find("int B") == source.find("int B"));
-}
 
-TEST_CASE("Strip leaves a brace inside a raw string alone", "[sourcecheck]") {
 	// The failure this catches is a shader embedded in a `.cpp`: a `}` inside
 	// one would close a record the scanner is still reading, and every
 	// declaration after it would land in the wrong scope.
-	const std::string source = "struct A { const char *S = R\"(} // not a comment)\"; int X; };";
-	const std::vector<Record> records = Records(Strip(source));
-
+	const std::string raw = "struct A { const char *S = R\"(} // not a comment)\"; int X; };";
+	const std::vector<Record> records = Records(Strip(raw));
 	REQUIRE(records.size() == 1);
 	CHECK(Field(records[0], "X") != nullptr);
 }
@@ -132,22 +129,19 @@ struct Constructed {
 	CHECK(Field(*Find(records, "Object"), "Count")->Type == "int");
 }
 
-TEST_CASE("Records does not read an enumeration as a record", "[sourcecheck]") {
+TEST_CASE("Records reads neither an enumeration nor a forward declaration", "[sourcecheck]") {
 	// `enum class X : uint8_t { A, B }` looks exactly like a record with a base
 	// list, and reading it as one mints a member out of its last enumerator.
 	const std::string source = "namespace n { enum class Kind : uint8_t { First, Second }; }";
-	const std::vector<Record> records = Records(Strip(source));
-	CHECK(Find(records, "Kind") == nullptr);
+	CHECK(Find(Records(Strip(source)), "Kind") == nullptr);
 
 	const std::vector<sourcecheck::Enumeration> enums = Enums(Strip(source));
 	REQUIRE(enums.size() == 1);
 	CHECK(enums[0].Name == "Kind");
 	CHECK(enums[0].Namespace == "n");
-}
 
-TEST_CASE("Records skips a forward declaration", "[sourcecheck]") {
-	const std::string source = "struct Later; class Other; struct Real { int X = 0; };";
-	const std::vector<Record> records = Records(Strip(source));
+	const std::vector<Record> records =
+		Records(Strip("struct Later; class Other; struct Real { int X = 0; };"));
 	REQUIRE(records.size() == 1);
 	CHECK(records[0].Name == "Real");
 }
@@ -162,51 +156,50 @@ TEST_CASE("Includes reads both delimiters", "[sourcecheck]") {
 	CHECK(found[1] == "Local.hpp");
 }
 
-TEST_CASE("A waiver covers the declaration under it", "[sourcecheck]") {
-	const std::string source = "struct A {\n"
-							   "\t// arch-waiver ecs-copy: the reason, which is what makes it count.\n"
-							   "\tint X = 0;\n"
-							   "};\n";
-	const std::vector<sourcecheck::Waiver> waivers = Waivers(source);
-	REQUIRE(waivers.size() == 1);
-	CHECK(waivers[0].Rule == "ecs-copy");
-	CHECK(waivers[0].Reason == "the reason, which is what makes it count.");
-	CHECK(waivers[0].Line == 2);
-	CHECK(waivers[0].Covers == 3);
-}
+TEST_CASE("Waiver and crossing markers cover the declaration below them", "[sourcecheck]") {
+	const std::vector<sourcecheck::Waiver> inside = Waivers(
+		"struct A {\n"
+		"\t// arch-waiver ecs-copy: the reason, which is what makes it count.\n"
+		"\tint X = 0;\n"
+		"};\n"
+	);
+	REQUIRE(inside.size() == 1);
+	CHECK(inside[0].Rule == "ecs-copy");
+	CHECK(inside[0].Reason == "the reason, which is what makes it count.");
+	CHECK(inside[0].Line == 2);
+	CHECK(inside[0].Covers == 3);
 
-TEST_CASE("A waiver reaches past the rest of its own comment block", "[sourcecheck]") {
-	const std::string source = "// arch-waiver world-pointer: the first line of a reason,\n"
-							   "// and the second line of the same one.\n"
-							   "struct A {\n"
-							   "};\n";
-	const std::vector<sourcecheck::Waiver> waivers = Waivers(source);
-	REQUIRE(waivers.size() == 1);
-	CHECK(waivers[0].Covers == 3);
-	// The whole reason, not the first line of it. Half a reason in a build log
-	// is the half that reads like an excuse.
-	CHECK(waivers[0].Reason == "the first line of a reason, and the second line of the same one.");
-}
+	// A waiver reaches past the rest of its own comment block, and carries the
+	// whole reason. Half a reason in a build log is the half that reads like
+	// an excuse.
+	const std::vector<sourcecheck::Waiver> block = Waivers(
+		"// arch-waiver world-pointer: the first line of a reason,\n"
+		"// and the second line of the same one.\n"
+		"struct A {\n"
+		"};\n"
+	);
+	REQUIRE(block.size() == 1);
+	CHECK(block[0].Covers == 3);
+	CHECK(block[0].Reason == "the first line of a reason, and the second line of the same one.");
 
-TEST_CASE("A marker is only a marker when the comment starts with it", "[sourcecheck]") {
-	// This is what keeps the tool's own prose about `// arch-waiver` and its
-	// help text - which prints an example - from being read as markers by a
-	// scan of the repository that contains them.
-	const std::string source = "// Written `// arch-waiver ecs-copy: a reason` above the declaration.\n"
-							   "const char *Help = \"  // arch-crossing\";\n"
-							   "struct A {\n"
-							   "};\n";
-	CHECK(Waivers(source).empty());
-	CHECK(Crossings(source).empty());
-}
+	const std::vector<size_t> crossings = Crossings(
+		"// arch-crossing - what leaves a world.\n"
+		"struct Envelope {\n"
+		"};\n"
+	);
+	REQUIRE(crossings.size() == 1);
+	CHECK(crossings[0] == 2);
 
-TEST_CASE("A crossing marker names the declaration below it", "[sourcecheck]") {
-	const std::string source = "// arch-crossing - what leaves a world.\n"
-							   "struct Envelope {\n"
-							   "};\n";
-	const std::vector<size_t> found = Crossings(source);
-	REQUIRE(found.size() == 1);
-	CHECK(found[0] == 2);
+	// A marker is only a marker when the comment starts with it. This keeps
+	// the tool's own prose about `// arch-waiver` and its help text, which
+	// prints an example, from being read as markers by a scan of the
+	// repository that contains them.
+	const std::string prose = "// Written `// arch-waiver ecs-copy: a reason` above the declaration.\n"
+							  "const char *Help = \"  // arch-crossing\";\n"
+							  "struct A {\n"
+							  "};\n";
+	CHECK(Waivers(prose).empty());
+	CHECK(Crossings(prose).empty());
 }
 
 TEST_CASE("Parse fills a file in one pass", "[sourcecheck]") {
@@ -221,4 +214,72 @@ TEST_CASE("Parse fills a file in one pass", "[sourcecheck]") {
 	REQUIRE(file.Records.size() == 1);
 	REQUIRE(file.Crossings.size() == 1);
 	CHECK(file.Crossings[0] == file.Records[0].Line);
+}
+
+TEST_CASE("Internals reads the definitions a file keeps to itself", "[sourcecheck]") {
+	const std::string text = Strip(R"CPP(
+#define HELPER(name) \
+	int name(int x) { return x; }
+namespace engine::scene {
+	namespace {
+		constexpr uint64_t LIMIT = (uint64_t{1} << 53) - 1;
+		constexpr Vec ORIGIN{0, 0};
+		struct Cell { int Width = 0; };
+		enum class Mode : uint8_t { A, B };
+		using Rows = std::vector<Cell>;
+		bool Finite(const Vec &value, float scale = 1.0f) {
+			int local = 0;
+			return local == 0;
+		}
+		template <typename T> T Pick(T a, T b) { return a; }
+		void Declared(int);
+		struct Forward;
+	}
+
+	static int Counter = 0;
+	static void Reset() {}
+	int Public(int value) { return value; }
+	void Owner::Method() {}
+}
+)CPP");
+	const std::vector<sourcecheck::Internal> found = sourcecheck::Internals(text);
+
+	std::vector<std::string> names;
+	for (const sourcecheck::Internal &name : found) {
+		CHECK(name.Namespace == "engine::scene");
+		names.push_back(name.Name);
+	}
+	CHECK(
+		names == std::vector<std::string>{
+					 "LIMIT", "ORIGIN", "Cell", "Mode", "Rows", "Finite", "Pick", "Counter", "Reset"
+				 }
+	);
+
+	const auto shape = [&found](std::string_view name) {
+		for (const sourcecheck::Internal &internal : found) {
+			if (internal.Name == name) {
+				return internal.Shape;
+			}
+		}
+		return std::string("missing");
+	};
+	// Names and defaults drop out, so a renamed parameter is still the same signature.
+	CHECK(shape("Finite") == "constVec&,float");
+	CHECK(shape("Pick") == "template T,T");
+	CHECK(shape("Rows") == "std::vector<Cell>");
+	CHECK(found[5].Line == 11);
+}
+
+TEST_CASE("NoUnitySources reads the list up to the next keyword", "[sourcecheck]") {
+	CHECK(
+		sourcecheck::NoUnitySources(
+			"mono_add_library(script\n"
+			"\tDEPS a b\n"
+			"\tNO_UNITY\n"
+			"\t\tsrc/A.cpp # kernel\n"
+			"\t\tsrc/B.cpp\n"
+			"\tVENDOR c\n)\n"
+		) == std::vector<std::string>{"src/A.cpp", "src/B.cpp"}
+	);
+	CHECK(sourcecheck::NoUnitySources("mono_add_library(core)\n").empty());
 }

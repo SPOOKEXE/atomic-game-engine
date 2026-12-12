@@ -1,18 +1,20 @@
 #include "FrameObservation.hpp"
-#include "PortalEyeHandoff.hpp"
 #include "PortalReadiness.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/world/Postbox.hpp>
 
+#include <algorithm>
 #include <client/Client.hpp>
 #include <client/ContentDemand.hpp>
 #include <client/Replicated.hpp>
@@ -25,7 +27,7 @@ namespace client {
 	static constexpr size_t PORTAL_SUCCESSOR_VIEW = 1;
 	// Whole-eye replies belong to the viewport lifetime, not its current body replica.
 	static constexpr size_t PORTAL_EYE_VIEW = 2;
-	// The local route that trails a crossing has a different capture owner from the
+	// The arrived eye staged for adoption has a different capture owner from the
 	// successor readiness image and the displayed view.
 	static constexpr size_t PORTAL_TRAILING_VIEW = 4;
 	static constexpr size_t PORTAL_OBSERVATION_VIEW = 5;
@@ -96,9 +98,8 @@ namespace client {
 				return revision != 0 && revision != std::numeric_limits<uint64_t>::max() &&
 					   systems.Replace(name, revision + 1, [](ecs::Store &) {});
 			};
-			const bool stoppedStarts = stop("replica-scripts");
-			const bool stoppedHeartbeat = stop("script-heartbeat");
-			scriptsStopped = stoppedStarts && stoppedHeartbeat;
+			// The heartbeat also starts arriving scripts, so this retires both.
+			scriptsStopped = stop("script-heartbeat");
 			if (auto *input = store.ResourceMutable<scene::InputState>()) *input = {};
 			if (auto *controllers = store.ResourceMutable<scene::ControllerState>()) *controllers = {};
 			scene::ReleaseCameraCharacterHold(store);
@@ -177,15 +178,14 @@ namespace client {
 				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
 			);
 			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || VisualResourcesChanged;
+			render::SyncSurfaceWetness(Renderer, store, owner);
 			render::CollectWorldView(store, Universe_->NameOf(world), packet.Frame);
 			render::View nativeEye;
 			nativeEye.EyePlayer = view.EyePlayer;
 			render::ResolveEyeBody(store, nativeEye);
 			nativeEyeRig = nativeEye.EyeRig;
 			render::CollectWorldCamera(store, view, extent, packet.Camera);
-			render::CollectSurfaceViews(
-				store, packet.Surfaces, packet.Frame.Portals, &view, packet.Frame.Slots
-			);
+			render::CollectSurfaceViews(store, packet.Surfaces, &view, packet.Frame.Slots);
 			packet.SurfaceBounces = Settings.SurfaceBounces > 0
 										? Settings.SurfaceBounces
 										: uint32_t(std::max(scene::SurfaceBouncesOf(store), 0));
@@ -199,17 +199,7 @@ namespace client {
 				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
 		}
 		auto &frame = packet.Frame;
-		const size_t nativeRows = frame.Instances.size();
-		AppendForeignPortalClones(*Universe_, world, frame.Instances, &frame.Joints);
-		packet.HiddenBodyRows.clear();
-		if (view.EyeRig != 0) {
-			for (size_t index = nativeRows; index < frame.Instances.size(); ++index) {
-				const auto &row = frame.Instances[index];
-				if (row.Rig == view.EyeRig && row.SourceWorld == view.WorldName)
-					packet.HiddenBodyRows.push_back(uint32_t(index));
-			}
-		}
-		view.EyeHiddenRows = packet.HiddenBodyRows;
+		view.EyeHiddenRows = {};
 		view.EyeRig = nativeEyeRig;
 		if (!render::BindWorldView(
 				frame,
@@ -225,23 +215,17 @@ namespace client {
 			return false;
 		if (!Settings.EnableParticles) view.Particles = {};
 		PortalImages->SetContentOwner(world, frame.Name, ContentBindings);
-		const bool imagesReady = UpdatePortalImages(
+		UpdatePortalImages(
 			*Universe_,
 			*PortalImages,
 			world,
 			view,
-			{.Width = width, .Height = height, .ComposePlayerBody = true},
-			frame.Portals,
-			packet.Surfaces,
+			{.Width = width, .Height = height},
 			Universe_->AlphaOf(world),
 			std::chrono::steady_clock::now(),
-			{.TopologyOwner = Rendered,
-			 .AdmittedDestination = Replicated,
+			{.AdmittedDestination = Replicated,
 			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}}
 		);
-		// Keep the completed eye until every visible destination can supply its room.
-		if (!imagesReady) return false;
-		view.Portals = frame.Portals;
 		view.Surfaces = packet.Surfaces;
 		packet.Interface.SetContentOwner(Universe_->NameOf(world));
 		packet.Interface.Submit(packet.Camera, extent, extent);
@@ -264,22 +248,14 @@ namespace client {
 	) {
 		using namespace engine;
 		ENGINE_PROFILE("client portal eye");
-		if (prepareNative) PortalEyeComposed = false;
 		bool retainedCharacter = false;
 		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 			render::SelectFirstPersonBody(store, view);
 			const auto *held = store.Resource<scene::CameraCharacterHold>();
 			retainedCharacter = held && held->Active;
 		});
-		if (!PortalEyeTracked(
-				*Universe_,
-				inputWorld,
-				{.Joined = ReportedJoin,
-				 .Observing = ObservationEnabled(*this, Settings.CaptureSequence),
-				 .Windowed = Windowed,
-				 .ImagesAvailable = PortalImages != nullptr}
-			))
-			return false;
+		const bool observing = ObservationEnabled(*this, Settings.CaptureSequence);
+		if (!PortalImages || !(ReportedJoin || observing) || !(Windowed || observing)) return false;
 		if (prepareNative && honorDisplayHold && PortalPrevious && PortalPrevious->HoldDisplayEye) {
 			auto observedView = view;
 			observedView.Slot = PORTAL_OBSERVATION_VIEW;
@@ -295,38 +271,29 @@ namespace client {
 			}
 		}
 		const auto now = std::chrono::steady_clock::now();
-		const auto sourceView = view;
-		auto selected =
-			ResolvePortalEyeView(*Universe_, inputWorld, inputWorld, view, PortalImages.get(), now, Rendered);
-		core::Name eyeWorld = Universe_->NameOf(selected);
-		if (selected.IsValid() && !Universe_->IsRemote(selected))
-			Universe_->Enter(selected, [&](ecs::Store &store) {
+		core::Name eyeWorld = Universe_->NameOf(inputWorld);
+		// Whether the eye's world has a wormhole mouth back to the retained
+		// source. Unknown (a remote world) counts as yes.
+		bool returnsToSource = true;
+		if (inputWorld.IsValid() && !Universe_->IsRemote(inputWorld))
+			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 				if (const auto *replica = store.Resource<world::Replica>(); replica && replica->Of.IsValid())
 					eyeWorld = replica->Of;
-			});
-		// With nothing yet to draw beyond the pane, hold the eye at the doorway on
-		// the side it came from. The source view then shows the pane awaiting its
-		// image, which names the state, instead of an empty frame.
-		if (prepareNative && selected != inputWorld && !PortalEyeDrawable(selected, eyeWorld)) {
-			auto doorwayView = sourceView;
-			if (HoldEyeAtDoorway(doorwayView, inputWorld, sourceView.VisibilityFrame)) {
-				view = std::move(doorwayView);
-				selected = inputWorld;
-				eyeWorld = Universe_->NameOf(inputWorld);
-				Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-					if (const auto *replica = store.Resource<world::Replica>();
-						replica && replica->Of.IsValid())
-						eyeWorld = replica->Of;
+				if (!PortalPrevious) return;
+				std::vector<scene::WormholeRoute> routes;
+				scene::GatherWormholeRoutes(store, routes);
+				returnsToSource = std::any_of(routes.begin(), routes.end(), [&](const auto &route) {
+					return route.DestinationWorld == PortalPrevious->Authored;
 				});
-			}
-		}
-		if (prepareNative && selected == inputWorld)
-			PortalSourceEye = {inputWorld, view.VisibilityCameraFrame().Position};
-		if (prepareNative && PortalPrevious &&
-			!PortalObservationNeeded(*Universe_, selected, PortalPrevious->Authored, PortalImages.get(), now))
+			});
+		// The retained source serves the eye while the eye still draws that
+		// world, and while the eye's world has a mouth back to it, which shows
+		// the source's content in its far cube.
+		if (prepareNative && PortalPrevious && eyeWorld.IsValid() && PortalPrevious->Authored.IsValid() &&
+			eyeWorld != PortalPrevious->Authored && !returnsToSource)
 			DropPortalObservation();
 		if (!prepareNative) {
-			if (selected == inputWorld && !retainedCharacter) return false;
+			if (!retainedCharacter) return false;
 			// Successor readiness must not submit its staged camera into the displayed eye's slots.
 			view.EyeImage = 0;
 			for (size_t slot = 0; slot < std::size(PortalEyeDestinations); ++slot) {
@@ -336,8 +303,7 @@ namespace client {
 			}
 			return true;
 		}
-		bool nativeImagesReady = true;
-		if (prepareNative && Windowed && selected == inputWorld) {
+		if (Windowed) {
 			auto sourceView = view;
 			sourceView.Instances = Views.Instances();
 			sourceView.JointFrames = Views.JointFrames();
@@ -352,36 +318,23 @@ namespace client {
 			}
 			const auto activeDestination = AdmittedPortalCaptureWorld(core::Clock::Seconds());
 			if (activeDestination.IsValid() && activeDestination != Rendered) admitted = activeDestination;
-			nativeImagesReady = UpdatePortalImages(
+			UpdatePortalImages(
 				*Universe_,
 				*PortalImages,
 				inputWorld,
 				sourceView,
-				{.Width = width, .Height = height, .ComposePlayerBody = true},
-				Portals,
-				Surfaces,
+				{.Width = width, .Height = height},
 				Universe_->AlphaOf(inputWorld),
 				now,
-				{.TopologyOwner = Rendered,
-				 .AdmittedDestination = admitted,
-				 .PresentedDestination = presentedPrevious}
+				{.AdmittedDestination = admitted, .PresentedDestination = presentedPrevious},
+				&WormholeFaces
 			);
-			view.Portals = Portals;
 			view.Surfaces = Surfaces;
-		}
-		bool retainNativeEye = false;
-		if (!nativeImagesReady) {
-			for (size_t slot = 0; slot < std::size(PortalEyeDestinations); ++slot) {
-				if (PortalEyeDestinations[slot] == eyeWorld &&
-					PortalImages->Image(PORTAL_EYE_VIEW + slot, core::Name("viewport-eye")) != 0)
-					retainNativeEye = true;
-			}
+			view.WormholeFaces = WormholeFaces;
 		}
 		const auto requestEye =
 			[&](core::Name destination, render::View &eye, core::Name retain, bool primary) {
-				// A frame whose route did not resolve names no destination. Submitting
-				// it would take over an eye slot and remove its source, retiring the
-				// request in flight; under enough latency no reply could ever land.
+				// An unnamed destination would take over an eye slot and retire its request.
 				if (!destination.IsValid()) return;
 				eye.EyePlayer = view.EyePlayer;
 				size_t slot = 0;
@@ -394,12 +347,11 @@ namespace client {
 				}
 				PortalEyeDestinations[slot] = destination;
 				eye.Slot = PORTAL_EYE_VIEW + slot;
-				// The route already chose a local copy of this room when one is ready.
-				const auto producer =
-					primary && selected.IsValid() && !Universe_->IsRemote(selected) && destination == eyeWorld
-						? selected
-						: PortalEyeProducer(destination, core::Clock::Seconds());
-				if (producer.IsValid()) (void)PortalImages->RequestTopology(Rendered, producer, now);
+				// The input world draws its own room when it is a local copy.
+				const auto producer = primary && inputWorld.IsValid() && !Universe_->IsRemote(inputWorld) &&
+											  destination == eyeWorld
+										  ? inputWorld
+										  : PortalEyeProducer(destination, core::Clock::Seconds());
 				const bool transferEye = primary && PortalNext && PortalNext->Crossed && PortalNext->Ready &&
 										 destination == PortalNext->ArrivedEyeWorld;
 				const size_t submitted = PortalImages->SubmitEye(
@@ -408,7 +360,7 @@ namespace client {
 					eye,
 					{.Width = width, .Height = height},
 					now,
-					{inputWorld, view.Instances, view.JointFrames, !view.EyePlayer},
+					{inputWorld, view.Instances, view.JointFrames},
 					transferEye
 				);
 				if (ObservationEnabled(*this, Settings.CaptureSequence) && transferEye) {
@@ -422,84 +374,8 @@ namespace client {
 		remote.VisibilityFrame = view.VisibilityFrame;
 		remote.Camera = view.Camera;
 		remote.Target = view.Target;
-		if (selected != inputWorld || PortalNext || retainedCharacter || retainNativeEye)
-			requestEye(eyeWorld, remote, {}, true);
+		if (PortalNext || retainedCharacter) requestEye(eyeWorld, remote, {}, true);
 
-		// Keep one neighbouring eye warm before its plane is crossed. Two slots
-		// bound residency independently of portal count and preserve the return view.
-		std::vector<scene::PortalSeam> seams;
-		// An unresolved route leaves the eye in input coordinates. Keep warming
-		// its known neighbour while destination discovery or topology catches up.
-		const auto prefetchWorld = selected.IsValid() ? selected : inputWorld;
-		if (prefetchWorld.IsValid()) {
-			if (Universe_->IsRemote(prefetchWorld)) {
-				if (const auto *topology = PortalImages->Topology(prefetchWorld, now))
-					seams = topology->Seams;
-			} else {
-				Universe_->Enter(prefetchWorld, [&](ecs::Store &store) {
-					scene::GatherPortalSeams(store, seams);
-				});
-			}
-		}
-		const scene::PortalSeam *nearest = nullptr;
-		float nearestDistance = 0;
-		for (const auto &seam : seams) {
-			if (!seam.Crosses || !seam.DestinationWorld.IsValid() || seam.DestinationWorld == eyeWorld)
-				continue;
-			const float distance = scene::SeamDistance(seam, view.VisibilityCameraFrame().Position);
-			// Limit speculative work to one and a half aperture diameters around the
-			// mouth. A composed eye's layers are several times a plain image, and at
-			// a 300 ms round trip one diameter of lead let the camera cross first.
-			if (distance > 3 * std::max(seam.First.Magnitude(), seam.Second.Magnitude())) continue;
-			if (!nearest || distance < nearestDistance) {
-				nearest = &seam;
-				nearestDistance = distance;
-			}
-		}
-		bool neighbourReady = nearest == nullptr;
-		if (nearest) {
-			const auto producer = PortalEyeProducer(nearest->DestinationWorld, core::Clock::Seconds());
-			if (producer.IsValid()) {
-				(void)PortalImages->RequestTopology(Rendered, producer, now);
-				const auto through = scene::SeamMapping(*nearest);
-				render::View neighbour;
-				neighbour.CameraFrame = through.Place(view.CameraFrame);
-				neighbour.VisibilityFrame = through.Place(view.VisibilityCameraFrame());
-				neighbour.Camera = view.Camera;
-				neighbour.Camera.NearPlane *= through.Scale;
-				neighbour.Camera.FarPlane *= through.Scale;
-				// This image is shown the moment the eye crosses, from just past the far
-				// pane. A camera still before the source pane maps behind the far pane,
-				// and eye requests carry no clip plane, so it would render the far pane's
-				// own portal surface across the whole view. Keep it on the room side.
-				// The camera crosses from its current side of the source pane to the
-				// other, so the room it enters lies along the mapped crossing direction.
-				const float sourceSide = scene::SeamOffset(*nearest, view.VisibilityCameraFrame().Position);
-				const auto roomSide = through.Rotate(nearest->Normal) * (sourceSide < 0 ? 1.0f : -1.0f);
-				const float roomLength = roomSide.Magnitude();
-				if (roomLength > 0) {
-					const auto facing = roomSide * (1.0f / roomLength);
-					const auto centre = through.Point(nearest->Centre);
-					const float clearance = 2 * neighbour.Camera.NearPlane;
-					const auto clear = [&](core::CFrame &frame) {
-						const float depth = (frame.Position - centre).Dot(facing);
-						if (depth < clearance) frame.Position = frame.Position + facing * (clearance - depth);
-					};
-					clear(neighbour.CameraFrame);
-					if (neighbour.VisibilityFrame) clear(*neighbour.VisibilityFrame);
-				}
-				requestEye(nearest->DestinationWorld, neighbour, eyeWorld, false);
-				if (!InitialPortalViewsReady) {
-					// Look input may already have started another refresh. Require a usable
-					// completed image with this body-hiding profile, not an idle request slot.
-					const auto captured = PortalImages->Capture(neighbour.Slot, neighbour.EyeImageKey);
-					neighbourReady = captured &&
-									 PortalImages->Image(neighbour.Slot, neighbour.EyeImageKey) != 0 &&
-									 captured->EyePlayer ==
-										 (view.EyePlayer ? std::to_string(*view.EyePlayer) : std::string{});
-				}
-			}
-		}
 		// The display already collected these worlds at its chosen alpha. Readiness
 		// runs before that barrier and must still let producers present their worlds.
 		(void)PortalImages->Pump(
@@ -512,111 +388,13 @@ namespace client {
 		// Start remote captures before this frame's GPU and capture-file waits.
 		// Run's final pump still covers connection work on frames without an eye.
 		PumpPlayPresentation();
-		if (!InitialPortalViewsReady && selected == inputWorld && nativeImagesReady && neighbourReady) {
+		if (!InitialPortalViewsReady) {
 			InitialPortalViewsReady = true;
 			ENGINE_INFO("portal entry: initial views ready");
 		}
-		if (PortalPrevious && selected == inputWorld && !Universe_->IsRemote(inputWorld)) {
-			std::optional<scene::SeamTransform> trailing;
-			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-				const auto body = PortalHandoffBody(store);
-				if (!body) return;
-				std::vector<scene::PortalSeam> paired;
-				scene::GatherPortalSeams(store, paired);
-				trailing = TrailingPortalEye(
-					paired, PortalPrevious->Authored, view.VisibilityCameraFrame().Position, *body
-				);
-			});
-			if (trailing) {
-				auto sourceView = view;
-				sourceView.Slot = PORTAL_OBSERVATION_VIEW;
-				sourceView.CameraFrame = trailing->Place(view.CameraFrame);
-				sourceView.VisibilityFrame = trailing->Place(view.VisibilityCameraFrame());
-				sourceView.Camera.NearPlane *= trailing->Scale;
-				sourceView.Camera.FarPlane *= trailing->Scale;
-				// The admitted body is visible in the destination capture through the old pane.
-				sourceView.EyePlayer.reset();
-				sourceView.EyeRig = 0;
-				if (PreparePortalWorldView(
-						PortalPrevious->View, PortalPrevious->World, sourceView, width, height
-					)) {
-					view = std::move(sourceView);
-					PortalPrevious->DrawnAsEye = false;
-					return true;
-				}
-			}
-		}
-		// A held subject can use the current native camera once its portal images are ready.
-		if (selected == inputWorld && (!retainedCharacter || nativeImagesReady) && !retainNativeEye)
-			return false;
-		if (prepareNative && PortalPrevious && selected == PortalPrevious->World) {
-			auto observedView = view;
-			observedView.Slot = PORTAL_OBSERVATION_VIEW;
-			if (PreparePortalWorldView(
-					PortalPrevious->View, PortalPrevious->World, observedView, width, height
-				)) {
-				view = std::move(observedView);
-				PortalPrevious->DrawnAsEye = true;
-				return true;
-			}
-		}
-		if (prepareNative && PortalNext && selected == Replicated && selected != inputWorld &&
-			!Universe_->IsRemote(selected)) {
-			if (!PortalNext->LocalTrailingEye) {
-				PortalNext->LocalTrailingEye = std::make_unique<PortalWorldView>();
-				PortalNext->LocalTrailingEye->Pipeline = PipelineSelected;
-			}
-			auto trailingView = view;
-			trailingView.Slot = PORTAL_TRAILING_VIEW;
-			if (PreparePortalWorldView(
-					*PortalNext->LocalTrailingEye, selected, trailingView, width, height
-				)) {
-				view = std::move(trailingView);
-				return true;
-			}
-		}
-		if (prepareNative && PortalNext && PortalNext->World.IsValid() && !PortalNext->Refused &&
-			PortalNext->Failure.empty() && PortalNext->Connection && PortalNext->Connection->Admitted() &&
-			PortalNext->Connection->Joined() && PortalNext->Connection->Live() &&
-			!PortalNext->Connection->Rejected() && PortalNext->LivePresentationReady &&
-			eyeWorld.Text() == PortalNext->Offer.Claim.Destination &&
-			PreparePortalWorldView(PortalNext->View, PortalNext->World, view, width, height))
-			return true;
-		remote.EyeImage = selected.IsValid() ? PortalImages->Image(remote.Slot, remote.EyeImageKey) : 0;
-		// A third-person body is drawn here at its current pose; the image is older.
-		if (remote.EyeImage != 0 && !view.EyePlayer)
-			if (const auto composed = PortalImages->ComposeEyeBody(
-					Rendered, remote.Slot, eyeWorld, {inputWorld, view.Instances, view.JointFrames, true}
-				)) {
-				remote.EyeImage = composed;
-				PortalEyeComposed = prepareNative;
-			}
-		if (ObservationEnabled(*this, Settings.CaptureSequence) && PortalNext &&
-			inputWorld == PortalNext->World) {
-			PortalSuccessor::EyeProbe probe =
-				PortalNext->CapturedEyeProbe.value_or(PortalSuccessor::EyeProbe{});
-			probe.SelectedWorld = Universe_->NameOf(selected).Text();
-			probe.EyeWorld = eyeWorld.Text();
-			probe.ImageKey = remote.EyeImageKey.Text();
-			probe.Slot = remote.Slot;
-			probe.Image = remote.EyeImage;
-			probe.CurrentImage = PortalImages->CurrentImage(remote.Slot, remote.EyeImageKey);
-			if (const auto capture = PortalImages->Capture(remote.Slot, remote.EyeImageKey)) {
-				probe.CaptureImage = capture->Image;
-				probe.CaptureTick = capture->CaptureTick;
-			}
-			for (size_t slot = 0; slot < probe.ViewportImages.size(); ++slot) {
-				probe.ViewportImages[slot] =
-					PortalImages->Image(PORTAL_EYE_VIEW + slot, core::Name("viewport-eye"));
-				probe.ViewportDestinations[slot] = PortalEyeDestinations[slot].Text();
-			}
-			PortalNext->CapturedEyeProbe = std::move(probe);
-		}
-		// The held subject has no visual rows after source retirement. Its source
-		// eye producer still sees the destination body through the aperture.
-		if (selected == inputWorld && remote.EyeImage == 0) return false;
-		view = std::move(remote);
-		return true;
+		// The native camera draws this frame; the requested eye is retained for
+		// a held subject's next frame.
+		return false;
 	}
 
 	bool Client::PortalSuccessorDrawable() {
@@ -842,52 +620,6 @@ namespace client {
 		return PortalCaptureDestination(Rendered, approach, successor);
 	}
 
-	bool Client::PortalEyeDrawable(engine::world::WorldId selected, engine::core::Name eyeWorld) const {
-		if (!selected.IsValid()) return false;
-		// The route resolves only ready local copies, and they draw any camera.
-		if (!Universe_->IsRemote(selected)) return true;
-		for (size_t slot = 0; slot < std::size(PortalEyeDestinations); ++slot)
-			if (PortalEyeDestinations[slot] == eyeWorld &&
-				PortalImages->Image(PORTAL_EYE_VIEW + slot, engine::core::Name("viewport-eye")) != 0)
-				return true;
-		return false;
-	}
-
-	bool Client::HoldEyeAtDoorway(
-		engine::render::View &view,
-		engine::world::WorldId inputWorld,
-		const std::optional<engine::core::CFrame> &sourceVisibility
-	) {
-		using namespace engine;
-		if (!PortalSourceEye || PortalSourceEye->World != inputWorld) return false;
-		const auto at = sourceVisibility.value_or(view.CameraFrame).Position;
-		std::vector<scene::PortalSeam> seams;
-		Universe_->Enter(inputWorld, [&](ecs::Store &store) { scene::GatherPortalSeams(store, seams); });
-		// The pane the eye went through: its side changed since the last source eye.
-		const scene::PortalSeam *crossed = nullptr;
-		float nearest = 0;
-		for (const auto &seam : seams) {
-			if (!seam.Crosses) continue;
-			const float before = scene::SeamOffset(seam, PortalSourceEye->Position);
-			const float after = scene::SeamOffset(seam, at);
-			if ((before < 0) == (after < 0)) continue;
-			const float distance = scene::SeamDistance(seam, at);
-			if (!crossed || distance < nearest) {
-				crossed = &seam;
-				nearest = distance;
-			}
-		}
-		if (!crossed) return false;
-		// Two near planes short of the pane, on the side the eye came from.
-		const float before = scene::SeamOffset(*crossed, PortalSourceEye->Position);
-		const float target = (before < 0 ? -2.0f : 2.0f) * view.Camera.NearPlane;
-		const auto shift = crossed->Normal * (target - scene::SeamOffset(*crossed, at));
-		view.VisibilityFrame = sourceVisibility;
-		view.CameraFrame.Position = view.CameraFrame.Position + shift;
-		if (view.VisibilityFrame) view.VisibilityFrame->Position = view.VisibilityFrame->Position + shift;
-		return true;
-	}
-
 	engine::world::WorldId Client::PortalEyeProducer(engine::core::Name destination, double nowSeconds) {
 		// The same rule `UpdatePortalImages` applies to pane images. An admitted
 		// replica answers within a frame and composes the current body, where the
@@ -1050,7 +782,6 @@ namespace client {
 		FreshAdmissionSent = false;
 		InitialPortalViewsReady = false;
 		NetworkSampled = false;
-		PortalSourceEye.reset();
 		CapturedReadyDestinations.clear();
 		for (auto &destination : PortalEyeDestinations)
 			destination = {};
@@ -1113,9 +844,7 @@ namespace client {
 			ENGINE_WARN("portal transfer refused: {}", next.Failure);
 			const auto world = next.World;
 			auto following = std::move(next.Following);
-			if (PortalDrawing == &PortalNext->View ||
-				(PortalNext->LocalTrailingEye && PortalDrawing == PortalNext->LocalTrailingEye.get()))
-				PortalDrawing = nullptr;
+			if (PortalDrawing == &PortalNext->View) PortalDrawing = nullptr;
 			PortalImages->RemoveViewport(PORTAL_TRAILING_VIEW);
 			PortalNext.reset();
 			DropPortalReplica(world);
@@ -1171,7 +900,11 @@ namespace client {
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player->Instance));
 			const auto *subject = store.Get<scene::CameraSubject>(active->Entity);
 			if (!subject) return;
-			const bool bound = rig && (subject->Target == rig->Humanoid || subject->Target == rig->Root);
+			// An automatic subject follows the local character, so a camera script
+			// that has not yet written it is following this rig already.
+			const bool awaiting = rig && subject->Automatic && subject->Target == ecs::NULL_ENTITY;
+			const bool bound =
+				rig && (awaiting || subject->Target == rig->Humanoid || subject->Target == rig->Root);
 			// Automatic follow clears a retired subject; explicit selection keeps its
 			// dead handle. An explicit null is an author's change and must stay excluded.
 			const bool holdsRetired = subject->Target == next.SourceSubject ||
@@ -1187,7 +920,7 @@ namespace client {
 			if (camera && scene::MapCameraContinuation(*camera, next.Offer.Through)) {
 				if (bound) {
 					next.SourceCamera = active->Entity;
-					next.SourceSubject = subject->Target;
+					next.SourceSubject = awaiting ? rig->Humanoid : subject->Target;
 				}
 				next.Camera = std::move(camera);
 			}
@@ -1327,21 +1060,17 @@ namespace client {
 			return;
 		}
 		if (!next.ProceedSent) {
-			if (!next.Connection->Admitted() || !next.Connection->Joined() || !next.Camera) {
-				next.ProceedBlocker = "destination-connection-or-camera";
-				return;
-			}
-			if (!presentationReady) {
-				next.ProceedBlocker = "presentation";
-				return;
-			}
-			if (!PortalSuccessorDrawable()) {
-				next.ProceedBlocker = "successor-eye-image";
-				return;
-			}
-			// Proceed starts authority preparation. It is not permission to replace
-			// the retained image, which remains selected until the destination sends
-			// a sealed, observed readiness fence in its later Ready response.
+			// The successor eye starts here, and the retained image stays selected
+			// until the destination's sealed readiness fence in its later Ready
+			// response; neither holds Proceed (`PortalProceedBlocker`).
+			const PortalProceedEvidence evidence{
+				next.Connection->Admitted(),
+				next.Connection->Joined(),
+				presentationReady,
+				next.Connection->Joined() && PortalSuccessorDrawable()
+			};
+			next.ProceedBlocker = PortalProceedBlocker(evidence);
+			if (next.ProceedBlocker != nullptr) return;
 			game::PortalSessionMessage proceed;
 			proceed.Kind = game::PortalSessionKind::Proceed;
 			proceed.Attempt = next.Offer.Attempt;
@@ -1525,9 +1254,7 @@ namespace client {
 		// local scene, collected its rows, and submitted its interface. A retained source
 		// presentation is never proof that the arrived eye is locally drawable.
 		const bool arrivedEyeWasAlreadyBound =
-			(PortalDrawing == &next.View && arrivedEye.WorldName == Universe_->NameOf(next.World)) ||
-			(next.LocalTrailingEye && PortalDrawing == next.LocalTrailingEye.get() &&
-			 arrivedEye.WorldName == Universe_->NameOf(Replicated));
+			PortalDrawing == &next.View && arrivedEye.WorldName == Universe_->NameOf(next.World);
 		if (ObservationEnabled(*this, Settings.CaptureSequence)) {
 			if (!next.CapturedEyeProbe) next.CapturedEyeProbe.emplace();
 			auto &probe = *next.CapturedEyeProbe;
@@ -1595,10 +1322,6 @@ namespace client {
 					next.Offer.Claim.DestinationIncarnation
 				);
 			}
-			// A following eye adopts the body chart; a cleared eye keeps its rebased world pose.
-			if (destinationPredictionReady && !next.Camera->SubjectCleared)
-				if (const auto *active = store.Resource<scene::ActiveCamera>())
-					store.Remove<scene::CameraPortalView>(active->Entity);
 		});
 		if (!destinationPredictionReady) {
 			next.PromotionBlocker = "destination-prediction";
@@ -1636,9 +1359,7 @@ namespace client {
 		Views.Track(Replicated, Universe_->NameOf(Replicated), entities * 2);
 		ContentState = std::move(next.Content);
 		ENGINE_INFO("portal session adopted {} as player {}", next.Offer.Claim.Destination, next.Player.Id);
-		if (PortalDrawing == &PortalNext->View ||
-			(PortalNext->LocalTrailingEye && PortalDrawing == PortalNext->LocalTrailingEye.get()))
-			PortalDrawing = nullptr;
+		if (PortalDrawing == &PortalNext->View) PortalDrawing = nullptr;
 		PortalNext.reset();
 		PortalImages->RemoveViewport(PORTAL_SUCCESSOR_VIEW);
 		PortalImages->RemoveViewport(PORTAL_TRAILING_VIEW);

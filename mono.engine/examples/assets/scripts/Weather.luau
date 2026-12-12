@@ -408,17 +408,15 @@ weather.AtmosphereHazeStrength = 0.55
 weather.AtmosphereGlareSuppression = 0.38
 weather.Parent = Lighting
 
--- The cloud layer draws the weather's field with its own look.
+-- The cloud layer draws the weather's field with its own look. Height,
+-- Thickness, CellSize and Detail stay at their defaults: they scale the
+-- weather's own placement and texture, which each preset already sets.
 local clouds = Instance.new("CloudCompute")
 clouds.Name = "Weather Cloud Layer"
 clouds.Source = weather
 clouds.Shader = Enum.CloudComputeShader.Storm
 clouds.Color = Color3.fromRGB(83, 94, 112)
 clouds.WindDirection = Vector2.new(0.9, 0.3)
-clouds.CellSize = 0.24
-clouds.Detail = 0.82
-clouds.Height = 0.48
-clouds.Thickness = 0.68
 clouds.Steps = 32
 clouds.Parent = Lighting
 

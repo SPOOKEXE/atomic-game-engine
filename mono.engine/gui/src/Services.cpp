@@ -48,6 +48,17 @@ namespace engine::gui {
 			return element != nullptr && element->Visible && element->Selectable && element->Interactable;
 		}
 
+		// Writes one button's `Selected` flag and its synced copy, touching the
+		// row only when either differs.
+		void MirrorButton(Store &store, Entity instance, bool selected) {
+			const Button *button = instance != ecs::NULL_ENTITY ? store.Get<Button>(instance) : nullptr;
+			if (button == nullptr || (button->Selected == selected && button->SelectedSynced == selected))
+				return;
+			Button *writing = store.GetMutable<Button>(instance);
+			writing->Selected = selected;
+			writing->SelectedSynced = selected;
+		}
+
 		// The middle of an element's drawn rectangle, or nothing.
 		//
 		// Taken from the compiled list rather than from `Resolved`, because the
@@ -152,8 +163,53 @@ namespace engine::gui {
 			return false;
 		}
 
+		const Entity previous = state->SelectedObject;
 		state->SelectedObject = instance;
+		MirrorButton(store, previous, false);
+		MirrorButton(store, instance, true);
 		return true;
+	}
+
+	bool SetMenuOpen(Store &store, bool open) {
+		const Entity service = GuiServiceOf(store);
+		const GuiServiceState *state =
+			service != ecs::NULL_ENTITY ? store.Get<GuiServiceState>(service) : nullptr;
+		if (state == nullptr || state->MenuIsOpen == open) return false;
+		store.GetMutable<GuiServiceState>(service)->MenuIsOpen = open;
+		return true;
+	}
+
+	void SyncButtonSelection(Store &store) {
+		const Entity service = GuiServiceOf(store);
+		const GuiServiceState *state =
+			service != ecs::NULL_ENTITY ? store.Get<GuiServiceState>(service) : nullptr;
+		if (state == nullptr) return;
+
+		// A flag that moved since the last sync is a script's request. The last
+		// request found wins when several buttons were set at once.
+		Entity requested = ecs::NULL_ENTITY;
+		bool cleared = false;
+		const Entity current = state->SelectedObject;
+		store.Each<const Button>([&](Entity entity, const Button &button) {
+			if (button.Selected == button.SelectedSynced) return;
+			if (button.Selected)
+				requested = entity;
+			else if (entity == current)
+				cleared = true;
+		});
+		if (requested != ecs::NULL_ENTITY && !Select(store, requested)) requested = ecs::NULL_ENTITY;
+		if (requested == ecs::NULL_ENTITY && cleared) (void)Select(store, ecs::NULL_ENTITY);
+
+		// Everything else follows `SelectedObject`, which also covers a raw write
+		// to it and a refused request.
+		const Entity selected = store.Get<GuiServiceState>(service)->SelectedObject;
+		std::vector<Entity> stale;
+		store.Each<const Button>([&](Entity entity, const Button &button) {
+			const bool want = entity == selected && store.Alive(entity);
+			if (button.Selected != want || button.SelectedSynced != want) stale.push_back(entity);
+		});
+		for (const Entity entity : stale)
+			MirrorButton(store, entity, entity == selected);
 	}
 
 	bool SelectNext(Store &store, const DrawList &list, SelectionMove move) {
@@ -312,6 +368,28 @@ namespace engine::gui {
 		VirtualFocusState *state =
 			service != ecs::NULL_ENTITY ? store.GetMutable<VirtualFocusState>(service) : nullptr;
 		if (state == nullptr || state->Collection == ecs::NULL_ENTITY || state->Key.empty()) return;
+
+		// A key the published page should hold and does not was removed. Focus
+		// moves to the record now nearest its last index, clamped to the
+		// source, and is retained under that record's key. A key whose index is
+		// merely off the page, or a source with no items yet, is kept, because
+		// either can come back.
+		const VirtualCollection *source = store.Get<VirtualCollection>(state->Collection);
+		if (source != nullptr && state->Index != UINT32_MAX &&
+			FindVirtualRecord(*source, state->Key) == nullptr) {
+			const VirtualPage &page = source->Page;
+			const uint32_t pageEnd = page.First + static_cast<uint32_t>(page.Records.size());
+			const bool covered = state->Index >= page.First && state->Index < pageEnd;
+			const bool beyond = source->ItemCount != 0 && state->Index >= source->ItemCount;
+			if (source->ItemCount != 0 && (covered || beyond)) {
+				const uint32_t nearest = std::min(state->Index, source->ItemCount - 1);
+				if (const VirtualRecord *record = VirtualRecordAt(*source, nearest); record != nullptr) {
+					state->Key = record->Key;
+					state->Index = nearest;
+				}
+			}
+		}
+
 		for (const DrawCommand &command : list.Commands) {
 			if (command.Collection == state->Collection && command.Key == state->Key &&
 				store.Get<Entry>(command.Source) != nullptr) {

@@ -6,8 +6,10 @@
 // surface: `void Surface(SurfaceInput i, inout SurfaceOutput o)`, and optionally
 // `vec3 Light(SurfaceOutput s, LightSample l)`. A surface is wrapped with the
 // engine's declarations, lighting loop and outputs, once per pass it is drawn
-// in. Both kinds may `#include` a `ShaderModule` of the world by name, or an
-// engine module:
+// in. A script may instead define `vec4 Content(ContentInput i)`, a hook that is
+// compiled into the particle, GPU particle field and cloud programs (see
+// `content-hook.glsl` and `ContentProgram`). All kinds may `#include` a
+// `ShaderModule` of the world by name, or an engine module:
 //
 //   engine/surface   SurfaceInput, SurfaceOutput, LightSample, DefaultSurface
 //                    (always present in a surface)
@@ -18,6 +20,14 @@
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
 //                    surface draws through, shadows included
+//   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
+//   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
+//                    state (brings engine/rain)
+//   engine/raindrops ApplyRainDrops, drops drawn as lenses (brings engine/wet)
+//
+// The last three are included only when asked, since each declares a sampler.
+//   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
+//                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
 // Text in, text out: nothing here touches a device or a store.
 //
@@ -48,6 +58,25 @@ namespace engine::render {
 		GBuffer,
 	};
 
+	// The engine programs a `Content` hook is compiled into, in
+	// `ShaderAssembly::ContentPrograms` order.
+	enum class ContentProgram : uint8_t {
+		Particle,
+		ParticleField,
+		Clouds,
+		WeatherClouds,
+		// The transparent layer's particle program.
+		ParticleLayer,
+		// The weather fallback, drawn when the weather volume cannot be integrated.
+		WeatherFallback,
+	};
+	inline constexpr size_t CONTENT_PROGRAM_COUNT = 6;
+
+	// Whether a content program is a compute stage.
+	constexpr bool IsContentCompute(size_t program) {
+		return program == size_t(ContentProgram::Clouds) || program == size_t(ContentProgram::WeatherClouds);
+	}
+
 	// The engine vertex stages a surface's `Vertex` hook is placed in.
 	enum class VertexStage : uint8_t { Opaque, PackedOpaque, Shadow, PackedShadow };
 
@@ -70,6 +99,11 @@ namespace engine::render {
 		// Whether the pass is `void Compute(PassInput i, ivec2 pixel)`, compiled
 		// for the compute stage.
 		bool Compute = false;
+		// Whether the source declared a `Content` hook rather than a program.
+		bool Content = false;
+		// A `Content` hook inside each engine program, in `ContentProgram` order;
+		// `IsContentCompute` says which are compute stages. `Forward` holds the first.
+		std::array<std::string, CONTENT_PROGRAM_COUNT> ContentPrograms;
 		// Whether it declared a Light as well.
 		bool Lit = false;
 		// The named images a pass reads, in binding order.
@@ -85,4 +119,10 @@ namespace engine::render {
 
 	// The text of an engine module, or nothing.
 	std::optional<std::string_view> EngineShaderModule(std::string_view name);
+
+	// Whether every surface already holds an engine module, so including it adds nothing.
+	bool AlwaysPresentEngineModule(std::string_view name);
+
+	// The engine module another one needs included before it, or nothing.
+	std::optional<std::string_view> EngineModuleNeeds(std::string_view name);
 }

@@ -16,10 +16,12 @@
 // @since v0.19
 
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceDiagnostic.hpp>
 
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -39,4 +41,10 @@ namespace engine::script {
 	// before a caller begins an atomic world transaction.
 	bool
 	CheckLuauDataScriptPackageSource(std::string_view source, std::string_view entry, std::string &error);
+
+	// Parses and type-checks one game script, nonstrict, against the engine's
+	// declarations, without running it. Syntax errors alone are returned while
+	// the source does not parse; an unknown name carries the closest known one.
+	// The first call loads the declarations, later calls reuse them.
+	std::vector<SourceDiagnostic> LintLuauSource(std::string_view source);
 }

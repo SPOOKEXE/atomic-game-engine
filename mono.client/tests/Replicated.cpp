@@ -1,12 +1,17 @@
 // Covers the replica presentation seam without a GPU.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Characters.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
@@ -18,13 +23,25 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/SourceCache.hpp>
+#include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -36,7 +53,11 @@
 #include <client/Scene.hpp>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
+#include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("client.replicated")
@@ -47,7 +68,8 @@ TEST_DEPENDS("engine.scene.components")
 TEST_DEPENDS("engine.scene.drawinstance")
 TEST_DEPENDS("engine.scene.attachments")
 TEST_DEPENDS("engine.scene.materials")
-TEST_DEPENDS("engine.physics.characters")
+TEST_DEPENDS("engine.physics.movecharacter")
+TEST_DEPENDS("engine.game.charactercontroller")
 TEST_TIER("fast")
 
 using Catch::Approx;
@@ -68,6 +90,15 @@ using engine::scene::Transform;
 using engine::scene::Visual;
 
 namespace {
+	// The roster row a replica receives for a player possessing `model`.
+	engine::scene::PlayerCharacters Possessing(Entity model) {
+		engine::scene::PlayerCharacters possessed;
+		possessed.Active = model;
+		possessed.Roster[0] = model;
+		possessed.Count = 1;
+		return possessed;
+	}
+
 	constexpr double TICK_RATE = 60.0;
 	constexpr int FRAMES_PER_TICK = 4;
 	constexpr float FRAME_SECONDS = 1.0f / static_cast<float>(TICK_RATE * FRAMES_PER_TICK);
@@ -150,17 +181,51 @@ namespace {
 			return World.Resource<DrawList>()->Instances[index].Frame.Position.X;
 		}
 
+		// The default controller bound for prediction, and a floor whose top is
+		// `feet` minus the 5 mm a grounded capsule rests above walkable ground
+		// (feet of a root at the origin by default), so `PredictLocalPlayerMove`
+		// runs the same Luau `Step` a client does without the snap moving the
+		// body. Nothing here is drawn, and no system steps.
+		void BindController(float feet = -0.5f * engine::scene::CHARACTER_HEIGHT) {
+			const float floorTop = feet - 0.005f;
+			if (Controller != nullptr) return;
+			engine::scene::InstallServices(World);
+			World.SetResource(engine::script::SourceCache{});
+			REQUIRE(engine::script::InstallDefaultPlayerScripts(World) != engine::ecs::NULL_ENTITY);
+			engine::physics::PreparePhysicsWorld(World);
+			const Entity floor = World.Create();
+			World.Set(floor, Transform{CFrame(Vector3{0.0f, floorTop - 1.0f, 0.0f})});
+			engine::scene::Collider ground;
+			ground.Extent = Vector3{1000.0f, 1.0f, 1000.0f};
+			World.Set(floor, ground);
+			engine::physics::SyncBroadphase(World);
+			// The replica's own client VM, which `BuildReplicatedWorld` made the
+			// character controller's host: a second VM here would animate the
+			// character's first tick and leave its tracks behind.
+			Controller = engine::script::CharacterControllerOf(World);
+			REQUIRE(Controller != nullptr);
+		}
+
 		Entity SpawnLocalCharacter() {
+			BindController();
 			const Entity player = World.Create();
 			const Entity character = World.Create();
 			const Entity root = Spawn();
 			const Entity humanoid = World.Create();
+			engine::scene::Collider capsule;
+			capsule.Shape = engine::scene::ShapeKind::Capsule;
+			capsule.Extent = Vector3{
+				engine::scene::R6_CAPSULE_RADIUS,
+				engine::scene::R6_CAPSULE_HALF_SEGMENT,
+				engine::scene::R6_CAPSULE_RADIUS
+			};
+			World.Set(root, capsule);
 
 			engine::scene::Humanoid control;
 			control.RootPart = root;
 			control.Grounded = true;
-			World.Set(player, engine::scene::PlayerCharacter{character});
-			World.Set(character, engine::scene::Character{root, humanoid, player});
+			World.Set(player, Possessing(character));
+			World.Set(character, engine::scene::Character{root, humanoid});
 			World.Set(humanoid, control);
 			World.Set(root, engine::scene::Motion{});
 			World.SetResource(engine::scene::LocalPlayer{player});
@@ -169,10 +234,11 @@ namespace {
 
 		Store World{"client.replica.test"};
 		Scheduler Systems;
+		std::shared_ptr<engine::script::Runtime> Controller;
 	};
 }
 
-TEST_CASE("a replicated world is built with a draw list and a snapshot buffer", "[client][replication]") {
+TEST_CASE("a replicated world is built with named, savable presentation resources", "[client][replication]") {
 	Replica replica;
 	REQUIRE(replica.World.Resource<DrawList>() != nullptr);
 	REQUIRE(replica.World.Resource<SnapshotBuffer>() != nullptr);
@@ -180,6 +246,21 @@ TEST_CASE("a replicated world is built with a draw list and a snapshot buffer", 
 	// And nothing that simulates. Everything in this world arrived.
 	replica.Systems.RunPhases(replica.World, Phase::PreSimulation, Phase::PostSimulation);
 	REQUIRE(replica.World.Resource<DrawList>()->Instances.empty());
+
+	// It registers its own types before it uses them. `Components::Of<T>`
+	// caches its answer per type per process and marks the name it minted as
+	// automatic, so a resource reached for before registering is named the
+	// compiler's way and aborts whichever world registers it explicitly next.
+	// The explicit name, not the compiler's: a recording carries this string.
+	const engine::ecs::ComponentId id = engine::ecs::Components::Of<DrawList>();
+	REQUIRE(id.IsValid());
+	CHECK(engine::ecs::Components::Describe(id).Name.Text() == "client.DrawList");
+
+	// And so the world can be snapshotted, which is what the studio's Play
+	// does and what its Stop restores from. `DrawList` and `SnapshotBuffer`
+	// are both resources on every replica the studio holds.
+	engine::core::ByteWriter writer;
+	CHECK(replica.World.Save(writer));
 }
 
 TEST_CASE(
@@ -235,7 +316,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"predicted body and humanoid camera share fractional tick movement", "[client][prediction][camera]"
+	"predicted body and its published drawn root share fractional tick movement",
+	"[client][prediction][camera]"
 ) {
 	Replica replica;
 	auto &store = replica.World;
@@ -259,21 +341,26 @@ TEST_CASE(
 	const auto authority = store.Get<Transform>(root)->Frame;
 	store.SetFrame(tickSeconds / 4, .25f);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+	// What the camera script follows through `GetRenderCFrame`, for every
+	// way of naming the body.
+	const auto drawnSubject = [&] {
+		engine::core::CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, engine::scene::CameraSubjectRoot(store, camera), frame));
+		return frame.Position;
+	};
 	const float bodyQuarter = replica.Drawn();
-	const auto eyeQuarter = store.Get<Transform>(camera)->Frame.Position;
+	const auto eyeQuarter = drawnSubject();
 	store.SetFrame(tickSeconds / 2, .75f);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float expectedStep = prediction->Linear.X * tickSeconds * .5f;
 	CHECK(replica.Drawn() - bodyQuarter == Approx(expectedStep).margin(.00001));
-	CHECK(
-		store.Get<Transform>(camera)->Frame.Position.X - eyeQuarter.X == Approx(expectedStep).margin(.00001)
-	);
+	CHECK(drawnSubject().X - eyeQuarter.X == Approx(expectedStep).margin(.00001));
 	CHECK(prediction->Frame.Position == baseline.Position);
 	CHECK(prediction->AuthorityTick == 1);
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
-TEST_CASE("prediction correction shares one bounded body and camera pose", "[client][prediction][camera]") {
+TEST_CASE("prediction correction shares one bounded body and drawn root", "[client][prediction][camera]") {
 	Replica replica;
 	auto &store = replica.World;
 	CHECK_FALSE(client::PresentedPlayerPrediction(store));
@@ -290,7 +377,13 @@ TEST_CASE("prediction correction shares one bounded body and camera pose", "[cli
 	store.SetFrame(step, 0);
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float before = replica.Drawn();
-	const float eye = store.Get<Transform>(camera)->Frame.Position.X;
+	// The drawn root the camera script follows.
+	const auto drawnX = [&] {
+		engine::core::CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, engine::scene::CameraSubjectRoot(store, camera), frame));
+		return frame.Position.X;
+	};
+	const float eye = drawnX();
 	client::ReconcileLocalPlayerPrediction(store, 2, {});
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->Frame.Position.X == Approx(0));
 	CHECK(client::PresentedPlayerPrediction(store)->Position.X == Approx(before));
@@ -298,7 +391,7 @@ TEST_CASE("prediction correction shares one bounded body and camera pose", "[cli
 	replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 	const float movement = replica.Drawn() - before;
 	CHECK(movement >= 16 * step * .49f);
-	CHECK(store.Get<Transform>(camera)->Frame.Position.X - eye == Approx(movement));
+	CHECK(drawnX() - eye == Approx(movement));
 	CHECK(replica.Drawn() == Approx(client::PresentedPlayerPrediction(store)->Position.X));
 	CHECK(store.Get<Transform>(root)->Frame.Position.X == Approx(0));
 
@@ -369,7 +462,8 @@ TEST_CASE("replica presentation preserves a cleared current camera", "[client][c
 }
 
 TEST_CASE(
-	"local prediction respects scripted and unrelated camera subjects", "[client][prediction][camera]"
+	"local prediction publishes the drawn root and leaves the camera to its script",
+	"[client][prediction][camera]"
 ) {
 	Replica replica;
 	auto &store = replica.World;
@@ -379,13 +473,10 @@ TEST_CASE(
 	const auto other = replica.Spawn();
 	store.Set(other, Transform{CFrame(Vector3{20, 0, 0})});
 	const auto camera = client::AimReplicaViewer(store, CFrame(Vector3{10, 15, 25}), engine::scene::Camera{});
-	const int selection = GENERATE(0, 1, 2, 3);
+	const int selection = GENERATE(0, 1, 2);
 	INFO("camera selection " << selection);
 	const auto target = selection == 0 ? rig.Humanoid : selection == 2 ? other : engine::ecs::NULL_ENTITY;
 	store.Set(camera, engine::scene::CameraSubject{.Target = target, .Automatic = selection == 3});
-	if (selection == 0 || selection == 3)
-		store.ResourceMutable<engine::scene::CameraController>()->Mode =
-			engine::scene::CameraMode::Scriptable;
 	client::ReconcileLocalPlayerPrediction(store, 1, {});
 	auto *prediction = store.ResourceMutable<client::LocalPlayerPrediction>();
 	prediction->Frame = CFrame(Vector3{4, 0, 0});
@@ -403,6 +494,11 @@ TEST_CASE(
 		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
 		CHECK(store.Get<Transform>(camera)->Frame.Position == expected.Position);
 		CHECK(store.Get<engine::scene::CameraSubject>(camera)->Target == target);
+		// What the camera script reads through `GetRenderCFrame`.
+		const auto *drawn = store.Resource<engine::scene::RenderPose>();
+		REQUIRE(drawn != nullptr);
+		CHECK(drawn->Root == root);
+		CHECK(drawn->Frame.Position.X > 4.0f);
 	}
 	CHECK(store.Get<Transform>(root)->Frame.Position.X == 0);
 }
@@ -492,134 +588,6 @@ TEST_CASE(
 	CHECK(drawnPosition(remoteRoot) == Approx(30.0f));
 	CHECK(store.Get<Transform>(localRoot)->Frame.Position == Vector3::Zero);
 	CHECK(store.Get<Transform>(remoteRoot)->Frame.Position.X == 30.0f);
-}
-
-TEST_CASE(
-	"a client character camera zooms through a scaled portal without moving its body",
-	"[client][prediction][camera][portal]"
-) {
-	Replica replica;
-	auto &store = replica.World;
-	const Entity root = replica.SpawnLocalCharacter();
-	const Entity player = store.Resource<engine::scene::LocalPlayer>()->Instance;
-	const auto rig = *store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, player));
-	store.Set(root, Transform{CFrame(Vector3{0, 0, -.7f})});
-	const Entity camera = client::AimReplicaViewer(store, CFrame{}, engine::scene::Camera{});
-	store.Set(camera, engine::scene::CameraSubject{.Target = rig.Humanoid, .Automatic = false});
-	const float yaw = GENERATE(0.0f, .5f);
-	CAPTURE(yaw);
-	{
-		auto *controller = store.ResourceMutable<engine::scene::CameraController>();
-		controller->Distance = 12.0f;
-		controller->HeadHeight = 1.5f;
-		controller->Angles.Y = yaw;
-	}
-	store.ResourceMutable<engine::scene::InputState>()->Focused = true;
-
-	const Entity pane = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Door");
-	const Entity far = store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Exit");
-	store.Set(pane, Transform{CFrame{}});
-	store.Set(far, Transform{CFrame(Vector3{10, 4, -8}) * CFrame::Angles(.2f, .7f, -.3f)});
-	store.Set(pane, Bounds{{2, 3, .1f}});
-	store.Set(far, Bounds{{4, 6, .1f}});
-	const Entity portal =
-		store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Portal")), "Portal");
-	REQUIRE(store.SetParent(portal, pane));
-	store.Set(portal, engine::scene::Portal{.Destination = far});
-
-	std::vector<engine::scene::PortalSeam> seams;
-	REQUIRE(engine::scene::GatherPortalSeams(store, seams) == 1);
-	client::ReconcileLocalPlayerPrediction(store, 1, {});
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 1000.0f;
-	engine::scene::LatchCameraInput(store);
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 0.0f;
-	replica.Draw();
-	CHECK(
-		store.Resource<engine::scene::CameraController>()->Mode == engine::scene::CameraMode::LockFirstPerson
-	);
-	CHECK(store.Get<Transform>(camera)->Frame.Position.Y == Approx(1.5f));
-
-	// Zooming back out creates an arm, and that arm must use the portal map
-	// while the predicted body stays in its authority chart.
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = -1000.0f;
-	engine::scene::LatchCameraInput(store);
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 0.0f;
-	replica.Draw();
-	const auto *controller = store.Resource<engine::scene::CameraController>();
-	const auto *placed = store.Get<Transform>(camera);
-	REQUIRE(controller != nullptr);
-	REQUIRE(placed != nullptr);
-	CHECK(controller->Mode == engine::scene::CameraMode::Classic);
-	CHECK(controller->Distance == Approx(controller->MaximumDistance));
-	const float armDistance =
-		controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance;
-	const auto rootFrame = store.Get<Transform>(root)->Frame;
-	const auto orbit = engine::scene::CameraOrbit(*controller, rootFrame.Position, armDistance);
-	const auto head = rootFrame.Position + controller->Basis.UpVector() * controller->HeadHeight;
-	engine::scene::SeamTransform carried;
-	const bool crosses = engine::scene::PortalCrossing(store, head, orbit.Position, carried);
-	const auto expected = crosses ? carried.Place(orbit) : orbit;
-	CHECK(placed->Frame.FuzzyEq(expected, .0001f));
-	CHECK(crosses);
-	CHECK((store.Get<Transform>(root)->Frame.Position == Vector3{0, 0, -.7f}));
-
-	// First person has no arm to project. Returning to classic restores the
-	// same portal projection rather than retaining the first-person pose.
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 1000.0f;
-	engine::scene::LatchCameraInput(store);
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 0.0f;
-	replica.Draw();
-	CHECK(store.Get<Transform>(camera)->Frame.Position.Y == Approx(1.5f));
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = -1000.0f;
-	engine::scene::LatchCameraInput(store);
-	store.ResourceMutable<engine::scene::InputState>()->WheelDelta = 0.0f;
-	replica.Draw();
-	CHECK(store.Get<Transform>(camera)->Frame.FuzzyEq(expected, .0001f));
-	CHECK((store.Get<Transform>(root)->Frame.Position == Vector3{0, 0, -.7f}));
-}
-
-TEST_CASE("a replica keeps its third-person camera inside received walls", "[client][replication][camera]") {
-	// The authority sends the wall and the character, but camera placement is
-	// local presentation. A replica therefore needs a query index of its own for
-	// poppercam even though it never advances physics. Without that index and
-	// pass, a small orbit inside a corridor puts the eye through its wall while
-	// the character continues to render correctly.
-	Replica replica;
-
-	const Entity subject = replica.Spawn();
-	replica.World.GetMutable<Transform>(subject)->Frame = CFrame(Vector3{0.0f, 0.0f, 0.0f});
-
-	const Entity wall = replica.Spawn();
-	replica.World.GetMutable<Transform>(wall)->Frame = CFrame(Vector3{0.0f, 1.5f, 6.0f});
-	replica.World.GetMutable<Bounds>(wall)->HalfExtent = Vector3{5.0f, 5.0f, 0.25f};
-	engine::scene::Collider wallCollider;
-	wallCollider.Extent = Vector3{5.0f, 5.0f, 0.25f};
-	replica.World.Set(wall, wallCollider);
-
-	const Entity camera = client::AimReplicaViewer(replica.World, CFrame{}, engine::scene::Camera{});
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	CHECK(replica.World.ClassOf(camera) == engine::ecs::Classes::Find(engine::core::Name("Camera")));
-	CHECK(Store::IsPredicted(camera));
-	CHECK(replica.World.InstanceNameOf(camera) == engine::core::Name("Camera"));
-	CHECK(replica.World.Has<engine::ecs::ClientLocal>(camera));
-	CHECK(replica.World.Has<engine::scene::TransientComponent>(camera));
-
-	auto *controller = replica.World.ResourceMutable<engine::scene::CameraController>();
-	REQUIRE(controller != nullptr);
-	replica.World.Set(camera, engine::scene::CameraSubject{.Target = subject, .Automatic = false});
-	controller->Angles = engine::core::Vector2{0.0f, 0.0f};
-	controller->Distance = 12.0f;
-
-	client::RecordReplicatedTick(replica.World, 1);
-	replica.Draw();
-
-	controller = replica.World.ResourceMutable<engine::scene::CameraController>();
-	REQUIRE(controller != nullptr);
-	REQUIRE(controller->OccludedDistance >= 0.0f);
-	const auto *placed = replica.World.Get<Transform>(camera);
-	REQUIRE(placed != nullptr);
-	CHECK(placed->Frame.Position.Z < 5.75f);
-	CHECK(placed->Frame.Position.Z > 0.0f);
 }
 
 TEST_CASE("what is drawn is interpolated between two received ticks", "[client][replication]") {
@@ -854,18 +822,11 @@ TEST_CASE("a replica draws the surface appearance and tags it was sent", "[clien
 	CHECK(drawn.TagMask == 0b101);
 }
 
-// **`Visible` is the one half of the render gate a replica can honour**, and it
-// has to honour it here rather than through `scene::Rendered`.
-//
-// The gate proper is an ancestry test, and ancestry is what the wire does not
-// carry - `Server.cpp` replicates `Transform`, `Motion`, `Bounds` and `Visual`,
-// and `Hierarchy` holds entity handles that mean nothing until they are remapped
-// between two processes' directories. So a replica has no tree to test and the
-// authority's decision about what is in the scene arrives as *what it sent*.
-//
 // `Visible` rides inside `Visual`, so this process genuinely was told, and a
-// hidden part must not be drawn.
-TEST_CASE("a replica does not draw a part it was told is invisible", "[client][replication]") {
+// hidden part must not be drawn. A replica does not use `scene::Rendered`; it
+// honours `Visible` here and leaves storage out through `scene::OutsideWorld`
+// (the case below).
+TEST_CASE("a replica does not draw a part that is invisible or fully transparent", "[client][replication]") {
 	Replica replica;
 
 	replica.Spawn();
@@ -873,14 +834,6 @@ TEST_CASE("a replica does not draw a part it was told is invisible", "[client][r
 	Visual hidden;
 	hidden.Visible = false;
 	replica.SpawnLooking(hidden);
-
-	replica.Draw();
-	CHECK(replica.Instances().size() == 1);
-}
-
-TEST_CASE("a replica does not publish fully transparent parts", "[client][replication]") {
-	Replica replica;
-	replica.Spawn();
 
 	Visual authored;
 	authored.Transparency = 1.0f;
@@ -893,45 +846,34 @@ TEST_CASE("a replica does not publish fully transparent parts", "[client][replic
 	CHECK(replica.Instances().size() == 1);
 }
 
-// **The registration this world used to skip**, and the failure it caused was a
-// long way from the cause.
-//
-// `Components::Of<T>` caches its answer per type per process and marks the name
-// it minted as automatic - so the first mention of `DrawList` anywhere decides
-// what it is called. `BuildReplicatedWorld` reached for the resource without
-// registering first, which named it `engine::render::DrawList`, the compiler's
-// spelling. Nothing failed here. It failed in whichever world was built *next*,
-// where the explicit `RegisterClientComponents` aborted the process naming a
-// type that function never mentions.
-//
-// This suite runs in its own process, so `Replica` above is the first thing in
-// it to touch `DrawList` - which is what makes this assertion mean anything.
-TEST_CASE("a replicated world registers its own types before it uses them", "[client][replication]") {
+// The authority sends shared storage too, and a Roblox game keeps template rigs
+// and models in `ReplicatedStorage` and `Lighting`. Only Workspace is drawn.
+TEST_CASE("a replica draws only what is under Workspace", "[client][replication]") {
 	Replica replica;
+	Store &world = replica.World;
+	const Entity workspace = engine::scene::InstallServices(world);
+	REQUIRE(workspace != engine::ecs::NULL_ENTITY);
 
-	const engine::ecs::ComponentId id = engine::ecs::Components::Of<DrawList>();
-	REQUIRE(id.IsValid());
+	const Entity drawn = engine::scene::MakePart(world, engine::scene::PartDesc{});
+	REQUIRE(world.SetParent(drawn, workspace));
+	std::vector<Entity> stored;
+	for (const char *name : {"ReplicatedStorage", "Lighting"}) {
+		const Entity service =
+			engine::scene::ServiceOf(world, engine::ecs::Classes::Find(engine::core::Name(name)));
+		REQUIRE(service != engine::ecs::NULL_ENTITY);
+		const Entity part = engine::scene::MakePart(world, engine::scene::PartDesc{});
+		REQUIRE(world.SetParent(part, service));
+		stored.push_back(part);
+	}
 
-	// The explicit name, not the compiler's. A recording carries this string.
-	CHECK(engine::ecs::Components::Describe(id).Name.Text() == "client.DrawList");
-}
+	replica.Draw();
+	REQUIRE(replica.Instances().size() == 1);
+	CHECK(replica.Instances()[0].Source == drawn.Id);
 
-// --- what a snapshot of a replica world can carry -----------------------------
-
-// **Rule 4, and `engine::render::DrawList` learned it the expensive way.** A resource is
-// keyed by a component id, and `Store::SetResource` mints one under whatever the
-// compiler spells the type as unless somebody registered a name. Nothing notices
-// until a world holding it is saved - which is exactly what the studio's Play
-// does, and what its Stop restores from.
-//
-// `DrawList` had no registration at all before v0.7 and `Store::Save` refused
-// the world for it. `SnapshotBuffer` is set as a resource on every replica the
-// studio holds, and it is the second type in the same position.
-TEST_CASE("a replica world can be snapshotted", "[client][replicated]") {
-	Replica replica;
-
-	engine::core::ByteWriter writer;
-	CHECK(replica.World.Save(writer));
+	// A template parented into Workspace is drawn on the next frame.
+	REQUIRE(world.SetParent(stored[0], workspace));
+	replica.Draw();
+	CHECK(replica.Instances().size() == 2);
 }
 
 // --- dead reckoning, D00015(c) -----------------------------------------------
@@ -953,16 +895,6 @@ namespace {
 	constexpr uint64_t WARM_TICKS = 12;
 	constexpr float WARM_METRES =
 		WALKING_METRES_PER_SECOND * static_cast<float>(WARM_TICKS) / static_cast<float>(TICK_RATE);
-}
-
-TEST_CASE("the horizon is the wire's number and not this module's", "[client][replication]") {
-	// **Rule 6.** `replication` links no simulation module and may not see the
-	// grid the horizon is derived from, so the number is stated in two places
-	// and this is the check the build cannot make. `scene::Wire.hpp` carries the
-	// derivation; if it ever moves, this fails rather than a client quietly
-	// guessing past the point where the guess is worth having.
-	InterpolationSettings defaults;
-	CHECK(defaults.ExtrapolateSeconds == static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS));
 }
 
 TEST_CASE("a body nobody owns is dead-reckoned toward the authority", "[client][replication]") {
@@ -996,48 +928,42 @@ TEST_CASE("a body nobody owns is dead-reckoned toward the authority", "[client][
 	CHECK(replica.World.Get<Transform>(entity)->Frame.Position.X == Approx(WARM_METRES));
 }
 
-TEST_CASE("a body somebody owns is not dead-reckoned", "[client][replication]") {
+TEST_CASE(
+	"a body somebody owns, or with no velocity, is frozen rather than guessed at", "[client][replication]"
+) {
 	// **Extrapolate what nobody owns.** Under v0.13 ownership an owned body is
 	// simulated by its owner authoritatively, so there is nothing arriving for a
 	// guess to be reconciled against - guessing as well simulates it twice, with
-	// the wrong one being whichever the local machine happens not to own.
+	// the wrong one being whichever the local machine happens not to own. A
+	// body with no velocity has no function to evaluate, so the freeze stands.
 	Replica replica;
-	const Entity entity = replica.SpawnMoving(WALKING_METRES_PER_SECOND);
+	const Entity owned = replica.SpawnMoving(WALKING_METRES_PER_SECOND);
+	const Entity still = replica.Spawn();
 
 	// A `Player` handle is all this needs to be: the rule is the presence of the
 	// component, not who it names.
 	replica.World.Set<engine::scene::NetworkOwner>(
-		entity, engine::scene::NetworkOwner{replica.World.Create()}
+		owned, engine::scene::NetworkOwner{replica.World.Create()}
 	);
 
 	for (uint64_t tick = 1; tick <= WARM_TICKS; tick++) {
-		replica.ReceiveMoving(tick, entity, WALKING_METRES_PER_SECOND);
+		// Both rows are written before the tick is recorded once, as one
+		// arriving message would.
+		const float x = WALKING_METRES_PER_SECOND * static_cast<float>(tick) / static_cast<float>(TICK_RATE);
+		replica.World.GetMutable<Transform>(still)->Frame = CFrame(Vector3{x, 0.0f, 0.0f});
+		replica.ReceiveMoving(tick, owned, WALKING_METRES_PER_SECOND);
 		replica.DrawFrames(FRAMES_PER_TICK);
 	}
 	replica.DrawFrames(static_cast<int>(TICK_RATE * FRAMES_PER_TICK));
 
 	// D00010's answer, unchanged, for the set this decision deliberately does
 	// not cover.
-	CHECK(replica.Drawn() == Approx(WARM_METRES));
+	CHECK_FALSE(replica.World.Has<engine::scene::Motion>(still));
+	CHECK(replica.Drawn(0) == Approx(WARM_METRES));
+	CHECK(replica.Drawn(1) == Approx(WARM_METRES));
 }
 
-TEST_CASE("a body with no velocity is frozen rather than guessed at", "[client][replication]") {
-	// The other half of the same test: there is no function to evaluate, so
-	// there is nothing to evaluate it with and the freeze stands.
-	Replica replica;
-	const Entity entity = replica.Spawn();
-
-	for (uint64_t tick = 1; tick <= WARM_TICKS; tick++) {
-		replica.ReceiveMoving(tick, entity, WALKING_METRES_PER_SECOND);
-		replica.DrawFrames(FRAMES_PER_TICK);
-	}
-	replica.DrawFrames(static_cast<int>(TICK_RATE * FRAMES_PER_TICK));
-
-	CHECK_FALSE(replica.World.Has<engine::scene::Motion>(entity));
-	CHECK(replica.Drawn() == Approx(WARM_METRES));
-}
-
-TEST_CASE("the horizon stops the guess", "[client][replication]") {
+TEST_CASE("the wire's horizon stops the guess", "[client][replication]") {
 	// Past a quarter of a second the integrated error exceeds the error in the
 	// pose it was integrated from, so the guess stops growing and the world
 	// holds where the guess left it.
@@ -1060,6 +986,15 @@ TEST_CASE("the horizon stops the guess", "[client][replication]") {
 		WALKING_METRES_PER_SECOND * static_cast<float>(InterpolationSettings{}.ExtrapolateSeconds);
 	CHECK(atOneSecond == Approx(WARM_METRES + horizonMetres).margin(0.01));
 	CHECK(atFiveSeconds == Approx(atOneSecond).margin(1e-5));
+
+	// **Rule 6.** The horizon is the wire's number and not this module's:
+	// `replication` links no simulation module and may not see the grid it is
+	// derived from, so the number is stated in two places and this is the
+	// check the build cannot make.
+	CHECK(
+		InterpolationSettings{}.ExtrapolateSeconds ==
+		static_cast<double>(engine::scene::WIRE_DEAD_RECKON_SECONDS)
+	);
 }
 
 TEST_CASE("a body is never carried further than its own size", "[client][replication]") {
@@ -1152,6 +1087,8 @@ TEST_CASE("a replica resolves the attachments that arrived", "[client][replicati
 	const Entity post = replica.World.CreateInstance(engine::scene::PartClass(), "Post");
 	REQUIRE(post != engine::ecs::NULL_ENTITY);
 	replica.World.GetMutable<Transform>(post)->Frame = CFrame(Vector3{7.0f, 0.0f, 0.0f});
+	// In Workspace, as anything lit or drawn is; storage does not resolve.
+	REQUIRE(replica.World.SetParent(post, engine::scene::WorkspaceOf(replica.World)));
 
 	const Entity point = replica.World.CreateInstance(engine::scene::AttachmentClass(), "Top");
 	REQUIRE(replica.World.SetParent(point, post));
@@ -1163,6 +1100,42 @@ TEST_CASE("a replica resolves the attachments that arrived", "[client][replicati
 	REQUIRE(resolved != nullptr);
 	CHECK(resolved->WorldFrame.Position.X == Approx(7.0f));
 	CHECK(resolved->WorldFrame.Position.Y == Approx(2.0f));
+}
+
+TEST_CASE("a replica steps and draws the cloth that arrived", "[client][replication][deform]") {
+	// The authority steps cloth for its own queries and publishes no mesh, so
+	// the lattice a replica receives has no vertices until the replica steps
+	// it as presenting. A lattice six by six, anchored to a pole at Y 11.
+	Replica replica;
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::WorkspaceOf(replica.World);
+	const Entity group = replica.World.CreateInstance(engine::scene::ClothGroupClass(), "Flag");
+	REQUIRE(replica.World.SetParent(group, workspace));
+	replica.World.GetMutable<engine::scene::ClothGroup>(group)->CollideWithParts = false;
+	const Entity lattice = replica.World.CreateInstance(engine::scene::ClothLatticeClass(), "Sheet");
+	REQUIRE(replica.World.SetParent(lattice, group));
+	auto &sheet = *replica.World.GetMutable<engine::scene::ClothLattice>(lattice);
+	sheet.Columns = sheet.Rows = 6;
+	sheet.Width = sheet.Height = 2;
+	sheet.Origin = CFrame(Vector3{0.0f, 10.0f, 0.0f});
+	const Entity pole = replica.World.CreateInstance(engine::scene::PartClass(), "Pole");
+	REQUIRE(replica.World.SetParent(pole, workspace));
+	replica.World.GetMutable<Transform>(pole)->Frame = CFrame(Vector3{0.0f, 11.0f, 0.0f});
+	const Entity anchor = replica.World.CreateInstance(engine::scene::ClothAnchorClass(), "Top");
+	REQUIRE(replica.World.SetParent(anchor, lattice));
+	replica.World.GetMutable<engine::scene::ClothAnchor>(anchor)->Target = pole;
+	REQUIRE(replica.World.Get<engine::scene::EditableMesh>(lattice)->Positions.empty());
+
+	for (int tick = 0; tick < 60; ++tick)
+		replica.Systems.Tick(replica.World, FRAME_SECONDS);
+
+	CHECK(replica.World.Get<engine::scene::EditableMesh>(lattice)->Positions.size() == 72);
+	// Hanging from its anchor, below the pole.
+	CHECK(replica.World.Get<Transform>(lattice)->Frame.Position.Y < 11.0f);
+	const auto &drawn = replica.Instances();
+	CHECK(std::ranges::any_of(drawn, [&](const engine::scene::DrawInstance &instance) {
+		return instance.Mesh == replica.World.Get<Visual>(lattice)->Mesh;
+	}));
 }
 
 TEST_CASE(
@@ -1187,10 +1160,12 @@ TEST_CASE(
 	namespace scene = engine::scene;
 	Replica replica;
 	auto &store = replica.World;
-	scene::InstallServices(store);
+	replica.BindController(0.0f);
 	const auto player = scene::AddPlayer(store, "viewer", false, 91);
 	const auto model = scene::LoadCharacter(store, player);
 	const auto rig = *store.Get<scene::Character>(model);
+	// Standing, as the authority's first step would have committed.
+	store.GetMutable<scene::Humanoid>(rig.Humanoid)->Grounded = true;
 	const auto camera = store.CreatePredictedInstance(scene::CameraClass(), "local camera");
 	store.Set(camera, scene::CameraSubject{.Target = rig.Humanoid, .Automatic = false});
 	store.SetResource(scene::ActiveCamera{camera});
@@ -1293,7 +1268,9 @@ TEST_CASE(
 	claim.DestinationIncarnation = 2;
 	claim.SourceSession = 3;
 	claim.Capability.fill(std::byte{42});
-	const scene::SeamTransform through{CFrame(Vector3{10, 20, 30}) * CFrame::Angles(0, .7f, 0), {2, 3, 4}, 2};
+	const scene::PortalTransform through{
+		CFrame(Vector3{10, 20, 30}) * CFrame::Angles(0, .7f, 0), {2, 3, 4}, 2
+	};
 	REQUIRE(client::BeginPortalInputHistory(store, claim, through, 100));
 	REQUIRE(client::RecordPortalPredictionInput(store, 101, {{1, 0, 0}, true}, .01f));
 	REQUIRE(client::RecordPortalPredictionInput(store, 102, {{0, 0, -1}, false}, .03f));
@@ -1308,12 +1285,13 @@ TEST_CASE(
 	motion.WalkSpeed = 32;
 	motion.JumpSpeed = 14;
 	motion.Grounded = true;
+	motion.Linear = {8, 2, -4};
 	REQUIRE(client::ReconcilePortalInputHistory(store, claim, motion));
 	const auto &replayed = *store.Resource<client::LocalPlayerPrediction>();
-	const auto x = through.Rotate({1, 0, 0});
-	const auto z = through.Rotate({0, 0, -1});
-	const auto expected = motion.Frame.Position + Vector3{x.X, 0, x.Z} * .32f + Vector3{z.X, 0, z.Z} * .96f +
-						  Vector3{0, .56f, 0};
+	// Replayed in the destination's coordinates over the source's geometry,
+	// so the controller is not run: the pose carries on at the acknowledged
+	// velocity for the two inputs' submitted durations.
+	const auto expected = motion.Frame.Position + motion.Linear * .04f;
 	const auto mapped = through.Place(replayed.Frame);
 	CHECK(mapped.Position.X == Approx(expected.X));
 	CHECK(mapped.Position.Y == Approx(expected.Y));
@@ -1322,7 +1300,7 @@ TEST_CASE(
 	CHECK(replayed.Humanoid.JumpSpeed == Approx(7));
 	CHECK(replayed.Humanoid.MoveDirection.X == Approx(0).margin(.00001));
 	CHECK(replayed.Humanoid.MoveDirection.Z == Approx(-1));
-	CHECK_FALSE(replayed.Humanoid.Grounded);
+	CHECK(replayed.Humanoid.Grounded);
 	CHECK(store.Get<Transform>(held.Root)->Frame.Position == prediction.Frame.Position);
 	CHECK_FALSE(client::ReconcilePortalInputHistory(store, claim, motion));
 	CHECK(store.Resource<client::PortalInputHistory>()->Count == 2);
@@ -1364,10 +1342,10 @@ TEST_CASE(
 	REQUIRE(continuation);
 	CHECK(continuation->Motion.Frame.Position.X == Approx(mapped.Position.X));
 	CHECK(continuation->Motion.WalkSpeed == Approx(32));
-	CHECK(continuation->MoveDirection.X == Approx(z.X));
+	CHECK(continuation->MoveDirection.X == Approx(through.Rotate({0, 0, -1}).X));
 	Replica destination;
 	auto &arrived = destination.World;
-	scene::InstallServices(arrived);
+	destination.BindController();
 	const auto arrivedPlayer = scene::AddPlayer(arrived, "arrived", false, 92);
 	const auto arrivedModel = scene::LoadCharacter(arrived, arrivedPlayer);
 	const auto arrivedRig = *arrived.Get<scene::Character>(arrivedModel);
@@ -1391,6 +1369,11 @@ TEST_CASE(
 	const auto drawnRoot = [](Replica &replica, Entity root, float alpha) {
 		replica.World.Set(root, Bounds{Vector3{.5f, .5f, .5f}});
 		replica.World.Set(root, Visual{});
+		// The held stand-in and an unspawned character sit outside Workspace.
+		// Only Workspace is drawn, so probe their presented frame from there.
+		(void)engine::scene::SyncWorldMembership(replica.World);
+		if (replica.World.Has<engine::scene::OutsideWorld>(root))
+			REQUIRE(replica.World.SetParent(replica.World.ParentOf(root), scene::WorkspaceOf(replica.World)));
 		replica.World.SetFrame(0, alpha);
 		replica.Systems.RunPhases(replica.World, Phase::PreRender, Phase::PreRender);
 		const auto &instances = replica.Instances();
@@ -1415,7 +1398,9 @@ TEST_CASE(
 	engine::game::PlayerMotion native{arrivedPlayer, arrivedRig.Root, continuation->Motion};
 	native.Motion.DestinationTick = 53;
 	native.Motion.InputTick = 2;
-	native.Motion.Frame = CFrame(Vector3{40, 20, 10});
+	// Standing on the destination's floor, so the controller walks at once.
+	native.Motion.Frame = CFrame(Vector3{40, 0, 10});
+	native.Motion.Grounded = true;
 	native.Motion.WalkSpeed = 16;
 	CHECK_FALSE(client::AcceptNativePlayerMotion(arrived, native, 1));
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 3));
@@ -1453,8 +1438,11 @@ TEST_CASE(
 	arrived.Set(arrivedRig.Root, Transform{authorityFrame});
 	CHECK(client::ReconcileNativePlayerPrediction(arrived, pending, 2) == 3);
 	native.Motion.DestinationTick++;
+	// Airborne, so the controller keeps the rising speed and the replay
+	// overflows; a grounded body's vertical speed is the controller's to drop.
 	native.Motion.Frame.Position.Y = std::numeric_limits<float>::max();
 	native.Motion.Linear.Y = std::numeric_limits<float>::max();
+	native.Motion.Grounded = false;
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 4));
 	const std::array<engine::replication::Input, 1> overflowInput{
 		{{4, engine::game::EncodeMoveInput({{1, 0, 0}, false})}}
@@ -1569,7 +1557,9 @@ TEST_CASE(
 	REQUIRE(continuation);
 	Replica destination;
 	auto &arrived = destination.World;
-	scene::InstallServices(arrived);
+	// The adopted world binds its own controller: the replay after adoption
+	// is the destination's `Step` over its floor.
+	destination.BindController();
 	const auto arrivedPlayer = scene::AddPlayer(arrived, "arrived", false, 92);
 	const auto arrivedModel = scene::LoadCharacter(arrived, arrivedPlayer);
 	const auto arrivedRig = *arrived.Get<scene::Character>(arrivedModel);
@@ -1659,6 +1649,7 @@ TEST_CASE(
 ) {
 	Replica replica;
 	const auto part = replica.World.CreateInstance(engine::scene::PartClass(), "Floor");
+	REQUIRE(replica.World.SetParent(part, engine::scene::InstallServices(replica.World)));
 	const auto material = replica.World.CreateInstance(engine::scene::MaterialClass(), "Material");
 	REQUIRE(replica.World.SetParent(material, part));
 	const engine::core::Name shader("RoomShader");
@@ -1714,4 +1705,472 @@ TEST_CASE(
 		REQUIRE(replica.Instances().size() == 1);
 		CHECK(replica.Drawn() == Approx(x));
 	}
+}
+
+namespace {
+	// A floor, a four stud platform over it whose -Z edge is ten studs from
+	// the origin, and a character at the origin on top of it. Built the same
+	// way in the authority and in the replica, which indexes it for its camera.
+	Entity BuildLedge(Store &store) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		const auto place = [&](Vector3 size, Vector3 centre) {
+			engine::scene::PartDesc part;
+			part.Size = size;
+			part.Frame = CFrame(centre);
+			part.Simulated = false;
+			store.SetParent(engine::scene::MakePart(store, part), engine::scene::WorkspaceOf(store));
+		};
+		place({200, 4, 200}, {0, -2, 0});
+		place({20, 4, 20}, {0, 2, 0});
+		engine::scene::CharacterDesc desc;
+		desc.Frame = CFrame(Vector3{0, 4, 0});
+		const Entity model = engine::scene::MakeCharacter(store, desc);
+		engine::physics::SyncBroadphase(store);
+		engine::physics::BroadPhase(store);
+		return model;
+	}
+}
+
+TEST_CASE(
+	"a predicted character walks off a ledge, falls and lands with the authority a round trip ahead",
+	"[client][replication][prediction]"
+) {
+	// The replica first, because it starts the job system the authority's
+	// physics runs on.
+	Replica replica;
+
+	// The authority: the full character pipeline, ticked one move at a time,
+	// under the default gravity and under one a game set.
+	const float down = GENERATE(9.81f, 20.0f);
+	CAPTURE(down);
+	const engine::scene::Gravity gravity{Vector3{0.0f, -down, 0.0f}};
+	Store authority{"client.prediction.authority"};
+	Scheduler systems;
+	engine::physics::PreparePhysicsWorld(authority);
+	authority.SetResource(gravity);
+	engine::scene::RegisterGravitySystem(systems);
+	engine::physics::RegisterPhysicsSystems(systems);
+	engine::physics::RegisterCharacterSystems(systems);
+	const auto authorityRig = *authority.Get<engine::scene::Character>(BuildLedge(authority));
+	authority.SetResource(engine::script::SourceCache{});
+	REQUIRE(engine::script::InstallDefaultPlayerScripts(authority) != engine::ecs::NULL_ENTITY);
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
+	std::string error;
+	const auto scripts = engine::game::StartWorldScripts(authority, systems, limits, error);
+	INFO(error);
+	REQUIRE(scripts != nullptr);
+
+	// What each tick left: the pose, the velocity and the humanoid a snapshot
+	// of that tick would carry. A walk off the edge, a fall, a landing, and a
+	// jump from the floor.
+	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+	constexpr int TICKS = 200;
+	constexpr int JUMP_TICK = 140;
+	struct Sample {
+		CFrame Frame;
+		engine::scene::Motion Motion;
+		engine::scene::Humanoid Humanoid;
+		engine::scene::CharacterState State;
+	};
+	std::vector<engine::game::MoveInput> moves(TICKS + 1);
+	std::vector<Sample> states(TICKS + 1);
+	const auto sample = [&](int tick) {
+		// A body at rest has its `Motion` taken away; it is standing still.
+		const auto *motion = authority.Get<engine::scene::Motion>(authorityRig.Root);
+		states[static_cast<size_t>(tick)] = {
+			authority.Get<Transform>(authorityRig.Root)->Frame,
+			motion != nullptr ? *motion : engine::scene::Motion{},
+			*authority.Get<engine::scene::Humanoid>(authorityRig.Humanoid),
+			*authority.Get<engine::scene::CharacterState>(authorityRig.Humanoid),
+		};
+	};
+	for (int settle = 0; settle < 30; ++settle) {
+		systems.Tick(authority, STEP);
+	}
+	sample(0);
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		auto &move = moves[static_cast<size_t>(tick)];
+		move.Direction = tick < 60 ? Vector3{0, 0, -1} : Vector3{};
+		move.Jump = tick == JUMP_TICK;
+		move.StepSeconds = STEP;
+		const uint32_t lease = engine::scene::ImplicitScriptDriver(authority, authorityRig.Humanoid);
+		REQUIRE(
+			engine::scene::WriteIntent(authority, authorityRig.Humanoid, lease, move.Direction, move.Jump)
+		);
+		systems.Tick(authority, STEP);
+		sample(tick);
+	}
+	REQUIRE(states[JUMP_TICK - 1].Frame.Position.Y < states[0].Frame.Position.Y - 3.9f);
+	// And the jump left the floor, whatever the gravity.
+	REQUIRE(states[JUMP_TICK + 5].Frame.Position.Y > states[JUMP_TICK - 1].Frame.Position.Y + 0.3f);
+
+	// The client: each snapshot is `LATENCY` ticks behind the moves it has
+	// sent, and the prediction replays them over it. Its answer for the newest
+	// move has to be where the authority will put the body on that tick.
+	replica.BindController();
+	const Entity model = BuildLedge(replica.World);
+	const auto rig = *replica.World.Get<engine::scene::Character>(model);
+	const Entity player = replica.World.Create();
+	replica.World.Set(player, Possessing(model));
+	replica.World.SetResource(engine::scene::LocalPlayer{player});
+	replica.World.SetFrame(STEP, 0.0f);
+	// What replication delivers: the authority's gravity resource.
+	replica.World.SetResource(gravity);
+
+	constexpr int LATENCY = 12;
+	float worst = 0.0f;
+	int worstTick = 0;
+	for (int snapshot = 0; snapshot + LATENCY <= TICKS; ++snapshot) {
+		const Sample &received = states[static_cast<size_t>(snapshot)];
+		replica.World.Set(rig.Root, Transform{received.Frame});
+		replica.World.Set(rig.Root, received.Motion);
+		engine::scene::Humanoid humanoid = received.Humanoid;
+		humanoid.RootPart = rig.Root;
+		replica.World.Set(rig.Humanoid, humanoid);
+		replica.World.Set(rig.Humanoid, received.State);
+
+		std::vector<engine::replication::Input> pending;
+		for (int tick = snapshot + 1; tick <= snapshot + LATENCY; ++tick) {
+			pending.push_back(
+				{static_cast<uint64_t>(tick), engine::game::EncodeMoveInput(moves[static_cast<size_t>(tick)])}
+			);
+		}
+		client::ReconcileLocalPlayerPrediction(replica.World, static_cast<uint64_t>(snapshot + 1), pending);
+		const auto *prediction = replica.World.Resource<client::LocalPlayerPrediction>();
+		REQUIRE(prediction != nullptr);
+		REQUIRE(prediction->Active);
+		const float error =
+			(prediction->Frame.Position - states[static_cast<size_t>(snapshot + LATENCY)].Frame.Position)
+				.Magnitude();
+		if (error > worst) {
+			worst = error;
+			worstTick = snapshot + LATENCY;
+		}
+	}
+
+	// The two run the same `Step` over the same geometry, so the replay lands
+	// where the authority did.
+	INFO("worst prediction error " << worst << " on tick " << worstTick);
+	CHECK(worst < 0.1f);
+}
+
+namespace {
+	// A replica whose own character walks forward under prediction. Inputs go
+	// out every tick and come back acknowledged `LATENCY` ticks later; each
+	// acknowledgement lands the authority's pose half a stud off the
+	// prediction, so every one is a correction and a replay, and the
+	// authority's own walk row crosses the footsteps this client already
+	// heard.
+	//
+	// Construct, add any other rows the replica must hold, then `Begin` (which
+	// makes the store adopt-only) and `Tick` once per tick from 1.
+	struct PredictedWalk {
+		static constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+		static constexpr int LATENCY = 12;
+
+		explicit PredictedWalk(Replica &replica) : World(replica.World), Systems(replica.Systems) {
+			replica.BindController();
+			// The default clips in ReplicatedStorage, where a join delivers them.
+			const bool built = replica.Controller->Run(R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+require(PlayerModule:FindFirstChild('Animations')).Get()
+)");
+			INFO(replica.Controller->LastError());
+			REQUIRE(built);
+			Storage = engine::scene::ServiceOf(
+				World, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage"))
+			);
+			Walk = Clip("Walk");
+			REQUIRE(Walk != engine::ecs::NULL_ENTITY);
+
+			// This client's character, idle as the authority last saw it.
+			engine::scene::CharacterDesc desc;
+			desc.Frame = CFrame(Vector3{0.0f, -0.5f * engine::scene::CHARACTER_HEIGHT, 0.0f});
+			Own = engine::scene::MakeCharacter(World, desc);
+			OwnAnimator = AnimatorOf(Own);
+			OwnWalk = AuthorityTrack(OwnAnimator, false, 0.0f);
+			Rig = *World.Get<engine::scene::Character>(Own);
+			// Standing on the floor at a walk pace, so the blend plays the walk alone.
+			auto *standing = World.GetMutable<engine::scene::Humanoid>(Rig.Humanoid);
+			standing->WalkSpeed = 6.0f;
+			standing->Grounded = true;
+			standing->GroundNormal = Vector3{0.0f, 1.0f, 0.0f};
+			const Entity player = World.Create();
+			World.Set(player, Possessing(Own));
+			World.SetResource(engine::scene::LocalPlayer{player});
+
+			Move.Direction = Vector3{0.0f, 0.0f, -1.0f};
+			Move.StepSeconds = STEP;
+		}
+
+		void Begin() {
+			engine::physics::SyncBroadphase(World);
+			World.SetAdoptOnly(true);
+			client::ReconcileLocalPlayerPrediction(World, 1, {});
+		}
+
+		// A default clip's `Animation` by name.
+		Entity Clip(std::string_view name) const {
+			return World.FindFirstChild(World.FindFirstChild(Storage, "DefaultAnimations"), name);
+		}
+
+		Entity AnimatorOf(Entity model) const {
+			const auto &rig = *World.Get<engine::scene::Character>(model);
+			return World.FindFirstChildWhichIsA(rig.Humanoid, engine::scene::AnimatorClass(), false);
+		}
+
+		// An authority's walk row under `animator`, as a snapshot delivers it.
+		Entity AuthorityTrack(Entity animator, bool playing, float time) {
+			const Entity track = World.CreateInstance(
+				engine::ecs::Classes::Find(engine::core::Name("AnimationTrack")), "Walk"
+			);
+			REQUIRE(World.SetParent(track, animator));
+			engine::scene::AnimationTrack row;
+			row.Clip = Walk;
+			row.Looped = true;
+			row.Playing = playing;
+			row.Weight = playing ? 1.0f : 0.0f;
+			row.TimePosition = time;
+			World.Set(track, row);
+			return track;
+		}
+
+		// This client's own track of `clip`, once `Animate` has loaded it.
+		Entity LocalTrack(Entity clip) const {
+			Entity found = engine::ecs::NULL_ENTITY;
+			World.EachChild(OwnAnimator, [&](Entity child) {
+				const auto *track = World.Get<engine::scene::AnimationTrack>(child);
+				if (track != nullptr && track->Clip == clip &&
+					engine::scene::LocalAnimationTrack(World, child))
+					found = child;
+			});
+			return found;
+		}
+
+		// One tick: predict, acknowledge once past the latency, run the
+		// replica's systems. Returns the animation events of the tick.
+		std::vector<engine::scene::AnimationEvent> Tick(int tick) {
+			World.AdvanceTick(STEP);
+			World.SetFrame(STEP, 0.0f);
+			Sent.push_back({static_cast<uint64_t>(tick), engine::game::EncodeMoveInput(Move)});
+			client::PredictLocalPlayerMove(World, Move, STEP);
+			if (tick > LATENCY) {
+				const auto *prediction = World.Resource<client::LocalPlayerPrediction>();
+				REQUIRE(prediction != nullptr);
+				CFrame behind = prediction->Frame;
+				behind.Position = behind.Position + Vector3{0.5f, 0.0f, 6.0f * STEP * LATENCY};
+				World.GetMutable<Transform>(Rig.Root)->Frame = behind;
+				auto *authority = World.GetMutable<engine::scene::AnimationTrack>(OwnWalk);
+				authority->Playing = true;
+				authority->Weight = 1.0f;
+				authority->TimePosition = static_cast<float>(tick - LATENCY) * STEP * 0.75f;
+				std::vector<engine::replication::Input> pending(Sent.end() - LATENCY, Sent.end());
+				client::ReconcileLocalPlayerPrediction(World, static_cast<uint64_t>(tick + 1), pending);
+			}
+			Systems.RunPhases(World, Phase::PreSimulation, Phase::PostSimulation);
+			return engine::scene::TakeAnimationEvents(World, Cursor);
+		}
+
+		// Marker crossings a looped track's head has made, for markers at
+		// `marks` seconds into the clip.
+		int Crossings(Entity track, std::initializer_list<float> marks) const {
+			const auto &row = *World.Get<engine::scene::AnimationTrack>(track);
+			int crossed = static_cast<int>(row.LoopCount) * static_cast<int>(marks.size());
+			for (const float mark : marks)
+				if (row.TimePosition >= mark) crossed++;
+			return crossed;
+		}
+
+		Store &World;
+		Scheduler &Systems;
+		Entity Storage = engine::ecs::NULL_ENTITY;
+		Entity Walk = engine::ecs::NULL_ENTITY;
+		Entity Own = engine::ecs::NULL_ENTITY;
+		Entity OwnAnimator = engine::ecs::NULL_ENTITY;
+		Entity OwnWalk = engine::ecs::NULL_ENTITY;
+		engine::scene::Character Rig;
+		engine::game::MoveInput Move;
+		std::vector<engine::replication::Input> Sent;
+		uint64_t Cursor = 0;
+	};
+}
+
+TEST_CASE(
+	"a predicting client walks its own tracks a round trip ahead and hears each footstep once",
+	"[client][replication][prediction][animation]"
+) {
+	Replica replica;
+	PredictedWalk walk(replica);
+	Store &store = replica.World;
+
+	// Another player's character, walking as the authority sent it.
+	engine::scene::CharacterDesc desc;
+	desc.Frame = CFrame(Vector3{20.0f, -0.5f * engine::scene::CHARACTER_HEIGHT, 0.0f});
+	desc.Name = "Other";
+	const Entity other = engine::scene::MakeCharacter(store, desc);
+	const Entity otherAnimator = walk.AnimatorOf(other);
+	const Entity otherWalk = walk.AuthorityTrack(otherAnimator, true, 0.3f);
+	const engine::scene::AnimationTrack otherBefore = *store.Get<engine::scene::AnimationTrack>(otherWalk);
+	walk.Begin();
+
+	constexpr int TICKS = 150;
+	int footsteps = 0;
+	int authorityEvents = 0;
+	float previousWeight = 0.0f;
+	float weightAtAck = 0.0f;
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		for (const auto &event : walk.Tick(tick)) {
+			if (!engine::scene::LocalAnimationTrack(store, event.Track))
+				authorityEvents++;
+			else if (event.Track == walk.LocalTrack(walk.Walk) &&
+					 event.Kind == engine::scene::AnimationEventKind::MarkerReached)
+				footsteps++;
+		}
+
+		const Entity mine = walk.LocalTrack(walk.Walk);
+		REQUIRE(mine != engine::ecs::NULL_ENTITY);
+		if (tick <= PredictedWalk::LATENCY) {
+			// Before any acknowledgement the client's walk is already fading
+			// in, while the authority's row still says idle.
+			const float weight = store.Get<engine::scene::AnimationTrack>(mine)->Weight;
+			CHECK(weight >= previousWeight);
+			previousWeight = weight;
+			weightAtAck = weight;
+			CHECK(store.Get<engine::scene::AnimationTrack>(walk.OwnWalk)->Weight == 0.0f);
+		}
+	}
+	CHECK(weightAtAck > 0.5f);
+
+	// Each footstep the local head crossed fired once, corrections and the
+	// authority's late crossings included: two markers a cycle, at a quarter
+	// and three quarters.
+	const Entity mine = walk.LocalTrack(walk.Walk);
+	const auto &row = *store.Get<engine::scene::AnimationTrack>(mine);
+	const float cycles = static_cast<float>(row.LoopCount) + row.TimePosition;
+	CAPTURE(cycles);
+	CHECK(cycles > 1.5f);
+	CHECK(footsteps == walk.Crossings(mine, {0.25f, 0.75f}));
+	CHECK(authorityEvents == 0);
+
+	// Another player's replicated track is exactly what was sent, and nothing
+	// of this client's sits under their animator.
+	const auto &otherAfter = *store.Get<engine::scene::AnimationTrack>(otherWalk);
+	CHECK(otherAfter.TimePosition == otherBefore.TimePosition);
+	CHECK(otherAfter.Weight == otherBefore.Weight);
+	CHECK(otherAfter.Playing == otherBefore.Playing);
+	bool foreign = false;
+	store.EachChild(otherAnimator, [&](Entity child) { foreign = foreign || Store::IsPredicted(child); });
+	CHECK_FALSE(foreign);
+}
+
+TEST_CASE(
+	"a graph and clip the authority swaps reach the predicting client's own tracks",
+	"[client][replication][prediction][animation]"
+) {
+	Replica replica;
+	PredictedWalk walk(replica);
+	Store &store = replica.World;
+
+	// A graph module in ReplicatedStorage, where both sides can require it:
+	// one Move state on the "Walk" clip, matched to 6 studs a second where the
+	// default graph matches the walk to 8.
+	engine::script::SourceCache cache = *store.Resource<engine::script::SourceCache>();
+	cache.Set(engine::core::Name("WalkGraph.luau"), R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+local G = require(PlayerModule:FindFirstChild('AnimationGraph'))
+return G.Output({
+	G.StateMachine({
+		Initial = 'Idle',
+		States = {
+			Idle = G.Clip('Idle', { Looped = true }),
+			Move = G.Clip('Walk', { Looped = true, SpeedParameter = 'Speed', ReferenceSpeed = 6 }),
+		},
+		Transitions = {
+			{ From = '*', To = 'Move', When = { Parameter = 'Speed', Above = 0.5 }, Duration = 0.1 },
+			{ From = '*', To = 'Idle', When = { Parameter = 'Speed', Below = 0.5 }, Duration = 0.1 },
+		},
+	}),
+})
+)");
+	store.SetResource(cache);
+	const Entity module = engine::script::MakeModule(store, "WalkGraph.luau", "WalkGraph");
+	REQUIRE(module != engine::ecs::NULL_ENTITY);
+	REQUIRE(store.SetParent(module, walk.Storage));
+
+	// The authority's VM. It shares this store only so its writes need no
+	// transport: they are made in one call with minting allowed for that call,
+	// which is how one snapshot delivers them (client.replica.arrival carries
+	// the same writes over a real connection).
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
+	const auto authority = engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
+	REQUIRE(authority != nullptr);
+	walk.Begin();
+
+	Entity stride = engine::ecs::NULL_ENTITY;
+	constexpr int SWAP = 40;
+	constexpr int TICKS = 160;
+	int footsteps = 0;
+	int staleEvents = 0;
+	for (int tick = 1; tick <= TICKS; ++tick) {
+		if (tick == SWAP) {
+			// Walk becomes a new Animation (the Run buffer, with its
+			// footsteps, under a fresh unparented Animation) and the graph
+			// becomes the module, on the authority only. The client calls
+			// nothing.
+			store.SetAdoptOnly(false);
+			const bool swapped = authority->Run(R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+local Animate = require(PlayerModule:FindFirstChild('CharacterController'):FindFirstChild('Animate'))
+local clips = require(PlayerModule:FindFirstChild('Animations')).Get()
+local stride = Instance.new('Animation')
+stride.Name = 'Stride'
+stride.RigId = 'R6'
+stride.AnimationBuffer = clips.Run.AnimationBuffer
+Animate.SetClip('Walk', stride)
+Animate.SetGraph(game:GetService('ReplicatedStorage'):FindFirstChild('WalkGraph'))
+)");
+			store.SetAdoptOnly(true);
+			INFO(authority->LastError());
+			REQUIRE(swapped);
+			const Entity published = store.FindFirstChild(walk.Storage, "AnimateGraph");
+			REQUIRE(published != engine::ecs::NULL_ENTITY);
+			stride = store.FindFirstChild(
+				store.FindFirstChild(store.FindFirstChild(published, "Clips"), "Walk"), "Stride"
+			);
+			REQUIRE(stride != engine::ecs::NULL_ENTITY);
+		}
+		for (const auto &event : walk.Tick(tick)) {
+			if (event.Kind != engine::scene::AnimationEventKind::MarkerReached) continue;
+			if (tick >= SWAP && event.Track == walk.LocalTrack(stride))
+				footsteps++;
+			else if (tick >= SWAP)
+				staleEvents++;
+		}
+		if (tick < SWAP) {
+			CHECK(walk.LocalTrack(walk.Walk) != engine::ecs::NULL_ENTITY);
+		} else if (tick >= SWAP + 2) {
+			// The old walk is gone and the swapped clip plays in its place.
+			CHECK(walk.LocalTrack(walk.Walk) == engine::ecs::NULL_ENTITY);
+			REQUIRE(walk.LocalTrack(stride) != engine::ecs::NULL_ENTITY);
+		}
+	}
+
+	// The module's graph drives the track: at 6 studs a second its reference
+	// speed plays the clip at rate 1, where the default graph would play 0.75.
+	const Entity mine = walk.LocalTrack(stride);
+	const auto &row = *store.Get<engine::scene::AnimationTrack>(mine);
+	CHECK(row.Speed == Approx(1.0f).margin(0.05f));
+	CHECK(row.Weight > 0.9f);
+
+	// Each footstep of the swapped clip fired once (the Run buffer's markers
+	// are at a quarter and three quarters of 0.7 s), and nothing else fired
+	// after it.
+	const float cycles = static_cast<float>(row.LoopCount) + row.TimePosition / 0.7f;
+	CAPTURE(cycles);
+	CHECK(cycles > 1.5f);
+	CHECK(footsteps == walk.Crossings(mine, {0.175f, 0.525f}));
+	CHECK(staleEvents == 0);
 }

@@ -9,6 +9,7 @@
 #include <engine/imagegraph/Document.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -166,8 +167,9 @@ namespace engine::imagegraph {
 				pixel[channel] = detail::Lerp(low.Colour[channel], high.Colour[channel], t);
 			return pixel;
 		}
-		// Premultiplied gaussian; edges clamp. Sigma is radius / 3 and taps reach ceil(radius).
-		void BlurInto(const Buffer &input, double radius, Buffer &output) {
+		// Premultiplied gaussian; edges clamp, or wrap when `seamless`. Sigma is radius / 3
+		// and taps reach ceil(radius).
+		void BlurInto(const Buffer &input, double radius, bool seamless, Buffer &output) {
 			const auto reach = static_cast<int64_t>(std::ceil(radius));
 			if (reach == 0) {
 				output.Data = input.Data;
@@ -196,9 +198,12 @@ namespace engine::imagegraph {
 					for (uint32_t x = 0; x < width; ++x) {
 						std::array<double, 4> sum{};
 						for (int64_t offset = -reach; offset <= reach; ++offset) {
-							const int64_t sx = horizontal ? std::clamp<int64_t>(x + offset, 0, width - 1) : x;
-							const int64_t sy =
-								horizontal ? y : std::clamp<int64_t>(y + offset, 0, height - 1);
+							const auto edge = [&](int64_t at, int64_t size) {
+								return seamless ? ((at % size) + size) % size
+												: std::clamp<int64_t>(at, 0, size - 1);
+							};
+							const int64_t sx = horizontal ? edge(int64_t(x) + offset, width) : x;
+							const int64_t sy = horizontal ? y : edge(int64_t(y) + offset, height);
 							const float *source = &from[(size_t(sy) * width + size_t(sx)) * 4];
 							const double weight = weights[size_t(offset + reach)];
 							for (size_t channel = 0; channel < 4; ++channel)
@@ -222,16 +227,15 @@ namespace engine::imagegraph {
 					detail::Put(output, x, y, pixel);
 				}
 		}
-		bool MeshInto(
-			const MeshAttribute &node, const MeshResolver &meshes, Buffer &output, Diagnostic &diagnostic
-		) {
+		bool
+		MeshInto(const Operation &node, const MeshResolver &meshes, Buffer &output, Diagnostic &diagnostic) {
 			if (!meshes) return EvaluationFailure(diagnostic, {}, "mesh resolver is unavailable");
 			MeshAttributeData data;
 			std::string failure;
-			if (!meshes(node, data, failure))
+			if (!meshes(MeshRequestFor(node), data, failure))
 				return EvaluationFailure(diagnostic, {}, failure.empty() ? "mesh is unavailable" : failure);
 			std::vector<float> rgba;
-			if (!RasteriseMeshAttribute(node, data, rgba, diagnostic)) return false;
+			if (!RasteriseMesh(node, data, rgba, diagnostic)) return false;
 			for (size_t index = 0; index < rgba.size(); ++index)
 				detail::Store(output, index, rgba[index] * 255.0);
 			return true;
@@ -247,7 +251,7 @@ namespace engine::imagegraph {
 				[&](const auto &value) {
 					using T = std::decay_t<decltype(value)>;
 					if constexpr (std::is_same_v<T, Blur>) {
-						BlurInto(*input, value.Radius, output);
+						BlurInto(*input, value.Radius, value.Seamless, output);
 						return;
 					}
 					double cosine = 1, sine = 0;
@@ -299,31 +303,35 @@ namespace engine::imagegraph {
 								);
 							} else if constexpr (std::is_same_v<T, Noise>) {
 								const auto [u, v] = Position(output, input, x, y);
-								pixel = Grey(detail::NoiseAt(value, u * value.Scale, v * value.Scale));
+								pixel = Grey(detail::NoiseAt(value, u, v));
 							} else if constexpr (std::is_same_v<T, Voronoi>) {
 								const auto [u, v] = Position(output, input, x, y);
-								const auto cells = detail::Cells(
-									u * value.Scale,
-									v * value.Scale,
+								const int64_t period =
+									value.Seamless ? detail::SeamlessCells(value.Scale) : 0;
+								const double cells = value.Seamless ? double(period) : value.Scale;
+								const auto distances = detail::Cells(
+									u * cells,
+									v * cells,
 									value.Randomness,
 									value.Seed,
-									value.Feature == VoronoiFeature::Edge
+									value.Feature == VoronoiFeature::Edge,
+									period
 								);
 								switch (value.Feature) {
 								case VoronoiFeature::F1:
-									pixel = Grey(cells.F1);
+									pixel = Grey(distances.F1);
 									break;
 								case VoronoiFeature::F2:
-									pixel = Grey(cells.F2);
+									pixel = Grey(distances.F2);
 									break;
 								case VoronoiFeature::F2MinusF1:
-									pixel = Grey(cells.F2 - cells.F1);
+									pixel = Grey(distances.F2 - distances.F1);
 									break;
 								case VoronoiFeature::Edge:
-									pixel = Grey(cells.Edge);
+									pixel = Grey(distances.Edge);
 									break;
 								case VoronoiFeature::Cell:
-									pixel = Grey(cells.Cell);
+									pixel = Grey(distances.Cell);
 									break;
 								}
 							} else if constexpr (std::is_same_v<T, Gradient>) {
@@ -380,7 +388,11 @@ namespace engine::imagegraph {
 										pixel[channel] = 255.0 - pixel[channel];
 							} else if constexpr (std::is_same_v<T, NormalMap>) {
 								const auto height = [&](int64_t sx, int64_t sy) {
-									return Factor(detail::At(*input, sx, sy, true), value.Height);
+									return Factor(
+										value.Seamless ? detail::AtWrapped(*input, sx, sy)
+													   : detail::At(*input, sx, sy, true),
+										value.Height
+									);
 								};
 								const double dx = (height(int64_t(x) + 1, y) - height(int64_t(x) - 1, y)) *
 												  0.5 * value.Strength;
@@ -396,6 +408,16 @@ namespace engine::imagegraph {
 								pixel[3] = 255.0;
 							} else if constexpr (std::is_same_v<T, Warp>) {
 								const Pixel vector = detail::At(*inputs[1], x, y);
+								if (value.Seamless) {
+									pixel = detail::SampleWrapped(
+										*input,
+										x + 0.5 + (Unit255(vector[0]) * 2 - 1) * value.Strength,
+										y + 0.5 + (Unit255(vector[1]) * 2 - 1) * value.Strength,
+										value.Filter
+									);
+									detail::Put(output, x, y, pixel);
+									continue;
+								}
 								const double sx = std::clamp(
 									x + 0.5 + (Unit255(vector[0]) * 2 - 1) * value.Strength,
 									0.5,
@@ -589,8 +611,8 @@ namespace engine::imagegraph {
 						core::Metrics::Count("imagegraph.allocated_pixel_bytes", extent.Bytes);
 					}
 					const auto &value = document->Nodes[index].Value;
-					if (const auto *mesh = std::get_if<MeshAttribute>(&value)) {
-						if (!MeshInto(*mesh, resolvers.Meshes, *buffer, kernelFailure)) {
+					if (MeshReference(value) != nullptr) {
+						if (!MeshInto(value, resolvers.Meshes, *buffer, kernelFailure)) {
 							return ang::NodeResult::Failure(kernelFailure.Message);
 						}
 					} else {
@@ -664,6 +686,235 @@ namespace engine::imagegraph {
 			return EvaluationFailure(diagnostic, activeNode, error.what());
 		}
 	}
+	struct Stepper::State {
+		// Resolved document, with a private output added when the target is a node.
+		Document Graph;
+		Plan Compiled;
+		ExecutionPlan Execution;
+		// Every cone node's image once done, indexed by document node.
+		std::vector<std::optional<Buffer>> Results;
+		std::vector<StepNode> Nodes;
+		// Document node index of each entry of Nodes.
+		std::vector<size_t> Indices;
+		size_t Next = 0;
+		size_t Output = 0;
+		bool Node = false;
+		Resolvers Meshes;
+	};
+
+	bool Stepper::Begin(
+		const Document &authored,
+		std::string_view target,
+		bool node,
+		const Resolvers &resolvers,
+		Diagnostic &diagnostic,
+		std::span<const InputOverride> inputs
+	) {
+		ENGINE_PROFILE("imagegraph stepped begin");
+		Run.reset();
+		auto state = std::make_shared<State>();
+		state->Node = node;
+		state->Meshes = resolvers;
+		if (!ResolveInputs(authored, inputs, state->Graph, diagnostic)) return false;
+		Document &document = state->Graph;
+		std::string output(target);
+		if (node) {
+			const bool exists =
+				std::any_of(document.Nodes.begin(), document.Nodes.end(), [&](const Node &item) {
+					return item.Id == target;
+				});
+			if (!exists) return EvaluationFailure(diagnostic, target, "node does not exist");
+			// A private output keeps one evaluation path for nodes and outputs.
+			output = "step.node";
+			while (std::any_of(document.Outputs.begin(), document.Outputs.end(), [&](const Output &item) {
+				return item.Name == output;
+			}))
+				output += "_";
+			if (document.Outputs.size() >= Limits::MaximumOutputs) document.Outputs.pop_back();
+			document.Outputs.push_back({output, std::string(target)});
+		}
+		if (!Compile(document, state->Compiled, diagnostic)) return false;
+		const Plan &plan = state->Compiled;
+		if (output.empty()) {
+			if (document.Outputs.size() != 1)
+				return EvaluationFailure(diagnostic, {}, "select one named output explicitly");
+			output = document.Outputs.front().Name;
+		}
+		const auto selected =
+			std::find_if(document.Outputs.begin(), document.Outputs.end(), [&](const Output &item) {
+				return item.Name == output;
+			});
+		if (selected == document.Outputs.end())
+			return EvaluationFailure(diagnostic, {}, "selected output does not exist");
+		state->Output = static_cast<size_t>(selected - document.Outputs.begin());
+		const size_t targetIndex = plan.Outputs[state->Output];
+		std::vector<uint8_t> needed(document.Nodes.size());
+		needed[targetIndex] = 1;
+		for (auto index = plan.Order.rbegin(); index != plan.Order.rend(); ++index)
+			if (needed[*index])
+				for (size_t input : plan.Inputs[*index])
+					needed[input] = 1;
+		if (!Preflight(document, plan, needed, targetIndex, diagnostic)) return false;
+		const bool wide = document.Storage == Precision::Wide;
+		state->Results.resize(document.Nodes.size());
+		std::vector<SourceExtent> extents;
+		size_t retained = 0;
+		try {
+			for (size_t index : plan.Order) {
+				if (!needed[index]) continue;
+				const auto &item = document.Nodes[index];
+				const auto *source = std::get_if<Source>(&item.Value);
+				if (!source) continue;
+				if (!resolvers.Sources)
+					return EvaluationFailure(diagnostic, item.Id, "source resolver is unavailable");
+				Image image;
+				std::string failure;
+				if (!resolvers.Sources(*source, image, failure))
+					return EvaluationFailure(
+						diagnostic, item.Id, failure.empty() ? "source is unavailable" : failure
+					);
+				if (!image.IsValid() || image.Format != OutputFormat::RGBA8)
+					return EvaluationFailure(
+						diagnostic, item.Id, "source dimensions and RGBA8 bytes are inconsistent"
+					);
+				retained += image.Pixels.size() * 2;
+				if (retained > Limits::MaximumRetainedBytes)
+					return EvaluationFailure(
+						diagnostic, item.Id, "stepped images exceed the retained budget"
+					);
+				extents.push_back({item.Id, image.Width, image.Height});
+				Buffer buffer{image.Width, image.Height, wide, {}};
+				buffer.Data.resize(image.Pixels.size());
+				for (size_t offset = 0; offset < image.Pixels.size(); ++offset)
+					buffer.Data[offset] =
+						static_cast<uint16_t>(std::to_integer<uint8_t>(image.Pixels[offset]) * 257);
+				state->Results[index] = std::move(buffer);
+			}
+			if (!Prepare(document, plan, output, extents, state->Execution, diagnostic)) return false;
+			for (const size_t index : state->Execution.Order) {
+				const auto &extent = state->Execution.Extents[index];
+				if (!state->Results[index]) {
+					retained += size_t(extent.Width) * extent.Height * 4 * sizeof(uint16_t);
+					if (retained > Limits::MaximumRetainedBytes)
+						return EvaluationFailure(
+							diagnostic, document.Nodes[index].Id, "stepped images exceed the retained budget"
+						);
+				}
+				const auto &item = document.Nodes[index];
+				const bool decoded = state->Results[index].has_value();
+				state->Nodes.push_back(
+					{item.Id,
+					 std::string(Kind(item.Value)),
+					 decoded,
+					 0,
+					 decoded ? state->Results[index]->Width : extent.Width,
+					 decoded ? state->Results[index]->Height : extent.Height}
+				);
+				state->Indices.push_back(index);
+			}
+		} catch (const std::exception &error) {
+			return EvaluationFailure(diagnostic, {}, error.what());
+		}
+		// Decoded sources count as done; stepping starts at the first kernel node.
+		while (state->Next < state->Nodes.size() && state->Nodes[state->Next].Done)
+			++state->Next;
+		Run = std::move(state);
+		diagnostic = {};
+		return true;
+	}
+
+	bool Stepper::Step(size_t count, Diagnostic &diagnostic) {
+		if (!Run) return EvaluationFailure(diagnostic, {}, "begin a stepped evaluation first");
+		State &state = *Run;
+		const Document &document = state.Graph;
+		const bool wide = document.Storage == Precision::Wide;
+		for (size_t ran = 0; ran < count && state.Next < state.Nodes.size(); ++ran) {
+			const size_t index = state.Indices[state.Next];
+			StepNode &entry = state.Nodes[state.Next];
+			const auto &value = document.Nodes[index].Value;
+			const auto &extent = state.Execution.Extents[index];
+			const auto started = std::chrono::steady_clock::now();
+			try {
+				Buffer buffer{extent.Width, extent.Height, wide, {}};
+				buffer.Data.resize(size_t(extent.Width) * extent.Height * 4);
+				if (MeshReference(value) != nullptr) {
+					if (!MeshInto(value, state.Meshes.Meshes, buffer, diagnostic)) {
+						diagnostic.Node = entry.Id;
+						return false;
+					}
+				} else {
+					std::array<const Buffer *, Limits::MaximumInputs> inputs{};
+					for (size_t slot = 0; slot < state.Compiled.Inputs[index].size(); ++slot) {
+						const auto &input = state.Results[state.Compiled.Inputs[index][slot]];
+						if (!input) return EvaluationFailure(diagnostic, entry.Id, "input image is missing");
+						inputs[slot] = &*input;
+					}
+					Compose(value, inputs, buffer);
+				}
+				state.Results[index] = std::move(buffer);
+			} catch (const std::exception &error) {
+				return EvaluationFailure(diagnostic, entry.Id, error.what());
+			}
+			entry.Done = true;
+			entry.Milliseconds =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+			// Sources decoded at Begin are skipped.
+			do
+				++state.Next;
+			while (state.Next < state.Nodes.size() && state.Nodes[state.Next].Done);
+		}
+		diagnostic = {};
+		return true;
+	}
+
+	bool Stepper::Finished() const noexcept {
+		return Run && Run->Next >= Run->Nodes.size();
+	}
+	size_t Stepper::Done() const noexcept {
+		if (!Run) return 0;
+		return static_cast<size_t>(std::count_if(
+			Run->Nodes.begin(), Run->Nodes.end(), [](const StepNode &node) { return node.Done; }
+		));
+	}
+	size_t Stepper::Total() const noexcept {
+		return Run ? Run->Nodes.size() : 0;
+	}
+	std::span<const StepNode> Stepper::Nodes() const noexcept {
+		return Run ? std::span<const StepNode>(Run->Nodes) : std::span<const StepNode>{};
+	}
+	bool Stepper::NodeImage(std::string_view id, Image &out, Diagnostic &diagnostic) const {
+		if (!Run) return EvaluationFailure(diagnostic, id, "begin a stepped evaluation first");
+		for (size_t position = 0; position < Run->Nodes.size(); ++position) {
+			if (Run->Nodes[position].Id != id) continue;
+			const auto &result = Run->Results[Run->Indices[position]];
+			if (!result) return EvaluationFailure(diagnostic, id, "node has not run yet");
+			out = Publish(*result, OutputFormat::RGBA8, OutputSpace::SRGB);
+			diagnostic = {};
+			return true;
+		}
+		return EvaluationFailure(diagnostic, id, "node is not in this evaluation");
+	}
+	bool Stepper::Result(Image &out, Diagnostic &diagnostic) const {
+		if (!Finished()) return EvaluationFailure(diagnostic, {}, "the evaluation has not finished");
+		const auto &selection = Run->Graph.Outputs[Run->Output];
+		const auto &result = Run->Results[Run->Compiled.Outputs[Run->Output]];
+		out = Run->Node ? Publish(*result, OutputFormat::RGBA8, OutputSpace::SRGB)
+						: Publish(*result, selection.Format, selection.Space);
+		diagnostic = {};
+		return true;
+	}
+	bool EvaluateNode(
+		const Document &document,
+		std::string_view node,
+		const Resolvers &resolvers,
+		Image &out,
+		Diagnostic &diagnostic
+	) {
+		Stepper stepper;
+		return stepper.Begin(document, node, true, resolvers, diagnostic) && stepper.Finish(diagnostic) &&
+			   stepper.Result(out, diagnostic);
+	}
+
 	bool EvaluateTyped(
 		const Document &document,
 		const Plan &plan,

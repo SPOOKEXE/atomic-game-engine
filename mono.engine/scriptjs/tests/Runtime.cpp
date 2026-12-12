@@ -37,18 +37,42 @@ namespace {
 	}
 }
 
-TEST_CASE("the javascript adapter opens a runtime on its own", "[scriptjs]") {
-	RegisterClasses();
-	Store store("scriptjs_test");
+TEST_CASE(
+	"the javascript adapter opens a runtime on its own and builds into the world it was handed", "[scriptjs]"
+) {
+	// The javascript adapter opens a runtime on its own.
+	{
+		RegisterClasses();
+		Store store("scriptjs_test");
 
-	const auto runtime = MakeJavaScriptRuntime(store);
-	REQUIRE(runtime != nullptr);
-	CHECK(runtime->Which() == Language::JavaScript);
-	CHECK(runtime->CanDiscardForWorldSwap());
-	CHECK(runtime->Heartbeat(1.0f / 60.0f));
-	CHECK(runtime->CanDiscardForWorldSwap());
-	CHECK(runtime->Run("if (1 + 1 !== 2) throw new Error('arithmetic');"));
-	CHECK_FALSE(runtime->CanDiscardForWorldSwap());
+		const auto runtime = MakeJavaScriptRuntime(store);
+		REQUIRE(runtime != nullptr);
+		CHECK(runtime->Which() == Language::JavaScript);
+		CHECK(runtime->CanDiscardForWorldSwap());
+		CHECK(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(runtime->CanDiscardForWorldSwap());
+		CHECK(runtime->Run("if (1 + 1 !== 2) throw new Error('arithmetic');"));
+		CHECK_FALSE(runtime->CanDiscardForWorldSwap());
+	}
+
+	// The javascript adapter builds into the world it was handed.
+	{
+		RegisterClasses();
+		Store store("scriptjs_test");
+
+		const auto runtime = MakeJavaScriptRuntime(store);
+		REQUIRE(runtime->Run("Instance.new('Part').Name = 'FromJavaScript';"));
+
+		// Found by walking the world, so the part is this adapter's own write.
+		engine::ecs::Entity part = engine::ecs::NULL_ENTITY;
+		store.Each<const engine::scene::Transform, const engine::scene::Bounds>(
+			[&](engine::ecs::Entity entity, const engine::scene::Transform &, const engine::scene::Bounds &) {
+				part = entity;
+			}
+		);
+		REQUIRE(part != engine::ecs::NULL_ENTITY);
+		CHECK(store.InstanceNameOf(part).Text() == "FromJavaScript");
+	}
 }
 
 TEST_CASE("the javascript adapter exposes charged-byte live accounting", "[scriptjs][memory]") {
@@ -65,14 +89,6 @@ TEST_CASE("the javascript adapter exposes charged-byte live accounting", "[scrip
 	const auto before = snapshot.LiveBytes;
 	runtime->BeginMemoryWindow();
 	CHECK(runtime->MemorySnapshot().LiveBytes == before);
-}
-
-TEST_CASE("the javascript adapter builds into the world it was handed", "[scriptjs]") {
-	RegisterClasses();
-	Store store("scriptjs_test");
-
-	const auto runtime = MakeJavaScriptRuntime(store);
-	REQUIRE(runtime->Run("Instance.new('Part').Name = 'FromJavaScript';"));
 }
 
 TEST_CASE("javascript component getters cannot invalidate a pending write", "[scriptjs][ecs]") {

@@ -78,7 +78,7 @@ namespace studio {
 		}
 		// A hidden dock tab makes Begin return false. Keep every preview evaluation,
 		// graph build, texture lookup, and GPU refresh below this gate.
-		if (!ImGui::Begin("Render Pipeline", &ShowRenderPipeline, ImGuiWindowFlags_MenuBar)) {
+		if (!BeginPanel("Render Pipeline", &ShowRenderPipeline, ImGuiWindowFlags_MenuBar)) {
 			ImGui::End();
 			return;
 		}
@@ -203,7 +203,10 @@ namespace studio {
 			const bool previewSourceReady = renderedSlot != RenderPipelineRenderedSlots.end() &&
 											installedPipeline != PipelineSelected.end() &&
 											installedPipeline->second == RenderPipelineInstalledName;
-			const size_t previewSlot = previewSourceReady ? renderedSlot->second : 0;
+			// The rendered panel even while the installed name catches up, so a
+			// lookup never jumps to another panel's previews for a frame.
+			const size_t previewSlot =
+				renderedSlot != RenderPipelineRenderedSlots.end() ? renderedSlot->second : 0;
 			if (SaveRenderPipelineGraph(
 					RenderPipelineGraph, RenderPipelineBasis, previewDocument, previewError
 				) &&
@@ -304,8 +307,9 @@ namespace studio {
 			RenderPipelinePreviewTextures = std::move(textures);
 			const ImVec2 canvasSize = ImGui::GetContentRegionAvail();
 			RenderPipelineCanvas->SetViewport({canvasSize.x, canvasSize.y});
+			// A loaded graph opens readable; the Fit menu item fits it whole.
 			if (RenderPipelineFrameWanted) {
-				RenderPipelineCanvas->Frame();
+				RenderPipelineCanvas->Frame(engine::angview::READABLE_ZOOM);
 				RenderPipelineFrameWanted = false;
 			}
 			engine::ui::NodeGraphCanvas(

@@ -95,41 +95,42 @@ namespace {
 }
 
 TEST_CASE(
-	"unconfigured procedural authority survives snapshots but is not an authored document",
+	"authority codec preserves authored bytes, rejects malformed payloads and keeps an unconfigured "
+	"authority out of documents",
 	"[procedural][host]"
 ) {
-	script::RegisterProceduralComponents();
-	ecs::Store source("unconfigured-authority");
-	source.SetResource(script::ProceduralAuthority{});
-	const auto &type = ecs::Components::Describe(ecs::Components::Assigned<script::ProceduralAuthority>());
-	auto partial = script::ProceduralAuthority{};
-	partial.Owner = "demo";
-	core::ByteWriter malformed;
-	CHECK_THROWS_AS(type.Write(malformed, &partial, 1), std::length_error);
-	procedural::Diagnostic diagnostic;
-	std::vector<uint8_t> portable;
-	CHECK_FALSE(script::EncodeProceduralAuthority(source, portable, diagnostic));
+	{
+		// An unconfigured authority survives a snapshot but is not an authored
+		// document.
+		script::RegisterProceduralComponents();
+		ecs::Store source("unconfigured-authority");
+		source.SetResource(script::ProceduralAuthority{});
+		const auto &type =
+			ecs::Components::Describe(ecs::Components::Assigned<script::ProceduralAuthority>());
+		auto partial = script::ProceduralAuthority{};
+		partial.Owner = "demo";
+		core::ByteWriter malformed;
+		CHECK_THROWS_AS(type.Write(malformed, &partial, 1), std::length_error);
+		procedural::Diagnostic diagnostic;
+		std::vector<uint8_t> portable;
+		CHECK_FALSE(script::EncodeProceduralAuthority(source, portable, diagnostic));
 
-	core::ByteWriter snapshot;
-	REQUIRE(source.Save(snapshot));
-	core::ByteReader reader(snapshot.Bytes());
-	ecs::Store restored("restored-unconfigured-authority");
-	REQUIRE(restored.Load(reader));
-	const auto *authority = restored.Resource<script::ProceduralAuthority>();
-	REQUIRE(authority);
-	CHECK(authority->Owner.empty());
-	CHECK(authority->RecipeBytes.empty());
-	CHECK(authority->Sources.empty());
-	CHECK(authority->Splines.empty());
-	CHECK(authority->Overrides.empty());
-	CHECK(authority->Regions.empty());
-	CHECK(authority->Incarnation == 0);
-	CHECK_FALSE(script::EncodeProceduralAuthority(restored, portable, diagnostic));
-}
-
-TEST_CASE(
-	"registered authority codec preserves authored bytes and rejects malformed payloads", "[procedural][host]"
-) {
+		core::ByteWriter snapshot;
+		REQUIRE(source.Save(snapshot));
+		core::ByteReader reader(snapshot.Bytes());
+		ecs::Store restored("restored-unconfigured-authority");
+		REQUIRE(restored.Load(reader));
+		const auto *authority = restored.Resource<script::ProceduralAuthority>();
+		REQUIRE(authority);
+		CHECK(authority->Owner.empty());
+		CHECK(authority->RecipeBytes.empty());
+		CHECK(authority->Sources.empty());
+		CHECK(authority->Splines.empty());
+		CHECK(authority->Overrides.empty());
+		CHECK(authority->Regions.empty());
+		CHECK(authority->Incarnation == 0);
+		CHECK_FALSE(script::EncodeProceduralAuthority(restored, portable, diagnostic));
+	}
 	ProceduralFixture fixture;
 	const auto *authority = fixture.Store.Resource<script::ProceduralAuthority>();
 	REQUIRE(authority);
@@ -332,7 +333,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"procedural malformed authority import and unsupported contexts preserve accepted state",
+	"procedural malformed imports, source limits, invalid names and unsupported contexts preserve "
+	"accepted state",
 	"[procedural][host]"
 ) {
 	ProceduralFixture fixture;
@@ -355,6 +357,26 @@ TEST_CASE(
 	CHECK(jobs.LastDiagnostic().Field == "request.context");
 	ecs::Store foreign("foreign");
 	CHECK(jobs.Submit(foreign, SCOPES[0], parallel::JobContext::Serial) == 0);
+	auto invalid = script::ProceduralSource{procedural::SourceKind::Village, std::string(129, 'x'), {}, ""};
+	CHECK_FALSE(script::SetProceduralSource(fixture.Store, invalid, fixture.Diagnostic));
+	CHECK(RegionKey(fixture.Store, SCOPES[0]) == key);
+	std::vector<script::ProceduralSource> excessive(script::ProceduralHostLimits::MaximumSources + 1);
+	CHECK_FALSE(
+		script::ConfigureProceduralWorld(
+			fixture.Store,
+			"demo",
+			procedural::ForestVillageDefaults("forest-village", 42),
+			SCOPES,
+			excessive,
+			fixture.Diagnostic
+		)
+	);
+	CHECK(RegionKey(fixture.Store, SCOPES[0]) == key);
+	procedural::CompiledRecipe compiled;
+	procedural::RegionRequest request;
+	CHECK_FALSE(
+		script::CaptureProceduralRegion(fixture.Store, {500, 500, 16}, compiled, request, fixture.Diagnostic)
+	);
 	fixture.Store.SetAdoptOnly(true);
 	CHECK(jobs.Submit(fixture.Store, SCOPES[0], parallel::JobContext::Serial) == 0);
 	CHECK_FALSE(
@@ -452,33 +474,6 @@ TEST_CASE(
 	CHECK(fixture.Store.Resource<script::ProceduralPublished>()->Regions.size() == 1);
 	CHECK_FALSE(other.PublishBatch(fixture.Store, std::array{ticket, ticket}, fixture.Store.Time().Tick));
 	CHECK(fixture.Store.Resource<script::ProceduralPublished>()->Regions.size() == 1);
-}
-
-TEST_CASE(
-	"procedural source limits and invalid names refuse before changing authority", "[procedural][host]"
-) {
-	ProceduralFixture fixture;
-	const auto original = RegionKey(fixture.Store, SCOPES[0]);
-	auto invalid = script::ProceduralSource{procedural::SourceKind::Village, std::string(129, 'x'), {}, ""};
-	CHECK_FALSE(script::SetProceduralSource(fixture.Store, invalid, fixture.Diagnostic));
-	CHECK(RegionKey(fixture.Store, SCOPES[0]) == original);
-	std::vector<script::ProceduralSource> excessive(script::ProceduralHostLimits::MaximumSources + 1);
-	CHECK_FALSE(
-		script::ConfigureProceduralWorld(
-			fixture.Store,
-			"demo",
-			procedural::ForestVillageDefaults("forest-village", 42),
-			SCOPES,
-			excessive,
-			fixture.Diagnostic
-		)
-	);
-	CHECK(RegionKey(fixture.Store, SCOPES[0]) == original);
-	procedural::CompiledRecipe compiled;
-	procedural::RegionRequest request;
-	CHECK_FALSE(
-		script::CaptureProceduralRegion(fixture.Store, {500, 500, 16}, compiled, request, fixture.Diagnostic)
-	);
 }
 
 TEST_CASE(

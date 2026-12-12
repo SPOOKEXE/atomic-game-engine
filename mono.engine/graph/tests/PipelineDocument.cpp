@@ -101,147 +101,174 @@ namespace {
 
 // --- the default frame --------------------------------------------------------
 
-TEST_CASE("the default document builds the engine frame", "[graph]") {
+TEST_CASE("the default document builds the engine frame and survives text", "[graph]") {
 	RenderGraph graph;
 	Name offender;
 	REQUIRE(Build(DefaultPbrDocument(), graph, offender) == PipelineDocumentStatus::Ok);
 
-	CompiledGraph fromDocument;
-	REQUIRE(graph.Compile(fromDocument, offender) == GraphStatus::Ok);
+	CompiledGraph compiled;
+	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
 
-	CHECK(graph.Find(fromDocument.Shared.front())->Name == Name("world"));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("mesh-residency")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("shadow")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("skybox-compute")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("clouds-compute")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("weather-residency")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("weather-field")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("weather-summary")));
-	CHECK(ContainsKind(graph, fromDocument.Shared, Name("weather-shadow-map")));
-	CHECK(ContainsKind(graph, fromDocument.PerView, Name("weather-integrate")));
-	CHECK(ContainsKind(graph, fromDocument.PerView, Name("weather-history")));
-	CHECK(ContainsKind(graph, fromDocument.PerView, Name("weather-reconstruct")));
-	for (const NodeId id : fromDocument.Shared)
+	CHECK(graph.Find(compiled.Shared.front())->Name == Name("world"));
+	CHECK(HasKindsInOrder(
+		graph,
+		compiled.Shared,
+		{Name("world"),
+		 Name("mesh-residency"),
+		 Name("shadow"),
+		 Name("skybox-compute"),
+		 Name("clouds-compute")}
+	));
+	CHECK(HasKindsInOrder(
+		graph,
+		compiled.PerView,
+		{Name("camera"),
+		 Name("last-frame"),
+		 Name("entities"),
+		 Name("cull-frustum"),
+		 Name("order-draw"),
+		 Name("delta-upload"),
+		 Name("select-lod"),
+		 Name("surface-capture"),
+		 Name("gbuffer"),
+		 Name("depth-linearise"),
+		 Name("ssao"),
+		 Name("deferred-lighting"),
+		 Name("sky"),
+		 Name("fog"),
+		 Name("mirror-overlay"),
+		 Name("transparent"),
+		 Name("shader-lenses"),
+		 Name("bloom"),
+		 Name("tonemap")}
+	));
+	CHECK(HasKindsInOrder(
+		graph, compiled.Final, {Name("present"), Name("interface"), Name("overlay"), Name("output-image")}
+	));
+	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-residency")));
+	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-field")));
+	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-summary")));
+	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-shadow-map")));
+	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-integrate")));
+	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-history")));
+	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-reconstruct")));
+	for (const NodeId id : compiled.Shared)
 		CHECK(graph.Find(id)->Scope != NodeScope::View);
-	for (const NodeId id : fromDocument.PerView)
+	for (const NodeId id : compiled.PerView)
 		CHECK(graph.Find(id)->Scope == NodeScope::View);
-	for (const NodeId id : fromDocument.Final)
+	for (const NodeId id : compiled.Final)
 		CHECK(graph.Find(id)->Scope == NodeScope::Frame);
-	CHECK(graph.Find(fromDocument.PerView.front())->Name == Name("camera"));
-	CHECK(graph.Find(fromDocument.PerView.back())->Name == Name("tonemap"));
-	CHECK(graph.Find(fromDocument.Final.back())->Name == Name("output-image"));
-}
+	CHECK(graph.Find(compiled.PerView.front())->Name == Name("camera"));
+	CHECK(graph.Find(compiled.PerView.back())->Name == Name("tonemap"));
+	CHECK(graph.Find(compiled.Final.back())->Name == Name("output-image"));
 
-TEST_CASE("the default document round trips through text", "[graph]") {
+	bool emissive = false;
+	bool occlusion = false;
+	bool composedImage = false;
+	bool skyHistory = false;
+	bool cloudsHistory = false;
+	for (uint32_t value = 1; value <= graph.ResourceCount(); value++) {
+		const auto *resource = graph.FindResourceDesc(engine::graph::ResourceId{value});
+		REQUIRE(resource != nullptr);
+		emissive = emissive || (resource->Name == Name("emissive") &&
+								resource->Format == engine::graph::ResourceFormat::RGBA16F);
+		occlusion =
+			occlusion || (resource->Name == Name("occlusion") &&
+						  resource->Format == engine::graph::ResourceFormat::R8 && resource->Divisor == 2);
+		composedImage = composedImage || (resource->Name == Name("composed-image") && !resource->External);
+		skyHistory = skyHistory || (resource->Name == Name("environment-sky") &&
+									resource->Lifetime == engine::graph::ResourceLifetime::History &&
+									resource->Width == 1024 && resource->Height == 512);
+		cloudsHistory = cloudsHistory || (resource->Name == Name("environment-clouds") &&
+										  resource->Lifetime == engine::graph::ResourceLifetime::History &&
+										  resource->Width == 1024 && resource->Height == 512);
+	}
+	CHECK(emissive);
+	CHECK(occlusion);
+	CHECK(composedImage);
+	CHECK(skyHistory);
+	CHECK(cloudsHistory);
+
 	const PipelineDocument document = DefaultPbrDocument();
-
 	PipelineDocument reloaded;
-	Name offender;
 	REQUIRE(Read(Write(document), reloaded, offender) == PipelineDocumentStatus::Ok);
-
 	REQUIRE(reloaded.Count() == document.Count());
 	CHECK(Write(reloaded) == Write(document));
-
-	// And the reloaded one still builds a frame that compiles.
-	RenderGraph graph;
-	CHECK(Build(reloaded, graph, offender) == PipelineDocumentStatus::Ok);
-}
-
-TEST_CASE("the data capture document keeps SSAO as an independent R8 source", "[graph][data-capture]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-
-	const engine::graph::Node *ambient = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("data-capture-ambient-occlusion")) ambient = node;
-	}
-	REQUIRE(ambient != nullptr);
-	CHECK(ambient->Kind == Name("capture"));
-	CHECK(ambient->Scope == NodeScope::Frame);
-	REQUIRE(ambient->Reads.size() == 1);
-	CHECK(ambient->ReadPorts == std::vector<Name>{Name("source")});
-	const auto *occlusion = graph.FindResourceDesc(ambient->Reads.front());
-	REQUIRE(occlusion != nullptr);
-	CHECK(occlusion->Name == Name("occlusion"));
-	CHECK(occlusion->Format == engine::graph::ResourceFormat::R8);
-	CHECK(occlusion->Divisor == 2);
-}
-
-TEST_CASE("the HDR capture reads the completed transparent scene", "[graph][data-capture]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("data-capture")) capture = node;
-	}
-	REQUIRE(capture != nullptr);
-	const auto *source = graph.FindResourceDesc(capture->Reads.front());
-	REQUIRE(source != nullptr);
-	CHECK(source->Name == Name("display"));
-	CHECK(source->Format == engine::graph::ResourceFormat::RGBA16F);
+	RenderGraph roundTripped;
+	CHECK(Build(reloaded, roundTripped, offender) == PipelineDocumentStatus::Ok);
 }
 
 TEST_CASE(
-	"the data capture document retains directional response for shadow visibility", "[graph][data-capture]"
+	"the data capture document exposes each capture source at its own format", "[graph][data-capture]"
 ) {
+	using engine::graph::ResourceFormat;
 	RenderGraph graph;
 	Name offender;
 	REQUIRE(
 		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
 	);
-	const engine::graph::Node *lighting = nullptr;
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("deferred-lighting")) lighting = node;
-		if (node && node->Name == Name("data-capture-directional-response")) capture = node;
-	}
-	REQUIRE(lighting != nullptr);
-	const std::vector<Name> expectedWritePorts{
-		Name("colour"),
-		Name("lighting-baseline"),
-		Name("directional-response"),
-		Name("local-light-response-0"),
-		Name("local-light-shadow-visibility-0"),
-		Name("local-light-response-1"),
-		Name("local-light-shadow-visibility-1"),
-		Name("local-light-response-2"),
-		Name("local-light-shadow-visibility-2"),
-		Name("local-light-response-3"),
-		Name("local-light-shadow-visibility-3")
+	const auto named = [&](const char *name) -> const engine::graph::Node * {
+		for (uint32_t index = 1; index <= graph.Count(); ++index) {
+			const auto *node = graph.Find(NodeId{index});
+			if (node && node->Name == Name(name)) return node;
+		}
+		return nullptr;
 	};
-	CHECK(lighting->WritePorts == expectedWritePorts);
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Kind == Name("capture"));
-	CHECK(capture->ReadPorts == std::vector<Name>{Name("source")});
-	REQUIRE(capture->Reads.size() == 1);
-	const auto *response = graph.FindResourceDesc(capture->Reads.front());
-	REQUIRE(response != nullptr);
-	CHECK(response->Name == Name("directional-response"));
-	CHECK(response->Format == engine::graph::ResourceFormat::RGBA32F);
-}
+	// A capture node of kind `capture` reading one `source`, checked against the
+	// resource it should read.
+	const auto source = [&](const char *capture, const char *resource, ResourceFormat format) {
+		INFO(capture);
+		const engine::graph::Node *node = named(capture);
+		REQUIRE(node != nullptr);
+		CHECK(node->Kind == Name("capture"));
+		CHECK(node->Scope == NodeScope::Frame);
+		REQUIRE(!node->Reads.empty());
+		CHECK(node->ReadPorts.front() == Name("source"));
+		const auto *read = graph.FindResourceDesc(node->Reads.front());
+		REQUIRE(read != nullptr);
+		CHECK(read->Name == Name(resource));
+		CHECK(read->Format == format);
+		return read;
+	};
 
-TEST_CASE("the data capture document exposes a GPU packed RGBA32F target", "[graph][data-capture]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
+	// SSAO stays an independent half-resolution R8 source.
+	CHECK(source("data-capture-ambient-occlusion", "occlusion", ResourceFormat::R8)->Divisor == 2);
+	CHECK(named("data-capture-ambient-occlusion")->Reads.size() == 1);
+	// The HDR capture reads the completed transparent scene.
+	source("data-capture", "display", ResourceFormat::RGBA16F);
+	source("data-capture-mesh-uv", "mesh-uv", ResourceFormat::RG16F);
+	source("data-capture-first-surface-validity", "first-surface-validity", ResourceFormat::R8);
+
+	// Directional response is written beside the colour by deferred lighting.
+	const engine::graph::Node *lighting = named("deferred-lighting");
+	REQUIRE(lighting != nullptr);
+	CHECK(
+		lighting->WritePorts == std::vector<Name>{
+									Name("colour"),
+									Name("lighting-baseline"),
+									Name("directional-response"),
+									Name("local-light-response-0"),
+									Name("local-light-shadow-visibility-0"),
+									Name("local-light-response-1"),
+									Name("local-light-shadow-visibility-1"),
+									Name("local-light-response-2"),
+									Name("local-light-shadow-visibility-2"),
+									Name("local-light-response-3"),
+									Name("local-light-shadow-visibility-3")
+								}
 	);
-	const engine::graph::Node *pack = nullptr;
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("data-capture-pack-channels")) pack = node;
-		if (node && node->Name == Name("data-capture-packed-gpu")) capture = node;
-	}
+	source("data-capture-directional-response", "directional-response", ResourceFormat::RGBA32F);
+
+	// Camera reprojection is its own node, apart from optical flow.
+	const engine::graph::Node *motion = named("camera-motion");
+	REQUIRE(motion != nullptr);
+	CHECK(motion->Kind == Name("camera-motion"));
+	CHECK(motion->ReadPorts == std::vector<Name>{Name("depth")});
+	CHECK(motion->WritePorts == std::vector<Name>{Name("velocity")});
+	source("data-capture-motion-vectors", "camera-motion-vectors", ResourceFormat::RG16F);
+
+	// Channels pack on the GPU into one RGBA32F target.
+	const engine::graph::Node *pack = named("data-capture-pack-channels");
 	REQUIRE(pack != nullptr);
 	CHECK(pack->Kind == Name("pack-channels"));
 	CHECK(pack->ReadPorts == std::vector<Name>{Name("r"), Name("g"), Name("b"), Name("a")});
@@ -253,116 +280,26 @@ TEST_CASE("the data capture document exposes a GPU packed RGBA32F target", "[gra
 	const auto *packed = graph.FindResourceDesc(pack->Writes.front());
 	REQUIRE(packed != nullptr);
 	CHECK(packed->Name == Name("packed-gpu"));
-	CHECK(packed->Format == engine::graph::ResourceFormat::RGBA32F);
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Reads == std::vector{pack->Writes.front()});
-}
+	CHECK(packed->Format == ResourceFormat::RGBA32F);
+	REQUIRE(named("data-capture-packed-gpu") != nullptr);
+	CHECK(named("data-capture-packed-gpu")->Reads == std::vector{pack->Writes.front()});
 
-TEST_CASE(
-	"the data capture document names camera reprojection separately from optical flow",
-	"[graph][data-capture]"
-) {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-	const engine::graph::Node *motion = nullptr;
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("camera-motion")) motion = node;
-		if (node && node->Name == Name("data-capture-motion-vectors")) capture = node;
-	}
-	REQUIRE(motion != nullptr);
-	CHECK(motion->Kind == Name("camera-motion"));
-	CHECK(motion->ReadPorts == std::vector<Name>{Name("depth")});
-	CHECK(motion->WritePorts == std::vector<Name>{Name("velocity")});
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Kind == Name("capture"));
-	CHECK(capture->ReadPorts == std::vector<Name>{Name("source")});
-	const auto *vectors = graph.FindResourceDesc(capture->Reads.front());
-	REQUIRE(vectors != nullptr);
-	CHECK(vectors->Name == Name("camera-motion-vectors"));
-	CHECK(vectors->Format == engine::graph::ResourceFormat::RG16F);
-}
-
-TEST_CASE(
-	"the data capture document reads exact visible mesh UVs as compact half floats", "[graph][data-capture]"
-) {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("data-capture-mesh-uv")) capture = node;
-	}
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Kind == Name("capture"));
-	CHECK(capture->ReadPorts == std::vector<Name>{Name("source")});
-	const auto *uv = graph.FindResourceDesc(capture->Reads.front());
-	REQUIRE(uv != nullptr);
-	CHECK(uv->Name == Name("mesh-uv"));
-	CHECK(uv->Format == engine::graph::ResourceFormat::RG16F);
-}
-
-TEST_CASE("the data capture document records visible opaque or masked coverage", "[graph][data-capture]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("data-capture-first-surface-validity")) capture = node;
-	}
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Kind == Name("capture"));
-	CHECK(capture->Scope == NodeScope::Frame);
-	CHECK(capture->ReadPorts == std::vector<Name>{Name("source")});
-	const auto *validity = graph.FindResourceDesc(capture->Reads.front());
-	REQUIRE(validity != nullptr);
-	CHECK(validity->Name == Name("first-surface-validity"));
-	CHECK(validity->Format == engine::graph::ResourceFormat::R8);
-}
-
-TEST_CASE("the data capture document peels one aligned second surface", "[graph][data-capture]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(
-		Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) == PipelineDocumentStatus::Ok
-	);
-
-	const engine::graph::Node *peel = nullptr;
-	const engine::graph::Node *capture = nullptr;
-	for (uint32_t index = 1; index <= graph.Count(); ++index) {
-		const auto *node = graph.Find(NodeId{index});
-		if (node && node->Name == Name("depth-peel")) peel = node;
-		if (node && node->Name == Name("data-capture-second-surface")) capture = node;
-	}
+	// One aligned second surface is peeled, read with its depth.
+	const engine::graph::Node *peel = named("depth-peel");
 	REQUIRE(peel != nullptr);
 	CHECK(peel->Kind == Name("depth-peel"));
 	CHECK(peel->ReadPorts == std::vector<Name>{Name("first-depth"), Name("entities"), Name("instances")});
 	CHECK(peel->WritePorts == std::vector<Name>{Name("z"), Name("depth"), Name("validity")});
-	REQUIRE(capture != nullptr);
-	CHECK(capture->Kind == Name("capture"));
-	CHECK(capture->Scope == NodeScope::Frame);
-	CHECK(capture->ReadPorts == std::vector<Name>{Name("source"), Name("depth")});
-	const auto *validity = graph.FindResourceDesc(capture->Reads[0]);
-	const auto *depth = graph.FindResourceDesc(capture->Reads[1]);
-	REQUIRE(validity != nullptr);
+	source("data-capture-second-surface", "second-surface-validity", ResourceFormat::R8);
+	const engine::graph::Node *second = named("data-capture-second-surface");
+	CHECK(second->ReadPorts == std::vector<Name>{Name("source"), Name("depth")});
+	const auto *depth = graph.FindResourceDesc(second->Reads[1]);
 	REQUIRE(depth != nullptr);
-	CHECK(validity->Name == Name("second-surface-validity"));
-	CHECK(validity->Format == engine::graph::ResourceFormat::R8);
 	CHECK(depth->Name == Name("second-surface-depth"));
-	CHECK(depth->Format == engine::graph::ResourceFormat::R32F);
+	CHECK(depth->Format == ResourceFormat::R32F);
 }
 
-TEST_CASE("older documents upgrade resources to the current contract", "[graph][document]") {
+TEST_CASE("older documents and sets upgrade resources to the current contract", "[graph][document]") {
 	PipelineDocument document;
 	Name offender;
 	REQUIRE(
@@ -381,6 +318,22 @@ TEST_CASE("older documents upgrade resources to the current contract", "[graph][
 		PipelineDocumentStatus::Ok
 	);
 	CHECK(document.Edits()[0].Lifetime == engine::graph::ResourceLifetime::External);
+
+	PipelineSet set;
+	REQUIRE(
+		Read(
+			"renderpipelines 1\npipeline \"main\"\nresource \"colour\" colour RGBA8 0 0 1\n", set, offender
+		) == PipelineDocumentStatus::Ok
+	);
+	const PipelineDocument *main = set.Find(Name("main"));
+	REQUIRE(main != nullptr);
+	REQUIRE(main->Count() == 1);
+	CHECK_FALSE(main->Edits()[0].External);
+	CHECK(
+		Write(set) ==
+		"renderpipelines 3\npipeline \"main\"\nresource \"colour\" colour RGBA8 0 0 1 no auto 1 1 1 0 1 "
+		"auto auto 0 transient \"\" 0\n"
+	);
 }
 
 TEST_CASE("resource and canvas contracts survive text and runtime build", "[graph][document]") {
@@ -434,90 +387,6 @@ TEST_CASE("resource and canvas contracts survive text and runtime build", "[grap
 	CHECK(built->External);
 	CHECK(built->Owner == Name("world.main"));
 	CHECK(built->HistoryGeneration == 7);
-}
-
-TEST_CASE("the default PBR document carries material emission and ambient occlusion", "[graph]") {
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(Build(DefaultPbrDocument(), graph, offender) == PipelineDocumentStatus::Ok);
-
-	CompiledGraph compiled;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	CHECK(HasKindsInOrder(
-		graph,
-		compiled.Shared,
-		{Name("world"),
-		 Name("mesh-residency"),
-		 Name("shadow"),
-		 Name("skybox-compute"),
-		 Name("clouds-compute")}
-	));
-	CHECK(HasKindsInOrder(
-		graph,
-		compiled.PerView,
-		{Name("camera"),
-		 Name("last-frame"),
-		 Name("entities"),
-		 Name("cull-frustum"),
-		 Name("order-draw"),
-		 Name("delta-upload"),
-		 Name("select-lod"),
-		 Name("surface-capture"),
-		 Name("gbuffer"),
-		 Name("depth-linearise"),
-		 Name("ssao"),
-		 Name("deferred-lighting"),
-		 Name("sky"),
-		 Name("fog"),
-		 Name("portal-overlay"),
-		 Name("mirror-overlay"),
-		 Name("transparent"),
-		 Name("shader-lenses"),
-		 Name("bloom"),
-		 Name("tonemap")}
-	));
-	CHECK(HasKindsInOrder(
-		graph, compiled.Final, {Name("present"), Name("interface"), Name("overlay"), Name("output-image")}
-	));
-	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-residency")));
-	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-field")));
-	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-summary")));
-	CHECK(ContainsKind(graph, compiled.Shared, Name("weather-shadow-map")));
-	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-integrate")));
-	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-history")));
-	CHECK(ContainsKind(graph, compiled.PerView, Name("weather-reconstruct")));
-
-	bool emissive = false;
-	bool occlusion = false;
-	bool composedImage = false;
-	bool skyHistory = false;
-	bool cloudsHistory = false;
-	for (uint32_t value = 1; value <= graph.ResourceCount(); value++) {
-		const auto *resource = graph.FindResourceDesc(engine::graph::ResourceId{value});
-		REQUIRE(resource != nullptr);
-		emissive = emissive || (resource->Name == Name("emissive") &&
-								resource->Format == engine::graph::ResourceFormat::RGBA16F);
-		occlusion =
-			occlusion || (resource->Name == Name("occlusion") &&
-						  resource->Format == engine::graph::ResourceFormat::R8 && resource->Divisor == 2);
-		composedImage = composedImage || (resource->Name == Name("composed-image") && !resource->External);
-		skyHistory = skyHistory || (resource->Name == Name("environment-sky") &&
-									resource->Lifetime == engine::graph::ResourceLifetime::History &&
-									resource->Width == 1024 && resource->Height == 512);
-		cloudsHistory = cloudsHistory || (resource->Name == Name("environment-clouds") &&
-										  resource->Lifetime == engine::graph::ResourceLifetime::History &&
-										  resource->Width == 1024 && resource->Height == 512);
-	}
-	CHECK(emissive);
-	CHECK(occlusion);
-	CHECK(composedImage);
-	CHECK(skyHistory);
-	CHECK(cloudsHistory);
-
-	PipelineDocument reloaded;
-	REQUIRE(Read(Write(DefaultPbrDocument()), reloaded, offender) == PipelineDocumentStatus::Ok);
-	RenderGraph roundTripped;
-	CHECK(Build(reloaded, roundTripped, offender) == PipelineDocumentStatus::Ok);
 }
 
 TEST_CASE("optional default graph nodes can be disabled without breaking their consumers", "[graph]") {
@@ -601,7 +470,7 @@ TEST_CASE("the fog stage can be removed by routing the next compositor to its in
 		}
 		if (skippingFog) continue;
 		Edit edit = source;
-		if (currentNode == Name("portal-overlay") && edit.Kind == EditKind::Reads &&
+		if (currentNode == Name("mirror-overlay") && edit.Kind == EditKind::Reads &&
 			edit.Target == Name("volume-lit")) {
 			edit.Target = Name("sky-lit");
 		}
@@ -620,33 +489,21 @@ TEST_CASE("the fog stage can be removed by routing the next compositor to its in
 
 // --- recording ----------------------------------------------------------------
 
-TEST_CASE("undo drops the last edit", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(NodeEdit("opaque"));
-
-	REQUIRE(document.Count() == 2);
-	REQUIRE(document.Undo());
-	CHECK(document.Count() == 1);
-
+TEST_CASE("recording checks nothing, undo drops the last edit and sockets survive text", "[graph]") {
 	CHECK_FALSE(PipelineDocument{}.Undo());
-}
 
-TEST_CASE("recording validates nothing", "[graph]") {
-	// An editor lets somebody declare a read and then rename the resource, so
-	// being wrong is `Build`'s business rather than `Record`'s.
-	PipelineDocument document;
-	document.Record(Touch(EditKind::Reads, "never.declared"));
-	CHECK(document.Count() == 1);
-}
-
-TEST_CASE("resource bindings retain their named node sockets", "[graph]") {
 	PipelineDocument document;
 	document.Record(Resource("colour"));
 	document.Record(NodeEdit("opaque"));
 	Edit write = Touch(EditKind::Writes, "colour");
 	write.Key = Name("colour");
 	document.Record(write);
+	// An editor lets somebody declare a read and then rename the resource, so
+	// being wrong is `Build`'s business rather than `Record`'s.
+	document.Record(Touch(EditKind::Reads, "never.declared"));
+	REQUIRE(document.Count() == 4);
+	REQUIRE(document.Undo());
+	CHECK(document.Count() == 3);
 
 	PipelineDocument reloaded;
 	Name offender;
@@ -699,122 +556,96 @@ TEST_CASE("document replay preserves edit failures and defers schedule validatio
 	}
 }
 
-TEST_CASE("a read naming an undeclared resource is refused", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(NodeEdit("opaque"));
-	document.Record(Touch(EditKind::Writes, "colour"));
-	document.Record(Touch(EditKind::Reads, "shadow"));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::UnknownName);
-	CHECK(offender == Name("shadow"));
+TEST_CASE("a broken document is refused at build with the offender named", "[graph][document]") {
+	struct Broken {
+		const char *Why;
+		std::vector<Edit> Edits;
+		PipelineDocumentStatus Status;
+		const char *Offender;
+	};
+	const std::vector<Broken> cases{
+		{"a read naming an undeclared resource",
+		 {Resource("colour"),
+		  NodeEdit("opaque"),
+		  Touch(EditKind::Writes, "colour"),
+		  Touch(EditKind::Reads, "shadow")},
+		 PipelineDocumentStatus::UnknownName,
+		 "shadow"},
+		{"a read before any node",
+		 {Resource("colour"), Touch(EditKind::Reads, "colour")},
+		 PipelineDocumentStatus::UnknownName,
+		 nullptr},
+		{"enabling an undeclared node",
+		 {Enable("opaque", false)},
+		 PipelineDocumentStatus::UnknownName,
+		 "opaque"},
+		{"a duplicate resource name",
+		 {Resource("colour"), Resource("colour", ResourceKind::Depth)},
+		 PipelineDocumentStatus::Refused,
+		 "colour"},
+		// A broken save file says so on load: this one reads a resource nothing
+		// wrote, which a caller would otherwise find at the first frame.
+		{"a graph that will not compile",
+		 {Resource("colour"),
+		  Resource("shadow", ResourceKind::Depth),
+		  NodeEdit("opaque"),
+		  Touch(EditKind::Reads, "shadow"),
+		  Touch(EditKind::Writes, "colour")},
+		 PipelineDocumentStatus::Invalid,
+		 nullptr},
+		{"a node that writes nothing",
+		 {Resource("colour"), NodeEdit("ghost")},
+		 PipelineDocumentStatus::Invalid,
+		 nullptr},
+		// A `set` that configures nothing is a document built wrong rather than
+		// a line to skip, the same reading `reads` takes.
+		{"a parameter with no node before it",
+		 {Parameter("mask", "1")},
+		 PipelineDocumentStatus::UnknownName,
+		 nullptr},
+	};
+	for (const Broken &broken : cases) {
+		INFO(broken.Why);
+		PipelineDocument document;
+		for (const Edit &edit : broken.Edits)
+			document.Record(edit);
+		RenderGraph graph;
+		Name offender;
+		CHECK(Build(document, graph, offender) == broken.Status);
+		if (broken.Offender != nullptr) CHECK(offender == Name(broken.Offender));
+	}
 }
 
-TEST_CASE("a read before any node is refused", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(Touch(EditKind::Reads, "colour"));
-
-	RenderGraph graph;
+TEST_CASE("a disabled node survives a save and leaves the compile", "[graph][interface]") {
 	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::UnknownName);
-}
+	RenderGraph originalGraph;
+	REQUIRE(Build(DefaultPbrDocument(), originalGraph, offender) == PipelineDocumentStatus::Ok);
+	CompiledGraph original;
+	REQUIRE(originalGraph.Compile(original, offender) == GraphStatus::Ok);
 
-TEST_CASE("enabling a node the document has not declared is refused", "[graph]") {
-	PipelineDocument document;
-	document.Record(Enable("opaque", false));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::UnknownName);
-	CHECK(offender == Name("opaque"));
-}
-
-TEST_CASE("a duplicate resource name is refused", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(Resource("colour", ResourceKind::Depth));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::Refused);
-	CHECK(offender == Name("colour"));
-}
-
-TEST_CASE("a document whose graph will not compile is refused at load", "[graph]") {
-	// **A broken save file says so on load.** This one reads a resource nothing
-	// wrote, which `RenderGraph::Compile` calls `ReadsBeforeWrite` - and a
-	// caller that got `Ok` here would find out at the first frame instead.
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(Resource("shadow", ResourceKind::Depth));
-	document.Record(NodeEdit("opaque"));
-	document.Record(Touch(EditKind::Reads, "shadow"));
-	document.Record(Touch(EditKind::Writes, "colour"));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::Invalid);
-}
-
-TEST_CASE("a node that writes nothing is refused at load", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(NodeEdit("ghost"));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::Invalid);
-}
-
-TEST_CASE("an enable edit survives the round trip and the build", "[graph]") {
 	// The reason `SetEnabled` is an operation rather than a field: a pass
 	// somebody switched off has to survive a save.
 	PipelineDocument document = DefaultPbrDocument();
 	document.Record(Enable("surface-capture", false));
-
 	PipelineDocument reloaded;
-	Name offender;
 	REQUIRE(Read(Write(document), reloaded, offender) == PipelineDocumentStatus::Ok);
-
 	RenderGraph graph;
 	REQUIRE(Build(reloaded, graph, offender) == PipelineDocumentStatus::Ok);
-
 	CompiledGraph compiled;
 	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	RenderGraph originalGraph;
-	REQUIRE(Build(DefaultPbrDocument(), originalGraph, offender) == PipelineDocumentStatus::Ok);
-	CompiledGraph original;
-	REQUIRE(originalGraph.Compile(original, offender) == GraphStatus::Ok);
-
-	// Out of the compile entirely, which is what disabling means here.
 	CHECK(compiled.PerView.size() + 1 == original.PerView.size());
 	CHECK_FALSE(ContainsKind(graph, compiled.PerView, Name("surface-capture")));
-}
 
-TEST_CASE("the game interface can be disabled without removing the frame output", "[graph][interface]") {
-	PipelineDocument document = DefaultPbrDocument();
-	document.Record(Enable("interface", false));
-
-	RenderGraph graph;
-	Name offender;
-	REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
-
-	CompiledGraph compiled;
-	REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-	RenderGraph originalGraph;
-	REQUIRE(Build(DefaultPbrDocument(), originalGraph, offender) == PipelineDocumentStatus::Ok);
-	CompiledGraph original;
-	REQUIRE(originalGraph.Compile(original, offender) == GraphStatus::Ok);
-	CHECK(compiled.Final.size() + 1 == original.Final.size());
-	CHECK(std::none_of(compiled.Final.begin(), compiled.Final.end(), [&](NodeId node) {
-		return graph.Find(node)->Kind == Name("interface");
-	}));
-	CHECK(std::any_of(compiled.Final.begin(), compiled.Final.end(), [&](NodeId node) {
-		return graph.Find(node)->Kind == Name("output-image");
-	}));
+	// The game interface goes without taking the frame output with it.
+	PipelineDocument noInterface = DefaultPbrDocument();
+	noInterface.Record(Enable("interface", false));
+	RenderGraph interfaceGraph;
+	REQUIRE(Build(noInterface, interfaceGraph, offender) == PipelineDocumentStatus::Ok);
+	CompiledGraph interfaceCompiled;
+	REQUIRE(interfaceGraph.Compile(interfaceCompiled, offender) == GraphStatus::Ok);
+	CHECK(interfaceCompiled.Final.size() + 1 == original.Final.size());
+	CHECK_FALSE(ContainsKind(interfaceGraph, interfaceCompiled.Final, Name("interface")));
+	CHECK(ContainsKind(interfaceGraph, interfaceCompiled.Final, Name("output-image")));
 }
 
 TEST_CASE("legacy optional flags are accepted and discarded", "[graph]") {
@@ -832,68 +663,41 @@ TEST_CASE("legacy optional flags are accepted and discarded", "[graph]") {
 
 // --- the text format ----------------------------------------------------------
 
-TEST_CASE("a name holding a newline cannot forge an edit", "[graph]") {
-	PipelineDocument document;
-	document.Record(Resource("colour\nnode \"stolen\" \"stolen\" yes no"));
-
-	PipelineDocument reloaded;
-	Name offender;
-	REQUIRE(Read(Write(document), reloaded, offender) == PipelineDocumentStatus::Ok);
-
-	REQUIRE(reloaded.Count() == 1);
-	CHECK(reloaded.Edits()[0].Name == Name("colour\nnode \"stolen\" \"stolen\" yes no"));
-}
-
-TEST_CASE("text with no header is refused", "[graph]") {
+TEST_CASE("document text refuses malformed lines and cannot be forged", "[graph][document]") {
 	PipelineDocument document;
 	Name offender;
 
-	CHECK(Read("", document, offender) == PipelineDocumentStatus::Malformed);
-	CHECK(Read("renderpipeline 4\n", document, offender) == PipelineDocumentStatus::Malformed);
-	CHECK(Read("node \"a\" \"a\" yes no\n", document, offender) == PipelineDocumentStatus::Malformed);
-}
+	const PipelineDocument empty;
+	CHECK(Write(empty) == "renderpipeline 3\n");
+	CHECK(Read(Write(empty), document, offender) == PipelineDocumentStatus::Ok);
+	CHECK(document.Count() == 0);
 
-TEST_CASE("a malformed edit is refused rather than defaulted", "[graph]") {
-	PipelineDocument document;
-	Name offender;
-
-	CHECK(Read("renderpipeline 1\nexplode\n", document, offender) == PipelineDocumentStatus::Malformed);
-	CHECK(
-		Read("renderpipeline 1\nresource \"a\" glitter 0 0\n", document, offender) ==
-		PipelineDocumentStatus::Malformed
-	);
-	CHECK(
-		Read("renderpipeline 1\nnode \"a\" \"a\" maybe no\n", document, offender) ==
-		PipelineDocumentStatus::Malformed
-	);
-	CHECK(
-		Read("renderpipeline 1\nresource \"a\" colour 0\n", document, offender) ==
-		PipelineDocumentStatus::Malformed
-	);
-}
-
-TEST_CASE("trailing text on a line is refused", "[graph]") {
-	PipelineDocument document;
-	Name offender;
-
+	for (const char *text :
+		 {"",
+		  "renderpipeline 4\n",
+		  "node \"a\" \"a\" yes no\n",
+		  "renderpipeline 1\nexplode\n",
+		  "renderpipeline 1\nresource \"a\" glitter 0 0\n",
+		  "renderpipeline 1\nnode \"a\" \"a\" maybe no\n",
+		  "renderpipeline 1\nresource \"a\" colour 0\n"}) {
+		INFO(text);
+		CHECK(Read(text, document, offender) == PipelineDocumentStatus::Malformed);
+	}
+	// Trailing text is refused, and the offender is the whole line.
 	CHECK(
 		Read("renderpipeline 1\nreads \"colour\" extra\n", document, offender) ==
 		PipelineDocumentStatus::Malformed
 	);
 	CHECK(offender == Name("reads \"colour\" extra"));
-}
 
-TEST_CASE("an empty document round trips to a header and nothing else", "[graph]") {
-	const PipelineDocument document;
-	CHECK(Write(document) == "renderpipeline 3\n");
-
+	// A name holding a newline is quoted, so it cannot forge a second edit.
+	PipelineDocument forged;
+	forged.Record(Resource("colour\nnode \"stolen\" \"stolen\" yes no"));
 	PipelineDocument reloaded;
-	Name offender;
-	CHECK(Read(Write(document), reloaded, offender) == PipelineDocumentStatus::Ok);
-	CHECK(reloaded.Count() == 0);
-}
+	REQUIRE(Read(Write(forged), reloaded, offender) == PipelineDocumentStatus::Ok);
+	REQUIRE(reloaded.Count() == 1);
+	CHECK(reloaded.Edits()[0].Name == Name("colour\nnode \"stolen\" \"stolen\" yes no"));
 
-TEST_CASE("every status and edit kind has a description", "[graph]") {
 	for (const PipelineDocumentStatus status :
 		 {PipelineDocumentStatus::Ok,
 		  PipelineDocumentStatus::UnknownName,
@@ -902,7 +706,6 @@ TEST_CASE("every status and edit kind has a description", "[graph]") {
 		  PipelineDocumentStatus::Invalid}) {
 		CHECK(std::string(Describe(status)) != "unknown");
 	}
-
 	for (const EditKind kind :
 		 {EditKind::AddResource,
 		  EditKind::AddNode,
@@ -921,75 +724,56 @@ TEST_CASE("every status and edit kind has a description", "[graph]") {
 
 // --- many trees in one editor -------------------------------------------------
 
-TEST_CASE("a set holds several named pipelines", "[graph]") {
+TEST_CASE("a set holds, replaces and removes named pipelines in name order", "[graph]") {
 	PipelineSet set;
+	CHECK_FALSE(set.Set(Name{}, DefaultPbrDocument()));
+	CHECK(set.Count() == 0);
+
+	// Saving over a pipeline is what "save" means: an existing name is replaced.
+	REQUIRE(set.Set(Name("main"), PipelineDocument{}));
 	REQUIRE(set.Set(Name("main"), DefaultPbrDocument()));
+	CHECK(set.Count() == 1);
+	CHECK(set.Find(Name("main"))->Count() > 0);
 
 	PipelineDocument cheap;
 	cheap.Record(Resource("colour"));
 	cheap.Record(NodeEdit("opaque"));
 	cheap.Record(Touch(EditKind::Writes, "colour"));
 	REQUIRE(set.Set(Name("reflection"), cheap));
-
-	CHECK(set.Count() == 2);
-	REQUIRE(set.Find(Name("main")) != nullptr);
+	set.Set(Name("alpha"), PipelineDocument{});
+	CHECK(set.Count() == 3);
 	CHECK(set.Find(Name("reflection"))->Count() == 3);
 	CHECK(set.Find(Name("absent")) == nullptr);
-}
 
-TEST_CASE("names come back sorted whatever order they went in", "[graph]") {
-	// **What makes a save byte-identical run to run**, and therefore diffable.
-	PipelineSet set;
-	set.Set(Name("zebra"), PipelineDocument{});
-	set.Set(Name("alpha"), PipelineDocument{});
-	set.Set(Name("middle"), PipelineDocument{});
-
-	REQUIRE(set.Count() == 3);
+	// Names come back sorted whatever order they went in, which is what makes
+	// a save byte-identical run to run.
+	REQUIRE(set.Names().size() == 3);
 	CHECK(set.Names()[0] == Name("alpha"));
-	CHECK(set.Names()[1] == Name("middle"));
-	CHECK(set.Names()[2] == Name("zebra"));
-
+	CHECK(set.Names()[1] == Name("main"));
+	CHECK(set.Names()[2] == Name("reflection"));
 	PipelineSet other;
-	other.Set(Name("middle"), PipelineDocument{});
-	other.Set(Name("zebra"), PipelineDocument{});
+	other.Set(Name("reflection"), cheap);
 	other.Set(Name("alpha"), PipelineDocument{});
+	other.Set(Name("main"), DefaultPbrDocument());
 	CHECK(Write(other) == Write(set));
-}
-
-TEST_CASE("setting an existing name replaces rather than refuses", "[graph]") {
-	// Saving over a pipeline is what "save" means.
-	PipelineSet set;
-	set.Set(Name("main"), PipelineDocument{});
-	REQUIRE(set.Find(Name("main"))->Count() == 0);
-
-	set.Set(Name("main"), DefaultPbrDocument());
-	CHECK(set.Count() == 1);
-	CHECK(set.Find(Name("main"))->Count() > 0);
-}
-
-TEST_CASE("an unnamed pipeline is refused", "[graph]") {
-	PipelineSet set;
-	CHECK_FALSE(set.Set(Name{}, DefaultPbrDocument()));
-	CHECK(set.Count() == 0);
-}
-
-TEST_CASE("removing takes the document with the name", "[graph]") {
-	PipelineSet set;
-	set.Set(Name("main"), DefaultPbrDocument());
-	set.Set(Name("debug"), PipelineDocument{});
 
 	REQUIRE(set.Remove(Name("main")));
-	CHECK(set.Count() == 1);
+	CHECK(set.Count() == 2);
 	CHECK(set.Find(Name("main")) == nullptr);
-	CHECK(set.Names()[0] == Name("debug"));
-
+	CHECK(set.Names()[0] == Name("alpha"));
 	CHECK_FALSE(set.Remove(Name("main")));
 }
 
-TEST_CASE("a set round trips through text", "[graph]") {
+TEST_CASE("set text round trips and refuses malformed or forged lines", "[graph][document]") {
+	Name offender;
+	const PipelineSet empty;
+	CHECK(Write(empty) == "renderpipelines 3\n");
+	PipelineSet emptied;
+	CHECK(Read(Write(empty), emptied, offender) == PipelineDocumentStatus::Ok);
+	CHECK(emptied.Count() == 0);
+
 	PipelineSet set;
 	set.Set(Name("main"), DefaultPbrDocument());
-
 	PipelineDocument cheap;
 	cheap.Record(Resource("colour"));
 	cheap.Record(NodeEdit("opaque", false));
@@ -997,125 +781,85 @@ TEST_CASE("a set round trips through text", "[graph]") {
 	set.Set(Name("reflection"), cheap);
 
 	PipelineSet reloaded;
-	Name offender;
 	REQUIRE(Read(Write(set), reloaded, offender) == PipelineDocumentStatus::Ok);
-
 	REQUIRE(reloaded.Count() == 2);
 	CHECK(Write(reloaded) == Write(set));
-
-	// The per-pipeline contents survived, including the field the version turns
-	// on.
+	// The per-pipeline contents survived, including the field the version turns on.
 	REQUIRE(reloaded.Find(Name("reflection")) != nullptr);
 	CHECK(reloaded.Find(Name("reflection"))->Edits()[1].Scope == NodeScope::Frame);
-
-	// And the main one still builds a frame that compiles.
 	RenderGraph graph;
 	CHECK(Build(*reloaded.Find(Name("main")), graph, offender) == PipelineDocumentStatus::Ok);
-}
 
-TEST_CASE("version one pipeline sets upgrade their resource lifetime", "[graph][document]") {
-	PipelineSet set;
-	Name offender;
-	REQUIRE(
-		Read(
-			"renderpipelines 1\npipeline \"main\"\nresource \"colour\" colour RGBA8 0 0 1\n", set, offender
-		) == PipelineDocumentStatus::Ok
-	);
-	const PipelineDocument *main = set.Find(Name("main"));
-	REQUIRE(main != nullptr);
-	REQUIRE(main->Count() == 1);
-	CHECK_FALSE(main->Edits()[0].External);
-	CHECK(
-		Write(set) ==
-		"renderpipelines 3\npipeline \"main\"\nresource \"colour\" colour RGBA8 0 0 1 no auto 1 1 1 0 1 "
-		"auto auto 0 transient \"\" 0\n"
-	);
-}
-
-TEST_CASE("an empty set round trips to a header and nothing else", "[graph]") {
-	const PipelineSet set;
-	CHECK(Write(set) == "renderpipelines 3\n");
-
-	PipelineSet reloaded;
-	Name offender;
-	CHECK(Read(Write(set), reloaded, offender) == PipelineDocumentStatus::Ok);
-	CHECK(reloaded.Count() == 0);
-}
-
-TEST_CASE("a set and a document do not read as each other", "[graph]") {
-	// **Different first words**, so a reader knows which shape it is holding
-	// from the first line rather than from whether a `pipeline` line turns up.
-	PipelineSet set;
+	// Different first words, so a reader knows which shape it holds from the
+	// first line.
 	PipelineDocument document;
-	Name offender;
-
-	CHECK(Read(Write(DefaultPbrDocument()), set, offender) == PipelineDocumentStatus::Malformed);
+	CHECK(Read(Write(DefaultPbrDocument()), reloaded, offender) == PipelineDocumentStatus::Malformed);
 	CHECK(Read(Write(PipelineSet{}), document, offender) == PipelineDocumentStatus::Malformed);
-}
 
-TEST_CASE("an edit before the first pipeline line is refused", "[graph]") {
-	PipelineSet set;
-	Name offender;
-
+	// A malformed line is named as the offender.
 	CHECK(
-		Read("renderpipelines 1\nresource \"colour\" colour 0 0\n", set, offender) ==
+		Read("renderpipelines 1\nresource \"colour\" colour 0 0\n", reloaded, offender) ==
 		PipelineDocumentStatus::Malformed
 	);
 	CHECK(offender == Name("resource \"colour\" colour 0 0"));
-}
-
-TEST_CASE("a malformed edit inside a named pipeline names the line", "[graph]") {
-	PipelineSet set;
-	Name offender;
-
 	CHECK(
-		Read("renderpipelines 1\npipeline \"main\"\nexplode\n", set, offender) ==
+		Read("renderpipelines 1\npipeline \"main\"\nexplode\n", reloaded, offender) ==
 		PipelineDocumentStatus::Malformed
 	);
 	CHECK(offender == Name("explode"));
+	CHECK(Read("renderpipelines 1\npipeline\n", reloaded, offender) == PipelineDocumentStatus::Malformed);
+	CHECK(
+		Read("renderpipelines 1\npipeline \"\"\n", reloaded, offender) == PipelineDocumentStatus::Malformed
+	);
+
+	// A pipeline name holding a newline cannot forge a second pipeline.
+	PipelineSet forged;
+	forged.Set(Name("main\npipeline \"stolen\""), DefaultPbrDocument());
+	PipelineSet forgedBack;
+	REQUIRE(Read(Write(forged), forgedBack, offender) == PipelineDocumentStatus::Ok);
+	CHECK(forgedBack.Count() == 1);
 }
 
-TEST_CASE("a pipeline line with no name is refused", "[graph]") {
-	PipelineSet set;
-	Name offender;
+TEST_CASE(
+	"node parameters, multi-line shaders included, survive a round trip byte for byte", "[graph][document]"
+) {
+	// **The difference between a kind and a node.** Two `raster` nodes are the
+	// same kind and run different shaders; a save file that lost parameters
+	// would lose everything about a pipeline except its shape. The quoting
+	// escapes newlines, so the shader somebody is editing travels in the node.
+	const std::string glsl = "#version 450\n"
+							 "layout(location = 0) in vec2 inUv;\n"
+							 "layout(location = 0) out vec4 outColour;\n"
+							 "void main() {\n"
+							 "\toutColour = vec4(inUv, 0.0, 1.0);\n"
+							 "}\n";
 
-	CHECK(Read("renderpipelines 1\npipeline\n", set, offender) == PipelineDocumentStatus::Malformed);
-	CHECK(Read("renderpipelines 1\npipeline \"\"\n", set, offender) == PipelineDocumentStatus::Malformed);
-}
-
-TEST_CASE("a pipeline name holding a newline cannot forge a second pipeline", "[graph]") {
-	PipelineSet set;
-	set.Set(Name("main\npipeline \"stolen\""), DefaultPbrDocument());
-
-	PipelineSet reloaded;
-	Name offender;
-	REQUIRE(Read(Write(set), reloaded, offender) == PipelineDocumentStatus::Ok);
-	CHECK(reloaded.Count() == 1);
-}
-
-TEST_CASE("a node's parameters survive a round trip", "[graph][document]") {
-	// **The difference between a kind and a node.** Two `filter-tag` nodes are
-	// the same kind and filter different tags; two `raster` nodes are the same
-	// kind and run different shaders. A save file that lost that would lose
-	// everything about a pipeline except its shape.
 	PipelineDocument document;
 	document.Record(Resource("colour"));
-
-	document.Record(NodeKindEdit("filter", "filter-tag"));
+	document.Record(NodeKindEdit("tint", "raster"));
 	document.Record(Parameter("mask", "0x0f"));
-	document.Record(Parameter("shader", "blur.frag"));
+	document.Record(Parameter("source", glsl));
 	document.Record(Touch(EditKind::Writes, "colour"));
 
 	const std::string text = Write(document);
 	INFO(text);
+	// One line per edit: a raw newline would make the next line of GLSL read as
+	// a document word.
+	CHECK(text.find("\n#version") == std::string::npos);
 
 	PipelineDocument read;
 	Name offender;
 	REQUIRE(Read(text, read, offender) == PipelineDocumentStatus::Ok);
-
-	// **Byte-identical, not merely equivalent.** A save file that reorders or
-	// respells what it read is a file that shows a diff every time it is opened.
+	// Byte-identical, not merely equivalent, or the file diffs every open.
 	CHECK(Write(read) == text);
+
+	RenderGraph graph;
+	REQUIRE(Build(read, graph, offender) == PipelineDocumentStatus::Ok);
+	const engine::graph::Node *node = graph.Find(engine::graph::NodeId{1});
+	REQUIRE(node != nullptr);
+	REQUIRE(node->Parameter(Name("source")) != nullptr);
+	CHECK(*node->Parameter(Name("source")) == glsl);
+	CHECK(node->Integer(Name("mask"), 0) == 15);
 }
 
 TEST_CASE("parameters land on the node above them", "[graph][document]") {
@@ -1175,60 +919,6 @@ TEST_CASE("a parameter reads as a number and falls back when it cannot", "[graph
 	CHECK(node.Parameter(Name("missing")) == nullptr);
 }
 
-TEST_CASE("a parameter with no node before it is refused", "[graph][document]") {
-	// A `set` that configures nothing is a document built wrong rather than a
-	// line to skip - the same reading `reads` takes.
-	PipelineDocument document;
-	document.Record(Parameter("mask", "1"));
-
-	RenderGraph graph;
-	Name offender;
-	CHECK(Build(document, graph, offender) == PipelineDocumentStatus::UnknownName);
-}
-
-TEST_CASE("a parameter can carry a multi-line shader", "[graph][document]") {
-	// **The quoting already escapes newlines**, which is what makes a pipeline
-	// document able to carry the shader as well as the shape of a frame. A
-	// shader somebody is editing has no baked form and will have a different one
-	// a keystroke later - keeping it in the node is what makes the save file the
-	// whole pipeline rather than a reference to files beside it.
-	const std::string glsl = "#version 450\n"
-							 "layout(location = 0) in vec2 inUv;\n"
-							 "layout(location = 0) out vec4 outColour;\n"
-							 "void main() {\n"
-							 "\toutColour = vec4(inUv, 0.0, 1.0);\n"
-							 "}\n";
-
-	PipelineDocument document;
-	document.Record(Resource("colour"));
-	document.Record(NodeKindEdit("tint", "raster"));
-	document.Record(Parameter("source", glsl));
-	document.Record(Touch(EditKind::Writes, "colour"));
-
-	const std::string text = Write(document);
-	INFO(text);
-
-	// One line per edit, whatever the shader looks like - a newline that reached
-	// the file raw would make the next line of GLSL read as a document word.
-	CHECK(text.find("\n#version") == std::string::npos);
-
-	PipelineDocument read;
-	Name offender;
-	REQUIRE(Read(text, read, offender) == PipelineDocumentStatus::Ok);
-	CHECK(Write(read) == text);
-
-	RenderGraph graph;
-	REQUIRE(Build(read, graph, offender) == PipelineDocumentStatus::Ok);
-
-	const engine::graph::Node *node = graph.Find(engine::graph::NodeId{1});
-	REQUIRE(node != nullptr);
-	REQUIRE(node->Parameter(Name("source")) != nullptr);
-
-	// Byte for byte, tabs and all: a shader that came back with its whitespace
-	// rearranged would compile and diff forever.
-	CHECK(*node->Parameter(Name("source")) == glsl);
-}
-
 TEST_CASE(
 	"world HDR composition keeps every spatial layer before lenses and encoding", "[graph][world-hdr]"
 ) {
@@ -1244,9 +934,9 @@ TEST_CASE(
 		spatial.push_back(graph.Find(id)->Kind);
 	}
 	const std::vector<Name> expectedTail{
-		Name("portal-overlay"),
 		Name("mirror-overlay"),
 		Name("transparent"),
+		Name("wormholes"),
 		Name("shader-lenses"),
 		Name("dof"),
 		Name("god-rays"),
@@ -1257,15 +947,14 @@ TEST_CASE(
 	CHECK(std::vector<Name>(spatial.end() - expectedTail.size(), spatial.end()) == expectedTail);
 	for (uint32_t value = 1; value <= graph.ResourceCount(); ++value) {
 		const auto *resource = graph.FindResourceDesc(engine::graph::ResourceId{value});
-		if (resource->Name == Name("mirror-views") || resource->Name == Name("portaled") ||
-			resource->Name == Name("mirrored") || resource->Name == Name("display") ||
+		if (resource->Name == Name("mirror-views") || resource->Name == Name("mirrored") ||
+			resource->Name == Name("display") || resource->Name == Name("wormholed") ||
 			resource->Name == Name("lens-b")) {
 			CHECK(resource->Format == engine::graph::ResourceFormat::RGBA16F);
 		}
 	}
 	CHECK(std::count(spatial.begin(), spatial.end(), Name("surface-capture")) == 1);
 	CHECK(std::count(spatial.begin(), spatial.end(), Name("mirror-capture")) == 0);
-	CHECK(std::count(spatial.begin(), spatial.end(), Name("portal-capture")) == 0);
 	for (const auto id : compiled.PerView) {
 		const auto *node = graph.Find(id);
 		if (node->Kind != Name("shader-lenses")) continue;
@@ -1273,7 +962,7 @@ TEST_CASE(
 		REQUIRE(node->Writes.size() == 2);
 		CHECK(node->ReadPorts == std::vector<Name>{Name("colour"), Name("depth")});
 		CHECK(node->WritePorts == std::vector<Name>{Name("colour"), Name("scratch")});
-		CHECK(graph.FindResourceDesc(node->Reads[0])->Name == Name("display"));
+		CHECK(graph.FindResourceDesc(node->Reads[0])->Name == Name("wormholed"));
 		CHECK(graph.FindResourceDesc(node->Reads[1])->Format == engine::graph::ResourceFormat::R32F);
 		CHECK(node->Writes[0] != node->Writes[1]);
 		CHECK(graph.FindResourceDesc(node->Writes[1])->Format == engine::graph::ResourceFormat::RGBA16F);
@@ -1286,163 +975,137 @@ TEST_CASE(
 TEST_CASE(
 	"portal body graph exports an opaque pair in the selected capture projection", "[graph][portal-body]"
 ) {
-	for (const bool apertures : {false, true})
-		for (const bool lenses : {false, true})
-			for (const bool overlay : {false, true})
-				for (const size_t layerCount : {size_t{0}, size_t{1}, size_t{2}})
-					for (const bool seam : {false, true}) {
-						const auto document = engine::graph::DefaultPortalBodyDocument(
-							seam, layerCount != 0, overlay, lenses, apertures, layerCount
-						);
-						RenderGraph graph;
-						Name offender;
-						REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
-						CompiledGraph compiled;
-						REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
-						REQUIRE_FALSE(compiled.PerView.empty());
-						const auto position = [&](const char *name) {
-							for (size_t index = 0; index < compiled.PerView.size(); ++index)
-								if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
-							return compiled.PerView.size();
-						};
-						if (apertures) {
-							const auto aperture = position("portal-overlay");
-							const auto depth = position("opaque-depth-export");
-							const auto body = position("body-compose");
-							REQUIRE(aperture < compiled.PerView.size());
-							REQUIRE(depth < compiled.PerView.size());
-							REQUIRE(body < compiled.PerView.size());
-							CHECK(aperture < depth);
-							CHECK(depth < body);
-							const auto *apertureNode = graph.Find(compiled.PerView[aperture]);
-							const auto *depthNode = graph.Find(compiled.PerView[depth]);
-							const auto *bodyNode = graph.Find(compiled.PerView[body]);
-							CHECK(apertureNode->Reads[1] == depthNode->Reads[0]);
-							REQUIRE(depthNode->Reads.size() == 2);
-							CHECK(depthNode->Reads[1] == apertureNode->Writes[0]);
-							CHECK(depthNode->ReadPorts[1] == Name("after-colour"));
-							CHECK(apertureNode->Writes[0] == bodyNode->Reads[1]);
-							CHECK(depthNode->Writes[0] == bodyNode->Reads[3]);
-							if (layerCount == 2) {
-								CHECK(body < position("transparent-1-compose"));
-								CHECK(position("transparent-1-compose") < position("transparent-0-compose"));
-							}
-							if (layerCount != 0) CHECK(body < position("transparent-0-compose"));
-							const auto physical = layerCount ? position("transparent-0-compose") : body;
-							if (overlay) CHECK(physical < position("spatial-overlay-compose"));
-							if (lenses)
-								CHECK(
-									(overlay ? position("spatial-overlay-compose") : physical) <
-									position("shader-lenses")
-								);
-						} else {
-							CHECK(position("portal-overlay") == compiled.PerView.size());
-						}
-
-						const auto finalKind = lenses	 ? "shader-lenses"
-											   : overlay ? "colour-compose"
-														 : "depth-compose";
-						CHECK(graph.Find(compiled.PerView.back())->Kind == Name(finalKind));
-						REQUIRE(compiled.Final.size() == 1);
-						const auto *exported = graph.Find(compiled.Final.front());
-						CHECK(exported->Kind == Name("capture"));
-						REQUIRE(exported->Reads.size() == 2);
-						CHECK(
-							graph.FindResourceDesc(exported->Reads[0])->Format ==
-							engine::graph::ResourceFormat::RGBA16F
-						);
-						CHECK(
-							graph.FindResourceDesc(exported->Reads[1])->Format ==
-							engine::graph::ResourceFormat::R32F
-						);
-						if (lenses) {
-							const auto *lens = graph.Find(compiled.PerView.back());
-							REQUIRE(lens->Reads.size() == 2);
-							CHECK(lens->Reads[1] == exported->Reads[1]);
-							REQUIRE(lens->Writes.size() == 2);
-							CHECK(lens->Writes[0] == exported->Reads[0]);
-							CHECK(lens->Writes[0] != lens->Writes[1]);
-						}
-						size_t pairedImages = 0;
-						for (const auto id : compiled.PerView) {
-							const auto *node = graph.Find(id);
-							if (node->Kind != Name("eye-image")) continue;
-							if (node->Parameter(Name("layer")) &&
-								*node->Parameter(Name("layer")) == "spatial-overlay") {
-								CHECK(node->Writes.size() == 1);
-								continue;
-							}
-							++pairedImages;
-							REQUIRE(node->Parameter(Name("scope")));
-							CHECK(*node->Parameter(Name("scope")) == "opaque-lighting");
-							REQUIRE(node->Parameter(Name("projection")));
-							CHECK(*node->Parameter(Name("projection")) == (seam ? "seam" : "eye"));
-							CHECK(node->Writes.size() == 2);
-						}
-						CHECK(pairedImages == 1 + layerCount);
-						PipelineDocument restored;
-						REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
-						CHECK(Write(restored) == Write(document));
+	for (const bool lenses : {false, true})
+		for (const bool overlay : {false, true})
+			for (const size_t layerCount : {size_t{0}, size_t{1}, size_t{2}})
+				for (const bool seam : {false, true}) {
+					const auto document = engine::graph::DefaultPortalBodyDocument(
+						seam, layerCount != 0, overlay, lenses, layerCount
+					);
+					RenderGraph graph;
+					Name offender;
+					REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);
+					CompiledGraph compiled;
+					REQUIRE(graph.Compile(compiled, offender) == GraphStatus::Ok);
+					REQUIRE_FALSE(compiled.PerView.empty());
+					const auto position = [&](const char *name) {
+						for (size_t index = 0; index < compiled.PerView.size(); ++index)
+							if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
+						return compiled.PerView.size();
+					};
+					const auto depth = position("opaque-depth-export");
+					const auto body = position("body-compose");
+					REQUIRE(depth < compiled.PerView.size());
+					REQUIRE(body < compiled.PerView.size());
+					CHECK(depth < body);
+					if (layerCount == 2) {
+						CHECK(body < position("transparent-1-compose"));
+						CHECK(position("transparent-1-compose") < position("transparent-0-compose"));
 					}
+					if (layerCount != 0) CHECK(body < position("transparent-0-compose"));
+					const auto physical = layerCount ? position("transparent-0-compose") : body;
+					if (overlay) CHECK(physical < position("spatial-overlay-compose"));
+					if (lenses)
+						CHECK(
+							(overlay ? position("spatial-overlay-compose") : physical) <
+							position("shader-lenses")
+						);
+
+					const auto finalKind = lenses	 ? "shader-lenses"
+										   : overlay ? "colour-compose"
+													 : "depth-compose";
+					CHECK(graph.Find(compiled.PerView.back())->Kind == Name(finalKind));
+					REQUIRE(compiled.Final.size() == 1);
+					const auto *exported = graph.Find(compiled.Final.front());
+					CHECK(exported->Kind == Name("capture"));
+					REQUIRE(exported->Reads.size() == 2);
+					CHECK(
+						graph.FindResourceDesc(exported->Reads[0])->Format ==
+						engine::graph::ResourceFormat::RGBA16F
+					);
+					CHECK(
+						graph.FindResourceDesc(exported->Reads[1])->Format ==
+						engine::graph::ResourceFormat::R32F
+					);
+					if (lenses) {
+						const auto *lens = graph.Find(compiled.PerView.back());
+						REQUIRE(lens->Reads.size() == 2);
+						CHECK(lens->Reads[1] == exported->Reads[1]);
+						REQUIRE(lens->Writes.size() == 2);
+						CHECK(lens->Writes[0] == exported->Reads[0]);
+						CHECK(lens->Writes[0] != lens->Writes[1]);
+					}
+					size_t pairedImages = 0;
+					for (const auto id : compiled.PerView) {
+						const auto *node = graph.Find(id);
+						if (node->Kind != Name("eye-image")) continue;
+						if (node->Parameter(Name("layer")) &&
+							*node->Parameter(Name("layer")) == "spatial-overlay") {
+							CHECK(node->Writes.size() == 1);
+							continue;
+						}
+						++pairedImages;
+						REQUIRE(node->Parameter(Name("scope")));
+						CHECK(*node->Parameter(Name("scope")) == "opaque-lighting");
+						REQUIRE(node->Parameter(Name("projection")));
+						CHECK(*node->Parameter(Name("projection")) == (seam ? "seam" : "eye"));
+						CHECK(node->Writes.size() == 2);
+					}
+					CHECK(pairedImages == 1 + layerCount);
+					PipelineDocument restored;
+					REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
+					CHECK(Write(restored) == Write(document));
+				}
 }
 
-TEST_CASE(
-	"retained ambient graph merges room geometry before SSAO and apertures", "[graph][portal-body][ambient]"
-) {
-	for (const bool seam : {false, true})
-		for (const bool nested : {false, true}) {
-			const auto document =
-				engine::graph::DefaultPortalBodyDocument(seam, true, true, true, nested, 2, true);
-			RenderGraph graph;
-			Name offender;
-			const auto status = Build(document, graph, offender);
-			INFO(offender.Text());
-			REQUIRE(status == PipelineDocumentStatus::Ok);
-			CompiledGraph compiled;
-			const auto compiledStatus = graph.Compile(compiled, offender);
-			INFO(offender.Text());
-			REQUIRE(compiledStatus == GraphStatus::Ok);
-			const auto position = [&](const char *name) {
-				for (size_t index = 0; index < compiled.PerView.size(); ++index)
-					if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
-				return compiled.PerView.size();
-			};
-			const auto find = [&](const char *name) {
-				const auto at = position(name);
-				REQUIRE(at < compiled.PerView.size());
-				return graph.Find(compiled.PerView[at]);
-			};
-			CHECK(position("room-image") < position("ambient-merge"));
-			CHECK(position("depth-linearise") < position("ambient-merge"));
-			CHECK(position("ambient-merge") < position("ssao"));
-			CHECK(position("ssao") < position("deferred-lighting"));
-			CHECK(position("ssao") < position("ambient-correct"));
-			CHECK(position("ambient-correct") < position("body-compose"));
-			CHECK(position("body-compose") < position("transparent-1-compose"));
-			CHECK(position("spatial-overlay-compose") < position("shader-lenses"));
-			if (nested) CHECK(position("deferred-lighting") < position("portal-overlay"));
-			const auto *merged = find("ambient-merge");
-			const auto *ssao = find("ssao");
-			REQUIRE(merged->Writes.size() == 2);
-			CHECK(ssao->Reads == merged->Writes);
-			CHECK(graph.FindResourceDesc(merged->Writes[0])->Format == engine::graph::ResourceFormat::R32F);
-			CHECK(
-				graph.FindResourceDesc(merged->Writes[1])->Format == engine::graph::ResourceFormat::RGB10A2
-			);
-			const auto *room = find("room-image");
-			REQUIRE(room->Writes.size() == 5);
-			CHECK(
-				graph.FindResourceDesc(room->Writes.back())->Format == engine::graph::ResourceFormat::RGBA32F
-			);
-			const auto *body = find("body-compose");
-			CHECK(body->Reads[2] == find("ambient-correct")->Writes[0]);
-			const auto *correction = find("ambient-correct");
-			CHECK(correction->ReadPorts.front() == Name("lighting-baseline"));
-			CHECK(correction->Reads.front() == room->Writes.back());
-			PipelineDocument restored;
-			REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
-			CHECK(Write(restored) == Write(document));
-		}
+TEST_CASE("retained ambient graph merges room geometry before SSAO", "[graph][portal-body][ambient]") {
+	for (const bool seam : {false, true}) {
+		const auto document = engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, true);
+		RenderGraph graph;
+		Name offender;
+		const auto status = Build(document, graph, offender);
+		INFO(offender.Text());
+		REQUIRE(status == PipelineDocumentStatus::Ok);
+		CompiledGraph compiled;
+		const auto compiledStatus = graph.Compile(compiled, offender);
+		INFO(offender.Text());
+		REQUIRE(compiledStatus == GraphStatus::Ok);
+		const auto position = [&](const char *name) {
+			for (size_t index = 0; index < compiled.PerView.size(); ++index)
+				if (graph.Find(compiled.PerView[index])->Name == Name(name)) return index;
+			return compiled.PerView.size();
+		};
+		const auto find = [&](const char *name) {
+			const auto at = position(name);
+			REQUIRE(at < compiled.PerView.size());
+			return graph.Find(compiled.PerView[at]);
+		};
+		CHECK(position("room-image") < position("ambient-merge"));
+		CHECK(position("depth-linearise") < position("ambient-merge"));
+		CHECK(position("ambient-merge") < position("ssao"));
+		CHECK(position("ssao") < position("deferred-lighting"));
+		CHECK(position("ssao") < position("ambient-correct"));
+		CHECK(position("ambient-correct") < position("body-compose"));
+		CHECK(position("body-compose") < position("transparent-1-compose"));
+		CHECK(position("spatial-overlay-compose") < position("shader-lenses"));
+		const auto *merged = find("ambient-merge");
+		const auto *ssao = find("ssao");
+		REQUIRE(merged->Writes.size() == 2);
+		CHECK(ssao->Reads == merged->Writes);
+		CHECK(graph.FindResourceDesc(merged->Writes[0])->Format == engine::graph::ResourceFormat::R32F);
+		CHECK(graph.FindResourceDesc(merged->Writes[1])->Format == engine::graph::ResourceFormat::RGB10A2);
+		const auto *room = find("room-image");
+		REQUIRE(room->Writes.size() == 5);
+		CHECK(graph.FindResourceDesc(room->Writes.back())->Format == engine::graph::ResourceFormat::RGBA32F);
+		const auto *body = find("body-compose");
+		CHECK(body->Reads[2] == find("ambient-correct")->Writes[0]);
+		const auto *correction = find("ambient-correct");
+		CHECK(correction->ReadPorts.front() == Name("lighting-baseline"));
+		CHECK(correction->Reads.front() == room->Writes.back());
+		PipelineDocument restored;
+		REQUIRE(Read(Write(document), restored, offender) == PipelineDocumentStatus::Ok);
+		CHECK(Write(restored) == Write(document));
+	}
 }
 
 TEST_CASE(
@@ -1515,9 +1178,8 @@ TEST_CASE(
 	for (const bool seam : {false, true})
 		for (const bool ambientRequested : {false, true}) {
 			CAPTURE(seam, ambientRequested);
-			const auto document = engine::graph::DefaultPortalBodyDocument(
-				seam, true, true, true, true, 2, ambientRequested, true
-			);
+			const auto document =
+				engine::graph::DefaultPortalBodyDocument(seam, true, true, true, 2, ambientRequested, true);
 			RenderGraph graph;
 			Name offender;
 			REQUIRE(Build(document, graph, offender) == PipelineDocumentStatus::Ok);

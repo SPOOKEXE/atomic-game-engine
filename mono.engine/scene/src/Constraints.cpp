@@ -51,6 +51,11 @@ namespace engine::scene {
 		return first != ecs::NULL_ENTITY;
 	}
 
+	bool JointAdmitted(const ecs::Store &store, ecs::Entity joint) {
+		const auto *admission = store.Resource<JointAdmission>();
+		return admission == nullptr || joint.Id <= admission->LastAdmitted;
+	}
+
 	ecs::ClassId ConstraintClass() {
 		// Through the one tree registration, for `AttachmentClass`'s reason.
 		EnsureClassTree();

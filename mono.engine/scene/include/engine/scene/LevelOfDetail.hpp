@@ -140,7 +140,7 @@ namespace engine::scene {
 
 	// Per-item distance floors for the LOD selector.
 	//
-	// A zero in every slot inherits the active view's default mesh LOD distances.
+	// A zero in every slot inherits the renderer's default mesh LOD distances.
 	// Partial overrides are refused at resolution time, so a malformed saved row
 	// cannot make one threshold apply with the other two guessed.
 	//
@@ -148,6 +148,19 @@ namespace engine::scene {
 	struct LODSettings {
 		// Distances that force levels one, two, and three, in world units.
 		float MinimumDistances[LOD_LEVELS - 1] = {};
+	};
+
+	// A distance past which an item is not drawn at all, instead of coarsened.
+	//
+	// Measured from each view's eye to the item's centre, the same distance the
+	// LOD floors in `LODSettings` use. On a container it applies to every
+	// drawable descendant unless a nearer one carries its own row;
+	// `ResolveInheritedLod` is the one place that decides.
+	//
+	// @since v0.26
+	struct LODHider {
+		// World units. Zero or below never hides.
+		float Distance = 0.0f;
 	};
 
 	// A resolved automatic/custom ladder copied into a draw snapshot.

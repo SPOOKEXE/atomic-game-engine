@@ -32,6 +32,10 @@ means nothing until the scanner has been shown to bite.
 | `public-header` | a header under `include/` that only its own module includes |
 | `clean` | one of each done right. `expect` is empty, so it must pass - without it a tool that failed on everything would go green here |
 
+`unity-name` has no fixture here. It reads only `.cpp` files under a `src/`,
+which this directory cannot hold (see below), so its failing and passing inputs
+are the in-memory trees in `tests/Rules.cpp`.
+
 **The trees are `.hpp` only, and that is not a style choice.**
 `mono_add_tests` globs `tests/*.cpp` recursively, so a `.cpp` under here would
 be compiled into this tool's own test binary - a fixture full of deliberate

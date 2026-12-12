@@ -20,18 +20,21 @@
 #include <engine/control/features/Universe.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/TextChat.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
@@ -46,25 +49,32 @@
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataSceneService.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/HostLink.hpp>
@@ -81,6 +91,7 @@
 #include <client/Client.hpp>
 #include <client/GuiInput.hpp>
 #include <client/Replicated.hpp>
+#include <client/Screenshot.hpp>
 #include <cmath>
 #include <cstddef>
 #include <exception>
@@ -311,6 +322,35 @@ namespace client {
 
 	}
 
+	namespace {
+		// Whether the interface world has text to shape: a non-empty label or
+		// text box placeholder on an element that it and its ancestors leave
+		// visible. Empty or hidden text, such as the idle default chat window,
+		// lays out the same with or without fonts, so it does not pay for
+		// loading the package. Called each interface frame until fonts load.
+		bool WantsInterfaceFonts(engine::ecs::Store &store) {
+			const auto shown = [&](engine::ecs::Entity entity) {
+				while (entity != engine::ecs::NULL_ENTITY) {
+					const auto *element = store.Get<engine::gui::Element>(entity);
+					if (element != nullptr && !element->Visible) return false;
+					const auto *node = store.Get<engine::ecs::Hierarchy>(entity);
+					entity = node != nullptr ? node->Parent : engine::ecs::NULL_ENTITY;
+				}
+				return true;
+			};
+			bool wanted = false;
+			store.Each<const engine::gui::Label>([&](engine::ecs::Entity entity,
+													 const engine::gui::Label &label) {
+				if (wanted) return;
+				const auto *entry = store.Get<engine::gui::Entry>(entity);
+				const bool text =
+					!label.Text.empty() || (entry != nullptr && !entry->PlaceholderText.empty());
+				wanted = text && shown(entity);
+			});
+			return wanted;
+		}
+	}
+
 	Client::~Client() {
 		// Destroying the owner from its own callback would invalidate the active call.
 		if (InterfaceDeliveryDepth != 0) std::terminate();
@@ -358,6 +398,10 @@ namespace client {
 		if (!BeginClientFrameObservation(*this)) return false;
 		BundledFontsAttempted = false;
 		Settings = options;
+		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
+			ENGINE_ERROR("the process this client was told to follow has already ended");
+			return false;
+		}
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
@@ -430,6 +474,15 @@ namespace client {
 		if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK)) {
 			ENGINE_ERROR("SDL_Init: {}", SDL_GetError());
 			return false;
+		}
+
+		// A touch screen makes `UserInputService.TouchEnabled` true before the
+		// first finger lands, so the default controls can draw their stick.
+		{
+			int touchDevices = 0;
+			SDL_TouchID *devices = SDL_GetTouchDevices(&touchDevices);
+			Input.SetTouchPresent(touchDevices > 0);
+			SDL_free(devices);
 		}
 
 		if (!Settings.Headless) {
@@ -1026,7 +1079,7 @@ namespace client {
 		// that it could not write the document.
 		if (Settings.ShowDebugPanel && Window != nullptr) (void)Debug.Toggle(Renderer, Window);
 		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.ProfileSnapshot.empty() ||
+			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 			!Settings.BenchmarkReport.empty()
 		);
 
@@ -1155,6 +1208,10 @@ namespace client {
 			Universe_->Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
 				InstallPresentation(store, systems, Settings.Entities);
 				InstallClientWorldSystems(store, systems, worldSettings.PhysicsTickRate);
+				// The engine's default player scripts first, so the join copies
+				// them into `PlayerScripts`.
+				(void)engine::scene::InstallServices(store);
+				(void)engine::script::InstallDefaultPlayerScripts(store);
 				const engine::ecs::Entity localPlayer = EnsureLocalPlayer(store);
 				if (localPlayer == engine::ecs::NULL_ENTITY) {
 					failure = "could not establish the single-player client";
@@ -2298,6 +2355,14 @@ namespace client {
 			return;
 		}
 
+		engine::script::TextChatMessage chat;
+		if (engine::game::DecodeTextChatMessage(message, chat)) {
+			Universe_->Enter(Replicated, [&chat](engine::ecs::Store &store) {
+				engine::script::AcceptTextChatMessage(store, std::move(chat));
+			});
+			return;
+		}
+
 		engine::game::TeleportHandoff handoff;
 		if (engine::game::DecodeTeleportHandoff(message, handoff)) {
 			PendingHandoff = std::move(handoff);
@@ -2427,11 +2492,22 @@ namespace client {
 		// resource and nowhere else.
 		const uint8_t buttonTaps = state->PressedButtons;
 
+		// A script's sensitivity, and the motion the frame's scripts have not
+		// read yet, survive for the pointer mode's reason.
+		const float sensitivity = state->MouseDeltaSensitivity;
+		const engine::core::Vector2 unread = state->FrameMouseDelta;
+
 		*state = Input.State();
+		// While a TextBox has the keyboard, keys are typing: nobody moves and
+		// no `InputBegan` fires for them. Escape and Return still reach the
+		// box through the gui router.
+		if (TextInputActive) state->Down = {};
 		state->Behaviour = wanted;
 		state->MouseIconEnabled = wantedIcon;
 		state->Pressed = taps;
 		state->PressedButtons = buttonTaps;
+		state->MouseDeltaSensitivity = sensitivity;
+		state->FrameMouseDelta = unread;
 
 		// Latched here, where every frame is seen. This used to set a private
 		// `PendingJump` on the client, which `SubmitMove` then had to merge back
@@ -2439,7 +2515,6 @@ namespace client {
 		// `scene::InputState`. `LatchPresses` is that latch for every key, in
 		// the state both the client and the studio already share.
 		state->LatchPresses();
-		engine::scene::LatchCameraInput(store);
 
 		if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
 			controllers != nullptr) {
@@ -2452,6 +2527,11 @@ namespace client {
 				controllers->Slots[index].PressedButtons |= latched[index];
 			}
 			controllers->LatchPresses();
+		}
+		// The touch ring carries its own read counts, so a whole copy loses
+		// nothing a script has not read.
+		if (auto *touches = store.ResourceMutable<engine::scene::TouchState>(); touches != nullptr) {
+			*touches = Input.Touches();
 		}
 		if (WaitingForPortalViews() && store.Resource<engine::world::Replica>()) {
 			// Both prediction and network input read this state. Camera look and zoom remain live.
@@ -2505,25 +2585,11 @@ namespace client {
 				engine::scene::CharacterOf(store, local->Instance) == engine::ecs::NULL_ENTITY)
 				return;
 
-			// The same arithmetic a single-player character uses, which is what
-			// `scene::ReadMoveIntent` was split out for: W has to mean "away
-			// from the camera" on a client exactly as it does everywhere else,
-			// and the camera it is relative to is this world's.
-			const engine::scene::MoveIntent intent = engine::scene::ReadMoveIntent(store);
-			move.Direction = intent.Direction;
-			move.Jump = intent.Jump;
-			move.StepSeconds = store.Time().Delta;
-			// The crossing this view has followed, so the host can turn a
-			// direction read before the view learned of a newer one.
-			if (const auto *view = store.Resource<engine::scene::CameraController>()) {
-				const glm::quat seen = view->TransitFrame.Rotation();
-				move.HasTransit = true;
-				move.TransitSerial = view->SeenTransit;
-				move.TransitRotation[0] = seen.x;
-				move.TransitRotation[1] = seen.y;
-				move.TransitRotation[2] = seen.z;
-				move.TransitRotation[3] = seen.w;
-			}
+			// What the control script asked for this tick (`Player:Move`,
+			// `Player:SetFacingDirection`, `Humanoid.Jump`), stamped with the
+			// possession this view holds and the crossing it read the direction
+			// against.
+			move = engine::game::ReadLocalMove(store, local->Instance);
 
 			tick = store.Time().Tick;
 		});
@@ -2553,6 +2619,7 @@ namespace client {
 			// anything, and forgetting the jump there is the dropped press this
 			// latch exists to prevent.
 			Universe_->Enter(Replicated, [](engine::ecs::Store &store) {
+				engine::scene::ConsumeLocalJump(store);
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
@@ -2752,6 +2819,26 @@ namespace client {
 		});
 	}
 
+	void Client::SubmitTextChat(double nowSeconds) {
+		if (Settings.PresentationSession != 0) return;
+		if (Connection == nullptr || !ReportedJoin) return;
+
+		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
+			std::vector<engine::script::TextChatSendRequest> sends =
+				engine::script::TakeTextChatOutbox(store);
+			for (size_t index = 0; index < sends.size(); index++) {
+				const std::vector<std::byte> message = engine::game::EncodeTextChatSend(sends[index]);
+				if (message.empty() || Connection->SendUser(message, nowSeconds)) continue;
+				// No room on the link: the rest wait, in order, for the next frame.
+				auto &outbox = engine::script::ReachTextChat(store).Outbox;
+				outbox.insert(
+					outbox.begin(), sends.begin() + static_cast<std::ptrdiff_t>(index), sends.end()
+				);
+				return;
+			}
+		});
+	}
+
 	void Client::PumpEvents() {
 		ENGINE_PROFILE("pump events");
 
@@ -2765,6 +2852,16 @@ namespace client {
 		// scripts read. Two questions about one keyboard, and both want every
 		// event.
 		Input.BeginFrame();
+		{
+			// Finger positions arrive normalized; scale them into the window
+			// units the mouse uses.
+			int touchWidth = 0;
+			int touchHeight = 0;
+			if (Window != nullptr && SDL_GetWindowSize(Window, &touchWidth, &touchHeight))
+				Input.SetTouchSurface(
+					engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
+				);
+		}
 
 		// Control requests arrive after the previous event pump. Feed them into
 		// this pump before the world reads input, including in headless mode.
@@ -2887,9 +2984,54 @@ namespace client {
 			}
 		}
 
+		{
+			// Emulated fingers, as the SDL events a touch screen sends: positions
+			// normalized to the window, one touch device, the finger number as
+			// its id. A tap lifts on the next input frame.
+			std::vector<engine::control::TouchAutomationEvent> touches;
+			touches.swap(DeferredControlLift);
+			for (auto &touch : PendingControlTouch)
+				touches.push_back(touch);
+			PendingControlTouch.clear();
+			int width = Settings.Width;
+			int height = Settings.Height;
+			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &width, &height);
+			for (const auto &touch : touches) {
+				SDL_Event event{};
+				event.common.timestamp = SDL_GetTicksNS();
+				switch (touch.Phase) {
+				case engine::control::TouchAutomationPhase::Tap:
+				case engine::control::TouchAutomationPhase::Down:
+					event.type = SDL_EVENT_FINGER_DOWN;
+					break;
+				case engine::control::TouchAutomationPhase::Move:
+					event.type = SDL_EVENT_FINGER_MOTION;
+					break;
+				case engine::control::TouchAutomationPhase::Up:
+					event.type = SDL_EVENT_FINGER_UP;
+					break;
+				}
+				event.tfinger.touchID = 1;
+				event.tfinger.fingerID = touch.Finger + 1;
+				event.tfinger.x = width > 0 ? touch.X / static_cast<float>(width) : 0.0f;
+				event.tfinger.y = height > 0 ? touch.Y / static_cast<float>(height) : 0.0f;
+				event.tfinger.pressure = event.type == SDL_EVENT_FINGER_UP ? 0.0f : 1.0f;
+				event.tfinger.windowID = windowId;
+				if (!SDL_PushEvent(&event)) {
+					ENGINE_ERROR("control: could not queue touch: {}", SDL_GetError());
+					continue;
+				}
+				if (touch.Phase == engine::control::TouchAutomationPhase::Tap) {
+					auto lift = touch;
+					lift.Phase = engine::control::TouchAutomationPhase::Up;
+					DeferredControlLift.push_back(lift);
+				}
+			}
+		}
+
 		const auto refreshFrameGraphCollection = [this]() {
 			FrameGraph::SetEnabled(
-				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.ProfileSnapshot.empty() ||
+				Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
 				!Settings.BenchmarkReport.empty()
 			);
 			HeapProfile::SetSamplingEnabled(
@@ -3026,6 +3168,14 @@ namespace client {
 				// typing in its filters) before the game sees it.
 				if (Debug.ProcessEvent(event)) debugPanelConsumedEvent = true;
 
+				// A focused TextBox owns Escape: it releases the box, through the
+				// gui router, rather than opening the menu.
+				if (!debugPanelConsumedEvent && TextInputActive && event.type == SDL_EVENT_KEY_DOWN &&
+					event.key.key == SDLK_ESCAPE && !Menu.IsOpen()) {
+					Input.HandleEvent(event);
+					continue;
+				}
+
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
@@ -3137,6 +3287,18 @@ namespace client {
 			PresentationInvalidated = true;
 		}
 
+		// Scripts see the menu through `GuiService.MenuIsOpen`. Written when the
+		// menu or the interface world changes, so each open and close is one
+		// property change.
+		if (menuWorld.IsValid() && (MenuOpenWorld != menuWorld || MenuOpenApplied != Menu.IsOpen())) {
+			const bool open = Menu.IsOpen();
+			Universe_->Enter(menuWorld, [open](engine::ecs::Store &store) {
+				(void)engine::gui::SetMenuOpen(store, open);
+			});
+			MenuOpenWorld = menuWorld;
+			MenuOpenApplied = open;
+		}
+
 		// A settings key is a host command, not game input. Releasing the raw
 		// state also prevents a key held before opening the menu from continuing
 		// to drive a character behind it.
@@ -3171,6 +3333,13 @@ namespace client {
 		if (Actions.Fired(Action::ToggleFrameGraph)) {
 			Settings.ShowFrameGraph = !Settings.ShowFrameGraph;
 			refreshFrameGraphCollection();
+		}
+
+		// One at a time: a second F2 while the first is still in flight is
+		// dropped rather than queued.
+		if (Actions.Fired(Action::TakeScreenshot) && ScreenshotToken == 0) {
+			ScreenshotRequested = true;
+			PresentationInvalidated = true;
 		}
 
 		if (Actions.Fired(Action::ToggleDebugPanel)) {
@@ -3566,6 +3735,9 @@ namespace client {
 		// A replica's runtime starts before the server's scripts say which
 		// language they are in; switch it, between ticks, once they have.
 		AdoptReplicaLanguages();
+		// Camera arms that left last frame through a mouth into another world
+		// are cast there now, between ticks, for this frame's camera to read.
+		ServeWormholeFarCasts(*Universe_);
 		// A normal data-factory tick is a completed world boundary before queued
 		// lifecycle work. Capture it now so a following pause or manual Step cannot
 		// relabel its audio with a later scene state.
@@ -3764,6 +3936,7 @@ namespace client {
 				ENGINE_PROFILE_CAT("replication.submit", engine::core::ProfileCategory::Network);
 				SubmitMove(engine::core::Clock::Seconds());
 				SubmitTeleportRequests(engine::core::Clock::Seconds());
+				SubmitTextChat(engine::core::Clock::Seconds());
 			}
 		}
 
@@ -3876,7 +4049,6 @@ namespace client {
 			// previous frame's mirrors in the list, and the surface pass would
 			// go on rendering a camera that is no longer in the scene.
 			Surfaces.clear();
-			Portals.clear();
 			Windowed = false;
 
 			// Collection keys the snapshot by world and simulation revision. Keep
@@ -3959,25 +4131,14 @@ namespace client {
 					// view per surface index since v0.8, so a room of
 					// mirrored walls gets a working mirror per wall rather
 					// than one wall's image projected across all four.
-					// **The holes first, because they claim slots the
-					// surfaces then leave alone.** A same-world portal is
-					// drawn by the recursive pass from a camera derived from
-					// this one; a surface camera aimed at the same pane
-					// would be a second answer taken from the eye.
-					(void)CollectPortalViews(store, Portals, {}, PresentationAlpha(id));
-					(void)CollectSurfaceViews(store, Surfaces, Portals);
+					(void)CollectSurfaceViews(store, Surfaces);
 
-					// **Whether any pane here names another world**, asked
-					// while the world is open because that is the only place
-					// it is cheap. What it gates is a whole copy of the draw
-					// list, and a scene with no window in it must not pay
-					// for one.
-					Windowed = false;
-					store.Each<const engine::scene::Portal>(
-						[this](engine::ecs::Entity, const engine::scene::Portal &portal) {
-							Windowed = Windowed || portal.DestinationWorld.IsValid();
-						}
-					);
+					// **Whether a wormhole mouth here leads to another world**,
+					// asked while the world is open because that is the only
+					// place it is cheap. It gates the far worlds' cube faces.
+					std::vector<engine::scene::WormholeRoute> routes;
+					engine::scene::GatherWormholeRoutes(store, routes);
+					Windowed = !routes.empty();
 
 					PipelineSelected = installWorldPipeline(id);
 
@@ -4017,11 +4178,8 @@ namespace client {
 						drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
 						drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
 						drawnPartLabelsValid = scene.Frame->PartLabelsValid;
-						Portals.assign(scene.View.Portals.begin(), scene.View.Portals.end());
 						Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
-						Windowed = std::ranges::any_of(scene.Frame->Seams, [](const auto &seam) {
-							return seam.Crosses;
-						});
+						Windowed = scene.Frame->CrossWorld;
 						RibbonVertices = scene.View.RibbonVertices;
 						RibbonRuns = scene.View.RibbonRuns;
 						Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
@@ -4220,7 +4378,7 @@ namespace client {
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
 				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight;
+				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil);
 
 			const bool redraw =
 				Menu.IsOpen() || settingsChanged || Clock.Now() - PanelsDrawn >= PANEL_UPDATE_SECONDS;
@@ -4234,6 +4392,7 @@ namespace client {
 				PanelDepth = ProfilerDepth;
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
+				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
 			}
 
 			if (!redraw) {
@@ -4336,6 +4495,22 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(0, 0, pixelWidth, 16, 0, 0, 0, 255);
 				engine::render::DebugText::Draw(Overlay, 4, 4, "Loading portals", 255, 255, 255, 1);
+			}
+
+			// The toast is host overlay, drawn after the scene capture reads
+			// its target, so it never appears in a screenshot.
+			if (redraw && ScreenshotToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+				const int scale = pixelWidth >= 2400 ? 3 : 2;
+				const int pad = 4 * scale;
+				const int width = engine::render::DebugText::Measure(SCREENSHOT_TOAST_TEXT, scale) + pad * 2;
+				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
+				const int x = pixelWidth - width - pad;
+				const int y = pixelHeight - height - pad;
+				Overlay.Resize(pixelWidth, pixelHeight);
+				Overlay.Fill(x, y, width, height, 0, 0, 0, 255);
+				engine::render::DebugText::Draw(
+					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
+				);
 			}
 
 			// The CPU overlay is already composited after the world image. Reuse it
@@ -4460,6 +4635,22 @@ namespace client {
 
 		if (Debug.IsOpen()) Debug.Draw(SampleDebugPanel());
 
+		// **Recording follows what F9 shows, frame by frame.** The CPU graph
+		// records while its tab (or F5, or a report) reads it; the GPU graph,
+		// and with it every renderer timestamp, only while its tab is on show
+		// and enabled. A frame-timings file still needs device totals.
+		FrameGraph::SetEnabled(
+			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
+			!Settings.BenchmarkReport.empty()
+		);
+		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
+		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
+		Renderer.SetProfiling(
+			Debug.RecordsGpu() || !Settings.FrameTimings.empty() ? engine::render::ProfilingTier::Full
+			: FrameGraph::IsEnabled()							 ? engine::render::ProfilingTier::Cpu
+																 : engine::render::ProfilingTier::Off
+		);
+
 		engine::render::FrameOverlayHook *hook = nullptr;
 		bool interfaceContinuous = false;
 
@@ -4545,7 +4736,9 @@ namespace client {
 				const auto images =
 					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
 				editableImagesChanged = images > 0 || editableImagesChanged;
+				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
 				VisualResourcesChanged = meshes > 0 || images > 0 || VisualResourcesChanged;
+				engine::render::SyncSurfaceWetness(Renderer, store, owner);
 			});
 		};
 		{
@@ -4602,10 +4795,15 @@ namespace client {
 			request.Hovered = InterfaceRouter.Hovered();
 			request.Pressed = InterfaceRouter.Pressed();
 			request.Wire = InterfaceRouter.NodeWire();
+			request.Drag = InterfaceRouter.NodeDrag();
+			request.Menu = InterfaceRouter.NodeMenu();
+			{
+				const auto selection = InterfaceRouter.NodeSelection();
+				request.NodeSelection.assign(selection.begin(), selection.end());
+			}
 
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
-				if (!BundledFontsAttempted && store.CountMatching<engine::gui::Label>() > 0)
-					LoadBundledInterfaceFonts();
+				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
 				request.Fonts = Interface.FontPackageForCompile();
 				request.Catalogue = InterfaceLocalization.Refresh(store);
 				request.Locale = Settings.Locale;
@@ -4763,6 +4961,16 @@ namespace client {
 				engine::gui::Pointer pointer;
 				pointer.Position = windowPointer;
 				pointer.Down = Input.PrimaryDownForPresentation();
+				// What a NodeCanvas reads besides the primary button: the
+				// secondary button pans it and asks for its insert menu, and the
+				// modifiers widen a selection.
+				pointer.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);
+				pointer.Shift = Input.State().IsKeyDown(engine::scene::KeyCode::LeftShift) ||
+								Input.State().IsKeyDown(engine::scene::KeyCode::RightShift);
+				pointer.Control = Input.State().IsKeyDown(engine::scene::KeyCode::LeftControl) ||
+								  Input.State().IsKeyDown(engine::scene::KeyCode::RightControl);
+				pointer.Alt = Input.State().IsKeyDown(engine::scene::KeyCode::LeftAlt) ||
+							  Input.State().IsKeyDown(engine::scene::KeyCode::RightAlt);
 
 				// **Focus and not a rectangle test.** The position is already in
 				// window pixels, and a pointer that has left the window stops
@@ -4964,36 +5172,17 @@ namespace client {
 		Renderer.SetAnimationTime(AnimationSeconds);
 
 		const auto presentationWorld = InterfaceWorld();
-		// Destination-side straddlers join the local draw list after presentation.
-		// Background images arrive separately through the portal image host.
-		// Enter other worlds only after leaving the source store.
+		// Portal images arrive separately through the portal image host.
 		ENGINE_HEAP_SCOPE("client.draw list");
 
 		std::span<const engine::scene::DrawInstance> drawn = Views.Instances();
 		uint64_t drawnRevision = Views.InstanceRevision();
 		std::vector<engine::core::CFrame> drawnJoints(Views.JointFrames().begin(), Views.JointFrames().end());
 
-		if (Windowed) {
-			// The copy `Drawn`'s comment argues for: the published list is
-			// `const` and the return leg has to go somewhere.
-			Drawn.assign(drawn.begin(), drawn.end());
-			const size_t nativeRows = Drawn.size();
-			(void)AppendForeignPortalClones(*Universe_, presentationWorld, Drawn, &drawnJoints);
-			// The capture sidecar belongs to the native snapshot. Portal clones are
-			// derived from another world's rows, so retaining their local label would
-			// make the integer plane disagree with this snapshot's descriptor.
-			for (size_t index = nativeRows; index < Drawn.size(); ++index)
-				Drawn[index].ObjectLabel = 0;
-			drawn = Drawn;
-			// Foreign clones carry no revision of their own, so their rows are hashed.
-			if (Drawn.size() != nativeRows) drawnRevision = 0;
-		}
-
 		// **The world's lighting, pushed before the frame that shades with it.** It
-		// is a knob rather than an argument for `SetPortalDepth`'s reason, so this
-		// is where the Lighting service reaches the renderer every frame. A
-		// property a script may write is one it may write at any time, and resolving
-		// this small value is cheaper than maintaining a second dirty-state system.
+		// is a knob rather than an argument, so this is where the Lighting service reaches the renderer every
+		// frame. A property a script may write is one it may write at any time, and resolving this small
+		// value is cheaper than maintaining a second dirty-state system.
 		//
 		// **`LightingOf` rather than the component**, so the legacy `Sun` resource
 		// remains an explicit override and a world without either still receives
@@ -5041,6 +5230,11 @@ namespace client {
 			}
 		);
 
+		// The post-skin deformers of the displayed world, and the drawn rows they
+		// change (no stand-in levels, a WrinkleMesh's split mesh).
+		engine::scene::MeshDeformRows deformRows;
+		double deformSeconds = 0.0;
+		std::vector<engine::scene::DrawInstance> deformedDrawn;
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
 			VisualResourcesChanged =
@@ -5049,7 +5243,17 @@ namespace client {
 				) ||
 				VisualResourcesChanged;
 			LastPostProcessShader = Renderer.PostProcessShaderName(owner);
+			engine::scene::CollectMeshDeformers(store, deformRows);
+			deformSeconds = store.Time().Elapsed;
+			// Rows of this world carry no `SourceWorld`, so the sources name none.
+			engine::gui::CollectHighlights(store, {}, Highlights);
 		});
+		if (!deformRows.Rows.empty()) {
+			deformedDrawn.assign(drawn.begin(), drawn.end());
+			const uint64_t changed = engine::render::ApplyMeshDeformers(deformedDrawn, deformRows);
+			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
+			drawn = deformedDrawn;
+		}
 
 		engine::render::View view;
 		view.SpatialStoreIdentity = stagedInterfaceStore;
@@ -5069,11 +5273,15 @@ namespace client {
 		view.JointFrames = drawnJoints;
 		view.Surfaces = Surfaces;
 		view.Target = sceneTarget;
+		view.MeshDeformers = deformRows.Rows;
+		view.ContactBricks = deformRows.Bricks;
+		view.DeformSeconds = deformSeconds;
+		view.Highlights = Highlights.Styles;
+		view.HighlightSources = Highlights.Sources;
 		if (Settings.EnableParticles) {
 			const auto &particles =
 				displayedActiveScene == nullptr ? Particles : displayedActiveScene->Frame->Particles;
 			view.Particles = particles.Batches;
-			view.ParticleSeams = particles.Seams;
 			view.ParticleRevision = particles.Revision;
 			view.ParticleLayoutRevision = particles.LayoutRevision;
 			view.ParticleResidentRevision = particles.ResidentRevision;
@@ -5095,7 +5303,6 @@ namespace client {
 		view.RibbonVertices = RibbonVertices;
 		view.RibbonRuns = RibbonRuns;
 		view.Lights = Lights;
-		view.Portals = Portals;
 		view.Pipeline = PipelineSelected;
 		view.World = presentationWorld.IsValid() ? presentationWorld.Index : 0;
 		view.WorldName =
@@ -5177,18 +5384,16 @@ namespace client {
 					presentationWorld,
 					sourceView,
 					{.Width = targetWidth, .Height = targetHeight},
-					Portals,
-					Surfaces,
 					PresentationAlpha(presentationWorld),
 					std::chrono::steady_clock::now(),
-					{.TopologyOwner = Rendered,
-					 .AdmittedDestination = admittedPortalDestination,
-					 .PresentedDestination = ReportedJoin ? Rendered : engine::world::WorldId{}}
+					{.AdmittedDestination = admittedPortalDestination,
+					 .PresentedDestination = ReportedJoin ? Rendered : engine::world::WorldId{}},
+					&WormholeFaces
 				);
 			}
 			Renderer.SetAnimationTime(AnimationSeconds);
-			view.Portals = Portals;
 			view.Surfaces = Surfaces;
+			view.WormholeFaces = WormholeFaces;
 		} else if (!namedCaptureBound && PortalImages) {
 			PortalImages->RemoveViewport(view.Slot);
 		}
@@ -5263,7 +5468,7 @@ namespace client {
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
 			.Particles = !view.Particles.empty() || !view.RibbonRuns.empty(),
 			.Environment = engine::render::EnvironmentLayerPresent(visualLighting),
-			.Portals = !view.Portals.empty() || !view.Surfaces.empty(),
+			.Portals = !view.Surfaces.empty(),
 			.GameInterface = gameInterfacePresent,
 			.HostInterface = false,
 			.ViewportGeometry = true,
@@ -5274,7 +5479,7 @@ namespace client {
 			damage.Any() || PresentationInvalidated || capturePending || renderOnlyPending;
 		const bool particleDeviceStep = particleLayerPresent && particleDelta > 0.0f;
 		if (!visualChanged) {
-			PresentationDamage.CacheProfile().Record(damage, false, false, false, cacheApplicability);
+			PresentationDamage.CacheProfile().Record(damage, false, false, cacheApplicability);
 			UnchangedPresentationsSkipped++;
 		}
 		if (!visualChanged && !particleDeviceStep) {
@@ -5317,6 +5522,10 @@ namespace client {
 				}
 			}
 			CaptureFrame(view, presentationWorld);
+			if (ScreenshotRequested) {
+				ScreenshotRequested = false;
+				ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+			}
 			// Capture cameras are separate from the displayed camera. Each active
 			// world gets an offscreen target and the selected display view stays
 			// last, which is the only view allowed to present to the swapchain.
@@ -5366,6 +5575,12 @@ namespace client {
 				},
 				[&](std::span<engine::render::View> cameraBatch) {
 					StampCameraTemporalSamples(cameraBatch);
+					if (const size_t slot = ActiveScenes.ScreenshotSlot(); slot != 0) {
+						ScreenshotToken = engine::render::RequestSceneCapture(
+							Renderer, engine::render::SceneCaptureRequest{.ViewSlot = slot}
+						);
+						if (ScreenshotToken == 0) ENGINE_ERROR("screenshot refused: no capture slot free");
+					}
 					return Renderer.Render(cameraBatch, Overlay, hook, true, Debug.Hook());
 				}
 			);
@@ -5396,6 +5611,17 @@ namespace client {
 				}
 			}
 			CompleteClientFrameObservation(*this, Renderer, LastFrame.Submitted);
+			if (ScreenshotToken != 0) {
+				if (auto shot = engine::render::TakeSceneCapture(Renderer, ScreenshotToken)) {
+					ScreenshotToken = 0;
+					std::string failure;
+					if (SaveScreenshot(std::move(*shot), failure)) {
+						ScreenshotToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+					} else {
+						ENGINE_ERROR("screenshot not saved: {}", failure);
+					}
+				}
+			}
 			if (!Settings.CaptureSequence.empty() && std::getenv("PORTAL_VISIBILITY_DIAGNOSTIC") &&
 				FramesDrawn < 600 && LastFrame.Submitted) {
 				const auto visibility = Renderer.Visibility();
@@ -5418,7 +5644,6 @@ namespace client {
 							{"rig", row.Rig},
 							{"body_key", {row.BodyKeyHigh, row.BodyKeyLow, row.BodyGeneration}},
 							{"variant", row.Variant},
-							{"seam_mask", row.SeamMask},
 							{"position", {row.Frame.Position.X, row.Frame.Position.Y, row.Frame.Position.Z}},
 							{"visibility",
 							 observed == visibility.Observations.end()
@@ -5493,11 +5718,7 @@ namespace client {
 		Presentations.Consume(engine::render::PresentationSchedule::Clock::now());
 		if ((LastFrame.Presented || Settings.Headless) && visualChanged) {
 			PresentationDamage.CacheProfile().Record(
-				damage,
-				false,
-				LastFrame.PortalPasses > 0,
-				LastFrame.SurfaceCapturePlanWrite,
-				cacheApplicability
+				damage, false, LastFrame.SurfaceCapturePlanWrite, cacheApplicability
 			);
 			PresentationDamage.Commit(presentationSignatures);
 			if (damage.Scene) {
@@ -5626,8 +5847,15 @@ namespace client {
 		auto initialGpu = Renderer.MemoryStatistics();
 		double benchmarkSeconds = 0.0;
 		uint64_t benchmarkDrawCalls = 0, benchmarkUploadedBytes = 0, benchmarkSubmittedFrames = 0;
+		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
+		int intervalSnapshot = 1;
+		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
 
 		while (Running) {
+			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
+				ENGINE_INFO("client: the process that started this one has ended; stopping");
+				break;
+			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
 			Step();
@@ -5677,6 +5905,20 @@ namespace client {
 				break;
 			}
 
+			if (Settings.ProfileSnapshotInterval > 0.0 && Clock.Now() >= nextIntervalSnapshot) {
+				std::filesystem::path numbered = Settings.ProfileSnapshot;
+				numbered.replace_filename(
+					Settings.ProfileSnapshot.stem().string() + "-" + std::to_string(intervalSnapshot) +
+					Settings.ProfileSnapshot.extension().string()
+				);
+				if (!FrameGraph::WriteSnapshot(numbered)) {
+					ENGINE_ERROR("could not write {}", numbered.string());
+				}
+				FrameGraph::ResetHistory();
+				intervalSnapshot++;
+				nextIntervalSnapshot += Settings.ProfileSnapshotInterval;
+			}
+
 			if (Settings.ProfileSeconds > 0.0 &&
 				(benchmarking ? benchmarkSeconds : Clock.Now()) >= Settings.ProfileSeconds) {
 				// **The pass counts are here because nothing else can report
@@ -5693,14 +5935,13 @@ namespace client {
 				else
 					ENGINE_INFO(
 						"profiled for {:.1f}s over {} frames · {} draw call(s), {} culled, {} surfaced, "
-						"{} surface pass(es), {} portal pass(es)",
+						"{} surface pass(es)",
 						Clock.Now(),
 						FramesDrawn,
 						LastFrame.DrawCalls,
 						LastFrame.Culled,
 						LastFrame.SurfaceInstances,
-						LastFrame.SurfacePasses,
-						LastFrame.PortalPasses
+						LastFrame.SurfacePasses
 					);
 				break;
 			}
@@ -5807,7 +6048,11 @@ namespace client {
 				profileArtifactsWritten = false;
 			}
 		}
-		if (!Settings.ProfileSnapshot.empty()) {
+		// An interval run whose last interval snapshot just emptied the window
+		// has nothing left for the final one.
+		const bool intervalWindowEmpty =
+			Settings.ProfileSnapshotInterval > 0.0 && FrameGraph::HistoryFrames() == 0;
+		if (!Settings.ProfileSnapshot.empty() && !intervalWindowEmpty) {
 			if (FrameGraph::WriteSnapshot(Settings.ProfileSnapshot)) {
 				ENGINE_INFO("frame graph written to {}", Settings.ProfileSnapshot.string());
 			} else {
@@ -5849,12 +6094,26 @@ namespace client {
 
 	DebugPanelSample Client::SampleDebugPanel() {
 		DebugPanelSample sample;
-		sample.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-		sample.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-		for (const engine::core::FrameSpan &span : FrameGraph::Spans())
-			sample.Spans.push_back(
-				{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
-			);
+		if (Debug.RecordsCpu()) {
+			sample.FrameMilliseconds = FrameGraph::FrameMilliseconds();
+			sample.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
+			for (const engine::core::FrameSpan &span : FrameGraph::Spans())
+				sample.Spans.push_back(
+					{std::string(span.Name), span.Depth, span.Milliseconds, span.SelfMilliseconds}
+				);
+		}
+		if (Debug.RecordsGpu()) {
+			engine::core::GpuFrameGraph::Drain(GpuSample);
+			sample.GpuFresh = GpuSample.Frames > 0;
+			sample.GpuDropped = GpuSample.Dropped;
+			const auto [first, last] = GpuSample.LastFrame;
+			for (size_t index = first; index < last; index++) {
+				const engine::core::FrameSpan &span = GpuSample.Spans[index];
+				sample.GpuSpans.push_back({std::string(span.Name), 0, span.Milliseconds, span.Milliseconds});
+				sample.GpuMilliseconds += span.Milliseconds;
+			}
+		}
+		sample.ResidentBytes = engine::parallel::ResidentBytes();
 		sample.Connected = Connection != nullptr;
 		if (Connection != nullptr) {
 			sample.Link = SampleNetwork();
@@ -5864,6 +6123,7 @@ namespace client {
 		sample.HeapCompiledIn = HeapProfile::IsCompiledIn();
 		sample.Heap = HeapProfile::Totals();
 		sample.Gpu = Renderer.MemoryStatistics();
+		if (Debug.GpuHeapPrecise()) sample.GpuTags = Renderer.MemoryByTag();
 		Universe_->EachWorld([&](engine::world::WorldId id) {
 			DebugWorldMemory world;
 			world.Name = std::string(Universe_->NameOf(id).Text());

@@ -4,7 +4,6 @@
 #include "RendererState.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
@@ -28,7 +27,7 @@ namespace engine::render {
 						   tree.Edges.capacity() * sizeof(PortalCaptureTreeEdge);
 			for (const auto &node : tree.Nodes) {
 				bytes += node.Producer.World.capacity() + node.Producer.Channel.capacity() +
-						 node.Binding.Expected.PortalKey.capacity() + node.RetainedBodyPlayer.capacity() +
+						 node.Binding.Expected.PortalKey.capacity() +
 						 node.Lenses.Entries.capacity() * sizeof(PortalCaptureLens);
 				for (const auto &lens : node.Lenses.Entries)
 					bytes += lens.Shader.capacity();
@@ -64,7 +63,6 @@ namespace engine::render {
 			const auto &node = tree.Nodes[index];
 			auto &imported = prepared.Nodes[index];
 			imported.Producer = node.Producer;
-			imported.RetainedBodyPlayer = node.RetainedBodyPlayer;
 			imported.Camera = node.Camera;
 			imported.Binding = root;
 			imported.Binding.Expected = node.Layers.Opaque.Key;
@@ -264,14 +262,11 @@ namespace engine::render {
 			tree.Revoked = true;
 			break;
 		}
-		if (State->PortalTreeJob.Tree == token)
-			CancelPortalCaptureTreeComposition(renderer, State->PortalTreeJob.Token);
-		State->CancelPortalPreparedTrees(renderer, token);
 		for (auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token) continue;
 			const bool leased =
 				std::any_of(tree.Leases.begin(), tree.Leases.end(), [](auto lease) { return lease != 0; });
-			if (State->PortalTreeJob.Tree == token || leased) {
+			if (leased) {
 #if ENGINE_ASSERTS_ENABLED
 				test_support::ObservePortalRendererTerminal(
 					{&renderer,

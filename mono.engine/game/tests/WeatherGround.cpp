@@ -22,6 +22,16 @@ using namespace engine;
 using Catch::Approx;
 
 namespace {
+	// One downward probe through the installed batch binding.
+	std::optional<float> HeightAt(
+		const weather::WeatherGroundQuery &query, const ecs::Store &store, core::Vector3 origin, float maximum
+	) {
+		const weather::WeatherGroundProbe probe{origin, maximum};
+		std::optional<float> height;
+		query.Heights(store, {&probe, 1}, {&height, 1});
+		return height;
+	}
+
 	void Register() {
 		scene::RegisterSceneClasses();
 		weather::RegisterWeatherRuntimeComponents();
@@ -64,12 +74,12 @@ TEST_CASE("weather ground bindings query real elevated and rotated collider surf
 	game::InstallWeatherGround(store);
 	const auto *query = store.Resource<weather::WeatherGroundQuery>();
 	REQUIRE(query);
-	REQUIRE(query->Height);
-	const auto elevated = query->Height(store, {0, 250, 0}, 300);
+	REQUIRE(query->Heights);
+	const auto elevated = HeightAt(*query, store, {0, 250, 0}, 300);
 	REQUIRE(elevated);
 	CHECK(*elevated == Approx(126));
-	CHECK_FALSE(query->Height(store, {100, 250, 100}, 300));
-	CHECK_FALSE(query->Height(store, {0, 250, 0}, 50));
+	CHECK_FALSE(HeightAt(*query, store, {100, 250, 100}, 300));
+	CHECK_FALSE(HeightAt(*query, store, {0, 250, 0}, 50));
 
 	ecs::Store sloped("weather.ground.slope");
 	physics::PreparePhysicsWorld(sloped, 4);
@@ -79,8 +89,8 @@ TEST_CASE("weather ground bindings query real elevated and rotated collider surf
 	game::InstallWeatherGround(sloped);
 	const auto *slopeQuery = sloped.Resource<weather::WeatherGroundQuery>();
 	REQUIRE(slopeQuery);
-	const auto middle = slopeQuery->Height(sloped, {0, 30, 0}, 50);
-	const auto uphill = slopeQuery->Height(sloped, {2, 30, 0}, 50);
+	const auto middle = HeightAt(*slopeQuery, sloped, {0, 30, 0}, 50);
+	const auto uphill = HeightAt(*slopeQuery, sloped, {2, 30, 0}, 50);
 	REQUIRE(middle);
 	REQUIRE(uphill);
 	CHECK(*middle == Approx(10.5773503f).margin(0.001f));
@@ -115,10 +125,10 @@ TEST_CASE(
 	core::ByteReader reader(saved.Bytes());
 	REQUIRE(restored.Load(reader));
 	REQUIRE(restored.Resource<weather::WeatherGroundQuery>());
-	CHECK(restored.Resource<weather::WeatherGroundQuery>()->Height == nullptr);
+	CHECK(restored.Resource<weather::WeatherGroundQuery>()->Heights == nullptr);
 	for (uint32_t tick = 0; tick < 40; ++tick)
 		scheduler.Tick(restored, 0.05f);
-	REQUIRE(restored.Resource<weather::WeatherGroundQuery>()->Height);
+	REQUIRE(restored.Resource<weather::WeatherGroundQuery>()->Heights);
 	CHECK(restored.Get<weather::WeatherRuntimeState>(provider)->NextSequence > sequence);
 	for (const auto &event : restored.Get<weather::WeatherEvents>(provider)->Events)
 		CHECK(event.EndMetres.Y == Approx(126));

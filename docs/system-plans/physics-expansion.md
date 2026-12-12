@@ -43,6 +43,33 @@ is therefore known: keep the public classes, route both implementations through
 one prepared constraint and assembly model, then delete the redundant runtime
 path.
 
+## Physics roots
+
+Implemented in v0.26. Each physics root has its own physics world: `Workspace`,
+and each `ViewportFrame` whose `PhysicsEnabled` property is true. Bodies in two
+roots never touch, and a joint or weld between two roots is refused with a
+warning. Every pipeline stage takes the root it works on (`PhysicsScope`), and
+every query takes the root it asks (Workspace by default). A frame root's state
+is created fresh when the frame becomes a root and dropped when it stops. The
+design and its rules are in `mono.engine/physics/AGENTS.md`, "One physics world
+per physics root".
+
+The roots step one after another on the world's thread today. No root reads or
+writes another root's state, so a later change can step roots on threads or in
+separate processes. That change needs these things first:
+
+- Defer the structural writes `Publish` makes (taking `Motion` away from a
+  sleeper, giving it back on wake) and its change marks, and apply them on the
+  owner thread after the roots join.
+- A job pool that nests, or one pool per root, for the parallel work inside
+  each stage.
+- For another process: a copy of the root's rows (transforms, colliders,
+  bodies, joints, attachments) and of the baked shapes they name, and a way to
+  send back transforms, motions and contact events.
+
+Shared today, and read-only during a step: the world's gravity, the physics
+clock, the work limits, and `scene::CollisionShapes`.
+
 ## Non-negotiable rules
 
 1. The ECS owns authored, saved, and replicated facts. `PhysicsWorld` owns only

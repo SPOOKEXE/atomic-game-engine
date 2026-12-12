@@ -44,1159 +44,1196 @@ using studio::LayoutDiagnosticRows;
 using studio::SelectHeapHistorySnapshot;
 using studio::ShouldReplaceDiagnosticSnapshot;
 
-TEST_CASE("frame graph recording serves live consumers while its panel is paused", "[studio][diagnostics]") {
-	using studio::frame_graph_detail::ShouldRecordFrameGraph;
-	CHECK_FALSE(ShouldRecordFrameGraph(false, false, false));
-	CHECK_FALSE(ShouldRecordFrameGraph(false, true, false));
-	CHECK(ShouldRecordFrameGraph(true, false, false));
-	CHECK_FALSE(ShouldRecordFrameGraph(true, true, false));
-	for (const bool visible : {false, true}) {
-		for (const bool paused : {false, true}) {
-			CHECK(ShouldRecordFrameGraph(visible, paused, true));
-		}
-	}
-}
-
-TEST_CASE(
-	"pausing frame graph collection retains the owned snapshot and resumes a clean history",
-	"[studio][diagnostics]"
-) {
-	using studio::frame_graph_detail::ShouldRecordFrameGraph;
-	struct RestoreRecording {
-		bool Enabled = FrameGraph::IsEnabled();
-		~RestoreRecording() {
-			FrameGraph::SetEnabled(Enabled);
-		}
-	};
-	const RestoreRecording restore;
-	FrameGraph::SetEnabled(false);
-	FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, false, false));
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("owned before pause"); }
-	FrameGraph::EndFrame();
-	REQUIRE(FrameGraph::HistoryFrames() == 1);
-
-	std::vector<DiagnosticSpan> owned;
-	AccumulateDiagnosticSpans(FrameGraph::Spans(), owned);
-	FinishDiagnosticAverage(owned, 1);
-	REQUIRE(owned.size() == 1);
-	const float retainedMilliseconds = owned.front().Milliseconds;
-
-	// A separate consumer keeps collecting without changing the panel's copy.
-	FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, true, true));
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("other live consumer"); }
-	FrameGraph::EndFrame();
-	CHECK(FrameGraph::HistoryFrames() == 2);
-	CHECK(owned.front().Name == "owned before pause");
-	CHECK(owned.front().Milliseconds == retainedMilliseconds);
-
-	FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, true, false));
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("discarded while paused"); }
-	FrameGraph::EndFrame();
-	CHECK_FALSE(FrameGraph::IsEnabled());
-	CHECK(FrameGraph::Spans().empty());
-	CHECK(FrameGraph::HistoryFrames() == 0);
-	CHECK(owned.front().Name == "owned before pause");
-	CHECK(owned.front().Milliseconds == retainedMilliseconds);
-
-	FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, false, false));
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("fresh after resume"); }
-	FrameGraph::EndFrame();
-	REQUIRE(FrameGraph::Spans().size() == 1);
-	CHECK(FrameGraph::Spans().front().Name == "fresh after resume");
-	CHECK(FrameGraph::HistoryFrames() == 1);
-	CHECK(FrameGraph::RecentMaximum("owned before pause") == 0.0f);
-}
-
-TEST_CASE("frame graph counters freeze while paused and refresh on resume", "[studio][diagnostics]") {
-	engine::render::FrameStatistics statistics;
-	statistics.Record(1.0, 1.0f / 60.0f);
-
-	engine::render::FrameSummary presentation{};
-	bool hasPresentation = false;
-	size_t droppedGpuMarks = 0;
-	size_t droppedMarkReads = 0;
-	const auto readDroppedMarks = [&droppedMarkReads] { return ++droppedMarkReads; };
-
-	studio::frame_graph_detail::UpdateFrameGraphCounters(
-		presentation, hasPresentation, droppedGpuMarks, false, statistics, readDroppedMarks
-	);
-	REQUIRE(hasPresentation);
-	CHECK(presentation.CurrentMilliseconds == Catch::Approx(1000.0f / 60.0f));
-	CHECK(droppedGpuMarks == 1);
-	CHECK(droppedMarkReads == 1);
-
-	statistics.Record(2.0, 0.001f);
-	studio::frame_graph_detail::UpdateFrameGraphCounters(
-		presentation, hasPresentation, droppedGpuMarks, true, statistics, readDroppedMarks
-	);
-	CHECK(presentation.CurrentMilliseconds == Catch::Approx(1000.0f / 60.0f));
-	CHECK(droppedGpuMarks == 1);
-	CHECK(droppedMarkReads == 1);
-
-	studio::frame_graph_detail::UpdateFrameGraphCounters(
-		presentation, hasPresentation, droppedGpuMarks, false, statistics, readDroppedMarks
-	);
-	CHECK(presentation.CurrentMilliseconds == Catch::Approx(1.0f));
-	CHECK(droppedGpuMarks == 2);
-	CHECK(droppedMarkReads == 2);
-}
-
-TEST_CASE("timeline bars fit at the right edge and in narrow panels", "[studio][diagnostics]") {
-	for (const float width : {0.0f, 0.5f, 1.0f, 100.0f}) {
-		for (const float start : {-1.0f, 0.0f, width - 0.25f, width, width + 1.0f}) {
-			for (const float duration : {0.0f, 0.001f, 1.0f, 200.0f}) {
-				const auto bar = studio::FitTimelineBar(start, duration, width);
-				CAPTURE(width, start, duration);
-				CHECK(bar.Left >= 0.0f);
-				CHECK(bar.Right <= width);
-				CHECK(bar.Right - bar.Left >= std::min(width, 1.0f));
+TEST_CASE("pausing frame graph collection freezes the panel and resumes clean", "[studio][diagnostics]") {
+	SECTION("frame graph recording serves live consumers while its panel is paused") {
+		using studio::frame_graph_detail::ShouldRecordFrameGraph;
+		CHECK_FALSE(ShouldRecordFrameGraph(false, false, false));
+		CHECK_FALSE(ShouldRecordFrameGraph(false, true, false));
+		CHECK(ShouldRecordFrameGraph(true, false, false));
+		CHECK_FALSE(ShouldRecordFrameGraph(true, true, false));
+		for (const bool visible : {false, true}) {
+			for (const bool paused : {false, true}) {
+				CHECK(ShouldRecordFrameGraph(visible, paused, true));
 			}
 		}
 	}
-	const auto bar = studio::FitTimelineBar(25.0f, 30.0f, 100.0f);
-	CHECK(bar.Left == 25.0f);
-	CHECK(bar.Right == 55.0f);
-}
 
-TEST_CASE("profiler flame filtering reparents around reported workers", "[studio][diagnostics]") {
-	const std::array spans{
-		DiagnosticSpan{.Name = "root"},
-		DiagnosticSpan{.Name = "worker", .Depth = 1, .Parent = 0, .Reported = true},
-		DiagnosticSpan{.Name = "measured child", .Depth = 2, .Parent = 1},
-	};
-	std::vector<DiagnosticSpan> measured;
-	studio::MeasuredProfilerSpans(spans, measured);
-	REQUIRE(measured.size() == 2);
-	CHECK(measured[0].Parent == FrameGraph::NO_PARENT);
-	CHECK(measured[1].Parent == 0);
-	CHECK(measured[1].Depth == 1);
-	std::vector<uint32_t> rows;
-	CHECK(LayoutDiagnosticRows(measured, rows) == 2);
-	CHECK(rows[1] == 1);
-}
+	SECTION("pausing frame graph collection retains the owned snapshot and resumes a clean history") {
+		using studio::frame_graph_detail::ShouldRecordFrameGraph;
+		struct RestoreRecording {
+			bool Enabled = FrameGraph::IsEnabled();
+			~RestoreRecording() {
+				FrameGraph::SetEnabled(Enabled);
+			}
+		};
+		const RestoreRecording restore;
+		FrameGraph::SetEnabled(false);
+		FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, false, false));
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("owned before pause"); }
+		FrameGraph::EndFrame();
+		REQUIRE(FrameGraph::HistoryFrames() == 1);
 
-TEST_CASE("physics profiler retains reported work and its scheduler ancestors", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	const std::array spans{
-		FrameSpan{.Name = "world", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS},
-		FrameSpan{.Name = "phase", .Depth = 1, .Parent = 0, .Category = ProfileCategory::ECS},
-		FrameSpan{
-			.Name = "physics.worker",
-			.Depth = 2,
-			.Parent = 1,
-			.Category = ProfileCategory::ECS,
-			.Reported = true
-		},
-		FrameSpan{.Name = "unrelated ecs", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS},
-	};
-	std::vector<bool> selected;
-	studio::PhysicsProfilerSpanMask(spans, selected);
-	CHECK(selected == std::vector<bool>{true, true, true, false});
-}
+		std::vector<DiagnosticSpan> owned;
+		AccumulateDiagnosticSpans(FrameGraph::Spans(), owned);
+		FinishDiagnosticAverage(owned, 1);
+		REQUIRE(owned.size() == 1);
+		const float retainedMilliseconds = owned.front().Milliseconds;
 
-TEST_CASE("physics profiler retains the last Slide reading between physics ticks", "[studio][diagnostics]") {
-	struct RestoreAssets {
-		std::filesystem::path Previous;
-		~RestoreAssets() {
-			engine::core::Paths::SetAssetsOverride(Previous);
-		}
-	};
-	const RestoreAssets restoreAssets{engine::core::Paths::Assets()};
-	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+		// A separate consumer keeps collecting without changing the panel's copy.
+		FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, true, true));
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("other live consumer"); }
+		FrameGraph::EndFrame();
+		CHECK(FrameGraph::HistoryFrames() == 2);
+		CHECK(owned.front().Name == "owned before pause");
+		CHECK(owned.front().Milliseconds == retainedMilliseconds);
 
-	engine::ecs::Store store("studio.physics-profiler.slide");
-	engine::ecs::Scheduler systems;
-	std::string error;
-	REQUIRE(engine::examples::LoadScene(store, systems, engine::examples::ExamplePath("Slide.luau"), error));
-	engine::physics::PreparePhysicsWorld(store);
-	engine::physics::RegisterPhysicsSystems(systems);
-	engine::scene::PrepareGravity(store);
-	engine::scene::RegisterGravitySystem(systems);
+		FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, true, false));
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("discarded while paused"); }
+		FrameGraph::EndFrame();
+		CHECK_FALSE(FrameGraph::IsEnabled());
+		CHECK(FrameGraph::Spans().empty());
+		CHECK(FrameGraph::HistoryFrames() == 0);
+		CHECK(owned.front().Name == "owned before pause");
+		CHECK(owned.front().Milliseconds == retainedMilliseconds);
 
-	FrameGraph::SetEnabled(true);
-	struct DisableFrameGraph {
-		~DisableFrameGraph() {
-			FrameGraph::SetEnabled(false);
-		}
-	};
-	const DisableFrameGraph disableFrameGraph;
-	FrameGraph::BeginFrame();
-	systems.Tick(store, 1.0f / 60.0f);
-	FrameGraph::EndFrame();
-
-	std::vector<DiagnosticSpan> captured;
-	REQUIRE(studio::CapturePhysicsProfilerSpans(FrameGraph::Spans(), captured));
-	REQUIRE_FALSE(captured.empty());
-	CHECK(std::any_of(captured.begin(), captured.end(), [](const DiagnosticSpan &span) {
-		return span.Name == "physics.integrate" && span.Milliseconds > 0.0f;
-	}));
-
-	const std::vector<DiagnosticSpan> prior = captured;
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("studio render-only fixture"); }
-	FrameGraph::EndFrame();
-	CHECK_FALSE(studio::CapturePhysicsProfilerSpans(FrameGraph::Spans(), captured));
-	CHECK(captured.size() == prior.size());
-	CHECK(captured.front().Name == prior.front().Name);
-	CHECK(captured.front().Milliseconds == prior.front().Milliseconds);
-}
-
-TEST_CASE("assigned join tooltip lists each reported world once", "[studio][diagnostics]") {
-	const std::vector<DiagnosticSpan> spans{
-		{.Name = "tick exchange input", .Depth = 0},
-		{.Name = "jobs.join.assigned", .Depth = 1, .Parent = 0, .Milliseconds = 8.0f},
-		{.Name = "exchange worlds (pinned workers)",
-		 .Depth = 1,
-		 .Parent = 0,
-		 .Milliseconds = 12.0f,
-		 .Reported = true},
-		{.Name = "server", .Depth = 2, .Parent = 2, .Milliseconds = 7.0f, .Reported = true},
-		{.Name = "ecs.systems", .Depth = 3, .Parent = 3, .Milliseconds = 6.0f, .Reported = true},
-		{.Name = "client", .Depth = 2, .Parent = 2, .Milliseconds = 5.0f, .Reported = true},
-	};
-	const auto worlds = studio::AssignedJoinWorlds(spans, 1);
-	REQUIRE(worlds.size() == 2);
-	CHECK(worlds[0].Name == "server");
-	CHECK(worlds[1].Name == "client");
-	CHECK(studio::AssignedJoinWorlds(spans, 0).empty());
-}
-
-TEST_CASE("studio profiling macros submit studio ownership", "[studio][diagnostics]") {
-	FrameGraph::SetEnabled(true);
-	FrameGraph::BeginFrame();
-	{ ENGINE_PROFILE("studio binding"); }
-	FrameGraph::EndFrame();
-
-	const bool owned =
-		FrameGraph::Spans().size() == 1 && FrameGraph::Spans()[0].Owner == engine::core::ProfileOwner::Studio;
-	FrameGraph::SetEnabled(false);
-	CHECK(owned);
-}
-
-TEST_CASE("frame extrema retain one complete hierarchy", "[studio][diagnostics]") {
-	const std::array frames{
-		std::vector<DiagnosticSpan>{
-			DiagnosticSpan{.Name = "frame", .Milliseconds = 8.0f},
-			DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 7.0f},
-		},
-		std::vector<DiagnosticSpan>{
-			DiagnosticSpan{.Name = "frame", .Milliseconds = 20.0f},
-			DiagnosticSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 19.0f},
-		},
-	};
-	const std::array milliseconds{8.0f, 20.0f};
-
-	size_t selected = 0;
-	for (size_t index = 1; index < frames.size(); index++) {
-		if (ShouldReplaceDiagnosticSnapshot(
-				DiagnosticAggregation::Maximum, true, milliseconds[selected], milliseconds[index]
-			)) {
-			selected = index;
-		}
+		FrameGraph::SetEnabled(ShouldRecordFrameGraph(true, false, false));
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("fresh after resume"); }
+		FrameGraph::EndFrame();
+		REQUIRE(FrameGraph::Spans().size() == 1);
+		CHECK(FrameGraph::Spans().front().Name == "fresh after resume");
+		CHECK(FrameGraph::HistoryFrames() == 1);
+		CHECK(FrameGraph::RecentMaximum("owned before pause") == 0.0f);
 	}
-	CHECK(frames[selected][1].Name == "render");
-	CHECK(frames[selected][1].Milliseconds == 19.0f);
 
-	selected = 0;
-	for (size_t index = 1; index < frames.size(); index++) {
-		if (ShouldReplaceDiagnosticSnapshot(
-				DiagnosticAggregation::Minimum, true, milliseconds[selected], milliseconds[index]
-			)) {
-			selected = index;
-		}
+	SECTION("frame graph counters freeze while paused and refresh on resume") {
+		engine::render::FrameStatistics statistics;
+		statistics.Record(1.0, 1.0f / 60.0f);
+
+		engine::render::FrameSummary presentation{};
+		bool hasPresentation = false;
+		size_t droppedGpuMarks = 0;
+		size_t droppedMarkReads = 0;
+		const auto readDroppedMarks = [&droppedMarkReads] { return ++droppedMarkReads; };
+
+		studio::frame_graph_detail::UpdateFrameGraphCounters(
+			presentation, hasPresentation, droppedGpuMarks, false, statistics, readDroppedMarks
+		);
+		REQUIRE(hasPresentation);
+		CHECK(presentation.CurrentMilliseconds == Catch::Approx(1000.0f / 60.0f));
+		CHECK(droppedGpuMarks == 1);
+		CHECK(droppedMarkReads == 1);
+
+		statistics.Record(2.0, 0.001f);
+		studio::frame_graph_detail::UpdateFrameGraphCounters(
+			presentation, hasPresentation, droppedGpuMarks, true, statistics, readDroppedMarks
+		);
+		CHECK(presentation.CurrentMilliseconds == Catch::Approx(1000.0f / 60.0f));
+		CHECK(droppedGpuMarks == 1);
+		CHECK(droppedMarkReads == 1);
+
+		studio::frame_graph_detail::UpdateFrameGraphCounters(
+			presentation, hasPresentation, droppedGpuMarks, false, statistics, readDroppedMarks
+		);
+		CHECK(presentation.CurrentMilliseconds == Catch::Approx(1.0f));
+		CHECK(droppedGpuMarks == 2);
+		CHECK(droppedMarkReads == 2);
 	}
-	CHECK(frames[selected][1].Name == "simulation");
-	CHECK(frames[selected][1].Milliseconds == 7.0f);
 }
 
-TEST_CASE("heap window aggregation treats absent tags as zero", "[studio][diagnostics]") {
-	using engine::core::HeapHistorySnapshot;
-	using engine::core::HeapSample;
-	const std::array snapshots{
-		HeapHistorySnapshot{
-			.Sample = HeapSample{.Seconds = 1.0, .LiveBytes = 100, .LiveBlocks = 10},
-			.InclusiveBytes = {100, 60, 30}
-		},
-		HeapHistorySnapshot{
-			.Sample = HeapSample{.Seconds = 2.0, .LiveBytes = 200, .LiveBlocks = 20},
-			.InclusiveBytes = {200, 50, 0, 90}
-		},
-	};
+TEST_CASE("heap windows and owner, domain and focus filters keep valid trees", "[studio][diagnostics]") {
+	SECTION("heap window aggregation treats absent tags as zero") {
+		using engine::core::HeapHistorySnapshot;
+		using engine::core::HeapSample;
+		const std::array snapshots{
+			HeapHistorySnapshot{
+				.Sample = HeapSample{.Seconds = 1.0, .LiveBytes = 100, .LiveBlocks = 10},
+				.InclusiveBytes = {100, 60, 30}
+			},
+			HeapHistorySnapshot{
+				.Sample = HeapSample{.Seconds = 2.0, .LiveBytes = 200, .LiveBlocks = 20},
+				.InclusiveBytes = {200, 50, 0, 90}
+			},
+		};
 
-	HeapHistorySnapshot selected;
-	REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Latest, selected));
-	CHECK(selected.Sample.Seconds == 2.0);
-	CHECK(selected.InclusiveBytes == std::vector<int64_t>{200, 50, 0, 90});
+		HeapHistorySnapshot selected;
+		REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Latest, selected));
+		CHECK(selected.Sample.Seconds == 2.0);
+		CHECK(selected.InclusiveBytes == std::vector<int64_t>{200, 50, 0, 90});
 
-	REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Average, selected));
-	CHECK(selected.Sample.Seconds == 2.0);
-	CHECK(selected.Sample.LiveBytes == 150);
-	CHECK(selected.Sample.LiveBlocks == 15);
-	CHECK(selected.InclusiveBytes == std::vector<int64_t>{150, 55, 15, 45});
+		REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Average, selected));
+		CHECK(selected.Sample.Seconds == 2.0);
+		CHECK(selected.Sample.LiveBytes == 150);
+		CHECK(selected.Sample.LiveBlocks == 15);
+		CHECK(selected.InclusiveBytes == std::vector<int64_t>{150, 55, 15, 45});
 
-	REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Maximum, selected));
-	CHECK(selected.Sample.Seconds == 2.0);
-	CHECK(selected.InclusiveBytes == std::vector<int64_t>{200, 50, 0, 90});
+		REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Maximum, selected));
+		CHECK(selected.Sample.Seconds == 2.0);
+		CHECK(selected.InclusiveBytes == std::vector<int64_t>{200, 50, 0, 90});
 
-	REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Minimum, selected));
-	CHECK(selected.Sample.Seconds == 1.0);
-	CHECK(selected.InclusiveBytes == std::vector<int64_t>{100, 60, 30});
+		REQUIRE(SelectHeapHistorySnapshot(snapshots, DiagnosticAggregation::Minimum, selected));
+		CHECK(selected.Sample.Seconds == 1.0);
+		CHECK(selected.InclusiveBytes == std::vector<int64_t>{100, 60, 30});
+	}
+
+	SECTION("empty heap window leaves its prior selection intact") {
+		engine::core::HeapHistorySnapshot selected{
+			.Sample = engine::core::HeapSample{.Seconds = 3.0, .LiveBytes = 42, .LiveBlocks = 1},
+			.InclusiveBytes = {42},
+		};
+		CHECK_FALSE(SelectHeapHistorySnapshot({}, DiagnosticAggregation::Latest, selected));
+		CHECK(selected.Sample.LiveBytes == 42);
+		CHECK(selected.InclusiveBytes == std::vector<int64_t>{42});
+	}
+
+	SECTION("owner filters retain valid product trees") {
+		using engine::core::ProfileOwner;
+
+		const std::array spans{
+			DiagnosticSpan{.Name = "Application", .Owner = ProfileOwner::Studio},
+			DiagnosticSpan{.Name = "presentation", .Depth = 1, .Parent = 0, .Owner = ProfileOwner::Studio},
+			DiagnosticSpan{.Name = "client runtime", .Depth = 2, .Parent = 1, .Owner = ProfileOwner::Client},
+			DiagnosticSpan{.Name = "Universe::Tick", .Depth = 3, .Parent = 2, .Owner = ProfileOwner::Engine},
+			DiagnosticSpan{.Name = "interface", .Depth = 2, .Parent = 1, .Owner = ProfileOwner::Studio},
+		};
+
+		std::vector<DiagnosticSpan> filtered;
+		FilterDiagnosticSpans(spans, ProfileOwner::Studio, filtered);
+		REQUIRE(filtered.size() == 3);
+		CHECK(filtered[0].Name == "Application");
+		CHECK(filtered[1].Parent == 0);
+		CHECK(filtered[2].Parent == 1);
+		CHECK(filtered[2].Depth == 2);
+
+		FilterDiagnosticSpans(spans, ProfileOwner::Engine, filtered);
+		REQUIRE(filtered.size() == 1);
+		CHECK(filtered[0].Name == "Universe::Tick");
+		CHECK(filtered[0].Parent == FrameGraph::NO_PARENT);
+		CHECK(filtered[0].Depth == 0);
+
+		FilterDiagnosticSpans(spans, ProfileOwner::All, filtered);
+		REQUIRE(filtered.size() == spans.size());
+		CHECK(filtered[3].Parent == 2);
+	}
+
+	SECTION("domain filters split simulation from render work") {
+		using engine::core::ProfileCategory;
+		using engine::core::ProfileDomain;
+
+		const std::array spans{
+			DiagnosticSpan{.Name = "frame", .Category = ProfileCategory::Engine},
+			DiagnosticSpan{
+				.Name = "Universe::Tick", .Depth = 1, .Parent = 0, .Category = ProfileCategory::Simulation
+			},
+			DiagnosticSpan{.Name = "physics", .Depth = 2, .Parent = 1, .Category = ProfileCategory::Physics},
+			DiagnosticSpan{
+				.Name = "render preparation", .Depth = 1, .Parent = 0, .Category = ProfileCategory::Render
+			},
+			DiagnosticSpan{.Name = "gpu shadow", .Depth = 2, .Parent = 3, .Category = ProfileCategory::Gpu},
+		};
+
+		std::vector<DiagnosticSpan> filtered;
+		FilterDiagnosticSpans(spans, ProfileDomain::Simulation, filtered);
+		REQUIRE(filtered.size() == 2);
+		CHECK(filtered[0].Name == "Universe::Tick");
+		CHECK(filtered[0].Parent == FrameGraph::NO_PARENT);
+		CHECK(filtered[1].Parent == 0);
+
+		FilterDiagnosticSpans(spans, ProfileDomain::Render, filtered);
+		REQUIRE(filtered.size() == 2);
+		CHECK(filtered[0].Name == "render preparation");
+		CHECK(filtered[1].Name == "gpu shadow");
+		CHECK(filtered[1].Depth == 1);
+	}
+
+	SECTION("flame graph focus retains one selected subtree") {
+		const std::array spans{
+			DiagnosticSpan{.Name = "frame", .StartMilliseconds = 0.0f, .Milliseconds = 10.0f},
+			DiagnosticSpan{
+				.Name = "renderer", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 2.0f
+			},
+			DiagnosticSpan{
+				.Name = "cull", .Depth = 2, .Parent = 1, .StartMilliseconds = 5.0f, .Milliseconds = 0.5f
+			},
+			DiagnosticSpan{.Name = "present", .Depth = 1, .Parent = 0, .StartMilliseconds = 8.0f},
+		};
+
+		std::vector<DiagnosticSpan> focused;
+		std::vector<uint32_t> sourceIndices;
+		FocusDiagnosticSpans(spans, 1, focused, sourceIndices);
+
+		REQUIRE(focused.size() == 2);
+		CHECK(sourceIndices == std::vector<uint32_t>{1, 2});
+		CHECK(focused[0].Name == "renderer");
+		CHECK(focused[0].Parent == FrameGraph::NO_PARENT);
+		CHECK(focused[0].Depth == 0);
+		CHECK(focused[1].Name == "cull");
+		CHECK(focused[1].Parent == 0);
+		CHECK(focused[1].Depth == 1);
+		// The root starts the focused axis, so it fills a graph scaled to its duration.
+		CHECK(focused[0].StartMilliseconds == 0.0f);
+		CHECK(focused[1].StartMilliseconds == 1.0f);
+
+		FocusDiagnosticSpans(spans, 99, focused, sourceIndices);
+		CHECK(focused.empty());
+		CHECK(sourceIndices.empty());
+	}
 }
 
-TEST_CASE("empty heap window leaves its prior selection intact", "[studio][diagnostics]") {
-	engine::core::HeapHistorySnapshot selected{
-		.Sample = engine::core::HeapSample{.Seconds = 3.0, .LiveBytes = 42, .LiveBlocks = 1},
-		.InclusiveBytes = {42},
-	};
-	CHECK_FALSE(SelectHeapHistorySnapshot({}, DiagnosticAggregation::Latest, selected));
-	CHECK(selected.Sample.LiveBytes == 42);
-	CHECK(selected.InclusiveBytes == std::vector<int64_t>{42});
+TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagnostics]") {
+	SECTION("timeline bars fit at the right edge and in narrow panels") {
+		for (const float width : {0.0f, 0.5f, 1.0f, 100.0f}) {
+			for (const float start : {-1.0f, 0.0f, width - 0.25f, width, width + 1.0f}) {
+				for (const float duration : {0.0f, 0.001f, 1.0f, 200.0f}) {
+					const auto bar = studio::FitTimelineBar(start, duration, width);
+					CAPTURE(width, start, duration);
+					CHECK(bar.Left >= 0.0f);
+					CHECK(bar.Right <= width);
+					CHECK(bar.Right - bar.Left >= std::min(width, 1.0f));
+				}
+			}
+		}
+		const auto bar = studio::FitTimelineBar(25.0f, 30.0f, 100.0f);
+		CHECK(bar.Left == 25.0f);
+		CHECK(bar.Right == 55.0f);
+	}
+
+	SECTION("profiler flame filtering reparents around reported workers") {
+		const std::array spans{
+			DiagnosticSpan{.Name = "root"},
+			DiagnosticSpan{.Name = "worker", .Depth = 1, .Parent = 0, .Reported = true},
+			DiagnosticSpan{.Name = "measured child", .Depth = 2, .Parent = 1},
+		};
+		std::vector<DiagnosticSpan> measured;
+		studio::MeasuredProfilerSpans(spans, measured);
+		REQUIRE(measured.size() == 2);
+		CHECK(measured[0].Parent == FrameGraph::NO_PARENT);
+		CHECK(measured[1].Parent == 0);
+		CHECK(measured[1].Depth == 1);
+		std::vector<uint32_t> rows;
+		CHECK(LayoutDiagnosticRows(measured, rows) == 2);
+		CHECK(rows[1] == 1);
+	}
+
+	SECTION("physics profiler retains reported work and its scheduler ancestors") {
+		using engine::core::ProfileCategory;
+		const std::array spans{
+			FrameSpan{.Name = "world", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS},
+			FrameSpan{.Name = "phase", .Depth = 1, .Parent = 0, .Category = ProfileCategory::ECS},
+			FrameSpan{
+				.Name = "physics.worker",
+				.Depth = 2,
+				.Parent = 1,
+				.Category = ProfileCategory::ECS,
+				.Reported = true
+			},
+			FrameSpan{
+				.Name = "unrelated ecs", .Parent = FrameGraph::NO_PARENT, .Category = ProfileCategory::ECS
+			},
+		};
+		std::vector<bool> selected;
+		studio::PhysicsProfilerSpanMask(spans, selected);
+		CHECK(selected == std::vector<bool>{true, true, true, false});
+	}
+
+	SECTION("physics profiler retains the last Slide reading between physics ticks") {
+		struct RestoreAssets {
+			std::filesystem::path Previous;
+			~RestoreAssets() {
+				engine::core::Paths::SetAssetsOverride(Previous);
+			}
+		};
+		const RestoreAssets restoreAssets{engine::core::Paths::Assets()};
+		engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+
+		engine::ecs::Store store("studio.physics-profiler.slide");
+		engine::ecs::Scheduler systems;
+		std::string error;
+		REQUIRE(
+			engine::examples::LoadScene(store, systems, engine::examples::ExamplePath("Slide.luau"), error)
+		);
+		engine::physics::PreparePhysicsWorld(store);
+		engine::physics::RegisterPhysicsSystems(systems);
+		engine::scene::PrepareGravity(store);
+		engine::scene::RegisterGravitySystem(systems);
+
+		FrameGraph::SetEnabled(true);
+		struct DisableFrameGraph {
+			~DisableFrameGraph() {
+				FrameGraph::SetEnabled(false);
+			}
+		};
+		const DisableFrameGraph disableFrameGraph;
+		FrameGraph::BeginFrame();
+		systems.Tick(store, 1.0f / 60.0f);
+		FrameGraph::EndFrame();
+
+		std::vector<DiagnosticSpan> captured;
+		REQUIRE(studio::CapturePhysicsProfilerSpans(FrameGraph::Spans(), captured));
+		REQUIRE_FALSE(captured.empty());
+		CHECK(std::any_of(captured.begin(), captured.end(), [](const DiagnosticSpan &span) {
+			return span.Name == "physics.integrate" && span.Milliseconds > 0.0f;
+		}));
+
+		const std::vector<DiagnosticSpan> prior = captured;
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("studio render-only fixture"); }
+		FrameGraph::EndFrame();
+		CHECK_FALSE(studio::CapturePhysicsProfilerSpans(FrameGraph::Spans(), captured));
+		CHECK(captured.size() == prior.size());
+		CHECK(captured.front().Name == prior.front().Name);
+		CHECK(captured.front().Milliseconds == prior.front().Milliseconds);
+	}
+
+	SECTION("assigned join tooltip lists each reported world once") {
+		const std::vector<DiagnosticSpan> spans{
+			{.Name = "tick exchange input", .Depth = 0},
+			{.Name = "jobs.join.assigned", .Depth = 1, .Parent = 0, .Milliseconds = 8.0f},
+			{.Name = "exchange worlds (pinned workers)",
+			 .Depth = 1,
+			 .Parent = 0,
+			 .Milliseconds = 12.0f,
+			 .Reported = true},
+			{.Name = "server", .Depth = 2, .Parent = 2, .Milliseconds = 7.0f, .Reported = true},
+			{.Name = "ecs.systems", .Depth = 3, .Parent = 3, .Milliseconds = 6.0f, .Reported = true},
+			{.Name = "client", .Depth = 2, .Parent = 2, .Milliseconds = 5.0f, .Reported = true},
+		};
+		const auto worlds = studio::AssignedJoinWorlds(spans, 1);
+		REQUIRE(worlds.size() == 2);
+		CHECK(worlds[0].Name == "server");
+		CHECK(worlds[1].Name == "client");
+		CHECK(studio::AssignedJoinWorlds(spans, 0).empty());
+	}
+
+	SECTION("studio profiling macros submit studio ownership") {
+		FrameGraph::SetEnabled(true);
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("studio binding"); }
+		FrameGraph::EndFrame();
+
+		const bool owned = FrameGraph::Spans().size() == 1 &&
+						   FrameGraph::Spans()[0].Owner == engine::core::ProfileOwner::Studio;
+		FrameGraph::SetEnabled(false);
+		CHECK(owned);
+	}
+
+	SECTION("frame extrema retain one complete hierarchy") {
+		const std::array frames{
+			std::vector<DiagnosticSpan>{
+				DiagnosticSpan{.Name = "frame", .Milliseconds = 8.0f},
+				DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 7.0f},
+			},
+			std::vector<DiagnosticSpan>{
+				DiagnosticSpan{.Name = "frame", .Milliseconds = 20.0f},
+				DiagnosticSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 19.0f},
+			},
+		};
+		const std::array milliseconds{8.0f, 20.0f};
+
+		size_t selected = 0;
+		for (size_t index = 1; index < frames.size(); index++) {
+			if (ShouldReplaceDiagnosticSnapshot(
+					DiagnosticAggregation::Maximum, true, milliseconds[selected], milliseconds[index]
+				)) {
+				selected = index;
+			}
+		}
+		CHECK(frames[selected][1].Name == "render");
+		CHECK(frames[selected][1].Milliseconds == 19.0f);
+
+		selected = 0;
+		for (size_t index = 1; index < frames.size(); index++) {
+			if (ShouldReplaceDiagnosticSnapshot(
+					DiagnosticAggregation::Minimum, true, milliseconds[selected], milliseconds[index]
+				)) {
+				selected = index;
+			}
+		}
+		CHECK(frames[selected][1].Name == "simulation");
+		CHECK(frames[selected][1].Milliseconds == 7.0f);
+	}
+
+	SECTION("every diagnostic span has an explanatory tooltip") {
+		CHECK(
+			DescribeDiagnosticSpan("content.demand", engine::core::ProfileCategory::Assets, false)
+				.find("references changed") != std::string_view::npos
+		);
+		CHECK_FALSE(
+			DescribeDiagnosticSpan("runtime.system", engine::core::ProfileCategory::ECS, false).empty()
+		);
+		CHECK(
+			DescribeDiagnosticSpan("worker", engine::core::ProfileCategory::ECS, true)
+				.find("another worker") != std::string_view::npos
+		);
+		CHECK(
+			DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
+				.find("not covered") != std::string_view::npos
+		);
+	}
 }
 
-TEST_CASE("owner filters retain valid product trees", "[studio][diagnostics]") {
-	using engine::core::ProfileOwner;
+TEST_CASE("averaging frames merges matching rows and keeps the rest", "[studio][diagnostics]") {
+	SECTION("averaging retains repeated scheduler trees") {
+		const std::array frame{
+			FrameSpan{.Name = "world", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "ecs.systems", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+			FrameSpan{.Name = "post-simulation", .Depth = 2, .Parent = 1, .Milliseconds = 0.5f},
+			FrameSpan{.Name = "world", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "ecs.systems", .Depth = 1, .Parent = 3, .Milliseconds = 3.0f},
+			FrameSpan{.Name = "post-simulation", .Depth = 2, .Parent = 4, .Milliseconds = 0.75f},
+		};
 
-	const std::array spans{
-		DiagnosticSpan{.Name = "Application", .Owner = ProfileOwner::Studio},
-		DiagnosticSpan{.Name = "presentation", .Depth = 1, .Parent = 0, .Owner = ProfileOwner::Studio},
-		DiagnosticSpan{.Name = "client runtime", .Depth = 2, .Parent = 1, .Owner = ProfileOwner::Client},
-		DiagnosticSpan{.Name = "Universe::Tick", .Depth = 3, .Parent = 2, .Owner = ProfileOwner::Engine},
-		DiagnosticSpan{.Name = "interface", .Depth = 2, .Parent = 1, .Owner = ProfileOwner::Studio},
-	};
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(frame, totals);
+		FinishDiagnosticAverage(totals, 1);
 
-	std::vector<DiagnosticSpan> filtered;
-	FilterDiagnosticSpans(spans, ProfileOwner::Studio, filtered);
-	REQUIRE(filtered.size() == 3);
-	CHECK(filtered[0].Name == "Application");
-	CHECK(filtered[1].Parent == 0);
-	CHECK(filtered[2].Parent == 1);
-	CHECK(filtered[2].Depth == 2);
+		REQUIRE(totals.size() == frame.size());
+		CHECK(totals[1].Name == "ecs.systems");
+		CHECK(totals[4].Name == "ecs.systems");
+		CHECK(totals[1].Parent == 0);
+		CHECK(totals[4].Parent == 3);
+		CHECK(totals[2].Name == "post-simulation");
+		CHECK(totals[5].Name == "post-simulation");
+		CHECK(totals[2].Milliseconds == 0.5f);
+		CHECK(totals[5].Milliseconds == 0.75f);
+	}
 
-	FilterDiagnosticSpans(spans, ProfileOwner::Engine, filtered);
-	REQUIRE(filtered.size() == 1);
-	CHECK(filtered[0].Name == "Universe::Tick");
-	CHECK(filtered[0].Parent == FrameGraph::NO_PARENT);
-	CHECK(filtered[0].Depth == 0);
+	SECTION("same-name siblings keep their ordinal across frames") {
+		const std::array frame{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
+			FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+		};
 
-	FilterDiagnosticSpans(spans, ProfileOwner::All, filtered);
-	REQUIRE(filtered.size() == spans.size());
-	CHECK(filtered[3].Parent == 2);
-}
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(frame, totals);
+		AccumulateDiagnosticSpans(frame, totals);
+		FinishDiagnosticAverage(totals, 2);
 
-TEST_CASE("domain filters split simulation from render work", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	using engine::core::ProfileDomain;
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Milliseconds == 1.0f);
+		CHECK(totals[2].Milliseconds == 2.0f);
+		CHECK(totals[1].Occurrences == 2);
+		CHECK(totals[2].Occurrences == 2);
+	}
 
-	const std::array spans{
-		DiagnosticSpan{.Name = "frame", .Category = ProfileCategory::Engine},
-		DiagnosticSpan{
-			.Name = "Universe::Tick", .Depth = 1, .Parent = 0, .Category = ProfileCategory::Simulation
-		},
-		DiagnosticSpan{.Name = "physics", .Depth = 2, .Parent = 1, .Category = ProfileCategory::Physics},
-		DiagnosticSpan{
-			.Name = "render preparation", .Depth = 1, .Parent = 0, .Category = ProfileCategory::Render
-		},
-		DiagnosticSpan{.Name = "gpu shadow", .Depth = 2, .Parent = 3, .Category = ProfileCategory::Gpu},
-	};
+	SECTION("alternating frame shapes accumulate into the same rows") {
+		// A presented frame that ran a simulation tick and one that did not, which
+		// is how frames arrive when the display outpaces the tick rate.
+		const std::array ticked{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 5.0f},
+			FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+			FrameSpan{.Name = "present", .Depth = 1, .Parent = 0, .Milliseconds = 3.0f},
+		};
+		const std::array idle{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 1.0f},
+			FrameSpan{.Name = "present", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
+		};
 
-	std::vector<DiagnosticSpan> filtered;
-	FilterDiagnosticSpans(spans, ProfileDomain::Simulation, filtered);
-	REQUIRE(filtered.size() == 2);
-	CHECK(filtered[0].Name == "Universe::Tick");
-	CHECK(filtered[0].Parent == FrameGraph::NO_PARENT);
-	CHECK(filtered[1].Parent == 0);
+		std::vector<DiagnosticSpan> totals;
+		for (int pair = 0; pair < 4; pair++) {
+			AccumulateDiagnosticSpans(ticked, totals);
+			AccumulateDiagnosticSpans(idle, totals);
+		}
 
-	FilterDiagnosticSpans(spans, ProfileDomain::Render, filtered);
-	REQUIRE(filtered.size() == 2);
-	CHECK(filtered[0].Name == "render preparation");
-	CHECK(filtered[1].Name == "gpu shadow");
-	CHECK(filtered[1].Depth == 1);
-}
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[0].Name == "root");
+		CHECK(totals[0].Occurrences == 8);
+		CHECK(totals[0].Milliseconds == 24.0f);
+		CHECK(totals[1].Name == "tick");
+		CHECK(totals[1].Occurrences == 4);
+		CHECK(totals[1].Milliseconds == 8.0f);
+		CHECK(totals[2].Name == "present");
+		CHECK(totals[2].Parent == 0);
+		CHECK(totals[2].Occurrences == 8);
+		CHECK(totals[2].Milliseconds == 16.0f);
 
-TEST_CASE("flame graph focus retains one selected subtree", "[studio][diagnostics]") {
-	const std::array spans{
-		DiagnosticSpan{.Name = "frame", .StartMilliseconds = 0.0f, .Milliseconds = 10.0f},
-		DiagnosticSpan{
-			.Name = "renderer", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 2.0f
-		},
-		DiagnosticSpan{
-			.Name = "cull", .Depth = 2, .Parent = 1, .StartMilliseconds = 5.0f, .Milliseconds = 0.5f
-		},
-		DiagnosticSpan{.Name = "present", .Depth = 1, .Parent = 0, .StartMilliseconds = 8.0f},
-	};
-
-	std::vector<DiagnosticSpan> focused;
-	std::vector<uint32_t> sourceIndices;
-	FocusDiagnosticSpans(spans, 1, focused, sourceIndices);
-
-	REQUIRE(focused.size() == 2);
-	CHECK(sourceIndices == std::vector<uint32_t>{1, 2});
-	CHECK(focused[0].Name == "renderer");
-	CHECK(focused[0].Parent == FrameGraph::NO_PARENT);
-	CHECK(focused[0].Depth == 0);
-	CHECK(focused[1].Name == "cull");
-	CHECK(focused[1].Parent == 0);
-	CHECK(focused[1].Depth == 1);
-	// The root starts the focused axis, so it fills a graph scaled to its duration.
-	CHECK(focused[0].StartMilliseconds == 0.0f);
-	CHECK(focused[1].StartMilliseconds == 1.0f);
-
-	FocusDiagnosticSpans(spans, 99, focused, sourceIndices);
-	CHECK(focused.empty());
-	CHECK(sourceIndices.empty());
-}
-
-TEST_CASE("every diagnostic span has an explanatory tooltip", "[studio][diagnostics]") {
-	CHECK(
-		DescribeDiagnosticSpan("content.demand", engine::core::ProfileCategory::Assets, false)
-			.find("references changed") != std::string_view::npos
-	);
-	CHECK_FALSE(DescribeDiagnosticSpan("runtime.system", engine::core::ProfileCategory::ECS, false).empty());
-	CHECK(
-		DescribeDiagnosticSpan("worker", engine::core::ProfileCategory::ECS, true).find("another worker") !=
-		std::string_view::npos
-	);
-	CHECK(
-		DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
-			.find("not covered") != std::string_view::npos
-	);
-}
-
-TEST_CASE("averaging retains repeated scheduler trees", "[studio][diagnostics]") {
-	const std::array frame{
-		FrameSpan{.Name = "world", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "ecs.systems", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-		FrameSpan{.Name = "post-simulation", .Depth = 2, .Parent = 1, .Milliseconds = 0.5f},
-		FrameSpan{.Name = "world", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "ecs.systems", .Depth = 1, .Parent = 3, .Milliseconds = 3.0f},
-		FrameSpan{.Name = "post-simulation", .Depth = 2, .Parent = 4, .Milliseconds = 0.75f},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(frame, totals);
-	FinishDiagnosticAverage(totals, 1);
-
-	REQUIRE(totals.size() == frame.size());
-	CHECK(totals[1].Name == "ecs.systems");
-	CHECK(totals[4].Name == "ecs.systems");
-	CHECK(totals[1].Parent == 0);
-	CHECK(totals[4].Parent == 3);
-	CHECK(totals[2].Name == "post-simulation");
-	CHECK(totals[5].Name == "post-simulation");
-	CHECK(totals[2].Milliseconds == 0.5f);
-	CHECK(totals[5].Milliseconds == 0.75f);
-}
-
-TEST_CASE("same-name siblings keep their ordinal across frames", "[studio][diagnostics]") {
-	const std::array frame{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
-		FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(frame, totals);
-	AccumulateDiagnosticSpans(frame, totals);
-	FinishDiagnosticAverage(totals, 2);
-
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Milliseconds == 1.0f);
-	CHECK(totals[2].Milliseconds == 2.0f);
-	CHECK(totals[1].Occurrences == 2);
-	CHECK(totals[2].Occurrences == 2);
-}
-
-TEST_CASE("alternating frame shapes accumulate into the same rows", "[studio][diagnostics]") {
-	// A presented frame that ran a simulation tick and one that did not, which
-	// is how frames arrive when the display outpaces the tick rate.
-	const std::array ticked{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 5.0f},
-		FrameSpan{.Name = "tick", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-		FrameSpan{.Name = "present", .Depth = 1, .Parent = 0, .Milliseconds = 3.0f},
-	};
-	const std::array idle{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 1.0f},
-		FrameSpan{.Name = "present", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	for (int pair = 0; pair < 4; pair++) {
-		AccumulateDiagnosticSpans(ticked, totals);
+		// A window that starts again reuses the vector, and a retained mapping
+		// must not write through rows that are no longer there.
+		totals.clear();
 		AccumulateDiagnosticSpans(idle, totals);
+		AccumulateDiagnosticSpans(ticked, totals);
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Name == "present");
+		CHECK(totals[1].Occurrences == 2);
+		CHECK(totals[2].Name == "tick");
+		CHECK(totals[2].Occurrences == 1);
 	}
 
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[0].Name == "root");
-	CHECK(totals[0].Occurrences == 8);
-	CHECK(totals[0].Milliseconds == 24.0f);
-	CHECK(totals[1].Name == "tick");
-	CHECK(totals[1].Occurrences == 4);
-	CHECK(totals[1].Milliseconds == 8.0f);
-	CHECK(totals[2].Name == "present");
-	CHECK(totals[2].Parent == 0);
-	CHECK(totals[2].Occurrences == 8);
-	CHECK(totals[2].Milliseconds == 16.0f);
+	SECTION("averaging retains rows absent from a later frame") {
+		const std::array first{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "optional", .Depth = 1, .Parent = 0, .Milliseconds = 3.0f},
+			FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
+		};
+		const std::array smaller{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
+		};
 
-	// A window that starts again reuses the vector, and a retained mapping
-	// must not write through rows that are no longer there.
-	totals.clear();
-	AccumulateDiagnosticSpans(idle, totals);
-	AccumulateDiagnosticSpans(ticked, totals);
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Name == "present");
-	CHECK(totals[1].Occurrences == 2);
-	CHECK(totals[2].Name == "tick");
-	CHECK(totals[2].Occurrences == 1);
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(smaller, totals);
+		FinishDiagnosticAverage(totals, 2);
+
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Name == "optional");
+		CHECK(totals[1].Milliseconds == 1.5f);
+		CHECK(totals[2].Name == "stable");
+		CHECK(totals[2].Parent == 0);
+		CHECK(totals[2].Milliseconds == 5.0f);
+	}
+
+	SECTION("averaging repeats smaller frames against retained rows") {
+		const std::array first{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "optional", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+			FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+		};
+		const std::array smaller{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
+		};
+
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(smaller, totals);
+		AccumulateDiagnosticSpans(smaller, totals);
+		AccumulateDiagnosticSpans(smaller, totals);
+		FinishDiagnosticAverage(totals, 4);
+
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Occurrences == 1);
+		CHECK(totals[2].Occurrences == 4);
+		CHECK(totals[2].Milliseconds == 5.0f);
+	}
+
+	SECTION("averaged GPU timings use available timestamp samples") {
+		using engine::core::ProfileCategory;
+		const std::array first{
+			FrameSpan{.Name = "submit", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
+			FrameSpan{
+				.Name = "gpu composite",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 0.125f,
+				.Category = ProfileCategory::Gpu,
+				.Reported = true,
+			},
+		};
+		const std::array second{
+			FrameSpan{.Name = "submit", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
+			FrameSpan{
+				.Name = "gpu composite",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 0.25f,
+				.Category = ProfileCategory::Gpu,
+				.Reported = true,
+			},
+		};
+
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(second, totals);
+		FinishDiagnosticAverage(totals, 250);
+
+		REQUIRE(totals.size() == 2);
+		CHECK(totals[0].Milliseconds == Catch::Approx(0.08f));
+		CHECK(totals[1].Occurrences == 2);
+		CHECK(totals[1].Milliseconds == Catch::Approx(0.1875f));
+	}
+
+	SECTION("averaging does not merge same-named CPU and GPU spans") {
+		using engine::core::ProfileCategory;
+		const std::array first{
+			FrameSpan{.Name = "frame", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{
+				.Name = "composite",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 6.0f,
+				.Category = ProfileCategory::Render,
+			},
+			FrameSpan{
+				.Name = "composite",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 0.4f,
+				.Category = ProfileCategory::Gpu,
+				.Reported = true,
+			},
+		};
+		const std::array second{
+			FrameSpan{.Name = "frame", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{
+				.Name = "composite",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 0.2f,
+				.Category = ProfileCategory::Gpu,
+				.Reported = true,
+			},
+		};
+
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(second, totals);
+		FinishDiagnosticAverage(totals, 2);
+
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Category == ProfileCategory::Render);
+		CHECK(totals[1].Milliseconds == Catch::Approx(3.0f));
+		CHECK(totals[1].Occurrences == 1);
+		CHECK(totals[2].Category == ProfileCategory::Gpu);
+		CHECK(totals[2].Milliseconds == Catch::Approx(0.3f));
+		CHECK(totals[2].Occurrences == 2);
+	}
+
+	SECTION("averaging falls back when the same span rows change order") {
+		const std::array first{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "update", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
+			FrameSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
+		};
+		const std::array reordered{
+			FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
+			FrameSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 20.0f},
+			FrameSpan{.Name = "update", .Depth = 1, .Parent = 0, .Milliseconds = 10.0f},
+		};
+
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(reordered, totals);
+		FinishDiagnosticAverage(totals, 2);
+
+		REQUIRE(totals.size() == 3);
+		CHECK(totals[1].Name == "update");
+		CHECK(totals[1].Milliseconds == 5.5f);
+		CHECK(totals[2].Name == "render");
+		CHECK(totals[2].Milliseconds == 11.0f);
+	}
 }
 
-TEST_CASE("averaging retains rows absent from a later frame", "[studio][diagnostics]") {
-	const std::array first{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "optional", .Depth = 1, .Parent = 0, .Milliseconds = 3.0f},
-		FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
-	};
-	const std::array smaller{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
-	};
+TEST_CASE("reported worker trees fit inside measured wall time", "[studio][diagnostics]") {
+	SECTION("reported parallel work fits inside measured wall time") {
+		std::vector spans{
+			DiagnosticSpan{.Name = "Universe::Tick", .Depth = 0, .Milliseconds = 10.0f},
+			DiagnosticSpan{
+				.Name = "barrier",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 0.0f,
+				.Milliseconds = 1.0f,
+			},
+			DiagnosticSpan{
+				.Name = "workers",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 9.0f,
+				.Milliseconds = 20.0f,
+				.Reported = true,
+			},
+			DiagnosticSpan{
+				.Name = "left",
+				.Depth = 2,
+				.Parent = 2,
+				.Milliseconds = 4.0f,
+				.Reported = true,
+			},
+			DiagnosticSpan{
+				.Name = "right",
+				.Depth = 2,
+				.Parent = 2,
+				.Milliseconds = 6.0f,
+				.Reported = true,
+			},
+			DiagnosticSpan{
+				.Name = "diagnostics",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 9.0f,
+				.Milliseconds = 1.0f,
+			},
+		};
 
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(smaller, totals);
-	FinishDiagnosticAverage(totals, 2);
+		FitReportedDiagnosticTimeline(spans, 10.0f);
 
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Name == "optional");
-	CHECK(totals[1].Milliseconds == 1.5f);
-	CHECK(totals[2].Name == "stable");
-	CHECK(totals[2].Parent == 0);
-	CHECK(totals[2].Milliseconds == 5.0f);
+		CHECK(spans[2].StartMilliseconds == 1.0f);
+		CHECK(spans[2].Milliseconds == 8.0f);
+		CHECK(spans[3].StartMilliseconds == 1.0f);
+		CHECK(spans[3].Milliseconds == Catch::Approx(3.2f));
+		CHECK(spans[4].StartMilliseconds == Catch::Approx(4.2f));
+		CHECK(spans[4].Milliseconds == Catch::Approx(4.8f));
+
+		std::vector<uint32_t> rows;
+		CHECK(LayoutDiagnosticRows(spans, rows) == 3);
+	}
+
+	SECTION("reported trees cannot overlap the next measured sibling") {
+		std::vector spans{
+			DiagnosticSpan{.Name = "Application", .Depth = 0, .Milliseconds = 10.0f},
+			DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
+			DiagnosticSpan{
+				.Name = "workers",
+				.Depth = 2,
+				.Parent = 1,
+				.StartMilliseconds = 5.0f,
+				.Milliseconds = 12.0f,
+				.Reported = true,
+			},
+			DiagnosticSpan{
+				.Name = "late measured child",
+				.Depth = 3,
+				.Parent = 2,
+				.StartMilliseconds = 7.0f,
+				.Milliseconds = 2.0f,
+			},
+			DiagnosticSpan{
+				.Name = "presentation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 6.0f,
+				.Milliseconds = 4.0f,
+			},
+		};
+
+		FitReportedDiagnosticTimeline(spans, 10.0f);
+
+		const float simulationEnd = spans[1].StartMilliseconds + spans[1].Milliseconds;
+		CHECK(spans[2].StartMilliseconds + spans[2].Milliseconds <= simulationEnd);
+		CHECK(spans[3].StartMilliseconds + spans[3].Milliseconds <= simulationEnd);
+		CHECK(spans[4].StartMilliseconds >= simulationEnd);
+	}
+
+	SECTION("reported children use chronological measured gaps") {
+		std::vector spans{
+			DiagnosticSpan{.Name = "Application", .Depth = 0, .Milliseconds = 10.0f},
+			DiagnosticSpan{
+				.Name = "late measured span",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 7.0f,
+				.Milliseconds = 2.0f,
+			},
+			DiagnosticSpan{
+				.Name = "early appended span",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 1.0f,
+				.Milliseconds = 2.0f,
+			},
+			DiagnosticSpan{
+				.Name = "reported child",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 1.0f,
+				.Reported = true,
+			},
+		};
+
+		FitReportedDiagnosticTimeline(spans, 10.0f);
+
+		CHECK(spans[3].StartMilliseconds == 3.0f);
+		CHECK(spans[3].Milliseconds == 4.0f);
+	}
+
+	SECTION("averaged late worker reports fit around earlier parent siblings") {
+		const std::array first{
+			FrameSpan{
+				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f
+			},
+			FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
+			FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
+			FrameSpan{
+				.Name = "presentation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 4.0f,
+				.Milliseconds = 6.0f
+			},
+		};
+		const std::array second{
+			FrameSpan{
+				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f
+			},
+			FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
+			FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
+			FrameSpan{
+				.Name = "worker",
+				.Depth = 2,
+				.Parent = 1,
+				.StartMilliseconds = 1.0f,
+				.Milliseconds = 8.0f,
+				.Reported = true,
+			},
+			FrameSpan{
+				.Name = "task",
+				.Depth = 3,
+				.Parent = 3,
+				.StartMilliseconds = 1.0f,
+				.Milliseconds = 2.0f,
+				.Reported = true,
+			},
+			FrameSpan{
+				.Name = "presentation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 4.0f,
+				.Milliseconds = 6.0f
+			},
+		};
+
+		std::vector<DiagnosticSpan> totals;
+		AccumulateDiagnosticSpans(first, totals);
+		AccumulateDiagnosticSpans(second, totals);
+		FinishDiagnosticAverage(totals, 2);
+		FitReportedDiagnosticTimeline(totals, 10.0f);
+
+		REQUIRE(totals.size() == 6);
+		CHECK(totals[3].Name == "presentation");
+		CHECK(totals[4].Name == "worker");
+		CHECK(totals[4].StartMilliseconds == Catch::Approx(1.0f));
+		CHECK(totals[4].Milliseconds == Catch::Approx(3.0f));
+		CHECK(totals[5].Name == "task");
+		CHECK(totals[5].StartMilliseconds == Catch::Approx(1.0f));
+		CHECK(totals[5].Milliseconds == Catch::Approx(3.0f));
+	}
+
+	SECTION("GPU reports keep their producer duration outside CPU timeline fitting") {
+		using engine::core::ProfileCategory;
+		std::vector spans{
+			DiagnosticSpan{
+				.Name = "submit", .Depth = 0, .Milliseconds = 10.0f, .Category = ProfileCategory::Render
+			},
+			DiagnosticSpan{
+				.Name = "device query",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 0.0f,
+				.Milliseconds = 100.0f,
+				.Category = ProfileCategory::Gpu,
+				.Reported = true,
+			},
+		};
+
+		FitReportedDiagnosticTimeline(spans, 10.0f);
+
+		CHECK(spans[1].StartMilliseconds == 0.0f);
+		CHECK(spans[1].Milliseconds == 100.0f);
+	}
 }
 
-TEST_CASE("averaging repeats smaller frames against retained rows", "[studio][diagnostics]") {
-	const std::array first{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "optional", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-		FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-	};
-	const std::array smaller{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "stable", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
-	};
+TEST_CASE("the timeline lays CPU, GPU and overlapping rows out in their lanes", "[studio][diagnostics]") {
+	SECTION("CPU fine clipping bounds glyphs without per-label draw commands") {
+		IMGUI_CHECKVERSION();
+		ImGuiContext *previous = ImGui::GetCurrentContext();
+		ImGuiContext *context = ImGui::CreateContext();
+		struct ContextRestore {
+			ImGuiContext *Handle;
+			ImGuiContext *Previous;
+			~ContextRestore() {
+				ImGui::DestroyContext(Handle);
+				ImGui::SetCurrentContext(Previous);
+			}
+		} restore{context, previous};
+		ImGuiIO &io = ImGui::GetIO();
+		io.DisplaySize = ImVec2(320.0f, 200.0f);
+		io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+		io.DeltaTime = 1.0f / 60.0f;
+		io.IniFilename = nullptr;
+		io.Fonts->AddFontDefault();
+		REQUIRE(io.Fonts->Build());
+		ImGui::NewFrame();
 
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(smaller, totals);
-	AccumulateDiagnosticSpans(smaller, totals);
-	AccumulateDiagnosticSpans(smaller, totals);
-	FinishDiagnosticAverage(totals, 4);
+		const ImVec2 windowClipMinimum(12.0f, 8.0f);
+		const ImVec2 windowClipMaximum(210.0f, 150.0f);
+		const ImVec2 labelClipMinimum(30.25f, 20.5f);
+		const ImVec2 labelClipMaximum(82.75f, 48.125f);
+		const ImVec2 textPosition(25.0f, 15.0f);
+		constexpr ImU32 colour = IM_COL32(16, 18, 22, 235);
+		constexpr char label[] = "timeline label geometry";
 
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Occurrences == 1);
-	CHECK(totals[2].Occurrences == 4);
-	CHECK(totals[2].Milliseconds == 5.0f);
-}
+		ImDrawList pushedClip(ImGui::GetDrawListSharedData());
+		pushedClip._ResetForNewFrame();
+		pushedClip.PushClipRect(windowClipMinimum, windowClipMaximum, false);
+		pushedClip.PushClipRect(labelClipMinimum, labelClipMaximum, true);
+		pushedClip.AddText(textPosition, colour, label, label + sizeof(label) - 1);
+		pushedClip.PopClipRect();
+		pushedClip.PopClipRect();
 
-TEST_CASE("averaged GPU timings use available timestamp samples", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	const std::array first{
-		FrameSpan{.Name = "submit", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
-		FrameSpan{
-			.Name = "gpu composite",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 0.125f,
-			.Category = ProfileCategory::Gpu,
-			.Reported = true,
-		},
-	};
-	const std::array second{
-		FrameSpan{.Name = "submit", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
-		FrameSpan{
-			.Name = "gpu composite",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 0.25f,
-			.Category = ProfileCategory::Gpu,
-			.Reported = true,
-		},
-	};
+		ImDrawList fineClip(ImGui::GetDrawListSharedData());
+		fineClip._ResetForNewFrame();
+		fineClip.PushClipRect(windowClipMinimum, windowClipMaximum, false);
+		const ImVec4 fineClipRect(
+			labelClipMinimum.x, labelClipMinimum.y, labelClipMaximum.x, labelClipMaximum.y
+		);
+		fineClip.AddText(
+			nullptr, 0.0f, textPosition, colour, label, label + sizeof(label) - 1, 0.0f, &fineClipRect
+		);
 
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(second, totals);
-	FinishDiagnosticAverage(totals, 250);
-
-	REQUIRE(totals.size() == 2);
-	CHECK(totals[0].Milliseconds == Catch::Approx(0.08f));
-	CHECK(totals[1].Occurrences == 2);
-	CHECK(totals[1].Milliseconds == Catch::Approx(0.1875f));
-}
-
-TEST_CASE("averaging does not merge same-named CPU and GPU spans", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	const std::array first{
-		FrameSpan{.Name = "frame", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{
-			.Name = "composite",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 6.0f,
-			.Category = ProfileCategory::Render,
-		},
-		FrameSpan{
-			.Name = "composite",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 0.4f,
-			.Category = ProfileCategory::Gpu,
-			.Reported = true,
-		},
-	};
-	const std::array second{
-		FrameSpan{.Name = "frame", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{
-			.Name = "composite",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 0.2f,
-			.Category = ProfileCategory::Gpu,
-			.Reported = true,
-		},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(second, totals);
-	FinishDiagnosticAverage(totals, 2);
-
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Category == ProfileCategory::Render);
-	CHECK(totals[1].Milliseconds == Catch::Approx(3.0f));
-	CHECK(totals[1].Occurrences == 1);
-	CHECK(totals[2].Category == ProfileCategory::Gpu);
-	CHECK(totals[2].Milliseconds == Catch::Approx(0.3f));
-	CHECK(totals[2].Occurrences == 2);
-}
-
-TEST_CASE("averaging falls back when the same span rows change order", "[studio][diagnostics]") {
-	const std::array first{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "update", .Depth = 1, .Parent = 0, .Milliseconds = 1.0f},
-		FrameSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 2.0f},
-	};
-	const std::array reordered{
-		FrameSpan{.Name = "root", .Depth = 0, .Parent = FrameGraph::NO_PARENT},
-		FrameSpan{.Name = "render", .Depth = 1, .Parent = 0, .Milliseconds = 20.0f},
-		FrameSpan{.Name = "update", .Depth = 1, .Parent = 0, .Milliseconds = 10.0f},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(reordered, totals);
-	FinishDiagnosticAverage(totals, 2);
-
-	REQUIRE(totals.size() == 3);
-	CHECK(totals[1].Name == "update");
-	CHECK(totals[1].Milliseconds == 5.5f);
-	CHECK(totals[2].Name == "render");
-	CHECK(totals[2].Milliseconds == 11.0f);
-}
-
-TEST_CASE("reported parallel work fits inside measured wall time", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "Universe::Tick", .Depth = 0, .Milliseconds = 10.0f},
-		DiagnosticSpan{
-			.Name = "barrier",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 0.0f,
-			.Milliseconds = 1.0f,
-		},
-		DiagnosticSpan{
-			.Name = "workers",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 9.0f,
-			.Milliseconds = 20.0f,
-			.Reported = true,
-		},
-		DiagnosticSpan{
-			.Name = "left",
-			.Depth = 2,
-			.Parent = 2,
-			.Milliseconds = 4.0f,
-			.Reported = true,
-		},
-		DiagnosticSpan{
-			.Name = "right",
-			.Depth = 2,
-			.Parent = 2,
-			.Milliseconds = 6.0f,
-			.Reported = true,
-		},
-		DiagnosticSpan{
-			.Name = "diagnostics",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 9.0f,
-			.Milliseconds = 1.0f,
-		},
-	};
-
-	FitReportedDiagnosticTimeline(spans, 10.0f);
-
-	CHECK(spans[2].StartMilliseconds == 1.0f);
-	CHECK(spans[2].Milliseconds == 8.0f);
-	CHECK(spans[3].StartMilliseconds == 1.0f);
-	CHECK(spans[3].Milliseconds == Catch::Approx(3.2f));
-	CHECK(spans[4].StartMilliseconds == Catch::Approx(4.2f));
-	CHECK(spans[4].Milliseconds == Catch::Approx(4.8f));
-
-	std::vector<uint32_t> rows;
-	CHECK(LayoutDiagnosticRows(spans, rows) == 3);
-}
-
-TEST_CASE("reported trees cannot overlap the next measured sibling", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "Application", .Depth = 0, .Milliseconds = 10.0f},
-		DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 6.0f},
-		DiagnosticSpan{
-			.Name = "workers",
-			.Depth = 2,
-			.Parent = 1,
-			.StartMilliseconds = 5.0f,
-			.Milliseconds = 12.0f,
-			.Reported = true,
-		},
-		DiagnosticSpan{
-			.Name = "late measured child",
-			.Depth = 3,
-			.Parent = 2,
-			.StartMilliseconds = 7.0f,
-			.Milliseconds = 2.0f,
-		},
-		DiagnosticSpan{
-			.Name = "presentation",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 6.0f,
-			.Milliseconds = 4.0f,
-		},
-	};
-
-	FitReportedDiagnosticTimeline(spans, 10.0f);
-
-	const float simulationEnd = spans[1].StartMilliseconds + spans[1].Milliseconds;
-	CHECK(spans[2].StartMilliseconds + spans[2].Milliseconds <= simulationEnd);
-	CHECK(spans[3].StartMilliseconds + spans[3].Milliseconds <= simulationEnd);
-	CHECK(spans[4].StartMilliseconds >= simulationEnd);
-}
-
-TEST_CASE("reported children use chronological measured gaps", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "Application", .Depth = 0, .Milliseconds = 10.0f},
-		DiagnosticSpan{
-			.Name = "late measured span",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 7.0f,
-			.Milliseconds = 2.0f,
-		},
-		DiagnosticSpan{
-			.Name = "early appended span",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 1.0f,
-			.Milliseconds = 2.0f,
-		},
-		DiagnosticSpan{
-			.Name = "reported child",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 1.0f,
-			.Reported = true,
-		},
-	};
-
-	FitReportedDiagnosticTimeline(spans, 10.0f);
-
-	CHECK(spans[3].StartMilliseconds == 3.0f);
-	CHECK(spans[3].Milliseconds == 4.0f);
-}
-
-TEST_CASE("averaged late worker reports fit around earlier parent siblings", "[studio][diagnostics]") {
-	const std::array first{
-		FrameSpan{.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
-		FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
-		FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
-		FrameSpan{
-			.Name = "presentation", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 6.0f
-		},
-	};
-	const std::array second{
-		FrameSpan{.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 10.0f},
-		FrameSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f},
-		FrameSpan{.Name = "dispatch", .Depth = 2, .Parent = 1, .Milliseconds = 1.0f},
-		FrameSpan{
-			.Name = "worker",
-			.Depth = 2,
-			.Parent = 1,
-			.StartMilliseconds = 1.0f,
-			.Milliseconds = 8.0f,
-			.Reported = true,
-		},
-		FrameSpan{
-			.Name = "task",
-			.Depth = 3,
-			.Parent = 3,
-			.StartMilliseconds = 1.0f,
-			.Milliseconds = 2.0f,
-			.Reported = true,
-		},
-		FrameSpan{
-			.Name = "presentation", .Depth = 1, .Parent = 0, .StartMilliseconds = 4.0f, .Milliseconds = 6.0f
-		},
-	};
-
-	std::vector<DiagnosticSpan> totals;
-	AccumulateDiagnosticSpans(first, totals);
-	AccumulateDiagnosticSpans(second, totals);
-	FinishDiagnosticAverage(totals, 2);
-	FitReportedDiagnosticTimeline(totals, 10.0f);
-
-	REQUIRE(totals.size() == 6);
-	CHECK(totals[3].Name == "presentation");
-	CHECK(totals[4].Name == "worker");
-	CHECK(totals[4].StartMilliseconds == Catch::Approx(1.0f));
-	CHECK(totals[4].Milliseconds == Catch::Approx(3.0f));
-	CHECK(totals[5].Name == "task");
-	CHECK(totals[5].StartMilliseconds == Catch::Approx(1.0f));
-	CHECK(totals[5].Milliseconds == Catch::Approx(3.0f));
-}
-
-TEST_CASE("GPU reports keep their producer duration outside CPU timeline fitting", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	std::vector spans{
-		DiagnosticSpan{
-			.Name = "submit", .Depth = 0, .Milliseconds = 10.0f, .Category = ProfileCategory::Render
-		},
-		DiagnosticSpan{
-			.Name = "device query",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 0.0f,
-			.Milliseconds = 100.0f,
-			.Category = ProfileCategory::Gpu,
-			.Reported = true,
-		},
-	};
-
-	FitReportedDiagnosticTimeline(spans, 10.0f);
-
-	CHECK(spans[1].StartMilliseconds == 0.0f);
-	CHECK(spans[1].Milliseconds == 100.0f);
-}
-
-TEST_CASE("CPU fine clipping bounds glyphs without per-label draw commands", "[studio][diagnostics]") {
-	IMGUI_CHECKVERSION();
-	ImGuiContext *previous = ImGui::GetCurrentContext();
-	ImGuiContext *context = ImGui::CreateContext();
-	struct ContextRestore {
-		ImGuiContext *Handle;
-		ImGuiContext *Previous;
-		~ContextRestore() {
-			ImGui::DestroyContext(Handle);
-			ImGui::SetCurrentContext(Previous);
+		REQUIRE(pushedClip.VtxBuffer.Size > 0);
+		REQUIRE(fineClip.VtxBuffer.Size > 0);
+		REQUIRE(pushedClip.IdxBuffer.Size > 0);
+		REQUIRE(fineClip.IdxBuffer.Size > 0);
+		REQUIRE(pushedClip.CmdBuffer.Size > fineClip.CmdBuffer.Size);
+		REQUIRE(fineClip.CmdBuffer.Size == 1);
+		const ImDrawCmd *textCommand = nullptr;
+		for (const ImDrawCmd &command : pushedClip.CmdBuffer) {
+			if (command.ElemCount > 0) {
+				textCommand = &command;
+				break;
+			}
 		}
-	} restore{context, previous};
-	ImGuiIO &io = ImGui::GetIO();
-	io.DisplaySize = ImVec2(320.0f, 200.0f);
-	io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-	io.DeltaTime = 1.0f / 60.0f;
-	io.IniFilename = nullptr;
-	io.Fonts->AddFontDefault();
-	REQUIRE(io.Fonts->Build());
-	ImGui::NewFrame();
-
-	const ImVec2 windowClipMinimum(12.0f, 8.0f);
-	const ImVec2 windowClipMaximum(210.0f, 150.0f);
-	const ImVec2 labelClipMinimum(30.25f, 20.5f);
-	const ImVec2 labelClipMaximum(82.75f, 48.125f);
-	const ImVec2 textPosition(25.0f, 15.0f);
-	constexpr ImU32 colour = IM_COL32(16, 18, 22, 235);
-	constexpr char label[] = "timeline label geometry";
-
-	ImDrawList pushedClip(ImGui::GetDrawListSharedData());
-	pushedClip._ResetForNewFrame();
-	pushedClip.PushClipRect(windowClipMinimum, windowClipMaximum, false);
-	pushedClip.PushClipRect(labelClipMinimum, labelClipMaximum, true);
-	pushedClip.AddText(textPosition, colour, label, label + sizeof(label) - 1);
-	pushedClip.PopClipRect();
-	pushedClip.PopClipRect();
-
-	ImDrawList fineClip(ImGui::GetDrawListSharedData());
-	fineClip._ResetForNewFrame();
-	fineClip.PushClipRect(windowClipMinimum, windowClipMaximum, false);
-	const ImVec4 fineClipRect(labelClipMinimum.x, labelClipMinimum.y, labelClipMaximum.x, labelClipMaximum.y);
-	fineClip.AddText(
-		nullptr, 0.0f, textPosition, colour, label, label + sizeof(label) - 1, 0.0f, &fineClipRect
-	);
-
-	REQUIRE(pushedClip.VtxBuffer.Size > 0);
-	REQUIRE(fineClip.VtxBuffer.Size > 0);
-	REQUIRE(pushedClip.IdxBuffer.Size > 0);
-	REQUIRE(fineClip.IdxBuffer.Size > 0);
-	REQUIRE(pushedClip.CmdBuffer.Size > fineClip.CmdBuffer.Size);
-	REQUIRE(fineClip.CmdBuffer.Size == 1);
-	const ImDrawCmd *textCommand = nullptr;
-	for (const ImDrawCmd &command : pushedClip.CmdBuffer) {
-		if (command.ElemCount > 0) {
-			textCommand = &command;
-			break;
+		REQUIRE(textCommand != nullptr);
+		CHECK(textCommand->ClipRect.x == labelClipMinimum.x);
+		CHECK(textCommand->ClipRect.y == labelClipMinimum.y);
+		CHECK(textCommand->ClipRect.z == labelClipMaximum.x);
+		CHECK(textCommand->ClipRect.w == labelClipMaximum.y);
+		CHECK(fineClip.CmdBuffer[0].ClipRect.x == windowClipMinimum.x);
+		CHECK(fineClip.CmdBuffer[0].ClipRect.y == windowClipMinimum.y);
+		CHECK(fineClip.CmdBuffer[0].ClipRect.z == windowClipMaximum.x);
+		CHECK(fineClip.CmdBuffer[0].ClipRect.w == windowClipMaximum.y);
+		for (const ImDrawVert &vertex : fineClip.VtxBuffer) {
+			CHECK(vertex.pos.x >= labelClipMinimum.x);
+			CHECK(vertex.pos.y >= labelClipMinimum.y);
+			CHECK(vertex.pos.x <= labelClipMaximum.x);
+			CHECK(vertex.pos.y <= labelClipMaximum.y);
 		}
+		ImGui::EndFrame();
 	}
-	REQUIRE(textCommand != nullptr);
-	CHECK(textCommand->ClipRect.x == labelClipMinimum.x);
-	CHECK(textCommand->ClipRect.y == labelClipMinimum.y);
-	CHECK(textCommand->ClipRect.z == labelClipMaximum.x);
-	CHECK(textCommand->ClipRect.w == labelClipMaximum.y);
-	CHECK(fineClip.CmdBuffer[0].ClipRect.x == windowClipMinimum.x);
-	CHECK(fineClip.CmdBuffer[0].ClipRect.y == windowClipMinimum.y);
-	CHECK(fineClip.CmdBuffer[0].ClipRect.z == windowClipMaximum.x);
-	CHECK(fineClip.CmdBuffer[0].ClipRect.w == windowClipMaximum.y);
-	for (const ImDrawVert &vertex : fineClip.VtxBuffer) {
-		CHECK(vertex.pos.x >= labelClipMinimum.x);
-		CHECK(vertex.pos.y >= labelClipMinimum.y);
-		CHECK(vertex.pos.x <= labelClipMaximum.x);
-		CHECK(vertex.pos.y <= labelClipMaximum.y);
+
+	SECTION("GPU rows start in their own lane below CPU hierarchy") {
+		using engine::core::ProfileCategory;
+		const std::array spans{
+			DiagnosticSpan{.Name = "root", .Depth = 0},
+			DiagnosticSpan{.Name = "phase", .Depth = 1, .Parent = 0},
+			DiagnosticSpan{.Name = "submit", .Depth = 2, .Parent = 1},
+			DiagnosticSpan{
+				.Name = "query one",
+				.Depth = 3,
+				.Parent = 2,
+				.Milliseconds = 3.0f,
+				.Category = ProfileCategory::Gpu
+			},
+			DiagnosticSpan{
+				.Name = "query two",
+				.Depth = 3,
+				.Parent = 2,
+				.Milliseconds = 2.0f,
+				.Category = ProfileCategory::Gpu
+			},
+			DiagnosticSpan{
+				.Name = "query detail",
+				.Depth = 4,
+				.Parent = 3,
+				.StartMilliseconds = 3.0f,
+				.Milliseconds = 1.0f,
+				.Category = ProfileCategory::Gpu
+			},
+		};
+
+		std::vector<uint32_t> rows;
+		CHECK(LayoutDiagnosticRows(spans, rows) == 3);
+		CHECK(rows[3] == 0);
+		CHECK(rows[4] == 1);
+		CHECK(rows[5] == rows[3] + 1);
 	}
-	ImGui::EndFrame();
+
+	SECTION("overlapping display intervals get separate rows below their parents") {
+		const std::array spans{
+			DiagnosticSpan{.Name = "first", .Depth = 0, .StartMilliseconds = 0.0f, .Milliseconds = 5.0f},
+			DiagnosticSpan{.Name = "overlap", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 2.0f},
+			DiagnosticSpan{
+				.Name = "child", .Depth = 1, .Parent = 0, .StartMilliseconds = 1.0f, .Milliseconds = 1.0f
+			},
+			DiagnosticSpan{.Name = "grandchild", .Depth = 2, .Parent = 2, .Milliseconds = 1.0f},
+		};
+
+		std::vector<uint32_t> rows;
+		const uint32_t count = LayoutDiagnosticRows(spans, rows);
+
+		REQUIRE(rows.size() == spans.size());
+		CHECK(rows[0] != rows[1]);
+		CHECK(rows[2] == rows[0] + 1);
+		CHECK(rows[3] == rows[2] + 1);
+		CHECK(count == 3);
+	}
+
+	SECTION("parallel summaries keep every branch on the same depth grid") {
+		const std::array spans{
+			DiagnosticSpan{
+				.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 5.0f
+			},
+			DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 5.0f},
+			DiagnosticSpan{
+				.Name = "workers", .Depth = 2, .Parent = 1, .Milliseconds = 8.0f, .Reported = true
+			},
+			DiagnosticSpan{.Name = "measured wait", .Depth = 2, .Parent = 1, .Milliseconds = 5.0f},
+			DiagnosticSpan{
+				.Name = "left world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true
+			},
+			DiagnosticSpan{
+				.Name = "right world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true
+			},
+			DiagnosticSpan{.Name = "system", .Depth = 4, .Parent = 4, .Milliseconds = 1.0f, .Reported = true},
+		};
+
+		std::vector<uint32_t> rows;
+		const uint32_t count = LayoutDiagnosticRows(spans, rows);
+
+		REQUIRE(rows.size() == spans.size());
+		CHECK(rows == std::vector<uint32_t>{0, 1, 2, 3, 4, 5, 6});
+		CHECK(count == 7);
+	}
 }
 
-TEST_CASE("GPU rows start in their own lane below CPU hierarchy", "[studio][diagnostics]") {
-	using engine::core::ProfileCategory;
-	const std::array spans{
-		DiagnosticSpan{.Name = "root", .Depth = 0},
-		DiagnosticSpan{.Name = "phase", .Depth = 1, .Parent = 0},
-		DiagnosticSpan{.Name = "submit", .Depth = 2, .Parent = 1},
-		DiagnosticSpan{
-			.Name = "query one",
-			.Depth = 3,
-			.Parent = 2,
-			.Milliseconds = 3.0f,
-			.Category = ProfileCategory::Gpu
-		},
-		DiagnosticSpan{
-			.Name = "query two",
-			.Depth = 3,
-			.Parent = 2,
-			.Milliseconds = 2.0f,
-			.Category = ProfileCategory::Gpu
-		},
-		DiagnosticSpan{
-			.Name = "query detail",
-			.Depth = 4,
-			.Parent = 3,
-			.StartMilliseconds = 3.0f,
-			.Milliseconds = 1.0f,
-			.Category = ProfileCategory::Gpu
-		},
-	};
+TEST_CASE("unaccounted spans fill measured gaps without inventing time", "[studio][diagnostics]") {
+	SECTION("unaccounted spans fill gaps between direct children") {
+		std::vector spans{
+			DiagnosticSpan{
+				.Name = "Application",
+				.Depth = 0,
+				.StartMilliseconds = 0.0f,
+				.Milliseconds = 10.0f,
+				.SelfMilliseconds = 6.0f,
+			},
+			DiagnosticSpan{
+				.Name = "first",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 1.0f,
+				.Milliseconds = 2.0f,
+			},
+			DiagnosticSpan{
+				.Name = "second",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 5.0f,
+				.Milliseconds = 2.0f,
+			},
+		};
 
-	std::vector<uint32_t> rows;
-	CHECK(LayoutDiagnosticRows(spans, rows) == 3);
-	CHECK(rows[3] == 0);
-	CHECK(rows[4] == 1);
-	CHECK(rows[5] == rows[3] + 1);
-}
+		AppendUnaccountedDiagnosticSpans(spans);
 
-TEST_CASE("overlapping display intervals get separate rows below their parents", "[studio][diagnostics]") {
-	const std::array spans{
-		DiagnosticSpan{.Name = "first", .Depth = 0, .StartMilliseconds = 0.0f, .Milliseconds = 5.0f},
-		DiagnosticSpan{.Name = "overlap", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 2.0f},
-		DiagnosticSpan{
-			.Name = "child", .Depth = 1, .Parent = 0, .StartMilliseconds = 1.0f, .Milliseconds = 1.0f
-		},
-		DiagnosticSpan{.Name = "grandchild", .Depth = 2, .Parent = 2, .Milliseconds = 1.0f},
-	};
+		REQUIRE(spans.size() == 6);
+		CHECK(spans[3].Name == "unaccounted");
+		CHECK(spans[3].StartMilliseconds == 0.0f);
+		CHECK(spans[3].Milliseconds == 1.0f);
+		CHECK(spans[4].StartMilliseconds == 3.0f);
+		CHECK(spans[4].Milliseconds == 2.0f);
+		CHECK(spans[5].StartMilliseconds == 7.0f);
+		CHECK(spans[5].Milliseconds == 3.0f);
+		CHECK(spans[3].Parent == 0);
+		CHECK(spans[3].Depth == 1);
+	}
 
-	std::vector<uint32_t> rows;
-	const uint32_t count = LayoutDiagnosticRows(spans, rows);
+	SECTION("unaccounted spans merge overlapping child coverage") {
+		std::vector spans{
+			DiagnosticSpan{
+				.Name = "Application", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 8.0f
+			},
+			DiagnosticSpan{
+				.Name = "first",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 1.0f,
+				.Milliseconds = 6.0f,
+			},
+			DiagnosticSpan{
+				.Name = "overlap",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 5.0f,
+				.Milliseconds = 7.0f,
+			},
+		};
 
-	REQUIRE(rows.size() == spans.size());
-	CHECK(rows[0] != rows[1]);
-	CHECK(rows[2] == rows[0] + 1);
-	CHECK(rows[3] == rows[2] + 1);
-	CHECK(count == 3);
-}
+		AppendUnaccountedDiagnosticSpans(spans);
 
-TEST_CASE("parallel summaries keep every branch on the same depth grid", "[studio][diagnostics]") {
-	const std::array spans{
-		DiagnosticSpan{
-			.Name = "application", .Depth = 0, .Parent = FrameGraph::NO_PARENT, .Milliseconds = 5.0f
-		},
-		DiagnosticSpan{.Name = "simulation", .Depth = 1, .Parent = 0, .Milliseconds = 5.0f},
-		DiagnosticSpan{.Name = "workers", .Depth = 2, .Parent = 1, .Milliseconds = 8.0f, .Reported = true},
-		DiagnosticSpan{.Name = "measured wait", .Depth = 2, .Parent = 1, .Milliseconds = 5.0f},
-		DiagnosticSpan{.Name = "left world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true},
-		DiagnosticSpan{
-			.Name = "right world", .Depth = 3, .Parent = 2, .Milliseconds = 4.0f, .Reported = true
-		},
-		DiagnosticSpan{.Name = "system", .Depth = 4, .Parent = 4, .Milliseconds = 1.0f, .Reported = true},
-	};
+		CHECK(spans.size() == 3);
+	}
 
-	std::vector<uint32_t> rows;
-	const uint32_t count = LayoutDiagnosticRows(spans, rows);
+	SECTION("reported worker time does not conceal measured parent gaps") {
+		std::vector spans{
+			DiagnosticSpan{.Name = "Universe::Tick", .Depth = 0, .Milliseconds = 2.0f},
+			DiagnosticSpan{
+				.Name = "barrier",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 0.5f,
+			},
+			DiagnosticSpan{
+				.Name = "worlds (pinned workers)",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 8.0f,
+				.Reported = true,
+			},
+		};
+		spans[0].SelfMilliseconds = 1.5f;
 
-	REQUIRE(rows.size() == spans.size());
-	CHECK(rows == std::vector<uint32_t>{0, 1, 2, 3, 4, 5, 6});
-	CHECK(count == 7);
-}
+		AppendUnaccountedDiagnosticSpans(spans);
 
-TEST_CASE("unaccounted spans fill gaps between direct children", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{
-			.Name = "Application",
-			.Depth = 0,
-			.StartMilliseconds = 0.0f,
-			.Milliseconds = 10.0f,
-			.SelfMilliseconds = 6.0f,
-		},
-		DiagnosticSpan{
-			.Name = "first",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 1.0f,
-			.Milliseconds = 2.0f,
-		},
-		DiagnosticSpan{
-			.Name = "second",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 5.0f,
-			.Milliseconds = 2.0f,
-		},
-	};
+		REQUIRE(spans.size() == 4);
+		CHECK(spans[3].Name == "unaccounted");
+		CHECK(spans[3].Parent == 0);
+		CHECK(spans[3].StartMilliseconds == 0.5f);
+		CHECK(spans[3].Milliseconds == 1.5f);
+	}
 
-	AppendUnaccountedDiagnosticSpans(spans);
+	SECTION("averaged sparse gaps are capped by measured self time") {
+		std::vector spans{
+			DiagnosticSpan{
+				.Name = "ecs.systems",
+				.Depth = 0,
+				.Milliseconds = 0.30f,
+				.SelfMilliseconds = 0.012f,
+			},
+			DiagnosticSpan{
+				.Name = "pre-simulation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 0.01f,
+				.Milliseconds = 0.04f,
+			},
+			DiagnosticSpan{
+				.Name = "simulation",
+				.Depth = 1,
+				.Parent = 0,
+				.StartMilliseconds = 0.20f,
+				.Milliseconds = 0.08f,
+			},
+		};
 
-	REQUIRE(spans.size() == 6);
-	CHECK(spans[3].Name == "unaccounted");
-	CHECK(spans[3].StartMilliseconds == 0.0f);
-	CHECK(spans[3].Milliseconds == 1.0f);
-	CHECK(spans[4].StartMilliseconds == 3.0f);
-	CHECK(spans[4].Milliseconds == 2.0f);
-	CHECK(spans[5].StartMilliseconds == 7.0f);
-	CHECK(spans[5].Milliseconds == 3.0f);
-	CHECK(spans[3].Parent == 0);
-	CHECK(spans[3].Depth == 1);
-}
+		AppendUnaccountedDiagnosticSpans(spans);
 
-TEST_CASE("unaccounted spans merge overlapping child coverage", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "Application", .Depth = 0, .StartMilliseconds = 2.0f, .Milliseconds = 8.0f},
-		DiagnosticSpan{
-			.Name = "first",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 1.0f,
-			.Milliseconds = 6.0f,
-		},
-		DiagnosticSpan{
-			.Name = "overlap",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 5.0f,
-			.Milliseconds = 7.0f,
-		},
-	};
-
-	AppendUnaccountedDiagnosticSpans(spans);
-
-	CHECK(spans.size() == 3);
-}
-
-TEST_CASE("reported worker time does not conceal measured parent gaps", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "Universe::Tick", .Depth = 0, .Milliseconds = 2.0f},
-		DiagnosticSpan{
-			.Name = "barrier",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 0.5f,
-		},
-		DiagnosticSpan{
-			.Name = "worlds (pinned workers)",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 8.0f,
-			.Reported = true,
-		},
-	};
-	spans[0].SelfMilliseconds = 1.5f;
-
-	AppendUnaccountedDiagnosticSpans(spans);
-
-	REQUIRE(spans.size() == 4);
-	CHECK(spans[3].Name == "unaccounted");
-	CHECK(spans[3].Parent == 0);
-	CHECK(spans[3].StartMilliseconds == 0.5f);
-	CHECK(spans[3].Milliseconds == 1.5f);
-}
-
-TEST_CASE("averaged sparse gaps are capped by measured self time", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{
-			.Name = "ecs.systems",
-			.Depth = 0,
-			.Milliseconds = 0.30f,
-			.SelfMilliseconds = 0.012f,
-		},
-		DiagnosticSpan{
-			.Name = "pre-simulation",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 0.01f,
-			.Milliseconds = 0.04f,
-		},
-		DiagnosticSpan{
-			.Name = "simulation",
-			.Depth = 1,
-			.Parent = 0,
-			.StartMilliseconds = 0.20f,
-			.Milliseconds = 0.08f,
-		},
-	};
-
-	AppendUnaccountedDiagnosticSpans(spans);
-
-	float unaccounted = 0.0f;
-	for (const DiagnosticSpan &span : spans) {
-		if (span.Name == "unaccounted" && span.Parent == 0) {
-			unaccounted += span.Milliseconds;
+		float unaccounted = 0.0f;
+		for (const DiagnosticSpan &span : spans) {
+			if (span.Name == "unaccounted" && span.Parent == 0) {
+				unaccounted += span.Milliseconds;
+			}
 		}
+		CHECK(unaccounted == Catch::Approx(0.012f));
 	}
-	CHECK(unaccounted == Catch::Approx(0.012f));
-}
 
-TEST_CASE("reported summaries do not invent unaccounted worker time", "[studio][diagnostics]") {
-	std::vector spans{
-		DiagnosticSpan{.Name = "workers", .Depth = 0, .Milliseconds = 8.0f, .Reported = true},
-		DiagnosticSpan{
-			.Name = "world",
-			.Depth = 1,
-			.Parent = 0,
-			.Milliseconds = 8.0f,
-			.Reported = true,
-		},
-	};
+	SECTION("reported summaries do not invent unaccounted worker time") {
+		std::vector spans{
+			DiagnosticSpan{.Name = "workers", .Depth = 0, .Milliseconds = 8.0f, .Reported = true},
+			DiagnosticSpan{
+				.Name = "world",
+				.Depth = 1,
+				.Parent = 0,
+				.Milliseconds = 8.0f,
+				.Reported = true,
+			},
+		};
 
-	AppendUnaccountedDiagnosticSpans(spans);
+		AppendUnaccountedDiagnosticSpans(spans);
 
-	CHECK(spans.size() == 2);
+		CHECK(spans.size() == 2);
+	}
 }

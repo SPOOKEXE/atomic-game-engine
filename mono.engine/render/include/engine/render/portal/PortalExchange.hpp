@@ -38,7 +38,7 @@ namespace engine::render {
 
 	// Partial capture is opt-in. CompleteWorld includes transparent content and spatial UI,
 	// composed in linear HDR before shared tone mapping. Host/screen UI is excluded.
-	enum class PortalImageScope : uint8_t { CompleteWorld, OpaqueLighting, SeamRadiance };
+	enum class PortalImageScope : uint8_t { CompleteWorld, OpaqueLighting };
 
 	// Source revisions represented by a captured portal image.
 	struct PortalImageVersion {
@@ -74,10 +74,6 @@ namespace engine::render {
 		// Applies to eye and seam captures; shadows and child views retain the body.
 		// Empty selects no player. ECS handles never cross this boundary.
 		std::string EyePlayer;
-		// Explicit retained-body profile. The producer must authorize this account
-		// for the exact requesting endpoint before removing its colour and shadow rows.
-		// Empty preserves ordinary primary-eye visibility and shadow behavior.
-		std::string RetainedBodyPlayer{};
 		// Matches this request to its eventual reply and source revisions.
 		PortalExchangeKey Key;
 		// Scene layers the producer must include in the image.
@@ -267,6 +263,8 @@ namespace engine::render {
 		int32_t Priority = 0;
 		// Producer-selected lens footprint shape.
 		uint8_t Shape = 0;
+		// Linear 0..1 tint handed to the program; white for a plain lens.
+		std::array<float, 3> Colour{1, 1, 1};
 		// Compares the lens parameters and shader identity.
 		bool operator==(const PortalCaptureLens &) const = default;
 	};

@@ -8,6 +8,7 @@
 
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace studio {
 	class CommandLog;
@@ -27,6 +28,20 @@ namespace studio {
 		engine::world::WorldId world,
 		std::span<const engine::ecs::Entity> selection,
 		const CollectionTagEdit &edit,
+		CommandLog *commands
+	);
+	// Data components the instance's writable structural properties can attach
+	// but that it does not hold yet, such as `LODAuto` on a fresh `MeshPart`.
+	// Tags are left out: their presence is a behaviour switch with its own property.
+	std::vector<engine::ecs::ComponentId>
+	AttachableComponents(const engine::ecs::Store &store, engine::ecs::Entity instance);
+	// Attaches default storage for `component` to every selected instance that
+	// offers it, recording each attach so undo removes it. Returns whether any changed.
+	bool AttachComponent(
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		std::span<const engine::ecs::Entity> selection,
+		engine::ecs::ComponentId component,
 		CommandLog *commands
 	);
 	// Identifies both current and legacy property spellings that configure an

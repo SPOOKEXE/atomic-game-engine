@@ -209,7 +209,8 @@ namespace engine::scene {
 	// @param instance The part. Anything but a `BasePart` is a no-op.
 	// @param value    0 to stop overriding `Transparency`; anything else to
 	//        replace it, for this viewer alone.
-	// @return `false` when `instance` carries no `LocalTransparency` row.
+	// @return `false` when `instance` is not a `BasePart`. A part without
+	//         the row (a replicated one: the row is never sent) gets one.
 	// @since v0.18
 	bool SetLocalTransparency(ecs::Store &store, ecs::Entity instance, float value);
 

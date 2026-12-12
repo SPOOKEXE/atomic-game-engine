@@ -7,6 +7,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -18,11 +19,31 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace engine::render {
+
+	// Every compile one assembled `ShaderScript` needs, filled by `Refresh`.
+	struct CompiledAssembly {
+		ShaderCompilation Forward;
+		ShaderCompilation GBuffer;
+		ShaderCompilation Bake;
+		// `ContentPrograms[index]` lands at `Content[index - 1]`.
+		std::array<ShaderCompilation, CONTENT_PROGRAM_COUNT - 1> Content;
+		std::array<ShaderCompilation, 4> Vertex;
+	};
+
+	// One compile of one pending script; `Out` points into its `CompiledAssembly`.
+	struct CompileTask {
+		std::string_view Source;
+		ShaderStage Stage = ShaderStage::Fragment;
+		std::string_view Name;
+		ShaderCompilation *Out = nullptr;
+	};
 
 	namespace {
 		uint64_t ModuleKey(core::Name name, core::Name owner) {
@@ -67,6 +88,38 @@ namespace engine::render {
 			module.Capabilities = std::move(result.Capabilities);
 			module.Optimizations = std::move(result.Optimizations);
 			return true;
+		}
+
+		// Appends the compiles `assembled` needs. An assembly error needs none.
+		void PlanCompiles(
+			const ShaderAssembly &assembled,
+			std::string_view name,
+			CompiledAssembly &out,
+			std::vector<CompileTask> &tasks
+		) {
+			if (!assembled.Error.empty()) return;
+			tasks.push_back(
+				{assembled.Forward,
+				 assembled.Compute ? ShaderStage::Compute : ShaderStage::Fragment,
+				 name,
+				 &out.Forward}
+			);
+			if (assembled.Surface)
+				tasks.push_back({assembled.GBuffer, ShaderStage::Fragment, name, &out.GBuffer});
+			// A content hook is compiled into every program it reaches.
+			for (size_t index = 1; assembled.Content && index < assembled.ContentPrograms.size(); ++index)
+				tasks.push_back(
+					{assembled.ContentPrograms[index],
+					 IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
+					 name,
+					 &out.Content[index - 1]}
+				);
+			// Only a generated layer prefix is ever baked.
+			if (assembled.Surface && name.starts_with("bake/"))
+				tasks.push_back({assembled.Bake, ShaderStage::Fragment, name, &out.Bake});
+			for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage)
+				if (!assembled.Vertex[stage].empty())
+					tasks.push_back({assembled.Vertex[stage], ShaderStage::Vertex, name, &out.Vertex[stage]});
 		}
 
 		// The shaders this engine ships.
@@ -140,12 +193,40 @@ namespace engine::render {
 		// caller into the same buffer would have to know not to violate it.
 		std::vector<core::Name> GuiDemanded;
 
+		// Scripts whose source changed during one `Refresh`, compiled together
+		// after the walk and then applied in demand order.
+		struct PendingCompile {
+			core::Name Name;
+			scene::ShaderText Text;
+			ShaderAssembly Assembled;
+			assets::ContentHash CodeHash;
+			CompiledAssembly Output;
+		};
+		std::vector<PendingCompile> Pending;
+		std::vector<CompileTask> Tasks;
+
 		std::unordered_map<uint64_t, ShaderModule> LensModules;
 		std::vector<core::Name> LensChanged;
 		std::vector<core::Name> LensDemanded;
 
+		// glslang builds its built-in fragment symbol table on the first
+		// fragment compile in the process, about 100 ms. The first library
+		// pays that on a thread of its own while the client is still starting,
+		// so the first frame that compiles a script does not.
+		std::thread Warmup;
+
 		Impl() {
 			Compiler.SetOptimise(true);
+			static std::once_flag warmed;
+			std::call_once(warmed, [this] {
+				Warmup = std::thread([this] {
+					(void)Compiler.Compile("#version 450\nvoid main() {}\n", ShaderStage::Fragment, "warmup");
+				});
+			});
+		}
+
+		~Impl() {
+			if (Warmup.joinable()) Warmup.join();
 		}
 	};
 
@@ -202,6 +283,7 @@ namespace engine::render {
 
 	size_t ShaderLibrary::Refresh(ecs::Store &store, core::Name owner) {
 		State->Changed.clear();
+		State->Pending.clear();
 		scene::DemandedShaders(store, State->Demanded);
 
 		// **Merged in rather than resolved by a second pass**, because every
@@ -283,73 +365,7 @@ namespace engine::render {
 					continue;
 				}
 
-				ShaderCompilation result, gbuffer;
-				std::array<std::vector<uint32_t>, 4> vertex;
-				std::vector<uint32_t> bake;
-				if (!assembled.Error.empty()) {
-					result.Failed = true;
-					result.Error = std::move(assembled.Error);
-				} else {
-					result = State->Compiler.Compile(
-						assembled.Forward,
-						assembled.Compute ? ShaderStage::Compute : ShaderStage::Fragment,
-						name.Text()
-					);
-					if (!result.Failed && assembled.Surface) {
-						gbuffer =
-							State->Compiler.Compile(assembled.GBuffer, ShaderStage::Fragment, name.Text());
-						if (gbuffer.Failed) {
-							result.Failed = true;
-							result.Error = std::move(gbuffer.Error);
-						}
-					}
-					// Only a generated layer prefix is ever baked.
-					if (!result.Failed && assembled.Surface && name.Text().starts_with("bake/")) {
-						auto compiled =
-							State->Compiler.Compile(assembled.Bake, ShaderStage::Fragment, name.Text());
-						if (compiled.Failed) {
-							result.Failed = true;
-							result.Error = std::move(compiled.Error);
-						} else {
-							bake = std::move(compiled.SpirV);
-						}
-					}
-					for (size_t stage = 0; !result.Failed && stage < assembled.Vertex.size(); ++stage) {
-						if (assembled.Vertex[stage].empty()) continue;
-						auto compiled = State->Compiler.Compile(
-							assembled.Vertex[stage], ShaderStage::Vertex, name.Text()
-						);
-						if (compiled.Failed) {
-							result.Failed = true;
-							result.Error = std::move(compiled.Error);
-						} else {
-							vertex[stage] = std::move(compiled.SpirV);
-						}
-					}
-				}
-
-				ShaderModule &module = State->Modules[ModuleKey(name, owner)];
-				const bool changed = ApplySourceCompilation(module, std::move(result), text, name);
-				module.AttemptCodeHash = codeHash;
-				module.AttemptModuleStamp = moduleStamp;
-				if (changed && module.Error.empty()) {
-					module.GBufferSpirV = std::move(gbuffer.SpirV);
-					module.VertexSpirV = std::move(vertex);
-					module.BakeSpirV = std::move(bake);
-					// A change to Vertex alone is a change to the module.
-					assets::Hasher hasher;
-					hasher.Update(std::as_bytes(std::span(module.SpirV)));
-					for (const auto &stage : module.VertexSpirV)
-						hasher.Update(std::as_bytes(std::span(stage)));
-					module.CodeHash = hasher.Finish();
-					module.Pass = assembled.Pass;
-					module.Compute = assembled.Compute;
-					module.Images.clear();
-					for (const std::string &image : assembled.Images)
-						module.Images.emplace_back(image);
-				}
-				scene::SetShaderError(store, text.Source, module.AttemptError);
-				if (changed) State->Changed.push_back(name);
+				State->Pending.push_back({name, text, std::move(assembled), codeHash, {}});
 				continue;
 			}
 
@@ -400,6 +416,87 @@ namespace engine::render {
 			State->Modules[ModuleKey(name, owner)] = std::move(module);
 			State->Changed.push_back(name);
 		}
+
+		// **Every compile the walk found runs side by side.** Each is a glslang
+		// parse plus optimisation of tens of kilobytes, so a world arriving
+		// with several surfaces waits for the slowest compile, not their sum.
+		State->Tasks.clear();
+		for (auto &pending : State->Pending)
+			PlanCompiles(pending.Assembled, pending.Name.Text(), pending.Output, State->Tasks);
+		parallel::Jobs::For(
+			State->Tasks.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					const CompileTask &task = State->Tasks[index];
+					*task.Out = State->Compiler.Compile(task.Source, task.Stage, task.Name);
+				}
+			},
+			2
+		);
+
+		for (auto &pending : State->Pending) {
+			const core::Name name = pending.Name;
+			const scene::ShaderText &text = pending.Text;
+			ShaderAssembly &assembled = pending.Assembled;
+			CompiledAssembly &out = pending.Output;
+
+			// The first failure in compile order is the one reported, and a
+			// failed script keeps none of its stages.
+			ShaderCompilation result;
+			std::vector<uint32_t> gbuffer, bake;
+			std::array<std::vector<uint32_t>, 4> vertex;
+			std::array<std::vector<uint32_t>, CONTENT_PROGRAM_COUNT - 1> content;
+			const auto take = [&](ShaderCompilation &compiled, std::vector<uint32_t> &words) {
+				if (result.Failed) return;
+				if (compiled.Failed) {
+					result.Failed = true;
+					result.Error = std::move(compiled.Error);
+				} else {
+					words = std::move(compiled.SpirV);
+				}
+			};
+			if (!assembled.Error.empty()) {
+				result.Failed = true;
+				result.Error = std::move(assembled.Error);
+			} else {
+				result = std::move(out.Forward);
+				if (assembled.Surface) take(out.GBuffer, gbuffer);
+				for (size_t index = 1; assembled.Content && index < assembled.ContentPrograms.size(); ++index)
+					take(out.Content[index - 1], content[index - 1]);
+				if (assembled.Surface && name.Text().starts_with("bake/")) take(out.Bake, bake);
+				for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage)
+					if (!assembled.Vertex[stage].empty()) take(out.Vertex[stage], vertex[stage]);
+			}
+
+			ShaderModule &module = State->Modules[ModuleKey(name, owner)];
+			const bool changed = ApplySourceCompilation(module, std::move(result), text, name);
+			module.AttemptCodeHash = pending.CodeHash;
+			module.AttemptModuleStamp = moduleStamp;
+			if (changed && module.Error.empty()) {
+				module.GBufferSpirV = std::move(gbuffer);
+				module.VertexSpirV = std::move(vertex);
+				module.BakeSpirV = std::move(bake);
+				// A change to Vertex alone is a change to the module.
+				assets::Hasher hasher;
+				hasher.Update(std::as_bytes(std::span(module.SpirV)));
+				for (const auto &stage : module.VertexSpirV)
+					hasher.Update(std::as_bytes(std::span(stage)));
+				module.ContentSpirV = std::move(content);
+				for (const auto &program : module.ContentSpirV)
+					hasher.Update(std::as_bytes(std::span(program)));
+				module.CodeHash = hasher.Finish();
+				module.Content = assembled.Content;
+				module.Pass = assembled.Pass;
+				module.Compute = assembled.Compute;
+				module.Images.clear();
+				for (const std::string &image : assembled.Images)
+					module.Images.emplace_back(image);
+			}
+			scene::SetShaderError(store, text.Source, module.AttemptError);
+			if (changed) State->Changed.push_back(name);
+		}
+		State->Pending.clear();
 
 		return State->Changed.size();
 	}

@@ -21,6 +21,7 @@
 // @tier L0 · shared
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -81,6 +82,35 @@ namespace sourcecheck {
 		std::string Namespace;
 
 		// One-based line of the declaration.
+		size_t Line = 0;
+	};
+
+	// A name one source file keeps to itself: declared in an anonymous namespace,
+	// or `static` at namespace scope.
+	//
+	// The unity build concatenates sources, and two files' private names then
+	// share one translation unit. Only definitions are read - a function or
+	// record with a body, a variable, an alias - because a repeated declaration
+	// is legal and a repeated definition is not.
+	struct Internal {
+		enum class Kind : uint8_t { Function, Type, Alias, Variable };
+
+		// The enclosing named namespaces, joined with `::`. An anonymous
+		// namespace adds nothing, since two of them in one unit merge.
+		std::string Namespace;
+
+		// Unqualified.
+		std::string Name;
+
+		Kind What = Kind::Variable;
+
+		// For a function, its parameter types with names and defaults dropped,
+		// prefixed `template ` for a template; two functions whose `Shape`
+		// differs are overloads. For an alias, what it names; two aliases of
+		// the same type are a legal redeclaration. Empty otherwise.
+		std::string Shape;
+
+		// One-based.
 		size_t Line = 0;
 	};
 
@@ -156,12 +186,27 @@ namespace sourcecheck {
 		// One-based lines carrying `// arch-crossing`, which marks the record
 		// below as something that travels between worlds.
 		std::vector<size_t> Crossings;
+
+		// Every name the file keeps to itself, in file order.
+		std::vector<Internal> Internals;
 	};
 
 	// Every first-party source file under one root.
 	struct Tree {
 		// In directory-walk order, made deterministic by sorting on `Path`.
 		std::vector<File> Files;
+
+		// Module directories whose `CMakeLists.txt` calls `mono_add_library`,
+		// which is what makes their `src/**/*.cpp` one unity target.
+		std::vector<std::string> UnityTargets;
+
+		// Sources a module's `NO_UNITY` list keeps out of the concatenation,
+		// relative to the root.
+		std::vector<std::string> NoUnity;
+
+		// `MONO_UNITY_BATCH` from the root `CMakeLists.txt`: sources per
+		// concatenated translation unit.
+		size_t UnityBatch = 8;
 	};
 
 	// Blanks comments and the insides of string and character literals.
@@ -210,6 +255,21 @@ namespace sourcecheck {
 	// @return One-based lines of the marked declarations.
 	std::vector<size_t> Crossings(std::string_view raw);
 
+	// Every name the file keeps to itself. See `Internal`.
+	//
+	// Only namespace scope is read: a function or record body is stepped over
+	// whole, so a local never counts.
+	//
+	// @param stripped The output of `Strip`.
+	// @return Names in file order.
+	std::vector<Internal> Internals(std::string_view stripped);
+
+	// The sources a `mono_add_library` call lists after `NO_UNITY`, as written.
+	//
+	// @param cmake A module's `CMakeLists.txt`.
+	// @return Paths relative to the module directory.
+	std::vector<std::string> NoUnitySources(std::string_view cmake);
+
 	// Reads one file into a `File`, without deciding which module it is in.
 	//
 	// @param path The path to record.
@@ -224,7 +284,11 @@ namespace sourcecheck {
 	// keeps this tool's own negative test data out of a scan of the repository
 	// that contains it.
 	//
+	// Also reads the root `CMakeLists.txt` for the unity batch size, and each
+	// `CMakeLists.txt` beside a `src/` for whether it is a unity target and what
+	// it keeps out of the batches.
+	//
 	// @param root The tree to read.
-	// @return Every file, sorted by path.
+	// @return Every file, sorted by path, and the unity layout.
 	Tree Scan(const std::filesystem::path &root);
 }

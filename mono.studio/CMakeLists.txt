@@ -47,6 +47,7 @@ mono_add_library(studio
 		# makes, so `Editor.cpp` includes `physics/Pipeline.hpp` directly and a
 		# dependency a file includes is one its build file should say out loud.
 		Engine::physics
+		Engine::deform
 
 		# L6, `shared`. Roblox place imports declare collision-group names
 		# before writing them onto parts, and viewport picking uses the spatial
@@ -190,6 +191,33 @@ if(TARGET test_studio)
 	target_link_libraries(test_studio PRIVATE Vendor::asio Vendor::json)
 	# The example plugins are loaded by `studio.plugins` straight from the tree.
 	target_compile_definitions(test_studio PRIVATE STUDIO_EXAMPLE_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins")
+endif()
+
+# --- plugins that ship with Studio ---------------------------------------------
+#
+# Copied to `assets/plugins`, where `BundledPluginRoot` finds them. The other
+# folders under `plugins/` are examples and test fixtures and stay unstaged.
+set(studio_bundled_plugins collection-tags)
+set(staged_bundled_plugins "")
+foreach(bundled IN LISTS studio_bundled_plugins)
+	file(GLOB_RECURSE bundled_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/plugins/${bundled}/*")
+	foreach(source IN LISTS bundled_files)
+		file(RELATIVE_PATH relative "${CMAKE_CURRENT_SOURCE_DIR}/plugins" "${source}")
+		set(staged "${MONO_STAGE_ROOT}/assets/plugins/${relative}")
+		get_filename_component(staged_directory "${staged}" DIRECTORY)
+		add_custom_command(
+			OUTPUT "${staged}"
+			COMMAND ${CMAKE_COMMAND} -E make_directory "${staged_directory}"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}" "${staged}"
+			DEPENDS "${source}"
+			COMMENT "Staging bundled plugin ${relative}"
+			VERBATIM)
+		list(APPEND staged_bundled_plugins "${staged}")
+	endforeach()
+endforeach()
+if(staged_bundled_plugins)
+	add_custom_target(studio_bundled_plugins ALL DEPENDS ${staged_bundled_plugins})
+	add_dependencies(studio studio_bundled_plugins)
 endif()
 
 # --- the studio's own panels, authored in TypeScript --------------------------

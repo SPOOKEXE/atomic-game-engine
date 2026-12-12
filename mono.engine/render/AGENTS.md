@@ -16,7 +16,7 @@ stays at the root. Put a new file in the folder of the seam it serves:
 | `interface/` | GUI passes, glyph atlases, spatial canvases, viewport frames, overlay |
 | `nodes/` | render pipeline node families (`src/` only) |
 | `pipeline/` | graph runner, pipeline compiler and registry, node executor |
-| `portal/` | portal exchange, capture trees, portal images and shadows |
+| `portal/` | portal exchange, capture trees, portal images, surface capture plan, wormhole lens |
 | `presentation/` | world presentation, frame batching, instance packing, animation |
 | `resources/` | mesh, texture and shader tables, editable meshes and images, LOD |
 | `weather/` | weather GPU simulation, residency, effects and shadows |
@@ -254,6 +254,19 @@ frame pacing. One texture upload per frame, and only while a panel is open.
 
 Do not reimplement them over an immediate-mode UI library.
 
+## GPU time goes to `core::GpuFrameGraph`, never the CPU frame graph
+
+A resolved timestamp range is reported with `core::GpuFrameGraph::Report`, with
+its start offset when the producer has one, and a resolved slot ends with
+`EndDeviceFrame`. `FrameGraph::Report` with `ProfileCategory::Gpu` is CPU-tree
+API and no producer here uses it. Nothing waits for a query pool: slots are
+collected when they have resolved. A slot that overflows doubles its pool on its
+next `Begin`, up to `VulkanTimestamps::MARKS`. Per-pass marks are written only
+when `Impl::PassMarksWanted()`; while the GPU frame graph is open without its
+precise breakdown, a frame writes one `gpu frame` range instead. The renderer
+writes no timestamps below `ProfilingTier::Full`, and Studio and the client set
+that tier only while something reads device time.
+
 ## The pass list is gone. A pipeline is a graph, and this module runs its nodes
 
 **Until v0.15 `Renderer::Render` submitted six passes by name** - shadow,
@@ -391,7 +404,7 @@ put one, which is the point of the layout above.
   culled and is a projection fault. `fillMirror` descends depth-first, deriving
   each level with `scene::ReflectCamera` - the same function the aim pass calls,
   so a chain cannot drift from the screen by a sign - into `MirrorLevel`, a pool
-  indexed by level *and* slot for `PortalLevel`'s reason.
+  indexed by level *and* slot.
 - **Do not "fix" a depth problem here by running the pass again.** Iterating
   refreshes textures and never moves a camera; that is exactly what was tried
   before v0.15, and `--surface-bounces 5` against 2 came out byte-for-byte
@@ -436,25 +449,38 @@ That reads as the renderer dropping triangles at random. It shipped that way
 once and was diagnosed from a screenshot rather than from the symptom
 description.
 
-**Surface slots are the exception and draw both faces.** A portal or mirror is
-a part with thickness, and a camera walking through the pane stands inside it,
-where every face is a back face. Culled, the hole vanishes and the room behind
-the pane shows through. `SlotTwoSided` marks rows with a surface index, and
+**Surface slots are the exception and draw both faces.** A mirror is a part
+with thickness, and a camera inside it sees only back faces. Culled, the pane
+vanishes and whatever is behind it shows through. `SlotTwoSided` marks rows with a surface index, and
 `DrawSlots` swaps in the no-cull twin that `TwoSidedFor` finds for the pipeline
 it would otherwise bind. An authored shader variant has no twin and stays culled.
 
-## A remote eye composes the body on the viewer
+## The `wormholes` node owns its cubes and reads them
 
-A remote eye reply is a round trip old, and a body baked into it is that old
-too. When `PortalEyeGeometrySource::ComposeBody` is set, `SubmitEye` asks a
-remote producer for opaque-lighting layers without the viewer's body, at half
-the display's longest side so four layers stay small and inside the pixel
-budget. `ComposeEyeBody` then draws the body's current rows over the latest
-layers every frame. The composed image is bound as complete-world, because the
-eye output takes only finished pictures.
+`src/nodes/WormholeNodes.cpp` is the whole wormhole picture: per-mouth
+environment cubes and the lens pass, in one node, because the cubes are
+storage only this pass reads. The rules a change must keep:
 
-**Geometry that can be asserted without a GPU should live where a test can reach
-it.** `AdornmentGeometry.hpp` is the module's public example: it is a public
+- **Cube captures are timed as their own pass, `wormholes.cubes`**, separate
+  from the lens pass `wormholes`. A profile that folds them together cannot
+  tell a cube refresh from a slow lens.
+- **The lens shader reads 8 samplers**: scene colour, linear depth, both cube
+  strips, the lens table or half-resolution exits, the world environment, and
+  both strips' depth. `wormhole.frag` names each binding; a pipeline that
+  binds fewer is undefined behaviour, as for any sampler.
+- **The node's `environment` input is optional.** Wired, a cube texel that saw
+  nothing (alpha 0) shows the sky pass's image in its world direction.
+  Unwired, the fallback texel is bound and the lens shows the cube as it is.
+- **A cross-world stand-in's cube is not captured here.** Its six faces come
+  from the far world's renderer through `View::WormholeFaces`, demanded like a
+  portal image, and are copied into the strip as they land. The strip stays
+  black until all six have landed once.
+- **Riders are left out of every cube.** The main pass draws a rider once, at
+  its apparent place (`PlaceWormholeRiders`), so no view shows it twice.
+
+## Geometry a test can check lives where a test can reach it
+
+`AdornmentGeometry.hpp` is the module's public example: it is a public
 header precisely so `tests/AdornmentGeometry.cpp` can check every triangle it
 emits with no device. `src/Primitives.hpp` is the private one, checked by
 `tests/Primitives.cpp` - a module's own tests may reach its `src/`, so a header
@@ -468,19 +494,12 @@ winding". **That description was wrong and the gap was real.** The built-in
 shapes are `assets::MakeBuiltin` and `assets/tests/Builtin.cpp` checks every
 triangle of every one of them against its declared normal - the winding rule
 above is enforced, one module down. What genuinely had no home and no suite was
-the arithmetic those two files did around the shapes:
-
-- **the portal beam atlas quadrant**, which was `index % 2` and `index / 2`
-  written out three times - once as the shader's lookup window, once as a
-  viewport and once as a scissor. Three expressions of one rectangle, and a beam
-  that drew into one quadrant while sampling another shadows through the wrong
-  doorway. `BeamQuadrant` is the one expression; the suite checks that the four
-  tile the atlas exactly and that each one's window is its own viewport.
-- **the quad a spatial canvas occupies**, whose normal is deliberately *not* the
-  cross product of its own axes: a canvas is laid out in interface pixels so
-  `AxisY` runs down the image, and a caller deriving the normal from the axes
-  would light every billboard from behind. `SpatialQuad` carries both and the
-  suite asserts the sign.
+the arithmetic those two files did around the shapes, such as **the quad a
+spatial canvas occupies**, whose normal is deliberately *not* the cross
+product of its own axes: a canvas is laid out in interface pixels so `AxisY`
+runs down the image, and a caller deriving the normal from the axes would light
+every billboard from behind. `SpatialQuad` carries both and the suite asserts
+the sign.
 
 ## SDL's clip space is Y-up. Do not "fix" it
 
@@ -539,6 +558,12 @@ resource generations, establishes explicit dependencies, prepares and cycles
 resources, joins every worker before publication and final ordered composition,
 and cleans up failed work. A working serial fallback remains available. Public
 renderer ownership and lifecycle stay on the owner thread.
+
+Shader preparation uses the job pool the same way, inside one owner call.
+`ShaderLibrary::Refresh` compiles changed scripts side by side and
+`AddShaderVariant` creates a material's pipelines side by side (SPIR-V only,
+Metal stays serial). Workers fill slots the owner reads after the join, and
+nothing reaches a shared table before it.
 
 ## One buffer pair for every mesh, and a name resolves to a range
 
@@ -695,8 +720,8 @@ client and by every Studio viewport. Its graph has three kinds of node:
 
 - resident sources: object rows, particle rows, environment inputs and portal
   inputs;
-- retained images: portal history, the scene image, the game interface and the
-  Studio interface;
+- retained images: the scene image, the game interface and the Studio
+  interface;
 - compositions: game, Studio, then the final presented image.
 
 This is a dependency graph, not an instruction to allocate one full-size
@@ -716,14 +741,14 @@ composition.
 
 The baseline advances only after pixels were successfully rendered or a
 headless render completed. A failed swapchain acquisition must leave the old
-baseline intact so the same damage is retried. Portals are the special retained
-input: their history is the last image actually rendered for that portal, and
-`FrameResult::PortalPasses` is the evidence that history was written. Do not
-infer a portal-history write from a changed portal descriptor alone.
+baseline intact so the same damage is retried. A rebuilt surface capture plan
+also invalidates the scene image, and `FrameResult::SurfaceCapturePlanWrite` is
+the evidence that it was rebuilt. Do not infer a plan write from a changed
+descriptor alone.
 
 Cache profiling uses hit and write counters in
 `PresentationCacheProfile`. A hit has no duration, so it must not be represented
-as a fabricated timing span. The Frame Graph panel's `Cascaded Cache Hits` view
+as a fabricated timing span. The CPU FrameGraph panel's `Cascaded Cache Hits` view
 shows the dependency depth, last decision and cumulative hit rate per viewport.
 Any new retained layer must add one row there and tests for its upward cascade.
 An absent source is `n/a`, not a hit: no environment provider, portal, particle

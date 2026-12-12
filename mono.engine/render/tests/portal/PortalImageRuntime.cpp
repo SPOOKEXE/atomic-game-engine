@@ -89,163 +89,6 @@ TEST_CASE("portal requests restart without accepting old replies", "[render][por
 	CHECK(replies.front().RequestId == next.RequestId);
 }
 
-TEST_CASE("retained shadow replies protect their target world", "[render][portal-runtime]") {
-	const bool mapped = GENERATE(false, true);
-	const bool successful = GENERATE(false, true);
-	const bool preRetired = GENERATE(false, true);
-	const bool removedAlias = GENERATE(false, true);
-	RuntimeWorlds worlds;
-	const auto target = worlds.Universe.Create({.Name = core::Name("reply-target")});
-	const auto unrelated = worlds.Universe.Create({.Name = core::Name("reply-unrelated")});
-	const auto localTarget =
-		worlds.Universe.OpenPresentation(target, core::Name(PORTAL_REQUEST_CHANNEL)).Address;
-	REQUIRE(localTarget.Generation != 0);
-	Renderer renderer;
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies);
-	const world::PresentationAddress publicTarget{
-		"public-reply-target", std::string(PORTAL_REQUEST_CHANNEL), 1, 1
-	};
-	world::PresentationBindings bindings{1, 1, {}, {{localTarget, publicTarget}}};
-	if (mapped) {
-		const auto otherWorld = worlds.Universe.Create({.Name = core::Name("other-alias")});
-		const auto otherLocal =
-			worlds.Universe.OpenPresentation(otherWorld, core::Name(PORTAL_REQUEST_CHANNEL)).Address;
-		auto otherPublic = publicTarget;
-		++otherPublic.Generation;
-		bindings.Exports.push_back({otherLocal, otherPublic});
-		source.SetEndpointBindings(&bindings);
-	}
-	PortalShadowPull pull;
-	pull.ParentEye = {1, "Door", 1, 1};
-	const auto &targetEndpoint = mapped ? publicTarget : localTarget;
-	pull.TargetProducer = {
-		targetEndpoint.World, targetEndpoint.Channel, targetEndpoint.Session, targetEndpoint.Generation
-	};
-	pull.TargetEye = {2, "Door", 1, 1};
-	std::vector<std::byte> wire;
-	std::string error;
-	PortalShadowPacket packet{pull, successful ? PortalImageStatus::Ok : PortalImageStatus::Unavailable, {}};
-	if (successful) {
-		PortalShadowSnapshot snapshot;
-		snapshot.Producer = pull.TargetProducer;
-		snapshot.Eye = pull.TargetEye;
-		snapshot.EyePixelHash = assets::Hasher::Of(std::as_bytes(std::span("eye", 3)));
-		snapshot.DepthHash = assets::Hasher::Of(std::as_bytes(std::span("depth", 5)));
-		snapshot.SourceBounds = snapshot.DomainBounds = {-1, -1, -1, 1, 1, 1};
-		snapshot.LightViewProjection = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-		REQUIRE(EncodePortalShadowManifest(snapshot, packet.Payload, error));
-	}
-	REQUIRE(EncodePortalShadowPacket(packet, wire, error));
-	if (preRetired) {
-		REQUIRE(worlds.Universe.ClosePresentation(localTarget) == world::PresentationStatus::Ok);
-		REQUIRE(
-			worlds.Universe.OpenPresentation(target, core::Name(PORTAL_REQUEST_CHANNEL)).Address.Generation !=
-			localTarget.Generation
-		);
-		if (mapped && removedAlias) {
-			source.InvalidateEndpoint(publicTarget);
-			bindings.Returns.clear();
-			bindings.Exports.clear();
-		} else if (mapped) {
-			++bindings.Returns.front().Published.Generation;
-		}
-	}
-	const std::array<std::string_view, 1> references{"reply-target"};
-	REQUIRE(
-		worlds.Universe.SendPresentation(
-			worlds.Destination,
-			worlds.Requests,
-			worlds.Replies,
-			1,
-			wire,
-			world::PresentationPriority::Routine,
-			references
-		) == world::PresentationStatus::Ok
-	);
-	std::vector<std::byte> expectedWire;
-	REQUIRE(EncodePortalShadowPull(pull, expectedWire, error));
-	const std::array<PortalShadowReplyExpectation, 1> expected{
-		{{worlds.Requests, worlds.Replies, 1, expectedWire}}
-	};
-	const auto live = preRetired && mapped && removedAlias && successful
-						  ? std::span<const PortalShadowReplyExpectation>{}
-						  : std::span<const PortalShadowReplyExpectation>{expected};
-	CHECK(source.PollExpected(START, live).empty());
-	if (preRetired) {
-		CHECK(source.TakeShadowReply().has_value() == !successful);
-		return;
-	}
-	CHECK(source.ReferencesWorld("reply-target"));
-	CHECK_FALSE(source.RenameIdleForUnrelatedRoute("reply-target"));
-	CHECK(source.RenameIdleForUnrelatedRoute("reply-unrelated"));
-	if (mapped) CHECK(source.RenameIdleForUnrelatedRoute("other-alias"));
-	CHECK(worlds.Universe.Rename(unrelated, core::Name("reply-renamed")) == world::WorldStatus::Ok);
-	CHECK(worlds.Universe.NameOf(target) == core::Name("reply-target"));
-	SECTION("taking the reply releases its target") {
-		REQUIRE(source.TakeShadowReply());
-		CHECK_FALSE(source.ReferencesWorld("reply-target"));
-	}
-	SECTION("target invalidation releases the reply") {
-		source.InvalidateEndpoint(localTarget);
-		CHECK_FALSE(source.TakeShadowReply());
-		CHECK_FALSE(source.ReferencesWorld("reply-target"));
-	}
-	SECTION("successful reply is discarded when its target disappears") {
-		REQUIRE(worlds.Universe.ClosePresentation(localTarget) == world::PresentationStatus::Ok);
-		CHECK(source.TakeShadowReply().has_value() == !successful);
-	}
-}
-
-TEST_CASE("shadow replies may carry an upstream-only target", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies);
-	PortalShadowPull pull;
-	pull.ParentEye = {1, "Door", 1, 1};
-	pull.TargetProducer = {"upstream-only", std::string(PORTAL_REQUEST_CHANNEL), 1, 1};
-	pull.TargetEye = {2, "Door", 1, 1};
-	PortalShadowSnapshot snapshot;
-	snapshot.Producer = pull.TargetProducer;
-	snapshot.Eye = pull.TargetEye;
-	snapshot.EyePixelHash = assets::Hasher::Of(std::as_bytes(std::span("eye", 3)));
-	snapshot.DepthHash = assets::Hasher::Of(std::as_bytes(std::span("depth", 5)));
-	snapshot.SourceBounds = snapshot.DomainBounds = {-1, -1, -1, 1, 1, 1};
-	snapshot.LightViewProjection = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-	PortalShadowPacket packet{pull, PortalImageStatus::Ok, {}};
-	std::string error;
-	REQUIRE(EncodePortalShadowManifest(snapshot, packet.Payload, error));
-	std::vector<std::byte> wire;
-	REQUIRE(EncodePortalShadowPacket(packet, wire, error));
-	REQUIRE(
-		worlds.Universe.SendPresentation(worlds.Destination, worlds.Requests, worlds.Replies, 1, wire) ==
-		world::PresentationStatus::Ok
-	);
-	std::vector<std::byte> expectedWire;
-	REQUIRE(EncodePortalShadowPull(pull, expectedWire, error));
-	const std::array<PortalShadowReplyExpectation, 1> expected{
-		{{worlds.Requests, worlds.Replies, 1, expectedWire}}
-	};
-	auto wrong = expected;
-	wrong[0].Requester.World = "another-receiver";
-	CHECK(source.PollExpected(START, wrong).empty());
-	CHECK_FALSE(source.TakeShadowReply());
-	REQUIRE(
-		worlds.Universe.SendPresentation(worlds.Destination, worlds.Requests, worlds.Replies, 1, wire) ==
-		world::PresentationStatus::Ok
-	);
-	CHECK(source.PollExpected(START, expected).empty());
-	CHECK(source.ReferencesWorld("upstream-only"));
-	CHECK(source.PollExpected(START, {}).empty());
-	CHECK_FALSE(source.TakeShadowReply());
-	REQUIRE(
-		worlds.Universe.SendPresentation(worlds.Destination, worlds.Requests, worlds.Replies, 1, wire) ==
-		world::PresentationStatus::Ok
-	);
-	CHECK(source.PollExpected(START, expected).empty());
-	CHECK(source.ReferencesWorld("upstream-only"));
-	CHECK(source.TakeShadowReply().has_value());
-}
-
 TEST_CASE(
 	"portal runtime reports unsupported request profiles and unavailable devices", "[render][portal-runtime]"
 ) {
@@ -624,65 +467,69 @@ TEST_CASE("portal source coalesces the latest in-flight camera demand", "[render
 	}
 }
 
-TEST_CASE("portal source bounds configured expiry at steady clock maximum", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalInboxLimits limits;
-	limits.Timeout = std::chrono::minutes(2);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits);
-	const auto nearMaximum = PortalImageInbox::Time::max() - std::chrono::minutes(1);
-	CHECK(
-		source.Issue(worlds.Requests, Request(), Binding(), nearMaximum).Status == PortalInboxStatus::Invalid
-	);
-	CHECK(source.Poll(nearMaximum).empty());
-	const auto valid = nearMaximum - std::chrono::minutes(2);
-	CHECK(source.Issue(worlds.Requests, Request(), Binding(), valid).Status == PortalInboxStatus::Issued);
-	CHECK(source.Poll(nearMaximum).empty());
-	CHECK(source.Image("Door") == 0);
-}
-
 TEST_CASE(
-	"source expiry retires its resident reservation at the configured deadline", "[render][portal-runtime]"
+	"portal source expiry and clear bound and retire resident reservations", "[render][portal-runtime]"
 ) {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalResidentImages images(renderer);
-	PortalInboxLimits limits;
-	limits.Timeout = std::chrono::milliseconds(20);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits, &images);
-	auto request = Request();
-	const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	request.Key.RequestId = issued.RequestId;
-	CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
-	CHECK(source.Poll(START + limits.Timeout).empty());
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START + limits.Timeout));
-}
+	{
+		// Portal source bounds configured expiry at steady clock maximum.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalInboxLimits limits;
+		limits.Timeout = std::chrono::minutes(2);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits);
+		const auto nearMaximum = PortalImageInbox::Time::max() - std::chrono::minutes(1);
+		CHECK(
+			source.Issue(worlds.Requests, Request(), Binding(), nearMaximum).Status ==
+			PortalInboxStatus::Invalid
+		);
+		CHECK(source.Poll(nearMaximum).empty());
+		const auto valid = nearMaximum - std::chrono::minutes(2);
+		CHECK(source.Issue(worlds.Requests, Request(), Binding(), valid).Status == PortalInboxStatus::Issued);
+		CHECK(source.Poll(nearMaximum).empty());
+		CHECK(source.Image("Door") == 0);
+	}
+	{
+		// Source expiry retires its resident reservation at the configured deadline.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalResidentImages images(renderer);
+		PortalInboxLimits limits;
+		limits.Timeout = std::chrono::milliseconds(20);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, limits, &images);
+		auto request = Request();
+		const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		request.Key.RequestId = issued.RequestId;
+		CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		CHECK(source.Poll(START + limits.Timeout).empty());
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START + limits.Timeout));
+	}
+	{
+		// Source clear retires its resident reservation.
+		RuntimeWorlds worlds;
+		Renderer renderer;
+		PortalResidentImages images(renderer);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
+		auto request = Request();
+		const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		request.Key.RequestId = issued.RequestId;
+		CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
 
-TEST_CASE("source clear retires its resident reservation", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer;
-	PortalResidentImages images(renderer);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
-	auto request = Request();
-	const auto issued = source.Issue(worlds.Requests, request, Binding(), START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	request.Key.RequestId = issued.RequestId;
-	CHECK(images.Contains(worlds.Replies, worlds.Requests, request, START));
-
-	source.Clear();
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
-	source.Clear();
-}
-
-TEST_CASE("source rejects a resident table owned by another renderer", "[render][portal-runtime]") {
-	RuntimeWorlds worlds;
-	Renderer renderer, other;
-	PortalResidentImages images(other);
-	PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
-	const auto request = Request();
-	CHECK(source.Issue(worlds.Requests, request, Binding(), START).Status == PortalInboxStatus::Invalid);
-	CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		source.Clear();
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+		source.Clear();
+	}
+	{
+		// Source rejects a resident table owned by another renderer.
+		RuntimeWorlds worlds;
+		Renderer renderer, other;
+		PortalResidentImages images(other);
+		PortalImageSource source(worlds.Universe, renderer, worlds.Source, worlds.Replies, {}, &images);
+		const auto request = Request();
+		CHECK(source.Issue(worlds.Requests, request, Binding(), START).Status == PortalInboxStatus::Invalid);
+		CHECK_FALSE(images.Contains(worlds.Replies, worlds.Requests, request, START));
+	}
 }
 
 TEST_CASE("portal reply endpoints isolate views of the same world and mouth", "[render][portal-runtime]") {

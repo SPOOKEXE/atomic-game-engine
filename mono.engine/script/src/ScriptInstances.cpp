@@ -7,6 +7,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -194,6 +195,18 @@ namespace engine::script {
 			return property;
 		}
 
+		// What each `LuaSourceContainer` property does, shown when Studio's name
+		// cell is hovered. Applied at the end of `RegisterScriptClasses`.
+		constexpr ecs::PropertyDoc SOURCE_CONTAINER_PROPERTY_DOCS[] = {
+			{"Source",
+			 "Path of the program that runs, from the active language; a .js path switches to JavaScript."},
+			{"LuaSource", "Path of the Luau source, relative to the assets root. Scripts cannot set it."},
+			{"JavaScriptSource",
+			 "Path of the JavaScript source, relative to the assets root. Scripts cannot set it."},
+			{"Language", "Which source runs: Luau or JavaScript."},
+			{"Disabled", "Stops the script from running while set."},
+		};
+
 		// The class tree, built once for the process.
 		//
 		// A function-local static, so the tree exists before the first caller
@@ -236,6 +249,14 @@ namespace engine::script {
 			// disabled row rather than visiting and skipping it.
 			const ecs::ClassId script = ecs::Classes::Register("Script", container, {});
 			ecs::Classes::Register("LocalScript", container, {});
+
+			// **A server `Script` never reaches a client, and nor does anything
+			// under it.** No client runs one, its text is never mirrored into a
+			// `Program` row, and the instance alone would still name its source
+			// path and carry any `ModuleScript` children it requires - server
+			// code on every client for nothing. `scene::SyncReplicate` places
+			// the whole subtree like one outside every service.
+			ecs::Classes::SetAuthorityOnly(script, true);
 
 			// **A sibling of `Script`, not a kind of one, and that is what makes
 			// it inert.** `ScriptsIn` collects `IsA(Script)` and
@@ -322,6 +343,7 @@ namespace engine::script {
 				(void)ecs::Classes::SetPropertiesTag(container, property.Spelling, core::Name("Scripting"));
 			for (const std::string_view property : {"Language", "Disabled"})
 				(void)ecs::Classes::SetPropertiesTag(container, property, core::Name("Behavior"));
+			ecs::Classes::Document(container, SOURCE_CONTAINER_PROPERTY_DOCS);
 			return script;
 		}
 	}
@@ -388,15 +410,59 @@ namespace engine::script {
 		return ecs::Classes::Find(core::Name("LocalScript"));
 	}
 
+	namespace {
+		// The player whose script `instance` is: the owner of the `Player`
+		// subtree it sits in, else the player driving a character model it sits
+		// in, else null. `scene::PlayerOf` answers the character half, so an
+		// NPC model has no owner and its scripts behave as any other in
+		// `Workspace`.
+		ecs::Entity ScriptOwner(const ecs::Store &store, ecs::Entity instance) {
+			const ecs::Entity player = scene::PlayerOwning(store, instance);
+			if (player != ecs::NULL_ENTITY) return player;
+			for (ecs::Entity at = store.ParentOf(instance); at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				const ecs::Entity driver = scene::PlayerOf(store, at);
+				if (driver != ecs::NULL_ENTITY) return driver;
+			}
+			return ecs::NULL_ENTITY;
+		}
+
+		// Whether `instance` sits in the container a `Player` holds under
+		// `name` (`Backpack`, `StarterGear`).
+		bool InPlayerContainer(
+			const ecs::Store &store, ecs::Entity instance, ecs::ClassId player, std::string_view name
+		) {
+			const core::Name wanted(name);
+			for (ecs::Entity at = instance; at != ecs::NULL_ENTITY; at = store.ParentOf(at)) {
+				const ecs::Entity parent = store.ParentOf(at);
+				if (parent != ecs::NULL_ENTITY && store.IsA(parent, player) &&
+					store.InstanceNameOf(at) == wanted)
+					return true;
+			}
+			return false;
+		}
+	}
+
 	std::vector<ecs::Entity> ScriptsIn(ecs::Store &store, bool server, bool client) {
 		ScriptClass();
 
 		const ecs::ClassId scriptId = ecs::Classes::Find(core::Name("Script"));
 		const ecs::ClassId localId = ecs::Classes::Find(core::Name("LocalScript"));
-		const ecs::Entity starterGui = store.FindFirstRoot("StarterGui");
-		const ecs::Entity starterPlayer = store.FindFirstRoot("StarterPlayer");
+		const ecs::ClassId playerId = ecs::Classes::Find(core::Name("Player"));
+		// The containers a `Script` runs in. Everything else (`ServerStorage`,
+		// `ReplicatedStorage`, `Lighting`, the Starter templates, an instance
+		// with no parent) is storage, as on Roblox.
+		const ecs::Entity workspace = scene::WorkspaceOf(store);
+		const ecs::Entity serverScripts = store.FindFirstRoot("ServerScriptService");
 		// Studio's plugin host runs these itself, in the plugin's own runtime.
 		const ecs::Entity plugins = store.FindFirstRoot("PluginGuiService");
+		// A LocalScript runs only for the player it belongs to, so a host with
+		// no `LocalPlayer` (a dedicated server, Studio Play's authority) runs
+		// none outside `ReplicatedFirst`.
+		const scene::LocalPlayer *viewer = store.Resource<scene::LocalPlayer>();
+		const ecs::Entity self = viewer != nullptr ? viewer->Instance : ecs::NULL_ENTITY;
+		const auto under = [&](ecs::Entity entity, ecs::Entity container) {
+			return container != ecs::NULL_ENTITY && store.IsDescendantOf(entity, container);
+		};
 
 		std::vector<ecs::Entity> found;
 		// **The Luau container is what every script instance has**, whichever
@@ -415,19 +481,29 @@ namespace engine::script {
 			const ecs::ClassId owner = store.ClassOf(entity);
 			const bool isServerScript = ecs::Classes::IsA(owner, scriptId);
 			const bool isLocalScript = ecs::Classes::IsA(owner, localId);
+			if (!isServerScript && !isLocalScript) return;
+			if (under(entity, plugins)) return;
 
-			// **Roblox's rule.** A `Script` runs where `IsServer()` is true and
-			// a `LocalScript` where `IsClient()` is; a single-player host is
-			// both and runs both, which is exactly right rather than a special
-			// case.
-			const bool serverProgram =
-				isServerScript && server && InstanceVisibleToScript(store, entity, false);
+			// **Roblox's rule.** A `Script` runs where `IsServer()` is true, in
+			// `Workspace`, `ServerScriptService` or a player's `Backpack`. A
+			// `LocalScript` runs where `IsClient()` is, under this client's own
+			// `Player` (`PlayerScripts`, `PlayerGui`, `Backpack`), inside the
+			// character it drives, or under `ReplicatedFirst`. A single-player
+			// host is both and runs both by the same rules.
+			const bool serverProgram = isServerScript && server &&
+									   InstanceVisibleToScript(store, entity, false) &&
+									   (under(entity, workspace) || under(entity, serverScripts) ||
+										InPlayerContainer(store, entity, playerId, scene::BACKPACK_NAME));
+			// `StarterGear` is the template a spawn refills `Backpack` from, so
+			// a LocalScript there is storage like the Starter services.
+			const auto ownedHere = [&] {
+				return scene::InReplicatedFirst(store, entity) ||
+					   (self != ecs::NULL_ENTITY && ScriptOwner(store, entity) == self &&
+						!InPlayerContainer(store, entity, playerId, scene::STARTER_GEAR_NAME));
+			};
 			const bool clientProgram =
-				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) &&
-				(starterGui == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterGui)) &&
-				(starterPlayer == ecs::NULL_ENTITY || !store.IsDescendantOf(entity, starterPlayer));
-			const bool plugin = plugins != ecs::NULL_ENTITY && store.IsDescendantOf(entity, plugins);
-			if ((serverProgram || clientProgram) && !plugin) found.push_back(entity);
+				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) && ownedHere();
+			if (serverProgram || clientProgram) found.push_back(entity);
 		});
 
 		// Creation order, so a world loaded the same way twice runs its scripts
@@ -441,13 +517,9 @@ namespace engine::script {
 	}
 
 	std::vector<ecs::Entity> ClientScriptsIn(ecs::Store &store) {
-		// **The identity first, because without it the answer is "none".** A
-		// client is told which player is its own over the user channel - see
-		// `game::JoinNotice` - and until that arrives there is no "own subtree"
-		// for a script to be in. Running everything in the meantime would run
-		// another player's scripts for the few ticks before the notice lands.
-		const scene::LocalPlayer *viewer = store.Resource<scene::LocalPlayer>();
-		const ecs::Entity self = viewer != nullptr ? viewer->Instance : ecs::NULL_ENTITY;
+		// `ScriptsIn` already applies the container rule: a client runs only
+		// `ReplicatedFirst` and its own player's subtree and character, none
+		// of which exists until `game::JoinNotice` names the local player.
 		// A replica still receiving its joining snapshot holds part of a tree.
 		// Only `ReplicatedFirst` runs before the whole tree is built, so no
 		// script looks for an instance that has not arrived yet. Assets need
@@ -455,20 +527,11 @@ namespace engine::script {
 		const auto *replica = store.Resource<world::Replica>();
 		const bool joining = replica != nullptr && replica->Active && !replica->Joined;
 
-		std::vector<ecs::Entity> found;
-		for (const ecs::Entity instance : ScriptsIn(store, false, true)) {
-			// Roblox's two containers. `ReplicatedFirst` is everybody's and runs
-			// ahead of the world; a player's own subtree is theirs alone.
-			if (scene::InReplicatedFirst(store, instance)) {
-				found.push_back(instance);
-				continue;
-			}
-			if (joining) continue;
-
-			if (self != ecs::NULL_ENTITY && scene::PlayerOwning(store, instance) == self) {
-				found.push_back(instance);
-			}
-		}
+		std::vector<ecs::Entity> found = ScriptsIn(store, false, true);
+		if (joining)
+			std::erase_if(found, [&](ecs::Entity instance) {
+				return !scene::InReplicatedFirst(store, instance);
+			});
 		return found;
 	}
 

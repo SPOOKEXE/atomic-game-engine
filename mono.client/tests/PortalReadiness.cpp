@@ -192,27 +192,104 @@ TEST_CASE("Arrived portal eye uses bound geometry or a completed foreign image")
 	CHECK(client::PortalArrivedEyeBlocked(true, false, 0));
 }
 
-TEST_CASE("Portal readiness refuses a stale same-tick sealed baseline hash") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	evidence.ReplicaBaselineHash.Digest[0] = 2;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::ReplicaBaseline);
+TEST_CASE(
+	"Portal readiness holds image-only for each missing piece of evidence", "[client][portalreadiness]"
+) {
+	SECTION("a stale same-tick sealed baseline hash") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		evidence.ReplicaBaselineHash.Digest[0] = 2;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::ReplicaBaseline);
+	}
+
+	SECTION("a destination topology revision mismatch") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		evidence.ReplicaTopologyRevision++;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Topology);
+	}
+
+	SECTION("missing capacity, and a retained capture is not duplicated") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		evidence.CapacityReserved = false;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
+
+		evidence.CapacityReserved = true;
+		evidence.RetainedCapture = true;
+		const auto live = readiness.Evaluate(evidence);
+		CHECK(live.Live);
+		CHECK(live.SuppressRetainedCapture);
+	}
+
+	SECTION("missing assets or an incomplete presentation pose range") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		evidence.ResidentAssetRevision = 3;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Assets);
+
+		evidence.ResidentAssetRevision = 4;
+		evidence.ReplicaPoseEnd = 23;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::PoseRange);
+	}
+
+	SECTION("an early Ready fence before the local baseline applies") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		// The host reported the exact sealed fence, but this client's replica has
+		// applied only the tick before its destination baseline.
+		evidence.ReplicaPoseBegin = 0;
+		evidence.ReplicaPoseEnd = evidence.RequiredDestinationTick - 1;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::PoseRange);
+	}
+
+	SECTION("a stale retained image near a traversable seam") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		evidence.AssetsResident = false;
+		evidence.RetainedCapture = true;
+		evidence.RetainedCaptureFresh = false;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::StaleCapture);
+
+		evidence.Distance = 7;
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::OutsideEnterRange);
+	}
+
+	SECTION("a closed or reversed crossing that released its reservation") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+		);
+		auto evidence = ReadyEvidence();
+		REQUIRE(readiness.Reserve(SmallReservation()));
+		CHECK(readiness.Evaluate(evidence).Live);
+
+		readiness.Release();
+		CHECK(readiness.Reserved() == 0);
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
+	}
 }
 
-TEST_CASE("Portal readiness refuses a destination topology revision mismatch") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	evidence.ReplicaTopologyRevision++;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Topology);
-}
-
-TEST_CASE("Portal readiness keeps live geometry through the exit hysteresis band") {
+TEST_CASE(
+	"Portal readiness keeps live geometry through the exit hysteresis band", "[client][portalreadiness]"
+) {
 	client::PortalReadinessController readiness(
 		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
 	);
@@ -230,88 +307,19 @@ TEST_CASE("Portal readiness keeps live geometry through the exit hysteresis band
 
 	evidence.Distance = 5;
 	CHECK_FALSE(readiness.Evaluate(evidence).Live);
-}
 
-TEST_CASE("Portal readiness reports capacity and prevents retained capture duplication") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
+	// A near-field approach is retained through its 20 metre exit range.
+	client::PortalReadinessController nearField(
+		{.EnterDistance = 16, .ExitDistance = 20, .CapacityBytes = 1024}
 	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	evidence.CapacityReserved = false;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
-
-	evidence.CapacityReserved = true;
-	evidence.RetainedCapture = true;
-	const auto live = readiness.Evaluate(evidence);
-	CHECK(live.Live);
-	CHECK(live.SuppressRetainedCapture);
-}
-
-TEST_CASE("Portal readiness requires assets and a complete presentation pose range") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	evidence.ResidentAssetRevision = 3;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Assets);
-
-	evidence.ResidentAssetRevision = 4;
-	evidence.ReplicaPoseEnd = 23;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::PoseRange);
-}
-
-TEST_CASE("Portal readiness keeps an early Ready fence image-only until the local baseline applies") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	// The host reported the exact sealed fence, but this client's replica has
-	// applied only the tick before its destination baseline.
-	evidence.ReplicaPoseBegin = 0;
-	evidence.ReplicaPoseEnd = evidence.RequiredDestinationTick - 1;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::PoseRange);
-}
-
-TEST_CASE("Portal readiness holds image-only when the prewarm budget is exhausted") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 512}
-	);
-	auto evidence = ReadyEvidence();
-	CHECK_FALSE(
-		readiness.Reserve({.DestinationEyeBytes = 512, .ReturnEyeBytes = 256, .AssetUploadBytes = 256})
-	);
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
-}
-
-TEST_CASE("Portal readiness rejects a stale retained image near a traversable seam") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	evidence.AssetsResident = false;
-	evidence.RetainedCapture = true;
-	evidence.RetainedCaptureFresh = false;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::StaleCapture);
-
-	evidence.Distance = 7;
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::OutsideEnterRange);
-}
-
-TEST_CASE("Portal readiness releases a closed or reversed crossing") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	CHECK(readiness.Evaluate(evidence).Live);
-
-	readiness.Release();
-	CHECK(readiness.Reserved() == 0);
-	CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
+	auto near = ReadyEvidence();
+	near.Distance = 15;
+	REQUIRE(nearField.Reserve(SmallReservation()));
+	CHECK(nearField.Evaluate(near).Live);
+	near.Distance = 19;
+	CHECK(nearField.Evaluate(near).Live);
+	near.Distance = 21;
+	CHECK_FALSE(nearField.Evaluate(near).Live);
 }
 
 TEST_CASE("Portal approach promotes only its authenticated destination route") {
@@ -358,58 +366,72 @@ TEST_CASE("Portal image producer stays on an admitted local route through handof
 	CHECK(client::PortalCaptureDestination(rendered, approach, successor) == rendered);
 }
 
-TEST_CASE("Portal readiness retains a near-field approach through its 20 metre exit range") {
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 16, .ExitDistance = 20, .CapacityBytes = 1024}
-	);
-	auto evidence = ReadyEvidence();
-	evidence.Distance = 15;
-	REQUIRE(readiness.Reserve(SmallReservation()));
-	CHECK(readiness.Evaluate(evidence).Live);
-	evidence.Distance = 19;
-	CHECK(readiness.Evaluate(evidence).Live);
-	evidence.Distance = 21;
-	CHECK_FALSE(readiness.Evaluate(evidence).Live);
+TEST_CASE(
+	"Portal readiness budgets both eyes and uploads against its capacity", "[client][portalreadiness]"
+) {
+	SECTION("both 1080p eyes and content uploads are accounted for") {
+		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(1920, 1080, 64 * MEBIBYTE);
+		REQUIRE(reservation);
+		CHECK(reservation->DestinationEyeBytes == 1920ull * 1080ull * 8ull);
+		CHECK(reservation->ReturnEyeBytes == 1920ull * 1080ull * 8ull);
+		CHECK(reservation->AssetUploadBytes == 64 * MEBIBYTE);
+		REQUIRE(reservation->TotalBytes());
+
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = *reservation->TotalBytes()}
+		);
+		REQUIRE(readiness.Reserve(*reservation));
+		CHECK(readiness.Reserved() == *reservation->TotalBytes());
+	}
+
+	SECTION("the default budget admits a 4K eye pair and bounded uploads") {
+		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
+		REQUIRE(reservation);
+		REQUIRE(reservation->TotalBytes());
+		CHECK(*reservation->TotalBytes() < 512 * MEBIBYTE);
+
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 512 * MEBIBYTE}
+		);
+		REQUIRE(readiness.Reserve(*reservation));
+		CHECK(readiness.Evaluate(ReadyEvidence()).Live);
+	}
+
+	SECTION("a 4K crossing stays image-only when its configured budget is exhausted") {
+		constexpr uint64_t MEBIBYTE = 1024u * 1024u;
+		const auto reservation =
+			client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
+		REQUIRE(reservation);
+
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 380 * MEBIBYTE}
+		);
+		CHECK_FALSE(readiness.Reserve(*reservation));
+		CHECK(readiness.Evaluate(ReadyEvidence()).ImageOnly == client::PortalImageOnlyReason::Capacity);
+	}
+
+	SECTION("an exhausted prewarm budget holds image-only") {
+		client::PortalReadinessController readiness(
+			{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 512}
+		);
+		auto evidence = ReadyEvidence();
+		CHECK_FALSE(
+			readiness.Reserve({.DestinationEyeBytes = 512, .ReturnEyeBytes = 256, .AssetUploadBytes = 256})
+		);
+		CHECK(readiness.Evaluate(evidence).ImageOnly == client::PortalImageOnlyReason::Capacity);
+	}
 }
 
-TEST_CASE("Portal readiness accounts for both 1080p eyes and content uploads") {
-	constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-	const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(1920, 1080, 64 * MEBIBYTE);
-	REQUIRE(reservation);
-	CHECK(reservation->DestinationEyeBytes == 1920ull * 1080ull * 8ull);
-	CHECK(reservation->ReturnEyeBytes == 1920ull * 1080ull * 8ull);
-	CHECK(reservation->AssetUploadBytes == 64 * MEBIBYTE);
-	REQUIRE(reservation->TotalBytes());
-
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = *reservation->TotalBytes()}
-	);
-	REQUIRE(readiness.Reserve(*reservation));
-	CHECK(readiness.Reserved() == *reservation->TotalBytes());
-}
-
-TEST_CASE("Portal readiness default budget admits a 4K eye pair and bounded uploads") {
-	constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-	const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
-	REQUIRE(reservation);
-	REQUIRE(reservation->TotalBytes());
-	CHECK(*reservation->TotalBytes() < 512 * MEBIBYTE);
-
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 512 * MEBIBYTE}
-	);
-	REQUIRE(readiness.Reserve(*reservation));
-	CHECK(readiness.Evaluate(ReadyEvidence()).Live);
-}
-
-TEST_CASE("Portal readiness keeps a 4K crossing image-only when its configured budget is exhausted") {
-	constexpr uint64_t MEBIBYTE = 1024u * 1024u;
-	const auto reservation = client::PortalReadinessReservation::ForRgba16fEyes(3840, 2160, 256 * MEBIBYTE);
-	REQUIRE(reservation);
-
-	client::PortalReadinessController readiness(
-		{.EnterDistance = 4, .ExitDistance = 6, .CapacityBytes = 380 * MEBIBYTE}
-	);
-	CHECK_FALSE(readiness.Reserve(*reservation));
-	CHECK(readiness.Evaluate(ReadyEvidence()).ImageOnly == client::PortalImageOnlyReason::Capacity);
+TEST_CASE("Portal proceed waits for the destination connection, not this client's rendering") {
+	using client::PortalProceedBlocker;
+	CHECK(std::string(PortalProceedBlocker({false, false, true, true})) == "destination-connection");
+	CHECK(std::string(PortalProceedBlocker({true, false, true, true})) == "destination-connection");
+	// Joined with no frame presented and no successor eye image yet: proceed.
+	CHECK(PortalProceedBlocker({true, true, false, false}) == nullptr);
+	CHECK(PortalProceedBlocker({true, true, true, false}) == nullptr);
+	CHECK(PortalProceedBlocker({true, true, false, true}) == nullptr);
 }

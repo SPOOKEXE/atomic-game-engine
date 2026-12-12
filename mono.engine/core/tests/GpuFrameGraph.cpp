@@ -1,0 +1,60 @@
+#include <engine/core/GpuFrameGraph.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+TEST_SUITE_ID("engine.core.gpuframegraph")
+
+using engine::core::GpuFrameGraph;
+using engine::core::GpuFrameSample;
+
+TEST_CASE("gpu frame graph keeps nothing while disabled", "[gpuframegraph]") {
+	GpuFrameGraph::SetEnabled(false);
+	GpuFrameGraph::Report("ignored", 1.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Spans.empty());
+	CHECK(sample.Frames == 0);
+}
+
+TEST_CASE("gpu frame graph drains each reported range once, per device frame", "[gpuframegraph]") {
+	GpuFrameGraph::SetEnabled(true);
+	GpuFrameGraph::Report("gpu shadow", 2.0f, 0.5f);
+	GpuFrameGraph::Report("gpu opaque", 4.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	GpuFrameGraph::Report("gpu opaque", 6.0f);
+	GpuFrameGraph::EndDeviceFrame();
+	GpuFrameGraph::ReportDropped(3);
+
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	REQUIRE(sample.Spans.size() == 3);
+	CHECK(sample.Frames == 2);
+	CHECK(sample.Milliseconds == 6.0f);
+	CHECK(sample.Dropped == 3);
+	CHECK(sample.LastFrame == std::pair<size_t, size_t>{2, 3});
+	// A range with no start is placed after the one before it in its frame,
+	// and a new device frame starts at zero again.
+	CHECK(sample.Spans[1].StartMilliseconds == 2.5f);
+	CHECK(sample.Spans[2].StartMilliseconds == 0.0f);
+	CHECK(sample.Spans[0].Name == "gpu shadow");
+	CHECK(sample.Spans[0].Reported);
+	CHECK(sample.Spans[0].Category == engine::core::ProfileCategory::Gpu);
+
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Spans.empty());
+	CHECK(sample.Frames == 0);
+	GpuFrameGraph::SetEnabled(false);
+}
+
+TEST_CASE("disabling the gpu frame graph forgets undrained ranges", "[gpuframegraph]") {
+	GpuFrameGraph::SetEnabled(true);
+	GpuFrameGraph::Report("gpu late", 1.0f);
+	GpuFrameGraph::SetEnabled(false);
+	GpuFrameGraph::SetEnabled(true);
+	GpuFrameSample sample;
+	GpuFrameGraph::Drain(sample);
+	CHECK(sample.Spans.empty());
+	GpuFrameGraph::SetEnabled(false);
+}

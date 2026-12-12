@@ -1,0 +1,192 @@
+#pragma once
+
+// The `Editor` members whose types are heavy headers, owned in one place so
+// `studio/Editor.hpp` can forward-declare them.
+//
+// `Editor` keeps a reference to each by its old name, so call sites read
+// `Renderer.X` and `FreeEyes[i]` as before. Include this from a file that
+// needs one of the nested types (`FreeEye`, `PreviewedTrack`, `AdornmentView`
+// and the others defined below); a file that
+// only calls the renderer includes `engine/render/Renderer.hpp` instead.
+//
+// @tier L13 · client
+
+#include "ScriptEdits.hpp"
+
+#include <engine/core/GpuTraffic.hpp>
+#include <engine/game/Game.hpp>
+#include <engine/gui/Compile.hpp>
+#include <engine/gui/Highlights.hpp>
+#include <engine/gui/Input.hpp>
+#include <engine/imagegraph/Content.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/SurfaceView.hpp>
+#include <engine/render/compute/ImageGraphMeshes.hpp>
+#include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
+
+#include <studio/Editor.hpp>
+#include <unordered_map>
+#include <vector>
+
+namespace studio {
+
+	// One panel's free camera ride through wormhole mouths in `World`.
+	struct Editor::FreeEye {
+		WorldId World;
+		engine::scene::FreeEyeRide Ride;
+	};
+
+	// One animation track's last seen authored row and its previewed copy.
+	struct Editor::PreviewedTrack {
+		engine::scene::AnimationTrack Authored;
+		engine::scene::AnimationTrack Preview;
+	};
+
+	// A mesh's true extent, for framing the camera on it.
+	struct Editor::PreviewBounds {
+		engine::core::Vector3 Centre;
+		float Radius = 1.0f;
+
+		// The material maps the preview samples, all invalid for a bare mesh.
+		//
+		// **Set for a material and left empty for a mesh**, which is the
+		// whole of the difference between the two previews: a material is
+		// the engine's sphere wearing its colour map, and a mesh is its own
+		// geometry wearing nothing. Both are one instance in one slot, so
+		// carrying the appearance on the record rather than branching in
+		// `RenderPreviewSlot` keeps that function about the camera.
+		engine::scene::SurfaceAppearance Appearance;
+	};
+
+	// Revisions last applied for each live graph asset.
+	struct Editor::AppliedImageGraph {
+		// World that owns the graph.
+		engine::core::Name Owner;
+		// Graph name within its owner.
+		engine::core::Name Name;
+		// Image asset containing the graph document.
+		engine::core::Name Asset;
+		// Content revision last applied.
+		uint64_t ContentRevision = 0;
+		// Input revision last applied.
+		uint64_t InputRevision = 0;
+		// Graph outputs currently requested by the owner.
+		std::vector<engine::core::Name> Outputs;
+		// ImageGraph::CacheGeneration last seen; a change drops the cached images.
+		uint32_t CacheGeneration = 0;
+		// Hash of the script-authored document last parsed, or zero for an asset.
+		uint64_t DocumentHash = 0;
+		// The admitted script-authored document, when one parsed.
+		std::optional<engine::imagegraph::Document> Runtime;
+		// Signature of the lowered mesh attribute sources last installed.
+		uint64_t Lowered = 0;
+		// Last refusal logged for this graph.
+		std::string Reported;
+		// Whether the graph appeared in the latest live scan.
+		bool Seen = false;
+	};
+
+	// Last value written for one subject and property in a drag gesture.
+	struct Editor::PropertyGestureValue {
+		// Stable identity of the edited instance.
+		EditId Subject;
+		// Name of the edited property.
+		engine::core::Name Property;
+		// Value expected before the next gesture update.
+		engine::game::PropertyValue After;
+	};
+
+	// One viewport's adornments: its own geometry, whose shape reuse needs
+	// the same world every frame, and the panel-space primitives last drawn
+	// from it. Those are replayed while the geometry revision and every
+	// projection input repeat, so a still camera skips reprojection.
+	struct Editor::AdornmentView {
+		struct Line {
+			float FromX = 0.0f, FromY = 0.0f, ToX = 0.0f, ToY = 0.0f;
+			uint32_t Colour = 0;
+			float Width = 0.0f;
+		};
+		struct Face {
+			std::array<float, 8> Points{};
+			uint32_t Colour = 0;
+		};
+		engine::render::AdornmentGeometry Geometry;
+		std::vector<Line> Lines;
+		std::vector<Face> Faces;
+		// Geometry lines counted against the segment cap when this was projected.
+		size_t Attempted = 0;
+		bool Valid = false;
+		uint64_t GeometryRevision = 0;
+		// Every input projection reads, compared bit for bit.
+		std::array<float, 16> Matrix{};
+		std::array<float, 3> Eye{};
+		std::array<float, 5> Image{};
+		std::array<float, 4> Slot{};
+		float StyleAlpha = 0.0f;
+	};
+
+	// Input override edit queued for application to an instance.
+	struct Editor::PendingImageGraphInput {
+		// World containing the target instance.
+		WorldId World;
+		// Instance whose graph input will change.
+		Entity Instance;
+		// Input override to apply.
+		engine::imagegraph::InputOverride Input;
+		// Whether to clear the override instead of setting it.
+		bool Reset = false;
+	};
+
+	struct EditorState {
+		engine::render::Renderer Renderer;
+		std::vector<engine::render::SurfaceView> Surfaces;
+		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
+		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
+			AnimationPreviews;
+		std::vector<Editor::FreeEye> FreeEyes;
+		std::vector<engine::scene::DrawInstance> DrawnInstances;
+		std::vector<engine::scene::DrawInstance> FrozenVisibleInstances;
+		// The drawn viewport's highlights, and a replica's before they are
+		// merged in. Rebuilt per viewport; kept for their capacity.
+		engine::gui::HighlightFrame Highlights;
+		engine::gui::HighlightFrame ReplicaHighlights;
+		engine::render::LightPathGeometry LightPathProbes;
+		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
+		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
+		engine::scene::CollisionShapes ContentShapes;
+		engine::imagegraph::Content ImageGraphContent;
+		std::unordered_map<uint64_t, Editor::AppliedImageGraph> AppliedImageGraphs;
+		engine::render::ShaderLibrary Shaders;
+		engine::render::ShaderCompiler ShaderInspector;
+		engine::render::ShaderCompilation InspectedShader;
+		engine::render::EditableMeshUploader EditableMeshes;
+		engine::render::EditableImageUploader EditableImages;
+		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
+		engine::render::InterfacePass GameInterface;
+		engine::render::ViewportFrames ViewportImages;
+		engine::game::UniverseFileOptions UniverseFileSettings;
+		engine::game::PreparedWorldImport PreparedWorld;
+		engine::game::GameInfo PendingUniverseOpenInfo;
+		engine::render::ShaderCompiler MaterialPreviewCompiler;
+		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each
+		// frame it draws unless paused.
+		engine::core::GpuTrafficSample GpuTraffic;
+		ScriptEditCapture ScriptEdits;
+	};
+}

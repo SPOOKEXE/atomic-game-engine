@@ -29,6 +29,12 @@ namespace server {
 	bool LoadPortalJournal(const std::filesystem::path &path, std::vector<PortalJournalRecord> &records);
 	// Appends and flushes all records before returning success.
 	bool AppendPortalJournal(const std::filesystem::path &path, std::span<const PortalJournalRecord> records);
+	// Rewrites the journal with only its Commit records, dropping every decision
+	// whose Completed outcome is already durable, and drops them from `records`.
+	// The new file replaces the old one in a single rename, so a crash leaves one
+	// or the other. Run at startup and whenever completed records pile up, so a
+	// long-lived server never reaches the load cap.
+	bool CompactPortalJournal(const std::filesystem::path &path, std::vector<PortalJournalRecord> &records);
 	// Identifies one decision independently of local entity handles.
 	bool PortalJournalContains(
 		std::span<const PortalJournalRecord> records, const engine::script::PortalTransferDecision &decision

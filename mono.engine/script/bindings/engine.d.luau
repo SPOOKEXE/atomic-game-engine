@@ -69,12 +69,22 @@ declare extern type Color3 with
 	R: number
 	G: number
 	B: number
+	-- Hue, saturation and value, each in `[0, 1]`.
+	function ToHSV(self): (number, number, number)
+	-- Six lower-case hex digits, no `#`.
+	function ToHex(self): string
+	function Lerp(self, goal: Color3, alpha: number): Color3
 end
 
 declare Color3: {
 	new: (r: number?, g: number?, b: number?) -> Color3,
 	-- 0-255, the way an author reads a colour off a palette.
 	fromRGB: (r: number?, g: number?, b: number?) -> Color3,
+	-- Hue, saturation and value in `[0, 1]`; hue wraps.
+	fromHSV: (hue: number, saturation: number, value: number) -> Color3,
+	-- `rrggbb` or `rgb`, with or without `#`. Raises for anything else.
+	fromHex: (hex: string) -> Color3,
+	toHSV: (color: Color3) -> (number, number, number),
 }
 
 -- `CFrame * Vector3` takes a point into the frame's space and is the other half
@@ -265,6 +275,40 @@ declare extern type LastInputTypeSignal with
 	function Once(self, handler: (lastInputType: Enum_UserInputType) -> ()): RBXScriptConnection
 end
 
+-- What `TouchTap` calls a handler with.
+declare extern type TouchTapSignal with
+	function Connect(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+	function Once(
+		self, handler: (touchPositions: { Vector2 }, gameProcessedEvent: boolean) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchPinch` calls a handler with.
+declare extern type TouchPinchSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			scale: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -287,8 +331,10 @@ declare extern type UserInputServiceType with
 	-- Live when any mapped gamepad or raw joystick is connected.
 	read GamepadEnabled: boolean
 
-	-- These devices are not implemented, so their capability flags stay false.
+	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
+
+	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
 	read AccelerometerEnabled: boolean
 	read GyroscopeEnabled: boolean
@@ -313,6 +359,24 @@ declare extern type UserInputServiceType with
 	-- `GetLastInputType`'s poll**, which is the pair a place needs to swap
 	-- "press E" for "click here" and to know which to draw when a menu opens.
 	read LastInputTypeChanged: LastInputTypeSignal
+
+	-- One finger landing, moving and lifting. The same `InputObject` is
+	-- handed over from `TouchStarted` to `TouchEnded`, with
+	-- `UserInputType.Touch` and the finger's position in window pixels.
+	-- `gameProcessedEvent` is true when the finger landed on a GUI element
+	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
+	-- each finger as well.
+	read TouchStarted: InputSignal
+	read TouchMoved: InputSignal
+	read TouchEnded: InputSignal
+
+	-- A finger lifted soon after landing without travelling or pinching.
+	read TouchTap: TouchTapSignal
+
+	-- Two fingers moving apart or together: their positions, their distance
+	-- over the distance when the pinch began, how fast that changes per
+	-- second, and `Begin`, `Change` or `End`.
+	read TouchPinch: TouchPinchSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -454,6 +518,13 @@ declare extern type InstanceSignal with
 	function Once(self, handler: (instance: Instance) -> ()): RBXScriptConnection
 end
 
+-- `Player.CharacterRosterChanged`, which takes no arguments: a handler reads
+-- `GetCharacters()`.
+declare extern type RosterSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
 -- `AncestryChanged` is the one that takes two: what moved, and where it is now.
 declare extern type AncestrySignal with
 	function Connect(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
@@ -487,6 +558,42 @@ end
 declare extern type TweenCompletedSignal with
 	function Connect(self, handler: () -> ()): RBXScriptConnection
 	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- A track's `DidLoop` and `Stopped`, which take no arguments.
+declare extern type AnimationTrackSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `humanoid.StateChanged`, called with the state left and the state entered.
+declare extern type StateChangedSignal with
+	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+declare extern type StateActiveSignal with
+	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Died`, which takes no arguments.
+declare extern type DiedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- `humanoid.Running`, called with the horizontal speed.
+declare extern type RunningSignal with
+	function Connect(self, handler: (speed: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (speed: number) -> ()): RBXScriptConnection
+end
+
+-- `track:GetMarkerReachedSignal(name)`, called with the marker's name.
+declare extern type MarkerReachedSignal with
+	function Connect(self, handler: (name: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (name: string) -> ()): RBXScriptConnection
 end
 
 -- `(x, y)` in canvas pixels, which is Roblox's signature for the three pointer
@@ -534,6 +641,15 @@ declare extern type FocusLostSignal with
 	function Once(self, handler: (enterPressed: boolean) -> ()): RBXScriptConnection
 end
 
+-- `nodeCanvas.InsertRequested`: where a new node goes in the canvas's node
+-- coordinates, where the pointer is, the port a dropped wire came from or nil,
+-- and the wire whose `+` was pressed or nil. The canvas asks; the script
+-- decides what to insert.
+declare extern type NodeInsertSignal with
+	function Connect(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
+	function Once(self, handler: (x: number, y: number, screenX: number, screenY: number, port: NodeCanvasPort?, link: NodeCanvasLink?) -> ()): RBXScriptConnection
+end
+
 -- --- queries ---------------------------------------------------------------
 
 declare extern type RaycastParams with
@@ -564,6 +680,9 @@ end
 declare extern type Enum_AmbientOcclusionQuality extends EnumItem with
 end
 
+declare extern type Enum_AnimationBlendMode extends EnumItem with
+end
+
 declare extern type Enum_AnimationPriority extends EnumItem with
 end
 
@@ -591,7 +710,28 @@ end
 declare extern type Enum_BorderMode extends EnumItem with
 end
 
+declare extern type Enum_CameraMode extends EnumItem with
+end
+
 declare extern type Enum_CameraType extends EnumItem with
+end
+
+declare extern type Enum_ClothAnchorRegion extends EnumItem with
+end
+
+declare extern type Enum_ClothCollisionMode extends EnumItem with
+end
+
+declare extern type Enum_ClothEdge extends EnumItem with
+end
+
+declare extern type Enum_ClothSolver extends EnumItem with
+end
+
+declare extern type Enum_ClothStretchMode extends EnumItem with
+end
+
+declare extern type Enum_ClothUVMode extends EnumItem with
 end
 
 declare extern type Enum_CloudComputeShader extends EnumItem with
@@ -604,6 +744,18 @@ declare extern type Enum_ConstraintMotion extends EnumItem with
 end
 
 declare extern type Enum_ContextActionResult extends EnumItem with
+end
+
+declare extern type Enum_DeformColliderShape extends EnumItem with
+end
+
+declare extern type Enum_DeformTeleportMode extends EnumItem with
+end
+
+declare extern type Enum_DevComputerMovementMode extends EnumItem with
+end
+
+declare extern type Enum_DevTouchMovementMode extends EnumItem with
 end
 
 declare extern type Enum_DominantAxis extends EnumItem with
@@ -627,7 +779,13 @@ end
 declare extern type Enum_Font extends EnumItem with
 end
 
+declare extern type Enum_HighlightDepthMode extends EnumItem with
+end
+
 declare extern type Enum_HorizontalAlignment extends EnumItem with
+end
+
+declare extern type Enum_IKSolver extends EnumItem with
 end
 
 declare extern type Enum_InitialDockState extends EnumItem with
@@ -648,6 +806,9 @@ end
 declare extern type Enum_LensShape extends EnumItem with
 end
 
+declare extern type Enum_LightEmitterShapeStyle extends EnumItem with
+end
+
 declare extern type Enum_LineJoinMode extends EnumItem with
 end
 
@@ -657,13 +818,22 @@ end
 declare extern type Enum_LocalizedArgumentType extends EnumItem with
 end
 
+declare extern type Enum_Material extends EnumItem with
+end
+
 declare extern type Enum_MouseBehavior extends EnumItem with
 end
 
 declare extern type Enum_NodeBypassMode extends EnumItem with
 end
 
+declare extern type Enum_NodeGridStyle extends EnumItem with
+end
+
 declare extern type Enum_NodeGroupLayout extends EnumItem with
+end
+
+declare extern type Enum_NodeLinkRoute extends EnumItem with
 end
 
 declare extern type Enum_NodePortDirection extends EnumItem with
@@ -672,7 +842,19 @@ end
 declare extern type Enum_NodePortEdge extends EnumItem with
 end
 
+declare extern type Enum_NodePortShape extends EnumItem with
+end
+
+declare extern type Enum_NodeState extends EnumItem with
+end
+
+declare extern type Enum_NodeWidgetKind extends EnumItem with
+end
+
 declare extern type Enum_NormalId extends EnumItem with
+end
+
+declare extern type Enum_PartType extends EnumItem with
 end
 
 declare extern type Enum_ParticleChannel extends EnumItem with
@@ -702,6 +884,9 @@ end
 declare extern type Enum_PassStage extends EnumItem with
 end
 
+declare extern type Enum_RenderPriority extends EnumItem with
+end
+
 declare extern type Enum_ResamplerMode extends EnumItem with
 end
 
@@ -709,6 +894,9 @@ declare extern type Enum_RibbonTool extends EnumItem with
 end
 
 declare extern type Enum_ScaleType extends EnumItem with
+end
+
+declare extern type Enum_ScreenSpaceReflectionsQuality extends EnumItem with
 end
 
 declare extern type Enum_ScriptLanguage extends EnumItem with
@@ -732,7 +920,13 @@ end
 declare extern type Enum_SkyboxComputeShader extends EnumItem with
 end
 
+declare extern type Enum_SoftBodyPreview extends EnumItem with
+end
+
 declare extern type Enum_SortOrder extends EnumItem with
+end
+
+declare extern type Enum_SplineKind extends EnumItem with
 end
 
 declare extern type Enum_StartCorner extends EnumItem with
@@ -748,6 +942,9 @@ declare extern type Enum_SurfaceSizingMode extends EnumItem with
 end
 
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
+end
+
+declare extern type Enum_TensionSource extends EnumItem with
 end
 
 declare extern type Enum_TextTruncate extends EnumItem with
@@ -769,6 +966,9 @@ declare extern type Enum_UIFlexAlignment extends EnumItem with
 end
 
 declare extern type Enum_UIFlexMode extends EnumItem with
+end
+
+declare extern type Enum_UserCFrame extends EnumItem with
 end
 
 declare extern type Enum_UserInputState extends EnumItem with
@@ -804,6 +1004,9 @@ end
 declare extern type Enum_WeatherTopBoundary extends EnumItem with
 end
 
+declare extern type Enum_WormholeShape extends EnumItem with
+end
+
 declare extern type Enum_ZIndexBehavior extends EnumItem with
 end
 
@@ -817,6 +1020,10 @@ declare Enum: {
 	AmbientOcclusionQuality: {
 		Full: Enum_AmbientOcclusionQuality,
 		Half: Enum_AmbientOcclusionQuality,
+	},
+	AnimationBlendMode: {
+		Override: Enum_AnimationBlendMode,
+		Additive: Enum_AnimationBlendMode,
 	},
 	AnimationPriority: {
 		Core: Enum_AnimationPriority,
@@ -866,12 +1073,46 @@ declare Enum: {
 		Middle: Enum_BorderMode,
 		Inset: Enum_BorderMode,
 	},
+	CameraMode: {
+		Classic: Enum_CameraMode,
+		LockFirstPerson: Enum_CameraMode,
+	},
 	CameraType: {
-		Classic: Enum_CameraType,
-		LockFirstPerson: Enum_CameraType,
-		ShiftLock: Enum_CameraType,
-		Scriptable: Enum_CameraType,
+		Fixed: Enum_CameraType,
+		Attach: Enum_CameraType,
+		Watch: Enum_CameraType,
+		Track: Enum_CameraType,
+		Follow: Enum_CameraType,
 		Custom: Enum_CameraType,
+		Scriptable: Enum_CameraType,
+	},
+	ClothAnchorRegion: {
+		Point: Enum_ClothAnchorRegion,
+		Edge: Enum_ClothAnchorRegion,
+		Corner: Enum_ClothAnchorRegion,
+		All: Enum_ClothAnchorRegion,
+	},
+	ClothCollisionMode: {
+		Point: Enum_ClothCollisionMode,
+		Edge: Enum_ClothCollisionMode,
+	},
+	ClothEdge: {
+		Bottom: Enum_ClothEdge,
+		Top: Enum_ClothEdge,
+		Left: Enum_ClothEdge,
+		Right: Enum_ClothEdge,
+	},
+	ClothSolver: {
+		XPBD: Enum_ClothSolver,
+		VBD: Enum_ClothSolver,
+	},
+	ClothStretchMode: {
+		Fixed: Enum_ClothStretchMode,
+		Spring: Enum_ClothStretchMode,
+	},
+	ClothUVMode: {
+		Rest: Enum_ClothUVMode,
+		Unrolled: Enum_ClothUVMode,
 	},
 	CloudComputeShader: {
 		Cumulus: Enum_CloudComputeShader,
@@ -894,6 +1135,30 @@ declare Enum: {
 	ContextActionResult: {
 		Sink: Enum_ContextActionResult,
 		Pass: Enum_ContextActionResult,
+	},
+	DeformColliderShape: {
+		Sphere: Enum_DeformColliderShape,
+		Capsule: Enum_DeformColliderShape,
+		Box: Enum_DeformColliderShape,
+		Plane: Enum_DeformColliderShape,
+	},
+	DeformTeleportMode: {
+		None: Enum_DeformTeleportMode,
+		Keep: Enum_DeformTeleportMode,
+		Reset: Enum_DeformTeleportMode,
+	},
+	DevComputerMovementMode: {
+		UserChoice: Enum_DevComputerMovementMode,
+		KeyboardMouse: Enum_DevComputerMovementMode,
+		ClickToMove: Enum_DevComputerMovementMode,
+		Scriptable: Enum_DevComputerMovementMode,
+	},
+	DevTouchMovementMode: {
+		UserChoice: Enum_DevTouchMovementMode,
+		Thumbstick: Enum_DevTouchMovementMode,
+		DynamicThumbstick: Enum_DevTouchMovementMode,
+		ClickToMove: Enum_DevTouchMovementMode,
+		Scriptable: Enum_DevTouchMovementMode,
 	},
 	DominantAxis: {
 		Width: Enum_DominantAxis,
@@ -937,10 +1202,19 @@ declare Enum: {
 		Italic: Enum_Font,
 		Code: Enum_Font,
 	},
+	HighlightDepthMode: {
+		AlwaysOnTop: Enum_HighlightDepthMode,
+		Occluded: Enum_HighlightDepthMode,
+	},
 	HorizontalAlignment: {
 		Left: Enum_HorizontalAlignment,
 		Center: Enum_HorizontalAlignment,
 		Right: Enum_HorizontalAlignment,
+	},
+	IKSolver: {
+		TwoBone: Enum_IKSolver,
+		Fabrik: Enum_IKSolver,
+		Ccd: Enum_IKSolver,
 	},
 	InitialDockState: {
 		Top: Enum_InitialDockState,
@@ -953,6 +1227,7 @@ declare Enum: {
 		Manual: Enum_InputPortLayout,
 		Separate: Enum_InputPortLayout,
 		Squash: Enum_InputPortLayout,
+		Rows: Enum_InputPortLayout,
 	},
 	ItemLineAlignment: {
 		Automatic: Enum_ItemLineAlignment,
@@ -1026,6 +1301,7 @@ declare Enum: {
 		F10: Enum_KeyCode,
 		F11: Enum_KeyCode,
 		F12: Enum_KeyCode,
+		Slash: Enum_KeyCode,
 		ButtonA: Enum_KeyCode,
 		ButtonB: Enum_KeyCode,
 		ButtonX: Enum_KeyCode,
@@ -1055,6 +1331,10 @@ declare Enum: {
 	LensShape: {
 		Sphere: Enum_LensShape,
 	},
+	LightEmitterShapeStyle: {
+		Volume: Enum_LightEmitterShapeStyle,
+		Surface: Enum_LightEmitterShapeStyle,
+	},
 	LineJoinMode: {
 		Round: Enum_LineJoinMode,
 		Bevel: Enum_LineJoinMode,
@@ -1069,6 +1349,53 @@ declare Enum: {
 		Number: Enum_LocalizedArgumentType,
 		Date: Enum_LocalizedArgumentType,
 	},
+	Material: {
+		Plastic: Enum_Material,
+		SmoothPlastic: Enum_Material,
+		Neon: Enum_Material,
+		Wood: Enum_Material,
+		WoodPlanks: Enum_Material,
+		Marble: Enum_Material,
+		Slate: Enum_Material,
+		Concrete: Enum_Material,
+		Granite: Enum_Material,
+		Brick: Enum_Material,
+		Pebble: Enum_Material,
+		Cobblestone: Enum_Material,
+		CorrodedMetal: Enum_Material,
+		DiamondPlate: Enum_Material,
+		Foil: Enum_Material,
+		Metal: Enum_Material,
+		Grass: Enum_Material,
+		LeafyGrass: Enum_Material,
+		Sand: Enum_Material,
+		Fabric: Enum_Material,
+		Snow: Enum_Material,
+		Mud: Enum_Material,
+		Ground: Enum_Material,
+		Asphalt: Enum_Material,
+		Salt: Enum_Material,
+		Ice: Enum_Material,
+		Glacier: Enum_Material,
+		Glass: Enum_Material,
+		ForceField: Enum_Material,
+		Air: Enum_Material,
+		Water: Enum_Material,
+		Rock: Enum_Material,
+		Sandstone: Enum_Material,
+		Basalt: Enum_Material,
+		CrackedLava: Enum_Material,
+		Limestone: Enum_Material,
+		Pavement: Enum_Material,
+		Plaster: Enum_Material,
+		Leather: Enum_Material,
+		Cardboard: Enum_Material,
+		Carpet: Enum_Material,
+		CeramicTiles: Enum_Material,
+		ClayRoofTiles: Enum_Material,
+		RoofShingles: Enum_Material,
+		Rubber: Enum_Material,
+	},
 	MouseBehavior: {
 		Default: Enum_MouseBehavior,
 		LockCenter: Enum_MouseBehavior,
@@ -1078,10 +1405,19 @@ declare Enum: {
 		None: Enum_NodeBypassMode,
 		Bypass: Enum_NodeBypassMode,
 	},
+	NodeGridStyle: {
+		Lines: Enum_NodeGridStyle,
+		Dots: Enum_NodeGridStyle,
+	},
 	NodeGroupLayout: {
 		Manual: Enum_NodeGroupLayout,
 		AroundEdge: Enum_NodeGroupLayout,
 		SmallestSpace: Enum_NodeGroupLayout,
+	},
+	NodeLinkRoute: {
+		Bezier: Enum_NodeLinkRoute,
+		Straight: Enum_NodeLinkRoute,
+		Orthogonal: Enum_NodeLinkRoute,
 	},
 	NodePortDirection: {
 		Input: Enum_NodePortDirection,
@@ -1091,6 +1427,31 @@ declare Enum: {
 		Top: Enum_NodePortEdge,
 		Bottom: Enum_NodePortEdge,
 		Corner: Enum_NodePortEdge,
+		Left: Enum_NodePortEdge,
+		Right: Enum_NodePortEdge,
+	},
+	NodePortShape: {
+		Circle: Enum_NodePortShape,
+		Square: Enum_NodePortShape,
+		Diamond: Enum_NodePortShape,
+	},
+	NodeState: {
+		Idle: Enum_NodeState,
+		Running: Enum_NodeState,
+		Succeeded: Enum_NodeState,
+		Warning: Enum_NodeState,
+		Failed: Enum_NodeState,
+		Bypassed: Enum_NodeState,
+	},
+	NodeWidgetKind: {
+		Slider: Enum_NodeWidgetKind,
+		Number: Enum_NodeWidgetKind,
+		Toggle: Enum_NodeWidgetKind,
+		Dropdown: Enum_NodeWidgetKind,
+		Text: Enum_NodeWidgetKind,
+		Color: Enum_NodeWidgetKind,
+		Step: Enum_NodeWidgetKind,
+		Image: Enum_NodeWidgetKind,
 	},
 	NormalId: {
 		Right: Enum_NormalId,
@@ -1099,6 +1460,13 @@ declare Enum: {
 		Left: Enum_NormalId,
 		Bottom: Enum_NormalId,
 		Front: Enum_NormalId,
+	},
+	PartType: {
+		Ball: Enum_PartType,
+		Block: Enum_PartType,
+		Cylinder: Enum_PartType,
+		Wedge: Enum_PartType,
+		CornerWedge: Enum_PartType,
 	},
 	ParticleChannel: {
 		Rain: Enum_ParticleChannel,
@@ -1151,6 +1519,13 @@ declare Enum: {
 		Lighting: Enum_PassStage,
 		Transparent: Enum_PassStage,
 	},
+	RenderPriority: {
+		First: Enum_RenderPriority,
+		Input: Enum_RenderPriority,
+		Camera: Enum_RenderPriority,
+		Character: Enum_RenderPriority,
+		Last: Enum_RenderPriority,
+	},
 	ResamplerMode: {
 		Default: Enum_ResamplerMode,
 		Pixelated: Enum_ResamplerMode,
@@ -1173,6 +1548,11 @@ declare Enum: {
 		Tile: Enum_ScaleType,
 		Fit: Enum_ScaleType,
 		Crop: Enum_ScaleType,
+	},
+	ScreenSpaceReflectionsQuality: {
+		Off: Enum_ScreenSpaceReflectionsQuality,
+		Half: Enum_ScreenSpaceReflectionsQuality,
+		Full: Enum_ScreenSpaceReflectionsQuality,
 	},
 	ScriptLanguage: {
 		Luau: Enum_ScriptLanguage,
@@ -1213,10 +1593,21 @@ declare Enum: {
 		Nebula: Enum_SkyboxComputeShader,
 		Voxel: Enum_SkyboxComputeShader,
 	},
+	SoftBodyPreview: {
+		Deformed: Enum_SoftBodyPreview,
+		Rest: Enum_SoftBodyPreview,
+		Both: Enum_SoftBodyPreview,
+	},
 	SortOrder: {
 		Name: Enum_SortOrder,
 		Custom: Enum_SortOrder,
 		LayoutOrder: Enum_SortOrder,
+	},
+	SplineKind: {
+		Linear: Enum_SplineKind,
+		CatmullRom: Enum_SplineKind,
+		Bezier: Enum_SplineKind,
+		BSpline: Enum_SplineKind,
 	},
 	StartCorner: {
 		TopLeft: Enum_StartCorner,
@@ -1243,6 +1634,10 @@ declare Enum: {
 		NotProcessed: Enum_TeleportRequestDecision,
 		Denied: Enum_TeleportRequestDecision,
 		Processed: Enum_TeleportRequestDecision,
+	},
+	TensionSource: {
+		Rest: Enum_TensionSource,
+		Attribute: Enum_TensionSource,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -1285,6 +1680,12 @@ declare Enum: {
 		Fill: Enum_UIFlexMode,
 		Custom: Enum_UIFlexMode,
 	},
+	UserCFrame: {
+		Head: Enum_UserCFrame,
+		LeftHand: Enum_UserCFrame,
+		RightHand: Enum_UserCFrame,
+		Floor: Enum_UserCFrame,
+	},
 	UserInputState: {
 		Begin: Enum_UserInputState,
 		Change: Enum_UserInputState,
@@ -1305,6 +1706,7 @@ declare Enum: {
 		Gamepad6: Enum_UserInputType,
 		Gamepad7: Enum_UserInputType,
 		Gamepad8: Enum_UserInputType,
+		Touch: Enum_UserInputType,
 	},
 	VerticalAlignment: {
 		Top: Enum_VerticalAlignment,
@@ -1347,6 +1749,14 @@ declare Enum: {
 	WeatherTopBoundary: {
 		Closed: Enum_WeatherTopBoundary,
 		Escape: Enum_WeatherTopBoundary,
+	},
+	WormholeShape: {
+		Sphere: Enum_WormholeShape,
+		Disc: Enum_WormholeShape,
+		Box: Enum_WormholeShape,
+		Prism: Enum_WormholeShape,
+		Torus: Enum_WormholeShape,
+		Cylinder: Enum_WormholeShape,
 	},
 	ZIndexBehavior: {
 		Global: Enum_ZIndexBehavior,
@@ -1541,6 +1951,34 @@ declare Random: {
 	new: (seed: number?) -> Random,
 }
 
+-- A curve through up to 128 points, immutable once made. t runs 0 to 1 over
+-- the whole curve, each segment an equal share; distances are arc lengths.
+-- Bezier points are anchor, handle, handle, anchor (3k + 1 open, 3k closed).
+-- `core/types/Spline.hpp`.
+declare extern type Spline with
+	read Kind: EnumItem
+	read Closed: boolean
+	read Points: { Vector3 }
+	read Length: number
+	read SegmentCount: number
+	function Position(self, t: number): Vector3
+	-- Unit direction of travel.
+	function Tangent(self, t: number): Vector3
+	-- Looks along the tangent, its up as near up (default +Y) as it can be.
+	function FrameAt(self, t: number, up: Vector3?): CFrame
+	function PositionAtDistance(self, distance: number): Vector3
+	function ParameterAtDistance(self, distance: number): number
+	function DistanceAtParameter(self, t: number): number
+	function ClosestParameter(self, point: Vector3): number
+	-- count points evenly spaced by arc length, both ends included.
+	function Sample(self, count: number): { Vector3 }
+end
+
+declare Spline: {
+	-- kind defaults to CatmullRom (centripetal, through every point).
+	new: (points: { Vector3 }, kind: (EnumItem | "Linear" | "CatmullRom" | "Bezier" | "BSpline")?, closed: boolean?) -> Spline,
+}
+
 declare extern type Scope with
 	function Add(self, resource: any): Scope
 	function AddBulk(self, resources: {any}): Scope
@@ -1624,14 +2062,114 @@ declare MeshKernels: {
 	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
 	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
 	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+	-- components values per row from input (row indices[indexOffset / 4 + r]
+	-- when given) to out row r, converted between "u8", "u16", "u32" and
+	-- "f32" as value * multiply / divide in doubles.
+	Interleave: (out: buffer, to: { offset: number, stride: number, type: string }, input: buffer, from: { offset: number, stride: number, type: string }, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
+	-- f32 depth under each vertex along its inward normal, marched through a
+	-- cell hash from starts[v] (limit skips it), plus inset.
+	InnerDepth: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
+}
+
+-- Texture-space painting of a UV-mapped mesh from shapes on its surface, in
+-- the same arithmetic as plain Luau loops over the same numbers. Nil and
+-- nothing written when a buffer is too short or an index is out of range.
+-- `script/RasterKernels.hpp` gives every layout.
+declare RasterKernels: {
+	-- Capsules (9 f32: a, b, radius, strength, kind) rasterised into one UDIM
+	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
+	-- any texel was written (or raised, with channels).
+	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
+}
+
+-- The inner loops of a script's own cloth, soft tissue and soft bones, over
+-- little-endian f64 buffers; each matches a Luau loop over the same numbers
+-- in doubles. False and nothing written when a buffer is too short or an
+-- index is out of range. `script/DeformKernels.hpp` gives every layout.
+declare DeformKernels: {
+	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
+	-- Translational shape matching over CSR clusters.
+	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
+	-- Dual-quaternion skinning of a bone chain with stretch and girth.
+	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
+}
+
+-- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
+-- the same arithmetic as plain Luau loops over the same numbers. False and
+-- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
+-- gives every size.
+declare GeometryKernels: {
+	Bands: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
+	Tube: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
+	Lathe: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
+	Cap: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
+	Stitch: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
+	Mirror: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
+	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
+	-- One level; the vertex count written, or false.
+	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
+	-- Nearest point on a list of triangles (stride f64 each: a, b, c, value)
+	-- and its value; a triangle whose first corner is reach farther than the
+	-- best so far is skipped. Nil when the buffer is short.
+	NearestOnTriangles: (triangles: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number, number, number, number),
+	-- The triangles of selected groups (u8 per vertex in mesh; selected[group]
+	-- nonzero) leaning toward (ox, oy, oz) past the threshold cosine, as a new
+	-- buffer of 11 f64 each: a, b, c, values[a] (f64 per vertex), area.
+	FacingTriangles: (mesh: buffer, streams: { positions: number, triangles: number, triangleCount: number, groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
+}
+
+-- A hit on a triangle tree. Triangle counts from 0, like the index stream;
+-- A, B and C are the barycentric weights of the hit point.
+export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
+
+-- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
+-- triangles). A tree is a self-contained buffer: it copies the corners, so it
+-- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
+declare Triangle: {
+	-- Weights of the point on triangle abc closest to p.
+	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
+	-- That point, its weights and its squared distance from p.
+	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
+	-- The point at weights (wa, wb, wc) on abc.
+	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
+	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
+	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
+	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
+	-- Distance (in multiples of direction) and weights where the ray meets abc.
+	-- twoSided defaults to true; false skips back faces.
+	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
+	-- nil when a stream is too short or an index names no vertex.
+	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
+	TreeTriangleCount: (tree: buffer) -> number,
+	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
+	-- Every hit along the ray, nearest first.
+	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
+	-- The closest surface point within limit; Distance is straight-line.
+	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
+}
+
+-- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
+-- of width * height * 4 bytes, a flat array of those numbers, or rows
+-- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
+-- Bytes the codec refuses return nil and the reason.
+declare Png: {
+	Encode: (pixels: buffer, width: number, height: number, level: number?) -> (buffer?, string?),
+	Decode: (png: buffer) -> (buffer?, number | string, number?),
+	FromArray: (values: { number }, width: number, height: number, level: number?) -> (buffer?, string?),
+	ToArray: (png: buffer) -> ({ number }?, number | string, number?),
+	FromArray2D: (rows: { { { number } } }, level: number?) -> (buffer?, string?),
+	ToArray2D: (png: buffer) -> ({ { { number } } }?, string?),
 }
 
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with
+	read ClassName: string
 	read Name: string
 	write Name: string?
 	Parent: Instance
+	ReplicateDescendants: boolean
 	Replicates: boolean
 	Changed: ChangedSignal
 	function IsA(self, className: string): boolean
@@ -1647,6 +2185,8 @@ declare extern type Instance with
 	function WaitForChild(self, name: string, timeout: number): Instance?
 	function FindFirstChildOfClass(self, className: string): Instance?
 	function FindFirstChildWhichIsA(self, className: string, recursive: boolean?): Instance?
+	function FindFirstChildWhichHasComponent(self, component: string, recursive: boolean?): Instance?
+	function FindFirstChildWhichHasComponents(self, components: { string }, recursive: boolean?): Instance?
 	function FindFirstAncestor(self, name: string): Instance?
 	function FindFirstAncestorOfClass(self, className: string): Instance?
 	function FindFirstAncestorWhichIsA(self, className: string): Instance?
@@ -1676,6 +2216,7 @@ declare extern type Instance with
 	function LoadCharacter(self): Instance?
 	function AddAccessory(self, accessory: Instance): boolean
 	function CutTo(self, frame: CFrame): boolean
+	function ViewportPointToRay(self, x: number, y: number, depth: number?): Ray
 	function KeepWorldAwake(self, reason: string): ()
 	function LetWorldSleep(self): ()
 	function IsKeepingWorldAwake(self): boolean
@@ -1696,6 +2237,8 @@ declare extern type Instance with
 	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
 	function SetLocalTransparency(self, value: number): ()
+	function GetPortalTransit(self): (number, CFrame, number)
+	function GetRenderCFrame(self): CFrame
 	function AddVertex(self, position: Vector3, normal: Vector3?, uv: Vector2?): number
 	function AddTriangle(self, a: number, b: number, c: number): number?
 	function RemoveTriangle(self, triangle: number): boolean
@@ -1705,6 +2248,7 @@ declare extern type Instance with
 	function SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): boolean
 	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number }? } }, indices: { number }): boolean
 	function SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: buffer, indices: buffer): boolean
+	function SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, type: string, components: number, source: number, offset: number?, stride: number?, from: string, rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, ...: buffer): boolean
 	function SetVertexSkin(self, vertex: number, joints: { number }, weights: { number }): boolean
 	function GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { number } }?
 	function SetVertexAttribute(self, vertex: number, channel: number, values: { number }): boolean
@@ -1717,6 +2261,66 @@ declare extern type Instance with
 	function SetAnimationData(self, data: buffer): boolean
 	function GetAnimationData(self): buffer
 	function ClearAnimationData(self): boolean
+	function SetMarkers(self, markers: { { Name: string, Time: number } }): boolean
+	function GetMarkers(self): { { Name: string, Time: number } }
+	function LoadAnimation(self, animation: Instance): Instance
+	function Play(self, fadeTime: number?, weight: number?, speed: number?): ()
+	function Stop(self, fadeTime: number?): ()
+	function AdjustSpeed(self, speed: number): ()
+	function AdjustWeight(self, weight: number, fadeTime: number?): ()
+	function GetMarkerReachedSignal(self, name: string): MarkerReachedSignal
+	function SetMask(self, bones: { string }?, includeDescendants: boolean?): ()
+	function GetMask(self): { string }
+	DidLoop: AnimationTrackSignal
+	Stopped: AnimationTrackSignal
+	function GetParticles(self): { Vector3 }
+	function SetPoints(self, points: { Vector3 }): ()
+	function GetPoints(self): { Vector3 }
+	function GetParticleUVs(self): { Vector3 }
+	function GetParticle(self, column: number, row: number): Vector3?
+	function PushParticle(self, column: number, row: number, velocity: Vector3): boolean
+	function PlaceParticle(self, column: number, row: number, position: Vector3): boolean
+	function GetParticleVelocity(self, column: number, row: number): Vector3?
+	function FindNearestParticle(self, point: Vector3): { Column: number, Row: number, Distance: number }?
+	function PinParticle(self, column: number, row: number, pinned: boolean?): boolean
+	function GetTornCount(self): number
+	function Mend(self): number
+	function Reset(self): boolean
+	function Solve(self): boolean
+	function GetChain(self): { Instance }
+	function SetChain(self, bones: { Instance }): boolean
+	function AddBone(self, bone: Instance): boolean
+	function ClearChain(self): ()
+	function GetBoneInterpolations(self, alpha: number?): { { Index: number, Previous: CFrame, Current: CFrame, Interpolated: CFrame? } }
+	function GetTargetError(self): number?
+	function GetDeformedVertices(self): { Vector3 }
+	function GetDisplacements(self): { number }
+	function Poke(self, point: Vector3, radius: number, velocity: Vector3): number
+	function FindNearestVertex(self, point: Vector3): { Vertex: number, Distance: number }?
+	function GetVertexVelocity(self, vertex: number): Vector3?
+	function PlaceVertex(self, vertex: number, position: Vector3): boolean
+	function PinVertex(self, vertex: number, pinned: boolean?): boolean
+	function GetVolumeRatio(self): number?
+	function GetLatticeNodes(self, region: number): { Vector3 }
+	function SetRestOffsets(self, region: number, direction: Vector3, offsets: { Vector3 }): boolean
+	function GetDeformedPositionsAsync(self): { Vector3 }
+	function GetDeformedAttributesAsync(self, channel: number): { number }
+	function GetDeformedReadTime(self): number
+	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
+	function GetContactors(self): { Instance }
+	Touched: InstanceSignal
+	function TrackVertex(self, vertex: number): Instance
+	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
+	function TrackClosest(self, point: Vector3): Instance?
+	function TrackSurface(self, count: number, seed: number?): { Instance }
+	function RaycastMesh(self, origin: Vector3, direction: Vector3, limit: number?): { Triangle: number, A: number, B: number, C: number, Distance: number, Position: Vector3, Normal: Vector3, U: number, V: number, Color: Color3 }?
+	function GetVertexPosition(self, vertex: number): Vector3?
+	function GetVertexPositions(self): { Vector3 }
+	function GetTriangleVertices(self, triangle: number): { number }?
+	function Splash(self, point: Vector3, radius: number, amount: number?): ()
+	function Wipe(self, point: Vector3, radius: number): ()
+	function SetDrops(self, drops: buffer): ()
+	function GetWetness(self, at: (Vector3 | Vector2)?): { Film: number, Soak: number, Drops: number, Covered: number, Readings: number }
 	function Resize(self, width: number, height: number): boolean
 	function DrawRectangle(self, position: Vector2, size: Vector2, colour: Color3, transparency: number?): boolean
 	function DrawLine(self, from: Vector2, to: Vector2, colour: Color3, transparency: number?): boolean
@@ -1731,6 +2335,9 @@ declare extern type Instance with
 	function FromEncodedBuffer(self, buffer: buffer, format: "png" | "jpeg"): boolean
 	-- Raw RGBA8 bytes in the current image space; empty string on export refusal.
 	function ToBase64(self): string
+	function ToEncodedBuffer(self, format: "png"?): buffer?
+	function ToGltf(self): buffer?
+	function FromGltf(self, bytes: buffer, mesh: number?): boolean
 	function GetAttribute(self, name: string): EngineAttribute?
 	function SetAttribute(self, name: string, value: EngineAttribute?): ()
 	-- ImageGraph overrides; nil restores the graph default.
@@ -1740,6 +2347,8 @@ declare extern type Instance with
 	-- ImageGraph JSON authored at runtime; validated like cooked content, nil clears.
 	function SetGraphDocument(self, document: string?): ()
 	function GetGraphDocument(self): string
+	-- Drops an ImageGraph's cached images; hosts evaluate it again from scratch.
+	function ClearCache(self): ()
 	-- CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's
 	-- RGBA8; nil when a graph source cannot resolve in this world.
 	function ReadImage(self, output: string?): buffer?
@@ -1786,6 +2395,20 @@ declare extern type Instance with
 end
 
 declare extern type Folder extends Instance with
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
+	LODHideDistance: number
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
+end
+
+declare extern type Configuration extends Instance with
 end
 
 declare extern type PVInstance extends Instance with
@@ -1816,6 +2439,9 @@ end
 
 declare extern type GpuParticleField extends PVInstance with
 	Bounds: Vector3
+	read ContentShader: string
+	write ContentShader: string?
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Layers: number
 	RequestedCount: number
@@ -1834,6 +2460,13 @@ declare extern type BasePart extends PVInstance with
 	AlphaMode: Enum_AlphaMode
 	Anchored: boolean
 	AngularDamping: number
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
 	CanCollide: boolean
 	CanQuery: boolean
 	CanTouch: boolean
@@ -1853,10 +2486,15 @@ declare extern type BasePart extends PVInstance with
 	EmissiveTint: Color3
 	Friction: number
 	Kinematic: boolean
+	LODHideDistance: number
 	LinearDamping: number
 	read LocalTransparency: number
 	Locked: boolean
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
 	read Mass: number
+	Material: Enum_Material
 	read PostProcessEffectNode: string
 	write PostProcessEffectNode: string?
 	RenderFeatureDisableMask: number
@@ -1869,6 +2507,7 @@ declare extern type BasePart extends PVInstance with
 end
 
 declare extern type Part extends BasePart with
+	Shape: Enum_PartType
 end
 
 declare extern type SpawnLocation extends Part with
@@ -1879,6 +2518,17 @@ declare extern type SpawnLocation extends Part with
 end
 
 declare extern type Model extends PVInstance with
+	AutoLod1Ratio: number
+	AutoLod2Ratio: number
+	AutoLod3Ratio: number
+	AutoLodEnabled: boolean
+	AutoLodLevels: number
+	AutoLodStrategy: Enum_AutoMeshLODStrategy
+	AutoLodTargetQuadArea: number
+	LODHideDistance: number
+	Lod1Distance: number
+	Lod2Distance: number
+	Lod3Distance: number
 end
 
 declare extern type BreakGroup extends Model with
@@ -1900,18 +2550,13 @@ end
 declare extern type MeshPart extends BasePart with
 	read AutoLod1MeshId: string
 	write AutoLod1MeshId: string?
-	AutoLod1Ratio: number
 	read AutoLod2MeshId: string
 	write AutoLod2MeshId: string?
-	AutoLod2Ratio: number
 	read AutoLod3MeshId: string
 	write AutoLod3MeshId: string?
-	AutoLod3Ratio: number
 	read AutoLodBillboardTexture: string
 	write AutoLodBillboardTexture: string?
-	AutoLodLevels: number
-	AutoLodStrategy: Enum_AutoMeshLODStrategy
-	AutoLodTargetQuadArea: number
+	ContactField: number
 	read CustomLod1MeshId: string
 	write CustomLod1MeshId: string?
 	CustomLod1Ratio: number
@@ -1930,15 +2575,12 @@ declare extern type MeshPart extends BasePart with
 	read HeightMap: string
 	write HeightMap: string?
 	IndexOfRefraction: number
-	Lod1Distance: number
 	read Lod1MeshId: string
 	write Lod1MeshId: string?
 	Lod1Ratio: number
-	Lod2Distance: number
 	read Lod2MeshId: string
 	write Lod2MeshId: string?
 	Lod2Ratio: number
-	Lod3Distance: number
 	read Lod3MeshId: string
 	write Lod3MeshId: string?
 	Lod3Ratio: number
@@ -1994,26 +2636,20 @@ declare extern type Camera extends PVInstance with
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
 	SurfaceSize: Vector3
+	read ViewportSize: Vector2
 end
 
 declare extern type WorldCamera extends Camera with
 end
 
 declare extern type SurfaceCamera extends Camera with
+	DoubleSided: boolean
 	Effect: Enum_SurfaceEffect
 	FPS: number
 	Face: Enum_NormalId
 	ImageTransparency: number
 	read TagFilter: string
 	write TagFilter: string?
-end
-
-declare extern type Portal extends SurfaceCamera with
-	Bidirectional: boolean
-	Destination: Instance
-	read DestinationWorld: string
-	write DestinationWorld: string?
-	Enabled: boolean
 end
 
 declare extern type Sound extends Instance with
@@ -2038,6 +2674,7 @@ declare extern type Attachment extends Instance with
 end
 
 declare extern type Material extends Instance with
+	Effect: Enum_SurfaceEffect
 	read Keywords: string
 	write Keywords: string?
 	read MaterialId: string
@@ -2054,14 +2691,32 @@ end
 declare extern type Humanoid extends Instance with
 	AutoRotate: boolean
 	Enabled: boolean
+	read ExternalVelocity: Vector3
+	read GroundNormal: Vector3
+	GroundSnapDistance: number
 	read Grounded: boolean
 	Health: number
 	HipHeight: number
+	Jump: boolean
 	JumpPower: number
 	MaxHealth: number
-	MoveDirection: Vector3
+	MaxSlopeAngle: number
+	read MoveDirection: Vector3
 	RootPart: Instance
+	read SimulationTier: string
+	StepHeight: number
 	WalkSpeed: number
+	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
+	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
+	function GetState(self): string
+	function ChangeState(self, state: string): boolean
+	function SetStateEnabled(self, state: string, enabled: boolean): ()
+	function GetStateEnabled(self, state: string): boolean
+	StateChanged: StateChangedSignal
+	Died: DiedSignal
+	Jumping: StateActiveSignal
+	FreeFalling: StateActiveSignal
+	Running: RunningSignal
 end
 
 declare extern type Light extends Instance with
@@ -2160,11 +2815,15 @@ end
 
 declare extern type AnimationTrack extends Instance with
 	Animation: Instance
+	BlendMode: Enum_AnimationBlendMode
 	FadeTime: number
 	IsPlaying: boolean
+	read Length: number
 	Looped: boolean
 	Priority: Enum_AnimationPriority
 	Speed: number
+	read SyncGroup: string
+	write SyncGroup: string?
 	TimePosition: number
 	WeightCurrent: number
 	WeightTarget: number
@@ -2195,9 +2854,12 @@ end
 declare extern type CloudCompute extends Instance with
 	CellSize: number
 	Color: Color3
+	read ContentShader: string
+	write ContentShader: string?
 	Cover: number
 	Density: number
 	Detail: number
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Height: number
 	Seed: number
@@ -2240,6 +2902,7 @@ declare extern type PhysicalParticleField extends PVInstance with
 	Acceleration: Vector3
 	Bounds: Vector3
 	Color: Color3
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Jitter: number
 	Lifetime: number
@@ -2250,6 +2913,8 @@ declare extern type PhysicalParticleField extends PVInstance with
 	Response: Enum_ParticleResponse
 	Restitution: number
 	Seed: number
+	read Shader: string
+	write Shader: string?
 	Source: Instance
 	SourceChannel: Enum_ParticleChannel
 	SourceScale: number
@@ -2301,6 +2966,7 @@ declare extern type SkyboxCompute extends Instance with
 end
 
 declare extern type Constraint extends Instance with
+	read Active: boolean
 	Attachment0: Instance
 	Attachment1: Instance
 	Damping: number
@@ -2452,6 +3118,454 @@ declare extern type StarsEffect extends Instance with
 	Twinkle: number
 end
 
+declare extern type LightEmitter extends Instance with
+	Brightness: number
+	Color: Color3
+	Enabled: boolean
+	Range: number
+	ShapeStyle: Enum_LightEmitterShapeStyle
+end
+
+declare extern type ClothGroup extends Instance with
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	CollisionMode: Enum_ClothCollisionMode
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	LocalInertia: number
+	ParticleSpeedLimit: number
+	PushParts: boolean
+	SelfCollision: boolean
+	ShowParticles: boolean
+	Solver: Enum_ClothSolver
+	Substeps: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Thickness: number
+	Wind: Vector3
+	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type ClothLattice extends Instance with
+	BendStrength: number
+	CFrame: CFrame
+	CellHeight: number
+	CellWidth: number
+	CollideParticles: boolean
+	Color: Color3
+	Columns: number
+	Elasticity: number
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	EmissiveStrength: number
+	Height: number
+	Mass: number
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
+	Rigidity: number
+	read RoughnessMap: string
+	write RoughnessMap: string?
+	Rows: number
+	ShearStrength: number
+	SpringDamping: number
+	StretchMode: Enum_ClothStretchMode
+	StretchStrength: number
+	TearStretch: number
+	read TextureID: string
+	write TextureID: string?
+	TextureScale: number
+	Transparency: number
+	UVMode: Enum_ClothUVMode
+	Width: number
+end
+
+declare extern type ClothSeam extends Instance with
+	CloseGap: boolean
+	EdgeA: Enum_ClothEdge
+	EdgeB: Enum_ClothEdge
+	Elasticity: number
+	LatticeA: Instance
+	LatticeB: Instance
+	Reversed: boolean
+end
+
+declare extern type ClothAnchor extends Instance with
+	Column: number
+	Edge: Enum_ClothEdge
+	Enabled: boolean
+	Region: Enum_ClothAnchorRegion
+	Row: number
+	Strength: number
+	Target: Instance
+end
+
+declare extern type MeshTracker extends Instance with
+	Mesh: Instance
+	read MeshAlive: boolean
+	TrackColors: boolean
+	TrackNormals: boolean
+	read TriangleCount: number
+	read VertexCount: number
+end
+
+declare extern type TrackedVertex extends Instance with
+	read Color: Color3
+	read Frame: CFrame
+	read Metalness: number
+	read Normal: Vector3
+	read Position: Vector3
+	read Roughness: number
+	read Transparency: number
+	read UV: Vector2
+	read Valid: boolean
+	Vertex: number
+end
+
+declare extern type TrackedTriangle extends Instance with
+	read Color: Color3
+	read Frame: CFrame
+	read Metalness: number
+	read Normal: Vector3
+	NormalOffset: number
+	read Position: Vector3
+	read Roughness: number
+	read Transparency: number
+	Triangle: number
+	read UV: Vector2
+	read Valid: boolean
+	Weights: Vector3
+end
+
+declare extern type SoftBody extends Instance with
+	CollideWithParts: boolean
+	Color: Color3
+	Damping: number
+	DeformInPlace: boolean
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	KeepVolume: boolean
+	Mass: number
+	Mesh: Instance
+	Pressure: number
+	PreviewMode: Enum_SoftBodyPreview
+	ShapeMatching: number
+	ShapeRetention: number
+	ShowParticles: boolean
+	Stiffness: number
+	Substeps: number
+	TearStretch: number
+	Thickness: number
+	Transparency: number
+end
+
+declare extern type MeshSoftBody extends Instance with
+	CollideWithParts: boolean
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	KeepVolume: boolean
+	Mass: number
+	Pressure: number
+	PreviewMode: Enum_SoftBodyPreview
+	Recovery: number
+	Resolution: number
+	Rigidity: number
+	ShapeMatching: number
+	ShowParticles: boolean
+	Stiffness: number
+	Substeps: number
+	TearStretch: number
+	Thickness: number
+end
+
+declare extern type MeshCloth extends Instance with
+	BackstopDistance: number
+	BackstopRadius: number
+	Body: Instance
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	CollisionMode: Enum_ClothCollisionMode
+	Damping: number
+	Elasticity: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	Layer: number
+	LayerCoupling: number
+	LocalInertia: number
+	Mass: number
+	MaxDistance: number
+	ParticleSpeedLimit: number
+	ProxyEdge: number
+	PushParts: boolean
+	RegionAttribute: number
+	Resolution: number
+	Rigidity: number
+	SelfCollision: boolean
+	ShowParticles: boolean
+	Solver: Enum_ClothSolver
+	Substeps: number
+	TearStretch: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Thickness: number
+	WeightAttribute: number
+	Wind: Vector3
+	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type SoftTissue extends Instance with
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Damping: number
+	Enabled: boolean
+	Friction: number
+	Gravity: Vector3
+	Iterations: number
+	LocalInertia: number
+	Mass: number
+	ParticleSpeedLimit: number
+	Recovery: number
+	ShowParticles: boolean
+	Stiffness: number
+	Substeps: number
+	Support: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Thickness: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type SoftTissueRegion extends Instance with
+	Anisotropy: Vector3
+	Bone: Instance
+	Center: Vector3
+	Jiggle: number
+	Radius: number
+	Resolution: number
+	Softness: number
+	Squash: number
+	Volume: number
+end
+
+declare extern type ClothPin extends Instance with
+	Center: Vector3
+	Radius: number
+	Strength: number
+end
+
+declare extern type SoftBodyLayer extends Instance with
+	Center: Vector3
+	Crease: number
+	Radius: number
+	Softness: number
+end
+
+declare extern type IKHierarchyBoneController extends Instance with
+	AutoTick: boolean
+	ChainLength: number
+	Enabled: boolean
+	Iterations: number
+	Pole: Instance
+	RootBone: Instance
+	Solver: Enum_IKSolver
+	Target: Instance
+	Tolerance: number
+	Weight: number
+end
+
+declare extern type IKCustomBoneController extends Instance with
+	AutoTick: boolean
+	Enabled: boolean
+	Iterations: number
+	Pole: Instance
+	Solver: Enum_IKSolver
+	Target: Instance
+	Tolerance: number
+	Weight: number
+end
+
+declare extern type SpringBoneController extends Instance with
+	AngleLimit: number
+	CentrifugalScale: number
+	ChainLength: number
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Damping: number
+	Enabled: boolean
+	Gravity: Vector3
+	LocalInertia: number
+	ParticleSpeedLimit: number
+	Radius: number
+	RootBone: Instance
+	SkinMesh: Instance
+	Stiffness: number
+	Substeps: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Weight: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type Wormhole extends PVInstance with
+	Depth: number
+	Destination: Instance
+	read DestinationWorld: string
+	write DestinationWorld: string?
+	Enabled: boolean
+	LensRadius: number
+	Shape: Enum_WormholeShape
+	Size: Vector3
+	Softness: number
+	Squash: number
+end
+
+declare extern type DeformCollider extends Instance with
+	Enabled: boolean
+	read Group: string
+	write Group: string?
+	Length: number
+	Offset: CFrame
+	Radius: number
+	Shape: Enum_DeformColliderShape
+	Size: Vector3
+end
+
+declare extern type SurfaceWetness extends Instance with
+	Absorb: number
+	Bead: number
+	DryTime: number
+	Enabled: boolean
+	Porosity: number
+	Resolution: number
+	SoakTime: number
+	Tiles: number
+end
+
+declare extern type ClothStrand extends Instance with
+	AngleLimit: number
+	Bending: number
+	CentrifugalScale: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Color: Color3
+	Damping: number
+	Enabled: boolean
+	Gravity: Vector3
+	Held: number
+	LocalInertia: number
+	Mass: number
+	ParticleSpeedLimit: number
+	Radius: number
+	ShowParticles: boolean
+	Sides: number
+	TearStretch: number
+	TeleportDistance: number
+	TeleportMode: Enum_DeformTeleportMode
+	TeleportRotation: number
+	Transparency: number
+	Wind: Vector3
+	WindDrag: number
+	WorldInertia: number
+	WorldRotationLimit: number
+	WorldSpeedLimit: number
+end
+
+declare extern type Tension extends Instance with
+	Enabled: boolean
+	Memory: number
+	Order: number
+	OutputAttribute: number
+	read Slack: string
+	write Slack: string?
+	Smoothing: number
+	Source: Enum_TensionSource
+	SourceAttribute: number
+	SourceScale: number
+end
+
+declare extern type WrinkleMesh extends Instance with
+	Bending: number
+	Enabled: boolean
+	FabricStiffness: number
+	Iterations: number
+	PreStretch: number
+	Radius: number
+	read RadiusAttribute: string
+	write RadiusAttribute: string?
+	Seed: number
+	Sharpness: number
+	Subdivision: number
+	SubstrateStiffness: number
+	Wavelength: number
+end
+
+declare extern type SkinContact extends Instance with
+	Bulge: number
+	CollideWithParts: boolean
+	read ColliderGroup: string
+	write ColliderGroup: string?
+	Enabled: boolean
+	Falloff: number
+	Iterations: number
+	read MemoryAttribute: string
+	write MemoryAttribute: string?
+	MemoryTime: number
+	MinSoftness: number
+	Order: number
+	Overshoot: number
+	read PressureAttribute: string
+	write PressureAttribute: string?
+	Recovery: number
+	read RegionAttribute: string
+	write RegionAttribute: string?
+	SelfContact: boolean
+	SelfContactDistance: number
+	Softness: number
+	read SoftnessAttribute: string
+	write SoftnessAttribute: string?
+	SoftnessScale: number
+end
+
+declare extern type MeshDeformer extends Instance with
+	Enabled: boolean
+	Order: number
+	OutputAttribute: number
+	read Program: string
+	write Program: string?
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -2565,7 +3679,7 @@ declare extern type Plugin extends Instance with
 	read IsDebuggable: boolean
 	Deactivation: GuiSignal
 	Unloading: GuiSignal
-	function CreateToolbar(self, name: string): PluginToolbar
+	function CreateToolbar(self, name: string, tab: string?): PluginToolbar
 	function CreatePluginAction(self, actionId: string, text: string, statusTip: string, iconName: string?, allowBinding: boolean?): PluginAction
 	function CreateDockWidgetPluginGui(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
 	function CreateDockWidgetPluginGuiAsync(self, pluginGuiId: string, info: DockWidgetPluginGuiInfo): DockWidgetPluginGui
@@ -2637,7 +3751,10 @@ declare extern type ParticleEmitter extends Instance with
 	Additive: boolean
 	Brightness: number
 	Color: ColorSequence
+	read ContentShader: string
+	write ContentShader: string?
 	Drag: number
+	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
 	Enabled: boolean
 	FlipbookFramerate: NumberRange
@@ -2685,6 +3802,7 @@ declare extern type Beam extends Instance with
 	Color: ColorSequence
 	CurveSize0: number
 	CurveSize1: number
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	FaceCamera: boolean
 	read Texture: string
@@ -2702,6 +3820,7 @@ declare extern type Trail extends Instance with
 	Attachment0: Instance
 	Attachment1: Instance
 	Color: ColorSequence
+	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Lifetime: number
 	MinLength: number
@@ -2809,6 +3928,16 @@ declare extern type ArcHandles extends PVAdornment with
 	Axes: number
 end
 
+declare extern type Highlight extends Instance with
+	Adornee: Instance
+	DepthMode: Enum_HighlightDepthMode
+	Enabled: boolean
+	FillColor: Color3
+	FillTransparency: number
+	OutlineColor: Color3
+	OutlineTransparency: number
+end
+
 declare extern type GuiBase2d extends GuiBase with
 	read AbsolutePosition: Vector2
 	read AbsoluteRotation: number
@@ -2882,31 +4011,49 @@ end
 -- RefreshGroups applies group fitting and each node's InputPortLayout.
 declare extern type NodeCanvas extends Frame with
 	CanvasPosition: Vector2
+	GridColor3: Color3
 	GridSize: number
+	GridStyle: Enum_NodeGridStyle
+	GridTransparency: number
 	GridVisible: boolean
 	MaximumZoom: number
 	MinimumZoom: number
+	SelectionColor3: Color3
+	SnapToGrid: boolean
 	Zoom: number
 	function Connect(self, output: NodeCanvasPort, input: NodeCanvasPort): NodeCanvasLink
 	function Disconnect(self, input: NodeCanvasPort): boolean
 	function RefreshGroups(self): number
+	InsertRequested: NodeInsertSignal
 end
 
 declare extern type NodeCanvasNode extends Frame with
+	AccentColor3: Color3
+	Badge: string
 	read BypassInput: string
 	write BypassInput: string?
 	BypassMode: Enum_NodeBypassMode
 	read BypassOutput: string
 	write BypassOutput: string?
+	Collapsed: boolean
+	CornerRadius: number
 	Enabled: boolean
+	Footer: string
+	Icon: string
 	InputPortLayout: Enum_InputPortLayout
 	MinimumSize: Vector2
 	read NodeId: string
 	write NodeId: string?
 	read NodeType: string
 	write NodeType: string?
+	Progress: number
 	Resizable: boolean
+	ShowHeader: boolean
+	State: Enum_NodeState
+	StatusText: string
+	Subtitle: string
 	Title: string
+	TitleColor3: Color3
 end
 
 declare extern type NodeCanvasGroup extends Frame with
@@ -2920,14 +4067,19 @@ end
 declare extern type NodeCanvasPort extends GuiObject with
 	Direction: Enum_NodePortDirection
 	Edge: Enum_NodePortEdge
+	Label: string
 	MaxConnections: number
 	read PortId: string
 	write PortId: string?
+	Shape: Enum_NodePortShape
+	ShowLabel: boolean
 	read ValueType: string
 	write ValueType: string?
 end
 
 declare extern type NodeCanvasLink extends Instance with
+	BlendPortColors: boolean
+	Dashed: boolean
 	FromDirection: Enum_NodePortDirection
 	read FromNode: string
 	write FromNode: string?
@@ -2936,15 +4088,44 @@ declare extern type NodeCanvasLink extends Instance with
 	LineColor3: Color3
 	LineThickness: number
 	LineTransparency: number
+	Route: Enum_NodeLinkRoute
+	ShowInsertButton: boolean
+	ShowValue: boolean
 	ToDirection: Enum_NodePortDirection
 	read ToNode: string
 	write ToNode: string?
 	read ToPort: string
 	write ToPort: string?
+	ValueText: string
+end
+
+declare extern type NodeCanvasWaypoint extends Instance with
+	Position: Vector2
+	ShowValue: boolean
+end
+
+declare extern type NodeCanvasWidget extends GuiObject with
+	Caption: string
+	Checked: boolean
+	Color: Color3
+	read Key: string
+	write Key: string?
+	Kind: Enum_NodeWidgetKind
+	Maximum: number
+	Minimum: number
+	Options: string
+	Precision: number
+	Step: number
+	Text: string
+	TextColor3: Color3
+	TextSize: number
+	Value: number
 end
 
 declare extern type GuiButton extends GuiObject with
 	AutoButtonColor: boolean
+	Modal: boolean
+	Selected: boolean
 	function EmulateClick(self): ()
 	function VirtualLeftClick(self): ()
 	function VirtualLeftHold(self): ()
@@ -3071,6 +4252,8 @@ declare extern type TextBox extends GuiObject with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function CaptureFocus(self): ()
+	function ReleaseFocus(self): ()
 	function VirtualFocus(self): ()
 	function VirtualUnfocus(self): ()
 	function VirtualText(self, text: string): ()
@@ -3085,6 +4268,7 @@ declare extern type ViewportFrame extends GuiObject with
 	InvalidationRevision: number
 	LightColor: Color3
 	LightDirection: Vector3
+	PhysicsEnabled: boolean
 	ResolutionScale: number
 	UpdateEveryFrames: number
 	UpdateMode: Enum_ViewportUpdateMode
@@ -3143,6 +4327,7 @@ end
 
 declare extern type DockWidgetPluginGui extends PluginGui with
 	Title: string
+	WindowsMenuSection: string
 	function BindToClose(self, callback: (() -> ())?): ()
 end
 
@@ -3317,7 +4502,9 @@ end
 
 declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
+	Gravity: number
 	MaxSurfaces: number
+	RainExposureExtent: number
 	SurfaceBounces: number
 	read Terrain: Terrain
 	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
@@ -3325,6 +4512,16 @@ declare extern type Workspace extends WorldRoot with
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
 	function GetServerTimeNow(self): number
+	function GetRainExposure(self, position: Vector3): number
+	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
+		EntryDistance: number,
+		Exits: boolean,
+		ExitPosition: Vector3?,
+		ExitDirection: Vector3?,
+		ExitLength: number?,
+		ExitWorld: string?,
+		FarDistance: number?,
+	}?
 	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
 		Instance: Instance,
 		Position: Vector3,
@@ -3352,6 +4549,7 @@ declare extern type Lighting extends Service with
 	write PostProcessShader: string?
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
+	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
 end
 
 declare extern type ReplicatedFirst extends Service with
@@ -3390,6 +4588,16 @@ declare extern type StarterPack extends Service with
 end
 
 declare extern type StarterPlayer extends Service with
+	CameraMaxZoomDistance: number
+	CameraMinZoomDistance: number
+	CameraMode: Enum_CameraMode
+	CharacterController: Instance
+	read CharacterOutfit: string
+	write CharacterOutfit: string?
+	DevComputerMovementMode: Enum_DevComputerMovementMode
+	DevEnableMouseLock: boolean
+	DevTouchMovementMode: Enum_DevTouchMovementMode
+	LoadDefaultPlayerScripts: boolean
 end
 
 declare extern type StarterPlayerScripts extends Service with
@@ -3414,16 +4622,44 @@ end
 declare extern type Teams extends Service with
 end
 
+declare extern type ChatService extends Service with
+	MessageReceived: ChatMessageSignal
+	SendingMessage: ChatMessageSignal
+	function GetRecentMessages(self): { ChatMessage }
+end
+
+declare extern type CharacterService extends Service with
+	function CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: string?, Parent: Instance? }?): Model
+	function GetOutfits(self): { string }
+	function AcquireDriver(self, character: Model, kind: "Script" | "Bot" | "Replay"): number?
+	function SetIntent(self, character: Model, token: number, move: Vector3, jump: boolean, facing: Vector3?): boolean
+	function ReleaseDriver(self, character: Model, token: number): ()
+	function GetDriver(self, character: Model): string
+	function SetImportant(self, character: Model, important: boolean): ()
+	function Promote(self, character: Model, seconds: number): ()
+	function GetFidelity(self, character: Model): { Tier: string, Reason: string, Interval: number }
+	function SetFidelitySettings(self, settings: { ReducedDistance: number?, CoarseDistance: number?, DormantDistance: number?, Hysteresis: number?, PromotionSeconds: number?, Enabled: boolean? }): ()
+	function GetFidelitySettings(self): { ReducedDistance: number, CoarseDistance: number, DormantDistance: number, Hysteresis: number, PromotionSeconds: number, Enabled: boolean }
+	function GetStatistics(self): { Stepped: number, StepMicroseconds: number, Full: number, Reduced: number, Coarse: number, Dormant: number }
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
--- this one: the first destroys the old body and spawns a new one at
--- `SpawnLocation`, and the other two fire when it arrives and goes.
+-- this one: the first destroys the possessed body and spawns a new one
+-- at `SpawnLocation`, and the other two fire when the active character
+-- arrives and goes. The roster methods below keep several characters.
 -- `PlayerGui`, `PlayerScripts`, `Backpack` and `StarterGear` are the
 -- four containers a join makes, and every one of them is private to
 -- this player on the wire.
 declare extern type Player extends Instance with
 	read Backpack: Instance
+	CameraMaxZoomDistance: number
+	CameraMinZoomDistance: number
+	CameraMode: Enum_CameraMode
 	Character: Instance
+	DevComputerMovementMode: Enum_DevComputerMovementMode
+	DevEnableMouseLock: boolean
+	DevTouchMovementMode: Enum_DevTouchMovementMode
 	read DisplayName: string
 	write DisplayName: string?
 	LocalSimulatedNetworkLatency: number
@@ -3433,10 +4669,33 @@ declare extern type Player extends Instance with
 	read StarterGear: Instance
 	Team: Instance
 	read UserId: number
+	CharacterRosterChanged: RosterSignal
+	function GetCharacters(self): { Model }
+	function AddCharacter(self, character: Model): boolean
+	function RemoveCharacter(self, character: Model): boolean
+	function SetActiveCharacter(self, character: Model?): boolean
+	-- The local player's move request on its own client; on the authority, it steers the active character.
+	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
+	-- The local player's facing request, sent with its moves. Zero faces the walk.
+	function SetFacingDirection(self, direction: Vector3): ()
 end
 
 declare extern type Team extends Instance with
 	TeamColor: Color3
+end
+
+declare extern type ChatChannel extends Instance with
+	AutoJoin: boolean
+	ReadOnly: boolean
+	function SendAsync(self, text: string): string
+	function DisplaySystemMessage(self, text: string): string
+end
+
+declare extern type ChatMember extends Instance with
+	CanSend: boolean
+	Muted: boolean
+	Player: Instance
+	UseDisplayName: boolean
 end
 
 declare extern type Terrain extends Instance with
@@ -3448,6 +4707,9 @@ declare extern type Terrain extends Instance with
 	Seed: number
 	VerticalExtent: number
 	ViewDistance: number
+end
+
+declare extern type TerrainChunk extends MeshPart with
 end
 
 -- --- the bus services ------------------------------------------------------
@@ -3756,6 +5018,9 @@ export type NpcCadenceReason = "current" | "first_update" | "scheduled" | "maxim
 	| "revision_changed" | "critical" | "demotion_hold" | "invalid_policy" | "clock_reset"
 export type NpcCadenceAdmission = { due: boolean, reason: NpcCadenceReason, token: number }
 export type NpcPerception = { visible: boolean, target_position: Vector3 }
+export type NpcCoverPoint = { id: string, position: Vector3, distance: number, shields: boolean }
+export type AffordancePoint = { id: string, position: Vector3, distance: number }
+export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
 
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
@@ -3766,7 +5031,7 @@ export type NodeGraphParam = { Name: string, Type: string?, Default: any?, Label
 	Minimum: number?, Maximum: number? }
 export type NodeGraphNodeSpec = { Id: string, Version: number?, Category: string?, Label: string?,
 	Inputs: { NodeGraphPort }?, Outputs: { NodeGraphPort }?, Params: { NodeGraphParam }?, Pure: boolean?,
-	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string }, inputs: { [string]: any }) -> { [string]: any }?)? }
+	Bypass: { { Input: string, Output: string } }?, Evaluate: ((ctx: { Node: string, Params: { [string]: any } }, inputs: { [string]: any }) -> { [string]: any }?)? }
 export type NodeGraphNodeReport = { Status: string, Note: string, Milliseconds: number, Bytes: number }
 export type NodeGraphReport = { RunNumber: number, Ran: number, Cached: number, Skipped: number, Waiting: number,
 	Failed: number, Bypassed: number, Budget: number, Milliseconds: number, Complete: boolean, PeakBytes: number,
@@ -3778,6 +5043,8 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
+	-- Defines the built-in geometry.* nodes over GeometryService.
+	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
 export type NodeGraphGraph = {
@@ -3790,15 +5057,49 @@ export type NodeGraphGraph = {
 	MoveNode: (self: NodeGraphGraph, node: string, position: Vector2) -> (),
 	SetBypass: (self: NodeGraphGraph, node: string, bypassed: boolean) -> (),
 	SetCollapsed: (self: NodeGraphGraph, node: string, collapsed: boolean) -> (),
+	SetDisabled: (self: NodeGraphGraph, node: string, disabled: boolean) -> (),
 	Save: (self: NodeGraphGraph) -> string,
 	Load: (self: NodeGraphGraph, text: string) -> (),
 	PublishTo: (self: NodeGraphGraph, instance: Instance) -> (),
 	Commit: (self: NodeGraphGraph) -> (),
-	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Collapsed: boolean, Params: { [string]: any } } },
+	-- Image graphs: export, commit, outputs, named inputs, bindings, precision.
+	ToImageDocument: (self: NodeGraphGraph) -> string,
+	CommitTo: (self: NodeGraphGraph, instance: ImageGraph) -> (),
+	GetOutputs: (self: NodeGraphGraph) -> { { Name: string, Node: string, Space: string, Format: string } },
+	SetOutput: (self: NodeGraphGraph, name: string, node: string, options: { Space: ("srgb" | "linear")?, Format: ("rgba8" | "r16f" | "rgba16f")? }?) -> (),
+	RemoveOutput: (self: NodeGraphGraph, name: string) -> boolean,
+	GetParameters: (self: NodeGraphGraph) -> { { Name: string, Default: number | boolean | Color3 | string } },
+	SetParameter: (self: NodeGraphGraph, name: string, default: number | boolean | Color3 | string) -> (),
+	RemoveParameter: (self: NodeGraphGraph, name: string) -> boolean,
+	GetBindings: (self: NodeGraphGraph) -> { { Node: string, Property: string, Input: string } },
+	Bind: (self: NodeGraphGraph, node: string, property: string, input: string) -> (),
+	Unbind: (self: NodeGraphGraph, node: string, property: string) -> boolean,
+	SetPrecision: (self: NodeGraphGraph, precision: "byte" | "wide") -> (),
+	GetPrecision: (self: NodeGraphGraph) -> string,
+	-- CPU evaluation: a stepped run, or the whole image at once.
+	BeginImage: (self: NodeGraphGraph, output: string?) -> NodeGraphImageRun,
+	BeginImageNode: (self: NodeGraphGraph, node: string) -> NodeGraphImageRun,
+	ReadImage: (self: NodeGraphGraph, output: string?) -> (buffer, number, number),
+	ReadNode: (self: NodeGraphGraph, node: string) -> (buffer, number, number),
+	ClearCache: (self: NodeGraphGraph) -> (),
+	GetNodes: (self: NodeGraphGraph) -> { { Id: string, Def: string, X: number, Y: number, Bypassed: boolean, Disabled: boolean, Collapsed: boolean, Params: { [string]: any } } },
 	GetLinks: (self: NodeGraphGraph) -> { { From: string, FromPort: string, To: string, ToPort: string } },
 	Validate: (self: NodeGraphGraph, domain: string?) -> { { Code: string, Message: string, Node: string, Port: string } },
 	Destroy: (self: NodeGraphGraph) -> (),
 }
+export type NodeGraphImageProgress = { Done: number, Total: number, Finished: boolean, Next: string?,
+	Nodes: { { Id: string, Kind: string, Done: boolean, Milliseconds: number, Width: number, Height: number } } }
+export type NodeGraphImageRun = {
+	Graph: NodeGraphGraph,
+	Step: (self: NodeGraphImageRun, count: number?) -> NodeGraphImageProgress,
+	Finish: (self: NodeGraphImageRun) -> NodeGraphImageProgress,
+	Progress: (self: NodeGraphImageRun) -> NodeGraphImageProgress,
+	ReadNode: (self: NodeGraphImageRun, node: string) -> (buffer, number, number),
+	Result: (self: NodeGraphImageRun) -> (buffer, number, number),
+	Destroy: (self: NodeGraphImageRun) -> (),
+}
+export type NodeGraphImageKind = { Id: string, Label: string, Inputs: { { Name: string, Optional: boolean } },
+	Properties: { { Key: string, Kind: string, Minimum: number, Maximum: number, Choices: { string }, Bindable: boolean } } }
 export type NodeGraphRunner = {
 	Graph: NodeGraphGraph,
 	Domain: string,
@@ -3817,10 +5118,64 @@ export type NodeGraphView = {
 	Parent: Instance?,
 	Paint: ((commands: { NodeGraphDrawCommand }, graph: NodeGraphGraph) -> ())?,
 	Size: Vector2?,
+	read Canvas: NodeCanvas?,
 	SetTheme: (self: NodeGraphView, options: { [string]: any }) -> (),
 	GetDrawCommands: (self: NodeGraphView, size: Vector2?) -> { NodeGraphDrawCommand },
 	Refresh: (self: NodeGraphView) -> (),
 	Destroy: (self: NodeGraphView) -> (),
+}
+export type NodeGraphEvent<T...> = {
+	Connect: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+	Once: (self: NodeGraphEvent<T...>, handler: (T...) -> ()) -> { Connected: boolean, Disconnect: (self: any) -> () },
+}
+-- Templates and a live graph of built-in NodeCanvas instances on one canvas.
+-- Template specs and status, style and link tables are documented in
+-- NodeGraphPrelude.cpp beside each member.
+export type NodeGraphManager = {
+	read Canvas: NodeCanvas,
+	NodeAdded: NodeGraphEvent<NodeCanvasNode>,
+	NodeRemoved: NodeGraphEvent<string>,
+	Linked: NodeGraphEvent<NodeCanvasLink>,
+	Unlinked: NodeGraphEvent<string, string, string, string>,
+	ValueChanged: NodeGraphEvent<NodeCanvasNode, string, any>,
+	InsertRequested: NodeGraphEvent<Vector2, NodeCanvasPort?, NodeCanvasLink?>,
+	DefineType: (self: NodeGraphManager, id: string, spec: { [string]: any }?) -> (),
+	DefineNode: (self: NodeGraphManager, spec: { [string]: any }) -> (),
+	GetTemplates: (self: NodeGraphManager) -> { { [string]: any } },
+	AddNode: (self: NodeGraphManager, template: string, position: Vector2?, id: string?) -> NodeCanvasNode,
+	GetNode: (self: NodeGraphManager, id: string) -> NodeCanvasNode?,
+	GetNodes: (self: NodeGraphManager) -> { NodeCanvasNode },
+	RemoveNode: (self: NodeGraphManager, node: string | NodeCanvasNode) -> (),
+	Connect: (self: NodeGraphManager, from: string | NodeCanvasNode, fromPort: string, to: string | NodeCanvasNode, toPort: string) -> NodeCanvasLink,
+	Disconnect: (self: NodeGraphManager, link: NodeCanvasLink) -> (),
+	GetLinks: (self: NodeGraphManager) -> { NodeCanvasLink },
+	GetLinksOf: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { NodeCanvasLink },
+	GetPort: (self: NodeGraphManager, node: string | NodeCanvasNode, name: string, direction: (string | Enum_NodePortDirection)?) -> NodeCanvasPort?,
+	GetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string) -> any,
+	SetValue: (self: NodeGraphManager, node: string | NodeCanvasNode, key: string, value: any) -> (),
+	GetValues: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { [string]: any },
+	SetStatus: (self: NodeGraphManager, node: string | NodeCanvasNode, status: { [string]: any }) -> (),
+	StyleNode: (self: NodeGraphManager, node: string | NodeCanvasNode, style: { [string]: any }) -> (),
+	StyleLink: (self: NodeGraphManager, link: NodeCanvasLink, style: { [string]: any }) -> (),
+	SetLinkValue: (self: NodeGraphManager, link: NodeCanvasLink, value: any) -> (),
+	SetOutputValue: (self: NodeGraphManager, node: string | NodeCanvasNode, port: string, value: any) -> (),
+	AddWaypoint: (self: NodeGraphManager, link: NodeCanvasLink, position: Vector2, showValue: boolean?) -> NodeCanvasWaypoint,
+	GetWaypoints: (self: NodeGraphManager, link: NodeCanvasLink) -> { NodeCanvasWaypoint },
+	OpenPalette: (self: NodeGraphManager, at: Vector2, screen: Vector2, port: NodeCanvasPort?, link: NodeCanvasLink?) -> (),
+	ClosePalette: (self: NodeGraphManager) -> (),
+	Splice: (self: NodeGraphManager, node: string | NodeCanvasNode, link: NodeCanvasLink) -> boolean,
+	SetSteps: (self: NodeGraphManager, node: string | NodeCanvasNode, steps: { { Label: string?, State: string?, Note: string? } }) -> (),
+	Group: (self: NodeGraphManager, nodes: { string | NodeCanvasNode }, title: string?, color: Color3?) -> NodeCanvasGroup,
+	Ungroup: (self: NodeGraphManager, group: NodeCanvasGroup) -> (),
+	GetGroups: (self: NodeGraphManager) -> { NodeCanvasGroup },
+	Compress: (self: NodeGraphManager, nodes: { string | NodeCanvasNode }, title: string?, id: string?) -> NodeCanvasNode,
+	Expand: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { NodeCanvasNode },
+	SaveAsTemplate: (self: NodeGraphManager, node: string | NodeCanvasNode, id: string, category: string?) -> { [string]: any },
+	GetCustomSpec: (self: NodeGraphManager, node: string | NodeCanvasNode) -> { [string]: any }?,
+	Serialize: (self: NodeGraphManager) -> { [string]: any },
+	Load: (self: NodeGraphManager, data: { [string]: any }) -> (),
+	Clear: (self: NodeGraphManager) -> (),
+	Destroy: (self: NodeGraphManager) -> (),
 }
 declare NodeGraph: {
 	Registry: { new: () -> NodeGraphRegistry },
@@ -3829,14 +5184,19 @@ declare NodeGraph: {
 		load: (registry: NodeGraphRegistry, text: string) -> NodeGraphGraph,
 		subscribe: (registry: NodeGraphRegistry, instance: Instance) -> NodeGraphGraph,
 		fromImageGraph: (instance: ImageGraph) -> NodeGraphGraph,
+		newImage: () -> NodeGraphGraph,
+		fromImageDocument: (document: string) -> NodeGraphGraph,
 		fromProcedural: () -> NodeGraphGraph,
 		hostNames: () -> { string },
 		fromHost: (name: string) -> NodeGraphGraph,
 	},
 	Runner: { new: (graph: NodeGraphGraph, domain: string?) -> NodeGraphRunner },
 	View: { new: (graph: NodeGraphGraph, options: { [string]: any }?) -> NodeGraphView },
+	Manager: { new: (canvas: NodeCanvas, options: { Palette: boolean? }?) -> NodeGraphManager },
+	Icons: { string },
 	Themes: { string },
 	Domains: { string },
+	ImageKinds: () -> { NodeGraphImageKind },
 }
 
 declare extern type NodeGraphService with
@@ -3852,10 +5212,28 @@ declare extern type NodeGraphService with
 	function MoveNode(self, graph: NodeGraphHandle, node: string, x: number, y: number): ()
 	function SetBypass(self, graph: NodeGraphHandle, node: string, bypassed: boolean?): ()
 	function SetCollapsed(self, graph: NodeGraphHandle, node: string, collapsed: boolean?): ()
+	function SetDisabled(self, graph: NodeGraphHandle, node: string, disabled: boolean?): ()
 	function Save(self, graph: NodeGraphHandle): string
 	function Load(self, graph: NodeGraphHandle, text: string): ()
 	function OpenImageGraph(self, document: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function WriteImageGraph(self, graph: NodeGraphHandle): string
+	function NewImageGraph(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
+	function ImageOutputs(self, graph: NodeGraphHandle): any
+	function SetImageOutput(self, graph: NodeGraphHandle, name: string, node: string, options: any?): ()
+	function RemoveImageOutput(self, graph: NodeGraphHandle, name: string): boolean
+	function ImageParameters(self, graph: NodeGraphHandle): any
+	function SetImageParameter(self, graph: NodeGraphHandle, name: string, value: any): ()
+	function RemoveImageParameter(self, graph: NodeGraphHandle, name: string): boolean
+	function ImageBindings(self, graph: NodeGraphHandle): any
+	function BindImage(self, graph: NodeGraphHandle, node: string, property: string, input: string): ()
+	function UnbindImage(self, graph: NodeGraphHandle, node: string, property: string): boolean
+	function SetImagePrecision(self, graph: NodeGraphHandle, precision: string): ()
+	function ImagePrecision(self, graph: NodeGraphHandle): string
+	function ImageKinds(self): any
+	function BeginImageRun(self, graph: NodeGraphHandle, target: string?, node: boolean?): NodeGraphHandle
+	function StepImageRun(self, run: NodeGraphHandle, count: number?): any
+	function ImageRunProgress(self, run: NodeGraphHandle): any
+	function ReadImageRun(self, run: NodeGraphHandle, node: string?): buffer
 	function OpenProcedural(self): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
 	function HostGraphNames(self): { string }
 	function OpenHostGraph(self, name: string): { Graph: NodeGraphHandle, Registry: NodeGraphHandle }
@@ -3870,10 +5248,14 @@ declare extern type NodeGraphService with
 	function SetViewTheme(self, view: NodeGraphHandle, options: any): ()
 	function SetViewRun(self, view: NodeGraphHandle, runner: NodeGraphHandle): ()
 	function GetDrawCommands(self, view: NodeGraphHandle, width: number, height: number): { NodeGraphDrawCommand }
-	function RenderView(self, view: NodeGraphHandle, canvas: Instance): ()
+	function RenderView(self, view: NodeGraphHandle, canvas: Instance): NodeCanvas?
 	function SyncView(self, view: NodeGraphHandle): ()
 	function ResetView(self, view: NodeGraphHandle): ()
+	function InsertMatches(self, view: NodeGraphHandle, filter: string?, port: Instance?): { { Id: string, Label: string } }
+	function LinkInserted(self, view: NodeGraphHandle, node: string, port: Instance?): boolean
+	function SpliceInserted(self, view: NodeGraphHandle, node: string, link: Instance): boolean
 	function Destroy(self, handle: NodeGraphHandle): ()
+	function IconNames(self): { string }
 	function ObjectCount(self): number
 	function ThemeNames(self): { string }
 	function Domains(self): { string }
@@ -3896,6 +5278,35 @@ declare extern type UpdateCadenceService with
 	function Perception(self, actor: Instance): NpcPerception?
 	function Behaviour(self, actor: Instance): Vector3?
 	function CombatReady(self, actor: Instance, sourceRevision: number): boolean
+	function Cover(self, actor: Instance, radius: number): { NpcCoverPoint }
+end
+
+-- Authored affordances by id: find a part, the nearest Interactable for a
+-- prompt, an interaction that fires the part's Interacted signal, and the
+-- Climbable a character is on.
+declare extern type AffordanceService with
+	function FindAffordance(self, id: string): Instance?
+	function GetNearestInteractable(self, character: Instance): AffordancePoint?
+	function Interact(self, character: Instance, id: string): AffordanceInteractionResult
+	function GetClimbing(self, character: Instance): string?
+end
+
+-- One chat message as a handler receives it. Status is "Success" for a
+-- delivered message, "Sending" for this host's own queued send, or the reason
+-- the authority refused it.
+export type ChatMessage = {
+	MessageId: string,
+	Channel: string,
+	Text: string,
+	Status: string,
+	Timestamp: number,
+	SenderUserId: number,
+	SenderName: string,
+}
+
+declare extern type ChatMessageSignal with
+	function Connect(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: ChatMessage) -> ()): RBXScriptConnection
 end
 
 export type ProceduralTicket = string
@@ -4019,20 +5430,20 @@ end
 -- door used to keep its own list beside the tags, and that list goes stale the
 -- first time one is destroyed.
 --
--- **`Tags` is a `BasePart` component**, so `AddTag` on a `Folder` answers
--- `false` rather than raising - the same answer `Instance:AddTag` gives.
+-- Any instance can carry tags, a `Folder` as much as a part.
 --
--- No `GetInstanceAddedSignal`: nothing records that a tag changed, so a signal
--- here would never fire, and one that never fires reads as a broken engine.
--- `CollectionService.cpp` says what closing that would take.
+-- The signals fire at the next frame barrier for edits made on this machine.
+-- A replica, an undo that restores a tag set and a destroyed instance fire
+-- nothing; `CollectionService.cpp` says why.
 declare extern type CollectionService with
 	-- The same call `Instance:AddTag` makes, so which side a script spells it
-	-- from cannot change what happens. `false` when the instance carries no
-	-- tags and when this world's thirty-two tags are all spoken for.
+	-- from cannot change what happens. `false` only when this world's
+	-- thirty-two tags are all held by something.
 	function AddTag(self, instance: Instance, tag: string): boolean
 
 	-- The tag's *name* stays registered in this world afterwards, so
-	-- `GetAllTags` still lists one nothing carries.
+	-- `GetAllTags` still lists one nothing carries, until a full table
+	-- reclaims it for a new name.
 	function RemoveTag(self, instance: Instance, tag: string): boolean
 	function HasTag(self, instance: Instance, tag: string): boolean
 
@@ -4049,6 +5460,21 @@ declare extern type CollectionService with
 
 	-- Every tag this world has registered, sorted, carried or not.
 	function GetAllTags(self): { string }
+
+	-- Fires with the instance when it gains or loses this one tag.
+	function GetInstanceAddedSignal(self, tag: string): InstanceSignal
+	function GetInstanceRemovedSignal(self, tag: string): InstanceSignal
+
+	-- Fire with the name when a tag is first registered, and when a full
+	-- table reclaims it.
+	TagAdded: TagSignal
+	TagRemoved: TagSignal
+end
+
+-- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
+declare extern type TagSignal with
+	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
 -- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
@@ -4064,6 +5490,64 @@ end
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
+-- Binary glTF 2.0 (`.glb`) to and from a scene table. The scene's shape:
+--   Meshes = { { Name, Positions, Normals?, Uvs?, Joints?, Weights?, Indices?,
+--               Targets? = { { Name, Positions } }, Material? } }
+--   Skeleton? = { { Name, Parent, Rest: CFrame, World: CFrame } }
+--   Materials? = { { Name, BaseColor?, Normal?, BaseColorFactor?: Color3,
+--                    Roughness?, Metalness? } }
+--   Scale? (metres per unit, default 1), Extras? (any JSON value)
+-- Streams are flat number arrays; indices, parents and materials count from 0.
+-- `script/GltfCodec.hpp` has every rule. Malformed input raises.
+-- Forward and inverse kinematics over bone chains. A chain is joint positions
+-- (root first) or local frames, locals[i] being bone i in bone i - 1 and
+-- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
+-- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
+-- (MaxBend in radians per joint; a negative entry is unlimited).
+-- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
+-- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
+export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
+declare extern type GeometryService with
+	-- A circle of radius swept along path (sides default 16).
+	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
+	-- A profile (X radius, Y height) turned about +Y.
+	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
+	-- A loop closed by a fan, its centre raised dome along the loop's normal.
+	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
+	-- A band between two loops, resampled to one count.
+	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
+	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
+	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
+	-- Reflected across the plane through the origin normal to axis, and joined.
+	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
+	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
+	-- Points spread over the surface by area, the same for the same seed.
+	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
+	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
+	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
+end
+
+declare extern type KinematicsService with
+	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
+	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
+	-- Analytic three-joint solve; the knee bends toward pole.
+	function TwoBone(self, root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?): { Mid: Vector3, Tip: Vector3, Reached: boolean }
+	function Fabrik(self, joints: { Vector3 }, target: Vector3, options: { [string]: any }?): { Joints: { Vector3 }, Error: number, Iterations: number }
+	-- Turns local rotations only, so bone twist is kept.
+	function Ccd(self, base: CFrame, locals: { CFrame }, target: Vector3, options: { [string]: any }?): { Locals: { CFrame }, Error: number, Iterations: number }
+	-- World frames moved onto solved joints, each turned the least way.
+	function Aim(self, worlds: { CFrame }, joints: { Vector3 }): { CFrame }
+end
+
+declare extern type GltfService with
+	function Encode(self, scene: { [string]: any }): buffer
+	-- The scene in Encode's shape, positions divided by scale (default 1).
+	function Decode(self, glb: buffer, scale: number?): { [string]: any }
+	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	-- One accessor's values, components in order.
+	function ReadAccessor(self, glb: buffer, accessor: number): { number }
+end
+
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
 	-- table walk: an array is a table keyed exactly 1 to `#t` and writes as a
@@ -4195,6 +5679,8 @@ end
 
 declare extern type RunService with
 	Heartbeat: HeartbeatSignal
+	-- Once per presented frame on a client, with the frame's seconds.
+	RenderStepped: HeartbeatSignal
 	function IsServer(self): boolean
 	function IsClient(self): boolean
 	function IsStudio(self): boolean
@@ -4202,6 +5688,11 @@ declare extern type RunService with
 	-- belong to somebody else. A single-player process is a server whose
 	-- client-side world is still a replica.
 	function IsReplica(self): boolean
+	-- Runs fn(delta) once per presented frame on a client, lowest priority first
+	-- (Enum.RenderPriority: First 0, Input 100, Camera 200, Character 300, Last
+	-- 2000), before RenderStepped fires. Rebinding a name replaces it.
+	function BindToRenderStep(self, name: string, priority: number | Enum_RenderPriority, fn: (delta: number) -> ()): ()
+	function UnbindFromRenderStep(self, name: string): ()
 end
 
 -- Copied accepted weather values in the named physical units. Tick and Epoch are exact decimal
@@ -4279,6 +5770,7 @@ declare RunService: RunService
 declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
+declare AffordanceService: AffordanceService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -4302,12 +5794,42 @@ declare extern type PhysicsService with
 	function GetCollisionGroups(self): { CollisionGroup }
 end
 
+-- What `UserCFrameChanged` calls a handler with.
+declare extern type UserCFrameSignal with
+	function Connect(self, handler: (userCFrame: Enum_UserCFrame, value: CFrame) -> ()): RBXScriptConnection
+	function Once(self, handler: (userCFrame: Enum_UserCFrame, value: CFrame) -> ()): RBXScriptConnection
+end
+
+-- A headset's presence and its tracked head and hands, emulated by Studio's
+-- device emulator or read from a runtime. Poses are in tracking space with
+-- the neutral head at the origin.
+declare extern type VRService with
+	-- Whether a headset is present and tracking.
+	read VREnabled: boolean
+
+	-- The tracked pose, or the identity when it is not tracked.
+	function GetUserCFrame(self, userCFrame: Enum_UserCFrame): CFrame
+
+	-- Whether this point is tracked now.
+	function GetUserCFrameEnabled(self, userCFrame: Enum_UserCFrame): boolean
+
+	-- Makes where the head is looking the new forward.
+	function RecenterUserHeadCFrame(self): ()
+
+	-- A tracked point moved: which one, and its new pose.
+	read UserCFrameChanged: UserCFrameSignal
+end
+
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+declare GltfService: GltfService
+declare KinematicsService: KinematicsService
+declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
+declare VRService: VRService
 declare TweenService: TweenService
 declare Debris: Debris
 
@@ -4382,6 +5904,9 @@ declare extern type EngineWorld with
 end
 
 declare World: EngineWorld
+
+-- Engine component names by short name: EngineComponents.Visual is "scene.Visual".
+declare EngineComponents: { [string]: string }
 
 -- The instance this chunk was loaded from, set on the thread after the sandbox.
 declare script: LuaSourceContainer
@@ -4545,17 +6070,23 @@ type Services = {
 	StarterCharacterScripts: StarterCharacterScripts,
 	Players: Players,
 	Teams: Teams,
+	ChatService: ChatService,
+	CharacterService: CharacterService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,
 	ContentService: ContentService,
 	ComputeService: ComputeService,
 	UpdateCadenceService: UpdateCadenceService,
+	AffordanceService: AffordanceService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
+	GltfService: GltfService,
+	KinematicsService: KinematicsService,
+	GeometryService: GeometryService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,
@@ -4563,6 +6094,7 @@ type Services = {
 	RenderPipelineService: RenderPipelineService,
 	SoundService: SoundService,
 	PhysicsService: PhysicsService,
+	VRService: VRService,
 	UserInputService: UserInputServiceType,
 	MemoryStoreService: MemoryStoreService,
 	DataStoreService: DataStoreService,
@@ -4572,6 +6104,7 @@ type Services = {
 
 type CreatableInstances = {
 	Folder: Folder,
+	Configuration: Configuration,
 	VectorField2D: VectorField2D,
 	VectorField3D: VectorField3D,
 	GpuParticleField: GpuParticleField,
@@ -4586,7 +6119,6 @@ type CreatableInstances = {
 	SkinnedMeshPart: SkinnedMeshPart,
 	Camera: Camera,
 	SurfaceCamera: SurfaceCamera,
-	Portal: Portal,
 	Sound: Sound,
 	SoundGroup: SoundGroup,
 	Attachment: Attachment,
@@ -4636,6 +6168,32 @@ type CreatableInstances = {
 	FogEffect: FogEffect,
 	WeatherCompute: WeatherCompute,
 	StarsEffect: StarsEffect,
+	LightEmitter: LightEmitter,
+	ClothGroup: ClothGroup,
+	ClothLattice: ClothLattice,
+	ClothSeam: ClothSeam,
+	ClothAnchor: ClothAnchor,
+	MeshTracker: MeshTracker,
+	TrackedVertex: TrackedVertex,
+	TrackedTriangle: TrackedTriangle,
+	SoftBody: SoftBody,
+	MeshSoftBody: MeshSoftBody,
+	MeshCloth: MeshCloth,
+	SoftTissue: SoftTissue,
+	SoftTissueRegion: SoftTissueRegion,
+	ClothPin: ClothPin,
+	SoftBodyLayer: SoftBodyLayer,
+	IKHierarchyBoneController: IKHierarchyBoneController,
+	IKCustomBoneController: IKCustomBoneController,
+	SpringBoneController: SpringBoneController,
+	Wormhole: Wormhole,
+	DeformCollider: DeformCollider,
+	SurfaceWetness: SurfaceWetness,
+	ClothStrand: ClothStrand,
+	Tension: Tension,
+	WrinkleMesh: WrinkleMesh,
+	SkinContact: SkinContact,
+	MeshDeformer: MeshDeformer,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
@@ -4665,6 +6223,7 @@ type CreatableInstances = {
 	ConeHandleAdornment: ConeHandleAdornment,
 	Handles: Handles,
 	ArcHandles: ArcHandles,
+	Highlight: Highlight,
 	Frame: Frame,
 	CanvasGroup: CanvasGroup,
 	ScrollingFrame: ScrollingFrame,
@@ -4673,6 +6232,8 @@ type CreatableInstances = {
 	NodeCanvasGroup: NodeCanvasGroup,
 	NodeCanvasPort: NodeCanvasPort,
 	NodeCanvasLink: NodeCanvasLink,
+	NodeCanvasWaypoint: NodeCanvasWaypoint,
+	NodeCanvasWidget: NodeCanvasWidget,
 	TextButton: TextButton,
 	ImageButton: ImageButton,
 	TextLabel: TextLabel,
@@ -4706,6 +6267,8 @@ type CreatableInstances = {
 	UIVirtualCollection: UIVirtualCollection,
 	Player: Player,
 	Team: Team,
+	ChatChannel: ChatChannel,
+	ChatMember: ChatMember,
 }
 
 type DataModel = {

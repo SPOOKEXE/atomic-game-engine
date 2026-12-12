@@ -63,7 +63,7 @@ namespace engine::scene {
 	// Which side a player is on, held on the `Player`.
 	//
 	// **A component rather than a field on `PlayerIdentity`**, for
-	// `PlayerCharacter`'s reason one file over: identity lasts as long as a
+	// `PlayerCharacters`'s reason one file over: identity lasts as long as a
 	// connection and a team changes mid-round, so a component holding both
 	// would rewrite two fields that never change every time somebody swapped
 	// sides.

@@ -35,135 +35,88 @@ namespace {
 	}
 }
 
-TEST_CASE("a placement comes back at the tick it was recorded", "[replication][rewind]") {
+TEST_CASE("a walked history samples whole and fractional ticks inside its bound", "[replication][rewind]") {
 	const Rewind rewind = Walked(5);
-
 	Vector3 at;
+
+	// A placement comes back at the tick it was recorded.
 	REQUIRE(rewind.Sample(3.0, At(1), at));
 	CHECK(at.X == Approx(3.0f));
-
 	REQUIRE(rewind.Sample(1.0, At(1), at));
 	CHECK(at.X == Approx(1.0f));
-}
 
-TEST_CASE("a fractional tick interpolates, because a client's view is fractional", "[replication][rewind]") {
-	const Rewind rewind = Walked(5);
-
-	Vector3 at;
+	// A fractional tick interpolates, because a client's view is fractional.
 	REQUIRE(rewind.Sample(3.5, At(1), at));
 	CHECK(at.X == Approx(3.5f));
-
 	REQUIRE(rewind.Sample(2.25, At(1), at));
 	CHECK(at.X == Approx(2.25f));
-}
 
-TEST_CASE("a tick past what is held is refused", "[replication][rewind]") {
-	const Rewind rewind = Walked(5);
-
-	Vector3 at;
-
-	CHECK_FALSE(rewind.Sample(6.0, At(1), at));
-
-	const Rewind shallow = Walked(20, 4);
-	CHECK(shallow.Depth() == 4);
-	CHECK(shallow.Oldest() == 17);
-	CHECK_FALSE(shallow.Sample(10.0, At(1), at));
-	CHECK(shallow.Sample(18.0, At(1), at));
-}
-
-TEST_CASE("a fraction past the newest tick answers with the newest", "[replication][rewind]") {
-	const Rewind rewind = Walked(5);
-
-	Vector3 at;
+	// A fraction past the newest tick answers with the newest; a whole tick
+	// past it is refused.
 	REQUIRE(rewind.Sample(5.5, At(1), at));
 	CHECK(at.X == Approx(5.0f));
+	CHECK_FALSE(rewind.Sample(6.0, At(1), at));
+
+	// The history is bounded and the oldest falls off.
+	const Rewind bounded = Walked(100, 8);
+	CHECK(bounded.Depth() == 8);
+	CHECK(bounded.Newest() == 100);
+	CHECK(bounded.Oldest() == 93);
+	CHECK(bounded.Sample(93.0, At(1), at));
+	CHECK_FALSE(bounded.Sample(92.0, At(1), at));
 }
 
-TEST_CASE("an entity absent from a tick is not invented", "[replication][rewind]") {
+TEST_CASE("an entity is never invented and keeps its last known frame", "[replication][rewind]") {
 	Rewind rewind;
 	REQUIRE(rewind.Begin(1));
 	REQUIRE(rewind.Record(At(1), Vector3{1.0f, 0.0f, 0.0f}));
-
 	REQUIRE(rewind.Begin(2));
-	REQUIRE(rewind.Record(At(1), Vector3{2.0f, 0.0f, 0.0f}));
 	REQUIRE(rewind.Record(At(2), Vector3{9.0f, 0.0f, 0.0f}));
 
 	Vector3 at;
-
+	// Absent from a tick, absent from the answer.
 	CHECK_FALSE(rewind.Sample(1.0, At(2), at));
 	CHECK(rewind.Sample(2.0, At(2), at));
-
 	CHECK_FALSE(rewind.Sample(2.0, At(3), at));
-}
 
-TEST_CASE("an entity that stops being recorded keeps its last known frame", "[replication][rewind]") {
-	Rewind rewind;
-	REQUIRE(rewind.Begin(1));
-	REQUIRE(rewind.Record(At(1), Vector3{1.0f, 0.0f, 0.0f}));
-	REQUIRE(rewind.Begin(2));
-
-	Vector3 at;
+	// Entity 1 stopped being recorded at tick 2 and keeps its last frame.
 	REQUIRE(rewind.Sample(1.0, At(1), at));
 	CHECK(at.X == Approx(1.0f));
-
 	REQUIRE(rewind.Sample(1.5, At(1), at));
 	CHECK(at.X == Approx(1.0f));
 }
 
-TEST_CASE("a repeated or out-of-order tick is refused", "[replication][rewind]") {
-	Rewind rewind;
-	REQUIRE(rewind.Begin(5));
-
-	CHECK_FALSE(rewind.Begin(5));
-	CHECK_FALSE(rewind.Begin(4));
-	CHECK(rewind.Begin(6));
-	CHECK(rewind.Newest() == 6);
-}
-
-TEST_CASE("recording before a tick is open goes nowhere", "[replication][rewind]") {
+TEST_CASE("ticks open in order, and an empty or cleared history records again", "[replication][rewind]") {
+	// Recording before a tick is open goes nowhere.
 	Rewind rewind;
 	CHECK_FALSE(rewind.Record(At(1), Vector3{}));
-
 	Vector3 at;
 	CHECK_FALSE(rewind.Sample(0.0, At(1), at));
 	CHECK(rewind.Depth() == 0);
 	CHECK(rewind.Oldest() == 0);
-}
 
-TEST_CASE("the history is bounded and the oldest falls off", "[replication][rewind]") {
-	const Rewind rewind = Walked(100, 8);
+	// A repeated or out-of-order tick is refused.
+	REQUIRE(rewind.Begin(5));
+	CHECK_FALSE(rewind.Begin(5));
+	CHECK_FALSE(rewind.Begin(4));
+	CHECK(rewind.Begin(6));
+	CHECK(rewind.Newest() == 6);
 
-	CHECK(rewind.Depth() == 8);
-	CHECK(rewind.Newest() == 100);
-	CHECK(rewind.Oldest() == 93);
+	// Clearing forgets everything and keeps working.
+	Rewind cleared = Walked(5);
+	cleared.Clear();
+	CHECK_FALSE(cleared.Sample(3.0, At(1), at));
+	CHECK(cleared.Depth() == 0);
+	CHECK(cleared.Begin(1));
 
-	Vector3 at;
-	CHECK(rewind.Sample(93.0, At(1), at));
-	CHECK_FALSE(rewind.Sample(92.0, At(1), at));
-}
-
-TEST_CASE("a history of zero ticks still records one", "[replication][rewind]") {
+	// A history of zero ticks still records one.
 	RewindSettings settings;
 	settings.HistoryTicks = 0;
-
-	Rewind rewind(settings);
-	REQUIRE(rewind.Begin(1));
-	REQUIRE(rewind.Record(At(1), Vector3{4.0f, 0.0f, 0.0f}));
-
-	Vector3 at;
-	REQUIRE(rewind.Sample(1.0, At(1), at));
+	Rewind single(settings);
+	REQUIRE(single.Begin(1));
+	REQUIRE(single.Record(At(1), Vector3{4.0f, 0.0f, 0.0f}));
+	REQUIRE(single.Sample(1.0, At(1), at));
 	CHECK(at.X == Approx(4.0f));
-}
-
-TEST_CASE("clearing forgets everything and keeps working", "[replication][rewind]") {
-	Rewind rewind = Walked(5);
-	rewind.Clear();
-
-	Vector3 at;
-	CHECK_FALSE(rewind.Sample(3.0, At(1), at));
-	CHECK(rewind.Depth() == 0);
-
-	CHECK(rewind.Begin(1));
 }
 
 TEST_CASE("the tick a client saw is its input less the delay and half the trip", "[replication][rewind]") {

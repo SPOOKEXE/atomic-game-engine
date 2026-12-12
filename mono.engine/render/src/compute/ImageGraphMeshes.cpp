@@ -36,10 +36,10 @@ namespace engine::render {
 		}
 		// Byte graphs upload linear RGBA8; wide graphs keep 16-bit detail as RGBA16F.
 		assets::TextureData
-		TilePixels(const imagegraph::MeshAttribute &node, const std::vector<float> &rgba, bool wide) {
+		TilePixels(uint32_t width, uint32_t height, const std::vector<float> &rgba, bool wide) {
 			assets::TextureData texture;
-			texture.Width = node.Width;
-			texture.Height = node.Height;
+			texture.Width = width;
+			texture.Height = height;
 			texture.Format = wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR;
 			texture.Pixels.resize(rgba.size() * (wide ? 2 : 1));
 			for (size_t index = 0; index < rgba.size(); ++index) {
@@ -56,11 +56,14 @@ namespace engine::render {
 
 	bool
 	CopyMeshAttribute(const scene::EditableMesh &mesh, uint32_t channel, imagegraph::MeshAttributeData &out) {
-		if (channel >= scene::EDITABLE_ATTRIBUTE_CHANNELS || mesh.Attributes[channel].empty()) return false;
+		if (channel >= scene::EDITABLE_ATTRIBUTE_CHANNELS) return false;
 		imagegraph::MeshAttributeData data;
 		data.UVs.reserve(mesh.UVs.size());
 		for (const auto &uv : mesh.UVs)
 			data.UVs.push_back({uv.X, uv.Y});
+		data.Positions.reserve(mesh.Positions.size());
+		for (const auto &position : mesh.Positions)
+			data.Positions.push_back({position.X, position.Y, position.Z});
 		data.Values.assign(mesh.Attributes[channel].begin(), mesh.Attributes[channel].end());
 		data.Indices = mesh.Indices;
 		out = std::move(data);
@@ -79,7 +82,7 @@ namespace engine::render {
 				return false;
 			}
 			if (!CopyMeshAttribute(*mesh, node.Attribute, out)) {
-				failure = "editable mesh has no values in the selected attribute channel";
+				failure = "mesh attribute channel is out of range";
 				return false;
 			}
 			return true;
@@ -88,22 +91,20 @@ namespace engine::render {
 
 	bool HasMeshAttributes(const imagegraph::Document &document) {
 		return std::any_of(document.Nodes.begin(), document.Nodes.end(), [](const imagegraph::Node &node) {
-			return std::holds_alternative<imagegraph::MeshAttribute>(node.Value);
+			return imagegraph::MeshReference(node.Value) != nullptr;
 		});
 	}
 
 	namespace {
 		// Identifies a tile's pixels: node properties, mesh entity and revision.
 		core::Name TileName(
-			const imagegraph::MeshAttribute &node,
-			const scene::EditableMesh &mesh,
-			core::Name owner,
-			bool wide
+			const imagegraph::Operation &node, const scene::EditableMesh &mesh, core::Name owner, bool wide
 		) {
-			uint64_t key = FoldMeshWord(
-				FoldMeshWord(imagegraph::Fingerprint(imagegraph::Operation(node)), mesh.Revision), owner.Id()
+			uint64_t key =
+				FoldMeshWord(FoldMeshWord(imagegraph::Fingerprint(node), mesh.Revision), owner.Id());
+			key = FoldMeshWord(
+				FoldMeshWord(key, std::hash<std::string>{}(*imagegraph::MeshReference(node))), wide
 			);
-			key = FoldMeshWord(FoldMeshWord(key, std::hash<std::string>{}(node.Mesh)), wide);
 			return core::Name("imagegraph-mesh-attribute/" + Hex(key));
 		}
 		uint64_t UploadKey(core::Name owner, core::Name tile) {
@@ -123,20 +124,24 @@ namespace engine::render {
 		// Names are content keys, so forgetting old ones costs a re-lower at worst.
 		if (Named.size() > 4096) Named.clear();
 		for (auto &node : resolved.Nodes) {
-			const auto *attribute = std::get_if<imagegraph::MeshAttribute>(&node.Value);
-			if (attribute == nullptr) continue;
-			const auto *mesh = FindMesh(store, attribute->Mesh);
+			const auto *reference = imagegraph::MeshReference(node.Value);
+			if (reference == nullptr) continue;
+			const auto *mesh = FindMesh(store, *reference);
 			if (mesh == nullptr) {
 				diagnostic = {node.Id, "mesh attribute names no editable mesh in this world"};
 				return false;
 			}
-			if (attribute->Attribute >= scene::EDITABLE_ATTRIBUTE_CHANNELS ||
-				mesh->Attributes[attribute->Attribute].empty()) {
+			const auto *capsules = std::get_if<imagegraph::MeshCapsules>(&node.Value);
+			const auto request = imagegraph::MeshRequestFor(node.Value);
+			const uint32_t channel = request.Attribute;
+			const bool valued = capsules == nullptr || capsules->ValueAttribute >= 0;
+			if (valued &&
+				(channel >= scene::EDITABLE_ATTRIBUTE_CHANNELS || mesh->Attributes[channel].empty())) {
 				diagnostic = {node.Id, "editable mesh has no values in the selected attribute channel"};
 				return false;
 			}
-			const core::Name tile = TileName(*attribute, *mesh, owner, wide);
-			Named.insert_or_assign(UploadKey(owner, tile), Tile{*attribute, wide});
+			const core::Name tile = TileName(node.Value, *mesh, owner, wide);
+			Named.insert_or_assign(UploadKey(owner, tile), Tile{node.Value, wide});
 			const std::string path(tile.Text());
 			if (std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
 					return binding.Path == path;
@@ -147,8 +152,8 @@ namespace engine::render {
 					 .Owner = owner,
 					 .Interpretation = imagegraph::SourceInterpretation::Data,
 					 .ContentAddressed = true,
-					 .Width = attribute->Width,
-					 .Height = attribute->Height,
+					 .Width = request.Width,
+					 .Height = request.Height,
 					 .Format =
 						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR}
 				);
@@ -212,27 +217,26 @@ namespace engine::render {
 		// The mesh was edited since this graph was lowered; its next lowering renames it.
 		if (named == Named.end()) return true;
 		const Tile tileNode = named->second;
-		const auto *mesh = FindMesh(store, tileNode.Node.Mesh);
+		const auto *mesh = FindMesh(store, *imagegraph::MeshReference(tileNode.Node));
 		if (mesh == nullptr || TileName(tileNode.Node, *mesh, owner, tileNode.Wide) != tile) return true;
+		const auto request = imagegraph::MeshRequestFor(tileNode.Node);
 		imagegraph::MeshAttributeData data;
-		if (!CopyMeshAttribute(*mesh, tileNode.Node.Attribute, data)) {
-			diagnostic = {
-				std::string(tile.Text()), "editable mesh has no values in the selected attribute channel"
-			};
+		if (!CopyMeshAttribute(*mesh, request.Attribute, data)) {
+			diagnostic = {std::string(tile.Text()), "mesh attribute channel is out of range"};
 			return false;
 		}
-		auto rasterise = [tileNode, data = std::move(data)] {
+		auto rasterise = [tileNode, request, data = std::move(data)] {
 			RasterResult result;
 			try {
 				std::vector<float> rgba;
-				if (imagegraph::RasteriseMeshAttribute(tileNode.Node, data, rgba, result.Diagnostic))
-					result.Texture = TilePixels(tileNode.Node, rgba, tileNode.Wide);
+				if (imagegraph::RasteriseMesh(tileNode.Node, data, rgba, result.Diagnostic))
+					result.Texture = TilePixels(request.Width, request.Height, rgba, tileNode.Wide);
 			} catch (const std::bad_alloc &) {
 				result.Diagnostic = {{}, "mesh attribute raster allocation refused"};
 			}
 			return result;
 		};
-		if (size_t(tileNode.Node.Width) * tileNode.Node.Height <= INLINE_PIXELS) {
+		if (size_t(request.Width) * request.Height <= INLINE_PIXELS) {
 			Uploading.emplace(Finished{owner, tile, rasterise()});
 			return Advance(renderer, diagnostic);
 		}

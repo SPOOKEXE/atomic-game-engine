@@ -76,6 +76,20 @@ namespace engine::ecs {
 		Entity Replacement;
 	};
 
+	// What a store's directory has issued, kept after the store is gone.
+	//
+	// A store that replaces another one in the same world, as Stop's restore
+	// does, takes this with `Store::Succeed` so it never mints a handle the
+	// earlier store gave out. Three counts, not a copy of the directory.
+	struct StoreLineage {
+		// One past the highest generation the earlier store issued anywhere.
+		uint32_t NextGeneration = 0;
+		// Authoritative pages the earlier store ever held.
+		uint32_t AuthorityPages = 0;
+		// Predicted pages the earlier store ever held.
+		uint32_t PredictedPages = 0;
+	};
+
 	// What a query matches on, in three parts.
 	//
 	// **Every one of them is answered per archetype, never per row.** Whether a
@@ -334,6 +348,13 @@ namespace engine::ecs {
 		// @return `false` for NULL_ENTITY, destroyed entities, and stale generations.
 		bool Alive(Entity entity) const;
 
+		// The live entity at a directory index, for a caller that keys rows by
+		// index alone (the attribute table does).
+		//
+		// @param index The entity's index, the low half of its handle.
+		// @return The live handle, or NULL_ENTITY when nothing lives there.
+		Entity LiveAt(uint32_t index) const;
+
 		// The name an entity was created with.
 		//
 		// @param entity The entity to ask about.
@@ -372,6 +393,34 @@ namespace engine::ecs {
 		// @param entity The exact handle to bring into being.
 		// @return `false` when that handle is already live here.
 		bool CreateAt(Entity entity);
+
+		// Brings a handle into being with no components, when nothing lives at
+		// its index.
+		//
+		// **For a restore that gives instances back their own handles.** It
+		// reserves every handle first, so an instance read early cannot be
+		// handed the index of one read later, and then fills each with
+		// `CreateInstanceAt`. Unlike `CreateAt` it never retires whatever lives
+		// at the index.
+		//
+		// @param entity The exact handle to reserve.
+		// @return `false` when anything lives at that index.
+		bool Reserve(Entity entity);
+
+		// What this store's directory has issued, for a store that replaces it.
+		//
+		// @return The counts `Succeed` takes.
+		StoreLineage Lineage() const;
+
+		// Makes this store the successor of one that held the same world.
+		//
+		// Every handle minted here from now on carries a generation above any the
+		// earlier store issued, so a handle kept from before can only ever name
+		// the instance it named then, given back with `CreateInstanceAt`, or
+		// nothing. Entities already live here keep their handles.
+		//
+		// @param previous The earlier store's `Lineage`.
+		void Succeed(const StoreLineage &previous);
 
 		// Visits every live entity, in index order.
 		//
@@ -507,6 +556,34 @@ namespace engine::ecs {
 		template <class T> void Remove(Entity entity) {
 			RequireOwningThread("Remove");
 			RemoveRaw(entity, Components::Of<T>());
+		}
+
+		// Adds the tag `T`, a component with no data, to every listed entity.
+		//
+		// The same result as `Set(entity, T{})` on each. The difference is the
+		// cost: when every row of a table is listed and the table it moves to
+		// has no rows yet, the table's columns are handed over whole instead of
+		// copied row by row, so tagging every row of an archetype allocates no
+		// second copy of it. Order within the moved table is kept.
+		//
+		// Deferred, one entity at a time, when called from inside Each.
+		//
+		// @param entities The entities to tag. Dead ones are skipped.
+		template <class T> void TagEach(std::span<const Entity> entities) {
+			static_assert(std::is_empty_v<T>, "TagEach takes a tag, a component with no data");
+			RequireOwningThread("TagEach");
+			const T value{};
+			RetagEachRaw(entities, Components::Of<T>(), &value);
+		}
+
+		// Removes the tag `T` from every listed entity: `Remove<T>` on each,
+		// with whole tables moving as `TagEach` describes.
+		//
+		// @param entities The entities to untag. Dead ones are skipped.
+		template <class T> void UntagEach(std::span<const Entity> entities) {
+			static_assert(std::is_empty_v<T>, "UntagEach takes a tag, a component with no data");
+			RequireOwningThread("UntagEach");
+			RetagEachRaw(entities, Components::Of<T>(), nullptr);
 		}
 
 		// --- resources -----------------------------------------------------
@@ -873,7 +950,7 @@ namespace engine::ecs {
 		//
 		//     store.Query<Transform, const Motion>()
 		//          .With<Collider>()
-		//          .Without<PortalProxy>()
+		//          .Without<Simulated>()
 		//          .Each([](Entity, Transform &frame, const Motion &motion) { ... });
 		//
 		// A selection holds a reference to its store and spans into its own
@@ -1155,6 +1232,24 @@ namespace engine::ecs {
 		// @return The new instance, NULL_ENTITY for an invalid class, or
 		//         NULL_ENTITY for an authoritative class in an adopt-only store.
 		Entity CreateInstance(ClassId id, std::string_view name = {});
+
+		// Creates an instance of a class at an exact handle.
+		//
+		// The handle's index must be free, or live at exactly this handle with
+		// no components, as `Reserve` leaves it. A restore uses this to give an
+		// instance the handle it had before, so a selection or a tool holding
+		// that handle still names the same instance.
+		//
+		// **Receiving, not minting**, as `CreateAt` is, so `SetAdoptOnly` does
+		// not apply. A class marked RuntimeLocal is refused, because its
+		// instances belong to the predicted range.
+		//
+		// @param id     The class to instantiate.
+		// @param entity The handle it should have.
+		// @param name   The instance's name, which need not be unique.
+		// @return The instance, or NULL_ENTITY when the class is invalid or
+		//         runtime-local, or the index holds anything else.
+		Entity CreateInstanceAt(ClassId id, Entity entity, std::string_view name = {});
 
 		// Creates a locally predicted instance from a class prototype.
 		//
@@ -1633,6 +1728,21 @@ namespace engine::ecs {
 		// @return True while removals can invoke that listener.
 		bool HasDescendantRemoving() const;
 
+		// Installs the one observer told before `DestroyInstance` takes a subtree.
+		//
+		// Called with the root alone, before anything is announced or unlinked,
+		// so the observer still reads the whole subtree. Studio's script edit
+		// capture photographs it here, which is how an undo rebuilds what a
+		// plugin script destroyed. `DestroyAuthoredPrepared` does not call it:
+		// its caller prepares its own record. Neither does `Destroy`, which
+		// removes a bare row rather than an instance.
+		//
+		// One observer, replaced rather than added to, as `OnDescendantRemoving`
+		// is. It must only read this store.
+		//
+		// @param body What to call. An empty function clears it.
+		void OnDestroyingInstance(std::function<void(Entity)> body);
+
 		// The dotted path from the root of the tree down to an instance.
 		//
 		// **From the world's root, and there is no `game.` in front of it.** A
@@ -1977,6 +2087,34 @@ namespace engine::ecs {
 		// @param component The component.
 		void MarkChangedRaw(Entity entity, ComponentId component);
 
+		// `MarkChanged<T>` for every row that carries `T` and `With`, lacks
+		// `Without`, and passes `keep(entity)`, in table order. The same marks,
+		// counters and changed-entity order as calling `MarkChanged<T>` on each
+		// such row, with one table lookup per table instead of a directory and
+		// table lookup per row. `physics` publishes every moved body this way.
+		//
+		// @param keep `bool(Entity)`, called once per candidate row.
+		template <class T, class With, class Without, class Keep> void MarkChangedWhere(Keep &&keep) {
+			RequireOwningThread("MarkChangedWhere");
+			using Callable = std::remove_reference_t<Keep>;
+			MarkChangedWhereRaw(
+				Components::Of<T>(),
+				Components::Of<With>(),
+				Components::Of<Without>(),
+				[](void *context, Entity entity) { return (*static_cast<Callable *>(context))(entity); },
+				const_cast<void *>(static_cast<const void *>(&keep))
+			);
+		}
+
+		// `MarkChangedWhere`, for components named at run time.
+		void MarkChangedWhereRaw(
+			ComponentId component,
+			ComponentId with,
+			ComponentId without,
+			bool (*keep)(void *, Entity),
+			void *context
+		);
+
 		// Records that every entity carrying `T` has just been written.
 		//
 		// **The whole column, and it is the expensive one.** A replica joining
@@ -2225,6 +2363,20 @@ namespace engine::ecs {
 		//
 		// @return A counter that only increases within this store.
 		uint64_t LayoutRevision() const;
+
+		// Which parentless instances are `klass` or derive from it. Advances
+		// when one is made, destroyed or moved to or from the root, and on any
+		// `Hierarchy` or `InstanceClass` write the store cannot attribute to a
+		// class (a snapshot apply, a clone, a typed write). Creating and
+		// parenting a part leaves `Workspace`'s revision still. A caller keeps
+		// a root lookup while this and `Identity` both repeat.
+		//
+		// @param klass The class asked about.
+		// @return A counter that only increases within this store, or zero
+		//         while an unattributed write is pending or a mutable pointer
+		//         to either column has escaped; compare the columns' mutation
+		//         versions then.
+		uint64_t RootRevision(ClassId klass) const;
 
 		// --- snapshots -----------------------------------------------------
 
@@ -2607,6 +2759,7 @@ namespace engine::ecs {
 		const void *GetRaw(Entity entity, ComponentId id) const;
 		void *GetRawMutable(Entity entity, ComponentId id);
 		void RemoveRaw(Entity entity, ComponentId id);
+		void RetagEachRaw(std::span<const Entity> entities, ComponentId id, const void *value);
 
 		void SetResourceRaw(ComponentId id, const void *value);
 		const void *GetResourceRaw(ComponentId id) const;

@@ -192,62 +192,65 @@ TEST_CASE("cells left of the origin are their own cells", "[hashgrid]") {
 	);
 }
 
-TEST_CASE("a proxy spanning four cells is visited once", "[hashgrid]") {
-	// Without de-duplication this proxy is reported four times and every
-	// consumer downstream - a contact list, an overlap span - receives it four
-	// times too.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Box(7, Vector3{0.5f, 0.5f, 0.5f}, Vector3{1.5f, 1.5f, 0.5f})};
-	grid.Rebuild(proxies);
+TEST_CASE("a proxy overlapping a query is visited exactly once however their cells line up", "[hashgrid]") {
+	// A proxy spanning four cells.
+	{
+		// Without de-duplication this proxy is reported four times and every
+		// consumer downstream - a contact list, an overlap span - receives it four
+		// times too.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Box(7, Vector3{0.5f, 0.5f, 0.5f}, Vector3{1.5f, 1.5f, 0.5f})};
+		grid.Rebuild(proxies);
 
-	// Four entries: two cells on X, two on Y, one on Z.
-	REQUIRE(GridInternals::EntryCount(grid) == 4);
+		// Four entries: two cells on X, two on Y, one on Z.
+		REQUIRE(GridInternals::EntryCount(grid) == 4);
 
-	const std::vector<uint64_t> found =
-		Visited(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{2.0f, 2.0f, 0.9f}});
-	REQUIRE(CountOf(found, 7) == 1);
-}
+		const std::vector<uint64_t> found =
+			Visited(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{2.0f, 2.0f, 0.9f}});
+		REQUIRE(CountOf(found, 7) == 1);
+	}
+	// A query spanning four cells around a small proxy.
+	{
+		// The mirror of the case above, and the one that fails when de-duplication
+		// is written as "report from the query's first cell" instead of from the
+		// first cell the two ranges share. The proxy sits in the query's *last*
+		// cell, so that spelling reports it zero times rather than twice.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Box(9, Vector3{1.2f, 1.2f, 0.2f}, Vector3{1.8f, 1.8f, 0.8f})};
+		grid.Rebuild(proxies);
 
-TEST_CASE("a query spanning four cells visits a small proxy once", "[hashgrid]") {
-	// The mirror of the case above, and the one that fails when de-duplication
-	// is written as "report from the query's first cell" instead of from the
-	// first cell the two ranges share. The proxy sits in the query's *last*
-	// cell, so that spelling reports it zero times rather than twice.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Box(9, Vector3{1.2f, 1.2f, 0.2f}, Vector3{1.8f, 1.8f, 0.8f})};
-	grid.Rebuild(proxies);
+		REQUIRE(GridInternals::EntryCount(grid) == 1);
 
-	REQUIRE(GridInternals::EntryCount(grid) == 1);
+		const std::vector<uint64_t> found =
+			Visited(grid, AABB{Vector3{0.1f, 0.1f, 0.1f}, Vector3{1.9f, 1.9f, 0.9f}});
+		REQUIRE(found == std::vector<uint64_t>{9});
+	}
+	// A proxy whose first cell is outside the query.
+	{
+		// The third spelling of the same mistake: "report from the proxy's first
+		// cell". This proxy starts at cell zero and the query only reaches cell
+		// one, so that version loses it entirely.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Box(11, Vector3{0.5f, 0.5f, 0.5f}, Vector3{1.5f, 0.5f, 0.5f})};
+		grid.Rebuild(proxies);
 
-	const std::vector<uint64_t> found =
-		Visited(grid, AABB{Vector3{0.1f, 0.1f, 0.1f}, Vector3{1.9f, 1.9f, 0.9f}});
-	REQUIRE(found == std::vector<uint64_t>{9});
-}
+		const std::vector<uint64_t> found =
+			Visited(grid, AABB{Vector3{1.1f, 0.4f, 0.4f}, Vector3{1.9f, 0.6f, 0.6f}});
+		REQUIRE(found == std::vector<uint64_t>{11});
+	}
+	// A proxy far larger than the query volume.
+	{
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Box(3, Vector3{-3.0f, -3.0f, -3.0f}, Vector3{3.0f, 3.0f, 3.0f})};
+		grid.Rebuild(proxies);
 
-TEST_CASE("a proxy whose first cell is outside the query is still visited", "[hashgrid]") {
-	// The third spelling of the same mistake: "report from the proxy's first
-	// cell". This proxy starts at cell zero and the query only reaches cell
-	// one, so that version loses it entirely.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Box(11, Vector3{0.5f, 0.5f, 0.5f}, Vector3{1.5f, 0.5f, 0.5f})};
-	grid.Rebuild(proxies);
+		// Seven cells on each axis, which is under the cap, so it went into cells.
+		REQUIRE(GridInternals::OversizedCount(grid) == 0);
 
-	const std::vector<uint64_t> found =
-		Visited(grid, AABB{Vector3{1.1f, 0.4f, 0.4f}, Vector3{1.9f, 0.6f, 0.6f}});
-	REQUIRE(found == std::vector<uint64_t>{11});
-}
-
-TEST_CASE("a proxy far larger than the query volume is still found", "[hashgrid]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Box(3, Vector3{-3.0f, -3.0f, -3.0f}, Vector3{3.0f, 3.0f, 3.0f})};
-	grid.Rebuild(proxies);
-
-	// Seven cells on each axis, which is under the cap, so it went into cells.
-	REQUIRE(GridInternals::OversizedCount(grid) == 0);
-
-	const std::vector<uint64_t> found =
-		Visited(grid, AABB{Vector3{0.1f, 0.1f, 0.1f}, Vector3{0.2f, 0.2f, 0.2f}});
-	REQUIRE(found == std::vector<uint64_t>{3});
+		const std::vector<uint64_t> found =
+			Visited(grid, AABB{Vector3{0.1f, 0.1f, 0.1f}, Vector3{0.2f, 0.2f, 0.2f}});
+		REQUIRE(found == std::vector<uint64_t>{3});
+	}
 }
 
 TEST_CASE("a large proxy promotes to a coarse level", "[hashgrid]") {
@@ -903,28 +906,31 @@ TEST_CASE("hierarchy overlap agrees with a deterministic exact oracle through re
 	}
 }
 
-TEST_CASE("an empty grid answers every query with nothing", "[hashgrid]") {
-	HashGrid grid{UNIT_CELL};
+TEST_CASE("an empty grid visits nothing and a cell size at or below zero falls back", "[hashgrid]") {
+	// An empty or cleared grid.
+	{
+		HashGrid grid{UNIT_CELL};
 
-	REQUIRE(grid.ProxyCount() == 0);
-	REQUIRE(Visited(grid, AABB{Vector3{-5.0f, -5.0f, -5.0f}, Vector3{5.0f, 5.0f, 5.0f}}).empty());
+		REQUIRE(grid.ProxyCount() == 0);
+		REQUIRE(Visited(grid, AABB{Vector3{-5.0f, -5.0f, -5.0f}, Vector3{5.0f, 5.0f, 5.0f}}).empty());
 
-	const Proxy proxies[] = {Box(1, Vector3{0.1f, 0.1f, 0.1f}, Vector3{0.9f, 0.9f, 0.9f})};
-	grid.Rebuild(proxies);
-	REQUIRE(grid.ProxyCount() == 1);
+		const Proxy proxies[] = {Box(1, Vector3{0.1f, 0.1f, 0.1f}, Vector3{0.9f, 0.9f, 0.9f})};
+		grid.Rebuild(proxies);
+		REQUIRE(grid.ProxyCount() == 1);
 
-	grid.Clear();
-	REQUIRE(Visited(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}}).empty());
-}
-
-TEST_CASE("a cell size at or below zero falls back rather than dividing by it", "[hashgrid]") {
-	// One divided by zero is an infinity, and every cell coordinate after it is
-	// a NaN cast to an integer. The fallback keeps the grid working and makes
-	// the caller's cell-size experiment stop having any effect, which is a
-	// symptom somebody investigates.
-	REQUIRE(HashGrid{0.0f}.CellSize() == HashGrid::DEFAULT_CELL_SIZE);
-	REQUIRE(HashGrid{-4.0f}.CellSize() == HashGrid::DEFAULT_CELL_SIZE);
-	REQUIRE(HashGrid{2.0f}.CellSize() == 2.0f);
+		grid.Clear();
+		REQUIRE(Visited(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{1.0f, 1.0f, 1.0f}}).empty());
+	}
+	// A cell size at or below zero.
+	{
+		// One divided by zero is an infinity, and every cell coordinate after it is
+		// a NaN cast to an integer. The fallback keeps the grid working and makes
+		// the caller's cell-size experiment stop having any effect, which is a
+		// symptom somebody investigates.
+		REQUIRE(HashGrid{0.0f}.CellSize() == HashGrid::DEFAULT_CELL_SIZE);
+		REQUIRE(HashGrid{-4.0f}.CellSize() == HashGrid::DEFAULT_CELL_SIZE);
+		REQUIRE(HashGrid{2.0f}.CellSize() == 2.0f);
+	}
 }
 
 TEST_CASE("a query volume far larger than the index still answers exactly", "[hashgrid]") {

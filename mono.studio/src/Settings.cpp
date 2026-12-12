@@ -1,5 +1,6 @@
 #include "ExternalEditor.hpp"
 
+#include <engine/render/Renderer.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -106,17 +107,6 @@ namespace studio {
 			ImGui::PopID();
 			return changed;
 		}
-
-		// A panel's title as somebody reads it, which is the part before `###`.
-		//
-		// imgui keys a window on the whole label and hides the id half from the
-		// title bar; a settings page that listed the raw string would be the one
-		// place in the editor showing "Preferences###Studio Settings".
-		std::string PanelLabel(const char *title) {
-			const std::string_view whole(title);
-			const size_t marker = whole.find("###");
-			return std::string(marker == std::string_view::npos ? whole : whole.substr(0, marker));
-		}
 	}
 
 	void Editor::DrawGeneralSettings() {
@@ -174,7 +164,7 @@ namespace studio {
 		ImGui::SeparatorText("Frames");
 
 		// Display pacing and configured ceilings are optional. Fresh preferences
-		// bypass both; the per-run --uncapped override locks these controls.
+		// use the ceilings; the per-run --uncapped override locks these controls.
 		// **Asked for from here and applied at the top of the next frame**, which
 		// is the renderer's business and is worth knowing about at the one call
 		// site that clicks it mid-frame. This panel is drawn *after*
@@ -261,7 +251,8 @@ namespace studio {
 		ImGui::TextDisabled("ceilings on it rather than as separate clocks");
 
 		ImGui::SeparatorText("Default Mesh LOD distances");
-		ImGui::Checkbox("Enable LOD culling", &Prefs.EnableLODCulling);
+		// Pushed to the renderer only on an edit, which redraws every view once.
+		bool lodEdited = ImGui::Checkbox("Enable LOD culling", &Prefs.EnableLODCulling);
 		if (ImGui::IsItemHovered()) {
 			ImGui::SetTooltip("Skip mesh LOD clusters outside the viewport.");
 		}
@@ -269,7 +260,7 @@ namespace studio {
 
 		constexpr float LOD_DISTANCE_GAP = 0.001f;
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 1 distance",
 			&Prefs.LOD1Distance,
 			1.0f,
@@ -279,7 +270,7 @@ namespace studio {
 			ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 2 distance",
 			&Prefs.LOD2Distance,
 			1.0f,
@@ -289,7 +280,7 @@ namespace studio {
 			ImGuiSliderFlags_AlwaysClamp
 		);
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
-		ImGui::DragFloat(
+		lodEdited |= ImGui::DragFloat(
 			"LOD 3 distance",
 			&Prefs.LOD3Distance,
 			1.0f,
@@ -298,6 +289,7 @@ namespace studio {
 			"%.1f studs",
 			ImGuiSliderFlags_AlwaysClamp
 		);
+		if (lodEdited) ApplyLodPreferences(Prefs, Renderer);
 
 		ImGui::SeparatorText("Viewport");
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
@@ -412,15 +404,62 @@ namespace studio {
 			ImGui::EndCombo();
 		}
 
-		ImGui::BeginDisabled(Prefs.SourceEditor.Kind == ExternalEditorKind::System);
+		const ExternalEditorKind kind = Prefs.SourceEditor.Kind;
+		ImGui::BeginDisabled(kind == ExternalEditorKind::System);
 		TextField(
 			"Executable",
 			Prefs.SourceEditor.Executable,
-			Prefs.SourceEditor.Kind == ExternalEditorKind::VisualStudioCode ? "code (or an absolute path)"
-			: Prefs.SourceEditor.Kind == ExternalEditorKind::Notepad		? "notepad (or an absolute path)"
-																			: "absolute path or command"
+			kind == ExternalEditorKind::VisualStudioCode ? "code (or an absolute path)"
+			: kind == ExternalEditorKind::Notepad		 ? "notepad (or an absolute path)"
+			: kind == ExternalEditorKind::Zed			 ? "zed, or zeditor on Linux (or an absolute path)"
+			: kind == ExternalEditorKind::SublimeText	 ? "subl (or an absolute path)"
+														 : "absolute path or command"
 		);
 		ImGui::EndDisabled();
+
+		if (kind == ExternalEditorKind::Custom) {
+			TextField("Arguments", Prefs.SourceEditor.Arguments, "{file} {line} {column}");
+		}
+
+		// The command a launch would run, so a template can be checked
+		// without opening a script.
+		const std::vector<std::string> preview = ExternalEditorCommand(
+			Prefs.SourceEditor, ExternalStagingRoot() / "World" / "Script.luau", 12, 5, ExternalStagingRoot()
+		);
+		std::string command;
+		for (const std::string &word : preview) {
+			if (!command.empty()) command.push_back(' ');
+			command += word.find(' ') == std::string::npos ? word : "\"" + word + "\"";
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+		ImGui::TextWrapped(
+			"%s",
+			kind == ExternalEditorKind::System ? "runs: the platform's handler for the file type"
+			: command.empty()				   ? "runs: nothing, set an executable"
+											   : ("runs: " + command).c_str()
+		);
+		ImGui::PopStyleColor();
+
+		ImGui::Checkbox("Open scripts in the external editor", &Prefs.SourceEditor.OpenOnOpen);
+		ImGui::Checkbox("Save external changes into the game", &Prefs.SourceEditor.SaveOnChange);
+
+		TextField("Staging folder", Prefs.SourceEditor.StagingFolder, ExternalStagingRoot().string().c_str());
+		if (ImGui::SmallButton("Clear staged files")) {
+			// Files open in a tab stay; everything else under the root goes.
+			std::error_code failure;
+			size_t removed = 0;
+			for (const auto &world : std::filesystem::directory_iterator(ExternalStagingRoot(), failure)) {
+				std::error_code ignored;
+				for (const auto &entry : std::filesystem::directory_iterator(world.path(), ignored)) {
+					const bool open = std::any_of(Scripts.begin(), Scripts.end(), [&](const OpenScript &tab) {
+						return tab.External.Active() && tab.External.Path == entry.path();
+					});
+					if (!open) removed += std::filesystem::remove_all(entry.path(), ignored) > 0 ? 1 : 0;
+				}
+				std::filesystem::remove(world.path(), ignored);
+			}
+			Say("removed " + std::to_string(removed) + " staged document(s)");
+		}
 	}
 
 	void Editor::DrawThemeColours() {
@@ -485,7 +524,7 @@ namespace studio {
 		const char *panel = panels[static_cast<size_t>(ColourPanel)];
 
 		ImGui::SetNextItemWidth(engine::ui::Scaled(220.0f));
-		if (ImGui::BeginCombo("##panel", PanelLabel(panel).c_str())) {
+		if (ImGui::BeginCombo("##panel", std::string(ShownLabel(panel)).c_str())) {
 			for (size_t index = 0; index < panels.size(); index++) {
 				const bool selected = static_cast<int>(index) == ColourPanel;
 
@@ -495,7 +534,7 @@ namespace studio {
 				// twenty-odd entries one at a time.
 				const bool carries = Prefs.PanelColours.count(panels[index]) != 0;
 				const std::string label =
-					PanelLabel(panels[index]) + (carries ? std::string("  ·") : std::string());
+					std::string(ShownLabel(panels[index])) + (carries ? std::string("  ·") : std::string());
 
 				if (ImGui::Selectable(label.c_str(), selected)) {
 					ColourPanel = static_cast<int>(index);
@@ -559,17 +598,25 @@ namespace studio {
 	}
 
 	void Editor::DrawKeybindSettings() {
-		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) RebindingAction = -1;
+		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) RebindingId.clear();
 		// **The table is the source of truth, not a picture of one.**
 		// `DrawShortcuts` reads exactly these rows, so a key changed here is
 		// changed everywhere - including the labels in the menus, which ask the
 		// same table what to print. A settings page that listed keys some other
 		// code had hard-coded would be a page that lies the first time somebody
 		// edits one of them.
+		//
+		// Panel and plugin widget rows are registered here as well as in
+		// `RunToggleShortcuts`, so they are listed while somebody types in the
+		// filter, a frame on which the shortcuts do not run.
+		for (const EditorCommand &command : ToggleCommands()) {
+			Keybinds::Register(command.Id, command.Name, command.Description, Scope::Global);
+		}
+
 		ImGui::SetNextItemWidth(-1.0f);
 		TextField("##keybind-filter", KeybindFilter, "Search Actions");
-		if (ImGui::IsItemActive()) RebindingAction = -1;
-		ImGui::TextDisabled("Use ESC to set as unbound");
+		if (ImGui::IsItemActive()) RebindingId.clear();
+		ImGui::TextDisabled("Hold the keys for a second or release them to bind; ESC to set as unbound");
 
 		ImGui::Spacing();
 
@@ -593,26 +640,27 @@ namespace studio {
 					continue;
 				}
 
-				const auto index = static_cast<int>(binding.Bound);
-				const bool rebinding = RebindingAction == index;
+				const bool rebinding = RebindingId == binding.Id;
 
-				ImGui::PushID(index);
+				ImGui::PushID(binding.Id.c_str());
 				ImGui::TableNextRow();
 
 				ImGui::TableSetColumnIndex(0);
-				ImGui::TextUnformatted(binding.Name);
+				ImGui::TextUnformatted(binding.Name.c_str());
 
 				// --- the shortcut ---------------------------------------------
 
 				ImGui::TableSetColumnIndex(1);
 
 				if (rebinding) {
-					// **Captured from the next key, not typed into a field.**
+					// **Captured from the keys held, not typed into a field.**
 					// Nobody knows how to spell `Ctrl+Shift+S` in a way a
 					// parser would accept, and asking them to is how a
-					// rebinding UI becomes one nobody uses.
+					// rebinding UI becomes one nobody uses. What is held so far
+					// is shown live, so the combination is seen before it lands.
+					const std::string held = RebindingCapture.Text();
 					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::AccentColour());
-					ImGui::TextUnformatted("press a key…");
+					ImGui::TextUnformatted(held.empty() ? "press keys…" : held.c_str());
 					ImGui::PopStyleColor();
 
 				} else {
@@ -624,8 +672,9 @@ namespace studio {
 					}
 
 					if (ImGui::Selectable(bound ? text.c_str() : "unbound##none", false)) {
-						RebindingAction = index;
+						RebindingId = binding.Id;
 						RebindingStartFrame = ImGui::GetFrameCount();
+						RebindingCapture.Begin(Keybinds::HeldKeys());
 					}
 
 					if (!bound) {
@@ -637,7 +686,7 @@ namespace studio {
 					}
 
 					if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
-						Keybinds::Set(binding.Bound, Chord{});
+						Keybinds::Set(binding.Id, Chord{});
 					}
 				}
 
@@ -668,7 +717,7 @@ namespace studio {
 
 				ImGui::TableSetColumnIndex(3);
 				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-				ImGui::TextUnformatted(binding.Description);
+				ImGui::TextUnformatted(binding.Description.c_str());
 				ImGui::PopStyleColor();
 
 				ImGui::PopID();
@@ -679,7 +728,7 @@ namespace studio {
 
 		if (ImGui::Button("Reset to Defaults")) {
 			Keybinds::Reset();
-			RebindingAction = -1;
+			RebindingId.clear();
 			Say("keybinds are back to their defaults");
 		}
 
@@ -692,35 +741,35 @@ namespace studio {
 	}
 
 	void Editor::FinishKeybindCapture(bool modalAtFrameStart) {
-		if (RebindingAction < 0) return;
+		if (RebindingId.empty()) return;
 		ImGuiWindow *preferences = ImGui::FindWindowByName(PREFERENCES);
 		ImGuiWindow *focused = GImGui->NavWindow;
 		if (preferences == nullptr || !preferences->Active || preferences->Collapsed || focused == nullptr ||
 			modalAtFrameStart || ImGui::GetTopMostPopupModal() != nullptr ||
 			!ImGui::IsWindowChildOf(focused, preferences, true, false)) {
-			RebindingAction = -1;
+			RebindingId.clear();
 			return;
 		}
 		if (RebindingStartFrame == ImGui::GetFrameCount()) return;
-		const ImGuiIO &io = ImGui::GetIO();
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt) {
-			Keybinds::Set(static_cast<Action>(RebindingAction), Chord{});
-			RebindingAction = -1;
+
+		// Held keys settle before they bind, so Shift on the way to Shift+P is
+		// not the binding. See `KeyCapture`.
+		const KeyCapture::Outcome outcome = RebindingCapture.Update(Keybinds::HeldKeys(), ImGui::GetTime());
+		if (outcome == KeyCapture::Outcome::Waiting) return;
+
+		const std::string id = RebindingId;
+		RebindingId.clear();
+		if (outcome == KeyCapture::Outcome::Cleared) {
+			Keybinds::Set(id, Chord{});
 			return;
 		}
-		const Chord pressed = Keybinds::Pressed();
-		if (!pressed.IsBound()) return;
-		const Action action = static_cast<Action>(RebindingAction);
-		const Action holder = Keybinds::Holder(pressed, action);
-		std::string name;
-		std::string previous;
-		for (const Keybind &binding : Keybinds::All()) {
-			if (binding.Bound == action) name = binding.Name;
-			if (binding.Bound == holder) previous = binding.Name;
-		}
-		Keybinds::Set(action, pressed);
-		RebindingAction = -1;
-		std::string said = name + " is now " + pressed.Text();
+
+		const Chord chord = RebindingCapture.Gathered();
+		const Keybind *holder = Keybinds::Holder(chord, id);
+		const std::string previous = holder != nullptr ? holder->Name : std::string();
+		Keybinds::Set(id, chord);
+		const Keybind *row = Keybinds::Find(id);
+		std::string said = (row != nullptr ? row->Name : id) + " is now " + chord.Text();
 		if (!previous.empty()) said += " - taken from " + previous;
 		Say(said);
 	}
@@ -1005,7 +1054,7 @@ namespace studio {
 		if (!ShowCdn) {
 			return;
 		}
-		if (!ImGui::Begin("CDN", &ShowCdn)) {
+		if (!BeginPanel("CDN", &ShowCdn)) {
 			ImGui::End();
 			return;
 		}
@@ -1044,21 +1093,16 @@ namespace studio {
 			ImGui::SetTooltip(
 				"Simulation and input never wait for the display. A frame is drawn at the\n"
 				"monitor's rate only when the swapchain has a free image; otherwise the loop\n"
-				"carries on and polls again. Overrides the presentation rates."
+				"carries on and polls again. The presentation rates still lower it."
 			);
 		}
 
 		if (DecoupledDisplay) {
-			// Render is frames presented, decoupled is loop iterations (input
-			// and simulation run once per loop), sim is world ticks summed
-			// across every running world.
+			// Render is frames presented and decoupled is loop iterations
+			// (input and simulation run once per loop). The focused world's
+			// tick rate is on the status bar.
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-			ImGui::Text(
-				"render %.0f fps | decoupled %.0f fps | sim %.0f Hz",
-				Rates.PresentHz,
-				Rates.LoopHz,
-				Rates.SimulationHz
-			);
+			ImGui::Text("render %.0f fps | decoupled %.0f fps", Rates.PresentHz, Rates.LoopHz);
 			ImGui::PopStyleColor();
 		}
 
@@ -1253,7 +1297,9 @@ namespace studio {
 		// they expected several, is a surprise worth spending a line on.
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 		if (chosen == 0) {
-			ImGui::TextUnformatted("nothing ticked - a new game opens one empty world called Start");
+			ImGui::TextUnformatted(
+				"nothing ticked - a new game opens one world called Start, with a baseplate"
+			);
 		} else {
 			ImGui::Text("%zu world(s) - the first is the one selected on open", chosen);
 		}
@@ -1262,7 +1308,7 @@ namespace studio {
 
 	void Editor::DrawSettings() {
 		if (!ShowSettings) {
-			RebindingAction = -1;
+			RebindingId.clear();
 			return;
 		}
 
@@ -1272,8 +1318,8 @@ namespace studio {
 			FocusSettings = false;
 			ImGui::SetNextWindowFocus();
 		}
-		if (!ImGui::Begin(PREFERENCES, &ShowSettings)) {
-			RebindingAction = -1;
+		if (!BeginPanel(PREFERENCES, &ShowSettings)) {
+			RebindingId.clear();
 			ImGui::End();
 			return;
 		}
@@ -1297,7 +1343,7 @@ namespace studio {
 			page("Discord Presence", &Editor::DrawDiscordSettings);
 			if (!page("Keybinds", &Editor::DrawKeybindSettings)) {
 				// Hidden captures must not bind the next key typed on another page.
-				RebindingAction = -1;
+				RebindingId.clear();
 			}
 			ImGui::EndTabBar();
 		}

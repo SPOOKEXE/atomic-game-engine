@@ -1,9 +1,10 @@
-// Property descriptors for particles, surfaces, portals, decals, tag filters,
+// Property descriptors for particles, surfaces, decals, tag filters,
 // attachments, collision shape, lights, humanoid health and triangle counts.
 
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/characters/Fidelity.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -73,110 +74,6 @@ namespace engine::scene::part_detail {
 			}
 
 			surface->Effect = static_cast<SurfaceEffect>(ordinal);
-			return true;
-		};
-
-		return property;
-	}
-
-	// Destination: the part on the far side of a portal.
-	//
-	// **A reference, because both ends are in one world.** Rule 3 forbids a
-	// handle that crosses a world boundary and this never does - a portal
-	// pairs two parts of one store, which is the case `PropertyType::Reference`
-	// exists for. `CurrentCameraProperty` in `Services.cpp` is the same shape.
-	//
-	// **Refused for anything that is not a part in space**, because that is
-	// the whole of what the aim needs: a `Transform` to build the far face
-	// frame from, and `Bounds` to find where that face is. Pointing a portal
-	// at a `Folder` would be a portal that silently stayed a mirror, and a
-	// mistake refused where it was made beats one discovered by looking at
-	// the wall.
-	//
-	// **Clearing is allowed** - `portal.Destination = nil` turns it back
-	// into a mirror, which is also what a deleted destination does.
-	PropertyDescriptor DestinationProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("Destination");
-		property.Type = PropertyType::Reference;
-		property.Size = sizeof(ecs::Entity);
-		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Portal>()});
-		property.Writes = property.Reads;
-		property.PrepareStoredReference =
-			[](ecs::Store &store, ecs::Entity instance, ecs::Entity target) -> ecs::Entity * {
-			if (target != ecs::NULL_ENTITY && (!store.Has<Transform>(target) || !store.Has<Bounds>(target)))
-				return nullptr;
-			Portal *portal = store.GetMutable<Portal>(instance);
-			return portal == nullptr ? nullptr : &portal->Destination;
-		};
-
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Portal *portal = store.Get<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			*static_cast<ecs::Entity *>(out) = portal->Destination;
-			return true;
-		};
-		property.GetStoredReference = property.Get;
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Portal *portal = store.GetMutable<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-
-			const auto destination = *static_cast<const ecs::Entity *>(value);
-			if (destination != ecs::NULL_ENTITY &&
-				(store.Get<Transform>(destination) == nullptr || store.Get<Bounds>(destination) == nullptr)) {
-				return false;
-			}
-
-			portal->Destination = destination;
-			return true;
-		};
-
-		return property;
-	}
-
-	// DestinationWorld: whose contents the pane shows.
-	//
-	// **A `PropertyType::Name` and not a `String`**, for the reason
-	// `TagFilterProperty` records the hard way: `String` marshals a
-	// `std::string` and this getter moves a `core::Name`, and declaring the
-	// wrong one type-checks and fails at the first script that assigns to it.
-	//
-	// Unvalidated on purpose, unlike `Destination` above. A world is looked
-	// up by name at draw time by whoever is drawing, and the destination
-	// world may legitimately not exist yet - a script naming one that a
-	// later `AddWorld` creates is ordinary, and refusing the assignment here
-	// would make authoring order significant for no gain. A name matching
-	// nothing shows this world, which is visible.
-	PropertyDescriptor DestinationWorldProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("DestinationWorld");
-		property.Type = PropertyType::Name;
-		property.Size = sizeof(core::Name);
-		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Portal>()});
-		property.Writes = property.Reads;
-
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Portal *portal = store.Get<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			*static_cast<core::Name *>(out) = portal->DestinationWorld;
-			return true;
-		};
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Portal *portal = store.GetMutable<Portal>(instance);
-			if (portal == nullptr) {
-				return false;
-			}
-			portal->DestinationWorld = *static_cast<const core::Name *>(value);
 			return true;
 		};
 
@@ -409,7 +306,7 @@ namespace engine::scene::part_detail {
 					continue;
 				}
 
-				const uint32_t bit = TagsOf(store).Register(core::Name(entry));
+				const uint32_t bit = RegisterTag(store, core::Name(entry), mask);
 				if (bit == 0) {
 					// The table is full. Refused rather than left partly
 					// applied: a filter that silently became "everything" is
@@ -599,6 +496,102 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	namespace {
+		// A part shape's built-in mesh and collider. Block draws the default
+		// cube (an invalid mesh name). Wedges collide as their box: a hull
+		// needs baked geometry a built-in mesh does not carry.
+		struct PartTypeRow {
+			std::string_view Name;
+			std::string_view Mesh;
+			ShapeKind Collider;
+		};
+		constexpr std::array<PartTypeRow, 5> PART_TYPE_ROWS{{
+			{"Ball", "engine.Sphere", ShapeKind::Sphere},
+			{"Block", "", ShapeKind::Box},
+			{"Cylinder", "engine.Cylinder", ShapeKind::Cylinder},
+			{"Wedge", "engine.Wedge", ShapeKind::Box},
+			{"CornerWedge", "engine.CornerWedge", ShapeKind::Box},
+		}};
+	}
+
+	// `Part.Shape`: Roblox's `PartType`, read from the drawn mesh and written
+	// as the mesh plus the matching collider. Any mesh that is not one of the
+	// four built-ins reads as Block. The box is left as it is (`Visual::Fitted`
+	// is set to the new mesh), as Roblox leaves `Size` alone.
+	PropertyDescriptor PartShapeProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Shape");
+		property.Type = PropertyType::Enum;
+		property.EnumName = PartTypeEnum();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads =
+			&ecs::ComponentSet::Intern({ecs::Components::Of<Visual>(), ecs::Components::Of<Collider>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Visual *visual = store.Get<Visual>(instance);
+			if (visual == nullptr) return false;
+			std::string_view shape = "Block";
+			for (const PartTypeRow &row : PART_TYPE_ROWS)
+				if (!row.Mesh.empty() && visual->Mesh == core::Name(row.Mesh)) shape = row.Name;
+			*static_cast<core::Name *>(out) = core::Name(shape);
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			for (const PartTypeRow &row : PART_TYPE_ROWS) {
+				if (wanted != core::Name(row.Name)) continue;
+				Visual *visual = store.GetMutable<Visual>(instance);
+				if (visual == nullptr) return false;
+				visual->Mesh = row.Mesh.empty() ? core::Name{} : core::Name(row.Mesh);
+				visual->Fitted = visual->Mesh;
+				if (Collider *collider = store.GetMutable<Collider>(instance)) collider->Shape = row.Collider;
+				return true;
+			}
+			return false;
+		};
+
+		return property;
+	}
+
+	// `BasePart.Material`: Roblox's material name, stored as the part's
+	// surface row (`Surface::Material`). A surface naming nothing, or a name
+	// outside the enum, reads as Plastic.
+	PropertyDescriptor MaterialProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Material");
+		property.Type = PropertyType::Enum;
+		property.EnumName = MaterialEnum();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Surface>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Surface *surface = store.Get<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			const bool known = surface->Material.IsValid() &&
+							   ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal);
+			*static_cast<core::Name *>(out) = known ? surface->Material : core::Name(ROBLOX_MATERIALS[0]);
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			size_t ordinal = 0;
+			if (!ecs::EnumTable::OrdinalOf(MaterialEnum(), wanted, ordinal)) return false;
+			Surface *surface = store.GetMutable<Surface>(instance);
+			if (surface == nullptr) return false;
+			surface->Material = wanted;
+			return true;
+		};
+
+		return property;
+	}
+
 	// `BasePart.CollisionGeometry`: which baked shape the collider names.
 	//
 	// **A name, and the same name a `Visual::Mesh` is.** Whoever loads
@@ -719,6 +712,147 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// A read-only `Vector3` the step commits on the humanoid: `GroundNormal`,
+	// `ExternalVelocity`. Written by the step and by impulses, never by a
+	// script property write.
+	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field) {
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = PropertyType::Vector3;
+		property.Size = sizeof(core::Vector3);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		if (field == &Humanoid::GroundNormal) {
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Humanoid *humanoid = store.Get<Humanoid>(instance);
+				if (humanoid == nullptr) return false;
+				*static_cast<core::Vector3 *>(out) = humanoid->GroundNormal;
+				return true;
+			};
+		} else {
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Humanoid *humanoid = store.Get<Humanoid>(instance);
+				if (humanoid == nullptr) return false;
+				*static_cast<core::Vector3 *>(out) = humanoid->ExternalVelocity;
+				return true;
+			};
+		}
+		return property;
+	}
+
+	// `Humanoid.MoveDirection`: the direction the last step walked.
+	//
+	// Read-only, which is Roblox's: it is what the step committed, and a write
+	// would be overwritten by the next one. A script steers with
+	// `Humanoid:Move` or a `CharacterService` lease.
+	PropertyDescriptor MoveDirectionProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("MoveDirection");
+		property.Type = PropertyType::Vector3;
+		property.Size = sizeof(core::Vector3);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Humanoid *humanoid = store.Get<Humanoid>(instance);
+			if (humanoid == nullptr) {
+				return false;
+			}
+			*static_cast<core::Vector3 *>(out) = humanoid->MoveDirection;
+			return true;
+		};
+		return property;
+	}
+
+	// `Humanoid.Jump`: whether a jump is latched for the next step.
+	//
+	// On the local player's active character in a world with a `LocalPlayer`
+	// (a client), it is the client's own jump request: `true` holds and latches
+	// one in `LocalMoveIntent`, `false` releases the hold, and the host sends or
+	// applies it. A replica accepts that write and refuses any other.
+	//
+	// Anywhere else, writing `true` latches one through the script lease
+	// `Humanoid:Move` uses, taken implicitly when no other driver holds the
+	// humanoid, and keeps the move already asked for. Writing `false` drops a
+	// latched jump under that lease. A write while another driver holds it
+	// changes nothing, which is not an error: the driver decides. Structural,
+	// because the first write adds the intent row.
+	PropertyDescriptor JumpProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Jump");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterIntent>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) {
+				return false;
+			}
+			if (instance == LocalActiveHumanoid(store)) {
+				const auto *local = store.Resource<LocalMoveIntent>();
+				*static_cast<bool *>(out) = local != nullptr && (local->JumpHeld || local->JumpPending);
+				return true;
+			}
+			*static_cast<bool *>(out) = CommandOf(store, instance).Jump;
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			if (!store.Has<Humanoid>(instance)) {
+				return false;
+			}
+			const bool jump = *static_cast<const bool *>(value);
+			if (instance == LocalActiveHumanoid(store)) {
+				return SetLocalJump(store, jump);
+			}
+			if (store.AdoptOnly()) {
+				return false;
+			}
+			const uint32_t lease = ImplicitScriptDriver(store, instance);
+			if (lease == 0) {
+				return true;
+			}
+			CharacterIntent *intent = store.GetMutable<CharacterIntent>(instance);
+			if (jump) {
+				return WriteIntent(
+					store, instance, lease, intent->MoveDirection, true, intent->FacingDirection
+				);
+			}
+			intent->Jump = false;
+			return true;
+		};
+		return property;
+	}
+
+	// `Humanoid.SimulationTier`: the tier `character.tier` gave the character
+	// ("Full", "Reduced", "Coarse" or "Dormant"). Read-only; a humanoid with no
+	// tier row (a replica, or one not yet ticked) reads "Full".
+	PropertyDescriptor SimulationTierProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("SimulationTier");
+		property.Type = PropertyType::Name;
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Writable = false;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CharacterFidelity>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			const CharacterFidelity *fidelity = store.Get<CharacterFidelity>(instance);
+			*static_cast<core::Name *>(out) =
+				core::Name(DescribeTier(fidelity != nullptr ? fidelity->Tier : SimulationTier::Full));
+			return true;
+		};
+		return property;
+	}
+
 	// How much life is left, clamped into the range the humanoid allows.
 	//
 	// **Written rather than a `ClampedProperty`, because the ceiling is
@@ -760,7 +894,8 @@ namespace engine::scene::part_detail {
 			// argument: a health bar driven off a falling number overshoots
 			// at the bottom, and refusing the write would leave a character
 			// alive on the frame the game meant to kill them.
-			humanoid->Health = std::clamp(*static_cast<const float *>(value), 0.0f, humanoid->MaxHealth);
+			humanoid->Health = *static_cast<const float *>(value);
+			ClampHealth(*humanoid);
 			return true;
 		};
 
@@ -805,8 +940,8 @@ namespace engine::scene::part_detail {
 			// which follows from the clamp below rather than being a second
 			// rule: `MaxHealth = 0` is how Roblox spells "cannot be alive",
 			// and `IsDead` reads the health it produces.
-			humanoid->MaxHealth = std::max(*static_cast<const float *>(value), 0.0f);
-			humanoid->Health = std::min(humanoid->Health, humanoid->MaxHealth);
+			humanoid->MaxHealth = *static_cast<const float *>(value);
+			ClampHealth(*humanoid);
 			return true;
 		};
 

@@ -335,8 +335,15 @@ namespace engine::physics {
 		// answer here: a ball on a floor touches at one place and is supposed
 		// to be free to roll.
 		if (facing.Count == 1 || facingBack.Count == 1) {
-			const core::Vector3 position =
-				facingBack.Count == 1 ? facingBack.Points[0] : SupportPoint(second, -normal);
+			// A faceless second (a mesh triangle) ties its corners along the
+			// normal, so its support point is whichever corner comes first, often
+			// metres from the overlap. The first's deepest point carried back
+			// onto the second's surface is the contact instead.
+			const bool facelessSecond =
+				facing.Count > 1 && second.Shape == scene::ShapeKind::Hull && !second.Hull->Solid();
+			const core::Vector3 position = facelessSecond ? SupportPoint(first, normal) - normal * depth
+										   : facingBack.Count == 1 ? facingBack.Points[0]
+																   : SupportPoint(second, -normal);
 			return SinglePoint(normal, position, depth, ContactFeature(facing.Id, facingBack.Id, 0));
 		}
 

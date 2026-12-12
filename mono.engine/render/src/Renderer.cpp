@@ -4,6 +4,7 @@
 #include "RendererState.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -11,8 +12,10 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -26,7 +29,6 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/pipeline/PipelineObserver.hpp>
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -84,7 +86,14 @@ namespace engine::render {
 				   format == graph::ResourceFormat::BC5 || format == graph::ResourceFormat::BC7_SRGB;
 		}
 
-		DeviceCaps ProbeCapabilities(SDL_GPUDevice *device, const ShaderBinary &binary, bool hasTimestamps) {
+		// @param sceneDepth The renderer's chosen depth format, which the graph's
+		// `D24S8` allocates in. See `DeviceFormat`.
+		DeviceCaps ProbeCapabilities(
+			SDL_GPUDevice *device,
+			const ShaderBinary &binary,
+			bool hasTimestamps,
+			SDL_GPUTextureFormat sceneDepth
+		) {
 			DeviceCaps caps;
 			if (device == nullptr) {
 				return caps;
@@ -107,7 +116,10 @@ namespace engine::render {
 														  SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ |
 														  SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 			caps.HasStorageTextures = SDL_GPUTextureSupportsFormat(
-				device, DeviceFormat(graph::ResourceFormat::R32F), SDL_GPU_TEXTURETYPE_2D, storageUsage
+				device,
+				DeviceFormat(graph::ResourceFormat::R32F, sceneDepth),
+				SDL_GPU_TEXTURETYPE_2D,
+				storageUsage
 			);
 
 			for (uint8_t value = static_cast<uint8_t>(graph::ResourceFormat::R8);
@@ -121,7 +133,7 @@ namespace engine::render {
 					usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 				}
 				if (SDL_GPUTextureSupportsFormat(
-						device, DeviceFormat(format), SDL_GPU_TEXTURETYPE_2D, usage
+						device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, usage
 					)) {
 					caps.Formats.push_back(format);
 				}
@@ -168,36 +180,24 @@ namespace engine::render {
 					GpuTimings[marks.Name.Id()] += microseconds;
 				}
 
-				// **Every slot, not just the published one, and that is the
-				// whole accuracy argument.** `GpuTimings` is a snapshot for a
-				// panel, so showing the newest and dropping a straggler is
-				// right for it. A flamegraph is a *total* over a run, so a
-				// dropped straggler is GPU time that happened and that the
-				// graph will never account for - and a slot reported twice is
-				// time that did not happen. This loop runs once per submitted
-				// slot and each slot's marks are cleared below, so every
-				// measurement reaches the graph exactly once.
+				// **Every slot, not just the published one.** `GpuTimings` is a
+				// snapshot for a panel, so dropping a straggler is right for
+				// it. The GPU frame graph is a total over a run, so every slot
+				// reaches it exactly once: this loop runs once per submitted
+				// slot and each slot's marks are cleared below.
 				//
-				// **The frame it lands in is not the frame it happened in.** A
-				// query pool resolves a few frames late, so this is a duration
-				// in a tree rather than a position on a timeline - which is
-				// exactly what `FrameGraph::Report` documents a reported span to
-				// be, and why the GPU has a category of its own instead of
-				// inflating `Render`.
-				//
-				// **`gpu ssao` and not `ssao`.** `GraphRunner` already opens a
-				// CPU scope named after the node, so an undecorated name would
-				// put two spans with one label in every frame and the per-span
-				// table would sum them - the exact CPU-versus-GPU confusion this
-				// category exists to end, arriving through the label instead of
-				// through the colour. `GpuSpanName` owns the decorated text, so
-				// the span may borrow it and the overlay may read it after the
-				// frame has ended.
-				core::FrameGraph::Report(
+				// **Its own graph, not the CPU one.** A query pool resolves a
+				// few frames late and device time overlaps the CPU's, so a GPU
+				// range in the CPU tree read as render cost it was not.
+				// `GpuSpanName` owns the decorated text (`gpu ssao`).
+				core::GpuFrameGraph::Report(
 					GpuSpanName(marks.Name),
-					core::ProfileCategory::Gpu,
-					static_cast<float>(microseconds / 1000.0)
+					static_cast<float>(microseconds / 1000.0),
+					static_cast<float>(times[marks.Opened] / 1.0e6)
 				);
+			}
+			if (!PendingMarks[slot].empty()) {
+				core::GpuFrameGraph::EndDeviceFrame();
 			}
 			for (const CaptureTimingMarks &marks : PendingCaptureTimings[slot]) {
 				auto found = CaptureTimings.find(marks.Id);
@@ -342,7 +342,7 @@ namespace engine::render {
 		destination.transfer_buffer = Preview.Transfer;
 		destination.pixels_per_row = width;
 		destination.rows_per_layer = height;
-		SDL_DownloadFromGPUTexture(copy, &region, &destination);
+		gpu::DownloadTexture(copy, &region, &destination, bytes, "resource preview readback");
 		SDL_EndGPUCopyPass(copy);
 
 		Preview.Source = source;
@@ -371,7 +371,7 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
-		PortalPasses += view.PortalPasses;
+		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
 		InstanceChunks += view.InstanceChunks;
@@ -529,6 +529,10 @@ namespace engine::render {
 
 	GpuMemoryStatistics Renderer::MemoryStatistics() const {
 		return State != nullptr ? gpu::MemoryStatistics(State->Device) : GpuMemoryStatistics{};
+	}
+
+	std::vector<GpuMemoryTag> Renderer::MemoryByTag() const {
+		return State != nullptr ? gpu::MemoryByTag(State->Device) : std::vector<GpuMemoryTag>{};
 	}
 
 	std::vector<AssetResidencyStatistics> Renderer::AssetResidencies() const {
@@ -796,6 +800,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 
 		if (window != nullptr && !SDL_ClaimWindowForGPUDevice(State->Device, window)) {
 			ENGINE_ERROR("SDL_ClaimWindowForGPUDevice: {}", SDL_GetError());
@@ -833,7 +838,28 @@ namespace engine::render {
 		const char *driver = SDL_GetGPUDeviceDriver(State->Device);
 		State->Backend = driver ? driver : "unknown";
 		const bool hasTimestamps = State->Timestamps.Probe(State->Device);
-		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps);
+		if (hasTimestamps) {
+			(void)State->SurfaceVisibility.Probe(State->Timestamps);
+		}
+		// **Before the capability probe and the pipelines, because both name
+		// the format too.** A pipeline built against one depth format and bound
+		// beside a texture in another is a validation error at bind time, and
+		// the probe answers for the graph's scene depth in this format. See
+		// `Impl::DepthFormat`.
+		//
+		// **Both usages, because one format serves both kinds of depth
+		// texture.** The viewport's buffer is only ever a target, but the
+		// shadow map is sampled as well, and a second format for the shadow map
+		// would be a second thing that has to agree with the shadow pipeline.
+		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
+			return SDL_GPUTextureSupportsFormat(
+				State->Device,
+				format,
+				SDL_GPU_TEXTURETYPE_2D,
+				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
+			);
+		});
+		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
 			const char *mode = std::getenv("MONO_GPU_QUEUES");
@@ -851,39 +877,6 @@ namespace engine::render {
 			installed.Live = true;
 		}
 
-		// **Before the pipelines, because they name the format too.** A pipeline
-		// built against one depth format and bound beside a texture in another
-		// is a validation error at bind time. See `Impl::DepthFormat`.
-		{
-			// **Both usages, because one format serves both kinds of depth
-			// texture.** The viewport's buffer is only ever a target, but the
-			// shadow map is sampled as well - and a second format for the shadow
-			// map would be a second thing that has to agree with the shadow
-			// pipeline. Asking for the intersection once is cheaper than keeping
-			// two in step.
-			const auto supports = [&](SDL_GPUTextureFormat format) {
-				return SDL_GPUTextureSupportsFormat(
-					State->Device,
-					format,
-					SDL_GPU_TEXTURETYPE_2D,
-					SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
-				);
-			};
-
-			// Most precision first. The shadow pass compares depths across a
-			// whole scene, so the extra bits are worth asking for - and
-			// D16_UNORM is the fallback rather than the preference because a
-			// sixteen-bit shadow map stair-steps on a large world.
-			if (supports(SDL_GPU_TEXTUREFORMAT_D32_FLOAT)) {
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-			} else if (supports(SDL_GPU_TEXTUREFORMAT_D24_UNORM)) {
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
-			} else {
-				// Guaranteed by SDL, so there is no third case to handle.
-				State->DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-			}
-		}
-
 		SDL_GPUSamplerCreateInfo sampler{};
 		// Nearest, because the overlay is pixel art at exactly one texel per
 		// pixel. Linear would blur the 3x5 font into illegibility.
@@ -893,6 +886,8 @@ namespace engine::render {
 		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		State->OverlaySampler = SDL_CreateGPUSampler(State->Device, &sampler);
+		const auto weatherSampler = WeatherSamplerInfo();
+		State->WeatherSampler = SDL_CreateGPUSampler(State->Device, &weatherSampler);
 
 		bool pipelinesReady = false;
 		try {
@@ -964,6 +959,10 @@ namespace engine::render {
 			State->ComputeRegistry->Shutdown();
 			State->ComputeRegistry.reset();
 		}
+		if (State->MeshDeform) {
+			State->MeshDeform->Shutdown();
+			State->MeshDeform.reset();
+		}
 		State->VisibilityWorking.Invalidate();
 		State->VisibilityCompleted = {};
 		HookBind->Shutdown();
@@ -993,7 +992,7 @@ namespace engine::render {
 		// Everything below is still referenced by frames that may not have
 		// finished. Waiting once here is simpler and no slower than tracking
 		// per-resource fences for a shutdown path.
-		const bool idle = SDL_WaitForGPUIdle(device);
+		const bool idle = gpu::WaitForIdle(device, "renderer shutdown");
 		if (idle) {
 			for (auto &slot : State->SceneSlots) {
 				if (!slot.SpatialDepth) continue;
@@ -1011,12 +1010,6 @@ namespace engine::render {
 
 		State->GpuQueues.Shutdown();
 		State->ImageGraphs.Shutdown(device, State->Textures);
-		if (State->PortalTreeJob.Fence) {
-			SDL_ReleaseGPUFence(device, State->PortalTreeJob.Fence);
-			State->PortalTreeJob.Fence = nullptr;
-		}
-		State->PortalTreeJob.Submitted = false;
-		CancelPortalCaptureTreeComposition(*this, State->PortalTreeJob.Token);
 
 		for (Impl::PendingSceneSubmission &submission : State->GraphResources.PendingSceneSubmissions) {
 			if (submission.Fence != nullptr) {
@@ -1044,15 +1037,13 @@ namespace engine::render {
 				);
 #endif
 		}
-		for (auto &image : State->ImportedPortalShadows) {
-			State->ReleasePortalShadow(image);
-		}
 		State->ReleaseResidentImageCache();
 		gpu::ReleaseTransferBuffer(device, State->PortalImportStaging);
 		State->PortalImportStaging = nullptr;
 		State->PortalImportStagingBytes = 0;
 		State->PortalImportUsage.StagingBytes = 0;
 		State->ReportPortalImportUsage();
+		State->SurfaceVisibility.Shutdown();
 		State->Timestamps.Shutdown();
 		if (State->Preview.Fence != nullptr) {
 			SDL_ReleaseGPUFence(device, State->Preview.Fence);
@@ -1158,6 +1149,8 @@ namespace engine::render {
 			  State->SkyPipeline,
 			  State->WeatherFallbackPipeline,
 			  State->VolumePipeline,
+			  State->WormholePipeline,
+			  State->WormholeAmbientPipeline,
 			  State->BloomPipeline,
 			  State->DepthOfFieldPipeline,
 			  State->GodRaysPipeline,
@@ -1205,11 +1198,14 @@ namespace engine::render {
 		if (State->ShadowPipeline) {
 			SDL_ReleaseGPUGraphicsPipeline(device, State->ShadowPipeline);
 		}
-		if (State->PackedShadowPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->PackedShadowPipeline);
+		if (State->RainCasterPipeline) {
+			SDL_ReleaseGPUGraphicsPipeline(device, State->RainCasterPipeline);
 		}
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
+		}
+		if (State->LocalShadowAtlas) {
+			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
 		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);
@@ -1230,20 +1226,6 @@ namespace engine::render {
 				}
 			}
 
-			for (Impl::PortalLevel &level : bank.Portals) {
-				for (Impl::PortalTarget &target : level.Targets) {
-					if (target.Colour) {
-						gpu::ReleaseTexture(device, target.Colour);
-					}
-					if (target.Display) {
-						gpu::ReleaseTexture(device, target.Display);
-					}
-					if (target.Depth) {
-						gpu::ReleaseTexture(device, target.Depth);
-					}
-				}
-			}
-
 			for (Impl::MirrorLevel &level : bank.Mirrors) {
 				for (Impl::MirrorTarget &target : level.Targets) {
 					if (target.Colour) {
@@ -1254,17 +1236,38 @@ namespace engine::render {
 					}
 				}
 			}
-
-			for (Impl::SeamLightTarget &target : bank.SeamLights) {
-				if (target.Colour && !target.Borrowed) {
-					gpu::ReleaseTexture(device, target.Colour);
+			for (const Impl::SpareMirror &spare : bank.SpareMirrors) {
+				gpu::ReleaseTexture(device, spare.Colour);
+				gpu::ReleaseTexture(device, spare.Depth);
+			}
+			for (const Impl::SpareSurface &spare : bank.SpareSurfaces) {
+				gpu::ReleaseTexture(device, spare.Texture[0]);
+				gpu::ReleaseTexture(device, spare.Texture[1]);
+				gpu::ReleaseTexture(device, spare.Depth);
+			}
+			for (SDL_GPUTexture *page : bank.RootPages) {
+				if (page) {
+					gpu::ReleaseTexture(device, page);
 				}
-				if (target.Depth) {
-					gpu::ReleaseTexture(device, target.Depth);
-				}
+			}
+			if (bank.AtlasDepth) {
+				gpu::ReleaseTexture(device, bank.AtlasDepth);
 			}
 		}
 		State->SurfaceBanks.clear();
+		if (State->CaptureClearPipeline) {
+			SDL_ReleaseGPUGraphicsPipeline(device, State->CaptureClearPipeline);
+			State->CaptureClearPipeline = nullptr;
+		}
+		// Its destructor releases the cubes, lens tables and sampler, so it goes
+		// while the device is still alive.
+		State->WormholeCache.reset();
+		// Rain maps, wetness states, reflections and highlights, the same way and for the same reason.
+		State->Rain.reset();
+		State->Reflections.reset();
+		State->Highlights.reset();
+		State->HighlightMaskPipelines = {};
+		State->PackedHighlightMaskPipelines = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}
@@ -1379,6 +1382,9 @@ namespace engine::render {
 		if (State->OverlaySampler) {
 			SDL_ReleaseGPUSampler(device, State->OverlaySampler);
 		}
+		if (State->WeatherSampler) {
+			SDL_ReleaseGPUSampler(device, State->WeatherSampler);
+		}
 
 		if (State->Window) {
 			SDL_ReleaseWindowFromGPUDevice(device, State->Window);
@@ -1415,7 +1421,7 @@ namespace engine::render {
 			slot.ForwardPipeline = {};
 			slot.Activity = {};
 		}
-		SDL_WaitForGPUIdle(State->Device);
+		gpu::WaitForIdle(State->Device, "forget world");
 		State->ForgetWeatherWorld(world);
 		for (auto &tree : State->ImportedPortalTrees)
 			if (!tree.Nodes.empty() && tree.Nodes.front().Binding.World == world &&
@@ -1435,11 +1441,6 @@ namespace engine::render {
 #endif
 			}
 		}
-		for (auto &image : State->ImportedPortalShadows) {
-			if (image.Binding.World == world && image.Binding.WorldName == name) {
-				State->ReleasePortalShadow(image);
-			}
-		}
 		// World-scoped graph resources use the world id as their owner. Retire
 		// them at the same idle boundary as resident instance and particle rows;
 		// otherwise each discarded world leaves its history images on the device.
@@ -1450,6 +1451,7 @@ namespace engine::render {
 			});
 			std::erase_if(State->GraphResources.Targets, [this, world](const auto &target) {
 				if (target.Scope != graph::NodeScope::World || target.Owner != world) return false;
+				State->ForgetEnvironmentTexture(target.Texture);
 				if (target.Texture != nullptr) gpu::ReleaseTexture(State->Device, target.Texture);
 				return true;
 			});
@@ -1492,7 +1494,6 @@ namespace engine::render {
 				  &pool.EmitterRuntime,
 				  &pool.ParamUpdateBuffer,
 				  &pool.CurveUpdateBuffer,
-				  &pool.Seams,
 				  &pool.Timeline}) {
 				if (*buffer != nullptr) {
 					gpu::ReleaseBuffer(State->Device, *buffer);
@@ -1505,7 +1506,6 @@ namespace engine::render {
 				  &pool.EmitWorkStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
-				  &pool.SeamStaging,
 				  &pool.EmitterRuntimeStaging}) {
 				if (*staging != nullptr) {
 					gpu::ReleaseTransferBuffer(State->Device, *staging);

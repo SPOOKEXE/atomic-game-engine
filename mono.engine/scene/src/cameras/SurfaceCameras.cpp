@@ -1,4 +1,4 @@
-// Surface camera aiming: placing mirror and portal cameras against their panes,
+// Surface camera aiming: placing mirror cameras against their panes,
 // fitting their lenses, gathering panes and slots, and drawing face markers.
 
 #include "cameras/SurfaceCamerasInternal.hpp"
@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -16,11 +17,11 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/portals/PortalTransform.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <limits>
 #include <span>
 #include <vector>
 
@@ -35,12 +36,9 @@ namespace engine::scene {
 		using surface_camera_detail::EDGE_ON_MARGIN;
 		using surface_camera_detail::Face;
 		using surface_camera_detail::FaceAxes;
-		using surface_camera_detail::FaceFrame;
 		using surface_camera_detail::FaceOf;
-		using surface_camera_detail::LinkedPortalOf;
 		using surface_camera_detail::PI;
 		using surface_camera_detail::ReachOf;
-		using surface_camera_detail::ScaleBetween;
 		using surface_camera_detail::UpFor;
 	}
 
@@ -87,8 +85,7 @@ namespace engine::scene {
 
 			// The frustum fitted to the mapped pane, and the plane behind which
 			// nothing draws. Replaces the near plane and field of view this
-			// used to carry: neither can express a frustum that leans, and a
-			// portal needs one that does.
+			// used to carry: neither can express a frustum that leans.
 			SurfaceLens Lens;
 			// Handed out after the walk, by entity id. -1 is a camera past the
 			// renderer's cap, whose pane is left as an ordinary part.
@@ -221,52 +218,8 @@ namespace engine::scene {
 		// default cannot resolve, and it produces a NaN rotation that spreads
 		// into the frame, the near plane and every bound derived from them.
 		//
-		// Its own function because a portal needs it three times where a mirror
-		// needed it once - the source face, the destination face and the camera
-		// - and three copies of a guard is three places for one of them to be
-		// forgotten.
 		Vector3 UpFor(const Vector3 &forward) {
 			return std::abs(forward.Dot(Vector3::YAxis)) > 0.99f ? Vector3::ZAxis : Vector3::YAxis;
-		}
-
-		// Resolve the face in local axes first so rotation about its normal is
-		// retained, including the local Z-up convention on top and bottom faces.
-		CFrame FaceFrame(const CFrame &part, const Vector3 &centre, const Vector3 &localNormal) {
-			const Vector3 normal = part.VectorToWorldSpace(localNormal).Unit();
-			const Vector3 up = part.VectorToWorldSpace(UpFor(localNormal));
-			return CFrame::LookAt(centre, centre + normal, up);
-		}
-
-		// How much bigger one pane is than another, as a single number.
-		//
-		// **The square root of the area ratio.** For two rectangles of the same
-		// shape that is exactly the ratio of their sides, which is the answer
-		// anybody expects and the only case a sane author builds. For two of
-		// different shapes there is no such number at all, and this returns the
-		// one that treats the two axes alike rather than the one that depends on
-		// which axis `FaceAxes` happened to call first - a choice that would
-		// make the same pair scale differently on a face turned ninety degrees.
-		//
-		// **One for a degenerate pane rather than an infinity or a zero.** A
-		// part flattened to nothing on one of a face's two axes is a pane with no
-		// area, and every consumer of this multiplies a length by it - so the
-		// answer that leaves the world alone is the only safe one, and it is the
-		// same answer this gives for a matched pair.
-		//
-		// @param first  The source pane's half-axes.
-		// @param second The source pane's other half-axis.
-		// @param farFirst  The destination pane's, measured off the same face.
-		// @param farSecond The destination pane's other one.
-		// @return The scale, which is 1 whenever the two are the same size.
-		float ScaleBetween(
-			const Vector3 &first, const Vector3 &second, const Vector3 &farFirst, const Vector3 &farSecond
-		) {
-			const float here = first.Magnitude() * second.Magnitude();
-			const float there = farFirst.Magnitude() * farSecond.Magnitude();
-			if (!(here > 0.0f) || !(there > 0.0f)) {
-				return 1.0f;
-			}
-			return std::sqrt(there / here);
 		}
 
 		// The two half-axes of a face, in the world.
@@ -303,20 +256,11 @@ namespace engine::scene {
 	namespace {
 		// Where a surface camera stands, and the rectangle it has to cover.
 		//
-		// **One shape for a mirror and a portal, because they differ in one
-		// step.** Both take the pane, map it somewhere, put the camera in front of
-		// the mapped rectangle and fit a frustum to it. A mirror's map is the
-		// reflection through its own plane - which fixes that plane, so the mapped
-		// rectangle is the pane itself and the arithmetic collapses back to what
-		// planar reflection always was. A portal's map takes it to the far side.
-		//
-		// **The rectangle is the *mapped source* pane and never the destination
-		// part**, and that is the one thing to get right. `opaque.frag` shades a
-		// fragment of the *source* pane by projecting it through this camera's
-		// matrix; that only lines up because the camera and the rectangle were
-		// moved by the same map. Fitting to the destination part instead would be
-		// correct exactly when the two panes are the same size and silently
-		// wrong - an image sliding across the hole - whenever they are not.
+		// A mirror's map is the reflection through its own plane, which fixes
+		// that plane, so the mapped rectangle is the pane itself. `opaque.frag`
+		// shades a fragment of the pane by projecting it through this camera's
+		// matrix, which lines up because the camera and the rectangle were moved
+		// by the same map.
 		struct Placement {
 			// Where the camera goes.
 			Vector3 Eye;
@@ -345,7 +289,7 @@ namespace engine::scene {
 			//
 			// Identity for a mirror. See the component's comment for why that is
 			// the reflection's equal on the only points that are shaded with it.
-			SeamTransform Map;
+			PortalTransform Map;
 
 			// The viewer's own frustum corners, as directions, put through the
 			// same map as everything else here.
@@ -535,13 +479,6 @@ namespace engine::scene {
 		// off-axis frustum fitted to it, the near plane skewed onto its plane, and
 		// the map it was fitted through carried out for the pane to sample with.
 		//
-		// **The four steps a mirror and a hole share, written once.** The two
-		// differ in where the pane was mapped to and in nothing else - `Placement`
-		// *is* that difference - so this is the tail of both. It was inline in
-		// `AimSurfaceCameras` while both maps were computed there; the mirror's
-		// moved out to `ReflectCamera` so a recursion could reach it, and this is
-		// what stopped that move from leaving two copies of the tail behind.
-		//
 		// @param placement Where the camera stands and what it must cover.
 		// @param near      The author's near plane, which the extents are measured
 		//                  at.
@@ -584,13 +521,8 @@ namespace engine::scene {
 
 			FitExtents(placement, up, aimed.Lens.NearPlane, aimed.Lens);
 
-			// **The real oblique clip, and on a portal it is not optional.** The
-			// destination is set into a wall, so the wall, its back face and
-			// whatever stands behind it are all inside the frustum and would draw
-			// over the view - the hole would show the back of the wall it leads
-			// through. A mirror wants the same thing for a smaller reason: the
-			// frame and the back of the glass would otherwise occlude the
-			// reflection.
+			// The real oblique clip: the frame and the back of the glass would
+			// otherwise occlude the reflection.
 			//
 			// The normal is the look direction, so what is kept is everything
 			// beyond the mapped pane and what is dropped is everything between it
@@ -600,12 +532,9 @@ namespace engine::scene {
 
 			// The map the pane is read back through, identity for a mirror.
 			//
-			// **Three fields rather than one, because the map is a similarity and
-			// a `CFrame` is not.** A hole between panes of different sizes scales
-			// what goes through it, and the pane has to be read back through
-			// *exactly* the transform the camera was fitted with or the image
-			// slides across the glass. `client::CollectSurfaceViews` composes the
-			// three into the matrix the shader wants.
+			// Three fields because the map is a similarity and a `CFrame` is not.
+			// `client::CollectSurfaceViews` composes them into the matrix the
+			// shader wants.
 			aimed.Lens.Mapping = placement.Map.Frame;
 			aimed.Lens.MappingOrigin = placement.Map.Origin;
 			aimed.Lens.MappingScale = placement.Map.Scale;
@@ -705,30 +634,6 @@ namespace engine::scene {
 			out.HalfExtent = bounds->HalfExtent;
 			return true;
 		}
-
-		// The portal on a surface camera, if it names a destination this pass can
-		// actually place a camera against.
-		//
-		// **One test, because two passes decide the same thing and disagreeing is
-		// a pane nobody draws.** `AimSurfaceCameras` asks it to choose a branch
-		// and `GatherSurfacePanes` asks it to choose a list; a pane that one
-		// called a hole and the other called a mirror would either be drawn twice
-		// or not at all. `Transform` and `Bounds` are part of the question rather
-		// than a guard around it: a destination with neither is a link the
-		// arithmetic cannot follow, and the fallback for that is the same as for
-		// no link at all - a hole leading nowhere is a wall.
-		const Portal *LinkedPortalOf(Store &store, Entity camera) {
-			const Portal *portal = store.Get<Portal>(camera);
-			if (portal == nullptr || !portal->Enabled || portal->Destination == NULL_ENTITY ||
-				!store.Alive(portal->Destination)) {
-				return nullptr;
-			}
-			if (store.Get<Transform>(portal->Destination) == nullptr ||
-				store.Get<Bounds>(portal->Destination) == nullptr) {
-				return nullptr;
-			}
-			return portal;
-		}
 	}
 
 	size_t FrustumCorners(const CFrame &frame, float fieldOfViewRadians, float aspect, Vector3 (&out)[4]) {
@@ -803,6 +708,15 @@ namespace engine::scene {
 			return blank;
 		}
 
+		// **A one-sided mirror renders nothing for a viewer behind its face**, so
+		// it costs no capture there and its part draws plainly.
+		if (!pane.DoubleSided && distance < 0.0f) {
+			MirrorEye blank;
+			blank.Lens.NearPlane = pane.NearPlane;
+			blank.Lens.FarPlane = pane.FarPlane;
+			return blank;
+		}
+
 		const float facing = distance >= 0.0f ? 1.0f : -1.0f;
 
 		// **Mirrored through the plane.** The same distance behind the face as
@@ -839,10 +753,10 @@ namespace engine::scene {
 			placement.EyeCornerCount = 4;
 		}
 
-		// The aim, the fit, the clip and the map, which are the four steps a hole
-		// takes as well - `Placement` is the whole of the difference between the
-		// two, and `AimAt` is what keeps that true.
-		return AimAt(placement, pane.NearPlane, pane.FarPlane);
+		// The aim, the fit, the clip and the map.
+		MirrorEye aimed = AimAt(placement, pane.NearPlane, pane.FarPlane);
+		aimed.Lens.ClipDistance += MIRROR_CLIP_BIAS;
+		return aimed;
 	}
 
 	size_t GatherSurfacePanes(Store &store, std::vector<SurfacePane> &panes) {
@@ -850,23 +764,8 @@ namespace engine::scene {
 
 		panes.clear();
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
-				// A disabled portal is neither a recursive hole nor a mirror. Its
-				// pane is left as ordinary geometry and its old slot is cleared by
-				// `AimSurfaceCameras`.
-				if (const Portal *portal = store.Get<Portal>(entity); portal != nullptr && !portal->Enabled) {
-					return;
-				}
-
-				// **A linked portal is `GatherPortalSeams`' pane and not this
-				// one.** Its camera is a warp rather than a reflection, so a
-				// caller handed both descriptions would have two answers for
-				// where one camera goes.
-				if (LinkedPortalOf(store, entity) != nullptr) {
-					return;
-				}
-
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
 					// Parented to the world rather than to a part, which is the
@@ -883,6 +782,7 @@ namespace engine::scene {
 				pane.Camera = entity;
 				pane.Surface = target.Surface;
 				pane.TagFilter = target.TagFilter;
+				pane.DoubleSided = target.DoubleSided;
 				pane.NearPlane = lens.NearPlane;
 				pane.FarPlane = lens.FarPlane;
 
@@ -924,7 +824,10 @@ namespace engine::scene {
 	size_t GatherSurfaceSlots(Store &store, std::vector<SurfaceSlot> &slots) {
 		ENGINE_PROFILE("gather surface slots");
 		slots.clear();
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		// A surface camera in storage takes no slot, so templates never push a
+		// Workspace mirror past `MAX_SURFACES`. Every walk here skips the same
+		// rows, which keeps the panes, aims, slots and markers numbered alike.
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &surface, const Camera &, const Transform &) {
 				Face face;
 				if (FaceOf(store, entity, surface.Face, face)) {
@@ -968,15 +871,13 @@ namespace engine::scene {
 		if (!ResolveViewEye(store, active->Entity, eyeFrame)) {
 			return 0;
 		}
-		const Vector3 eye = eyeFrame.Position;
 
 		// **The viewer's own frustum, as four directions.** What a surface has
 		// to cover is not the pane, it is the part of the pane the viewer can
 		// see - and up against the glass those are wildly different: a pane
 		// subtends nearly half a turn from a point on its own surface and a
 		// screen subtends seventy degrees. Fitting the whole pane there spends
-		// almost every texel outside the frame, which is exactly why a portal
-		// went blocky as you walked into it. `FitExtents` intersects with these.
+		// almost every texel outside the frame. `FitExtents` intersects with these.
 		//
 		// **Taken once, outside the walk**, because they are the eye's and not
 		// each pane's, and rebuilding them per surface would be four rotations
@@ -993,22 +894,10 @@ namespace engine::scene {
 				FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
 		}
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &lens, const Transform &) {
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
-					return;
-				}
-
-				// A disabled mouth keeps its deterministic place in the surface
-				// ordering, but renders nothing. Carrying a non-rendering aim is what
-				// clears a texture slot left by the previous enabled frame.
-				if (const Portal *portal = store.Get<Portal>(entity); portal != nullptr && !portal->Enabled) {
-					Aim aim;
-					aim.Camera = entity;
-					aim.Part = face.Part;
-					aim.Renders = false;
-					pending.push_back(aim);
 					return;
 				}
 
@@ -1019,234 +908,52 @@ namespace engine::scene {
 				Vector3 second;
 				FaceAxes(face.Placement, NormalOf(target.Face), face.HalfExtent, first, second);
 
-				// **The one branch that makes a portal a portal**, and it is
-				// resolved before anything is placed because the two do not
-				// merely map the pane differently - they answer the edge-on
-				// question differently as well.
-				const Portal *portal = LinkedPortalOf(store, entity);
-
-				if (portal == nullptr) {
-					// **A mirror, and what a mirror does to a camera is
-					// `ReflectCamera`.** Where the camera stands, which way it
-					// looks, the frustum fitted to the pane, the oblique clip and
-					// the identity map all live there rather than here, for the
-					// reason `SeamMapping` is the one statement of what a hole
-					// does to what goes through it: a second derivation is a
-					// second chance to disagree about a sign.
-					//
-					// **And because a rule buried in this walk can only ever
-					// answer for the eye.** This pass places every surface in the
-					// world from the world's one `ActiveCamera`, so a pane
-					// appearing inside *another* pane's picture was placed and
-					// sampled from the eye at every depth - which is
-					// mirror-in-mirror-in-mirror drawing its inner panes as flat
-					// tint. `render`'s recursive pass asks the same question of
-					// the camera one level up, and could not while this was the
-					// only place the answer existed.
-					SurfacePane pane;
-					pane.Centre = centre;
-					pane.Normal = unit;
-					pane.First = first;
-					pane.Second = second;
-					pane.Part = face.Part;
-					pane.Camera = entity;
-					pane.Surface = target.Surface;
-					pane.TagFilter = target.TagFilter;
-					pane.NearPlane = lens.NearPlane;
-					pane.FarPlane = lens.FarPlane;
-
-					const MirrorEye reflected =
-						ReflectCamera(pane, eyeFrame, std::span<const Vector3>(eyeCorners, eyeCornerCount));
-
-					// **A pane the viewer is level with is carried through as a
-					// non-rendering aim rather than returned from**, because the
-					// *pane* has to be told to stop sampling its slot: an aim
-					// dropped on the floor would leave it showing the last frame
-					// that was rendered into it. The camera is left exactly where
-					// it was for the guarded-write reason below - there is
-					// nothing to point it at, and writing the identity would be a
-					// dirty mark per mirror per frame for a value nothing reads.
-					Aim aim;
-					aim.Camera = entity;
-					aim.Part = face.Part;
-					aim.Renders = reflected.Renders;
-					if (reflected.Renders) {
-						aim.Frame = reflected.Frame;
-						aim.Lens = reflected.Lens;
-					}
-
-					pending.push_back(aim);
-					return;
-				}
-
-				// **A linked portal is exempt from the edge-on band, and that is
-				// the whole of it.** The discontinuity the band exists for is
-				// `facing` changing sign with nothing else changing - true of a
-				// mirror, whose map is the reflection through its own plane, and
-				// false of a hole. A portal's camera is `through · eye`, and the
-				// frame `facing` flips is the same frame `CrossPortals` - or
-				// `PortalCrossing`, for the arm a third-person eye rides on -
-				// carries the eye through the pane. The two flips cancel and the
-				// placement is continuous across the crossing.
+				// **A mirror, and what a mirror does to a camera is
+				// `ReflectCamera`.** Where the camera stands, which way it
+				// looks, the frustum fitted to the pane, the oblique clip and
+				// the identity map all live there rather than here.
 				//
-				// Which matters because the band sits exactly where somebody
-				// walking through a hole spends the crossing: 0.3 studs either
-				// side of the plane, blanked, on the one frame they are in the
-				// doorway. That is a picture going dark in the middle of the one
-				// move a portal exists for, and it was a mirror's fix wearing a
-				// hole's clothes.
-				//
-				// Nothing replaces it. `FitExtents` already floors the corner
-				// depth and the frustum span, and `SurfaceProjection` already
-				// declines to skew when the camera is on its own clip plane - the
-				// three guards a fit needs at the plane are the ones that were
-				// already written.
-				//
-				// Which way along the normal the viewer is, because a face can be
-				// looked at from behind - the sign of the offset is exactly that
-				// question.
-				const float distance = (eye - centre).Dot(unit);
-				const float facing = distance >= 0.0f ? 1.0f : -1.0f;
+				// **And because a rule buried in this walk can only ever
+				// answer for the eye.** This pass places every surface in the
+				// world from the world's one `ActiveCamera`, so a pane
+				// appearing inside *another* pane's picture was placed and
+				// sampled from the eye at every depth - which is
+				// mirror-in-mirror-in-mirror drawing its inner panes as flat
+				// tint. `render`'s recursive pass asks the same question of
+				// the camera one level up, and could not while this was the
+				// only place the answer existed.
+				SurfacePane pane;
+				pane.Centre = centre;
+				pane.Normal = unit;
+				pane.First = first;
+				pane.Second = second;
+				pane.Part = face.Part;
+				pane.Camera = entity;
+				pane.Surface = target.Surface;
+				pane.TagFilter = target.TagFilter;
+				pane.DoubleSided = target.DoubleSided;
+				pane.NearPlane = lens.NearPlane;
+				pane.FarPlane = lens.FarPlane;
 
-				Placement placement;
+				const MirrorEye reflected =
+					ReflectCamera(pane, eyeFrame, std::span<const Vector3>(eyeCorners, eyeCornerCount));
 
-				// Scoped, so the far pane's working set cannot be read by the aim
-				// below - which is shared with a mirror, and a mirror has no far
-				// pane at all.
-				{
-					// The two face frames, each looking *out* of its own pane. A
-					// `LookAt` builds its rotation against an up vector and cannot
-					// when the two are parallel, which is a portal in the floor -
-					// the same case `UpFor` answers for a mirror, for the same
-					// reason and with the same answer.
-					//
-					// **Built from the pane's own normal and never from the
-					// viewer's side of it**, which is the whole of what
-					// `SeamMapping` settled at v0.15 and what this pass was still
-					// getting wrong. A source frame that flips with the side is
-					// two maps for one pane, and they are not each other's
-					// inverse: both send a viewer to the *same* side of the far
-					// pane. A same-world hole stopped noticing when the recursive
-					// pass took its picture over - but a **cross-world** pane
-					// still draws from here, and `ImmersivePortals.luau` spawns
-					// you *behind* its pane, which is exactly the side the two
-					// maps differ on.
-					//
-					// What that looked like: a window onto the other world whose
-					// camera stood forty studs from where a body crossing would
-					// land, on the wrong side, showing the half of the far room
-					// with nothing in it. The floor is everywhere so the floor
-					// arrived; the pad, the markers and the people did not.
-					const Vector3 outward = unit * facing;
-					const CFrame source = FaceFrame(face.Placement, centre, NormalOf(target.Face));
-
-					const Transform *farPlacement = store.Get<Transform>(portal->Destination);
-					const Bounds *farBounds = store.Get<Bounds>(portal->Destination);
-
-					// The destination's own face, chosen the same way the source's
-					// was: `SurfaceCamera::Face` names one side of a part, and the
-					// far end of a hole is the matching side of the part it leads
-					// to.
-					const Vector3 farNormal = farPlacement->Frame.VectorToWorldSpace(NormalOf(target.Face));
-					const Vector3 farCentre =
-						farPlacement->Frame.Position + farNormal * ReachOf(*farBounds, target.Face);
-					const CFrame destination =
-						FaceFrame(farPlacement->Frame, farCentre, NormalOf(target.Face));
-
-					// Its rectangle, measured exactly as the source's was, which
-					// is the only reason a matched pair scales by one.
-					Vector3 farFirst;
-					Vector3 farSecond;
-					FaceAxes(
-						farPlacement->Frame, NormalOf(target.Face), farBounds->HalfExtent, farFirst, farSecond
-					);
-
-					// **`destination · half-turn · source⁻¹`, and the half-turn is
-					// what makes it a hole rather than a window onto a copy.**
-					// Without it the camera arrives at the far pane facing back the
-					// way it came, so the portal shows the room the viewer is
-					// already standing in.
-					//
-					// **Nothing here constrains the two frames to describe one
-					// space, and that is the entire non-Euclidean feature.** A
-					// destination turned, moved, resized or placed anywhere gives a
-					// room bigger on the inside or a corridor that turns through
-					// more than four right angles - with no second mechanism and no
-					// maths past this multiply. `docs/retired/NON-EUCLIDEAN.md` is the
-					// investigation that settled it.
-					//
-					// **Built the same way a crossing body's is**, rather than
-					// composed here: `SeamMapping` is the one statement of what a
-					// hole does to what goes through it, and a second derivation of
-					// it in the pass that draws the picture is a second chance for
-					// the picture and the simulation to disagree about a sign or a
-					// size. The scale is why that stopped being cosmetic - a hole
-					// between panes of different sizes moves the camera *and*
-					// resizes the rectangle it is fitted to.
-					SeamTransform through;
-					through.Frame = destination * CFrame::Angles(0.0f, PI, 0.0f) * source.Inverse();
-					through.Origin = centre;
-					through.Scale = ScaleBetween(first, second, farFirst, farSecond);
-
-					placement.Eye = through.Point(eye);
-					placement.Centre = through.Point(centre);
-
-					// **`Carry`, so the fitted rectangle is the destination pane's
-					// size and not the source's.** This is where the scale earns
-					// its place: the fit and the oblique clip are made against
-					// these vectors, and `opaque.frag` projects the source pane
-					// through the same map - so the three agree by construction
-					// however different the two panes are.
-					placement.First = through.Carry(first);
-					placement.Second = through.Carry(second);
-
-					// **Negated, and this is the one sign in the file worth
-					// deriving rather than trying.** `through` is a similarity
-					// with a positive scale, so it preserves which side of the
-					// pane a point is on: the eye stands at `+outward` from the
-					// source, so the camera lands at `+outward` from the *mapped*
-					// pane, further out by the scale. A mirror's camera is
-					// on the far side and looks along the outward normal; a
-					// portal's is on the near side and has to look back through
-					// the rectangle, which is the other way.
-					//
-					// Getting it wrong points the camera away from the hole, so
-					// the portal shows whatever happens to be behind the
-					// destination - which looks like a portal that works and
-					// leads somewhere wrong.
-					// **`Rotate` and not `Carry`**, because this is a direction
-					// and has to stay unit: it is handed straight to `LookAt` and
-					// used as the oblique clip's normal, and a clip plane whose
-					// normal is twice as long is a plane twice as far away.
-					placement.Forward = through.Rotate(outward) * -1.0f;
-
-					// And the pane is mapped by the same matrix when it reads
-					// the image back, which is what makes the two line up.
-					placement.Map = through;
-
-					// **The viewer's frustum goes through the same map**, which
-					// is what makes clamping the fit against it exact rather
-					// than a guess: the eye and the pane were moved together, so
-					// the mapped frustum stands in the same relation to the
-					// mapped rectangle as the real one does to the real pane.
-					// `Rotate` and not `Carry`, because these are directions.
-					for (size_t corner = 0; corner < eyeCornerCount; corner++) {
-						placement.EyeCorners[corner] = through.Rotate(eyeCorners[corner]);
-					}
-					placement.EyeCornerCount = eyeCornerCount;
-				}
-
-				// **The same four steps a mirror takes, and the same code.** A
-				// hole and a reflection differ in where the pane was mapped to and
-				// in nothing after it, so the aim, the fit, the oblique clip and
-				// the map the pane samples through are `AimAt` for both.
-				const MirrorEye aimed = AimAt(placement, lens.NearPlane, lens.FarPlane);
-
+				// **A pane the viewer is level with is carried through as a
+				// non-rendering aim rather than returned from**, because the
+				// *pane* has to be told to stop sampling its slot: an aim
+				// dropped on the floor would leave it showing the last frame
+				// that was rendered into it. The camera is left exactly where
+				// it was for the guarded-write reason below - there is
+				// nothing to point it at, and writing the identity would be a
+				// dirty mark per mirror per frame for a value nothing reads.
 				Aim aim;
 				aim.Camera = entity;
 				aim.Part = face.Part;
-				aim.Frame = aimed.Frame;
-				aim.Lens = aimed.Lens;
+				aim.Renders = reflected.Renders;
+				if (reflected.Renders) {
+					aim.Frame = reflected.Frame;
+					aim.Lens = reflected.Lens;
+				}
 
 				pending.push_back(aim);
 			}
@@ -1361,12 +1068,8 @@ namespace engine::scene {
 
 		size_t appended = 0;
 
-		store.Each<const SurfaceCamera, const Camera, const Transform>(
+		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
 			[&](Entity entity, const SurfaceCamera &target, const Camera &, const Transform &) {
-				if (const Portal *portal = store.Get<Portal>(entity); portal != nullptr && !portal->Enabled) {
-					return;
-				}
-
 				Face face;
 				if (!FaceOf(store, entity, target.Face, face)) {
 					return;

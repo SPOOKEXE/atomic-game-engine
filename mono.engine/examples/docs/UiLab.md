@@ -2,7 +2,7 @@
 
 `UiLab.luau` is a manual client scene for exercising GUI behavior. Its source is
 `mono.engine/examples/assets/scripts/UiLab.luau`, with headless
-coverage in `mono.engine/examples/tests/UiLab.cpp`.
+coverage in `mono.engine/examples/tests/e2e/UiLab.cpp`.
 
 Start the scene with `just ui-lab`. Pass client options after the recipe, for
 example `just ui-lab --width 1280 --height 720`. The live input check is

@@ -66,8 +66,6 @@ namespace engine::render {
 		uint32_t MaxDepth = 0;
 		// Aggregate image pixels admitted for the tree.
 		uint32_t PixelBudget = 0;
-		// Authorized body excluded from the root view.
-		std::string_view RetainedBodyPlayer{};
 	};
 	// One captured producer view and its composited image layers.
 	struct PortalCaptureTreeNode {
@@ -77,8 +75,6 @@ namespace engine::render {
 		PortalCaptureTreeCamera Camera;
 		// Opaque, transparent, and spatial image layers.
 		PortalImageLayerSet Layers;
-		// Authorized body retained by this node.
-		std::string RetainedBodyPlayer{};
 		// Compares every captured node input and layer.
 		bool operator==(const PortalCaptureTreeNode &) const = default;
 	};

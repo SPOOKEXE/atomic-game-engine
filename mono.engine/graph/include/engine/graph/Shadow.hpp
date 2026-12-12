@@ -10,12 +10,10 @@
 //
 // The trade is the only tuning decision here: a map fitted loosely wastes
 // resolution and gives soft, blocky shadows; one fitted tightly clips casters
-// that are outside the view but still shadow into it. This fits to the **whole
-// scene** rather than to the camera's frustum, which is the conservative half
-// of that trade - nothing is ever clipped, and the cost is resolution on a
-// large world. Fitting to the frustum is the next thing to do here and it needs
-// a stability pass with it, because a frame-to-frame refit makes shadow edges
-// crawl.
+// that are outside the view but still shadow into it. `FitDirectionalLight`
+// fits whatever box it is given; `DirectionalShadowDomain` picks that box. A
+// small world is fitted whole. A large one is fitted to a fixed-size cube
+// around the eye, snapped to the texel grid so the edges do not crawl.
 //
 // Arithmetic, so it lives in `graph` and is tested rather than looked at.
 //
@@ -59,45 +57,30 @@ namespace engine::graph {
 	glm::mat4
 	FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0);
 
-	// The same, for the beam of light that gets through one hole.
+	// How far from the eye a focused directional shadow map reaches, in studs.
+	// `FitDirectionalLight` over the matching domain is a map `2 * reach` wide,
+	// so a 2048 map has texels of about a tenth of a stud.
+	constexpr float DIRECTIONAL_SHADOW_REACH = 96.0f;
+
+	// The box a view's directional shadow map is fitted to.
 	//
-	// **The frustum is the aperture, and that is the whole trick.** Light does
-	// not cross a portal everywhere - it crosses through the rectangle and
-	// nowhere else - so a shadow map for a hole has to answer only for the
-	// fragments that rectangle's beam reaches. Fitting the sides of the box to
-	// the pane's own rectangle makes the map *be* the mask: anything outside the
-	// beam projects outside `0..1` and the lookup already reads that as lit.
+	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, and
+	// the shadow bias is a fixed fraction of the fitted depth range, so feet stop
+	// casting at all. A world whose bounding sphere is wider than twice `reach`
+	// therefore gets a cube centred on the eye instead, sized so the fitted map
+	// is exactly `reach` either side of it. The cube is never clipped to the
+	// world: a constant size keeps the map radius constant, and the texel snap in
+	// `FitDirectionalLight` then keeps the raster still while the eye moves.
+	// This is the near cascade: the renderer keeps the whole-world fit as a far
+	// cascade for receivers past the cube. Casters closer to the sun than the
+	// cube's near plane rely on the shadow pipeline's depth clamp.
 	//
-	// **Fitted to the rectangle across the light and to `bounds` along it.** A
-	// beam is as wide as its hole and as long as the room, and the two halves
-	// come from different places: the sides are the pane, and the depth has to
-	// cover every caster between the sun and the rectangle *and* every receiver
-	// the beam reaches, which is the scene.
-	//
-	// `docs/retired/NON-EUCLIDEAN.md` Part V.3 is the derivation, and the surprising half of
-	// it is which way the map goes: the near room's casters are left where they
-	// are and the far-side *fragment* is mapped back, so this matrix is built in
-	// the near room's own coordinates. Caster positions stay untouched, but the
-	// caller must rotate the far room's light direction through that same back
-	// map before passing it here.
-	//
-	// @param bounds    What the light must be able to see, in world space. Only
-	//                  its extent along `direction` is used.
-	// @param centre    The middle of the pane's rectangle.
-	// @param first     One half-axis of it, as a vector.
-	// @param second    The other.
-	// @param direction Which way the light travels in the pane's coordinate
-	//                  chart. A zero direction, or a degenerate rectangle,
-	//                  yields the identity, which shadows nothing rather than
-	//                  shadowing everything.
-	// @return `Projection * View` for the beam.
-	// @since v0.15
-	glm::mat4 FitPortalLight(
-		const core::AABB &bounds,
-		const core::Vector3 &centre,
-		const core::Vector3 &first,
-		const core::Vector3 &second,
-		const core::Vector3 &direction
+	// @param world The whole-world shadow domain.
+	// @param eye   Where the view stands.
+	// @param reach Half-width of the focused map.
+	// @return `world` for a small world, otherwise the eye-centred cube.
+	core::AABB DirectionalShadowDomain(
+		const core::AABB &world, const core::Vector3 &eye, float reach = DIRECTIONAL_SHADOW_REACH
 	);
 
 	// The box every instance in a draw list occupies.

@@ -105,6 +105,45 @@ namespace studio {
 		// length field is what somebody writes to make a peer allocate.
 		constexpr uint32_t MAXIMUM_LOCKS = 256;
 
+		// The most views one presence batch may carry. Far above any session
+		// size the editor limit allows, and checked before anything is reserved.
+		constexpr uint32_t MAXIMUM_PRESENCE_BATCH = 256;
+
+		void WritePresence(
+			engine::core::ByteWriter &writer,
+			EditorId editor,
+			std::string_view name,
+			std::string_view world,
+			const engine::core::Vector3 &position,
+			const InstancePath &selection
+		) {
+			writer.WriteUInt32(editor);
+			writer.WriteString(name);
+			writer.WriteString(world);
+			writer.WriteFloat(position.X);
+			writer.WriteFloat(position.Y);
+			writer.WriteFloat(position.Z);
+			WritePath(writer, selection);
+		}
+
+		bool ReadPresence(engine::core::ByteReader &reader, RemotePresence &presence) {
+			presence.Editor = reader.ReadUInt32();
+			presence.DisplayName = reader.ReadString();
+			presence.World = reader.ReadString();
+			presence.Position.X = reader.ReadFloat();
+			presence.Position.Y = reader.ReadFloat();
+			presence.Position.Z = reader.ReadFloat();
+			if (!ReadPath(reader, presence.Selection)) return false;
+			return !reader.Failed() && presence.DisplayName.size() <= MAXIMUM_DISPLAY_NAME_BYTES * 2 &&
+				   presence.World.size() <= 256 && std::isfinite(presence.Position.X) &&
+				   std::isfinite(presence.Position.Y) && std::isfinite(presence.Position.Z);
+		}
+
+		bool SameView(const RemotePresence &left, const RemotePresence &right) {
+			return left.DisplayName == right.DisplayName && left.World == right.World &&
+				   left.Position == right.Position && left.Selection == right.Selection;
+		}
+
 		void WriteRecords(
 			engine::core::ByteWriter &writer, std::span<const EditRecord> records, uint16_t version
 		) {
@@ -323,6 +362,30 @@ namespace studio {
 		}
 	}
 
+	std::string CleanChatText(std::string_view text, size_t limit) {
+		std::string cleaned;
+		cleaned.reserve(std::min(text.size(), limit));
+		for (const char raw : text) {
+			const auto byte = static_cast<unsigned char>(raw);
+			// Control characters, newlines included, would let one line pose as
+			// several or move a terminal's cursor when somebody logs it.
+			cleaned.push_back(byte < 0x20 || byte == 0x7f ? ' ' : raw);
+		}
+		const size_t first = cleaned.find_first_not_of(' ');
+		if (first == std::string::npos) return {};
+		cleaned.erase(0, first);
+		cleaned.erase(cleaned.find_last_not_of(' ') + 1);
+		if (cleaned.size() > limit) {
+			size_t cut = limit;
+			// Back off continuation bytes so a cut never splits a character.
+			while (cut > 0 && (static_cast<unsigned char>(cleaned[cut]) & 0xC0) == 0x80)
+				--cut;
+			cleaned.resize(cut);
+			cleaned.erase(cleaned.find_last_not_of(' ') + 1);
+		}
+		return cleaned;
+	}
+
 	std::vector<std::byte> EncodeMessage(const EditMessage &message) {
 		engine::core::ByteWriter writer;
 		const bool extended =
@@ -377,13 +440,51 @@ namespace studio {
 			break;
 
 		case EditFrame::Presence:
-			writer.WriteUInt32(message.Holder);
+			WritePresence(
+				writer,
+				message.Holder,
+				message.DisplayName,
+				message.PresenceWorld,
+				message.PresencePosition,
+				message.PresenceSelection
+			);
+			break;
+
+		case EditFrame::PresenceBatch:
+			writer.WriteUInt32(static_cast<uint32_t>(message.Presences.size()));
+			for (const RemotePresence &view : message.Presences) {
+				if (!view.PositionOnly) {
+					writer.WriteUInt8(1);
+					WritePresence(
+						writer, view.Editor, view.DisplayName, view.World, view.Position, view.Selection
+					);
+					continue;
+				}
+				writer.WriteUInt8(0);
+				writer.WriteUInt32(view.Editor);
+				writer.WriteFloat(view.Position.X);
+				writer.WriteFloat(view.Position.Y);
+				writer.WriteFloat(view.Position.Z);
+			}
+			break;
+
+		case EditFrame::Chat:
+			writer.WriteUInt32(message.Chat.Author);
+			writer.WriteString(message.Chat.Name);
+			writer.WriteString(message.Chat.Text);
+			writer.WriteUInt64(message.Chat.SentAtUnixSeconds);
+			break;
+
+		case EditFrame::TeamTest:
+			writer.WriteUInt8(static_cast<uint8_t>(message.Test.State));
+			writer.WriteUInt16(message.Test.Port);
+			writer.WriteUInt32(message.Test.Generation);
+			writer.WriteRaw(message.Test.Secret.data(), message.Test.Secret.size());
+			writer.WriteRaw(message.Test.Publisher.data(), message.Test.Publisher.size());
+			break;
+
+		case EditFrame::TeamTestRequest:
 			writer.WriteString(message.DisplayName);
-			writer.WriteString(message.PresenceWorld);
-			writer.WriteFloat(message.PresencePosition.X);
-			writer.WriteFloat(message.PresencePosition.Y);
-			writer.WriteFloat(message.PresencePosition.Z);
-			WritePath(writer, message.PresenceSelection);
 			break;
 
 		case EditFrame::Waypoint:
@@ -412,7 +513,7 @@ namespace studio {
 			return std::nullopt;
 
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || kind > static_cast<uint8_t>(EditFrame::V5Welcome)) {
+		if (reader.Failed() || kind > static_cast<uint8_t>(EditFrame::PresenceBatch)) {
 			return std::nullopt;
 		}
 		const bool v5 = kind == static_cast<uint8_t>(EditFrame::V5Hello) ||
@@ -483,19 +584,77 @@ namespace studio {
 			break;
 		}
 
-		case EditFrame::Presence:
-			message.Holder = reader.ReadUInt32();
-			message.DisplayName = reader.ReadString();
-			message.PresenceWorld = reader.ReadString();
-			message.PresencePosition.X = reader.ReadFloat();
-			message.PresencePosition.Y = reader.ReadFloat();
-			message.PresencePosition.Z = reader.ReadFloat();
-			if (!ReadPath(reader, message.PresenceSelection)) return std::nullopt;
-			if (message.DisplayName.size() > 128 || message.PresenceWorld.size() > 256 ||
-				!std::isfinite(message.PresencePosition.X) || !std::isfinite(message.PresencePosition.Y) ||
-				!std::isfinite(message.PresencePosition.Z))
-				return std::nullopt;
+		case EditFrame::Presence: {
+			RemotePresence view;
+			if (!ReadPresence(reader, view)) return std::nullopt;
+			message.Holder = view.Editor;
+			message.DisplayName = std::move(view.DisplayName);
+			message.PresenceWorld = std::move(view.World);
+			message.PresencePosition = view.Position;
+			message.PresenceSelection = std::move(view.Selection);
 			break;
+		}
+
+		case EditFrame::PresenceBatch: {
+			const uint32_t count = reader.ReadUInt32();
+			if (reader.Failed() || count > MAXIMUM_PRESENCE_BATCH) return std::nullopt;
+			message.Presences.reserve(count);
+			for (uint32_t index = 0; index < count; ++index) {
+				RemotePresence view;
+				const uint8_t full = reader.ReadUInt8();
+				if (reader.Failed() || full > 1) return std::nullopt;
+				if (full == 1) {
+					if (!ReadPresence(reader, view)) return std::nullopt;
+				} else {
+					view.PositionOnly = true;
+					view.Editor = reader.ReadUInt32();
+					view.Position.X = reader.ReadFloat();
+					view.Position.Y = reader.ReadFloat();
+					view.Position.Z = reader.ReadFloat();
+					if (reader.Failed() || !std::isfinite(view.Position.X) ||
+						!std::isfinite(view.Position.Y) || !std::isfinite(view.Position.Z))
+						return std::nullopt;
+				}
+				message.Presences.push_back(std::move(view));
+			}
+			break;
+		}
+
+		case EditFrame::Chat: {
+			message.Chat.Author = reader.ReadUInt32();
+			const std::string_view name = reader.ReadString();
+			const std::string_view text = reader.ReadString();
+			message.Chat.SentAtUnixSeconds = reader.ReadUInt64();
+			// Refused rather than cut: a peer running this build never sends
+			// more, so an oversized line is somebody else's bytes.
+			if (reader.Failed() || name.size() > MAXIMUM_DISPLAY_NAME_BYTES ||
+				text.size() > MAXIMUM_CHAT_BYTES)
+				return std::nullopt;
+			message.Chat.Name = CleanChatText(name, MAXIMUM_DISPLAY_NAME_BYTES);
+			message.Chat.Text = CleanChatText(text);
+			if (message.Chat.Text.empty()) return std::nullopt;
+			break;
+		}
+
+		case EditFrame::TeamTest: {
+			const uint8_t state = reader.ReadUInt8();
+			message.Test.Port = reader.ReadUInt16();
+			message.Test.Generation = reader.ReadUInt32();
+			if (!reader.ReadRaw(message.Test.Secret.data(), message.Test.Secret.size()) ||
+				!reader.ReadRaw(message.Test.Publisher.data(), message.Test.Publisher.size()) ||
+				reader.Failed() || state > static_cast<uint8_t>(TeamTestState::Running))
+				return std::nullopt;
+			message.Test.State = static_cast<TeamTestState>(state);
+			if (message.Test.State != TeamTestState::Stopped && message.Test.Port == 0) return std::nullopt;
+			break;
+		}
+
+		case EditFrame::TeamTestRequest: {
+			const std::string_view name = reader.ReadString();
+			if (reader.Failed() || name.size() > MAXIMUM_DISPLAY_NAME_BYTES) return std::nullopt;
+			message.DisplayName = CleanChatText(name, MAXIMUM_DISPLAY_NAME_BYTES);
+			break;
+		}
 
 		case EditFrame::Waypoint:
 			if (!ReadRecords(reader, message.Records, version)) {
@@ -529,11 +688,10 @@ namespace studio {
 		});
 
 		for (const Command &command : commands) {
-			// Procedural authority and rendering profile history are edits local
-			// to this editor. Neither has an instance path or is part of the peer
-			// protocol.
+			// Procedural authority, rendering profile and attribute history are
+			// edits local to this editor and not part of the peer protocol.
 			if (command.Kind == CommandKind::ProceduralAuthority ||
-				command.Kind == CommandKind::RenderingProfile) {
+				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute) {
 				continue;
 			}
 			if (!command.World.IsValid()) {
@@ -1118,6 +1276,22 @@ namespace studio {
 
 	void EditStream::PublishPresence(const RemotePresence &presence, double nowSeconds) {
 		if (!Connected()) return;
+		// **An unchanged view is not news.** The editor offers its view ten
+		// times a second whether or not anything moved, and an idle session
+		// is most of a session.
+		if (PresenceSent && SameView(*PresenceSent, presence)) return;
+
+		if (Server != nullptr) {
+			// The host's own view rides the next batch with everybody else's.
+			PresenceSent = presence;
+			PresenceSent->Editor = HOST_EDITOR;
+			if (std::find(PresenceChanged.begin(), PresenceChanged.end(), HOST_EDITOR) ==
+				PresenceChanged.end())
+				PresenceChanged.push_back(HOST_EDITOR);
+			return;
+		}
+		if (Client == nullptr) return;
+
 		EditMessage message;
 		message.Kind = EditFrame::Presence;
 		message.Holder = Me;
@@ -1125,12 +1299,125 @@ namespace studio {
 		message.PresenceWorld = presence.World;
 		message.PresencePosition = presence.Position;
 		message.PresenceSelection = presence.Selection;
+		if (Client->SendUser(EncodeMessage(message), nowSeconds)) PresenceSent = presence;
+	}
+
+	void EditStream::Adopt(RemotePresence presence) {
+		const auto found = std::find_if(
+			Presences.begin(), Presences.end(), [editor = presence.Editor](const RemotePresence &held) {
+				return held.Editor == editor;
+			}
+		);
+		if (found == Presences.end())
+			Presences.push_back(std::move(presence));
+		else
+			*found = std::move(presence);
+	}
+
+	void EditStream::FlushPresences(double nowSeconds) {
+		if (Server == nullptr || PresenceChanged.empty()) return;
+		if (PresenceFlushedAt >= 0.0 && nowSeconds - PresenceFlushedAt < PRESENCE_BATCH_SECONDS) return;
+
+		// **One message per guest per cadence, whoever moved.** Relaying each
+		// view as it arrived cost the host a send per editor per editor per
+		// update. The batch goes to everybody whole, own view included; a
+		// guest skips its own, which is cheaper than a batch per recipient.
+		EditMessage batch;
+		batch.Kind = EditFrame::PresenceBatch;
+		const auto add = [&](RemotePresence view) {
+			const auto last =
+				std::find_if(Batched.begin(), Batched.end(), [&view](const RemotePresence &held) {
+					return held.Editor == view.Editor;
+				});
+			if (last == Batched.end()) {
+				Batched.push_back(view);
+			} else {
+				// Every guest holds the last batch, because the link is
+				// reliable and ordered, so a position alone is enough.
+				view.PositionOnly = last->DisplayName == view.DisplayName && last->World == view.World &&
+									last->Selection == view.Selection;
+				*last = view;
+				last->PositionOnly = false;
+			}
+			batch.Presences.push_back(std::move(view));
+		};
+		for (const EditorId editor : PresenceChanged) {
+			if (editor == HOST_EDITOR) {
+				if (PresenceSent) add(*PresenceSent);
+				continue;
+			}
+			for (const RemotePresence &view : Presences)
+				if (view.Editor == editor) add(view);
+		}
+		PresenceChanged.clear();
+		PresenceFlushedAt = nowSeconds;
+		if (!batch.Presences.empty()) Broadcast(EncodeMessage(batch), nowSeconds);
+	}
+
+	bool EditStream::SendChat(
+		std::string_view name, std::string_view text, uint64_t unixSeconds, double nowSeconds
+	) {
+		ChatLine line;
+		line.Author = Me;
+		line.Name = CleanChatText(name, MAXIMUM_DISPLAY_NAME_BYTES);
+		line.Text = CleanChatText(text);
+		line.SentAtUnixSeconds = unixSeconds;
+		if (line.Text.empty() || !Connected()) return false;
+
+		EditMessage message;
+		message.Kind = EditFrame::Chat;
+		message.Chat = line;
 		const std::vector<std::byte> payload = EncodeMessage(message);
 		if (Server != nullptr) {
 			Broadcast(payload, nowSeconds);
-		} else if (Client != nullptr) {
-			(void)Client->SendUser(payload, nowSeconds);
+		} else if (Client == nullptr || !Client->SendUser(payload, nowSeconds)) {
+			return false;
 		}
+		Remember(std::move(line));
+		return true;
+	}
+
+	void EditStream::Remember(ChatLine line) {
+		if (ChatHistory.size() >= MAXIMUM_CHAT_HISTORY)
+			ChatHistory.erase(
+				ChatHistory.begin(), ChatHistory.begin() + (ChatHistory.size() - MAXIMUM_CHAT_HISTORY + 1)
+			);
+		ChatHistory.push_back(std::move(line));
+		ChatTotal++;
+	}
+
+	bool EditStream::AllowChat(EditorId editor, double nowSeconds) {
+		auto found =
+			std::find_if(ChatAllowances.begin(), ChatAllowances.end(), [editor](const ChatAllowance &held) {
+				return held.Editor == editor;
+			});
+		if (found == ChatAllowances.end()) {
+			ChatAllowances.push_back({editor, CHAT_BURST, nowSeconds});
+			found = ChatAllowances.end() - 1;
+		}
+		found->Tokens =
+			std::min(CHAT_BURST, found->Tokens + (nowSeconds - found->RefilledAt) * CHAT_LINES_PER_SECOND);
+		found->RefilledAt = nowSeconds;
+		if (found->Tokens < 1.0) return false;
+		found->Tokens -= 1.0;
+		return true;
+	}
+
+	void EditStream::OfferTeamTest(const TeamTestOffer &offer, double nowSeconds) {
+		if (Server == nullptr) return;
+		Test = offer;
+		EditMessage message;
+		message.Kind = EditFrame::TeamTest;
+		message.Test = offer;
+		Broadcast(EncodeMessage(message), nowSeconds);
+	}
+
+	bool EditStream::RequestTeamTest(std::string_view name, double nowSeconds) {
+		if (Client == nullptr || !Connected()) return false;
+		EditMessage message;
+		message.Kind = EditFrame::TeamTestRequest;
+		message.DisplayName = CleanChatText(name, MAXIMUM_DISPLAY_NAME_BYTES);
+		return Client->SendUser(EncodeMessage(message), nowSeconds);
 	}
 
 	void EditStream::Grant(EditorId editor, const InstancePath &path, double nowSeconds) {
@@ -1213,6 +1500,12 @@ namespace studio {
 			std::erase_if(Presences, [editor](const RemotePresence &presence) {
 				return presence.Editor == editor;
 			});
+			std::erase(PresenceChanged, editor);
+			std::erase_if(Batched, [editor](const RemotePresence &held) { return held.Editor == editor; });
+			std::erase_if(ChatAllowances, [editor](const ChatAllowance &held) {
+				return held.Editor == editor;
+			});
+			std::erase_if(TestRequests, [editor](const TestRequest &held) { return held.Editor == editor; });
 			Members.erase(member);
 			for (const Waiting &woken : Holds.ReleaseAll(editor, PollingAt)) {
 				Grant(woken.Holder, woken.Subject, PollingAt);
@@ -1377,32 +1670,103 @@ namespace studio {
 			locks.Kind = EditFrame::Locks;
 			locks.Locks.assign(Holds.Held().begin(), Holds.Held().end());
 			Server->SendTo(from, EncodeMessage(locks), nowSeconds);
+
+			// Every view as it stands, because a view that is not moving is
+			// never sent again, and the team test, so somebody joining while
+			// one runs can join it too.
+			EditMessage views;
+			views.Kind = EditFrame::PresenceBatch;
+			if (PresenceSent) views.Presences.push_back(*PresenceSent);
+			for (const RemotePresence &view : Presences)
+				if (view.Editor != sender) views.Presences.push_back(view);
+			if (!views.Presences.empty()) Server->SendTo(from, EncodeMessage(views), nowSeconds);
+
+			EditMessage test;
+			test.Kind = EditFrame::TeamTest;
+			test.Test = Test;
+			Server->SendTo(from, EncodeMessage(test), nowSeconds);
 			return;
 		}
 
 		case EditFrame::Presence: {
+			// A guest's view, to the host. Kept and sent on in the next batch.
+			if (Server == nullptr) {
+				Tally.Malformed++;
+				return;
+			}
 			RemotePresence presence;
-			presence.Editor = Server != nullptr ? sender : message->Holder;
-			if (presence.Editor == Me) return;
+			presence.Editor = sender;
 			presence.DisplayName = message->DisplayName;
 			presence.World = message->PresenceWorld;
 			presence.Position = message->PresencePosition;
 			presence.Selection = message->PresenceSelection;
 			presence.UpdatedAtSeconds = nowSeconds;
-			const auto found = std::find_if(
-				Presences.begin(), Presences.end(), [editor = presence.Editor](const RemotePresence &held) {
-					return held.Editor == editor;
-				}
-			);
-			if (found == Presences.end())
-				Presences.push_back(std::move(presence));
-			else
-				*found = std::move(presence);
+			Adopt(std::move(presence));
+			if (std::find(PresenceChanged.begin(), PresenceChanged.end(), sender) == PresenceChanged.end())
+				PresenceChanged.push_back(sender);
+			return;
+		}
+
+		case EditFrame::PresenceBatch:
 			if (Server != nullptr) {
-				EditMessage relay = *message;
-				relay.Holder = sender;
+				Tally.Malformed++;
+				return;
+			}
+			for (RemotePresence view : message->Presences) {
+				if (view.Editor == Me) continue;
+				if (view.PositionOnly) {
+					const auto held = std::find_if(
+						Presences.begin(), Presences.end(), [&view](const RemotePresence &known) {
+							return known.Editor == view.Editor;
+						}
+					);
+					if (held == Presences.end()) continue;
+					held->Position = view.Position;
+					held->UpdatedAtSeconds = nowSeconds;
+					continue;
+				}
+				view.UpdatedAtSeconds = nowSeconds;
+				Adopt(std::move(view));
+			}
+			return;
+
+		case EditFrame::Chat: {
+			ChatLine line = message->Chat;
+			if (Server != nullptr) {
+				// **The author is who sent it**, whatever the line claims.
+				if (!AllowChat(sender, nowSeconds)) return;
+				line.Author = sender;
+				EditMessage relay;
+				relay.Kind = EditFrame::Chat;
+				relay.Chat = line;
 				Broadcast(EncodeMessage(relay), nowSeconds, from);
 			}
+			Remember(std::move(line));
+			return;
+		}
+
+		case EditFrame::TeamTest:
+			if (Server != nullptr) {
+				Tally.Malformed++;
+				return;
+			}
+			Test = message->Test;
+			return;
+
+		case EditFrame::TeamTestRequest: {
+			if (Server == nullptr) {
+				Tally.Malformed++;
+				return;
+			}
+			// One entry per editor, so asking twice does not fill the panel.
+			const auto found =
+				std::find_if(TestRequests.begin(), TestRequests.end(), [sender](const TestRequest &held) {
+					return held.Editor == sender;
+				});
+			if (found != TestRequests.end())
+				found->Name = message->DisplayName;
+			else
+				TestRequests.push_back({sender, message->DisplayName});
 			return;
 		}
 
@@ -1548,6 +1912,7 @@ namespace studio {
 			// acknowledgements never leave, every guest's reliable window
 			// fills, and a link that is working perfectly gives up.
 			Server->Flush(nowSeconds);
+			FlushPresences(nowSeconds);
 			Server->Advance(nowSeconds);
 			FlushV5Welcomes(nowSeconds);
 			return;
@@ -1590,6 +1955,10 @@ namespace studio {
 				V5HelloAttempts = 0;
 				V5Exhausted = false;
 				Presences.clear();
+				PresenceSent.reset();
+				// A test the host can no longer tell us about is one this
+				// editor must not keep a client in.
+				Test = {};
 				Holds.Adopt({});
 			}
 		}

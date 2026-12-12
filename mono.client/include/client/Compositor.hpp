@@ -133,7 +133,7 @@ namespace client {
 		//
 		// @return The combined instances, valid until the next `Compose`.
 		std::span<const engine::scene::DrawInstance> Instances() const {
-			return Combined;
+			return Drawn;
 		}
 
 		// Revision of the combined instances for `View::InstanceRevision`: the
@@ -145,7 +145,7 @@ namespace client {
 
 		// The flat skinning palette referenced by the combined instances.
 		std::span<const engine::core::CFrame> JointFrames() const {
-			return CombinedJoints;
+			return DrawnJoints;
 		}
 
 		// Where to draw from.
@@ -220,15 +220,23 @@ namespace client {
 			std::span<const std::byte> Payload;
 		};
 
+		// One composed view's rows and joints, borrowed from its slot.
+		struct Part {
+			size_t Index = 0;
+			std::span<const engine::scene::DrawInstance> Rows;
+			std::span<const engine::core::CFrame> Joints;
+		};
+
 		Slot *Find(engine::world::WorldId id);
 
 		std::vector<Slot> Slots;
 		std::vector<ViewState> States;
+		std::vector<Part> Parts;
 
-		// One publish buffer, reused across worlds and frames. A publisher that
-		// allocated inside its own render phase would pay the allocator once a
-		// frame per world.
-		std::vector<std::byte> Scratch;
+		// What `Instances` and `JointFrames` return: a lone view's slot, or
+		// the combined copy below when several views are drawn together.
+		std::span<const engine::scene::DrawInstance> Drawn;
+		std::span<const engine::core::CFrame> DrawnJoints;
 		std::vector<engine::scene::DrawInstance> Combined;
 		uint64_t CombinedRevision = 0;
 		std::vector<engine::core::CFrame> CombinedJoints;

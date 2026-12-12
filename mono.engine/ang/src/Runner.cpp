@@ -600,6 +600,10 @@ namespace engine::ang {
 					finish(NodeStatus::Skipped, "unknown node type '" + planned.DefId + "'");
 					continue;
 				}
+				if (planned.Disabled) {
+					finish(NodeStatus::Skipped, "node is disabled");
+					continue;
+				}
 				if (waiting) {
 					finish(NodeStatus::Waiting, "an input is still computing");
 					continue;

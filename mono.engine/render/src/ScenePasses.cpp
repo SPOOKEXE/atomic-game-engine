@@ -14,8 +14,10 @@
 // own draws look like once it is, and those were written out twice side by side
 // before v0.15, so every bug in one was available to the other.
 
+#include "DisplayColour.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
@@ -176,7 +178,7 @@ namespace engine::render {
 		const auto now = std::chrono::steady_clock::now();
 		State->WallTimings[timedName.Id()] +=
 			std::chrono::duration<double, std::micro>(now - openedWall).count();
-		if (State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS) {
+		if (State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS) {
 			const uint32_t closedMark = State->Timestamps.Mark(timedCommand);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
 				State->PendingMarks[timingSlot].push_back({timedName, openedMark, closedMark});
@@ -231,10 +233,10 @@ namespace engine::render {
 		timedName = name;
 		timedCommand = recordedCommand != nullptr ? recordedCommand : command;
 		openedWall = std::chrono::steady_clock::now();
-		openedMark = State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS
+		openedMark = State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS
 						 ? State->Timestamps.Mark(timedCommand)
 						 : VulkanTimestamps::MARKS;
-		if (State->ProfileTier == ProfilingTier::Full && timingSlot < VulkanTimestamps::SLOTS &&
+		if (State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS &&
 			openedMark >= VulkanTimestamps::MARKS) {
 			DroppedNodeMarks++;
 		}
@@ -326,7 +328,7 @@ namespace engine::render {
 			if (uploadPrefixes) {
 				const SDL_GPUTransferBufferLocation source{State->InstanceTransfer, 0};
 				const SDL_GPUBufferRegion destination{State->InstancePrefixBuffer, 0, prefixBytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "instance prefixes");
 				uploadedBytes += prefixBytes;
 				core::Metrics::Count("render.instances.prefix_upload_bytes", prefixBytes);
 				core::Metrics::Count("render.instances.row_upload_operations", 1);
@@ -341,7 +343,7 @@ namespace engine::render {
 					};
 					// Queue order protects unchanged resident rows. Cycling here would
 					// select fresh storage and discard every row this partial copy omits.
-					SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+					gpu::UploadBuffer(copy, &source, &destination, false, "instance rows");
 					uploadedBytes += destination.size;
 					core::Metrics::Count("render.instances.full_upload_bytes", destination.size);
 					core::Metrics::Count("render.instances.row_upload_operations", 1);
@@ -356,7 +358,7 @@ namespace engine::render {
 					offset,
 					range.Count * static_cast<uint32_t>(sizeof(uint32_t)),
 				};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+				gpu::UploadBuffer(copy, &source, &destination, false, "instance indices");
 				uploadedBytes += destination.size;
 			}
 		}
@@ -368,7 +370,7 @@ namespace engine::render {
 				0,
 				static_cast<uint32_t>(target.SkinOffsets.size() * sizeof(uint32_t)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "skin offsets");
 			uploadedBytes += destination.size;
 		}
 
@@ -379,7 +381,7 @@ namespace engine::render {
 				0,
 				static_cast<uint32_t>(target.JointWords.size() * sizeof(uint32_t)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "joint words");
 			uploadedBytes += destination.size;
 		}
 
@@ -492,7 +494,7 @@ namespace engine::render {
 			const auto stage = [&](SDL_GPUBuffer *buffer, uint32_t sourceOffset, uint32_t bytes) {
 				const SDL_GPUTransferBufferLocation source{State->Lod.Transfer, sourceOffset};
 				const SDL_GPUBufferRegion destination{buffer, 0, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "lod plan");
 				uploadedBytes += bytes;
 			};
 			stage(
@@ -539,7 +541,7 @@ namespace engine::render {
 			const auto stage = [&](SDL_GPUBuffer *buffer, uint32_t bytes) {
 				const SDL_GPUTransferBufferLocation source{State->Occlusion.Transfer, offset};
 				const SDL_GPUBufferRegion destination{buffer, 0, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+				gpu::UploadBuffer(copy, &source, &destination, true, "occlusion plan");
 				offset += bytes;
 				uploadedBytes += bytes;
 			};
@@ -563,7 +565,7 @@ namespace engine::render {
 				0,
 				ribbonCount * static_cast<uint32_t>(sizeof(effects::RibbonVertex)),
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, true);
+			gpu::UploadBuffer(copy, &source, &destination, true, "ribbon vertices");
 			uploadedBytes += destination.size;
 		}
 
@@ -588,7 +590,15 @@ namespace engine::render {
 
 			// Keep the texture allocation because a partial upload must preserve
 			// every pixel outside the dirty rectangle.
-			SDL_UploadToGPUTexture(copy, &source, &destination, false);
+			gpu::UploadTexture(
+				copy,
+				&source,
+				&destination,
+				false,
+				static_cast<uint64_t>(overlayRegion.Width) * overlayRegion.Height *
+					OverlayImage::BYTES_PER_PIXEL,
+				"debug overlay"
+			);
 			uploadedBytes += static_cast<uint64_t>(overlayRegion.Width) * overlayRegion.Height *
 							 OverlayImage::BYTES_PER_PIXEL;
 		}
@@ -656,10 +666,12 @@ namespace engine::render {
 			worldLighting.OutdoorAmbient.B,
 			1.0f,
 		};
+		// Forward and blended surfaces blend toward the same working-space fog
+		// as the deferred pass, so a far pane fogs to the authored display colour.
 		lighting.FogColour = glm::vec4{
-			worldLighting.FogColor.R,
-			worldLighting.FogColor.G,
-			worldLighting.FogColor.B,
+			WorkingFromDisplay(worldLighting.FogColor.R),
+			WorkingFromDisplay(worldLighting.FogColor.G),
+			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
 		lighting.Fog = glm::vec4{worldLighting.FogStart, worldLighting.FogEnd, 0.0f, 0.0f};
@@ -705,9 +717,9 @@ namespace engine::render {
 		const LightUniforms &passLights,
 		const SDL_FColor *clearColour,
 		WorldColourTarget target,
-		bool storeDepth
+		bool storeDepth,
+		bool loadColour
 	) {
-		Impl *const State = this->State;
 		SDL_GPUCommandBuffer *const command = Command;
 
 		SDL_GPUColorTargetInfo colourInfo{};
@@ -719,7 +731,7 @@ namespace engine::render {
 															  State->FogColour.b,
 															  1.0f,
 														  };
-		colourInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+		colourInfo.load_op = loadColour ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		colourInfo.store_op = SDL_GPU_STOREOP_STORE;
 		colourInfo.cycle = cycle;
 
@@ -746,6 +758,16 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 
+		PrimeScenePass(pass, passLights, target);
+		return pass;
+	}
+
+	void ViewRecording::PrimeScenePass(
+		SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target
+	) {
+		Impl *const State = this->State;
+		SDL_GPUCommandBuffer *const command = Command;
+
 		// **The light set, pushed once for the whole pass.** Uniform state
 		// on a command buffer persists until it is replaced, so one push
 		// before the draws serves every one of them - which is the whole
@@ -769,8 +791,6 @@ namespace engine::render {
 
 		const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-
-		return pass;
 	}
 
 	bool ViewRecording::ComposeGroundGrid(
@@ -778,24 +798,7 @@ namespace engine::render {
 	) {
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
 			source.Format != target.Format || source.Width != target.Width ||
-			source.Height != target.Height || target.Width != SceneWidth || target.Height != SceneHeight ||
-			DepthTarget.texture == nullptr || DepthTarget.texture == source.Texture ||
-			DepthTarget.texture == target.Texture)
-			return false;
-		// UNORM depth quantizes the written fragment depth before the hardware
-		// comparison. Keep that path until an equally precise manual test exists.
-		if (State->DepthFormat != SDL_GPU_TEXTUREFORMAT_D32_FLOAT) return false;
-		uint32_t depthWidth = State->DepthWidth;
-		uint32_t depthHeight = State->DepthHeight;
-		SDL_GPUTexture *depth = State->DepthTexture;
-		if (Offscreen) {
-			if (Request.TargetSlot >= State->SceneSlots.size()) return false;
-			const auto &slot = State->SceneSlots[Request.TargetSlot];
-			depthWidth = slot.DepthWidth;
-			depthHeight = slot.DepthHeight;
-			depth = slot.Depth;
-		}
-		if (depth != DepthTarget.texture || depthWidth < target.Width || depthHeight < target.Height)
+			source.Height != target.Height || target.Width != SceneWidth || target.Height != SceneHeight)
 			return false;
 		// Normalized attachments clamp source colour and blend factors before
 		// blending. Keep their hardware path for authored values outside 0..1.
@@ -816,7 +819,6 @@ namespace engine::render {
 		uniforms.AxisZ = {grid.AxisZ.R, grid.AxisZ.G, grid.AxisZ.B, grid.AxisAlpha};
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{source.Texture, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{DepthTarget.texture, State->SurfaceSampler},
 		};
 		EnterNamedPass(name);
 		SDL_GPUColorTargetInfo attachment{};
@@ -845,9 +847,7 @@ namespace engine::render {
 		const uint64_t colourBytes =
 			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1);
 		// Logical input payload, not a measurement of device memory traffic.
-		core::Metrics::Count(
-			"render.grid_composite.input_bytes", colourBytes + uint64_t(target.Width) * target.Height * 4
-		);
+		core::Metrics::Count("render.grid_composite.input_bytes", colourBytes);
 		core::Metrics::Count("render.grid_composite.write_bytes", colourBytes);
 		return true;
 	}
@@ -881,7 +881,7 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawWorldInto(
-		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter, bool omitCharacters
+		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter
 	) {
 		Impl *const State = this->State;
 		FrameResult &result = Result;
@@ -903,7 +903,7 @@ namespace engine::render {
 				filter,
 				result.Triangles,
 				nullptr,
-				omitCharacters ? Impl::SlotSelection::CharacterFree : Impl::SlotSelection::All,
+				Impl::SlotSelection::All,
 				Impl::VisibilityPass::Secondary,
 				Pipeline->Name
 			);
@@ -916,8 +916,7 @@ namespace engine::render {
 		const LightingUniforms &plainLighting,
 		uint32_t filter,
 		bool panesFollow,
-		WorldColourTarget target,
-		bool omitCharacters
+		WorldColourTarget target
 	) {
 		Impl *const State = this->State;
 		FrameResult &result = Result;
@@ -956,7 +955,7 @@ namespace engine::render {
 			filter,
 			result.Triangles,
 			nullptr,
-			omitCharacters ? Impl::SlotSelection::CharacterFree : Impl::SlotSelection::All,
+			Impl::SlotSelection::All,
 			Impl::VisibilityPass::Secondary,
 			Pipeline->Name
 		);
@@ -1096,51 +1095,6 @@ namespace engine::render {
 				surface.Height,
 				surface.Format,
 			};
-		}
-		if (role == Impl::ResourceRole::PortalImage && slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					SDL_GPUTexture *texture = portal.Colour;
-					if (texture == nullptr) {
-						continue;
-					}
-					return Impl::NamedTexture{
-						texture,
-						portal.Width,
-						portal.Height,
-						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-					};
-				}
-			}
-		}
-		if (role == Impl::ResourceRole::PortalDisplay && slot < State->SurfaceBanks.size()) {
-			const std::vector<Impl::PortalLevel> &levels = State->SurfaceBanks[slot].Portals;
-			for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-				for (const Impl::PortalTarget &portal : level->Targets) {
-					if (portal.Display == nullptr) {
-						continue;
-					}
-					return Impl::NamedTexture{
-						portal.Display,
-						portal.Width,
-						portal.Height,
-						State->ColourFormat(),
-					};
-				}
-			}
-		}
-		if (role == Impl::ResourceRole::PortalLight && slot < State->SurfaceBanks.size()) {
-			for (const Impl::SeamLightTarget &seamLight : State->SurfaceBanks[slot].SeamLights) {
-				if (seamLight.Ready && seamLight.Colour != nullptr) {
-					return Impl::NamedTexture{
-						seamLight.Colour,
-						seamLight.Width,
-						seamLight.Height,
-						seamLight.Format,
-					};
-				}
-			}
 		}
 		if (slot >= State->PbrSlots.size()) {
 			return texture;
@@ -1527,9 +1481,9 @@ namespace engine::render {
 		static const core::Name WEATHER_RECONSTRUCT("weather-reconstruct");
 		static const core::Name FOG("fog");
 		static const core::Name SHADER_LENSES("shader-lenses");
+		static const core::Name WORMHOLES("wormholes");
 		static const core::Name DOF("dof");
 		static const core::Name GOD_RAYS("god-rays");
-		static const core::Name PORTAL_OVERLAY("portal-overlay");
 		static const core::Name MIRROR_OVERLAY("mirror-overlay");
 		static const core::Name TRANSPARENT("transparent");
 		// A sky node can read an authored environment different from the first sky.
@@ -1537,9 +1491,9 @@ namespace engine::render {
 		if (kind == WEATHER_RECONSTRUCT) return !VisibleWeatherMedium(CurrentLighting.EnvironmentState);
 		if (kind == FOG) return !Activity.Fog;
 		if (kind == SHADER_LENSES) return LensGroupCount == 0;
+		if (kind == WORMHOLES) return CurrentLighting.WormholeCount == 0;
 		if (kind == DOF) return !Activity.DepthOfField;
 		if (kind == GOD_RAYS) return !Activity.GodRays;
-		if (kind == PORTAL_OVERLAY) return !Activity.PortalOverlay;
 		if (kind == MIRROR_OVERLAY) return !Activity.MirrorOverlay;
 		if (kind == TRANSPARENT) return !Activity.Transparent;
 		return false;
@@ -1562,7 +1516,8 @@ namespace engine::render {
 		const auto *desc = Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
 		desc->Resolve(SceneWidth, SceneHeight, width, height);
-		if (image.Width != width || image.Height != height || image.Format != DeviceFormat(desc->Format))
+		if (image.Width != width || image.Height != height ||
+			image.Format != DeviceFormat(desc->Format, State->DepthFormat))
 			return false;
 
 		const auto fixedOutput = FixedTexture(desc->Name, Request.TargetSlot);

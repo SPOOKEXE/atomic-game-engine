@@ -18,6 +18,7 @@
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string_view>
 #include <type_traits>
@@ -111,7 +112,13 @@ namespace engine::ecs {
 			if (component == nullptr) {
 				return false;
 			}
-			component->*Member = std::clamp(*static_cast<const Value *>(value), Low.Value(), High.Value());
+			// NaN is refused rather than stored: std::clamp passes it through, and a
+			// NaN past the bound check is a value every reader has to defend against.
+			const Value incoming = *static_cast<const Value *>(value);
+			if (std::isnan(incoming)) {
+				return false;
+			}
+			component->*Member = std::clamp(incoming, Low.Value(), High.Value());
 			return true;
 		};
 

@@ -178,7 +178,7 @@ namespace engine::physics {
 		return primary;
 	}
 
-	ContactSolution BoxBox(const ShapeInstance &first, const ShapeInstance &second) {
+	AxisChoice BoxBoxAxis(const ShapeInstance &first, const ShapeInstance &second) {
 		// Fifteen axes, and for two polytopes that set is provably complete:
 		// six face normals and the nine cross products of their edge
 		// directions. Nothing here is a heuristic.
@@ -200,7 +200,11 @@ namespace engine::physics {
 			}
 		}
 
-		const AxisChoice choice = LeastOverlap(first, second, axes, count);
+		return LeastOverlap(first, second, axes, count);
+	}
+
+	ContactSolution BoxBox(const ShapeInstance &first, const ShapeInstance &second) {
+		const AxisChoice choice = BoxBoxAxis(first, second);
 		if (!choice.Touching) {
 			return ContactSolution{};
 		}

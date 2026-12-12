@@ -13,7 +13,7 @@ namespace studio {
 		if (!ShowDatasets || Universe == nullptr) {
 			return;
 		}
-		if (!ImGui::Begin("Dataset Editor", &ShowDatasets)) {
+		if (!BeginPanel("Dataset Editor", &ShowDatasets)) {
 			ImGui::End();
 			return;
 		}

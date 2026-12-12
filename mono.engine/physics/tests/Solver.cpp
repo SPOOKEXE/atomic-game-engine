@@ -805,12 +805,31 @@ TEST_CASE("a tower stands up because of the warm start", "[physics][solver]") {
 			);
 		}
 
+		// The impulse the floor carries, which approaches the tower's weight
+		// only when the sweeps start from last tick's answer. The support pass
+		// keeps a cold tower standing too, so standing alone no longer tells
+		// the two apart; the load does. Read at tick 20, before the tower can
+		// sleep and take its contacts out of the solve.
+		const auto floorLoad = [&boxes](const PhysicsWorld &world) {
+			float floor = 0.0f;
+			for (const auto &impulse : world.Impulses()) {
+				const bool bottom = impulse.A == boxes[0] || impulse.B == boxes[0];
+				const bool second = impulse.A == boxes[1] || impulse.B == boxes[1];
+				floor += bottom && !second ? impulse.Normal : 0.0f;
+			}
+			return floor;
+		};
+
 		PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
+		float load = 0.0f;
 		for (int tick = 0; tick < 240; tick++) {
 			if (!warmStart) {
 				PipelineInternals::ImpulseCache(world).clear();
 			}
 			StepWorld(store, TICK, true);
+			if (tick == 20) {
+				load = floorLoad(world);
+			}
 		}
 
 		float furthest = 0.0f;
@@ -819,14 +838,18 @@ TEST_CASE("a tower stands up because of the warm start", "[physics][solver]") {
 			const float sideways = std::sqrt(position.X * position.X + position.Z * position.Z);
 			furthest = sideways > furthest ? sideways : furthest;
 		}
-		return furthest;
+		return std::pair{furthest, load};
 	};
 
-	const float warm = tower("solver.tower.warm", true);
-	const float cold = tower("solver.tower.cold", false);
+	const auto warm = tower("solver.tower.warm", true);
+	const auto cold = tower("solver.tower.cold", false);
+	INFO("warm drift " << warm.first << " floor " << warm.second);
+	INFO("cold drift " << cold.first << " floor " << cold.second);
 
-	CHECK(warm < 0.05f);
-	CHECK(warm < cold * 0.5f);
+	const float weight = 6.0f * GRAVITY * TICK;
+	CHECK(warm.first < 0.05f);
+	CHECK(warm.second < weight * 1.05f);
+	CHECK(warm.second > cold.second * 1.1f);
 }
 
 // --- sleeping ----------------------------------------------------------------

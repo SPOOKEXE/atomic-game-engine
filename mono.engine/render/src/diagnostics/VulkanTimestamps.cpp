@@ -7,6 +7,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <string_view>
 #include <vulkan/vulkan.h>
@@ -99,6 +100,8 @@ namespace engine::render {
 			Pools[slot] = nullptr;
 			InFlight[slot] = false;
 			Counts[slot] = 0;
+			Capacities[slot] = 0;
+			Wanted[slot] = 0;
 		}
 		Device = nullptr;
 		QueueApi = nullptr;
@@ -107,10 +110,27 @@ namespace engine::render {
 		Period = 0.0;
 		Active = NO_SLOT;
 		Used = 0;
+		CreateQueryPool = nullptr;
 		DestroyQueryPool = nullptr;
 		CmdResetQueryPool = nullptr;
 		CmdWriteTimestamp = nullptr;
 		GetQueryPoolResults = nullptr;
+		GetDeviceProcAddr = nullptr;
+	}
+
+	void *VulkanTimestamps::DeviceFunction(const char *name) const {
+		if (Device == nullptr || GetDeviceProcAddr == nullptr) {
+			return nullptr;
+		}
+		auto get = reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetDeviceProcAddr);
+		return reinterpret_cast<void *>(get(static_cast<VkDevice>(Device), name));
+	}
+
+	void *VulkanTimestamps::NativeCommand(SDL_GPUCommandBuffer *command) const {
+		if (!Ready() || command == nullptr) {
+			return nullptr;
+		}
+		return CommandHandle(command, QueueApi);
 	}
 
 	bool VulkanTimestamps::Probe(SDL_GPUDevice *device, uint32_t queue) {
@@ -200,32 +220,48 @@ namespace engine::render {
 			SDL_SubmitGPUCommandBuffer(probe);
 		}
 		Queue = queue;
+		GetDeviceProcAddr = reinterpret_cast<void *>(getDeviceProcAddr);
 
-		auto create =
-			reinterpret_cast<PFN_vkCreateQueryPool>(getDeviceProcAddr(logical, "vkCreateQueryPool"));
+		CreateQueryPool = reinterpret_cast<void *>(getDeviceProcAddr(logical, "vkCreateQueryPool"));
 		DestroyQueryPool = reinterpret_cast<void *>(getDeviceProcAddr(logical, "vkDestroyQueryPool"));
 		CmdResetQueryPool = reinterpret_cast<void *>(getDeviceProcAddr(logical, "vkCmdResetQueryPool"));
 		CmdWriteTimestamp = reinterpret_cast<void *>(getDeviceProcAddr(logical, "vkCmdWriteTimestamp"));
 		GetQueryPoolResults = reinterpret_cast<void *>(getDeviceProcAddr(logical, "vkGetQueryPoolResults"));
-		if (create == nullptr || DestroyQueryPool == nullptr || CmdResetQueryPool == nullptr ||
+		if (CreateQueryPool == nullptr || DestroyQueryPool == nullptr || CmdResetQueryPool == nullptr ||
 			CmdWriteTimestamp == nullptr || GetQueryPoolResults == nullptr) {
 			return false;
 		}
 
-		VkQueryPoolCreateInfo info{};
-		info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-		info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-		info.queryCount = MARKS;
 		Device = logical;
 		for (uint32_t slot = 0; slot < SLOTS; slot++) {
-			VkQueryPool pool = VK_NULL_HANDLE;
-			if (create(logical, &info, nullptr, &pool) != VK_SUCCESS) {
+			if (!Remake(slot, INITIAL_MARKS)) {
 				Shutdown();
 				return false;
 			}
-			Pools[slot] = pool;
 		}
 		ENGINE_INFO("gpu timestamps enabled at {:.3f} ns per tick", Period);
+		return true;
+	}
+
+	// Replaces a slot's pool with one of `capacity` marks. Only for a slot no
+	// command in GPU flight uses.
+	bool VulkanTimestamps::Remake(uint32_t slot, uint32_t capacity) {
+		VkQueryPoolCreateInfo info{};
+		info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+		info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+		info.queryCount = capacity;
+		VkQueryPool pool = VK_NULL_HANDLE;
+		auto create = reinterpret_cast<PFN_vkCreateQueryPool>(CreateQueryPool);
+		if (create(static_cast<VkDevice>(Device), &info, nullptr, &pool) != VK_SUCCESS) {
+			return false;
+		}
+		if (Pools[slot] != nullptr) {
+			auto destroy = reinterpret_cast<PFN_vkDestroyQueryPool>(DestroyQueryPool);
+			destroy(static_cast<VkDevice>(Device), static_cast<VkQueryPool>(Pools[slot]), nullptr);
+		}
+		Pools[slot] = pool;
+		Capacities[slot] = capacity;
+		Wanted[slot] = capacity;
 		return true;
 	}
 
@@ -272,8 +308,12 @@ namespace engine::render {
 			if (InFlight[slot] || slot == avoid) {
 				continue;
 			}
+			// A failed grow keeps the smaller pool; the frame drops marks again.
+			if (Wanted[slot] > Capacities[slot] && !Remake(slot, Wanted[slot])) {
+				Wanted[slot] = Capacities[slot];
+			}
 			auto reset = reinterpret_cast<PFN_vkCmdResetQueryPool>(CmdResetQueryPool);
-			reset(native, static_cast<VkQueryPool>(Pools[slot]), 0, MARKS);
+			reset(native, static_cast<VkQueryPool>(Pools[slot]), 0, Capacities[slot]);
 			Active = slot;
 			Used = 0;
 			return slot;
@@ -282,7 +322,11 @@ namespace engine::render {
 	}
 
 	uint32_t VulkanTimestamps::Mark(SDL_GPUCommandBuffer *command) {
-		if (Active == NO_SLOT || command == nullptr || Used >= MARKS) {
+		if (Active == NO_SLOT || command == nullptr) {
+			return MARKS;
+		}
+		if (Used >= Capacities[Active]) {
+			Wanted[Active] = std::min(MARKS, Capacities[Active] * 2);
 			return MARKS;
 		}
 		const VkCommandBuffer native = CommandHandle(command, QueueApi);

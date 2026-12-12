@@ -36,25 +36,8 @@ namespace engine::script {
 }
 
 namespace client {
-	// Resolve the presentation world from the input camera's crossing history.
-	// An unavailable world leaves the camera state and supplied pose unchanged.
-	// Remote worlds require an image host with authenticated topology endpoints.
-	// A persistent topologyOwner keeps reply endpoints alive across body admission.
-	// An empty owner uses inputWorld for hosts whose world lifetime is their viewport's.
-	engine::world::WorldId ResolveCameraPortalWorld(
-		engine::world::Universe &universe,
-		engine::world::WorldId inputWorld,
-		engine::world::WorldId visualWorld,
-		engine::core::CFrame &eye,
-		engine::scene::Camera &lens,
-		engine::render::PortalImageHost *images = nullptr,
-		engine::render::PortalImageHost::Time now = std::chrono::steady_clock::now(),
-		engine::world::WorldId topologyOwner = {}
-	);
-
 	// --- resources: one of each, for the whole world -----------------------
 
-	using engine::render::CollectPortalViews;
 	using engine::render::CollectSurfaceViews;
 
 	// One world, as the things that address worlds by name see it.
@@ -128,46 +111,40 @@ namespace client {
 		std::span<const WorldIdentity> worlds, engine::world::WorldId viewer, const engine::core::Name &wanted
 	);
 
-	// Appends destination-side bodies protruding into this world. Destination
-	// presentations must already be complete. Names select this viewer's replicas;
-	// gathered seams keep foreground geometry independent of image surface slots.
-	size_t AppendForeignPortalClones(
-		engine::world::Universe &universe,
-		engine::world::WorldId world,
-		std::vector<engine::scene::DrawInstance> &drawn,
-		std::vector<engine::core::CFrame> *joints = nullptr
-	);
-
-	// Resolves authored destinations through this product's replica policy. Viewer
-	// rows precede foreground clone attachment. Refresh caller spans after this
-	// appends portal claims and removes legacy surfaces; restore animation time
-	// before rendering the source view. Only explicitly named worlds were presented.
-	// TopologyOwner follows the same lifetime policy as ResolveCameraPortalWorld.
-	// True once every demanded portal has a retained image for this viewport.
-	// An explicitly admitted, snapshot-ready replica may replace its remote
+	// Which far worlds a viewport's wormhole faces are captured from. An
+	// explicitly admitted, snapshot-ready replica may replace its remote
 	// producer. Merely discovering or staging a replica does not select it.
 	struct PortalImageWorldSelection {
-		// World used to resolve portal topology and authored destinations.
-		engine::world::WorldId TopologyOwner;
 		// Destination admitted for presentation after its snapshot is ready.
 		engine::world::WorldId AdmittedDestination;
 		// Destination actually selected for this viewport.
 		engine::world::WorldId PresentedDestination;
 	};
-	// Updates retained portal images and appends their view claims for one viewport.
-	// Caller spans must be refreshed after this function changes the portal lists.
-	bool UpdatePortalImages(
+	// Requests the cube faces of the drawn world's cross-world wormhole mouths
+	// from their far worlds and fills `wormholeFaces` with the retained images.
+	// A viewport with no faces to fill, or no cross-world mouth, is removed
+	// from the image host.
+	void UpdatePortalImages(
 		engine::world::Universe &universe,
 		engine::render::PortalImageHost &images,
 		engine::world::WorldId world,
 		const engine::render::View &viewer,
 		const engine::render::PortalImageDemandSettings &settings,
-		std::vector<engine::render::PortalView> &portals,
-		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
-		PortalImageWorldSelection worlds = {}
+		PortalImageWorldSelection worlds = {},
+		// Filled with the cube faces of this world's cross-world wormhole
+		// mouths, requested from the far worlds in the same submission.
+		std::vector<engine::render::WormholeImportedFace> *wormholeFaces = nullptr
 	);
+
+	// Answers every local world's far-world camera casts (`physics::
+	// AskWormholeArm`) in the worlds they name, resolved as a wormhole face
+	// is (`ResolveDestinationWorld`). A cast whose far world is not in this
+	// process gets no answer. Between frames, outside every tick and present.
+	//
+	// @return How many casts were answered.
+	size_t ServeWormholeFarCasts(engine::world::Universe &universe);
 
 	// Builds the scene by running a Luau file instead of a C++ loop.
 	//

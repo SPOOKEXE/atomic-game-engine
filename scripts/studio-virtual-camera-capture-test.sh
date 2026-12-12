@@ -50,7 +50,7 @@ screenshot_directory="${TMPDIR:-/tmp}/atomic-game-engine/screenshots"
 mkdir -p "$output"
 
 # The capture gate needs one authored scene with visible culling, configured
-# automatic LOD, local lights, particle batches, and portal demand. Studio
+# automatic LOD, local lights, particle batches, and a wormhole doorway. Studio
 # scene names are stable strings at this boundary.
 if [ -n "$requested_game" ]; then
 	game=$requested_game
@@ -173,7 +173,7 @@ signature = {
         "batches": value["particles"]["batches"],
         "blocks": value["particles"]["blocks"],
     },
-    "portal_demand": {"requested_portals": value["portal_demand"]["requested_portals"]},
+    "wormholes": {"drawn": value["wormholes"]["drawn"]},
 }
 json.dump(signature, open(sys.argv[2], "w", encoding="utf-8"), sort_keys=True)
 PY
@@ -217,7 +217,7 @@ required = {
     "LOD submitted triangles": value["lod"]["submitted_triangles"],
     "selected local lights": value["lighting"]["selected_lights"],
     "particle batches": value["particles"]["batches"],
-    "requested portals": value["portal_demand"]["requested_portals"],
+    "drawn wormholes": int(value["wormholes"]["drawn"]),
 }
 if not value["lod"]["enabled"]:
     raise SystemExit("automatic LOD culling is disabled")
@@ -400,7 +400,7 @@ fi
 if ! assert_locked_invariant \
 	"$output/locked-viewport-behavior-signature.json" \
 	"$output/locked-translated-viewport-behavior-signature.json"; then
-	echo "FAIL: locked culling, LOD, lighting, particle, or portal evidence changed" >&2
+	echo "FAIL: locked culling, LOD, lighting, particle, or wormhole evidence changed" >&2
 	exit 1
 fi
 

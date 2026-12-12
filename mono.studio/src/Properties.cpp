@@ -1,12 +1,15 @@
+#include "EditorState.hpp"
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
@@ -19,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -28,10 +32,48 @@
 #include <studio/Editor.hpp>
 #include <studio/Projection.hpp>
 #include <studio/PropertySelection.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>
 
 namespace studio {
+	namespace {
+		// A square button with a small node-graph glyph: two boxes and the link between them.
+		bool DrawGraphIconButton(float size) {
+			const bool pressed = ImGui::Button("##graph", ImVec2(size, size));
+			const ImVec2 min = ImGui::GetItemRectMin();
+			const ImVec2 max = ImGui::GetItemRectMax();
+			const float unit = (max.x - min.x) / 8.0f;
+			const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			const ImVec2 left(min.x + unit * 1.5f, min.y + unit * 2.0f);
+			const ImVec2 right(min.x + unit * 4.5f, min.y + unit * 4.0f);
+			draw->AddRect(left, ImVec2(left.x + unit * 2.0f, left.y + unit * 2.0f), ink);
+			draw->AddRect(right, ImVec2(right.x + unit * 2.0f, right.y + unit * 2.0f), ink);
+			draw->AddLine(ImVec2(left.x + unit * 2.0f, left.y + unit), ImVec2(right.x, right.y + unit), ink);
+			return pressed;
+		}
+
+		// Hover text for the component, property or field name drawn last.
+		// `detail` is an optional second, dimmed line under the description.
+		void DescriptionTooltip(std::string_view description, const char *detail = nullptr) {
+			if (!ImGui::IsItemHovered()) {
+				return;
+			}
+			ImGui::BeginTooltip();
+			ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+			if (description.empty()) {
+				ImGui::TextUnformatted("No Description Set");
+			} else {
+				ImGui::TextUnformatted(description.data(), description.data() + description.size());
+			}
+			ImGui::PopTextWrapPos();
+			if (detail != nullptr) {
+				ImGui::TextDisabled("%s", detail);
+			}
+			ImGui::EndTooltip();
+		}
+	}
 
 	// The one asset picker in this panel, opened for whichever property
 	// asked. One id because one modal can be up at a time.
@@ -322,7 +364,7 @@ namespace studio {
 			ImGui::PushID("collection-tags");
 			size_t taggable = 0;
 			for (const Entity instance : selection)
-				if (store.Alive(instance) && store.Get<engine::scene::Tags>(instance) != nullptr) taggable++;
+				if (store.Alive(instance) && store.ClassOf(instance).IsValid()) taggable++;
 			ImGui::BeginDisabled(taggable == 0);
 			const auto drawDraft = [&] {
 				if (focus) ImGui::SetKeyboardFocusHere();
@@ -391,6 +433,145 @@ namespace studio {
 			return edit;
 		}
 
+		// What the Simulation section shows for one selected instance. Gathered
+		// inside the selection's `Enter`; the tier row of a replica's character
+		// is read afterwards from its authority, so the two enters never nest.
+		struct SimulationSection {
+			Entity Humanoid;
+			// arch-waiver ecs-copy: read for one frame's draw, from the selection's
+			// world or its authority's, after the `Enter` that read it has closed.
+			std::optional<engine::scene::CharacterFidelity> Tier;
+			// Whether `Tier` came from the authority world rather than the
+			// selection's own.
+			bool FromAuthority = false;
+			Entity Animator;
+			std::vector<AnimatorTrackEntry> Tracks;
+			bool JointPastCap = false;
+			JointCapView Cap;
+
+			bool Empty() const {
+				return Humanoid == NULL_ENTITY && !JointPastCap;
+			}
+		};
+
+		SimulationSection GatherSimulationSection(Store &store, Entity instance) {
+			SimulationSection section;
+			section.Humanoid = CharacterHumanoidOf(store, instance);
+			if (section.Humanoid != NULL_ENTITY) {
+				if (const auto *row = engine::scene::FidelityOf(store, section.Humanoid)) section.Tier = *row;
+				section.Animator = AnimatorOfHumanoid(store, section.Humanoid);
+				section.Tracks = AnimatorTracks(store, section.Animator);
+			}
+			if (JointPastCap(store, instance)) {
+				section.JointPastCap = true;
+				section.Cap = ReadJointCap(store);
+			}
+			return section;
+		}
+
+		// Tier, reason and schedule of a character, its animator's tracks, and
+		// why a joint is inactive past the cap.
+		void DrawSimulationSection(const SimulationSection &section) {
+			if (section.Empty()) return;
+			if (!ImGui::CollapsingHeader(
+					"Simulation###simulation-inspection", ImGuiTreeNodeFlags_DefaultOpen
+				))
+				return;
+			constexpr ImGuiTableFlags FLAGS = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
+			const auto row = [](const char *label, auto &&value) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(label);
+				ImGui::TableNextColumn();
+				value();
+			};
+
+			if (section.JointPastCap) {
+				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+				ImGui::TextWrapped(
+					"inactive: past the joint cap. %llu joints, cap %llu, %llu left out; the lowest entity "
+					"ids are solved",
+					static_cast<unsigned long long>(section.Cap.Joints),
+					static_cast<unsigned long long>(section.Cap.Cap),
+					static_cast<unsigned long long>(section.Cap.Inactive)
+				);
+				ImGui::PopStyleColor();
+			}
+			if (section.Humanoid == NULL_ENTITY) return;
+
+			if (!section.Tier) {
+				ImGui::TextDisabled(
+					"no tier row: the world is not running, or character.tier has not reached it"
+				);
+			} else if (ImGui::BeginTable("##character-tier", 2, FLAGS)) {
+				const engine::scene::CharacterFidelity &tier = *section.Tier;
+				row("tier", [&] {
+					ImGui::PushStyleColor(ImGuiCol_Text, ImU32(TierColour(tier.Tier)));
+					ImGui::TextUnformatted(engine::scene::DescribeTier(tier.Tier).data());
+					ImGui::PopStyleColor();
+					if (section.FromAuthority) {
+						ImGui::SameLine();
+						ImGui::TextDisabled("from the authority");
+					}
+				});
+				row("reason",
+					[&] { ImGui::TextUnformatted(engine::scene::DescribeReason(tier.Reason).data()); });
+				row("interval", [&] { ImGui::Text("every %u ticks", tier.Interval); });
+				row("last step", [&] {
+					ImGui::Text(
+						"tick %llu, covering %u",
+						static_cast<unsigned long long>(tier.LastStepTick),
+						tier.StepTicks
+					);
+				});
+				if (tier.Important) row("important", [] { ImGui::TextUnformatted("held at Full"); });
+				if (tier.PromotedUntilTick > 0)
+					row("promoted until", [&] {
+						ImGui::Text("tick %llu", static_cast<unsigned long long>(tier.PromotedUntilTick));
+					});
+				// Process-wide gauges: with several worlds the last one ticked wins.
+				const auto stepped = engine::core::Metrics::GetGauge("character.step.stepped");
+				const auto micros = engine::core::Metrics::GetGauge("character.step.microseconds");
+				if (stepped && micros)
+					row("step cost", [&] {
+						ImGui::Text("%.0f us for %.0f characters", micros->Value, stepped->Value);
+						if (ImGui::IsItemHovered())
+							ImGui::SetTooltip(
+								"The last character.step of any world, not this character alone."
+							);
+					});
+				ImGui::EndTable();
+			}
+
+			if (section.Animator == NULL_ENTITY) return;
+			ImGui::SeparatorText("Animator");
+			if (section.Tracks.empty()) {
+				ImGui::TextDisabled("no tracks loaded");
+				return;
+			}
+			if (ImGui::BeginTable("##animator-tracks", 4, FLAGS)) {
+				ImGui::TableSetupColumn("clip", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("priority");
+				ImGui::TableSetupColumn("weight");
+				ImGui::TableSetupColumn("speed");
+				ImGui::TableHeadersRow();
+				for (const AnimatorTrackEntry &track : section.Tracks) {
+					ImGui::TableNextRow();
+					const bool playing = track.Row.Playing && !track.Row.Stopping;
+					if (!playing) ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(track.Clip.IsValid() ? Label(track.Clip) : "(none)");
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(DescribePriority(track.Row.Priority).data());
+					ImGui::TableNextColumn();
+					ImGui::Text("%.2f", static_cast<double>(track.Row.Weight));
+					ImGui::TableNextColumn();
+					ImGui::Text("%.2f", static_cast<double>(track.Row.Speed));
+					if (!playing) ImGui::PopStyleColor();
+				}
+				ImGui::EndTable();
+			}
+		}
 	}
 
 	void Editor::DrawShaderCapabilities(
@@ -942,7 +1123,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Properties", &ShowProperties)) {
+		if (!BeginPanel("Properties", &ShowProperties)) {
 			ImGui::End();
 			return;
 		}
@@ -1014,6 +1195,7 @@ namespace studio {
 			Name Label;
 		};
 		std::optional<SelectedShader> selectedShader;
+		SimulationSection simulation;
 
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		uint64_t selectionContext = SelectionWorld.Index;
@@ -1176,6 +1358,7 @@ namespace studio {
 					ImGui::TableSetColumnIndex(0);
 					ImGui::AlignTextToFramePadding();
 					ImGui::TextUnformatted(Label(descriptor->Name));
+					DescriptionTooltip(descriptor->Description);
 
 					ImGui::TableSetColumnIndex(1);
 					// Active widget state belongs to the complete selected set and world.
@@ -1469,7 +1652,12 @@ namespace studio {
 						// only settable through a modal would be one a script can
 						// write and a person cannot.
 						const float browse = engine::ui::Scaled(28.0f);
-						ImGui::SetNextItemWidth(-(browse + ImGui::GetStyle().ItemSpacing.x));
+						const bool image = content == engine::assets::AssetKind::Texture;
+						const float graphButton = image ? ImGui::GetFrameHeight() : 0.0f;
+						ImGui::SetNextItemWidth(
+							-(browse + ImGui::GetStyle().ItemSpacing.x +
+							  (image ? graphButton + ImGui::GetStyle().ItemSpacing.x : 0.0f))
+						);
 						if (TextField("##v", text)) {
 							changed.Name = text.empty() ? Name{} : Name(text);
 							wrote = true;
@@ -1495,6 +1683,13 @@ namespace studio {
 						}
 						if (ImGui::IsItemHovered()) {
 							ImGui::SetTooltip("choose from the content store");
+						}
+						if (image) {
+							ImGui::SameLine();
+							if (DrawGraphIconButton(graphButton) && !locked)
+								OpenImageComposerFor(descriptor->Spelling, text);
+							if (ImGui::IsItemHovered())
+								ImGui::SetTooltip("compose this image with a saved graph");
 						}
 						break;
 					}
@@ -1606,7 +1801,18 @@ namespace studio {
 			ImGui::PopID();
 			if (Selection.size() == 1 && store.Get<engine::scene::ImageGraph>(Selection.front()) != nullptr)
 				DrawImageGraphInstanceInputs(store, Selection.front());
+			if (Selection.size() == 1) simulation = GatherSimulationSection(store, Selection.front());
 		});
+		// A replica has no tier rows; its authority keeps the same entity ids.
+		if (simulation.Humanoid != NULL_ENTITY && !simulation.Tier && IsReplicaWorld(SelectionWorld)) {
+			Universe->Enter(VisualWorldOf(SelectionWorld), [&](Store &store) {
+				if (const auto *row = engine::scene::FidelityOf(store, simulation.Humanoid)) {
+					simulation.Tier = *row;
+					simulation.FromAuthority = true;
+				}
+			});
+		}
+		DrawSimulationSection(simulation);
 		if (selectedShader) {
 			DrawShaderCapabilities(selectedShader->Instance, selectedShader->Source, selectedShader->Label);
 		}
@@ -1830,7 +2036,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Components", &ShowComponents)) {
+		if (!BeginPanel("Components", &ShowComponents)) {
 			ImGui::End();
 			return;
 		}
@@ -1871,6 +2077,7 @@ namespace studio {
 			PropertyValue Value;
 		};
 		std::optional<PropertyEdit> propertyEdit;
+		std::optional<ComponentId> attachComponent;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
 		const RenderEffectChoices effectChoices =
@@ -1917,7 +2124,10 @@ namespace studio {
 							  : std::string(field.Spelling);
 				ImGui::TextUnformatted(label.c_str());
 				if (ImGui::IsItemHovered()) {
-					ImGui::SetTooltip(
+					std::array<char, 128> layout{};
+					std::snprintf(
+						layout.data(),
+						layout.size(),
 						"%s, %s packing, %u bits at %u:%u",
 						engine::ecs::Describe(field.Type),
 						engine::ecs::Describe(field.Packing),
@@ -1925,6 +2135,7 @@ namespace studio {
 						field.Offset,
 						field.BitOffset
 					);
+					DescriptionTooltip(field.Description, layout.data());
 				}
 				if (field.Exposed && !qualified) {
 					ImGui::SameLine();
@@ -2006,6 +2217,9 @@ namespace studio {
 
 			const auto attached = store.ComponentsOf(instance);
 			for (const ComponentId component : attached) {
+				if (!ShowHiddenComponents && Components::Hidden(component)) {
+					continue;
+				}
 				const TypeDescriptor &descriptor = Components::Describe(component);
 				int score = 0;
 				if (!ComponentFilter.empty() && !FuzzyMatch(ComponentFilter, Label(descriptor.Name), score)) {
@@ -2013,7 +2227,10 @@ namespace studio {
 				}
 
 				ImGui::PushID(component.Index);
-				if (ImGui::CollapsingHeader(Label(descriptor.Name), ImGuiTreeNodeFlags_DefaultOpen)) {
+				const bool open =
+					ImGui::CollapsingHeader(Label(descriptor.Name), ImGuiTreeNodeFlags_DefaultOpen);
+				DescriptionTooltip(Components::Description(component));
+				if (open) {
 					const void *componentValue = store.GetComponent(instance, component);
 					ImGui::TextDisabled(
 						"%s, %u bytes",
@@ -2079,6 +2296,7 @@ namespace studio {
 							ImGui::TableSetColumnIndex(0);
 							ImGui::AlignTextToFramePadding();
 							ImGui::TextUnformatted(Label(property.Name));
+							DescriptionTooltip(property.Description);
 							ImGui::TableSetColumnIndex(1);
 							PropertyValue value;
 							if (!ReadProperty(store, instance, property, value)) {
@@ -2163,9 +2381,40 @@ namespace studio {
 				}
 				ImGui::PopID();
 			}
+
+			// The headers above show attached storage only. Storage this instance's
+			// structural properties can attach, such as `LODAuto` on a fresh
+			// `MeshPart` or a `Model`, is offered here so it can be added and then
+			// edited in place like any other component.
+			const std::vector<ComponentId> attachable = AttachableComponents(store, instance);
+			if (!attachable.empty()) {
+				ImGui::SetNextItemWidth(-1.0f);
+				if (ImGui::BeginCombo("##attach-component", "Add component")) {
+					for (const ComponentId component : attachable) {
+						if (ImGui::Selectable(Label(Components::Describe(component).Name))) {
+							attachComponent = component;
+						}
+					}
+					ImGui::EndCombo();
+				}
+			}
 		});
 
 		bool modified = false;
+		if (attachComponent) {
+			std::optional<CommandLog::Batch> batch;
+			if (Commands != nullptr) batch.emplace(*Commands, authoritative);
+			Universe->Enter(SelectionWorld, [&](Store &store) {
+				modified |= AttachComponent(
+					store,
+					SelectionWorld,
+					Selection,
+					*attachComponent,
+					authoritative ? Commands.get() : nullptr
+				);
+			});
+			if (batch) batch->Finish();
+		}
 		if (propertyEdit) {
 			std::optional<CommandLog::Batch> batch;
 			if (Commands != nullptr) batch.emplace(*Commands, authoritative);

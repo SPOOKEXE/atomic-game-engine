@@ -154,6 +154,27 @@ TEST_CASE("failures, unknown types and bypass report their own status", "[ang][r
 	CHECK(report.Bypassed == 1);
 }
 
+TEST_CASE("a disabled node is skipped and so is what needs it", "[ang][runner]") {
+	const Registry registry = tests::MakeRegistry();
+	Graph graph;
+	tests::Add(graph, tests::Node("one", "test.const", {{"value", Value(6.0)}}));
+	tests::Add(graph, tests::Node("sum", "test.add"));
+	tests::Wire(graph, "one", "value", "sum", "a");
+	tests::Wire(graph, "one", "value", "sum", "b");
+	REQUIRE(graph.Apply(edit::SetDisabled{"one", true}).Ok);
+	Runner runner(tests::MustCompile(graph, registry));
+	RunReport report = runner.Run();
+	const Plan &plan = runner.CurrentPlan();
+	CHECK(report.Nodes[static_cast<size_t>(plan.Find("one"))].Status == NodeStatus::Skipped);
+	CHECK(report.Nodes[static_cast<size_t>(plan.Find("one"))].Note == "node is disabled");
+	CHECK(report.Nodes[static_cast<size_t>(plan.Find("sum"))].Status == NodeStatus::Skipped);
+
+	REQUIRE(graph.Apply(edit::SetDisabled{"one", false}).Ok);
+	Runner enabled(tests::MustCompile(graph, registry));
+	enabled.Run();
+	CHECK(Number(enabled, "sum", "sum") == 12.0);
+}
+
 TEST_CASE("impure nodes rerun every time and dirty what reads them", "[ang][runner]") {
 	const Registry registry = tests::MakeRegistry();
 	Graph graph;
@@ -387,9 +408,12 @@ TEST_CASE("run limits stop a run part way", "[ang][runner]") {
 	CHECK(capped.Budget == 2);
 	CHECK(capped.LimitReached == "output bytes");
 
-	Runner timed(tests::MustCompile(graph, registry), {.MaximumMilliseconds = 1.0});
+	// The runner reads the wall clock and has no injected one. The first node
+	// sleeps well past the limit, and the limit is wide enough that a preempted
+	// start before the first node does not trip it.
+	Runner timed(tests::MustCompile(graph, registry), {.MaximumMilliseconds = 25.0});
 	timed.Callbacks().PostCompute = [](const NodeInfo &, ComputeResult &) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	};
 	const int before = Evaluations();
 	const RunReport late = timed.Run();

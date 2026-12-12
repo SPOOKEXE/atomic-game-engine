@@ -80,10 +80,9 @@ namespace engine::script {
 
 		// `tween.Completed`, and the three methods.
 		//
-		// **A branch for the signal and a table for the rest**, which is the
-		// shape `InstanceIndex` uses one door along and for the same reason: a
-		// signal is not a member of any table, so it exists only as a string
-		// comparison.
+		// **A branch for the one signal and a table for the rest.** A signal is
+		// not a member of the method table, and one name does not need the
+		// sorted signal table `InstanceIndex` searches.
 		int TweenIndex(lua_State *state) {
 			const Entity tween = CheckTween(state, 1);
 			const std::string_view field(luaL_checkstring(state, 2));

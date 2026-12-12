@@ -145,7 +145,11 @@ TEST_CASE("solver cache cursor matches whole-cache pair search", "[physics][solv
 	for (const uint64_t first : {uint64_t{3}, uint64_t{1} << 32, uint64_t{1} << 63}) {
 		for (const uint64_t second : {uint64_t{7}, UINT64_MAX}) {
 			for (const uint32_t feature : {0u, 2u, UINT32_MAX}) {
-				cache.push_back({ecs::Entity(first), ecs::Entity(second), feature});
+				physics::ContactImpulse entry;
+				entry.A = ecs::Entity(first);
+				entry.B = ecs::Entity(second);
+				entry.Feature = feature;
+				cache.push_back(entry);
 			}
 		}
 	}

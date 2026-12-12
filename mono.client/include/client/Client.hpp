@@ -21,6 +21,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/InputContinuity.hpp>
 #include <engine/imagegraph/Content.hpp>
@@ -218,6 +219,8 @@ namespace client {
 		// @param world The world going away.
 		void ForgetWorldPipeline(engine::world::WorldId world);
 		void SubmitTeleportRequests(double nowSeconds);
+		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
+		void SubmitTextChat(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
 		// asked to check and could not.
 		//
@@ -356,6 +359,11 @@ namespace client {
 		// @param world The world to scan. A world with no valid id is skipped.
 		void ScanWantedContent(ContentSession &content, engine::world::WorldId world);
 
+		// Records which image slots name image graphs before the catalogue is
+		// ready. A script-authored graph needs no catalogue, so it should draw
+		// even when the content origin never answers.
+		void RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+
 		// Asks for one asset, once.
 		//
 		// @param texture The name. An invalid one, or one already asked for, is
@@ -423,16 +431,6 @@ namespace client {
 		// The world that answers an eye request into `destination`: the admitted
 		// local replica of it when there is one, else its remote endpoint.
 		engine::world::WorldId PortalEyeProducer(engine::core::Name destination, double nowSeconds);
-		// Whether the eye can be drawn in `selected`: a local copy, or a remote
-		// endpoint that has already answered with an image.
-		bool PortalEyeDrawable(engine::world::WorldId selected, engine::core::Name eyeWorld) const;
-		// Moves an eye that crossed into an undrawable room back to the source
-		// side of the pane it went through. False when that pane is unknown.
-		bool HoldEyeAtDoorway(
-			engine::render::View &view,
-			engine::world::WorldId inputWorld,
-			const std::optional<engine::core::CFrame> &sourceVisibility
-		);
 		struct PortalWorldView;
 		bool PreparePortalWorldView(
 			PortalWorldView &packet,
@@ -542,11 +540,23 @@ namespace client {
 
 		engine::render::OverlayImage Overlay;
 
+		// F2 screenshot state. `ScreenshotRequested` asks the next submitted
+		// frame for an extra 1920x1080 view of the shown camera; the token is
+		// that view's pending capture. `ScreenshotToastUntil` is the `Clock`
+		// time the "Screenshot Taken" toast hides, drawn on `Overlay` so it is
+		// never in the captured scene.
+		bool ScreenshotRequested = false;
+		uint64_t ScreenshotToken = 0;
+		double ScreenshotToastUntil = 0.0;
+		bool ScreenshotToastDrawn = false;
+
 		// Keeps a click released after closing a raster debug panel from reaching the game input state.
 		bool DebugPanelMouseCaptured = false;
 
 		// The F9 interactive debug panel and its ImGui context.
 		DebugPanel Debug;
+		// Reused buffer the GPU FrameGraph tab drains into.
+		engine::core::GpuFrameSample GpuSample;
 
 		// Gathers what the F9 panel shows this frame.
 		DebugPanelSample SampleDebugPanel();
@@ -648,6 +658,9 @@ namespace client {
 		client::SettingsMenu Menu;
 		std::vector<engine::gui::SettingsMenuAction> MenuActions;
 		bool SettingsMenuDrawn = false;
+		// The interface world and value last written to `GuiService.MenuIsOpen`.
+		engine::world::WorldId MenuOpenWorld;
+		bool MenuOpenApplied = false;
 
 		// This frame's raw input, before any world has been told about it.
 		//
@@ -739,6 +752,10 @@ namespace client {
 		// A tap releases on the next input frame so scripts and GUI see its down edge.
 		std::vector<engine::control::InputAutomationEvent> PendingControlInput;
 		std::vector<engine::control::InputAutomationEvent> DeferredControlRelease;
+		// Emulated fingers, delivered as SDL finger events; a tap's lift waits
+		// for the next input frame for the same reason a click's release does.
+		std::vector<engine::control::TouchAutomationEvent> PendingControlTouch;
+		std::vector<engine::control::TouchAutomationEvent> DeferredControlLift;
 		std::optional<engine::control::HookLease> InputControlHook;
 		std::optional<engine::control::HookLease> VisibilityObservationHook;
 		std::optional<engine::control::HookLease> PhysicsObservationHook;
@@ -872,7 +889,6 @@ namespace client {
 			engine::render::WorldCameraFrame Camera;
 			engine::render::InterfacePass Interface;
 			std::vector<engine::render::SurfaceView> Surfaces;
-			std::vector<uint32_t> HiddenBodyRows;
 			engine::core::Name Pipeline;
 			uint32_t SurfaceBounces = 0;
 			uint32_t SurfaceLimit = 0;
@@ -880,7 +896,6 @@ namespace client {
 		};
 		struct PortalSuccessor {
 			PortalWorldView View;
-			std::unique_ptr<PortalWorldView> LocalTrailingEye;
 			engine::game::PortalSessionMessage Offer;
 			std::optional<engine::game::PortalSessionMessage> Following;
 			engine::net::Endpoint Endpoint;
@@ -995,7 +1010,7 @@ namespace client {
 			std::unique_ptr<engine::replication::Connector> Connection;
 			std::unique_ptr<ContentSession> Content;
 		};
-		// One former body world, retained while the eye world still has a seam into it.
+		// One former body world, retained while the eye world still has a mouth into it.
 		std::unique_ptr<PortalObservation> PortalPrevious;
 		// Borrows the selected packet for this draw; cleared when its session retires.
 		PortalWorldView *PortalDrawing = nullptr;
@@ -1003,17 +1018,8 @@ namespace client {
 		std::unique_ptr<PortalSuccessor> PortalNext;
 		uint64_t NextPortalReplica = 1;
 		engine::core::Name PortalEyeDestinations[2];
-		// Whether the last prepared eye is the body composed over an eye capture
-		// rather than the capture itself.
-		bool PortalEyeComposed = false;
 		// Authored worlds a capture has seen as ready local copies.
 		std::unordered_set<std::string> CapturedReadyDestinations;
-		// Where the eye last stood on the input world's own side of every pane.
-		struct PortalSourceEyePose {
-			engine::world::WorldId World;
-			engine::core::Vector3 Position;
-		};
-		std::optional<PortalSourceEyePose> PortalSourceEye;
 		// Initial entry waits once; body-world adoption preserves this viewport lifetime.
 		bool InitialPortalViewsReady = false;
 
@@ -1079,6 +1085,8 @@ namespace client {
 				uint64_t InputRevision = 0;
 				// Outputs requested from the graph.
 				std::vector<engine::core::Name> Outputs;
+				// ImageGraph::CacheGeneration last seen; a change drops the cached images.
+				uint32_t CacheGeneration = 0;
 				// Hash of the script-authored document last parsed, or zero for an asset.
 				uint64_t DocumentHash = 0;
 				// The admitted script-authored document, when one parsed.
@@ -1092,6 +1100,10 @@ namespace client {
 			};
 			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
+			// Revision each world's image graph references were recorded at while
+			// the catalogue was not ready yet. Kept apart from ScannedAtRevision so
+			// the full demand scan still runs once the catalogue is ready.
+			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
 			std::vector<PackagedTexture> PackagedTextures;
@@ -1270,26 +1282,12 @@ namespace client {
 		// world cannot outlive what is in the world.
 		std::vector<engine::render::SurfaceView> Surfaces;
 
-		// **The same-world holes, which are not surfaces and have their own
-		// pass.** Rebuilt each frame for `Surfaces`' reason, and gathered
-		// *before* it: a slot a portal owns is one `CollectSurfaceViews` must
-		// leave alone, or the pane would be drawn twice from two different
-		// viewpoints. See `render::PortalView`.
-		std::vector<engine::render::PortalView> Portals;
+		// Cube faces of this world's cross-world wormhole mouths, imported from
+		// the far worlds by `UpdatePortalImages`.
+		std::vector<engine::render::WormholeImportedFace> WormholeFaces;
 
-		// This world's rows with the far side of anybody standing in one of its
-		// cross-world panes appended.
-		//
-		// **A copy, and only taken when there is a cross-world pane in the
-		// world.** `Views` owns the published list and hands out a `const` span
-		// - rightly, since it is the buffer the renderer reads - so the return
-		// leg has nowhere to be appended without one. That copy is a memcpy of
-		// the whole draw list, which is worth paying for a world with a window
-		// in it and not worth paying for every other world, so `Windowed` below
-		// decides.
-		std::vector<engine::scene::DrawInstance> Drawn;
-
-		// Whether the drawn world holds a pane that names another world.
+		// Whether the drawn world holds a wormhole mouth that leads to another
+		// world, so its far cube faces are requested.
 		//
 		// Set while the world is open, because that is the only place the
 		// question can be asked cheaply, and read after every `Enter` has closed
@@ -1322,6 +1320,10 @@ namespace client {
 		// refills the buffer in the next `PreRender`, which runs after `Render`.
 		std::span<const engine::effects::RibbonVertex> RibbonVertices;
 		std::span<const engine::effects::RibbonRun> RibbonRuns;
+
+		// The drawn world's highlights, collected beside its deformers each
+		// frame and kept so the lists keep their capacity.
+		engine::gui::HighlightFrame Highlights;
 
 		// The point and spot lights nearest this frame's eye.
 		//

@@ -57,13 +57,13 @@ namespace attributes_bench {
 BENCH("SelectAttributes · 20k visible · empty table", 1) {
 	auto &fixture = attributes_bench::Empty();
 	const auto selected = engine::ecs::SelectAttributes(fixture.World, fixture.Owners);
-	engine::testing::Consume(selected.Entities.size());
+	engine::testing::Consume(selected.Rows().size());
 }
 
 BENCH("SelectAttributes · 20k visible · four owners", 1) {
 	auto &fixture = attributes_bench::Sparse();
 	const auto selected = engine::ecs::SelectAttributes(fixture.World, fixture.Owners);
-	engine::testing::Consume(selected.Entities.size());
+	engine::testing::Consume(selected.Rows().size());
 }
 
 BENCH("WriteComponents · 20k local rows · empty attributes", 1) {

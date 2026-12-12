@@ -11,6 +11,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/gui/Input.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/script/Actions.hpp>
 
@@ -104,7 +105,29 @@ namespace engine::script {
 		return report;
 	}
 
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events) {
+	InputReport TouchReport(const scene::TouchEvent &event) {
+		InputReport report;
+		report.Source = scene::InputSource::Touch;
+		report.State = core::Name(
+			event.Kind == scene::TouchEventKind::Started ? "Begin"
+			: event.Kind == scene::TouchEventKind::Moved ? "Change"
+														 : "End"
+		);
+		report.Position = core::Vector3{event.Position.X, event.Position.Y, 0.0f};
+		report.Delta = core::Vector3{event.Delta.X, event.Delta.Y, 0.0f};
+		return report;
+	}
+
+	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event) {
+		if (event.Kind == scene::TouchEventKind::Pinch) {
+			return gui::ScreenTakesInputAt(store, event.Position) ||
+				   gui::ScreenTakesInputAt(store, event.Other);
+		}
+		return gui::ScreenTakesInputAt(store, event.StartPosition);
+	}
+
+	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input) {
+		if (input != nullptr && input->PointerElsewhere) return true;
 		for (const gui::GuiEvent &event : events) {
 			if (event.Kind != gui::EventKind::MouseLeave) {
 				return true;

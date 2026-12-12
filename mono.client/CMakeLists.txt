@@ -39,6 +39,9 @@ mono_add_library(client
 		Engine::graph
 		Engine::imagegraph
 
+		# F2 screenshots are written as PNG (`Screenshot.cpp`).
+		Engine::imagecodec
+
 		Engine::render
 
 		# L7, `shared`. The component set both programs share: the demo world is
@@ -66,6 +69,7 @@ mono_add_library(client
 		# the break lands here rather than where the change was made. Both other
 		# repos document having already closed the same hole for themselves.
 		Engine::physics
+		Engine::deform
 
 		# `--connect` makes one of this client's worlds somebody else's
 		# authority. Both are `shared` tier, so neither widens what a client is

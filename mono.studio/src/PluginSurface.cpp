@@ -53,6 +53,7 @@
 #include "PluginImageGraph.hpp"
 #include "PluginSurfaceInternal.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "ScriptEdits.hpp"
 #include "SourceEditor.hpp"
 
 #include <engine/core/Log.hpp>
@@ -149,9 +150,11 @@ namespace studio {
 			: Owner(editor), Plugin(plugin), World(store) {}
 
 		~PluginSurface() override {
+			// With everything the plugin put in the widget, which `Destroy`
+			// would leave behind as orphan roots.
 			for (PluginWidget &widget : Plugin.Widgets) {
 				if (World.Alive(widget.Gui)) {
-					World.Destroy(widget.Gui);
+					World.DestroyInstance(widget.Gui);
 				}
 			}
 		}
@@ -324,9 +327,15 @@ namespace studio {
 					failure = "the dock widget GUI could not be created";
 					return false;
 				}
+				// Roblox's dock widgets live in `PluginGuiService`, beside the
+				// plugins rather than inside one. A widget left at the root
+				// would be saved with the game, copied into the Play snapshot
+				// and counted as part of the scene.
+				World.SetParent(widget.Gui, EnsurePluginGuiService(World));
 				if (engine::gui::Layer *layer = World.GetMutable<engine::gui::Layer>(widget.Gui)) {
 					layer->Enabled = widget.Open;
 				}
+				widget.SynchronizedOpen = widget.Open;
 				Plugin.Widgets.push_back(std::move(widget));
 				result = HostValue::Of(static_cast<double>(Plugin.Widgets.size()));
 				return true;
@@ -530,10 +539,19 @@ namespace studio {
 				);
 			}
 			if (name == "@Plugin:CreateToolbar") {
+				// The optional second argument joins another plugin's tab, as
+				// `<plugin id>/<toolbar id>`, instead of making a tab of its own.
+				const HostValue &tab = At(arguments, 2);
+				if (tab.Tag != HostTag::Nil && PluginTabKey(tab.AsText()).empty()) {
+					failure = "a toolbar tab is written '<plugin id>/<toolbar id>', such as "
+							  "'atomic.default-studio/view'";
+					return false;
+				}
 				const HostValue legacy[] = {first};
 				HostValue index;
 				if (!Call("CreateToolbar", legacy, index, failure)) return false;
 				PluginToolbar &toolbar = Plugin.Toolbars.back();
+				if (tab.Tag != HostTag::Nil) toolbar.Tab = std::string(tab.AsText());
 				toolbar.Instance = MakeInstance("PluginToolbar", toolbar.Name, self);
 				result = HostValue::Of(toolbar.Instance);
 				return true;
@@ -801,6 +819,14 @@ namespace studio {
 					} else {
 						result = HostValue::Of(std::string_view(widget->Title));
 					}
+					return true;
+				}
+				// A section name lists the widget in Studio's Windows menu.
+				if (name == "@DockWidgetPluginGui.WindowsMenuSection") {
+					if (arguments.size() > 1)
+						widget->WindowsMenuSection = std::string(first.AsText());
+					else
+						result = HostValue::Of(std::string_view(widget->WindowsMenuSection));
 					return true;
 				}
 				if (name == "@DockWidgetPluginGui:BindToClose") {
@@ -1158,9 +1184,6 @@ namespace studio {
 			PluginWidget &widget = Plugin.Widgets.back();
 			widget.MinimumWidth = static_cast<float>(field("MinWidth").AsNumber(widget.MinimumWidth));
 			widget.MinimumHeight = static_cast<float>(field("MinHeight").AsNumber(widget.MinimumHeight));
-			// Roblox's dock widgets live in `PluginGuiService`, beside the
-			// plugins rather than inside one.
-			World.SetParent(widget.Gui, EnsurePluginGuiService(World));
 			result = HostValue::Of(widget.Gui);
 			return true;
 		}
@@ -1250,12 +1273,24 @@ namespace studio {
 					failure = "TryBeginRecording expects a name";
 					return false;
 				}
+				// Writes waiting for a waypoint are recorded first, so they stay
+				// out of the recording.
+				Owner.ScriptEdits.Flush(World, *log);
 				// Nil for a refusal, which is Roblox's answer and the one a
 				// plugin already checks for. It is a refusal to *record*, not a
 				// licence to edit anyway.
-				if (const auto identifier =
-						log->TryBeginRecording(std::string(name), std::string(At(arguments, 1).AsText()))) {
+				const std::string displayName(At(arguments, 1).AsText());
+				if (const auto identifier = log->TryBeginRecording(std::string(name), displayName)) {
 					result = HostValue::Of(std::string_view(*identifier));
+					if (CapturesEdits())
+						Owner.ScriptEdits.BeginRecording(
+							*Owner.Universe,
+							World,
+							Plugin.World,
+							*log,
+							*identifier,
+							displayName.empty() ? std::string(name) : displayName
+						);
 				}
 				return true;
 			}
@@ -1275,6 +1310,9 @@ namespace studio {
 				// already writes.
 				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
 				if (canRebind && operation == FinishOperation::Cancel) Owner.TrackScriptTabs();
+				// What the scripts wrote since the last comparison joins the
+				// recording before it closes, so a cancel reverts it too.
+				Owner.ScriptEdits.Flush(World, *log);
 				result = HostValue::Of(log->FinishRecording(
 					At(arguments, 0).AsText(),
 					operation,
@@ -1282,6 +1320,7 @@ namespace studio {
 						? std::function<void()>([this] { Owner.RebindScriptTabs(); })
 						: std::function<void()>{}
 				));
+				Owner.ScriptEdits.EndRecording(World, *log);
 				return true;
 			}
 
@@ -1310,8 +1349,12 @@ namespace studio {
 				// no-op is how that bug survives to the next release.
 				const bool canRebind = Owner.Universe != nullptr && !Owner.Universe->IsEntering();
 				if (canRebind) Owner.TrackScriptTabs();
+				// The scripts' writes are recorded before the replay, and the
+				// replay's own writes are not theirs.
+				Owner.ScriptEdits.Flush(World, *log);
 				const std::function<void()> afterReplay = [this] { Owner.RebindScriptTabs(); };
 				const bool moved = method == "Undo" ? log->Undo(afterReplay) : log->Redo(afterReplay);
+				Owner.ScriptEdits.Retake(World, *log);
 				if (!moved) {
 					failure = std::string("there is nothing to ") + (method == "Undo" ? "undo" : "redo");
 					return false;
@@ -1320,7 +1363,13 @@ namespace studio {
 			}
 
 			if (method == "SetWaypoint") {
+				// Writes since the last comparison belong to the step this
+				// waypoint closes. From here on, writes outside a recording are
+				// recorded for the next waypoint to merge.
+				Owner.ScriptEdits.Flush(World, *log);
 				log->SetWaypoint(std::string(At(arguments, 0).AsText()));
+				if (CapturesEdits())
+					Owner.ScriptEdits.BeginWaypoints(*Owner.Universe, World, Plugin.World, *log);
 				return true;
 			}
 
@@ -1377,6 +1426,13 @@ namespace studio {
 
 			failure = "ChangeHistoryService has no member '" + std::string(method) + "'";
 			return false;
+		}
+
+		// Whether this plugin's writes can become commands: its world is an
+		// edit world, so the history outlives Stop.
+		bool CapturesEdits() const {
+			return Owner.Universe != nullptr && Plugin.World.IsValid() && !Owner.IsRunning(Plugin.World) &&
+				   !Owner.Universe->TickInFlight();
 		}
 
 		// --- RenderPipelineService ----------------------------------------------
@@ -2114,6 +2170,7 @@ namespace studio {
 			}
 			if (name == "SetWidgetOpen") {
 				Plugin.Widgets[widget].Open = At(arguments, 1).AsBoolean();
+				Plugin.Widgets[widget].SynchronizedOpen = Plugin.Widgets[widget].Open;
 				if (engine::gui::Layer *layer =
 						World.GetMutable<engine::gui::Layer>(Plugin.Widgets[widget].Gui)) {
 					layer->Enabled = Plugin.Widgets[widget].Open;
@@ -2263,6 +2320,8 @@ namespace studio {
 				toggle = &Owner.ShowParticleEmitters;
 			} else if (option == "Collider Outlines") {
 				toggle = &Owner.ShowColliders;
+			} else if (option == "Character Tiers") {
+				toggle = &Owner.ShowCharacterTiers;
 			}
 
 			if (option == "Camera Speed") {

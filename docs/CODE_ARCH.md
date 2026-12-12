@@ -79,7 +79,11 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `docsearch` | an MCP server over stdio for full-text search of the built docs | no |
 | `mcpbridge` | the stdio end of the control protocol: a byte pump to the control socket | no |
 | `linecount` | line counts | yes |
+| `apidump` | the script API declarations as `api-dump.json`, written by `bindings` | yes |
+| `cachemiss` | the hashed input behind a ccache miss, for `just cachemiss` | yes, links nothing |
 | `deadcode` | functions no program reaches, from object-file relocations | yes, links nothing |
+| `buildoverlap` | sources compiled more than once, in one tree or across trees, from `ninja -t commands` | yes, links nothing |
+| `smellscan` | string-comparison chains and integer dispatch, for `just smellscan` | yes, links nothing |
 | `emdash` | fixtures for `just em-dash-check` | no target |
 
 "No" in the last column means the tool is a target outside the checked graph;

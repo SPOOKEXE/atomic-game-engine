@@ -119,33 +119,17 @@ const uint CURVE_OF_COLOUR = 48u;
 // is the destination row in the sorted instance stream.
 const uint WORK_WORDS = 2u;
 
-// One portal pane a particle can be carried through, eighteen words.
-//
-// **The drawn position is moved and the remembered one is not**, which is what
-// the host-side carry did and is the only form that is right: a spark goes on
-// falling in the room it was born in, and whether it shows up through the hole
-// is decided afresh every frame from where it has got to.
-const uint SEAM_WORDS = 20u;
-const uint SEAM_CENTRE = 0u;  // xyz, a point on the pane
-const uint SEAM_NORMAL = 3u;  // xyz, the face's unit normal
-const uint SEAM_FIRST = 6u;  // xyz, half-axis
-const uint SEAM_SECOND = 9u;  // xyz, the other half-axis
-const uint SEAM_TURN = 12u;  // xyzw, the mapping's rotation
-const uint SEAM_MOVE = 16u;  // xyz, the mapping's translation
-const uint SEAM_SCALE = 19u;
-
 layout(set = 0, binding = 0) readonly buffer Work { uint words[]; } work_;
 layout(set = 0, binding = 1) readonly buffer Params { uint words[]; } params;
 layout(set = 0, binding = 2) readonly buffer Curves { uint words[]; } curves;
-layout(set = 0, binding = 3) readonly buffer Seams { uint words[]; } seams;
-layout(set = 0, binding = 4) readonly buffer Timelines { uint words[]; } timelines;
+layout(set = 0, binding = 3) readonly buffer Timelines { uint words[]; } timelines;
 
 layout(set = 1, binding = 0) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1) writeonly buffer Instances { uint words[]; } instances;
 
 layout(set = 2, binding = 0) uniform Step {
-	// x: the tick, in seconds. y: how many entries the draw list holds. z: how
-	// many seams. w: unused.
+	// x: the tick, in seconds. y: how many entries the draw list holds. zw:
+	// unused.
 	vec4 Delta;
 } step_;
 
@@ -355,66 +339,6 @@ uint FlipbookCell(uint base, float age, float lifetime, uint cells, uint start) 
 	return (start + stepped) % cells;
 }
 
-// Whether a point is past this pane and inside its rectangle, which is what
-// `scene::SeamCarries` asks. Both half-axis tests are against the squared
-// length, so nothing here takes a square root.
-bool SeamCarries(uint base, vec3 at) {
-	vec3 centre = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE]),
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE + 2u])
-	);
-	vec3 normal = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_NORMAL]),
-		uintBitsToFloat(seams.words[base + SEAM_NORMAL + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_NORMAL + 2u])
-	);
-
-	vec3 offset = at - centre;
-	if (dot(offset, normal) <= 0.0) {
-		return false;
-	}
-
-	vec3 first = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_FIRST]),
-		uintBitsToFloat(seams.words[base + SEAM_FIRST + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_FIRST + 2u])
-	);
-	vec3 second = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_SECOND]),
-		uintBitsToFloat(seams.words[base + SEAM_SECOND + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_SECOND + 2u])
-	);
-
-	float alongFirst = dot(offset, first);
-	float alongSecond = dot(offset, second);
-	return abs(alongFirst) <= dot(first, first) && abs(alongSecond) <= dot(second, second);
-}
-
-// `scene::SeamTransform::Point`: scale about the source pane's centre, then the
-// rigid half.
-vec3 SeamPoint(uint base, vec3 at) {
-	vec3 centre = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE]),
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_CENTRE + 2u])
-	);
-	vec4 turn = vec4(
-		uintBitsToFloat(seams.words[base + SEAM_TURN]),
-		uintBitsToFloat(seams.words[base + SEAM_TURN + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_TURN + 2u]),
-		uintBitsToFloat(seams.words[base + SEAM_TURN + 3u])
-	);
-	vec3 move = vec3(
-		uintBitsToFloat(seams.words[base + SEAM_MOVE]),
-		uintBitsToFloat(seams.words[base + SEAM_MOVE + 1u]),
-		uintBitsToFloat(seams.words[base + SEAM_MOVE + 2u])
-	);
-	float scale = uintBitsToFloat(seams.words[base + SEAM_SCALE]);
-
-	return move + TurnedBy(turn, centre + (at - centre) * scale);
-}
-
 // --- the pass ----------------------------------------------------------------
 
 void main() {
@@ -432,7 +356,6 @@ void main() {
 
 	uint flags = BlockUint(base, PARAM_FLAGS);
 	uint cells = BlockUint(base, PARAM_CELLS);
-	uint seamCount = uint(step_.Delta.z);
 	uint generation = BlockUint(base, PARAM_GENERATION);
 
 	float delta = step_.Delta.x;
@@ -531,22 +454,9 @@ void main() {
 	states.words[stateAt + STATE_POSITION + 1u] = floatBitsToUint(position.y);
 	states.words[stateAt + STATE_POSITION + 2u] = floatBitsToUint(position.z);
 
-	// **The hole, applied to the drawn position only**, so a spark that has
-	// gone through a doorway is drawn in the far room while the one that has
-	// not is left where it is. The state keeps the unmoved position, which is
-	// what lets the decision be taken again next frame.
-	vec3 drawn = position;
-	for (uint seam = 0u; seam < seamCount; seam++) {
-		uint seamAt = seam * SEAM_WORDS;
-		if (SeamCarries(seamAt, position)) {
-			drawn = SeamPoint(seamAt, position);
-			break;
-		}
-	}
-
-	instances.words[instanceAt + INSTANCE_POSITION] = floatBitsToUint(drawn.x);
-	instances.words[instanceAt + INSTANCE_POSITION + 1u] = floatBitsToUint(drawn.y);
-	instances.words[instanceAt + INSTANCE_POSITION + 2u] = floatBitsToUint(drawn.z);
+	instances.words[instanceAt + INSTANCE_POSITION] = floatBitsToUint(position.x);
+	instances.words[instanceAt + INSTANCE_POSITION + 1u] = floatBitsToUint(position.y);
+	instances.words[instanceAt + INSTANCE_POSITION + 2u] = floatBitsToUint(position.z);
 
 	Cursor cursor = CurveAt(age / lifetime);
 

@@ -8,7 +8,6 @@
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
-#include <engine/render/portal/PortalTopologyHost.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Listener.hpp>
@@ -133,10 +132,8 @@ TEST_CASE(
 	std::unique_ptr<replication::Connector> player;
 	ecs::Store replica("play-wire replica");
 	uint64_t publishedRevision = 0;
-	PortalTopologyHost topology(universe);
-	bool topologyReceived = !playConnection;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while ((!received || !topologyReceived || (restartProducer && imageCount < 2)) && server.Poll().Alive() &&
+	while ((!received || (restartProducer && imageCount < 2)) && server.Poll().Alive() &&
 		   std::chrono::steady_clock::now() < deadline) {
 		std::vector<world::HostFrame> frames;
 		link.Receive(frames);
@@ -208,11 +205,8 @@ TEST_CASE(
 				REQUIRE(universe.LookupPresentation(far, "portal-sessions").Session == endpoint.Session);
 			else
 				CHECK(universe.LookupPresentation(far, "portal-sessions").Session == 0);
-			REQUIRE(universe.LookupPresentation(far, PORTAL_TOPOLOGY_REQUESTS).Session == endpoint.Session);
 			if (!playConnection)
 				REQUIRE(link.PublishPresentationRoutes(universe.PresentationRoutesFor(core::Name("server"))));
-			else
-				REQUIRE(topology.Request(near, far, std::chrono::steady_clock::now()));
 			PortalImageRequest request;
 			request.Key = {1, "Door", 1, 1};
 			request.Width = request.Height = imageSize;
@@ -275,13 +269,10 @@ TEST_CASE(
 				REQUIRE(play.Queue(frame) == world::PresentationStatus::Ok);
 			}
 			play.Flush([&](auto bytes) { return player->SendUser(bytes, core::Clock::Seconds()); });
-			topology.Pump(std::chrono::steady_clock::now());
-			topologyReceived = topology.Snapshot(far, std::chrono::steady_clock::now()) != nullptr;
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	REQUIRE(received);
-	REQUIRE(topologyReceived);
 	if (restartProducer) {
 		CHECK(imageCount == 2);
 		CHECK(sawWithdrawal);
@@ -366,7 +357,6 @@ TEST_CASE(
 	const auto far = universe.CreateRemote({.Name = core::Name("far")}, core::Name("child"));
 	REQUIRE(universe.ConfigurePresentation(123));
 	const auto replies = universe.OpenPresentation(near, core::Name(PORTAL_REPLY_CHANNEL)).Address;
-	PortalTopologyHost topology(universe);
 	auto pair = parallel::MakeProcessChannel();
 	REQUIRE(pair.Valid());
 	parallel::Process child;
@@ -399,13 +389,12 @@ TEST_CASE(
 		std::move(pair.Remote)
 	));
 	world::HostLink link(std::move(pair.Local));
-	bool ready = false, issued = false, received = false, topologyReceived = false;
+	bool ready = false, issued = false, received = false;
 	bool relit = !liveReplica;
 	uint64_t requestId = 0;
 	std::optional<PortalImageReply> initialImage;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while ((!received || !topologyReceived || !relit) && std::chrono::steady_clock::now() < deadline &&
-		   child.Poll().Alive()) {
+	while ((!received || !relit) && std::chrono::steady_clock::now() < deadline && child.Poll().Alive()) {
 		if (authority) {
 			const double now = core::Clock::Seconds();
 			authority->Poll(now);
@@ -424,7 +413,7 @@ TEST_CASE(
 				ready = true;
 			else if (frame.Signal == world::HostSignal::PresentationDirectory) {
 				if (liveReplica && !ready && frame.Directory.Endpoints.empty()) continue;
-				REQUIRE(frame.Directory.Endpoints.size() == 2);
+				REQUIRE(frame.Directory.Endpoints.size() == 1);
 				for (const auto &endpoint : frame.Directory.Endpoints)
 					CHECK(endpoint.World == "far");
 				REQUIRE(
@@ -433,13 +422,6 @@ TEST_CASE(
 				);
 			} else {
 				REQUIRE(frame.Signal == world::HostSignal::Presentation);
-				if (frame.Presentation.To.Channel == PORTAL_TOPOLOGY_REPLIES) {
-					REQUIRE(
-						universe.IngestPresentation(core::Name("child"), frame.Presentation) ==
-						world::PresentationStatus::Ok
-					);
-					continue;
-				}
 				PortalImageReply image;
 				REQUIRE(DecodePortalImageReply(frame.Presentation.Payload, image, error));
 				INFO(image.Diagnostic);
@@ -473,7 +455,6 @@ TEST_CASE(
 		}
 		const auto endpoint = universe.LookupPresentation(far, PORTAL_REQUEST_CHANNEL);
 		if (!issued && ready && endpoint.Session != 0) {
-			if (requestId == 0) REQUIRE(topology.Request(near, far, std::chrono::steady_clock::now()));
 			REQUIRE(link.PublishPresentationRoutes(universe.PresentationRoutesFor(core::Name("child"))));
 			PortalImageRequest request;
 			request.Key = {++requestId, "Door", 1, 1};
@@ -506,18 +487,11 @@ TEST_CASE(
 				REQUIRE(link.SendPresentation(outgoing.Message));
 			issued = true;
 		}
-		const auto now = std::chrono::steady_clock::now();
-		topology.Pump(now);
-		if (const auto *snapshot = topology.Snapshot(far, now)) {
-			CHECK(snapshot->Seams.empty());
-			topologyReceived = true;
-		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	REQUIRE(ready);
 	REQUIRE(issued);
 	REQUIRE(received);
-	REQUIRE(topologyReceived);
 	REQUIRE(relit);
 	if (disconnect && liveReplica) {
 		authority.reset();

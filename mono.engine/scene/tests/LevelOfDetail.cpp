@@ -49,7 +49,7 @@ namespace {
 	}
 }
 
-TEST_CASE("custom mesh levels override automatic levels and nil falls back", "[scene][lod]") {
+TEST_CASE("ResolveMeshLOD layers custom levels over automatic ones and falls back on nil", "[scene][lod]") {
 	LODAuto automatic;
 	automatic.Meshes[0] = Name("lod_test.auto-half");
 	automatic.Meshes[1] = Name("lod_test.auto-quarter");
@@ -57,6 +57,7 @@ TEST_CASE("custom mesh levels override automatic levels and nil falls back", "[s
 	automatic.Ratios[0] = 0.45f;
 	automatic.Ratios[1] = 0.2f;
 	automatic.TargetQuadArea = 8.0f;
+	automatic.Billboard = Name("lod_test.auto-impostor");
 
 	LODCustom custom;
 	custom.Meshes[0] = Name("lod_test.custom-half");
@@ -64,10 +65,9 @@ TEST_CASE("custom mesh levels override automatic levels and nil falls back", "[s
 	custom.Ratios[0] = 0.4f;
 	custom.Ratios[2] = 0.1f;
 	custom.TargetQuadArea = 16.0f;
-	automatic.Billboard = Name("lod_test.auto-impostor");
-	custom.Billboard = Name("lod_test.custom-impostor");
 
-	const LevelOfDetail resolved = ResolveMeshLOD(&automatic, &custom);
+	// A level custom leaves nil falls back to automatic, billboard included.
+	LevelOfDetail resolved = ResolveMeshLOD(&automatic, &custom);
 	CHECK(resolved.Strategy == LodStrategy::Authored);
 	CHECK(resolved.Levels == LOD_LEVELS);
 	CHECK(resolved.Meshes[0] == custom.Meshes[0]);
@@ -77,227 +77,156 @@ TEST_CASE("custom mesh levels override automatic levels and nil falls back", "[s
 	CHECK(resolved.Ratios[1] == 0.2f);
 	CHECK(resolved.Ratios[2] == 0.1f);
 	CHECK(resolved.TargetQuadArea == 16.0f);
-	CHECK(resolved.Billboard == custom.Billboard);
-}
-
-TEST_CASE("automatic billboard resolves when custom leaves it nil", "[scene][lod]") {
-	LODAuto automatic;
-	automatic.Meshes[0] = Name("lod_test.auto-half");
-	automatic.Billboard = Name("lod_test.auto-impostor");
-	LODCustom custom;
-	custom.Meshes[0] = Name("lod_test.custom-half");
-
-	const LevelOfDetail resolved = ResolveMeshLOD(&automatic, &custom);
 	CHECK(resolved.Billboard == automatic.Billboard);
-}
 
-TEST_CASE("a billboard alone supplies the final lod level", "[scene][lod]") {
-	LODAuto automatic;
-	automatic.Billboard = Name("lod_test.impostor-only");
+	custom.Billboard = Name("lod_test.custom-impostor");
+	CHECK(ResolveMeshLOD(&automatic, &custom).Billboard == custom.Billboard);
 
-	const LevelOfDetail resolved = ResolveMeshLOD(&automatic, nullptr);
-	CHECK(resolved.Strategy == LodStrategy::Decimated);
-	CHECK(resolved.Levels == 2);
-	CHECK(resolved.Billboard == automatic.Billboard);
-}
-
-TEST_CASE("automatic mesh lod works without custom overrides", "[scene][lod]") {
-	LODAuto automatic;
-	automatic.Meshes[0] = Name("lod_test.auto-half-only");
-	automatic.Meshes[1] = Name("lod_test.auto-quarter-only");
-	automatic.Levels = 3;
-	automatic.Strategy = LodStrategy::Reduced;
-
-	const LevelOfDetail resolved = ResolveMeshLOD(&automatic, nullptr);
-	CHECK(resolved.Strategy == LodStrategy::Reduced);
-	CHECK(resolved.Levels == 3);
-	CHECK(resolved.Meshes[0] == automatic.Meshes[0]);
-	CHECK(resolved.Meshes[1] == automatic.Meshes[1]);
-	CHECK_FALSE(resolved.Meshes[2].IsValid());
-}
-
-TEST_CASE("blank automatic levels resolve to their generated artifact names", "[scene][lod]") {
-	LODAuto automatic;
-	automatic.Ratios[0] = 0.5f;
-	automatic.Ratios[1] = 0.25f;
-	automatic.Levels = 3;
-	LODCustom custom;
-	custom.Meshes[1] = Name("lod_test.authored-quarter");
-	custom.Ratios[1] = 0.2f;
-	custom.Levels = 3;
-
-	const LevelOfDetail resolved = ResolveMeshLOD(BaseMesh(), &automatic, &custom);
-	CHECK(resolved.Levels == 3);
-	CHECK(resolved.Meshes[0] == engine::scene::AutoMeshLodArtifactName(BaseMesh(), 1, 0.5f));
-	CHECK(resolved.Meshes[1] == custom.Meshes[1]);
-}
-
-TEST_CASE("custom-only lod does not dereference an absent automatic component", "[scene][lod]") {
-	LODCustom custom;
-	custom.Meshes[0] = Name("lod_test.custom-only");
-	custom.Ratios[0] = 0.5f;
-	custom.Levels = 2;
-
-	const LevelOfDetail resolved = ResolveMeshLOD(nullptr, &custom);
+	// Custom alone never reads the absent automatic component.
+	LODCustom only;
+	only.Meshes[0] = Name("lod_test.custom-only");
+	only.Ratios[0] = 0.5f;
+	only.Levels = 2;
+	resolved = ResolveMeshLOD(nullptr, &only);
 	CHECK(resolved.Strategy == LodStrategy::Authored);
 	CHECK(resolved.Levels == 2);
-	CHECK(resolved.Meshes[0] == custom.Meshes[0]);
+	CHECK(resolved.Meshes[0] == only.Meshes[0]);
+
+	// Automatic alone keeps its own strategy and count.
+	LODAuto reduced;
+	reduced.Meshes[0] = Name("lod_test.auto-half-only");
+	reduced.Meshes[1] = Name("lod_test.auto-quarter-only");
+	reduced.Levels = 3;
+	reduced.Strategy = LodStrategy::Reduced;
+	resolved = ResolveMeshLOD(&reduced, nullptr);
+	CHECK(resolved.Strategy == LodStrategy::Reduced);
+	CHECK(resolved.Levels == 3);
+	CHECK(resolved.Meshes[0] == reduced.Meshes[0]);
+	CHECK(resolved.Meshes[1] == reduced.Meshes[1]);
+	CHECK_FALSE(resolved.Meshes[2].IsValid());
+
+	// A billboard alone supplies the final level.
+	LODAuto impostor;
+	impostor.Billboard = Name("lod_test.impostor-only");
+	resolved = ResolveMeshLOD(&impostor, nullptr);
+	CHECK(resolved.Strategy == LodStrategy::Decimated);
+	CHECK(resolved.Levels == 2);
+	CHECK(resolved.Billboard == impostor.Billboard);
+
+	// Given the base mesh, a blank automatic level resolves to the name of the
+	// artifact generated for it.
+	LODAuto blank;
+	blank.Ratios[0] = 0.5f;
+	blank.Ratios[1] = 0.25f;
+	blank.Levels = 3;
+	LODCustom quarter;
+	quarter.Meshes[1] = Name("lod_test.authored-quarter");
+	quarter.Ratios[1] = 0.2f;
+	quarter.Levels = 3;
+	resolved = ResolveMeshLOD(BaseMesh(), &blank, &quarter);
+	CHECK(resolved.Levels == 3);
+	CHECK(resolved.Meshes[0] == engine::scene::AutoMeshLodArtifactName(BaseMesh(), 1, 0.5f));
+	CHECK(resolved.Meshes[1] == quarter.Meshes[1]);
 }
 
-TEST_CASE("a part that fills the screen stays at level zero", "[scene][lod]") {
+TEST_CASE("SelectLevel picks the finest level whose triangles clear the target area", "[scene][lod]") {
 	const MeshCatalogue catalogue = CatalogueWith(10000);
 	const LevelOfDetail ladder = DecimatedLadder();
 
 	// Two million pixels over ten thousand triangles is two hundred pixels a
-	// triangle, which is well past a quad even at the finest level.
+	// triangle, past a quad even at the finest level.
 	CHECK(SelectLevel(ladder, catalogue, BaseMesh(), 2000000.0f) == 0);
-}
 
-TEST_CASE("a part covering a few pixels drops down its ladder", "[scene][lod]") {
-	const MeshCatalogue catalogue = CatalogueWith(10000);
-	const LevelOfDetail ladder = DecimatedLadder();
-
-	// Ten thousand pixels: one pixel a triangle at level zero, two at level one,
-	// four at level two - which is the first that clears the four-pixel quad, so
-	// that is where it lands. Level three would clear it too and is not chosen,
-	// because the finest acceptable level is the most detail worth shading.
+	// Ten thousand pixels: one pixel a triangle at level zero, two at level
+	// one, four at level two, the first that clears the four-pixel quad. Level
+	// three clears it too and is not chosen: the finest acceptable level is the
+	// most detail worth shading.
 	CHECK(SelectLevel(ladder, catalogue, BaseMesh(), 10000.0f) == 2);
-
-	// Five thousand pixels needs the bottom of the ladder to reach four.
 	CHECK(SelectLevel(ladder, catalogue, BaseMesh(), 5000.0f) == LOD_LEVELS - 1);
-}
 
-TEST_CASE("area and not distance is what selects", "[scene][lod]") {
-	// The case a distance ladder cannot express. Two parts at one distance, one
-	// covering a hundred times the area of the other, want different levels -
-	// and the *same* ladder has to answer for both.
-	const MeshCatalogue catalogue = CatalogueWith(10000);
-	const LevelOfDetail ladder = DecimatedLadder();
+	// Area and not distance: two parts at one distance, one covering a hundred
+	// times the other, want different levels from the same ladder.
+	CHECK(
+		SelectLevel(ladder, catalogue, BaseMesh(), 400000.0f) <
+		SelectLevel(ladder, catalogue, BaseMesh(), 4000.0f)
+	);
 
-	const uint8_t tower = SelectLevel(ladder, catalogue, BaseMesh(), 400000.0f);
-	const uint8_t cup = SelectLevel(ladder, catalogue, BaseMesh(), 4000.0f);
-	CHECK(tower < cup);
-}
-
-TEST_CASE("a raised target takes a coarser level sooner", "[scene][lod]") {
-	// The dial a game turns when it is trading sharpness for frame time. The
-	// component has to be able to express decision 19's target, not only obey
-	// its default.
-	const MeshCatalogue catalogue = CatalogueWith(10000);
-
+	// A raised target takes a coarser level sooner, which is the dial a game
+	// turns to trade sharpness for frame time; zero means the default target,
+	// so a ladder nobody tuned still advances.
 	LevelOfDetail sharp = DecimatedLadder();
 	sharp.TargetQuadArea = 1.0f;
-
 	LevelOfDetail cheap = DecimatedLadder();
 	cheap.TargetQuadArea = 64.0f;
-
 	CHECK(
 		SelectLevel(cheap, catalogue, BaseMesh(), 20000.0f) >
 		SelectLevel(sharp, catalogue, BaseMesh(), 20000.0f)
 	);
-}
 
-TEST_CASE("zero means the default target", "[scene][lod]") {
-	// So a ladder an author never touched still selects, rather than never
-	// advancing past level zero.
-	const MeshCatalogue catalogue = CatalogueWith(10000);
-
-	LevelOfDetail implicit = DecimatedLadder();
 	LevelOfDetail explicitly = DecimatedLadder();
 	explicitly.TargetQuadArea = DEFAULT_TARGET_QUAD_AREA;
-
 	CHECK(
-		SelectLevel(implicit, catalogue, BaseMesh(), 30000.0f) ==
+		SelectLevel(ladder, catalogue, BaseMesh(), 30000.0f) ==
 		SelectLevel(explicitly, catalogue, BaseMesh(), 30000.0f)
 	);
 }
 
-TEST_CASE("a strategy of none never leaves level zero", "[scene][lod]") {
-	// What every part in every scene is today.
+TEST_CASE("SelectLevel stays at level zero rather than guess", "[scene][lod]") {
 	const MeshCatalogue catalogue = CatalogueWith(10000);
 
+	// A strategy of none never leaves level zero.
 	LevelOfDetail off;
 	off.Levels = LOD_LEVELS;
 	CHECK(SelectLevel(off, catalogue, BaseMesh(), 1.0f) == 0);
-}
 
-TEST_CASE("a base mesh the world has not been told about stays at level zero", "[scene][lod]") {
-	// `MeshCatalogue`'s zero means "not known here", not "empty". Choosing a
-	// coarse level from a count of zero would drop every mesh part to its lowest
-	// detail for the whole time content was arriving.
+	// `MeshCatalogue`'s zero means "not known here", not "empty": choosing from
+	// it would drop every mesh to its lowest detail while content arrives.
 	const MeshCatalogue empty;
 	CHECK(SelectLevel(DecimatedLadder(), empty, BaseMesh(), 4.0f) == 0);
-}
 
-TEST_CASE("an area that is not a number stays at level zero", "[scene][lod]") {
-	// Written so a NaN selects level zero. The obvious way round makes a NaN
-	// select the coarsest level, which is a part that quietly turns into a blob
-	// on whichever machine produced the NaN. `IsDead`'s rule.
-	const MeshCatalogue catalogue = CatalogueWith(10000);
+	// A NaN or negative area selects level zero, not the coarsest, which would
+	// turn a part into a blob on whichever machine produced the NaN.
 	const float nothing = 0.0f;
 	CHECK(SelectLevel(DecimatedLadder(), catalogue, BaseMesh(), nothing / nothing) == 0);
 	CHECK(SelectLevel(DecimatedLadder(), catalogue, BaseMesh(), -5.0f) == 0);
-}
 
-TEST_CASE("an authored level's triangles come from the catalogue", "[scene][lod]") {
-	// The difference an author sees between the two generated strategies and the
-	// authored one: a published coarse mesh has a real count, and the ratio is
-	// only the fallback for before it has arrived.
-	const Name coarse("lod_test.StatueLow");
-
-	MeshCatalogue catalogue = CatalogueWith(10000);
-
-	LevelOfDetail ladder;
-	ladder.Strategy = LodStrategy::Authored;
-	ladder.Levels = 2;
-	ladder.Meshes[0] = coarse;
-	ladder.Ratios[0] = 0.5f;
-
-	// Before the coarse mesh lands, the ratio answers.
-	CHECK(LevelTriangles(ladder, catalogue, BaseMesh(), 1) == 5000);
-
-	// Once it lands, the mesh answers, and it need not agree with the ratio.
-	catalogue.Triangles[coarse.Id()] = 900;
-	CHECK(LevelTriangles(ladder, catalogue, BaseMesh(), 1) == 900);
-	CHECK(LevelMesh(ladder, BaseMesh(), 1) == coarse);
-}
-
-TEST_CASE("a decimated artifact uses its published triangle count", "[scene][lod]") {
-	const Name coarse("lod_test.StatueDecimated");
-	MeshCatalogue catalogue = CatalogueWith(10000);
-	catalogue.Triangles[coarse.Id()] = 1400;
-
-	LevelOfDetail ladder = DecimatedLadder();
-	ladder.Meshes[0] = coarse;
-	ladder.Ratios[0] = 0.5f;
-
-	CHECK(LevelMesh(ladder, BaseMesh(), 1) == coarse);
-	CHECK(LevelTriangles(ladder, catalogue, BaseMesh(), 1) == 1400);
-}
-
-TEST_CASE("level zero is the base mesh and is not stored twice", "[scene][lod]") {
-	// Three names for four levels. Storing the base here as well would be the
-	// second copy of a fact the part already carries, and repointing `MeshId`
-	// would leave it behind.
-	LevelOfDetail ladder;
-	ladder.Strategy = LodStrategy::Authored;
-	ladder.Levels = LOD_LEVELS;
-	CHECK(LevelMesh(ladder, BaseMesh(), 0) == BaseMesh());
-
-	// A level naming nothing falls back to the base rather than to an invalid
-	// name, which would draw the default cube.
-	CHECK(LevelMesh(ladder, BaseMesh(), 2) == BaseMesh());
-}
-
-TEST_CASE("an authored level count out of range is clamped rather than trusted", "[scene][lod]") {
-	// `Levels` arrives from a file somebody else wrote, and every loop over the
-	// ladder indexes `Meshes` with it.
-	const MeshCatalogue catalogue = CatalogueWith(10000);
-
+	// `Levels` arrives from a file somebody else wrote and every loop indexes
+	// `Meshes` with it, so it is clamped rather than trusted.
 	LevelOfDetail broken = DecimatedLadder();
 	broken.Levels = 200;
 	CHECK(SelectLevel(broken, catalogue, BaseMesh(), 10000.0f) < LOD_LEVELS);
-
 	broken.Levels = 0;
 	CHECK(SelectLevel(broken, catalogue, BaseMesh(), 10000.0f) == 0);
+}
+
+TEST_CASE("a level's mesh and triangles come from the base, the ratio or the catalogue", "[scene][lod]") {
+	// Level zero is the base mesh and is not stored twice: repointing `MeshId`
+	// would leave a second copy behind. A level naming nothing falls back to
+	// the base rather than an invalid name, which would draw the default cube.
+	LevelOfDetail authored;
+	authored.Strategy = LodStrategy::Authored;
+	authored.Levels = LOD_LEVELS;
+	CHECK(LevelMesh(authored, BaseMesh(), 0) == BaseMesh());
+	CHECK(LevelMesh(authored, BaseMesh(), 2) == BaseMesh());
+
+	// A published coarse mesh has a real count, and the ratio answers only
+	// until it has arrived; the two need not agree.
+	const Name coarse("lod_test.StatueLow");
+	MeshCatalogue catalogue = CatalogueWith(10000);
+	authored.Levels = 2;
+	authored.Meshes[0] = coarse;
+	authored.Ratios[0] = 0.5f;
+	CHECK(LevelTriangles(authored, catalogue, BaseMesh(), 1) == 5000);
+	catalogue.Triangles[coarse.Id()] = 900;
+	CHECK(LevelTriangles(authored, catalogue, BaseMesh(), 1) == 900);
+	CHECK(LevelMesh(authored, BaseMesh(), 1) == coarse);
+
+	// A decimated artifact is read the same way.
+	const Name decimated("lod_test.StatueDecimated");
+	catalogue.Triangles[decimated.Id()] = 1400;
+	LevelOfDetail ladder = DecimatedLadder();
+	ladder.Meshes[0] = decimated;
+	ladder.Ratios[0] = 0.5f;
+	CHECK(LevelMesh(ladder, BaseMesh(), 1) == decimated);
+	CHECK(LevelTriangles(ladder, catalogue, BaseMesh(), 1) == 1400);
 }

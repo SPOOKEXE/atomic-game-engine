@@ -165,7 +165,7 @@ TEST_CASE(
 			}
 		REQUIRE_FALSE(ValidatePortalBody(invalid, failure));
 	}
-	const SeamTransform through{CFrame({10, 20, 30}) * CFrame::Angles(.3f, .4f, .2f), {}, 2};
+	const PortalTransform through{CFrame({10, 20, 30}) * CFrame::Angles(.3f, .4f, .2f), {}, 2};
 	REQUIRE(MapPortalBody(body, through, failure));
 	ecs::Store destination("accessory-destination");
 	InstallServices(destination);
@@ -183,7 +183,7 @@ TEST_CASE(
 	REQUIRE(destination.Get<CharacterLimb>(handle)->Root == arrival.Root);
 	PortalBodyCopy back;
 	REQUIRE(CapturePortalBody(destination, arrival.Player, back, failure));
-	const SeamTransform reverse{
+	const PortalTransform reverse{
 		CFrame(through.Frame.Inverse().Position * .5f, through.Frame.Inverse().Rotation()), {}, .5f
 	};
 	REQUIRE(MapPortalBody(back, reverse, failure));
@@ -202,34 +202,6 @@ TEST_CASE(
 	REQUIRE_FALSE(CapturePortalBody(rig.Store, rig.Player, body, failure));
 	REQUIRE(rig.Store.Has<Motion>(rig.Root));
 	REQUIRE(rig.Store.Alive(rig.Hat));
-}
-
-TEST_CASE("local scaled portal crossing keeps accessory attachment matches", "[scene][accessory]") {
-	Rig rig;
-	REQUIRE(EquipAccessory(rig.Store, rig.Model, rig.Hat));
-	const auto original = rig.Store.Get<Attachment>(rig.HatPoint)->Frame;
-	const auto pane = rig.Store.CreateInstance(PartClass(), "near");
-	const auto far = rig.Store.CreateInstance(PartClass(), "far");
-	rig.Store.Set(pane, Bounds{{8, 4.5f, .2f}});
-	rig.Store.Set(far, Bounds{{16, 9, .2f}});
-	rig.Store.Set(far, Transform{CFrame({100, 0, 0})});
-	const auto camera = rig.Store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "seam");
-	rig.Store.SetParent(camera, pane);
-	SurfaceCamera surface;
-	surface.Face = NormalId::Front;
-	surface.Surface = 0;
-	rig.Store.Set(camera, surface);
-	rig.Store.Set(camera, Portal{far});
-	rig.Store.Set(rig.Root, Transform{CFrame({0, 0, -1})});
-	rig.Store.Set(rig.Root, PreviousTransform{CFrame({0, 0, 1})});
-	REQUIRE(CrossPortals(rig.Store) == 1);
-	Matched(rig.Store, rig.Hat);
-	REQUIRE(
-		(rig.Store.Get<Attachment>(rig.HatPoint)->Frame.Position - original.Position * 2).Magnitude() < .0001f
-	);
-	const auto carried = rig.Store.Get<CharacterLimb>(rig.Handle)->Offset;
-	PoseCharacters(rig.Store);
-	SameFrame(carried, rig.Store.Get<CharacterLimb>(rig.Handle)->Offset);
 }
 
 TEST_CASE("detaching an anchored accessory does not invent a simulated body", "[scene][accessory]") {

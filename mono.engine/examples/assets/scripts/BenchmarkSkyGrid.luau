@@ -191,7 +191,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Flipbook;
 	vec4 Mirror;
 	vec4 PaneNormal;
-	vec4 SeamPlane;
 	vec4 OutdoorAmbient;
 	vec4 FogColour;
 	vec4 Fog;

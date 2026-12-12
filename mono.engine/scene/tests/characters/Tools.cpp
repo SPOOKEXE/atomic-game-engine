@@ -23,6 +23,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -48,10 +49,12 @@ using engine::scene::BACKPACK_NAME;
 using engine::scene::Bounds;
 using engine::scene::Character;
 using engine::scene::CharacterLimb;
+using engine::scene::CharacterLimbFrame;
 using engine::scene::CharacterOf;
 using engine::scene::EquippedTool;
 using engine::scene::EquipTool;
 using engine::scene::InstallServices;
+using engine::scene::LEFT_GRIP_NAME;
 using engine::scene::LoadCharacter;
 using engine::scene::MakePart;
 using engine::scene::Motion;
@@ -61,6 +64,7 @@ using engine::scene::PoseCharacters;
 using engine::scene::ReclaimOrphanedCharacters;
 using engine::scene::RegisterSceneClasses;
 using engine::scene::RIGHT_ARM_NAME;
+using engine::scene::RIGHT_GRIP_NAME;
 using engine::scene::STARTER_GEAR_NAME;
 using engine::scene::TakeDamage;
 using engine::scene::Tool;
@@ -152,9 +156,40 @@ TEST_CASE("a stowed tool is its owner's and a held one is everybody's", "[scene]
 	CHECK(PlayerOwning(world.Store_, ToolHandle(world.Store_, tool)) == NULL_ENTITY);
 
 	// And back, which has to restore the privacy rather than merely the parent.
+	const Entity handle = ToolHandle(world.Store_, tool);
 	REQUIRE(UnequipTool(world.Store_, tool));
 	CHECK(world.Store_.ParentOf(tool) == world.Backpack(player));
 	CHECK(PlayerOwning(world.Store_, tool) == player);
+	CHECK(world.Store_.Get<CharacterLimb>(handle) == nullptr);
+
+	// **The `Backpack` and never the `StarterGear`.** Putting it in the
+	// persistent list would make picking a thing up a permanent grant.
+	CHECK(
+		world.Store_.FindFirstChild(world.Store_.FindFirstChild(player, STARTER_GEAR_NAME), "Sword") ==
+		NULL_ENTITY
+	);
+
+	// The handle is dynamic again, because it carries a body and was only ever
+	// stopped from being integrated.
+	CHECK(world.Store_.Get<Motion>(handle) != nullptr);
+
+	// **An anchored handle stays anchored.** Equipping takes a `Motion` away and
+	// unequipping hands one back, and a version that handed one back
+	// unconditionally would quietly unanchor every anchored handle in the world
+	// - `Anchored` *is* the absence of that pair.
+	const Entity torch = world.Store_.CreateInstance(ToolClass(), "Torch");
+	PartDesc desc;
+	desc.Size = Vector3{0.5f, 0.5f, 2.0f};
+	desc.Simulated = false;
+	const Entity anchored = MakePart(world.Store_, desc);
+	world.Store_.SetInstanceName(anchored, engine::scene::TOOL_HANDLE_NAME);
+	world.Store_.SetParent(anchored, torch);
+	world.Store_.SetParent(torch, world.Backpack(player));
+
+	REQUIRE(EquipTool(world.Store_, character, torch));
+	REQUIRE(UnequipTool(world.Store_, torch));
+	CHECK(world.Store_.Get<Motion>(anchored) == nullptr);
+	CHECK_FALSE(world.Store_.Has<engine::scene::Simulated>(anchored));
 }
 
 TEST_CASE("equipping hangs the handle off the hand and the pose places it", "[scene][tools]") {
@@ -200,11 +235,34 @@ TEST_CASE("equipping hangs the handle off the hand and the pose places it", "[sc
 	world.Store_.Set(rig->Root, moved);
 	(void)PoseCharacters(world.Store_);
 
-	const CFrame expected = RootOf(world.Store_, character) * worn->Offset;
+	const CFrame expected = RootOf(world.Store_, character) * CharacterLimbFrame(world.Store_, *worn);
 	const Vector3 landed = world.Store_.Get<Transform>(handle)->Frame.Position;
 	CHECK(landed.X == Approx(expected.Position.X));
 	CHECK(landed.Y == Approx(expected.Position.Y));
 	CHECK(landed.Z == Approx(expected.Position.Z));
+
+	// The handle rides the right arm's bone, and both hands carry a grip.
+	const Entity armEntity = world.Store_.FindFirstChild(character, RIGHT_ARM_NAME);
+	const Entity armBone = world.Store_.Get<CharacterLimb>(armEntity)->Bone;
+	CHECK(world.Store_.Get<CharacterLimb>(handle)->Bone == armBone);
+	CHECK(world.Store_.FindFirstChild(armEntity, RIGHT_GRIP_NAME) != NULL_ENTITY);
+	CHECK(
+		world.Store_.FindFirstChild(world.Store_.FindFirstChild(character, "Left Arm"), LEFT_GRIP_NAME) !=
+		NULL_ENTITY
+	);
+
+	// Raise the arm straight forward. The hand (the arm's bottom face) was 2
+	// below the shoulder pivot at (1, 1, 0) and ends 2 in front of it.
+	engine::scene::Bone bone = *world.Store_.Get<engine::scene::Bone>(armBone);
+	bone.Transform = CFrame::Angles(1.5707963f, 0.0f, 0.0f);
+	world.Store_.Set(armBone, bone);
+	(void)PoseCharacters(world.Store_);
+
+	const CFrame root = RootOf(world.Store_, character);
+	const Vector3 raised = (root.Inverse() * world.Store_.Get<Transform>(handle)->Frame).Position;
+	CHECK(raised.X == Approx(1.5f));
+	CHECK(raised.Y == Approx(1.0f).margin(1e-4));
+	CHECK(raised.Z == Approx(-1.5f));
 }
 
 TEST_CASE("Tool.Grip moves the handle and nothing else", "[scene][tools]") {
@@ -223,7 +281,7 @@ TEST_CASE("Tool.Grip moves the handle and nothing else", "[scene][tools]") {
 	const CharacterLimb *worn = world.Store_.Get<CharacterLimb>(ToolHandle(world.Store_, tool));
 	REQUIRE(worn != nullptr);
 
-	const CFrame grip = ToolGrip(world.Store_, character);
+	const CFrame grip = ToolGrip(world.Store_, character).Offset;
 	CHECK(worn->Offset.Position.Z == Approx(grip.Position.Z - 1.5f));
 
 	// Changed after the fact, which is the case that proves `UpdateToolGrips`
@@ -237,59 +295,6 @@ TEST_CASE("Tool.Grip moves the handle and nothing else", "[scene][tools]") {
 	// **And a settled world writes nothing**, which is what keeps a held tool
 	// off the wire every tick: the row is compared before it is written.
 	CHECK(UpdateToolGrips(world.Store_) == 0);
-}
-
-TEST_CASE("unequipping puts the tool back and gives the handle its motion back", "[scene][tools]") {
-	World world;
-	const Entity player = world.Join();
-	const Entity character = CharacterOf(world.Store_, player);
-
-	const Entity tool = Gear(world.Store_, "Sword");
-	world.Store_.SetParent(tool, world.Backpack(player));
-	const Entity handle = ToolHandle(world.Store_, tool);
-
-	REQUIRE(EquipTool(world.Store_, character, tool));
-	REQUIRE(UnequipTool(world.Store_, tool));
-
-	CHECK(world.Store_.ParentOf(tool) == world.Backpack(player));
-	CHECK(world.Store_.Get<CharacterLimb>(handle) == nullptr);
-
-	// **The `Backpack` and never the `StarterGear`.** Putting it in the
-	// persistent list would make picking a thing up a permanent grant.
-	CHECK(
-		world.Store_.FindFirstChild(world.Store_.FindFirstChild(player, STARTER_GEAR_NAME), "Sword") ==
-		NULL_ENTITY
-	);
-
-	// The handle is dynamic again, because it carries a body and was only ever
-	// stopped from being integrated.
-	CHECK(world.Store_.Get<Motion>(handle) != nullptr);
-}
-
-TEST_CASE("an anchored handle is not unanchored by being carried", "[scene][tools]") {
-	// **The half that would be silent.** Equipping takes a `Motion` away and
-	// unequipping hands one back, and a version that handed one back
-	// unconditionally would quietly unanchor every anchored handle in the world
-	// - `Anchored` *is* the absence of that pair.
-	World world;
-	const Entity player = world.Join();
-	const Entity character = CharacterOf(world.Store_, player);
-
-	const Entity tool = world.Store_.CreateInstance(ToolClass(), "Torch");
-	PartDesc desc;
-	desc.Size = Vector3{0.5f, 0.5f, 2.0f};
-	desc.Simulated = false;
-
-	const Entity handle = MakePart(world.Store_, desc);
-	world.Store_.SetInstanceName(handle, engine::scene::TOOL_HANDLE_NAME);
-	world.Store_.SetParent(handle, tool);
-	world.Store_.SetParent(tool, world.Backpack(player));
-
-	REQUIRE(EquipTool(world.Store_, character, tool));
-	REQUIRE(UnequipTool(world.Store_, tool));
-
-	CHECK(world.Store_.Get<Motion>(handle) == nullptr);
-	CHECK_FALSE(world.Store_.Has<engine::scene::Simulated>(handle));
 }
 
 TEST_CASE("one hand holds one tool", "[scene][tools]") {
@@ -481,7 +486,7 @@ TEST_CASE("a player who leaves takes both their tools with them", "[scene][tools
 }
 
 TEST_CASE("a tool an NPC is holding has nowhere to be put away", "[scene][tools]") {
-	// **Refused rather than dropped**, because `Character::Owner` is null for
+	// **Refused rather than dropped**, because `PlayerOf` is null for
 	// anything that is not a person at a keyboard and there is no backpack to
 	// use. Inventing one - parenting it into `Workspace` at the character's feet
 	// - would be this module deciding what dropping a tool looks like, which is a

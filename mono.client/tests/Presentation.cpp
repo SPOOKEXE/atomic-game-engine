@@ -7,7 +7,6 @@
 // headless test over the same sequence is where that gets cornered.
 
 #include "../src/DisplayedSceneView.hpp"
-#include "../src/PortalEyeHandoff.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -27,7 +26,6 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
@@ -56,174 +54,6 @@ using engine::ecs::Store;
 using engine::world::Universe;
 using engine::world::WorldId;
 using engine::world::WorldSettings;
-
-TEST_CASE(
-	"portal eye tracking preserves untracked observations and requires an image host", "[client][portal]"
-) {
-	struct TrackingCase {
-		std::string_view Label;
-		client::PortalEyeTracking Tracking;
-		bool Enabled;
-	};
-	const std::array cases{
-		TrackingCase{"untracked joined headless", {.Joined = true, .ImagesAvailable = true}, false},
-		TrackingCase{
-			"tracked joined headless", {.Joined = true, .ImagesAvailable = true, .CameraStarted = true}, true
-		},
-		TrackingCase{"windowed joined", {.Joined = true, .Windowed = true, .ImagesAvailable = true}, true},
-		TrackingCase{"observed before join", {.Observing = true, .ImagesAvailable = true}, true},
-		TrackingCase{
-			"missing image host",
-			{.Joined = true, .Observing = true, .Windowed = true, .CameraStarted = true},
-			false
-		},
-		TrackingCase{"window before join", {.Windowed = true, .ImagesAvailable = true}, false},
-		TrackingCase{"camera before join", {.ImagesAvailable = true, .CameraStarted = true}, false},
-	};
-	for (const auto &test : cases) {
-		CAPTURE(test.Label);
-		CHECK(client::PortalEyeTracked(test.Tracking) == test.Enabled);
-	}
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	Universe worlds;
-	const auto world = worlds.Create({.Name = Name("tracking")});
-	client::PortalEyeTracking tracking{.Joined = true, .ImagesAvailable = true};
-	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
-	Entity camera;
-	worlds.Enter(world, [&](Store &store) {
-		camera = store.CreateInstance(scene::CameraClass(), "Eye");
-		store.SetResource(scene::ActiveCamera{camera});
-		store.Set(camera, scene::CameraPortalView{});
-	});
-	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
-	worlds.Enter(world, [&](Store &store) {
-		auto history = *store.Get<scene::CameraPortalView>(camera);
-		history.Started = true;
-		store.Set(camera, history);
-	});
-	CHECK(client::PortalEyeTracked(worlds, world, tracking));
-	tracking.ImagesAvailable = false;
-	CHECK_FALSE(client::PortalEyeTracked(worlds, world, tracking));
-}
-
-TEST_CASE(
-	"portal observation policy distinguishes resolved return links from unresolved eye routes",
-	"[client][portal]"
-) {
-	using client::PortalObservationUse;
-	using engine::scene::PortalSeam;
-	const Name source("source"), destination("destination"), third("third");
-	PortalSeam returning;
-	returning.Crosses = true;
-	returning.DestinationWorld = source;
-	auto nonCrossing = returning;
-	nonCrossing.Crosses = false;
-	auto otherRoom = returning;
-	otherRoom.DestinationWorld = third;
-	struct PolicyCase {
-		std::string_view Label;
-		Name Candidate;
-		Name Observed;
-		bool Known;
-		std::vector<PortalSeam> Seams;
-		bool EyeNeeded;
-		bool ContentNeeded;
-	};
-	const std::array cases{
-		PolicyCase{"unknown empty topology", destination, source, false, {}, true, true},
-		PolicyCase{"known empty topology", destination, source, true, {}, false, false},
-		PolicyCase{"crossing return", destination, source, true, {returning}, true, true},
-		PolicyCase{"noncrossing return", destination, source, true, {nonCrossing}, false, false},
-		PolicyCase{"crossing third-world route", destination, source, true, {otherRoom}, false, true},
-		PolicyCase{"same authored world", source, source, true, {}, true, true},
-		PolicyCase{"unknown authored candidate", {}, source, true, {}, true, true},
-		PolicyCase{"unknown authored observation", destination, {}, true, {}, true, true},
-	};
-	for (const auto &test : cases) {
-		CAPTURE(test.Label);
-		CHECK(
-			client::PortalObservationNeeded(test.Candidate, test.Observed, test.Known, test.Seams) ==
-			test.EyeNeeded
-		);
-		CHECK(
-			client::PortalObservationNeeded(
-				test.Candidate, test.Observed, test.Known, test.Seams, PortalObservationUse::ContentDemand
-			) == test.ContentNeeded
-		);
-	}
-	// Topology updates are decisions about this snapshot, without a sticky demand gate.
-	std::vector<PortalSeam> changing;
-	CHECK(
-		client::PortalObservationNeeded(
-			destination, source, false, changing, PortalObservationUse::ContentDemand
-		)
-	);
-	CHECK_FALSE(
-		client::PortalObservationNeeded(
-			destination, source, true, changing, PortalObservationUse::ContentDemand
-		)
-	);
-	changing.push_back(returning);
-	CHECK(
-		client::PortalObservationNeeded(
-			destination, source, true, changing, PortalObservationUse::ContentDemand
-		)
-	);
-	changing.clear();
-	CHECK_FALSE(
-		client::PortalObservationNeeded(
-			destination, source, true, changing, PortalObservationUse::ContentDemand
-		)
-	);
-}
-
-TEST_CASE(
-	"portal observation topology reads retain unknown worlds and resolve local authored identities",
-	"[client][portal]"
-) {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	Universe worlds;
-	const auto destination = worlds.Create({.Name = Name("client.destination")});
-	const auto source = worlds.Create({.Name = Name("client.source")});
-	const auto remote = worlds.CreateRemote({.Name = Name("remote.destination")}, Name("host"));
-	REQUIRE(destination.IsValid());
-	REQUIRE(source.IsValid());
-	REQUIRE(remote.IsValid());
-	worlds.Enter(destination, [&](Store &store) {
-		world::Replica replica{};
-		replica.Active = true;
-		replica.Of = Name("destination");
-		store.SetResource(replica);
-	});
-	worlds.Enter(source, [&](Store &store) {
-		world::Replica replica{};
-		replica.Active = true;
-		replica.Of = Name("source");
-		store.SetResource(replica);
-	});
-	const auto now = std::chrono::steady_clock::now();
-	for (const auto use :
-		 {client::PortalObservationUse::ResolvedEye, client::PortalObservationUse::ContentDemand}) {
-		CHECK_FALSE(client::PortalObservationNeeded(worlds, destination, Name("source"), nullptr, now, use));
-		CHECK(client::PortalObservationNeeded(worlds, source, Name("source"), nullptr, now, use));
-		CHECK(client::PortalObservationNeeded(worlds, remote, Name("source"), nullptr, now, use));
-		CHECK(client::PortalObservationNeeded(worlds, WorldId{}, Name("source"), nullptr, now, use));
-	}
-	worlds.Enter(destination, [&](Store &store) { store.SetResource(world::Replica{}); });
-	CHECK(
-		client::PortalObservationNeeded(
-			worlds, destination, Name("source"), nullptr, now, client::PortalObservationUse::ContentDemand
-		)
-	);
-	REQUIRE(worlds.Destroy(destination) == world::WorldStatus::Ok);
-	CHECK(
-		client::PortalObservationNeeded(
-			worlds, destination, Name("source"), nullptr, now, client::PortalObservationUse::ContentDemand
-		)
-	);
-}
 
 TEST_CASE("active scenes copy valid cameras after one presentation batch", "[client][active-scenes]") {
 	using namespace engine;
@@ -468,401 +298,6 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a trailing eye routes raster and visibility together after body admission",
-	"[client][camera-portal-world]"
-) {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	replication::RegisterReplicationComponents();
-	Universe worlds;
-	const auto near = worlds.Create({.Name = Name("Near")});
-	const auto far = worlds.Create({.Name = Name("Far")});
-	const auto replica = worlds.Create({.Name = Name("Far (client)")});
-	const int poseKind = GENERATE(0, 1, 2);
-	CAPTURE(poseKind);
-	core::CFrame original(Vector3{1, 2, 3});
-	scene::SeamTransform through;
-	SECTION("rotated and scaled body rebase") {
-		through = {
-			core::CFrame(Vector3{10, 20, 30}) * core::CFrame::Angles(.3f, .7f, .2f),
-			Vector3{4, 5, 6},
-			GENERATE(.5f, 1.0f, 2.0f)
-		};
-	}
-	SECTION("near-pane eye carries the captured 24.99 millimetre route") {
-		core::CFrame source(Vector3{-.0741596222f, 4.00173187f, -3.19892597f});
-		source.QuaternionY = .108287171f;
-		source.QuaternionW = -.994119763f;
-		core::CFrame route(Vector3{2.79760883e-7f, 0, .0249886513f});
-		route.QuaternionY = -4.37113883e-8f;
-		route.QuaternionW = -1;
-		original = route * source;
-		through.Frame = route.Inverse();
-	}
-	scene::CameraPortalView history;
-	REQUIRE(scene::StepCameraPortalView(history, "Near", original, {}) == scene::CameraPortalStep::Settled);
-	REQUIRE(scene::RebaseCameraPortalView(history, through));
-	Entity camera;
-	worlds.Enter(replica, [&](Store &store) {
-		store.SetResource(world::Replica{true, Name("Far"), Name("viewer")});
-		camera = store.CreateInstance(scene::CameraClass(), "Eye");
-		store.Set(camera, history);
-		store.SetResource(scene::ActiveCamera{camera});
-	});
-	const auto raster = poseKind == 2 ? original * core::CFrame(Vector3{.03f, -.02f, .01f}) *
-											core::CFrame::Angles(.1f, -.2f, .3f)
-									  : original;
-	render::View sourceView;
-	sourceView.CameraFrame = through.Place(raster);
-	if (poseKind != 0) sourceView.VisibilityFrame = through.Place(original);
-	const float nearPlane = sourceView.Camera.NearPlane;
-	const float farPlane = sourceView.Camera.FarPlane;
-	for (size_t frame = 0; frame < 2; ++frame) {
-		CAPTURE(frame);
-		auto view = sourceView;
-		CHECK(client::ResolvePortalEyeView(worlds, replica, far, view) == near);
-		REQUIRE(view.VisibilityFrame.has_value());
-		CHECK(view.VisibilityFrame->FuzzyEq(original, .0001f));
-		CHECK(view.CameraFrame.FuzzyEq(raster, .0001f));
-		CHECK(view.Camera.NearPlane == Catch::Approx(nearPlane / through.Scale));
-		CHECK(view.Camera.FarPlane == Catch::Approx(farPlane / through.Scale));
-		if (poseKind != 2) {
-			CHECK(view.CameraFrame.Position == view.VisibilityFrame->Position);
-			CHECK(view.CameraFrame.Rotation() == view.VisibilityFrame->Rotation());
-		}
-	}
-	worlds.Enter(replica, [&](Store &store) {
-		history.World = "Unavailable";
-		store.Set(camera, history);
-	});
-	auto unavailable = sourceView;
-	CHECK_FALSE(client::ResolvePortalEyeView(worlds, replica, far, unavailable).IsValid());
-	CHECK(unavailable.CameraFrame.Position == sourceView.CameraFrame.Position);
-	CHECK(unavailable.CameraFrame.Rotation() == sourceView.CameraFrame.Rotation());
-	CHECK(unavailable.VisibilityFrame.has_value() == sourceView.VisibilityFrame.has_value());
-	if (sourceView.VisibilityFrame) {
-		REQUIRE(unavailable.VisibilityFrame.has_value());
-		CHECK(unavailable.VisibilityFrame->Position == sourceView.VisibilityFrame->Position);
-		CHECK(unavailable.VisibilityFrame->Rotation() == sourceView.VisibilityFrame->Rotation());
-	}
-	CHECK(unavailable.Camera.NearPlane == nearPlane);
-	CHECK(unavailable.Camera.FarPlane == farPlane);
-}
-
-TEST_CASE(
-	"admitted body keeps the paired portal preview until its eye crosses", "[client][camera-portal-world]"
-) {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	Store adopted("adopted");
-	const auto camera = adopted.CreateInstance(scene::CameraClass(), "Eye");
-	adopted.SetResource(scene::ActiveCamera{camera});
-	const auto player = adopted.Create();
-	const auto model = adopted.Create();
-	const auto root = adopted.Create();
-	adopted.Set(root, scene::Transform{core::CFrame(Vector3{0, 1, 5})});
-	adopted.Set(player, scene::PlayerCharacter{model});
-	adopted.Set(model, scene::Character{root, {}, player});
-	adopted.SetResource(scene::LocalPlayer{player});
-	CHECK(scene::CameraSubjectRoot(adopted, camera) == ecs::NULL_ENTITY);
-	REQUIRE(client::PortalHandoffBody(adopted));
-	CHECK(*client::PortalHandoffBody(adopted) == Vector3{0, 1, 5});
-	adopted.Set(model, scene::Character{root, {}, {}});
-	CHECK_FALSE(client::PortalHandoffBody(adopted));
-	adopted.Set(model, scene::Character{root, {}, player});
-	scene::PortalSeam forward;
-	forward.Centre = {0, 0, 0};
-	forward.Normal = {0, 0, 1};
-	forward.First = {2, 0, 0};
-	forward.Second = {0, 3, 0};
-	forward.Destination = core::CFrame(Vector3{0, 0, 10});
-	forward.Crosses = true;
-	forward.DestinationWorld = Name("former source");
-	const std::array seams{forward};
-	const auto before = client::TrailingPortalEye(seams, Name("former source"), {0, 1, -4}, {0, 1, 5});
-	REQUIRE(before.has_value());
-	CHECK(before->Place(core::CFrame(Vector3{0, 1, -4})).Position.Z == Catch::Approx(6));
-	const auto moved = client::TrailingPortalEye(seams, Name("former source"), {0, 1, -2}, {0, 1, 5});
-	REQUIRE(moved.has_value());
-	CHECK(
-		moved->Place(core::CFrame(Vector3{0, 1, -2})).Position.Z !=
-		before->Place(core::CFrame(Vector3{0, 1, -4})).Position.Z
-	);
-	CHECK_FALSE(client::TrailingPortalEye(seams, Name("different source"), {0, 1, -4}, {0, 1, 5}));
-	CHECK_FALSE(client::TrailingPortalEye(seams, Name("former source"), {0, 1, 1}, {0, 1, 5}));
-	CHECK_FALSE(client::TrailingPortalEye(seams, Name("former source"), {0, 1, 0}, {0, 1, 5}));
-	CHECK_FALSE(client::TrailingPortalEye(seams, Name("former source"), {0, 1, -4}, {0, 1, -5}));
-	auto otherMouth = forward;
-	otherMouth.Centre.X = 20;
-	CHECK(
-		client::TrailingPortalEye(
-			std::array{otherMouth, forward}, Name("former source"), {0, 1, -4}, {0, 1, 5}
-		)
-	);
-	CHECK_FALSE(
-		client::TrailingPortalEye(std::array{forward, forward}, Name("former source"), {0, 1, -4}, {0, 1, 5})
-	);
-
-	// Returning through the paired face reverses its normal and the eye's side.
-	auto inverse = forward;
-	inverse.Normal = {0, 0, -1};
-	inverse.Destination = core::CFrame(Vector3{0, 0, -10});
-	const std::array returnSeams{inverse};
-	CHECK(client::TrailingPortalEye(returnSeams, Name("former source"), {0, 1, 4}, {0, 1, -5}));
-	CHECK_FALSE(client::TrailingPortalEye(returnSeams, Name("former source"), {0, 1, -1}, {0, 1, -5}));
-	inverse.Crosses = false;
-	CHECK_FALSE(client::TrailingPortalEye(std::array{inverse}, Name("former source"), {0, 1, 4}, {0, 1, -5}));
-}
-
-TEST_CASE(
-	"camera routing crosses and returns through copied destination topology", "[client][remote-eye-route]"
-) {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	replication::RegisterReplicationComponents();
-	Universe viewer, producer;
-	const auto near = viewer.Create({.Name = Name("Near")});
-	const bool persistentOwner = GENERATE(false, true);
-	const float scale = GENERATE(.5f, 1.0f, 2.0f);
-	const bool transformed = GENERATE(false, true);
-	CAPTURE(persistentOwner, scale, transformed);
-	const auto owner = viewer.Create({.Name = Name("ViewOwner")});
-	const auto remoteFar = viewer.CreateRemote({.Name = Name("Far")}, Name("producer"));
-	const auto far = producer.Create({.Name = Name("Far")});
-	producer.CreateRemote({.Name = Name("Near")}, Name("viewer"));
-	producer.CreateRemote({.Name = Name("ViewOwner")}, Name("viewer"));
-	REQUIRE(viewer.ConfigurePresentation(123));
-	REQUIRE(producer.ConfigurePresentation(456));
-	const auto placement = transformed
-							   ? core::CFrame(Vector3{11, 7, -13}) * core::CFrame::Angles(.3f, -.7f, .2f)
-							   : core::CFrame{};
-	const auto install = [placement, scale](Universe &worlds, WorldId world, bool reverse) {
-		worlds.Enter(world, [&](Store &store) {
-			const auto pane =
-				store.CreateInstance(ecs::Classes::Find(Name("Part")), reverse ? "StandIn" : "Door");
-			const auto standIn =
-				store.CreateInstance(ecs::Classes::Find(Name("Part")), reverse ? "Door" : "StandIn");
-			const core::CFrame front = placement;
-			const auto back = placement * core::CFrame(Vector3{0, 0, -.2f}) *
-							  core::CFrame::Angles(0, 3.14159265358979323846f, 0);
-			store.Set(pane, scene::Transform{reverse ? back : front});
-			store.Set(standIn, scene::Transform{reverse ? front : back});
-			const float paneScale = reverse ? scale : 1.0f;
-			const float standInScale = reverse ? 1.0f : scale;
-			store.Set(pane, scene::Bounds{{2 * paneScale, 3 * paneScale, .1f}});
-			store.Set(standIn, scene::Bounds{{2 * standInScale, 3 * standInScale, .1f}});
-			const auto portal = store.CreateInstance(ecs::Classes::Find(Name("Portal")), "Portal");
-			REQUIRE(store.SetParent(portal, pane));
-			store.Set(
-				portal,
-				scene::Portal{.Destination = standIn, .DestinationWorld = Name(reverse ? "Near" : "Far")}
-			);
-		});
-	};
-	install(viewer, near, false);
-	install(producer, far, true);
-	Entity camera, humanoid;
-	viewer.Enter(near, [&](Store &store) {
-		camera = store.CreateInstance(scene::CameraClass(), "Eye");
-		humanoid = store.CreateInstance(ecs::Classes::Find(Name("Humanoid")), "Subject");
-		store.Set(camera, scene::CameraSubject{humanoid, false});
-		store.SetResource(scene::ActiveCamera{camera});
-	});
-	render::Renderer sourceRenderer, destinationRenderer;
-	render::PortalImageHost images(viewer, sourceRenderer), destination(producer, destinationRenderer);
-	REQUIRE(destination.Serve(far).Generation != 0);
-	REQUIRE(
-		viewer.ApplyPresentationDirectory(Name("producer"), producer.LocalPresentationDirectory()) ==
-		world::PresentationStatus::Ok
-	);
-	constexpr render::PortalImageHost::Time now{};
-	const core::CFrame before = placement * core::CFrame(Vector3{0, 0, 1});
-	const core::CFrame after = placement * core::CFrame(Vector3{0, 0, -1});
-	core::CFrame eye = before;
-	scene::Camera lens;
-	const scene::Camera sourceLens = lens;
-	const auto topologyOwner = persistentOwner ? owner : WorldId{};
-	REQUIRE(
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, now, topologyOwner) == near
-	);
-	const core::CFrame apertureMiss = placement * core::CFrame(Vector3{5, 0, -1});
-	eye = apertureMiss;
-	REQUIRE(
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, now, topologyOwner) == near
-	);
-	CHECK(eye.FuzzyEq(apertureMiss, .0001f));
-	eye = before;
-	REQUIRE(
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, now, topologyOwner) == near
-	);
-	eye = after;
-	CHECK_FALSE(
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, now, topologyOwner).IsValid()
-	);
-	CHECK(eye.FuzzyEq(after, .0001f));
-	viewer.Enter(near, [&](Store &store) {
-		const auto *history = store.Get<scene::CameraPortalView>(camera);
-		REQUIRE(history != nullptr);
-		CHECK(history->World == "Near");
-		CHECK(history->Previous.FuzzyEq(before, .0001f));
-	});
-	REQUIRE(
-		producer.ApplyPresentationDirectory(Name("viewer"), viewer.LocalPresentationDirectory()) ==
-		world::PresentationStatus::Ok
-	);
-	const auto requests = viewer.TakePresentationOutbound();
-	REQUIRE(requests.size() == 1);
-	REQUIRE(
-		producer.IngestPresentation(Name("viewer"), requests[0].Message) == world::PresentationStatus::Ok
-	);
-	destination.Pump(0, 1, now);
-	const auto replies = producer.TakePresentationOutbound();
-	REQUIRE(replies.size() == 1);
-	REQUIRE(viewer.IngestPresentation(Name("producer"), replies[0].Message) == world::PresentationStatus::Ok);
-	const bool hostAlreadyPumped = GENERATE(false, true);
-	CAPTURE(hostAlreadyPumped);
-	if (hostAlreadyPumped) images.Pump(0, 1, now);
-	REQUIRE(
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, now, topologyOwner) ==
-		remoteFar
-	);
-	scene::PortalSeam sourceSeam;
-	viewer.Enter(near, [&](Store &store) {
-		std::vector<scene::PortalSeam> seams;
-		REQUIRE(scene::GatherPortalSeams(store, seams) == 1);
-		sourceSeam = seams.front();
-	});
-	const auto expected = scene::SeamMapping(sourceSeam).Place(after);
-	CHECK(eye.FuzzyEq(expected, .0001f));
-	CHECK(lens.NearPlane == Catch::Approx(sourceLens.NearPlane * scale));
-	CHECK(lens.FarPlane == Catch::Approx(sourceLens.FarPlane * scale));
-	eye = before;
-	bool available = true;
-	auto next = now;
-	SECTION("return crossing") {}
-	SECTION("withdrawn endpoint") {
-		viewer.RetirePresentationHost(Name("producer"));
-		available = false;
-	}
-	SECTION("expired topology") {
-		next += std::chrono::seconds(1);
-		available = false;
-	}
-	const auto result =
-		client::ResolveCameraPortalWorld(viewer, near, near, eye, lens, &images, next, topologyOwner);
-	CHECK(result == (available ? near : WorldId{}));
-	CHECK(eye.FuzzyEq(before, .0001f));
-	viewer.Enter(near, [&](Store &store) {
-		CHECK(store.Get<scene::CameraPortalView>(camera)->World == (available ? "Near" : "Far"));
-		CHECK(store.Get<scene::CameraSubject>(camera)->Target == humanoid);
-	});
-	images.RemoveWorld(near);
-	(void)viewer.Destroy(near);
-	CHECK((images.Topology(remoteFar, next) != nullptr) == (available && persistentOwner));
-}
-
-TEST_CASE("a fresh following eye starts its route at the subject", "[client][camera-portal-world]") {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	const float scale = GENERATE(.5f, 1.0f, 2.0f);
-	const bool reset = GENERATE(false, true);
-	const bool offsetReceivingFace = GENERATE(false, true);
-	const int armKind = GENERATE(0, 1, 2, 3, 4, 5);
-	CAPTURE(scale, reset, offsetReceivingFace, armKind);
-	Universe worlds;
-	const auto near = worlds.Create({.Name = Name("Near")});
-	const auto far = worlds.Create({.Name = Name("Far")});
-	const auto placement = core::CFrame(Vector3{11, 7, -13}) * core::CFrame::Angles(.3f, -.7f, .2f);
-	const auto install = [&](WorldId world, bool reverse) {
-		worlds.Enter(world, [&](Store &store) {
-			const auto pane = store.CreateInstance(scene::PartClass(), reverse ? "StandIn" : "Door");
-			const auto standIn = store.CreateInstance(scene::PartClass(), reverse ? "Door" : "StandIn");
-			const core::CFrame front = placement;
-			const auto back =
-				placement * core::CFrame(Vector3{0, 0, -.2f}) * core::CFrame::Angles(0, 3.14159265f, 0);
-			store.Set(pane, scene::Transform{reverse ? back : front});
-			auto receivingFrame = reverse ? front : back;
-			// The decoded return target differs from the native receiving face.
-			if (reverse && offsetReceivingFace)
-				receivingFrame.Position =
-					receivingFrame.Position + placement.VectorToWorldSpace(Vector3{0, 0, -.02498865f});
-			store.Set(standIn, scene::Transform{receivingFrame});
-			const float paneScale = reverse ? scale : 1.0f;
-			const float standInScale = reverse ? 1.0f : scale;
-			store.Set(pane, scene::Bounds{{2 * paneScale, 3 * paneScale, .1f}});
-			store.Set(standIn, scene::Bounds{{2 * standInScale, 3 * standInScale, .1f}});
-			const auto portal = store.CreateInstance(ecs::Classes::Find(Name("Portal")), "Portal");
-			REQUIRE(store.SetParent(portal, pane));
-			store.Set(
-				portal,
-				scene::Portal{.Destination = standIn, .DestinationWorld = Name(reverse ? "Near" : "Far")}
-			);
-		});
-	};
-	install(near, false);
-	install(far, true);
-	const float lateral = armKind == 2 ? 5.0f : 0.0f;
-	const core::CFrame head = placement * core::CFrame(Vector3{lateral, 0, 1});
-	const core::CFrame crossed = placement * core::CFrame(Vector3{lateral, 0, -1});
-	const core::CFrame native = placement * core::CFrame(Vector3{lateral, 0, 2});
-	const core::CFrame continued = placement * core::CFrame(Vector3{lateral, 0, 3});
-	const auto initialEye = armKind == 1 ? native : (armKind == 3 ? head : crossed);
-	Entity camera;
-	scene::PortalSeam seam;
-	worlds.Enter(near, [&](Store &store) {
-		camera = store.CreateInstance(scene::CameraClass(), "Eye");
-		store.SetResource(scene::ActiveCamera{camera});
-		if (armKind != 5) {
-			const auto root = store.Create();
-			store.Set(root, scene::Transform{head});
-			const auto humanoid = store.CreateInstance(ecs::Classes::Find(Name("Humanoid")), "Subject");
-			scene::Humanoid rig;
-			rig.RootPart = root;
-			store.Set(humanoid, rig);
-			store.Set(camera, scene::CameraSubject{humanoid, false});
-			scene::CameraController controller;
-			controller.Mode = armKind == 4 ? scene::CameraMode::Scriptable : scene::CameraMode::Classic;
-			controller.HeadHeight = 0;
-			store.SetResource(controller);
-		}
-		std::vector<scene::PortalSeam> seams;
-		REQUIRE(scene::GatherPortalSeams(store, seams) == 1);
-		seam = seams.front();
-	});
-	if (reset) {
-		auto eye = native;
-		scene::Camera lens;
-		REQUIRE(client::ResolveCameraPortalWorld(worlds, near, near, eye, lens) == near);
-		worlds.Enter(near, [&](Store &store) { store.Set(camera, scene::CameraPortalView{}); });
-	}
-	const bool foreign = armKind == 0;
-	const auto CheckEye = [&](const core::CFrame &input, bool routed) {
-		auto eye = input;
-		scene::Camera lens;
-		const scene::Camera originalLens = lens;
-		CHECK(client::ResolveCameraPortalWorld(worlds, near, near, eye, lens) == (routed ? far : near));
-		const auto expected = routed ? scene::SeamMapping(seam).Place(input) : input;
-		CHECK(eye.FuzzyEq(expected, .0001f));
-		CHECK(lens.NearPlane == Catch::Approx(originalLens.NearPlane * (routed ? scale : 1.0f)));
-		CHECK(lens.FarPlane == Catch::Approx(originalLens.FarPlane * (routed ? scale : 1.0f)));
-		worlds.Enter(near, [&](Store &store) {
-			const auto *history = store.Get<scene::CameraPortalView>(camera);
-			REQUIRE(history != nullptr);
-			CHECK(history->World == (routed ? "Far" : "Near"));
-			CHECK(history->Route.size() == (routed ? 1 : 0));
-		});
-	};
-	CheckEye(initialEye, foreign);
-	if (foreign) {
-		CheckEye(native, false);
-		CheckEye(continued, false);
-		CheckEye(crossed, true);
-		CheckEye(native, false);
-		CheckEye(continued, false);
-	}
-}
-
-TEST_CASE(
 	"portal image route keeps its authenticated producer when a replica arrives",
 	"[client][portal-image-route]"
 ) {
@@ -879,21 +314,17 @@ TEST_CASE(
 	viewer.Enter(near, [](Store &store) {
 		const auto workspace = scene::InstallServices(store);
 		store.SetResource(world::Replica{true, Name("Near"), Name("viewer")});
-		scene::PartDesc part;
-		part.Frame.Position = {0, 0, -4};
-		part.Size = {4, 4, .1f};
-		const auto entrance = scene::MakePart(store, part);
-		REQUIRE(store.SetParent(entrance, workspace));
-		part.Frame.Position.X = 20;
-		const auto exit = scene::MakePart(store, part);
-		REQUIRE(store.SetParent(exit, workspace));
-		const auto camera = store.CreateInstance(ecs::Classes::Find(Name("Portal")), "Door");
-		REQUIRE(store.SetParent(camera, entrance));
-		store.Set(camera, scene::Portal{.Destination = exit, .DestinationWorld = Name("Far")});
-		std::vector<scene::SurfaceSlot> slots;
-		scene::GatherSurfaceSlots(store, slots);
-		REQUIRE(slots.size() == 1);
-		store.GetMutable<scene::SurfaceCamera>(camera)->Surface = slots[0].Index;
+		const auto mouth = [&](core::Vector3 at, const char *name) {
+			const auto made = store.CreateInstance(ecs::Classes::Find(Name("Wormhole")), name);
+			store.Set(made, scene::Transform{core::CFrame{at}});
+			REQUIRE(store.SetParent(made, workspace));
+			return made;
+		};
+		const auto entrance = mouth({0, 0, -4}, "Door");
+		const auto exit = mouth({20, 0, -4}, "Exit");
+		REQUIRE(store.SetProperty(entrance, Name("Destination"), &exit, sizeof(exit)));
+		REQUIRE(store.SetProperty(exit, Name("Destination"), &entrance, sizeof(entrance)));
+		store.GetMutable<scene::Wormhole>(entrance)->DestinationWorld = Name("Far");
 	});
 	viewer.Enter(joining, [](Store &store) {
 		store.SetResource(world::Replica{true, Name("Far"), Name("viewer")});
@@ -911,67 +342,58 @@ TEST_CASE(
 	render::View view;
 	view.World = near.Index;
 	view.WorldName = viewer.NameOf(near);
-	std::vector<render::PortalView> portals;
-	std::vector<render::SurfaceView> surfaces;
+	std::vector<render::WormholeImportedFace> faces;
 	constexpr render::PortalImageHost::Time now{};
-	CHECK_FALSE(
-		client::UpdatePortalImages(
-			viewer,
-			images,
-			near,
-			view,
-			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
-			0,
-			now,
-			{.TopologyOwner = {}, .AdmittedDestination = joining, .PresentedDestination = {}}
-		)
+	client::UpdatePortalImages(
+		viewer,
+		images,
+		near,
+		view,
+		{.Width = 32, .Height = 32},
+		0,
+		now,
+		{.AdmittedDestination = joining, .PresentedDestination = {}},
+		&faces
 	);
-	REQUIRE(portals.size() == 1);
+	REQUIRE(faces.size() == render::CUBE_FACE_COUNT);
 	REQUIRE_FALSE(viewer.TakePresentationOutbound().empty());
 	REQUIRE(viewer.LookupPresentation(remote, render::PORTAL_REQUEST_CHANNEL) == endpoint);
 	viewer.Enter(joining, [](Store &store) { client::RecordReplicatedTick(store, 7); });
-	portals.clear();
-	CHECK_FALSE(
+	client::UpdatePortalImages(
+		viewer,
+		images,
+		near,
+		view,
+		{.Width = 32, .Height = 32},
+		0,
+		now + std::chrono::milliseconds(1),
+		{},
+		&faces
+	);
+	CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
+	SECTION("an explicitly admitted replica serves locally while the remote endpoint remains") {
 		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
-			0,
-			now + std::chrono::milliseconds(1)
-		)
-	);
-	CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
-	SECTION("an explicitly admitted replica serves locally while the remote endpoint remains") {
-		(void)client::UpdatePortalImages(
-			viewer,
-			images,
-			near,
-			view,
-			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
 			now + std::chrono::milliseconds(2),
-			{.TopologyOwner = {}, .AdmittedDestination = near, .PresentedDestination = {}}
+			{.AdmittedDestination = near, .PresentedDestination = {}},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation == 0);
-		(void)client::UpdatePortalImages(
+		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
 			now + std::chrono::milliseconds(3),
-			{.TopologyOwner = {}, .AdmittedDestination = joining, .PresentedDestination = {}}
+			{.AdmittedDestination = joining, .PresentedDestination = {}},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation != 0);
 		CHECK(viewer.LookupPresentation(remote, render::PORTAL_REQUEST_CHANNEL) == endpoint);
@@ -982,17 +404,16 @@ TEST_CASE(
 			viewer.ApplyPresentationDirectory(Name("producer"), producer.LocalPresentationDirectory()) ==
 			world::PresentationStatus::Ok
 		);
-		portals.clear();
-		(void)client::UpdatePortalImages(
+		client::UpdatePortalImages(
 			viewer,
 			images,
 			near,
 			view,
 			{.Width = 32, .Height = 32},
-			portals,
-			surfaces,
 			0,
-			now + std::chrono::milliseconds(2)
+			now + std::chrono::milliseconds(2),
+			{},
+			&faces
 		);
 		CHECK(viewer.LookupPresentation(joining, render::PORTAL_REQUEST_CHANNEL).Generation != 0);
 	}
@@ -1285,15 +706,6 @@ TEST_CASE("a detached particle frame stops pointing into the world", "[client][p
 	});
 }
 
-TEST_CASE("a world with presentation installed publishes what it holds", "[client][presentation]") {
-	Universe universe;
-	const WorldId world = AddWorld(universe, "presentation.basic");
-	AddPart(universe, world, "One");
-	AddPart(universe, world, "Two");
-
-	CHECK(Drawn(universe, world) == 2);
-}
-
 // **The rule the renderer had never been told**, and the reason
 // `scene/Visibility.hpp` exists: a draw list is the `Workspace` subtree, not
 // every entity that happens to carry the right components.
@@ -1306,9 +718,11 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 	const WorldId world = AddWorld(universe, "presentation.gate");
 
 	AddPart(universe, world, "InScene");
+	AddPart(universe, world, "AlsoInScene");
 	AddOrphan(universe, world, "Orphan");
 
-	CHECK(Drawn(universe, world) == 1);
+	// A world with presentation installed publishes what its scene holds.
+	CHECK(Drawn(universe, world) == 2);
 
 	// Parenting it in is what makes it appear, and nothing else has to happen:
 	// no component is added, no flag is set by the caller, and the part was
@@ -1319,7 +733,7 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 		REQUIRE(store.SetParent(orphan, engine::scene::WorkspaceOf(store)));
 	});
 
-	CHECK(Drawn(universe, world) == 2);
+	CHECK(Drawn(universe, world) == 3);
 
 	// And taking it out again removes it, which is the half a set of hooks on
 	// the *parenting* side would most easily get wrong - the gate is derived
@@ -1331,7 +745,7 @@ TEST_CASE("only the Workspace subtree is published", "[client][presentation]") {
 		REQUIRE(store.SetParent(orphan, engine::ecs::NULL_ENTITY));
 	});
 
-	CHECK(Drawn(universe, world) == 1);
+	CHECK(Drawn(universe, world) == 2);
 }
 
 // A whole model moving is the case a per-instance hook cannot answer: nothing
@@ -1390,21 +804,9 @@ TEST_CASE("an invisible part in the Workspace is not published", "[client][prese
 	});
 }
 
-TEST_CASE("a universe survives a snapshot with a draw list in it", "[client][presentation]") {
-	// **`DrawList` had no registration at all before v0.7**, so
-	// `Store::SetResource` minted one under the compiler's spelling of the type
-	// and `Store::Save` refused it for having no serialisation. Nothing noticed
-	// until the studio tried to snapshot a world in order to restore it later.
-	Universe universe;
-	const WorldId world = AddWorld(universe, "presentation.snapshot");
-	AddPart(universe, world, "One");
-
-	engine::core::ByteWriter writer;
-	REQUIRE(universe.Save(writer));
-	CHECK(writer.Bytes().size() > 0);
-}
-
-TEST_CASE("what a restore puts back is still drawable", "[client][presentation]") {
+TEST_CASE(
+	"a universe with a draw list saves and what a restore puts back is drawable", "[client][presentation]"
+) {
 	// The studio's Stop, in a test: snapshot, change the world, restore, and
 	// ask whether the renderer would see anything. The instances coming back is
 	// half the answer and the half a tree view can show; the draw list being
@@ -1415,8 +817,12 @@ TEST_CASE("what a restore puts back is still drawable", "[client][presentation]"
 
 	REQUIRE(Drawn(universe, world) == 1);
 
+	// **`DrawList` had no registration at all before v0.7**, so
+	// `Store::SetResource` minted one under the compiler's spelling of the
+	// type and `Store::Save` refused the universe for having no serialisation.
 	engine::core::ByteWriter writer;
 	REQUIRE(universe.Save(writer));
+	REQUIRE(writer.Bytes().size() > 0);
 
 	std::vector<std::byte> snapshot(writer.Bytes().begin(), writer.Bytes().end());
 
@@ -1786,601 +1192,4 @@ TEST_CASE("a light on an attachment is placed without a tick", "[client][present
 	CHECK(lights[0].Position.X == Catch::Approx(stood.X + raised.X));
 	CHECK(lights[0].Position.Y == Catch::Approx(stood.Y + raised.Y));
 	CHECK(lights[0].Position.Z == Catch::Approx(stood.Z + raised.Z));
-}
-
-namespace {
-	// A pair of panes facing each other across a hundred units, each a portal
-	// into the other. The arrangement every portal example builds.
-	//
-	// @param store  The world.
-	// @param apart  How far the second pane is down +X from the first.
-	// @param second      Whether to make the far pane a portal back, which is what
-	//                    gives the first one a partner.
-	// @param assignSlots Whether the fixture stands in for the local aim pass.
-	void MakePortalPair(Store &store, float apart, bool second, bool assignSlots = true) {
-		const Entity services = engine::scene::InstallServices(store);
-
-		const auto pane = [&](std::string_view name, const Vector3 &at) {
-			const Entity part = store.CreateInstance(engine::scene::PartClass(), name);
-			store.SetParent(part, services);
-			store.Set(part, engine::scene::Transform{engine::core::CFrame{at}});
-			store.Set(part, engine::scene::Bounds{Vector3{2.0f, 3.0f, 0.25f}});
-			return part;
-		};
-
-		const Entity near = pane("Near", Vector3::Zero);
-		const Entity far = pane("Far", Vector3{apart, 0.0f, 0.0f});
-
-		const auto hole = [&](std::string_view name, Entity on, Entity to, int8_t slot) {
-			const Entity camera =
-				store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), name);
-			engine::scene::SurfaceCamera target;
-			if (assignSlots) {
-				target.Surface = slot;
-			}
-			store.Set(camera, target);
-
-			engine::scene::Portal portal;
-			portal.Destination = to;
-			store.Set(camera, portal);
-
-			store.SetParent(camera, on);
-		};
-
-		hole("NearHole", near, far, 0);
-		if (second) {
-			hole("FarHole", far, near, 1);
-		}
-	}
-
-	// **Two panes that face each other across a gap, in one world.** `MakePortalPair`
-	// lays its pair along X with both faces the same way, which is a window; this
-	// is the arrangement a short tunnel has, where a walker passes through one
-	// mouth and the corridor's far mouth is a second hole in the same space.
-	// `subjectZ` is how far past the second pane's face the body stands, and the
-	// return is the world, the body root and the camera.
-	struct FacingPair {
-		WorldId World;
-		Entity Root;
-		Entity Camera;
-
-		FacingPair(Universe &universe, float subjectZ) {
-			World = AddWorld(universe, "facing");
-			universe.Enter(World, [&](Store &store) {
-				const Entity services = engine::scene::InstallServices(store);
-				// A pane's face is its part centre plus the normal times the
-				// half-extent, so these two faces are 0.125 out from 0 and 11.75.
-				const auto pane = [&](std::string_view name, const Vector3 &at, float yaw) {
-					const Entity part = store.CreateInstance(engine::scene::PartClass(), name);
-					store.SetParent(part, services);
-					store.Set(
-						part,
-						engine::scene::Transform{
-							engine::core::CFrame{at} * engine::core::CFrame::Angles(0.0f, yaw, 0.0f)
-						}
-					);
-					store.Set(part, engine::scene::Bounds{Vector3{3.0f, 4.0f, 0.125f}});
-					return part;
-				};
-				// The near mouth faces north out of the plain, the corridor's own
-				// mouth faces south down the corridor: each is the far side of the
-				// other, which is what makes the pair a hole rather than a mirror.
-				const Entity mouth = pane("Mouth", Vector3{0.0f, 4.0f, 0.0f}, 3.14159265f);
-				const Entity corridor = pane("Corridor", Vector3{34.0f, 4.0f, 11.75f}, 0.0f);
-				const auto hole = [&](std::string_view name, Entity on, Entity to) {
-					const Entity camera =
-						store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), name);
-					engine::scene::SurfaceCamera target;
-					target.Surface = 0;
-					store.Set(camera, target);
-					engine::scene::Portal portal;
-					portal.Destination = to;
-					store.Set(camera, portal);
-					store.SetParent(camera, on);
-				};
-				hole("MouthHole", mouth, corridor);
-				hole("CorridorHole", corridor, mouth);
-
-				Root = store.Create();
-				// A hundredth past the corridor mouth's face, so the follow arm
-				// behind the body leaves the corridor through it.
-				store.Set(
-					Root, engine::scene::Transform{engine::core::CFrame{Vector3{34.0f, 3.0f, subjectZ}}}
-				);
-				const Entity humanoid =
-					store.CreateInstance(engine::ecs::Classes::Find(Name("Humanoid")), "Subject");
-				engine::scene::Humanoid rig;
-				rig.RootPart = Root;
-				store.Set(humanoid, rig);
-
-				Camera = store.CreateInstance(engine::scene::CameraClass(), "Eye");
-				store.Set(Camera, engine::scene::CameraSubject{humanoid, false});
-				store.SetResource(engine::scene::ActiveCamera{Camera});
-				engine::scene::CameraController controller;
-				controller.Mode = engine::scene::CameraMode::Classic;
-				controller.Distance = 12.0f;
-				controller.HeadHeight = 1.5f;
-				store.SetResource(controller);
-				(void)engine::scene::AimSurfaceCameras(store);
-			});
-		}
-	};
-}
-
-TEST_CASE("new portals claim no render slot before the local aim pass", "[client][presentation]") {
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 100.0f, true, false); });
-
-	// A server snapshot can deliver several authored portals before this
-	// client's viewer exists. Their slots are derived from that local viewer,
-	// so none may masquerade as slot zero while the aim pass has no answer.
-	std::vector<engine::render::PortalView> portals;
-	universe.Enter(here, [&portals](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 0);
-	});
-	CHECK(portals.empty());
-}
-
-TEST_CASE("a same-world hole leaves the surface path for the recursive one", "[client][presentation]") {
-	// **The pivot, stated as a test.** A `SurfaceCamera` is placed from the eye,
-	// so when one surface pass draws another pane it projects that pane's image
-	// with a matrix taken from the eye rather than from the camera the pass is
-	// rendering from - the wrong viewpoint, not a stale one. A same-world portal
-	// is therefore drawn by `render::PortalView` and must *not* also arrive as a
-	// `SurfaceView`, or the pane is drawn twice and the second answer is wrong.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 100.0f, true); });
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> views;
-
-	universe.Enter(here, [&portals, &views](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 2);
-		(void)client::CollectSurfaceViews(store, views, portals);
-	});
-
-	REQUIRE(portals.size() == 2);
-	CHECK(views.empty());
-
-	// Each hole names the other, so the level one opens can skip the pane it is
-	// standing at - CodeParade's `skipPortal`.
-	CHECK(portals[0].Partner == portals[1].Index);
-	CHECK(portals[1].Partner == portals[0].Index);
-
-	// **The rectangle is the seam's, so it is the pane's *face* and not its
-	// box.** A quarter of a unit off the part's centre is the half-extent along
-	// the face normal, which is what `FaceOf` measures and what the sub-camera's
-	// clip plane is put on.
-	const engine::render::PortalView &first = portals[0];
-	const engine::render::PortalView &second = portals[1];
-	CHECK(first.Centre.X == Catch::Approx(0.0f).margin(0.01f));
-	CHECK(std::abs(first.Centre.Z) == Catch::Approx(0.25f));
-	CHECK(std::abs(first.Normal.Z) == Catch::Approx(1.0f));
-
-	// **The defining property of the map**: the source pane's centre lands on
-	// the destination's. Everything the pass does - where the sub-camera stands,
-	// where its near plane is skewed to - follows from it.
-	const Vector3 landed = first.Warp.Point(first.Centre);
-	CHECK(landed.X == Catch::Approx(second.Centre.X).margin(0.01f));
-	CHECK(landed.Y == Catch::Approx(second.Centre.Y).margin(0.01f));
-	CHECK(landed.Z == Catch::Approx(second.Centre.Z).margin(0.01f));
-
-	// Two panes of one size, so the hole tells no lie about it.
-	CHECK(first.Warp.Scale == Catch::Approx(1.0f));
-
-	// **A lap through and back returns you, from either side**, which is what
-	// makes it a hole rather than a one-way door. One map per pane is what buys
-	// that: a pane's map and its partner's are exact inverses, so the lap closes
-	// no matter which face was entered. The pair of side-picked maps this used to
-	// carry both landed on the same side of the far pane and were therefore not
-	// inverses - a lap that started from behind came back displaced and turned by
-	// whatever angle the pair turns through.
-	const Vector3 eye{0.0f, 1.0f, 5.0f};
-	const Vector3 there = first.Warp.Point(eye);
-
-	// A hundred units along X, because that is where the far room is. **Measured
-	// on the axis the pair is laid out on rather than as a distance**, so the
-	// case says "the other room" and not "and this far into it" - how far into it
-	// is the round trip's business, checked below.
-	CHECK(std::abs(there.X - eye.X) == Catch::Approx(100.0f).margin(0.5f));
-
-	const Vector3 home = second.Warp.Point(there);
-	CHECK(home.X == Catch::Approx(eye.X).margin(0.01f));
-	CHECK(home.Y == Catch::Approx(eye.Y).margin(0.01f));
-	CHECK(home.Z == Catch::Approx(eye.Z).margin(0.01f));
-
-	// And the same lap from the pane's other face, which is the case the old
-	// arrangement got wrong.
-	const Vector3 behind{0.0f, 1.0f, -5.0f};
-	const Vector3 across = first.Warp.Point(behind);
-	const Vector3 back = second.Warp.Point(across);
-	CHECK(back.X == Catch::Approx(behind.X).margin(0.01f));
-	CHECK(back.Y == Catch::Approx(behind.Y).margin(0.01f));
-	CHECK(back.Z == Catch::Approx(behind.Z).margin(0.01f));
-}
-
-TEST_CASE("a hole with no partner still recurses, and a lone pane has none", "[client][presentation]") {
-	// A one-way hole is a real arrangement - a pane leading into a room with no
-	// pane back - and it must still be drawn recursively. What it has no answer
-	// for is which slot the level below should skip, and -1 is that answer
-	// rather than a slot number that happens to be zero.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) { MakePortalPair(store, 60.0f, false); });
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	universe.Enter(here, [&portals](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 1);
-	});
-
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].Partner == -1);
-}
-
-TEST_CASE("a disabled portal mouth leaves no capture or mirror behind", "[client][presentation]") {
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-
-	universe.Enter(here, [](Store &store) {
-		MakePortalPair(store, 60.0f, true);
-
-		bool disabled = false;
-		store.Each<engine::scene::Portal>([&](Entity, engine::scene::Portal &portal) {
-			if (!disabled) {
-				portal.Enabled = false;
-				disabled = true;
-			}
-		});
-		REQUIRE(disabled);
-	});
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> mirrors;
-	universe.Enter(here, [&portals, &mirrors](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 1);
-		CHECK(client::CollectSurfaceViews(store, mirrors, portals) == 0);
-	});
-
-	REQUIRE(portals.size() == 1);
-	CHECK(portals[0].Partner == -1);
-	CHECK(mirrors.empty());
-}
-
-TEST_CASE("a cross-world pane keeps its surface camera", "[client][presentation]") {
-	// The authored surface camera remains available to the cross-world image adapter.
-	Universe universe;
-	const WorldId here = AddWorld(universe, "here");
-	(void)AddWorld(universe, "there");
-
-	universe.Enter(here, [](Store &store) {
-		const Entity services = engine::scene::InstallServices(store);
-
-		const Entity pane = store.CreateInstance(engine::scene::PartClass(), "Pane");
-		store.SetParent(pane, services);
-
-		const Entity stand = store.CreateInstance(engine::scene::PartClass(), "StandIn");
-		store.SetParent(stand, services);
-
-		const Entity camera = store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-		engine::scene::SurfaceCamera surface;
-		surface.Surface = 0;
-		store.Set(camera, surface);
-
-		engine::scene::Portal portal;
-		portal.Destination = stand;
-		portal.DestinationWorld = Name("there");
-		store.Set(camera, portal);
-
-		store.SetParent(camera, pane);
-	});
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-
-	std::vector<engine::render::PortalView> portals;
-	std::vector<engine::render::SurfaceView> views;
-	universe.Enter(here, [&portals, &views](Store &store) {
-		CHECK(client::CollectPortalViews(store, portals) == 0);
-		(void)client::CollectSurfaceViews(store, views, portals);
-	});
-
-	CHECK(portals.empty());
-	CHECK_FALSE(views.empty());
-}
-
-TEST_CASE("cross-world foreground clones preserve both directions", "[client][presentation]") {
-	Universe universe;
-
-	const WorldId here = AddWorld(universe, "two.mouths.here");
-	const WorldId there = AddWorld(universe, "two.mouths.there");
-
-	// One pane at the origin with its `Front` face at z = -0.2, a stand-in the
-	// same size so the hole does not change scale, and a body standing in the
-	// pane. The stand-ins are a hundred units apart in opposite directions, so
-	// a clone's position says on its own which mouth produced it.
-	const auto build = [&universe](WorldId world, std::string_view other, int8_t slot, float standAtX) {
-		universe.Enter(world, [other, slot, standAtX](Store &store) {
-			const Entity services = engine::scene::InstallServices(store);
-
-			const Vector3 paneSize{10.0f, 8.0f, 0.4f};
-
-			const Entity pane = store.CreateInstance(engine::scene::PartClass(), "Pane");
-			store.SetProperty(pane, Name("Size"), &paneSize, sizeof(paneSize));
-			store.SetParent(pane, services);
-
-			const Entity stand = store.CreateInstance(engine::scene::PartClass(), "StandIn");
-			const Vector3 standAt{standAtX, 0.0f, 0.0f};
-			store.SetProperty(stand, Name("Size"), &paneSize, sizeof(paneSize));
-			store.SetProperty(stand, Name("Position"), &standAt, sizeof(standAt));
-			store.SetParent(stand, services);
-
-			const Entity camera =
-				store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-			engine::scene::SurfaceCamera target;
-			target.Surface = slot;
-			store.Set(camera, target);
-
-			engine::scene::Portal portal;
-			portal.Destination = stand;
-			portal.DestinationWorld = Name(other);
-			store.Set(camera, portal);
-			store.SetParent(camera, pane);
-
-			// **Standing in the pane, which is not a crossing.** The body has
-			// not moved at all - `PreviousTransform` is where it is - so the
-			// interpolation cannot move the clone whatever the frame's alpha.
-			const Entity body = store.CreateInstance(engine::scene::PartClass(), "Body");
-			const Vector3 bodySize{1.0f, 2.0f, 1.0f};
-			const Vector3 bodyAt{0.0f, 0.0f, -0.1f};
-			store.SetProperty(body, Name("Size"), &bodySize, sizeof(bodySize));
-			store.SetProperty(body, Name("Position"), &bodyAt, sizeof(bodyAt));
-			store.SetParent(body, services);
-			store.Set(body, engine::scene::Motion{});
-			store.Set(body, engine::scene::PreviousTransform{engine::core::CFrame(bodyAt)});
-		});
-	};
-
-	build(here, "two.mouths.there", 2, 100.0f);
-	build(there, "two.mouths.here", 5, -100.0f);
-
-	universe.Tick(1.0f / 60.0f);
-	universe.Present(here, 1.0f / 60.0f, 0.0f);
-	universe.Present(there, 1.0f / 60.0f, 0.0f);
-
-	// What each world published for itself, which is what the two lists below
-	// are measured against.
-	const auto publishedBy = [&universe](WorldId world) {
-		size_t count = 0;
-		universe.Enter(world, [&count](Store &store) {
-			if (const auto *list = store.Resource<engine::render::DrawList>()) {
-				count = list->Instances.size();
-			}
-		});
-		return count;
-	};
-
-	const size_t ownHere = publishedBy(here);
-	const size_t ownThere = publishedBy(there);
-	REQUIRE(ownHere > 0);
-	REQUIRE(ownThere > 0);
-
-	// The far half of a clone, found by the one thing that identifies it: it is
-	// the only row a hundred units out along X.
-	const auto cloneAt = [](const std::vector<engine::scene::DrawInstance> &rows, float x) {
-		size_t found = 0;
-		for (const engine::scene::DrawInstance &row : rows) {
-			if (std::abs(row.Frame.Position.X - x) > 0.001f) {
-				continue;
-			}
-			found++;
-
-			// **The same depth into the far pane as into the near one**, which
-			// is what makes the two halves meet at the plane rather than
-			// overlap or leave a gap - mirrored across it, because the map
-			// carries a pane's front hemisphere to the far pane's back one.
-			CHECK(row.Frame.Position.Z == Catch::Approx(-0.3f).margin(0.001f));
-
-			// **Never a surface itself**, or the copy would claim the slot its
-			// original writes and the two would fight over one texture.
-			CHECK(row.Surface == -1);
-		}
-		return found;
-	};
-
-	SECTION("with authored surface slots") {}
-	SECTION("before viewport surface slots are assigned") {
-		for (const auto world : {here, there}) {
-			universe.Enter(world, [](Store &store) {
-				for (auto &row : store.ResourceMutable<engine::render::DrawList>()->Instances) {
-					row.Surface = -1;
-				}
-			});
-		}
-	}
-	for (const auto world : {here, there}) {
-		std::vector<engine::scene::DrawInstance> drawn;
-		universe.Enter(world, [&](Store &store) {
-			drawn = store.Resource<engine::render::DrawList>()->Instances;
-		});
-		const size_t own = drawn.size();
-		CHECK(client::AppendForeignPortalClones(universe, world, drawn) == 1);
-		CHECK(drawn.size() == own + 1);
-		CHECK(cloneAt(drawn, world == here ? -100.0f : 100.0f) == 1);
-		CHECK(drawn.back().SourceWorld == universe.NameOf(world == here ? there : here));
-	}
-}
-
-TEST_CASE("foreground portal bodies come from the viewer's replica", "[client][presentation]") {
-	engine::replication::RegisterReplicationComponents();
-	Universe universe;
-
-	// Two rooms and one viewer's copy of each, named the way a play link names
-	// them.
-	const WorldId here = AddWorld(universe, "xworld.near");
-	const WorldId there = AddWorld(universe, "xworld.far");
-	const WorldId hereSeen = AddWorld(universe, "xworld.near (client 1)");
-	const WorldId thereSeen = AddWorld(universe, "xworld.far (client 1)");
-
-	const auto mirrors = [&universe](WorldId replica, std::string_view of) {
-		universe.Enter(replica, [of](Store &store) {
-			store.SetResource(engine::world::Replica{true, Name(of), Name("client 1")});
-		});
-	};
-	mirrors(hereSeen, "xworld.near");
-	mirrors(thereSeen, "xworld.far");
-
-	// One authored scene, built into all four. That is what a replica holds: a
-	// copy of what the author wrote, naming the worlds the author named.
-	//
-	// `tintPercent` is the one thing that differs, so a row in the picture says
-	// which of the four rooms produced it.
-	const auto furnish = [&universe](WorldId world, std::string_view other, float tintPercent) {
-		universe.Enter(world, [other, tintPercent](Store &store) {
-			const Entity workspace = engine::scene::InstallServices(store);
-
-			engine::scene::PartDesc slab;
-			slab.Size = Vector3{10.0f, 8.0f, 0.4f};
-			slab.Frame = engine::core::CFrame(Vector3{0.0f, 4.0f, 0.0f});
-			slab.Simulated = false;
-			const Entity block = engine::scene::MakePart(store, slab);
-			store.SetInstanceName(block, "PortalBlock");
-			store.SetParent(block, workspace);
-
-			engine::scene::PartDesc stand;
-			stand.Size = slab.Size;
-			stand.Frame = engine::core::CFrame(Vector3{0.0f, 4.0f, -0.6f});
-			stand.Simulated = false;
-			const Entity beyond = engine::scene::MakePart(store, stand);
-			store.SetParent(beyond, workspace);
-			if (auto *look = store.GetMutable<engine::scene::Visual>(beyond)) {
-				look->Transparency = 1.0f;
-			}
-
-			// A body straddling the pane contributes its near-side half.
-			engine::scene::PartDesc body;
-			body.Size = Vector3{2.0f, 5.0f, 2.0f};
-			body.Frame = engine::core::CFrame(Vector3{0, 2.5f, -.1f});
-			body.Simulated = false;
-			const Entity marker = engine::scene::MakePart(store, body);
-			store.SetInstanceName(marker, "Occupant");
-			auto visual = *store.Get<engine::scene::Visual>(marker);
-			visual.Tint = {tintPercent / 100.0f, 0, 0};
-			store.Set(marker, visual);
-			store.SetParent(marker, workspace);
-
-			const Entity eye = store.CreateInstance(engine::ecs::Classes::Find(Name("Camera")), "Eye");
-			store.Set(eye, engine::scene::Transform{engine::core::CFrame(Vector3{0.0f, 5.0f, 16.0f})});
-			store.SetResource(engine::scene::ActiveCamera{eye, 16.0f / 9.0f});
-
-			const Entity hole =
-				store.CreateInstance(engine::ecs::Classes::Find(Name("SurfaceCamera")), "Hole");
-			store.Set(hole, engine::scene::SurfaceCamera{});
-
-			engine::scene::Portal portal;
-			portal.Destination = beyond;
-			portal.DestinationWorld = Name(other);
-			store.Set(hole, portal);
-			store.SetParent(hole, block);
-		});
-	};
-
-	// The authored names on both sides, which is the whole fixture: no world
-	// names a replica, because no author can.
-	furnish(here, "xworld.far", 10.0f);
-	furnish(there, "xworld.near", 20.0f);
-	furnish(hereSeen, "xworld.far", 30.0f);
-	furnish(thereSeen, "xworld.near", 40.0f);
-	for (const WorldId replica : {hereSeen, thereSeen}) {
-		universe.Enter(replica, [](Store &store) {
-			engine::replication::SnapshotBuffer received;
-			received.RecordTick(1);
-			store.SetResource(std::move(received));
-		});
-	}
-
-	for (const WorldId world : {here, there, hereSeen, thereSeen}) {
-		universe.Enter(world, [](Store &store) { (void)engine::scene::AimSurfaceCameras(store); });
-		universe.Present(world, 1.0f / 60.0f, 0.0f);
-	}
-
-	std::vector<engine::scene::DrawInstance> drawn;
-	universe.Enter(hereSeen, [&](Store &store) {
-		drawn = store.Resource<engine::render::DrawList>()->Instances;
-	});
-	const size_t own = drawn.size();
-	REQUIRE(client::AppendForeignPortalClones(universe, hereSeen, drawn) == 1);
-	REQUIRE(drawn.size() == own + 1);
-	CHECK(drawn.back().SourceWorld == universe.NameOf(thereSeen));
-	CHECK(drawn.back().Tint.R == Catch::Approx(.4f));
-}
-
-TEST_CASE("a mapped follow arm keeps the pose the camera already has", "[client][camera-portal-world]") {
-	const bool rebased = GENERATE(false, true);
-	// **The arm and the eye are one decision, and this is where they came apart.**
-	// A follow camera whose subject has just walked through a same-world mouth
-	// swings its arm back out through the mouth it came in by, and `PlaceCamera`
-	// maps that arm through the seam - the eye lands in the room the body left,
-	// looking back through the hole. The route pass then re-derives the eye from
-	// the *arm* rather than from the pose, and with no cross-world route of its
-	// own its map is still identity, so it handed back the pre-crossing arm.
-	//
-	// The two answers then disagree: the camera row says one place and the
-	// visibility frame says another, and every camera-dependent decision reads
-	// the second. Culling kept the far room and dropped the near one, so the
-	// frame was the empty plain with the tunnel missing from it - a hole showing
-	// nothing, found by a body that had walked through one.
-	Universe universe;
-	const FacingPair pair(universe, 11.625f - 0.01f);
-
-	engine::core::CFrame placed;
-	universe.Enter(pair.World, [&](Store &store) {
-		std::vector<engine::scene::PortalSeam> seams;
-		REQUIRE(engine::scene::GatherPortalSeams(store, seams) == 2);
-		REQUIRE(engine::scene::PlaceCamera(store));
-		placed = store.Get<engine::scene::Transform>(pair.Camera)->Frame;
-		if (rebased) {
-			engine::scene::CameraPortalView history;
-			REQUIRE(
-				engine::scene::StepCameraPortalView(
-					history, universe.NameOf(pair.World).Text(), placed, {}
-				) == engine::scene::CameraPortalStep::Settled
-			);
-			REQUIRE(
-				engine::scene::RebaseCameraPortalView(history, engine::scene::SeamMapping(seams.front()))
-			);
-			REQUIRE(history.Route.empty());
-			REQUIRE((history.FromInput.Place({}).Position).Magnitude() > 1.0f);
-			store.Set(pair.Camera, history);
-		}
-	});
-
-	// The arm really did cross, and the map is what carried it: the eye is in
-	// the plain's chart, twelve studs out from the mouth, rather than up the
-	// corridor where the orbit was. A case that stopped here would prove nothing.
-	CHECK(placed.Position.X == Catch::Approx(0.0f).margin(0.5f));
-	CHECK(placed.Position.Z == Catch::Approx(12.0f).margin(0.5f));
-
-	engine::render::View view;
-	view.CameraFrame = placed;
-	const auto resolved = client::ResolvePortalEyeView(universe, pair.World, pair.World, view);
-
-	// The world is unchanged - one world holds both charts - and the pose is
-	// untouched. A body-rebased empty route must discard its previous input map.
-	CHECK(resolved == pair.World);
-	CHECK(view.CameraFrame.FuzzyEq(placed, .0001f));
-	CHECK(view.VisibilityCameraFrame().FuzzyEq(placed, .0001f));
 }

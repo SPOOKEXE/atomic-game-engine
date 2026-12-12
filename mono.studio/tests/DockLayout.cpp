@@ -407,6 +407,25 @@ TEST_CASE("dock labels scroll at narrow widths and fit again after expansion", "
 	ImGui::GetIO().AddMouseWheelEvent(-1.0f, 0.0f);
 	draw(300);
 	CHECK(bar->ScrollingTarget > initialOffset);
+
+	// A plain vertical wheel over the strip scrolls it too, both ways.
+	const float horizontalOffset = bar->ScrollingTarget;
+	ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+	draw(300);
+	CHECK(bar->ScrollingTarget > horizontalOffset);
+	const float wheeledOffset = bar->ScrollingTarget;
+	ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+	draw(300);
+	CHECK(bar->ScrollingTarget < wheeledOffset);
+
+	// The same wheel over a panel's content leaves the strip alone.
+	const float restingOffset = bar->ScrollingTarget;
+	ImGui::GetIO().AddMousePosEvent(strip.x, strip.y + 200.0f);
+	draw(300);
+	ImGui::GetIO().AddMouseWheelEvent(0.0f, -1.0f);
+	draw(300);
+	CHECK(bar->ScrollingTarget == restingOffset);
+
 	ImGui::TabBarQueueFocus(bar, ImGui::TabBarFindTabByID(bar, last->TabId));
 	for (int frame = 0; frame < 30; frame++)
 		draw(300);

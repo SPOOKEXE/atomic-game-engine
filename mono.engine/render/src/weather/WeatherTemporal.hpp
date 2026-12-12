@@ -41,6 +41,11 @@ namespace engine::render {
 		WeatherTemporalFrame Pending;
 		const void *PendingCommand = nullptr;
 		bool Ready = false;
+		// The next march's place in its subpixel jitter sequence
+		// (`WeatherRayUniforms::Frame`): zero, the pixel centre, until a frame
+		// accepts this history, then counting up while frames keep accepting
+		// it. A view with no history to accumulate into is never jittered.
+		uint32_t JitterFrame = 0;
 
 		void Stage(const WeatherTemporalFrame &frame, const void *command);
 		void Commit(const void *command);
@@ -53,6 +58,8 @@ namespace engine::render {
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 PreviousEye{};
+		// xyz: cloud travel since the accepted history. w: the drawn cloud's
+		// `scene::SurfaceEffect` grade, applied by `weather-reconstruct.comp`.
 		glm::vec4 CloudDisplacement{};
 		glm::vec4 Limits{.85f, .02f, 2.0f, .1f};
 		glm::uvec4 Extents{};
@@ -69,6 +76,9 @@ namespace engine::render {
 		SDL_GPUDevice *device, WeatherTemporalHistory &history, uint32_t width, uint32_t height
 	);
 	void ReleaseWeatherTemporalHistory(SDL_GPUDevice *device, WeatherTemporalHistory &history);
+	// Blends the marched clouds with reprojected history, then composites them
+	// over `source` at full size. `sampler` must be made from
+	// `WeatherSamplerInfo`: history is read filtered.
 	[[nodiscard]] bool RecordWeatherReconstruction(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *temporalPipeline,

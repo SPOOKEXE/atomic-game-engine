@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 
 #include <engine/core/Log.hpp>
@@ -152,12 +153,6 @@ namespace engine::render {
 			for (uint32_t nodeIndex = 1; nodeIndex <= pipeline->Graph.Count(); ++nodeIndex) {
 				const graph::Node *node = pipeline->Graph.Find(graph::NodeId{nodeIndex});
 				if (node->Name != request.Node || !node->Enabled) continue;
-				if (node->Kind == core::Name("shadow-capture")) {
-					declared = request.Delivery == ResourceImageDelivery::CopiedPixels &&
-							   node->Scope == graph::NodeScope::View && node->Reads.size() == 1 &&
-							   node->ReadPorts.size() == 1 && node->ReadPorts.front() == core::Name("shadow");
-					break;
-				}
 				if (node->Kind != core::Name("capture")) continue;
 				size_t colour = 0, depth = 0, normal = 0, response = 0, baseline = 0, directional = 0;
 				bool portsValid = node->ReadPorts.size() == node->Reads.size();
@@ -335,23 +330,6 @@ namespace engine::render {
 		return images;
 	}
 
-	bool Renderer::Impl::HasShadowCaptureRequest(core::Name pipelineName, size_t viewSlot) const {
-		const auto *pipeline = PipelineFor(pipelineName);
-		if (!pipeline) return false;
-		for (const auto &slot : GraphResources.Images) {
-			if (slot.Phase != ResourceImagePhase::Queued || slot.Cancelled ||
-				slot.Image.Request.Pipeline != pipeline->Name || slot.Image.Request.ViewSlot != viewSlot)
-				continue;
-			for (uint32_t index = 1; index <= pipeline->Graph.Count(); ++index) {
-				const auto *node = pipeline->Graph.Find(graph::NodeId{index});
-				if (node && node->Enabled && node->Name == slot.Image.Request.Node &&
-					node->Kind == core::Name("shadow-capture"))
-					return true;
-			}
-		}
-		return false;
-	}
-
 	bool Renderer::Impl::EnsureResourceImageTransfer(ResourceImageSlot &slot, uint32_t bytes) {
 		if (bytes > MAX_RESOURCE_IMAGE_STAGING_BYTES) return false;
 		if (slot.TransferBytes >= bytes) return true;
@@ -383,63 +361,6 @@ namespace engine::render {
 		if (!slot.Transfer) return false;
 		slot.TransferBytes = bytes;
 		return true;
-	}
-
-	void Renderer::Impl::RecordShadowResourceImages(
-		SDL_GPUCommandBuffer *command,
-		core::Name pipeline,
-		core::Name node,
-		size_t viewSlot,
-		core::Name resource,
-		const NamedTexture &source,
-		const ResourceShadowCapture &metadata
-	) {
-		for (auto &slot : GraphResources.Images) {
-			const auto &request = slot.Image.Request;
-			if (slot.Phase != ResourceImagePhase::Queued || request.Pipeline != pipeline ||
-				request.Node != node || request.ViewSlot != viewSlot)
-				continue;
-			ENGINE_PROFILE("shadow image download");
-			slot.Phase = ResourceImagePhase::Ready;
-			slot.Image.CaptureFrame = FrameCounter;
-			slot.Image.Kind = ResourceImageKind::DirectionalShadow;
-			slot.Image.Resource = slot.Image.DepthResource = resource;
-			slot.Image.Shadow = metadata;
-			slot.TransferStride = slot.DepthStride = slot.NormalStride = slot.AmbientResponseStride =
-				slot.LightingBaselineStride = slot.DirectionalResponseStride = 0;
-			if (request.Delivery != ResourceImageDelivery::CopiedPixels || !source.IsValid() ||
-				source.Texture != ShadowTexture || source.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
-				source.Width > SHADOW_RESOLUTION || source.Width != source.Height) {
-				slot.Image.Status = ResourceImageStatus::Unsupported;
-				continue;
-			}
-			const uint32_t stride = (source.Width * 4 + 255) / 256 * 256;
-			if (!EnsureResourceImageTransfer(slot, stride * source.Height)) continue;
-			auto *copy = SDL_BeginGPUCopyPass(command);
-			if (!copy) continue;
-			SDL_GPUTextureRegion region{};
-			region.texture = source.Texture;
-			region.w = source.Width;
-			region.h = source.Height;
-			region.d = 1;
-			SDL_GPUTextureTransferInfo destination{};
-			destination.transfer_buffer = slot.Transfer;
-			destination.pixels_per_row = stride / 4;
-			destination.rows_per_layer = source.Height;
-			SDL_DownloadFromGPUTexture(copy, &region, &destination);
-			SDL_EndGPUCopyPass(copy);
-			slot.DepthStride = stride;
-			slot.DepthOffset = 0;
-			slot.Image.Width = source.Width;
-			slot.Image.Height = source.Height;
-			slot.Image.RowStride = source.Width * 4;
-			slot.Image.Status = ResourceImageStatus::Ok;
-			slot.Phase = ResourceImagePhase::Recorded;
-			core::Metrics::Count(
-				"render.resource_image.download_bytes", size_t(source.Width) * source.Height * 4
-			);
-			core::Metrics::Count("render.resource_image.downloads", 1);
-		}
 	}
 
 	namespace {
@@ -760,7 +681,13 @@ namespace engine::render {
 					destination.offset = offsets[plane];
 					destination.pixels_per_row = strides[plane] / pixelBytes[plane];
 					destination.rows_per_layer = source.Height;
-					SDL_DownloadFromGPUTexture(copy, &region, &destination);
+					gpu::DownloadTexture(
+						copy,
+						&region,
+						&destination,
+						static_cast<uint64_t>(strides[plane]) * source.Height,
+						"resource image readback"
+					);
 				}
 				SDL_EndGPUCopyPass(copy);
 				if (opened < VulkanTimestamps::MARKS) {

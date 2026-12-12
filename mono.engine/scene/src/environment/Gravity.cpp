@@ -1,6 +1,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 
 namespace engine::scene {
@@ -36,19 +37,28 @@ namespace engine::scene {
 				// `With` rather than naming it in the `Query<>` row, because it is a
 				// tag: there is nothing to hand the callback, and a parameter for an
 				// empty struct would be a parameter every reader has to look up.
-				store.Query<Motion, const RigidBody>().With<Simulated>().Each(
-					[acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
-						// Dynamic only. A static or kinematic body is moved by
-						// whatever owns it, and accelerating it here would fight
-						// that owner rather than adding weight to it.
-						if (body.Kind != BodyKind::Dynamic) {
-							return;
-						}
-						motion.Linear = motion.Linear + acceleration * delta;
+				// Never a body in storage: it is not integrated, so velocity
+				// added here would only pile up until a clone into Workspace
+				// set off with it.
+				const auto fall = [acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
+					// Dynamic only. A static or kinematic body is moved by
+					// whatever owns it, and accelerating it here would fight
+					// that owner rather than adding weight to it.
+					if (body.Kind != BodyKind::Dynamic) {
+						return;
 					}
-				);
+					motion.Linear = motion.Linear + acceleration * delta;
+				};
+				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(fall);
+				// Bodies in a physics-enabled ViewportFrame fall under the same
+				// gravity in their own physics world. The world's gravity is
+				// read-only configuration every root shares. A frame inside
+				// Workspace has its bodies in the walk above already.
+				store.Query<Motion, const RigidBody>()
+					.With<Simulated, PhysicsRootMember, OutsideWorld>()
+					.Each(fall);
 			},
-			ecs::SystemOrder{{}, {}, {}, {"character.control"}}
+			ecs::SystemOrder{{}, {}, {}, {"character.step"}}
 		);
 	}
 

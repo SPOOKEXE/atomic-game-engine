@@ -15,6 +15,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 TEST_SUITE_ID("engine.game.physicalparticles")
 TEST_DEPENDS("engine.weather.runtime")
 
@@ -90,7 +92,7 @@ namespace {
 TEST_CASE("physical particles land on anchored parts and report each hit", "[game][particles]") {
 	Register();
 	World world("particles.bounce", scene::ParticleResponse::Bounce);
-	world.Run(180);
+	world.Run(220);
 
 	const auto *log = world.Store.Resource<scene::ParticleCollisionLog>();
 	REQUIRE(log);
@@ -101,7 +103,7 @@ TEST_CASE("physical particles land on anchored parts and report each hit", "[gam
 		CHECK(hit.Normal.Y == Approx(1.0f));
 		CHECK(hit.Velocity.Y < 0.0f);
 	}
-	// Nothing falls through the slab, and something has bounced to rest on it.
+	// Nothing falls through the slab, and something has bounced and rolled to rest on it.
 	bool resting = false;
 	for (const auto &particle : Particles(world.Store)) {
 		CHECK(particle.Position[1] >= 65536);
@@ -209,4 +211,111 @@ TEST_CASE("a late joiner on a weather clock replays to the same particles", "[ga
 	const auto *earlyLog = early.Resource<scene::ParticleCollisionLog>();
 	REQUIRE(earlyLog);
 	CHECK((lateLog ? lateLog->Records.size() : 0) < earlyLog->Records.size());
+}
+
+namespace {
+	// One particle dropped at `at` with `velocity` and no jitter over a slab
+	// `ground` placed at `placed`, stepped at 60 Hz. The field spawns it and
+	// is then disabled.
+	struct Drop {
+		ecs::Store Store;
+		ecs::Scheduler Scheduler;
+		ecs::Entity Hail;
+
+		Drop(
+			const char *name,
+			core::Vector3 at,
+			core::Vector3 velocity,
+			const scene::Collider &ground,
+			const core::CFrame &placed
+		)
+			: Store(name) {
+			physics::PreparePhysicsWorld(Store);
+			const auto slab = Store.Create();
+			Store.Set(slab, scene::Transform{placed});
+			Store.Set(slab, ground);
+			physics::SyncBroadphase(Store);
+			Hail = Store.Create("Drop");
+			Store.Set(Hail, scene::Transform{core::CFrame(at)});
+			scene::PhysicalParticleField settings;
+			settings.HalfExtent = {0, 0, 0};
+			settings.Velocity = velocity;
+			settings.Jitter = 0;
+			settings.Rate = 60;
+			settings.Lifetime = 30;
+			settings.Radius = 0.09f;
+			settings.Restitution = 0.3f;
+			Store.Set(Hail, settings);
+			game::RegisterPhysicalParticleSystem(Scheduler);
+			// The first tick only starts the record; the second spawns.
+			Scheduler.Tick(Store, 1.0f / 60.0f);
+			Scheduler.Tick(Store, 1.0f / 60.0f);
+			settings.Enabled = false;
+			Store.Set(Hail, settings);
+		}
+
+		const scene::PhysicalParticle &One() {
+			const auto &all = Particles(Store);
+			REQUIRE(all.size() == 1);
+			return all.front();
+		}
+
+		core::Vector3 Step() {
+			Scheduler.Tick(Store, 1.0f / 60.0f);
+			const auto &particle = One();
+			return {
+				static_cast<float>(particle.Position[0]) / 65536.0f,
+				static_cast<float>(particle.Position[1]) / 65536.0f,
+				static_cast<float>(particle.Position[2]) / 65536.0f,
+			};
+		}
+	};
+}
+
+TEST_CASE("a bouncing particle settles on flat ground and stops moving", "[game][particles]") {
+	Register();
+	scene::Collider slab;
+	slab.Extent = {200, 1, 200};
+	// Sideways speed, as wind-driven hail lands with.
+	Drop drop("particles.settle", {0, 6, 0}, {2.5f, -10, 1}, slab, core::CFrame({0, 0, 0}));
+	for (int tick = 0; tick < 4 * 60; ++tick)
+		drop.Step();
+	float low = 1e9f, high = -1e9f;
+	for (int tick = 0; tick < 60; ++tick) {
+		const float y = drop.Step().Y;
+		low = std::min(low, y);
+		high = std::max(high, y);
+	}
+	CHECK(high - low < 1e-4f);
+	CHECK(low == Approx(1.0f + 0.09f).margin(1e-3f));
+	CHECK(drop.One().Resting);
+}
+
+TEST_CASE("a particle on a slope rolls downhill along the surface", "[game][particles]") {
+	Register();
+	scene::Collider slab;
+	slab.Extent = {200, 1, 40};
+	// Tilted 30 degrees about Z: the top face falls toward +X.
+	const core::CFrame placed = core::CFrame::FromAxisAngle(core::Vector3::ZAxis, -0.5235988f);
+	const core::Vector3 normal = placed.UpVector();
+	REQUIRE(normal.X > 0.0f);
+	const auto height = [&](core::Vector3 at) { return (at - placed.Position).Dot(normal) - 1.0f; };
+
+	Drop drop("particles.slope", {-20, 30, 0}, {0, -2, 0}, slab, placed);
+	core::Vector3 at = drop.Step();
+	int ticks = 0;
+	while (height(at) > 0.2f && ticks++ < 600)
+		at = drop.Step();
+	REQUIRE(ticks < 600);
+	// Let the landing bounces die out, then it must hug the surface.
+	for (int tick = 0; tick < 90; ++tick)
+		at = drop.Step();
+	float x = at.X;
+	for (int tick = 0; tick < 120; ++tick) {
+		at = drop.Step();
+		CHECK(height(at) == Approx(0.09f).margin(1e-3f));
+		CHECK(at.X > x);
+		x = at.X;
+	}
+	CHECK_FALSE(drop.One().Resting);
 }

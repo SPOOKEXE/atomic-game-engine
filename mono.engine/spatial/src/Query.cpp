@@ -97,59 +97,107 @@ namespace engine::spatial {
 			return result;
 		}
 
-		// Inserts a hit into a span held in increasing distance, dropping the
-		// furthest when there is no room.
+		// Runs a ray walk with the closest-box visitor `Raycast` answers with.
+		// Equal entries keep the smaller id, so the grid and the tree agree.
+		template <class Walk> std::optional<core::RayHit> NearestBox(const core::Ray &ray, Walk &&walk) {
+			const RayReciprocal reciprocal{ray.Direction};
+			std::optional<core::RayHit> nearest;
+			walk([&](const Proxy &proxy, float entry, float reach) {
+				if (nearest &&
+					(entry > nearest->Distance || (entry == nearest->Distance && proxy.Id >= nearest->Id))) {
+					return reach;
+				}
+				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				nearest = core::RayHit{proxy.Id, entry, ray.PointAt(entry), box.Normal};
+				return entry;
+			});
+			return nearest;
+		}
+
+		// Inserts a hit into a span held in increasing distance, then id,
+		// dropping the furthest when there is no room.
 		//
 		// Linear in the span's length, which is the right shape here: the spans
 		// a caller passes are small, and the alternative - collect everything
 		// then sort - needs storage the caller did not give us.
 		void InsertNearest(std::span<core::RayHit> hits, const core::RayHit &hit, QueryResult &result) {
+			const auto before = [](const core::RayHit &first, const core::RayHit &second) {
+				return first.Distance < second.Distance ||
+					   (first.Distance == second.Distance && first.Id < second.Id);
+			};
 			if (result.Written == hits.size()) {
-				if (hits.empty() || !(hit.Distance < hits.back().Distance)) {
-					result.Overflowed = true;
+				result.Overflowed = true;
+				if (hits.empty() || !before(hit, hits.back())) {
 					return;
 				}
 				// Room is made by discarding the furthest, so a full span keeps
 				// the nearest rather than the first found.
-				result.Overflowed = true;
 				result.Written--;
 			}
 
 			size_t slot = result.Written;
-			while (slot > 0 && hits[slot - 1].Distance > hit.Distance) {
+			while (slot > 0 && before(hit, hits[slot - 1])) {
 				hits[slot] = hits[slot - 1];
 				slot--;
 			}
 			hits[slot] = hit;
 			result.Written++;
 		}
+
+		// Runs a ray walk keeping every box it meets, nearest first.
+		//
+		// **The reach never shrinks.** A full span could stop once the
+		// furthest hit it kept is nearer than the walk, and the count it
+		// reports would then be wrong: `Overflowed` says "there were more than
+		// fit", and every hit past the stop is one more that did not.
+		template <class Walk>
+		QueryResult AllBoxes(const core::Ray &ray, std::span<core::RayHit> hits, Walk &&walk) {
+			const RayReciprocal reciprocal{ray.Direction};
+			QueryResult result;
+			walk([&](const Proxy &proxy, float entry, float reach) {
+				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				InsertNearest(hits, core::RayHit{proxy.Id, entry, ray.PointAt(entry), box.Normal}, result);
+				return reach;
+			});
+			return result;
+		}
 	}
 
-	std::optional<core::RayHit>
-	RaycastProxies(std::span<const Proxy> proxies, const core::Ray &ray, float maxDistance, LayerMask mask) {
+	void CastRay(
+		std::span<const Proxy> proxies,
+		const core::Ray &ray,
+		float maxDistance,
+		LayerMask mask,
+		RayVisitor visit
+	) {
 		if (!CanTravel(ray, maxDistance)) {
-			return std::nullopt;
+			return;
 		}
 		const RayReciprocal reciprocal{ray.Direction};
-		std::optional<core::RayHit> nearest;
+		float reach = maxDistance;
 		for (const Proxy &proxy : proxies) {
 			if (!proxy.Layers.Overlaps(mask)) continue;
-			const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
-			if (!box.Touched || (nearest && nearest->Distance <= box.Distance)) continue;
-			nearest = core::RayHit{proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal};
+			const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+			if (box.Touched) reach = visit(proxy, box.Distance, reach);
 		}
-		return nearest;
 	}
 
-	std::optional<core::RayHit>
-	Raycast(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask) {
+	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance) {
 		if (!CanTravel(ray, maxDistance)) {
 			return std::nullopt;
 		}
+		const BoxHit hit = IntersectRayBox(ray, RayReciprocal{ray.Direction}, box, maxDistance);
+		if (!hit.Touched) return std::nullopt;
+		return core::RayHit{0, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
+	}
 
+	void
+	CastRay(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit) {
+		if (!CanTravel(ray, maxDistance)) {
+			return;
+		}
 		const RayReciprocal reciprocal{ray.Direction};
-		std::optional<core::RayHit> nearest;
-
+		float reach = maxDistance;
 		GridInternals::ForEachCandidateAlongRay(
 			grid,
 			ray,
@@ -157,27 +205,24 @@ namespace engine::spatial {
 			maxDistance,
 			mask,
 			[&](const Proxy &proxy) {
-				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
-				if (!box.Touched) {
-					return true;
+				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				if (box.Touched) {
+					reach = visit(proxy, box.Distance, reach);
 				}
-				if (nearest && nearest->Distance <= box.Distance) {
-					return true;
-				}
-				nearest = core::RayHit{proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal};
 				return true;
 			},
 			// **The stop that makes the walk worth having.** A proxy is reported
 			// from the first cell of the run the ray makes through its cell
-			// range, so nothing found later can start before this cell ends -
-			// which means a hit at or before the exit is already the nearest
-			// there is. On the occlusion cast that motivated this, the answer is
-			// usually a wall a few cells along and the rest of the line is never
-			// looked at.
-			[&](float exit) { return !nearest || nearest->Distance > exit; }
+			// range, so nothing found later can start before this cell ends.
+			// Once the reach is inside this cell nothing further along can be
+			// nearer; equal is still walked so a tie can resolve by id.
+			[&](float exit) { return reach >= exit; }
 		);
+	}
 
-		return nearest;
+	std::optional<core::RayHit>
+	Raycast(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask) {
+		return NearestBox(ray, [&](RayVisitor visit) { CastRay(grid, ray, maxDistance, mask, visit); });
 	}
 
 	QueryResult RaycastAll(
@@ -187,40 +232,22 @@ namespace engine::spatial {
 		LayerMask mask,
 		std::span<core::RayHit> hits
 	) {
-		QueryResult result;
-		if (!CanTravel(ray, maxDistance)) {
-			return result;
-		}
+		return AllBoxes(ray, hits, [&](RayVisitor visit) { CastRay(grid, ray, maxDistance, mask, visit); });
+	}
 
-		const RayReciprocal reciprocal{ray.Direction};
+	std::optional<core::RayHit>
+	Raycast(const DynamicBvh &tree, const core::Ray &ray, float maxDistance, LayerMask mask) {
+		return NearestBox(ray, [&](RayVisitor visit) { CastRay(tree, ray, maxDistance, mask, visit); });
+	}
 
-		// **No early stop, unlike `Raycast`.** A full span could stop the moment
-		// the furthest hit it kept is nearer than the cell exit, and the count
-		// it reports would then be wrong: `Overflowed` says "there were more
-		// than fit", and every hit past the stop is one more that did not. The
-		// walk is already the ray's own cells rather than its bounding volume,
-		// which is where the cost went.
-		GridInternals::ForEachCandidateAlongRay(
-			grid,
-			ray,
-			reciprocal,
-			maxDistance,
-			mask,
-			[&](const Proxy &proxy) {
-				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
-				if (box.Touched) {
-					InsertNearest(
-						hits,
-						core::RayHit{proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal},
-						result
-					);
-				}
-				return true;
-			},
-			[](float) { return true; }
-		);
-
-		return result;
+	QueryResult RaycastAll(
+		const DynamicBvh &tree,
+		const core::Ray &ray,
+		float maxDistance,
+		LayerMask mask,
+		std::span<core::RayHit> hits
+	) {
+		return AllBoxes(ray, hits, [&](RayVisitor visit) { CastRay(tree, ray, maxDistance, mask, visit); });
 	}
 
 	QueryResult

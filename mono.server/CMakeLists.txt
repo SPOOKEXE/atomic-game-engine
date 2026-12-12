@@ -37,6 +37,7 @@ mono_add_library(server
 		# solver are arithmetic, and `just check-server-is-headless` is the
 		# standing proof.
 		Engine::physics
+		Engine::deform
 
 		# L7, `shared`. The component set both programs share, so a snapshot
 		# this process writes resolves in a client with no translation layer.

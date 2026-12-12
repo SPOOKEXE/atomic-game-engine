@@ -44,10 +44,15 @@ using engine::world::WorldState;
 using studio::AdvanceStudioParticlePreview;
 using studio::AppendReplicaVisualInstances;
 using studio::CollectStudioParticleBatches;
+using studio::DisplayPacing;
+using studio::ImageWaitsForTick;
+using studio::LoopDeadlines;
+using studio::LoopWaitMilliseconds;
 using studio::ParticleEmitterVisibleInStudio;
 using studio::PresentationAlpha;
 using studio::PresentationCeiling;
 using studio::PresentationRates;
+using studio::ScheduledPresentationRate;
 using studio::StatusBarSnapshot;
 using studio::StudioParticleSelection;
 using studio::UpdateSceneTriangleCount;
@@ -97,339 +102,417 @@ namespace {
 
 // --- the predicate -----------------------------------------------------------
 
-// **The case that was wrong, and it is the editor's ordinary one.**
-// `Editor::SyncWorldStates` leaves every world `Active` when nothing is
-// running, so a state test alone says "ticking" for a world sitting in Edit
-// mode with `Editor::Simulate` returning before `Universe::Tick`.
-TEST_CASE("an active world in a universe nothing ticks is drawn at one", "[studio][presentation]") {
-	CHECK(PresentationAlpha(false, WorldState::Active, MIDWAY) == 1.0f);
-	CHECK(PresentationAlpha(false, WorldState::Idle, MIDWAY) == 1.0f);
-}
-
-// The other half, which the old code did get right: the universe is ticking and
-// this world is not part of it.
-TEST_CASE("a world the driver skips is drawn at one", "[studio][presentation]") {
-	CHECK(PresentationAlpha(true, WorldState::Suspended, MIDWAY) == 1.0f);
-	CHECK(PresentationAlpha(true, WorldState::Faulted, MIDWAY) == 1.0f);
-	CHECK(PresentationAlpha(true, WorldState::Remote, MIDWAY) == 1.0f);
-}
-
-// A world that really is being advanced keeps its accumulator, because that is
-// what buys smooth motion at 300 frames a second over a 60 Hz tick.
-// `client/tests/Presentation.cpp` holds the case that refuted the other fix.
-TEST_CASE("a world being ticked keeps its accumulator", "[studio][presentation]") {
-	CHECK(PresentationAlpha(true, WorldState::Active, MIDWAY) == MIDWAY);
-
-	// **`Idle` ticks, slowly**, and the version of this that spelled the
-	// predicate as `state == Active` answered one for it - stepped motion in a
-	// world that was simulating perfectly well. `engine::world::Ticks` is what
-	// stopped that being a guess each caller makes.
-	CHECK(PresentationAlpha(true, WorldState::Idle, MIDWAY) == MIDWAY);
-}
-
-TEST_CASE("the world selector marks runtime activity, not selection", "[studio][presentation]") {
-	CHECK(WorldSelectorLabel("MeshGrid", false) == "MeshGrid");
-	CHECK(WorldSelectorLabel("MeshGrid", true) == "MeshGrid (ACTIVE)");
-	CHECK(WorldSelectorLabel({}, true) == "? (ACTIVE)");
-}
-
 TEST_CASE(
-	"Studio previews only enabled particle emitters placed in the world", "[studio][presentation][particles]"
+	"the Studio particle preview advances only visible edit-mode emitters",
+	"[studio][presentation][particles]"
 ) {
-	Store store("studio-particle-preview");
-	Scheduler systems;
-	client::InstallPresentation(store, systems, 64);
+	SECTION("Studio previews only enabled particle emitters placed in the world") {
+		Store store("studio-particle-preview");
+		Scheduler systems;
+		client::InstallPresentation(store, systems, 64);
 
-	const Entity part = store.CreateInstance(engine::scene::PartClass(), "EmitterPart");
-	const engine::ecs::ClassId emitterClass = engine::ecs::Classes::Find(Name("ParticleEmitter"));
-	REQUIRE(emitterClass.IsValid());
-	const Entity emitter = store.CreateInstance(emitterClass, "PreviewEmitter");
-	auto *settings = store.GetMutable<engine::effects::ParticleEmitter>(emitter);
-	REQUIRE(settings != nullptr);
-	settings->Rate = 10.0f;
-	settings->Lifetime = {1.0f, 1.0f};
+		const Entity part = store.CreateInstance(engine::scene::PartClass(), "EmitterPart");
+		const engine::ecs::ClassId emitterClass = engine::ecs::Classes::Find(Name("ParticleEmitter"));
+		REQUIRE(emitterClass.IsValid());
+		const Entity emitter = store.CreateInstance(emitterClass, "PreviewEmitter");
+		auto *settings = store.GetMutable<engine::effects::ParticleEmitter>(emitter);
+		REQUIRE(settings != nullptr);
+		settings->Rate = 10.0f;
+		settings->Lifetime = {1.0f, 1.0f};
 
-	REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
-	engine::render::ParticleFrame frame;
-	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
-	CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
-	CHECK(store.Resource<engine::effects::ParticleSystem>()->Blocks.empty());
+		REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
+		engine::render::ParticleFrame frame;
+		CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
+		CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+		CHECK(store.Resource<engine::effects::ParticleSystem>()->Blocks.empty());
 
-	REQUIRE(store.SetParent(emitter, part));
-	REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
-	CHECK(CollectStudioParticleBatches(store, frame, true) == 1);
-	CHECK(ParticleEmitterVisibleInStudio(store, emitter, *settings));
-	CHECK(CollectStudioParticleBatches(store, frame, false) == 0);
-	CHECK(frame.Batches.empty());
+		REQUIRE(store.SetParent(emitter, part));
+		REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
+		CHECK(CollectStudioParticleBatches(store, frame, true) == 1);
+		CHECK(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+		CHECK(CollectStudioParticleBatches(store, frame, false) == 0);
+		CHECK(frame.Batches.empty());
 
-	const Entity attachment = store.CreateInstance(engine::scene::AttachmentClass(), "EmitterAttachment");
-	REQUIRE(store.SetParent(attachment, part));
-	REQUIRE(store.SetParent(emitter, attachment));
-	REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
-	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 1);
-	CHECK(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+		const Entity attachment = store.CreateInstance(engine::scene::AttachmentClass(), "EmitterAttachment");
+		REQUIRE(store.SetParent(attachment, part));
+		REQUIRE(store.SetParent(emitter, attachment));
+		REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
+		CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 1);
+		CHECK(ParticleEmitterVisibleInStudio(store, emitter, *settings));
 
-	settings = store.GetMutable<engine::effects::ParticleEmitter>(emitter);
-	REQUIRE(settings != nullptr);
-	settings->Enabled = false;
-	// Before the next refresh the block is still resident and the system's
-	// revisions are unchanged, so only the selection revision drops the batch.
-	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
-	// A running world shows the resident block's fading particles, as a client does.
-	engine::render::ParticleFrame running;
-	CHECK(engine::render::CollectParticleBatches(store, running, StudioParticleSelection(store, true)) == 1);
-	REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
-	CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
-	CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+		settings = store.GetMutable<engine::effects::ParticleEmitter>(emitter);
+		REQUIRE(settings != nullptr);
+		settings->Enabled = false;
+		// Before the next refresh the block is still resident and the system's
+		// revisions are unchanged, so only the selection revision drops the batch.
+		CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
+		// A running world shows the resident block's fading particles, as a client does.
+		engine::render::ParticleFrame running;
+		CHECK(
+			engine::render::CollectParticleBatches(store, running, StudioParticleSelection(store, true)) == 1
+		);
+		REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
+		CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
+		CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+	}
+
+	SECTION("hidden or running Studio particles are not advanced by the preview") {
+		Store store("studio-particle-preview-gate");
+		Scheduler systems;
+		client::InstallPresentation(store, systems, 64);
+
+		const auto *before = store.Resource<engine::effects::ParticleSystem>();
+		REQUIRE(before != nullptr);
+		const uint64_t baseline = before->PresentationRevision;
+
+		CHECK_FALSE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, false));
+		CHECK_FALSE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, true, true));
+		const auto *after = store.Resource<engine::effects::ParticleSystem>();
+		REQUIRE(after != nullptr);
+		CHECK(after->PresentationRevision == baseline);
+		CHECK(after->Blocks.empty());
+	}
 }
 
-TEST_CASE(
-	"hidden or running Studio particles are not advanced by the preview", "[studio][presentation][particles]"
-) {
-	Store store("studio-particle-preview-gate");
-	Scheduler systems;
-	client::InstallPresentation(store, systems, 64);
+TEST_CASE("status counters refresh on their deadlines and on focus change", "[studio][presentation][cache]") {
+	SECTION("status counters stay retained between their display deadlines") {
+		StatusBarSnapshot snapshot;
+		REQUIRE(snapshot.Refresh(10.0, 0, 300, 12, 400, 0));
 
-	const auto *before = store.Resource<engine::effects::ParticleSystem>();
-	REQUIRE(before != nullptr);
-	const uint64_t baseline = before->PresentationRevision;
+		CHECK_FALSE(snapshot.Refresh(10.1, 0, 297, 99, 9000, 0));
+		CHECK(snapshot.FramesPerSecond == 300);
+		CHECK(snapshot.DrawCalls == 12);
+		CHECK(snapshot.Triangles == 400);
 
-	CHECK_FALSE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, false));
-	CHECK_FALSE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, true, true));
-	const auto *after = store.Resource<engine::effects::ParticleSystem>();
-	REQUIRE(after != nullptr);
-	CHECK(after->PresentationRevision == baseline);
-	CHECK(after->Blocks.empty());
-}
+		CHECK(snapshot.Refresh(10.25, 0, 297, 99, 9000, 0));
+		CHECK(snapshot.FramesPerSecond == 297);
+		CHECK(snapshot.DrawCalls == 99);
+	}
 
-TEST_CASE("a running world is not reduced to the input-idle rate", "[studio][presentation]") {
-	const PresentationRates rates{120.0f, 20.0f, 120.0f, 10.0f, false};
+	SECTION("changing the focused viewport refreshes status immediately") {
+		StatusBarSnapshot snapshot;
+		REQUIRE(snapshot.Refresh(10.0, 0, 300, 12, 0, 0));
 
-	CHECK(PresentationCeiling(rates, true, true, true) == 120.0f);
-	CHECK(PresentationCeiling(rates, true, false, true) == 20.0f);
-}
+		CHECK(snapshot.Refresh(10.01, 1, 300, 4, 0, 0));
+		CHECK(snapshot.Viewport == 1);
+		CHECK(snapshot.DrawCalls == 4);
+	}
 
-TEST_CASE("renderer focus and the active subsystem rates limit presentation", "[studio][presentation]") {
-	const PresentationRates rates{120.0f, 20.0f, 100.0f, 10.0f, false};
+	SECTION("scene triangle tally is live across retained redraws and LOD changes") {
+		engine::render::FrameResult lod0;
+		lod0.Submitted = true;
+		lod0.Triangles = 12'000;
+		uint64_t triangles = UpdateSceneTriangleCount(0, lod0, true);
+		CHECK(triangles == 12'000);
 
-	CHECK(PresentationCeiling(rates, true, true, false) == 100.0f);
-	CHECK(PresentationCeiling(rates, false, true, false) == 10.0f);
-	CHECK(PresentationCeiling(PresentationRates{}, true, true, true) == 0.0f);
-	const PresentationRates defaults{120.0f, 20.0f, 100.0f, 10.0f};
-	CHECK(defaults.Uncapped);
-	CHECK(PresentationCeiling(defaults, true, true, false) == 0.0f);
-	CHECK(PresentationCeiling(defaults, false, false, true) == 0.0f);
+		// A cache redraw did not submit geometry. Its zero must not erase the scene
+		// tally a viewport is still showing.
+		engine::render::FrameResult retained;
+		retained.Submitted = true;
+		CHECK(UpdateSceneTriangleCount(triangles, retained, false) == 12'000);
 
-	const PresentationRates interfaceUnlimited{0.0f, 0.0f, 165.0f, 60.0f, false};
-	CHECK(PresentationCeiling(interfaceUnlimited, true, true, false) == 165.0f);
-	const PresentationRates sliderUnlimited{361.0f, 361.0f, 165.0f, 60.0f, false};
-	CHECK(PresentationCeiling(sliderUnlimited, true, true, false) == 165.0f);
+		engine::render::FrameResult lod2;
+		lod2.Submitted = true;
+		lod2.Triangles = 1'500;
+		triangles = UpdateSceneTriangleCount(triangles, lod2, true);
+		CHECK(triangles == 1'500);
 
-	const PresentationRates uncapped{120.0f, 20.0f, 100.0f, 10.0f, true};
-	CHECK(PresentationCeiling(uncapped, false, false, true) == 0.0f);
-}
-
-TEST_CASE("status counters stay retained between their display deadlines", "[studio][presentation][cache]") {
-	StatusBarSnapshot snapshot;
-	REQUIRE(snapshot.Refresh(10.0, 0, 300, 12, 400, 0));
-
-	CHECK_FALSE(snapshot.Refresh(10.1, 0, 297, 99, 9000, 0));
-	CHECK(snapshot.FramesPerSecond == 300);
-	CHECK(snapshot.DrawCalls == 12);
-	CHECK(snapshot.Triangles == 400);
-
-	CHECK(snapshot.Refresh(10.25, 0, 297, 99, 9000, 0));
-	CHECK(snapshot.FramesPerSecond == 297);
-	CHECK(snapshot.DrawCalls == 99);
-}
-
-TEST_CASE("changing the focused viewport refreshes status immediately", "[studio][presentation][cache]") {
-	StatusBarSnapshot snapshot;
-	REQUIRE(snapshot.Refresh(10.0, 0, 300, 12, 0, 0));
-
-	CHECK(snapshot.Refresh(10.01, 1, 300, 4, 0, 0));
-	CHECK(snapshot.Viewport == 1);
-	CHECK(snapshot.DrawCalls == 4);
-}
-
-TEST_CASE("scene triangle tally is live across retained redraws and LOD changes", "[studio][presentation]") {
-	engine::render::FrameResult lod0;
-	lod0.Submitted = true;
-	lod0.Triangles = 12'000;
-	uint64_t triangles = UpdateSceneTriangleCount(0, lod0, true);
-	CHECK(triangles == 12'000);
-
-	// A cache redraw did not submit geometry. Its zero must not erase the scene
-	// tally a viewport is still showing.
-	engine::render::FrameResult retained;
-	retained.Submitted = true;
-	CHECK(UpdateSceneTriangleCount(triangles, retained, false) == 12'000);
-
-	engine::render::FrameResult lod2;
-	lod2.Submitted = true;
-	lod2.Triangles = 1'500;
-	triangles = UpdateSceneTriangleCount(triangles, lod2, true);
-	CHECK(triangles == 1'500);
-
-	engine::render::FrameResult failed;
-	failed.Triangles = 200;
-	CHECK(UpdateSceneTriangleCount(triangles, failed, true) == 1'500);
+		engine::render::FrameResult failed;
+		failed.Triangles = 200;
+		CHECK(UpdateSceneTriangleCount(triangles, failed, true) == 1'500);
+	}
 }
 
 // --- the hosted client visual scene -----------------------------------------
 
-TEST_CASE("a hosted client view keeps one copy of authority rows", "[studio][presentation]") {
-	const Name replicaWorld("studio.presentation.replica");
-
-	engine::scene::DrawInstance authority;
-	authority.Source = 42;
-	authority.Frame.Position.X = 4.0f;
-
-	engine::scene::DrawInstance replica = authority;
-	replica.Frame.Position.X = 3.5f;
-
-	std::vector<engine::scene::DrawInstance> merged;
-	merged.push_back(authority);
-	AppendReplicaVisualInstances(replicaWorld, {&replica, 1}, merged);
-
-	REQUIRE(merged.size() == 1);
-	CHECK(merged[0].Frame.Position.X == 4.0f);
-}
-
-TEST_CASE("a hosted client view appends only client-local rows", "[studio][presentation]") {
-	const Name replicaWorld("studio.presentation.replica");
-
-	engine::scene::DrawInstance authority;
-	authority.Source = 10;
-
-	engine::scene::DrawInstance replicated = authority;
-	replicated.SourceWorld = replicaWorld;
-
-	engine::scene::DrawInstance local;
-	local.Source = 0x8000'0000ull;
-	local.Variant = 2;
-
-	const std::array replica{replicated, local};
-	std::vector<engine::scene::DrawInstance> merged;
-	merged.push_back(authority);
-	AppendReplicaVisualInstances(replicaWorld, replica, merged);
-
-	REQUIRE(merged.size() == 2);
-	CHECK(merged[0].Source == authority.Source);
-	CHECK(merged[1].Source == local.Source);
-	CHECK(merged[1].Variant == local.Variant);
-	CHECK(merged[1].SourceWorld == replicaWorld);
-}
-
-TEST_CASE("a hosted client view rebases client-local skin palettes", "[studio][presentation][skinning]") {
-	const Name replicaWorld("studio.presentation.replica");
-	engine::scene::DrawInstance local;
-	local.Source = 0x8000'0000ull;
-	local.SkinFirst = 1;
-	local.SkinCount = 1;
-	const std::array replicaJoints{
-		engine::core::CFrame(engine::core::Vector3{1, 0, 0}),
-		engine::core::CFrame(engine::core::Vector3{2, 0, 0}),
-	};
-	std::vector<engine::scene::DrawInstance> merged;
-	std::vector<engine::core::CFrame> mergedJoints{engine::core::CFrame(engine::core::Vector3{9, 0, 0})};
-
-	AppendReplicaVisualInstances(replicaWorld, {&local, 1}, merged, replicaJoints, &mergedJoints);
-
-	REQUIRE(merged.size() == 1);
-	CHECK(merged[0].SkinFirst == 1);
-	CHECK(merged[0].SkinCount == 1);
-	REQUIRE(mergedJoints.size() == 2);
-	CHECK(mergedJoints[1].Position.X == 2.0f);
-}
-
-TEST_CASE("anonymous replica rows cannot duplicate a published authority scene", "[studio][presentation]") {
-	const Name replicaWorld("studio.presentation.replica");
-
-	engine::scene::DrawInstance authority;
-	authority.Source = 0;
-	engine::scene::DrawInstance replica = authority;
-	replica.Frame.Position.X = 8.0f;
-
-	std::vector<engine::scene::DrawInstance> merged;
-	merged.push_back(authority);
-	AppendReplicaVisualInstances(replicaWorld, {&replica, 1}, merged);
-
-	REQUIRE(merged.size() == 1);
-	CHECK(merged[0].Frame.Position.X == authority.Frame.Position.X);
-}
-
 // --- the chain the predicate is the end of -----------------------------------
 
-TEST_CASE("a part moved in Edit mode is drawn where it was moved to", "[studio][presentation]") {
-	// Edit mode, spelled out: the world is `Active` because nothing is running,
-	// and nothing is ticking it.
-	Universe universe;
-	const WorldId world = Scene(universe, "studio.presentation.edit");
+TEST_CASE(
+	"a hosted client view adds only client-local rows to the authority scene",
+	"[studio][presentation][skinning]"
+) {
+	SECTION("a hosted client view keeps one copy of authority rows") {
+		const Name replicaWorld("studio.presentation.replica");
 
-	const Vector3 moved{12.0f, 3.0f, -5.0f};
-	universe.Enter(world, [&moved](Store &store) {
-		const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		REQUIRE(store.SetProperty(part, Name("Position"), &moved, sizeof(moved)));
-	});
+		engine::scene::DrawInstance authority;
+		authority.Source = 42;
+		authority.Frame.Position.X = 4.0f;
 
-	const float alpha = PresentationAlpha(false, universe.StateOf(world), universe.AlphaOf(world));
-	const Vector3 drawn = DrawnAt(universe, world, alpha);
+		engine::scene::DrawInstance replica = authority;
+		replica.Frame.Position.X = 3.5f;
 
-	CHECK(drawn.X == Catch::Approx(moved.X));
-	CHECK(drawn.Y == Catch::Approx(moved.Y));
-	CHECK(drawn.Z == Catch::Approx(moved.Z));
+		std::vector<engine::scene::DrawInstance> merged;
+		merged.push_back(authority);
+		AppendReplicaVisualInstances(replicaWorld, {&replica, 1}, merged);
+
+		REQUIRE(merged.size() == 1);
+		CHECK(merged[0].Frame.Position.X == 4.0f);
+	}
+
+	SECTION("a hosted client view appends only client-local rows") {
+		const Name replicaWorld("studio.presentation.replica");
+
+		engine::scene::DrawInstance authority;
+		authority.Source = 10;
+
+		engine::scene::DrawInstance replicated = authority;
+		replicated.SourceWorld = replicaWorld;
+
+		engine::scene::DrawInstance local;
+		local.Source = 0x8000'0000ull;
+		local.Variant = 2;
+
+		const std::array replica{replicated, local};
+		std::vector<engine::scene::DrawInstance> merged;
+		merged.push_back(authority);
+		AppendReplicaVisualInstances(replicaWorld, replica, merged);
+
+		REQUIRE(merged.size() == 2);
+		CHECK(merged[0].Source == authority.Source);
+		CHECK(merged[1].Source == local.Source);
+		CHECK(merged[1].Variant == local.Variant);
+		CHECK(merged[1].SourceWorld == replicaWorld);
+	}
+
+	SECTION("a hosted client view rebases client-local skin palettes") {
+		const Name replicaWorld("studio.presentation.replica");
+		engine::scene::DrawInstance local;
+		local.Source = 0x8000'0000ull;
+		local.SkinFirst = 1;
+		local.SkinCount = 1;
+		const std::array replicaJoints{
+			engine::core::CFrame(engine::core::Vector3{1, 0, 0}),
+			engine::core::CFrame(engine::core::Vector3{2, 0, 0}),
+		};
+		std::vector<engine::scene::DrawInstance> merged;
+		std::vector<engine::core::CFrame> mergedJoints{engine::core::CFrame(engine::core::Vector3{9, 0, 0})};
+
+		AppendReplicaVisualInstances(replicaWorld, {&local, 1}, merged, replicaJoints, &mergedJoints);
+
+		REQUIRE(merged.size() == 1);
+		CHECK(merged[0].SkinFirst == 1);
+		CHECK(merged[0].SkinCount == 1);
+		REQUIRE(mergedJoints.size() == 2);
+		CHECK(mergedJoints[1].Position.X == 2.0f);
+	}
+
+	SECTION("anonymous replica rows cannot duplicate a published authority scene") {
+		const Name replicaWorld("studio.presentation.replica");
+
+		engine::scene::DrawInstance authority;
+		authority.Source = 0;
+		engine::scene::DrawInstance replica = authority;
+		replica.Frame.Position.X = 8.0f;
+
+		std::vector<engine::scene::DrawInstance> merged;
+		merged.push_back(authority);
+		AppendReplicaVisualInstances(replicaWorld, {&replica, 1}, merged);
+
+		REQUIRE(merged.size() == 1);
+		CHECK(merged[0].Frame.Position.X == authority.Frame.Position.X);
+	}
+
+	SECTION("a part moved in Edit mode is drawn where it was moved to") {
+		// Edit mode, spelled out: the world is `Active` because nothing is running,
+		// and nothing is ticking it.
+		Universe universe;
+		const WorldId world = Scene(universe, "studio.presentation.edit");
+
+		const Vector3 moved{12.0f, 3.0f, -5.0f};
+		universe.Enter(world, [&moved](Store &store) {
+			const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
+			REQUIRE(part != engine::ecs::NULL_ENTITY);
+			REQUIRE(store.SetProperty(part, Name("Position"), &moved, sizeof(moved)));
+		});
+
+		const float alpha = PresentationAlpha(false, universe.StateOf(world), universe.AlphaOf(world));
+		const Vector3 drawn = DrawnAt(universe, world, alpha);
+
+		CHECK(drawn.X == Catch::Approx(moved.X));
+		CHECK(drawn.Y == Catch::Approx(moved.Y));
+		CHECK(drawn.Z == Catch::Approx(moved.Z));
+	}
 }
 
-// **The failure, asserted rather than described.** A never-advanced accumulator
-// is zero, zero means "draw the previous frame", and in a world nothing ticks
-// the previous frame is however the part was last *drawn* - which is not where
-// the editor has since dragged it to. Without this case the one above passes
-// for a `PresentationAlpha` that always returns one, and there would be nothing
-// to say *why* it must.
-//
-// **It used to assert the origin, and that was the same bug seen one step
-// earlier.** A part the editor had just made was drawn interpolating from the
-// identity, because nothing had ever written its `PreviousTransform` - so the
-// stale frame and the origin were the same place and this case could not tell
-// them apart. `scene::SyncRendered` now seeds the previous frame of a row the
-// moment it is first drawn (a thing that has just appeared did not come from
-// anywhere), so the part draws where it was rather than at the origin, and this
-// case says what it always meant: at alpha zero you get the *last drawn*
-// position and not the current one.
-TEST_CASE("presenting an unticked world at its accumulator draws a stale frame", "[studio][presentation]") {
-	Universe universe;
-	const WorldId world = Scene(universe, "studio.presentation.stale");
+TEST_CASE("presentation interpolation follows which worlds are ticked", "[studio][presentation]") {
+	// **The case that was wrong, and it is the editor's ordinary one.**
+	// `Editor::SyncWorldStates` leaves every world `Active` when nothing is
+	// running, so a state test alone says "ticking" for a world sitting in Edit
+	// mode with `Editor::Simulate` returning before `Universe::Tick`.
+	SECTION("an active world in a universe nothing ticks is drawn at one") {
+		CHECK(PresentationAlpha(false, WorldState::Active, MIDWAY) == 1.0f);
+		CHECK(PresentationAlpha(false, WorldState::Idle, MIDWAY) == 1.0f);
+	}
 
-	const Vector3 placed{1.0f, 2.0f, 3.0f};
-	universe.Enter(world, [&placed](Store &store) {
-		const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
-		REQUIRE(store.SetProperty(part, Name("Position"), &placed, sizeof(placed)));
-	});
+	// The other half, which the old code did get right: the universe is ticking and
+	// this world is not part of it.
+	SECTION("a world the driver skips is drawn at one") {
+		CHECK(PresentationAlpha(true, WorldState::Suspended, MIDWAY) == 1.0f);
+		CHECK(PresentationAlpha(true, WorldState::Faulted, MIDWAY) == 1.0f);
+		CHECK(PresentationAlpha(true, WorldState::Remote, MIDWAY) == 1.0f);
+	}
 
-	// Drawn once where it was placed, which is what gives it a previous frame
-	// to be stale about. A part that has never been drawn has no history, and
-	// asserting against one would be asserting against the seeding above.
-	const Vector3 first = DrawnAt(universe, world, 1.0f);
-	CHECK(first.X == Catch::Approx(placed.X));
+	// A world that really is being advanced keeps its accumulator, because that is
+	// what buys smooth motion at 300 frames a second over a 60 Hz tick.
+	// `client/tests/Presentation.cpp` holds the case that refuted the other fix.
+	SECTION("a world being ticked keeps its accumulator") {
+		CHECK(PresentationAlpha(true, WorldState::Active, MIDWAY) == MIDWAY);
 
-	const Vector3 moved{12.0f, 3.0f, -5.0f};
-	universe.Enter(world, [&moved](Store &store) {
-		const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
-		REQUIRE(store.SetProperty(part, Name("Position"), &moved, sizeof(moved)));
-	});
+		// **`Idle` ticks, slowly**, and the version of this that spelled the
+		// predicate as `state == Active` answered one for it - stepped motion in a
+		// world that was simulating perfectly well. `engine::world::Ticks` is what
+		// stopped that being a guess each caller makes.
+		CHECK(PresentationAlpha(true, WorldState::Idle, MIDWAY) == MIDWAY);
+	}
 
-	// The accumulator of a world nothing has ticked.
-	CHECK(universe.AlphaOf(world) == 0.0f);
+	SECTION("the world selector marks runtime activity, not selection") {
+		CHECK(WorldSelectorLabel("MeshGrid", false) == "MeshGrid");
+		CHECK(WorldSelectorLabel("MeshGrid", true) == "MeshGrid (ACTIVE)");
+		CHECK(WorldSelectorLabel({}, true) == "? (ACTIVE)");
+	}
 
-	const Vector3 drawn = DrawnAt(universe, world, universe.AlphaOf(world));
+	SECTION("a running world is not reduced to the input-idle rate") {
+		const PresentationRates rates{120.0f, 20.0f, 120.0f, 10.0f, false};
 
-	CHECK(drawn.X == Catch::Approx(placed.X));
-	CHECK(drawn.Y == Catch::Approx(placed.Y));
-	CHECK(drawn.Z == Catch::Approx(placed.Z));
+		CHECK(PresentationCeiling(rates, true, true, true) == 120.0f);
+		CHECK(PresentationCeiling(rates, true, false, true) == 20.0f);
+	}
 
-	// And emphatically not where the editor moved it to, which is the whole
-	// point: `PresentationAlpha` returning one is what closes that gap.
-	CHECK(drawn.X != Catch::Approx(moved.X));
+	SECTION("renderer focus and the active subsystem rates limit presentation") {
+		const PresentationRates rates{120.0f, 20.0f, 100.0f, 10.0f, false};
+
+		CHECK(PresentationCeiling(rates, true, true, false) == 100.0f);
+		CHECK(PresentationCeiling(rates, false, true, false) == 10.0f);
+		CHECK(PresentationCeiling(PresentationRates{}, true, true, true) == 0.0f);
+		const PresentationRates defaults{120.0f, 20.0f, 100.0f, 10.0f};
+		CHECK_FALSE(defaults.Uncapped);
+		CHECK(PresentationCeiling(defaults, true, true, false) == 100.0f);
+		CHECK(PresentationCeiling(defaults, false, false, true) == 10.0f);
+
+		const PresentationRates interfaceUnlimited{0.0f, 0.0f, 165.0f, 60.0f, false};
+		CHECK(PresentationCeiling(interfaceUnlimited, true, true, false) == 165.0f);
+		const PresentationRates sliderUnlimited{361.0f, 361.0f, 165.0f, 60.0f, false};
+		CHECK(PresentationCeiling(sliderUnlimited, true, true, false) == 165.0f);
+
+		const PresentationRates uncapped{120.0f, 20.0f, 100.0f, 10.0f, true};
+		CHECK(PresentationCeiling(uncapped, false, false, true) == 0.0f);
+	}
+
+	SECTION("a decoupled display is lowered by the ceiling, never raised") {
+		DisplayPacing decoupled;
+		decoupled.Decoupled = true;
+		decoupled.DisplayRate = 144.0f;
+
+		// An idle editor at a 20 Hz ceiling presents at 20, not at the monitor's rate.
+		CHECK(ScheduledPresentationRate(decoupled, 20.0f) == 20.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 240.0f) == 144.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 0.0f) == 144.0f);
+
+		decoupled.LatestFrame = true;
+		CHECK(ScheduledPresentationRate(decoupled, 20.0f) == 20.0f);
+		CHECK(ScheduledPresentationRate(decoupled, 0.0f) == 0.0f);
+
+		DisplayPacing coupled;
+		CHECK(ScheduledPresentationRate(coupled, 60.0f) == 60.0f);
+		coupled.VerticalSync = true;
+		CHECK(ScheduledPresentationRate(coupled, 60.0f) == 0.0f);
+		DisplayPacing headless;
+		headless.Headless = true;
+		CHECK(ScheduledPresentationRate(headless, 60.0f) == 0.0f);
+	}
+
+	SECTION("the loop waits for the sooner of the next image and the next tick") {
+		using namespace std::chrono_literals;
+		const auto wait = [](std::chrono::nanoseconds image,
+							 std::optional<std::chrono::nanoseconds> tick,
+							 std::chrono::nanoseconds cost = 0ns) {
+			return LoopWaitMilliseconds(LoopDeadlines{image, tick, cost}, 8);
+		};
+		// With no world ticking, the image deadline and the cap decide.
+		CHECK(wait(16ms, std::nullopt) == 8);
+		CHECK(wait(5ms, std::nullopt) == 5);
+
+		// A running world sleeps until its tick rather than polling for it.
+		CHECK(wait(7ms, 3ms) == 3);
+		CHECK(wait(2ms, 3ms) == 2);
+
+		// A deadline inside the next millisecond waits that millisecond out,
+		// so the tick runs once owed instead of the loop spinning toward it.
+		CHECK(wait(7ms, 200us) == 1);
+		CHECK(wait(7ms, 3100us) == 4);
+
+		// Owed already, or overdue: no wait at all.
+		CHECK(wait(7ms, 0ns) == 0);
+		CHECK(wait(7ms, -4ms) == 0);
+		CHECK(wait(-1ms, 3ms) == 0);
+	}
+
+	SECTION("an image due just before a tick waits for it") {
+		using namespace std::chrono_literals;
+		// Presenting now would take 3 ms and hold up a tick due in 1.2 ms.
+		const LoopDeadlines held{0ns, 1200us, 3ms};
+		CHECK(ImageWaitsForTick(held));
+		CHECK(LoopWaitMilliseconds(held, 8) == 2);
+
+		// A tick further off than the image takes, a tick owed already, an
+		// image not yet due, and images nobody paces all go ahead.
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 5ms, 3ms}));
+		CHECK(LoopWaitMilliseconds(LoopDeadlines{0ns, 5ms, 3ms}, 8) == 0);
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 0ns, 3ms}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{1ms, 1200us, 3ms}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, 1200us, 0ns}));
+		CHECK_FALSE(ImageWaitsForTick(LoopDeadlines{0ns, std::nullopt, 3ms}));
+	}
+
+	// **The failure, asserted rather than described.** A never-advanced accumulator
+	// is zero, zero means "draw the previous frame", and in a world nothing ticks
+	// the previous frame is however the part was last *drawn* - which is not where
+	// the editor has since dragged it to. Without this case the one above passes
+	// for a `PresentationAlpha` that always returns one, and there would be nothing
+	// to say *why* it must.
+	//
+	// **It used to assert the origin, and that was the same bug seen one step
+	// earlier.** A part the editor had just made was drawn interpolating from the
+	// identity, because nothing had ever written its `PreviousTransform` - so the
+	// stale frame and the origin were the same place and this case could not tell
+	// them apart. `scene::SyncRendered` now seeds the previous frame of a row the
+	// moment it is first drawn (a thing that has just appeared did not come from
+	// anywhere), so the part draws where it was rather than at the origin, and this
+	// case says what it always meant: at alpha zero you get the *last drawn*
+	// position and not the current one.
+	SECTION("presenting an unticked world at its accumulator draws a stale frame") {
+		Universe universe;
+		const WorldId world = Scene(universe, "studio.presentation.stale");
+
+		const Vector3 placed{1.0f, 2.0f, 3.0f};
+		universe.Enter(world, [&placed](Store &store) {
+			const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
+			REQUIRE(store.SetProperty(part, Name("Position"), &placed, sizeof(placed)));
+		});
+
+		// Drawn once where it was placed, which is what gives it a previous frame
+		// to be stale about. A part that has never been drawn has no history, and
+		// asserting against one would be asserting against the seeding above.
+		const Vector3 first = DrawnAt(universe, world, 1.0f);
+		CHECK(first.X == Catch::Approx(placed.X));
+
+		const Vector3 moved{12.0f, 3.0f, -5.0f};
+		universe.Enter(world, [&moved](Store &store) {
+			const Entity part = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Dragged");
+			REQUIRE(store.SetProperty(part, Name("Position"), &moved, sizeof(moved)));
+		});
+
+		// The accumulator of a world nothing has ticked.
+		CHECK(universe.AlphaOf(world) == 0.0f);
+
+		const Vector3 drawn = DrawnAt(universe, world, universe.AlphaOf(world));
+
+		CHECK(drawn.X == Catch::Approx(placed.X));
+		CHECK(drawn.Y == Catch::Approx(placed.Y));
+		CHECK(drawn.Z == Catch::Approx(placed.Z));
+
+		// And emphatically not where the editor moved it to, which is the whole
+		// point: `PresentationAlpha` returning one is what closes that gap.
+		CHECK(drawn.X != Catch::Approx(moved.X));
+	}
 }

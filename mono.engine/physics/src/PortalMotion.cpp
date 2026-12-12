@@ -2,7 +2,7 @@
 
 namespace engine::physics {
 	scene::Motion MapPortalMotion(
-		const scene::SeamTransform &through,
+		const scene::PortalTransform &through,
 		const core::Vector3 &sourcePosition,
 		const scene::Motion &body,
 		const PortalMouthMotion &source,

@@ -277,6 +277,44 @@ namespace engine::ecs {
 		return true;
 	}
 
+	bool Classes::Document(ClassId owner, std::span<const PropertyDoc> docs) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+
+		if (!owner.IsValid() || owner.Index >= table.Entries.size()) {
+			ENGINE_ERROR("cannot document properties of an unregistered class");
+			return false;
+		}
+
+		Entry &entry = table.Entries[owner.Index];
+		bool all = true;
+		bool changed = false;
+		for (const PropertyDoc &doc : docs) {
+			const auto property = std::find_if(
+				entry.Declared.begin(), entry.Declared.end(), [&doc](const PropertyDescriptor &candidate) {
+					return candidate.Spelling == doc.Property;
+				}
+			);
+			if (property == entry.Declared.end()) {
+				ENGINE_ERROR(
+					"class '{}' declares no property '{}' to document.", entry.Info.Name.Text(), doc.Property
+				);
+				all = false;
+				continue;
+			}
+			if (property->Description != doc.Description) {
+				property->Description = doc.Description;
+				changed = true;
+			}
+		}
+
+		if (changed) {
+			table.Revision++;
+			publishedRevision.fetch_add(1, std::memory_order_release);
+		}
+		return all;
+	}
+
 	void Classes::SetDefault(ClassId owner, ComponentId component, const void *value) {
 		auto &table = Get();
 		std::lock_guard lock(table.Guard);
@@ -390,6 +428,16 @@ namespace engine::ecs {
 			return;
 		}
 		table.Entries[id.Index].Info.RuntimeLocal = local;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+	}
+
+	void Classes::SetAuthorityOnly(ClassId id, bool authorityOnly) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		table.Entries[id.Index].Info.AuthorityOnly = authorityOnly;
 		publishedRevision.fetch_add(1, std::memory_order_release);
 	}
 

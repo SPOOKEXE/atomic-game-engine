@@ -158,6 +158,27 @@ namespace engine::gui {
 	// @return Whether the selection changed.
 	bool SelectNext(ecs::Store &store, const DrawList &list, SelectionMove move);
 
+	// Records whether the host's own menu is covering the game.
+	//
+	// Writes `GuiServiceState::MenuIsOpen` only when it differs, so a host may
+	// call it every frame and a script's `GetPropertyChangedSignal("MenuIsOpen")`
+	// fires once per open and once per close.
+	//
+	// @param store The world whose `GuiService` is told.
+	// @param open  Whether the menu is open.
+	// @return Whether the value changed. False with no `GuiService`.
+	bool SetMenuOpen(ecs::Store &store, bool open);
+
+	// Reconciles every `Button::Selected` flag with `SelectedObject`.
+	//
+	// A flag a script set since the last sync selects that button (refused,
+	// like `Select`, when it is not selectable); a flag cleared on the selected
+	// button clears the selection. Afterwards exactly the selected button, if
+	// any, reads true. `Compiled::Rebuild` runs it before anything else.
+	//
+	// @param store The world.
+	void SyncButtonSelection(ecs::Store &store);
+
 	// The `TextBox` the keyboard is going to, or a null entity.
 	//
 	// **Validated on the way out rather than swept**, which is the same shape
@@ -208,7 +229,9 @@ namespace engine::gui {
 	RememberVirtualFocus(ecs::Store &store, ecs::Entity collection, std::string_view key, uint32_t index);
 	// Clears the retained virtual-record focus.
 	void ClearVirtualFocus(ecs::Store &store);
-	// Restores retained virtual-record focus when its facet becomes visible.
+	// Restores retained virtual-record focus when its facet becomes visible. When
+	// the published page should hold the retained key and does not, focus moves
+	// to the record nearest the retained index instead.
 	void RestoreVirtualFocus(ecs::Store &store, const DrawList &list);
 
 	// Rebuilds a player's interface from the world's `StarterGui`.

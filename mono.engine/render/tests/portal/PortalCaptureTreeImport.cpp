@@ -3,14 +3,11 @@
 #include "../RenderFixture.hpp"
 #include "PortalRendererTerminalTrace.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
-
-#include <catch2/generators/catch_generators.hpp>
 
 TEST_SUITE_ID("engine.render.portalcapturetreeimport")
 TEST_DEPENDS("engine.render.portalcapturetree")
@@ -97,11 +94,8 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"capture tree imports publish and retire as one owned group", "[render][gpu][portal-tree-import][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Capture tree imports publish and retire as one owned group.
+static void CheckGroupPublishAndRetire(test::FixtureDevice &fixture) {
 #if ENGINE_ASSERTS_ENABLED
 	test_support::PortalRendererTerminalTrace terminals(fixture.Render);
 #endif
@@ -284,12 +278,8 @@ TEST_CASE(
 	CHECK(render::PortalImageUsage(fixture.Render).Images == 0);
 }
 
-TEST_CASE(
-	"ordered capture replacement retains the complete old tree until publication",
-	"[render][gpu][portal-tree-import][portal-tree-replacement-capacity][.]"
-) {
-	test::FixtureDevice fixture;
-	fixture.Initialise();
+// Ordered capture replacement retains the complete old tree until publication.
+static void CheckReplacementRetainsOldTree(test::FixtureDevice &fixture, size_t nodes) {
 	ShaderCompiler compiler;
 	const auto compiled = compiler.Compile(
 		"#version 450\nlayout(location=0) out vec4 colour; void main(){colour=vec4(1);}",
@@ -301,7 +291,6 @@ TEST_CASE(
 	const PortalCaptureLensProgram program{
 		assets::Hasher::Of(std::as_bytes(std::span(compiled.SpirV))), compiled.SpirV
 	};
-	const size_t nodes = GENERATE(size_t{3}, MAX_PORTAL_CAPTURE_TREE_NODES);
 	CAPTURE(nodes);
 	const bool maximum = nodes == MAX_PORTAL_CAPTURE_TREE_NODES;
 	auto original = ImportTree(program, nodes, maximum);
@@ -405,144 +394,13 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"capture tree leases survive owner release and obey hard retirement",
+	"capture tree imports publish, replace and retire as one owned group",
 	"[render][gpu][portal-tree-import][.]"
 ) {
-	const int retirement = GENERATE(0, 1, 2);
 	test::FixtureDevice fixture;
 	fixture.Initialise();
-	auto &renderer = fixture.Render;
-#if ENGINE_ASSERTS_ENABLED
-	test_support::PortalRendererTerminalTrace terminals(renderer);
-#endif
-	ShaderCompiler compiler;
-	const auto compiled = compiler.Compile(
-		"#version 450\nlayout(location=0) out vec4 colour; void main(){colour=vec4(1);}",
-		ShaderStage::Fragment,
-		"leased-tree-lens"
-	);
-	REQUIRE_FALSE(compiled.Failed);
-	const PortalCaptureLensProgram program{
-		assets::Hasher::Of(std::as_bytes(std::span(compiled.SpirV))), compiled.SpirV
-	};
-	const auto queue = [&](uint64_t revision) {
-		auto tree = ImportTree(program, 1);
-		tree.Nodes.front().Layers.Lenses = {};
-		tree.Nodes.front().Layers.Opaque.Key.CameraRevision = revision;
-		for (auto &layer : tree.Nodes.front().Layers.Transparent)
-			layer.Key = tree.Nodes.front().Layers.Opaque.Key;
-		PortalImageBinding binding;
-		binding.World = 7;
-		binding.WorldName = core::Name("consumer");
-		binding.Portal = core::Name("door");
-		binding.Expected = tree.Nodes.front().Layers.Opaque.Key;
-		binding.ExpectedScope = PortalImageScope::OpaqueLighting;
-		binding.ExpectedProjection = PortalImageProjection::Eye;
-		const auto token = render::QueuePortalCaptureTree(renderer, binding, std::move(tree));
-		REQUIRE(token != 0);
-		CHECK(render::AcquirePortalCaptureTreeLease(renderer, token) == 0);
-		SceneTarget target{17, 17};
-		View view;
-		view.World = binding.World;
-		view.WorldName = binding.WorldName;
-		view.Target = &target;
-		OverlayImage overlay;
-		renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-		REQUIRE(render::PortalCaptureTreeReady(renderer, token));
-		return token;
-	};
-	const auto oldTree = queue(1);
-	const auto oldImage = render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Images[0];
-	const auto oldPreviewLease = render::AcquirePortalCaptureTreeLease(renderer, oldTree);
-	REQUIRE(oldPreviewLease != 0);
-	SceneTarget target{17, 17};
-	View referenceBody;
-	const auto &referenceBinding = render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Binding;
-	referenceBody.World = referenceBinding.World;
-	referenceBody.WorldName = referenceBinding.WorldName;
-	referenceBody.Slot = referenceBinding.ViewSlot;
-	referenceBody.Target = &target;
-	uint64_t oldPreparation = 0;
-	REQUIRE(
-		render::BeginPortalCaptureTreePreparation(renderer, oldTree, referenceBody, oldPreparation) ==
-		PortalTreeCompositionStatus::Pending
-	);
-	REQUIRE(oldPreparation != 0);
-	const auto usage = render::PortalImageUsage(renderer);
-	render::ReleasePortalCaptureTree(renderer, oldTree);
-	render::ReleasePortalCaptureTree(renderer, oldTree);
-	REQUIRE(render::PortalCaptureTreeReady(renderer, oldTree));
-	// A released preview cannot gain a new owner, but its admitted preparation remains live.
-	CHECK(render::AcquirePortalCaptureTreeLease(renderer, oldTree) == 0);
-	CHECK(render::PortalImageUsage(renderer).Images == usage.Images);
-	CHECK(render::PortalImageUsage(renderer).TextureBytes == usage.TextureBytes);
-	const auto replacement = queue(2);
-	const auto replacementPreviewLease = render::AcquirePortalCaptureTreeLease(renderer, replacement);
-	REQUIRE(replacementPreviewLease != 0);
-	uint64_t replacementPreparation = 0;
-	REQUIRE(
-		render::BeginPortalCaptureTreePreparation(
-			renderer, replacement, referenceBody, replacementPreparation
-		) == PortalTreeCompositionStatus::Pending
-	);
-	REQUIRE(replacementPreparation != 0);
-	// Two resident trees own a preview and preparation lease each. A fifth owner is refused.
-	CHECK(render::AcquirePortalCaptureTreeLease(renderer, replacement) == 0);
-	CHECK(render::AcquirePortalCaptureTreeLease(renderer, oldTree) == 0);
-	CHECK(
-		render::FindPortalCaptureTree(renderer, oldTree)->Nodes.front().Binding.Expected.CameraRevision == 1
-	);
-	CHECK(
-		render::FindPortalCaptureTree(renderer, replacement)->Nodes.front().Binding.Expected.CameraRevision ==
-		2
-	);
-	if (retirement == 0) {
-		render::ReleasePortalCaptureTreeLease(renderer, oldPreviewLease);
-		render::CancelPortalCaptureTreePreparation(renderer, oldPreparation);
-	} else if (retirement == 1)
-		render::DropPortalCaptureTree(renderer, oldTree);
-	else
-		CHECK(render::DropPortalImage(renderer, oldImage));
-	CHECK_FALSE(render::PortalCaptureTreeReady(renderer, oldTree));
-	REQUIRE(render::PortalCaptureTreeReady(renderer, replacement));
-	const auto third = render::AcquirePortalCaptureTreeLease(renderer, replacement);
-	REQUIRE(third != 0);
-	CHECK(third != oldPreviewLease);
-	render::ReleasePortalCaptureTreeLease(renderer, third);
-	render::ReleasePortalCaptureTreeLease(renderer, replacementPreviewLease);
-	render::CancelPortalCaptureTreePreparation(renderer, replacementPreparation);
-	CHECK(render::PortalCaptureTreeReady(renderer, replacement));
-	const auto worldLease = render::AcquirePortalCaptureTreeLease(renderer, replacement);
-	REQUIRE(worldLease != 0);
-	render::ReleasePortalCaptureTree(renderer, replacement);
-	renderer.ForgetWorld(7, core::Name("consumer"));
-	CHECK_FALSE(render::PortalCaptureTreeReady(renderer, replacement));
-	render::ReleasePortalCaptureTreeLease(renderer, worldLease);
-	CHECK(render::PortalImageUsage(renderer).Images == 0);
-	CHECK(render::PortalImageUsage(renderer).PendingCpuBytes == 0);
-#if ENGINE_ASSERTS_ENABLED
-	CHECK(terminals.AppliedCount(test_support::PortalRendererTerminalKind::DropCaptureTree, oldTree) == 1);
-	CHECK(
-		terminals.AppliedCount(test_support::PortalRendererTerminalKind::DropCaptureTree, replacement) == 1
-	);
-	CHECK(
-		terminals.AppliedCount(test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, third) == 1
-	);
-	CHECK(
-		terminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, replacementPreviewLease
-		) == 1
-	);
-	CHECK(
-		terminals.AppliedCount(
-			test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, worldLease
-		) == 1
-	);
-	if (retirement == 0)
-		CHECK(
-			terminals.AppliedCount(
-				test_support::PortalRendererTerminalKind::ReleaseCaptureTreeLease, oldPreviewLease
-			) == 1
-		);
-#endif
+	for (const size_t nodes : {size_t{3}, MAX_PORTAL_CAPTURE_TREE_NODES})
+		CheckReplacementRetainsOldTree(fixture, nodes);
+	// Group publication counts absolute imports, so it runs after replacement has retired its own.
+	CheckGroupPublishAndRetire(fixture);
 }

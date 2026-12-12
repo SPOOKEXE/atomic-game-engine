@@ -7,6 +7,7 @@
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Style.hpp>
@@ -187,68 +188,102 @@ namespace {
 	}
 }
 
-TEST_CASE("an empty GUI cache does not rescan component families", "[gui][compile][cache]") {
-	World world("empty-gui-cache");
+TEST_CASE("an unchanged GUI does no derived work and a still world compiles once", "[gui][compile][cache]") {
+	SECTION("an empty GUI cache does not rescan component families") {
+		World world("empty-gui-cache");
 
-	CHECK(world.Rebuild());
-	CHECK_FALSE(world.Rebuild());
-	CHECK(world.List.Requests() == 2);
-	CHECK(world.List.Rebuilds() == 1);
-	CHECK(world.List.Commands().Commands.empty());
+		CHECK(world.Rebuild());
+		CHECK_FALSE(world.Rebuild());
+		CHECK(world.List.Requests() == 2);
+		CHECK(world.List.Rebuilds() == 1);
+		CHECK(world.List.Commands().Commands.empty());
 
-	world.Make("ScreenGui");
-	CHECK(world.Rebuild());
-	CHECK(world.List.Rebuilds() == 2);
+		world.Make("ScreenGui");
+		CHECK(world.Rebuild());
+		CHECK(world.List.Rebuilds() == 2);
 
-	world.List.Invalidate();
-	CHECK(world.Rebuild());
-}
+		world.List.Invalidate();
+		CHECK(world.Rebuild());
+	}
 
-TEST_CASE("an unchanged compiled UI performs no derived work", "[gui][compile][cache]") {
-	World world("gui_compile.zero_work");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
-	const Entity label = world.Make("TextLabel", frame);
-	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+	SECTION("an unchanged compiled UI performs no derived work") {
+		World world("gui_compile.zero_work");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity label = world.Make("TextLabel", frame);
+		world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
 
-	REQUIRE(world.Rebuild());
-	const Compiled::WorkCounters first = world.List.Work();
-	const size_t rebuilds = world.List.Rebuilds();
-	const uint64_t signature = world.List.Signature();
+		REQUIRE(world.Rebuild());
+		const Compiled::WorkCounters first = world.List.Work();
+		const size_t rebuilds = world.List.Rebuilds();
+		const uint64_t signature = world.List.Signature();
 
-	CHECK_FALSE(world.Rebuild());
-	const Compiled::WorkCounters second = world.List.Work();
-	CHECK(second.BindingEvaluations == first.BindingEvaluations);
-	CHECK(second.PresentationAdvances == first.PresentationAdvances);
-	CHECK(second.VirtualAnchorReconciliations == first.VirtualAnchorReconciliations);
-	CHECK(second.Layouts == first.Layouts);
-	CHECK(world.List.Rebuilds() == rebuilds);
-	CHECK(world.List.Signature() == signature);
+		CHECK_FALSE(world.Rebuild());
+		const Compiled::WorkCounters second = world.List.Work();
+		CHECK(second.BindingEvaluations == first.BindingEvaluations);
+		CHECK(second.PresentationAdvances == first.PresentationAdvances);
+		CHECK(second.VirtualAnchorReconciliations == first.VirtualAnchorReconciliations);
+		CHECK(second.Layouts == first.Layouts);
+		CHECK(world.List.Rebuilds() == rebuilds);
+		CHECK(world.List.Signature() == signature);
 
-	Background changed = *world.Data.Get<Background>(frame);
-	changed.Color = {0.2f, 0.4f, 0.6f};
-	world.Data.Set(frame, changed);
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Work().Layouts == first.Layouts);
-	const auto paint = std::find_if(
-		world.List.Commands().Commands.begin(),
-		world.List.Commands().Commands.end(),
-		[frame](const DrawCommand &value) {
-			return value.Source == frame && value.Kind == DrawKind::Rectangle;
+		Background changed = *world.Data.Get<Background>(frame);
+		changed.Color = {0.2f, 0.4f, 0.6f};
+		world.Data.Set(frame, changed);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Work().Layouts == first.Layouts);
+		const auto paint = std::find_if(
+			world.List.Commands().Commands.begin(),
+			world.List.Commands().Commands.end(),
+			[frame](const DrawCommand &value) {
+				return value.Source == frame && value.Kind == DrawKind::Rectangle;
+			}
+		);
+		REQUIRE(paint != world.List.Commands().Commands.end());
+		CHECK(paint->Tint == changed.Color);
+		Element resized = *world.Data.Get<Element>(frame);
+		resized.Size.X.Offset += 10.0f;
+		world.Data.Set(frame, resized);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Work().Layouts == first.Layouts + 1);
+		Label relabelled = *world.Data.Get<Label>(label);
+		relabelled.Text = "a wider text run";
+		world.Data.Set(label, relabelled);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Work().Layouts == first.Layouts + 2);
+	}
+
+	SECTION("a still world compiles once and is then kept") {
+		World world("gui_compile.stable");
+		const Entity screen = world.Make("ScreenGui");
+		world.Make("Frame", screen);
+
+		CHECK(world.Rebuild());
+		CHECK(world.List.Rebuilds() == 1);
+
+		// The whole point of the class. Ten frames of a UI nobody touched cost ten
+		// scans and one compile.
+		for (int frame = 0; frame < 10; frame++) {
+			CHECK_FALSE(world.Rebuild());
 		}
-	);
-	REQUIRE(paint != world.List.Commands().Commands.end());
-	CHECK(paint->Tint == changed.Color);
-	Element resized = *world.Data.Get<Element>(frame);
-	resized.Size.X.Offset += 10.0f;
-	world.Data.Set(frame, resized);
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Work().Layouts == first.Layouts + 1);
-	Label relabelled = *world.Data.Get<Label>(label);
-	relabelled.Text = "a wider text run";
-	world.Data.Set(label, relabelled);
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Work().Layouts == first.Layouts + 2);
+
+		CHECK(world.List.Rebuilds() == 1);
+		CHECK(world.List.Requests() == 11);
+	}
+
+	SECTION("Invalidate forces one rebuild and no more") {
+		World world("gui_compile.invalidate");
+		world.Make("ScreenGui");
+
+		REQUIRE(world.Rebuild());
+		REQUIRE_FALSE(world.Rebuild());
+
+		// A backend that lost its device state wants the list resubmitted although
+		// the list is correct.
+		world.List.Invalidate();
+		CHECK(world.Rebuild());
+		CHECK_FALSE(world.Rebuild());
+	}
 }
 
 TEST_CASE("a bound attribute remains dynamic across a retained compile", "[gui][compile][cache]") {
@@ -279,143 +314,147 @@ TEST_CASE("a bound attribute remains dynamic across a retained compile", "[gui][
 	CHECK(world.List.Work().BindingEvaluations == evaluations + 1);
 }
 
-TEST_CASE("compiled UI damage joins old and new conservative collector bounds", "[gui][compile][damage]") {
-	World world("gui_compile.damage");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
+TEST_CASE(
+	"compiled UI damage covers old and new bounds and survives a failed extraction", "[gui][compile][damage]"
+) {
+	SECTION("compiled UI damage joins old and new conservative collector bounds") {
+		World world("gui_compile.damage");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
 
-	Element element;
-	element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
-	element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
-	element.Rotation = 90.0f;
-	world.Data.Set(frame, element);
-	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+		Element element;
+		element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+		element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+		element.Rotation = 90.0f;
+		world.Data.Set(frame, element);
+		world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
 
-	const Entity stroke = world.Make("UIStroke", frame);
-	Stroke outline;
-	outline.Thickness = 4.0f;
-	world.Data.Set(stroke, outline);
+		const Entity stroke = world.Make("UIStroke", frame);
+		Stroke outline;
+		outline.Thickness = 4.0f;
+		world.Data.Set(stroke, outline);
 
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.DamageValid());
-	REQUIRE(world.List.Damage().size() == 1);
-	const Compiled::DamageRegion first = world.List.Damage().front();
-	CHECK(first.Collector == screen);
-	CHECK_FALSE(first.Spatial);
-	// The stroke expands its own command, then the tracker includes the
-	// centred backend stroke before taking the ninety-degree AABB.
-	CHECK(first.Bounds.Min.X == Approx(106.0f));
-	CHECK(first.Bounds.Min.Y == Approx(36.0f));
-	CHECK(first.Bounds.Max.X == Approx(134.0f));
-	CHECK(first.Bounds.Max.Y == Approx(84.0f));
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.DamageValid());
+		REQUIRE(world.List.Damage().size() == 1);
+		const Compiled::DamageRegion first = world.List.Damage().front();
+		CHECK(first.Collector == screen);
+		CHECK_FALSE(first.Spatial);
+		// The stroke expands its own command, then the tracker includes the
+		// centred backend stroke before taking the ninety-degree AABB.
+		CHECK(first.Bounds.Min.X == Approx(106.0f));
+		CHECK(first.Bounds.Min.Y == Approx(36.0f));
+		CHECK(first.Bounds.Max.X == Approx(134.0f));
+		CHECK(first.Bounds.Max.Y == Approx(84.0f));
 
-	CHECK_FALSE(world.Rebuild());
-	CHECK(world.List.DamageValid());
-	CHECK(world.List.Damage().empty());
+		CHECK_FALSE(world.Rebuild());
+		CHECK(world.List.DamageValid());
+		CHECK(world.List.Damage().empty());
 
-	element.Position.X.Offset = 200.0f;
-	world.Data.Set(frame, element);
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.Damage().size() == 1);
-	const Compiled::DamageRegion moved = world.List.Damage().front();
-	// The dirty rectangle includes where the old pixels were as well as the
-	// new placement, so a retained target clears the vacated area too.
-	CHECK(moved.Bounds.Min.X == Approx(106.0f));
-	CHECK(moved.Bounds.Max.X == Approx(234.0f));
-	CHECK(moved.Bounds.Min.Y == Approx(36.0f));
-	CHECK(moved.Bounds.Max.Y == Approx(84.0f));
-}
+		element.Position.X.Offset = 200.0f;
+		world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.Damage().size() == 1);
+		const Compiled::DamageRegion moved = world.List.Damage().front();
+		// The dirty rectangle includes where the old pixels were as well as the
+		// new placement, so a retained target clears the vacated area too.
+		CHECK(moved.Bounds.Min.X == Approx(106.0f));
+		CHECK(moved.Bounds.Max.X == Approx(234.0f));
+		CHECK(moved.Bounds.Min.Y == Approx(36.0f));
+		CHECK(moved.Bounds.Max.Y == Approx(84.0f));
+	}
 
-TEST_CASE("compiled UI damage leaves an unchanged collector alone", "[gui][compile][damage]") {
-	World world("gui_compile.damage_isolation");
-	const Entity first = world.Make("ScreenGui");
-	const Entity second = world.Make("ScreenGui");
-	const Entity firstFrame = world.Make("Frame", first);
-	const Entity secondFrame = world.Make("Frame", second);
-	Element element;
-	element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
-	world.Data.Set(firstFrame, element);
-	world.Data.Set(secondFrame, element);
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.Damage().size() == 2);
+	SECTION("compiled UI damage leaves an unchanged collector alone") {
+		World world("gui_compile.damage_isolation");
+		const Entity first = world.Make("ScreenGui");
+		const Entity second = world.Make("ScreenGui");
+		const Entity firstFrame = world.Make("Frame", first);
+		const Entity secondFrame = world.Make("Frame", second);
+		Element element;
+		element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+		world.Data.Set(firstFrame, element);
+		world.Data.Set(secondFrame, element);
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.Damage().size() == 2);
 
-	Background changed = *world.Data.Get<Background>(firstFrame);
-	changed.Color = {0.2f, 0.4f, 0.6f};
-	world.Data.Set(firstFrame, changed);
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.DamageValid());
-	REQUIRE(world.List.Damage().size() == 1);
-	CHECK(world.List.Damage().front().Collector == first);
-	CHECK(world.List.Damage().front().Collector != second);
+		Background changed = *world.Data.Get<Background>(firstFrame);
+		changed.Color = {0.2f, 0.4f, 0.6f};
+		world.Data.Set(firstFrame, changed);
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.DamageValid());
+		REQUIRE(world.List.Damage().size() == 1);
+		CHECK(world.List.Damage().front().Collector == first);
+		CHECK(world.List.Damage().front().Collector != second);
 
-	world.Request.Hovered = secondFrame;
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.Damage().size() == 1);
-	CHECK(world.List.Damage().front().Collector == second);
-}
+		world.Request.Hovered = secondFrame;
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.Damage().size() == 1);
+		CHECK(world.List.Damage().front().Collector == second);
+	}
 
-TEST_CASE("compiled UI damage clips after rotating visual bounds", "[gui][compile][damage]") {
-	World world("gui_compile.damage_clip");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
+	SECTION("compiled UI damage clips after rotating visual bounds") {
+		World world("gui_compile.damage_clip");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
 
-	Element element;
-	element.Position = UDim2{0.0f, -20.0f, 0.0f, 0.0f};
-	element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
-	element.Rotation = 90.0f;
-	world.Data.Set(frame, element);
-	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
-	const Entity stroke = world.Make("UIStroke", frame);
-	Stroke outline;
-	outline.Thickness = 4.0f;
-	world.Data.Set(stroke, outline);
+		Element element;
+		element.Position = UDim2{0.0f, -20.0f, 0.0f, 0.0f};
+		element.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+		element.Rotation = 90.0f;
+		world.Data.Set(frame, element);
+		world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+		const Entity stroke = world.Make("UIStroke", frame);
+		Stroke outline;
+		outline.Thickness = 4.0f;
+		world.Data.Set(stroke, outline);
 
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.Damage().size() == 1);
-	const engine::core::Rect damage = world.List.Damage().front().Bounds;
-	// The unrotated outline crosses the left edge. The rotated shape has pixels
-	// in the canvas, and its conservative bounds are clipped by the collector's
-	// scissor only after that turn.
-	CHECK(damage.Min.X == Approx(0.0f));
-	CHECK(damage.Min.Y == Approx(0.0f));
-	CHECK(damage.Max.X == Approx(14.0f));
-	CHECK(damage.Max.Y == Approx(34.0f));
-}
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.Damage().size() == 1);
+		const engine::core::Rect damage = world.List.Damage().front().Bounds;
+		// The unrotated outline crosses the left edge. The rotated shape has pixels
+		// in the canvas, and its conservative bounds are clipped by the collector's
+		// scissor only after that turn.
+		CHECK(damage.Min.X == Approx(0.0f));
+		CHECK(damage.Min.Y == Approx(0.0f));
+		CHECK(damage.Max.X == Approx(14.0f));
+		CHECK(damage.Max.Y == Approx(34.0f));
+	}
 
-TEST_CASE("failed UI damage extraction keeps the last usable baseline", "[gui][compile][damage]") {
-	World world("gui_compile.damage_failure");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
+	SECTION("failed UI damage extraction keeps the last usable baseline") {
+		World world("gui_compile.damage_failure");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
 
-	Element element;
-	element.Position = UDim2{0.0f, 20.0f, 0.0f, 20.0f};
-	element.Size = UDim2{0.0f, 20.0f, 0.0f, 20.0f};
-	world.Data.Set(frame, element);
-	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.DamageValid());
+		Element element;
+		element.Position = UDim2{0.0f, 20.0f, 0.0f, 20.0f};
+		element.Size = UDim2{0.0f, 20.0f, 0.0f, 20.0f};
+		world.Data.Set(frame, element);
+		world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.DamageValid());
 
-	element.Rotation = std::numeric_limits<float>::quiet_NaN();
-	world.Data.Set(frame, element);
-	REQUIRE(world.Rebuild());
-	CHECK_FALSE(world.List.DamageValid());
-	CHECK(world.List.Damage().empty());
-	// The signature is unchanged, so this is the cache path that must preserve
-	// the invalid state until a successfully extracted list replaces it.
-	CHECK_FALSE(world.Rebuild());
-	CHECK_FALSE(world.List.DamageValid());
-	CHECK(world.List.Damage().empty());
+		element.Rotation = std::numeric_limits<float>::quiet_NaN();
+		world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
+		CHECK_FALSE(world.List.DamageValid());
+		CHECK(world.List.Damage().empty());
+		// The signature is unchanged, so this is the cache path that must preserve
+		// the invalid state until a successfully extracted list replaces it.
+		CHECK_FALSE(world.Rebuild());
+		CHECK_FALSE(world.List.DamageValid());
+		CHECK(world.List.Damage().empty());
 
-	element.Rotation = 0.0f;
-	element.Position.X.Offset = 60.0f;
-	world.Data.Set(frame, element);
-	REQUIRE(world.Rebuild());
-	REQUIRE(world.List.DamageValid());
-	REQUIRE(world.List.Damage().size() == 1);
-	// Had the rejected NaN list advanced the baseline, the vacated first
-	// rectangle would be absent here.
-	CHECK(world.List.Damage().front().Bounds.Min.X == Approx(20.0f));
-	CHECK(world.List.Damage().front().Bounds.Max.X == Approx(80.0f));
+		element.Rotation = 0.0f;
+		element.Position.X.Offset = 60.0f;
+		world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
+		REQUIRE(world.List.DamageValid());
+		REQUIRE(world.List.Damage().size() == 1);
+		// Had the rejected NaN list advanced the baseline, the vacated first
+		// rectangle would be absent here.
+		CHECK(world.List.Damage().front().Bounds.Min.X == Approx(20.0f));
+		CHECK(world.List.Damage().front().Bounds.Max.X == Approx(80.0f));
+	}
 }
 
 TEST_CASE("a compile request rejects unbounded locale and style inputs", "[gui][compile][limits]") {
@@ -468,24 +507,6 @@ TEST_CASE("one hosted collector compiles without admitting other canvases", "[gu
 			[&](const DrawCommand &command) { return command.Source == outside; }
 		)
 	);
-}
-
-TEST_CASE("a still world compiles once and is then kept", "[gui][compile]") {
-	World world("gui_compile.stable");
-	const Entity screen = world.Make("ScreenGui");
-	world.Make("Frame", screen);
-
-	CHECK(world.Rebuild());
-	CHECK(world.List.Rebuilds() == 1);
-
-	// The whole point of the class. Ten frames of a UI nobody touched cost ten
-	// scans and one compile.
-	for (int frame = 0; frame < 10; frame++) {
-		CHECK_FALSE(world.Rebuild());
-	}
-
-	CHECK(world.List.Rebuilds() == 1);
-	CHECK(world.List.Requests() == 11);
 }
 
 TEST_CASE(
@@ -641,6 +662,70 @@ TEST_CASE("screen interfaces are compiled from the selected viewer root", "[gui]
 	CHECK(world.List.Commands().Elements == 0);
 }
 
+TEST_CASE("a plugin overlay screen draws over the edit view and nowhere else", "[gui][compile]") {
+	World world("gui_compile.plugin-overlay");
+	const engine::ecs::ClassId instance = engine::ecs::Classes::Find(engine::core::Name("Instance"));
+	const Entity plugins = world.Data.CreateInstance(instance, std::string(PLUGIN_GUI_SERVICE));
+	const Entity plugin = world.Data.CreateInstance(instance, "Plugin");
+	REQUIRE(world.Data.SetParent(plugin, plugins));
+	const Entity overlay = world.Make("ScreenGui", plugin);
+	world.Make("Frame", overlay);
+
+	// A screen inside a dock widget belongs to the widget, not the viewport.
+	const Entity widget = world.Make("DockWidgetPluginGui", plugins);
+	const Entity docked = world.Make("ScreenGui", widget);
+	world.Make("Frame", docked);
+
+	world.Request.ScreenGuis = ScreenGuiSource::StarterGui;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 1);
+
+	world.Request.ScreenGuis = ScreenGuiSource::PlayerGui;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 0);
+}
+
+TEST_CASE("a view that leaves plugin overlays out keeps another view's layout of them", "[gui][compile]") {
+	World world("gui_compile.plugin-overlay-views");
+	const engine::ecs::ClassId instance = engine::ecs::Classes::Find(engine::core::Name("Instance"));
+	const Entity plugins = world.Data.CreateInstance(instance, std::string(PLUGIN_GUI_SERVICE));
+	const Entity overlay = world.Make("ScreenGui", plugins);
+	const Entity half = world.Make("Frame", overlay);
+	Element element;
+	element.Size = UDim2{0.5f, 0.0f, 0.5f, 0.0f};
+	world.Data.Set(half, element);
+	world.Make("Frame", world.Make("ScreenGui"));
+	CHECK(IsPluginOverlay(world.Data, overlay));
+
+	// Two views of one store: the second is twice the size and leaves the
+	// overlay out, so it draws only the authored screen.
+	Compiled other;
+	CompileRequest wide = world.Request;
+	wide.Display.Width = 1600.0f;
+	wide.Display.Height = 1200.0f;
+	wide.PluginOverlays = false;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 2);
+	REQUIRE(other.Rebuild(world.Data, wide));
+	CHECK(other.Commands().Elements == 1);
+
+	// The overlay keeps the first view's rectangle and stays rendered, so the
+	// first view compiling again without a layout still draws it.
+	const Resolved *resolved = world.Data.Get<Resolved>(half);
+	REQUIRE(resolved != nullptr);
+	CHECK(resolved->Rendered);
+	CHECK(resolved->AbsoluteSize.X == Approx(400.0f));
+
+	// Moving the overlay to the wide view lays it out there.
+	world.Request.PluginOverlays = false;
+	wide.PluginOverlays = true;
+	REQUIRE(world.Rebuild());
+	CHECK(world.List.Commands().Elements == 1);
+	REQUIRE(other.Rebuild(world.Data, wide));
+	CHECK(other.Commands().Elements == 2);
+	CHECK(world.Data.Get<Resolved>(half)->AbsoluteSize.X == Approx(800.0f));
+}
+
 TEST_CASE(
 	"PlayerGui source trees stay untouched while only their copy draws and routes", "[gui][compile][input]"
 ) {
@@ -726,176 +811,182 @@ TEST_CASE(
 	}));
 }
 
-TEST_CASE("every declared property moves the signature", "[gui][compile]") {
-	// **This is the check that makes `Compile.hpp`'s table a contract.** A
-	// field added to a component and not to the fold is a UI one edit stale,
-	// and the symptom - a panel that updates on the *next* unrelated change -
-	// is close to undebuggable from the outside.
-	//
-	// Every concrete class, every property it declares, one at a time.
-	static constexpr std::string_view SUBJECTS[] = {
-		"Frame",
-		"CanvasGroup",
-		"ScrollingFrame",
-		"TextButton",
-		"ImageButton",
-		"TextLabel",
-		"ImageLabel",
-		"TextBox",
-		"ViewportFrame",
-		"UIListLayout",
-		"UIGridLayout",
-		"UIAspectRatioConstraint",
-		"UISizeConstraint",
-		"UITextSizeConstraint",
-		"UIPadding",
-		"UICorner",
-		"UIStroke",
-		"UIScale",
-		"UIFlexItem",
-	};
+TEST_CASE("every input that changes the picture moves the signature", "[gui][compile]") {
+	SECTION("every declared property moves the signature") {
+		// **This is the check that makes `Compile.hpp`'s table a contract.** A
+		// field added to a component and not to the fold is a UI one edit stale,
+		// and the symptom - a panel that updates on the *next* unrelated change -
+		// is close to undebuggable from the outside.
+		//
+		// Every concrete class, every property it declares, one at a time.
+		static constexpr std::string_view SUBJECTS[] = {
+			"Frame",
+			"CanvasGroup",
+			"ScrollingFrame",
+			"TextButton",
+			"ImageButton",
+			"TextLabel",
+			"ImageLabel",
+			"TextBox",
+			"ViewportFrame",
+			"UIListLayout",
+			"UIGridLayout",
+			"UIAspectRatioConstraint",
+			"UISizeConstraint",
+			"UITextSizeConstraint",
+			"UIPadding",
+			"UICorner",
+			"UIStroke",
+			"UIScale",
+			"UIFlexItem",
+		};
 
-	size_t checked = 0;
+		size_t checked = 0;
 
-	for (const std::string_view klass : SUBJECTS) {
-		World world("gui_compile.fields");
+		for (const std::string_view klass : SUBJECTS) {
+			World world("gui_compile.fields");
+			const Entity screen = world.Make("ScreenGui");
+			const Entity host = world.Make("Frame", screen);
+			const Entity subject = world.Make(klass, host);
+
+			REQUIRE(world.Rebuild());
+
+			for (const PropertyDescriptor &property : Classes::Describe(GuiClass(klass)).Properties) {
+				// `Name` is `ecs`'s and reaches the compile only through
+				// `SortOrder::Name`, which is folded separately; `Parent` is the
+				// tree. Both are covered by their own cases below. `Replicates`
+				// and `ReplicateDescendants` decide what a server sends and draw
+				// nothing. `PhysicsEnabled` makes a ViewportFrame a physics root
+				// and draws nothing by itself.
+				if (property.Name == Name("Name") || property.Name == Name("Parent") ||
+					property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants") ||
+					property.Name == Name("PhysicsEnabled")) {
+					continue;
+				}
+
+				const uint64_t before = world.List.Signature();
+				if (!Perturb(world.Data, subject, property)) {
+					continue;
+				}
+
+				INFO(klass << "." << property.Name.Text());
+				world.Rebuild();
+				CHECK(world.List.Signature() != before);
+				checked++;
+			}
+		}
+
+		// A guard on the guard: if the walk above ever found nothing to perturb,
+		// every assertion in it would pass vacuously.
+		CHECK(checked > 100);
+	}
+
+	SECTION("the collector's own properties move the signature") {
+		World world("gui_compile.collector");
 		const Entity screen = world.Make("ScreenGui");
-		const Entity host = world.Make("Frame", screen);
-		const Entity subject = world.Make(klass, host);
+		world.Make("Frame", screen);
 
 		REQUIRE(world.Rebuild());
 
-		for (const PropertyDescriptor &property : Classes::Describe(GuiClass(klass)).Properties) {
-			// `Name` is `ecs`'s and reaches the compile only through
-			// `SortOrder::Name`, which is folded separately; `Parent` is the
-			// tree. Both are covered by their own cases below. `Replicates`
-			// decides what a server sends and draws nothing.
+		for (const PropertyDescriptor &property : Classes::Describe(GuiClass("ScreenGui")).Properties) {
+			// `Replicates` and `ReplicateDescendants` decide what a server sends
+			// and draw nothing.
 			if (property.Name == Name("Name") || property.Name == Name("Parent") ||
-				property.Name == Name("Replicates")) {
+				property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants")) {
 				continue;
 			}
 
 			const uint64_t before = world.List.Signature();
-			if (!Perturb(world.Data, subject, property)) {
+			if (!Perturb(world.Data, screen, property)) {
 				continue;
 			}
 
-			INFO(klass << "." << property.Name.Text());
+			INFO("ScreenGui." << property.Name.Text());
 			world.Rebuild();
 			CHECK(world.List.Signature() != before);
-			checked++;
 		}
 	}
 
-	// A guard on the guard: if the walk above ever found nothing to perturb,
-	// every assertion in it would pass vacuously.
-	CHECK(checked > 100);
-}
+	SECTION("the tree, the name and the screen all move the signature") {
+		World world("gui_compile.tree");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity first = world.Make("Frame", screen);
+		const Entity second = world.Make("Frame", screen);
 
-TEST_CASE("the collector's own properties move the signature", "[gui][compile]") {
-	World world("gui_compile.collector");
-	const Entity screen = world.Make("ScreenGui");
-	world.Make("Frame", screen);
+		REQUIRE(world.Rebuild());
 
-	REQUIRE(world.Rebuild());
+		// Reparenting. `ecs::Hierarchy` is not an observed component, so
+		// `Store::ChangeVersion` does not move for this - which is the entire
+		// reason a signature exists rather than a version compare.
+		uint64_t before = world.List.Signature();
+		world.Data.SetParent(second, first);
+		world.Rebuild();
+		CHECK(world.List.Signature() != before);
 
-	for (const PropertyDescriptor &property : Classes::Describe(GuiClass("ScreenGui")).Properties) {
-		// `Replicates` decides what a server sends and draws nothing.
-		if (property.Name == Name("Name") || property.Name == Name("Parent") ||
-			property.Name == Name("Replicates")) {
-			continue;
-		}
+		// Renaming, which only `SortOrder::Name` reads and which is folded from its
+		// own pass restricted to rows that have an `Element`.
+		before = world.List.Signature();
+		world.Data.SetInstanceName(first, "renamed");
+		world.Rebuild();
+		CHECK(world.List.Signature() != before);
 
-		const uint64_t before = world.List.Signature();
-		if (!Perturb(world.Data, screen, property)) {
-			continue;
-		}
+		// Resizing the screen, which every `UDim2` resolves against.
+		before = world.List.Signature();
+		world.Request.Display.Width = 1024.0f;
+		world.Rebuild();
+		CHECK(world.List.Signature() != before);
 
-		INFO("ScreenGui." << property.Name.Text());
+		// A display profile is an input to canonical layout. Even a field that does
+		// not currently move this desktop-shaped canvas must rebuild now, so a
+		// mobile host can change profile fields without retaining a stale list.
+		before = world.List.Signature();
+		world.Request.Display.SafeArea.Bottom = 48.0f;
+		world.Rebuild();
+		CHECK(world.List.Signature() != before);
+
+		before = world.List.Signature();
+		world.Request.Display.InterfaceScale = 1.25f;
+		world.Rebuild();
+		CHECK(world.List.Signature() != before);
+
+		// Destroying one.
+		before = world.List.Signature();
+		world.Data.DestroyInstance(second);
 		world.Rebuild();
 		CHECK(world.List.Signature() != before);
 	}
-}
 
-TEST_CASE("the tree, the name and the screen all move the signature", "[gui][compile]") {
-	World world("gui_compile.tree");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity first = world.Make("Frame", screen);
-	const Entity second = world.Make("Frame", screen);
+	SECTION("the hovered element is an input to the compile") {
+		World world("gui_compile.hover");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity button = world.Make("TextButton", screen);
 
-	REQUIRE(world.Rebuild());
+		// **The default fill, deliberately.** `Background::Color` is white, so a
+		// button created in the explorer is white - and a shift that only ever
+		// lightened clamped straight back to white and did nothing under the
+		// pointer, which is every button anybody makes. This case used to be run
+		// against a mid-grey, which is exactly the fill that hid it.
+		REQUIRE(world.Rebuild());
+		const Color3 plain = world.List.Commands().Commands.front().Tint;
+		REQUIRE(plain.R == Approx(1.0f));
 
-	// Reparenting. `ecs::Hierarchy` is not an observed component, so
-	// `Store::ChangeVersion` does not move for this - which is the entire
-	// reason a signature exists rather than a version compare.
-	uint64_t before = world.List.Signature();
-	world.Data.SetParent(second, first);
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
+		world.Request.Hovered = button;
+		CHECK(world.Rebuild());
 
-	// Renaming, which only `SortOrder::Name` reads and which is folded from its
-	// own pass restricted to rows that have an `Element`.
-	before = world.List.Signature();
-	world.Data.SetInstanceName(first, "renamed");
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
+		// **Shifted in the command and not in the component.** A hover written
+		// back into `BackgroundColor3` would make the property read differently
+		// depending on where the mouse is.
+		const Color3 lit = world.List.Commands().Commands.front().Tint;
+		CHECK(lit.R < plain.R);
+		CHECK(world.Data.Get<Background>(button)->Color.R == Approx(plain.R));
 
-	// Resizing the screen, which every `UDim2` resolves against.
-	before = world.List.Signature();
-	world.Request.Display.Width = 1024.0f;
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
-
-	// A display profile is an input to canonical layout. Even a field that does
-	// not currently move this desktop-shaped canvas must rebuild now, so a
-	// mobile host can change profile fields without retaining a stale list.
-	before = world.List.Signature();
-	world.Request.Display.SafeArea.Bottom = 48.0f;
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
-
-	before = world.List.Signature();
-	world.Request.Display.InterfaceScale = 1.25f;
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
-
-	// Destroying one.
-	before = world.List.Signature();
-	world.Data.DestroyInstance(second);
-	world.Rebuild();
-	CHECK(world.List.Signature() != before);
-}
-
-TEST_CASE("the hovered element is an input to the compile", "[gui][compile]") {
-	World world("gui_compile.hover");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity button = world.Make("TextButton", screen);
-
-	// **The default fill, deliberately.** `Background::Color` is white, so a
-	// button created in the explorer is white - and a shift that only ever
-	// lightened clamped straight back to white and did nothing under the
-	// pointer, which is every button anybody makes. This case used to be run
-	// against a mid-grey, which is exactly the fill that hid it.
-	REQUIRE(world.Rebuild());
-	const Color3 plain = world.List.Commands().Commands.front().Tint;
-	REQUIRE(plain.R == Approx(1.0f));
-
-	world.Request.Hovered = button;
-	CHECK(world.Rebuild());
-
-	// **Shifted in the command and not in the component.** A hover written
-	// back into `BackgroundColor3` would make the property read differently
-	// depending on where the mouse is.
-	const Color3 lit = world.List.Commands().Commands.front().Tint;
-	CHECK(lit.R < plain.R);
-	CHECK(world.Data.Get<Background>(button)->Color.R == Approx(plain.R));
-
-	// And a press goes further the same way, so holding a button reads as more
-	// of what hovering it started rather than as a reversal.
-	world.Request.Hovered = engine::ecs::NULL_ENTITY;
-	world.Request.Pressed = button;
-	CHECK(world.Rebuild());
-	CHECK(world.List.Commands().Commands.front().Tint.R < lit.R);
+		// And a press goes further the same way, so holding a button reads as more
+		// of what hovering it started rather than as a reversal.
+		world.Request.Hovered = engine::ecs::NULL_ENTITY;
+		world.Request.Pressed = button;
+		CHECK(world.Rebuild());
+		CHECK(world.List.Commands().Commands.front().Tint.R < lit.R);
+	}
 }
 
 TEST_CASE("a dark button shifts as far as a light one", "[gui][compile]") {
@@ -924,79 +1015,81 @@ TEST_CASE("a dark button shifts as far as a light one", "[gui][compile]") {
 	CHECK(world.List.Commands().Commands.front().Tint.R > lit.R);
 }
 
-TEST_CASE("paint order is parent first, then siblings by ZIndex", "[gui][compile]") {
-	World world("gui_compile.order");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity back = world.Make("Frame", screen);
-	const Entity front = world.Make("Frame", screen);
-	const Entity child = world.Make("Frame", back);
+TEST_CASE("paint order is parent first, then siblings or the whole collector by ZIndex", "[gui][compile]") {
+	SECTION("paint order is parent first, then siblings by ZIndex") {
+		World world("gui_compile.order");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity back = world.Make("Frame", screen);
+		const Entity front = world.Make("Frame", screen);
+		const Entity child = world.Make("Frame", back);
 
-	Element low;
-	low.ZIndex = 1;
-	world.Data.Set(back, low);
+		Element low;
+		low.ZIndex = 1;
+		world.Data.Set(back, low);
 
-	Element high;
-	high.ZIndex = 10;
-	world.Data.Set(front, high);
+		Element high;
+		high.ZIndex = 10;
+		world.Data.Set(front, high);
 
-	Element beneath;
+		Element beneath;
 
-	// **Deliberately lower than its own parent's sibling.** Under
-	// `ZIndexBehavior::Sibling` a child is drawn over its parent whatever its
-	// number, and `ZIndex` only orders siblings - so this child sits above
-	// `back` and below `front`, and a compile that sorted globally would put it
-	// at the bottom.
-	beneath.ZIndex = -50;
-	world.Data.Set(child, beneath);
+		// **Deliberately lower than its own parent's sibling.** Under
+		// `ZIndexBehavior::Sibling` a child is drawn over its parent whatever its
+		// number, and `ZIndex` only orders siblings - so this child sits above
+		// `back` and below `front`, and a compile that sorted globally would put it
+		// at the bottom.
+		beneath.ZIndex = -50;
+		world.Data.Set(child, beneath);
 
-	REQUIRE(world.Rebuild());
+		REQUIRE(world.Rebuild());
 
-	const auto position = [&](Entity instance) {
-		const std::vector<DrawCommand> &commands = world.List.Commands().Commands;
-		for (size_t index = 0; index < commands.size(); index++) {
-			if (commands[index].Source == instance) {
-				return index;
+		const auto position = [&](Entity instance) {
+			const std::vector<DrawCommand> &commands = world.List.Commands().Commands;
+			for (size_t index = 0; index < commands.size(); index++) {
+				if (commands[index].Source == instance) {
+					return index;
+				}
 			}
-		}
-		FAIL("no command for the instance");
-		return size_t{0};
-	};
+			FAIL("no command for the instance");
+			return size_t{0};
+		};
 
-	CHECK(position(back) < position(child));
-	CHECK(position(child) < position(front));
-}
+		CHECK(position(back) < position(child));
+		CHECK(position(child) < position(front));
+	}
 
-TEST_CASE("Global ZIndex behaviour re-sorts the whole collector", "[gui][compile]") {
-	World world("gui_compile.global");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity back = world.Make("Frame", screen);
-	const Entity child = world.Make("Frame", back);
-	const Entity front = world.Make("Frame", screen);
+	SECTION("Global ZIndex behaviour re-sorts the whole collector") {
+		World world("gui_compile.global");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity back = world.Make("Frame", screen);
+		const Entity child = world.Make("Frame", back);
+		const Entity front = world.Make("Frame", screen);
 
-	Layer layer;
-	layer.Behavior = ZIndexBehavior::Global;
-	world.Data.Set(screen, layer);
+		Layer layer;
+		layer.Behavior = ZIndexBehavior::Global;
+		world.Data.Set(screen, layer);
 
-	Element low;
-	low.ZIndex = -50;
-	world.Data.Set(child, low);
+		Element low;
+		low.ZIndex = -50;
+		world.Data.Set(child, low);
 
-	Element mid;
-	mid.ZIndex = 1;
-	world.Data.Set(back, mid);
+		Element mid;
+		mid.ZIndex = 1;
+		world.Data.Set(back, mid);
 
-	Element high;
-	high.ZIndex = 10;
-	world.Data.Set(front, high);
+		Element high;
+		high.ZIndex = 10;
+		world.Data.Set(front, high);
 
-	REQUIRE(world.Rebuild());
+		REQUIRE(world.Rebuild());
 
-	const std::vector<DrawCommand> &commands = world.List.Commands().Commands;
-	REQUIRE(commands.size() >= 3);
+		const std::vector<DrawCommand> &commands = world.List.Commands().Commands;
+		REQUIRE(commands.size() >= 3);
 
-	// The legacy rule: depth does not beat the number, so the child goes to the
-	// bottom.
-	CHECK(commands.front().Source == child);
+		// The legacy rule: depth does not beat the number, so the child goes to the
+		// bottom.
+		CHECK(commands.front().Source == child);
+	}
 }
 
 TEST_CASE("a fully transparent button retains its interaction geometry", "[gui][compile]") {
@@ -1053,59 +1146,63 @@ TEST_CASE("an element clipped to nothing emits nothing", "[gui][compile]") {
 	}
 }
 
-TEST_CASE("a text box shows its placeholder when empty", "[gui][compile]") {
-	World world("gui_compile.placeholder");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity box = world.Make("TextBox", screen);
+TEST_CASE("a text box echoes its placeholder when empty and masks a password", "[gui][compile]") {
+	SECTION("a text box shows its placeholder when empty") {
+		World world("gui_compile.placeholder");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity box = world.Make("TextBox", screen);
 
-	Entry entry;
-	entry.PlaceholderText = "type here";
-	world.Data.Set(box, entry);
+		Entry entry;
+		entry.PlaceholderText = "type here";
+		world.Data.Set(box, entry);
 
-	REQUIRE(world.Rebuild());
+		REQUIRE(world.Rebuild());
 
-	bool found = false;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Kind == DrawKind::Text) {
-			CHECK(command.Text == "type here");
-			found = true;
+		bool found = false;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Kind == DrawKind::Text) {
+				CHECK(command.Text == "type here");
+				found = true;
+			}
+		}
+		CHECK(found);
+
+		// One command either way, so a backend drawing "the text" does not have to
+		// know which of the two strings it is.
+		Label label;
+		label.Text = "typed";
+		world.Data.Set(box, label);
+
+		REQUIRE(world.Rebuild());
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Kind == DrawKind::Text) {
+				CHECK(command.Text == "typed");
+			}
 		}
 	}
-	CHECK(found);
 
-	// One command either way, so a backend drawing "the text" does not have to
-	// know which of the two strings it is.
-	Label label;
-	label.Text = "typed";
-	world.Data.Set(box, label);
+	SECTION("a password text box masks its compiled echo") {
+		World world("gui_compile.password");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity box = world.Make("TextBox", screen);
+		Label label;
+		label.Text = "a\xC3\xA9\xF0\x9F\x98\x80";
+		world.Data.Set(box, label);
+		Entry entry;
+		entry.Password = true;
+		world.Data.Set(box, entry);
 
-	REQUIRE(world.Rebuild());
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Kind == DrawKind::Text) {
-			CHECK(command.Text == "typed");
-		}
+		REQUIRE(world.Rebuild());
+		const auto text = std::find_if(
+			world.List.Commands().Commands.begin(),
+			world.List.Commands().Commands.end(),
+			[box](const DrawCommand &command) {
+				return command.Source == box && command.Kind == DrawKind::Text;
+			}
+		);
+		REQUIRE(text != world.List.Commands().Commands.end());
+		CHECK(text->Text == "***");
 	}
-}
-
-TEST_CASE("a password text box masks its compiled echo", "[gui][compile]") {
-	World world("gui_compile.password");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity box = world.Make("TextBox", screen);
-	Label label;
-	label.Text = "a\xC3\xA9\xF0\x9F\x98\x80";
-	world.Data.Set(box, label);
-	Entry entry;
-	entry.Password = true;
-	world.Data.Set(box, entry);
-
-	REQUIRE(world.Rebuild());
-	const auto text = std::find_if(
-		world.List.Commands().Commands.begin(),
-		world.List.Commands().Commands.end(),
-		[box](const DrawCommand &command) { return command.Source == box && command.Kind == DrawKind::Text; }
-	);
-	REQUIRE(text != world.List.Commands().Commands.end());
-	CHECK(text->Text == "***");
 }
 
 TEST_CASE("a binding is the canonical compiled label text", "[gui][compile][binding]") {
@@ -1295,20 +1392,6 @@ TEST_CASE("an authored theme resolves class and local state variants", "[gui][co
 	CHECK(run->Tint == directDefault);
 }
 
-TEST_CASE("Invalidate forces one rebuild and no more", "[gui][compile]") {
-	World world("gui_compile.invalidate");
-	world.Make("ScreenGui");
-
-	REQUIRE(world.Rebuild());
-	REQUIRE_FALSE(world.Rebuild());
-
-	// A backend that lost its device state wants the list resubmitted although
-	// the list is correct.
-	world.List.Invalidate();
-	CHECK(world.Rebuild());
-	CHECK_FALSE(world.Rebuild());
-}
-
 TEST_CASE("too many local styles fail closed instead of applying a prefix", "[gui][compile][style][limits]") {
 	World world("gui_compile.style_limit");
 	const Entity screen = world.Make("ScreenGui");
@@ -1381,80 +1464,85 @@ TEST_CASE("a canvas group isolates opacity around its subtree", "[gui][compile]"
 	CHECK(end.Command == world.List.Commands().Commands.size());
 }
 
-TEST_CASE("a rounded mask brackets its parent paint subtree", "[gui][compile]") {
-	World world("gui_compile.mask");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
-	const Entity child = world.Make("Frame", frame);
-	const Entity mask = world.Make("UIMask", frame);
-
-	Mask state;
-	state.Radius = {0.5f, 0.0f};
-	world.Data.Set(mask, state);
-	REQUIRE(world.Rebuild());
-
-	const auto &operations = world.List.Commands().Operations;
-	REQUIRE(operations.size() == 2);
-	CHECK(operations[0].Kind == DrawOperationKind::BeginMask);
-	CHECK(operations[0].Source == frame);
-	CHECK(operations[0].Command == 0);
-	CHECK(operations[0].CornerRadius == Approx(50.0f));
-	CHECK(operations[1].Kind == DrawOperationKind::EndMask);
-	CHECK(operations[1].Command == world.List.Commands().Commands.size());
-	CHECK(
-		std::any_of(
-			world.List.Commands().Commands.begin(),
-			world.List.Commands().Commands.end(),
-			[&](const DrawCommand &command) { return command.Source == child; }
-		)
-	);
-}
-
-TEST_CASE("an enabled zero-radius mask brackets a rectangular paint subtree", "[gui][compile]") {
-	World world("gui_compile.rectangular_mask");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
-	const Entity child = world.Make("Frame", frame);
-	const Entity mask = world.Make("UIMask", frame);
-	world.Data.Set(mask, Mask{});
-	REQUIRE(world.Rebuild());
-
-	const auto &operations = world.List.Commands().Operations;
-	REQUIRE(operations.size() == 2);
-	CHECK(operations[0].Kind == DrawOperationKind::BeginMask);
-	CHECK(operations[0].Source == frame);
-	CHECK(operations[0].CornerRadius == 0.0f);
-	CHECK(operations[0].Command == 0);
-	CHECK(operations[1].Kind == DrawOperationKind::EndMask);
-	CHECK(operations[1].Command == world.List.Commands().Commands.size());
-	CHECK(
-		std::any_of(
-			world.List.Commands().Commands.begin(),
-			world.List.Commands().Commands.end(),
-			[&](const DrawCommand &command) { return command.Source == child; }
-		)
-	);
-}
-
-TEST_CASE("rounded mask nesting stops at the declared boundary", "[gui][compile]") {
-	World world("gui_compile.mask_depth");
-	Entity parent = world.Make("ScreenGui");
-	for (size_t index = 0; index < 9; index++) {
-		const Entity frame = world.Make("Frame", parent);
+TEST_CASE("rounded masks bracket their paint subtree and stop at the declared boundary", "[gui][compile]") {
+	SECTION("a rounded mask brackets its parent paint subtree") {
+		World world("gui_compile.mask");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity child = world.Make("Frame", frame);
 		const Entity mask = world.Make("UIMask", frame);
+
 		Mask state;
-		state.Radius = {0.0f, 4.0f};
+		state.Radius = {0.5f, 0.0f};
 		world.Data.Set(mask, state);
-		parent = frame;
+		REQUIRE(world.Rebuild());
+
+		const auto &operations = world.List.Commands().Operations;
+		REQUIRE(operations.size() == 2);
+		CHECK(operations[0].Kind == DrawOperationKind::BeginMask);
+		CHECK(operations[0].Source == frame);
+		CHECK(operations[0].Command == 0);
+		CHECK(operations[0].CornerRadius == Approx(50.0f));
+		CHECK(operations[1].Kind == DrawOperationKind::EndMask);
+		CHECK(operations[1].Command == world.List.Commands().Commands.size());
+		CHECK(
+			std::any_of(
+				world.List.Commands().Commands.begin(),
+				world.List.Commands().Commands.end(),
+				[&](const DrawCommand &command) { return command.Source == child; }
+			)
+		);
 	}
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Commands().Operations.size() == 16);
+
+	SECTION("an enabled zero-radius mask brackets a rectangular paint subtree") {
+		World world("gui_compile.rectangular_mask");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity child = world.Make("Frame", frame);
+		const Entity mask = world.Make("UIMask", frame);
+		world.Data.Set(mask, Mask{});
+		REQUIRE(world.Rebuild());
+
+		const auto &operations = world.List.Commands().Operations;
+		REQUIRE(operations.size() == 2);
+		CHECK(operations[0].Kind == DrawOperationKind::BeginMask);
+		CHECK(operations[0].Source == frame);
+		CHECK(operations[0].CornerRadius == 0.0f);
+		CHECK(operations[0].Command == 0);
+		CHECK(operations[1].Kind == DrawOperationKind::EndMask);
+		CHECK(operations[1].Command == world.List.Commands().Commands.size());
+		CHECK(
+			std::any_of(
+				world.List.Commands().Commands.begin(),
+				world.List.Commands().Commands.end(),
+				[&](const DrawCommand &command) { return command.Source == child; }
+			)
+		);
+	}
+
+	SECTION("rounded mask nesting stops at the declared boundary") {
+		World world("gui_compile.mask_depth");
+		Entity parent = world.Make("ScreenGui");
+		for (size_t index = 0; index < 9; index++) {
+			const Entity frame = world.Make("Frame", parent);
+			const Entity mask = world.Make("UIMask", frame);
+			Mask state;
+			state.Radius = {0.0f, 4.0f};
+			world.Data.Set(mask, state);
+			parent = frame;
+		}
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Commands().Operations.size() == 16);
+	}
 }
 
-TEST_CASE("a node link compiles as a coloured segment behind its nodes", "[gui][compile][nodecanvas]") {
+TEST_CASE("a node link compiles as a coloured curve behind its nodes", "[gui][compile][nodecanvas]") {
 	World world("gui_compile.node_canvas");
 	const Entity screen = world.Make("ScreenGui");
 	const Entity canvas = world.Make("NodeCanvas", screen);
+	Element canvasElement = *world.Data.Get<Element>(canvas);
+	canvasElement.Size = {0.0f, 400.0f, 0.0f, 300.0f};
+	world.Data.Set(canvas, canvasElement);
 	const Entity source = world.Make("NodeCanvasNode", canvas);
 	const Entity destination = world.Make("NodeCanvasNode", canvas);
 	const Entity output = world.Make("NodeCanvasPort", source);
@@ -1516,7 +1604,14 @@ TEST_CASE("a node link compiles as a coloured segment behind its nodes", "[gui][
 	CHECK(segment->Kind == DrawKind::Rectangle);
 	CHECK(segment->Tint == linkState.LineColor);
 	CHECK(segment->Bounds.Height() == Approx(4.0f));
-	CHECK(segment->Rotation == Approx(30.4655f));
+	// The curve leaves the output to the right, so its first piece is level.
+	CHECK(std::abs(segment->Rotation) < 15.0f);
+	const auto pieces = std::count_if(
+		world.List.Commands().Commands.begin(),
+		world.List.Commands().Commands.end(),
+		[&](const DrawCommand &command) { return command.Source == link; }
+	);
+	CHECK(pieces > 4);
 
 	const auto sourceFill = std::find_if(
 		world.List.Commands().Commands.begin(),
@@ -1551,102 +1646,104 @@ TEST_CASE("a viewport frame emits its camera image with authored tint", "[gui][c
 	CHECK(found->Transparency == Approx(0.2f));
 }
 
-TEST_CASE("a scrolling frame emits proportional bars over its children", "[gui][compile]") {
-	World world("gui_compile.scrollbars");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("ScrollingFrame", screen);
+TEST_CASE("a scrolling frame emits bars and an automatic canvas grows to its content", "[gui][compile]") {
+	SECTION("a scrolling frame emits proportional bars over its children") {
+		World world("gui_compile.scrollbars");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("ScrollingFrame", screen);
 
-	Element element;
-	element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
-	world.Data.Set(frame, element);
+		Element element;
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+		world.Data.Set(frame, element);
 
-	Scrolling scrolling;
-	scrolling.CanvasSize = UDim2{2.0f, 0.0f, 3.0f, 0.0f};
-	scrolling.CanvasPosition = Vector2{50.0f, 100.0f};
-	scrolling.Direction = ScrollingDirection::XY;
-	scrolling.BarThickness = 10;
-	world.Data.Set(frame, scrolling);
+		Scrolling scrolling;
+		scrolling.CanvasSize = UDim2{2.0f, 0.0f, 3.0f, 0.0f};
+		scrolling.CanvasPosition = Vector2{50.0f, 100.0f};
+		scrolling.Direction = ScrollingDirection::XY;
+		scrolling.BarThickness = 10;
+		world.Data.Set(frame, scrolling);
 
-	REQUIRE(world.Rebuild());
-	std::vector<const DrawCommand *> rectangles;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == frame && command.Kind == DrawKind::Rectangle) {
-			rectangles.push_back(&command);
+		REQUIRE(world.Rebuild());
+		std::vector<const DrawCommand *> rectangles;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == DrawKind::Rectangle) {
+				rectangles.push_back(&command);
+			}
 		}
+
+		REQUIRE(rectangles.size() == 3);
+		const DrawCommand &vertical = *rectangles[1];
+		const DrawCommand &horizontal = *rectangles[2];
+		CHECK(vertical.Bounds.Width() == Approx(10.0f));
+		CHECK(horizontal.Bounds.Height() == Approx(10.0f));
+		CHECK(vertical.CornerRadius == Approx(5.0f));
+		CHECK(horizontal.CornerRadius == Approx(5.0f));
+
+		// **The full height, because neither inset is reserved.** With
+		// `ScrollBarInset::None` - Roblox's default and this one - the two bars
+		// overlap in the corner rather than shortening each other's track, so a
+		// hundred-pixel frame showing a third of a three-hundred-pixel canvas gets a
+		// third of a hundred-pixel track.
+		CHECK(vertical.Bounds.Height() == Approx(100.0f / 3.0f));
+		CHECK(horizontal.Bounds.Width() == Approx(50.0f));
+
+		// And reserving both strips shortens the window, which shortens both the
+		// track and the share of it each thumb takes.
+		scrolling.HorizontalInset = ScrollBarInset::Always;
+		scrolling.VerticalInset = ScrollBarInset::Always;
+		world.Data.Set(frame, scrolling);
+		REQUIRE(world.Rebuild());
+
+		const ScrollState *state = world.Data.Get<ScrollState>(frame);
+		REQUIRE(state != nullptr);
+		CHECK(state->WindowSize.X == Approx(90.0f));
+		CHECK(state->WindowSize.Y == Approx(90.0f));
+		CHECK(state->CanvasSize.X == Approx(180.0f));
+		CHECK(state->VerticalThumb.Height() == Approx(90.0f * 90.0f / 270.0f));
 	}
 
-	REQUIRE(rectangles.size() == 3);
-	const DrawCommand &vertical = *rectangles[1];
-	const DrawCommand &horizontal = *rectangles[2];
-	CHECK(vertical.Bounds.Width() == Approx(10.0f));
-	CHECK(horizontal.Bounds.Height() == Approx(10.0f));
-	CHECK(vertical.CornerRadius == Approx(5.0f));
-	CHECK(horizontal.CornerRadius == Approx(5.0f));
+	SECTION("an automatic canvas grows to what the frame holds") {
+		// The property has been declared and unread since the tree went in; this is
+		// the case that makes it mean something. A list of three fixed rows in a
+		// frame shorter than they are is exactly what it is for.
+		World world("gui_compile.autocanvas");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("ScrollingFrame", screen);
 
-	// **The full height, because neither inset is reserved.** With
-	// `ScrollBarInset::None` - Roblox's default and this one - the two bars
-	// overlap in the corner rather than shortening each other's track, so a
-	// hundred-pixel frame showing a third of a three-hundred-pixel canvas gets a
-	// third of a hundred-pixel track.
-	CHECK(vertical.Bounds.Height() == Approx(100.0f / 3.0f));
-	CHECK(horizontal.Bounds.Width() == Approx(50.0f));
+		Element element;
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+		world.Data.Set(frame, element);
 
-	// And reserving both strips shortens the window, which shortens both the
-	// track and the share of it each thumb takes.
-	scrolling.HorizontalInset = ScrollBarInset::Always;
-	scrolling.VerticalInset = ScrollBarInset::Always;
-	world.Data.Set(frame, scrolling);
-	REQUIRE(world.Rebuild());
+		Scrolling scrolling;
+		scrolling.CanvasSize = UDim2{0.0f, 0.0f, 0.0f, 0.0f};
+		scrolling.AutomaticCanvas = AutomaticSize::Y;
+		world.Data.Set(frame, scrolling);
 
-	const ScrollState *state = world.Data.Get<ScrollState>(frame);
-	REQUIRE(state != nullptr);
-	CHECK(state->WindowSize.X == Approx(90.0f));
-	CHECK(state->WindowSize.Y == Approx(90.0f));
-	CHECK(state->CanvasSize.X == Approx(180.0f));
-	CHECK(state->VerticalThumb.Height() == Approx(90.0f * 90.0f / 270.0f));
-}
+		const Entity layout = world.Make("UIListLayout", frame);
+		world.Data.Set(layout, ListLayout{});
 
-TEST_CASE("an automatic canvas grows to what the frame holds", "[gui][compile]") {
-	// The property has been declared and unread since the tree went in; this is
-	// the case that makes it mean something. A list of three fixed rows in a
-	// frame shorter than they are is exactly what it is for.
-	World world("gui_compile.autocanvas");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("ScrollingFrame", screen);
+		for (int index = 0; index < 3; index++) {
+			const Entity row = world.Make("Frame", frame);
+			Element size;
+			size.Size = UDim2{0.0f, 100.0f, 0.0f, 60.0f};
+			size.LayoutOrder = index;
+			world.Data.Set(row, size);
+		}
 
-	Element element;
-	element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
-	world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
 
-	Scrolling scrolling;
-	scrolling.CanvasSize = UDim2{0.0f, 0.0f, 0.0f, 0.0f};
-	scrolling.AutomaticCanvas = AutomaticSize::Y;
-	world.Data.Set(frame, scrolling);
+		const ScrollState *state = world.Data.Get<ScrollState>(frame);
+		REQUIRE(state != nullptr);
 
-	const Entity layout = world.Make("UIListLayout", frame);
-	world.Data.Set(layout, ListLayout{});
+		// **The content replaces that axis rather than adding to it**, which is
+		// Roblox's rule: three sixty-pixel rows are a hundred and eighty pixels of
+		// canvas whatever `CanvasSize` said.
+		CHECK(state->CanvasSize.Y == Approx(180.0f));
 
-	for (int index = 0; index < 3; index++) {
-		const Entity row = world.Make("Frame", frame);
-		Element size;
-		size.Size = UDim2{0.0f, 100.0f, 0.0f, 60.0f};
-		size.LayoutOrder = index;
-		world.Data.Set(row, size);
+		// The other axis is untouched, so a frame that grows downwards does not
+		// start scrolling sideways.
+		CHECK(state->CanvasSize.X == Approx(0.0f));
 	}
-
-	REQUIRE(world.Rebuild());
-
-	const ScrollState *state = world.Data.Get<ScrollState>(frame);
-	REQUIRE(state != nullptr);
-
-	// **The content replaces that axis rather than adding to it**, which is
-	// Roblox's rule: three sixty-pixel rows are a hundred and eighty pixels of
-	// canvas whatever `CanvasSize` said.
-	CHECK(state->CanvasSize.Y == Approx(180.0f));
-
-	// The other axis is untouched, so a frame that grows downwards does not
-	// start scrolling sideways.
-	CHECK(state->CanvasSize.X == Approx(0.0f));
 }
 
 TEST_CASE("a billboard is hidden from the one viewer it names", "[gui][compile]") {
@@ -1701,206 +1798,210 @@ TEST_CASE("a billboard is hidden from the one viewer it names", "[gui][compile]"
 	CHECK(drawn() > 0);
 }
 
-TEST_CASE("a gradient resolves into the line it ramps along", "[gui][compile]") {
-	// **The compile's whole job for a `UIGradient`**: an angle and a size-
-	// relative offset go in, two points in canvas pixels come out. Doing it here
-	// rather than in a backend is what stops the client and the studio
-	// disagreeing about where a ramp starts.
-	World world("gui_compile.gradient");
+TEST_CASE("gradients resolve to their ramp line, and a stroke takes only its own", "[gui][compile]") {
+	SECTION("a gradient resolves into the line it ramps along") {
+		// **The compile's whole job for a `UIGradient`**: an angle and a size-
+		// relative offset go in, two points in canvas pixels come out. Doing it here
+		// rather than in a backend is what stops the client and the studio
+		// disagreeing about where a ramp starts.
+		World world("gui_compile.gradient");
 
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
 
-	Element element;
-	element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
-	element.Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
-	world.Data.Set(frame, element);
+		Element element;
+		element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+		element.Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+		world.Data.Set(frame, element);
 
-	const Entity ramp = world.Make("UIGradient", frame);
-	world.Data.Set(ramp, Gradient{});
+		const Entity ramp = world.Make("UIGradient", frame);
+		world.Data.Set(ramp, Gradient{});
 
-	REQUIRE(world.Rebuild());
+		REQUIRE(world.Rebuild());
 
-	const DrawCommand *fill = nullptr;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == frame && command.Kind == DrawKind::Rectangle) {
-			fill = &command;
-			break;
+		const DrawCommand *fill = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == DrawKind::Rectangle) {
+				fill = &command;
+				break;
+			}
+		}
+
+		REQUIRE(fill != nullptr);
+		REQUIRE(fill->Gradient >= 0);
+		const DrawGradient &resolved = world.List.Commands().Gradients[std::size_t(fill->Gradient)];
+
+		// Unrotated, so the ramp runs left to right across the element's own width.
+		CHECK(resolved.Origin.X == Approx(100.0f));
+		CHECK(resolved.Origin.Y == Approx(100.0f));
+		CHECK(resolved.Axis.X == Approx(200.0f));
+		CHECK(resolved.Axis.Y == Approx(0.0f).margin(0.001f));
+
+		// **A quarter turn ramps over the full height, not over the width.** The
+		// ends snap to the element's edges *along the rotated axis*, which is what
+		// makes a ninety-degree gradient a top-to-bottom one rather than a diagonal.
+		Gradient turned;
+		turned.Rotation = 90.0f;
+		world.Data.Set(ramp, turned);
+		REQUIRE(world.Rebuild());
+
+		const DrawGradient &vertical = world.List.Commands().Gradients.front();
+		CHECK(vertical.Axis.X == Approx(0.0f).margin(0.001f));
+		CHECK(vertical.Axis.Y == Approx(100.0f));
+		CHECK(vertical.Origin.X == Approx(200.0f));
+		CHECK(vertical.Origin.Y == Approx(50.0f));
+
+		// The offset is in multiples of the element's own size, so one whole width
+		// slides the ramp entirely off the right-hand edge.
+		Gradient slid;
+		slid.Offset = Vector2{1.0f, 0.0f};
+		world.Data.Set(ramp, slid);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Commands().Gradients.front().Origin.X == Approx(300.0f));
+
+		// And a disabled one resolves to nothing at all rather than to a ramp that
+		// happens to be flat - a backend that got the second would still subdivide.
+		Gradient off;
+		off.Enabled = false;
+		world.Data.Set(ramp, off);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.Commands().Gradients.empty());
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			CHECK(command.Gradient == -1);
 		}
 	}
 
-	REQUIRE(fill != nullptr);
-	REQUIRE(fill->Gradient >= 0);
-	const DrawGradient &resolved = world.List.Commands().Gradients[std::size_t(fill->Gradient)];
+	SECTION("a stroke takes its own gradient and never the element's") {
+		// Roblox's arrangement, and the reason it is worth a case: an outline is a
+		// separate thing with a separate colour, so inheriting the fill's ramp would
+		// tint it with one nobody asked for.
+		World world("gui_compile.strokegradient");
 
-	// Unrotated, so the ramp runs left to right across the element's own width.
-	CHECK(resolved.Origin.X == Approx(100.0f));
-	CHECK(resolved.Origin.Y == Approx(100.0f));
-	CHECK(resolved.Axis.X == Approx(200.0f));
-	CHECK(resolved.Axis.Y == Approx(0.0f).margin(0.001f));
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		world.Data.Set(frame, Element{});
 
-	// **A quarter turn ramps over the full height, not over the width.** The
-	// ends snap to the element's edges *along the rotated axis*, which is what
-	// makes a ninety-degree gradient a top-to-bottom one rather than a diagonal.
-	Gradient turned;
-	turned.Rotation = 90.0f;
-	world.Data.Set(ramp, turned);
-	REQUIRE(world.Rebuild());
+		const Entity fillRamp = world.Make("UIGradient", frame);
+		Gradient warm;
+		warm.Color = engine::core::ColorSequence{Color3{1.0f, 0.0f, 0.0f}};
+		world.Data.Set(fillRamp, warm);
 
-	const DrawGradient &vertical = world.List.Commands().Gradients.front();
-	CHECK(vertical.Axis.X == Approx(0.0f).margin(0.001f));
-	CHECK(vertical.Axis.Y == Approx(100.0f));
-	CHECK(vertical.Origin.X == Approx(200.0f));
-	CHECK(vertical.Origin.Y == Approx(50.0f));
+		const Entity stroke = world.Make("UIStroke", frame);
+		world.Data.Set(stroke, Stroke{});
 
-	// The offset is in multiples of the element's own size, so one whole width
-	// slides the ramp entirely off the right-hand edge.
-	Gradient slid;
-	slid.Offset = Vector2{1.0f, 0.0f};
-	world.Data.Set(ramp, slid);
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Commands().Gradients.front().Origin.X == Approx(300.0f));
+		REQUIRE(world.Rebuild());
 
-	// And a disabled one resolves to nothing at all rather than to a ramp that
-	// happens to be flat - a backend that got the second would still subdivide.
-	Gradient off;
-	off.Enabled = false;
-	world.Data.Set(ramp, off);
-	REQUIRE(world.Rebuild());
-	CHECK(world.List.Commands().Gradients.empty());
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		CHECK(command.Gradient == -1);
+		const DrawCommand *outline = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == DrawKind::Outline) {
+				outline = &command;
+			}
+		}
+
+		// The border and the stroke are both outlines; the stroke is the last one
+		// this element emits, which is what `Emit` promises.
+		REQUIRE(outline != nullptr);
+		CHECK(outline->Gradient == -1);
+
+		const Entity strokeRamp = world.Make("UIGradient", stroke);
+		Gradient cool;
+		cool.Color = engine::core::ColorSequence{Color3{0.0f, 0.0f, 1.0f}};
+		world.Data.Set(strokeRamp, cool);
+
+		REQUIRE(world.Rebuild());
+
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == DrawKind::Outline) {
+				outline = &command;
+			}
+		}
+
+		REQUIRE(outline->Gradient >= 0);
+		const DrawGradient &ramp = world.List.Commands().Gradients[std::size_t(outline->Gradient)];
+		CHECK(ramp.Color.Evaluate(0.5f).B == Approx(1.0f));
 	}
 }
 
-TEST_CASE("a stroke takes its own gradient and never the element's", "[gui][compile]") {
-	// Roblox's arrangement, and the reason it is worth a case: an outline is a
-	// separate thing with a separate colour, so inheriting the fill's ramp would
-	// tint it with one nobody asked for.
-	World world("gui_compile.strokegradient");
+TEST_CASE("rich text reaches the list as spans, and the visible limit cuts both", "[gui][compile]") {
+	SECTION("a rich text label reaches the list as spans over one string") {
+		// **One command and not several**, which is the arrangement the whole
+		// feature turns on: only a backend can measure a glyph, so a marked-up run
+		// has to arrive as one string it lays out in one pass.
+		World world("gui_compile.richtext");
 
-	const Entity screen = world.Make("ScreenGui");
-	const Entity frame = world.Make("Frame", screen);
-	world.Data.Set(frame, Element{});
+		const Entity screen = world.Make("ScreenGui");
+		const Entity label = world.Make("TextLabel", screen);
+		world.Data.Set(label, Element{});
 
-	const Entity fillRamp = world.Make("UIGradient", frame);
-	Gradient warm;
-	warm.Color = engine::core::ColorSequence{Color3{1.0f, 0.0f, 0.0f}};
-	world.Data.Set(fillRamp, warm);
+		Label text;
+		text.Text = "a <b>big</b> word";
+		text.Rich = true;
+		world.Data.Set(label, text);
 
-	const Entity stroke = world.Make("UIStroke", frame);
-	world.Data.Set(stroke, Stroke{});
+		REQUIRE(world.Rebuild());
 
-	REQUIRE(world.Rebuild());
+		const DrawCommand *run = nullptr;
+		size_t runs = 0;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) {
+				run = &command;
+				runs++;
+			}
+		}
 
-	const DrawCommand *outline = nullptr;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == frame && command.Kind == DrawKind::Outline) {
-			outline = &command;
+		REQUIRE(run != nullptr);
+		CHECK(runs == 1);
+		CHECK(run->Text == "a big word");
+		REQUIRE(run->Spans.size() == 1);
+		CHECK(run->Spans[0].Font == FontFace::Bold);
+
+		// Without the property the markup is text, which is what an author who
+		// wrote a less-than sign into a plain label meant.
+		text.Rich = false;
+		world.Data.Set(label, text);
+		REQUIRE(world.Rebuild());
+
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) {
+				CHECK(command.Text == "a <b>big</b> word");
+				CHECK(command.Spans.empty());
+			}
 		}
 	}
 
-	// The border and the stroke are both outlines; the stroke is the last one
-	// this element emits, which is what `Emit` promises.
-	REQUIRE(outline != nullptr);
-	CHECK(outline->Gradient == -1);
+	SECTION("the visible limit cuts the text and the spans together") {
+		// Roblox applies `MaxVisibleGraphemes` to what a reader sees, so a
+		// typewriter effect on a marked-up string reveals letters and not tags - and
+		// a span left pointing past the cut would be a range a backend indexes with.
+		World world("gui_compile.maxvisible");
 
-	const Entity strokeRamp = world.Make("UIGradient", stroke);
-	Gradient cool;
-	cool.Color = engine::core::ColorSequence{Color3{0.0f, 0.0f, 1.0f}};
-	world.Data.Set(strokeRamp, cool);
+		const Entity screen = world.Make("ScreenGui");
+		const Entity label = world.Make("TextLabel", screen);
+		world.Data.Set(label, Element{});
 
-	REQUIRE(world.Rebuild());
+		Label text;
+		text.Text = "<b>abcdef</b>";
+		text.Rich = true;
+		text.MaxVisible = 3;
+		world.Data.Set(label, text);
 
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == frame && command.Kind == DrawKind::Outline) {
-			outline = &command;
+		REQUIRE(world.Rebuild());
+
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source != label || command.Kind != DrawKind::Text) {
+				continue;
+			}
+			CHECK(command.Text == "abc");
+			REQUIRE(command.Spans.size() == 1);
+			CHECK(command.Spans[0].End == 3);
 		}
+
+		// And the measurement follows, so `TextScaled` fits what is shown rather
+		// than what was typed.
+		const Resolved *resolved = world.Data.Get<Resolved>(label);
+		REQUIRE(resolved != nullptr);
+		CHECK(resolved->TextBounds.X == Approx(3.0f * AVERAGE_ADVANCE * float(resolved->TextSize)));
 	}
-
-	REQUIRE(outline->Gradient >= 0);
-	const DrawGradient &ramp = world.List.Commands().Gradients[std::size_t(outline->Gradient)];
-	CHECK(ramp.Color.Evaluate(0.5f).B == Approx(1.0f));
-}
-
-TEST_CASE("a rich text label reaches the list as spans over one string", "[gui][compile]") {
-	// **One command and not several**, which is the arrangement the whole
-	// feature turns on: only a backend can measure a glyph, so a marked-up run
-	// has to arrive as one string it lays out in one pass.
-	World world("gui_compile.richtext");
-
-	const Entity screen = world.Make("ScreenGui");
-	const Entity label = world.Make("TextLabel", screen);
-	world.Data.Set(label, Element{});
-
-	Label text;
-	text.Text = "a <b>big</b> word";
-	text.Rich = true;
-	world.Data.Set(label, text);
-
-	REQUIRE(world.Rebuild());
-
-	const DrawCommand *run = nullptr;
-	size_t runs = 0;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == label && command.Kind == DrawKind::Text) {
-			run = &command;
-			runs++;
-		}
-	}
-
-	REQUIRE(run != nullptr);
-	CHECK(runs == 1);
-	CHECK(run->Text == "a big word");
-	REQUIRE(run->Spans.size() == 1);
-	CHECK(run->Spans[0].Font == FontFace::Bold);
-
-	// Without the property the markup is text, which is what an author who
-	// wrote a less-than sign into a plain label meant.
-	text.Rich = false;
-	world.Data.Set(label, text);
-	REQUIRE(world.Rebuild());
-
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == label && command.Kind == DrawKind::Text) {
-			CHECK(command.Text == "a <b>big</b> word");
-			CHECK(command.Spans.empty());
-		}
-	}
-}
-
-TEST_CASE("the visible limit cuts the text and the spans together", "[gui][compile]") {
-	// Roblox applies `MaxVisibleGraphemes` to what a reader sees, so a
-	// typewriter effect on a marked-up string reveals letters and not tags - and
-	// a span left pointing past the cut would be a range a backend indexes with.
-	World world("gui_compile.maxvisible");
-
-	const Entity screen = world.Make("ScreenGui");
-	const Entity label = world.Make("TextLabel", screen);
-	world.Data.Set(label, Element{});
-
-	Label text;
-	text.Text = "<b>abcdef</b>";
-	text.Rich = true;
-	text.MaxVisible = 3;
-	world.Data.Set(label, text);
-
-	REQUIRE(world.Rebuild());
-
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source != label || command.Kind != DrawKind::Text) {
-			continue;
-		}
-		CHECK(command.Text == "abc");
-		REQUIRE(command.Spans.size() == 1);
-		CHECK(command.Spans[0].End == 3);
-	}
-
-	// And the measurement follows, so `TextScaled` fits what is shown rather
-	// than what was typed.
-	const Resolved *resolved = world.Data.Get<Resolved>(label);
-	REQUIRE(resolved != nullptr);
-	CHECK(resolved->TextBounds.X == Approx(3.0f * AVERAGE_ADVANCE * float(resolved->TextSize)));
 }
 
 TEST_CASE("a scaled stroke resolves to pixels before it reaches a backend", "[gui][compile]") {
@@ -2083,86 +2184,88 @@ TEST_CASE(
 	CHECK(world.Data.Get<Background>(row)->Color != shade.Color3);
 }
 
-TEST_CASE("measured virtual records cull by their published extents", "[gui][compile][virtual]") {
-	World world("gui_compile.virtual_measured");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity list = world.Make("ScrollingFrame", screen);
-	Element listElement;
-	listElement.Size = UDim2{0.0f, 200.0f, 0.0f, 30.0f};
-	world.Data.Set(list, listElement);
-	Scrolling scrolling;
-	scrolling.CanvasPosition.Y = 50.0f;
-	world.Data.Set(list, scrolling);
-	const Entity collection = world.Make("UIVirtualCollection", list);
-	const Entity row = world.Make("TextLabel", collection);
-	Element rowElement;
-	rowElement.Size = UDim2{0.0f, 200.0f, 0.0f, 20.0f};
-	world.Data.Set(row, rowElement);
+TEST_CASE("virtual collections cull by extent and compile grid facets row-major", "[gui][compile][virtual]") {
+	SECTION("measured virtual records cull by their published extents") {
+		World world("gui_compile.virtual_measured");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity list = world.Make("ScrollingFrame", screen);
+		Element listElement;
+		listElement.Size = UDim2{0.0f, 200.0f, 0.0f, 30.0f};
+		world.Data.Set(list, listElement);
+		Scrolling scrolling;
+		scrolling.CanvasPosition.Y = 50.0f;
+		world.Data.Set(list, scrolling);
+		const Entity collection = world.Make("UIVirtualCollection", list);
+		const Entity row = world.Make("TextLabel", collection);
+		Element rowElement;
+		rowElement.Size = UDim2{0.0f, 200.0f, 0.0f, 20.0f};
+		world.Data.Set(row, rowElement);
 
-	VirtualCollection source;
-	source.ItemCount = 3;
-	source.FixedExtent = 20.0f;
-	source.ExtentPolicy = VirtualExtentPolicy::Measured;
-	source.Overscan = 0;
-	source.Revision = 1;
-	for (int index = 0; index < 3; index++) {
-		VirtualRecord record;
-		record.Key = std::to_string(index);
-		record.MeasuredExtent = index == 1 ? 80.0f : 20.0f;
-		source.Page.Records.push_back(record);
+		VirtualCollection source;
+		source.ItemCount = 3;
+		source.FixedExtent = 20.0f;
+		source.ExtentPolicy = VirtualExtentPolicy::Measured;
+		source.Overscan = 0;
+		source.Revision = 1;
+		for (int index = 0; index < 3; index++) {
+			VirtualRecord record;
+			record.Key = std::to_string(index);
+			record.MeasuredExtent = index == 1 ? 80.0f : 20.0f;
+			source.Page.Records.push_back(record);
+		}
+		world.Data.Set(collection, source);
+		REQUIRE(world.Rebuild());
+		bool middle = false;
+		bool last = false;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source != row || command.Kind != DrawKind::Rectangle) continue;
+			middle |= command.Key == "1";
+			if (command.Key == "1") CHECK(command.Bounds.Height() == Catch::Approx(80.0f));
+			last |= command.Key == "2";
+		}
+		CHECK(middle);
+		CHECK_FALSE(last);
+
+		// A corrected earlier extent keeps the keyed row at the same screen Y.
+		source.Page.Records.front().MeasuredExtent = 30.0f;
+		source.Revision++;
+		world.Data.Set(collection, source);
+		REQUIRE(world.Rebuild());
+		CHECK(world.Data.Get<Scrolling>(list)->CanvasPosition.Y == Catch::Approx(60.0f));
 	}
-	world.Data.Set(collection, source);
-	REQUIRE(world.Rebuild());
-	bool middle = false;
-	bool last = false;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source != row || command.Kind != DrawKind::Rectangle) continue;
-		middle |= command.Key == "1";
-		if (command.Key == "1") CHECK(command.Bounds.Height() == Catch::Approx(80.0f));
-		last |= command.Key == "2";
+
+	SECTION("virtual grids compile visible row-major template facets") {
+		World world("gui_compile.virtual_grid");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity list = world.Make("ScrollingFrame", screen);
+		Element listElement;
+		listElement.Size = UDim2{0.0f, 100.0f, 0.0f, 30.0f};
+		world.Data.Set(list, listElement);
+		const Entity collection = world.Make("UIVirtualCollection", list);
+		const Entity row = world.Make("Frame", collection);
+		Element rowElement;
+		rowElement.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+		world.Data.Set(row, rowElement);
+
+		VirtualCollection grid;
+		grid.ItemCount = 6;
+		grid.LayoutPolicy = VirtualLayoutPolicy::Grid;
+		grid.GridColumns = 3;
+		grid.GridCellStride = {40.0f, 20.0f};
+		grid.Overscan = 0;
+		for (uint32_t index = 0; index < grid.ItemCount; index++) {
+			grid.Page.Records.push_back(VirtualRecord{.Key = std::to_string(index), .Fields = {}});
+		}
+		world.Data.Set(collection, grid);
+		REQUIRE(world.Rebuild());
+
+		std::vector<const DrawCommand *> facets;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == row && command.Kind == DrawKind::Rectangle) facets.push_back(&command);
+		}
+		REQUIRE(facets.size() == 6);
+		CHECK(facets[0]->Bounds.Min == Vector2{0.0f, 0.0f});
+		CHECK(facets[2]->Bounds.Min == Vector2{80.0f, 0.0f});
+		CHECK(facets[3]->Bounds.Min == Vector2{0.0f, 20.0f});
 	}
-	CHECK(middle);
-	CHECK_FALSE(last);
-
-	// A corrected earlier extent keeps the keyed row at the same screen Y.
-	source.Page.Records.front().MeasuredExtent = 30.0f;
-	source.Revision++;
-	world.Data.Set(collection, source);
-	REQUIRE(world.Rebuild());
-	CHECK(world.Data.Get<Scrolling>(list)->CanvasPosition.Y == Catch::Approx(60.0f));
-}
-
-TEST_CASE("virtual grids compile visible row-major template facets", "[gui][compile][virtual]") {
-	World world("gui_compile.virtual_grid");
-	const Entity screen = world.Make("ScreenGui");
-	const Entity list = world.Make("ScrollingFrame", screen);
-	Element listElement;
-	listElement.Size = UDim2{0.0f, 100.0f, 0.0f, 30.0f};
-	world.Data.Set(list, listElement);
-	const Entity collection = world.Make("UIVirtualCollection", list);
-	const Entity row = world.Make("Frame", collection);
-	Element rowElement;
-	rowElement.Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
-	world.Data.Set(row, rowElement);
-
-	VirtualCollection grid;
-	grid.ItemCount = 6;
-	grid.LayoutPolicy = VirtualLayoutPolicy::Grid;
-	grid.GridColumns = 3;
-	grid.GridCellStride = {40.0f, 20.0f};
-	grid.Overscan = 0;
-	for (uint32_t index = 0; index < grid.ItemCount; index++) {
-		grid.Page.Records.push_back(VirtualRecord{.Key = std::to_string(index), .Fields = {}});
-	}
-	world.Data.Set(collection, grid);
-	REQUIRE(world.Rebuild());
-
-	std::vector<const DrawCommand *> facets;
-	for (const DrawCommand &command : world.List.Commands().Commands) {
-		if (command.Source == row && command.Kind == DrawKind::Rectangle) facets.push_back(&command);
-	}
-	REQUIRE(facets.size() == 6);
-	CHECK(facets[0]->Bounds.Min == Vector2{0.0f, 0.0f});
-	CHECK(facets[2]->Bounds.Min == Vector2{80.0f, 0.0f});
-	CHECK(facets[3]->Bounds.Min == Vector2{0.0f, 20.0f});
 }

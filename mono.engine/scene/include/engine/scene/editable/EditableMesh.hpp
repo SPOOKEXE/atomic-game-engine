@@ -134,6 +134,18 @@ namespace engine::scene {
 		}
 	};
 
+	// A fixed box for fitting an `EditableMesh` into its part, used instead of
+	// the box its positions span. Something that moves the mesh's own
+	// vertices every frame (an in-place `SoftBody`) sets it to the rest box,
+	// so the drawn mesh does not shift or rescale as its extent changes.
+	// Local to the machine that writes it: never saved, never replicated.
+	//
+	// @since v0.26
+	struct EditableMeshFit {
+		core::Vector3 Minimum;
+		core::Vector3 Maximum;
+	};
+
 	// One vertex's own attributes, parallel across every array below by
 	// index - vertex `i` is `Positions[i]`, `Normals[i]`, `UVs[i]` and
 	// `Colours[i]`.
@@ -157,9 +169,11 @@ namespace engine::scene {
 		// across the vertices instead of held once for the whole run.
 		std::vector<core::Color3> Colours;
 
-		// Per-vertex alpha, parallel to `Colours` and kept apart from it for
-		// `Visual::Transparency`'s reason: a colour and how much of it shows
-		// are two different questions with two different consumers.
+		// Per-vertex transparency, parallel to `Colours` and kept apart from it
+		// for `Visual::Transparency`'s reason: a colour and how much of it shows
+		// are two different questions with two different consumers. 0 is
+		// opaque, a new vertex's value; 1 is fully transparent, which the
+		// renderer applies as the run's opacity `1 - alpha`.
 		std::vector<float> Alphas;
 
 		// The triangle list. Always a multiple of three; three consecutive

@@ -180,7 +180,8 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// answer to which eye the world is seen through, and the two would fight
 	// every frame.
 	CHECK(LocalToTheClient("scene.ActiveCamera"));
-	CHECK(LocalToTheClient("scene.CameraController"));
+	CHECK(LocalToTheClient("scene.LocalMoveIntent"));
+	CHECK(LocalToTheClient("scene.RenderPose"));
 
 	// **`Camera` itself is a lens and must cross.** A `SurfaceCamera` carries
 	// one, so a mirror with no replicated `Camera` cannot be aimed at all -
@@ -198,11 +199,9 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// mirror, never the aim.
 	CHECK(LocalToTheClient("scene.SurfaceLens"));
 
-	// Which part a portal leads to is a fact about the scene rather than about
-	// the viewer, so it crosses like any other authored thing. A client that had
-	// to work it out for itself could not: there is nothing local to derive it
-	// from.
-	CHECK_FALSE(LocalToTheClient("scene.Portal"));
+	// A wormhole's pairing is a fact about the scene rather than about the
+	// viewer, so it crosses like any other authored thing.
+	CHECK_FALSE(LocalToTheClient("scene.Wormhole"));
 }
 
 TEST_CASE("what a machine works out for itself is not sent", "[replication][defaults]") {
@@ -213,16 +212,28 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.PreviousTransform"));
 	CHECK(LocalToTheClient("scene.Rendered"));
 	CHECK(LocalToTheClient("scene.Transient"));
+	CHECK(LocalToTheClient("scene.OutsideWorld"));
+	CHECK(LocalToTheClient("scene.InsideWorld"));
 
 	// A client's own input and its own identity. Sending the server's copy would
 	// tell every client what some other machine is pressing.
 	CHECK(LocalToTheClient("scene.InputState"));
 	CHECK(LocalToTheClient("scene.ControllerState"));
+	CHECK(LocalToTheClient("scene.TouchState"));
 	CHECK(LocalToTheClient("scene.LocalPlayer"));
+	CHECK(LocalToTheClient("scene.DeviceProfile"));
+	CHECK(LocalToTheClient("scene.HeadsetState"));
 
 	// A viewer's own occlusion fade. Sending it would put one client's
 	// poppercam on every other client's screen.
 	CHECK(LocalToTheClient("scene.LocalTransparency"));
+
+	// A wet surface's strokes, drops and reading are each machine's own; the
+	// strokes ring is larger than a delta message and was refused on change.
+	CHECK(LocalToTheClient("scene.SurfaceWetnessStrokes"));
+	CHECK(LocalToTheClient("scene.SurfaceWetnessDrops"));
+	CHECK(LocalToTheClient("scene.SurfaceWetnessReading"));
+	CHECK_FALSE(LocalToTheClient("scene.SurfaceWetness"));
 
 	// **The interface half of the same rule, and `gui.Canvas` is the row that
 	// was missing from it.** `gui::Layout` writes the canvas rectangle and
@@ -338,7 +349,12 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.ImageGraph"));
 	CHECK(engine::replication::CannotBeSigned("scene.GpuParticleField"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasPortStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasLinkStyle"));
+	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasWidget"));
 	CHECK(engine::replication::CannotBeSigned("gui.VirtualCollection"));
 
 	// And the ordinary case, so this is a rule rather than a list: a component
@@ -370,7 +386,7 @@ TEST_CASE("the viewer's own portal snap is not the authority's", "[replication][
 	CHECK(LocalToTheClient("scene.PortalTransitSeen"));
 
 	// What the crossing itself is stays shared: `scene.PortalTransit` is a fact
-	// about the body, written by `CrossPortals` on the authority, and it is what
+	// about the body, written by the crossing on the authority, and it is what
 	// tells a client a crossing happened at all.
 	CHECK_FALSE(LocalToTheClient("scene.PortalTransit"));
 
@@ -418,8 +434,10 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 							  component.Name == "script.Disabled" || component.Name == "script.Program";
 		const bool attributes = component.Name == "ecs.AttributeTable";
 		const bool worldResource =
-			component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit";
-		CHECK((prefixed || instance || scripted || attributes));
+			component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
+			component.Name == "scene.Gravity" || component.Name == "world.ServerClock" ||
+			component.Name == "scene.CharacterFidelitySettings";
+		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
 }
@@ -495,8 +513,9 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 		// - `ecs.InstanceProjection` maps a viewer-owned copy to its local
 		//   canonical source, so neither peer can use that mapping.
 		//
-		// - `ecs.Replicate` is the authority's own answer to what it sends. A
-		//   client only ever holds what passed it, so the row tells it nothing.
+		// - `ecs.Replicate` and `ecs.WithholdDescendants` are the authority's
+		//   own answer to what it sends. A client only ever holds what passed
+		//   it, so the rows tell it nothing.
 		//
 		// The three after the first were invisible to this loop until v0.19,
 		// because they registered under the compiler's spelling of their type
@@ -509,6 +528,7 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 			"ecs.ClientLocal",
 			"ecs.InstanceProjection",
 			"ecs.Replicate",
+			"ecs.WithholdDescendants",
 		};
 
 		bool excluded = false;
@@ -601,9 +621,13 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.WeatherClock" || component.Name == "scene.WeatherAcceptedDefinition" ||
 			 component.Name == "weather.Events" || component.Name == "weather.RuntimeState" ||
 			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
-			 component.Name == "scene.SurfaceLimit" || component.Name == "gui.Label" ||
-			 component.Name == "gui.Entry" || component.Name == "gui.NodeCanvasNode" ||
-			 component.Name == "gui.NodeCanvasGroup" || component.Name == "script.Program" ||
+			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
+			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
+			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
+			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
+			 component.Name == "gui.NodeCanvasGroup" || component.Name == "gui.NodeCanvasNodeStyle" ||
+			 component.Name == "gui.NodeCanvasPortStyle" || component.Name == "gui.NodeCanvasLinkStyle" ||
+			 component.Name == "gui.NodeCanvasWidget" || component.Name == "script.Program" ||
 			 component.Name == "ecs.AttributeTable")
 		);
 	}

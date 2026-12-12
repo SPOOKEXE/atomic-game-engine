@@ -6,6 +6,7 @@
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherGpuClock.hpp"
+#include "weather/WeatherLook.hpp"
 #include "weather/WeatherResidency.hpp"
 #include "weather/WeatherShadows.hpp"
 #include "weather/WeatherSimulationGpu.hpp"
@@ -95,8 +96,22 @@ namespace engine::render {
 		// and 1 when in use.
 		glm::vec4 DetailOrigin[3]{};
 		glm::vec4 DetailVoxels[3]{};
+		// x: the frame's place in the temporal jitter sequence, zero for none.
+		// Non-zero moves each ray inside its pixel and reseeds its step
+		// offset every frame, so the temporal pass accumulates a filtered
+		// image instead of the same one aliased sample per pixel.
+		glm::uvec4 Frame{};
+		// The drawing cloud's `WeatherLook`. The march reads the field along
+		// the view ray mapped to canonical height by `Vertical`; `Texture` and
+		// `LookKeys.x` (the seed key) shape the sub-cell texture.
+		glm::vec4 Vertical{1.0f, 0.0f, 0.0f, 0.0f};
+		glm::vec4 Texture{1.0f, 1.0f, 0.0f, 0.0f};
+		glm::uvec4 LookKeys{};
 	};
-	static_assert(sizeof(WeatherRayUniforms) == 624);
+	static_assert(sizeof(WeatherRayUniforms) == 688);
+
+	// Writes `look` into the march uniforms, profile included.
+	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look);
 
 	// Raw density baked from a world's field into a 3D texture covering the
 	// cloud band, one voxel per canonical cell. The march reads one filtered
@@ -232,6 +247,14 @@ namespace engine::render {
 		const WeatherGpuUniforms &uniforms,
 		SDL_GPUBuffer *clock = nullptr
 	);
+	// The sampler every weather texture read goes through: the baked density,
+	// its clipmap levels and the cloud shadow map. Linear, because the march's
+	// cubic B-spline is built from hardware trilinear fetches and the shadow
+	// atlas insets its cascades by half a texel for bilinear taps; a nearest
+	// sampler shows the voxels and shadow texels as blocks and stripes. Clamped,
+	// so no read wraps across the box or into the next cascade.
+	[[nodiscard]] SDL_GPUSamplerCreateInfo WeatherSamplerInfo();
+	// `sampler` must be made from `WeatherSamplerInfo`.
 	[[nodiscard]] bool RecordWeatherRays(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *pipeline,
@@ -264,7 +287,8 @@ namespace engine::render {
 		SDL_GPUBuffer *clock = nullptr
 	);
 	// Writes clipmap `level` (`uniforms.DetailOrigin`/`DetailVoxels`) into
-	// `detail` from the coarse bake `baked`.
+	// `detail` from the coarse bake `baked`, read through `sampler`, which
+	// must be made from `WeatherSamplerInfo`.
 	[[nodiscard]] bool RecordWeatherDetail(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUComputePipeline *pipeline,

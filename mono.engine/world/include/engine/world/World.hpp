@@ -322,6 +322,11 @@ namespace engine::world {
 		// @return The number of simulation ticks owed, possibly zero.
 		int Owed(float frameSeconds, int maximumTicks);
 
+		// Frame seconds until `Owed` next reports a tick, at the rate this
+		// world's state gives it. Zero when a tick is owed already; infinity
+		// for a world that does not tick here (suspended, faulted or remote).
+		double SecondsUntilTick() const;
+
 		// Runs the owed simulation ticks.
 		//
 		// Called from a job worker, so it binds the store to the calling thread

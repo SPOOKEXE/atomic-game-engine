@@ -290,12 +290,10 @@ namespace cadence_town_bench {
 					"cadence VM perception parity failed"
 				);
 				if (perception != 0 && observed->Visible) ++counts.RayHits;
-				const auto *decision = Storage.Get<script::NpcBehaviour>(citizen.Model);
-				const auto *pairedDecision = other.Storage.Get<script::NpcBehaviour>(paired.Model);
+				const auto decision = script::NpcMoveDirection(Storage, citizen.Model);
+				const auto pairedDecision = script::NpcMoveDirection(other.Storage, paired.Model);
 				Require(
-					Near(decision->MoveDirection, pairedDecision->MoveDirection) &&
-						Storage.Get<scene::Humanoid>(citizen.Humanoid)->MoveDirection ==
-							decision->MoveDirection,
+					decision && pairedDecision && Near(*decision, *pairedDecision),
 					"cadence VM behaviour did not steer the real Humanoid"
 				);
 				const bool attack = citizen.Fighting && tick >= citizen.BeforeDeadline && observed->Visible &&

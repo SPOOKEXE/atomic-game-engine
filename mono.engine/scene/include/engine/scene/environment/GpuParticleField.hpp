@@ -90,9 +90,17 @@ namespace engine::scene {
 	// On a `GpuParticleField`: the `WeatherCompute` whose precipitation it
 	// draws. The weather supplies where and how fast rain, snow and hail fall;
 	// this field supplies the look (its three styles, in that order), caps the
-	// population at its `RequestedCount`, and `Scale` multiplies the rates.
+	// population at its `RequestedCount`, masks the three groups with `Layers`,
+	// and non-empty `SpawnSamples` replace the generated drops (the wind is
+	// added to their velocity). `Seed`, `HalfExtent` and `VelocityResponse`
+	// apply when they differ from their defaults; at the default the weather
+	// keeps its own seed, its bounds around the camera and no following.
 	// Disabling the field stops that weather's precipitation. Unset, a
 	// weather draws precipitation in its built-in look.
+	//
+	// `Scale` multiplies the liquid, snow and hail rates in millimetres per
+	// hour before they are turned into particles, so it changes both the
+	// population preset and the opacity; negative values act as zero.
 	//
 	// @since v0.26
 	struct GpuParticleSource {

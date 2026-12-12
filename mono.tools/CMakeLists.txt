@@ -81,9 +81,19 @@ endif()
 # links no device, so every preset checks the same rules over the same tree.
 add_subdirectory(sourcecheck)
 
+add_subdirectory(smellscan)
+
 # Functions no program reaches, from the relocations in a build's objects.
 # Unconditional, like `sourcecheck`: it reads files and links no device.
 add_subdirectory(deadcode)
+
+# Which hashed input changed when ccache missed an object it had stored before.
+# Unconditional, like `deadcode`: it reads text files and links no device.
+add_subdirectory(cachemiss)
+
+# Sources compiled more than once, from `ninja -t commands` without building.
+# Unconditional, like `cachemiss`: it reads Ninja's output and links no device.
+add_subdirectory(buildoverlap)
 
 # Asset compiler; shared-tier and device-free.
 add_subdirectory(assetc)

@@ -1,17 +1,15 @@
-// The production camera obstruction and character grounding callers, including their writes.
+// The character ground probe: `physics::MoveCharacter` standing still, which
+// sweeps the capsule down onto whatever is under it.
 #include <engine/core/HeapProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
-#include <engine/physics/Characters.hpp>
+#include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/Tagging.hpp>
-#include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/testing/Bench.hpp>
@@ -29,7 +27,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.bench.characterqueries")
-TEST_DEPENDS("engine.physics.characters")
+TEST_DEPENDS("engine.physics.movecharacter")
 TEST_DEPENDS("engine.physics.query")
 
 namespace {
@@ -59,21 +57,9 @@ namespace {
 		);
 		return number;
 	}
-	enum class Kind { Clear, Wall, Trigger, Tagged, Rolled, Portal, Ground, GroundMiss, GroundTrigger };
+	enum class Kind { Ground, GroundMiss, GroundTrigger };
 	const char *NameOf(Kind kind) {
 		switch (kind) {
-		case Kind::Clear:
-			return "camera_clear";
-		case Kind::Wall:
-			return "camera_wall";
-		case Kind::Trigger:
-			return "camera_trigger_then_wall";
-		case Kind::Tagged:
-			return "camera_tagged_sheet_then_wall";
-		case Kind::Rolled:
-			return "camera_rolled_wall";
-		case Kind::Portal:
-			return "camera_open_portal_clear";
 		case Kind::Ground:
 			return "character_floor";
 		case Kind::GroundMiss:
@@ -83,82 +69,32 @@ namespace {
 		}
 		throw std::runtime_error("unknown character query row");
 	}
-	bool IsGround(Kind kind) {
-		return kind == Kind::Ground || kind == Kind::GroundMiss || kind == Kind::GroundTrigger;
-	}
-	bool Blocked(Kind kind) {
-		return kind == Kind::Wall || kind == Kind::Trigger || kind == Kind::Tagged || kind == Kind::Rolled;
-	}
 	struct Fixture {
 		ecs::Store Store{"bench.character.queries"};
-		ecs::Entity Subject, Eye, Blocker, Ignored, Trigger, Humanoid;
-		core::CFrame Basis;
+		ecs::Entity Subject, Humanoid;
 		size_t Obstacles = 0;
 		Kind Scenario;
 		Fixture(size_t obstacles, Kind kind) : Scenario(kind) {
 			scene::RegisterSceneClasses();
 			scene::InstallServices(Store);
 			physics::PreparePhysicsWorld(Store, 4);
-			if (kind == Kind::Rolled) Basis = core::CFrame::Angles(.23f, .41f, -.17f);
 			scene::PartDesc body;
 			body.Simulated = false;
 			body.Size = {1, 2, 1};
-			if (IsGround(kind)) body.Frame.Position = {0, 1.05f, 0};
+			body.Frame.Position = {0, 1.05f, 0};
 			Subject = scene::MakePart(Store, body);
 			Store.SetParent(Subject, scene::WorkspaceOf(Store));
-			Eye = Store.CreateInstance(scene::CameraClass(), "Eye");
-			Store.Set(Eye, scene::Transform{});
-			Store.Set(Eye, scene::CameraSubject{.Target = Subject});
-			Store.SetResource(scene::ActiveCamera{Eye});
-			scene::CameraController controller;
-			controller.Distance = 10;
-			controller.HeadHeight = 0;
-			controller.Angles = {};
-			controller.Basis = Basis;
-			Store.SetResource(controller);
-			if (Blocked(kind)) Blocker = Wall(5, .2f);
-			if (kind == Kind::Trigger) {
-				Trigger = Wall(2, .2f);
-				auto collider = *Store.Get<scene::Collider>(Trigger);
-				collider.Trigger = true;
-				Store.Set(Trigger, collider);
-			}
-			if (kind == Kind::Tagged) {
-				// A finite thin sheet fits the caller's bounded .01m skip progression.
-				Ignored = Wall(3, .02f);
-				Require(
-					scene::AddTag(Store, Ignored, core::Name("IgnorePoppercam")), "camera ignore tag refused"
-				);
-			}
-			if (kind == Kind::Portal) {
-				const auto near = Wall(5, .2f);
-				const auto far = Box(core::CFrame({100, 0, 0}), {4, 4, .2f});
-				const auto link = [&](ecs::Entity from, ecs::Entity to) {
-					const auto hole =
-						Store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "Hole");
-					Store.Set(hole, scene::SurfaceCamera{});
-					Store.Set(hole, scene::Portal{to});
-					Store.SetParent(hole, from);
-				};
-				link(near, far);
-				link(far, near);
-				Require(scene::OpenPortals(Store) == 2, "camera benchmark portal pair did not open");
-			}
-			if (IsGround(kind)) {
-				Humanoid = Store.CreateInstance(scene::HumanoidClass(), "Steering");
-				auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
-				humanoid.RootPart = Subject;
-				humanoid.Height = 2;
-				humanoid.GroundTolerance = .2f;
-				humanoid.Enabled = true;
-				Store.Set(Humanoid, humanoid);
-				if (kind != Kind::GroundMiss) {
-					const auto floor = Box(core::CFrame({0, -1, 0}), {4, 2, 4});
-					if (kind == Kind::GroundTrigger) {
-						auto collider = *Store.Get<scene::Collider>(floor);
-						collider.Trigger = true;
-						Store.Set(floor, collider);
-					}
+			Humanoid = Store.CreateInstance(scene::HumanoidClass(), "Steering");
+			auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
+			humanoid.RootPart = Subject;
+			humanoid.Enabled = true;
+			Store.Set(Humanoid, humanoid);
+			if (kind != Kind::GroundMiss) {
+				const auto floor = Box(core::CFrame({0, -1, 0}), {4, 2, 4});
+				if (kind == Kind::GroundTrigger) {
+					auto collider = *Store.Get<scene::Collider>(floor);
+					collider.Trigger = true;
+					Store.Set(floor, collider);
 				}
 			}
 			Require(Obstacles <= obstacles, "character query fixture exceeds obstacle budget");
@@ -181,64 +117,24 @@ namespace {
 			++Obstacles;
 			return entity;
 		}
-		ecs::Entity Wall(float z, float depth) {
-			auto pose = Basis;
-			pose.Position = Basis.PointToWorldSpace({0, 0, z});
-			return Box(pose, {4, 4, depth});
-		}
 		void Reset() {
-			if (IsGround(Scenario)) {
-				auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
-				humanoid.Grounded = Scenario != Kind::Ground;
-				Store.Set(Humanoid, humanoid);
-				return;
-			}
-			auto *controller = Store.ResourceMutable<scene::CameraController>();
-			controller->Mode = scene::CameraMode::Scriptable;
-			(void)physics::UpdatePoppercam(Store);
-			Require(
-				controller->OccludedDistance < 0 && scene::LocalTransparencyOf(Store, Subject) == 0,
-				"camera clear transition failed"
-			);
-			if (Blocker)
-				Require(
-					scene::LocalTransparencyOf(Store, Blocker) == 0, "previous camera blocker remained faded"
-				);
-			controller->Mode = scene::CameraMode::Classic;
+			auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
+			humanoid.Grounded = Scenario != Kind::Ground;
+			Store.Set(Humanoid, humanoid);
 		}
 		void Verify() {
-			if (IsGround(Scenario)) {
-				Require(
-					Store.Get<scene::Humanoid>(Humanoid)->Grounded == (Scenario == Kind::Ground),
-					"character analytic grounded state differs"
-				);
-				return;
-			}
-			const auto &controller = *Store.Resource<scene::CameraController>();
-			Require(std::abs(controller.Distance - 10) < .001f, "camera authored arm distance changed");
 			Require(
-				Blocked(Scenario) ? std::abs(controller.OccludedDistance - 4.75f) < .002f
-								  : controller.OccludedDistance < 0,
-				"camera analytic obstruction distance differs"
+				Store.Get<scene::Humanoid>(Humanoid)->Grounded == (Scenario == Kind::Ground),
+				"character analytic grounded state differs"
 			);
-			if (Blocker)
-				Require(
-					std::abs(scene::LocalTransparencyOf(Store, Blocker) - .6f) < .001f,
-					"camera actual blocker did not fade"
-				);
-			Require(scene::LocalTransparencyOf(Store, Subject) == 0, "camera faded its own subject");
-			if (Ignored)
-				Require(scene::LocalTransparencyOf(Store, Ignored) == 0, "camera faded tagged sheet");
-			if (Trigger) Require(scene::LocalTransparencyOf(Store, Trigger) == 0, "camera faded trigger");
 		}
 	};
 	struct Report {
-		Kind Scenario = Kind::Clear;
+		Kind Scenario = Kind::Ground;
 		size_t Obstacles = 0, Colliders = 0, Trials = 0, Warmups = 0;
 		bool Memory = false, Heap = false;
 		std::array<uint64_t, CAPACITY> Samples{};
-		uint64_t CallerCalls = 0, ChangedStates = 0, TestedHumanoids = 0, AllocatedBytes = 0,
-				 AllocatedBlocks = 0;
+		uint64_t CallerCalls = 0, TestedHumanoids = 0, AllocatedBytes = 0, AllocatedBlocks = 0;
 		core::HeapTotals LastHeap;
 		physics::PhysicsMemoryStats LastPhysics;
 	};
@@ -249,10 +145,8 @@ namespace {
 					  << " obstacles=" << report.Obstacles << " total_colliders=" << report.Colliders
 					  << " samples=" << report.Trials << " warmups=" << report.Warmups
 					  << " actual_caller_calls=" << report.CallerCalls
-					  << " actual_changed_state_returns=" << report.ChangedStates
 					  << " actual_humanoids_tested=" << report.TestedHumanoids
-					  << " underlying_ray_calls=unavailable changed_state_is_hit_count=false "
-						 "tagged_sheet_depth=.02 setup_oracles=excluded"
+					  << " underlying_ray_calls=unavailable setup_oracles=excluded"
 					  << " heap_compiled=" << report.Heap
 					  << " timing_valid=" << (!report.Memory && !report.Heap) << " measurement_mode="
 					  << (report.Memory ? "memory_diagnostic"
@@ -302,14 +196,19 @@ namespace {
 		report.Heap = core::HeapProfile::IsCompiledIn();
 		const auto *world = fixture.Store.Resource<physics::PhysicsWorld>();
 		report.Colliders = world->StaticColliders() + world->DynamicColliders();
-		std::array<bool, CALLS> changed{};
 		std::array<size_t, CALLS> tested{};
 		const auto call = [&] {
 			for (size_t index = 0; index < CALLS; ++index)
-				if (IsGround(kind))
-					tested[index] = physics::GroundCharacters(fixture.Store);
-				else
-					changed[index] = physics::UpdatePoppercam(fixture.Store);
+				tested[index] = physics::MoveCharacter(
+									fixture.Store,
+									fixture.Subject,
+									*fixture.Store.Get<scene::Collider>(fixture.Subject),
+									fixture.Store.Get<scene::Transform>(fixture.Subject)->Frame,
+									{},
+									1.0f / 60.0f,
+									{}
+				)
+									.Complete;
 		};
 		fixture.Reset();
 		call();
@@ -326,19 +225,12 @@ namespace {
 			if (memory && report.Heap) after = core::HeapProfile::Totals();
 			fixture.Verify();
 			for (size_t index = 0; index < CALLS; ++index)
-				if (IsGround(kind))
-					Require(tested[index] == 1, "grounding caller failed to test enabled humanoid");
-				else
-					Require(
-						changed[index] == (Blocked(kind) && index == 0), "camera changed-state return differs"
-					);
+				Require(tested[index] == 1, "grounding caller failed to test enabled humanoid");
 			if (sample < warmups) continue;
 			report.Samples[sample - warmups] = static_cast<uint64_t>(elapsed);
 			report.CallerCalls += CALLS;
-			for (size_t index = 0; index < CALLS; ++index) {
-				report.ChangedStates += changed[index];
+			for (size_t index = 0; index < CALLS; ++index)
 				report.TestedHumanoids += tested[index];
-			}
 			if (memory && report.Heap) {
 				Require(
 					before.DroppedScopes == after.DroppedScopes, "character benchmark heap scopes dropped"
@@ -366,20 +258,16 @@ namespace {
 		}();
 		(void)registered;
 		Latest.clear();
-		Latest.reserve(23);
+		Latest.reserve(6);
 		for (size_t count : {0u, 8u, 1024u, 8192u}) {
-			Measure(count, Kind::Clear, trials, warmups, memory);
 			Measure(count, count ? Kind::Ground : Kind::GroundMiss, trials, warmups, memory);
-			if (count)
-				for (const auto kind : {Kind::Wall, Kind::Trigger, Kind::Tagged, Kind::Rolled})
-					Measure(count, kind, trials, warmups, memory);
 			if (count == 8192)
-				for (const auto kind : {Kind::Portal, Kind::GroundMiss, Kind::GroundTrigger})
+				for (const auto kind : {Kind::GroundMiss, Kind::GroundTrigger})
 					Measure(count, kind, trials, warmups, memory);
 		}
 	}
 }
 
-BENCH("Character queries | real poppercam and grounding callers", 1) {
+BENCH("Character queries | real grounding caller", 1) {
 	Run();
 }

@@ -1,8 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-#include "seam-mask.glsl"
 #include "udim.glsl"
+#include "surface-effect.glsl"
 
 // The engine's cel shader: the same light, quantised into bands.
 //
@@ -57,10 +57,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Flipbook;
 	vec4 Mirror;
 	vec4 PaneNormal;
-	vec4 SeamPlane;
-	vec4 SeamFirst;
-	vec4 SeamSecond;
-	vec4 SeamCentre;
 	vec4 OutdoorAmbient;
 	vec4 FogColour;
 	vec4 Fog;
@@ -87,7 +83,7 @@ void main() {
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
 
-	// The cut-out and the seam, kept for `unlit.frag`'s reason: a scene must not
+	// The cut-out, kept for `unlit.frag`'s reason: a scene must not
 	// break by having a shader selected in it.
 	uint alphaMode = inAppearance & 0xFFu;
 	float cutoff = float((inAppearance >> 8u) & 0xFFu) / 255.0;
@@ -96,10 +92,6 @@ void main() {
 		discard;
 	}
 	float alpha = alphaMode == 1u ? inColour.a * materialAlpha : inColour.a;
-
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre)) {
-		discard;
-	}
 
 	vec3 mappedColour = sampled.rgb * lighting.BaseColour.rgb;
 	vec3 albedo = inColour.rgb * mappedColour * inSurfaceColour;
@@ -138,5 +130,6 @@ void main() {
 	vec3 lit = albedo *
 		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky + lighting.Direct.rgb * banded);
 	vec3 colour = mix(lit, albedo, edge);
-	outColour = vec4(mix(colour, lighting.FogColour.rgb, FogFactor()), alpha);
+	vec3 fogged = mix(colour, lighting.FogColour.rgb, FogFactor());
+	outColour = vec4(ContentGrade(fogged, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y), alpha);
 }

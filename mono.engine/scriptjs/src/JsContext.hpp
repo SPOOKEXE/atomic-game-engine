@@ -26,9 +26,11 @@
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debris.hpp>
+#include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -86,6 +88,12 @@ namespace engine::script {
 			ecs::Entity Source;
 		};
 		std::unordered_map<JSAtom, SourceOrigin> SourceOrigins;
+		// Failures `ReportJsFailure` logged this beat, so the host does not log
+		// the one it is handed a second time.
+		std::unordered_set<std::string> LoggedFailures;
+		// The world layout the last dead-source reap saw; see `ReapJsScripts`.
+		uint64_t ReapedIdentity = 0;
+		uint64_t ReapedLayout = 0;
 		HostRole ClientFallback{false, true, false};
 		bool HasClientSource = false;
 		// Host result marshalling retains returned functions after their JS frame has unwound.
@@ -156,6 +164,9 @@ namespace engine::script {
 		// see `Actions.hpp`.
 		ActionStack Actions;
 
+		// `RunService:BindToRenderStep`'s functions. See `RenderSteps.hpp`.
+		RenderStepBindings RenderSteps;
+
 		// How many GUIDs `HttpService.GenerateGUID` has handed out.
 		//
 		// **A counter rather than a clock or an entropy source, which is what
@@ -175,6 +186,8 @@ namespace engine::script {
 		// The script-visible name of each `ServiceMethods` row, at the same index,
 		// so a read-only pass can decide by name which calls it allows.
 		std::vector<const char *> ServiceMethodNames;
+		// Whether each row reads only (`ServiceMethod::ReadsOnly`), same index.
+		std::vector<bool> ServiceMethodReadsOnly;
 
 		// How many `World.ForEachParallel` bodies are running. Above zero, every
 		// binding that writes the world refuses through `JsWorldWritable`.
@@ -221,6 +234,14 @@ namespace engine::script {
 		// identical one per connection rather than about correctness.
 		bool RemovingHooked = false;
 
+		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
+		// `CharacterRemoving`) is connected. The hook is also installed for
+		// `ChildRemoved`, which only needs `Departed` filled.
+		bool RemovingSignals = false;
+
+		// Names of instances that left the tree, readable until delivered.
+		DepartedInstances Departed;
+
 		JSClassID InstanceClass = 0;
 		JSClassID EnumItemClass = 0;
 		JSClassID Vector3Class = 0;
@@ -241,6 +262,7 @@ namespace engine::script {
 		JSClassID TweenInfoClass = 0;
 		JSClassID RayClass = 0;
 		JSClassID RandomClass = 0;
+		JSClassID SplineClass = 0;
 		JSClassID SignalClass = 0;
 		JSClassID ConnectionClass = 0;
 		JSClassID ScopeClass = 0;

@@ -3,13 +3,13 @@
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_misc.h>
 #include <SDL3/SDL_process.h>
+#include <SDL3/SDL_properties.h>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <fstream>
-#include <limits>
 #include <vector>
 
 namespace studio {
@@ -119,6 +119,10 @@ namespace studio {
 			return "Notepad";
 		case ExternalEditorKind::Custom:
 			return "Custom";
+		case ExternalEditorKind::Zed:
+			return "Zed";
+		case ExternalEditorKind::SublimeText:
+			return "Sublime Text";
 		}
 		return "System default";
 	}
@@ -136,13 +140,11 @@ namespace studio {
 	std::filesystem::path ExternalDocumentPath(
 		const std::filesystem::path &root,
 		const std::string_view world,
-		const uint64_t instance,
 		const std::string_view name,
 		const std::string_view extension
 	) {
-		const std::string leaf =
-			std::to_string(instance) + "-" + SafePart(name, "Source") + "." + SafePart(extension, "txt");
-		return root / SafePart(world, "World") / leaf;
+		return root / SafePart(world, "World") /
+			   (SafePart(name, "Source") + "." + SafePart(extension, "txt"));
 	}
 
 	bool StageExternalDocument(
@@ -152,44 +154,45 @@ namespace studio {
 		std::string &error
 	) {
 		error.clear();
-		if (path.empty()) {
-			error = "external document path is empty";
+		if (path.empty() || !path.has_filename()) {
+			error = "external document path names no file";
 			return false;
 		}
 
 		std::filesystem::path staged = path;
-		std::filesystem::path reservation;
+		bool claimed = false;
 		if (!document.Active() || path != document.Path) {
-			static std::atomic<uint64_t> nextSlot{0};
 			std::error_code failure;
 			std::filesystem::create_directories(path.parent_path(), failure);
 			if (failure) {
 				error = "could not create " + path.parent_path().string() + ": " + failure.message();
 				return false;
 			}
-			// Reserve a directory atomically so different tabs and Studio processes
-			// cannot truncate another editor's draft, even when names collide.
-			for (uint64_t attempts = 0;; ++attempts) {
-				const uint64_t index = nextSlot.fetch_add(1, std::memory_order_relaxed);
-				reservation = path.parent_path() / ("document-" + std::to_string(index));
-				if (std::filesystem::create_directory(reservation, failure)) break;
-				if (failure && failure != std::errc::file_exists) {
-					error = "could not reserve " + reservation.string() + ": " + failure.message();
+			// Claim the name by creating the file exclusively, so two tabs or two
+			// Studio processes holding scripts with one name never truncate each
+			// other's draft: the second becomes `Name-2`, then `Name-3`.
+			const std::string stem = path.stem().string();
+			const std::string extension = path.extension().string();
+			for (int attempt = 1;; attempt++) {
+				staged =
+					path.parent_path() / (attempt == 1 ? path.filename().string()
+													   : stem + "-" + std::to_string(attempt) + extension);
+				if (std::FILE *file = std::fopen(staged.string().c_str(), "wx"); file != nullptr) {
+					std::fclose(file);
+					claimed = true;
+					break;
+				}
+				if (!std::filesystem::exists(staged, failure) || attempt >= 1000) {
+					error = "could not create " + staged.string();
 					return false;
 				}
-				if (attempts == std::numeric_limits<uint64_t>::max()) {
-					error = "no external document slots are available";
-					return false;
-				}
-				failure.clear();
 			}
-			staged = reservation / path.filename();
 		}
 
 		if (!WriteDocument(staged, text, error)) {
-			if (!reservation.empty()) {
+			if (claimed) {
 				std::error_code ignored;
-				std::filesystem::remove_all(reservation, ignored);
+				std::filesystem::remove(staged, ignored);
 			}
 			return false;
 		}
@@ -197,9 +200,9 @@ namespace studio {
 		const auto written = std::filesystem::last_write_time(staged, failure);
 		if (failure) {
 			error = "could not inspect " + staged.string() + ": " + failure.message();
-			if (!reservation.empty()) {
+			if (claimed) {
 				std::error_code ignored;
-				std::filesystem::remove_all(reservation, ignored);
+				std::filesystem::remove(staged, ignored);
 			}
 			return false;
 		}
@@ -287,8 +290,116 @@ namespace studio {
 		return document.Active() && StageExternalDocument(document.Path, text, document, error);
 	}
 
+	namespace {
+		// Splits an argument template on spaces, keeping double-quoted runs
+		// together, and fills in the placeholders word by word so a path with
+		// spaces stays one argument.
+		std::vector<std::string> ExpandArguments(
+			const std::string_view pattern,
+			const std::string &file,
+			const std::string &folder,
+			const int line,
+			const int column
+		) {
+			std::vector<std::string> words;
+			std::string word;
+			bool quoted = false;
+			bool started = false;
+			for (const char character : pattern) {
+				if (character == '"') {
+					quoted = !quoted;
+					started = true;
+					continue;
+				}
+				if (character == ' ' && !quoted) {
+					if (started) words.push_back(std::move(word));
+					word.clear();
+					started = false;
+					continue;
+				}
+				word.push_back(character);
+				started = true;
+			}
+			if (started) words.push_back(std::move(word));
+
+			const auto replace = [](std::string &text, const std::string_view key, const std::string &value) {
+				for (size_t at = text.find(key); at != std::string::npos;
+					 at = text.find(key, at + value.size())) {
+					text.replace(at, key.size(), value);
+				}
+			};
+			for (std::string &argument : words) {
+				replace(argument, "{file}", file);
+				replace(argument, "{folder}", folder);
+				replace(argument, "{line}", std::to_string(line));
+				replace(argument, "{column}", std::to_string(column));
+			}
+			return words;
+		}
+	}
+
+	std::vector<std::string> ExternalEditorCommand(
+		const ExternalEditorSettings &settings,
+		const std::filesystem::path &path,
+		int line,
+		int column,
+		const std::filesystem::path &folder
+	) {
+		line = std::max(line, 1);
+		column = std::max(column, 1);
+		const std::string file = path.string();
+		const std::string at = file + ":" + std::to_string(line) + ":" + std::to_string(column);
+
+		std::string executable = settings.Executable;
+		switch (settings.Kind) {
+		case ExternalEditorKind::System:
+			return {};
+		case ExternalEditorKind::VisualStudioCode: {
+			// The folder opens as the workspace, so every staged script sits in
+			// its explorer; VS Code focuses a window that already has it open
+			// rather than replacing whatever the author was working on.
+			std::vector<std::string> command{executable.empty() ? "code" : executable};
+			if (!folder.empty()) command.push_back(folder.string());
+			command.emplace_back("--goto");
+			command.push_back(at);
+			return command;
+		}
+		case ExternalEditorKind::Notepad:
+			return {executable.empty() ? "notepad" : executable, file};
+		case ExternalEditorKind::Zed: {
+			// Linux packages ship Zed's launcher as `zeditor`; plain `zed` there
+			// is usually the ZFS event daemon, which is not something to start.
+#if defined(__linux__)
+			constexpr const char *ZED = "zeditor";
+#else
+			constexpr const char *ZED = "zed";
+#endif
+			return {executable.empty() ? ZED : executable, at};
+		}
+		case ExternalEditorKind::SublimeText:
+			return {executable.empty() ? "subl" : executable, at};
+		case ExternalEditorKind::Custom:
+			break;
+		}
+		if (executable.empty()) return {};
+		std::vector<std::string> command{executable};
+		// Both arms are views: a `"{file}" : Arguments` conditional would make a
+		// temporary string and leave the view pointing at freed memory.
+		const std::string_view pattern =
+			settings.Arguments.empty() ? std::string_view("{file}") : std::string_view(settings.Arguments);
+		for (std::string &argument : ExpandArguments(pattern, file, folder.string(), line, column)) {
+			command.push_back(std::move(argument));
+		}
+		return command;
+	}
+
 	bool LaunchExternalEditor(
-		const ExternalEditorSettings &settings, const std::filesystem::path &path, std::string &error
+		const ExternalEditorSettings &settings,
+		const std::filesystem::path &path,
+		std::string &error,
+		const int line,
+		const int column,
+		const std::filesystem::path &folder
 	) {
 		error.clear();
 		if (settings.Kind == ExternalEditorKind::System) {
@@ -299,19 +410,11 @@ namespace studio {
 			return false;
 		}
 
-		std::string executable = settings.Executable;
-		if (executable.empty()) {
-			if (settings.Kind == ExternalEditorKind::Custom) {
-				error = "the custom external editor has no executable";
-				return false;
-			}
-			executable = settings.Kind == ExternalEditorKind::VisualStudioCode ? "code" : "notepad";
+		const std::vector<std::string> owned = ExternalEditorCommand(settings, path, line, column, folder);
+		if (owned.empty()) {
+			error = "the custom external editor has no executable";
+			return false;
 		}
-		std::vector<std::string> owned{executable};
-		if (settings.Kind == ExternalEditorKind::VisualStudioCode) {
-			owned.emplace_back("--reuse-window");
-		}
-		owned.push_back(path.string());
 
 		std::vector<const char *> arguments;
 		arguments.reserve(owned.size() + 1);
@@ -320,14 +423,30 @@ namespace studio {
 		}
 		arguments.push_back(nullptr);
 
-		SDL_Process *process = SDL_CreateProcess(arguments.data(), false);
+		// In the background, so the editor outlives this handle and its exit is
+		// reaped rather than left as a zombie of Studio. Studio watches the
+		// staged file and does not own the application's lifetime.
+		const SDL_PropertiesID properties = SDL_CreateProperties();
+		SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, arguments.data());
+		SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+		SDL_Process *process = SDL_CreateProcessWithProperties(properties);
+		SDL_DestroyProperties(properties);
 		if (process == nullptr) {
 			error = SDL_GetError();
 			return false;
 		}
-		// Destroying the SDL handle does not stop the external editor. Studio
-		// watches the staged file and does not own the application's lifetime.
 		SDL_DestroyProcess(process);
 		return true;
+	}
+
+	void ReleaseExternalDocument(ExternalDocument &document) {
+		if (document.Active()) {
+			std::error_code ignored;
+			std::filesystem::remove(document.Path, ignored);
+			// The world's folder goes too once nothing else is in it; `remove`
+			// refuses a folder that is not empty, which is the check.
+			std::filesystem::remove(document.Path.parent_path(), ignored);
+		}
+		document = {};
 	}
 }

@@ -29,7 +29,10 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
@@ -58,55 +61,24 @@ namespace {
 	};
 }
 
-TEST_CASE("a capture with no device is refused rather than attempted", "[render]") {
-	// No `Initialise`, so there is no device - the same arrangement
-	// `tests/Passes.cpp` uses to exercise a contract on a build machine with no
-	// GPU.
+// No `Initialise`, so there is no device: the same arrangement
+// `tests/Passes.cpp` uses to exercise a contract on a build machine with no
+// GPU. A headless studio asks for a capture from inside its draw, so every
+// capture is refused rather than attempted, and file requests still record and
+// clear their pending state.
+TEST_CASE("captures without a device are refused and file requests stay pending", "[render]") {
 	engine::render::Renderer renderer;
-
-	// **Refused, not crashed.** This is reachable in a real editor: the studio
-	// asks for a capture from inside its draw, and a headless run has no device
-	// at all.
 	CHECK_FALSE(
 		engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name("studio.thumbnail/fox.amesh"))
 	);
-}
 
-TEST_CASE("owned captures refuse an unavailable device and unknown tickets", "[render]") {
-	engine::render::Renderer renderer;
 	CHECK(engine::render::RequestSceneCapture(renderer, engine::render::SceneCaptureRequest{}) == 0);
 	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 0));
 	CHECK_FALSE(engine::render::TakeSceneCapture(renderer, 1));
 	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 0));
 	CHECK_FALSE(engine::render::CancelSceneCapture(renderer, 1));
-}
 
-TEST_CASE("a capture under an invalid name is refused", "[render]") {
-	engine::render::Renderer renderer;
-
-	// A default `Name` is the "nothing" value, and publishing a texture under it
-	// would put an entry in the table that no lookup could ever name again -
-	// device memory with no way to reach it and no way to drop it.
-	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 0, engine::core::Name()));
-}
-
-TEST_CASE("a capture from a slot that was never drawn into is refused", "[render]") {
-	engine::render::Renderer renderer;
-
-	// **A slot index past the end is the ordinary case rather than an error.**
-	// Slots are created as they are drawn into, so asking about one the frame
-	// never used is what a caller does when a preview has not had its turn in
-	// the rotation yet - and the honest answer is "nothing to copy" rather than
-	// a blank texture, which would cache an empty picture for ever.
-	CHECK_FALSE(
-		engine::render::CaptureSceneTexture(renderer, 64, engine::core::Name("studio.thumbnail/late.amesh"))
-	);
-}
-
-TEST_CASE("file capture requests expose and clear their pending state without a device", "[render]") {
-	engine::render::Renderer renderer;
 	CHECK_FALSE(engine::render::CapturePending(renderer));
-
 	engine::render::RequestSceneCapture(renderer, "scene.bmp", 3);
 	CHECK(engine::render::CapturePending(renderer));
 	engine::render::RequestSceneCapture(renderer, std::filesystem::path{});
@@ -232,6 +204,12 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 
 	const core::Name captureName("headless-gpu-capture");
 	const uint64_t texturesBeforeCapture = renderer.MemoryStatistics().Textures;
+	// A default `Name` is the "nothing" value: a texture published under it
+	// could never be named again. A slot the frame never drew into has nothing
+	// to copy, and a blank texture would cache an empty picture for ever.
+	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 0, core::Name()));
+	CHECK_FALSE(engine::render::CaptureSceneTexture(renderer, 64, core::Name("headless-gpu-late")));
+	CHECK(renderer.MemoryStatistics().Textures == texturesBeforeCapture);
 	REQUIRE(engine::render::CaptureSceneTexture(renderer, 0, captureName));
 	CHECK(renderer.TextureHandle(captureName) != nullptr);
 	CHECK_FALSE(renderer.TextureSamplesSRGB(captureName));
@@ -365,28 +343,8 @@ TEST_CASE("headless Vulkan runs resource, particle, capture, and readback paths"
 		) == 0
 	);
 
-	// Provenance describes the raster lens after portal clipping is resolved.
-	render::PortalView closePortal;
-	closePortal.ExternalImage = true;
-	closePortal.Centre = {0, 0, -.02f};
-	closePortal.Normal = {0, 0, 1};
-	closePortal.First = {1, 0, 0};
-	closePortal.Second = {0, 1, 0};
-	const std::array closePortals{closePortal};
+	// A fitted projection is reported as given.
 	auto rasterView = view;
-	rasterView.Camera.NearPlane = .5f;
-	rasterView.Portals = closePortals;
-	const auto clippedTicket =
-		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
-	REQUIRE(renderer.Render(std::span(&rasterView, 1), overlay, nullptr, false).Submitted);
-	const auto clippedImage = engine::render::TakeSceneCapture(renderer, clippedTicket);
-	REQUIRE(clippedImage);
-	REQUIRE(clippedImage->Status == render::SceneCaptureStatus::Ready);
-	const float clippedNear = scene::PortalNearPlane(.5f, .02f);
-	CHECK(clippedImage->Camera.NearPlane == clippedNear);
-	const auto clippedMatrices = scene::ResolveCamera(rasterView.CameraFrame, clippedImage->Camera, 2.0f);
-	CHECK(clippedImage->Projection == clippedMatrices.Projection);
-	// A fitted projection deliberately bypasses the portal near-plane adjustment.
 	rasterView.Projection = scene::ResolveCamera(rasterView.CameraFrame, rasterView.Camera, 2.0f).Projection;
 	const auto fittedTicket =
 		engine::render::RequestSceneCapture(renderer, render::SceneCaptureRequest{.ViewSlot = 0});
@@ -621,7 +579,6 @@ TEST_CASE("headless Vulkan particle pools grow to the host ceiling and release",
 		const effects::ParticleStatistics statistics = effects::StepParticles(store, 1.0f / 60.0f);
 		render::CollectParticleBatches(store, particles);
 		view.Particles = particles.Batches;
-		view.ParticleSeams = particles.Seams;
 		view.ParticleRevision = particles.Revision;
 		view.ParticleLayoutRevision = particles.LayoutRevision;
 		view.ParticleResidentRevision = particles.ResidentRevision;
@@ -1243,4 +1200,189 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	CHECK_FALSE(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
 	candidate.AlwaysOnTop = true;
 	CHECK(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
+}
+
+TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("particle-local-shadow-pipeline");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	// One white, fully light-influenced particle in front of the camera.
+	effects::EmitterBlock block;
+	block.Frame.Position = {0, 0, -4};
+	block.Capacity = 1;
+	block.ParticleLimit = 1;
+	for (size_t index = 0; index < effects::CURVE_SAMPLES; index++) {
+		block.Curves.Size[index] = 2;
+		block.Curves.Alpha[index] = 1;
+		block.Curves.Colour[index] = 0x00FFFFFFu;
+	}
+	effects::EmitterSpawnState spawn;
+	spawn.Speed = core::NumberRange{0};
+	spawn.Lifetime = core::NumberRange{10};
+	effects::EmitterRuntime runtime;
+	runtime.Requested = 1;
+	render::ParticleBatch particle;
+	particle.Block = &block;
+	particle.Spawn = &spawn;
+	particle.Runtime = &runtime;
+	particle.LightEmission = 0;
+	particle.LightInfluence = 1;
+	const std::array particles{particle};
+
+	// The lamp sits above the particle with a slab between them.
+	scene::DrawInstance slab;
+	slab.Frame.Position = {0, 2, -4};
+	slab.HalfExtent = {3, 0.2f, 3};
+	slab.Source = 1;
+	const std::array instances{slab};
+	render::SceneLight lamp;
+	lamp.Position = {0, 4, -4};
+	lamp.Range = 12;
+	lamp.Colour = {60, 60, 60};
+
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 798;
+	view.WorldName = core::Name("particle-local-shadow-world");
+	view.Pipeline = pipelineName;
+	view.Instances = instances;
+	view.Particles = particles;
+	view.ParticleBlocks = 1;
+	view.ParticlePool = 1;
+	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
+	view.ParticleDelta = 1.0f / 60;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+	view.Lights = std::span(&lamp, 1);
+	render::OverlayImage overlay;
+	const auto centreRed = [&](bool shadows) {
+		lamp.Shadows = shadows;
+		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.ParticlesDrawn > 0);
+		const auto captured = render::test::CaptureResource(
+			renderer, core::Name("composed-image"), 0, 64, 64, render::test::ImageFormat::Bgra8Unorm
+		);
+		return std::to_integer<uint8_t>(captured.Bytes[32 * captured.RowStrideBytes + 32 * 4 + 2]);
+	};
+	const uint8_t lit = centreRed(false);
+	const uint8_t shadowed = centreRed(true);
+	INFO("unshadowed=" << unsigned(lit) << " shadowed=" << unsigned(shadowed));
+	CHECK(lit > 64);
+	CHECK(shadowed + 48 < lit);
+}
+
+TEST_CASE("a particle's content hook and grade change what it draws", "[render][gpu][particle-content]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	auto &renderer = fixture.Render;
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("particle-content-pipeline");
+	REQUIRE(renderer.SetPipeline(pipelineName, pipeline));
+
+	// A hook that paints every fragment it sees blue, compiled as the library would.
+	const auto assembled = render::AssembleShader(
+		"blue", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, i.Colour.a); }\n", {}
+	);
+	REQUIRE(assembled.Error.empty());
+	render::ShaderCompiler compiler;
+	std::vector<std::vector<uint32_t>> words;
+	for (size_t index = 0; index < assembled.ContentPrograms.size(); ++index) {
+		const auto compiled = compiler.Compile(
+			assembled.ContentPrograms[index],
+			render::IsContentCompute(index) ? render::ShaderStage::Compute : render::ShaderStage::Fragment,
+			"blue"
+		);
+		INFO(compiled.Error);
+		REQUIRE_FALSE(compiled.Failed);
+		words.push_back(compiled.SpirV);
+	}
+	std::array<std::span<const uint32_t>, render::CONTENT_PROGRAM_COUNT> programs{};
+	for (size_t index = 0; index < programs.size(); ++index)
+		programs[index] = words[index];
+
+	// One white unlit particle in front of the camera.
+	effects::EmitterBlock block;
+	block.Frame.Position = {0, 0, -4};
+	block.Capacity = 1;
+	block.ParticleLimit = 1;
+	for (size_t index = 0; index < effects::CURVE_SAMPLES; index++) {
+		block.Curves.Size[index] = 2;
+		block.Curves.Alpha[index] = 1;
+		block.Curves.Colour[index] = 0x00FFFFFFu;
+	}
+	effects::EmitterSpawnState spawn;
+	spawn.Speed = core::NumberRange{0};
+	spawn.Lifetime = core::NumberRange{10};
+	effects::EmitterRuntime runtime;
+	runtime.Requested = 1;
+	render::ParticleBatch particle;
+	particle.Block = &block;
+	particle.Spawn = &spawn;
+	particle.Runtime = &runtime;
+	std::array particles{particle};
+
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 799;
+	view.WorldName = core::Name("particle-content-world");
+	view.Pipeline = pipelineName;
+	view.Particles = particles;
+	view.ParticleBlocks = 1;
+	view.ParticlePool = 1;
+	view.ParticleRevision = view.ParticleLayoutRevision = view.ParticleResidentRevision = 1;
+	view.ParticleDelta = 1.0f / 60;
+	REQUIRE(renderer.AddContentShader(core::Name("blue"), programs));
+	render::OverlayImage overlay;
+	// Blue, green and red at the centre, from a BGRA capture.
+	const auto centre = [&] {
+		++view.ParticleRevision;
+		++view.ParticleLayoutRevision;
+		view.Particles = particles;
+		const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.ParticlesDrawn > 0);
+		const auto captured = render::test::CaptureResource(
+			renderer, core::Name("composed-image"), 0, 64, 64, render::test::ImageFormat::Bgra8Unorm
+		);
+		const size_t at = 32 * captured.RowStrideBytes + 32 * 4;
+		return std::array<int, 3>{
+			std::to_integer<int>(captured.Bytes[at]),
+			std::to_integer<int>(captured.Bytes[at + 1]),
+			std::to_integer<int>(captured.Bytes[at + 2])
+		};
+	};
+	const auto plain = centre();
+	INFO("plain " << plain[0] << " " << plain[1] << " " << plain[2]);
+	CHECK(plain[2] > 128);
+
+	particles[0].Shader = core::Name("blue");
+	const auto hooked = centre();
+	INFO("hooked " << hooked[0] << " " << hooked[1] << " " << hooked[2]);
+	CHECK(hooked[0] > 128);
+	CHECK(hooked[2] + 64 < plain[2]);
+
+	// Night vision on the plain white particle reads green.
+	particles[0].Shader = {};
+	particles[0].Effect = scene::SurfaceEffect::NightVision;
+	const auto graded = centre();
+	INFO("graded " << graded[0] << " " << graded[1] << " " << graded[2]);
+	CHECK(graded[1] > graded[0] + 40);
+	CHECK(graded[1] > graded[2] + 40);
 }

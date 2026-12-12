@@ -636,3 +636,66 @@ TEST_CASE(
 	}
 	CHECK(sampleCount == 1000000);
 }
+
+// Evaluates a layer-spanning block of cells for authored controls at tick zero.
+static std::vector<EncodedCell> EvaluateControls(const engine::scene::WeatherCompute &controls) {
+	const auto compiled = Compile(controls);
+	REQUIRE(compiled);
+	const auto time = ResolveTime(InitialAnchor(compiled->Definition), 0);
+	REQUIRE(time);
+	std::vector<EncodedCell> cells;
+	for (int32_t z = -32; z < 32; z += 2)
+		for (int32_t y = -8; y < 9; ++y)
+			for (int32_t x = -32; x < 32; x += 2)
+				cells.push_back(Evaluate(compiled->Definition, *time, {x, y, z}));
+	return cells;
+}
+
+TEST_CASE("each shaping control changes the lane of the weather sample it drives", "[weather]") {
+	engine::scene::WeatherCompute base;
+	base.CellSizeMetres = 1;
+	base.ExtentMetres = {17, 17, 17};
+	base.BaseHeightMetres = -8;
+	base.ThicknessMetres = 17;
+	base.Coverage = .9f;
+	base.VapourMixingRatio = .025f;
+	base.FeatureCells = 8;
+	const auto reference = EvaluateControls(base);
+	REQUIRE(std::ranges::any_of(reference, [](const EncodedCell &cell) { return cell.Codes[0] > 0; }));
+	struct Edit {
+		const char *Name;
+		void (*Apply)(engine::scene::WeatherCompute &);
+		uint32_t Lane;
+	};
+	// Lanes: condensate, temperature, vapour, pressure, wind x, wind y, wind z, ice.
+	const std::array edits{
+		Edit{"VapourMixingRatio", [](auto &controls) { controls.VapourMixingRatio = .005f; }, 2},
+		Edit{
+			"TemperatureVariationCelsius",
+			[](auto &controls) { controls.TemperatureVariationCelsius = 24; },
+			1
+		},
+		Edit{
+			"PressureVariationHectopascals",
+			[](auto &controls) { controls.PressureVariationHectopascals = 30; },
+			3
+		},
+		Edit{"TurbulenceMetresPerSecond", [](auto &controls) { controls.TurbulenceMetresPerSecond = 14; }, 4},
+		Edit{"Shear", [](auto &controls) { controls.ShearMetresPerSecond = -20; }, 6},
+		Edit{"Lift", [](auto &controls) { controls.LiftMetresPerSecond = 12; }, 5},
+		Edit{"FeatureCells", [](auto &controls) { controls.FeatureCells = 64; }, 0},
+		Edit{"GrowthRate", [](auto &controls) { controls.GrowthRate = 1; }, 0}
+	};
+	for (const auto &edit : edits) {
+		DYNAMIC_SECTION(edit.Name) {
+			auto controls = base;
+			edit.Apply(controls);
+			const auto changed = EvaluateControls(controls);
+			REQUIRE(changed.size() == reference.size());
+			size_t differing = 0;
+			for (size_t index = 0; index < changed.size(); ++index)
+				differing += changed[index].Codes[edit.Lane] != reference[index].Codes[edit.Lane];
+			CHECK(differing > changed.size() / 8);
+		}
+	}
+}

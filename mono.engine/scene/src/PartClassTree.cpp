@@ -4,10 +4,56 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
 
 	namespace part_detail {
+		// What each Lighting effect property does, shown when Studio's name
+		// cell is hovered. Applied by `RegisterTree` after the declarations.
+		constexpr ecs::PropertyDoc BLOOM_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Glow strength, 0 to 100; 0 turns bloom off."},
+			{"Threshold", "HDR brightness above which pixels glow."},
+			{"Radius", "How far the glow spreads, in screen pixels, 0 to 128."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Blur strength, 0 to 1; 0 turns the blur off."},
+			{"FocusDistance", "Camera distance to the middle of the sharp range, in metres."},
+			{"FocusRange", "Sharp distance either side of FocusDistance, in metres."},
+			{"Radius", "Blur size, in screen pixels, 0 to 128."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc GOD_RAYS_EFFECT_PROPERTY_DOCS[] = {
+			{"Intensity", "Strength of the light shafts from the sun, 0 to 100; 0 turns them off."},
+			{"Threshold", "HDR brightness above which sampled pixels make shafts."},
+			{"Radius", "Longest shaft, in screen pixels, 0 to 512."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
+			{"Color", "Fog colour at full strength."},
+			{"Start", "Camera distance where fog begins, in metres."},
+			{"End", "Camera distance where fog reaches full strength, in metres."},
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc STARS_EFFECT_PROPERTY_DOCS[] = {
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+			{"Density", "Share of the sky that holds a star, 0 to 1."},
+			{"Size", "Star radius in screen pixels, 0.5 to 8."},
+			{"Brightness", "HDR brightness of a star's core, 0 to 20."},
+			{"Color", "Base star colour."},
+			{"ColorVariation", "How far each star's tint drifts warm or cool, 0 to 1."},
+			{"Twinkle", "How much each star flickers over time, 0 to 1."},
+			{"HorizonFade", "Sine of the elevation below which stars fade towards the horizon, 0 to 0.5."},
+			{"Seed", "Seed that picks the star layout."},
+		};
+
 		// The class tree, built once for the process.
 		//
 		// A function-local static, so the tree exists before the first caller
@@ -17,15 +63,17 @@ namespace engine::scene {
 		ecs::ClassId RegisterTree() {
 			RegisterSceneComponents();
 
-			// **`Material` is not registered as an enum, and its absence is the
-			// point.** It held seventeen names - `Plastic`, `Wood`, `Metal` -
-			// and the membership check was the only thing it did: no renderer
-			// sampled anything different because a part said `Wood`. A material
-			// is content now, named by a `Material` instance and resolved
-			// against what a publisher published - `scene/Materials.hpp`. A game
-			// that wants its own named set still registers one with
-			// `ecs::EnumTable::Register`; the engine no longer ships one that
-			// promises something it cannot draw.
+			// Roblox's `Material` names, for `BasePart.Material`. They name the
+			// part's surface row (`scene::Surface`, what it feels like), not
+			// what it is drawn with: a drawn material is content, named by a
+			// `Material` instance and resolved against what a publisher
+			// published (`scene/Materials.hpp`). Registered so a script written
+			// against Roblox sets and reads the names it expects.
+			ecs::EnumTable::Register(MaterialEnum().Text(), ROBLOX_MATERIALS);
+
+			// Roblox's `PartType`, for `Part.Shape`: which built-in mesh the
+			// part draws and the collider that matches it.
+			ecs::EnumTable::Register(PartTypeEnum().Text(), PART_TYPES);
 
 			// The faces of a box, for `SurfaceCamera::Face`.
 			//
@@ -326,21 +374,6 @@ namespace engine::scene {
 			const ecs::ClassId surfaceCameraClass =
 				ecs::Classes::Register("SurfaceCamera", cameraClass, surface);
 
-			// **A `Portal` is a `SurfaceCamera` that has been told where the
-			// other end is, and deriving says exactly that.** Everything a
-			// mirror has it keeps - the face, the surface size, the image
-			// transparency, the effect, the tag filter - because a portal
-			// renders through the same pass, projects onto its pane the same
-			// way, and differs only in where its camera stands.
-			//
-			// **A class rather than a property on `SurfaceCamera`**, so a scene
-			// says which of the two it means. Instantiating one is the whole
-			// declaration: `Instance.new("Portal")` reads as a hole, where a
-			// mirror with a nil destination would read as a mirror somebody had
-			// not finished configuring.
-			const std::array portal{ecs::Components::Of<Portal>()};
-			const ecs::ClassId portalClass = ecs::Classes::Register("Portal", surfaceCameraClass, portal);
-
 			// **A sound is an `Instance`, not a `PVInstance`, and the omission
 			// is the design.** It has no place of its own: under `Workspace` it
 			// is heard everywhere at one level, and inside a part it is heard
@@ -405,8 +438,8 @@ namespace engine::scene {
 			// Roblox's arrangement exactly: the humanoid is a sibling of the parts
 			// it drives rather than a component on one of them. That is what lets
 			// a character be a model of several parts with one thing steering it,
-			// and it is why `StepCharacters` walks `<Humanoid, Motion>` rather
-			// than looking for a humanoid on a part.
+			// and it is why the character step walks humanoids and follows
+			// `RootPart` rather than looking for a humanoid on a part.
 			const std::array body{ecs::Components::Of<Humanoid>()};
 			const ecs::ClassId humanoidClass = ecs::Classes::Register("Humanoid", instance, body);
 
@@ -467,11 +500,37 @@ namespace engine::scene {
 				listeners[index] = Describe(static_cast<ListenerMode>(index));
 			}
 			ecs::EnumTable::Register("ListenerType", listeners);
+			// In `scene::CameraType`'s order, which is Roblox's, because the
+			// property stores the ordinal.
 			ecs::EnumTable::Register(
 				"CameraType",
-				std::array<std::string_view, 5>{
-					"Classic", "LockFirstPerson", "ShiftLock", "Scriptable", "Custom"
+				std::array<std::string_view, 7>{
+					"Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"
 				}
+			);
+			// `Player.CameraMode` and `StarterPlayer.CameraMode`, in
+			// `scene::PlayerCameraMode`'s order.
+			ecs::EnumTable::Register(
+				"CameraMode", std::array<std::string_view, 2>{"Classic", "LockFirstPerson"}
+			);
+			// `DevComputerMovementMode` and `DevTouchMovementMode`, in
+			// `scene::ComputerMovementMode`'s and `scene::TouchMovementMode`'s
+			// orders.
+			ecs::EnumTable::Register(
+				"DevComputerMovementMode",
+				std::array<std::string_view, 4>{"UserChoice", "KeyboardMouse", "ClickToMove", "Scriptable"}
+			);
+			ecs::EnumTable::Register(
+				"DevTouchMovementMode",
+				std::array<std::string_view, 5>{
+					"UserChoice", "Thumbstick", "DynamicThumbstick", "ClickToMove", "Scriptable"
+				}
+			);
+			// The `RunService:BindToRenderStep` priorities, in ascending order.
+			// Each member's number is `script::RenderPriorityValue`'s.
+			ecs::EnumTable::Register(
+				"RenderPriority",
+				std::array<std::string_view, 5>{"First", "Input", "Camera", "Character", "Last"}
 			);
 
 			const std::array bulb{ecs::Components::Of<Light>()};
@@ -575,6 +634,9 @@ namespace engine::scene {
 			ecs::EnumTable::Register(
 				"AnimationPriority",
 				std::array<std::string_view, 5>{"Core", "Idle", "Movement", "Action", "Override"}
+			);
+			ecs::EnumTable::Register(
+				"AnimationBlendMode", std::array<std::string_view, 2>{"Override", "Additive"}
 			);
 
 			std::array<std::string_view, SKYBOX_COMPUTE_SHADER_COUNT> skyShaders{};
@@ -770,7 +832,6 @@ namespace engine::scene {
 				cameraClass,
 				worldCamera,
 				surfaceCameraClass,
-				portalClass,
 				soundClass,
 				attachmentClass,
 				materialClass,
@@ -862,6 +923,10 @@ namespace engine::scene {
 			ecs::Classes::Property<&FogEffect::Start>(fogEffect, "Start");
 			ecs::Classes::Property<&FogEffect::End>(fogEffect, "End");
 			ecs::Classes::Property<&FogEffect::Enabled>(fogEffect, "Enabled");
+			ecs::Classes::Document(bloomEffect, BLOOM_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(depthOfFieldEffect, DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(godRaysEffect, GOD_RAYS_EFFECT_PROPERTY_DOCS);
+			ecs::Classes::Document(fogEffect, FOG_EFFECT_PROPERTY_DOCS);
 			for (const ecs::ClassId effect : {bloomEffect, depthOfFieldEffect, godRaysEffect, fogEffect}) {
 				TagDeclaredProperties(effect, core::Name("Rendering"));
 				TagProperty(effect, "Enabled", "Behavior");
@@ -891,9 +956,39 @@ namespace engine::scene {
 			ecs::Classes::ClampedProperty<&StarsEffect::Twinkle, 0.0f, 1.0f>(starsEffect, "Twinkle");
 			ecs::Classes::ClampedProperty<&StarsEffect::HorizonFade, 0.0f, 0.5f>(starsEffect, "HorizonFade");
 			ecs::Classes::Property<&StarsEffect::Seed>(starsEffect, "Seed");
+			ecs::Classes::Document(starsEffect, STARS_EFFECT_PROPERTY_DOCS);
 			TagDeclaredProperties(starsEffect, core::Name("Rendering"));
 			TagProperty(starsEffect, "Enabled", "Behavior");
 			TagProperty(starsEffect, "Color", "Lighting");
+
+			// A glow placed by its parent, like a light or a particle emitter, and
+			// drawn without any lens. Appended to keep existing class ids.
+			ecs::EnumTable::Register(
+				LightEmitterShapeStyleEnum().Text(), std::array<std::string_view, 2>{"Volume", "Surface"}
+			);
+			const ecs::ClassId lightEmitter = ecs::Classes::Register(
+				"LightEmitter", instance, std::array{ecs::Components::Of<LightEmitter>()}
+			);
+			RegisterLightEmitterProperties(lightEmitter);
+
+			// Cloth groups, lattices, seams and anchors. Appended to keep existing class ids.
+			RegisterClothClasses(instance);
+			// Mesh trackers and tracked points. Appended to keep existing class ids.
+			RegisterMeshTrackerClasses(instance);
+			// Soft bodies and their layers. Appended to keep existing class ids.
+			RegisterSoftBodyClasses(instance);
+			// IK bone controllers. Appended to keep existing class ids.
+			RegisterBoneControllerClasses(instance);
+			// Wormhole mouths. Appended to keep existing class ids.
+			RegisterWormholeClasses(pvInstance);
+			// Deform colliders. Appended to keep existing class ids.
+			RegisterDeformColliderClasses(instance);
+			// Surface wetness. Appended to keep existing class ids.
+			RegisterSurfaceWetnessClasses(instance);
+			// Cloth strands. Appended to keep existing class ids.
+			RegisterClothStrandClasses(instance);
+			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
+			RegisterMeshDeformerClasses(instance);
 
 			return part;
 		}

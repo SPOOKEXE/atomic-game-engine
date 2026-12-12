@@ -15,6 +15,7 @@
 #include <engine/input/Translate.hpp>
 #include <engine/scene/characters/Input.hpp>
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -62,10 +63,18 @@ namespace client {
 		std::vector<engine::gui::GuiEvent> Ordered() const;
 	};
 
+	// The NodeCanvas editing command a key press means, with the modifiers held.
+	// Backspace deletes, F frames, Escape cancels, Tab asks for the insert
+	// menu, and Control with D, A, Z, Y, C, X or V duplicates, selects all,
+	// undoes (redoes with Shift), redoes, copies, cuts or pastes.
+	std::optional<engine::gui::NodeCanvasAction>
+	NodeCanvasActionFor(engine::scene::KeyCode key, bool shift, bool control);
+
 	// Routes navigation keys and typing for one frame.
 	//
-	// Key and pad navigation first, then typing into the focused box in SDL
-	// order. Fills `Semantic` and `Typed` of `out`.
+	// The NodeCanvas last pressed in takes its editing keys first while no
+	// text box is focused, then key and pad navigation, then typing into the
+	// focused box in SDL order. Fills `Semantic` and `Typed` of `out`.
 	void RouteGuiKeyboard(
 		engine::ecs::Store &store,
 		const engine::gui::DrawList &list,

@@ -35,13 +35,14 @@ namespace {
 		return value ? value->Value : 0;
 	}
 
+	// Clock pipelines and buffers on a shared headless renderer; each check builds its own.
 	struct ClockDevice {
-		test::FixtureDevice Fixture;
+		test::FixtureDevice &Fixture;
 		SDL_GPUDevice *Device = nullptr;
-		WeatherGpuClock Clock;
+		WeatherGpuClock Clock{};
 		std::array<SDL_GPUComputePipeline *, 3> Pipelines{};
 		SDL_GPUTransferBuffer *Download = nullptr;
-		std::vector<SDL_GPUBuffer *> Buffers;
+		std::vector<SDL_GPUBuffer *> Buffers{};
 
 		~ClockDevice() {
 			ReleaseWeatherGpuClock(Device, Clock);
@@ -73,7 +74,6 @@ namespace {
 		}
 
 		void Initialise() {
-			Fixture.Initialise();
 			Device = static_cast<SDL_GPUDevice *>(Fixture.Render.Backend().Device);
 			Pipelines[0] = Pipeline("weather-clock.comp", 0, 1);
 			Pipelines[1] = Pipeline("weather-generate.comp", 2, 64);
@@ -226,11 +226,9 @@ namespace {
 	}
 }
 
-TEST_CASE(
-	"weather GPU clock advances exact resident words and preserves bounded residency",
-	"[render][gpu][weather][clock][.]"
-) {
-	ClockDevice gpu;
+// Weather GPU clock advances exact resident words and preserves bounded residency.
+static void CheckClockAdvancesResidentWords(test::FixtureDevice &fixture) {
+	ClockDevice gpu{fixture};
 	gpu.Initialise();
 	WeatherGpuClockSample sample;
 	sample.SourceTick = sample.Time.Tick = 100;
@@ -327,11 +325,9 @@ TEST_CASE(
 	CHECK(gpu::MemoryStatistics(gpu.Device).BufferBytes == before.BufferBytes);
 }
 
-TEST_CASE(
-	"weather GPU field consumes resident time instead of deliberately incorrect uniforms",
-	"[render][gpu][weather][clock][.]"
-) {
-	ClockDevice gpu;
+// Weather GPU field consumes resident time instead of deliberately incorrect uniforms.
+static void CheckFieldConsumesResidentTime(test::FixtureDevice &fixture) {
+	ClockDevice gpu{fixture};
 	gpu.Initialise();
 	scene::WeatherCompute controls;
 	controls.CellSizeMetres = 2;
@@ -424,4 +420,13 @@ TEST_CASE(
 	REQUIRE(expected[0] > 0);
 	REQUIRE(expected != expectedSummary(wrongTime));
 	CHECK(std::equal(actualSummary.begin(), actualSummary.end(), expected.begin(), expected.end()));
+}
+
+TEST_CASE(
+	"weather GPU clock words stay exact and drive the generated field", "[render][gpu][weather][clock][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckClockAdvancesResidentWords(fixture);
+	CheckFieldConsumesResidentTime(fixture);
 }

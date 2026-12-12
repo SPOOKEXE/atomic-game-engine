@@ -1,44 +1,27 @@
 --!strict
--- An endless landscape, one vertex a stud, built as `EditableMesh` geometry by
--- this file and nothing else, with somebody standing on it.
+-- An endless natural landscape, one vertex a stud, built as `EditableMesh`
+-- geometry with a painted `EditableImage` per chunk, with somebody standing on it.
 --
--- **Pure Luau over an `EditableMesh`, which is the whole point of the
--- rewrite.** This scene used to be a voxel streamer: a 16384-block map turned
--- into merged boxes, a `Part` pool underneath it and an eviction ring around
--- the camera. It proved streaming, and it proved nothing about the class this
--- engine actually gives a script for building geometry - every surface on
--- screen was an axis-aligned box, so a slope was a staircase and a colour was a
--- part property rather than anything the mesh carried.
---
--- What is here instead is the shape a heightfield genuinely is: a grid of
--- samples, triangulated, with a normal and a colour at every corner. The noise
--- library below is unchanged from the voxel version - it was always the good
--- half - and everything under `--- the field` is new.
---
--- **And it is endless again, which the heightfield rewrite gave up.** That
--- version sampled a fixed 512 x 512 grid into one array and built all of it: a
--- landscape you look at, with an edge. The field is a *function* now -
--- `HeightAt` takes a world coordinate and has no table behind it - so chunks
--- are built ahead of whoever is walking and dropped behind them, and the only
--- bound left is `VIEW`, which is a rendering budget rather than a world.
+-- The ground is a pure function of a world coordinate (`Sample`), so chunks are
+-- built ahead of whoever is walking and dropped behind them, and the only bound
+-- is `VIEW`, which is a rendering budget rather than a world.
 --
 -- ## What to look at
 --
---   * **The bands.** Water, shore sand, grass, upland scrub, bare rock and snow
---     each come out as their own colour. `assets::MeshVertex` has no colour
---     field, so this works by `engine::render::BuildMeshData` giving every distinct
---     *triangle* colour its own submesh run - a scene of one flat brown means
---     that split has regressed to the average it used to take.
---   * **The slopes.** A cliff is shaded as a cliff because the normals are
---     computed from the field's own gradient rather than left at the default,
---     so lighting varies across a face rather than per box.
---   * **The seams.** Two chunks that meet compute the same height for the
---     column they share, because they call the same pure function with the same
---     coordinate. A visible crack means `HeightAt` stopped being pure.
---   * **The edge that is not there.** The field is a function of a world
---     coordinate with no table behind it and no map to fall off, so walking in
---     any direction builds ground ahead and drops it behind. What bounds the
---     scene is `VIEW`, which is a rendering budget rather than a world.
+--   * **The coasts and ranges curve.** Every layer reads a domain-warped
+--     coordinate, so shorelines and ridgelines do not follow the noise lattice.
+--   * **Mountain ranges rise out of high ground.** A ridged multifractal is
+--     masked by the continental field, so peaks stand inland and the lowlands
+--     stay rolling instead of uniformly rough.
+--   * **Rivers.** A warped zero-crossing band is carved below the water line in
+--     the lowlands and fades out as it climbs into the mountains.
+--   * **Materials.** Sand, wet shallows, dry and lush grass, forest floor,
+--     alpine meadow, scree, layered rock and snow are blended per stud from
+--     height, slope, curvature and a moisture field, and painted into one
+--     texture per chunk: one draw run a chunk, no banding at triangle edges.
+--   * **The seams.** Two chunks that meet compute the same height, normal and
+--     texel for the column they share, because they call the same pure function
+--     with the same coordinate. A visible crack means `Sample` stopped being pure.
 --
 -- ## Run it
 --
@@ -46,9 +29,7 @@
 --
 -- Walking it needs a host that solves - the studio's Play, or `just host
 -- --game` - because a client registers the character systems and not the
--- physics pipeline, which is the note `StressPhysics.luau` gives at length.
--- Through the client the camera flies the same landscape instead, and the
--- streaming is the same streaming.
+-- physics pipeline. Through the client the camera flies the same landscape.
 
 local Lighting = game:GetService("Lighting")
 local fog = Instance.new("FogEffect")
@@ -57,415 +38,462 @@ fog.Enabled = true
 fog.Parent = Lighting
 local RunService = game:GetService("RunService")
 
--- --- the noise library -----------------------------------------------------
+-- --- the noise ---------------------------------------------------------------
 --
--- Gradient (Perlin-style) noise, seeded, with **no permutation table**.
---
--- The textbook implementation hashes a lattice corner by indexing a shuffled
--- 256-entry table, which makes the field repeat every 256 units. On a map 64
--- times wider than that the repeat is not subtle - it is a visible grid of
--- identical mountains, and it is the first thing that goes wrong when a
--- tutorial's noise meets a real world size. Hashing the coordinates
--- arithmetically instead gives a field whose period is 2^32 in each axis, which
--- is 262144 times the map.
---
--- `bit32` is exact here, and that is worth stating rather than assuming.
--- Luau converts a double to an unsigned with `(unsigned)(long long)` - so every
--- intermediate below 2^53 survives with no rounding, and every one of these
--- stays below 2^48. That is the whole reason the multipliers are 16-bit: a
--- 32x32 multiply reaches 2^64 and would silently start losing low bits, which
--- is a hash that degrades rather than one that fails.
+-- Every layer is built on the native `math.noise`, which is several times
+-- cheaper per sample than gradient noise hashed in Luau. Its lattice repeats
+-- every 256 units, so each layer sits at its own seeded offset and each octave
+-- is rotated and scaled off the lattice axes; the shortest repeat left is far
+-- outside the view.
 
-local band = bit32.band
-local bxor = bit32.bxor
-local rshift = bit32.rshift
-
-local MASK = 0xFFFFFFFF
-
--- One 32-bit integer in, one out, avalanched.
---
--- Three rounds of xor-shift-multiply. Two is measurably worse at the low bits,
--- which is exactly where the gradient index is read from.
-local function scramble(value: number): number
-	local x = band(value, MASK)
-	x = band(bxor(x, rshift(x, 16)) * 0x9E37, MASK)
-	x = band(bxor(x, rshift(x, 15)) * 0x85EB, MASK)
-	x = band(bxor(x, rshift(x, 16)) * 0xC2B2, MASK)
-	return bxor(x, rshift(x, 16))
-end
-
--- A lattice corner's hash. The coordinates are folded in with large odd
--- constants before scrambling, so `(x, z)` and `(z, x)` do not collide and a
--- diagonal does not correlate with itself.
-local function hash2(x: number, z: number, seed: number): number
-	return scramble(band(x * 374761393 + z * 668265263 + seed * 2246822519, MASK))
-end
-
--- Quintic fade, `6t^5 - 15t^4 + 10t^3`.
-local function fade(t: number): number
-	return t * t * t * (t * (t * 6 - 15) + 10)
-end
-
-local function lerp(a: number, b: number, t: number): number
-	return a + (b - a) * t
-end
-
--- The gradient at a corner, dotted with the offset to the sample point.
---
--- Eight directions rather than the classic twelve-in-3D set, chosen by three
--- bits of the hash: the four diagonals and the four axes. The diagonals are
--- what stop the field from looking axis-aligned; the axes are what stop it from
--- looking like a quilt of 45-degree ridges.
-local function gradient2(corner: number, dx: number, dz: number): number
-	local choice = band(corner, 7)
-	if choice == 0 then
-		return dx + dz
-	elseif choice == 1 then
-		return dx - dz
-	elseif choice == 2 then
-		return dz - dx
-	elseif choice == 3 then
-		return -dx - dz
-	elseif choice == 4 then
-		return dx
-	elseif choice == 5 then
-		return -dx
-	elseif choice == 6 then
-		return dz
-	end
-	return -dz
-end
-
--- The last lattice cell each seed was sampled in, with its corner hashes.
-type CornerCache = { X: number, Z: number, H00: number, H10: number, H01: number, H11: number }
-local corners: { [number]: CornerCache } = {}
-
--- 2D gradient noise, roughly in [-1, 1].
-local function noise2(x: number, z: number, seed: number): number
-	local x0 = math.floor(x)
-	local z0 = math.floor(z)
-	local dx = x - x0
-	local dz = z - z0
-
-	local u = fade(dx)
-	local v = fade(dz)
-
-	-- Samples are a stud apart and a lattice cell is 27 to 220 studs wide, so
-	-- nearly every call lands in the cell the previous call with this seed
-	-- did. Its four corner hashes are kept per seed and reused; the values
-	-- are the same ones hashing again would produce.
-	local cell = corners[seed]
-	if cell == nil then
-		cell = { X = x0 + 1, Z = z0, H00 = 0, H10 = 0, H01 = 0, H11 = 0 }
-		corners[seed] = cell
-	end
-	if cell.X ~= x0 or cell.Z ~= z0 then
-		cell.X = x0
-		cell.Z = z0
-		cell.H00 = hash2(x0, z0, seed)
-		cell.H10 = hash2(x0 + 1, z0, seed)
-		cell.H01 = hash2(x0, z0 + 1, seed)
-		cell.H11 = hash2(x0 + 1, z0 + 1, seed)
-	end
-
-	local n00 = gradient2(cell.H00, dx, dz)
-	local n10 = gradient2(cell.H10, dx - 1, dz)
-	local n01 = gradient2(cell.H01, dx, dz - 1)
-	local n11 = gradient2(cell.H11, dx - 1, dz - 1)
-
-	return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v)
-end
-
--- Dividing fBm by its amplitude sum bounds it at ±1 and leaves it nowhere near
--- ±1, because the octaves would all have to peak at the same place with the
--- same sign. Measured over 28k samples of the whole map, three- and four-octave
--- fBm here reaches ±0.53 and averages 0.136 in magnitude.
---
--- **This is the bug that makes a terrain sample look flat**, and it is invisible
--- in the code: every relief constant below is written as if the field spanned
--- [-1, 1], so a `MOUNTAIN_RELIEF` of 78 blocks actually delivers 41 at the
--- extreme and about 10 typically. The gain is applied here, once, rather than
--- being absorbed into constants that would then all be lying by the same
--- undocumented factor.
-local FBM_GAIN = 1.85
-
--- Fractal Brownian motion: octaves at doubling frequency and halving amplitude,
--- normalised so the result spans very nearly [-1, 1] whatever the octave count.
---
--- The seed is offset per octave. Without that, every octave samples the *same*
--- field at a different zoom, and a feature at one scale reappears at the next -
--- which reads as a hillside made of copies of itself.
-local function fbm2(x: number, z: number, seed: number, octaves: number, lacunarity: number): number
-	local total = 0
-	local amplitude = 1
-	local sum = 0
-	local frequency = 1
-
-	for octave = 1, octaves do
-		total += noise2(x * frequency, z * frequency, seed + octave * 1013) * amplitude
-		sum += amplitude
-		amplitude *= 0.5
-		frequency *= lacunarity
-	end
-
-	-- Clamped, because the gain is calibrated against the *observed* extreme
-	-- and a sample somewhere in 268 million columns will exceed it.
-	return math.clamp(total / sum * FBM_GAIN, -1, 1)
-end
-
--- Ridged multifractal: `1 - |noise|`, squared, octave-weighted.
---
--- The absolute value folds the field at zero, and a fold is a crease - which is
--- what a mountain ridge is. Squaring sharpens the peaks and flattens the
--- valleys, so the result is ranges with saddles between them rather than the
--- rolling dunes plain fBm gives.
---
--- **Each octave is weighted by the one above it**, which is the "multifractal"
--- half: detail appears on ridges that already exist and not in the valleys, so
--- the low ground stays smooth instead of being uniformly rough.
-local function ridged2(x: number, z: number, seed: number, octaves: number): number
-	local total = 0
-	local amplitude = 1
-	local sum = 0
-	local frequency = 1
-	local weight = 1
-
-	for octave = 1, octaves do
-		local signal = 1 - math.abs(noise2(x * frequency, z * frequency, seed + octave * 7919))
-		signal *= signal
-		signal *= weight
-
-		-- Clamped, because an unbounded weight compounds across octaves and the
-		-- eighth one can dominate the first.
-		weight = math.clamp(signal * 2, 0, 1)
-
-		total += signal * amplitude
-		sum += amplitude
-		amplitude *= 0.5
-		frequency *= 2
-	end
-
-	return total / sum
-end
-
--- --- the field -------------------------------------------------------------
+local noise = math.noise
+local abs = math.abs
+local exp = math.exp
+local clamp = math.clamp
 
 local SEED = 20260820
 
--- **The field is a function and nothing else, which is what makes it
--- endless.** `HeightAt` takes a world coordinate and returns a height, with no
--- table behind it and no edge to fall off. Everything below is about deciding
--- which parts of that function to turn into meshes right now.
---
--- The scene this replaced sampled a fixed 512 x 512 grid into one array and
--- built all of it. That is a landscape you look at; this is one you walk into.
+-- One layer's place inside the noise lattice. Fractional, because the lattice
+-- returns exactly zero on integer points.
+type Layer = { X: number, Y: number, Z: number }
 
--- How the field is cut into meshes. **A chunk is a rendering decision and not a
--- terrain one**: the field is continuous whatever this is set to, and two
--- chunks that meet compute the same height for the column they share because
--- they call the same function with the same coordinate.
+local function LayerOf(salt: number): Layer
+	local function Coordinate(axis: number): number
+		local mixed = (SEED * (salt * 37 + axis * 101) + salt * 7919 + axis * 104729) % 65521
+		return mixed % 200 + (mixed % 997) / 997 + 20
+	end
+	return { X = Coordinate(1), Y = Coordinate(2), Z = Coordinate(3) }
+end
+
+local WARP_X = LayerOf(1)
+local WARP_Z = LayerOf(2)
+local CONTINENT = LayerOf(3)
+local RIDGES = LayerOf(4)
+local HILLS = LayerOf(5)
+local DETAIL = LayerOf(6)
+local RIVERS = LayerOf(7)
+local MOISTURE = LayerOf(8)
+local SPECKLE = LayerOf(9)
+
+-- `math.noise` rarely leaves +-0.55; this brings a sum of octaves to about +-1.
+local NOISE_GAIN = 1.9
+
+-- Fractal Brownian motion, roughly in [-1, 1]. Each octave is rotated by about
+-- 37 degrees and doubled in frequency, so no two octaves share lattice axes.
+local function Fbm(x: number, z: number, layer: Layer, octaves: number): number
+	local total = 0
+	local amplitude = 0.5
+	local y = layer.Y
+	x += layer.X
+	z += layer.Z
+	for _ = 1, octaves do
+		total += noise(x, y, z) * amplitude
+		x, z = (0.8 * x - 0.6 * z) * 2.02, (0.6 * x + 0.8 * z) * 2.02
+		y += 17.31
+		amplitude *= 0.5
+	end
+	return total * NOISE_GAIN
+end
+
+-- Ridged multifractal in [0, 1]. Folding the noise at zero makes a crease,
+-- which is a ridge; the fold is a smooth absolute value, so a crest is sharp
+-- without being a seam in the shading. Each octave is weighted by the one above
+-- it, so detail gathers on ridges that already exist and valleys stay smooth.
+-- How rounded a ridge crest is; zero would be a knife edge.
+local RIDGE_SOFTNESS = 0.003
+
+local function Ridged(x: number, z: number, layer: Layer, octaves: number): number
+	local total = 0
+	local amplitude = 0.5
+	local weight = 1
+	local y = layer.Y
+	x += layer.X
+	z += layer.Z
+	for _ = 1, octaves do
+		local value = noise(x, y, z) * NOISE_GAIN
+		local signal = 1 - math.sqrt(value * value + RIDGE_SOFTNESS)
+		signal = signal * signal * weight
+		weight = clamp(signal * 1.6, 0, 1)
+		total += signal * amplitude
+		x, z = (0.8 * x - 0.6 * z) * 2.07, (0.6 * x + 0.8 * z) * 2.07
+		y += 23.7
+		amplitude *= 0.5
+	end
+	return total
+end
+
+local function SmoothStep(edge0: number, edge1: number, value: number): number
+	local t = clamp((value - edge0) / (edge1 - edge0), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- --- the field ---------------------------------------------------------------
+
+-- The water line. Heights are in studs above it.
+local SEA_LEVEL = 0
+
+-- Horizontal feature sizes, as one over the wavelength in studs.
+local WARP_SCALE = 1 / 380
+local CONTINENT_SCALE = 1 / 760
+local RIDGE_SCALE = 1 / 400
+local HILL_SCALE = 1 / 150
+local DETAIL_SCALE = 1 / 19
+local RIVER_SCALE = 1 / 560
+local MOISTURE_SCALE = 1 / 260
+local SPECKLE_SCALE = 1 / 6
+
+-- Vertical sizes, in studs.
+local WARP_REACH = 70
+local LOWLAND_RELIEF = 26
+local HILL_RELIEF = 9
+local MOUNTAIN_RELIEF = 140
+local DETAIL_RELIEF = 1.1
+
+-- Spacing of the coarse lattice, in studs. The slow fields (warp, continent,
+-- river, moisture) have wavelengths of hundreds of studs, so they are
+-- evaluated only on world multiples of this and interpolated between: about
+-- half the noise calls of a sample, for a difference nobody can see.
+local LATTICE = 4
+
+-- The slow fields over a rectangle of lattice corners, `Width` wide, whose
+-- first corner is lattice cell `(MinX, MinZ)`. Corners sit on global multiples
+-- of `LATTICE`, so two lattices that share a corner hold the same values there.
+type Lattice = {
+	MinX: number,
+	MinZ: number,
+	Width: number,
+	WarpX: { number },
+	WarpZ: { number },
+	Continent: { number },
+	River: { number },
+	Moisture: { number },
+}
+
+-- Evaluates the slow fields for every lattice corner needed to sample world
+-- columns in `[x0, x1] x [z0, z1]`.
+local function LatticeOver(x0: number, z0: number, x1: number, z1: number): Lattice
+	local minX = math.floor(x0 / LATTICE)
+	local minZ = math.floor(z0 / LATTICE)
+	local maxX = math.floor(x1 / LATTICE) + 1
+	local maxZ = math.floor(z1 / LATTICE) + 1
+	local width = maxX - minX + 1
+	local size = width * (maxZ - minZ + 1)
+	local lattice: Lattice = {
+		MinX = minX,
+		MinZ = minZ,
+		Width = width,
+		WarpX = table.create(size, 0),
+		WarpZ = table.create(size, 0),
+		Continent = table.create(size, 0),
+		River = table.create(size, 0),
+		Moisture = table.create(size, 0),
+	}
+	local index = 1
+	for iz = minZ, maxZ do
+		for ix = minX, maxX do
+			local x = ix * LATTICE
+			local z = iz * LATTICE
+			local warpX = Fbm(x * WARP_SCALE, z * WARP_SCALE, WARP_X, 2) * WARP_REACH
+			local warpZ = Fbm(x * WARP_SCALE, z * WARP_SCALE, WARP_Z, 2) * WARP_REACH
+			local wx = x + warpX
+			local wz = z + warpZ
+			lattice.WarpX[index] = warpX
+			lattice.WarpZ[index] = warpZ
+			lattice.Continent[index] = Fbm(wx * CONTINENT_SCALE, wz * CONTINENT_SCALE, CONTINENT, 3)
+			lattice.River[index] = noise(wx * RIVER_SCALE + RIVERS.X, RIVERS.Y, wz * RIVER_SCALE + RIVERS.Z) * NOISE_GAIN
+			lattice.Moisture[index] = Fbm(x * MOISTURE_SCALE, z * MOISTURE_SCALE, MOISTURE, 2)
+			index += 1
+		end
+	end
+	return lattice
+end
+
+-- Bilinear blend of one lattice field around corner `index`.
+local function Blend(field: { number }, index: number, width: number, tx: number, tz: number): number
+	local top = field[index] + (field[index + 1] - field[index]) * tx
+	local bottom = field[index + width] + (field[index + width + 1] - field[index + width]) * tx
+	return top + (bottom - top) * tz
+end
+
+-- The ground at one world column: its height, how mountainous the place is in
+-- [0, 1], and its moisture. Pure: the same coordinate always gives the same
+-- answer from any lattice that covers it, which is what makes chunk seams and
+-- replays agree.
+--
+-- The stack, in order:
+--   1. warp the coordinate;
+--   2. a continental field decides sea, lowland and highland;
+--   3. rolling hills everywhere, stronger on land;
+--   4. ridged mountains, masked by the highland weight;
+--   5. rivers carved to below the water line, fading into the mountains;
+--   6. a shore shelf that flattens the few studs around the water line;
+--   7. fine detail, rougher in the mountains than on the plains.
+local function Sample(lattice: Lattice, x: number, z: number): (number, number, number)
+	local fx = x / LATTICE
+	local fz = z / LATTICE
+	local ix = math.floor(fx)
+	local iz = math.floor(fz)
+	local tx = fx - ix
+	local tz = fz - iz
+	local width = lattice.Width
+	local corner = (iz - lattice.MinZ) * width + (ix - lattice.MinX) + 1
+
+	local wx = x + Blend(lattice.WarpX, corner, width, tx, tz)
+	local wz = z + Blend(lattice.WarpZ, corner, width, tx, tz)
+	local continent = Blend(lattice.Continent, corner, width, tx, tz)
+	local river = abs(Blend(lattice.River, corner, width, tx, tz))
+	local moisture = Blend(lattice.Moisture, corner, width, tx, tz)
+
+	local land = SmoothStep(-0.35, 0.15, continent)
+	local mountain = SmoothStep(-0.2, 0.3, continent)
+
+	local height = continent * LOWLAND_RELIEF + 4
+	height += Fbm(wx * HILL_SCALE, wz * HILL_SCALE, HILLS, 2) * HILL_RELIEF * (0.35 + 0.65 * land)
+
+	if mountain > 0 then
+		local ridge = Ridged(wx * RIDGE_SCALE, wz * RIDGE_SCALE, RIDGES, 5)
+		height += mountain * mountain * ridge * ridge * MOUNTAIN_RELIEF
+	end
+
+	local carve = land * (1 - mountain) * (1 - mountain)
+	if carve > 0 and river < 0.3 then
+		-- A broad valley pulls the ground toward the water, then a narrow
+		-- channel cuts below it so the sea fills the riverbed.
+		local valley = 1 - SmoothStep(0.04, 0.3, river)
+		height -= valley * math.max(height - SEA_LEVEL, 0) * 0.55 * carve
+		local channel = 1 - SmoothStep(0.025, 0.07, river)
+		height += (SEA_LEVEL - 2.4 - height) * channel * carve
+	end
+
+	local shore = height - SEA_LEVEL
+	height = SEA_LEVEL + shore * (1 - 0.55 * exp(-shore * shore / 6))
+
+	height += Fbm(x * DETAIL_SCALE, z * DETAIL_SCALE, DETAIL, 2) * DETAIL_RELIEF * (0.25 + 2.75 * mountain)
+	return height, mountain, moisture
+end
+
+-- The height alone, for the spawn search and the flight path. Builds the one
+-- lattice cell around the column, so it agrees exactly with the chunks.
+local function HeightAt(x: number, z: number): number
+	return (Sample(LatticeOver(x, z, x, z), x, z))
+end
+
+-- --- one chunk's samples -------------------------------------------------------
+--
+-- How the field is cut into meshes. A chunk is a rendering decision and not a
+-- terrain one: the field is continuous whatever this is set to.
 local CHUNK = 64
 
--- How many heightfield rows the streaming producer samples per tick.
---
--- **Fixed work rather than a wall-clock budget**, so a recorded run resumes at
--- the same points on every machine. Terrain graph evaluation will eventually
--- move this work into the native node system planned in `docs/TERRAIN.md`; this
--- example must still remain responsive until that system exists. Sixteen rows
--- bounds the expensive noise work without yielding a coroutine more than once:
--- `EditableMesh:SetGeometry` is the one yield used to commit the finished mesh.
-local SAMPLE_ROWS_PER_TICK = 16
+-- How many sample rows the streaming producer fills per tick. Fixed work rather
+-- than a wall-clock budget, so a recorded run resumes at the same points on
+-- every machine. `EditableMesh:SetGeometry` is the one yield, used to commit
+-- the finished mesh.
+local SAMPLE_ROWS_PER_TICK = 24
 
--- How far the built world reaches, in chunks each way from the one the subject
--- stands in. Three gives a 7 x 7 block of chunks - 448 studs across - and a
--- chunk is dropped once it is further than `KEEP`.
---
--- **`KEEP` is one further out than `VIEW` on purpose.** Walking back and forth
--- across a chunk boundary with the two equal would build and destroy the same
--- mesh every few steps, which is a hitch a second for standing still.
+-- How far the built world reaches, in chunks each way from the subject. A chunk
+-- is dropped once it is further than `KEEP`, one ring further out, so walking
+-- back and forth across a boundary does not rebuild the same chunk.
 local VIEW = 3
 local KEEP = VIEW + 1
 
--- Vertical scale. `RELIEF` is the full swing of the base field and `RIDGE` how
--- much the ridged octaves add on top of it, both in studs.
-local RELIEF = 46
-local RIDGE = 38
-
--- Where the water sits. Chosen against the field rather than picked: the base
--- field averages near zero, so a sea level a little below it leaves rather more
--- land than water.
-local SEA_LEVEL = -6
-
--- Feature size, in studs per unit of noise. Bigger is smoother.
-local BASE_SCALE = 220
-local RIDGE_SCALE = 150
-
--- The colours, darkest first. See `ColourAt`.
-local DEEP = Color3.fromRGB(28, 52, 84)
-local SHALLOW = Color3.fromRGB(48, 96, 132)
-local SAND = Color3.fromRGB(198, 178, 128)
-local GRASS = Color3.fromRGB(86, 124, 62)
-local SCRUB = Color3.fromRGB(66, 92, 54)
-local ROCK = Color3.fromRGB(112, 108, 102)
-local SNOW = Color3.fromRGB(236, 238, 242)
-
--- One height for one sample.
---
--- Base fBm for the landmass and a ridged multifractal for the mountains, the
--- second **masked by the first** so ranges rise out of high ground rather than
--- out of the sea. Without the mask a ridge crosses a bay and stands in the
--- water like a wall.
-local function HeightAt(x: number, z: number): number
-	local base = fbm2(x / BASE_SCALE, z / BASE_SCALE, SEED, 4, 2.0) * FBM_GAIN
-	base = math.clamp(base, -1, 1)
-
-	local mask = math.clamp((base + 0.15) * 1.6, 0, 1)
-	local ridge = ridged2(x / RIDGE_SCALE, z / RIDGE_SCALE, SEED + 7717, 4)
-
-	return base * RELIEF * 0.5 + ridge * mask * mask * RIDGE
-end
-
--- **The bands come from the field's own reach rather than from a survey of what
--- was generated**, which is the one thing an endless field cannot have. The old
--- scene sampled its whole map and took the highest point it found; there is no
--- highest point here, so the ceiling is the one the constants above allow -
--- half the base swing plus the whole ridge - and the bands are fractions of the
--- span from the waterline to it.
---
--- It is a ceiling rather than a maximum, so the snow line sits a little above
--- where a survey would have put it. That is the right way to be wrong: a summit
--- that is white is a summit, and a landscape that is white to the shore is a
--- broken colour pass.
-local CEILING = RELIEF * 0.5 + RIDGE
-local FLOOR = -(RELIEF * 0.5 + RIDGE)
-local LAND_SPAN = math.max(CEILING - SEA_LEVEL, 1)
-
-local function Band(fraction: number): number
-	return SEA_LEVEL + LAND_SPAN * fraction
-end
-
--- --- one chunk's samples ---------------------------------------------------
---
--- **A chunk samples its own block, with a one-stud skirt.** A normal is a
--- central difference and a slope is the same measurement, so the sample at a
--- chunk's edge needs the sample one stud outside it. Sampling `CHUNK + 3`
--- columns and offsetting by one gives every corner its neighbours without
--- reaching into another chunk's table - and because `HeightAt` is a pure
--- function, the skirt agrees exactly with the chunk next door.
---
--- The cost is the skirt: a 64-chunk samples 67 x 67 = 4,489 heights to build
--- 65 x 65 = 4,225 vertices, so six per cent of the noise is computed twice. The
--- alternative is a shared table across chunks, which is the thing that has to
--- go for the world to be endless.
-local SKIRT = 1
+-- A chunk samples its own `CHUNK + 1` columns plus a three-stud skirt: the
+-- painted slope and curvature are needed one stud outside the chunk (the detail
+-- texture reaches that far), the slope is smoothed over its neighbours, and
+-- each raw slope reads one stud further. The skirt agrees with the next chunk
+-- because `Sample` is pure.
+local SKIRT = 3
 local SPAN = CHUNK + 1 + SKIRT * 2
 
-local function SampleRows(block: { number }, baseX: number, baseZ: number, first: number, past: number)
+-- Everything one chunk keeps per sample: the height, mountain weight and
+-- moisture from `Sample` and the speckle the painter reads, plus the lattice
+-- the samples are interpolated from.
+type Block = {
+	Lattice: Lattice,
+	Height: { number },
+	Mountain: { number },
+	Moisture: { number },
+	Speckle: { number },
+}
+
+-- An empty block for the chunk whose first corner is `(baseX, baseZ)`, with
+-- its lattice already evaluated.
+local function NewBlock(baseX: number, baseZ: number): Block
+	local size = SPAN * SPAN
+	local first = -SKIRT
+	local last = SPAN - 1 - SKIRT
+	return {
+		Lattice = LatticeOver(baseX + first, baseZ + first, baseX + last, baseZ + last),
+		Height = table.create(size, 0),
+		Mountain = table.create(size, 0),
+		Moisture = table.create(size, 0),
+		Speckle = table.create(size, 0),
+	}
+end
+
+-- Fills sample rows `[first, past)` of a block whose first corner is at
+-- `(baseX, baseZ)`.
+local function SampleRows(block: Block, baseX: number, baseZ: number, first: number, past: number)
+	local lattice = block.Lattice
+	local heights = block.Height
+	local mountains = block.Mountain
+	local moistures = block.Moisture
+	local speckles = block.Speckle
 	for row = first, past - 1 do
 		local z = baseZ + row - SKIRT
 		local offset = row * SPAN
 		for column = 0, SPAN - 1 do
-			block[offset + column + 1] = HeightAt(baseX + column - SKIRT, z)
+			local x = baseX + column - SKIRT
+			local index = offset + column + 1
+			heights[index], mountains[index], moistures[index] = Sample(lattice, x, z)
+			speckles[index] = noise(x * SPECKLE_SCALE + SPECKLE.X, SPECKLE.Y, z * SPECKLE_SCALE + SPECKLE.Z)
+				* NOISE_GAIN
 		end
 	end
 end
 
-local function SampleBlock(baseX: number, baseZ: number): { number }
-	local block = table.create(SPAN * SPAN, 0)
+local function SampleBlock(baseX: number, baseZ: number): Block
+	local block = NewBlock(baseX, baseZ)
 	SampleRows(block, baseX, baseZ, 0, SPAN)
 	return block
 end
 
--- A sample from a block, in chunk-local coordinates where `(0, 0)` is the
--- chunk's own first corner and `-1` and `CHUNK + 1` are the skirt.
-local function At(block: { number }, gx: number, gz: number): number
-	return block[(gz + SKIRT) * SPAN + (gx + SKIRT) + 1]
+-- A block index in chunk-local coordinates, where `(0, 0)` is the chunk's own
+-- first corner and `-1` and `CHUNK + 1` are the skirt.
+local function IndexOf(gx: number, gz: number): number
+	return (gz + SKIRT) * SPAN + (gx + SKIRT) + 1
 end
 
--- The surface normal at a sample, from the field's own gradient.
+-- --- the materials -------------------------------------------------------------
 --
--- Central differences over one stud each way. The cross product of the two
--- tangents `(2, dy/dx, 0)` and `(0, dy/dz, 2)` is `(-dy/dx, 2, -dy/dz)` once
--- the constant is divided out, which is what this returns - normalised, because
--- `EditableMesh` stores whatever it is given and the shader does not.
-local function NormalAt(block: { number }, gx: number, gz: number): Vector3
-	local dx = At(block, gx + 1, gz) - At(block, gx - 1, gz)
-	local dz = At(block, gx, gz + 1) - At(block, gx, gz - 1)
-	return Vector3.new(-dx, 2, -dz).Unit
+-- Colours as 0-255 sRGB triples. `Paint` blends them per sample; the result is
+-- written into the chunk's texture rather than its vertices, so a blend stays a
+-- blend instead of being quantised into one draw run per distinct colour.
+type Rgb = { number }
+
+local DEEP_BED: Rgb = { 34, 54, 62 }
+local WET_SAND: Rgb = { 146, 134, 98 }
+local SAND: Rgb = { 206, 190, 142 }
+local GRASS_DRY: Rgb = { 136, 134, 74 }
+local GRASS_LUSH: Rgb = { 80, 106, 50 }
+local FOREST: Rgb = { 50, 80, 38 }
+local ALPINE: Rgb = { 104, 110, 78 }
+local SCREE: Rgb = { 118, 108, 90 }
+local ROCK_LIGHT: Rgb = { 128, 122, 114 }
+local ROCK_DARK: Rgb = { 108, 103, 97 }
+local SNOW: Rgb = { 238, 242, 248 }
+
+-- Bands, in studs above the water line, before the speckle jitters them.
+local BEACH_TOP = 1.8
+local FOREST_TOP = 34
+local ALPINE_LINE = 40
+local SNOW_LINE = 64
+
+-- Slope thresholds, as rise per stud: about 27, 35 and 45 degrees.
+local TURF_SLOPE = 0.5
+local SCREE_SLOPE = 0.7
+local ROCK_SLOPE = 1.0
+
+-- `(r, g, b)` moved toward `colour` by `weight` in [0, 1].
+local function Mix(r: number, g: number, b: number, colour: Rgb, weight: number): (number, number, number)
+	if weight <= 0 then
+		return r, g, b
+	end
+	return r + (colour[1] - r) * weight, g + (colour[2] - g) * weight, b + (colour[3] - b) * weight
 end
 
--- How steep the surface is at a sample, as the drop across one stud. Used to
--- put rock on a cliff face whatever height the cliff is at, which is what stops
--- a mountainside from being grass up to the snow line.
-local function SlopeAt(block: { number }, gx: number, gz: number): number
-	local dx = At(block, gx + 1, gz) - At(block, gx - 1, gz)
-	local dz = At(block, gx, gz + 1) - At(block, gx, gz - 1)
-	return math.sqrt(dx * dx + dz * dz) * 0.5
+-- The colour of one sample, from its height, mountain weight, slope,
+-- curvature and the two material fields. Height picks the band, slope
+-- overrides it (nothing grows or settles on a cliff), and curvature darkens
+-- hollows and lifts crests as a cheap stand-in for occlusion. `fine` is the
+-- detail texture's sub-stud noise (zero in a base texture): it breaks every
+-- material edge into an irregular line and grains the surface.
+local function Paint(
+	height: number,
+	mountain: number,
+	slope: number,
+	curvature: number,
+	moisture: number,
+	speckle: number,
+	fine: number
+): (number, number, number)
+	local r, g, b
+
+	if height < SEA_LEVEL + 0.4 then
+		local depth = clamp((SEA_LEVEL + 0.4 - height) / 10, 0, 1)
+		r = WET_SAND[1] + (DEEP_BED[1] - WET_SAND[1]) * depth
+		g = WET_SAND[2] + (DEEP_BED[2] - WET_SAND[2]) * depth
+		b = WET_SAND[3] + (DEEP_BED[3] - WET_SAND[3]) * depth
+	else
+		local above = height - SEA_LEVEL
+
+		local lush = SmoothStep(-0.5, 0.5, moisture + fine * 0.15)
+		r = GRASS_DRY[1] + (GRASS_LUSH[1] - GRASS_DRY[1]) * lush
+		g = GRASS_DRY[2] + (GRASS_LUSH[2] - GRASS_DRY[2]) * lush
+		b = GRASS_DRY[3] + (GRASS_LUSH[3] - GRASS_DRY[3]) * lush
+
+		local forest = SmoothStep(0.15, 0.55, moisture + speckle * 0.08 + fine * 0.06)
+			* (1 - SmoothStep(FOREST_TOP - 6, FOREST_TOP, above))
+		r, g, b = Mix(r, g, b, FOREST, forest)
+		r, g, b = Mix(r, g, b, ALPINE, SmoothStep(ALPINE_LINE - 8, ALPINE_LINE + 6, above + speckle * 5 + fine * 1.5))
+		-- Beaches gather on dry, gentle shores; wet ground grows to the water.
+		local beach = (1 - SmoothStep(BEACH_TOP - 1, BEACH_TOP, above + speckle * 0.6 + fine * 0.4))
+			* (1 - SmoothStep(0.3, 0.6, slope))
+			* (1 - SmoothStep(-0.1, 0.4, moisture - speckle * 0.3))
+		r, g, b = Mix(r, g, b, SAND, beach)
+		-- Turf holds on lowland hillsides; scree shows on slopes in the
+		-- mountains, and only on the steepest banks below them.
+		local bare = slope + speckle * 0.06 + fine * 0.08 - 0.25 * (1 - mountain)
+		r, g, b = Mix(r, g, b, SCREE, SmoothStep(TURF_SLOPE, SCREE_SLOPE, bare))
+
+		-- Strata: rock alternates light and dark with height, bent by the
+		-- moisture field so the layers are not perfect contour lines. They fade
+		-- on the steepest faces, where a band would be narrower than a texel.
+		local strata = 1 - SmoothStep(1.8, 3.2, slope)
+		local layer = 0.5 + 0.5 * strata * math.sin(above * 0.45 + moisture * 4 + speckle * 0.6)
+		local rock = SmoothStep(SCREE_SLOPE, ROCK_SLOPE, slope + speckle * 0.08 + fine * 0.1)
+		if rock > 0 then
+			r += (ROCK_DARK[1] + (ROCK_LIGHT[1] - ROCK_DARK[1]) * layer - r) * rock
+			g += (ROCK_DARK[2] + (ROCK_LIGHT[2] - ROCK_DARK[2]) * layer - g) * rock
+			b += (ROCK_DARK[3] + (ROCK_LIGHT[3] - ROCK_DARK[3]) * layer - b) * rock
+		end
+
+		-- Snow lies below a line jittered at every scale and slides off steep
+		-- ground over a wide slope range, so its edge is ragged rather than a
+		-- contour or a slope threshold traced along the sample grid.
+		local snowLine = SNOW_LINE + speckle * 4 + fine * 1.5 - moisture * 6
+		local settles = 1 - SmoothStep(0.6, 1.35, slope + speckle * 0.1 + fine * 0.12)
+		r, g, b = Mix(r, g, b, SNOW, SmoothStep(snowLine - 5, snowLine + 5, above) * settles)
+	end
+
+	local shade = clamp(1 - curvature * 0.06, 0.75, 1.1) * (1 + speckle * 0.05 + fine * 0.05)
+	return r * shade, g * shade, b * shade
 end
 
--- The band a sample falls in.
---
--- **Height first, slope as an override.** Bands read as bands - a shoreline is
--- a line, a snow cap is a cap - and that is a function of altitude. Slope is
--- the one thing that cuts across them: anything steeper than about forty-five
--- degrees is bare because nothing grows on it and nothing settles on it, which
--- is why rock appears at every altitude and snow does not appear on a cliff.
-local function ColourAt(block: { number }, gx: number, gz: number): Color3
-	local height = At(block, gx, gz)
-	local slope = SlopeAt(block, gx, gz)
-
-	if height < SEA_LEVEL - (SEA_LEVEL - FLOOR) * 0.35 then
-		return DEEP
-	elseif height < SEA_LEVEL then
-		return SHALLOW
-	end
-
-	if slope > 1.0 then
-		return ROCK
-	end
-
-	if height < Band(0.05) then
-		return SAND
-	elseif height < Band(0.35) then
-		return GRASS
-	elseif height < Band(0.60) then
-		return SCRUB
-	elseif height < Band(0.82) then
-		return ROCK
-	end
-	return SNOW
-end
-
--- --- the meshes ------------------------------------------------------------
+-- --- the meshes ----------------------------------------------------------------
 
 local built = 0
 local dropped = 0
 local triangles = 0
 
 -- What is on screen, by chunk coordinate, so eviction is a lookup and a
--- `Destroy` rather than a walk of `Workspace`.
---
--- **The mesh is held beside the part and destroyed with it.** An
--- `EditableMesh` is an instance with no parent - `MeshPart.MeshId` names it by
--- content id rather than holding it - so destroying the part leaves the mesh
--- behind, and an endless world would leave one behind per chunk for as long as
--- somebody kept walking. That is a hundred and fifty kilobytes a chunk of
--- positions, normals and colours that nothing will ever draw again.
-type Chunk = { Part: Instance, Mesh: Instance }
+-- `Destroy` rather than a walk of `Workspace`. The mesh and the image have no
+-- parent (a `MeshPart` names them by content id), so they are held here and
+-- destroyed with the part; otherwise every chunk ever built would leak both.
+-- `Base` keeps the base texture's pixels, so dropping a detail texture is a
+-- copy rather than a repaint; `Detailed` says which one the image holds.
+type Chunk = { Part: Instance, Mesh: Instance, Image: EditableImage, Base: buffer, Detailed: boolean }
 
 local chunks: { [string]: Chunk } = {}
 
 -- Chunks whose mesh was built this frame and whose collision shape is baked at
--- the start of the next tick. See `BuildChunk`.
+-- the start of the next tick. See `BuildSampledChunk`.
 type Settling = { Part: Instance, Geometry: string }
 
 local settling: { Settling } = {}
 
--- Turns on the collision of every chunk built before this frame.
---
--- One frame of lag and no more: the bake runs in `PreSimulation` and a chunk is
--- built from `Heartbeat`, so by the time this is reached again the shape is
--- there. A chunk that is destroyed in between is simply not in the list.
+-- Turns on the collision of every chunk built before this frame. The bake runs
+-- in `PreSimulation` and chunks are built from `Heartbeat`, so the shape exists
+-- by the time this runs again. A destroyed chunk is skipped.
 local function Settle()
 	if #settling == 0 then
 		return
@@ -486,33 +514,215 @@ local function KeyOf(cx: number, cz: number): string
 	return `{cx},{cz}`
 end
 
--- One chunk: `CHUNK + 1` samples a side, so it shares its first and last
--- columns with the chunks either side of it and the surface is continuous.
+-- One texel per vertex, so a chunk's texel centres land exactly on its vertices
+-- and the edge texels match the chunk next door.
+local TEXELS = CHUNK + 1
+
+-- Detail textures: the chunks within `NEAR` of the subject are repainted at
+-- `DETAIL_DENSITY` texels a stud, with a fine noise breaking every material
+-- edge. A detail texture is `DETAIL_DENSITY` times as wide as the base one and
+-- is read through the same UVs, so its texel `k` sits at stud
+-- `k / DETAIL_DENSITY - (DETAIL_DENSITY - 1) / (2 * DETAIL_DENSITY)`: one
+-- world lattice of quarter studs shared by every chunk, which is what lets two
+-- detailed neighbours agree texel for texel along their seam. A chunk keeps its
+-- detail until it is further than `NEAR_KEEP`, so a subject crossing a chunk
+-- boundary back and forth does not repaint the same chunk.
+local DETAIL_DENSITY = 4
+local DETAIL_TEXELS = TEXELS * DETAIL_DENSITY
+local DETAIL_OFFSET = (DETAIL_DENSITY - 1) / (2 * DETAIL_DENSITY)
+local NEAR = 1
+local NEAR_KEEP = NEAR + 1
+
+-- Detail texel rows painted per tick: fixed work, like `SAMPLE_ROWS_PER_TICK`.
+local DETAIL_ROWS_PER_TICK = 10
+
+-- The fine noise behind the detail texture, and how far into a chunk it fades
+-- in from the chunk grid lines, in studs. The fade is a function of the world
+-- position, so both sides of a seam fade alike, and a detailed chunk's edge
+-- matches a neighbour that has only its base texture.
+local FINE = LayerOf(10)
+local FINE_SCALE = 1 / 1.3
+local FINE_FADE = 1.5
+
+-- Slope and curvature at every stud from `-1` to `CHUNK + 1`, in rows of
+-- `SURFACE_SPAN`. `SurfaceIndex(gx, gz)` is where stud `(gx, gz)` sits.
+local SURFACE_SPAN = CHUNK + 3
+
+local function SurfaceIndex(gx: number, gz: number): number
+	return (gz + 1) * SURFACE_SPAN + gx + 2
+end
+
+type Surface = { Slope: { number }, Curvature: { number } }
+
+-- Slope (rise per stud) and curvature (the 4-neighbour Laplacian) from a
+-- block's heights. The slope is the mean over the stud and its eight
+-- neighbours: a material edge that follows slope then spreads over a few
+-- texels instead of stepping between two, which on a steep face (where one
+-- texel covers several studs of height) reads as a row of teeth.
+local function SurfaceOf(block: Block): Surface
+	local heights = block.Height
+	local size = SURFACE_SPAN * SURFACE_SPAN
+	local slopes = table.create(size, 0)
+	local curvatures = table.create(size, 0)
+
+	-- Raw slope from `-2` to `CHUNK + 2`, in rows of `rawSpan`.
+	local rawSpan = CHUNK + 5
+	local raw = table.create(rawSpan * rawSpan, 0)
+	for gz = -2, CHUNK + 2 do
+		for gx = -2, CHUNK + 2 do
+			local index = IndexOf(gx, gz)
+			local dx = heights[index + 1] - heights[index - 1]
+			local dz = heights[index + SPAN] - heights[index - SPAN]
+			raw[(gz + 2) * rawSpan + gx + 3] = math.sqrt(dx * dx + dz * dz) * 0.5
+		end
+	end
+
+	for gz = -1, CHUNK + 1 do
+		for gx = -1, CHUNK + 1 do
+			local centre = (gz + 2) * rawSpan + gx + 3
+			local sum = 0
+			for offset = -rawSpan, rawSpan, rawSpan do
+				sum += raw[centre + offset - 1] + raw[centre + offset] + raw[centre + offset + 1]
+			end
+			local index = IndexOf(gx, gz)
+			local at = SurfaceIndex(gx, gz)
+			slopes[at] = sum / 9
+			curvatures[at] = heights[index + 1] + heights[index - 1] + heights[index + SPAN] + heights[index - SPAN]
+				- 4 * heights[index]
+		end
+	end
+	return { Slope = slopes, Curvature = curvatures }
+end
+
+local function WriteTexel(pixels: buffer, texel: number, r: number, g: number, b: number)
+	buffer.writeu8(pixels, texel, clamp(r, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 1, clamp(g, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 2, clamp(b, 0, 255) // 1)
+	buffer.writeu8(pixels, texel + 3, 255)
+end
+
+-- The base texture: one texel per vertex, painted from the vertex's own data.
+local function PaintBase(block: Block, surface: Surface): buffer
+	local pixels = buffer.create(TEXELS * TEXELS * 4)
+	for gz = 0, CHUNK do
+		for gx = 0, CHUNK do
+			local index = IndexOf(gx, gz)
+			local at = SurfaceIndex(gx, gz)
+			local r, g, b = Paint(
+				block.Height[index],
+				block.Mountain[index],
+				surface.Slope[at],
+				surface.Curvature[at],
+				block.Moisture[index],
+				block.Speckle[index],
+				0
+			)
+			WriteTexel(pixels, (gz * TEXELS + gx) * 4, r, g, b)
+		end
+	end
+	return pixels
+end
+
+-- How strongly the fine noise applies at a world coordinate: zero on the chunk
+-- grid lines, full `FINE_FADE` studs away from them.
+local function FineWeight(x: number, z: number): number
+	local fx = x % CHUNK
+	local fz = z % CHUNK
+	local edge = math.min(fx, CHUNK - fx, fz, CHUNK - fz)
+	return clamp(edge / FINE_FADE, 0, 1)
+end
+
+-- A field blended between the four studs whose first is `index`, `width` apart
+-- in rows.
+local function Bilinear(
+	field: { number },
+	index: number,
+	width: number,
+	w00: number,
+	w10: number,
+	w01: number,
+	w11: number
+): number
+	return field[index] * w00 + field[index + 1] * w10 + field[index + width] * w01 + field[index + width + 1] * w11
+end
+
+-- Paints detail texel rows `[first, past)` of a chunk whose first corner is at
+-- `(baseX, baseZ)`. Every input is interpolated bilinearly between the studs
+-- around the texel, then the fine noise jitters the material edges, so the
+-- colour is a pure function of the texel's world position.
+local function PaintDetailRows(
+	block: Block,
+	surface: Surface,
+	pixels: buffer,
+	baseX: number,
+	baseZ: number,
+	first: number,
+	past: number
+)
+	local heights = block.Height
+	local mountains = block.Mountain
+	local moistures = block.Moisture
+	local speckles = block.Speckle
+	local slopes = surface.Slope
+	local curvatures = surface.Curvature
+	local step = 1 / DETAIL_DENSITY
+	for row = first, past - 1 do
+		local sz = row * step - DETAIL_OFFSET
+		local iz = math.floor(sz)
+		local tz = sz - iz
+		local z = baseZ + sz
+		for column = 0, DETAIL_TEXELS - 1 do
+			local sx = column * step - DETAIL_OFFSET
+			local ix = math.floor(sx)
+			local tx = sx - ix
+			local x = baseX + sx
+
+			local index = IndexOf(ix, iz)
+			local at = SurfaceIndex(ix, iz)
+			local w00 = (1 - tx) * (1 - tz)
+			local w10 = tx * (1 - tz)
+			local w01 = (1 - tx) * tz
+			local w11 = tx * tz
+
+			local fine = (
+				noise(x * FINE_SCALE + FINE.X, FINE.Y, z * FINE_SCALE + FINE.Z)
+				+ 0.5 * noise(x * FINE_SCALE * 2.3 + FINE.Z, FINE.Y + 3.7, z * FINE_SCALE * 2.3 + FINE.X)
+			)
+				* NOISE_GAIN
+				* FineWeight(x, z)
+
+			local r, g, b = Paint(
+				Bilinear(heights, index, SPAN, w00, w10, w01, w11),
+				Bilinear(mountains, index, SPAN, w00, w10, w01, w11),
+				Bilinear(slopes, at, SURFACE_SPAN, w00, w10, w01, w11),
+				Bilinear(curvatures, at, SURFACE_SPAN, w00, w10, w01, w11),
+				Bilinear(moistures, index, SPAN, w00, w10, w01, w11),
+				Bilinear(speckles, index, SPAN, w00, w10, w01, w11),
+				fine
+			)
+			WriteTexel(pixels, (row * DETAIL_TEXELS + column) * 4, r, g, b)
+		end
+	end
+end
+
+-- One chunk: `CHUNK + 1` samples a side, sharing its first and last columns
+-- with its neighbours so the surface is continuous.
 --
--- The vertices are written in **world** coordinates and the part is then given
--- the mesh's own bounding box as its `Size` and the box's centre as its
--- `Position`. `render::Renderer`'s `ToGpu` scales a mesh so its box fills the
--- part's, so a part sized to the box it holds is a scale of exactly one - which
--- is the only arrangement where a heightfield is not quietly stretched.
-local function BuildSampledChunk(cx: number, cz: number, block: { number })
+-- Vertices are written around the centre of the chunk's bounding box and the
+-- part is given that box as its `Size` and `Position`: the renderer scales a
+-- mesh to fill its part, and a baked collider is used in the part's object
+-- space unscaled, so this is the one arrangement where both are exact.
+local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	local baseX = cx * CHUNK
 	local baseZ = cz * CHUNK
 	local span = CHUNK + 1
+	local heights = block.Height
 
-	-- **The range first, because the vertices are written around the centre.**
-	-- A mesh's own coordinates are what a collider is placed by: a baked shape
-	-- is used in the part's object space and is not scaled to it, which
-	-- `physics::ShapeInstance` states. So the mesh is built centred on the box
-	-- the part will be given, and the two coincide exactly.
-	--
-	-- The first version wrote world coordinates and relied on `ToGpu` scaling
-	-- the mesh to fill the part - which draws correctly and puts the collider a
-	-- chunk's position away from the geometry it is supposed to be.
 	local lowest = math.huge
 	local highest = -math.huge
 	for gz = 0, CHUNK do
 		for gx = 0, CHUNK do
-			local height = At(block, gx, gz)
+			local height = heights[IndexOf(gx, gz)]
 			lowest = math.min(lowest, height)
 			highest = math.max(highest, height)
 		end
@@ -522,56 +732,70 @@ local function BuildSampledChunk(cx: number, cz: number, block: { number })
 	local centreY = (lowest + highest) / 2
 	local centreZ = baseZ + CHUNK / 2
 
-	local mesh = Instance.new("EditableMesh")
-
-	-- One transaction rather than three method calls per vertex and two more per
-	-- cell. `SetGeometry` yields until the next deterministic script barrier,
-	-- where this scene's pending chunks are prepared as one batch and committed
-	-- on its world thread. Universe runs the same batch for other scenes in its
-	-- outer world dispatch. The id of `(gx, gz)` remains `gz * span + gx`.
+	-- Positions, normals and UVs in one `SetGeometry` transaction. The vertex
+	-- id of `(gx, gz)` is `gz * span + gx`, and its base texel is row `gz`,
+	-- column `gx`.
 	local vertices = {}
 	for gz = 0, CHUNK do
 		for gx = 0, CHUNK do
+			local index = IndexOf(gx, gz)
+			local dx = heights[index + 1] - heights[index - 1]
+			local dz = heights[index + SPAN] - heights[index - SPAN]
 			table.insert(vertices, {
-				Position = Vector3.new(
-					baseX + gx - centreX,
-					At(block, gx, gz) - centreY,
-					baseZ + gz - centreZ
-				),
-				Normal = NormalAt(block, gx, gz),
-				Color = ColourAt(block, gx, gz),
+				Position = Vector3.new(baseX + gx - centreX, heights[index] - centreY, baseZ + gz - centreZ),
+				Normal = Vector3.new(-dx, 2, -dz).Unit,
+				UV = Vector2.new((gx + 0.5) / TEXELS, (gz + 0.5) / TEXELS),
 			})
 		end
 	end
 
 	-- Two triangles a cell, wound counter-clockwise seen from above so the
-	-- surface faces the sky. `render/AGENTS.md`'s winding rule shows up as an
-	-- invisible landscape when it is got wrong, which is a hard thing to debug
-	-- backwards from.
-	local indices = {}
+	-- surface faces the sky. Each cell is split along the diagonal whose ends
+	-- are closer in height, so a ridge or a cliff running across the grid
+	-- follows the surface instead of zig-zagging one stud at a time.
+	local indices: { number } = {}
 	for gz = 0, CHUNK - 1 do
 		for gx = 0, CHUNK - 1 do
 			local a = gz * span + gx
 			local b = a + 1
 			local c = a + span
 			local d = c + 1
+			local index = IndexOf(gx, gz)
+			local across = math.abs(heights[index + 1] - heights[index + SPAN])
+			local along = math.abs(heights[index] - heights[index + SPAN + 1])
 
-			table.insert(indices, a)
-			table.insert(indices, c)
-			table.insert(indices, b)
-			table.insert(indices, b)
-			table.insert(indices, c)
-			table.insert(indices, d)
-			triangles += 2
+			if across <= along then
+				table.insert(indices, a)
+				table.insert(indices, c)
+				table.insert(indices, b)
+				table.insert(indices, b)
+				table.insert(indices, c)
+				table.insert(indices, d)
+			else
+				table.insert(indices, a)
+				table.insert(indices, c)
+				table.insert(indices, d)
+				table.insert(indices, a)
+				table.insert(indices, d)
+				table.insert(indices, b)
+			end
 		end
 	end
+	triangles += CHUNK * CHUNK * 2
 
+	local base = PaintBase(block, SurfaceOf(block))
+	local image = Instance.new("EditableImage")
+	image.Name = `TerrainTexture_{cx}_{cz}`
+	assert(image:Resize(TEXELS, TEXELS), "terrain texture size was refused")
+	-- The palette is authored as sRGB bytes; read as linear it washes out.
+	image.ColorSpace = "srgb"
+	assert(image:FromBuffer(base), "terrain texture buffer was refused")
+
+	local mesh = Instance.new("EditableMesh")
 	assert(mesh:SetGeometry(vertices, indices), "terrain mesh transaction was cancelled")
 
-	-- **A floor under the vertical size.** A chunk that happens to be flat has
-	-- a box with no height at all, and a `Size` of zero on an axis is the one
-	-- case `ToGpu` cannot scale - it falls back to doubling, which would make a
-	-- flat plain the only part of the map drawn at the wrong scale.
+	-- A floor under the vertical size: a flat chunk has a box with no height,
+	-- and a zero `Size` axis is the one case the renderer cannot scale to.
 	local height = math.max(highest - lowest, 0.01)
 
 	local part = Instance.new("MeshPart")
@@ -580,35 +804,19 @@ local function BuildSampledChunk(cx: number, cz: number, block: { number })
 	part.Size = Vector3.new(CHUNK, height, CHUNK)
 	part.Position = Vector3.new(centreX, centreY, centreZ)
 	part.MeshId = mesh.ContentId
+	part.TextureID = image.ContentId
+	part.Color = Color3.new(1, 1, 1)
 	part.Parent = workspace
 
-	-- **And it collides as the mesh, which is the whole of walking on it.** A
-	-- collider names its geometry and picks its kind separately, and the
-	-- default kind is a box - so a chunk left alone collides as its own bound,
-	-- a 64-stud box the full height of the chunk, and a character standing on
-	-- the surface is *inside* it and cannot move in any direction. That is what
-	-- happened the first time this scene had somebody in it.
-	--
-	-- `Mesh` and not `Hull`: a hill's convex hull is a dome over its summit, so
-	-- every valley in the chunk would be solid ground well above the drawn one.
-	-- `physics::RegisterPhysicsSystems` bakes both out of the `EditableMesh` on
-	-- the tick it changes - `scene::RefreshEditableMeshCollision` - so naming
-	-- either costs nothing here.
-	--
-	-- **Not this frame, and that is the one subtlety.** The shape is baked by
-	-- `scene::RefreshEditableMeshCollision` on the tick after the mesh is
-	-- built, and a collider naming a shape that has not resolved yet collides
-	-- as the part's own bound - which for a chunk is a solid 64-stud box the
-	-- full height of it. A character standing where one appears is thrown onto
-	-- the roof of a box that vanishes a tick later. So the chunk does not
-	-- collide until its shape exists, and `Settle` below is where it starts.
-	--
-	-- After the parent, because a collider is what these properties write and
-	-- there is none until the part is in the world.
+	-- The chunk collides as its mesh (`Mesh`, not `Hull`: a hill's hull would
+	-- fill every valley). The shape is baked on the tick after the mesh is
+	-- built, and a collider naming an unresolved shape collides as the part's
+	-- whole box, so collision waits for `Settle`. Set after the parent, because
+	-- there is no collider until the part is in the world.
 	part.CanCollide = false
 	table.insert(settling, { Part = part, Geometry = mesh.ContentId })
 
-	chunks[KeyOf(cx, cz)] = { Part = part, Mesh = mesh }
+	chunks[KeyOf(cx, cz)] = { Part = part, Mesh = mesh, Image = image, Base = base, Detailed = false }
 	built += 1
 end
 
@@ -618,15 +826,10 @@ end
 
 -- --- the water -------------------------------------------------------------
 --
--- One slab rather than a second mesh. The sea has no relief to carry, and a
--- flat translucent surface is what separates "the low ground is blue" from
--- "there is water in the low ground" - which is the whole reason the two
--- submerged bands are coloured at all.
---
--- **It follows the subject**, because an endless landscape cannot have a slab
--- the size of itself. Wide enough to reach past the built chunks in every
--- direction, and moved in whole chunks so it never appears to slide.
-local WATER_REACH = (KEEP * 2 + 3) * CHUNK
+-- One translucent slab at the water line, over the painted sea floor, rivers
+-- and lakes alike: every carved bed below `SEA_LEVEL` fills on its own. It
+-- covers exactly the built ring and follows the subject in whole chunks.
+local WATER_REACH = (VIEW * 2 + 1) * CHUNK
 
 local water = Instance.new("Part")
 water.Name = "Sea"
@@ -634,42 +837,50 @@ water.Anchored = true
 water.CanCollide = false
 water.Size = Vector3.new(WATER_REACH, 0.4, WATER_REACH)
 water.Position = Vector3.new(0, SEA_LEVEL, 0)
-water.Color = Color3.fromRGB(46, 104, 148)
-water.Transparency = 0.45
+water.Color = Color3.fromRGB(38, 92, 118)
+water.Transparency = 0.35
 water.Parent = workspace
 
 -- --- the light -------------------------------------------------------------
 
--- **Kept low deliberately.** The bands are the subject, and a bright sun over a
--- pale ambient washes every one of them toward the same white - which looked
--- like the colours had not been applied at all. One sun, a cool shadow fill,
--- and nothing else.
-Lighting.Brightness = 0.5
-Lighting.ClockTime = 15
-Lighting.OutdoorAmbient = Color3.fromRGB(22, 26, 32)
-Lighting.Ambient = Color3.fromRGB(16, 18, 24)
+-- A mid-afternoon sun low enough to rake across the slopes, a cool fill, and a
+-- scattering sky whose haze the fog matches at the edge of the built ring.
+Lighting.Brightness = 1.2
+Lighting.ClockTime = 13.5
+Lighting.OutdoorAmbient = Color3.fromRGB(52, 62, 80)
+Lighting.Ambient = Color3.fromRGB(18, 20, 26)
 
--- **Fog where the chunks stop**, which is the one job it has here. The built
--- world reaches `VIEW` chunks each way, so a fog that closes just inside that
--- hides the edge of the data instead of bleaching the bands.
-fog.Color = Color3.fromRGB(178, 200, 218)
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "Terrain Sky Gradient"
+sky.Shader = Enum.SkyboxComputeShader.Gradient
+sky.SunSize = 0.04
+sky.Seed = SEED % 1000
+sky.Parent = Lighting
+
+local atmosphere = Instance.new("AtmosphereProcedural")
+atmosphere.Name = "Terrain Atmosphere"
+atmosphere.Shader = Enum.AtmosphereProceduralShader.Earth
+atmosphere.Density = 0.22
+atmosphere.Haze = 0.8
+atmosphere.Glare = 0.15
+atmosphere.Rayleigh = 1.0
+atmosphere.Mie = 0.12
+atmosphere.Samples = 12
+atmosphere.Parent = Lighting
+
+-- Fog closes just inside the built ring, so the edge of the data is never seen.
+fog.Color = Color3.fromRGB(170, 192, 214)
 fog.Start = VIEW * CHUNK * 0.8
 fog.End = VIEW * CHUNK * 1.35
 
 -- --- a spawn for joining players -------------------------------------------
 --
--- **A spawn on the surface, not at the origin.** The server puts an admitted
--- player at whatever `scene::FindSpawn` finds, and a spawn left at `y = 0` in a
--- field that swings sixty studs either way is a character either buried in a
--- hill or dropped off one. The pad sits on the field's own height at the
--- origin, and the character stands on the pad.
--- **Somewhere flat, found rather than assumed.** The field is 91% walkable and
--- the origin is not guaranteed to be part of it: a character dropped onto a
--- 58-degree face slides off it before anybody has touched a key. The search is
--- a coarse spiral outward from the origin, taking the first place that is above
--- the water and level enough to stand on - `MINIMUM_WALKABLE_NORMAL` in
--- `physics::Characters` is the same 0.6 the engine uses to decide what a
--- character may climb.
+-- The server puts an admitted player at whatever `scene::FindSpawn` finds, so
+-- the pad sits on the field's own surface rather than at `y = 0`, where a
+-- character would be buried in a hill or dropped off one. The origin is not
+-- guaranteed to be level or dry, so a coarse spiral outward from it takes the
+-- first place above the water and level enough to stand on (a normal of 0.9,
+-- well inside the 0.6 `physics::Characters` lets a character climb).
 local function LevelAt(x: number, z: number): number
 	local dx = HeightAt(x + 1, z) - HeightAt(x - 1, z)
 	local dz = HeightAt(x, z + 1) - HeightAt(x, z - 1)
@@ -860,7 +1071,7 @@ type SamplingChunk = {
 	Cz: number,
 	BaseX: number,
 	BaseZ: number,
-	Block: { number },
+	Block: Block,
 	NextRow: number,
 	Committing: boolean,
 }
@@ -899,10 +1110,132 @@ local function AdvanceSampling(cx: number, cz: number): boolean
 	return true
 end
 
+-- One chunk being repainted at detail resolution: its block is sampled again,
+-- then its texels painted, both across ticks, and the image swaps in one
+-- commit. Re-sampling costs a few ticks and saves holding every chunk's
+-- samples for the moment it comes near.
+type DetailJob = {
+	Cx: number,
+	Cz: number,
+	BaseX: number,
+	BaseZ: number,
+	Block: Block,
+	NextRow: number,
+	Surface: Surface?,
+	Pixels: buffer,
+	NextTexelRow: number,
+}
+
+local detailing: DetailJob? = nil
+local detailed = 0
+
+local function AdvanceDetail(cx: number, cz: number): boolean
+	local job = detailing
+	if job == nil then
+		return false
+	end
+
+	local chunk = chunks[KeyOf(job.Cx, job.Cz)]
+	if chunk == nil or math.abs(job.Cx - cx) > NEAR_KEEP or math.abs(job.Cz - cz) > NEAR_KEEP then
+		detailing = nil
+		return false
+	end
+
+	if job.NextRow < SPAN then
+		local past = math.min(job.NextRow + SAMPLE_ROWS_PER_TICK, SPAN)
+		SampleRows(job.Block, job.BaseX, job.BaseZ, job.NextRow, past)
+		job.NextRow = past
+		return true
+	end
+
+	local surface = job.Surface
+	if surface == nil then
+		job.Surface = SurfaceOf(job.Block)
+		return true
+	end
+
+	local past = math.min(job.NextTexelRow + DETAIL_ROWS_PER_TICK, DETAIL_TEXELS)
+	PaintDetailRows(job.Block, surface, job.Pixels, job.BaseX, job.BaseZ, job.NextTexelRow, past)
+	job.NextTexelRow = past
+	if past < DETAIL_TEXELS then
+		return true
+	end
+
+	-- `Resize` starts a fresh image, so the colour space is set again after it.
+	assert(chunk.Image:Resize(DETAIL_TEXELS, DETAIL_TEXELS), "terrain detail size was refused")
+	chunk.Image.ColorSpace = "srgb"
+	assert(chunk.Image:FromBuffer(job.Pixels), "terrain detail buffer was refused")
+	chunk.Detailed = true
+	detailing = nil
+	detailed += 1
+	return true
+end
+
+-- Starts the nearest chunk within `NEAR` that has only its base texture.
+local function StartDetail(cx: number, cz: number): boolean
+	local best = math.huge
+	local jobX = 0
+	local jobZ = 0
+	for dz = -NEAR, NEAR do
+		for dx = -NEAR, NEAR do
+			local chunk = chunks[KeyOf(cx + dx, cz + dz)]
+			local distance = dx * dx + dz * dz
+			if chunk ~= nil and not chunk.Detailed and distance < best then
+				best = distance
+				jobX = cx + dx
+				jobZ = cz + dz
+			end
+		end
+	end
+	if best == math.huge then
+		return false
+	end
+
+	detailing = {
+		Cx = jobX,
+		Cz = jobZ,
+		BaseX = jobX * CHUNK,
+		BaseZ = jobZ * CHUNK,
+		Block = NewBlock(jobX * CHUNK, jobZ * CHUNK),
+		NextRow = 0,
+		Surface = nil,
+		Pixels = buffer.create(DETAIL_TEXELS * DETAIL_TEXELS * 4),
+		NextTexelRow = 0,
+	}
+	return AdvanceDetail(cx, cz)
+end
+
+-- Puts one chunk that has left `NEAR_KEEP` back on its base texture.
+local function DropDetail(cx: number, cz: number): boolean
+	for key, chunk in chunks do
+		if chunk.Detailed then
+			local comma = string.find(key, ",", 1, true)
+			local kx = tonumber(string.sub(key, 1, (comma :: number) - 1)) :: number
+			local kz = tonumber(string.sub(key, (comma :: number) + 1)) :: number
+			if math.abs(kx - cx) > NEAR_KEEP or math.abs(kz - cz) > NEAR_KEEP then
+				assert(chunk.Image:Resize(TEXELS, TEXELS), "terrain texture size was refused")
+				chunk.Image.ColorSpace = "srgb"
+				assert(chunk.Image:FromBuffer(chunk.Base), "terrain texture buffer was refused")
+				chunk.Detailed = false
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function Stream()
 	local at = SubjectPosition()
 	local cx = ChunkOf(at.X)
 	local cz = ChunkOf(at.Z)
+
+	-- The sea moves with the subject's chunk at once, so it never reaches past
+	-- the built ring on one side and short of it on the other.
+	local sea = Vector3.new(cx * CHUNK + CHUNK / 2, SEA_LEVEL, cz * CHUNK + CHUNK / 2)
+	if water.Position ~= sea then
+		water.Position = sea
+	end
+
 	if AdvanceSampling(cx, cz) then
 		return
 	end
@@ -933,7 +1266,7 @@ local function Stream()
 			Cz = wantZ,
 			BaseX = wantX * CHUNK,
 			BaseZ = wantZ * CHUNK,
-			Block = table.create(SPAN * SPAN, 0),
+			Block = NewBlock(wantX * CHUNK, wantZ * CHUNK),
 			NextRow = 0,
 			Committing = false,
 		}
@@ -943,7 +1276,13 @@ local function Stream()
 		return
 	end
 
-	-- Nothing left to build, so drop whatever has fallen out of `KEEP`.
+	-- Nothing left to build, so the near ring gets its detail, one chunk and
+	-- one step at a time, and detail that has fallen behind is dropped.
+	if AdvanceDetail(cx, cz) or StartDetail(cx, cz) or DropDetail(cx, cz) then
+		return
+	end
+
+	-- Nothing left to paint, so drop whatever has fallen out of `KEEP`.
 	for key, chunk in chunks do
 		local comma = string.find(key, ",", 1, true)
 		local kx = tonumber(string.sub(key, 1, (comma :: number) - 1)) :: number
@@ -951,12 +1290,11 @@ local function Stream()
 		if math.abs(kx - cx) > KEEP or math.abs(kz - cz) > KEEP then
 			chunk.Part:Destroy()
 			chunk.Mesh:Destroy()
+			chunk.Image:Destroy()
 			chunks[key] = nil
 			dropped += 1
 		end
 	end
-
-	water.Position = Vector3.new(cx * CHUNK + CHUNK / 2, SEA_LEVEL, cz * CHUNK + CHUNK / 2)
 end
 
 -- Build only the ground under the spawn before streaming starts, so a character

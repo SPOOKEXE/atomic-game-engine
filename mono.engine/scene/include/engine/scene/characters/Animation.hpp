@@ -21,7 +21,8 @@
 // the rows plus their fixed-tick play-head advance, exactly as it holds a
 // `Sound` without a mixer. `render::EvaluateAnimations` owns the client-side
 // content catalogue, samples clips and writes `Bone::Transform` before the
-// palette is collected.
+// palette is collected. The one exception is joint 0's planar root motion,
+// which `RootMotion.hpp` samples so the simulation can move the body.
 //
 // arch-waiver public-header: scene-side API for the animation handler.
 // `docs/FUTURE_COMPONENTS.md` says what reads these and in what order. Decision
@@ -32,11 +33,15 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -90,6 +95,19 @@ namespace engine::scene {
 		// numbered layers with no meaning between them is a set nobody can name,
 		// and this engine has no content that uses more than one.
 		Override = 4,
+	};
+
+	// How a track's sample reaches the pose.
+	//
+	// @since v0.26
+	enum class AnimationBlendMode : uint8_t {
+		// Blended with the other tracks of its priority, the layers lerped in
+		// priority order.
+		Override = 0,
+
+		// The clip's change from its first keyframe, applied on top of the
+		// blended override result and scaled by the track's weight.
+		Additive = 1,
 	};
 
 	// What an `Animation` instance holds.
@@ -146,14 +164,16 @@ namespace engine::scene {
 		//
 		// Roblox's `Animator.RootMotionWeight`. Zero is animation in place, which
 		// is what a character driven by a controller wants; one is animation that
-		// drives the body, which is what a cutscene wants.
+		// drives the body, which is what a cutscene wants. The same fraction is
+		// taken out of the root joint's pose, so the rig ends up where the clip
+		// put it. See `RootMotion.hpp`.
 		float RootMotionWeight = 0.0f;
 
 		// Whether the root channel moves the rig at all.
 		//
-		// Separate from the weight for `CameraController::Enabled`'s reason: a
-		// game that switches root motion off and back on keeps whatever blend it
-		// had chosen, where a weight driven to zero has lost it.
+		// Separate from the weight so a game that switches root motion off and
+		// back on keeps whatever blend it had chosen, where a weight driven to
+		// zero has lost it.
 		bool RootMotion = false;
 
 		// Whether the pose may be evaluated less often than once a tick when
@@ -206,8 +226,20 @@ namespace engine::scene {
 		// game's fade slightly different.
 		float WeightTarget = 1.0f;
 
-		// How long the current fade takes, in seconds. Zero snaps.
+		// How long the current fade takes, in seconds, whatever weight it
+		// started from. Zero snaps.
 		float FadeTime = 0.1f;
+
+		// Seconds left in the current fade. The clock moves `Weight` the rest
+		// of the way to `WeightTarget` over them, so an interrupted crossfade
+		// stays linear. Zero while `Weight` is away from its target starts a
+		// fade of `FadeTime`, which is how a target written straight to the
+		// row fades.
+		float FadeRemaining = 0.0f;
+
+		// How many times the play head has wrapped since the track last
+		// started. Marker events carry it as their loop index.
+		uint32_t LoopCount = 0;
 
 		// Which layer this track's channels land on.
 		AnimationPriority Priority = AnimationPriority::Core;
@@ -223,9 +255,145 @@ namespace engine::scene {
 		// an instance per stop is a structural change per stop on the wire.
 		bool Playing = false;
 
+		// Whether the sample replaces or adds to the pose.
+		AnimationBlendMode BlendMode = AnimationBlendMode::Override;
+
+		// Set by `StopAnimationTrack`: the clock clears `Playing` and reports
+		// `Stopped` once the weight has faded to zero. A weight driven to zero
+		// by `AdjustWeight` keeps playing.
+		bool Stopping = false;
+
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[1] = {};
+		uint8_t Reserved[7] = {};
 	};
+
+	// Which bones a track reaches and which tracks it keeps time with, on an
+	// `AnimationTrack` that has either. Absent means the whole rig and no group.
+	//
+	// **A second row rather than more `AnimationTrack` fields**, because both
+	// hold names: the track row stays trivially copyable for the clock and the
+	// sampler, and only the tracks that use a mask or a group pay for this one.
+	//
+	// @since v0.26
+	struct AnimationTrackLayer {
+		// Bones a mask may list.
+		static constexpr size_t MAXIMUM_MASK_BONES = MAX_JOINTS;
+
+		// Tracks under one animator with the same group share a normalised
+		// phase. Invalid means none.
+		core::Name SyncGroup;
+
+		// `Bone` instance names the track reaches. Empty means every bone.
+		std::vector<core::Name> Mask;
+
+		// Whether a listed bone also brings every bone below it.
+		bool MaskDescendants = false;
+
+		// Bumped whenever `Mask` or `MaskDescendants` changes, so a compiled
+		// mask is rebuilt at most once per edit.
+		uint32_t MaskRevision = 0;
+	};
+
+	// Joints a mask reaches, one bit per `Bone::Joint`.
+	using AnimationJointMask = std::bitset<MAX_JOINTS>;
+
+	// Compiles bone names against a rig's `Bone` instances.
+	//
+	// @param store       The world.
+	// @param rig         The entity carrying the `Skeleton`.
+	// @param bones       Bone instance names.
+	// @param descendants Whether a listed bone brings its descendants.
+	// @param missing     Set to the first name no bone under the rig carries.
+	// @return The joints reached, or nothing when a name is missing.
+	std::optional<AnimationJointMask> CompileAnimationMask(
+		const ecs::Store &store,
+		ecs::Entity rig,
+		std::span<const core::Name> bones,
+		bool descendants,
+		core::Name *missing = nullptr
+	);
+
+	// Replaces a track's mask and bumps its revision, adding the layer row when
+	// absent. An empty list clears the mask.
+	// @return `false` when the entity is not a track or the list is too long.
+	bool SetAnimationTrackMask(
+		ecs::Store &store, ecs::Entity track, std::span<const core::Name> bones, bool descendants
+	);
+
+	// Sets or clears a track's sync group, adding the layer row when absent.
+	// @return `false` when the entity is not a track.
+	bool SetAnimationTrackSyncGroup(ecs::Store &store, ecs::Entity track, core::Name group);
+
+	// Starts or retargets a track the way Roblox's `AnimationTrack:Play` does.
+	// A track that was not playing, or was stopping, restarts at time zero with
+	// its loop count cleared; a playing one keeps its time. A track that was
+	// not playing fades in from weight zero, a stopping one from its weight,
+	// and a playing one asked for the weight it is fading to keeps that fade.
+	// @return `false` when the entity is not a track.
+	bool PlayAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime, float weight, float speed);
+
+	// Fades a playing track out over `fadeTime`; the clock stops it at zero.
+	// @return `false` when the entity is not a track.
+	bool StopAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime);
+
+	// Fades a track's weight to `weight` over `fadeTime`, as Roblox's
+	// `AnimationTrack:AdjustWeight` does, without starting or stopping it. The
+	// target a fade is already heading for keeps its progress, so a blend
+	// sending the same weight every tick does not restart its fade.
+	// @return `false` when the entity is not a track.
+	bool AdjustAnimationTrackWeight(ecs::Store &store, ecs::Entity track, float weight, float fadeTime);
+
+	// Whether a track is this client's own: a predicted, client-local row that
+	// a script on this machine loaded (`LoadAnimation` on a replica makes
+	// one). A replica's clock advances only these, and the sampler lets one
+	// shadow the authority's track of the same clip on the same animator.
+	bool LocalAnimationTrack(const ecs::Store &store, ecs::Entity track);
+
+	// The animator a track belongs to: the nearest `Animator` at or above its
+	// parent, or a null entity.
+	ecs::Entity AnimatorOfTrack(const ecs::Store &store, ecs::Entity track);
+
+	// The clip's timeline for an `Animation` instance, or null while its
+	// content is unknown to this world. See `RootMotionClips`.
+	const ClipTimeline *ClipTimelineOf(const ecs::Store &store, ecs::Entity clip);
+
+	// What the clock reported about one track this tick.
+	enum class AnimationEventKind : uint8_t {
+		// The play head crossed a marker.
+		MarkerReached,
+		// The play head wrapped.
+		DidLoop,
+		// The track finished, or faded to zero after a stop.
+		Stopped,
+	};
+
+	// One clock report, in the order the tick produced it.
+	struct AnimationEvent {
+		// Increases by one per event over the life of the world.
+		uint64_t Sequence = 0;
+		ecs::Entity Track = ecs::NULL_ENTITY;
+		AnimationEventKind Kind = AnimationEventKind::MarkerReached;
+		// The marker's name, for `MarkerReached`.
+		core::Name Marker;
+		// The loop the marker occurrence belongs to, or the loop just entered.
+		uint32_t LoopIndex = 0;
+	};
+
+	// The last clock tick's reports, as a world resource. Rebuilt each tick and
+	// never saved. Runtimes read it with a cursor after the mutation barrier, so
+	// each runtime sees every event once.
+	struct AnimationEvents {
+		// Events kept per tick; later ones are counted in `Dropped`.
+		static constexpr size_t MAXIMUM_PER_TICK = 4096;
+
+		std::vector<AnimationEvent> Log;
+		uint64_t NextSequence = 1;
+		uint64_t Dropped = 0;
+	};
+
+	// The events with a sequence at or after `cursor`, which then moves past
+	// the newest.
+	std::vector<AnimationEvent> TakeAnimationEvents(const ecs::Store &store, uint64_t &cursor);
 
 	// The animator that should pose a rig, resolved from the tree.
 	//
@@ -273,10 +441,39 @@ namespace engine::scene {
 	// @return `true` when the clip was authored for that rig or for none.
 	bool ClipFitsRig(const AnimationClip &clip, const Skeleton &skeleton);
 
-	// Advances playing track heads and fade weights by the world's fixed tick.
-	// Clip length is content-owned, so wrapping and clamping happen when sampled.
+	// Advances playing track heads and fade weights by the world's fixed tick,
+	// and rebuilds `AnimationEvents`. An adopt-only store (a replica) advances
+	// only its `LocalAnimationTrack`s: the authority's rows keep the heads and
+	// weights it sent, and report nothing here.
+	//
+	// A track whose clip timeline is known wraps or ends here: a looped head
+	// stays within [0, Length) and counts each wrap, an unlooped one stops at
+	// either end. Every marker occurrence the head crosses this tick is
+	// reported once, forward or reverse and across several wraps (a marker at
+	// time zero when the head first leaves the clip's start), and a write
+	// to `TimePosition` between ticks moves the head without reporting what it
+	// skipped. Tracks sharing a sync group under one animator follow the
+	// playing track with the highest weight (ties to the lower entity), taking
+	// its normalised phase: a follower is placed at the leader's phase
+	// silently and reports only what the leader's step crossed, so joining a
+	// group or a change of leader reports nothing. A track whose clip content
+	// is unknown advances without wrapping, as the sampler wraps it.
 	// @return The number of track rows changed.
 	size_t AdvanceAnimationTracks(ecs::Store &store);
+
+	// Where a track's head travels in one clock step, in unwrapped clip seconds.
+	struct AnimationTrackStep {
+		float From = 0.0f;
+		float To = 0.0f;
+	};
+
+	// The step `AdvanceAnimationTracks` will take this track through over
+	// `delta` seconds: from its stored head placed inside the clip, at its own
+	// speed, or for a sync group follower from the leader's phase before the
+	// step to its phase after it. Root motion reads it so a follower moves the
+	// body as far as its clip actually travels. A track that is not playing
+	// stays put; a negative or non-finite delta is zero.
+	AnimationTrackStep PlannedAnimationTrackStep(const ecs::Store &store, ecs::Entity track, float delta);
 
 	// One track's play head and fade weight moved on by `delta` seconds, which
 	// `AdvanceAnimationTracks` applies to every row. A negative or non-finite
@@ -309,7 +506,8 @@ namespace engine::scene {
 	};
 
 	// Installs fixed-tick semantic playback once, after scripts when present.
-	// Adopt-only stores retain the authority's received track time and fade weights.
+	// Adopt-only stores retain the authority's received track time and fade
+	// weights and advance only their own local tracks.
 	void RegisterAnimationClockSystem(ecs::Scheduler &scheduler);
 
 	// The `Animator` class id, registering the scene tree on first call.

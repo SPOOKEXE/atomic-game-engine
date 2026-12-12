@@ -806,8 +806,7 @@ return setmetatable({
 				ENGINE_ERROR("host callback yielded without a deterministic resume source");
 				ok = false;
 			} else if (status != LUA_OK && status != LUA_YIELD) {
-				const char *message = lua_tostring(thread, -1);
-				ENGINE_ERROR("host callback failed: {}", message != nullptr ? message : "unknown");
+				(void)ReportFailedThread(thread, "a host callback failed");
 				ok = false;
 			}
 			lua_pop(state, 1);
@@ -860,13 +859,9 @@ return setmetatable({
 				lua_pushstring(thread, resolution.Failure.c_str());
 				status = lua_resumeerror(thread, nullptr);
 			}
-			if (status != LUA_OK && status != LUA_YIELD && firstError.empty()) {
-				const char *message = lua_tostring(thread, -1);
-				firstError = message != nullptr ? message : "a resumed host call failed";
-				if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
-					firstError += "\n";
-					firstError += trace;
-				}
+			if (status != LUA_OK && status != LUA_YIELD) {
+				std::string failure = ReportFailedThread(thread, "a resumed host call failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 			ReleaseLuauValue(state, reference);
 		}

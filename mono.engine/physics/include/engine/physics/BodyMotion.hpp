@@ -48,7 +48,9 @@ namespace engine::physics {
 	bool SetAngularVelocity(ecs::Store &store, ecs::Entity body, const core::Vector3 &velocity);
 
 	// Changes a dynamic body's linear velocity by impulse divided by its physical
-	// mass, and wakes it. Kinematic and static bodies are refused.
+	// mass, and wakes it. On a character's root (`scene::CharacterRoot`) the
+	// change goes to its humanoid's `ExternalVelocity` instead, which its
+	// controller adds to the walk. Other kinematic and static bodies are refused.
 	bool ApplyImpulse(ecs::Store &store, ecs::Entity body, const core::Vector3 &impulse);
 
 	// Replaces a dynamic body's persistent world-space force in newtons. A
@@ -61,8 +63,9 @@ namespace engine::physics {
 	// once per completed physics step until changed.
 	bool SetAppliedTorque(ecs::Store &store, ecs::Entity body, const core::Vector3 &torque);
 
-	// Wakes loaded dynamic bodies, then adds their persistent forces and torques
-	// to velocities for one physics step. Pipeline ownership calls this
+	// Wakes loaded dynamic bodies, applies `RigidBody` linear and angular
+	// damping as drag, then adds their persistent forces and torques to
+	// velocities for one physics step. Pipeline ownership calls this
 	// immediately before integration.
 	void ApplyPersistentLoads(ecs::Store &store);
 }

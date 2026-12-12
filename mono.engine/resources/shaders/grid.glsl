@@ -1,8 +1,8 @@
 // Shared ground-plane coverage, axis colours, clipping and fade.
-// The depth-tested draw and the image composite must evaluate the same grid.
+// The in-pass draw and the image composite must evaluate the same grid.
 
 layout(set = 3, binding = 0) uniform Grid {
-	// The pair, because the ray needs one and the depth needs the other.
+	// The pair, because the ray needs one and the clip bounds the other.
 	//@{
 	mat4 ViewProjection;
 	mat4 InverseViewProjection;
@@ -44,7 +44,7 @@ float Coverage(vec2 at, float spacing) {
 	return 1.0 - min(min(distance.x, distance.y), 1.0);
 }
 
-bool EvaluateGroundGrid(vec2 uv, out vec4 colourAlpha, out float depth) {
+bool EvaluateGroundGrid(vec2 uv, out vec4 colourAlpha) {
 	// The uv the fullscreen triangle hands over is `0..1` with the origin at
 	// the top left, and clip space is Y-up - `overlay.vert` says so where it
 	// builds the position, and this is the same flip read backwards.
@@ -70,7 +70,7 @@ bool EvaluateGroundGrid(vec2 uv, out vec4 colourAlpha, out float depth) {
 	}
 
 	// The plane is `y = 0`. Negative intersections are behind the near plane;
-	// the projected depth below also bounds the far plane for oblique views.
+	// the projected clip below also bounds the far plane for oblique views.
 	const float step = -from.y / along.y;
 	if (step < 0.0) {
 		return false;
@@ -122,9 +122,6 @@ bool EvaluateGroundGrid(vec2 uv, out vec4 colourAlpha, out float depth) {
 	if (alpha <= 0.002) {
 		return false;
 	}
-
-	// Both consumers compare this plane depth against opaque scene depth.
-	depth = clip.z / clip.w;
 
 	colourAlpha = vec4(colour, alpha);
 	return true;

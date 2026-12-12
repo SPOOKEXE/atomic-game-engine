@@ -31,10 +31,11 @@ namespace {
 int main(int argc, char **argv) {
 	engine::core::Arguments arguments(
 		"sourcecheck",
-		"Checks the four architecture rules that live in source text rather than in\n"
-		"CMake's target graph - a private copy of data the ECS owns, a pointer crossing\n"
-		"a world boundary, a core::Name serialised as its Id(), and a header in include/\n"
-		"that nothing outside its module includes. Give it the repository root.\n"
+		"Checks the rules that live in source text rather than in CMake's target graph -\n"
+		"a private copy of data the ECS owns, a pointer crossing a world boundary, a\n"
+		"core::Name serialised as its Id(), a header in include/ that nothing outside\n"
+		"its module includes, and two sources in one unity batch defining the same\n"
+		"private name. Give it the repository root.\n"
 		"\n"
 		"  sourcecheck . --rule name-id\n"
 		"\n"
@@ -43,7 +44,7 @@ int main(int argc, char **argv) {
 		"  //                       composed camera"
 	);
 	arguments.Value(
-		"rule", "NAME", "One of ecs-copy, world-pointer, name-id, public-header. May be repeated"
+		"rule", "NAME", "One of ecs-copy, world-pointer, name-id, public-header, unity-name. May be repeated"
 	);
 	arguments.Flag("verbose", "List waived findings as well as open ones");
 
@@ -88,7 +89,7 @@ int main(int argc, char **argv) {
 	if (tree.Files.empty()) {
 		// The failure the architecture fixtures exist for, one tool along: a
 		// scanner that read nothing reports nothing wrong. Say so and fail
-		// rather than printing four zeroes and a tick.
+		// rather than printing zeroes and a tick.
 		std::cerr << "sourcecheck: no first-party sources under '" << root << "'.\n";
 		return 2;
 	}

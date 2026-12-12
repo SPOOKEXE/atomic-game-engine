@@ -73,6 +73,11 @@ mono_add_library(render
 		# somebody else's map and on Linux is nothing at all.
 		Engine::msl
 
+		# The CPU wormhole reference: the lens table the sphere mouth uploads and
+		# the shape constants the lens shader's march must agree with. L2, so the
+		# edge goes downward.
+		Engine::wormhole
+
 	# Keep GPU and shader compiler types private to implementation files.
 	VENDOR ${render_vendor}
 
@@ -85,13 +90,16 @@ mono_add_library(render
 # The text an authored surface is wrapped in, from the files the build compiles.
 set(embedded_shader_dir "${CMAKE_SOURCE_DIR}/mono.engine/resources/shaders")
 set(embedded_shaders "${CMAKE_CURRENT_BINARY_DIR}/EngineShaderSources.cpp")
-file(GLOB embedded_shader_inputs CONFIGURE_DEPENDS "${embedded_shader_dir}/*.glsl" "${embedded_shader_dir}/*.vert")
+file(GLOB embedded_shader_inputs CONFIGURE_DEPENDS "${embedded_shader_dir}/*.glsl" "${embedded_shader_dir}/*.vert"
+	"${embedded_shader_dir}/particle.frag" "${embedded_shader_dir}/gpu-particle-field.frag"
+	"${embedded_shader_dir}/environment-clouds.comp" "${embedded_shader_dir}/weather-reconstruct.comp"
+	"${embedded_shader_dir}/particle-layer.frag" "${embedded_shader_dir}/weather-fallback.frag")
 add_custom_command(
 	OUTPUT "${embedded_shaders}"
 	COMMAND "${CMAKE_COMMAND}"
 		"-DSOURCE_DIR=${embedded_shader_dir}"
 		"-DOUTPUT=${embedded_shaders}"
-		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert"
+		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
 		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	DEPENDS ${embedded_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	COMMENT "Embedding authored surface GLSL"

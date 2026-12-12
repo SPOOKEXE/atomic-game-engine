@@ -38,7 +38,10 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
@@ -51,6 +54,7 @@
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
+#include <initializer_list>
 #include <iterator>
 #include <studio/Assets.hpp>
 #include <studio/Editor.hpp>
@@ -105,6 +109,54 @@ namespace studio {
 
 		constexpr const char *ADD_FILE = "Add a file";
 		constexpr const char *ADD_FOLDER = "Add a folder";
+
+		// The narrowest a name column gets before the table scrolls sideways.
+		constexpr float NAME_MINIMUM = 140.0f;
+
+		// Opens an asset table that stays readable in a narrow dock. Every
+		// column can be resized or hidden from the header's context menu, the
+		// name column takes what the fixed ones leave, and once the dock is
+		// narrower than the fixed columns plus `NAME_MINIMUM` the table scrolls
+		// sideways instead of squeezing the name to nothing.
+		//
+		// @param id     The table's imgui id.
+		// @param fixed  The fixed columns' widths, unscaled.
+		// @param footer Whether to leave one line free below the table.
+		// @return What `ImGui::BeginTable` returned.
+		bool BeginAssetTable(const char *id, std::initializer_list<float> fixed, bool footer = false) {
+			const ImGuiStyle &style = ImGui::GetStyle();
+			const int columns = static_cast<int>(fixed.size()) + 1;
+			float minimum = engine::ui::Scaled(NAME_MINIMUM);
+			for (const float width : fixed) {
+				minimum += engine::ui::Scaled(width);
+			}
+			minimum += static_cast<float>(columns) * (style.CellPadding.x * 2.0f + 1.0f);
+
+			const bool narrow = ImGui::GetContentRegionAvail().x < minimum;
+			ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+									ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable |
+									ImGuiTableFlags_SortMulti | ImGuiTableFlags_Resizable |
+									ImGuiTableFlags_Hideable;
+			if (narrow) {
+				flags |= ImGuiTableFlags_ScrollX;
+			}
+			const ImVec2 outer(0.0f, footer ? -ImGui::GetFrameHeightWithSpacing() : 0.0f);
+			return ImGui::BeginTable(id, columns, flags, outer, narrow ? minimum : 0.0f);
+		}
+
+		// A cell's text, with the whole of it on hover when the column cuts it.
+		//
+		// @param text    What the cell says.
+		// @param tooltip Whether a cut cell may show it on hover; the name
+		//                column passes false while its hover preview, which
+		//                carries the name, is up.
+		void CellText(const char *text, bool tooltip = true) {
+			const float room = ImGui::GetContentRegionAvail().x;
+			ImGui::TextUnformatted(text);
+			if (tooltip && ImGui::CalcTextSize(text).x > room && ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("%s", text);
+			}
+		}
 	}
 
 	void Editor::DrawAssets() {
@@ -112,7 +164,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Assets", &ShowAssets)) {
+		if (!BeginPanel("Assets", &ShowAssets)) {
 			ImGui::End();
 			return;
 		}
@@ -626,12 +678,14 @@ namespace studio {
 		// the tab somebody is looking at, and a column repeating it would be the
 		// same word on every row.
 		const bool showSource = tab.Origin == CatalogueOrigin::All;
-		const int columns = showSource ? 5 : 4;
 
-		ImGui::SetNextItemWidth(-1.0f);
+		// The filter leaves room for the kind picker beside it, which would
+		// otherwise sit past the panel's right edge.
+		const float kindWidth = engine::ui::Scaled(120.0f);
+		ImGui::SetNextItemWidth(-(kindWidth + ImGui::GetStyle().ItemSpacing.x));
 		TextField("##catalogue-filter", AssetFilter, "filter");
 		ImGui::SameLine();
-		ImGui::SetNextItemWidth(engine::ui::Scaled(120.0f));
+		ImGui::SetNextItemWidth(kindWidth);
 		const char *kindLabel = AssetKindFilter < 0
 									? "All types"
 									: KindName(static_cast<engine::assets::AssetKind>(AssetKindFilter));
@@ -650,12 +704,8 @@ namespace studio {
 			ImGui::EndCombo();
 		}
 
-		if (!ImGui::BeginTable(
-				"catalogue",
-				columns,
-				ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-					ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti
-			)) {
+		if (!(showSource ? BeginAssetTable("catalogue", {40.0f, 80.0f, 110.0f, 90.0f}, true)
+						 : BeginAssetTable("catalogue", {40.0f, 80.0f, 90.0f}, true))) {
 			return;
 		}
 
@@ -666,7 +716,11 @@ namespace studio {
 		ImGui::TableSetupColumn(
 			"", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, engine::ui::Scaled(40.0f)
 		);
-		ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_DefaultSort);
+		ImGui::TableSetupColumn(
+			"Name",
+			ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort |
+				ImGuiTableColumnFlags_NoHide
+		);
 		ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(80.0f));
 		if (showSource) {
 			ImGui::TableSetupColumn("Where", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(110.0f));
@@ -730,19 +784,6 @@ namespace studio {
 			1, static_cast<int>((shown.size() + AssetPageSize - 1) / static_cast<size_t>(AssetPageSize))
 		);
 		AssetPage = std::clamp(AssetPage, 0, pageCount - 1);
-		ImGui::Text("page %d of %d", AssetPage + 1, pageCount);
-		ImGui::SameLine();
-		ImGui::BeginDisabled(AssetPage == 0);
-		if (ImGui::SmallButton("<##asset-page")) {
-			AssetPage--;
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(AssetPage + 1 >= pageCount);
-		if (ImGui::SmallButton(">##asset-page")) {
-			AssetPage++;
-		}
-		ImGui::EndDisabled();
 
 		const size_t pageFirst = static_cast<size_t>(AssetPage) * static_cast<size_t>(AssetPageSize);
 		const size_t pageLast = std::min(pageFirst + static_cast<size_t>(AssetPageSize), shown.size());
@@ -770,18 +811,18 @@ namespace studio {
 				// **The name is what a scene writes**, so it is the thing worth
 				// copying - one click rather than reading it off and retyping.
 				ImGui::AlignTextToFramePadding();
-				ImGui::TextUnformatted(entry.Name.c_str());
+				CellText(entry.Name.c_str(), HoverShowing != entry.Name);
 				HoverPreview(entry.Name, entry.Kind);
 				if (ImGui::IsItemClicked()) {
 					ImGui::SetClipboardText(entry.Name.c_str());
 				}
 
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(KindName(entry.Kind));
+				CellText(KindName(entry.Kind));
 
 				if (showSource) {
 					ImGui::TableNextColumn();
-					ImGui::TextUnformatted(entry.Source.c_str());
+					CellText(entry.Source.c_str());
 				}
 
 				ImGui::TableNextColumn();
@@ -830,6 +871,22 @@ namespace studio {
 		}
 
 		ImGui::EndTable();
+
+		// Below the table, in the line `BeginAssetTable` left free, rather than
+		// inside it, where it would land in the last header cell.
+		ImGui::Text("page %d of %d", AssetPage + 1, pageCount);
+		ImGui::SameLine();
+		ImGui::BeginDisabled(AssetPage == 0);
+		if (ImGui::SmallButton("<##asset-page")) {
+			AssetPage--;
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(AssetPage + 1 >= pageCount);
+		if (ImGui::SmallButton(">##asset-page")) {
+			AssetPage++;
+		}
+		ImGui::EndDisabled();
 	}
 
 	void Editor::SortCatalogue(
@@ -902,19 +959,16 @@ namespace studio {
 		ImGui::SetNextItemWidth(-1.0f);
 		TextField("##raw-filter", AssetFilter, "filter");
 
-		if (!ImGui::BeginTable(
-				"raw",
-				4,
-				ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-					ImGuiTableFlags_Sortable | ImGuiTableFlags_SortMulti
-			)) {
+		if (!BeginAssetTable("raw", {40.0f, 80.0f, 90.0f})) {
 			return;
 		}
 
 		ImGui::TableSetupColumn(
 			"", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSort, engine::ui::Scaled(40.0f)
 		);
-		ImGui::TableSetupColumn("Was called");
+		ImGui::TableSetupColumn(
+			"Was called", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide
+		);
 		ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(80.0f));
 		ImGui::TableSetupColumn("Stored as", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(90.0f));
 		ImGui::TableSetupScrollFreeze(0, 1);
@@ -966,7 +1020,7 @@ namespace studio {
 
 				ImGui::TableNextColumn();
 				ImGui::AlignTextToFramePadding();
-				ImGui::TextUnformatted(entry.Original.c_str());
+				CellText(entry.Original.c_str(), HoverShowing != stored);
 				HoverPreview(stored, kind);
 
 				ImGui::TableNextColumn();

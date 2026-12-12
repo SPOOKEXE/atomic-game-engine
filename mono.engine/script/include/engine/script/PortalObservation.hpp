@@ -33,7 +33,6 @@ namespace engine::script {
 
 	// Stable discovery names. These strings, never the enum values, identify
 	// portal observations outside this process.
-	inline constexpr std::string_view PORTAL_CROSSING_OBSERVATION = "portal.crossing";
 	// Discovery name for a transferred body admitted by its destination.
 	inline constexpr std::string_view PORTAL_ARRIVAL_OBSERVATION = "portal.arrival";
 	// Discovery name for player input applied, scheduled or skipped around a transfer.
@@ -65,37 +64,12 @@ namespace engine::script {
 	struct PortalObservationStamp {
 		// World tick the record was taken in.
 		uint64_t Tick = 0;
-		// Monotonic per world log, across all four hooks, starting at 1.
+		// Monotonic per world log, across all three hooks, starting at 1.
 		uint64_t Sequence = 0;
 		// Optional trace id; zero when neither the subject nor the world has one.
 		uint64_t Trace = 0;
 		// Local entity id of the subject in the recording world.
 		uint64_t Subject = 0;
-	};
-
-	// A body's path met a pane and the source tried to start a transfer.
-	struct PortalCrossingRecord {
-		// Tick, trace and subject identifying this observation.
-		PortalObservationStamp Stamp;
-		// True when a transfer began; false when `Reason` says why it did not.
-		bool Begun = false;
-		// True when the segment from the previous pose crossed; false when it was
-		// reconstructed from velocity.
-		bool Direct = false;
-		// Transfer sequence when `Begun`.
-		uint64_t Transfer = 0;
-		// Signed distances from the pane plane before and after the step.
-		float PriorOffset = 0;
-		// Signed distance from the pane plane after the step.
-		float CurrentOffset = 0;
-		// Body position before the crossing check.
-		core::Vector3 Prior;
-		// Body position after the crossing check.
-		core::Vector3 Current;
-		// Authored destination, when known.
-		ObservationText<65> Destination;
-		// Explanation when a transfer did not begin.
-		ObservationText<97> Reason;
 	};
 
 	// The destination admitted a transferred body.
@@ -219,7 +193,7 @@ namespace engine::script {
 
 	// The world resource holding every portal ring, about 64 KiB per world.
 	struct PortalObservationLog {
-		// Crossings, arrivals and handoffs are a few rows per transfer.
+		// Arrivals and handoffs are a few rows per transfer.
 		static constexpr size_t EVENT_CAPACITY = 64;
 		// Input is one row per applied tick per player: several seconds of one.
 		static constexpr size_t INPUT_CAPACITY = 512;
@@ -228,8 +202,6 @@ namespace engine::script {
 		uint64_t DefaultTrace = 0;
 		// Sequence assigned to the next record.
 		uint64_t NextSequence = 1;
-		// Retained body crossings.
-		PortalObservationRing<PortalCrossingRecord, EVENT_CAPACITY> Crossings;
 		// Retained destination arrivals.
 		PortalObservationRing<PortalArrivalRecord, EVENT_CAPACITY> Arrivals;
 		// Retained player input routes.
@@ -240,15 +212,13 @@ namespace engine::script {
 
 	// Value copies of every retained record, each list in production order.
 	struct PortalObservationCopy {
-		// Crossing records in production order.
-		std::vector<PortalCrossingRecord> Crossings;
 		// Arrival records in production order.
 		std::vector<PortalArrivalRecord> Arrivals;
 		// Input records in production order.
 		std::vector<PortalInputRecord> Inputs;
 		// Handoff records in production order.
 		std::vector<PortalHandoffRecord> Handoffs;
-		// Records lost because a ring was full, summed over the four hooks.
+		// Records lost because a ring was full, summed over the three hooks.
 		uint64_t Overwritten = 0;
 	};
 

@@ -76,6 +76,16 @@ namespace engine::ecs {
 		StoreState &state, ClassId id, std::string_view name, EntityRange range = EntityRange::Authoritative
 	);
 
+	// Creates an instance of a class at an exact handle, from its prototype row.
+	//
+	// @param state  The world to create it in.
+	// @param id     The class to instantiate.
+	// @param entity The handle. Its index must be free, or live at exactly this
+	//               handle in no archetype, as `Store::Reserve` leaves it.
+	// @param name   The instance's name; empty leaves it unnamed.
+	// @return The instance, or NULL_ENTITY for an invalid class or a taken index.
+	Entity CreateInstanceAt(StoreState &state, ClassId id, Entity entity, std::string_view name);
+
 	// The class an entity was created as.
 	//
 	// @param state    The world to ask.

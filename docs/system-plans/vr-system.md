@@ -53,7 +53,7 @@ Extend the camera, input, character, navigation, audio, and session paths linked
 | [Camera and cinematics](camera-and-cinematics.md) | Per-view camera output, tracked head pose, lens ownership, and comfort-aware transitions |
 | [Input system](input-system.md) | XR action samples, focus loss, rebinding, and fixed-tick intent |
 | [Virtual device service](virtual-device-service.md) | Bounded external and scripted device ingress through the shared device and action path |
-| [Character system](character-system.md) | Character intent, possession, aim, and locomotion |
+| [Characters](characters/overview.md) | Character intent, possession, aim, and locomotion |
 | [Navigation AI](navigation-ai-system.md) | Shared-room agents and bounded collision queries |
 | [Audio system](audio-system.md) | Listener pose, spatial audio, and copied presentation state |
 | [Session and social](session-and-social.md) | Joining, leaving, copied player state, and recovery |
@@ -313,7 +313,7 @@ An example mapping is a guide for profile authors, not an engine-wide skeleton n
 
 The planned character foundation consumes neutral semantic targets through `TrackingBinding` and
 the planned `RigRetargetProfile`, `BoneController` / `BoneControl`, `PoseBuffer`, and `PoseBinding`
-path. These names describe future interfaces in [the character system plan](character-system.md),
+path. These names describe future interfaces in [the character animation plan](characters/animation.md#tracked-character-poses),
 not implemented engine features. `TrackingBinding` owns the inspectable enable state, weight, and
 profile reference. It never consumes provider handles. The adapter and calibration layer produce
 semantic targets; the character owns how its rig, animation layers, and constraints use them. This

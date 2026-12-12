@@ -138,3 +138,28 @@ TEST_CASE(
 	CHECK_FALSE(content.Admit("panel.aimagegraph", "changed-root", encoded, diagnostic));
 	CHECK(content.Find("panel.aimagegraph")->Root == "signed-root");
 }
+
+TEST_CASE(
+	"script documents may read another graph instance; signed content may not", "[imagegraph][content]"
+) {
+	const std::string chained =
+		R"({"version":2,"nodes":[{"id":"s","kind":"image.source","inputs":[],"position":[0,0],)"
+		R"("properties":{"path":"imagegraph-instance://sky#image","interpretation":"colour"}}],)"
+		R"("outputs":[{"name":"image","node":"s","space":"srgb"}],"parameters":[],"bindings":[]})";
+	Document document;
+	Diagnostic diagnostic;
+	REQUIRE(AdmitRuntimeDocument(chained, document, diagnostic));
+	std::vector<std::string> sources;
+	REQUIRE(RuntimeSources(document, sources, diagnostic));
+	CHECK(sources == std::vector<std::string>{"imagegraph-instance://sky#image"});
+	CHECK(IsInstanceSource("imagegraph-instance://sky#image"));
+	CHECK_FALSE(IsInstanceSource("imagegraph://sky.aimagegraph#image"));
+	CHECK_FALSE(IsInstanceSource("imagegraph-instance://sky"));
+	Content content;
+	CHECK_FALSE(content.Admit("chained.aimagegraph", "root", chained, diagnostic));
+	CHECK(diagnostic.Message.find("graph instances") != std::string::npos);
+	// An asset reference is still not a source.
+	std::string asset = chained;
+	asset.replace(asset.find("imagegraph-instance://sky"), 25, "imagegraph://sky.aimagegraph");
+	CHECK_FALSE(AdmitRuntimeDocument(asset, document, diagnostic));
+}

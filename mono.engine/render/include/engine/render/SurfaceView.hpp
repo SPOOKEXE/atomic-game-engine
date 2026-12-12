@@ -1,6 +1,6 @@
 #pragma once
 
-// Surface and portal views rendered into textures, and the recursion depth caps.
+// Surface views rendered into textures, and the recursion depth caps.
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/Components.hpp>
@@ -15,11 +15,8 @@
 namespace engine::render {
 	struct SceneLight;
 
-	// Planner outcome recorded with a portal view for capture diagnostics.
+	// Planner outcome of a cross-world capture demand.
 	enum class PortalDemandStatus { Ready, Hidden, Invalid, Unsupported };
-
-	// Distinguishes the two geometric refusals folded into PortalDemandStatus::Hidden.
-	enum class PortalDemandHiddenReason { None, Frustum, ClipPlane };
 
 	// A second view, rendered into a texture instead of the swapchain.
 	//
@@ -28,11 +25,6 @@ namespace engine::render {
 	// being so in v0.15: the levels below the first are rendered inside the frame
 	// by a recursion, from cameras derived level by level. See `PaneNormal` for
 	// what that needs and why iterating could not supply it.
-	//
-	// **Mirrors and cross-world windows, and since v0.15 nothing else.** A
-	// same-world portal used to be one of these and is a `PortalView` now, for
-	// the reason that type states in full: the two derive a sub-camera by
-	// different rules, and only one of them is a reflection.
 	//
 	// @since v0.6
 	struct SurfaceView {
@@ -64,9 +56,8 @@ namespace engine::render {
 		// A mirror's camera is a function of the pane and the viewer -
 		// `scene::ReflectCamera` - so a pass holding the *rectangle* can place
 		// that camera for a viewer that is not the eye, which is exactly what the
-		// level below a mirror needs. `PortalView` carries the same four vectors
-		// for the same reason, and neither type reads them off a component,
-		// because measuring a face is `scene::GatherSurfacePanes`' job.
+		// level below a mirror needs. It is not read off a component, because
+		// measuring a face is `scene::GatherSurfacePanes`' job.
 		//
 		// **A zero `PaneNormal` means "not a pane this pass may descend into"**,
 		// and it is the ordinary case rather than an error: a camera parented to
@@ -175,6 +166,10 @@ namespace engine::render {
 		// screen pass would then draw the group instead of the world.
 		uint32_t TagFilter = 0;
 
+		// From `scene::SurfaceCamera::DoubleSided`. False skips the capture for
+		// any viewer behind the pane, at every level of the recursion.
+		bool DoubleSided = true;
+
 		// How many times a second this surface may redraw, or zero for every
 		// frame.
 		//
@@ -237,145 +232,16 @@ namespace engine::render {
 		//@}
 	};
 
-	// One same-world portal, as the recursive pass needs it.
-	//
-	// **Beside `surfaces` and never one of them, because a hole and a mirror are
-	// not the same map.** Both passes are recursions now and both derive each
-	// level's camera from the level above - that much stopped being a difference
-	// in v0.15, and the machinery for opening a pass and drawing the world into
-	// it is shared between them. What is left is the rule itself, and it is not
-	// close to the same: a mirror reflects the viewer through one plane, and a
-	// hole carries it through `destination · half-turn · source⁻¹` onto a second
-	// pane that may be turned, moved and resized anywhere at all.
-	//
-	// **And what the pane reads back differs with it.** A hole's sub-render is
-	// the screen's own frustum skewed onto the far plane, so its pane samples by
-	// screen position and lines up texel for texel. A mirror's is fitted to its
-	// own rectangle, so its pane samples by projecting its world position through
-	// the matrix that drew the level. Merging the two entries would mean one of
-	// them carrying the other's fields empty.
-	//
-	// `docs/retired/NON-EUCLIDEAN.md`'s Part III is the whole argument for the hole, and
-	// CodeParade's `Portal.cpp` is the model.
-	//
-	// Local portals derive recursive views. External portals sample an owned
-	// image reply using its fitted capture mapping and never render local geometry
-	// as a substitute for an unavailable destination.
-	//
-	// @since v0.15
-	struct PortalView {
-		// Which surface slot the pane's draw instances carry, from
-		// `scene::DrawInstance::Surface`.
-		//
-		// **How the pass finds the pane's geometry, and it draws no geometry of
-		// its own.** The quad is the pane part already in the draw list, which
-		// `scene::PartitionSurfaces` has already grouped into a run of its own -
-		// so there is no second mesh, no vertex buffer, and nothing coplanar with
-		// the pane to fight it for depth.
-		int16_t Index = 0;
-
-		// ImportedImage is a renderer-local generation handle. ImagePortal names
-		// the authored entrance. ExternalImage stays true while an image is absent.
-		bool ExternalImage = false;
-		// Planner outcome for this aperture. It is diagnostic metadata and does
-		// not change the renderer's external image mode.
-		PortalDemandStatus ImageDemandStatus = PortalDemandStatus::Invalid;
-		// Geometric reason a hidden image demand did not produce a capture.
-		PortalDemandHiddenReason ImageHiddenReason = PortalDemandHiddenReason::None;
-		// Whether the aperture intersects the demand culling frustum.
-		bool ImageFrustumVisible = false;
-		// Culling frame used for ImageDemandStatus. It can differ from the raster
-		// camera while a presentation route retains its source eye.
-		core::CFrame ImageDemandCamera;
-		// Revision of the camera used to classify this demand.
-		uint64_t ImageCameraRevision = 0;
-		// Generation handle of the accepted imported image, or zero.
-		uint64_t ImportedImage = 0;
-		// Authored portal key used to resolve that imported image.
-		core::Name ImagePortal;
-		// Imported HDR radiance sampled only by deferred seam spill, or zero.
-		uint64_t ImportedLightImage = 0;
-		// Capture key and source-world side paired with ImportedLightImage.
-		core::Name LightImagePortal;
-		core::Vector3 LightOutward; // Source portal's outward light direction.
-
-		// The slot of the hole at the far end of this one, or -1 for none.
-		//
-		// **Skipped by the level this one opens**, which is CodeParade's
-		// `skipPortal` argument and is the same saving. A sub-camera stands at
-		// the far pane looking away from it, so the far pane is at the level's
-		// own clip plane: rendering through it produces a scene that is then
-		// entirely clipped away, at the cost of a full sub-render. Cheaper to
-		// name it than to draw it and throw it away.
-		int16_t Partner = -1;
-
-		// The pane's plane and rectangle in world space, exactly as
-		// `scene::PortalSeam` states them: `Centre ± First ± Second` is the four
-		// corners and `Normal` is the face's own normal.
-		//
-		// **The rectangle and not the pane's box**, because what has to be culled
-		// per level is the hole rather than the slab it is cut into, and because
-		// the sub-camera is derived by mapping *this* rectangle rather than
-		// anything the draw list holds.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// The map to the far side.
-		//
-		// **One map and not one per side, which is the point.** It carries this
-		// pane's front hemisphere to the far pane's back one and its back to the
-		// far pane's front, so it is right at the top level and right at every
-		// level below where the sub-camera has stepped through - and it is the
-		// exact map `scene::CrossPortals` moves a body by, so what the hole shows
-		// and where walking into it puts you cannot come apart. CodeParade's
-		// `Portal::Warp::delta`, which is likewise one matrix for both sides.
-		scene::SeamTransform Warp;
-
-		// Which tags an instance must carry to be drawn through this hole, or
-		// zero for all of them. `SurfaceView::TagFilter`'s argument, unchanged.
-		uint32_t TagFilter = 0;
-	};
-
-	// What a portal can show this frame. The degraded states are named so a
-	// frame missing destination content says why, instead of passing as
-	// continuity or failing without a reason.
-	enum class PortalPresentation {
-		// Drawn from the local world, or from an accepted destination image.
-		Current,
-		// The planner did not demand an image: hidden, invalid or unsupported.
-		// PortalView::ImageDemandStatus and ImageHiddenReason say which.
-		Unrequested,
-		// Demanded, but no destination image has been accepted yet, so nothing
-		// beyond the aperture can be drawn, including a body already past it.
-		AwaitingImage,
-	};
-
-	// Classifies one portal view from its demand outcome and accepted image.
-	inline PortalPresentation PresentationOf(const PortalView &view) {
-		if (!view.ExternalImage) return PortalPresentation::Current;
-		if (view.ImageDemandStatus != PortalDemandStatus::Ready) return PortalPresentation::Unrequested;
-		return view.ImportedImage != 0 ? PortalPresentation::Current : PortalPresentation::AwaitingImage;
-	}
-
-	// How many levels of portal recursion a renderer will go to.
-	//
-	// **A ceiling rather than a budget**, because the pool is allocated per level
-	// per slot at viewport resolution: four levels of a sixteen-slot scene would
-	// be sixty-four full-screen colour and depth pairs, which is video memory
-	// nobody asked for. Anything a caller asks for above this is clamped, with
-	// the frame drawn rather than refused.
+	// The deepest shared capture tree and cross-world capture recursion a
+	// renderer accepts. Deeper requests are clamped, with the frame drawn
+	// rather than refused.
 	//
 	// @since v0.15
 	inline constexpr uint32_t MAX_PORTAL_DEPTH = 4;
 
 	// How many levels of mirror-in-mirror a renderer will resolve.
 	//
-	// **A ceiling for the same reason `MAX_PORTAL_DEPTH` is one, and it arrived
-	// with the same change.** While the surface pass resolved a chain by running
+	// **A ceiling.** While the surface pass resolved a chain by running
 	// itself again, depth cost one extra pass per visible pane per level and an
 	// ambitious number merely wasted time. It is a recursion now - each level
 	// descends into every *other* pane it can see - so the passes go as
@@ -383,10 +249,9 @@ namespace engine::render {
 	// takes them back down, and a scene that asked for eight would ask the device
 	// for something it cannot finish inside a frame.
 	//
-	// Three rather than four, because a mirror is not a hole: what you see at
-	// the third bounce is a few pixels of a few pixels and the fourth is not
-	// distinguishable from the ambient it fades into, whereas a corridor of
-	// portals is the whole subject of the scene it appears in.
+	// Three, because what you see at the third bounce is a few pixels of a few
+	// pixels and the fourth is not distinguishable from the ambient it fades
+	// into.
 	//
 	// Anything above this is clamped, with the frame drawn rather than refused.
 	//
@@ -398,5 +263,16 @@ namespace engine::render {
 	//
 	// @since v0.15
 	inline constexpr uint32_t MAX_SURFACE_DEPTH = 3;
+
+	// How many surface slots a renderer builds or resizes in one frame.
+	//
+	// SDL's Vulkan backend submits a command buffer for every texture it
+	// creates, and a slot is three textures. Those buffers queue behind the
+	// frames already on the GPU, so sizing every slot of a mirror-heavy view
+	// at once (a docked panel shrinking the viewport) puts hundreds of them in
+	// flight and exhausts the driver's host memory. The slots past this count
+	// wait for later frames and keep their last picture until then. See
+	// `FrameResult::SurfaceAllocations`.
+	inline constexpr uint32_t MAX_SURFACE_ALLOCATIONS_PER_FRAME = 16;
 
 }

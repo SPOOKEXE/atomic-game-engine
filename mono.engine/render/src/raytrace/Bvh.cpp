@@ -42,9 +42,9 @@ namespace engine::render {
 			nodes.reserve(boxes.size() * 2);
 			nodes.push_back({});
 			struct Task {
-				uint32_t Node, First, Count;
+				uint32_t Node, First, Count, Depth;
 			};
-			std::vector<Task> tasks{{0, 0, uint32_t(boxes.size())}};
+			std::vector<Task> tasks{{0, 0, uint32_t(boxes.size()), 0}};
 			constexpr int BINS = 12;
 			while (!tasks.empty()) {
 				const Task task = tasks.back();
@@ -60,7 +60,7 @@ namespace engine::render {
 					nodes[task.Node].First = task.First;
 					nodes[task.Node].Count = task.Count;
 				};
-				if (task.Count <= BVH_LEAF_SIZE) {
+				if (task.Count <= BVH_LEAF_SIZE || task.Depth >= BVH_MAX_DEPTH) {
 					leaf();
 					continue;
 				}
@@ -109,11 +109,14 @@ namespace engine::render {
 				nodes.push_back({});
 				nodes[task.Node].First = child;
 				nodes[task.Node].Count = 0;
-				tasks.push_back({child, task.First, leftCount});
-				tasks.push_back({child + 1, task.First + leftCount, task.Count - leftCount});
+				tasks.push_back({child, task.First, leftCount, task.Depth + 1});
+				tasks.push_back({child + 1, task.First + leftCount, task.Count - leftCount, task.Depth + 1});
 			}
 			return nodes;
 		}
+
+		// One pending sibling per level plus the node being expanded.
+		constexpr size_t TRAVERSAL_STACK = BVH_MAX_DEPTH + 2;
 
 		glm::vec3 Inverse(const glm::vec3 &direction) {
 			const auto safe = [](float v) {
@@ -192,7 +195,7 @@ namespace engine::render {
 		if (TriangleCorners.empty()) return hit;
 		Ray ray = query;
 		const glm::vec3 inverse = Inverse(ray.Direction);
-		std::array<uint32_t, 64> stack;
+		std::array<uint32_t, TRAVERSAL_STACK> stack;
 		uint32_t depth = 0;
 		stack[depth++] = 0;
 		while (depth > 0) {
@@ -260,7 +263,7 @@ namespace engine::render {
 		if (Instances.empty()) return hit;
 		Ray ray = query;
 		const glm::vec3 inverse = Inverse(ray.Direction);
-		std::array<uint32_t, 64> stack;
+		std::array<uint32_t, TRAVERSAL_STACK> stack;
 		uint32_t depth = 0;
 		stack[depth++] = 0;
 		while (depth > 0) {

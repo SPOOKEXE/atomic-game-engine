@@ -189,6 +189,7 @@ namespace engine::ui {
 			skin[ThemeColour::ScriptComment] = spec.TextMuted;
 			skin[ThemeColour::ScriptNumber] = ImVec4{0.95f, 0.68f, 0.35f, 1.0f};
 			skin[ThemeColour::ScriptType] = ImVec4{0.52f, 0.76f, 1.0f, 1.0f};
+			skin[ThemeColour::ScriptFunction] = ImVec4{0.88f, 0.86f, 0.58f, 1.0f};
 
 			const auto apply = [&skin](const ThemeColours &chosen) {
 				for (size_t index = 0; index < THEME_COLOUR_COUNT; index++) {
@@ -367,6 +368,7 @@ namespace engine::ui {
 			"ScriptComment",
 			"ScriptNumber",
 			"ScriptType",
+			"ScriptFunction",
 		};
 	}
 
@@ -591,6 +593,8 @@ namespace engine::ui {
 			return IM_COL32(0xF2, 0xAD, 0x59, 0xFF);
 		case ThemeColour::ScriptType:
 			return IM_COL32(0x85, 0xC2, 0xFF, 0xFF);
+		case ThemeColour::ScriptFunction:
+			return IM_COL32(0xE0, 0xDB, 0x94, 0xFF);
 		}
 		// No default label, so adding a colour is a warning here.
 		return Pack(spec.Surface);

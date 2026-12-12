@@ -18,6 +18,9 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Input.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -126,7 +129,6 @@ namespace engine::examples {
 			store.Set(camera, ecs::ClientLocal{});
 			store.EachDescendant(camera, [&](ecs::Entity child) { store.Set(child, ecs::ClientLocal{}); });
 			store.SetParent(camera, scripts);
-			if (!store.HasResource<scene::CameraController>()) store.SetResource(scene::CameraController{});
 			if (runtime.RunNewScripts(std::array{camera}) != 1) {
 				error = runtime.LastError();
 				return false;
@@ -157,7 +159,7 @@ namespace engine::examples {
 
 		std::error_code failure;
 		if (!std::filesystem::is_directory(root, failure)) {
-			// Not an error, and it is the ordinary case: three scenes have a
+			// Not an error, and it is the ordinary case: four scenes have a
 			// directory and every other one does not.
 			return 0;
 		}
@@ -210,13 +212,13 @@ namespace engine::examples {
 		scene::RegisterSceneClasses();
 
 		// **Both trees, because there are two and a scene may use either.**
-		// `Interface.luau` is built entirely out of `ScreenGui` and `Frame` and
-		// touches no `Part` at all - so registering only the 3D tree made a
-		// shipped example unloadable through the one entry point every program
-		// shares, with "'ScreenGui' is not a registered class" as the whole
-		// diagnosis. It loaded in the editor because `Editor::NewGame`
-		// registers the gui classes on its own path, which is exactly the shape
-		// of gap that survives: it works everywhere somebody looked.
+		// `Interface.luau` builds most of itself out of `ScreenGui` and `Frame`,
+		// so registering only the 3D tree made a shipped example unloadable
+		// through the one entry point every program shares, with "'ScreenGui'
+		// is not a registered class" as the whole diagnosis. It loaded in the
+		// editor because `Editor::NewGame` registers the gui classes on its own
+		// path, which is exactly the shape of gap that survives: it works
+		// everywhere somebody looked.
 		//
 		// Idempotent, and the cost of a scene that uses neither is one
 		// already-registered check.
@@ -266,6 +268,10 @@ namespace engine::examples {
 		//
 		// Idempotent, for the reason the call above it is.
 		gui::InstallGuiServices(store);
+
+		// The engine's default player scripts, which a player joining this
+		// world copies into its `PlayerScripts`. Idempotent.
+		(void)script::InstallDefaultPlayerScripts(store);
 
 		// **The shipped Luau libraries, mounted before anything runs.**
 		//
@@ -322,6 +328,8 @@ namespace engine::examples {
 			error = "the world refused a script instance";
 			return false;
 		}
+		// A `Script` runs only under `Workspace` or `ServerScriptService`.
+		store.SetParent(program, store.FindFirstRoot("ServerScriptService"));
 
 		// **The scene's own modules, under the scene's own script, before it
 		// runs.** A scene's first line is a `require` and what it requires is
@@ -385,11 +393,24 @@ namespace engine::examples {
 			(void)scene::SnapPortalTransit(world);
 		});
 
+		// Characters move by `StarterPlayer.CharacterController`, as
+		// `game::StartWorldScripts` installs it. A JavaScript scene binds it in
+		// a Luau companion that runs no scripts of its own here.
+		if (runtime->Which() == script::Language::JavaScript && runtime->Companion() == nullptr) {
+			std::shared_ptr<script::Runtime> companion =
+				limits != nullptr ? script::MakeRuntime(store, script::Language::Luau, *limits)
+								  : script::MakeRuntime(store, script::Language::Luau);
+			companion->SelectEngineDefaultsOnly();
+			runtime->SetCompanion(std::move(companion));
+		}
+		script::InstallCharacterController(store, scheduler, runtime);
+
 		scheduler.Add(
 			"script-heartbeat",
 			Phase::Simulation,
 			[runtime](Store &world) {
-				if (runtime->Role().Client) runtime->RunNewScripts(script::ClientScriptsIn(world));
+				// Starts scripts added since the last tick and stops removed ones.
+				(void)runtime->UpdateScripts();
 				// **The fixed tick delta, never a frame time.** A script
 				// integrating against wall time puts the scene somewhere else
 				// on a busy machine, and the recording stops replaying - which
@@ -399,7 +420,7 @@ namespace engine::examples {
 					// Logged once per tick rather than swallowed. A scene that
 					// silently stopped animating is a bug report with nothing
 					// in it.
-					ENGINE_ERROR("heartbeat: {}", runtime->LastError());
+					if (!runtime->LastErrorLogged()) ENGINE_ERROR("heartbeat: {}", runtime->LastError());
 				}
 				// After the beat, so the PlayerGui copies StartDemoCamera made
 				// show what the scene wrote to their sources on this same tick.
@@ -412,6 +433,28 @@ namespace engine::examples {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		if (runtime->Role().Client)
+			scheduler.Add(
+				"script-render-stepped",
+				Phase::PreRender,
+				[runtime](Store &world) {
+					// The frame's wall seconds, as `game::WorldScriptRenderStepped`
+					// passes, and the pointer motion it clears.
+					if (!runtime->RenderStepped(world.Time().FrameDelta))
+						ENGINE_ERROR("render stepped: {}", runtime->LastError());
+					if (auto *input = world.ResourceMutable<scene::InputState>(); input != nullptr)
+						input->FrameMouseDelta = {};
+				},
+				// `game::ScriptRenderSteppedOrder`'s edges; `game` is beside this
+				// module rather than below it.
+				ecs::SystemOrder{
+					{},
+					{},
+					{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+					{"replica-camera"}
+				},
+				ecs::SystemLifetime::WorldBound
+			);
 
 		// **Handed back only on success**, so a caller cannot be given a VM for
 		// a world this function has just emptied.

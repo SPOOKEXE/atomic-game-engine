@@ -18,6 +18,9 @@
 #include <tuple>
 #include <unordered_map>
 
+// Subtyping steps one check may take before it reports "too complex".
+LUAU_FASTINT(LuauSubtypingIterationLimit)
+
 namespace scriptcheck {
 
 	namespace fs = std::filesystem;
@@ -231,6 +234,14 @@ namespace scriptcheck {
 
 		State() {
 			Strict.mode = Luau::Mode::Strict;
+
+			// `Instance.new(name)` checks `name` against `keyof<CreatableInstances>`,
+			// a union of every creatable class name, and that one subtyping
+			// check takes more than Luau's default 20000 steps once the class
+			// table is as large as it is now: a plain `Instance.new("Model")`
+			// was reported as too complex to typecheck.
+			FInt::LuauSubtypingIterationLimit.value =
+				std::max(FInt::LuauSubtypingIterationLimit.value, 200000);
 
 			// Lints are style, and this gates correctness. Full type graphs are
 			// kept so hover and completion can read the checked module.

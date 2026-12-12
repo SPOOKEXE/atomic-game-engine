@@ -52,7 +52,7 @@ namespace engine::gui {
 		struct PointerFrameFacts;
 		struct CaptureContinuity;
 		struct CaptureStateStorage;
-		class NodeCanvasGesture;
+		class NodeCanvasEditor;
 	}
 
 	// Where the pointer is and whether it is down.
@@ -106,6 +106,50 @@ namespace engine::gui {
 		//
 		// @since v0.18
 		float Wheel = 0.0f;
+
+		// Whether the secondary button is down. A NodeCanvas reads it: a
+		// secondary drag pans and a secondary click asks for the insert menu.
+		//
+		// @since v0.26
+		bool SecondaryDown = false;
+
+		// Modifier keys held with this pointer state. A NodeCanvas reads them:
+		// Shift and Control add to or toggle a selection, and with either held
+		// a drag on empty canvas selects a box instead of panning.
+		//
+		// @since v0.26
+		//@{
+		bool Shift = false;
+		bool Control = false;
+		bool Alt = false;
+		//@}
+	};
+
+	// An editing command for the NodeCanvas a person last pressed in.
+	//
+	// Device independent, like `SemanticAction`: a host maps its own keys onto
+	// these (Backspace or Delete, Ctrl+D, Ctrl+A, F, Ctrl+Z, Ctrl+Y, Ctrl+C,
+	// Ctrl+X, Ctrl+V, Escape, Tab) and only while no `TextBox` has the keyboard.
+	//
+	// @since v0.26
+	enum class NodeCanvasAction : uint8_t {
+		// Removes the selected nodes and the wires touching them.
+		Delete,
+		// Copies the selection beside itself, wires between copies included.
+		Duplicate,
+		SelectAll,
+		// Fits the selection, or every node, in the canvas.
+		Frame,
+		Undo,
+		Redo,
+		Copy,
+		Cut,
+		// Places the copied nodes at the pointer.
+		Paste,
+		// Puts back a gesture in progress, or clears the selection.
+		Cancel,
+		// Asks the canvas's scripts for the insert menu at the pointer.
+		Insert,
 	};
 
 	struct PointerDecision;
@@ -309,6 +353,21 @@ namespace engine::gui {
 		const ecs::Store &store, ecs::Entity root, const core::Vector2 &point, std::vector<ecs::Entity> &out
 	);
 
+	// Whether a screen point lands on a `ScreenGui` element that takes input.
+	//
+	// What a touch reports as `gameProcessedEvent`. The mouse learns the same
+	// thing from the router's events, but only one pointer drives the router
+	// and every finger needs its own answer. Takes input the way `Pick`
+	// decides it: a `GuiButton`, a `TextBox`, or an `Active` element, including
+	// one switched off with `Interactable`. Spatial collectors are left out,
+	// because a screen point is not on a surface in the world.
+	//
+	// @param store The world, after this frame's layout.
+	// @param point The point, in window pixels.
+	// @return `true` when an input-taking element is under the point.
+	// @since v0.26
+	bool ScreenTakesInputAt(const ecs::Store &store, const core::Vector2 &point);
+
 	// Turns a polled pointer into events, and remembers enough to do it.
 	//
 	// Long-lived, one per canvas being driven. It holds the hover and the press
@@ -432,6 +491,31 @@ namespace engine::gui {
 		std::span<const GuiEvent>
 		UpdateSemantic(ecs::Store &store, const DrawList &list, ecs::Entity target, SemanticAction action);
 
+		// Applies one editing command to the NodeCanvas last pressed in. Nothing
+		// happens, and false comes back, when no canvas has been pressed in since
+		// a press landed elsewhere; a host then lets the key do whatever else it
+		// does. An `Insert` produces a `NodeInsertRequested` event.
+		//
+		// @since v0.26
+		bool UpdateNodeCanvas(ecs::Store &store, NodeCanvasAction action, std::vector<GuiEvent> &events);
+
+		// The nodes selected on every NodeCanvas this router drives, for
+		// `CompileRequest::NodeSelection`. Viewer state, like the hover.
+		//
+		// @since v0.26
+		std::span<const ecs::Entity> NodeSelection() const;
+
+		// Replaces the selection on `canvas`. Entities that are not its nodes are
+		// ignored. For hosts and tests; a person selects with the pointer.
+		//
+		// @since v0.26
+		void SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes);
+
+		// The NodeCanvas keyboard commands apply to, or null.
+		//
+		// @since v0.26
+		ecs::Entity NodeCanvasFocused() const;
+
 		// The element the pointer is over, or null.
 		//
 		// Feed this back into `CompileRequest::Hovered` so an
@@ -473,7 +557,8 @@ namespace engine::gui {
 			// `ScrollMotion` it had, so the rubber band still comes back - this
 			// object is dropping a gesture, not undoing what the gesture did.
 			Canvas = ecs::NULL_ENTITY;
-			Graph.reset();
+			DropNodeCanvasGesture();
+			SecondaryWasDown = false;
 		}
 
 		// The `ScrollingFrame` whose bar is being dragged, or null.
@@ -519,6 +604,15 @@ namespace engine::gui {
 		// @since v0.26
 		NodeCanvasWire NodeWire() const;
 
+		// The nodes or group being dragged across a NodeCanvas, for
+		// `CompileRequest::Drag`. Their positions are written when it ends.
+		//
+		// @since v0.26
+		NodeCanvasDrag NodeDrag() const;
+
+		// The dropdown open on a NodeCanvas, for `CompileRequest::Menu`.
+		NodeCanvasMenu NodeMenu() const;
+
 		// Whether this pointer has a target or capture in its permitted collectors.
 		// This read-only query uses the current draw list and does not dispatch events.
 		// @param store   The world containing the controls.
@@ -532,6 +626,11 @@ namespace engine::gui {
 		ecs::Entity CapturedCollector(const ecs::Store &store) const;
 
 	  private:
+		void DropNodeCanvasGesture();
+		detail::NodeCanvasEditor &Editor();
+		// Follows the secondary button on a NodeCanvas: a drag pans, a click
+		// asks for the insert menu. Returns true while it owns the pointer.
+		bool RouteSecondary(ecs::Store &store, const DrawList &list, const Pointer &pointer);
 		void CollectCaptureState(const ecs::Store &store, detail::CaptureStateStorage &storage) const;
 		PointerDecision DecidePointer(ecs::Store &store, const DrawList &list, const Pointer &pointer) const;
 		bool
@@ -657,16 +756,18 @@ namespace engine::gui {
 		// @since v0.17
 		ecs::Entity Canvas;
 
-		// --- the node canvas gesture -------------------------------------------
+		// --- the node canvas editor --------------------------------------------
 		//
-		// A press on a NodeCanvas, from press to release. It holds a transient
-		// ang mirror of the canvas and the angview interaction over it; what it
-		// produces - element positions, the canvas pan, links - is the world's.
+		// Selection, undo history, clipboard and the press in flight on each
+		// NodeCanvas this router drives. A press holds a transient ang mirror of
+		// the canvas and the angview interaction over it; what it produces -
+		// element positions, the canvas pan, links, nodes - is the world's.
 		// Shared rather than unique only so the router keeps its implicit copies
 		// with an incomplete type; nothing copies a router mid-gesture.
 		//
 		// @since v0.26
-		std::shared_ptr<detail::NodeCanvasGesture> Graph;
+		std::shared_ptr<detail::NodeCanvasEditor> Graph;
+		bool SecondaryWasDown = false;
 
 		core::Vector2 Last;
 		bool WasDown = false;

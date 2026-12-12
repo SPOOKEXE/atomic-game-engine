@@ -1,4 +1,5 @@
 #include <engine/core/Float16.hpp>
+#include <engine/core/Raster.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/imagegraph/Schema.hpp>
@@ -7,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstring>
 #include <set>
 
 TEST_SUITE_ID("engine.imagegraph.nodes")
@@ -302,6 +304,137 @@ TEST_CASE("mesh attributes rasterize into a UDIM tile with padding", "[imagegrap
 	CHECK(diagnostic.Node == "result");
 }
 
+TEST_CASE(
+	"mesh capsules give the raster's bytes in plain and channel modes and refuse what has no row",
+	"[imagegraph][nodes]"
+) {
+	{
+		// A unit quad in tile 1 lying in the xy plane, with a value ramp in channel 2.
+		MeshAttributeData quad;
+		quad.UVs = {{1, 0}, {1.999f, 0}, {1.999f, 1}, {1, 1}};
+		quad.Positions = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+		quad.Values = {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}, {0.5f, 0, 0, 0}};
+		quad.Indices = {0, 1, 2, 0, 2, 3};
+		MeshCapsules node;
+		node.Width = node.Height = 32;
+		node.Mesh = "editable-mesh://7";
+		node.Tile = 1;
+		node.ValueAttribute = 2;
+		node.Capsules = {{0.1, 0.2, 0, 0.9, 0.7, 0, 0.15, 1, 1}, {0.5, 0.1, 0, 0.5, 0.9, 0, 0.1, 0.6, 0}};
+		node.Kinds = {{-0.5, 0.2, 0.3}, {0.8, 0.6, -0.4}};
+		node.Cell = 0.25;
+		const auto meshes = [&](const MeshAttribute &asked, MeshAttributeData &out, std::string &) {
+			CHECK(asked.Mesh == "editable-mesh://7");
+			out = quad;
+			if (asked.Attribute != 2) out.Values.clear();
+			return true;
+		};
+		// The same inputs packed for the raster directly, over the fill the node starts from.
+		const auto direct = [&](const MeshCapsules &capsules) {
+			std::vector<std::byte> streams, values, rows, kinds;
+			const auto put = [](std::vector<std::byte> &bytes, auto value) {
+				const size_t at = bytes.size();
+				bytes.resize(at + sizeof(value));
+				std::memcpy(bytes.data() + at, &value, sizeof(value));
+			};
+			engine::core::raster::SurfaceStreams layout{0, 2, 24, 40, 72};
+			for (const uint32_t index : quad.Indices)
+				put(streams, index);
+			for (uint32_t vertex = 0; vertex < 4; ++vertex)
+				put(streams, vertex);
+			for (const auto &uv : quad.UVs)
+				put(streams, uv[0]), put(streams, uv[1]);
+			for (const auto &position : quad.Positions)
+				put(streams, position[0]), put(streams, position[1]), put(streams, position[2]);
+			for (const auto &value : quad.Values)
+				put(values, capsules.ValueAttribute < 0 ? 0.0f : value[0]);
+			for (const auto &capsule : capsules.Capsules)
+				for (const double number : capsule)
+					put(rows, float(number));
+			for (const auto &kind : capsules.Kinds)
+				for (const double number : kind)
+					put(kinds, number);
+			std::vector<std::byte> pixels(32 * 32 * 4, std::byte{0});
+			if (!capsules.Channels)
+				for (size_t pixel = 0; pixel < 32 * 32; ++pixel)
+					pixels[pixel * 4] = pixels[pixel * 4 + 2] = std::byte{128};
+			REQUIRE(
+				engine::core::raster::Capsules(
+					pixels,
+					32,
+					32,
+					1,
+					streams,
+					layout,
+					values,
+					rows,
+					uint32_t(capsules.Capsules.size()),
+					kinds,
+					capsules.Cell,
+					capsules.Channels
+				)
+			);
+			return pixels;
+		};
+		const Image plain = Run(One(node), {}, meshes);
+		CHECK(plain.Pixels == direct(node));
+		CHECK(At(plain, 31, 31) != Rgba{128, 0, 128, 0});
+
+		node.ValueAttribute = -1;
+		node.Channels = true;
+		const Image channels = Run(One(node), {}, meshes);
+		CHECK(channels.Pixels == direct(node));
+		CHECK(At(channels, 0, 0) == Rgba{0, 0, 0, 0});
+
+		// The rows survive a project round trip and a binding's text spelling.
+		std::string text;
+		Diagnostic diagnostic;
+		REQUIRE(Write(One(node), text, diagnostic));
+		Document read;
+		REQUIRE(Read(text, read, diagnostic));
+		CHECK(std::get<MeshCapsules>(read.Nodes[0].Value).Capsules == node.Capsules);
+		Operation operation = node;
+		REQUIRE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5 1; 1 1 0"))));
+		CHECK(
+			std::get<MeshCapsules>(operation).Kinds ==
+			std::vector<std::array<double, 3>>{{0, 0.5, 1}, {1, 1, 0}}
+		);
+		CHECK_FALSE(SetProperty(operation, "kinds", InputValue(std::string("0 0.5"))));
+	}
+	{
+		MeshCapsules node;
+		node.Width = node.Height = 8;
+		node.Capsules = {{0, 0, 0, 1, 0, 0, 0.5, 1, 2}};
+		node.Kinds = {{1, 1, 1}};
+		Document document = One(node);
+		Plan plan;
+		Diagnostic diagnostic;
+		CHECK_FALSE(Compile(document, plan, diagnostic));
+		CHECK(diagnostic.Message == "every capsule kind needs a row in kinds");
+
+		node.Channels = true;
+		node.Capsules[0][8] = 4;
+		CHECK_FALSE(Compile(One(node), plan, diagnostic));
+		CHECK(diagnostic.Message == "capsule kinds must be channels 0 to 3");
+
+		// A value channel the mesh lacks refuses at evaluation with no image.
+		node.Capsules[0][8] = 3;
+		node.ValueAttribute = 1;
+		document = One(node);
+		REQUIRE(Compile(document, plan, diagnostic));
+		const auto meshes = [](const MeshAttribute &, MeshAttributeData &out, std::string &) {
+			out.UVs = {{0, 0}, {1, 0}, {0, 1}};
+			out.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+			out.Indices = {0, 1, 2};
+			return true;
+		};
+		Image image;
+		CHECK_FALSE(EvaluateWith(document, plan, {}, {{}, meshes}, image, diagnostic));
+		CHECK(diagnostic.Node == "result");
+		CHECK(image.Pixels.empty());
+	}
+}
+
 TEST_CASE("a rest-position voronoi bakes the same cells at 1K and 4K", "[imagegraph][nodes][slow]") {
 	// Rest position across the tile drives the cells, so their size is physical, not per-pixel.
 	MeshAttributeData tile;
@@ -513,4 +646,108 @@ TEST_CASE("runtime documents admit local references that signed content refuses"
 	CHECK_FALSE(AdmitRuntimeDocument(encoded, admitted, diagnostic));
 	CHECK(diagnostic.Node == "uv");
 	CHECK_FALSE(AdmitRuntimeDocument("{\"version\": 2}", admitted, diagnostic));
+}
+
+namespace {
+	// The mean red step between columns `a` and `b` over every row.
+	double ColumnStep(const Image &image, uint32_t a, uint32_t b) {
+		double total = 0;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			total += std::abs(int(At(image, a, y)[0]) - int(At(image, b, y)[0]));
+		return total / image.Height;
+	}
+
+	// The mean red step between rows `a` and `b` over every column.
+	double RowStep(const Image &image, uint32_t a, uint32_t b) {
+		double total = 0;
+		for (uint32_t x = 0; x < image.Width; ++x)
+			total += std::abs(int(At(image, x, a)[0]) - int(At(image, x, b)[0]));
+		return total / image.Width;
+	}
+
+	// Whether `image` steps across its wrap (last column to first, last row to
+	// first) about as much as between two neighbours inside it.
+	bool Tiles(const Image &image) {
+		const uint32_t w = image.Width, h = image.Height;
+		const double inside = (ColumnStep(image, w / 2, w / 2 + 1) + RowStep(image, h / 2, h / 2 + 1)) / 2;
+		return ColumnStep(image, w - 1, 0) < inside * 2 + 1 && RowStep(image, h - 1, 0) < inside * 2 + 1;
+	}
+}
+
+TEST_CASE("seamless generators and filters tile across the image's edges", "[imagegraph][nodes]") {
+	Noise noise{64, 64, NoiseType::Gradient, 3.3, 4, 2.1, 0.5, 7};
+	CHECK_FALSE(Tiles(Run(One(noise))));
+	noise.Seamless = true;
+	CHECK(Tiles(Run(One(noise))));
+	Noise gabor{64, 64, NoiseType::Gabor, 3, 2, 2, 0.5, 4, 30, 2, 1, 4};
+	gabor.Seamless = true;
+	CHECK(Tiles(Run(One(gabor))));
+
+	Voronoi cells{64, 64, 5.4, 1, VoronoiFeature::F1, 3};
+	CHECK_FALSE(Tiles(Run(One(cells))));
+	cells.Seamless = true;
+	CHECK(Tiles(Run(One(cells))));
+	cells.Feature = VoronoiFeature::Edge;
+	CHECK(Tiles(Run(One(cells))));
+
+	// A tiling image stays tiling through a seamless blur, and stops tiling
+	// through a clamped one.
+	const Node source{"noise", noise, {}, {}};
+	for (const bool seamless : {false, true}) {
+		Blur blur{6};
+		blur.Seamless = seamless;
+		CHECK(Tiles(Run(One(blur, {source}, {"noise"}))) == seamless);
+	}
+	const Image height = Run(One(noise));
+
+	// A seamless normal map's first column slopes from the last column's
+	// height to the second's; a clamped one from its own.
+	for (const bool seamless : {false, true}) {
+		NormalMap normal{4};
+		normal.Seamless = seamless;
+		const Image normals = Run(One(normal, {source}, {"noise"}));
+		for (const uint32_t y : {5u, 30u}) {
+			const double left = At(height, seamless ? 63 : 0, y)[0] / 255.0,
+						 right = At(height, 1, y)[0] / 255.0;
+			const double dx = (right - left) * 0.5 * 4;
+			const double up = At(height, 0, y + 1)[0] / 255.0, down = At(height, 0, y - 1)[0] / 255.0;
+			const double dy = (up - down) * 0.5 * 4;
+			const double red = (-dx / std::sqrt(dx * dx + dy * dy + 1) * 0.5 + 0.5) * 255.0;
+			CHECK(std::abs(At(normals, 0, y)[0] - red) <= 1.0);
+		}
+	}
+
+	// A full-scale shift right by 3 reads 3 pixels on: past the last column,
+	// from the first ones when seamless and from the edge when not.
+	for (const bool seamless : {false, true}) {
+		Warp warp{3, Sampling::Nearest};
+		warp.Seamless = seamless;
+		const Image shifted =
+			Run(One(warp, {source, SolidNode("right", {255, 128, 0, 255}, 64)}, {"noise", "right"}));
+		CHECK(At(shifted, 62, 9) == At(height, seamless ? 1 : 63, 9));
+		CHECK(At(shifted, 10, 9) == At(height, 13, 9));
+	}
+}
+
+TEST_CASE("seamless is written only when set and read back", "[imagegraph][nodes]") {
+	Noise noise;
+	noise.Seamless = true;
+	Document document{
+		.Nodes = {{"noise", noise, {}, {}}, {"blur", Blur{}, {"noise"}, {}}}, .Outputs = {{"o", "blur"}}
+	};
+	std::string encoded;
+	Diagnostic diagnostic;
+	REQUIRE(Write(document, encoded, diagnostic));
+	// Once, for the noise; the blur leaves it out.
+	CHECK(encoded.find("\"seamless\": true") != std::string::npos);
+	CHECK(encoded.find("seamless") == encoded.rfind("seamless"));
+	Document read;
+	REQUIRE(Read(encoded, read, diagnostic));
+	CHECK(std::get<Noise>(read.Nodes[0].Value).Seamless);
+	CHECK_FALSE(std::get<Blur>(read.Nodes[1].Value).Seamless);
+	InputValue value;
+	Operation operation = Voronoi{};
+	REQUIRE(SetProperty(operation, "seamless", true));
+	REQUIRE(GetProperty(operation, "seamless", value));
+	CHECK(std::get<bool>(value));
 }

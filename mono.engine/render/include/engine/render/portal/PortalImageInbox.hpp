@@ -180,7 +180,6 @@ namespace engine::render {
 			bool OrderedLayers = false;
 			uint32_t RecursionDepth = 0, PixelBudget = 0;
 			PortalCaptureTreeCamera Camera;
-			std::string RetainedBodyPlayer{};
 			std::string EntranceWorld{};
 			size_t Bytes() const;
 		};

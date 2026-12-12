@@ -35,8 +35,6 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("viewer"), &ViewRecording::RecordNodeViewer);
 
-		frameNodes.Set(core::Name("shadow-capture"), &ViewRecording::RecordNodeShadowCapture);
-
 		frameNodes.Set(core::Name("capture"), &ViewRecording::RecordNodeCapture);
 
 		frameNodes.Set(core::Name("output-image"), &ViewRecording::RecordNodeOutputImage);
@@ -76,14 +74,16 @@ namespace engine::render {
 		if (DrawInterface && Request.GameInterfaceHook) {
 			const auto lighting = LightingAt(Request.VisibilityCameraFrame.Position, 0, 0);
 			Result.DrawCalls += Request.GameInterfaceHook->RecordWorld(
-				Command,
-				pass,
-				Matrices.ViewProjection,
-				Request.VisibilityCameraFrame,
-				{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
-				{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
-				colour.Width,
-				colour.Height,
+				WorldInterfaceCapture{
+					Command,
+					pass,
+					Matrices.ViewProjection,
+					Request.VisibilityCameraFrame,
+					{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
+					{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
+					colour.Width,
+					colour.Height
+				},
 				true,
 				WorldColourTarget::Hdr
 			);
@@ -477,41 +477,6 @@ namespace engine::render {
 		return true;
 	}
 
-	bool ViewRecording::RecordNodeShadowCapture(const graph::RunContext &context) {
-		const auto *node = Pipeline->Graph.Find(context.Node);
-		if (!node || context.Reads.size() != 1 || !context.Writes.empty() ||
-			node->Scope != graph::NodeScope::View)
-			return false;
-		const auto *desc = Pipeline->Graph.FindResourceDesc(context.Reads.front());
-		if (!desc) return false;
-		ResourceShadowCapture metadata;
-		metadata.SourceEmpty = Instances.empty();
-		metadata.SourceBounds = metadata.SourceEmpty ? core::AABB{} : SceneBounds;
-		if (const auto *seed = State->FindPortalShadow(Request.Source->ImportedDirectionalShadow);
-			seed && !seed->Binding.ExpectedSnapshot.SourceEmpty) {
-			const auto &bounds = seed->Binding.ExpectedSnapshot.SourceBounds;
-			const core::AABB source{{bounds[0], bounds[1], bounds[2]}, {bounds[3], bounds[4], bounds[5]}};
-			metadata.SourceBounds = metadata.SourceEmpty ? source : metadata.SourceBounds.Union(source);
-			metadata.SourceEmpty = false;
-		}
-		metadata.DomainBounds = DirectionalShadowBounds;
-		for (size_t column = 0; column < 4; ++column)
-			for (size_t row = 0; row < 4; ++row)
-				metadata.LightViewProjection[column * 4 + row] = LightViewProjection[column][row];
-		EnterNamedPass(context.Name);
-		State->RecordShadowResourceImages(
-			Command,
-			Pipeline->Name,
-			node->Name,
-			Request.TargetSlot,
-			desc->Name,
-			HaveShadow && Request.Damage.Scene ? GraphTexture(context.Reads.front(), context, false)
-											   : Impl::NamedTexture{},
-			metadata
-		);
-		return true;
-	}
-
 	bool ViewRecording::RecordNodeCapture(const graph::RunContext &context) {
 		ViewRecording &recording = *this;
 		Impl *const State = recording.State;
@@ -759,23 +724,18 @@ namespace engine::render {
 					previewHeight = PREVIEW_SIDE;
 				}
 			}
-			if (preview.Width != previewWidth || preview.Height != previewHeight) {
-				// The interface draw list was recorded before this graph node and
-				// can still name the visible image. Retire both at the next frame
-				// boundary instead of releasing either under that draw list.
-				for (SDL_GPUTexture *&texture : preview.Textures) {
-					if (texture != nullptr) {
-						State->GraphResources.RetiredTextures.push_back(texture);
-						texture = nullptr;
-					}
-				}
-				preview.Slots.Reset();
-				preview.Width = 0;
-				preview.Height = 0;
-			}
-
+			// A source that changed size remakes only the writable copy. The
+			// interface draw list was recorded before this graph node and still
+			// names the visible one, which keeps showing the last image until this
+			// one is published; the stale writable texture is retired at the next
+			// frame boundary rather than released under any draw list.
 			const uint8_t writeSlot = preview.Slots.Writable();
 			SDL_GPUTexture *&writeTexture = preview.Textures[writeSlot];
+			if (writeTexture != nullptr && !preview.Slots.Fits(writeSlot, previewWidth, previewHeight)) {
+				State->GraphResources.RetiredTextures.push_back(writeTexture);
+				writeTexture = nullptr;
+				preview.Slots.Made(writeSlot, 0, 0);
+			}
 			if (writeTexture == nullptr) {
 				SDL_GPUTextureCreateInfo info{};
 				info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -787,12 +747,12 @@ namespace engine::render {
 				info.num_levels = 1;
 				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 				writeTexture = gpu::CreateTexture(State->Device, &info);
-				preview.Width = writeTexture != nullptr ? previewWidth : 0;
-				preview.Height = writeTexture != nullptr ? previewHeight : 0;
+				if (writeTexture == nullptr) {
+					continue;
+				}
+				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
-			const Impl::NamedTexture target{
-				writeTexture, preview.Width, preview.Height, State->ColourFormat()
-			};
+			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
 			if (drawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;

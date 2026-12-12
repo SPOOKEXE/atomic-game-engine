@@ -326,8 +326,8 @@ namespace engine::effects {
 
 		// Whether a child view reorients the sampled beam strip towards its own eye.
 		bool FaceCamera = false;
-		// Reserves representation space for future use.
-		uint8_t Reserved = 0;
+		// The owning beam's or trail's `scene::ContentEffect` grade.
+		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 	};
 
 	// What a world's ribbons came out as.
@@ -419,6 +419,9 @@ namespace engine::effects {
 	// are a function of where it is looked at from, which is the same reason the
 	// blended pass's sort lives per view.
 	//
+	// Rows marked `scene::OutsideWorld` (in storage, not in Workspace) build
+	// nothing.
+	//
 	// @param store   The world.
 	// @param eye     Where the view is, in world space.
 	// @param elapsed The world's clock, for texture scroll.
@@ -438,20 +441,6 @@ namespace engine::effects {
 		std::span<const RibbonRun> runs,
 		const core::Vector3 &eye,
 		std::vector<RibbonVertex> &output
-	);
-
-	// Cuts transient ribbon strips at one portal pane and maps only the far-side
-	// fragments into the portal capture's coordinate space. Trail history stays
-	// untouched because this operates on the frame-local generated stream.
-	bool ProjectRibbonsThroughPortal(
-		std::span<const RibbonVertex> source,
-		std::span<const RibbonRun> runs,
-		const core::Vector3 &centre,
-		const core::Vector3 &normal,
-		const core::CFrame &mapping,
-		float scale,
-		std::vector<RibbonVertex> &vertices,
-		std::vector<RibbonRun> &projectedRuns
 	);
 
 	// The vertices `BuildRibbons` produced.

@@ -575,6 +575,41 @@ namespace engine::ecs {
 		RestorePending = false;
 	}
 
+	uint32_t SparseSet::NextUnissuedGeneration() const {
+		uint32_t next = FIRST_GENERATION;
+		for (const Region *region : {&Authority, &Predicted}) {
+			// A live slot has issued its generation and a dead one is already
+			// one past what it issued, so one past either is never too low.
+			for (const auto &page : region->Pages) {
+				for (const Slot &slot : *page) {
+					next = std::max(next, slot.Generation + 1);
+				}
+			}
+			for (uint32_t epoch : region->Epoch) {
+				next = std::max(next, epoch);
+			}
+		}
+		return next;
+	}
+
+	void SparseSet::Succeed(uint32_t floor, size_t authorityPages, size_t predictedPages) {
+		for (Region *region : {&Authority, &Predicted}) {
+			const size_t pages = region == &Authority ? authorityPages : predictedPages;
+			// Epochs cover pages this directory has not made yet, which is where
+			// a fresh allocation past the high-water mark would otherwise start
+			// at `FIRST_GENERATION`.
+			if (region->Epoch.size() < pages) region->Epoch.resize(pages, 0);
+			for (uint32_t &epoch : region->Epoch) {
+				epoch = std::max(epoch, floor);
+			}
+			for (const auto &page : region->Pages) {
+				for (Slot &slot : *page) {
+					if (!slot.Live) slot.Generation = std::max(slot.Generation, floor);
+				}
+			}
+		}
+	}
+
 	void SparseSet::Clear() {
 		for (Region *region : {&Authority, &Predicted}) {
 			ClearEmergency(*region);

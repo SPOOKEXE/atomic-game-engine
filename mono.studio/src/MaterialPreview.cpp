@@ -17,8 +17,11 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
@@ -62,7 +65,7 @@ namespace studio {
 		if (!ShowMaterialPreview) {
 			return;
 		}
-		if (!ImGui::Begin("Material Preview", &ShowMaterialPreview)) {
+		if (!BeginPanel("Material Preview", &ShowMaterialPreview)) {
 			ImGui::End();
 			return;
 		}

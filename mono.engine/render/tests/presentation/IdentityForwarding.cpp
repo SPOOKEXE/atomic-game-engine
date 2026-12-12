@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <utility>
 
 TEST_SUITE_ID("engine.render.identityforwarding")
 TEST_DEPENDS("engine.graph.pipelineprofile")
@@ -22,48 +23,38 @@ namespace {
 
 TEST_CASE("identity forwarding preserves the authored image contract", "[render][identity]") {
 	const auto source = Colour("source");
-	auto target = Colour("target");
+	const auto target = Colour("target");
 	CHECK(IdentityCompatible(source, target));
-	SECTION("history owns a separately published image") {
-		target.Lifetime = graph::ResourceLifetime::History;
+	// A history input cannot become a transient output.
+	auto history = source;
+	history.Lifetime = graph::ResourceLifetime::History;
+	CHECK_FALSE(IdentityCompatible(history, target));
+
+	// Each target change needs its own published image rather than a forward.
+	using Change = void (*)(graph::ResourceDesc &);
+	const std::array<std::pair<const char *, Change>, 11> changes{{
+		{"history owns a separately published image",
+		 [](graph::ResourceDesc &desc) { desc.Lifetime = graph::ResourceLifetime::History; }},
+		{"external output cannot acquire a transient binding",
+		 [](graph::ResourceDesc &desc) { desc.External = true; }},
+		{"scaling", [](graph::ResourceDesc &desc) { desc.Divisor = 2; }},
+		{"different absolute extent", [](graph::ResourceDesc &desc) { desc.Width = 64; }},
+		{"format conversion", [](graph::ResourceDesc &desc) { desc.Format = graph::ResourceFormat::RGBA8; }},
+		{"access cannot widen",
+		 [](graph::ResourceDesc &desc) { desc.Access = graph::ResourceAccess::ReadWrite; }},
+		{"multisample storage", [](graph::ResourceDesc &desc) { desc.Samples = 2; }},
+		{"array storage", [](graph::ResourceDesc &desc) { desc.Layers = 2; }},
+		{"mip view", [](graph::ResourceDesc &desc) { desc.FirstMip = 1; }},
+		{"multiple mips", [](graph::ResourceDesc &desc) { desc.MipCount = 2; }},
+		{"owner scope cannot change",
+		 [](graph::ResourceDesc &desc) { desc.Owner = core::Name("another-world"); }},
+	}};
+	for (const auto &[label, change] : changes) {
+		CAPTURE(label);
+		auto changed = target;
+		change(changed);
+		CHECK_FALSE(IdentityCompatible(source, changed));
 	}
-	SECTION("external output cannot acquire a transient binding") {
-		target.External = true;
-	}
-	SECTION("history input cannot become a transient output") {
-		auto history = source;
-		history.Lifetime = graph::ResourceLifetime::History;
-		CHECK_FALSE(IdentityCompatible(history, target));
-		return;
-	}
-	SECTION("scaling requires publication") {
-		target.Divisor = 2;
-	}
-	SECTION("different absolute extent requires publication") {
-		target.Width = 64;
-	}
-	SECTION("format conversion requires publication") {
-		target.Format = graph::ResourceFormat::RGBA8;
-	}
-	SECTION("access cannot widen through forwarding") {
-		target.Access = graph::ResourceAccess::ReadWrite;
-	}
-	SECTION("multisample storage is not an identity colour binding") {
-		target.Samples = 2;
-	}
-	SECTION("array storage is not an identity colour binding") {
-		target.Layers = 2;
-	}
-	SECTION("mip views require publication") {
-		target.FirstMip = 1;
-	}
-	SECTION("multiple mips require publication") {
-		target.MipCount = 2;
-	}
-	SECTION("owner scope cannot change") {
-		target.Owner = core::Name("another-world");
-	}
-	CHECK_FALSE(IdentityCompatible(source, target));
 }
 
 TEST_CASE(

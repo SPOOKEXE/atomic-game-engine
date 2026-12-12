@@ -43,6 +43,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::physics {
 
 	// A direct WeldConstraint's captured relative frame.
@@ -254,6 +258,10 @@ namespace engine::physics {
 		//@}
 	};
 
+	// `SolverBody::Depth` for a body no chain of contacts connects to anything
+	// immovable, such as a pile tumbling in free fall.
+	inline constexpr uint32_t SOLVER_UNLAYERED = UINT32_MAX;
+
 	// One body the solver may push, gathered once per tick.
 	//
 	// **A compact array and not the components themselves.** A sequential
@@ -366,6 +374,13 @@ namespace engine::physics {
 		// `PhysicsWorkBudget::WindowTurn`). Immovable like a sleeper, but it
 		// keeps its `scene::Motion` and its resting time.
 		bool Parked = false;
+
+		// How many contacts separate this body from something immovable: zero
+		// for the immovable body itself, one for a box on the floor, two for
+		// the box on that one. `SOLVER_UNLAYERED` for a body no contact chain
+		// grounds. Read by row setup and by the support pass in `Solve`, which
+		// treat the shallower body of a contact as the one holding the other.
+		uint32_t Depth = 0;
 	};
 
 	// One contact point's accumulated impulse, kept for the next tick.
@@ -398,6 +413,12 @@ namespace engine::physics {
 		// Closing speed captured before a speculative impulse slowed the pair.
 		// Consumed by restitution on the first real contact, then cleared.
 		float SpeculativeClosingSpeed = 0.0f;
+
+		// Where the contact was, in world space, on the second body's surface.
+		// The warm start matches next tick's points to these by distance
+		// rather than by `Feature`, because a face clip renumbers its points
+		// whenever a resting box rocks by a fraction of a degree.
+		core::Vector3 Position;
 
 		// Orders by the two entities and then the feature, so the cache is a
 		// sorted array a binary search answers rather than a hash map whose
@@ -486,11 +507,13 @@ namespace engine::physics {
 	//
 	// @since v0.4
 	struct ContactRow {
-		// Index into `Bodies` of the collider with the smaller entity id.
-		size_t First = 0;
+		// Index into `Bodies` of the collider with the smaller entity id. Four
+		// bytes, like every body index the solver resolves, which keeps a row
+		// at four cache lines.
+		uint32_t First = 0;
 
 		// Index into `Bodies` of the other one.
-		size_t Second = 0;
+		uint32_t Second = 0;
 
 		// The three directions this contact acts along.
 		//
@@ -532,6 +555,16 @@ namespace engine::physics {
 		// under the same key it was warm-started from.
 		uint32_t Feature = 0;
 
+		// How much each body's inverse mass and inertia are scaled by in this
+		// row. One, except for a body resting on one more than
+		// `SOLVER_MASS_RATIO` times lighter than itself.
+		float FirstScale = 1.0f;
+		float SecondScale = 1.0f;
+
+		// The impulse the support pass accumulated on this row's upper body.
+		// Never cached: it answers what the sweeps left unsolved this tick.
+		float SupportImpulse = 0.0f;
+
 		// Slots in `Along`. The normal first, so the friction pair is the two
 		// after it and both can be walked with one loop.
 		//@{
@@ -539,6 +572,10 @@ namespace engine::physics {
 		static constexpr size_t TANGENT = 1;
 		//@}
 	};
+
+	// A sweep walks rows in order, so a row that straddles a cache line costs
+	// a line it does not use. Adding a field here is a measurement.
+	static_assert(sizeof(ContactRow) == 256, "a contact row is four cache lines");
 
 	// One entry in the pair-sorted merge the solver consumes.
 	struct SolverManifoldIndex {
@@ -929,9 +966,9 @@ namespace engine::physics {
 		// an awake neighbour touches it. That is the whole of the mechanism, and
 		// it cannot express "this body has been told to move": a character
 		// standing still settles, loses its `scene::Motion` to the archetype
-		// move in `Publish`, and from then on has nothing for `scene::
-		// StepCharacters` to write a velocity into. It stands there for ever
-		// with a perfectly good move direction on it.
+		// move in `Publish`, and from then on has no velocity for anything to
+		// write into. It stands there for ever with a perfectly good move
+		// direction on it.
 		//
 		// **It clears the whole resting record rather than only the flag**, so
 		// the body starts accumulating rest again from zero. Clearing the flag
@@ -1032,6 +1069,19 @@ namespace engine::physics {
 		// @return A counter that only increases.
 		uint64_t StaticPatches() const {
 			return StaticPatchCount;
+		}
+
+		// How many anchored colliders are in the kinematic grid: moved out of
+		// their static cells and not yet still long enough to return.
+		size_t KinematicColliders() const {
+			return KinematicProxies.size();
+		}
+
+		// How many times the kinematic grid was rebuilt for a move.
+		//
+		// @return A counter that only increases.
+		uint64_t KinematicRebuilds() const {
+			return KinematicRebuildCount;
 		}
 
 		// How many contact rows the last solve built.
@@ -1169,6 +1219,22 @@ namespace engine::physics {
 		spatial::DynamicBvh DynamicTree;
 		spatial::HashGrid StaticIndex;
 		spatial::HashGrid ContinuousIndex;
+
+		// Anchored colliders that moved out of the cells the static grid holds
+		// them in, in a small grid of their own so a move does not rebuild every
+		// static collider. A mover keeps its static slot, its record and its
+		// stale entry in `StaticIndex`; `StaticMoving` marks the slot so static
+		// queries skip that entry, and `KinematicIndex` holds its current
+		// bounds with `Proxy::Id` the same slot. Movers return to the static
+		// grid by a rebuild once enough of them have been still for
+		// `KINEMATIC_QUIET_SYNCS` syncs, and every full rebuild returns them.
+		spatial::HashGrid KinematicIndex;
+		std::vector<uint8_t> StaticMoving;
+		std::vector<spatial::Proxy> KinematicProxies;
+		std::vector<uint32_t> KinematicAt;
+		std::vector<uint64_t> StaticMovedAt;
+		uint64_t StaticSyncs = 0;
+		uint64_t KinematicRebuildCount = 0;
 		bool DynamicTreeActive = false;
 		size_t DynamicTreeSettledFrames = 0;
 
@@ -1270,6 +1336,12 @@ namespace engine::physics {
 		std::unordered_map<uint64_t, size_t> BodyIndexByOwner;
 		// A retained membership list for Solve's dense BasePart load pass.
 		std::vector<uint8_t> SolverBodyLoaded;
+		// The movable-to-movable contact graph `Solve` walks breadth first to
+		// fill `SolverBody::Depth`: per-body offsets into the neighbour list,
+		// the neighbour list, and the walk's queue.
+		std::vector<uint32_t> SolverLayerStart;
+		std::vector<uint32_t> SolverLayerNeighbours;
+		std::vector<uint32_t> SolverLayerQueue;
 		std::vector<ContactRow> RowList;
 		size_t SolverRowCount = 0;
 
@@ -1452,4 +1524,18 @@ namespace engine::physics {
 		// `GridInternals` and for the same reason.
 		friend struct PipelineInternals;
 	};
+
+	// The physics world of one physics root (`scene::PhysicsRoot`).
+	//
+	// Workspace's world is the `PhysicsWorld` resource; each ViewportFrame
+	// whose `PhysicsEnabled` is true has one of its own, created fresh when the
+	// frame becomes a root and dropped when it stops being one.
+	//
+	// @param store The world.
+	// @param root  Workspace, a physics-enabled ViewportFrame, or
+	//              `ecs::NULL_ENTITY` for Workspace's world.
+	// @return The world, or `nullptr` for an unprepared store or an instance
+	//         that is not a physics root.
+	// @since v0.26
+	const PhysicsWorld *PhysicsWorldOfRoot(const ecs::Store &store, ecs::Entity root);
 }

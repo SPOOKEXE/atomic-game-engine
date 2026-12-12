@@ -1,8 +1,8 @@
 #include "editable/EditablePackingProperties.hpp"
+#include "editable/SavedBlob.hpp"
 
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
-#include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -18,6 +18,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -150,7 +151,38 @@ namespace engine::scene {
 			changes = {mesh.Revision, mesh.Revision, streams, first, end};
 		}
 
+		// The vertex streams a whole replacement rewrites when it keeps the
+		// vertex count, triangles, colours, skin, welds and channel presence,
+		// so a consumer can patch them as it would a SetEditableVertexStream()
+		// write. Zero when anything else changed and the replacement is a
+		// rebuild.
+		uint16_t ReplacedStreams(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+			if (mesh.Positions.size() != geometry.Positions.size() || !mesh.Welds.empty() ||
+				mesh.Indices != geometry.Indices || mesh.Colours != geometry.Colours ||
+				mesh.Alphas != geometry.Alphas || mesh.Joints != geometry.Joints ||
+				mesh.Weights != geometry.Weights)
+				return 0;
+			uint16_t streams = 0;
+			if (mesh.Positions != geometry.Positions)
+				streams |= EditableStreamBit(EditableVertexStream::Position);
+			if (mesh.Normals != geometry.Normals) streams |= EditableStreamBit(EditableVertexStream::Normal);
+			if (mesh.UVs != geometry.UVs) streams |= EditableStreamBit(EditableVertexStream::UV);
+			for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++) {
+				const auto &before = mesh.Attributes[channel];
+				const auto &after = geometry.Attributes[channel];
+				if (before.empty() != after.empty()) return 0;
+				if (before != after)
+					streams |= EditableStreamBit(
+						static_cast<EditableVertexStream>(
+							static_cast<uint8_t>(EditableVertexStream::Attribute0) + channel
+						)
+					);
+			}
+			return streams;
+		}
+
 		void ApplyPreparedEditableMesh(EditableMesh &mesh, PreparedEditableMesh &prepared) noexcept {
+			const uint16_t streams = ReplacedStreams(mesh, prepared.Geometry);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector3>>);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector2>>);
 			static_assert(std::is_nothrow_swappable_v<std::vector<core::Color3>>);
@@ -169,6 +201,7 @@ namespace engine::scene {
 			mesh.Welds.clear();
 			mesh.Signature = prepared.Signature;
 			++mesh.Revision;
+			if (streams != 0) NoteStreams(mesh, streams, 0, static_cast<uint32_t>(mesh.Positions.size()));
 			prepared.Valid = false;
 		}
 
@@ -230,8 +263,10 @@ namespace engine::scene {
 		//
 		// A mesh built by a script is rebuilt by the script, but one written by
 		// a tool - an imported terrain - has no script to rebuild it, so its
-		// arrays are saved as one property. The text is `atomic-mesh-1:` and the
-		// base64 of: vertex count, index count, a flags byte (bit 0 normals,
+		// arrays are saved as one property. The text is `atomic-mesh-2:` and the
+		// base64 of a zstd frame of the bytes below, and `atomic-mesh-1:` and the
+		// base64 of the bytes themselves is read too (see SavedBlob.hpp). The
+		// bytes are: vertex count, index count, a flags byte (bit 0 normals,
 		// 1 UVs, 2 colours, 3 alphas, 4 skin, 5 to 7 attribute channels 0 to 2),
 		// then each present array as little-endian floats and the indices as
 		// u32. Skin is four u16 slots then four f32 weights per vertex. Sections
@@ -239,11 +274,19 @@ namespace engine::scene {
 		// tag byte: 1 is channel 3, 2 is one u32 weld per vertex.
 
 		constexpr std::string_view GEOMETRY_PREFIX = "atomic-mesh-1:";
+		constexpr std::string_view PACKED_GEOMETRY_PREFIX = "atomic-mesh-2:";
+		// The largest decoded geometry: the 9-byte header, every per-vertex
+		// array (30 floats, four u16 joints counted as two), channel 3 and a
+		// weld per vertex, the indices and the two section tags.
+		constexpr size_t MAXIMUM_GEOMETRY_BYTES = 9 +
+												  size_t(MAXIMUM_EDITABLE_MESH_VERTICES) * (30 * 4 + 16 + 4) +
+												  size_t(MAXIMUM_EDITABLE_MESH_INDICES) * 4 + 2;
 		std::string EncodeGeometry(const EditableMesh &mesh) {
 			const size_t vertices = mesh.Positions.size();
 			const bool normals = mesh.Normals.size() == vertices;
 			const bool uvs = mesh.UVs.size() == vertices;
-			// Default colours and alphas are left out; the reader restores them.
+			// Default colours (white) and alphas (0, opaque) are left out; the
+			// reader restores them.
 			const bool colours =
 				mesh.Colours.size() == vertices &&
 				std::any_of(mesh.Colours.begin(), mesh.Colours.end(), [](const core::Color3 &colour) {
@@ -251,7 +294,7 @@ namespace engine::scene {
 				});
 			const bool alphas = mesh.Alphas.size() == vertices &&
 								std::any_of(mesh.Alphas.begin(), mesh.Alphas.end(), [](float alpha) {
-									return alpha != 1.0f;
+									return alpha != 0.0f;
 								});
 			const bool skin =
 				mesh.Joints.size() == vertices && mesh.Weights.size() == vertices && vertices != 0;
@@ -319,13 +362,15 @@ namespace engine::scene {
 				for (const uint32_t weld : mesh.Welds)
 					writer.WriteUInt32(weld);
 			}
-			return std::string(GEOMETRY_PREFIX) + core::EncodeBase64(writer.Bytes());
+			return detail::EncodeSavedBlob(PACKED_GEOMETRY_PREFIX, writer.Bytes());
 		}
 
 		bool DecodeGeometry(std::string_view text, EditableMeshGeometry &out, std::vector<uint32_t> &welds) {
-			if (!text.starts_with(GEOMETRY_PREFIX)) return false;
 			std::vector<std::byte> bytes;
-			if (!core::DecodeBase64(text.substr(GEOMETRY_PREFIX.size()), bytes)) return false;
+			if (!detail::DecodeSavedBlob(
+					text, GEOMETRY_PREFIX, PACKED_GEOMETRY_PREFIX, MAXIMUM_GEOMETRY_BYTES, bytes
+				))
+				return false;
 			core::ByteReader reader(bytes);
 			const uint32_t vertices = reader.ReadUInt32();
 			const uint32_t indices = reader.ReadUInt32();
@@ -424,7 +469,7 @@ namespace engine::scene {
 			if (out.Normals.empty()) out.Normals.assign(vertices, core::Vector3{0.0f, 1.0f, 0.0f});
 			if (out.UVs.empty()) out.UVs.assign(vertices, core::Vector2{});
 			if (out.Colours.empty()) out.Colours.assign(vertices, core::Color3{1.0f, 1.0f, 1.0f});
-			if (out.Alphas.empty()) out.Alphas.assign(vertices, 1.0f);
+			if (out.Alphas.empty()) out.Alphas.assign(vertices, 0.0f);
 			return !reader.Failed() && reader.AtEnd();
 		}
 
@@ -511,6 +556,21 @@ namespace engine::scene {
 			for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(editableMesh).Properties)
 				(void)ecs::Classes::SetPropertiesTag(editableMesh, property.Spelling, core::Name("Geometry"));
 			(void)ecs::Classes::SetPropertiesTag(editableMesh, "ContentId", core::Name("Identity"));
+			constexpr ecs::PropertyDoc MESH_PROPERTY_DOCS[] = {
+				{"VertexCount", "Vertices in the mesh, read-only."},
+				{"TriangleCount", "Triangles in the mesh, read-only."},
+				{"ContentId", "The content name a MeshPart's MeshId uses to draw this mesh, read-only."},
+				{"Geometry", "The whole mesh as saved text, for documents; scripts use SetGeometry."},
+				{"PackingFormat",
+				 "Encoding of the selected vertex attributes in the draw copy; collision keeps full floats."},
+				{"PackingAttributes",
+				 "Bit set of attributes PackingFormat applies to: 1 position, 2 normal, 4 UV, 8 colour, 16 "
+				 "alpha."},
+				{"PackingMinimum", "Value mapped to an integer format's lowest code; lower values saturate."},
+				{"PackingMaximum",
+				 "Value mapped to an integer format's highest code; higher values saturate."},
+			};
+			ecs::Classes::Document(editableMesh, MESH_PROPERTY_DOCS);
 			return editableMesh;
 		}
 	}
@@ -628,23 +688,30 @@ namespace engine::scene {
 		bool tooManyMovers = false;
 		const auto gatherMovers = [&] {
 			moversKnown = true;
-			mutableStore.Each<const Collider, const Transform, const Motion>([&](ecs::Entity entity,
-																				 const Collider &collider,
-																				 const Transform &transform,
-																				 const Motion &motion) {
-				if (tooManyMovers) return;
-				if (movers.size() == MOVER_LIMIT) {
-					tooManyMovers = true;
-					return;
+			// A body in storage is never moved, so it is never a mover.
+			mutableStore.Query<const Collider, const Transform, const Motion>().Without<OutsideWorld>().Each(
+				[&](ecs::Entity entity,
+					const Collider &collider,
+					const Transform &transform,
+					const Motion &motion) {
+					if (tooManyMovers) return;
+					if (movers.size() == MOVER_LIMIT) {
+						tooManyMovers = true;
+						return;
+					}
+					const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
+					const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
+					const core::Vector3 margin{reach, reach, reach};
+					movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
 				}
-				const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
-				const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
-				const core::Vector3 margin{reach, reach, reach};
-				movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
-			});
+			);
 		};
 
-		mutableStore.Each<const Collider>([&](ecs::Entity entity, const Collider &collider) {
+		// Only colliders in Workspace demand a shape. The mesh they name may
+		// itself sit in storage; demand is keyed by the mesh instance, so it
+		// still bakes.
+		mutableStore.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity entity,
+																			  const Collider &collider) {
 			if (!collider.Geometry.IsValid() ||
 				(collider.Shape != ShapeKind::Mesh && collider.Shape != ShapeKind::Hull)) {
 				return;
@@ -692,27 +759,28 @@ namespace engine::scene {
 		}
 		const EditableMeshCollision *heldBaked = heldLedger;
 		const CollisionShapes *heldShapes = CollisionShapesOf(store);
-		// Gathered on the first editable mesh only, so worlds with no
-		// script-built geometry skip the collider walk entirely. Both passes
-		// below read the same answer.
-		std::optional<std::vector<EditableMeshCollisionDemand>> demanded;
-		const auto demandOf = [&](ecs::Entity instance) {
-			if (!demanded.has_value()) {
-				demanded.emplace();
-				CollectEditableMeshCollisionDemand(store, *demanded);
-			}
-			return DemandFor(*demanded, instance.Id);
-		};
+		// Nothing to bake and nothing baked: worlds with no script-built
+		// geometry skip the collider walk entirely.
+		if (store.Query<const EditableMesh>().Count() == 0 &&
+			(heldBaked == nullptr || heldBaked->Rows.empty()))
+			return 0;
+		// Gathered once; both passes below read the same answer.
+		std::vector<EditableMeshCollisionDemand> demanded;
+		CollectEditableMeshCollisionDemand(store, demanded);
+		const auto demandOf = [&](ecs::Entity instance) { return DemandFor(demanded, instance.Id); };
+		// The steady check walks only demanded meshes, not every editable mesh
+		// in the world. A baked row whose mesh is gone or no longer demanded
+		// leaves the ledger larger than `retained`, which marks it dirty.
 		size_t retained = 0;
 		bool dirty = false;
-		store.Each<const EditableMesh>([&](ecs::Entity instance, const EditableMesh &mesh) {
-			const EditableMeshCollisionDemand *demand = demandOf(instance);
+		for (const EditableMeshCollisionDemand &wanted : demanded) {
+			const ecs::Entity instance{wanted.Instance};
+			const EditableMesh *held = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
+			if (held == nullptr) continue;
+			const EditableMesh &mesh = *held;
+			const EditableMeshCollisionDemand *demand = &wanted;
 			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
 			retained += known != nullptr ? 1u : 0u;
-			if (demand == nullptr) {
-				dirty = dirty || known != nullptr;
-				return;
-			}
 
 			const bool hasTriangles = !mesh.Positions.empty() && mesh.Indices.size() >= 3;
 			if (known == nullptr) {
@@ -720,21 +788,21 @@ namespace engine::scene {
 				// There is no resident shape to replace or remove until it has a
 				// triangle, so copying the catalogue cannot change the answer.
 				dirty = dirty || hasTriangles;
-				return;
+				continue;
 			}
 			if (known->Revision != mesh.Revision) {
 				dirty = true;
-				return;
+				continue;
 			}
 			const core::Name name = EditableMeshContentName(store, instance);
 			if (heldShapes == nullptr || heldShapes->FindMesh(name) == nullptr) {
 				dirty = true;
-				return;
+				continue;
 			}
 			if (demand->Hull && heldShapes->FindHull(name) == nullptr) {
 				dirty = true;
 			}
-		});
+		}
 		// Count matching identities instead of all live meshes. An incomplete
 		// replacement has no shape yet, but it must not make a destroyed mesh's
 		// ledger row look retained merely because the two totals happen to match.
@@ -1792,7 +1860,10 @@ namespace engine::scene {
 			ecs::Entity Source;
 		};
 		std::vector<Cut> cuts;
-		store.Each<const Collider>([&](ecs::Entity owner, const Collider &collider) {
+		// An owner in storage wants no cells, so any it had are dropped and are
+		// cut again when it returns to Workspace.
+		store.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity owner,
+																	   const Collider &collider) {
 			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) return;
 			uint64_t instance = 0;
 			if (!collider.Geometry.IsValid() || !EditableMeshInstanceOf(collider.Geometry, instance)) return;

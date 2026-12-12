@@ -2,6 +2,7 @@
 
 #include "RenderTypes.hpp"
 
+#include <array>
 #include <spirv_cross.hpp>
 
 namespace engine::render {
@@ -27,25 +28,37 @@ namespace engine::render {
 				return true;
 			}
 			const bool lights = binding == 1;
-			if (block.member_types.size() != (lights ? 4 : 5)) return false;
-			const std::array<size_t, 5> offsets =
-				lights
-					? std::array<
-						  size_t,
-						  5>{offsetof(LightUniforms, Position), offsetof(LightUniforms, Colour), offsetof(LightUniforms, Direction), offsetof(LightUniforms, Count), 0}
-					: std::array<size_t, 5>{
-						  offsetof(BeamUniforms, Light),
-						  offsetof(BeamUniforms, Back),
-						  offsetof(BeamUniforms, Plane),
-						  offsetof(BeamUniforms, Region),
-						  offsetof(BeamUniforms, Count)
-					  };
-			for (uint32_t index = 0; index < block.member_types.size(); ++index) {
+			// Beams: the five portal fields, optionally followed by the three far
+			// sun cascade fields, so materials built before the cascade still load.
+			struct Field {
+				size_t Offset;
+				bool Matrix;
+				uint32_t Array;
+			};
+			const std::array<Field, 4> lightFields{
+				Field{offsetof(LightUniforms, Position), false, MAX_SCENE_LIGHTS},
+				Field{offsetof(LightUniforms, Colour), false, MAX_SCENE_LIGHTS},
+				Field{offsetof(LightUniforms, Direction), false, MAX_SCENE_LIGHTS},
+				Field{offsetof(LightUniforms, Count), false, 0},
+			};
+			const std::array<Field, 8> beamFields{
+				Field{offsetof(BeamUniforms, Light), true, MAX_PORTAL_BEAMS},
+				Field{offsetof(BeamUniforms, Back), true, MAX_PORTAL_BEAMS},
+				Field{offsetof(BeamUniforms, Plane), false, MAX_PORTAL_BEAMS},
+				Field{offsetof(BeamUniforms, Region), false, MAX_PORTAL_BEAMS},
+				Field{offsetof(BeamUniforms, Count), false, 0},
+				Field{offsetof(BeamUniforms, SunFar), true, 0},
+				Field{offsetof(BeamUniforms, SunFarRegion), false, 0},
+				Field{offsetof(BeamUniforms, SunCascade), false, 0},
+			};
+			const size_t members = block.member_types.size();
+			if (lights ? members != lightFields.size() : members != 5 && members != beamFields.size())
+				return false;
+			for (uint32_t index = 0; index < members; ++index) {
+				const Field &expected = lights ? lightFields[index] : beamFields[index];
 				const auto &field = module.get_type(block.member_types[index]);
-				const bool matrix = !lights && index < 2;
-				const bool array = index + 1 != block.member_types.size();
-				if (module.type_struct_member_offset(block, index) != offsets[index]) return false;
-				if (matrix) {
+				if (module.type_struct_member_offset(block, index) != expected.Offset) return false;
+				if (expected.Matrix) {
 					if (field.basetype != spirv_cross::SPIRType::Float || field.width != 32 ||
 						field.vecsize != 4 || field.columns != 4 ||
 						module.type_struct_member_matrix_stride(block, index) != 16 ||
@@ -53,10 +66,10 @@ namespace engine::render {
 						return false;
 				} else if (!vector(field))
 					return false;
-				if (array) {
+				if (expected.Array != 0) {
 					if (field.array.size() != 1 || !field.array_size_literal[0] ||
-						field.array[0] != (lights ? MAX_SCENE_LIGHTS : MAX_PORTAL_BEAMS) ||
-						module.type_struct_member_array_stride(block, index) != (matrix ? 64 : 16))
+						field.array[0] != expected.Array ||
+						module.type_struct_member_array_stride(block, index) != (expected.Matrix ? 64 : 16))
 						return false;
 				} else if (!field.array.empty())
 					return false;
@@ -96,11 +109,12 @@ namespace engine::render {
 					std::to_string(module.get_decoration(resource.id, spv::DecorationDescriptorSet)) +
 					" binding " + std::to_string(module.get_decoration(resource.id, spv::DecorationBinding));
 				if (!type.array.empty()) return location + " must be a single descriptor";
-				// An authored texture array sits in one of the two material slots.
+				// An authored texture array sits in one of the two material slots;
+				// the `SurfaceWetness` state (engine/wet) is always one.
 				const uint32_t binding = module.get_decoration(resource.id, spv::DecorationBinding);
 				const bool arraySlot =
 					module.get_decoration(resource.id, spv::DecorationDescriptorSet) == 2 &&
-					(binding == 11 || binding == 12);
+					(binding == 11 || binding == 12 || binding == 13);
 				if (type.image.dim != spv::Dim2D || (type.image.arrayed && !arraySlot) || type.image.ms ||
 					type.image.depth)
 					return location + " must sample a non-comparison, non-multisampled 2D texture";

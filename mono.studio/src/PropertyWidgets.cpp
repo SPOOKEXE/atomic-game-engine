@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <imgui.h>
+#include <new>
 #include <optional>
 #include <studio/Commands.hpp>
 #include <studio/Widgets.hpp>
@@ -29,12 +30,12 @@ namespace studio {
 		if (!edit.Wanted || (!edit.Before.IsValid() && !edit.After.IsValid()) || edit.Before == edit.After)
 			return false;
 		const bool applies = std::any_of(selection.begin(), selection.end(), [&](Entity entity) {
-			return store.Alive(entity) && store.Get<engine::scene::Tags>(entity) != nullptr &&
+			return store.Alive(entity) && store.ClassOf(entity).IsValid() &&
 				   (!edit.Before.IsValid() || engine::scene::HasTag(store, entity, edit.Before));
 		});
 		if (!applies) return false;
 		// Reserve the destination before removing anything. A full tag table refuses the whole edit.
-		return !edit.After.IsValid() || engine::scene::TagsOf(store).Register(edit.After) != 0;
+		return !edit.After.IsValid() || engine::scene::RegisterTag(store, edit.After) != 0;
 	}
 
 	bool ApplyCollectionTagEdit(
@@ -49,12 +50,14 @@ namespace studio {
 		const auto &type =
 			engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::Tags>());
 		for (const Entity entity : selection) {
-			const auto *tags = store.Get<engine::scene::Tags>(entity);
-			if (tags == nullptr ||
+			if (!store.Alive(entity) || !store.ClassOf(entity).IsValid() ||
 				(edit.Before.IsValid() && !engine::scene::HasTag(store, entity, edit.Before)))
 				continue;
+			// An instance never tagged has no component yet; an empty set is its before state.
+			const engine::scene::Tags untagged{};
+			const auto *tags = store.Get<engine::scene::Tags>(entity);
 			engine::core::ByteWriter before;
-			type.Write(before, tags, 1);
+			type.Write(before, tags != nullptr ? tags : &untagged, 1);
 			if (edit.After.IsValid()) engine::scene::AddTag(store, entity, edit.After);
 			if (edit.Before.IsValid()) engine::scene::RemoveTag(store, entity, edit.Before);
 			engine::core::ByteWriter after;
@@ -67,6 +70,57 @@ namespace studio {
 				commands->RecordComponent(
 					world, entity, type.Name, std::move(beforeBytes), std::move(afterBytes), "Collection Tags"
 				);
+		}
+		return changed;
+	}
+
+	std::vector<engine::ecs::ComponentId>
+	AttachableComponents(const engine::ecs::Store &store, engine::ecs::Entity instance) {
+		using engine::ecs::ComponentId;
+		std::vector<ComponentId> attachable;
+		for (const engine::ecs::PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (property.Kind != engine::ecs::PropertyKind::Structural || !property.Writable ||
+				property.Writes == nullptr)
+				continue;
+			for (const ComponentId component : property.Writes->Ids()) {
+				if (store.HasComponent(instance, component) ||
+					std::find(attachable.begin(), attachable.end(), component) != attachable.end())
+					continue;
+				const engine::ecs::TypeDescriptor &type = engine::ecs::Components::Describe(component);
+				if (type.Kind == engine::ecs::ComponentKind::Tag || !type.Serialisable || type.Size == 0 ||
+					type.DefaultConstruct == nullptr || type.Destruct == nullptr || type.Write == nullptr)
+					continue;
+				attachable.push_back(component);
+			}
+		}
+		return attachable;
+	}
+
+	bool AttachComponent(
+		Store &store,
+		engine::world::WorldId world,
+		std::span<const Entity> selection,
+		engine::ecs::ComponentId component,
+		CommandLog *commands
+	) {
+		const engine::ecs::TypeDescriptor &type = engine::ecs::Components::Describe(component);
+		bool changed = false;
+		for (const Entity instance : selection) {
+			if (!store.Alive(instance)) continue;
+			const std::vector<engine::ecs::ComponentId> offered = AttachableComponents(store, instance);
+			if (std::find(offered.begin(), offered.end(), component) == offered.end()) continue;
+			void *value = ::operator new(type.Size, std::align_val_t(type.Alignment));
+			type.DefaultConstruct(value, 1);
+			engine::core::ByteWriter after;
+			type.Write(after, value, 1);
+			store.SetComponent(instance, component, value);
+			type.Destruct(value, 1);
+			::operator delete(value, std::align_val_t(type.Alignment));
+			if (commands != nullptr)
+				commands->RecordComponent(
+					world, instance, type.Name, {}, after.TakeBytes(), "Add " + std::string(type.Name.Text())
+				);
+			changed = true;
 		}
 		return changed;
 	}

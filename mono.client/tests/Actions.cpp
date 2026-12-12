@@ -20,59 +20,46 @@ namespace {
 	}
 }
 
-TEST_CASE("F3 fires the statistics action", "[input]") {
+TEST_CASE("bound keys fire their action once per press and for one frame", "[input]") {
 	Actions actions;
 	actions.BeginFrame();
 
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_F3, true)));
-	REQUIRE(actions.Fired(Action::ToggleStatistics));
-	REQUIRE_FALSE(actions.Fired(Action::ToggleFrameGraph));
-}
+	CHECK(actions.Fired(Action::ToggleStatistics));
+	CHECK_FALSE(actions.Fired(Action::ToggleFrameGraph));
 
-TEST_CASE("F5 fires the frame graph action", "[input]") {
-	Actions actions;
 	actions.BeginFrame();
-
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_F5, true)));
-	REQUIRE(actions.Fired(Action::ToggleFrameGraph));
-}
+	CHECK(actions.Fired(Action::ToggleFrameGraph));
 
-TEST_CASE("escape opens settings and F12 remains the explicit quit binding", "[input]") {
-	Actions actions;
+	// A fire lasts one frame.
 	actions.BeginFrame();
-
-	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_ESCAPE, true)));
-	CHECK(actions.Fired(Action::ToggleSettings));
-	CHECK_FALSE(actions.Fired(Action::Quit));
-
-	actions.BeginFrame();
-	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_F12, true)));
-	CHECK(actions.Fired(Action::Quit));
-}
-
-TEST_CASE("a fire lasts one frame", "[input]") {
-	Actions actions;
-
-	actions.BeginFrame();
-	actions.HandleEvent(KeyEvent(SDLK_F5, true));
-	REQUIRE(actions.Fired(Action::ToggleFrameGraph));
-
-	actions.BeginFrame();
-	REQUIRE_FALSE(actions.Fired(Action::ToggleFrameGraph));
-}
-
-TEST_CASE("holding a key does not fire it repeatedly", "[input]") {
-	Actions actions;
-
-	actions.BeginFrame();
-	actions.HandleEvent(KeyEvent(SDLK_F5, true));
-	REQUIRE(actions.Fired(Action::ToggleFrameGraph));
+	CHECK_FALSE(actions.Fired(Action::ToggleFrameGraph));
 
 	// The OS turns a held key into a stream of presses. An action is an
 	// intent, and holding F5 is one intent.
-	actions.BeginFrame();
 	actions.HandleEvent(KeyEvent(SDLK_F5, true, /*repeat=*/true));
-	REQUIRE_FALSE(actions.Fired(Action::ToggleFrameGraph));
+	CHECK_FALSE(actions.Fired(Action::ToggleFrameGraph));
+
+	// Escape opens settings and F12 remains the explicit quit binding.
+	actions.BeginFrame();
+	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_ESCAPE, true)));
+	CHECK(actions.Fired(Action::ToggleSettings));
+	CHECK_FALSE(actions.Fired(Action::Quit));
+	actions.BeginFrame();
+	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_F12, true)));
+	CHECK(actions.Fired(Action::Quit));
+
+	// A window close request is the quit action too.
+	actions.BeginFrame();
+	SDL_Event close{};
+	close.type = SDL_EVENT_QUIT;
+	REQUIRE(actions.HandleEvent(close));
+	CHECK(actions.Fired(Action::Quit));
+
+	// An unbound key is not consumed, pressed or repeated.
+	CHECK_FALSE(actions.HandleEvent(KeyEvent(SDLK_J, true)));
+	CHECK_FALSE(actions.HandleEvent(KeyEvent(SDLK_J, true, /*repeat=*/true)));
 }
 
 TEST_CASE("held tracks the key going down and up", "[input]") {
@@ -91,25 +78,6 @@ TEST_CASE("held tracks the key going down and up", "[input]") {
 	REQUIRE_FALSE(actions.Held(Action::ScrollProfilerDown));
 }
 
-TEST_CASE("an unbound key is not consumed", "[input]") {
-	Actions actions;
-	actions.BeginFrame();
-
-	REQUIRE_FALSE(actions.HandleEvent(KeyEvent(SDLK_J, true)));
-	REQUIRE_FALSE(actions.HandleEvent(KeyEvent(SDLK_J, true, /*repeat=*/true)));
-}
-
-TEST_CASE("a window close request is the quit action", "[input]") {
-	Actions actions;
-	actions.BeginFrame();
-
-	SDL_Event event{};
-	event.type = SDL_EVENT_QUIT;
-
-	REQUIRE(actions.HandleEvent(event));
-	REQUIRE(actions.Fired(Action::Quit));
-}
-
 TEST_CASE("every action has a name and a discoverable binding", "[input]") {
 	// The overlay shows the binding, so an action without one is a feature
 	// nobody can find.
@@ -120,7 +88,7 @@ TEST_CASE("every action has a name and a discoverable binding", "[input]") {
 	}
 }
 
-TEST_CASE("synthetic action cancellation preserves physical holds and edges", "[input]") {
+TEST_CASE("synthetic and physical sources hold an action independently", "[input]") {
 	Actions actions;
 	actions.BeginFrame();
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_PAGEDOWN, true)));
@@ -133,10 +101,8 @@ TEST_CASE("synthetic action cancellation preserves physical holds and edges", "[
 	CHECK_FALSE(actions.Fired(Action::ScrollProfilerUp));
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_PAGEDOWN, false)));
 	CHECK_FALSE(actions.Held(Action::ScrollProfilerDown));
-}
 
-TEST_CASE("releasing one action source keeps the other held", "[input]") {
-	Actions actions;
+	// Releasing one action source keeps the other held.
 	REQUIRE(actions.HandleSyntheticEvent(KeyEvent(SDLK_PAGEDOWN, true)));
 	REQUIRE(actions.HandleEvent(KeyEvent(SDLK_PAGEDOWN, true)));
 	REQUIRE(actions.HandleSyntheticEvent(KeyEvent(SDLK_PAGEDOWN, false)));

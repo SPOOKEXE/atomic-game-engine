@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
+#include "weather/WeatherLook.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -13,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -290,7 +292,8 @@ namespace engine::render {
 			// Suppression follows the graph that will actually consume the volume.
 			// A later product refusal is handled by the view's fragment fallback.
 			modes.Clouds = weatherIntegrationEnabled ? 0u : 2u;
-			cloudCompute.Seed = environment.Weather.Seed;
+			cloudCompute.Seed =
+				environment.Weather.Seed ^ WeatherLookOf(environment, environment.Weather).SeedKey;
 		}
 		auto shaders = EnvironmentShadersOf(environment);
 		if (environment.HasWeatherCompute && modes.Clouds != 0)
@@ -318,6 +321,14 @@ namespace engine::render {
 		if (modes.Clouds != 0) {
 			signature = Fold(signature, environment.CloudLayer);
 			signature = Fold(signature, cloudCompute);
+			signature = scene::MixSignature(signature, static_cast<uint64_t>(environment.CloudEffect));
+			// A hook shader, and each compile of it, draws a different cloud.
+			if (const ContentVariant *content = ContentVariantFor(environment.CloudShader, ActiveShaderOwner))
+				for (size_t at = 0; at < content->CodeHash.Digest.size(); at += 8) {
+					uint64_t word = 0;
+					std::memcpy(&word, content->CodeHash.Digest.data() + at, 8);
+					signature = scene::MixSignature(signature, word);
+				}
 			if (environment.HasWeatherCompute) {
 				signature = Fold(signature, environment.Weather.Coverage);
 				signature = Fold(signature, environment.Weather.WindMetresPerSecond);
@@ -359,15 +370,22 @@ namespace engine::render {
 			const float sunlight =
 				sunLength > 0 && std::isfinite(sunLength) ? std::max(0.0f, -Sun.y / sunLength) : 1;
 			cloudColour *= Ambient + OutdoorAmbient * .5f + Direct * sunlight * .35f;
+			// The weather's wind carries the field; the cloud's own wind adds
+			// to it, as it drifts the volume's texture.
+			glm::vec2 wind{
+				environment.Weather.WindMetresPerSecond.X, environment.Weather.WindMetresPerSecond.Z
+			};
+			const float direction = std::hypot(clouds.WindDirection.X, clouds.WindDirection.Y);
+			if (direction > 0 && std::isfinite(direction))
+				wind += glm::vec2{clouds.WindDirection.X, clouds.WindDirection.Y} *
+						(clouds.WindSpeed / direction);
 			cloudCoverage = {
 				environment.Weather.Coverage,
 				clouds.Density * std::clamp(clouds.Cover, 0.0f, 1.0f),
-				environment.Weather.WindMetresPerSecond.X,
-				environment.Weather.WindMetresPerSecond.Z
+				wind.x,
+				wind.y
 			};
-			motion.x = std::hypot(
-				environment.Weather.WindMetresPerSecond.X, environment.Weather.WindMetresPerSecond.Z
-			);
+			motion.x = std::hypot(wind.x, wind.y);
 			motion.y = float(environment.Clock.ElapsedSeconds % 4096) +
 					   float(double(environment.Clock.ElapsedFractionQ32) / 4294967296.0);
 		}
@@ -396,7 +414,13 @@ namespace engine::render {
 					std::clamp(airCompute.Samples, 1u, 64u),
 					std::clamp(cloudCompute.Steps, 1u, 64u),
 				},
-			.Shaders = glm::uvec4{shaders.Skybox, shaders.Atmosphere, shaders.Clouds, 0u},
+			// w: the cloud's `scene::SurfaceEffect` grade.
+			.Shaders = glm::uvec4{
+				shaders.Skybox,
+				shaders.Atmosphere,
+				shaders.Clouds,
+				static_cast<uint32_t>(environment.CloudEffect)
+			},
 		};
 
 		SDL_GPUStorageTextureReadWriteBinding destination{};
@@ -409,7 +433,10 @@ namespace engine::render {
 			ENGINE_ERROR("cloud environment compute pass: {}", SDL_GetError());
 			return false;
 		}
-		SDL_BindGPUComputePipeline(pass, EnvironmentCloudCompute);
+		const ContentVariant *content = ContentVariantFor(environment.CloudShader, ActiveShaderOwner);
+		SDL_BindGPUComputePipeline(
+			pass, content != nullptr && content->Clouds != nullptr ? content->Clouds : EnvironmentCloudCompute
+		);
 		const SDL_GPUTextureSamplerBinding binding{source, Textures.Sampler()};
 		SDL_BindGPUComputeSamplers(pass, 0, &binding, 1);
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
@@ -441,6 +468,13 @@ namespace engine::render {
 		return false;
 	}
 
+	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
+		if (texture == nullptr) return;
+		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
+			return target.SkyTarget == texture || target.CloudTarget == texture;
+		});
+	}
+
 	void Renderer::Impl::ReleaseEnvironments() {
 		// Graph targets own the images. This cache only owns their dirty signatures.
 		Environments.clear();
@@ -453,6 +487,21 @@ namespace engine::render {
 			ReleaseWeatherBake(Device, generation.Bake);
 		}
 		WeatherGenerations.clear();
+	}
+
+	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
+		std::erase_if(WeatherTemporalTargets, [this, pipeline](auto &target) {
+			if (target.Pipeline != pipeline) return false;
+			ReleaseWeatherTemporalHistory(Device, target.History);
+			return true;
+		});
+		std::erase_if(WeatherGenerations, [this, pipeline](WeatherGpuGeneration &generation) {
+			if (generation.Pipeline != pipeline) return false;
+			ReleaseWeatherGpuClock(Device, generation.Clock);
+			ReleaseWeatherBake(Device, generation.Bake);
+			return true;
+		});
+		PruneWeatherPhysicalOwners();
 	}
 
 	void Renderer::Impl::ForgetWeatherWorld(uint64_t world) {

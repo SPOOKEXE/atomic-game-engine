@@ -244,22 +244,81 @@ namespace engine::gui {
 	// remains `NodePortDirection`; an edge is presentation only and must never
 	// change whether a port may be linked.
 	//
+	// `Rows` layout reads only `Bottom`: every other edge puts the port on its
+	// direction's side, inputs left and outputs right.
+	//
 	// @since v0.23
 	enum class NodePortEdge : uint8_t {
 		Top = 0,
 		Bottom = 1,
 		Corner = 2,
+		Left = 3,
+		Right = 4,
 	};
 
-	// How a node places its input ports that do not have manually-authored
-	// positions. `Separate` spreads ports across their requested edge, while
-	// `Squash` packs them from that edge's first corner.
+	// How a node places its ports that do not have manually-authored
+	// positions. `Separate` spreads input ports across their requested edge,
+	// and `Squash` packs them from that edge's first corner.
+	//
+	// `Rows` is the node editor arrangement: header, subtitle, one row per
+	// port pair with inputs on the left and outputs on the right, one row per
+	// widget, progress and footer. It places every port and widget each layout
+	// and grows the node to fit, so a node made by hand needs no positions.
 	//
 	// @since v0.23
 	enum class InputPortLayout : uint8_t {
 		Manual = 0,
 		Separate = 1,
 		Squash = 2,
+		Rows = 3,
+	};
+
+	// The dot a node port draws.
+	//
+	// @since v0.26
+	enum class NodePortShape : uint8_t {
+		Circle = 0,
+		Square = 1,
+		Diamond = 2,
+	};
+
+	// How a wire travels between its ends and through its waypoints.
+	//
+	// @since v0.26
+	enum class NodeLinkRoute : uint8_t {
+		Bezier = 0,
+		Straight = 1,
+		Orthogonal = 2,
+	};
+
+	// What a `NodeCanvasWidget` edits and how it draws.
+	//
+	// `Number`, `Text` and `Color` are typed into; `Slider` and `Number` are
+	// also dragged; `Toggle` flips on a click; `Dropdown` opens its options.
+	// `Step` is a read-only row of a node's work: a dot coloured by `Value`
+	// (0 pending, 1 running, 2 done, 3 failed), `Caption` and `Text` as a note.
+	// `Image` is a thumbnail of the content id in `Text`, `Caption` its badge
+	// (such as a resolution), and `Value` its height when above zero.
+	// A colour's swatch opens a palette; its hex can be typed.
+	//
+	// @since v0.26
+	enum class NodeWidgetKind : uint8_t {
+		Slider = 0,
+		Number = 1,
+		Toggle = 2,
+		Dropdown = 3,
+		Text = 4,
+		Color = 5,
+		Step = 6,
+		Image = 7,
+	};
+
+	// What a node canvas draws as its background grid.
+	//
+	// @since v0.26
+	enum class NodeGridStyle : uint8_t {
+		Lines = 0,
+		Dots = 1,
 	};
 
 	// How a group derives its rectangle from the nodes it directly contains.
@@ -273,6 +332,19 @@ namespace engine::gui {
 		Manual = 0,
 		AroundEdge = 1,
 		SmallestSpace = 2,
+	};
+
+	// What a node's work last did, drawn by its canvas as the outline colour.
+	// `Idle` draws no state outline, so an author's own border shows.
+	//
+	// @since v0.26
+	enum class NodeState : uint8_t {
+		Idle = 0,
+		Running = 1,
+		Succeeded = 2,
+		Warning = 3,
+		Failed = 4,
+		Bypassed = 5,
 	};
 
 	// Whether a scrolling frame lets a drag pull the canvas past its end.
@@ -482,6 +554,16 @@ namespace engine::gui {
 		Manual = 3,
 	};
 
+	// Whether a `Highlight` draws over the world or is hidden by what stands in
+	// front of its adornee.
+	//
+	// Roblox's `HighlightDepthMode`, in Roblox's order. The ordinal is stored in
+	// `Highlight::DepthMode`, so it is the save format.
+	enum class HighlightDepthMode : uint8_t {
+		AlwaysOnTop = 0,
+		Occluded = 1,
+	};
+
 	// A face of a box, for a surface gui.
 	//
 	// **The same six names in the same six positions as `scene::NormalId`**,
@@ -538,6 +620,11 @@ namespace engine::gui {
 	const char *Describe(NodePortEdge value);
 	const char *Describe(InputPortLayout value);
 	const char *Describe(NodeGroupLayout value);
+	const char *Describe(NodeState value);
+	const char *Describe(NodePortShape value);
+	const char *Describe(NodeLinkRoute value);
+	const char *Describe(NodeWidgetKind value);
+	const char *Describe(NodeGridStyle value);
 	const char *Describe(StrokeMode value);
 
 	// **No nested `//@{` here, and that is not a style choice.** Doxygen's member
@@ -562,5 +649,6 @@ namespace engine::gui {
 	const char *Describe(SurfaceSizingMode value);
 	const char *Describe(ViewportUpdateMode value);
 	const char *Describe(Face value);
+	const char *Describe(HighlightDepthMode value);
 	//@}
 }

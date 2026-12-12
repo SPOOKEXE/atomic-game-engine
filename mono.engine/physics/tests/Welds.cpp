@@ -1,8 +1,10 @@
-// Rigid assemblies built from both direct WeldConstraints and legacy Welds.
+// Rigid assemblies built from both direct WeldConstraints and legacy Welds,
+// and the joint cap they share.
 
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -13,8 +15,10 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -273,4 +277,126 @@ TEST_CASE("cyclic rigid assemblies retain owner-ordered first-reach poses", "[ph
 			));
 		}
 	}
+}
+
+// Past the joint cap a world keeps simulating: the lowest joint ids are solved,
+// the rest sit out as if disabled, and removing joints admits the next ones
+// with the pose they were created with. Two identical worlds agree.
+TEST_CASE("joints past the cap sit out and are admitted again", "[physics][welds][work-budget]") {
+	constexpr size_t PAIRS = 5;
+	constexpr uint64_t CAP = 3;
+	struct Capped {
+		World Rig;
+		ecs::Scheduler Systems;
+		std::array<ecs::Entity, PAIRS> Children{};
+		std::array<ecs::Entity, PAIRS> Welds{};
+
+		Capped() {
+			for (size_t index = 0; index < PAIRS; ++index) {
+				const float x = static_cast<float>(index) * 10.0f;
+				const ecs::Entity root = Rig.Part("Root", {x, 0, 0}, true);
+				Children[index] = Rig.Part("Child", {x, -2, 0});
+				Rig.Store.Set(Children[index], scene::Motion{{1, 0, 0}, core::Vector3::Zero});
+				Welds[index] =
+					Rig.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+				REQUIRE(Rig.Store.SetParent(Welds[index], root));
+				Rig.Store.Set(Welds[index], scene::WeldConstraint{root, Children[index]});
+			}
+			physics::PhysicsWorkLimits limits;
+			limits.Joints = CAP;
+			physics::SetPhysicsWorkLimits(Rig.Store, limits);
+			physics::RegisterPhysicsSystems(Systems);
+		}
+
+		float Drift(size_t index) const {
+			return Rig.Store.Get<scene::Transform>(Children[index])->Frame.Position.X -
+				   static_cast<float>(index) * 10.0f;
+		}
+	};
+
+	Capped world;
+	Capped twin;
+	for (int tick = 0; tick < 3; ++tick) {
+		REQUIRE_NOTHROW(world.Systems.Tick(world.Rig.Store, 1.0f / 60.0f));
+		REQUIRE_NOTHROW(twin.Systems.Tick(twin.Rig.Store, 1.0f / 60.0f));
+	}
+	CHECK_FALSE(physics::PhysicsWorkBudgetOf(world.Rig.Store)->Blocked);
+	const auto *admission = world.Rig.Store.Resource<scene::JointAdmission>();
+	REQUIRE(admission != nullptr);
+	CHECK(admission->Joints == PAIRS);
+	CHECK(admission->Inactive == PAIRS - CAP);
+	CHECK(admission->LastAdmitted == world.Welds[CAP - 1].Id);
+	for (size_t index = 0; index < PAIRS; ++index) {
+		INFO(index);
+		const bool solved = index < CAP;
+		CHECK(scene::JointAdmitted(world.Rig.Store, world.Welds[index]) == solved);
+		CHECK(
+			world.Rig.Store.Resource<physics::PhysicsWorld>()->RigidlyConnected(
+				world.Rig.Store.Get<scene::WeldConstraint>(world.Welds[index])->Part0, world.Children[index]
+			) == solved
+		);
+		// A weld captures its pose after the first integration, one tick of
+		// drift in; a joint left out keeps drifting every tick.
+		CHECK(world.Drift(index) == Catch::Approx(solved ? 1.0f / 60.0f : 3.0f / 60.0f).margin(1e-5));
+		CHECK(world.Drift(index) == twin.Drift(index));
+	}
+
+	// Two removals bring the count to the cap: every remaining weld solves and
+	// snaps its child back to the offset it was created with.
+	world.Rig.Store.DestroyInstance(world.Welds[0]);
+	world.Rig.Store.DestroyInstance(world.Welds[1]);
+	REQUIRE_NOTHROW(world.Systems.Tick(world.Rig.Store, 1.0f / 60.0f));
+	admission = world.Rig.Store.Resource<scene::JointAdmission>();
+	CHECK(admission->Joints == CAP);
+	CHECK(admission->Inactive == 0);
+	for (size_t index = 2; index < PAIRS; ++index) {
+		INFO(index);
+		CHECK(scene::JointAdmitted(world.Rig.Store, world.Welds[index]));
+		CHECK(world.Drift(index) == Catch::Approx(1.0f / 60.0f).margin(1e-5));
+	}
+}
+
+// Joints kept in storage are templates. They are never solved, and they take no
+// place under the joint cap, even with lower ids than every joint in Workspace.
+TEST_CASE(
+	"joints in storage are not solved and take no place under the cap", "[physics][welds][work-budget]"
+) {
+	World world;
+	const ecs::Entity storage =
+		scene::ServiceOf(world.Store, ecs::Classes::Find(core::Name("ServerStorage")));
+	for (int index = 0; index < 3; ++index) {
+		const ecs::Entity root = world.Part("StoredRoot", {0, 50, 0}, true);
+		const ecs::Entity child = world.Part("StoredChild", {0, 48, 0});
+		REQUIRE(world.Store.SetParent(root, storage));
+		REQUIRE(world.Store.SetParent(child, root));
+		const ecs::Entity weld =
+			world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+		REQUIRE(world.Store.SetParent(weld, root));
+		world.Store.Set(weld, scene::WeldConstraint{root, child});
+	}
+	const ecs::Entity root = world.Part("Root", {0, 0, 0}, true);
+	const ecs::Entity child = world.Part("Child", {0, -2, 0});
+	world.Store.Set(child, scene::Motion{{1, 0, 0}, core::Vector3::Zero});
+	const ecs::Entity weld =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+	REQUIRE(world.Store.SetParent(weld, root));
+	world.Store.Set(weld, scene::WeldConstraint{root, child});
+
+	physics::PhysicsWorkLimits limits;
+	limits.Joints = 1;
+	physics::SetPhysicsWorkLimits(world.Store, limits);
+	ecs::Scheduler systems;
+	physics::RegisterPhysicsSystems(systems);
+	for (int tick = 0; tick < 3; ++tick)
+		REQUIRE_NOTHROW(systems.Tick(world.Store, 1.0f / 60.0f));
+
+	// Nothing past the cap, so no admission was recorded at all.
+	const auto *admission = world.Store.Resource<scene::JointAdmission>();
+	CHECK((admission == nullptr || admission->Inactive == 0));
+	// The Workspace weld is admitted and holds its child: one tick of drift
+	// before it captured its pose, none after.
+	CHECK(scene::JointAdmitted(world.Store, weld));
+	CHECK(
+		world.Store.Get<scene::Transform>(child)->Frame.Position.X == Catch::Approx(1.0f / 60.0f).margin(1e-5)
+	);
 }

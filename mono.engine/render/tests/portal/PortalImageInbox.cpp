@@ -56,37 +56,41 @@ namespace {
 }
 
 TEST_CASE(
-	"recursive flat inbox replies conservatively retain unknown world dependencies", "[render][portal-inbox]"
+	"inbox world dependencies survive acceptance, conservatively for recursive captures",
+	"[render][portal-inbox]"
 ) {
-	PortalImageInbox inbox;
-	auto request = Request();
-	request.RecursionDepth = 1;
-	const auto issued = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	CHECK(inbox.ReferencesWorld("unknown-descendant"));
-	const auto wire = Reply(issued);
-	REQUIRE(
-		inbox.AcceptAuthenticated(REMOTE, LOCAL, issued.Request.Key.RequestId, wire, START).Status ==
-		PortalInboxStatus::Accepted
-	);
-	CHECK(inbox.ReferencesWorld("unknown-descendant"));
-}
-
-TEST_CASE("inbox retains entrance world dependencies through acceptance", "[render][portal-inbox]") {
-	PortalImageInbox inbox;
-	auto request = Request();
-	request.Entrance = PortalImageEntrance{"entrance-world", {}, {1, 0, 0}, {0, 1, 0}};
-	const auto issued = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(issued.Status == PortalInboxStatus::Issued);
-	CHECK(inbox.ReferencesWorld("entrance-world"));
-	CHECK_FALSE(inbox.ReferencesWorld("unrelated"));
-	const auto wire = Reply(issued);
-	REQUIRE(
-		inbox.AcceptAuthenticated(REMOTE, LOCAL, issued.Request.Key.RequestId, wire, START).Status ==
-		PortalInboxStatus::Accepted
-	);
-	CHECK(inbox.ReferencesWorld("entrance-world"));
-	CHECK_FALSE(inbox.ReferencesWorld("unrelated"));
+	{
+		// Recursive flat inbox replies conservatively retain unknown world dependencies.
+		PortalImageInbox inbox;
+		auto request = Request();
+		request.RecursionDepth = 1;
+		const auto issued = inbox.Issue(LOCAL, REMOTE, request, START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		CHECK(inbox.ReferencesWorld("unknown-descendant"));
+		const auto wire = Reply(issued);
+		REQUIRE(
+			inbox.AcceptAuthenticated(REMOTE, LOCAL, issued.Request.Key.RequestId, wire, START).Status ==
+			PortalInboxStatus::Accepted
+		);
+		CHECK(inbox.ReferencesWorld("unknown-descendant"));
+	}
+	{
+		// Inbox retains entrance world dependencies through acceptance.
+		PortalImageInbox inbox;
+		auto request = Request();
+		request.Entrance = PortalImageEntrance{"entrance-world", {}, {1, 0, 0}, {0, 1, 0}};
+		const auto issued = inbox.Issue(LOCAL, REMOTE, request, START);
+		REQUIRE(issued.Status == PortalInboxStatus::Issued);
+		CHECK(inbox.ReferencesWorld("entrance-world"));
+		CHECK_FALSE(inbox.ReferencesWorld("unrelated"));
+		const auto wire = Reply(issued);
+		REQUIRE(
+			inbox.AcceptAuthenticated(REMOTE, LOCAL, issued.Request.Key.RequestId, wire, START).Status ==
+			PortalInboxStatus::Accepted
+		);
+		CHECK(inbox.ReferencesWorld("entrance-world"));
+		CHECK_FALSE(inbox.ReferencesWorld("unrelated"));
+	}
 }
 
 TEST_CASE(
@@ -922,27 +926,4 @@ TEST_CASE(
 		bounded.AcceptAuthenticated(REMOTE, LOCAL, issued.Request.Key.RequestId, wire, START, ALLOW_CHILD)
 			.Status == PortalInboxStatus::Stale
 	);
-}
-
-TEST_CASE(
-	"retained body identity participates in inbox pending ownership", "[render][portal-inbox][retained-body]"
-) {
-	auto request = Request();
-	request.Scope = PortalImageScope::OpaqueLighting;
-	request.OrderedLayers = true;
-	request.PixelBudget *= 4;
-	PortalImageInbox inbox;
-	const auto ordinary = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(ordinary.Status == PortalInboxStatus::Issued);
-	const auto ordinaryBytes = inbox.Usage().PendingBytes;
-	request.RetainedBodyPlayer = "91";
-	const auto retained = inbox.Issue(LOCAL, REMOTE, request, START);
-	REQUIRE(retained.Status == PortalInboxStatus::Issued);
-	CHECK(retained.Request.Key.RequestId != ordinary.Request.Key.RequestId);
-	CHECK(inbox.Usage().PendingBytes == ordinaryBytes + request.RetainedBodyPlayer.size());
-	CHECK(inbox.Issue(LOCAL, REMOTE, request, START).Status == PortalInboxStatus::Busy);
-	request.RetainedBodyPlayer = "92";
-	const auto changed = inbox.Issue(LOCAL, REMOTE, request, START);
-	CHECK(changed.Status == PortalInboxStatus::Issued);
-	CHECK(changed.Request.Key.RequestId != retained.Request.Key.RequestId);
 }

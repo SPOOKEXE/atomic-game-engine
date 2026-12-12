@@ -5,6 +5,7 @@
 // Gameplay timers continue on every fixed tick, whether either domain is due.
 // @tier L9 · shared
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/UpdateCadence.hpp>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -20,6 +22,7 @@ namespace engine::ecs {
 
 namespace engine::script {
 	struct ServiceSurface;
+	class ScriptCall;
 
 	// Saved observation produced by the NPC perception domain.
 	struct NpcPerception {
@@ -27,10 +30,9 @@ namespace engine::script {
 		bool Visible = false;		  // Whether that target was visible at the observation.
 	};
 
-	// Saved movement decision produced by the NPC behaviour domain.
-	struct NpcBehaviour {
-		core::Vector3 MoveDirection; // Last committed movement direction.
-	};
+	// Marks an actor whose movement the NPC behaviour domain owns. The committed
+	// direction lives only on the actor's Humanoid; read it with NpcMoveDirection.
+	struct NpcBehaviour {};
 
 	// Result of requesting the current actor/domain cadence decision.
 	struct NpcCadenceAdmission {
@@ -105,10 +107,33 @@ namespace engine::script {
 		bool completed
 	);
 
+	// The actor's committed movement, read from its Humanoid's MoveDirection.
+	// Empty when the actor has no behaviour row or no humanoid.
+	std::optional<core::Vector3> NpcMoveDirection(const ecs::Store &store, ecs::Entity actor);
+
 	// Combat may consume NPC perception and behaviour only after both refreshed
 	// against the current policy and source revision in this fixed tick.
 	bool NpcCombatReady(const ecs::Store &store, ecs::Entity actor, uint64_t sourceRevision);
 
 	// One VM-neutral description installed by both language adapters.
 	const ServiceSurface &UpdateCadenceServiceSurface();
+
+	// One cover affordance offered to an NPC.
+	struct NpcCoverPoint {
+		ecs::Entity Part;		// The Cover part.
+		core::Name Id;			// Its affordance id.
+		core::Vector3 Position; // The point of the part nearest the actor.
+		float DistanceStuds = 0.0f;
+		// The part stands between that point and the actor's last perceived
+		// target. False when the actor has no `NpcPerception`.
+		bool Shields = false;
+	};
+
+	// Enabled Cover affordances within `radiusStuds` of the actor's body:
+	// shielding points first, then nearest, then by id. Read by
+	// `UpdateCadenceService:Cover` during the perception and behaviour domains.
+	std::vector<NpcCoverPoint> FindNpcCover(ecs::Store &store, ecs::Entity actor, float radiusStuds);
+
+	// `UpdateCadenceService:Cover(actor, radius)`.
+	void NpcCoverServiceMethod(ScriptCall &call);
 }

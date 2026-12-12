@@ -111,6 +111,16 @@ TEST_CASE("an authored particle field gives a weather's precipitation its look",
 	CHECK(frame.Precipitation->Field.Styles[0].Colour == core::Color3{1.0f, 0.2f, 0.2f});
 	CHECK(frame.Precipitation->Field.Styles[0].Size == Approx(0.5f));
 
+	// Authored bounds and following reach the weather-driven field.
+	field.HalfExtent = {16, 24, 16};
+	field.VelocityResponse = 1.5f;
+	store.Set(look, field);
+	view.Lighting.EnvironmentState.Clock.Tick = 50;
+	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+	REQUIRE(frame.Precipitation);
+	CHECK(frame.Precipitation->Field.HalfExtent == core::Vector3{16, 24, 16});
+	CHECK(frame.Precipitation->Field.VelocityResponse == Approx(1.5f));
+
 	// Disabling the authored field stops that weather's precipitation.
 	field.Enabled = false;
 	store.Set(look, field);
@@ -137,7 +147,7 @@ TEST_CASE("a roof suppresses indoor precipitation without changing the authored 
 	CHECK(query->Precipitation.LiquidMillimetresPerHour == Approx(8));
 }
 
-TEST_CASE("deterministic storm geometry reaches actual ribbons and expires by layer clock", "[weather]") {
+TEST_CASE("storm lightning reaches actual ribbons and expires by layer clock and copied age", "[weather]") {
 	ecs::Store store("weather.flash");
 	const auto provider = Provider(store);
 	auto view = ViewOf(store, provider);
@@ -164,29 +174,19 @@ TEST_CASE("deterministic storm geometry reaches actual ribbons and expires by la
 	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
 	CHECK(ribbons.Runs.empty());
 	CHECK(lights.empty());
-}
 
-TEST_CASE("lightning expires by copied elapsed age across skipped base-rate edits", "[weather]") {
-	ecs::Store store("weather.flash.rate");
-	const auto provider = Provider(store);
-	auto view = ViewOf(store, provider);
-	weather::StormEvent event;
-	event.Layer = weather::WeatherLayerName(store, provider);
-	event.Id = {1, 1, 1};
+	// A later flash expires by its copied elapsed age across skipped base-rate edits.
+	event.Id = {1, 1, 2};
 	event.Tick = 1000;
 	event.ElapsedSeconds = UINT64_MAX - 100;
 	event.StartMetres = {0, 100, 0};
 	event.EndMetres = {10, 0, 0};
-	event.BranchSeed = 24;
 	store.Set(provider, weather::WeatherEvents{{event}, 0});
 	auto &clock = view.Lighting.EnvironmentState.Clock;
 	clock.Tick = 1020;
 	clock.TickRate = 100;
 	clock.ElapsedSeconds = event.ElapsedSeconds;
 	clock.ElapsedFractionQ32 = uint32_t{1} << 30;
-	render::WeatherEffectsFrame frame;
-	effects::RibbonBuffer ribbons;
-	std::vector<render::SceneLight> lights;
 	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
 	REQUIRE(ribbons.Runs.size() == weather::MAX_LIGHTNING_SEGMENTS);
 	REQUIRE(lights.size() == 1);

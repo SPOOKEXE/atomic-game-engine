@@ -5,6 +5,7 @@
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -22,8 +23,19 @@ namespace engine::game {
 		using Q3 = std::array<int64_t, 3>;
 
 		constexpr int64_t ONE = 65536;
-		// Below this speed after a bounce, in Q16 metres per second, a particle rests.
+		// Below this speed away from a surface after a bounce, in Q16 metres per
+		// second, a particle stops hopping: it rolls on a surface gravity holds
+		// it to, and rests on any other.
 		constexpr int64_t REST_SPEED = ONE / 2;
+		// Share of gravity along the surface a rolling solid sphere takes, 5/7.
+		constexpr int64_t ROLLING_SHARE = ONE * 5 / 7;
+		// Rolling resistance: speed lost per second along the surface, as a
+		// fraction of the gravity pressing the particle onto it. Ground flatter
+		// than about 16 degrees cannot keep a particle rolling.
+		constexpr int64_t ROLLING_RESISTANCE = ONE / 5;
+		// How far below a rolling particle, in radii, the ground may drop in one
+		// step before it leaves the surface and falls.
+		constexpr int64_t CONTACT_SKIN = ONE / 2;
 		// Most particles one step may spawn; the low 12 bits of an id.
 		constexpr uint32_t MAX_SPAWNS_PER_STEP = 4095;
 
@@ -157,27 +169,93 @@ namespace engine::game {
 			}
 		}
 
-		// The nearest anchored part along a segment. A moving body can be in a
-		// different place on another machine at the same tick, so it is
-		// skipped, once; a second moving body in the way hides the hit.
-		std::optional<physics::ColliderHit>
-		StaticHit(const ecs::Store &store, core::Vector3 from, core::Vector3 to) {
+		// The segment from `from` to `to` as one batched ray. A zero-length
+		// segment asks for nothing.
+		physics::RaycastRequest Segment(core::Vector3 from, core::Vector3 to) {
 			const core::Vector3 segment = to - from;
 			const float length = segment.Magnitude();
-			if (!(length > 0.0f)) return std::nullopt;
-			const core::Ray ray{from, segment / length};
-			ecs::Entity ignore = ecs::NULL_ENTITY;
-			for (int attempt = 0; attempt < 2; ++attempt) {
-				auto hit = physics::Raycast(store, ray, length, spatial::LayerMask::All(), ignore, false);
-				if (!hit) return std::nullopt;
-				if (!store.Has<scene::Simulated>(hit->Owner)) return hit;
-				ignore = hit->Owner;
-			}
-			return std::nullopt;
+			if (!(length > 0.0f)) return physics::RaycastRequest{core::Ray{from, core::Vector3{}}, 0.0f};
+			return physics::RaycastRequest{core::Ray{from, segment / length}, length};
+		}
+
+		// Particles stop on anchored parts only. A moving body can be in a
+		// different place on another machine at the same tick, so every
+		// simulated body is passed through inside the query and the ray finds
+		// whatever still part is behind them.
+		physics::RaycastFilter StaticFilter() {
+			physics::RaycastFilter filter;
+			filter.IncludeTriggers = false;
+			filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
+				return !reader.Has<scene::Simulated>(collider);
+			};
+			return filter;
 		}
 
 		int64_t Dot(const Q3 &a, const Q3 &b) {
 			return (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / ONE;
+		}
+
+		// Q16 length. A correctly rounded double square root gives every
+		// machine the same answer.
+		int64_t Length(const Q3 &value) {
+			const double sum = static_cast<double>(value[0]) * static_cast<double>(value[0]) +
+							   static_cast<double>(value[1]) * static_cast<double>(value[1]) +
+							   static_cast<double>(value[2]) * static_cast<double>(value[2]);
+			return std::llround(std::sqrt(sum));
+		}
+
+		// Gravity a particle on a surface of unit normal `normal` presses into
+		// it with, in Q16 metres per second squared. Zero or less: gravity does
+		// not hold it there.
+		int64_t Pressing(const Q3 &acceleration, const Q3 &normal) {
+			return -Dot(acceleration, normal);
+		}
+
+		// One step of rolling on the surface of `normal`: gravity along the
+		// surface at the rolling share, any motion off the plane removed, then
+		// rolling resistance taken from the speed.
+		void Roll(Q3 &velocity, const Q3 &acceleration, const Q3 &normal, int64_t rate) {
+			const int64_t pressing = Pressing(acceleration, normal);
+			for (int axis = 0; axis < 3; ++axis) {
+				const int64_t along = acceleration[axis] + normal[axis] * pressing / ONE;
+				velocity[axis] += along * ROLLING_SHARE / ONE / rate;
+			}
+			const int64_t off = Dot(velocity, normal);
+			for (int axis = 0; axis < 3; ++axis)
+				velocity[axis] -= normal[axis] * off / ONE;
+			const int64_t speed = Length(velocity);
+			const int64_t loss = pressing * ROLLING_RESISTANCE / ONE / rate;
+			if (speed <= loss) {
+				velocity = {};
+				return;
+			}
+			for (int axis = 0; axis < 3; ++axis)
+				velocity[axis] = velocity[axis] * (speed - loss) / speed;
+		}
+
+		// Where the segment a particle tests this step ends: past `next` by
+		// one radius toward the ground it last hit, so its sphere rather than
+		// its centre stops on ground like that. Without such ground it reaches
+		// along gravity, and without gravity along its motion. A rolling
+		// particle already sits one radius off its ground, so it reaches one
+		// radius ahead and meets only what rises in its way.
+		Q3 Reach(const PhysicalParticle &particle, const Q3 &next, const Q3 &acceleration, int64_t radius) {
+			Q3 toward{};
+			if (particle.Rolling || acceleration == Q3{}) {
+				for (int axis = 0; axis < 3; ++axis)
+					toward[axis] = next[axis] - particle.Position[axis];
+			} else if (Pressing(acceleration, particle.Contact) > 0) {
+				for (int axis = 0; axis < 3; ++axis)
+					toward[axis] = -particle.Contact[axis];
+			} else {
+				toward = acceleration;
+			}
+			const int64_t length = Length(toward);
+			Q3 end = next;
+			if (length == 0) return end;
+			for (int axis = 0; axis < 3; ++axis)
+				end[axis] += toward[axis] * radius / length;
+			return end;
 		}
 
 		void Step(ecs::Store &store, PhysicalParticleRecord &record, uint64_t tick, bool report) {
@@ -189,18 +267,83 @@ namespace engine::game {
 			const uint32_t lifetime = LifetimeTicks(field, record.TickRate);
 			uint32_t reported = 0;
 
-			for (PhysicalParticle &particle : record.Particles) {
+			// Three passes so every particle's rays go to the index as one batch:
+			// move and gather the sweeps, then gather the surface probes of the
+			// rolling particles the sweep did not stop, then apply both in
+			// particle order. Particles never test each other, so a particle's
+			// rays do not depend on another's result within a step, and the
+			// collision events still come out in particle order.
+			static thread_local std::vector<size_t> moving;
+			static thread_local std::vector<Q3> targets;
+			static thread_local std::vector<physics::RaycastRequest> sweeps;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> sweepHits;
+			static thread_local std::vector<physics::RaycastRequest> probes;
+			static thread_local std::vector<std::optional<physics::ColliderHit>> probeHits;
+			moving.clear();
+			targets.clear();
+			sweeps.clear();
+			probes.clear();
+
+			for (size_t index = 0; index < record.Particles.size(); ++index) {
+				PhysicalParticle &particle = record.Particles[index];
 				particle.Previous = particle.Position;
 				++particle.Age;
 				if (particle.Resting) continue;
-				for (int axis = 0; axis < 3; ++axis)
-					particle.Velocity[axis] += acceleration[axis] / rate;
+				if (particle.Rolling && Pressing(acceleration, particle.Contact) <= 0)
+					particle.Rolling = false;
+				if (particle.Rolling) {
+					Roll(particle.Velocity, acceleration, particle.Contact, rate);
+				} else {
+					for (int axis = 0; axis < 3; ++axis)
+						particle.Velocity[axis] += acceleration[axis] / rate;
+				}
 				Q3 next;
 				for (int axis = 0; axis < 3; ++axis)
 					next[axis] = particle.Position[axis] + particle.Velocity[axis] / rate;
+				moving.push_back(index);
+				targets.push_back(next);
+				sweeps.push_back(
+					Segment(FromQ(particle.Position), FromQ(Reach(particle, next, acceleration, radius)))
+				);
+			}
+			const physics::RaycastFilter filter = StaticFilter();
+			sweepHits.assign(sweeps.size(), std::nullopt);
+			physics::RaycastBatch(store, sweeps, filter, sweepHits);
 
-				const auto hit = StaticHit(store, FromQ(particle.Position), FromQ(next));
+			// Follow the surface: a rolling particle the sweep did not stop looks
+			// for its ground under the new position.
+			const int64_t depth = radius + radius * CONTACT_SKIN / ONE;
+			for (size_t slot = 0; slot < moving.size(); ++slot) {
+				const PhysicalParticle &particle = record.Particles[moving[slot]];
+				if (sweepHits[slot] || !particle.Rolling) continue;
+				Q3 below;
+				for (int axis = 0; axis < 3; ++axis)
+					below[axis] = targets[slot][axis] - particle.Contact[axis] * depth / ONE;
+				probes.push_back(Segment(FromQ(targets[slot]), FromQ(below)));
+			}
+			probeHits.assign(probes.size(), std::nullopt);
+			physics::RaycastBatch(store, probes, filter, probeHits);
+
+			size_t probed = 0;
+			for (size_t slot = 0; slot < moving.size(); ++slot) {
+				PhysicalParticle &particle = record.Particles[moving[slot]];
+				Q3 next = targets[slot];
+				const std::optional<physics::ColliderHit> &hit = sweepHits[slot];
 				if (!hit) {
+					if (particle.Rolling) {
+						// Sit one radius off the ground, or fall when it has dropped away.
+						const std::optional<physics::ColliderHit> &ground = probeHits[probed++];
+						const Q3 surface = ground ? ToQ(ground->Normal) : Q3{};
+						if (ground && Pressing(acceleration, surface) > 0) {
+							const Q3 at = ToQ(ground->Position);
+							for (int axis = 0; axis < 3; ++axis)
+								next[axis] = at[axis] + surface[axis] * radius / ONE;
+							particle.Contact = surface;
+							particle.Resting = particle.Velocity == Q3{};
+						} else {
+							particle.Rolling = false;
+						}
+					}
 					particle.Position = next;
 					continue;
 				}
@@ -226,6 +369,8 @@ namespace engine::game {
 				// Rest one radius off the surface so the next step starts outside it.
 				for (int axis = 0; axis < 3; ++axis)
 					particle.Position[axis] = at[axis] + normal[axis] * radius / ONE;
+				particle.Contact = normal;
+				particle.Rolling = false;
 				switch (field.Response) {
 				case scene::ParticleResponse::Die:
 					particle.Age = lifetime;
@@ -241,8 +386,14 @@ namespace engine::game {
 						for (int axis = 0; axis < 3; ++axis)
 							particle.Velocity[axis] -= normal[axis] * kept / ONE;
 					}
-					const int64_t speed = Dot(particle.Velocity, particle.Velocity);
-					if (speed < REST_SPEED * REST_SPEED / ONE) {
+					const int64_t away = Dot(particle.Velocity, normal);
+					if (away >= REST_SPEED) break;
+					if (Pressing(acceleration, normal) > 0) {
+						// Too slow to hop: drop the motion off the surface and roll.
+						for (int axis = 0; axis < 3; ++axis)
+							particle.Velocity[axis] -= normal[axis] * away / ONE;
+						particle.Rolling = true;
+					} else if (Length(particle.Velocity) < REST_SPEED) {
 						particle.Velocity = {};
 						particle.Resting = true;
 					}
@@ -308,13 +459,17 @@ namespace engine::game {
 			core::Vector3 Origin;
 		};
 		std::vector<Live> fields;
-		store.Each<const PhysicalParticleField, const scene::Transform>(
-			[&](ecs::Entity entity, const PhysicalParticleField &field, const scene::Transform &transform) {
+		// A field in storage emits nothing; its live particles run out as a
+		// destroyed field's do.
+		store.Query<const PhysicalParticleField, const scene::Transform>()
+			.Without<scene::OutsideWorld>()
+			.Each([&](ecs::Entity entity,
+					  const PhysicalParticleField &field,
+					  const scene::Transform &transform) {
 				fields.push_back(
 					{entity, scene::SanitizePhysicalParticleField(field), transform.Frame.Position}
 				);
-			}
-		);
+			});
 
 		// Taken out of the store while stepping: a weather query or the first
 		// logged collision sets a resource, which may move the one holding them.

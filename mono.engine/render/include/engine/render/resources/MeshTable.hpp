@@ -19,14 +19,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct SDL_GPUBuffer;
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUCopyPass;
 struct SDL_GPUDevice;
+struct SDL_GPUTransferBuffer;
 
 namespace engine::render {
 
@@ -130,6 +133,9 @@ namespace engine::render {
 		std::span<const float> Normals;
 		std::span<const float> TexCoords;
 		std::array<std::span<const float>, 4> Attributes;
+		// A box to fit the mesh with instead of the one its positions span
+		// (`scene::EditableMeshFit`).
+		std::optional<std::pair<core::Vector3, core::Vector3>> Fit;
 	};
 
 	// Outcome of copying resident mesh data to CPU-owned storage.
@@ -202,10 +208,13 @@ namespace engine::render {
 		// Number of palette entries a skinned instance must provide.
 		uint16_t JointCount = 0;
 
-		// Which of the four float4 shader channels this mesh carries, and their
-		// values as sixteen floats per vertex. Absent channels read as zero.
+		// Which of the four float4 shader channels this mesh carries. Absent
+		// channels read as zero.
 		uint8_t AttributeMask = 0;
-		std::vector<float> AttributeValues;
+		// The first of this mesh's records in the table's channel values, one
+		// record of sixteen floats per vertex. Meaningless with no mask; see
+		// `MeshTable::AttributeValuesOf`.
+		uint32_t AttributeFirst = 0;
 
 		// Whether this entry uses the packed-vertex buffer.
 		bool Packed = false;
@@ -365,6 +374,16 @@ namespace engine::render {
 		size_t HostVertexCount() const {
 			return HostVertices.size();
 		}
+
+		// The CPU copy of one mesh's vertices, or empty for a packed mesh, whose
+		// vertices live only in their packed bytes.
+		std::span<const assets::MeshVertex> HostVerticesOf(const MeshEntry &mesh) const {
+			if (mesh.Packed || mesh.Whole.VertexOffset < 0 ||
+				size_t(mesh.Whole.VertexOffset) + mesh.VertexCount > HostVertices.size()) {
+				return {};
+			}
+			return std::span(HostVertices).subspan(size_t(mesh.Whole.VertexOffset), mesh.VertexCount);
+		}
 		size_t HostIndexCount() const {
 			return HostIndices.size();
 		}
@@ -378,6 +397,26 @@ namespace engine::render {
 			return PackedUploadBytes;
 		}
 		//@}
+		//@}
+
+		// One channel-carrying mesh's values, sixteen floats per vertex, or
+		// empty for a mesh with no channels.
+		std::span<const float> AttributeValuesOf(const MeshEntry &mesh) const {
+			const size_t first = size_t(mesh.AttributeFirst) * 16, count = size_t(mesh.VertexCount) * 16;
+			if (mesh.AttributeMask == 0 || first + count > HostAttributeValues.size()) return {};
+			return std::span(HostAttributeValues).subspan(first, count);
+		}
+
+		// Channel records written but not yet sent, and channel bytes sent in
+		// all. Adding or patching one mesh moves these by that mesh's records,
+		// never by every resident mesh's.
+		//@{
+		size_t PendingAttributeRecordCount() const {
+			return Total(DirtyAttributes);
+		}
+		size_t UploadedAttributeBytes() const {
+			return AttributeUploadBytes;
+		}
 		//@}
 
 		// The entry for a name, or the default when the name is unknown.
@@ -431,11 +470,11 @@ namespace engine::render {
 		SDL_GPUBuffer *PackedVertices() const {
 			return PackedVertexBuffer;
 		}
-		// The shader channel table `editable-attributes.glsl` reads: a range
-		// count, one `{first vertex, vertex count, first value, mask}` row per
-		// mesh with channels sorted by first vertex, then sixteen floats per
-		// vertex. Exists after the first upload, with zero rows when no mesh
-		// has channels.
+		// The shader channel table `editable-attributes.glsl` reads: a row
+		// count, the word the values start at, one `{first vertex, vertex
+		// count, first record, mask}` row per mesh with channels sorted by
+		// first vertex, then sixteen floats per record. Exists after the first
+		// upload, with zero rows when no mesh has channels.
 		SDL_GPUBuffer *Attributes() const {
 			return AttributeBuffer;
 		}
@@ -447,16 +486,36 @@ namespace engine::render {
 	  private:
 		bool Upload(SDL_GPUCommandBuffer *command);
 		bool UploadAttributes(SDL_GPUCopyPass *copy);
-		void NoteAttributes(const MeshEntry &entry);
+		// The row count, the first value word and the rows, without the
+		// padding up to `AttributeRowCapacity` or the values.
+		std::vector<uint32_t> BuildAttributeHeader() const;
+		// Gives a channel-carrying entry's records back and marks the rows
+		// for resending. Does nothing for an entry with no channels.
+		void ReleaseAttributes(const MeshEntry &entry);
+		bool AttributesPending() const {
+			return AttributeRowsDirty || !DirtyAttributes.empty();
+		}
 		SDL_GPUBuffer *AttributeBuffer = nullptr;
 		size_t AttributeCapacity = 0;
-		// The table is rebuilt whole when a mesh with channels arrives or leaves.
-		bool AttributesDirty = true;
+		// Rows the device table has room for before the values. **Grown
+		// geometrically, because growing moves every value** and resends the
+		// whole table; between growths an arrival sends its rows and records.
+		size_t AttributeRowCapacity = 0;
+		size_t AttributeUploadBytes = 0;
+		// A mesh with channels arrived or left, so the rows are resent. True
+		// from the start so the first upload creates the buffer.
+		bool AttributeRowsDirty = true;
 
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUBuffer *VertexBuffer = nullptr;
 		SDL_GPUBuffer *IndexBuffer = nullptr;
 		SDL_GPUBuffer *PackedVertexBuffer = nullptr;
+		// The upload staging buffer, kept between uploads and mapped with
+		// cycling: creating one per upload cost up to 2.5 ms a frame in
+		// ClothBench, where every deformed mesh is resent each frame. Grown
+		// geometrically to the largest upload seen.
+		SDL_GPUTransferBuffer *Staging = nullptr;
+		size_t StagingCapacity = 0;
 
 		// What is on the device, so a growth is a re-create rather than a
 		// re-create every time.
@@ -503,6 +562,7 @@ namespace engine::render {
 		std::vector<FreeBlock> FreeVertices;
 		std::vector<FreeBlock> FreeIndices;
 		std::vector<FreeBlock> FreePackedBytes;
+		std::vector<FreeBlock> FreeAttributes;
 		//@}
 
 		// What `Add` has written that `Upload` has not sent, in offset order.
@@ -514,6 +574,7 @@ namespace engine::render {
 		std::vector<Span> DirtyVertices;
 		std::vector<Span> DirtyIndices;
 		std::vector<Span> DirtyPackedBytes;
+		std::vector<Span> DirtyAttributes;
 		//@}
 
 		// Takes `count` contiguous slots from a free list, or `NOWHERE`.
@@ -539,6 +600,9 @@ namespace engine::render {
 		std::vector<assets::MeshVertex> HostVertices;
 		std::vector<uint32_t> HostIndices;
 		std::vector<std::byte> HostPackedVertices;
+		// Channel values, sixteen floats per record; free lists and dirty spans
+		// count records.
+		std::vector<float> HostAttributeValues;
 		std::unordered_map<uint64_t, MeshEntry> Entries;
 		MeshEntry Fallback;
 		uint64_t ContentRevision = 0;

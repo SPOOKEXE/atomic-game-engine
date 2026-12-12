@@ -48,6 +48,7 @@ namespace engine::scene {
 			"F4",		  "F5",			 "F6",
 			"F7",		  "F8",			 "F9",
 			"F10",		  "F11",		 "F12",
+			"Slash",
 
 			"ButtonA",	  "ButtonB",	 "ButtonX",
 			"ButtonY",	  "ButtonL1",	 "ButtonR1",
@@ -85,6 +86,7 @@ namespace engine::scene {
 			"Gamepad6",
 			"Gamepad7",
 			"Gamepad8",
+			"Touch",
 		}};
 
 		static_assert(
@@ -117,7 +119,10 @@ namespace engine::scene {
 		//
 		// The number is what the members happen to add up to rather than a target
 		// - the point is that changing it is a decision somebody has to make here.
-		constexpr size_t SIZE_IS_PINNED = 56;
+		// `KeyCode::Slash` was the 65th keyboard key, so each of the three key
+		// sets took a second word; `MouseDeltaSensitivity` and `FrameMouseDelta`
+		// took it from 80 to 96.
+		constexpr size_t SIZE_IS_PINNED = 96;
 		static_assert(
 			sizeof(InputState) == SIZE_IS_PINNED,
 			"InputState changed size: take a new field out of Reserved, or move the save format on purpose"
@@ -173,6 +178,18 @@ namespace engine::scene {
 		const auto index = static_cast<size_t>(button);
 		return index < static_cast<size_t>(MouseButton::Count) ? Describe(static_cast<InputSource>(button))
 															   : SOURCE_NAMES[0].data();
+	}
+
+	const char *Describe(TouchGesturePhase phase) {
+		switch (phase) {
+		case TouchGesturePhase::Begin:
+			return "Begin";
+		case TouchGesturePhase::Change:
+			return "Change";
+		case TouchGesturePhase::End:
+			return "End";
+		}
+		return "End";
 	}
 
 	const char *Describe(InputSource source) {

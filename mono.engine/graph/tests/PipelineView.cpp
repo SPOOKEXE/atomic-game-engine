@@ -156,12 +156,11 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "shadow", "surface-capture", "shadow"));
 	CHECK(Joined(graph, layout, "shadow", "deferred-lighting", "shadow"));
 	CHECK(Joined(graph, layout, "surface-capture", "mirror-overlay", "mirror-views"));
-	CHECK(Joined(graph, layout, "surface-capture", "portal-overlay", "portal-image"));
 	CHECK(Joined(graph, layout, "gbuffer", "depth-linearise", "depth"));
-	CHECK(Joined(graph, layout, "fog", "portal-overlay", "volume-lit"));
-	CHECK(Joined(graph, layout, "portal-overlay", "mirror-overlay", "portaled"));
+	CHECK(Joined(graph, layout, "fog", "mirror-overlay", "volume-lit"));
 	CHECK(Joined(graph, layout, "mirror-overlay", "transparent", "mirrored"));
-	CHECK(Joined(graph, layout, "transparent", "shader-lenses", "display"));
+	CHECK(Joined(graph, layout, "transparent", "wormholes", "display"));
+	CHECK(Joined(graph, layout, "wormholes", "shader-lenses", "wormholed"));
 	CHECK(Joined(graph, layout, "shader-lenses", "dof", "lens-b"));
 	CHECK(Joined(graph, layout, "dof", "god-rays", "dof"));
 	CHECK(Joined(graph, layout, "god-rays", "bloom", "god-rays"));
@@ -275,17 +274,18 @@ TEST_CASE("a disabled node is absent from the layout", "[graph]") {
 	CHECK_FALSE(Joined(graph, after, "surface-capture", "mirror-overlay", "mirror-views"));
 }
 
-TEST_CASE("an empty compile lays out to nothing", "[graph]") {
-	const RenderGraph graph;
-	const PipelineLayout layout = LayoutOf(graph);
+TEST_CASE("an empty compile lays out to nothing and every band has a description", "[graph]") {
+	{
+		const RenderGraph graph;
+		const PipelineLayout layout = LayoutOf(graph);
 
-	CHECK(layout.Nodes.empty());
-	CHECK(layout.Edges.empty());
-	CHECK(layout.Columns == 0);
-}
-
-TEST_CASE("every band has a description", "[graph]") {
-	for (const Band band : {Band::Shared, Band::PerView, Band::Final}) {
-		CHECK(std::string(Describe(band)) != "unknown");
+		CHECK(layout.Nodes.empty());
+		CHECK(layout.Edges.empty());
+		CHECK(layout.Columns == 0);
+	}
+	{
+		for (const Band band : {Band::Shared, Band::PerView, Band::Final}) {
+			CHECK(std::string(Describe(band)) != "unknown");
+		}
 	}
 }

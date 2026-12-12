@@ -38,7 +38,10 @@ namespace engine::physics {
 		// All collider rows admitted before any physics work. Colliders are
 		// resident data; the broad phase they feed is bounded by `WorkPerTick`.
 		uint64_t Colliders = 262'144;
-		// Combined JointInstance and WeldConstraint rows.
+		// Combined JointInstance, WeldConstraint and Constraint rows solved in
+		// one tick. Past it the lowest entity ids are solved and the rest sit
+		// out as if disabled, recounted every tick; see `scene::JointAdmission`.
+		// Unlike the other counts here it never refuses the tick.
 		uint64_t Joints = 4'096;
 		// Local bodies carrying copied contact geometry.
 		uint64_t CopiedBodies = 4'096;
@@ -65,7 +68,6 @@ namespace engine::physics {
 		Narrowphase,
 		Solver,
 		Welds,
-		CopiedContacts,
 	};
 
 	// Persistent limits and last-tick status. Blocked is a sticky failure latch.
@@ -103,6 +105,11 @@ namespace engine::physics {
 		//@{
 		bool Windowed = false;
 		std::vector<uint64_t> Active;
+		// `Active` as one bit per id from `ActiveLow`, so asking whether a body
+		// is parked is one load rather than a search. Empty when the ids spread
+		// too far for that to be small, and `Active` is searched instead.
+		uint64_t ActiveLow = 0;
+		std::vector<uint64_t> ActiveBits;
 		//@}
 	};
 

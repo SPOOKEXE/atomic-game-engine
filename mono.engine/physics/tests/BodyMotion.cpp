@@ -12,6 +12,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <limits>
 
 TEST_SUITE_ID("engine.physics.bodymotion")
@@ -165,4 +166,23 @@ TEST_CASE(
 			store, dynamic, Vector3{std::numeric_limits<float>::infinity(), 0.0f, 0.0f}
 		)
 	);
+}
+
+TEST_CASE("rigid body damping drags velocity independent of step count", "[physics][bodymotion]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("physics.bodymotion.damping");
+	engine::physics::PreparePhysicsWorld(store);
+	const Entity part = DynamicPart(store);
+	store.GetMutable<engine::scene::RigidBody>(part)->LinearDamping = 0.5f;
+	store.GetMutable<engine::scene::RigidBody>(part)->AngularDamping = 2.0f;
+	REQUIRE(engine::physics::SetLinearVelocity(store, part, Vector3{10.0f, 0.0f, 0.0f}));
+	REQUIRE(engine::physics::SetAngularVelocity(store, part, Vector3{0.0f, 4.0f, 0.0f}));
+
+	engine::ecs::Scheduler scheduler;
+	engine::physics::RegisterPhysicsSystems(scheduler);
+	for (int step = 0; step < 60; step++) {
+		scheduler.Tick(store, 1.0 / 60.0);
+	}
+	CHECK(engine::physics::LinearVelocity(store, part).X == Approx(10.0f * std::exp(-0.5f)).epsilon(1e-3));
+	CHECK(engine::physics::AngularVelocity(store, part).Y == Approx(4.0f * std::exp(-2.0f)).epsilon(1e-3));
 }

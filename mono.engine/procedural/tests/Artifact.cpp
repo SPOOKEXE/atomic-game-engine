@@ -47,7 +47,7 @@ namespace {
 	}
 }
 
-TEST_CASE("empty regional artifact has fixed version-one bytes", "[procedural][artifact]") {
+TEST_CASE("regional artifacts have fixed version-one bytes", "[procedural][artifact]") {
 	RegionResult result;
 	result.KeyBytes = {'R', 'G', 'K', '2'};
 	std::vector<uint8_t> bytes;
@@ -55,14 +55,9 @@ TEST_CASE("empty regional artifact has fixed version-one bytes", "[procedural][a
 	REQUIRE(EncodeRegionResult(result, bytes, diagnostic) == Status::Ok);
 	CHECK((bytes == std::vector<uint8_t>{'R', 'G', 'A', '1', 4, 0, 0, 0, 'R', 'G',
 										 'K', '2', 0,	0,	 0, 0, 0, 0, 0,	  0}));
-}
 
-TEST_CASE("placement kind and signed coordinates have fixed artifact bytes", "[procedural][artifact]") {
-	RegionResult result;
-	result.KeyBytes = {'R', 'G', 'K', '2'};
+	// One placement pins the kind byte and the signed coordinate encoding.
 	result.Placements = {{"t", PlacementKind::Tree, "", {1, -1}, 2, 3, 4}};
-	std::vector<uint8_t> bytes;
-	Diagnostic diagnostic;
 	REQUIRE(EncodeRegionResult(result, bytes, diagnostic) == Status::Ok);
 	CHECK((bytes == std::vector<uint8_t>{'R', 'G', 'A',	 '1',  4,	 0,	   0,	 0,	   'R',	 'G',  'K',
 										 '2', 1,   0,	 0,	   0,	 4,	   0,	 't',  'r',	 'e',  'e',

@@ -9,8 +9,10 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/ParticleWork.hpp"
+#include "weather/RainGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -54,11 +56,10 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		uint64_t layoutRevision,
 		uint64_t residentRevision,
-		double simulatedSeconds,
-		bool cullingSafe
+		double simulatedSeconds
 	) const {
 		return Valid && LayoutRevision == layoutRevision && ResidentRevision == residentRevision &&
-			   CullingSafe == cullingSafe && simulatedSeconds < RebuildAfter &&
+			   simulatedSeconds < RebuildAfter &&
 			   std::memcmp(&ViewProjection, &viewProjection, sizeof(viewProjection)) == 0;
 	}
 
@@ -147,10 +148,8 @@ namespace engine::render {
 		}
 	}
 
-	bool ParticleDrawVisible(
-		const core::AABB &bounds, bool cullable, bool cullingSafe, const graph::Frustum &frustum
-	) {
-		return !cullingSafe || !cullable || frustum.Intersects(bounds);
+	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum) {
+		return !cullable || frustum.Intersects(bounds);
 	}
 
 	namespace {
@@ -166,7 +165,6 @@ namespace engine::render {
 		// build instead of failing to look right.
 		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
 		constexpr uint32_t PARTICLE_EMITTER_WORDS = 5;
-		constexpr uint32_t PARTICLE_SEAM_WORDS = 20;
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
@@ -376,28 +374,6 @@ namespace engine::render {
 				words[PARTICLE_CURVE_OF_COLOUR + at] = curves.Colour[at];
 			}
 		}
-
-		// Fills one pane record. Laid out as floats throughout, so unlike a block
-		// it needs no word-by-word punning.
-		void WriteParticleSeam(float *words, const render::ParticleSeam &seam) {
-			const auto put = [words](uint32_t at, const core::Vector3 &value) {
-				words[at] = value.X;
-				words[at + 1] = value.Y;
-				words[at + 2] = value.Z;
-			};
-			put(0, seam.Centre);
-			put(3, seam.Normal);
-			put(6, seam.First);
-			put(9, seam.Second);
-
-			const glm::quat turn = seam.Mapping.Rotation();
-			words[12] = turn.x;
-			words[13] = turn.y;
-			words[14] = turn.z;
-			words[15] = turn.w;
-			put(16, seam.Mapping.Position);
-			words[19] = seam.Scale;
-		}
 	}
 
 	bool Renderer::Impl::ReserveParticles(uint32_t count) {
@@ -465,7 +441,7 @@ namespace engine::render {
 		if (Particles.States != nullptr) {
 			// A changed declared capacity is exceptional, but the old pool can still
 			// be referenced by queued frames. Drain it before replacing either half.
-			SDL_WaitForGPUIdle(Device);
+			gpu::WaitForIdle(Device, "particle pool growth");
 			gpu::ReleaseBuffer(Device, Particles.States);
 			if (Particles.StateStaging != nullptr) {
 				gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
@@ -522,7 +498,7 @@ namespace engine::render {
 		if (SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command)) {
 			const SDL_GPUTransferBufferLocation source{Particles.StateStaging, 0};
 			const SDL_GPUBufferRegion destination{Particles.States, 0, info.size};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "particle states");
 			SDL_EndGPUCopyPass(copy);
 		} else {
 			ENGINE_ERROR("particle state pool: could not begin clear pass: {}", SDL_GetError());
@@ -618,7 +594,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{runtimeStaging, 0};
 		const SDL_GPUBufferRegion destination{emitterRuntime, 0, info.size};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "particle emitter runtime");
 
 		// Runtime counters are authored by the device. Re-uploading the parameter
 		// tables after growth is safe because the host owns them, but clearing these
@@ -649,7 +625,7 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t seams) {
+	bool Renderer::Impl::ReserveParticleStaging(uint32_t workItems, uint32_t emitters) {
 		ParticlePool &Particles = ActiveParticleWorld->Pool;
 		// One shape for each transient upload: a read-only storage buffer and the
 		// transfer beside it, grown in powers of two and never shrunk.
@@ -719,14 +695,6 @@ namespace engine::render {
 				std::max(emitters, 1u),
 				PARTICLE_WORK_WORDS * word,
 				"emission work list"
-			) ||
-			!grow(
-				Particles.Seams,
-				Particles.SeamStaging,
-				Particles.SeamCapacity,
-				std::max(seams, 1u),
-				PARTICLE_SEAM_WORDS * word,
-				"seams"
 			)) {
 			return false;
 		}
@@ -840,7 +808,7 @@ namespace engine::render {
 		}
 		const SDL_GPUTransferBufferLocation source{staging, 0};
 		const SDL_GPUBufferRegion destination{next, 0, bytes};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+		gpu::UploadBuffer(copy, &source, &destination, false, "particle timelines");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(Device, staging);
 		if (pool.Timeline != nullptr) gpu::ReleaseBuffer(Device, pool.Timeline);
@@ -867,7 +835,6 @@ namespace engine::render {
 				  &Particles.EmitterRuntime,
 				  &Particles.ParamUpdateBuffer,
 				  &Particles.CurveUpdateBuffer,
-				  &Particles.Seams,
 				  &Particles.Timeline}) {
 				if (*buffer != nullptr) {
 					gpu::ReleaseBuffer(Device, *buffer);
@@ -880,7 +847,6 @@ namespace engine::render {
 				  &Particles.EmitWorkStaging,
 				  &Particles.ParamStaging,
 				  &Particles.CurveStaging,
-				  &Particles.SeamStaging,
 				  &Particles.EmitterRuntimeStaging}) {
 				if (*staging != nullptr) {
 					gpu::ReleaseTransferBuffer(Device, *staging);
@@ -908,14 +874,14 @@ namespace engine::render {
 
 		ENGINE_PROFILE_CAT("particles.step", core::ProfileCategory::Render);
 		static const core::Name PARTICLE_STEP_NAME("particle-step");
-		const uint32_t openedMark =
-			timingSlot < VulkanTimestamps::SLOTS ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+		const uint32_t openedMark = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
+										? Timestamps.Mark(command)
+										: VulkanTimestamps::MARKS;
 		uint32_t dispatches = 0;
 
 		const uint32_t word = static_cast<uint32_t>(sizeof(uint32_t));
 		const bool upload = Particles.WorkUpdates > 0 || Particles.EmitWorkUpdates > 0 ||
-							Particles.SeamCount > 0 || Particles.ParamUpdates > 0 ||
-							Particles.CurveUpdates > 0;
+							Particles.ParamUpdates > 0 || Particles.CurveUpdates > 0;
 
 		// Changed uploads share one copy pass. All are cycled: this is each
 		// buffer's first touch of the command, so the previous frame's dispatch
@@ -942,7 +908,7 @@ namespace engine::render {
 				}
 				const SDL_GPUTransferBufferLocation source{from, offset};
 				const SDL_GPUBufferRegion destination{to, offset, bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, cycle);
+				gpu::UploadBuffer(copy, &source, &destination, cycle, metric);
 				core::Metrics::Count(metric, bytes);
 			};
 
@@ -961,14 +927,6 @@ namespace engine::render {
 				Particles.EmitWorkUpdates * PARTICLE_WORK_WORDS * word,
 				true,
 				"render.particles.emit_work_upload_bytes"
-			);
-			send(
-				Particles.SeamStaging,
-				Particles.Seams,
-				0,
-				Particles.SeamCount * PARTICLE_SEAM_WORDS * word,
-				true,
-				"render.particles.seam_upload_bytes"
 			);
 
 			// Each destination is touched once before its scatter pass, so cycling
@@ -1091,15 +1049,15 @@ namespace engine::render {
 			}
 
 			SDL_BindGPUComputePipeline(pass, ParticleStep);
-			SDL_GPUBuffer *const reads[5] = {
-				Particles.Work, Particles.Params, Particles.Curves, Particles.Seams, Particles.Timeline
+			SDL_GPUBuffer *const reads[4] = {
+				Particles.Work, Particles.Params, Particles.Curves, Particles.Timeline
 			};
-			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 5);
+			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 4);
 
 			const float step[4] = {
 				Particles.Delta,
 				static_cast<float>(Particles.WorkItems),
-				static_cast<float>(Particles.SeamCount),
+				0.0f,
 				0.0f,
 			};
 			SDL_PushGPUComputeUniformData(command, 0, step, sizeof(step));
@@ -1114,7 +1072,7 @@ namespace engine::render {
 			dispatches++;
 		}
 
-		if (timingSlot < VulkanTimestamps::SLOTS) {
+		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closedMark = Timestamps.Mark(command);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
 				PendingMarks[timingSlot].push_back({PARTICLE_STEP_NAME, openedMark, closedMark});
@@ -1145,6 +1103,8 @@ namespace engine::render {
 			glm::vec4 Flags;
 
 			// The orientation-free light approximation, followed by fog state.
+			// Fog z: the group's `scene::SurfaceEffect` grade. w: the animation
+			// clock the grade's grain and scanlines move on.
 			glm::vec4 Illumination;
 			glm::vec4 FogColour;
 			glm::vec4 Fog;
@@ -1156,6 +1116,8 @@ namespace engine::render {
 		// shader declares on backends that validate uniform ranges.
 		struct RibbonMaterial {
 			glm::vec4 Flags;
+			// x: a capture atlas cell's corner, packed for `CapturePixel`.
+			glm::vec4 Capture;
 		};
 
 		// Whether two batches can be drawn as one call.
@@ -1174,7 +1136,8 @@ namespace engine::render {
 				   left.SourceWorld == right.SourceWorld && left.SoftParticles == right.SoftParticles &&
 				   left.Texture == right.Texture && left.FlipbookSide == right.FlipbookSide &&
 				   left.ZOffset == right.ZOffset && left.LightEmission == right.LightEmission &&
-				   left.LightInfluence == right.LightInfluence;
+				   left.LightInfluence == right.LightInfluence && left.Effect == right.Effect &&
+				   left.Shader == right.Shader;
 		}
 	}
 
@@ -1228,7 +1191,6 @@ namespace engine::render {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkItems = 0;
 			Particles.EmitWorkUpdates = 0;
-			Particles.SeamCount = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			ActiveParticleWorld->PreparedFrame = FrameCounter;
@@ -1244,7 +1206,6 @@ namespace engine::render {
 			ActiveParticleWorld->PreparedGroups.clear();
 			ActiveParticleWorld->PreparedSpans.clear();
 			ActiveParticleWorld->PreparedOrder.clear();
-			ActiveParticleWorld->PreparedCullingSafe = true;
 			ActiveParticleWorld->DrawPlanStamp.Valid = false;
 			return {};
 		}
@@ -1292,7 +1253,6 @@ namespace engine::render {
 		if (!refresh) {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkUpdates = 0;
-			Particles.SeamCount = 0;
 			Particles.ParamUpdates = 0;
 			Particles.CurveUpdates = 0;
 			Particles.Delta = 0.0f;
@@ -1312,7 +1272,6 @@ namespace engine::render {
 		}
 		Particles.WorkUpdates = 0;
 		Particles.EmitWorkUpdates = 0;
-		Particles.SeamCount = 0;
 		Particles.ParamUpdates = 0;
 		Particles.CurveUpdates = 0;
 
@@ -1369,6 +1328,12 @@ namespace engine::render {
 						if (a.LightInfluence != b.LightInfluence) {
 							return a.LightInfluence < b.LightInfluence;
 						}
+						if (a.Effect != b.Effect) {
+							return a.Effect < b.Effect;
+						}
+						if (a.Shader != b.Shader) {
+							return a.Shader.Id() < b.Shader.Id();
+						}
 						return static_cast<int>(a.WorldUp) < static_cast<int>(b.WorldUp);
 					}
 				);
@@ -1397,9 +1362,7 @@ namespace engine::render {
 			!ReserveParticleTables(view.ParticleBlocks, command)) {
 			return {};
 		}
-		if (!ReserveParticleStaging(
-				total, static_cast<uint32_t>(batches.size()), static_cast<uint32_t>(view.ParticleSeams.size())
-			)) {
+		if (!ReserveParticleStaging(total, static_cast<uint32_t>(batches.size()))) {
 			return {};
 		}
 
@@ -1609,18 +1572,6 @@ namespace engine::render {
 		Particles.CurveUpdates = curves;
 		Particles.Delta = ParticleStepDelta(view.ParticleDelta, ActiveParticleWorld->CarriedDelta);
 
-		Particles.SeamCount = 0;
-		if (!view.ParticleSeams.empty()) {
-			auto *seams = static_cast<float *>(SDL_MapGPUTransferBuffer(Device, Particles.SeamStaging, true));
-			if (seams != nullptr) {
-				for (size_t at = 0; at < view.ParticleSeams.size(); at++) {
-					WriteParticleSeam(seams + at * PARTICLE_SEAM_WORDS, view.ParticleSeams[at]);
-				}
-				SDL_UnmapGPUTransferBuffer(Device, Particles.SeamStaging);
-				Particles.SeamCount = static_cast<uint32_t>(view.ParticleSeams.size());
-			}
-		}
-
 		// **Stepped in the frame command after staging**, because the destinations
 		// this walk decided are what the step writes to. Queue order makes the
 		// transparent draw see them without a second host submission.
@@ -1662,7 +1613,6 @@ namespace engine::render {
 				ParticleWorkBlockOf
 			);
 		}
-		ActiveParticleWorld->PreparedCullingSafe = view.ParticleSeams.empty();
 		if (rebuildLayout || refreshResident) {
 			// An incomplete resident refresh can change the prepared groups before
 			// its public resident revision advances. Invalidate directly so a partial
@@ -1673,6 +1623,14 @@ namespace engine::render {
 		return {written, dispatched.Count};
 	}
 
+	SDL_GPUTextureSamplerBinding Renderer::Impl::LocalShadowAtlasBinding() const {
+		const bool live = LocalShadows.Atlas.x > 0.5f && LocalShadowAtlas != nullptr;
+		return SDL_GPUTextureSamplerBinding{
+			live ? LocalShadowAtlas : FallbackTexture,
+			ShadowSampler != nullptr ? ShadowSampler : Textures.Sampler()
+		};
+	}
+
 	uint32_t Renderer::Impl::DrawParticles(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
@@ -1681,8 +1639,10 @@ namespace engine::render {
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
 		uint32_t &culled,
+		const LightUniforms &lights,
 		WorldColourTarget target,
-		TransparentLayerPhase layer
+		TransparentLayerPhase layer,
+		float captureCorner
 	) {
 		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
 		auto *selectedAdditive =
@@ -1695,11 +1655,18 @@ namespace engine::render {
 		}
 		if (selectedPipeline == nullptr || ActiveParticleWorld == nullptr ||
 			ActiveParticleWorld->PreparedGroups.empty()) {
-			return layer == TransparentLayerPhase::None
-					   ? DrawGpuParticleField(
-							 command, pass, viewProjection, eye, triangles, particlesDrawn, target
-						 )
-					   : 0;
+			return layer == TransparentLayerPhase::None ? DrawGpuParticleField(
+															  command,
+															  pass,
+															  viewProjection,
+															  eye,
+															  triangles,
+															  particlesDrawn,
+															  lights,
+															  target,
+															  captureCorner
+														  )
+														: 0;
 		}
 		ENGINE_PROFILE_CAT("draw particles", core::ProfileCategory::Render);
 		const auto &ParticleGroups = ActiveParticleWorld->PreparedGroups;
@@ -1731,16 +1698,14 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
 
 		uint32_t draws = 0;
-		bool additiveBound = false;
-		bool blendedBound = false;
+		SDL_GPUGraphicsPipeline *boundParticlePipeline = nullptr;
 		ParticleWorld &particleWorld = *ActiveParticleWorld;
 		if (particleWorld.DrawGroups.size() != ParticleGroups.size() ||
 			!particleWorld.DrawPlanStamp.Reusable(
 				viewProjection,
 				particleWorld.PreparedLayoutRevision,
 				particleWorld.PreparedResidentRevision,
-				particleWorld.Pool.SimulatedSeconds,
-				particleWorld.PreparedCullingSafe
+				particleWorld.Pool.SimulatedSeconds
 			)) {
 			ENGINE_PROFILE_CAT("particles.draw plan", core::ProfileCategory::Render);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
@@ -1757,12 +1722,10 @@ namespace engine::render {
 				if (group.Cullable && simulatedSeconds < group.CullableAfter) {
 					rebuildAfter = std::min(rebuildAfter, group.CullableAfter);
 				}
-				if (group.HasBounds && !ParticleDrawVisible(
-										   group.Bounds,
-										   group.Cullable && simulatedSeconds >= group.CullableAfter,
-										   particleWorld.PreparedCullingSafe,
-										   frustum
-									   )) {
+				if (group.HasBounds &&
+					!ParticleDrawVisible(
+						group.Bounds, group.Cullable && simulatedSeconds >= group.CullableAfter, frustum
+					)) {
 					plan.Culled = group.Count;
 					continue;
 				}
@@ -1783,10 +1746,7 @@ namespace engine::render {
 						rebuildAfter = std::min(rebuildAfter, span.CullableAfter);
 					}
 					if (!ParticleDrawVisible(
-							span.Bounds,
-							span.Cullable && simulatedSeconds >= span.CullableAfter,
-							particleWorld.PreparedCullingSafe,
-							frustum
+							span.Bounds, span.Cullable && simulatedSeconds >= span.CullableAfter, frustum
 						)) {
 						flushRun();
 						plan.Culled += span.Count;
@@ -1812,7 +1772,6 @@ namespace engine::render {
 				.LayoutRevision = particleWorld.PreparedLayoutRevision,
 				.ResidentRevision = particleWorld.PreparedResidentRevision,
 				.RebuildAfter = rebuildAfter,
-				.CullingSafe = particleWorld.PreparedCullingSafe,
 				.Valid = true,
 			};
 		}
@@ -1830,17 +1789,29 @@ namespace engine::render {
 			// sort is what makes possible: every blended group precedes every
 			// additive one, so each pipeline is bound the first time it is
 			// reached and never again.
-			if (state.Additive) {
-				if (selectedAdditive == nullptr) {
-					continue;
+			// A group with a `Content` hook draws through that shader's own
+			// pipeline, in the transparent layer passes too. Groups sort by
+			// shader, so a rebind happens only where the shader or blend changes.
+			SDL_GPUGraphicsPipeline *wanted = state.Additive ? selectedAdditive : selectedPipeline;
+			if (layer == TransparentLayerPhase::None) {
+				if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner)) {
+					wanted =
+						content
+							->Particle[(target == WorldColourTarget::Hdr ? 2 : 0) + (state.Additive ? 1 : 0)];
 				}
-				if (!additiveBound) {
-					BindPipeline(pass, selectedAdditive, PipelineFamily::Other);
-					additiveBound = true;
-				}
-			} else if (!blendedBound) {
-				BindPipeline(pass, selectedPipeline, PipelineFamily::Other);
-				blendedBound = true;
+			} else if (const ContentVariant *content = ContentLayerFor(state.Shader)) {
+				SDL_GPUGraphicsPipeline *const layered = content->Layer
+															 [layer == TransparentLayerPhase::Nearest ? 0
+															  : state.Additive						  ? 2
+																									  : 1];
+				if (layered != nullptr) wanted = layered;
+			}
+			if (wanted == nullptr) {
+				continue;
+			}
+			if (wanted != boundParticlePipeline) {
+				BindPipeline(pass, wanted, PipelineFamily::Other);
+				boundParticlePipeline = wanted;
 			}
 
 			uniforms.Options = glm::vec4{
@@ -1870,10 +1841,30 @@ namespace engine::render {
 				state.SoftParticles ? 1.0f : 0.0f,
 			};
 			material.Illumination = Ambient + OutdoorAmbient * 0.5f + Direct * 0.5f;
+			// An HDR target is tone mapped later, so its fog blends in working space
+			// as the deferred and surface passes do; a display target takes it as authored.
 			material.FogColour = FogColour;
-			material.Fog = glm::vec4{FogStart, FogEnd, 0.0f, 0.0f};
-			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, 0.0f};
+			if (target == WorldColourTarget::Hdr) {
+				material.FogColour = glm::vec4{
+					WorkingFromDisplay(FogColour.r),
+					WorkingFromDisplay(FogColour.g),
+					WorkingFromDisplay(FogColour.b),
+					1.0f
+				};
+			}
+			material.Fog = glm::vec4{
+				FogStart,
+				FogEnd,
+				static_cast<float>(state.Effect),
+				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
+			};
+			material.Eye = glm::vec4{eye.Position.X, eye.Position.Y, eye.Position.Z, captureCorner};
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
+			// Local lights and their shadow atlas sit after the transparent
+			// layer's capture block and samplers when those are bound.
+			const uint32_t lightSlot = layer == TransparentLayerPhase::None ? 1 : 2;
+			SDL_PushGPUFragmentUniformData(command, lightSlot, &lights, sizeof(lights));
+			SDL_PushGPUFragmentUniformData(command, lightSlot + 1, &LocalShadows, sizeof(LocalShadows));
 
 			// **The fallback is bound rather than the sampler left unbound**,
 			// which is the rule `DrawSlots` follows: a shader declares a sampler
@@ -1884,6 +1875,8 @@ namespace engine::render {
 			binding.texture = sampled;
 			binding.sampler = Textures.Sampler();
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+			const SDL_GPUTextureSamplerBinding shadowAtlas = LocalShadowAtlasBinding();
+			SDL_BindGPUFragmentSamplers(pass, layer == TransparentLayerPhase::None ? 1 : 3, &shadowAtlas, 1);
 
 			// Four vertices a particle, as a strip. `first_instance` selects each
 			// surviving contiguous slice of the shared buffer.
@@ -1905,8 +1898,9 @@ namespace engine::render {
 		}
 
 		if (layer == TransparentLayerPhase::None) {
-			draws +=
-				DrawGpuParticleField(command, pass, viewProjection, eye, triangles, particlesDrawn, target);
+			draws += DrawGpuParticleField(
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
+			);
 		}
 		return draws;
 	}
@@ -2014,6 +2008,8 @@ namespace engine::render {
 			return {};
 		}
 		state.Lighting = view.Lighting;
+		state.Effect = source.Effect;
+		state.Shader = source.Shader;
 		// Cameras in one world consume its shared field snapshot. Validate
 		// manual or changed packets first, then apply the world's delta once.
 		if (state.PreparedFrame == FrameCounter) return {};
@@ -2086,7 +2082,7 @@ namespace engine::render {
 			}
 			const SDL_GPUTransferBufferLocation input{staging, 0};
 			const SDL_GPUBufferRegion output{replacement, 0, bytes};
-			SDL_UploadToGPUBuffer(copy, &input, &output, false);
+			gpu::UploadBuffer(copy, &input, &output, false, "particle spawn samples");
 			core::Metrics::Count("render.gpu_particle_field.sample_upload_bytes", bytes);
 			SDL_EndGPUCopyPass(copy);
 			if (state.Samples) gpu::ReleaseBuffer(Device, state.Samples);
@@ -2130,6 +2126,9 @@ namespace engine::render {
 			glm::uvec4 Control, Samples;
 			std::array<glm::vec4, 3> Accelerations;
 			glm::vec4 FieldCentre, FieldRotation, FieldVector, FieldHalf, FieldAxis;
+			// The rain map a weather field's drops land on, and the splash ring.
+			std::array<glm::vec4, 3> RainMap;
+			glm::vec4 RainState, Splash;
 		};
 		const auto turn = source.Frame.Rotation();
 		const auto fieldTurn = source.ForceField.Frame.Rotation();
@@ -2152,21 +2151,55 @@ namespace engine::render {
 			{fieldTurn.x, fieldTurn.y, fieldTurn.z, fieldTurn.w},
 			vector(source.ForceField.Vector, static_cast<float>(flags)),
 			vector(source.ForceField.HalfExtent, source.ForceField.Radial),
-			vector(source.ForceField.Axis, source.ForceField.Tangential)
+			vector(source.ForceField.Axis, source.ForceField.Tangential),
+			{},
+			{},
+			{}
 		};
-		SDL_GPUStorageBufferReadWriteBinding output{};
-		output.buffer = state.States;
+		// Weather rain lands on the world's rain map and splashes there.
+		RainResources &rain = RainState();
+		SDL_GPUBuffer *splashes = rain.EnsureSplashes(command);
+		const RainWorld *rainWorld = nullptr;
+		if (weather)
+			if (const auto found = rain.Worlds.find(view.World);
+				found != rain.Worlds.end() && found->second.Valid)
+				rainWorld = &found->second;
+		if (rainWorld != nullptr && splashes != nullptr) {
+			uniforms.RainMap = rainWorld->Rows;
+			uniforms.RainState =
+				glm::vec4{0.0f, 0.0f, 1.0f / float(RAIN_MAP_RESOLUTION), rainWorld->DepthUnitsPerMetre};
+			// The rain's splashes this step, at its rate over the disc they land in.
+			const float area = 3.14159265f * RAIN_SPLASH_RADIUS_METRES * RAIN_SPLASH_RADIUS_METRES;
+			const float spawned = view.RainMillimetresPerHour / scene::RAIN_REFERENCE_MILLIMETRES_PER_HOUR *
+								  RAIN_SPLASHES_PER_SQUARE_METRE * area * deltaSeconds;
+			uniforms.Splash = glm::vec4{
+				float(RAIN_SPLASH_CAPACITY),
+				RAIN_SPLASH_RADIUS_METRES,
+				float(std::fmod(AnimationSeconds, 1000.0)),
+				std::min(std::floor(spawned), float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4)))
+			};
+		}
+		std::array<SDL_GPUStorageBufferReadWriteBinding, 2> outputs{};
+		outputs[0].buffer = state.States;
+		outputs[1].buffer = splashes;
 		static const core::Name name("gpu-particle-field");
-		const uint32_t opened =
-			timingSlot < VulkanTimestamps::SLOTS ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
-		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
+		const uint32_t opened = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
+									? Timestamps.Mark(command)
+									: VulkanTimestamps::MARKS;
+		if (splashes == nullptr) return {};
+		auto *pass = SDL_BeginGPUComputePass(command, nullptr, 0, outputs.data(), 2);
 		if (pass == nullptr) return {};
 		SDL_BindGPUComputePipeline(pass, GpuParticleFieldStep);
+		const SDL_GPUTextureSamplerBinding rainMap{
+			rainWorld != nullptr && rainWorld->Depth != nullptr ? rainWorld->Depth : FallbackTexture,
+			Textures.Sampler()
+		};
+		SDL_BindGPUComputeSamplers(pass, 0, &rainMap, 1);
 		SDL_BindGPUComputeStorageBuffers(pass, 0, &state.Samples, 1);
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (state.ActiveCount + 255u) / 256u, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		if (timingSlot < VulkanTimestamps::SLOTS) {
+		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closed = Timestamps.Mark(command);
 			if (opened < VulkanTimestamps::MARKS && closed < VulkanTimestamps::MARKS)
 				PendingMarks[timingSlot].push_back({name, opened, closed});
@@ -2184,15 +2217,21 @@ namespace engine::render {
 		const core::CFrame &eye,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
-		WorldColourTarget target
+		const LightUniforms &lights,
+		WorldColourTarget target,
+		float captureCorner
 	) {
 		uint32_t draws = 0;
+		bool weather = false;
 		for (const size_t index : ActiveGpuParticleFieldIndices) {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
+			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
-				command, pass, viewProjection, eye, triangles, particlesDrawn, target
+				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
 			);
 		}
+		if (weather && Rain && pass != nullptr)
+			draws += DrawRainSplashes(command, pass, viewProjection, eye, target);
 		return draws;
 	}
 
@@ -2203,7 +2242,9 @@ namespace engine::render {
 		const core::CFrame &eye,
 		uint64_t &triangles,
 		uint32_t &particlesDrawn,
-		WorldColourTarget target
+		const LightUniforms &lights,
+		WorldColourTarget target,
+		float captureCorner
 	) {
 		if (ActiveGpuParticleFieldWorld == nullptr || ActiveGpuParticleFieldWorld->States == nullptr ||
 			pass == nullptr)
@@ -2211,6 +2252,9 @@ namespace engine::render {
 		auto &state = *ActiveGpuParticleFieldWorld;
 		auto *pipeline =
 			target == WorldColourTarget::Hdr ? HdrGpuParticleFieldPipeline : GpuParticleFieldPipeline;
+		// A field with a `Content` hook draws through that shader's program.
+		if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner))
+			pipeline = content->Field[target == WorldColourTarget::Hdr ? 1 : 0];
 		if (pipeline == nullptr) return 0;
 		BindPipeline(pass, pipeline, PipelineFamily::Other);
 		const SDL_GPUBufferBinding states{state.States, 0};
@@ -2249,13 +2293,27 @@ namespace engine::render {
 			 lighting.Ambient.G + lighting.OutdoorAmbient.G * .5f + lighting.Direct.G * .5f,
 			 lighting.Ambient.B + lighting.OutdoorAmbient.B * .5f + lighting.Direct.B * .5f,
 			 1},
-			{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
-			{lighting.FogStart, lighting.FogEnd, 0, 0},
-			vector(eye.Position, 0)
+			target == WorldColourTarget::Hdr
+				? glm::vec4{WorkingFromDisplay(lighting.FogColor.R),
+							WorkingFromDisplay(lighting.FogColor.G),
+							WorkingFromDisplay(lighting.FogColor.B),
+							1}
+				: glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1},
+			// z: the field's grade. w: the clock its grain moves on.
+			{lighting.FogStart,
+			 lighting.FogEnd,
+			 static_cast<float>(state.Effect),
+			 static_cast<float>(std::fmod(AnimationSeconds, 1000.0))},
+			// w: a capture atlas cell's corner, for the grade's pixel.
+			vector(eye.Position, captureCorner)
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
-		const SDL_GPUTextureSamplerBinding binding{FallbackTexture, Textures.Sampler()};
-		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
+		SDL_PushGPUFragmentUniformData(command, 2, &LocalShadows, sizeof(LocalShadows));
+		const std::array bindings{
+			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, LocalShadowAtlasBinding()
+		};
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const uint32_t drawBudget =
 			std::min(GpuParticleFieldDrawBudget(state.ActiveCount) * 2, state.ActiveCount);
 		if (drawBudget == 0) return 0;
@@ -2379,7 +2437,9 @@ namespace engine::render {
 		std::span<const effects::RibbonRun> runs,
 		uint64_t &triangles,
 		WorldColourTarget target,
-		TransparentLayerPhase layer
+		TransparentLayerPhase layer,
+		uint32_t firstVertex,
+		float captureCorner
 	) {
 		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrRibbonPipeline : RibbonPipeline;
 		auto *selectedAdditive =
@@ -2402,7 +2462,7 @@ namespace engine::render {
 
 		SDL_GPUBufferBinding vertexBinding{};
 		vertexBinding.buffer = RibbonBuffer;
-		vertexBinding.offset = 0;
+		vertexBinding.offset = firstVertex * static_cast<uint32_t>(sizeof(effects::RibbonVertex));
 		SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
 
 		uint32_t draws = 0;
@@ -2443,8 +2503,14 @@ namespace engine::render {
 				);
 
 				RibbonMaterial material{};
-				material.Flags =
-					glm::vec4{texture != nullptr ? 1.0f : 0.0f, run.RepeatV ? 1.0f : 0.0f, 0.0f, 0.0f};
+				// z: the run's grade. w: the clock its grain moves on.
+				material.Flags = glm::vec4{
+					texture != nullptr ? 1.0f : 0.0f,
+					run.RepeatV ? 1.0f : 0.0f,
+					static_cast<float>(run.Effect),
+					static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
+				};
+				material.Capture = glm::vec4{captureCorner, 0.0f, 0.0f, 0.0f};
 				SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 
 				// The fallback is bound rather than the sampler left unbound, for
@@ -2467,5 +2533,57 @@ namespace engine::render {
 		}
 
 		return draws;
+	}
+
+	uint32_t Renderer::Impl::DrawRainSplashes(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
+		const core::CFrame &eye,
+		WorldColourTarget target
+	) {
+		RainResources &rain = *Rain;
+		if (rain.Splashes == nullptr) return 0;
+		const size_t slot = target == WorldColourTarget::Hdr ? 1 : 0;
+		if (!rain.SplashTried[slot]) {
+			rain.SplashTried[slot] = true;
+			SDL_GPUShader *vertex = LoadShader("rain-splash.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+			SDL_GPUShader *fragment = LoadShader("rain-splash.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+			rain.Splash[slot] = MakeSplashPipeline(
+				Device,
+				vertex,
+				fragment,
+				slot == 1 ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : ColourFormat(),
+				DepthFormat
+			);
+			if (rain.Splash[slot] == nullptr) ENGINE_ERROR("rain splash pipeline: {}", SDL_GetError());
+			if (vertex != nullptr) SDL_ReleaseGPUShader(Device, vertex);
+			if (fragment != nullptr) SDL_ReleaseGPUShader(Device, fragment);
+		}
+		SDL_GPUGraphicsPipeline *pipeline = rain.Splash[slot];
+		if (pipeline == nullptr) return 0;
+		BindPipeline(pass, pipeline, PipelineFamily::Other);
+		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
+		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
+		struct SplashFrame {
+			glm::mat4 ViewProjection;
+			glm::vec4 CameraRight, CameraUp, Clock;
+		} frame{
+			viewProjection,
+			{right.X, right.Y, right.Z, 0.0f},
+			{up.X, up.Y, up.Z, 0.0f},
+			{float(std::fmod(AnimationSeconds, 1000.0)), float(RAIN_SPLASH_CAPACITY), 0.25f, 0.7f},
+		};
+		SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
+		// Water lit by the sky and the sun, as the falling drops are.
+		const glm::vec4 light{
+			Ambient.x + OutdoorAmbient.x * 0.6f + Direct.x * 0.3f,
+			Ambient.y + OutdoorAmbient.y * 0.6f + Direct.y * 0.3f,
+			Ambient.z + OutdoorAmbient.z * 0.6f + Direct.z * 0.3f,
+			0.55f
+		};
+		SDL_PushGPUFragmentUniformData(command, 0, &light, sizeof(light));
+		SDL_DrawGPUPrimitives(pass, 4, RAIN_SPLASH_CAPACITY * 2, 0, 0);
+		return 1;
 	}
 }

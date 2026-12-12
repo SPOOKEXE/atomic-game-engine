@@ -77,108 +77,94 @@ namespace {
 	}
 }
 
-TEST_CASE("a chain composes from the rig's own placement", "[scene][skinning]") {
+TEST_CASE(
+	"a chain composes forward from the rig's placement and rewrites nothing unchanged", "[scene][skinning]"
+) {
 	RegisterSceneClasses();
 	Store store("skinning_test.chain");
 
-	const Entity rig = MakeRig(store, 3, CFrame(Vector3(10.0f, 0.0f, 0.0f)));
+	const Entity rig = MakeRig(store, 3, CFrame(Vector3(10.0f, 0.0f, 4.0f)));
+	const Entity second = JointAt(store, rig, 1);
+	const Entity third = JointAt(store, rig, 2);
+
+	// Resolving one bone on the spot has to agree with the pass: a property
+	// that answered differently depending on when in the frame it was asked is
+	// one nobody can reason about.
+	const CFrame direct = ResolveBone(store, third);
 	CHECK(ResolveBones(store) == 3);
 
 	// Three joints, each a metre further along X, starting from the drawable's
-	// own transform. The point of the case is that the *third* joint is right:
-	// it can only be if the second was written before it was read.
-	const Bone *last = store.Get<Bone>(JointAt(store, rig, 2));
+	// own transform. The *third* joint can only be right if the second was
+	// written before it was read.
+	const Bone *last = store.Get<Bone>(third);
 	REQUIRE(last != nullptr);
 	CHECK(last->WorldFrame.Position.X == Approx(13.0f));
-}
+	CHECK(direct.Position.X == Approx(last->WorldFrame.Position.X));
+	CHECK(direct.Position.Z == Approx(last->WorldFrame.Position.Z));
 
-TEST_CASE("a rig with no transform composes from the identity", "[scene][skinning]") {
-	// The fallback `ResolveAttachments` makes for an attachment under no part:
-	// a rig built out of bare instances is a usable thing rather than an error.
-	RegisterSceneClasses();
-	Store store("skinning_test.bare");
+	// `ResolveAttachments`' rule: writing every row every frame advances the
+	// world's change counter for ever, and two gates are built on an unchanged
+	// counter meaning nothing authored happened.
+	CHECK(ResolveBones(store) == 0);
 
-	const Entity rig = store.CreateInstance(Classes::Find(Name("Part")), "Rig");
-	store.Remove<Transform>(rig);
-	store.Set(rig, Skeleton{Name("skinning_test.Bare"), 1, {}});
-
-	const Entity bone = store.CreateInstance(BoneClass(), "Joint");
-	store.SetParent(bone, rig);
-	store.Set(bone, Bone{CFrame(Vector3(0.0f, 2.0f, 0.0f)), {}, {}, {}, 0, NO_JOINT});
-
-	CHECK(ResolveBones(store) == 1);
-	CHECK(store.Get<Bone>(bone)->WorldFrame.Position.Y == Approx(2.0f));
-}
-
-TEST_CASE("the animated transform stacks on the rest pose", "[scene][skinning]") {
-	// The whole reason `Rest` and `Transform` are two fields: clearing what an
-	// animation wrote puts the rig back where it started, with nothing to
-	// restore from.
-	RegisterSceneClasses();
-	Store store("skinning_test.pose");
-
-	const Entity rig = MakeRig(store, 2, CFrame{});
-	const Entity second = JointAt(store, rig, 1);
-
+	// The animated transform stacks on the rest pose, which is why `Rest` and
+	// `Transform` are two fields: clearing what an animation wrote puts the rig
+	// back where it started, with nothing to restore from.
 	Bone *first = store.GetMutable<Bone>(JointAt(store, rig, 0));
 	REQUIRE(first != nullptr);
 	first->Transform = CFrame(Vector3(0.0f, 5.0f, 0.0f));
-
 	ResolveBones(store);
 	CHECK(store.Get<Bone>(second)->WorldFrame.Position.Y == Approx(5.0f));
-	CHECK(store.Get<Bone>(second)->WorldFrame.Position.X == Approx(2.0f));
+	CHECK(store.Get<Bone>(second)->WorldFrame.Position.X == Approx(12.0f));
 
 	first->Transform = CFrame{};
 	ResolveBones(store);
 	CHECK(store.Get<Bone>(second)->WorldFrame.Position.Y == Approx(0.0f));
 }
 
-TEST_CASE("a bone whose parent slot is missing falls back to the rig", "[scene][skinning]") {
-	// A slot nothing filled must not take the bone to the origin, which is what
-	// a fallback to the identity would do on a rig placed anywhere else.
+TEST_CASE(
+	"a rig with a broken frame or parent slot falls back rather than to the origin", "[scene][skinning]"
+) {
 	RegisterSceneClasses();
-	Store store("skinning_test.gap");
 
-	const Entity rig = MakeRig(store, 3, CFrame(Vector3(100.0f, 0.0f, 0.0f)));
+	SECTION("a rig with no transform composes from the identity") {
+		// The fallback `ResolveAttachments` makes for an attachment under no
+		// part: a rig built out of bare instances is usable rather than an error.
+		Store store("skinning_test.bare");
+		const Entity rig = store.CreateInstance(Classes::Find(Name("Part")), "Rig");
+		store.Remove<Transform>(rig);
+		store.Set(rig, Skeleton{Name("skinning_test.Bare"), 1, {}});
 
-	Bone *third = store.GetMutable<Bone>(JointAt(store, rig, 2));
-	REQUIRE(third != nullptr);
-	third->ParentJoint = 7;
+		const Entity bone = store.CreateInstance(BoneClass(), "Joint");
+		store.SetParent(bone, rig);
+		store.Set(bone, Bone{CFrame(Vector3(0.0f, 2.0f, 0.0f)), {}, {}, {}, 0, NO_JOINT});
 
-	CHECK(ResolveBones(store) == 3);
+		CHECK(ResolveBones(store) == 1);
+		CHECK(store.Get<Bone>(bone)->WorldFrame.Position.Y == Approx(2.0f));
+	}
 
-	const Bone *orphan = store.Get<Bone>(JointAt(store, rig, 2));
-	REQUIRE(orphan != nullptr);
-	CHECK(orphan->WorldFrame.Position.X == Approx(101.0f));
-}
+	SECTION("a parent slot nothing filled falls back to the rig") {
+		// A fallback to the identity would take the bone to the origin on a rig
+		// placed anywhere else.
+		Store store("skinning_test.gap");
+		const Entity rig = MakeRig(store, 3, CFrame(Vector3(100.0f, 0.0f, 0.0f)));
+		store.GetMutable<Bone>(JointAt(store, rig, 2))->ParentJoint = 7;
 
-TEST_CASE("a parent slot at or above its own is refused rather than followed", "[scene][skinning]") {
-	// `Bone::ParentJoint < Bone::Joint` is what makes the pass a forward one.
-	// A rig that breaks it arrives from a file somebody else wrote, so the pass
-	// has to answer rather than loop.
-	RegisterSceneClasses();
-	Store store("skinning_test.cycle");
+		CHECK(ResolveBones(store) == 3);
+		CHECK(store.Get<Bone>(JointAt(store, rig, 2))->WorldFrame.Position.X == Approx(101.0f));
+	}
 
-	const Entity rig = MakeRig(store, 2, CFrame(Vector3(7.0f, 0.0f, 0.0f)));
+	SECTION("a parent slot at or above its own is refused rather than followed") {
+		// `Bone::ParentJoint < Bone::Joint` is what makes the pass a forward one.
+		// A rig that breaks it arrives from a file somebody else wrote, so the
+		// pass has to answer rather than loop.
+		Store store("skinning_test.cycle");
+		const Entity rig = MakeRig(store, 2, CFrame(Vector3(7.0f, 0.0f, 0.0f)));
+		store.GetMutable<Bone>(JointAt(store, rig, 0))->ParentJoint = 1;
 
-	Bone *first = store.GetMutable<Bone>(JointAt(store, rig, 0));
-	REQUIRE(first != nullptr);
-	first->ParentJoint = 1;
-
-	CHECK(ResolveBones(store) == 2);
-	CHECK(store.Get<Bone>(JointAt(store, rig, 0))->WorldFrame.Position.X == Approx(8.0f));
-}
-
-TEST_CASE("resolving twice writes nothing the second time", "[scene][skinning]") {
-	// `ResolveAttachments`' rule: writing every row every frame advances the
-	// world's change counter for ever, and two gates are built on an unchanged
-	// counter meaning nothing authored happened.
-	RegisterSceneClasses();
-	Store store("skinning_test.stable");
-
-	MakeRig(store, 4, CFrame(Vector3(1.0f, 2.0f, 3.0f)));
-	CHECK(ResolveBones(store) == 4);
-	CHECK(ResolveBones(store) == 0);
+		CHECK(ResolveBones(store) == 2);
+		CHECK(store.Get<Bone>(JointAt(store, rig, 0))->WorldFrame.Position.X == Approx(8.0f));
+	}
 }
 
 TEST_CASE("the pass follows bones renumbered or added between runs", "[scene][skinning]") {
@@ -221,25 +207,6 @@ TEST_CASE("the pass follows bones renumbered or added between runs", "[scene][sk
 	CHECK(ResolveBones(store) == 0);
 }
 
-TEST_CASE("resolving one bone on the spot matches the pass", "[scene][skinning]") {
-	// The two answers have to agree, for `ResolveAttachment`'s reason: a
-	// property that answered differently depending on when in the frame it was
-	// asked is one nobody can reason about.
-	RegisterSceneClasses();
-	Store store("skinning_test.spot");
-
-	const Entity rig = MakeRig(store, 3, CFrame(Vector3(0.0f, 0.0f, 4.0f)));
-	const Entity third = JointAt(store, rig, 2);
-
-	const CFrame direct = ResolveBone(store, third);
-	ResolveBones(store);
-
-	const Bone *row = store.Get<Bone>(third);
-	REQUIRE(row != nullptr);
-	CHECK(direct.Position.X == Approx(row->WorldFrame.Position.X));
-	CHECK(direct.Position.Z == Approx(row->WorldFrame.Position.Z));
-}
-
 TEST_CASE("the skinning frame is the world frame times the inverse bind", "[scene][skinning]") {
 	// One statement of the product, for `ReflectCamera`'s reason. A vertex bound
 	// at the rest pose has to land back where it started when nothing is
@@ -255,26 +222,21 @@ TEST_CASE("the skinning frame is the world frame times the inverse bind", "[scen
 	CHECK(vertex.Y == Approx(1.0f));
 }
 
-TEST_CASE("a bone finds the rig above it however deeply it nests", "[scene][skinning]") {
+TEST_CASE("a bone is its own class and finds the rig above it however deeply it nests", "[scene][skinning]") {
+	// The one departure from Roblox's tree, and it is deliberate: inheriting
+	// `Attachment` would put two world frames on one row, resolved by two passes
+	// against two different parents.
 	RegisterSceneClasses();
-	Store store("skinning_test.lookup");
+	REQUIRE(BoneClass().IsValid());
+	CHECK(Classes::IsA(BoneClass(), Classes::Find(Name("Instance"))));
+	CHECK_FALSE(Classes::IsA(BoneClass(), Classes::Find(Name("Attachment"))));
 
+	Store store("skinning_test.lookup");
 	const Entity rig = MakeRig(store, 3, CFrame{});
 	CHECK(SkeletonOf(store, JointAt(store, rig, 2)) == rig);
 
 	const Entity loose = store.CreateInstance(BoneClass(), "Joint");
 	CHECK(SkeletonOf(store, loose) == engine::ecs::NULL_ENTITY);
-}
-
-TEST_CASE("a bone is a class and it is not an attachment", "[scene][skinning]") {
-	// The one departure from Roblox's tree, and it is deliberate: inheriting
-	// `Attachment` would put two world frames on one row, resolved by two passes
-	// against two different parents.
-	RegisterSceneClasses();
-
-	REQUIRE(BoneClass().IsValid());
-	CHECK(Classes::IsA(BoneClass(), Classes::Find(Name("Instance"))));
-	CHECK_FALSE(Classes::IsA(BoneClass(), Classes::Find(Name("Attachment"))));
 }
 
 TEST_CASE("skinning verifies every authored pose and only advances changed rows", "[scene][skinning]") {

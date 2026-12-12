@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 
 namespace engine::world {
 
@@ -114,10 +115,24 @@ namespace engine::world {
 		return WorldDirectory{Registry, Hosts}.Reach(id);
 	}
 
+	// A world this heavy, and this many times heavier than every other world
+	// together, ticks on the owning thread instead of a lane. On a lane its own
+	// parallel loops (physics, particles, transforms) run inline, so a 100,000
+	// body physics world loses the whole pool to save the few milliseconds the
+	// light worlds beside it cost. Studio Play is the usual case: one heavy
+	// server world, a light client replica and small demo worlds.
+	constexpr float DOMINANT_WORLD_MILLISECONDS = 4.0f;
+	constexpr float DOMINANT_WORLD_RATIO = 3.0f;
+
 	// Lanes finish no sooner than the heaviest world or an even share of the
 	// total, and each lane woken costs a handover. Overlap pays when what it
-	// saves covers the floor for every lane it wakes.
+	// saves covers the floor for every lane it wakes, and never when one world
+	// dominates (see DOMINANT_WORLD_MILLISECONDS).
 	bool Universe::LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const {
+		const float others = total - heaviest;
+		if (heaviest >= DOMINANT_WORLD_MILLISECONDS && heaviest >= others * DOMINANT_WORLD_RATIO) {
+			return false;
+		}
 		// Distinct lanes, by mask while they fit in one; past that every entry
 		// is counted, which only overstates the cost.
 		uint64_t seen = 0;
@@ -579,6 +594,14 @@ namespace engine::world {
 	WorldStatistics Universe::StatisticsOf(WorldId id) const {
 		const World *world = Reach(id);
 		return world == nullptr ? WorldStatistics{} : world->Statistics();
+	}
+
+	double Universe::SecondsUntilNextTick() const {
+		double soonest = std::numeric_limits<double>::infinity();
+		for (const auto &world : Registry) {
+			if (world != nullptr) soonest = std::min(soonest, world->SecondsUntilTick());
+		}
+		return soonest;
 	}
 
 	void Universe::SetMode(ExecutionMode mode) {

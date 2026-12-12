@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <vector>
+
 TEST_SUITE_ID("engine.render.presentation-damage")
 
 using engine::render::ParticleLayerVisibility;
@@ -25,110 +27,94 @@ namespace {
 	}
 }
 
-TEST_CASE("the first presentation builds every retained layer", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	const PresentationDamage damage = tracker.Inspect(Settled());
-
-	CHECK(damage.Scene);
-	CHECK(damage.GameInterface);
-	CHECK(damage.HostInterface);
-	CHECK(damage.Viewport);
-	CHECK(damage.SceneImage());
-	CHECK(damage.Any());
-}
-
-TEST_CASE("an unchanged presentation schedules no work", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-
-	const PresentationDamage damage = tracker.Inspect(Settled());
-	CHECK_FALSE(damage.Scene);
-	CHECK_FALSE(damage.GameInterface);
-	CHECK_FALSE(damage.HostInterface);
-	CHECK_FALSE(damage.Viewport);
-	CHECK_FALSE(damage.SceneImage());
-	CHECK_FALSE(damage.Any());
-}
-
-TEST_CASE("scene pixels invalidate only the scene image", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.Scene.Objects++;
-
-	const PresentationDamage damage = tracker.Inspect(changed);
-	CHECK(damage.Scene);
-	CHECK(damage.Objects);
-	CHECK_FALSE(damage.Particles);
-	CHECK_FALSE(damage.Environment);
-	CHECK_FALSE(damage.Portals);
-	CHECK_FALSE(damage.GameInterface);
-	CHECK_FALSE(damage.HostInterface);
-	CHECK_FALSE(damage.Viewport);
-	CHECK(damage.SceneImage());
-}
-
-TEST_CASE("game UI has a signature separate from its scene", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.GameInterface++;
-
-	const PresentationDamage damage = tracker.Inspect(changed);
-	CHECK_FALSE(damage.Scene);
-	CHECK(damage.GameInterface);
-	CHECK_FALSE(damage.HostInterface);
-	CHECK_FALSE(damage.Viewport);
-	CHECK(damage.SceneImage());
-}
-
-TEST_CASE("host UI does not invalidate the game image", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.HostInterface++;
-
-	const PresentationDamage damage = tracker.Inspect(changed);
-	CHECK_FALSE(damage.Scene);
-	CHECK_FALSE(damage.GameInterface);
-	CHECK(damage.HostInterface);
-	CHECK_FALSE(damage.Viewport);
-	CHECK_FALSE(damage.SceneImage());
-}
-
+// Each case commits the settled packet, changes one signature and inspects.
 TEST_CASE(
-	"resizing a viewport rebuilds every layer that uses its geometry", "[render][presentation][damage]"
+	"the tracker damages each retained layer from its own signature", "[render][presentation][damage]"
 ) {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.Viewport++;
+	PresentationDamageTracker first;
+	const PresentationDamage initial = first.Inspect(Settled());
+	CHECK(initial.Scene);
+	CHECK(initial.GameInterface);
+	CHECK(initial.HostInterface);
+	CHECK(initial.Viewport);
+	CHECK(initial.SceneImage());
+	CHECK(initial.Any());
 
-	const PresentationDamage damage = tracker.Inspect(changed);
-	CHECK(damage.Scene);
-	CHECK(damage.GameInterface);
-	CHECK(damage.HostInterface);
-	CHECK(damage.Viewport);
-}
+	const auto inspect = [](auto change) {
+		PresentationDamageTracker tracker;
+		tracker.Commit(Settled());
+		PresentationSignatures changed = Settled();
+		change(changed);
+		return tracker.Inspect(changed);
+	};
+	const PresentationDamage unchanged = inspect([](PresentationSignatures &) {});
+	CHECK_FALSE(unchanged.Scene);
+	CHECK_FALSE(unchanged.GameInterface);
+	CHECK_FALSE(unchanged.HostInterface);
+	CHECK_FALSE(unchanged.Viewport);
+	CHECK_FALSE(unchanged.SceneImage());
+	CHECK_FALSE(unchanged.Any());
 
-TEST_CASE("failed presentation does not consume its damage", "[render][presentation][damage]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.Scene.Objects++;
+	// Scene pixels invalidate only the scene image.
+	const PresentationDamage objects =
+		inspect([](PresentationSignatures &changed) { changed.Scene.Objects++; });
+	CHECK(objects.Scene);
+	CHECK(objects.Objects);
+	CHECK_FALSE(objects.Particles);
+	CHECK_FALSE(objects.Environment);
+	CHECK_FALSE(objects.Portals);
+	CHECK_FALSE(objects.GameInterface);
+	CHECK_FALSE(objects.HostInterface);
+	CHECK_FALSE(objects.Viewport);
+	CHECK(objects.SceneImage());
 
-	CHECK(tracker.Inspect(changed).Scene);
-	CHECK(tracker.Inspect(changed).Scene);
+	// Scene source causes stay separate before their image cascades.
+	const PresentationDamage environment =
+		inspect([](PresentationSignatures &changed) { changed.Scene.Environment++; });
+	CHECK(environment.Scene);
+	CHECK_FALSE(environment.Objects);
+	CHECK_FALSE(environment.Particles);
+	CHECK(environment.Environment);
+	CHECK_FALSE(environment.Portals);
 
-	tracker.Commit(changed);
-	CHECK_FALSE(tracker.Inspect(changed).Any());
+	// Game UI has a signature separate from its scene, and still redraws the game image.
+	const PresentationDamage game = inspect([](PresentationSignatures &changed) { changed.GameInterface++; });
+	CHECK_FALSE(game.Scene);
+	CHECK(game.GameInterface);
+	CHECK_FALSE(game.HostInterface);
+	CHECK_FALSE(game.Viewport);
+	CHECK(game.SceneImage());
+
+	// Host UI does not invalidate the game image.
+	const PresentationDamage host = inspect([](PresentationSignatures &changed) { changed.HostInterface++; });
+	CHECK_FALSE(host.Scene);
+	CHECK_FALSE(host.GameInterface);
+	CHECK(host.HostInterface);
+	CHECK_FALSE(host.Viewport);
+	CHECK_FALSE(host.SceneImage());
+
+	// Resizing a viewport rebuilds every layer that uses its geometry.
+	const PresentationDamage viewport = inspect([](PresentationSignatures &changed) { changed.Viewport++; });
+	CHECK(viewport.Scene);
+	CHECK(viewport.GameInterface);
+	CHECK(viewport.HostInterface);
+	CHECK(viewport.Viewport);
 }
 
 TEST_CASE(
-	"a committed named camera packet invalidates the restored normal camera packet",
+	"damage stays until committed, and a committed named camera packet damages the restored one",
 	"[render][presentation][damage]"
 ) {
 	PresentationDamageTracker tracker;
+	tracker.Commit(Settled());
+	PresentationSignatures changed = Settled();
+	changed.Scene.Objects++;
+	// A failed presentation inspects without committing and must not consume it.
+	CHECK(tracker.Inspect(changed).Scene);
+	CHECK(tracker.Inspect(changed).Scene);
+	tracker.Commit(changed);
+	CHECK_FALSE(tracker.Inspect(changed).Any());
+
 	PresentationSignatures normal = Settled();
 	PresentationSignatures named = normal;
 	named.Scene.Objects++;
@@ -145,35 +131,32 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"scene source causes remain separate before their image cascades", "[render][presentation][cache]"
+	"cache accounting cascades each write through the layers composed from it",
+	"[render][presentation][cache]"
 ) {
+	using engine::render::PresentationCacheActivity;
+	const auto record = [](PresentationDamage damage, bool studio, bool surfacePlan = false) {
+		PresentationDamageTracker tracker;
+		tracker.Commit(Settled());
+		tracker.CacheProfile().Record(damage, studio, surfacePlan);
+		const auto activities = tracker.CacheProfile().Activities();
+		return std::vector<engine::render::PresentationCacheActivity>(activities.begin(), activities.end());
+	};
+	const auto wrote = [](const auto &activities, PresentationCacheLayer layer) {
+		return activities[static_cast<size_t>(layer)].Wrote();
+	};
+
+	// A steady frame then a game UI write.
 	PresentationDamageTracker tracker;
 	tracker.Commit(Settled());
-	PresentationSignatures changed = Settled();
-	changed.Scene.Environment++;
-
-	const PresentationDamage damage = tracker.Inspect(changed);
-	CHECK(damage.Scene);
-	CHECK_FALSE(damage.Objects);
-	CHECK_FALSE(damage.Particles);
-	CHECK(damage.Environment);
-	CHECK_FALSE(damage.Portals);
-}
-
-TEST_CASE("cache accounting follows the retained presentation cascade", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-
 	PresentationDamage damage = tracker.Inspect(Settled());
 	tracker.CacheProfile().Record(damage, true);
 	damage.GameInterface = true;
 	tracker.CacheProfile().Record(damage, true);
-
 	const auto activities = tracker.CacheProfile().Activities();
-	const auto row = [&](PresentationCacheLayer layer) -> const engine::render::PresentationCacheActivity & {
+	const auto row = [&](PresentationCacheLayer layer) -> const PresentationCacheActivity & {
 		return activities[static_cast<size_t>(layer)];
 	};
-
 	CHECK(row(PresentationCacheLayer::Objects).Hits == 2);
 	CHECK(row(PresentationCacheLayer::Objects).Writes == 0);
 	CHECK(row(PresentationCacheLayer::SceneImage).Hits == 2);
@@ -184,125 +167,85 @@ TEST_CASE("cache accounting follows the retained presentation cascade", "[render
 	CHECK(row(PresentationCacheLayer::GameComposition).Writes == 1);
 	CHECK(row(PresentationCacheLayer::StudioComposition).Writes == 1);
 	CHECK(row(PresentationCacheLayer::FinalImage).Writes == 1);
-}
 
-TEST_CASE("viewport causes stay visible in cache accounting", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationDamage damage = tracker.Inspect(Settled());
-	damage.Viewport = true;
-	damage.Overlay = true;
-	tracker.CacheProfile().Record(damage, true);
+	// Viewport causes stay visible.
+	const auto viewport = record(PresentationDamage{.Viewport = true, .Overlay = true}, true);
+	CHECK(wrote(viewport, PresentationCacheLayer::ViewportGeometry));
+	CHECK(wrote(viewport, PresentationCacheLayer::ViewportOverlay));
+	CHECK(wrote(viewport, PresentationCacheLayer::GameComposition));
+	CHECK(wrote(viewport, PresentationCacheLayer::FinalImage));
 
-	const auto activities = tracker.CacheProfile().Activities();
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::ViewportGeometry)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::ViewportOverlay)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::GameComposition)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
-}
+	// A client has no Studio composition.
+	const auto client = record(PresentationDamage{.HostInterface = true}, false);
+	CHECK_FALSE(wrote(client, PresentationCacheLayer::FinalImage));
+	CHECK_FALSE(wrote(client, PresentationCacheLayer::StudioComposition));
 
-TEST_CASE("client cache accounting omits the Studio composition", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-	PresentationDamage damage = tracker.Inspect(Settled());
-	damage.HostInterface = true;
-	tracker.CacheProfile().Record(damage, false);
+	// Portal input writes cascade to the scene image.
+	const auto portals = record(PresentationDamage{.Scene = true, .Portals = true}, true);
+	CHECK(wrote(portals, PresentationCacheLayer::PortalInputs));
+	CHECK(wrote(portals, PresentationCacheLayer::SceneImage));
+	CHECK(wrote(portals, PresentationCacheLayer::FinalImage));
 
-	const auto activities = tracker.CacheProfile().Activities();
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::StudioComposition)].Wrote());
-}
-
-TEST_CASE(
-	"portal inputs and portal history writes are reported separately", "[render][presentation][cache]"
-) {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-
-	PresentationDamage damage = tracker.Inspect(Settled());
-	damage.Portals = true;
-	damage.Scene = true;
-	tracker.CacheProfile().Record(damage, true, false);
-
-	auto activities = tracker.CacheProfile().Activities();
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::PortalInputs)].Wrote());
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::PortalHistory)].Wrote());
-
-	tracker.CacheProfile().Record(PresentationDamage{}, true, true);
-	activities = tracker.CacheProfile().Activities();
-	CHECK_FALSE(activities[static_cast<size_t>(PresentationCacheLayer::PortalInputs)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::PortalHistory)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
-}
-
-TEST_CASE("surface capture plan writes cascade through the presentation", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	tracker.Commit(Settled());
-
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, true);
-	const auto activities = tracker.CacheProfile().Activities();
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SurfaceCapturePlan)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::GameComposition)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::StudioComposition)].Wrote());
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Wrote());
-
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, false);
+	// A surface capture plan write cascades through the presentation, and an
+	// unchanged plan is a hit.
+	PresentationDamageTracker planned;
+	planned.Commit(Settled());
+	planned.CacheProfile().Record(PresentationDamage{}, true, true);
+	const auto plan = planned.CacheProfile().Activities();
+	CHECK(wrote(plan, PresentationCacheLayer::SurfaceCapturePlan));
+	CHECK(wrote(plan, PresentationCacheLayer::SceneImage));
+	CHECK(wrote(plan, PresentationCacheLayer::GameComposition));
+	CHECK(wrote(plan, PresentationCacheLayer::StudioComposition));
+	CHECK(wrote(plan, PresentationCacheLayer::FinalImage));
+	planned.CacheProfile().Record(PresentationDamage{}, true, false);
 	CHECK(
-		activities[static_cast<size_t>(PresentationCacheLayer::SurfaceCapturePlan)].Last ==
-		engine::render::PresentationCacheActivity::Decision::Hit
+		plan[static_cast<size_t>(PresentationCacheLayer::SurfaceCapturePlan)].Last ==
+		PresentationCacheActivity::Decision::Hit
 	);
 }
 
-TEST_CASE("absent portal layers are not reported as cache hits", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	PresentationCacheApplicability applicable;
-	applicable.Portals = false;
+TEST_CASE(
+	"absent layers are reported as not applicable rather than cache hits", "[render][presentation][cache]"
+) {
+	const auto check = [](PresentationCacheApplicability applicable,
+						  std::initializer_list<PresentationCacheLayer> absent,
+						  PresentationCacheLayer present) {
+		PresentationDamageTracker tracker;
+		for (size_t frame = 0; frame < 128; frame++)
+			tracker.CacheProfile().Record(PresentationDamage{}, true, false, applicable);
+		const auto activities = tracker.CacheProfile().Activities();
+		for (const PresentationCacheLayer layer : absent) {
+			CAPTURE(static_cast<size_t>(layer));
+			const auto &activity = activities[static_cast<size_t>(layer)];
+			CHECK(activity.Hits == 0);
+			CHECK(activity.Writes == 0);
+			CHECK(activity.Last == engine::render::PresentationCacheActivity::Decision::NotApplicable);
+		}
+		CHECK(activities[static_cast<size_t>(present)].Hits == 128);
+	};
+	PresentationCacheApplicability noPortals;
+	noPortals.Portals = false;
+	check(noPortals, {PresentationCacheLayer::PortalInputs}, PresentationCacheLayer::SceneImage);
 
-	tracker.CacheProfile().Record(PresentationDamage{}, true, false, false, applicable);
-
-	const auto activities = tracker.CacheProfile().Activities();
-	for (const PresentationCacheLayer layer :
-		 {PresentationCacheLayer::PortalInputs, PresentationCacheLayer::PortalHistory}) {
-		const auto &activity = activities[static_cast<size_t>(layer)];
-		CHECK(activity.Hits == 0);
-		CHECK(activity.Writes == 0);
-		CHECK(activity.Last == engine::render::PresentationCacheActivity::Decision::NotApplicable);
-	}
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Hits == 1);
-}
-
-TEST_CASE("absent source layers never inflate hit rates", "[render][presentation][cache]") {
-	PresentationDamageTracker tracker;
-	PresentationCacheApplicability applicable;
-	applicable.Objects = false;
-	applicable.Particles = false;
-	applicable.Environment = false;
-	applicable.Portals = false;
-	applicable.GameInterface = false;
-	applicable.HostInterface = false;
-
-	for (size_t frame = 0; frame < 128; frame++) {
-		tracker.CacheProfile().Record(PresentationDamage{}, true, false, false, applicable);
-	}
-
-	const auto activities = tracker.CacheProfile().Activities();
-	for (const PresentationCacheLayer layer : {
-			 PresentationCacheLayer::Objects,
-			 PresentationCacheLayer::Particles,
-			 PresentationCacheLayer::Environment,
-			 PresentationCacheLayer::PortalInputs,
-			 PresentationCacheLayer::PortalHistory,
-			 PresentationCacheLayer::GameInterface,
-			 PresentationCacheLayer::HostInterface,
-		 }) {
-		const auto &activity = activities[static_cast<size_t>(layer)];
-		CHECK(activity.Hits == 0);
-		CHECK(activity.Writes == 0);
-		CHECK(activity.Last == engine::render::PresentationCacheActivity::Decision::NotApplicable);
-	}
-	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::FinalImage)].Hits == 128);
+	PresentationCacheApplicability noSources;
+	noSources.Objects = false;
+	noSources.Particles = false;
+	noSources.Environment = false;
+	noSources.Portals = false;
+	noSources.GameInterface = false;
+	noSources.HostInterface = false;
+	check(
+		noSources,
+		{
+			PresentationCacheLayer::Objects,
+			PresentationCacheLayer::Particles,
+			PresentationCacheLayer::Environment,
+			PresentationCacheLayer::PortalInputs,
+			PresentationCacheLayer::GameInterface,
+			PresentationCacheLayer::HostInterface,
+		},
+		PresentationCacheLayer::FinalImage
+	);
 }
 
 TEST_CASE("steady Studio presentation writes no retained layer", "[render][presentation][cache]") {
@@ -331,23 +274,6 @@ TEST_CASE("steady Studio presentation writes no retained layer", "[render][prese
 	CHECK(activities[static_cast<size_t>(PresentationCacheLayer::SceneImage)].Writes == 0);
 }
 
-TEST_CASE(
-	"resetting cache diagnostics clears decisions and their last state", "[render][presentation][cache]"
-) {
-	PresentationDamageTracker tracker;
-	PresentationDamage damage;
-	damage.Objects = true;
-	tracker.CacheProfile().Record(damage, true);
-	tracker.CacheProfile().Reset();
-
-	for (const engine::render::PresentationCacheActivity &activity : tracker.CacheProfile().Activities()) {
-		CHECK(activity.Hits == 0);
-		CHECK(activity.Writes == 0);
-		CHECK_FALSE(activity.Wrote());
-		CHECK(activity.Last == engine::render::PresentationCacheActivity::Decision::NotObserved);
-	}
-}
-
 TEST_CASE("an invisible resident particle layer keeps its retained image", "[render][presentation][cache]") {
 	ParticleLayerVisibility visibility;
 	CHECK(visibility.RequiresImage(true, false, 41));
@@ -370,7 +296,8 @@ TEST_CASE("an invisible resident particle layer keeps its retained image", "[ren
 }
 
 TEST_CASE(
-	"cache diagnostics retain exact source dirty bits before cascading", "[render][presentation][cache]"
+	"cache diagnostics retain exact source dirty bits and reset to unobserved",
+	"[render][presentation][cache]"
 ) {
 	engine::render::PresentationCacheProfile profile;
 	CHECK_FALSE(profile.HasObservations());
@@ -401,4 +328,10 @@ TEST_CASE(
 	profile.Reset();
 	CHECK_FALSE(profile.HasObservations());
 	CHECK_FALSE(profile.LastDamage().Any());
+	for (const engine::render::PresentationCacheActivity &activity : profile.Activities()) {
+		CHECK(activity.Hits == 0);
+		CHECK(activity.Writes == 0);
+		CHECK_FALSE(activity.Wrote());
+		CHECK(activity.Last == engine::render::PresentationCacheActivity::Decision::NotObserved);
+	}
 }

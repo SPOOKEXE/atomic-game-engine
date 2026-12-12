@@ -195,8 +195,8 @@ Named so nobody adds half of one:
 - **Streaming from disk or from an origin.** A `SoundRef` is a whole decoded
   buffer. Music-length content wants a ring fed by a worker, and that is a
   second kind of player node.
-- **Scene components and a scripting surface.** `DATATYPES_LIBRARIES.md` §15.1
-  puts `audio` among the bound services - play, bus routing, spatialisation,
-  analysis taps - and none of that is bound yet. The mixer is driven from C++.
+- **A scripting surface for the graph.** Scripts author `scene::Sound`,
+  `SoundGroup` and `SoundService` settings, and the client turns them into mixer
+  commands. Bus routing, seeking and analysis taps are driven from C++ only.
 - **`voice` is not `audio`.** Capture, codecs and jitter buffers are a different
   subsystem and `DATATYPES_LIBRARIES.md` says so explicitly.

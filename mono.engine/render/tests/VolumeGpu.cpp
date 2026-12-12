@@ -438,3 +438,130 @@ TEST_CASE("a camera inside a local fog volume still sees it", "[render][gpu][vol
 		CHECK(effect.MismatchedPixels > size_t(EXTENT) * EXTENT / 2);
 	}
 }
+
+namespace {
+	// Summed red channel over columns [first, last) of an RGBA8 capture.
+	uint64_t RedSum(const CapturedImage &image, uint32_t first, uint32_t last) {
+		uint64_t total = 0;
+		for (uint32_t y = 0; y < image.Height; y++)
+			for (uint32_t x = first; x < last; x++)
+				total += std::to_integer<uint8_t>(image.Bytes[y * image.RowStrideBytes + x * 4]);
+		return total;
+	}
+}
+
+TEST_CASE("local lights scatter in fog and are shadowed by the media between", "[render][gpu][volume]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("volume.gpu.local");
+	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-local-test-boundary"));
+
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 224;
+	view.WorldName = core::Name("volume.gpu.local.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 32.0f;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+
+	// A wide white fog, and a small black blocker on the right holding the lamp.
+	scene::VolumeState fog = Volume({1.0f, 1.0f, 1.0f});
+	fog.HalfExtent = {6.0f, 6.0f, 2.0f};
+	scene::VolumeState blocker = Volume({0.0f, 0.0f, 0.0f});
+	blocker.Frame.Position = {2.5f, 0.0f, -3.0f};
+	blocker.HalfExtent = {0.6f, 0.6f, 0.6f};
+	blocker.Density = 4.0f;
+	blocker.Extinction = 0.001f;
+	view.Lighting.Volumes[0] = fog;
+	view.Lighting.Volumes[1] = blocker;
+	view.Lighting.VolumeCount = 2;
+
+	SceneLight lamp;
+	lamp.Position = {2.5f, 0.0f, -3.0f};
+	lamp.Range = 12.0f;
+	lamp.Colour = {40.0f, 40.0f, 40.0f};
+	OverlayImage overlay;
+	const auto render = [&](bool lit) {
+		view.Lights = lit ? std::span(&lamp, 1) : std::span<const SceneLight>{};
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
+		return CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+		);
+	};
+
+	// The left third never sees the blocker, so only the lamp's path differs.
+	const uint32_t left = EXTENT / 3;
+	const uint64_t dark = RedSum(render(false), 0, left);
+	const uint64_t clear = RedSum(render(true), 0, left);
+	view.Lighting.Volumes[1].Extinction = 6.0f;
+	const uint64_t shadowed = RedSum(render(true), 0, left);
+	INFO("dark=" << dark << " clear=" << clear << " shadowed=" << shadowed);
+	CHECK(clear > dark + uint64_t(left) * EXTENT * 4);
+	CHECK(shadowed + uint64_t(left) * EXTENT * 2 < clear);
+}
+
+TEST_CASE("a shadow-casting local light is blocked by walls inside fog", "[render][gpu][volume]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("volume.gpu.local-shadow");
+	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-local-shadow-test-boundary"));
+
+	// A box wall at x = 1.5 between the lamp on the right and the fog on the left.
+	scene::DrawInstance wall;
+	wall.Source = 1;
+	wall.Frame.Position = {1.5f, 0.0f, -3.0f};
+	wall.HalfExtent = {0.2f, 6.0f, 6.0f};
+	wall.Tint = {0.2f, 0.2f, 0.2f};
+	wall.CastShadow = true;
+
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 225;
+	view.WorldName = core::Name("volume.gpu.local-shadow.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 32.0f;
+	view.Instances = std::span(&wall, 1);
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+	scene::VolumeState fog = Volume({1.0f, 1.0f, 1.0f});
+	fog.HalfExtent = {6.0f, 6.0f, 2.0f};
+	view.Lighting.Volumes[0] = fog;
+	view.Lighting.VolumeCount = 1;
+
+	SceneLight lamp;
+	lamp.Position = {3.0f, 0.0f, -3.0f};
+	lamp.Range = 12.0f;
+	lamp.Colour = {40.0f, 40.0f, 40.0f};
+	view.Lights = std::span(&lamp, 1);
+	OverlayImage overlay;
+	const auto render = [&](bool shadows) {
+		lamp.Shadows = shadows;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
+		return CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+		);
+	};
+
+	// Without shadows the lamp reaches through the wall; with them the fog on
+	// the far side stays dark while the lamp's own side still glows.
+	const uint32_t left = EXTENT / 3;
+	const CapturedImage through = render(false);
+	const CapturedImage blocked = render(true);
+	const uint64_t throughLeft = RedSum(through, 0, left);
+	const uint64_t blockedLeft = RedSum(blocked, 0, left);
+	const uint64_t blockedRight = RedSum(blocked, EXTENT - 4, EXTENT);
+	INFO("through=" << throughLeft << " blocked=" << blockedLeft << " lamp side=" << blockedRight);
+	CHECK(blockedLeft + uint64_t(left) * EXTENT * 4 < throughLeft);
+	CHECK(blockedRight > 0);
+}

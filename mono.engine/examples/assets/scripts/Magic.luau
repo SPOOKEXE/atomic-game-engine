@@ -1,6 +1,22 @@
 --!strict
 -- Spells fired at generated terrain, which they dig holes in.
 --
+-- The place: five casting posts stand in a ring on a generated highland at
+-- late afternoon, firing across the middle at one target while the ground they
+-- cross is blown into craters. A warm sun under drifting cumulus lights it, and
+-- the far hills fade into haze.
+--
+-- Features in one frame from the orbiting demo camera:
+-- - the full spell stack below: compiled presets, the fixed-step solver, burst
+--   children, timeline cues
+-- - every effect class a spell is drawn with: `ParticleEmitter`, `Beam` from
+--   the muzzle, `Trail` behind the body, `PointLight` on the blast
+-- - generated voxel terrain re-meshed chunk by chunk as craters land
+-- - SkyboxCompute (Sunset) with its sun, AtmosphereProcedural (Earth),
+--   CloudCompute (Cumulus), FogEffect and BloomEffect on the spell glow
+--
+-- Run it: `client --script Magic.luau`
+--
 -- The whole stack, in this engine, from data to a part on screen:
 --
 --     Presets -> Compiler.compileGraph -> SpellSolver.castTrusted
@@ -59,6 +75,62 @@ local RunService = game:GetService("RunService")
 -- `require(script.Parent.X)` in them is relative and resolves the same either
 -- way.
 local Modules = script :: any
+
+-- Sky, sun and air ------------------------------------------------------------
+
+-- Late afternoon, so the sun rakes across the crater rims and every hole reads
+-- as a hole. The sky and its weather are the built-in compute programs; the
+-- first of each kind under Lighting is the one drawn.
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 16.4
+Lighting.GeographicLatitude = 36
+Lighting.Brightness = 1.4
+Lighting.Ambient = Color3.fromRGB(30, 32, 44)
+Lighting.OutdoorAmbient = Color3.fromRGB(70, 76, 98)
+
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "HighlandSky"
+sky.Shader = Enum.SkyboxComputeShader.Sunset
+sky.SunSize = 0.02
+sky.Seed = 4242
+sky.Parent = Lighting
+
+local atmosphere = Instance.new("AtmosphereProcedural")
+atmosphere.Name = "HighlandAir"
+atmosphere.Shader = Enum.AtmosphereProceduralShader.Earth
+atmosphere.Density = 0.2
+atmosphere.Haze = 0.5
+atmosphere.Glare = 0.3
+atmosphere.Samples = 12
+atmosphere.Parent = Lighting
+
+local clouds = Instance.new("CloudCompute")
+clouds.Name = "HighlandClouds"
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.Color = Color3.fromRGB(255, 220, 196)
+clouds.Cover = 0.45
+clouds.Density = 0.7
+clouds.WindSpeed = 5
+clouds.Seed = 17
+clouds.Parent = Lighting
+
+-- The arena is 256 studs across and the camera orbits 134 out: the near rim
+-- and the middle stay clear, and the far rim melts into the horizon colour so
+-- the edge of the built ground never reads as an edge.
+local fog = Instance.new("FogEffect")
+fog.Name = "HighlandHaze"
+fog.Color = Color3.fromRGB(226, 172, 132)
+fog.Start = 120
+fog.End = 400
+fog.Parent = Lighting
+
+-- Spell bodies and blasts are emissive; bloom is what makes them glow.
+local bloom = Instance.new("BloomEffect")
+bloom.Name = "SpellGlow"
+bloom.Threshold = 1.1
+bloom.Intensity = 0.7
+bloom.Radius = 10
+bloom.Parent = Lighting
 
 local Compiler = require(Modules.MagicCore.Compiler)
 local Presets = require(Modules.MagicCore.Presets)

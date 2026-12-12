@@ -285,6 +285,18 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
+	// `GltfService`, binary glTF bytes to and from a scene table
+	// (`GltfCodec.hpp`). Pure data in and out: no world state.
+	const ServiceSurface &GltfServiceSurface();
+
+	// `KinematicsService`, forward and inverse kinematics over bone chains
+	// (`Kinematics.hpp`). Pure math: no world state.
+	const ServiceSurface &KinematicsServiceSurface();
+
+	// `GeometryService`, geometry nodes over mesh tables (`core/MeshOps.hpp`).
+	// Pure data, except `ApplyTo`, which writes an EditableMesh.
+	const ServiceSurface &GeometryServiceSurface();
+
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the
@@ -305,6 +317,13 @@ namespace engine::script {
 	// its properties (`Name`, `CollidesWith`) and `CollisionGroupCount` is live.
 	// @since v0.26
 	const ServiceSurface &PhysicsServiceSurface();
+
+	// `VRService`: whether a headset is present and where its tracked head and
+	// hands are, over `scene::HeadsetState`. Studio's device emulator writes
+	// that resource; an XR runtime adapter would write the same one.
+	//
+	// @since v0.26
+	const ServiceSurface &VRServiceSurface();
 
 	// `SettingsService`, the client-only script seam for named ESC menu rows.
 	// `SetMenuAction` returns the filtered activation signal, while remove and

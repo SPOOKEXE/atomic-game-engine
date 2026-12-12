@@ -1,0 +1,159 @@
+// The generated ground: the same seed builds the same chunks, chunks follow
+// the viewer within `ViewDistance`, and a switched-off recipe builds nothing.
+
+#include <engine/core/types/CFrame.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <set>
+#include <utility>
+
+TEST_SUITE_ID("engine.scene.terrain-generation")
+
+using engine::core::CFrame;
+using engine::core::Name;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::Store;
+using namespace engine::scene;
+
+namespace {
+	// Unbounded, so one call settles the whole view.
+	constexpr size_t ALL = 100'000;
+
+	Entity Eye(Store &store, Vector3 position) {
+		const Entity eye = store.Create();
+		store.Set(eye, Transform{CFrame(position)});
+		store.SetResource(ActiveCamera{eye});
+		return eye;
+	}
+
+	Terrain &Hills(Store &store, uint64_t seed) {
+		Terrain &recipe = TerrainOf(store);
+		recipe.Seed = seed;
+		recipe.Generator = Name("Hills");
+		recipe.ChunkExtent = 64.0f;
+		recipe.ChunkResolution = 8;
+		recipe.VerticalExtent = 40.0f;
+		recipe.ViewDistance = 100.0f;
+		recipe.Enabled = true;
+		return recipe;
+	}
+
+	std::set<std::pair<int32_t, int32_t>> Chunks(Store &store) {
+		std::set<std::pair<int32_t, int32_t>> keys;
+		store.Each<const TerrainChunk>([&](Entity, const TerrainChunk &chunk) {
+			keys.emplace(chunk.X, chunk.Z);
+		});
+		return keys;
+	}
+}
+
+TEST_CASE("the same seed builds the same ground and another seed does not", "[scene][terrain]") {
+	RegisterSceneClasses();
+	Store store("terrain_generation.seed");
+	Terrain recipe = Hills(store, 7);
+	const TerrainHeightFunction height = FindTerrainGenerator(recipe.Generator);
+	REQUIRE(height != nullptr);
+
+	const TerrainChunkMesh first = BuildTerrainChunk(recipe, height, 3, -2);
+	const TerrainChunkMesh again = BuildTerrainChunk(recipe, height, 3, -2);
+	CHECK(first.Geometry.Positions == again.Geometry.Positions);
+	CHECK(first.Geometry.Normals == again.Geometry.Normals);
+	CHECK(first.Centre == again.Centre);
+
+	recipe.Seed = 8;
+	const TerrainChunkMesh other = BuildTerrainChunk(recipe, height, 3, -2);
+	CHECK(first.Geometry.Positions != other.Geometry.Positions);
+
+	// Neighbouring chunks share their edge in world space, so the ground has
+	// no cracks to fall through.
+	recipe.Seed = 7;
+	const TerrainChunkMesh right = BuildTerrainChunk(recipe, height, 4, -2);
+	const uint32_t side = recipe.ChunkResolution + 1u;
+	for (uint32_t row = 0; row < side; ++row) {
+		const Vector3 edge = first.Geometry.Positions[row * side + side - 1] + first.Centre;
+		const Vector3 start = right.Geometry.Positions[row * side] + right.Centre;
+		// Same samples; only re-centring rounds, within a float ulp at this size.
+		CHECK(edge.X == start.X);
+		CHECK(std::abs(edge.Y - start.Y) < 1e-4f);
+		CHECK(edge.Z == start.Z);
+	}
+}
+
+TEST_CASE("chunks are streamed within the view distance of the viewer", "[scene][terrain]") {
+	RegisterSceneClasses();
+	Store store("terrain_generation.stream");
+	Terrain &recipe = Hills(store, 1);
+	const Entity eye = Eye(store, {1.0f, 0.0f, 1.0f});
+
+	// 100 m reaches every chunk whose square is within one chunk on each axis.
+	StreamTerrain(store, ALL);
+	auto chunks = Chunks(store);
+	CHECK(chunks.size() == 16);
+	CHECK(chunks.contains({-2, -2}));
+	CHECK(chunks.contains({1, 1}));
+	CHECK_FALSE(chunks.contains({2, 0}));
+
+	// Each chunk is a local, drawable and collidable mesh part under Terrain.
+	store.Each<const TerrainChunk>([&](Entity chunk, const TerrainChunk &) {
+		CHECK(store.ParentOf(chunk) == TerrainInstanceOf(store));
+		CHECK(store.Has<engine::ecs::ClientLocal>(chunk));
+		const Name content = EditableMeshContentName(store, chunk);
+		CHECK(store.Get<Visual>(chunk)->Mesh == content);
+		CHECK(store.Get<Collider>(chunk)->Geometry == content);
+		CHECK(store.Get<Collider>(chunk)->Shape == ShapeKind::Mesh);
+		CHECK(store.Get<EditableMesh>(chunk)->Indices.size() == 8u * 8u * 6u);
+	});
+
+	// A shorter reach drops the outer ring, keeping only the chunks touching it.
+	recipe.ViewDistance = 30.0f;
+	StreamTerrain(store, ALL);
+	chunks = Chunks(store);
+	CHECK(chunks == std::set<std::pair<int32_t, int32_t>>{{-1, -1}, {-1, 0}, {0, -1}, {0, 0}});
+
+	// Moving far away replaces every chunk, at most the build cap per call.
+	store.GetMutable<Transform>(eye)->Frame = CFrame(Vector3{1000.0f, 0.0f, 1000.0f});
+	CHECK(StreamTerrain(store, 1) == 5);
+	chunks = Chunks(store);
+	CHECK(chunks == std::set<std::pair<int32_t, int32_t>>{{15, 15}});
+	// 24 m to the next chunk on each axis, so the diagonal one (34 m) is out.
+	StreamTerrain(store, ALL);
+	CHECK(Chunks(store) == std::set<std::pair<int32_t, int32_t>>{{15, 15}, {15, 16}, {16, 15}});
+}
+
+TEST_CASE("a disabled recipe builds nothing and removes what was built", "[scene][terrain]") {
+	RegisterSceneClasses();
+	Store store("terrain_generation.disabled");
+	Terrain &recipe = Hills(store, 3);
+	recipe.Enabled = false;
+	(void)Eye(store, {});
+
+	CHECK(StreamTerrain(store, ALL) == 0);
+	CHECK(Chunks(store).empty());
+
+	recipe.Enabled = true;
+	StreamTerrain(store, ALL);
+	CHECK_FALSE(Chunks(store).empty());
+
+	recipe.Enabled = false;
+	StreamTerrain(store, ALL);
+	CHECK(Chunks(store).empty());
+
+	// An unregistered generator is the same as switching it off.
+	recipe.Enabled = true;
+	recipe.Generator = Name("terrain_generation.Missing");
+	StreamTerrain(store, ALL);
+	CHECK(Chunks(store).empty());
+}

@@ -1,0 +1,72 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// SkinContact, one workgroup per contactor: what `GetContacts()` reports, the
+// penetration-weighted point and normal, the depth and the highest pressure,
+// summed in a fixed order.
+
+layout(local_size_x = 256) in;
+
+#include "deform-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Contactors {
+	vec4 rows[];
+} contactors;
+layout(set = 0, binding = 3, std430) readonly buffer Bricks {
+	float values[];
+} bricks;
+layout(set = 0, binding = 4, std430) readonly buffer Work {
+	vec4 rows[];
+} work;
+layout(set = 0, binding = 5, std430) readonly buffer State {
+	vec4 rows[];
+} state;
+layout(set = 0, binding = 6, std430) readonly buffer Deformed {
+	vec4 rows[];
+} deformed;
+
+// Three per contactor: [point, weight], [normal, depth], [pressure, 0, 0, 0].
+layout(set = 1, binding = 0, std430) writeonly buffer Reports {
+	vec4 rows[];
+} reports;
+
+#include "deform-contact.glsl"
+
+shared vec4 points[256];
+shared vec4 normals[256];
+shared float pressures[256];
+
+void main() {
+	uint contactor = gl_WorkGroupID.x;
+	uint lane = gl_LocalInvocationID.x;
+	vec4 point = vec4(0.0), normal = vec4(0.0);
+	float pressure = 0.0;
+	for (uint vertex = lane; vertex < deform.Counts.x; vertex += 256u) {
+		vec4 at = work.rows[vertex * 3u + 2u];
+		vec3 gradient;
+		float d = -ContactorDistance(contactor, at.xyz, gradient);
+		if (d <= 0.0) continue;
+		point += vec4(deformed.rows[vertex * 3u].xyz * d, d);
+		normal += vec4(-gradient * d, 0.0);
+		normal.w = max(normal.w, d);
+		if (uint(at.w + 0.5) == contactor && at.w >= 0.0) pressure = max(pressure, state.rows[vertex * 2u + 1u].w);
+	}
+	points[lane] = point;
+	normals[lane] = normal;
+	pressures[lane] = pressure;
+	barrier();
+	for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+		if (lane < stride) {
+			points[lane] += points[lane + stride];
+			normals[lane] = vec4(normals[lane].xyz + normals[lane + stride].xyz, max(normals[lane].w, normals[lane + stride].w));
+			pressures[lane] = max(pressures[lane], pressures[lane + stride]);
+		}
+		barrier();
+	}
+	if (lane == 0u) {
+		vec4 sum = points[0];
+		reports.rows[contactor * 3u] = vec4(sum.w > 0.0 ? sum.xyz / sum.w : vec3(0.0), sum.w);
+		reports.rows[contactor * 3u + 1u] = vec4(SafeNormalize(normals[0].xyz, vec3(0.0, 1.0, 0.0)), normals[0].w);
+		reports.rows[contactor * 3u + 2u] = vec4(pressures[0], 0.0, 0.0, 0.0);
+	}
+}

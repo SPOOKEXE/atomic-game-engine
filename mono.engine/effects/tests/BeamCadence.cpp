@@ -84,7 +84,8 @@ TEST_CASE(
 	const auto midpoint = (output.Vertices[10].Position + output.Vertices[11].Position) * 0.5f;
 	CHECK(midpoint.X == Catch::Approx(0).margin(1e-6f));
 	CHECK(midpoint.Z == Catch::Approx(-3.1875f));
-	CHECK(output.Vertices[10].Coordinate.X == 2.0625f);
+	// The coordinate is accumulated segment lengths, so allow float rounding.
+	CHECK(output.Vertices[10].Coordinate.X == Catch::Approx(2.0625f).margin(1e-5f));
 	CHECK(output.Vertices[10].Colour == 0x998c5999u);
 	const auto *history = cached.World.Resource<effects::BeamCadenceCache>();
 	REQUIRE(history != nullptr);
@@ -246,4 +247,16 @@ TEST_CASE("beam cache is derived and invalid inputs never commit sampled state",
 	CHECK(effects::BuildRibbons(beamScene.World, {0, 0, 0}, 0, output) == 0);
 	CHECK(beamScene.World.Resource<effects::BeamCadenceCache>()->InvalidSources == 1);
 	CHECK(beamScene.World.Resource<effects::BeamCadenceCache>()->Beams.empty());
+}
+
+TEST_CASE("a beam's grade rides on its ribbon run", "[effects][beam-cadence]") {
+	using namespace engine;
+	BeamScene scene(false);
+	effects::RibbonBuffer output;
+	REQUIRE(effects::BuildRibbons(scene.World, {0, 100, -3}, 0.25f, output) == 1);
+	CHECK(output.Runs.front().Effect == scene::SurfaceEffect::None);
+	const core::Name thermal("Thermal");
+	REQUIRE(scene.World.SetProperty(scene.Beam, core::Name("Effect"), &thermal, sizeof(thermal)));
+	REQUIRE(effects::BuildRibbons(scene.World, {0, 100, -3}, 0.25f, output) == 1);
+	CHECK(output.Runs.front().Effect == scene::SurfaceEffect::Thermal);
 }

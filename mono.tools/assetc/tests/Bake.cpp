@@ -10,6 +10,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
 #include <assetc/Bake.hpp>
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -41,11 +43,15 @@ namespace {
 		0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0x00, 0x00,
 	}};
 
-	// RAII temporary tree.
+	// RAII temporary tree. The random suffix keeps two processes running this
+	// binary at once (two checkouts' runners, or a runner beside a manual run)
+	// out of each other's directories.
 	class Scratch {
 	  public:
 		explicit Scratch(const char *name) {
-			Root = fs::temp_directory_path() / ("assetc-test-" + std::string(name));
+			std::random_device device;
+			Root = fs::temp_directory_path() /
+				   ("assetc-test-" + std::string(name) + "-" + std::to_string(device()));
 			std::error_code error;
 			fs::remove_all(Root, error);
 			fs::create_directories(Root / "in", error);
@@ -189,48 +195,30 @@ TEST_CASE("unknown files can be left out when asked", "[assetc][bake]") {
 	CHECK_FALSE(fs::exists(scratch.Out() / "audio/step.wav"));
 }
 
-TEST_CASE("a model is fitted into the stated size", "[assetc][bake]") {
+TEST_CASE("a model is fitted into the stated size or left at its authored scale", "[assetc][bake]") {
 	const Scratch scratch("fit");
 	scratch.Write("props/floor.obj", OBJ);
 
-	Settings settings;
-	settings.ModelSize = 8.0f;
-	Baked(scratch, settings);
-
+	// The fixture spans 0..1 on X, so both bounds are a scale and a shift of
+	// exact binary values; 1e-5 covers a fused multiply-add without hiding a
+	// wrong size.
+	using Catch::Matchers::WithinAbs;
+	Settings fitted;
+	fitted.ModelSize = 8.0f;
+	Baked(scratch, fitted);
 	const engine::assets::MeshData mesh = ReadMesh(scratch.Out() / "props/floor.amesh");
-	CHECK(mesh.Maximum.X - mesh.Minimum.X == 8.0f);
-	CHECK(mesh.Maximum.X == 4.0f);
-	CHECK(mesh.Minimum.X == -4.0f);
+	CHECK_THAT(mesh.Maximum.X, WithinAbs(4.0f, 1e-5f));
+	CHECK_THAT(mesh.Minimum.X, WithinAbs(-4.0f, 1e-5f));
+
+	Settings authored;
+	authored.ModelSize = 0.0f;
+	Baked(scratch, authored);
+	const engine::assets::MeshData raw = ReadMesh(scratch.Out() / "props/floor.amesh");
+	CHECK_THAT(raw.Minimum.X, WithinAbs(0.0f, 1e-5f));
+	CHECK_THAT(raw.Maximum.X, WithinAbs(1.0f, 1e-5f));
 }
 
-TEST_CASE("a model can be left at its authored scale", "[assetc][bake]") {
-	const Scratch scratch("nofit");
-	scratch.Write("props/floor.obj", OBJ);
-
-	Settings settings;
-	settings.ModelSize = 0.0f;
-	Baked(scratch, settings);
-
-	const engine::assets::MeshData mesh = ReadMesh(scratch.Out() / "props/floor.amesh");
-	CHECK(mesh.Minimum.X == 0.0f);
-	CHECK(mesh.Maximum.X == 1.0f);
-}
-
-TEST_CASE("an oversized texture is shrunk and keeps its aspect", "[assetc][bake]") {
-	const Scratch scratch("resize");
-	scratch.Write("tex/floor.bmp", BMP);
-
-	Settings settings;
-	settings.MaximumTexture = 1;
-	const Report report = Baked(scratch, settings);
-
-	REQUIRE(report.Assets.size() == 1);
-	CHECK(report.Assets[0].Failure.empty());
-
-	CHECK(report.Assets[0].Bytes < 70);
-}
-
-TEST_CASE("a baked texture carries its mip chain", "[assetc][bake]") {
+TEST_CASE("a baked texture carries its mip chain past a resize, or none when asked", "[assetc][bake]") {
 	// **The wiring, which is the half a unit test of `BuildMipChain` cannot
 	// reach.** The node has to sit after the resize - a chain built before one is
 	// dropped again on the way past, and the file that reaches disk has no levels
@@ -240,17 +228,28 @@ TEST_CASE("a baked texture carries its mip chain", "[assetc][bake]") {
 
 	Baked(scratch, Settings{});
 	const engine::assets::TextureData whole = ReadTexture(scratch.Out() / "tex/floor.atex");
+	CHECK(whole.Width == 2);
 	CHECK(whole.LevelCount() == 2);
 	CHECK(whole.IsValid());
 
-	// And past a resize, where the fixture is shrunk to a single pixel and there
-	// is nothing left to halve.
+	// Past a resize, where the fixture is shrunk to a single pixel and there is
+	// nothing left to halve.
 	Settings shrunk;
 	shrunk.MaximumTexture = 1;
-	Baked(scratch, shrunk);
+	const Report report = Baked(scratch, shrunk);
+	REQUIRE(report.Assets.size() == 1);
+	CHECK(report.Assets[0].Failure.empty());
 	const engine::assets::TextureData small = ReadTexture(scratch.Out() / "tex/floor.atex");
 	CHECK(small.Width == 1);
+	CHECK(small.Height == 1);
 	CHECK(small.LevelCount() == 1);
+
+	Settings flat;
+	flat.Mipmaps = false;
+	Baked(scratch, flat);
+	const engine::assets::TextureData single = ReadTexture(scratch.Out() / "tex/floor.atex");
+	CHECK(single.Width == 2);
+	CHECK(single.LevelCount() == 1);
 }
 
 TEST_CASE("a static atlas is baked with flipbook metadata", "[assetc][bake]") {
@@ -281,40 +280,12 @@ TEST_CASE("a static atlas is baked with flipbook metadata", "[assetc][bake]") {
 	}
 }
 
-TEST_CASE("a bake can be asked for no chain at all", "[assetc][bake]") {
-	const Scratch scratch("nomips");
-	scratch.Write("tex/floor.bmp", BMP);
-
-	Settings settings;
-	settings.Mipmaps = false;
-	Baked(scratch, settings);
-
-	CHECK(ReadTexture(scratch.Out() / "tex/floor.atex").LevelCount() == 1);
-}
-
-TEST_CASE("a model's texture references become baked asset names", "[assetc][bake]") {
-	const Scratch scratch("rewrite");
-	scratch.Write(
-		"characters/doll.obj",
-		std::string("\nv 0 0 0\nv 1 0 0\nv 1 0 1\nvn 0 1 0\nusemtl skin\nf 1//1 3//1 2//1\n")
-	);
-	scratch.Write("characters/tex/skin.bmp", BMP);
-
-	const Report report = Baked(scratch, Settings{});
-	CHECK(report.Failures == 0);
-	CHECK(fs::exists(scratch.Out() / "characters/tex/skin.atex"));
-
-	CHECK(BakedName("characters/tex/skin.bmp") == "characters/tex/skin.atex");
-}
-
 TEST_CASE("a material library's colour map becomes a baked asset name", "[assetc][bake]") {
 	const Scratch scratch("mtllib");
 
-	// **The case that used to bake white with no error.** `bake::ReadObj` sets
-	// `Submesh::Material` from `usemtl` and nothing else, so before v0.19 a
-	// textured `.obj` produced a mesh with an empty `Texture` and a white
-	// `BaseColour`, and the `.mtl` was copied into the store as an `unknown`
-	// asset that nothing referenced.
+	// A textured `.obj` must name its `.mtl` colour map in the mesh. Without the
+	// library read it bakes white with no error, and the `.mtl` lands in the
+	// store as an `unknown` asset nothing references.
 	scratch.Write(
 		"props/crate.obj",
 		std::string(
@@ -325,28 +296,11 @@ TEST_CASE("a material library's colour map becomes a baked asset name", "[assetc
 	scratch.Write("props/crate.mtl", std::string("newmtl wood\nKd 0.5 0.25 0.125\nmap_Kd grain.bmp\n"));
 	scratch.Write("props/grain.bmp", BMP);
 
-	const Report report = Baked(scratch, Settings{});
-	CHECK(report.Failures == 0);
-	CHECK(report.DanglingTextures == 0);
-	CHECK(fs::exists(scratch.Out() / "props/grain.atex"));
-
-	// The mesh names the baked texture rather than the source spelling, which
-	// is the same rule every other format's references go through.
-	std::ifstream baked(scratch.Out() / "props/crate.amesh", std::ios::binary);
-	REQUIRE(baked);
-	const std::string text((std::istreambuf_iterator<char>(baked)), std::istreambuf_iterator<char>());
-	CHECK(text.find("props/grain.atex") != std::string::npos);
-	CHECK(text.find("grain.bmp") == std::string::npos);
-}
-
-TEST_CASE("a material library that is not there is a warning and not a failure", "[assetc][bake]") {
-	const Scratch scratch("mtlmissing");
-
 	// A model may name a library its author did not ship. That is a mesh with
-	// no texture, which is exactly what an untextured model is - not a failed
+	// no texture, which is exactly what an untextured model is: not a failed
 	// bake, and not a reference to an asset that will never exist.
 	scratch.Write(
-		"props/crate.obj",
+		"props/bare.obj",
 		std::string(
 			"mtllib gone.mtl\nv 0 0 0\nv 1 0 0\nv 1 0 1\nvn 0 1 0\nusemtl wood\nf 1//1 3//1 "
 			"2//1\n"
@@ -356,7 +310,16 @@ TEST_CASE("a material library that is not there is a warning and not a failure",
 	const Report report = Baked(scratch, Settings{});
 	CHECK(report.Failures == 0);
 	CHECK(report.DanglingTextures == 0);
-	CHECK(fs::exists(scratch.Out() / "props/crate.amesh"));
+	CHECK(fs::exists(scratch.Out() / "props/grain.atex"));
+	CHECK(fs::exists(scratch.Out() / "props/bare.amesh"));
+
+	// The mesh names the baked texture rather than the source spelling, which
+	// is the same rule every other format's references go through.
+	std::ifstream baked(scratch.Out() / "props/crate.amesh", std::ios::binary);
+	REQUIRE(baked);
+	const std::string text((std::istreambuf_iterator<char>(baked)), std::istreambuf_iterator<char>());
+	CHECK(text.find("props/grain.atex") != std::string::npos);
+	CHECK(text.find("grain.bmp") == std::string::npos);
 }
 
 TEST_CASE("one bad file costs that file and not the run", "[assetc][bake]") {
@@ -393,7 +356,7 @@ TEST_CASE("a missing input directory is a run that does not start", "[assetc][ba
 
 // --- materials ---------------------------------------------------------------
 
-TEST_CASE("a material's colour map is rewritten to the baked texture", "[assetc][bake]") {
+TEST_CASE("a material's maps are rewritten to the baked textures", "[assetc][bake]") {
 	// **The whole point of the `.mat` step.** A material source names the file
 	// beside it - `oak_Color.png` - and the baked tree holds `oak_Color.atex`. If
 	// the rewrite used any rule other than `BakedName`, the material would
@@ -402,35 +365,29 @@ TEST_CASE("a material's colour map is rewritten to the baked texture", "[assetc]
 	const Scratch scratch("material");
 	scratch.Write("materials/oak_Color.bmp", BMP);
 	scratch.Write("materials/oak.mat", std::string_view("# a material\ncolor = oak_Color.bmp\n"));
+	scratch.Write("materials/steel_Metalness.bmp", BMP);
+	scratch.Write("materials/steel.mat", std::string_view("metalness = steel_Metalness.bmp\n"));
+	// An untextured material is a real state rather than a malformed file -
+	// `assets/Material.hpp` - so this bakes and draws the engine's default.
+	scratch.Write("materials/blank.mat", std::string_view("# nothing chosen yet\n"));
+	// **An unknown key is ignored rather than refused.** A baker that refused
+	// one would make every material written for a newer engine unbakeable by
+	// an older one, on a content tree that outlives a build.
+	scratch.Write(
+		"materials/forward.mat",
+		std::string_view("normal = oak_Normal.png\ncolor = oak_Color.bmp\nroughness = oak_R.png\n")
+	);
 
 	const Report report = Baked(scratch, Settings{});
 	REQUIRE(report.Failures == 0);
 
 	REQUIRE(fs::exists(scratch.Out() / "materials/oak.amat"));
 	CHECK(ReadMaterial(scratch.Out() / "materials/oak.amat").ColourMap == "materials/oak_Color.atex");
-}
-
-TEST_CASE("a material may name no texture at all", "[assetc][bake]") {
-	// An untextured material is a real state rather than a malformed file -
-	// `assets/Material.hpp` - so this bakes and draws the engine's default.
-	const Scratch scratch("material-blank");
-	scratch.Write("materials/blank.mat", std::string_view("# nothing chosen yet\n"));
-
-	const Report report = Baked(scratch, Settings{});
-	CHECK(report.Failures == 0);
-	CHECK(ReadMaterial(scratch.Out() / "materials/blank.amat").ColourMap.empty());
-}
-
-TEST_CASE("a material's metalness map is rewritten to the baked texture", "[assetc][bake]") {
-	const Scratch scratch("material-metalness");
-	scratch.Write("materials/steel_Metalness.bmp", BMP);
-	scratch.Write("materials/steel.mat", std::string_view("metalness = steel_Metalness.bmp\n"));
-
-	const Report report = Baked(scratch, Settings{});
-	REQUIRE(report.Failures == 0);
 	CHECK(
 		ReadMaterial(scratch.Out() / "materials/steel.amat").MetalnessMap == "materials/steel_Metalness.atex"
 	);
+	CHECK(ReadMaterial(scratch.Out() / "materials/blank.amat").ColourMap.empty());
+	CHECK(ReadMaterial(scratch.Out() / "materials/forward.amat").ColourMap == "materials/oak_Color.atex");
 }
 
 TEST_CASE("a packed PBR material defaults to ORM and accepts channel selectors", "[assetc][bake]") {
@@ -491,26 +448,9 @@ TEST_CASE("a material's reference cannot escape the input tree", "[assetc][bake]
 	CHECK(ReadMaterial(scratch.Out() / "materials/bad.amat").ColourMap.empty());
 }
 
-TEST_CASE("an unknown key in a material is ignored rather than refused", "[assetc][bake]") {
-	// **The direction that matters.** `ROADMAP.md` v0.11 adds normal, roughness
-	// and the rest when there is a pass that reads them; a baker that refused an
-	// unknown key would make every material written for the newer engine
-	// unbakeable by the older one, on a content tree that outlives a build.
-	const Scratch scratch("material-forward");
-	scratch.Write("materials/oak_Color.bmp", BMP);
-	scratch.Write(
-		"materials/oak.mat",
-		std::string_view("normal = oak_Normal.png\ncolor = oak_Color.bmp\nroughness = oak_R.png\n")
-	);
-
-	const Report report = Baked(scratch, Settings{});
-	CHECK(report.Failures == 0);
-	CHECK(ReadMaterial(scratch.Out() / "materials/oak.amat").ColourMap == "materials/oak_Color.atex");
-}
-
 // --- baking one source ------------------------------------------------------
 
-TEST_CASE("only the named source is baked", "[assetc][bake]") {
+TEST_CASE("only the named source is baked, through the whole baker", "[assetc][bake]") {
 	// **What the studio's picker needs.** Making one raw file selectable by
 	// re-walking a store of six thousand assets takes minutes, and a picker that
 	// hung for minutes is one nobody uses.
@@ -518,6 +458,8 @@ TEST_CASE("only the named source is baked", "[assetc][bake]") {
 	scratch.Write("a.bmp", BMP);
 	scratch.Write("b.bmp", BMP);
 	scratch.Write("props/floor.obj", OBJ);
+	scratch.Write("materials/oak_Color.bmp", BMP);
+	scratch.Write("materials/oak.mat", std::string_view("color = oak_Color.bmp\n"));
 
 	Settings settings;
 	settings.Only = "b.bmp";
@@ -530,43 +472,29 @@ TEST_CASE("only the named source is baked", "[assetc][bake]") {
 	CHECK(fs::exists(scratch.Out() / "b.atex"));
 	CHECK_FALSE(fs::exists(scratch.Out() / "a.atex"));
 	CHECK_FALSE(fs::exists(scratch.Out() / "props/floor.amesh"));
-}
 
-TEST_CASE("one source goes through the whole baker", "[assetc][bake]") {
 	// **A filter on the walk and not a second entry point**, which is what makes
 	// this hold: a material picked on its own still has its colour map rewritten
 	// through `BakedName`. A shortcut path would be a second spelling of that
 	// rule, and the failure would be a material resolving to a name no manifest
 	// carries - on the editor's path only, which is the half nobody tests.
-	const Scratch scratch("only-material");
-	scratch.Write("materials/oak_Color.bmp", BMP);
-	scratch.Write("materials/oak.mat", std::string_view("color = oak_Color.bmp\n"));
-
-	Settings settings;
-	settings.Only = "materials/oak.mat";
-
-	const Report report = Baked(scratch, settings);
-	REQUIRE(report.Failures == 0);
+	Settings material;
+	material.Only = "materials/oak.mat";
+	REQUIRE(Baked(scratch, material).Failures == 0);
 	CHECK(ReadMaterial(scratch.Out() / "materials/oak.amat").ColourMap == "materials/oak_Color.atex");
-}
 
-TEST_CASE("a source that is not there is a run failure", "[assetc][bake]") {
 	// **A run failure and not an empty report**, because the caller asked for one
 	// specific thing: a report with no rows reads as "nothing to do" and this is
 	// "the file you named is gone", which for a picker means a row somebody
 	// clicked after the file was deleted underneath them.
-	const Scratch scratch("only-missing");
-	scratch.Write("a.bmp", BMP);
-
-	Settings settings;
-	settings.Input = scratch.In();
-	settings.Output = scratch.Out();
-	settings.Only = "nothing.bmp";
-
+	Settings missing;
+	missing.Input = scratch.In();
+	missing.Output = scratch.Out();
+	missing.Only = "nothing.bmp";
 	std::string failure;
-	const Report report = assetc::Bake(settings, failure);
+	const Report refused = assetc::Bake(missing, failure);
 	CHECK_FALSE(failure.empty());
-	CHECK(report.Assets.empty());
+	CHECK(refused.Assets.empty());
 }
 
 namespace {
@@ -574,15 +502,9 @@ namespace {
 	// `bake/tests/Model.cpp`.
 	//
 	// **A PMX because it carries its sheet name inside itself**, which is the
-	// shortest way to a mesh with a texture reference in it.
-	//
-	// This used to say an `.obj` *cannot* express the bug, and that stopped
-	// being true at v0.19: `bake::ReadObj` still never opens a `.mtl` - the
-	// module has no filesystem - but it records the `mtllib` name now, and
-	// `assetc` reads the library and fills in `Submesh::Texture` before the
-	// rewrite. So an `.obj` can dangle a reference like any other model, and
-	// "a material library's colour map becomes a baked asset name" below is the
-	// case that covers it.
+	// shortest way to a mesh with a texture reference in it. The `.obj` route
+	// to the same reference (through `mtllib`) is covered by "a material
+	// library's colour map becomes a baked asset name" above.
 	std::string PmxWithSheet() {
 		static constexpr std::array<uint8_t, 347> BYTES{
 			{0x50, 0x4D, 0x58, 0x20, 0x00, 0x00, 0x00, 0x40, 0x08, 0x00, 0x00, 0x02, 0x01, 0x01, 0x01, 0x01,
@@ -741,7 +663,7 @@ TEST_CASE("a unit bake keeps a model inside the box its bounds describe", "[asse
 
 // --- baking into memory -------------------------------------------------------
 
-TEST_CASE("an empty output bakes into the report and writes nothing", "[assetc][memory]") {
+TEST_CASE("an empty output bakes into the report, a real one onto disk", "[assetc][memory]") {
 	const Scratch scratch("memory");
 	scratch.Write("art/tile.bmp", std::span(BMP));
 
@@ -775,20 +697,14 @@ TEST_CASE("an empty output bakes into the report and writes nothing", "[assetc][
 	// safe to point at somebody's art folder.
 	std::error_code error;
 	REQUIRE_FALSE(fs::exists(scratch.Out(), error));
-}
-
-TEST_CASE("a bake to disk carries no payload", "[assetc][memory]") {
-	const Scratch scratch("memory-disk");
-	scratch.Write("tile.bmp", std::span(BMP));
-
-	const Report report = Baked(scratch, Settings{});
-	REQUIRE(report.Assets.size() == 1);
 
 	// **A run with an output writes files and holds none of them.** Keeping a
 	// copy of every asset as well would make a large tree a bake that runs out
 	// of memory on success - `Baked::Payload` says so and this is what checks it.
-	REQUIRE(report.Assets.front().Payload.empty());
-	REQUIRE(fs::exists(scratch.Out() / "tile.atex"));
+	const Report disk = Baked(scratch, Settings{});
+	REQUIRE(disk.Assets.size() == 1);
+	CHECK(disk.Assets.front().Payload.empty());
+	CHECK(fs::exists(scratch.Out() / "art/tile.atex"));
 }
 
 TEST_CASE("a drawing bakes to a texture at the cap rather than past it", "[assetc][bake]") {

@@ -12,7 +12,10 @@
 
 TEST_SUITE_ID("engine.render.vulkantimestampsgpu")
 
-TEST_CASE("Vulkan timestamps retain the measured eight-view mark workload", "[render][gpu][timestamps]") {
+TEST_CASE(
+	"Vulkan timestamps retain the measured eight-view mark workload and grow a pool that overflowed",
+	"[render][gpu][timestamps]"
+) {
 	using engine::render::VulkanTimestamps;
 
 	engine::render::test::FixtureDevice fixture;
@@ -43,7 +46,9 @@ TEST_CASE("Vulkan timestamps retain the measured eight-view mark workload", "[re
 		REQUIRE(mark < VulkanTimestamps::MARKS);
 		REQUIRE(mark == index);
 	}
-	for (uint32_t index = REQUIRED_MARKS; index < VulkanTimestamps::MARKS; ++index)
+	const uint32_t initial = timestamps.Capacity(slot);
+	REQUIRE(initial == VulkanTimestamps::INITIAL_MARKS);
+	for (uint32_t index = REQUIRED_MARKS; index < initial; ++index)
 		REQUIRE(timestamps.Mark(command.get()) == index);
 	CHECK(timestamps.Mark(command.get()) == VulkanTimestamps::MARKS);
 	REQUIRE(SDL_SubmitGPUCommandBuffer(command.release()));
@@ -54,7 +59,7 @@ TEST_CASE("Vulkan timestamps retain the measured eight-view mark workload", "[re
 	std::array<double, VulkanTimestamps::MARKS> times{};
 	uint32_t count = 0;
 	REQUIRE(timestamps.Collect(slot, times.data(), count));
-	REQUIRE(count == VulkanTimestamps::MARKS);
+	REQUIRE(count == initial);
 	CHECK(times[0] == 0.0);
 	for (uint32_t index = 1; index < count; ++index)
 		CHECK(times[index] >= times[index - 1]);
@@ -87,4 +92,17 @@ TEST_CASE("Vulkan timestamps retain the measured eight-view mark workload", "[re
 	count = 0;
 	REQUIRE(timestamps.Collect(reusedSlot, times.data(), count));
 	CHECK(count == 1);
+
+	// The slot that overflowed comes back with twice the marks.
+	std::unique_ptr<SDL_GPUCommandBuffer, decltype(cancel)> grown(
+		SDL_AcquireGPUCommandBuffer(device), cancel
+	);
+	REQUIRE(grown != nullptr);
+	// The first free slot, which is the first one this test began.
+	REQUIRE(timestamps.Begin(grown.get()) == slot);
+	CHECK(timestamps.Capacity(slot) == initial * 2);
+	for (uint32_t index = 0; index < initial + 1; ++index)
+		REQUIRE(timestamps.Mark(grown.get()) == index);
+	REQUIRE(SDL_CancelGPUCommandBuffer(grown.release()));
+	timestamps.Abandon(slot);
 }

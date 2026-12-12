@@ -62,6 +62,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -313,6 +314,48 @@ BENCH("Raycast · 10k rays into a 16,000 body world", 10'000) {
 			Vector3{0.0f, -1.0f, 0.0f},
 		};
 		hits += Raycast(store, ray, 100.0f).has_value() ? 1 : 0;
+	}
+	Consume(hits);
+}
+
+BENCH("RaycastBatch · 10k rays into a 16,000 body world", 10'000) {
+	// The same rays as the single-cast row above, handed over as one batch:
+	// what particles and weather columns do now. The difference between the
+	// two rows is the job pool's share.
+	Store &store = World(Layout::Stacks, LARGE);
+	static std::vector<engine::physics::RaycastRequest> rays;
+	static std::vector<std::optional<engine::physics::ColliderHit>> hits;
+	rays.clear();
+	for (uint32_t cast = 0; cast < 10'000; cast++) {
+		rays.push_back({
+			Ray{
+				Vector3{Random::Range(cast, 3, -48.0f, 48.0f), 40.0f, Random::Range(cast, 5, -48.0f, 48.0f)},
+				Vector3{0.0f, -1.0f, 0.0f},
+			},
+			100.0f,
+		});
+	}
+	hits.assign(rays.size(), std::nullopt);
+	engine::physics::RaycastBatch(store, rays, {}, hits);
+	size_t found = 0;
+	for (const auto &hit : hits)
+		found += hit.has_value() ? 1 : 0;
+	Consume(found);
+}
+
+BENCH("Raycast · 1k diagonal rays across a 16,000 body world", 1'000) {
+	// Long rays at a shallow angle, so their segment bounds cover the world:
+	// a line-of-sight or a tracer, and the case a walk by bounding box
+	// rather than by the ray itself turns into a scan of every body.
+	Store &store = World(Layout::Stacks, LARGE);
+	size_t hits = 0;
+	for (uint32_t cast = 0; cast < 1'000; cast++) {
+		const Vector3 from{
+			-60.0f, Random::Range(cast, 7, 0.5f, 30.0f), Random::Range(cast, 9, -60.0f, 60.0f)
+		};
+		const Vector3 to{60.0f, Random::Range(cast, 11, 0.5f, 30.0f), Random::Range(cast, 13, -60.0f, 60.0f)};
+		const Ray ray{from, (to - from).Unit()};
+		hits += Raycast(store, ray, (to - from).Magnitude()).has_value() ? 1 : 0;
 	}
 	Consume(hits);
 }

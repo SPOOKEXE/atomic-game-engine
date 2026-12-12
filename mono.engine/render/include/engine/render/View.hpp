@@ -9,7 +9,10 @@
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/gui/Highlights.hpp>
+#include <engine/render/GroundGrid.hpp>
 #include <engine/render/SceneLight.hpp>
+#include <engine/render/SceneTarget.hpp>
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
@@ -30,42 +33,12 @@
 #include <string>
 #include <vector>
 
+namespace engine::scene {
+	struct MeshDeformRow;
+	struct ContactBrickRow;
+}
+
 namespace engine::render {
-	// One portal pane a particle can be drawn through.
-	//
-	// **Flattened out of `scene::PortalSeam` and `scene::SeamTransform` rather
-	// than carrying them**, because the step shader needs exactly seven things
-	// and those two types carry rather more - a pane's entities, the part its far
-	// end is on, whether the viewer crosses it. A seam is uploaded per frame per
-	// pane, so what it carries is what it costs.
-	//
-	// The rectangle test is `scene::SeamCarries` and the mapping is
-	// `scene::SeamTransform::Point`; `particle-step.comp` states both again in
-	// the form it applies them.
-	//
-	// @since v0.17
-	struct ParticleSeam {
-		// The pane's plane: a point on it and its face's unit normal.
-		//@{
-		core::Vector3 Centre;
-		core::Vector3 Normal;
-		//@}
-
-		// The pane's half-axes in the world, so `Centre ± First ± Second` is the
-		// rectangle.
-		//@{
-		core::Vector3 First;
-		core::Vector3 Second;
-		//@}
-
-		// Where a point on this side lands on the far one, and what it is scaled
-		// about - which is `Centre`.
-		core::CFrame Mapping;
-
-		// `scene::SeamTransform::Scale`: 1 for a mirror and for any matched pair.
-		float Scale = 1.0f;
-	};
-
 	// One emitter's worth of particles, and the state they share.
 	//
 	// **A batch rather than a per-particle description, and that is the whole of
@@ -154,45 +127,11 @@ namespace engine::render {
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
 
-		// Explicit padding, for the reason every `Reserved` in the engine exists.
-		uint8_t Reserved = 0;
-	};
+		// The emitter's `scene::ContentEffect` grade.
+		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 
-	// An offscreen colour target the world is drawn into instead of the window.
-	//
-	// **The editor's requirement, and the transparent-window trick it replaced
-	// could not work.** A studio wants the world inside a dockable panel, and
-	// the obvious cheap answer - draw the world to the swapchain and put a
-	// background-less imgui window over it - fails the moment that window is
-	// actually docked. `imgui.cpp`'s `central_node_hole` is only punched while
-	// the central node is *empty*, so docking a panel into it makes the
-	// dockspace fill its whole rectangle with `ImGuiCol_WindowBg` and paint over
-	// the frame. The hole is a hole, not a panel.
-	//
-	// So the world goes into a texture and the panel shows it. That is what
-	// every editor does, and it buys more than the fix: the viewport becomes an
-	// ordinary window that docks, floats, resizes and closes like every other,
-	// and several views become a matter of several targets rather than a second
-	// arrangement of the window.
-	//
-	// The texture is the swapchain's format, because the pipelines that draw
-	// into it were built against that format, and it is sampleable, because
-	// something has to show it.
-	//
-	// @since v0.7
-	struct SceneTarget {
-		// How wide the texture is, in pixels. Zero draws to the window instead.
-		uint32_t Width = 0;
-
-		// How tall the texture is, in pixels. Zero draws to the window instead.
-		uint32_t Height = 0;
-
-		// Reports whether this asks for an offscreen target at all.
-		//
-		// @return `true` when both dimensions are positive.
-		bool IsValid() const {
-			return Width > 0 && Height > 0;
-		}
+		// The emitter's `Content` hook shader, or invalid for the engine's.
+		core::Name Shader;
 	};
 
 	// Render-local binding from an authored world to its admitted content session.
@@ -218,6 +157,10 @@ namespace engine::render {
 		uint64_t DefinitionRevision = 0;
 		// Source-world time keeps retained images current while device positions advance.
 		double Seconds = 0;
+		// The source's `scene::ContentEffect` grade.
+		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+		// The source's `Content` hook shader, or invalid for the engine's.
+		core::Name Shader{};
 	};
 
 	// One camera invocation in a graph-owned frame.
@@ -247,6 +190,31 @@ namespace engine::render {
 		uint64_t Revision = 0;
 	};
 
+	// Faces in a wormhole mouth's cube.
+	inline constexpr uint8_t CUBE_FACE_COUNT = 6;
+
+	// One face of a cross-world wormhole mouth's environment cube, produced by
+	// the far world's renderer through the portal image runtime and imported
+	// here. The wormholes node copies each landed face into the stand-in
+	// mouth's cube strip.
+	struct WormholeImportedFace {
+		// Store-local id of the stand-in mouth whose cube this face fills.
+		uint64_t Mouth = 0;
+		// `render::CubeFace` order: +X, -X, +Y, -Y, +Z, -Z in the mouth's axes.
+		uint8_t Face = 0;
+		// Renderer-local import handle, zero while none has landed.
+		uint64_t Image = 0;
+		// Names the request, like a portal's image key.
+		core::Name Key;
+	};
+
+	// The camera frame of one cube face at a mouth: 90 degree square faces in
+	// `WormholeImportedFace::Face` order, the same frames the renderer captures
+	// a local cube with, so a far world's renderer can be asked for the same.
+	core::CFrame WormholeCubeFaceFrame(const core::CFrame &mouth, uint8_t face);
+
+	// Everything one Renderer::Render call draws: the camera, the drawn instances,
+	// lights, particles, weather and the target it draws into. Spans are borrowed.
 	struct View {
 		// Borrowed immutable solver checkpoint bytes, owned by the collected world packet.
 		std::span<const std::byte> WeatherCheckpoint;
@@ -348,11 +316,6 @@ namespace engine::render {
 		// presentation signing hashes a list once and every camera sharing it
 		// reuses that value until the revision moves. Zero hashes every call.
 		uint64_t InstanceRevision = 0;
-		// Studio may force distant meshes to a coarser level than the projected-area
-		// selector asks for. Negative first distance leaves the area rule alone.
-		std::array<float, 3> LodMinimumDistances{-1.0f, -1.0f, -1.0f};
-		// Whether offscreen LOD clusters are dropped before indirect drawing.
-		bool EnableLODCulling = true;
 		std::span<const DataCaptureObjectLabel> ObjectLabels;
 		std::span<const DataCaptureSemanticLabel> SemanticLabels;
 		std::span<const DataCapturePartLabel> PartLabels;
@@ -434,12 +397,6 @@ namespace engine::render {
 		//@{
 		std::span<const ParticleBatch> Particles;
 
-		// The panes a particle can be drawn through, already flattened.
-		//
-		// Empty in a scene with no portals, which is nearly all of them. See
-		// `ParticleSeam`.
-		std::span<const ParticleSeam> ParticleSeams;
-
 		// Optional source-store identity for particle and instance residency.
 		// A client can share authored image/program ownership with its authority
 		// while its local emitter indices, device populations and resident
@@ -499,15 +456,44 @@ namespace engine::render {
 		std::span<const SceneLight> Lights;
 		//@}
 
-		// Borrowed cross-world geometry and portal descriptions.
+		// Borrowed cross-world geometry and wormhole faces.
 		//@{
 		std::span<const scene::DrawInstance> Foreign;
 		std::span<const core::CFrame> ForeignJointFrames;
-		std::span<const PortalView> Portals;
+		// Faces of cross-world wormhole cubes; a stand-in's cube is filled from
+		// these instead of being captured from this world.
+		std::span<const WormholeImportedFace> WormholeFaces;
 		//@}
 
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;
+
+		// Rain at the eye, for the rain exposure map and `engine/rain`: the
+		// liquid rate in mm/h (zero when dry), the unit direction it falls,
+		// and the side in metres of the box round the eye the map covers.
+		//@{
+		float RainMillimetresPerHour = 0.0f;
+		core::Vector3 RainDirection{0.0f, -1.0f, 0.0f};
+		float RainExposureExtentMetres = 64.0f;
+		//@}
+		// The world's clock while rain falls or a `SurfaceWetness` exists, zero
+		// otherwise; folded into the presentation signature, since wet surfaces
+		// change with no other input changing.
+		double RainSeconds = 0.0;
+		// The world's post-skin deformers by part, and the contact-field bricks
+		// their contactors name. Run once per part per frame before any pass.
+		//@{
+		std::span<const scene::MeshDeformRow> MeshDeformers;
+		std::span<const scene::ContactBrickRow> ContactBricks;
+		// World seconds the rows describe; their springs and filters advance by
+		// the change, so a paused world holds still.
+		double DeformSeconds = 0.0;
+		// The world the rows came from, when the drawn rows are copies from
+		// another world (Studio's Play client draws its replica's rows under the
+		// authority's name); invalid means `WorldName`. Only rows from this world
+		// are deformed.
+		core::Name MeshDeformWorld;
+		//@}
 
 		// Per-world lighting used when `OverrideLighting` is true.
 		scene::WorldLighting Lighting;
@@ -515,98 +501,23 @@ namespace engine::render {
 		// Whether to replace the renderer's current lighting for this view.
 		bool OverrideLighting = false;
 
-		// Complete shadow domain in this world's coordinates. Source and body passes
-		// share this bound to reproduce the native combined scene's raster grid.
+		// Complete shadow domain in this world's coordinates.
 		// Must be finite, ordered and contain every drawable row in this view.
 		std::optional<core::AABB> DirectionalShadowBounds;
-		// Renderer-local imported source depth, combined with this view's body casters.
-		// Requires the exact imported domain in DirectionalShadowBounds.
-		uint64_t ImportedDirectionalShadow = 0;
 
-		// The editor's ground grid, drawn in this view or not drawn at all.
-		//
-		// **On the view rather than in the pipeline document, because the grid
-		// is a property of who is looking.** A profile is chosen per world and
-		// the studio shows one world in several panels - a replica panel beside
-		// an authored one - so a grid wired into the graph would appear in the
-		// panel that exists to show exactly what a player sees. `Renderer`
-		// draws it as one triangle at the head of the transparent pass, which
-		// already has the depth attached; `grid.frag` carries the rest.
-		//
-		// @since v0.19
-		struct GroundGrid {
-			// Whether to draw it at all. Off, so a client pays one branch.
-			bool Enabled = false;
-
-			// Studs between thin lines, and how many cells to a heavy one.
-			//@{
-			float Step = 4.0f;
-			float Major = 8.0f;
-			//@}
-
-			// The studs at which it has faded out entirely.
-			float Reach = 480.0f;
-
-			// An overall multiplier on every line's alpha, so a host can dim
-			// the whole grid without restating its colours.
-			float Strength = 1.0f;
-
-			// World-space X/Z origin used for line placement and the two axes.
-			// The ground plane itself remains at Y zero.
-			core::Vector3 Offset{};
-
-			// The line colour, and the alpha a heavy line reaches.
-			//@{
-			core::Color3 Colour{0.6f, 0.65f, 0.75f};
-			float Alpha = 0.5f;
-			//@}
-
-			// The two axes at the origin: X red, Z blue, the convention every
-			// editor uses. `AxisAlpha` is theirs for the same reason `Alpha` is
-			// the grid's.
-			//@{
-			core::Color3 AxisX{0.85f, 0.30f, 0.32f};
-			core::Color3 AxisZ{0.32f, 0.50f, 0.90f};
-			float AxisAlpha = 0.65f;
-			//@}
-		};
+		// The editor's ground grid, which `render/GroundGrid.hpp` describes.
+		using GroundGrid = render::GroundGrid;
 
 		// This view's grid. Off unless the view says otherwise, so a client that
 		// never mentions it draws none.
 		GroundGrid Grid;
+
+		// The highlights drawn over this view, as `gui::CollectHighlights` lists
+		// them: up to `gui::MAX_HIGHLIGHTS` styles, and the instances each one
+		// covers sorted by world then source. A source whose world is empty
+		// names the view's own world. Empty draws none.
+		std::span<const gui::HighlightStyle> Highlights;
+		std::span<const gui::HighlightSource> HighlightSources;
 	};
 
-	// How much of a slot's texture the world was actually drawn into.
-	//
-	// **The texture is bigger than the panel on purpose, and this is how a
-	// caller finds the part that is the picture.** A target allocated to the
-	// panel's exact size has to be destroyed and created again on every frame
-	// of a drag - and worse than the allocation, the *new* texture is not the
-	// one the interface already recorded a bind of, so the panel spends the
-	// whole drag showing the previous frame's image stretched to a rectangle it
-	// was never drawn for. Rounding the allocation up to a block keeps one
-	// texture alive across the whole drag, which means the image the panel
-	// samples is the one this frame drew.
-	//
-	// What that costs is a border of pixels nothing draws into, and what it
-	// needs is for whoever shows the texture to sample only the corner that is
-	// the world. These are those coordinates: `(0, 0)` to `(U, V)`.
-	//
-	// @since v0.7
-	struct SceneExtent {
-		// The right edge of the drawn region, as a fraction of the texture.
-		float U = 1.0f;
-
-		// The bottom edge of the drawn region, as a fraction of the texture.
-		float V = 1.0f;
-
-		// The pixel rectangle represented by this image. A panel may already
-		// have requested another size while its round-robin view still holds
-		// this one, so the sampling fractions alone cannot say whether showing
-		// it would stretch the camera projection.
-		//@{
-		uint32_t DrawnWidth = 0;
-		uint32_t DrawnHeight = 0;
-		//@}
-	};
 }

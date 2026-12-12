@@ -266,73 +266,6 @@ TEST_CASE(
 	CHECK(studio::ToolsProbe::OutputDisplayed(editor) == 0);
 }
 
-TEST_CASE("Output mouse selection and copying keep filtered serial identity", "[studio][output][input]") {
-	OutputFixture fixture;
-	auto &editor = fixture.Editor;
-	studio::ToolsProbe::OutputFilterSet(editor, "needle");
-	for (int warm = 0; warm < 4; ++warm)
-		studio::ToolsProbe::OutputDraw(editor, 0);
-	const auto point = studio::ToolsProbe::OutputRowPoint(editor, 1);
-	const auto serial = studio::ToolsProbe::OutputRowSerial(editor, 1);
-	auto &io = ImGui::GetIO();
-	io.AddMousePosEvent(point.x, point.y);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	REQUIRE(studio::ToolsProbe::OutputSelectedHead(editor) == serial);
-	CHECK(studio::ToolsProbe::OutputCopy(editor) == 1);
-	CHECK(std::string(ImGui::GetClipboardText()) == "needle 2");
-	const auto next = studio::ToolsProbe::OutputRowPoint(editor, 3);
-	io.AddKeyEvent(ImGuiMod_Shift, true);
-	io.AddMousePosEvent(next.x, next.y);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddKeyEvent(ImGuiMod_Shift, false);
-	CHECK(studio::ToolsProbe::OutputCopy(editor) == 3);
-	CHECK(std::string(ImGui::GetClipboardText()) == "needle 2\nneedle 4\nneedle 6");
-}
-
-TEST_CASE("Output filter owns text selection and copy shortcuts", "[studio][output][input]") {
-	OutputFixture fixture;
-	auto &editor = fixture.Editor;
-	studio::ToolsProbe::OutputFilterSet(editor, "needle");
-	for (int warm = 0; warm < 4; ++warm)
-		studio::ToolsProbe::OutputDraw(editor, 0);
-	const auto point = studio::ToolsProbe::OutputRowPoint(editor, 1);
-	const auto selected = studio::ToolsProbe::OutputRowSerial(editor, 1);
-	auto &io = ImGui::GetIO();
-	io.AddMousePosEvent(point.x, point.y);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	REQUIRE(studio::ToolsProbe::OutputSelectedHead(editor) == selected);
-	auto *window = ImGui::FindWindowByName("Output");
-	REQUIRE(window != nullptr);
-	const ImGuiID filter = window->GetID("##output-filter");
-	ImGui::ActivateItemByID(filter);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	REQUIRE(GImGui->ActiveId == filter);
-	io.AddKeyEvent(ImGuiMod_Ctrl, true);
-	io.AddKeyEvent(ImGuiKey_A, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddKeyEvent(ImGuiKey_A, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	CHECK(studio::ToolsProbe::OutputSelectedHead(editor) == selected);
-	io.AddKeyEvent(ImGuiKey_C, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddKeyEvent(ImGuiKey_C, false);
-	io.AddKeyEvent(ImGuiMod_Ctrl, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	CHECK(std::string(ImGui::GetClipboardText()) == "needle");
-}
-
 TEST_CASE(
 	"Output keyboard navigation scores offscreen variable-height rows", "[studio][output][navigation]"
 ) {
@@ -421,88 +354,155 @@ TEST_CASE(
 	CHECK(indexed.Scroll == reference.Scroll);
 }
 
-TEST_CASE("Output displays hashes in log messages", "[studio][output]") {
-	OutputFixture fixture;
-	auto &editor = fixture.Editor;
-	studio::ToolsProbe::OutputClear(editor);
-	studio::ToolsProbe::OutputAppend(editor, "prefix##tail", engine::core::LogLevel::Info);
-	for (int warm = 0; warm < 4; ++warm)
+TEST_CASE("Output selection and copying keep each entry's identity", "[studio][output][input]") {
+	SECTION("Output mouse selection and copying keep filtered serial identity") {
+		OutputFixture fixture;
+		auto &editor = fixture.Editor;
+		studio::ToolsProbe::OutputFilterSet(editor, "needle");
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 0);
+		const auto point = studio::ToolsProbe::OutputRowPoint(editor, 1);
+		const auto serial = studio::ToolsProbe::OutputRowSerial(editor, 1);
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(point.x, point.y);
 		studio::ToolsProbe::OutputDraw(editor, 0);
-	const int hashedVertices = studio::ToolsProbe::OutputChild()->DrawList->VtxBuffer.Size;
-	studio::ToolsProbe::OutputClear(editor);
-	studio::ToolsProbe::OutputAppend(editor, "prefixAAtail", engine::core::LogLevel::Info);
-	for (int warm = 0; warm < 4; ++warm)
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
 		studio::ToolsProbe::OutputDraw(editor, 0);
-	const int ordinaryVertices = studio::ToolsProbe::OutputChild()->DrawList->VtxBuffer.Size;
-	CHECK(hashedVertices == ordinaryVertices);
-}
-
-TEST_CASE(
-	"Output selects and copies a clipped multiline message containing hashes", "[studio][output][input]"
-) {
-	OutputFixture fixture;
-	auto &editor = fixture.Editor;
-	studio::ToolsProbe::OutputClear(editor);
-	std::string message;
-	for (int line = 0; line < 100; ++line)
-		message += "line##" + std::to_string(line) + "\n";
-	studio::ToolsProbe::OutputAppend(editor, message, engine::core::LogLevel::Info);
-	for (int warm = 0; warm < 4; ++warm)
-		studio::ToolsProbe::OutputDraw(editor, 350);
-	const auto *child = studio::ToolsProbe::OutputChild();
-	REQUIRE(child->Scroll.y > 0);
-	const ImVec2 point(
-		child->InnerRect.Min.x + 40, std::max(child->InnerRect.Min.y, child->ClipRect.Min.y) + 20
-	);
-	auto &io = ImGui::GetIO();
-	io.AddMousePosEvent(point.x, point.y);
-	studio::ToolsProbe::OutputDraw(editor, -1);
-	INFO(
-		"point=" << point.x << "," << point.y << " clip=" << child->ClipRect.Min.x << ","
-				 << child->ClipRect.Min.y << ":" << child->ClipRect.Max.x << "," << child->ClipRect.Max.y
-				 << " scroll=" << child->Scroll.y << " hovered=" << ImGui::GetHoveredID()
-	);
-	REQUIRE(ImGui::GetHoveredID() == studio::ToolsProbe::OutputRowId(editor, 0));
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, -1);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, -1);
-	REQUIRE(studio::ToolsProbe::OutputCopy(editor) == 1);
-	CHECK(std::string(ImGui::GetClipboardText()) == message);
-}
-
-TEST_CASE("Output copying preserves blank selected entries", "[studio][output][input]") {
-	OutputFixture fixture;
-	auto &editor = fixture.Editor;
-	studio::ToolsProbe::OutputClear(editor);
-	for (const char *text : {"", "", "next", ""})
-		studio::ToolsProbe::OutputAppend(editor, text, engine::core::LogLevel::Info);
-	for (int warm = 0; warm < 4; ++warm)
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 		studio::ToolsProbe::OutputDraw(editor, 0);
-	size_t lastRow = 3;
-	std::string expected = "\n\nnext\n";
-	SECTION("blank entries surround text") {}
-	SECTION("all selected entries are blank") {
-		lastRow = 1;
-		expected = "\n";
+		REQUIRE(studio::ToolsProbe::OutputSelectedHead(editor) == serial);
+		CHECK(studio::ToolsProbe::OutputCopy(editor) == 1);
+		CHECK(std::string(ImGui::GetClipboardText()) == "needle 2");
+		const auto next = studio::ToolsProbe::OutputRowPoint(editor, 3);
+		io.AddKeyEvent(ImGuiMod_Shift, true);
+		io.AddMousePosEvent(next.x, next.y);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddKeyEvent(ImGuiMod_Shift, false);
+		CHECK(studio::ToolsProbe::OutputCopy(editor) == 3);
+		CHECK(std::string(ImGui::GetClipboardText()) == "needle 2\nneedle 4\nneedle 6");
 	}
-	const ImVec2 first = studio::ToolsProbe::OutputRowPoint(editor, 0);
-	const ImVec2 last = studio::ToolsProbe::OutputRowPoint(editor, lastRow);
-	auto &io = ImGui::GetIO();
-	io.AddMousePosEvent(first.x, first.y);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddKeyEvent(ImGuiMod_Shift, true);
-	io.AddMousePosEvent(last.x, last.y);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-	studio::ToolsProbe::OutputDraw(editor, 0);
-	io.AddKeyEvent(ImGuiMod_Shift, false);
-	REQUIRE(studio::ToolsProbe::OutputCopy(editor) == lastRow + 1);
-	CHECK(std::string(ImGui::GetClipboardText()) == expected);
+
+	SECTION("Output filter owns text selection and copy shortcuts") {
+		OutputFixture fixture;
+		auto &editor = fixture.Editor;
+		studio::ToolsProbe::OutputFilterSet(editor, "needle");
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 0);
+		const auto point = studio::ToolsProbe::OutputRowPoint(editor, 1);
+		const auto selected = studio::ToolsProbe::OutputRowSerial(editor, 1);
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(point.x, point.y);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		REQUIRE(studio::ToolsProbe::OutputSelectedHead(editor) == selected);
+		auto *window = ImGui::FindWindowByName("Output");
+		REQUIRE(window != nullptr);
+		const ImGuiID filter = window->GetID("##output-filter");
+		ImGui::ActivateItemByID(filter);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		REQUIRE(GImGui->ActiveId == filter);
+		io.AddKeyEvent(ImGuiMod_Ctrl, true);
+		io.AddKeyEvent(ImGuiKey_A, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddKeyEvent(ImGuiKey_A, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		CHECK(studio::ToolsProbe::OutputSelectedHead(editor) == selected);
+		io.AddKeyEvent(ImGuiKey_C, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddKeyEvent(ImGuiKey_C, false);
+		io.AddKeyEvent(ImGuiMod_Ctrl, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		CHECK(std::string(ImGui::GetClipboardText()) == "needle");
+	}
+
+	SECTION("Output selects and copies a clipped multiline message containing hashes") {
+		OutputFixture fixture;
+		auto &editor = fixture.Editor;
+		studio::ToolsProbe::OutputClear(editor);
+		std::string message;
+		for (int line = 0; line < 100; ++line)
+			message += "line##" + std::to_string(line) + "\n";
+		studio::ToolsProbe::OutputAppend(editor, message, engine::core::LogLevel::Info);
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 350);
+		const auto *child = studio::ToolsProbe::OutputChild();
+		REQUIRE(child->Scroll.y > 0);
+		const ImVec2 point(
+			child->InnerRect.Min.x + 40, std::max(child->InnerRect.Min.y, child->ClipRect.Min.y) + 20
+		);
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(point.x, point.y);
+		studio::ToolsProbe::OutputDraw(editor, -1);
+		INFO(
+			"point=" << point.x << "," << point.y << " clip=" << child->ClipRect.Min.x << ","
+					 << child->ClipRect.Min.y << ":" << child->ClipRect.Max.x << "," << child->ClipRect.Max.y
+					 << " scroll=" << child->Scroll.y << " hovered=" << ImGui::GetHoveredID()
+		);
+		REQUIRE(ImGui::GetHoveredID() == studio::ToolsProbe::OutputRowId(editor, 0));
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		studio::ToolsProbe::OutputDraw(editor, -1);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		studio::ToolsProbe::OutputDraw(editor, -1);
+		REQUIRE(studio::ToolsProbe::OutputCopy(editor) == 1);
+		CHECK(std::string(ImGui::GetClipboardText()) == message);
+	}
+
+	SECTION("Output copying preserves blank selected entries") {
+		OutputFixture fixture;
+		auto &editor = fixture.Editor;
+		studio::ToolsProbe::OutputClear(editor);
+		for (const char *text : {"", "", "next", ""})
+			studio::ToolsProbe::OutputAppend(editor, text, engine::core::LogLevel::Info);
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 0);
+		size_t lastRow = 3;
+		std::string expected = "\n\nnext\n";
+		SECTION("blank entries surround text") {}
+		SECTION("all selected entries are blank") {
+			lastRow = 1;
+			expected = "\n";
+		}
+		const ImVec2 first = studio::ToolsProbe::OutputRowPoint(editor, 0);
+		const ImVec2 last = studio::ToolsProbe::OutputRowPoint(editor, lastRow);
+		auto &io = ImGui::GetIO();
+		io.AddMousePosEvent(first.x, first.y);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddKeyEvent(ImGuiMod_Shift, true);
+		io.AddMousePosEvent(last.x, last.y);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		studio::ToolsProbe::OutputDraw(editor, 0);
+		io.AddKeyEvent(ImGuiMod_Shift, false);
+		REQUIRE(studio::ToolsProbe::OutputCopy(editor) == lastRow + 1);
+		CHECK(std::string(ImGui::GetClipboardText()) == expected);
+	}
+
+	SECTION("Output displays hashes in log messages") {
+		OutputFixture fixture;
+		auto &editor = fixture.Editor;
+		studio::ToolsProbe::OutputClear(editor);
+		studio::ToolsProbe::OutputAppend(editor, "prefix##tail", engine::core::LogLevel::Info);
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 0);
+		const int hashedVertices = studio::ToolsProbe::OutputChild()->DrawList->VtxBuffer.Size;
+		studio::ToolsProbe::OutputClear(editor);
+		studio::ToolsProbe::OutputAppend(editor, "prefixAAtail", engine::core::LogLevel::Info);
+		for (int warm = 0; warm < 4; ++warm)
+			studio::ToolsProbe::OutputDraw(editor, 0);
+		const int ordinaryVertices = studio::ToolsProbe::OutputChild()->DrawList->VtxBuffer.Size;
+		CHECK(hashedVertices == ordinaryVertices);
+	}
 }

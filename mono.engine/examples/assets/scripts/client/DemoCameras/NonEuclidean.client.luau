@@ -1,5 +1,5 @@
 --!strict
--- Each player owns the portal tour camera and its editable playback controls.
+-- Each player owns the doorway tour camera and its editable playback controls.
 
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
@@ -90,7 +90,7 @@ local function angleShot(sample: number)
 	local pose = CFrame.lookAt(eye, toward) * CFrame.Angles(0, 0, shot.Roll or 0)
 	if not view.CFrame:FuzzyEq(pose, 1e-6) then
 		-- A seek is a camera cut. It cannot masquerade as a walk through every
-		-- portal between two independently authored shots.
+		-- doorway between two independently authored shots.
 		view:CutTo(pose)
 	end
 	if view:GetAttribute("TourPane") ~= pane.Name then

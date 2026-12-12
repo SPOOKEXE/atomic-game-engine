@@ -20,6 +20,8 @@ TEST_CASE("scalar values carry their type and hash by content", "[ang][value]") 
 	CHECK(Value(int64_t{4}).AsNumber() == 4.0);
 	CHECK(Value(true).AsNumber() == 1.0);
 	CHECK(Value("x").AsNumber(-1.0) == -1.0);
+	// Text hashing keeps field boundaries: "ab"+"c" is not "a"+"bc".
+	CHECK(HashText(HashText(HASH_SEED, "ab"), "c") != HashText(HashText(HASH_SEED, "a"), "bc"));
 }
 
 TEST_CASE("blobs share their payload and hash by identity only", "[ang][value]") {
@@ -36,8 +38,4 @@ TEST_CASE("blobs share their payload and hash by identity only", "[ang][value]")
 	const Value unknown = Value::FromBlob("image", {.Data = payload, .Bytes = 400});
 	CHECK(unknown.Opaque());
 	CHECK(unknown.Hash() == 0);
-}
-
-TEST_CASE("text hashing separates boundaries", "[ang][value]") {
-	CHECK(HashText(HashText(HASH_SEED, "ab"), "c") != HashText(HashText(HASH_SEED, "a"), "bc"));
 }

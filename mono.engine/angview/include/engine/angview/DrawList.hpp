@@ -35,6 +35,7 @@ namespace engine::angview {
 		PopClip,
 	};
 
+	// One shape for a painter. Kind says which of the fields it reads.
 	struct DrawCommand {
 		DrawKind Kind = DrawKind::Rect;
 		core::Vector2 A{};

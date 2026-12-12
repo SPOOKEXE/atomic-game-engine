@@ -68,6 +68,7 @@ Inputs connect positionally in the order listed. Optional inputs trail the requi
 | `image.normal` | Height | `strength`, `height` (channel), `flip_y`. Tangent-space normal from central differences, encoded as 0.5 + 0.5n with opaque alpha. Green points up; `flip_y` gives DirectX-style maps. |
 | `image.warp` | Image, Vector (same size) | `strength` in pixels, `filter`. Offsets each pixel by the Vector red and green, where 0.5 is no offset. |
 | `image.mesh_attribute` | none | `width`, `height`, `mesh`, `attribute` 0 to 3, `components`, `tile_u`, `tile_v`, `minimum`, `maximum`, `padding` 0 to 16. See mesh attributes below. |
+| `image.mesh_capsules` | none | `width`, `height`, `mesh`, `tile` 0 to 1024, `value_attribute` -1 to 3, `capsules`, `kinds`, `cell`, `channels`. See mesh capsules below. |
 
 `channels` is text naming one or more of `rgba`, such as `rgb`. Unselected channels pass through. A generator's optional Vector input replaces each pixel's normalized position with that input's red and green channels, read at the same normalized position. This is how a baked region UV field drives a pattern across UDIM seams. Noise, voronoi and wave hash integer lattice cells with the seed, so the same document, sources and seed always produce the same bytes on one platform.
 
@@ -109,11 +110,21 @@ part.TextureID = graph:GetImage("albedo")
 
 `SetGraphDocument` refuses the document at the call with the reader, input, source and output checks that signed content passes through, and raises the diagnostic. Unlike signed content, a script document may name world-local `editable-image://` sources and `editable-mesh://` meshes. `nil` clears it, and `Graph` names the asset again. `GetGraphDocument` returns the stored text. The document is saved and replicated with the instance as its `GraphDocument` property, up to 1 MiB. Studio edit evaluates it without a content origin, and so does a client without one.
 
+A script can also build the graph node by node instead of writing JSON. `NodeGraph.Graph.newImage()` starts an empty graph. `AddNode`, `Link`, `SetOutput`, `SetParameter`, `Bind` and `SetPrecision` build it, and `CommitTo(instance)` puts it on an ImageGraph. `NodeGraph.ImageKinds()` lists every node kind with its inputs and properties. `graph:BeginImage(output)` runs it on the CPU one node per `Step`, with `Progress()` and `ReadNode(node)` for any finished node. `ClearCache()` drops cached images, on a script graph or on an ImageGraph instance. See [IMAGEGRAPH_SCRIPTING_PLAN.md](IMAGEGRAPH_SCRIPTING_PLAN.md).
+
+A source may read another instance in the same world with `imagegraph-instance://key#output`, so one graph can feed another. A chain that leads back to itself is refused. Signed content cannot use this, since an instance key means nothing outside its world.
+
 ## mesh attributes
 
 `image.mesh_attribute` rasterizes one float4 attribute channel of an `EditableMesh` into a UV tile, so Body Space data such as region, region UV, landmark distance or tissue becomes an image input. `mesh` is the mesh's `ContentId`, such as `editable-mesh://42`. `components` is one to three of `xyzw` written to red, green and blue; a single component fills all three. Values map from `minimum` and `maximum` to `0..1`. UV u in `[tile_u, tile_u + 1)` and v in `[tile_v, tile_v + 1)` map onto the tile, so UDIM 1001 + u + 10v is `tile_u = u`, `tile_v = v`. Pixel centres inside a triangle take its interpolated value; uncovered pixels are transparent, and `padding` grows covered edges outwards by that many pixels. Tiles go up to 4096 pixels.
 
 Hosts copy the mesh, rasterize on the CPU and upload the tile as a data source before GPU evaluation. The uploaded name hashes the node, the mesh and its revision, so an unchanged mesh is rasterized once. Signed content may contain mesh attribute nodes only when their `mesh` is bound to an input, since a mesh is world-local.
+
+## mesh capsules
+
+`image.mesh_capsules` paints capsules (a segment and a radius) placed on an `EditableMesh` surface into one UDIM tile, such as veins or wrinkles for a skin bake. It gives the same bytes as the `RasterKernels.Capsules` script kernel. `capsules` is an array of up to 8192 rows `[ax, ay, az, bx, by, bz, radius, strength, kind]` in mesh object space, read as f32. A triangle belongs to the tile when its first corner's u lies in `[tile, tile + 1)`. Each covered texel (with a half-texel tolerance) takes the surface point under it and every capsule within reach, found through a hash of `cell`-sized cubes, and the reach falls off with smoothstep from the axis out to the radius, times strength.
+
+Without `channels` the tile starts from `(128, 0, 128, 0)` and `kinds` holds one `[height, pigment, tint]` row per kind id from 0; every capsule kind needs a row. A covered texel near a capsule or with a nonzero value writes red 128 + 127 * height (the deepest signed reach), green 255 * pigment (the most), blue 128 + 127 * tint (the largest by size) and alpha 255 * the x component of attribute channel `value_attribute` (zero when it is -1). With `channels` the tile starts from zero and each capsule raises the channel its kind names, 0 to 3, to 255 * reach. In a binding, `capsules` and `kinds` spell rows as numbers separated by spaces and rows by `;`.
 
 ## node editor for plugins
 
@@ -130,7 +141,7 @@ Use a project-relative source such as `effects/fire.imagegraph`. Runtime graph a
 
 `--live-imagegraphs` keeps the graph live as `.aimagegraph`; `--only SOURCE` selects one source and its live graph texture closure. `--input` and `--output` are required. Publish the cooked graph and source textures through the existing signed content flow. The ordinary static bake remains the path when a single `.atex` image is wanted.
 
-Live graph sources resolve to exact `.atex` assets after cooking. The graph asset is opaque signed content. The runtime admits verified graph content before parsing it. Graphs cannot recursively use another graph as a source.
+Live graph sources resolve to exact `.atex` assets after cooking. The graph asset is opaque signed content. The runtime admits verified graph content before parsing it. A source can call a saved `.imagegraph#output`; cooking bakes that call into an ordinary `.atex` dependency. Cyclic calls are refused.
 
 ## use a graph in a world
 
@@ -180,7 +191,7 @@ Documents are limited to 1 MiB and 256 nodes, images to 4096 pixels per axis. On
 
 ## GPU evaluation
 
-The renderer runs every kind except `image.mesh_attribute`, which hosts lower to a data source first. Byte graphs use RGBA8 intermediates and wide graphs RGBA16 UNORM; a blur also keeps a wide row-pass texture. Wide precision and blur need RGBA16 storage images and are refused on a device without them. R16F and RGBA16F outputs publish as `R16_FLOAT` and `RGBA16_FLOAT` textures. The GPU uses float maths, so generator and distance results can differ from the CPU evaluator by a step at cell and lattice boundaries; each path is deterministic on its own.
+The renderer runs every kind except `image.mesh_attribute` and `image.mesh_capsules`, which hosts lower to a data source first. Byte graphs use RGBA8 intermediates and wide graphs RGBA16 UNORM; a blur also keeps a wide row-pass texture. Wide precision and blur need RGBA16 storage images and are refused on a device without them. R16F and RGBA16F outputs publish as `R16_FLOAT` and `RGBA16_FLOAT` textures. The GPU uses float maths, so generator and distance results can differ from the CPU evaluator by a step at cell and lattice boundaries; each path is deterministic on its own.
 
 `just imagegraph-anatomy-bench` cooks a 2048 by 2048, 20-node skin detail graph (region UV, voronoi, ramp, noise, rings, levels, maths, masked blend modes, blur, normal, warp, channels and gradient) and prints completed GPU timestamps. On 2026-11-22 with the `bench` preset on Vulkan, paced at `MONO_GPU_BUDGET_PERCENT=25` with other desktop work active, 11 samples took 13.3 to 33.1 ms of GPU time, median 17.7 ms, with 0.2 to 0.4 ms of CPU recording. Each sample re-seeds every generator; 18 dispatches ran, since the source and the unseeded solid stay resident. This is under the 50 ms target, measured on one machine.
 

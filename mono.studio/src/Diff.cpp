@@ -295,7 +295,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("Changes", &ShowDiff)) {
+		if (!BeginPanel("Changes", &ShowDiff)) {
 			ImGui::End();
 			return;
 		}

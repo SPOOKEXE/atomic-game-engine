@@ -54,7 +54,7 @@ namespace {
 	}
 }
 
-TEST_CASE("a surface compiles for both passes with and without a Light", "[render][shader]") {
+TEST_CASE("a surface compiles for both passes in every form it takes", "[render][shader]") {
 	const auto plain = AssembleShader("plain", PLAIN, {});
 	CHECK(plain.Surface);
 	CHECK_FALSE(plain.Lit);
@@ -62,9 +62,8 @@ TEST_CASE("a surface compiles for both passes with and without a Light", "[rende
 	const auto lit = AssembleShader("lit", LIT, {});
 	CHECK(lit.Lit);
 	Compiles(lit);
-}
 
-TEST_CASE("every engine lobe is callable from a Light", "[render][shader]") {
+	// Every engine lobe is callable from a Light.
 	Compiles(AssembleShader(
 		"lobes",
 		"#include \"engine/brdf\"\n"
@@ -83,9 +82,99 @@ TEST_CASE("every engine lobe is callable from a Light", "[render][shader]") {
 		"}\n",
 		{}
 	));
+
+	// A texture array is a sampler2DArray the material slots admit.
+	const auto arrayed = AssembleShader(
+		"arrayed",
+		"#pragma texture details[3]\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	o.Albedo = texture(details, vec3(i.UV, float(detailsLayers() - 1))).rgb;\n}\n",
+		{}
+	);
+	Compiles(arrayed);
+
+	// A surface bakes into UV space through its own variant.
+	const auto baked = AssembleShader("baked", LIT, {});
+	REQUIRE_FALSE(baked.Bake.empty());
+	ShaderCompiler compiler;
+	const auto compiled = compiler.Compile(baked.Bake, ShaderStage::Fragment, "baked");
+	INFO(compiled.Error);
+	CHECK_FALSE(compiled.Failed);
+
+	// A material graph compiles in every permutation.
+	constexpr const char *dissolve = R"(parameter float amount = 0.3
+parameter vec3 edge = 1, 0.45, 0.1
+texture pattern
+keyword GLOW
+node n = noise uv 12
+node p = sample pattern meshuv
+node cut = step amount (mul n p.a)
+node rim = sub 1 (smoothstep amount (add amount 0.06) n)
+output Albedo = mix base.Albedo edge rim
+output@GLOW Emissive = mul edge (mul rim 4)
+discard cut
+)";
+	const auto graph = scene::CompileMaterialGraph(dissolve, "dissolve");
+	REQUIRE(graph.Error.empty());
+	for (const std::string &prefix : {std::string(), std::string("#define GLOW 1\n")})
+		Compiles(AssembleShader("dissolve", prefix + graph.Source, {}));
 }
 
-TEST_CASE("includes resolve world modules once and refuse cycles and strangers", "[render][shader]") {
+TEST_CASE("a content hook compiles into every particle, field and cloud program", "[render][shader]") {
+	const auto hooked = AssembleShader(
+		"tint",
+		"vec4 Content(ContentInput i) { return vec4(i.Colour.rgb * vec3(i.UV, 1.0), i.Colour.a); }\n",
+		{}
+	);
+	REQUIRE(hooked.Error.empty());
+	CHECK(hooked.Content);
+	CHECK_FALSE(hooked.Surface);
+	CHECK(hooked.Forward == hooked.ContentPrograms[0]);
+	ShaderCompiler compiler;
+	for (size_t index = 0; index < hooked.ContentPrograms.size(); ++index) {
+		INFO("program " << index);
+		const auto compiled = compiler.Compile(
+			hooked.ContentPrograms[index],
+			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
+			"tint"
+		);
+		INFO(compiled.Error);
+		CHECK_FALSE(compiled.Failed);
+	}
+	// The engine program owns every binding, so a hook declares none.
+	const auto valued = AssembleShader(
+		"valued",
+		"#pragma parameter float gain = 1\nvec4 Content(ContentInput i) { return i.Colour * gain; }\n",
+		{}
+	);
+	CHECK_FALSE(valued.Error.empty());
+}
+
+TEST_CASE("engine/wrinkle shades folds from a Tension channel anywhere it is named", "[render][shader]") {
+	Compiles(AssembleShader(
+		"folds",
+		"#include \"engine/wrinkle\"\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	DefaultSurface(i, o);\n"
+		"	vec4 t = i.Attributes[0];\n"
+		"	vec3 n = WrinkleNormal(i.MeshUV * 50.0, TensionAxis(t), TensionCompression(t), 1.2, 1.5, 0.0);\n"
+		"	float h = WrinkleHeight(i.MeshUV * 50.0, vec2(1, 0), t.x, WrinkleWavelength(1e-4, 1.0), 1.5, "
+		"0.0);\n"
+		"	o.Albedo = TensionDebugColour(t, 0.25) * (0.5 + 0.5 * n.z) + vec3(TensionStretch(t) + h);\n"
+		"}\n",
+		{}
+	));
+	// Named twice, it is pasted once.
+	Compiles(AssembleShader(
+		"twice",
+		"#include \"engine/wrinkle\"\n#include \"engine/wrinkle\"\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(WrinkleNoise(i.UV.x, 1.0)); "
+		"}\n",
+		{}
+	));
+}
+
+TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
 	const auto modules = From(
 		{{"a", "#include \"b\"\nfloat A() { return B(); }\n"},
 		 {"b", "float B() { return 0.5; }\n"},
@@ -107,9 +196,8 @@ TEST_CASE("includes resolve world modules once and refuse cycles and strangers",
 	CHECK_FALSE(
 		AssembleShader("s", "#version 450\n#include \"engine/brdf\"\nvoid main() {}\n", modules).Error.empty()
 	);
-}
 
-TEST_CASE("a whole program is untouched without includes and expands them with", "[render][shader]") {
+	// A whole program is untouched without includes and expands them with.
 	const std::string program =
 		"#version 450\nlayout(location = 0) out vec4 c;\nvoid main() { c = vec4(1); }\n";
 	const auto same = AssembleShader("p", program, {});
@@ -125,10 +213,8 @@ TEST_CASE("a whole program is untouched without includes and expands them with",
 	const auto compiled = compiler.Compile(expanded.Forward, ShaderStage::Fragment, "p");
 	INFO(compiled.Error);
 	CHECK_FALSE(compiled.Failed);
-}
 
-TEST_CASE("compile errors name the author's file and line", "[render][shader]") {
-	ShaderCompiler compiler;
+	// Compile errors name the author's file and line.
 	const auto own = AssembleShader(
 		"mine", "\n\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = nope; }\n", {}
 	);
@@ -237,7 +323,46 @@ TEST_CASE("a composed layer stack compiles over maps, a Surface and a Light", "[
 	}
 }
 
-TEST_CASE("a pass names the images it reads and nothing else may", "[render][shader]") {
+TEST_CASE("the stock Wet and RainDrops layers compile and bring the rain modules once", "[render][shader]") {
+	const std::string wet(*scene::StockShaderModule("Wet"));
+	const std::string drops(*scene::StockShaderModule("RainDrops"));
+	const auto modules = From({{"Wet", wet}, {"RainDrops", drops}});
+	// RainDrops alone has to bring engine/wet and, through it, engine/rain.
+	scene::LayerSource wetLayer, dropsLayer;
+	wetLayer.Module = "Wet";
+	wetLayer.Code = wet;
+	dropsLayer.Module = "RainDrops";
+	dropsLayer.Code = drops;
+	const std::vector<std::vector<scene::LayerSource>> stacks{{wetLayer, dropsLayer}, {dropsLayer}};
+	for (const auto &layers : stacks)
+		for (const std::string &base : {std::string(), std::string(LIT)}) {
+			const auto composed = scene::ComposeLayers(base, layers);
+			REQUIRE(composed.Error.empty());
+			const auto assembled = AssembleShader("rained", composed.Source, modules);
+			INFO(assembled.Error);
+			Compiles(assembled);
+			// engine/raindrops brings engine/wet, which brings engine/rain, once each.
+			const auto count = [&](std::string_view text) {
+				size_t found = 0;
+				for (size_t at = assembled.GBuffer.find(text); at != std::string::npos;
+					 at = assembled.GBuffer.find(text, at + 1))
+					++found;
+				return found;
+			};
+			CHECK(count("uniform sampler2D rainExposureImage") == 1);
+			CHECK(count("uniform sampler2DArray surfaceWetnessImage") == 1);
+		}
+	// A surface that never asks for them declares neither sampler.
+	const auto plain = AssembleShader("plain", PLAIN, {});
+	CHECK(plain.GBuffer.find("rainExposureImage") == std::string::npos);
+	// They need a surface, like every engine module.
+	CHECK_FALSE(AssembleShader("whole", "#include \"engine/wet\"\nvoid main() {}\n", {}).Error.empty());
+	CHECK(EngineModuleNeeds("engine/raindrops") == std::optional<std::string_view>("engine/wet"));
+	CHECK(AlwaysPresentEngineModule("engine/brdf"));
+	CHECK_FALSE(AlwaysPresentEngineModule("engine/rain"));
+}
+
+TEST_CASE("a pass names the images it reads and compiles for its stage", "[render][shader]") {
 	const auto pass = AssembleShader(
 		"reader",
 		"#pragma image blur\n#pragma image mask\n"
@@ -263,22 +388,19 @@ TEST_CASE("a pass names the images it reads and nothing else may", "[render][sha
 					{}
 	)
 					.Error.empty());
-}
 
-TEST_CASE("a compute pass compiles for the compute stage", "[render][shader]") {
-	const auto pass = AssembleShader(
+	const auto scatter = AssembleShader(
 		"scatter",
 		"#pragma image source\n"
 		"void Compute(PassInput i, ivec2 pixel) { Store(pixel.yx, source(i.UV) + Colour(i.UV)); }\n",
 		{}
 	);
-	REQUIRE(pass.Error.empty());
-	CHECK(pass.Pass);
-	CHECK(pass.Compute);
-	ShaderCompiler compiler;
-	const auto compiled = compiler.Compile(pass.Forward, ShaderStage::Compute, "scatter");
-	INFO(compiled.Error);
-	CHECK_FALSE(compiled.Failed);
+	REQUIRE(scatter.Error.empty());
+	CHECK(scatter.Pass);
+	CHECK(scatter.Compute);
+	const auto computed = compiler.Compile(scatter.Forward, ShaderStage::Compute, "scatter");
+	INFO(computed.Error);
+	CHECK_FALSE(computed.Failed);
 }
 
 TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shader]") {
@@ -316,43 +438,4 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	CHECK(AssembleShader("plain", "void Surface(SurfaceInput i, inout SurfaceOutput o) {}", {})
 			  .Vertex[0]
 			  .empty());
-}
-
-TEST_CASE("a texture array is a sampler2DArray the material slots admit", "[render][shader]") {
-	const auto assembled = AssembleShader(
-		"arrayed",
-		"#pragma texture details[3]\n"
-		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
-		"	o.Albedo = texture(details, vec3(i.UV, float(detailsLayers() - 1))).rgb;\n}\n",
-		{}
-	);
-	Compiles(assembled);
-}
-
-TEST_CASE("a surface bakes into UV space through its own variant", "[render][shader]") {
-	const auto assembled = AssembleShader("baked", LIT, {});
-	REQUIRE_FALSE(assembled.Bake.empty());
-	ShaderCompiler compiler;
-	const auto compiled = compiler.Compile(assembled.Bake, ShaderStage::Fragment, "baked");
-	INFO(compiled.Error);
-	CHECK_FALSE(compiled.Failed);
-}
-
-TEST_CASE("a material graph compiles in every permutation", "[render][shader]") {
-	constexpr const char *dissolve = R"(parameter float amount = 0.3
-parameter vec3 edge = 1, 0.45, 0.1
-texture pattern
-keyword GLOW
-node n = noise uv 12
-node p = sample pattern meshuv
-node cut = step amount (mul n p.a)
-node rim = sub 1 (smoothstep amount (add amount 0.06) n)
-output Albedo = mix base.Albedo edge rim
-output@GLOW Emissive = mul edge (mul rim 4)
-discard cut
-)";
-	const auto graph = scene::CompileMaterialGraph(dissolve, "dissolve");
-	REQUIRE(graph.Error.empty());
-	for (const std::string &prefix : {std::string(), std::string("#define GLOW 1\n")})
-		Compiles(AssembleShader("dissolve", prefix + graph.Source, {}));
 }

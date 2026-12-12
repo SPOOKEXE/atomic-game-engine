@@ -4,7 +4,6 @@
 
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
-#include <engine/render/portal/PortalCaptureTreeComposition.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
@@ -17,7 +16,7 @@
 namespace engine::render {
 #if ENGINE_ASSERTS_ENABLED
 	namespace test_support {
-		enum class PortalTerminalKind { ReleaseImage, CancelComposition, CancelPreparation };
+		enum class PortalTerminalKind { ReleaseImage };
 		struct PortalTerminalCall {
 			const Renderer *Owner = nullptr;
 			PortalTerminalKind Kind = PortalTerminalKind::ReleaseImage;
@@ -182,59 +181,6 @@ namespace engine::render {
 		}
 		const ImportedPortalCaptureTree *FindCaptureTree(uint64_t token) const {
 			return render::FindPortalCaptureTree(Render, token);
-		}
-		uint64_t ComposeBodyImage(const PortalImageCapture &capture, const View &body) {
-			return render::ComposePortalBodyImage(Render, capture, body);
-		}
-		PortalTreeCompositionStatus BeginComposition(uint64_t tree, const View &body, uint64_t &job) {
-			return render::BeginPortalCaptureTreeComposition(Render, tree, body, job);
-		}
-		PortalTreeCompositionStatus BeginPreparation(uint64_t tree, const View &body, uint64_t &preparation) {
-			return render::BeginPortalCaptureTreePreparation(Render, tree, body, preparation);
-		}
-		PortalTreeCompositionStatus
-		BeginPreparedComposition(uint64_t preparation, const View &body, uint64_t &job) {
-			return render::BeginPreparedPortalCaptureTreeComposition(Render, preparation, body, job);
-		}
-		PortalTreeCompositionStatus
-		BeginShadowAssembly(uint64_t job, const PortalShadowSnapshot &manifest, bool preparation) {
-			return preparation
-					   ? render::BeginPortalCaptureTreePreparationShadowAssembly(Render, job, manifest)
-					   : render::BeginPortalCaptureTreeShadowAssembly(Render, job, manifest);
-		}
-		PortalTreeCompositionStatus
-		UploadShadowTile(uint64_t job, uint32_t node, std::span<const std::byte> packet, bool preparation) {
-			return preparation ? render::AcceptPortalPreparedShadowTile(Render, job, node, packet)
-							   : render::AcceptPortalCaptureTreeShadowTile(Render, job, node, packet);
-		}
-		PortalTreeCompositionStatus CommitShadowAssembly(uint64_t job, uint32_t node, bool preparation) {
-			return preparation ? render::CommitPortalPreparedShadowAssembly(Render, job, node)
-							   : render::CommitPortalCaptureTreeShadowAssembly(Render, job, node);
-		}
-		PortalTreeCompositionProgress Poll(uint64_t job, bool preparation) {
-			return preparation ? render::PollPortalCaptureTreePreparation(Render, job)
-							   : render::PollPortalCaptureTreeComposition(Render, job);
-		}
-		void CancelComposition(uint64_t job) {
-#if ENGINE_ASSERTS_ENABLED
-			const auto observer = test_support::PortalTerminalObserverForTests;
-			if (observer.Record)
-				observer.Record(
-					observer.Context, {&Render, test_support::PortalTerminalKind::CancelComposition, job}
-				);
-#endif
-			render::CancelPortalCaptureTreeComposition(Render, job);
-		}
-		void CancelPreparation(uint64_t preparation) {
-#if ENGINE_ASSERTS_ENABLED
-			const auto observer = test_support::PortalTerminalObserverForTests;
-			if (observer.Record)
-				observer.Record(
-					observer.Context,
-					{&Render, test_support::PortalTerminalKind::CancelPreparation, preparation}
-				);
-#endif
-			render::CancelPortalCaptureTreePreparation(Render, preparation);
 		}
 		void ReleaseImage(uint64_t image) {
 #if ENGINE_ASSERTS_ENABLED

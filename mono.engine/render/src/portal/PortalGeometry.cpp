@@ -2,6 +2,7 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
+#include <engine/scene/Enums.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -32,24 +33,19 @@ namespace engine::render {
 			float EmissiveStrength = 0;
 			float Transparency = 0;
 			float AlphaCutoff = .5f;
-			std::array<float, 4> SeamPlane{};
-			std::array<float, 3> SeamFirst{};
-			std::array<float, 3> SeamSecond{};
-			std::array<float, 3> SeamCentre{};
-			uint8_t SeamMask = 0;
-			std::array<float, 3> SeamLight{};
 			uint64_t BodyKeyHigh = 0;
 			uint64_t BodyKeyLow = 0;
 			uint64_t BodyGeneration = 0;
 			std::string_view Alpha = "opaque";
 			std::string_view Resample = "default";
 			bool CastShadow = true;
+			uint8_t Effect = 0;
 			std::array<BorrowedGeometryEffect, MAX_PORTAL_GEOMETRY_EFFECTS> Effects{};
 			uint8_t EffectCount = 0;
 			uint32_t FirstJoint = 0;
 			uint32_t JointCount = 0;
 		};
-		constexpr uint32_t GEOMETRY_MAGIC = 0x35454750;
+		constexpr uint32_t GEOMETRY_MAGIC = 0x37454750;
 		bool Text(std::string_view text, bool empty = true) {
 			return (empty || !text.empty()) && text.size() <= 256 &&
 				   text.find('\0') == std::string_view::npos;
@@ -79,23 +75,17 @@ namespace engine::render {
 				!GeometryFinite(row.EmissiveTint) || !std::isfinite(row.EmissiveStrength) ||
 				row.EmissiveStrength < 0 || !std::isfinite(row.Transparency) || row.Transparency < 0 ||
 				row.Transparency > 1 || !std::isfinite(row.AlphaCutoff) || row.AlphaCutoff < 0 ||
-				row.AlphaCutoff > 1 || !GeometryFinite(row.SeamPlane) || !GeometryFinite(row.SeamFirst) ||
-				!GeometryFinite(row.SeamSecond) || !GeometryFinite(row.SeamCentre) || row.SeamMask > 2 ||
-				!GeometryFinite(row.SeamLight) ||
+				row.AlphaCutoff > 1 ||
 				(row.Alpha != "opaque" && row.Alpha != "overlay" && row.Alpha != "transparency" &&
 				 row.Alpha != "tint-mask") ||
 				(row.Resample != "default" && row.Resample != "pixelated") ||
-				row.EffectCount > MAX_PORTAL_GEOMETRY_EFFECTS || row.FirstJoint > joints ||
-				row.JointCount > joints - row.FirstJoint || (row.JointCount == 0 && row.FirstJoint != 0)) {
+				row.Effect >= scene::SURFACE_EFFECT_COUNT || row.EffectCount > MAX_PORTAL_GEOMETRY_EFFECTS ||
+				row.FirstJoint > joints || row.JointCount > joints - row.FirstJoint ||
+				(row.JointCount == 0 && row.FirstJoint != 0)) {
 				return false;
 			}
 			for (size_t index = 0; index < row.EffectCount; ++index) {
 				if (!Text(row.Effects[index].Node) || row.Effects[index].Stage > 1) return false;
-			}
-			const auto normal = std::span(row.SeamPlane).template first<3>();
-			if (!GeometryUnit(normal) &&
-				(normal[0] != 0 || normal[1] != 0 || normal[2] != 0 || row.SeamPlane[3] != 0)) {
-				return false;
 			}
 			for (const auto &asset : row.Assets) {
 				if (!Text(asset)) {
@@ -171,18 +161,13 @@ namespace engine::render {
 			writer.WriteFloat(row.EmissiveStrength);
 			writer.WriteFloat(row.Transparency);
 			writer.WriteFloat(row.AlphaCutoff);
-			GeometryFloats(writer, row.SeamPlane);
-			GeometryFloats(writer, row.SeamFirst);
-			GeometryFloats(writer, row.SeamSecond);
-			GeometryFloats(writer, row.SeamCentre);
-			writer.WriteUInt8(row.SeamMask);
-			GeometryFloats(writer, row.SeamLight);
 			writer.WriteUInt64(row.BodyKeyHigh);
 			writer.WriteUInt64(row.BodyKeyLow);
 			writer.WriteUInt64(row.BodyGeneration);
 			writer.WriteString(row.Alpha);
 			writer.WriteString(row.Resample);
 			writer.WriteUInt8(row.CastShadow ? 1 : 0);
+			writer.WriteUInt8(row.Effect);
 			writer.WriteUInt8(row.EffectCount);
 			for (size_t index = 0; index < row.EffectCount; ++index) {
 				const auto &effect = row.Effects[index];
@@ -261,12 +246,6 @@ namespace engine::render {
 				row.EmissiveStrength = reader.ReadFloat();
 				row.Transparency = reader.ReadFloat();
 				row.AlphaCutoff = reader.ReadFloat();
-				GeometryFloats(reader, row.SeamPlane);
-				GeometryFloats(reader, row.SeamFirst);
-				GeometryFloats(reader, row.SeamSecond);
-				GeometryFloats(reader, row.SeamCentre);
-				row.SeamMask = reader.ReadUInt8();
-				GeometryFloats(reader, row.SeamLight);
 				row.BodyKeyHigh = reader.ReadUInt64();
 				row.BodyKeyLow = reader.ReadUInt64();
 				row.BodyGeneration = reader.ReadUInt64();
@@ -278,6 +257,7 @@ namespace engine::render {
 					return false;
 				}
 				row.CastShadow = shadow != 0;
+				row.Effect = reader.ReadUInt8();
 				row.EffectCount = reader.ReadUInt8();
 				if (row.EffectCount > MAX_PORTAL_GEOMETRY_EFFECTS) return false;
 				for (size_t effectIndex = 0; effectIndex < row.EffectCount; ++effectIndex) {

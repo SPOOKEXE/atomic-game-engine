@@ -60,16 +60,6 @@ namespace engine::render {
 		float Transparency = 0;
 		// Alpha-test threshold used by cutout materials.
 		float AlphaCutoff = .5f;
-		// Keep dot(XYZ, position) >= W; zero XYZ disables the cut.
-		std::array<float, 4> SeamPlane{};
-		// Finite aperture axes from SeamCentre. SeamMask describes which side of
-		// the finite transfer volume this row owns.
-		std::array<float, 3> SeamFirst{};
-		std::array<float, 3> SeamSecond{}; // Second aperture axis.
-		std::array<float, 3> SeamCentre{}; // Aperture centre.
-		uint8_t SeamMask = 0;			   // Owned aperture sides.
-		// Directional seam-light contribution in destination-frame coordinates.
-		std::array<float, 3> SeamLight{};
 		// Stable logical body identity. Zero identifies a drawable with no body
 		// association, such as an ordinary anchored part.
 		uint64_t BodyKeyHigh = 0;
@@ -81,6 +71,8 @@ namespace engine::render {
 		std::string Resample = "default";
 		// Whether this row contributes to portal shadow maps.
 		bool CastShadow = true;
+		// The source's `scene::SurfaceEffect` grade, as its ordinal.
+		uint8_t Effect = 0;
 		// Graph work attached to this visual. Names travel as content identities;
 		// the destination resolves them against its own graph library.
 		std::array<PortalGeometryEffect, MAX_PORTAL_GEOMETRY_EFFECTS> Effects{};

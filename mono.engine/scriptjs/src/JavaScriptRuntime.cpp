@@ -5,12 +5,17 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
 #include <engine/script/RequirePath.hpp>
+#include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
 #include <cstdint>
@@ -107,10 +112,18 @@ namespace engine::script {
 			return names;
 		}
 
+		std::string ThrownText(JSContext *context, JSValueConst thrown);
+
 		// The exception, with its stack when it has one.
 		std::string ExceptionText(JSContext *context) {
 			JSValue thrown = JS_GetException(context);
+			std::string message = ThrownText(context, thrown);
+			JS_FreeValue(context, thrown);
+			return message;
+		}
 
+		// A thrown value as text, with its stack when it has one.
+		std::string ThrownText(JSContext *context, JSValueConst thrown) {
 			std::string message;
 			if (const char *text = JS_ToCString(context, thrown); text != nullptr) {
 				message = text;
@@ -127,7 +140,6 @@ namespace engine::script {
 			}
 
 			JS_FreeValue(context, stack);
-			JS_FreeValue(context, thrown);
 			if (message.empty()) {
 				return "the script failed";
 			}
@@ -296,6 +308,26 @@ namespace engine::script {
 		JS_AddIntrinsicMapSet(Context);
 		JS_AddIntrinsicTypedArrays(Context);
 		JS_AddIntrinsicPromise(Context);
+		// A rejection nothing handles is reported after the jobs drain; see
+		// `ReportRejections`.
+		JS_SetHostPromiseRejectionTracker(
+			Vm,
+			[](JSContext *context, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
+				auto &pending = static_cast<JavaScriptRuntime *>(opaque)->Rejections;
+				if (handled) {
+					for (auto entry = pending.begin(); entry != pending.end(); ++entry) {
+						if (JS_VALUE_GET_PTR(entry->first) != JS_VALUE_GET_PTR(promise)) continue;
+						JS_FreeValue(context, entry->first);
+						JS_FreeValue(context, entry->second);
+						pending.erase(entry);
+						break;
+					}
+					return;
+				}
+				pending.emplace_back(JS_DupValue(context, promise), JS_DupValue(context, reason));
+			},
+			this
+		);
 
 		// **`BigInt` is absent because it does not free cleanly on a raw
 		// context**, not because it was unwanted. `JS_AddIntrinsicBigInt` over
@@ -503,6 +535,11 @@ namespace engine::script {
 		Store.ClearDescendantRemoving();
 
 		if (Context != nullptr) {
+			for (auto &[promise, reason] : Rejections) {
+				JS_FreeValue(Context, promise);
+				JS_FreeValue(Context, reason);
+			}
+			Rejections.clear();
 			// Node graph objects hold retained values in this context.
 			JsOf(Context).NodeGraphs.reset();
 			CloseJsBindings(Context);
@@ -560,13 +597,46 @@ namespace engine::script {
 			JSContext *pending = nullptr;
 			const int status = JS_ExecutePendingJob(JS_GetRuntime(Context), &pending);
 			if (status == 0) {
+				ReportRejections();
 				return true;
 			}
 			if (status < 0) {
 				Error = ExceptionText(pending != nullptr ? pending : Context);
+				ReportRejections();
 				return false;
 			}
 		}
+	}
+
+	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix) {
+		JsContext &bound = JsOf(context);
+		const std::string failure = ThrownText(context, thrown);
+		// The script is the one whose source the first stack frame names.
+		std::string name = "?";
+		if (const size_t open = failure.find('('); open != std::string::npos && bound.World != nullptr) {
+			const size_t colon = failure.find(':', open);
+			if (colon != std::string::npos) {
+				const core::Name file(failure.substr(open + 1, colon - open - 1));
+				ecs::Store &store = *bound.World;
+				store.Each<const ecs::InstanceClass>([&](ecs::Entity instance, const ecs::InstanceClass &) {
+					if (name == "?" && IsSourceContainer(store, instance) &&
+						ActiveSourceOf(store, instance) == file)
+						name = std::string(store.InstanceNameOf(instance).Text());
+				});
+			}
+		}
+		ENGINE_ERROR("script '{}': {}{}", name, prefix, failure);
+		bound.LoggedFailures.insert(failure);
+		return failure;
+	}
+
+	void JavaScriptRuntime::ReportRejections() {
+		for (auto &[promise, reason] : Rejections) {
+			(void)ReportJsFailure(Context, reason, "unhandled rejection: ");
+			JS_FreeValue(Context, promise);
+			JS_FreeValue(Context, reason);
+		}
+		Rejections.clear();
 	}
 
 	uint64_t JavaScriptRuntime::StepsTaken() const {
@@ -767,6 +837,27 @@ namespace engine::script {
 		return RunSource(program, named.empty() ? std::string(path.Text()) : named, execution, instance);
 	}
 
+	void JavaScriptRuntime::StopScript(ecs::Entity instance) {
+		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
+	}
+
+	bool JavaScriptRuntime::RenderStepped(float delta) {
+		EntryGuard guard(*this);
+		if (!guard) {
+			return false;
+		}
+		// Its own budget: a frame's handlers are not the tick's.
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
+			budget->Base = budget->Taken;
+		}
+		Error = PumpJsRenderStepped(Context, delta);
+		// A handler may have queued promise reactions; settled now, not a frame late.
+		if (!DrainJobs()) {
+			return false;
+		}
+		return Error.empty();
+	}
+
 	bool JavaScriptRuntime::Heartbeat(float delta) {
 		EntryGuard guard(*this);
 		if (!guard) {
@@ -795,6 +886,8 @@ namespace engine::script {
 		// every save.
 		MirrorSourcePrograms(Store, Mirrored);
 		ReapJsScripts(Context);
+		JsOf(Context).LoggedFailures.clear();
+		ErrorLogged = false;
 
 		Error = PumpJsComputeJobs(Context);
 		const std::string editableMeshError = PumpJsEditableMeshJobs(Context);
@@ -864,6 +957,37 @@ namespace engine::script {
 			JS_FreeValue(Context, payload);
 		}
 
+		// Contactors that began pressing a SkinContact, beside the particle collisions.
+		for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
+			JSValue contactor = MakeJsInstance(Context, touch.Contactor);
+			note(FireJsSignal(Context, SignalKind::SkinContactTouched, touch.Contact, 1, &contactor));
+			JS_FreeValue(Context, contactor);
+		}
+
+		// Accepted affordance interactions, beside the particle collisions.
+		for (const scene::AffordanceInteraction &interaction :
+			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
+			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
+			if (Store.Alive(interaction.Character))
+				JS_SetPropertyStr(
+					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
+				);
+			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Chat entries, beside the interactions, as the Luau side delivers them.
+		const ecs::Entity chat = scene::ChatServiceOf(Store);
+		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
+			if (chat == ecs::NULL_ENTITY) continue;
+			JSValue payload = FromScriptValue(Context, TextChatMessagePayload(message));
+			const SignalKind kind = message.Status == TextChatStatus::Sending
+										? SignalKind::TextChatSendingMessage
+										: SignalKind::TextChatMessageReceived;
+			note(FireJsSignal(Context, kind, chat, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
 		// **The world's own timed work first, exactly where the Luau side puts
 		// it** - see `LuauRuntime::Heartbeat`, which carries the whole argument:
 		// a tween and a deadline are not resumes, and everything the rest of the
@@ -915,6 +1039,50 @@ namespace engine::script {
 		// tree signals have already agreed the model is there.
 		note(PumpJsCharacters(Context));
 
+		// The track clock's reports, where the Luau side delivers them.
+		note(PumpJsAnimationEvents(Context, AnimationEventCursor));
+
+		// The character step's state changes, where the Luau side delivers them.
+		note(PumpJsCharacterStates(Context, CharacterStateCursor));
+
+		// `CollectionService`'s tag edges, where the Luau side delivers them.
+		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
+			const std::string_view tag = change.Tag.Text();
+			switch (change.Kind) {
+			case scene::TagChangeKind::InstanceAdded:
+			case scene::TagChangeKind::InstanceRemoved: {
+				if (!Store.Alive(change.Instance)) break;
+				JSValue argument = MakeJsInstance(Context, change.Instance);
+				note(FireJsSignal(
+					Context,
+					change.Kind == scene::TagChangeKind::InstanceAdded
+						? SignalKind::CollectionInstanceAdded
+						: SignalKind::CollectionInstanceRemoved,
+					ecs::NULL_ENTITY,
+					1,
+					&argument,
+					change.Tag
+				));
+				JS_FreeValue(Context, argument);
+				break;
+			}
+			case scene::TagChangeKind::TagRegistered:
+			case scene::TagChangeKind::TagReleased: {
+				JSValue argument = JS_NewStringLen(Context, tag.data(), tag.size());
+				note(FireJsSignal(
+					Context,
+					change.Kind == scene::TagChangeKind::TagRegistered ? SignalKind::CollectionTagAdded
+																	   : SignalKind::CollectionTagRemoved,
+					ecs::NULL_ENTITY,
+					1,
+					&argument
+				));
+				JS_FreeValue(Context, argument);
+				break;
+			}
+			}
+		}
+
 		// Last within step 2 and before the tasks, exactly as the Luau side
 		// orders it - see `LuauRuntime::Heartbeat`, which also gives the reason
 		// the queue is moved out before the walk rather than drained in place.
@@ -933,6 +1101,7 @@ namespace engine::script {
 		if (!DrainJobs()) {
 			return false;
 		}
+		ErrorLogged = !Error.empty() && JsOf(Context).LoggedFailures.contains(Error);
 		return Error.empty();
 	}
 

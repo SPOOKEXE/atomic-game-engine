@@ -74,6 +74,11 @@ namespace engine::render {
 		// make the same availability decision.
 		bool Shadows = false;
 
+		// Where the light's shadow map starts, in metres. A light inside its own
+		// part (a `LightEmitter` glow) starts past that part so it does not
+		// shadow itself.
+		float ShadowNear = 0.05f;
+
 		// Interned runtime identity of the authored DataFactoryId, when present.
 		core::Name DataFactoryId = {};
 	};

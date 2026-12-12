@@ -2,6 +2,8 @@
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -10,6 +12,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
@@ -51,8 +54,6 @@ namespace engine::physics {
 				return "solver";
 			case PhysicsWorkStage::Welds:
 				return "welds";
-			case PhysicsWorkStage::CopiedContacts:
-				return "copied contacts";
 			}
 			return "unknown";
 		}
@@ -130,7 +131,7 @@ namespace engine::physics {
 				budget.Blocked = blocked != 0;
 				budget.InProgress = inProgress != 0;
 				const auto stage = reader.ReadUInt8();
-				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::CopiedContacts) ||
+				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds) ||
 					(!budget.Blocked && stage != 0)) {
 					reader.Fail();
 					return;
@@ -174,7 +175,13 @@ namespace engine::physics {
 		return budget != nullptr && budget->InProgress;
 	}
 	[[noreturn]] void FailPhysicsWork(ecs::Store &store, PhysicsWorkStage stage, std::string_view limit) {
-		auto *budget = PreparedWorkBudgetMutable(store);
+		PhysicsScope scope;
+		scope.Budget = PreparedWorkBudgetMutable(store);
+		FailPhysicsWork(scope, stage, limit);
+	}
+	[[noreturn]] void
+	FailPhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, std::string_view limit) {
+		PhysicsWorkBudget *budget = scope.Budget;
 		if (budget != nullptr) {
 			if (!budget->Blocked) budget->ExhaustedStage = stage;
 			budget->Blocked = true;
@@ -202,12 +209,17 @@ namespace engine::physics {
 	}
 
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units) {
-		auto *budget = PreparedWorkBudgetMutable(store);
+		PhysicsScope scope;
+		scope.Budget = PreparedWorkBudgetMutable(store);
+		ChargePhysicsWork(scope, stage, units);
+	}
+	void ChargePhysicsWork(const PhysicsScope &scope, PhysicsWorkStage stage, uint64_t units) {
+		PhysicsWorkBudget *budget = scope.Budget;
 		if (budget == nullptr) return;
-		if (budget->Blocked) FailPhysicsWork(store, budget->ExhaustedStage);
+		if (budget->Blocked) FailPhysicsWork(scope, budget->ExhaustedStage);
 		if (!budget->InProgress) return;
 		if (budget->Used > budget->Limits.WorkPerTick || units > budget->Limits.WorkPerTick - budget->Used)
-			FailPhysicsWork(store, stage);
+			FailPhysicsWork(scope, stage);
 		budget->Used += units;
 	}
 	void AdmitPhysicsCount(
@@ -222,6 +234,15 @@ namespace engine::physics {
 		ChargePhysicsWork(store, stage, count);
 	}
 	namespace {
+		struct RegionHash {
+			size_t operator()(const std::array<int64_t, 3> &region) const {
+				uint64_t hash = static_cast<uint64_t>(region[0]) * 0x9E3779B97F4A7C15ull;
+				hash ^= static_cast<uint64_t>(region[1]) * 0xC2B2AE3D27D4EB4Full + (hash << 6) + (hash >> 2);
+				hash ^= static_cast<uint64_t>(region[2]) * 0x165667B19E3779F9ull + (hash << 6) + (hash >> 2);
+				return static_cast<size_t>(hash);
+			}
+		};
+
 		// Chooses this tick's active moving bodies and returns how many. Each
 		// region keeps at most its quota (the smaller of `MovingBodies` and
 		// `RegionQuota`), a run in id order starting at `WindowTurn * quota`
@@ -229,6 +250,7 @@ namespace engine::physics {
 		uint64_t AdmitMovingWindow(ecs::Store &store, PhysicsWorkBudget &budget) {
 			budget.Windowed = false;
 			budget.Active.clear();
+			budget.ActiveBits.clear();
 			if (budget.RegionQuota == 0) budget.RegionQuota = INITIAL_REGION_QUOTA;
 			const uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
 			if (perRegion == 0)
@@ -236,57 +258,175 @@ namespace engine::physics {
 
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
-			store.Each<const scene::Humanoid>([&](ecs::Entity row, const scene::Humanoid &humanoid) {
-				const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
-				if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
-			});
+			store.Query<const scene::Humanoid>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Each([&](ecs::Entity row, const scene::Humanoid &humanoid) {
+					const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
+					if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
+				});
 			std::sort(pinned.begin(), pinned.end());
 
-			struct Placed {
-				std::array<int64_t, 3> Region;
-				uint64_t Id;
-				bool operator<(const Placed &other) const {
-					return Region != other.Region ? Region < other.Region : Id < other.Id;
-				}
-			};
-			static thread_local std::vector<Placed> placed;
-			placed.clear();
+			// Bodies are bucketed by region through a small table rather than
+			// sorted as a whole: a region within its quota keeps every body, so
+			// only the ids of an over-quota region need sorting for its window.
+			// Region order does not matter, `Active` is sorted afterwards.
+			static thread_local std::vector<std::array<int64_t, 3>> regions;
+			static thread_local std::vector<uint32_t> regionOf;
+			static thread_local std::vector<uint64_t> ids;
+			static thread_local std::vector<size_t> starts;
+			static thread_local std::vector<uint64_t> grouped;
+			regions.clear();
+			regionOf.clear();
+			ids.clear();
+			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
-			store.Each<const scene::Motion, const scene::Transform>(
-				[&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
+			// Bodies in storage are never integrated, so they take no quota.
+			store.Query<const scene::Motion, const scene::Transform>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
 					const core::Vector3 &at = transform.Frame.Position;
 					const auto cell = [edge](float value) {
 						return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
 					};
-					placed.push_back({{cell(at.X), cell(at.Y), cell(at.Z)}, entity.Id});
-				}
-			);
-			std::sort(placed.begin(), placed.end());
+					const std::array<int64_t, 3> region{cell(at.X), cell(at.Y), cell(at.Z)};
+					// Neighbouring rows are usually in the same region.
+					if (regionOf.empty() || regions[regionOf.back()] != region) {
+						const auto [found, added] =
+							lookup.try_emplace(region, static_cast<uint32_t>(regions.size()));
+						if (added) regions.push_back(region);
+						regionOf.push_back(found->second);
+					} else {
+						regionOf.push_back(regionOf.back());
+					}
+					ids.push_back(entity.Id);
+				});
+			starts.assign(regions.size() + 1, 0);
+			for (const uint32_t region : regionOf)
+				starts[region + 1]++;
+			for (size_t region = 0; region < regions.size(); region++)
+				starts[region + 1] += starts[region];
+			grouped.resize(ids.size());
+			{
+				std::vector<size_t> cursor(starts.begin(), starts.end() - 1);
+				for (size_t at = 0; at < ids.size(); at++)
+					grouped[cursor[regionOf[at]]++] = ids[at];
+			}
 
-			for (size_t begin = 0; begin < placed.size();) {
-				size_t end = begin + 1;
-				while (end < placed.size() && placed[end].Region == placed[begin].Region)
-					end++;
-				const size_t count = end - begin;
+			for (size_t region = 0; region < regions.size(); region++) {
+				const auto begin = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region]);
+				const auto end = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region + 1]);
+				const size_t count = static_cast<size_t>(end - begin);
 				if (count <= perRegion) {
-					for (size_t at = begin; at < end; at++)
-						budget.Active.push_back(placed[at].Id);
+					budget.Active.insert(budget.Active.end(), begin, end);
 				} else {
 					budget.Windowed = true;
+					// The window is the ids ranked `offset` onwards in id order,
+					// wrapping. `Active` is sorted below, so only which ids those
+					// are matters: two selections find them without sorting the
+					// region.
 					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
-					for (size_t step = 0; step < perRegion; step++)
-						budget.Active.push_back(placed[begin + (offset + step) % count].Id);
+					const size_t last = offset + static_cast<size_t>(perRegion);
+					const auto at = [begin](size_t rank) {
+						return begin + static_cast<std::ptrdiff_t>(rank);
+					};
+					if (last <= count) {
+						std::nth_element(begin, at(offset), end);
+						std::nth_element(at(offset), at(last), end);
+						budget.Active.insert(budget.Active.end(), at(offset), at(last));
+					} else {
+						const size_t wrapped = last - count;
+						std::nth_element(begin, at(wrapped), end);
+						std::nth_element(at(wrapped), at(offset), end);
+						budget.Active.insert(budget.Active.end(), begin, at(wrapped));
+						budget.Active.insert(budget.Active.end(), at(offset), end);
+					}
 				}
-				begin = end;
 			}
 			if (!budget.Windowed) {
 				budget.Active.clear();
-				return placed.size();
+				return ids.size();
 			}
 			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
 			std::sort(budget.Active.begin(), budget.Active.end());
 			budget.Active.erase(std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end());
+			// Bits for the parked test, unless the ids spread past a few
+			// words per active body.
+			if (!budget.Active.empty()) {
+				const uint64_t span = budget.Active.back() - budget.Active.front();
+				const uint64_t words = span / 64 + 1;
+				if (words <= budget.Active.size() * 8 + 1024) {
+					budget.ActiveLow = budget.Active.front();
+					budget.ActiveBits.assign(static_cast<size_t>(words), 0);
+					for (const uint64_t id : budget.Active) {
+						const uint64_t offset = id - budget.ActiveLow;
+						budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
+					}
+				}
+			}
 			return budget.Active.size();
+		}
+	}
+
+	namespace {
+		// Counts joint rows and records which are solved this tick in
+		// `scene::JointAdmission`. Over `limit`, the `limit` lowest entity ids
+		// are admitted and the rest sit out as if disabled; nothing latches,
+		// so the next tick under the cap admits every row again. Logs once
+		// each time the number left out changes.
+		void AdmitJoints(ecs::Store &store, uint64_t limit) {
+			// Joints in storage are never solved, so they never take a place
+			// under the cap from a joint in Workspace.
+			const uint64_t count = store.Query<const scene::JointInstance>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count() +
+								   store.Query<const scene::WeldConstraint>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count() +
+								   store.Query<const scene::Constraint>()
+									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+									   .Count();
+			ChargePhysicsWork(store, PhysicsWorkStage::Admission, count);
+			scene::JointAdmission admission{count, 0, std::numeric_limits<uint64_t>::max()};
+			if (count > limit) {
+				static thread_local std::vector<uint64_t> ids;
+				ids.clear();
+				ids.reserve(count);
+				store.Query<const scene::JointInstance>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); });
+				store.Query<const scene::WeldConstraint>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); });
+				store.Query<const scene::Constraint>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+					.Each([&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); });
+				// A row may carry two joint components; it is one joint.
+				std::sort(ids.begin(), ids.end());
+				ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+				ChargePhysicsWork(store, PhysicsWorkStage::Admission, ids.size());
+				admission.Joints = ids.size();
+				if (ids.size() > limit) {
+					admission.Inactive = ids.size() - limit;
+					admission.LastAdmitted = limit == 0 ? 0 : ids[limit - 1];
+				}
+			}
+			auto *current = store.ResourceMutable<scene::JointAdmission>();
+			const uint64_t before = current == nullptr ? 0 : current->Inactive;
+			if (current == nullptr && admission.Inactive == 0) return;
+			if (admission.Inactive != before) {
+				if (admission.Inactive > 0)
+					ENGINE_WARN(
+						"joint cap: {} of {} joints inactive past the limit of {}; the lowest entity ids are "
+						"solved",
+						admission.Inactive,
+						admission.Joints,
+						limit
+					);
+				else
+					ENGINE_INFO("joint cap: all {} joints active again", admission.Joints);
+			}
+			core::Metrics::SetGauge("physics.joints.inactive", static_cast<double>(admission.Inactive));
+			store.SetResource(admission);
 		}
 	}
 
@@ -309,18 +449,13 @@ namespace engine::physics {
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
-			store.Query<const scene::Collider>().Count(),
+			store.Query<const scene::Collider>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Count(),
 			limits.Colliders,
 			"colliders"
 		);
-		AdmitPhysicsCount(
-			store,
-			PhysicsWorkStage::Admission,
-			store.Query<const scene::JointInstance>().Count() +
-				store.Query<const scene::WeldConstraint>().Count(),
-			limits.Joints,
-			"joints"
-		);
+		AdmitJoints(store, limits.Joints);
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
@@ -362,12 +497,19 @@ namespace engine::physics {
 		// a mesh that is only drawn, and the normals, UVs, colours and alphas
 		// of any mesh, are never collided, so they are not physics work.
 		std::unordered_set<core::Name> collided;
-		store.Each<const scene::Collider>([&](ecs::Entity, const scene::Collider &collider) {
-			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 1);
-			if (collider.Geometry.IsValid() &&
-				(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
-				collided.insert(collider.Geometry);
-		});
+		// One unit per collider, charged once for the walk.
+		uint64_t colliders = 0;
+		// Only colliders in Workspace. A mesh in storage that a Workspace part
+		// names is still admitted below through the name it collides under.
+		store.Query<const scene::Collider>().Without<scene::OutsideWorld, scene::PhysicsRootMember>().Each(
+			[&](ecs::Entity, const scene::Collider &collider) {
+				colliders++;
+				if (collider.Geometry.IsValid() &&
+					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
+					collided.insert(collider.Geometry);
+			}
+		);
+		ChargePhysicsWork(store, PhysicsWorkStage::Admission, colliders);
 		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
 			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;
 			// A split mesh collides through its cells, which are counted as theirs.
@@ -484,49 +626,55 @@ namespace engine::physics {
 			budget->InProgress = false;
 		}
 	}
-	size_t RemainingPhysicsGridEntries(ecs::Store &store) {
-		const auto *budget = PhysicsWorkBudgetOf(store);
+	size_t RemainingPhysicsGridEntries(const PhysicsScope &scope) {
+		const PhysicsWorkBudget *budget = scope.Budget;
 		if (budget->GridEntriesUsed > budget->Limits.GridEntries)
-			FailPhysicsWork(store, PhysicsWorkStage::BroadphaseSync);
+			FailPhysicsWork(scope, PhysicsWorkStage::BroadphaseSync);
 		return static_cast<size_t>(budget->Limits.GridEntries - budget->GridEntriesUsed);
 	}
 
-	spatial::TraversalBudget PhysicsTraversalBudget(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Broadphase, 0);
-		const auto *budget = PhysicsWorkBudgetOf(store);
+	spatial::TraversalBudget PhysicsTraversalBudget(const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Broadphase, 0);
+		const PhysicsWorkBudget *budget = scope.Budget;
 		return spatial::TraversalBudget{
-			PhysicsWorkActive(store) ? static_cast<size_t>(budget->Limits.WorkPerTick - budget->Used)
+			PhysicsWorkActive(scope) ? static_cast<size_t>(budget->Limits.WorkPerTick - budget->Used)
 									 : std::numeric_limits<size_t>::max()
 		};
 	}
 	void FinishPhysicsTraversal(
-		ecs::Store &store, PhysicsWorkStage stage, const spatial::TraversalBudget &budget, size_t initial
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const spatial::TraversalBudget &budget,
+		size_t initial
 	) {
-		ChargePhysicsWork(store, stage, initial - budget.Remaining);
-		if (budget.Exhausted) FailPhysicsWork(store, stage);
-		if (auto *status = PreparedWorkBudgetMutable(store); status && status->InProgress)
+		ChargePhysicsWork(scope, stage, initial - budget.Remaining);
+		if (budget.Exhausted) FailPhysicsWork(scope, stage);
+		if (PhysicsWorkBudget *status = scope.Budget; status && status->InProgress)
 			status->GridEntriesUsed += budget.GeneratedEntries;
 	}
 	void ChargePhysicsPairWork(
-		ecs::Store &store, PhysicsWorkStage stage, const ShapeInstance &first, const ShapeInstance &second
+		const PhysicsScope &scope,
+		PhysicsWorkStage stage,
+		const ShapeInstance &first,
+		const ShapeInstance &second
 	) {
 		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
 		if (mesh == nullptr) {
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(first));
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(second));
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(first));
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(second));
 			return;
 		}
 		const ShapeInstance &convex = mesh == &first ? second : first;
-		ChargePhysicsWork(store, stage, mesh->Mesh->Hierarchy.size());
+		ChargePhysicsWork(scope, stage, mesh->Mesh->Hierarchy.size());
 		ChargePhysicsWork(
-			store, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
+			scope, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
 		);
 		// Each retained triangle opens its own weighted convex kernel. Separate
 		// checked charges avoid overflowing a geometry-size product.
 		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
 		for (size_t kernel = 0; kernel < kernels; ++kernel) {
-			ChargePhysicsWork(store, stage, PhysicsShapeWork(convex));
-			ChargePhysicsWork(store, stage, 4); // One kernel and its triangle's three points.
+			ChargePhysicsWork(scope, stage, PhysicsShapeWork(convex));
+			ChargePhysicsWork(scope, stage, 4); // One kernel and its triangle's three points.
 		}
 	}
 

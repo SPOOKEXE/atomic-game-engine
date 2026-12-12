@@ -42,120 +42,48 @@ namespace awake_test {
 	}
 }
 
-TEST_CASE("a world with no claim is not held awake", "[scene][awake]") {
+TEST_CASE("a world is held awake while any live entity claims it, and says why", "[scene][awake]") {
 	awake_test::Ready();
 
-	Store store("awake.none");
+	Store store("awake.claims");
 	engine::scene::InstallServices(store);
-	(void)MakePart(store, PartDesc{});
+	const Entity first = MakePart(store, PartDesc{});
+	const Entity second = MakePart(store, PartDesc{});
 
-	// The shape every game that never uses this has, and it costs a walk over an
-	// archetype with nothing in it.
+	// The shape every game that never uses this has.
 	CHECK_FALSE(WorldIsHeldAwake(store));
-}
 
-TEST_CASE("a claim holds the world awake and names why", "[scene][awake]") {
-	awake_test::Ready();
+	// A dead entity cannot claim, and withdrawing a claim nobody made is not an
+	// error, so a script tidying up need not remember whether it claimed.
+	CHECK_FALSE(KeepWorldAwake(store, NULL_ENTITY, Name("nothing")));
+	LetWorldSleep(store, first);
+	CHECK_FALSE(WorldIsHeldAwake(store));
 
-	Store store("awake.claim");
-	engine::scene::InstallServices(store);
-
-	const Entity npc = MakePart(store, PartDesc{});
-	REQUIRE(KeepWorldAwake(store, npc, Name("patrol")));
-
-	CHECK(HoldsWorldAwake(store, npc));
-
-	// **The reason comes back**, which is the whole reason it is required. The
-	// question somebody asks about a world that will not sleep is not whether
-	// something is holding it up but what.
+	// The reason comes back, because the question asked of a world that will
+	// not sleep is what is holding it up.
+	REQUIRE(KeepWorldAwake(store, first, Name("patrol")));
+	CHECK(HoldsWorldAwake(store, first));
 	Name reason;
 	CHECK(WorldIsHeldAwake(store, &reason));
 	CHECK(reason == Name("patrol"));
-}
 
-TEST_CASE("restating a claim replaces it rather than stacking", "[scene][awake]") {
-	awake_test::Ready();
-
-	Store store("awake.restate");
-	engine::scene::InstallServices(store);
-
-	const Entity npc = MakePart(store, PartDesc{});
-	REQUIRE(KeepWorldAwake(store, npc, Name("patrol")));
-	REQUIRE(KeepWorldAwake(store, npc, Name("returning")));
-
-	// A caller may say this every tick without accumulating anything, which is
-	// what makes it usable from a script that does not track its own state.
-	Name reason;
+	// Restating replaces rather than stacks, so a script may say it every tick.
+	REQUIRE(KeepWorldAwake(store, first, Name("returning")));
 	REQUIRE(WorldIsHeldAwake(store, &reason));
 	CHECK(reason == Name("returning"));
 
-	LetWorldSleep(store, npc);
-	CHECK_FALSE(WorldIsHeldAwake(store));
-}
-
-TEST_CASE("withdrawing a claim nobody made is not an error", "[scene][awake]") {
-	awake_test::Ready();
-
-	Store store("awake.tidy");
-	engine::scene::InstallServices(store);
-
-	const Entity part = MakePart(store, PartDesc{});
-
-	// A script tidying up should not have to remember whether it made the claim
-	// - the same argument `SetNetworkOwner` makes for handing a body back.
-	LetWorldSleep(store, part);
-	CHECK_FALSE(WorldIsHeldAwake(store));
-}
-
-TEST_CASE("a dead entity cannot claim", "[scene][awake]") {
-	awake_test::Ready();
-
-	Store store("awake.dead");
-	engine::scene::InstallServices(store);
-
-	CHECK_FALSE(KeepWorldAwake(store, NULL_ENTITY, Name("nothing")));
-	CHECK_FALSE(WorldIsHeldAwake(store));
-}
-
-TEST_CASE("one of several claims is enough, and the last one going releases it", "[scene][awake]") {
-	awake_test::Ready();
-
-	Store store("awake.several");
-	engine::scene::InstallServices(store);
-
-	const Entity first = MakePart(store, PartDesc{});
-	const Entity second = MakePart(store, PartDesc{});
-	REQUIRE(KeepWorldAwake(store, first, Name("patrol")));
+	// One of several claims is enough; the last going releases the world.
 	REQUIRE(KeepWorldAwake(store, second, Name("restock")));
-
 	LetWorldSleep(store, first);
-
-	// **Still held**, because the question is whether any entity needs the
-	// world rather than whether a particular one does.
 	CHECK(WorldIsHeldAwake(store));
-
 	LetWorldSleep(store, second);
 	CHECK_FALSE(WorldIsHeldAwake(store));
-}
 
-TEST_CASE("a claim dies with the entity that made it", "[scene][awake]") {
-	// **The case this is a component for.** A flag on the world outlives
-	// whatever set it: somebody marks a world awake for an NPC, the NPC is
-	// destroyed, and the code that would have cleared the flag is exactly the
-	// code that no longer runs - leaving a world that never sleeps for a reason
-	// nobody can find. Attaching the claim to the thing that needs it makes the
-	// release automatic and unforgettable.
-	awake_test::Ready();
-
-	Store store("awake.destroyed");
-	engine::scene::InstallServices(store);
-
-	const Entity npc = MakePart(store, PartDesc{});
-	REQUIRE(KeepWorldAwake(store, npc, Name("patrol")));
-	REQUIRE(WorldIsHeldAwake(store));
-
-	store.DestroyInstance(npc);
-
-	CHECK_FALSE(store.Alive(npc));
+	// A claim dies with the entity that made it. A flag on the world would
+	// outlive whatever set it, and the code that would have cleared it is the
+	// code that no longer runs.
+	REQUIRE(KeepWorldAwake(store, second, Name("patrol")));
+	store.DestroyInstance(second);
+	CHECK_FALSE(store.Alive(second));
 	CHECK_FALSE(WorldIsHeldAwake(store));
 }

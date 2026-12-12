@@ -24,7 +24,7 @@ namespace studio {
 			return;
 		}
 
-		if (!ImGui::Begin("History", &ShowHistory)) {
+		if (!BeginPanel("History", &ShowHistory)) {
 			ImGui::End();
 			return;
 		}

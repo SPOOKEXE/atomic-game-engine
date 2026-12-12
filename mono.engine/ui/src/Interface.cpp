@@ -1,4 +1,5 @@
 #include "DrawSignature.hpp"
+#include "PlatformWindows.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -171,6 +172,13 @@ namespace engine::ui {
 			io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
 		}
 
+		// **A panel takes focus from a click, not from the window manager.** By
+		// default imgui focuses a detached panel whenever the desktop focuses
+		// its window, and a focus-follows-mouse desktop does that on hover. The
+		// panel under the pointer would then take the keyboard and, in Studio,
+		// the inspectors.
+		io.ConfigViewportsPlatformFocusSetsImGuiFocus = false;
+
 		if (settings.LayoutPath.empty()) {
 			// Null rather than the default "imgui.ini", so a program that said
 			// nothing writes nothing rather than dropping a file wherever it
@@ -256,6 +264,9 @@ namespace engine::ui {
 			discardContext();
 			return false;
 		}
+		// A closing menu must not take its tooltip's window with it while the
+		// GPU backend still holds that window. See `PlatformWindows.hpp`.
+		platform_windows_detail::GuardPlatformWindowDestruction();
 
 		ImGui_ImplSDLGPU3_InitInfo info{};
 		info.Device = static_cast<SDL_GPUDevice *>(backend.Device);
@@ -540,29 +551,9 @@ namespace engine::ui {
 	}
 
 	uint32_t Interface::RecordWorld(
-		void *commandBuffer,
-		void *renderPass,
-		const glm::mat4 &viewProjection,
-		const core::CFrame &camera,
-		const core::Color3 &ambient,
-		const core::Vector3 &sun,
-		uint32_t width,
-		uint32_t height,
-		bool alwaysOnTop,
-		render::WorldColourTarget target
+		const render::WorldInterfaceCapture &capture, bool alwaysOnTop, render::WorldColourTarget target
 	) {
-		return State->Spatial.RecordWorld(
-			commandBuffer,
-			renderPass,
-			viewProjection,
-			camera,
-			ambient,
-			sun,
-			width,
-			height,
-			alwaysOnTop,
-			target
-		);
+		return State->Spatial.RecordWorld(capture, alwaysOnTop, target);
 	}
 
 	render::OverlayRecordStatus Interface::RecordWorldChecked(
@@ -572,18 +563,7 @@ namespace engine::ui {
 		uint32_t &draws
 	) {
 		if (!State->SpatialReady) {
-			draws = RecordWorld(
-				capture.Command,
-				capture.Pass,
-				capture.ViewProjection,
-				capture.Camera,
-				capture.Ambient,
-				capture.Sun,
-				capture.Width,
-				capture.Height,
-				alwaysOnTop,
-				target
-			);
+			draws = RecordWorld(capture, alwaysOnTop, target);
 			return render::OverlayRecordStatus::Failed;
 		}
 		return State->Spatial.RecordWorldChecked(capture, alwaysOnTop, target, draws);

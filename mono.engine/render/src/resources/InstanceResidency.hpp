@@ -92,6 +92,49 @@ namespace engine::render {
 
 		void Touch(uint32_t slot);
 
+		// One job range's share of a parallel refresh, folded in by `MergeHeld`.
+		struct HeldPass {
+			std::vector<uint32_t> Dirty;
+			uint32_t Seen = 0;
+			bool FullRows = false;
+		};
+
+		// A parallel refresh rewrites rows whose slots their keys already hold
+		// from many threads at once. The caller claims every slot first on one
+		// thread, so no two threads write one entry, then touches or refreshes
+		// the claimed slots across the pool, each range into its own pass, and
+		// merges the passes. A row whose claim fails (its slot is shared or out
+		// of range) and a key not yet resident finish serially afterwards.
+		//
+		// Clears the claims from the previous refresh.
+		void BeginClaims();
+
+		// Claims a slot the caller's key holds.
+		// @return `false` when the slot is out of range or already claimed.
+		bool ClaimHeld(uint32_t slot) {
+			if (slot >= Claims.size() || Claims[slot] != 0) return false;
+			Claims[slot] = 1;
+			return true;
+		}
+
+		// `Touch` for a claimed slot.
+		void TouchHeld(uint32_t slot, HeldPass &pass);
+
+		// `UpsertSlot` for a claimed slot its key holds.
+		void RefreshHeld(
+			uint32_t slot,
+			const GpuInstance &row,
+			const scene::DrawInstance &source,
+			const MeshEntry &mesh,
+			HeldPass &pass
+		);
+
+		// Folds a pass into the frame's seen count and dirty rows, and empties it.
+		void MergeHeld(HeldPass &pass);
+
+		// `count` empty passes, reused across frames so a refresh allocates nothing.
+		std::span<HeldPass> HeldPasses(size_t count);
+
 		// Whether `slot` is still occupied by `key`. A caller-retained slot can
 		// be released by a frame that did not see it, then reused by another key.
 		bool Holds(uint32_t slot, const InstanceKey &key) const {
@@ -164,6 +207,7 @@ namespace engine::render {
 			uint64_t Seen = 0;
 			scene::AlphaMode Alpha = scene::AlphaMode::Opaque;
 			scene::SurfaceResampleMode Resample = scene::SurfaceResampleMode::Default;
+			scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 			bool Occupied = false;
 			bool Dirty = false;
 			bool SourceKnown = false;
@@ -181,6 +225,13 @@ namespace engine::render {
 		uint32_t UpdateSlot(
 			uint32_t slot, const GpuInstance &row, const scene::DrawInstance *source, const MeshEntry *mesh
 		);
+		enum class RowChange : uint8_t { Same, Prefix, Full };
+		// Stores a held slot's packed row and packing source, saying how much of the row moved.
+		RowChange WriteSlot(
+			uint32_t slot, const GpuInstance &row, const scene::DrawInstance *source, const MeshEntry *mesh
+		);
+		// Records the packing inputs `SourceCurrent` compares against.
+		static void RecordSource(Entry &entry, const scene::DrawInstance *source, const MeshEntry *mesh);
 		void MarkDirty(uint32_t slot);
 		// Marks an occupied entry seen in the current frame, counting it once.
 		void MarkSeen(Entry &entry);
@@ -193,6 +244,8 @@ namespace engine::render {
 		std::vector<uint32_t> Dirty;
 		std::vector<InstanceUploadRange> Ranges;
 		std::unordered_map<uint32_t, uint32_t> StagedByMesh;
+		std::vector<uint8_t> Claims;
+		std::vector<HeldPass> Passes;
 		uint64_t Frame = 0;
 		uint64_t Token = 0;
 		uint32_t Live = 0;

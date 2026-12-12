@@ -24,13 +24,18 @@
 #include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
+#include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -49,16 +54,32 @@
 #include <unordered_map>
 
 namespace engine::render {
+	namespace {
+		// How close to the followed head the eye must be to count as first
+		// person, in metres before portal scale. The default camera script puts
+		// a first-person eye on the head, 1.5 above the root; any third-person
+		// zoom is further out than this.
+		constexpr float FIRST_PERSON_EYE_RADIUS = 1.0f;
+		constexpr float FIRST_PERSON_HEAD_HEIGHT = 1.5f;
+	}
+
 	void SelectFirstPersonBody(const ecs::Store &store, View &view) {
 		view.EyeRig = 0;
 		view.EyePlayer.reset();
 		const auto *active = store.Resource<scene::ActiveCamera>();
-		const auto *controller = store.Resource<scene::CameraController>();
-		if (!active || !controller || controller->Mode != scene::CameraMode::LockFirstPerson) return;
+		if (!active) return;
 		const auto *subject = store.Get<scene::CameraSubject>(active->Entity);
 		if (!subject || !store.Has<scene::Humanoid>(subject->Target)) return;
 		const auto root = scene::CameraSubjectRoot(store, active->Entity);
 		if (root == ecs::NULL_ENTITY) return;
+		// First person is an eye at the head, wherever the camera script put it.
+		core::CFrame drawn;
+		const auto *eye = store.Get<scene::Transform>(active->Entity);
+		if (!eye || !scene::RenderFrameOf(store, root, drawn)) return;
+		const auto *went = store.Get<scene::PortalTransit>(root);
+		const float scale = went != nullptr && went->Scale > 0.0f ? went->Scale : 1.0f;
+		const core::Vector3 head = drawn.Position + drawn.UpVector() * (FIRST_PERSON_HEAD_HEIGHT * scale);
+		if ((eye->Frame.Position - head).Magnitude() > FIRST_PERSON_EYE_RADIUS * scale) return;
 		view.EyeRig = root.Id;
 		const auto player = scene::PlayerOf(store, store.ParentOf(root));
 		if (const auto *identity = store.Get<scene::PlayerIdentity>(player))
@@ -76,11 +97,11 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Render);
 		const auto *held = store.Resource<scene::CameraCharacterHold>();
 		bool ambiguous = false;
-		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacter>(
-			[&](ecs::Entity player, const scene::PlayerIdentity &identity, const scene::PlayerCharacter &) {
+		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacters>(
+			[&](ecs::Entity player, const scene::PlayerIdentity &identity, const scene::PlayerCharacters &) {
 				if (identity.UserId != *view.EyePlayer || (held && player == held->Player)) return;
 				const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-				if (!rig || rig->Owner != player || !store.Alive(rig->Root)) return;
+				if (!rig || !store.Alive(rig->Root)) return;
 				ambiguous = ambiguous || view.EyeRig != 0;
 				view.EyeRig = rig->Root.Id;
 			}
@@ -152,7 +173,7 @@ namespace engine::render {
 
 		bool ClearAbsentCaptureLabels(const ecs::Store &store, DrawList &drawList, bool &changed) {
 			const auto *attributes = store.Resource<ecs::AttributeTable>();
-			if (attributes != nullptr && !attributes->Entities.empty()) return false;
+			if (attributes != nullptr && attributes->HasValues()) return false;
 
 			// Clear retained rows once when their authored tables disappear. Fresh
 			// source rows and seam copies then keep their zero label defaults.
@@ -323,6 +344,51 @@ namespace engine::render {
 			return changed;
 		}
 
+		// Assigns object, semantic and part labels; returns whether any row's
+		// label changed. A world naming none of the three attributes, which is
+		// most of them, zeroes every row's labels in one pass rather than three.
+		bool AssignCaptureLabels(ecs::Store &store, DrawList &drawList) {
+			if (!ecs::AnyAttributeNamed(store, core::Name("DataFactoryId")) &&
+				!ecs::AnyAttributeNamed(store, core::Name("DataFactorySemanticId")) &&
+				!ecs::AnyAttributeNamed(store, core::Name("DataFactoryPartId"))) {
+				bool changed = false;
+				drawList.ObjectLabels.clear();
+				drawList.SemanticLabels.clear();
+				drawList.PartLabels.clear();
+				drawList.ObjectLabelsValid = true;
+				drawList.SemanticLabelsValid = true;
+				drawList.PartLabelsValid = true;
+				for (scene::DrawInstance &instance : drawList.Instances) {
+					SetLabel(instance.ObjectLabel, 0, changed);
+					SetLabel(instance.SemanticLabel, 0, changed);
+					SetLabel(instance.PartLabel, 0, changed);
+				}
+				return changed;
+			}
+			bool changed = AssignObjectLabels(store, drawList);
+			changed = AssignAuthoredLabels(
+						  store,
+						  drawList,
+						  "DataFactorySemanticId",
+						  drawList.SemanticLabels,
+						  drawList.SemanticLabelsValid,
+						  &scene::DrawInstance::SemanticLabel,
+						  true
+					  ) ||
+					  changed;
+			changed = AssignAuthoredLabels(
+						  store,
+						  drawList,
+						  "DataFactoryPartId",
+						  drawList.PartLabels,
+						  drawList.PartLabelsValid,
+						  &scene::DrawInstance::PartLabel,
+						  false
+					  ) ||
+					  changed;
+			return changed;
+		}
+
 		uint64_t FoldPresentation(uint64_t signature, uint64_t word) {
 			return scene::MixSignature(signature, word);
 		}
@@ -478,10 +544,35 @@ namespace engine::render {
 			signature = FoldCFrame(signature, lens.Frame);
 			signature = FoldPresentation(signature, lens.Shader.Id());
 			signature = FoldPresentation(signature, lens.EntityId);
-			for (const float value : {lens.Radius, lens.InnerRadius, lens.Falloff, lens.Strength, lens.Spin})
+			for (const float value :
+				 {lens.Radius,
+				  lens.InnerRadius,
+				  lens.Falloff,
+				  lens.Strength,
+				  lens.Spin,
+				  lens.Colour.R,
+				  lens.Colour.G,
+				  lens.Colour.B})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, static_cast<uint32_t>(lens.Priority));
 			return FoldPresentation(signature, static_cast<uint8_t>(lens.Shape));
+		}
+
+		uint64_t FoldWormholeState(uint64_t signature, const scene::WormholeState &pair) {
+			signature = FoldCFrame(signature, pair.FrameA);
+			signature = FoldCFrame(signature, pair.FrameB);
+			signature = FoldPresentation(signature, pair.EntityA);
+			signature = FoldPresentation(signature, pair.EntityB);
+			for (const float value :
+				 {pair.Size.X,
+				  pair.Size.Y,
+				  pair.Size.Z,
+				  pair.Depth,
+				  pair.Squash,
+				  pair.Softness,
+				  pair.LensRadius})
+				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
+			return FoldPresentation(signature, static_cast<uint8_t>(pair.Shape));
 		}
 
 		uint64_t FoldWorldLighting(uint64_t signature, const scene::WorldLighting &lighting) {
@@ -528,6 +619,7 @@ namespace engine::render {
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Enable);
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Disable);
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
+			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
 				const auto &pass = lighting.Passes[index];
@@ -705,7 +797,6 @@ namespace engine::render {
 		signature = FoldPresentation(signature, view.ParticleLayoutRevision);
 		signature = FoldPresentation(signature, view.ParticleResidentRevision);
 		signature = FoldPresentation(signature, view.Particles.size());
-		signature = FoldPresentation(signature, view.ParticleSeams.empty() ? 0u : 1u);
 		// Device positions can enter the frustum without changing CPU residency.
 		signature = FoldPresentation(signature, view.GpuParticles.has_value());
 		if (view.GpuParticles) signature = FoldGpuParticleField(signature, *view.GpuParticles);
@@ -757,9 +848,10 @@ namespace engine::render {
 		const uint64_t contentOwners = ContentOwnerSignature(view);
 		const auto &lighting = view.OverrideLighting ? view.Lighting : state.Lighting;
 		const size_t lensCount = std::min<size_t>(lighting.ShaderLensCount, std::size(lighting.ShaderLenses));
+		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
-		const bool objectLayer =
-			!view.Instances.empty() || view.Grid.Enabled || state.PostProcess.IsValid() || lensCount != 0;
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled ||
+								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0;
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -773,14 +865,23 @@ namespace engine::render {
 			objects = FoldPresentation(objects, view.EyeRig);
 			objects = FoldPresentationSpan(objects, view.EyeHiddenRows);
 			objects = FoldPresentation(objects, view.Pipeline.Id());
-			objects = FoldPresentationSpan(
-				objects,
-				std::span<const float>(view.LodMinimumDistances.data(), view.LodMinimumDistances.size())
-			);
-			objects = FoldPresentation(objects, view.EnableLODCulling ? 1u : 0u);
+			// Wet surfaces change on the clock alone while rain falls or any dries.
+			objects = FoldPresentationObject(objects, view.RainSeconds);
+			objects = FoldPresentationObject(objects, view.RainMillimetresPerHour);
+			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
+			// Deformer springs and filters move on the world clock alone.
+			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);
+			// HighlightSource holds a Name, so fold its fields rather than its bytes.
+			objects = FoldPresentationSpan(objects, view.Highlights);
+			objects = FoldPresentation(objects, view.HighlightSources.size());
+			for (const gui::HighlightSource &source : view.HighlightSources) {
+				objects = FoldPresentation(objects, source.World.Id());
+				objects = FoldPresentation(objects, source.Source);
+				objects = FoldPresentation(objects, source.Highlight);
+			}
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
@@ -790,6 +891,8 @@ namespace engine::render {
 				objects = FoldSceneLight(objects, light);
 			objects = FoldWorldLighting(objects, lighting);
 			objects = FoldPresentation(objects, view.OverrideLighting ? 1u : 0u);
+			for (const auto &pair : std::span(lighting.Wormholes).first(wormholeCount))
+				objects = FoldWormholeState(objects, pair);
 			if (lensCount != 0) {
 				for (const auto &lens : std::span(lighting.ShaderLenses).first(lensCount))
 					objects = FoldShaderLensState(objects, lens);
@@ -933,8 +1036,7 @@ namespace engine::render {
 					return image != 0;
 				}
 			);
-		const bool portalLayer =
-			eyeLayer || !view.Portals.empty() || !view.Surfaces.empty() || !view.Foreign.empty();
+		const bool portalLayer = eyeLayer || !view.Surfaces.empty() || !view.Foreign.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);
 			if (eyeLayer) {
@@ -952,24 +1054,6 @@ namespace engine::render {
 			portals = FoldPresentation(portals, state.SurfaceLimit);
 			portals = FoldPresentation(portals, scene::SignatureOf(view.Foreign));
 			portals = FoldPresentationSpan(portals, view.ForeignJointFrames);
-
-			portals = FoldPresentation(portals, view.Portals.size());
-			for (const PortalView &portal : view.Portals) {
-				portals = FoldPresentationObject(portals, portal.Index);
-				portals = FoldPresentationObject(portals, portal.Partner);
-				portals = FoldPresentationObject(portals, portal.Centre);
-				portals = FoldPresentationObject(portals, portal.Normal);
-				portals = FoldPresentationObject(portals, portal.First);
-				portals = FoldPresentationObject(portals, portal.Second);
-				portals = FoldPresentationObject(portals, portal.Warp);
-				portals = FoldPresentationObject(portals, portal.TagFilter);
-				portals = FoldPresentationObject(portals, portal.ExternalImage);
-				portals = FoldPresentationObject(portals, portal.ImportedImage);
-				portals = FoldPresentation(portals, portal.ImagePortal.Id());
-				portals = FoldPresentationObject(portals, portal.ImportedLightImage);
-				portals = FoldPresentation(portals, portal.LightImagePortal.Id());
-				portals = FoldPresentationObject(portals, portal.LightOutward);
-			}
 
 			portals = FoldPresentation(portals, view.Surfaces.size());
 			for (const SurfaceView &surface : view.Surfaces) {
@@ -991,9 +1075,16 @@ namespace engine::render {
 				portals = FoldPresentationObject(portals, surface.FPS);
 				portals = FoldPresentationObject(portals, surface.InstanceFirst);
 				portals = FoldPresentationObject(portals, surface.InstanceCount);
-				portals = FoldPresentationObject(portals, surface.Lighting);
-				portals = FoldPresentationSpan(portals, std::span<const SceneLight>(surface.Lights));
 				portals = FoldPresentation(portals, surface.OverrideLighting ? 1u : 0u);
+				// A surface reads its own lighting only when it overrides the view's.
+				// Folded by field, since the whole WorldLighting is several kilobytes
+				// and a mirror ball carries a thousand surfaces.
+				if (surface.OverrideLighting) {
+					portals = FoldWorldLighting(portals, surface.Lighting);
+					portals = FoldPresentation(portals, surface.Lights.size());
+					for (const SceneLight &light : surface.Lights)
+						portals = FoldSceneLight(portals, light);
+				}
 			}
 		}
 		return signatures;
@@ -1105,46 +1196,16 @@ namespace engine::render {
 			drawList->Instances.resize(drawList->BaseInstanceCount);
 			engine::core::Metrics::Count("render.instances", static_cast<double>(drawList->Instances.size()));
 			{
-				ENGINE_PROFILE_CAT("reuse draw list.seams", engine::core::ProfileCategory::Simulation);
-				changed = AppendPresentationSeamRows(store, *drawList) || changed;
+				ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
+				changed = AppendPresentationDerivedRows(store, *drawList) || changed;
 			}
 			if (ClearAbsentCaptureLabels(store, *drawList, changed)) {
 				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
 				return;
 			}
 			{
-				ENGINE_PROFILE_CAT(
-					"reuse draw list.object labels", engine::core::ProfileCategory::Simulation
-				);
-				changed = AssignObjectLabels(store, *drawList) || changed;
-			}
-			{
-				ENGINE_PROFILE_CAT(
-					"reuse draw list.semantic labels", engine::core::ProfileCategory::Simulation
-				);
-				changed = AssignAuthoredLabels(
-							  store,
-							  *drawList,
-							  "DataFactorySemanticId",
-							  drawList->SemanticLabels,
-							  drawList->SemanticLabelsValid,
-							  &scene::DrawInstance::SemanticLabel,
-							  true
-						  ) ||
-						  changed;
-			}
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.part labels", engine::core::ProfileCategory::Simulation);
-				changed = AssignAuthoredLabels(
-							  store,
-							  *drawList,
-							  "DataFactoryPartId",
-							  drawList->PartLabels,
-							  drawList->PartLabelsValid,
-							  &scene::DrawInstance::PartLabel,
-							  false
-						  ) ||
-						  changed;
+				ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
+				changed = AssignCaptureLabels(store, *drawList) || changed;
 			}
 			if (changed) drawList->RowsRevision = NextDrawRowsRevision();
 			return;
@@ -1164,44 +1225,18 @@ namespace engine::render {
 					CollectSkinPalettes(store, *drawList);
 				}
 				{
-					ENGINE_PROFILE_CAT("update draw frames.seams", engine::core::ProfileCategory::Simulation);
-					AppendPresentationSeamRows(store, *drawList);
+					ENGINE_PROFILE_CAT(
+						"update draw frames.derived", engine::core::ProfileCategory::Simulation
+					);
+					AppendPresentationDerivedRows(store, *drawList);
 				}
 				bool labelsChanged = false;
 				if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
 				{
 					ENGINE_PROFILE_CAT(
-						"update draw frames.object labels", engine::core::ProfileCategory::Simulation
+						"update draw frames.labels", engine::core::ProfileCategory::Simulation
 					);
-					(void)AssignObjectLabels(store, *drawList);
-				}
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.semantic labels", engine::core::ProfileCategory::Simulation
-					);
-					AssignAuthoredLabels(
-						store,
-						*drawList,
-						"DataFactorySemanticId",
-						drawList->SemanticLabels,
-						drawList->SemanticLabelsValid,
-						&scene::DrawInstance::SemanticLabel,
-						true
-					);
-				}
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.part labels", engine::core::ProfileCategory::Simulation
-					);
-					AssignAuthoredLabels(
-						store,
-						*drawList,
-						"DataFactoryPartId",
-						drawList->PartLabels,
-						drawList->PartLabelsValid,
-						&scene::DrawInstance::PartLabel,
-						false
-					);
+					(void)AssignCaptureLabels(store, *drawList);
 				}
 				return;
 			}
@@ -1439,45 +1474,12 @@ namespace engine::render {
 		drawList->BaseInstanceCount = drawList->Instances.size();
 		drawList->RowsRevision = NextDrawRowsRevision();
 
-		// Seam clones belong to scene presentation; diagnostic face markers
-		// are appended only by callers explicitly requesting inspection geometry.
-		// **One far-side copy and not two, which is what this used to
-		// draw.** There were two passes producing it - one walked the world
-		// for things that can move, the other walked the draw list - and
-		// calling both put two copies of every straddling body on the far
-		// side, z-fighting each other. Worse, the list pass reads the list
-		// it appends to, so it also copied the entity pass's output: a copy
-		// sits across the *far* pane by construction, so it was mapped back
-		// again and a third landed on top of the original. What that looks
-		// like is a spare character standing near the hole.
-		//
-		// **`CutAndCloneSeams` is the one pass now**, and it is the list one
-		// because only a list walk holds the row the original is in - which
-		// is what lets it *cut* the body at the plane rather than leave two
-		// whole copies straddling two panes. The same call serves a replica,
-		// which has a draw list and no simulation behind it.
-		(void)AppendPresentationSeamRows(store, *drawList);
+		// Diagnostic face markers are appended only by callers explicitly
+		// requesting inspection geometry.
+		(void)AppendPresentationDerivedRows(store, *drawList);
 		bool labelsChanged = false;
 		if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
-		(void)AssignObjectLabels(store, *drawList);
-		AssignAuthoredLabels(
-			store,
-			*drawList,
-			"DataFactorySemanticId",
-			drawList->SemanticLabels,
-			drawList->SemanticLabelsValid,
-			&scene::DrawInstance::SemanticLabel,
-			true
-		);
-		AssignAuthoredLabels(
-			store,
-			*drawList,
-			"DataFactoryPartId",
-			drawList->PartLabels,
-			drawList->PartLabelsValid,
-			&scene::DrawInstance::PartLabel,
-			false
-		);
+		(void)AssignCaptureLabels(store, *drawList);
 	}
 
 	void ParticleFrame::Detach() {
@@ -1514,7 +1516,6 @@ namespace engine::render {
 
 	void ParticleFrame::Clear() {
 		Batches.clear();
-		Seams.clear();
 		Blocks.clear();
 		SpawnStates.clear();
 		RuntimeStates.clear();
@@ -1561,8 +1562,6 @@ namespace engine::render {
 		if (rebuildLayout) {
 			frame.Clear();
 			frame.LayoutRevision++;
-		} else {
-			frame.Seams.clear();
 		}
 		frame.SourceWorld = sourceWorld;
 		frame.SourceRevision = sourceRevision;
@@ -1581,30 +1580,6 @@ namespace engine::render {
 		}
 		frame.Pool = system->Capacity;
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
-
-		// Flatten portals once per frame. Particle positions live on the device,
-		// so the seam crosses this boundary and the per-particle decision does not.
-		{
-			ENGINE_PROFILE_CAT("collect effects.seams", core::ProfileCategory::Render);
-			static thread_local std::vector<scene::PortalSeam> seams;
-			if (scene::GatherPortalSeams(store, seams) > 0) {
-				for (const scene::PortalSeam &seam : seams) {
-					if (seam.Crosses) {
-						continue;
-					}
-
-					const scene::SeamTransform map = scene::SeamMapping(seam);
-					ParticleSeam flat;
-					flat.Centre = seam.Centre;
-					flat.Normal = seam.Normal;
-					flat.First = seam.First;
-					flat.Second = seam.Second;
-					flat.Mapping = map.Frame;
-					flat.Scale = map.Scale;
-					frame.Seams.push_back(flat);
-				}
-			}
-		}
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Render);
@@ -1666,6 +1641,8 @@ namespace engine::render {
 				batch.Additive = emitter.Additive;
 				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
 				batch.SoftParticles = emitter.SoftParticles;
+				batch.Effect = scene::ContentEffectOf(store, entity);
+				batch.Shader = scene::ContentShaderOf(store, entity);
 				frame.Batches.push_back(batch);
 			}
 		);
@@ -1698,6 +1675,26 @@ namespace engine::render {
 			light.ConeCosine = source.ConeCosine;
 			light.Shadows = bulb.Shadows;
 
+			lights.push_back(light);
+		});
+
+		// A light field is also a real point light at its centre, so it lights
+		// fog, clouds, particles and surfaces and casts shadows. Its shadow map
+		// starts past the parent part, which would otherwise hide it entirely.
+		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
+			scene::ShaderLensState field;
+			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
+			SceneLight light;
+			light.Position = field.Frame.Position;
+			light.Range = field.Radius;
+			light.Colour = core::Color3{
+				field.Colour.R * field.Strength,
+				field.Colour.G * field.Strength,
+				field.Colour.B * field.Strength
+			};
+			light.Shadows = true;
+			if (const auto *bounds = store.Get<scene::Bounds>(store.ParentOf(entity)))
+				light.ShadowNear = bounds->HalfExtent.Magnitude() + 0.05f;
 			lights.push_back(light);
 		});
 
@@ -1812,7 +1809,21 @@ namespace engine::render {
 		return {};
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc RENDER_COMPONENT_DOCS[] = {
+		{"client.DrawList",
+		 "Per-world singleton draw list a presentation host reads: the instances, joint frames and revisions "
+		 "`PreRender` rebuilds every frame.",
+		 true},
+		{"render.AnimationCatalogue",
+		 "Per-world singleton of clip data indexed for animation playback, rebuilt rather than saved.",
+		 true},
+	};
+
 	void RegisterPresentationComponents() {
+		ecs::Components::Document(RENDER_COMPONENT_DOCS);
+
 		// Preserve the stable name written by earlier saves even though ownership
 		// has moved from the client library into the render module.
 		ecs::Components::Register<DrawList>(
@@ -1844,23 +1855,39 @@ namespace engine::render {
 				for (size_t index = 0; index < count; index++) {
 					catalogues[index].Clips.clear();
 					catalogues[index].Buffers.clear();
+					catalogues[index].Masks.clear();
 				}
 			}
 		);
 	}
 	namespace {
-		using OrderedView = std::pair<uint32_t, SurfaceView>;
+		// A collected surface view's sort key (its camera's entity id) and its
+		// place in the collected list. The views themselves are several
+		// kilobytes, so they are ordered through these rather than moved.
+		using OrderedView = std::pair<uint32_t, uint32_t>;
 		std::vector<OrderedView> &OrderedSurfaceViews() {
 			static thread_local std::vector<OrderedView> ordered;
 			return ordered;
 		}
+
+		// A camera entity id and the position of the first record naming it,
+		// sorted so the first record for a camera is found by binary search.
+		using CameraRecord = std::pair<uint64_t, uint32_t>;
+
+		void IndexByCamera(std::vector<CameraRecord> &index) {
+			std::sort(index.begin(), index.end());
+		}
+
+		// The position of the first record naming `camera`, or UINT32_MAX.
+		uint32_t FirstForCamera(const std::vector<CameraRecord> &index, uint64_t camera) {
+			const auto found = std::lower_bound(index.begin(), index.end(), CameraRecord{camera, 0u});
+			return found != index.end() && found->first == camera ? found->second : UINT32_MAX;
+		}
 	}
 	void ApplySurfaceSlots(
-		std::span<scene::DrawInstance> instances,
-		std::span<const scene::SurfaceSlot> slots,
-		core::Name world,
-		std::span<const scene::PortalSeam> portals
+		std::span<scene::DrawInstance> instances, std::span<const scene::SurfaceSlot> slots, core::Name world
 	) {
+		if (slots.empty()) return;
 		static thread_local std::vector<scene::SurfaceSlot> parts;
 		parts.assign(slots.begin(), slots.end());
 		// Multiple cameras on one part follow AimSurfaceCameras' last-camera
@@ -1880,85 +1907,13 @@ namespace engine::render {
 			);
 			if (found != parts.begin() && (found - 1)->Part.Id == instance.Source) {
 				instance.Surface = (found - 1)->Index;
-				instance.SurfaceIsPortal =
-					std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-						return portal.Surface == instance.Surface;
-					});
 			}
 		}
-	}
-
-	size_t CollectPortalViews(
-		ecs::Store &store,
-		std::vector<PortalView> &portals,
-		std::span<const scene::SurfaceSlot> slots,
-		float alpha
-	) {
-		(void)alpha;
-		portals.clear();
-
-		// **`GatherPortalSeams`, and never a second measurement of the same
-		// hole.** The rectangle and the map are what `CrossPortals` moves a body
-		// through; a picture that derived them its own way would be a picture
-		// that disagrees with where somebody comes out, which is the exact class
-		// of bug that made the camera and the body pick different panes.
-		static thread_local std::vector<scene::PortalSeam> seams;
-		if (scene::GatherPortalSeams(store, seams) == 0) {
-			return 0;
-		}
-
-		for (auto &seam : seams) {
-			for (const auto &slot : slots) {
-				if (slot.Camera == seam.Camera) {
-					seam.Surface = slot.Index;
-					break;
-				}
-			}
-		}
-
-		for (const scene::PortalSeam &seam : seams) {
-			// **A cross-world pane stays on the surface path**, because a warp
-			// into another world's coordinate space is a stated frame rather than
-			// a derived one - `Portal::DestinationWorld` and
-			// `AttachForeignSurfaces` are the whole of that arrangement, and it
-			// does not recurse.
-			if (seam.Crosses || seam.Surface < 0) {
-				continue;
-			}
-
-			PortalView portal;
-			portal.Index = seam.Surface;
-			portal.Centre = seam.Centre;
-			portal.Normal = seam.Normal;
-			portal.First = seam.First;
-			portal.Second = seam.Second;
-
-			// **The same one map a body is carried by.** `SeamMapping` states it
-			// once for the pane rather than once per side, so what the hole shows
-			// and where walking into it puts you are the same arithmetic.
-			portal.Warp = scene::SeamMapping(seam);
-			portal.TagFilter = seam.TagFilter;
-
-			// The hole at the far end, so the level this one opens can skip it.
-			// A pair is two seams whose `Far` and `Pane` cross over, which is the
-			// only place that pairing is written down.
-			for (const scene::PortalSeam &other : seams) {
-				if (other.Pane == seam.Far && !other.Crosses) {
-					portal.Partner = other.Surface;
-					break;
-				}
-			}
-
-			portals.push_back(portal);
-		}
-
-		return portals.size();
 	}
 
 	size_t CollectSurfaceViews(
 		ecs::Store &store,
 		std::vector<SurfaceView> &views,
-		std::span<const PortalView> portals,
 		const View *viewer,
 		std::span<const scene::SurfaceSlot> slots
 	) {
@@ -1977,57 +1932,51 @@ namespace engine::render {
 		// `GatherSurfacePanes`' business and not this file's: `ReachOf` and the
 		// face's two axes were re-derived in three places once, and a marker drawn
 		// on a face the camera was not projecting off is a debugging aid that lies.
-		//
-		// **Only the mirrors are in here.** A linked portal is a warp rather than a
-		// reflection and the gatherer leaves it out, so a hole cannot pick up a
-		// rectangle that would tell the pass to reflect through it.
+
 		static thread_local std::vector<scene::SurfacePane> panes;
 		(void)scene::GatherSurfacePanes(store, panes);
+
+		// The slot and the pane of each camera, looked up by entity: a mirror
+		// ball has a thousand of each, and the first match in list order wins.
+		static thread_local std::vector<CameraRecord> slotOf;
+		static thread_local std::vector<CameraRecord> paneOf;
+		slotOf.clear();
+		paneOf.clear();
+		if (viewer != nullptr) {
+			for (size_t at = 0; at < slots.size(); ++at)
+				slotOf.push_back({slots[at].Camera.Id, uint32_t(at)});
+			IndexByCamera(slotOf);
+		}
+		for (size_t at = 0; at < panes.size(); ++at)
+			paneOf.push_back({panes[at].Camera.Id, uint32_t(at)});
+		IndexByCamera(paneOf);
 
 		store.Each<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>(
 			// `panes` needs no capture: it has static storage duration, for the
 			// reason every other scratch buffer in this file does - a per-frame
 			// allocation in a walk that runs once per world per frame.
-			[&store, portals, viewer, slots](
+			[&store, &views, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
 				const scene::Camera &lens,
 				const scene::Transform &placement
 			) {
-				if (const scene::Portal *portal = store.template Get<scene::Portal>(entity);
-					portal != nullptr && !portal->Enabled) {
+				// A surface camera in storage renders nothing; see
+				// `scene/WorldMembership.hpp`.
+				if (store.Has<scene::OutsideWorld>(entity)) {
 					return;
 				}
-
-				// **A slot the recursive pass owns gets no surface camera.** Both
-				// would draw the same pane - one from a camera derived from this
-				// level and one from a camera placed off the eye - and the second
-				// is the viewpoint error the pass exists to remove. Skipped here
-				// rather than refused in the renderer so the cost of aiming it is
-				// the only thing wasted.
-				const auto claimed = [&](int16_t slot) {
-					for (const PortalView &portal : portals) {
-						if (portal.Index == slot) {
-							return true;
-						}
-					}
-					return false;
-				};
-
 				int16_t index = target.Surface;
 				if (viewer != nullptr) {
-					for (const auto &slot : slots) {
-						if (slot.Camera == entity) {
-							index = slot.Index;
-							break;
-						}
+					if (const uint32_t slot = FirstForCamera(slotOf, entity.Id); slot != UINT32_MAX) {
+						index = slots[slot].Index;
 					}
 				}
-				if (index < 0 || claimed(index)) {
+				if (index < 0) {
 					return;
 				}
 
-				SurfaceView view;
+				SurfaceView &view = views.emplace_back();
 				view.Index = index;
 				view.Frame = placement.Frame;
 				view.Width = target.Width;
@@ -2045,29 +1994,26 @@ namespace engine::render {
 				// first, and matching on the number here would hand the survivor
 				// the loser's rectangle - a camera reflecting through a pane it is
 				// not on, which reads as a mirror showing the wrong room.
-				for (const scene::SurfacePane &pane : panes) {
-					if (pane.Camera != entity) {
-						continue;
-					}
-
+				if (const uint32_t at = FirstForCamera(paneOf, entity.Id); at != UINT32_MAX) {
+					const scene::SurfacePane &pane = panes[at];
 					view.PaneCentre = pane.Centre;
 					view.PaneNormal = pane.Normal;
 					view.PaneFirst = pane.First;
 					view.PaneSecond = pane.Second;
 					view.PaneNear = pane.NearPlane;
 					view.PaneFar = pane.FarPlane;
+					view.DoubleSided = pane.DoubleSided;
 					if (viewer != nullptr) {
 						const auto reflected =
 							scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
 						if (!reflected.Renders) {
+							views.pop_back();
 							return;
 						}
 						view.Frame = reflected.Frame;
 						view.Projection = scene::SurfaceProjection(reflected.Lens, reflected.Frame);
 						view.Mapping = scene::SurfaceMapping(reflected.Lens);
 					}
-
-					break;
 				}
 
 				// **The fitted frustum when there is one, and the plain camera
@@ -2145,19 +2091,25 @@ namespace engine::render {
 				// without a stable order there is no first. `Each` walks
 				// archetypes in an order that moves whenever anything changes a
 				// component set.
-				OrderedSurfaceViews().push_back({entity.Id, view});
+				OrderedSurfaceViews().push_back({uint32_t(entity.Id), uint32_t(views.size() - 1)});
 			}
 		);
 
-		std::sort(
-			OrderedSurfaceViews().begin(),
-			OrderedSurfaceViews().end(),
-			[](const OrderedView &left, const OrderedView &right) { return left.first < right.first; }
-		);
-
-		views.reserve(OrderedSurfaceViews().size());
-		for (const OrderedView &ordered : OrderedSurfaceViews()) {
-			views.push_back(ordered.second);
+		auto &ordered = OrderedSurfaceViews();
+		const auto byEntity = [](const OrderedView &left, const OrderedView &right) {
+			return left.first < right.first;
+		};
+		// `Each` usually walks the cameras in entity order already, and then
+		// nothing moves.
+		if (!std::is_sorted(ordered.begin(), ordered.end(), byEntity)) {
+			std::sort(ordered.begin(), ordered.end(), byEntity);
+			static thread_local std::vector<SurfaceView> sorted;
+			sorted.clear();
+			sorted.reserve(ordered.size());
+			for (const OrderedView &entry : ordered) {
+				sorted.push_back(std::move(views[entry.second]));
+			}
+			views.swap(sorted);
 		}
 
 		return views.size();

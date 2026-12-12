@@ -1,9 +1,8 @@
 --!strict
 -- Every imported mesh at once, on turntables, in a grid.
 --
--- `Meshes.luau` proves one glTF and one PMX arrive and draw. This is the wider
--- check: every mesh the store published *and* every mesh the engine ships, laid
--- out so a single frame says which of them made it. **A grid is the point** - a
+-- Every mesh the store published *and* every mesh the engine ships, laid out
+-- so a single frame says which of them made it. **A grid is the point** - a
 -- mesh that failed to resolve draws as `MeshTable`'s fallback cube, so a cube
 -- standing in a cell where a character should be is a name that did not match,
 -- and it is obvious at a glance rather than after a log hunt.
@@ -103,6 +102,56 @@
 -- and nothing else. The grid therefore grows on `Heartbeat` as meshes land.
 
 local RunService = game:GetService("RunService")
+
+-- Sky and light ---------------------------------------------------------------
+
+-- Neutral early-afternoon daylight on a stone terrace. The sun is high and
+-- nearly white and the sky is a plain gradient, so a texture reads as its own
+-- colours and a fallback cube or a purple sheet stays obvious against it.
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 13
+Lighting.GeographicLatitude = 40
+Lighting.Brightness = 1.2
+Lighting.Ambient = Color3.fromRGB(44, 46, 52)
+Lighting.OutdoorAmbient = Color3.fromRGB(70, 74, 84)
+
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "GallerySky"
+sky.Shader = Enum.SkyboxComputeShader.Gradient
+sky.SunSize = 0.03
+sky.Seed = 21
+sky.Parent = Lighting
+
+local atmosphere = Instance.new("AtmosphereProcedural")
+atmosphere.Name = "GalleryAir"
+atmosphere.Shader = Enum.AtmosphereProceduralShader.Earth
+atmosphere.Density = 0.14
+atmosphere.Haze = 0.35
+atmosphere.Samples = 12
+atmosphere.Parent = Lighting
+
+local clouds = Instance.new("CloudCompute")
+clouds.Name = "GalleryClouds"
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.Cover = 0.3
+clouds.Density = 0.5
+clouds.WindSpeed = 4
+clouds.Seed = 21
+clouds.Parent = Lighting
+
+-- The terrace and the lawn past it, each below the one above so no two tops
+-- share a plane.
+local function ground(name: string, size: Vector3, top: number, colour: Color3)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.Size = size
+	part.Position = Vector3.new(0, top - size.Y / 2, 0)
+	part.Color = colour
+	part.Parent = workspace
+end
+ground("Terrace", Vector3.new(80, 1, 80), -0.3, Color3.fromRGB(104, 98, 90))
+ground("Lawn", Vector3.new(800, 1, 800), -0.7, Color3.fromRGB(66, 98, 52))
 
 -- The ids that need no store.
 --
@@ -438,6 +487,7 @@ view:SetAttribute("CFrame", CFrame.lookAt(
 	Vector3.new(0, MODEL_SIZE * 0.35, -SPACING * 0.5)
 ))
 view:SetAttribute("FieldOfView", 60)
+view:SetAttribute("FarPlaneZ", 1000)
 
 -- **The grid grows here, and this is the whole change.** Content is fetched
 -- across frames, so the catalogue is empty when this chunk runs and fills as

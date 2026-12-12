@@ -183,9 +183,35 @@ namespace engine::script {
 		// Fans one component write out to the property names reading it.
 		void Fan(const ecs::Store &store, ecs::Entity instance, ecs::ComponentId component);
 
+		// The keys queued since the last drain. Open addressed over a power of
+		// two and emptied by advancing a stamp, so a tick of records allocates
+		// nothing once the table has grown to the tick's size.
+		class KeySet {
+		  public:
+			// Adds `key`. Returns false when it was already present.
+			bool Insert(uint64_t key);
+
+			// Empties the set without touching its slots.
+			void Clear();
+
+		  private:
+			struct Slot {
+				uint64_t Key = 0;
+				uint32_t Stamp = 0;
+			};
+
+			void Grow();
+
+			std::vector<Slot> Slots;
+			uint32_t Stamp = 1;
+			size_t Count = 0;
+		};
+
 		std::unordered_set<uint64_t> Watched;
-		std::unordered_set<uint64_t> Queued;
+		KeySet Queued;
 		std::vector<Change> Pending;
+		// The last drain's storage, handed back to `Pending` by the next one.
+		std::vector<Change> Spare;
 
 		// One per component, not one per watched instance.
 		std::vector<ecs::Store::Connection> Subscriptions;

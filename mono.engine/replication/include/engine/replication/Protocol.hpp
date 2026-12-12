@@ -114,7 +114,11 @@ namespace engine::replication {
 	//
 	// Snapshot, delta and acknowledgement messages carry publication revisions.
 	// Admission refuses peers that cannot distinguish edits at one simulation tick.
-	inline constexpr uint16_t PROTOCOL_VERSION = 16;
+	// Version 17 added the pose lane: `ComponentDelta::Poses` and `Applied::Lanes`.
+	// Version 18 sends `ecs.AttributeTable` as one entry per instance holding its
+	// changed attributes (`ecs::WriteAttributeChanges`) instead of the whole table
+	// as a resource value; snapshots still carry the table whole.
+	inline constexpr uint16_t PROTOCOL_VERSION = 18;
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {
@@ -215,6 +219,14 @@ namespace engine::replication {
 
 		// Rows whose authoritative component was removed. NULL_ENTITY names a resource.
 		std::vector<ecs::Entity> Removed = {};
+
+		// Pose-lane entries for this component, `PoseCount` of them back to
+		// back. See `Poses.hpp`. Only the pose component carries any, and only
+		// server to client.
+		//
+		// @since v0.26
+		std::vector<std::byte> Poses = {};
+		uint32_t PoseCount = 0;
 	};
 
 	// What moved in one publication.
@@ -384,6 +396,12 @@ namespace engine::replication {
 
 		// Last publication applied in full, including every multipart value.
 		uint64_t Revision = 0;
+
+		// The lanes this receiver decodes, as `LANE_*` bits from `Poses.hpp`.
+		// A sender uses a lane only for a receiver that names it.
+		//
+		// @since v0.26
+		uint8_t Lanes = 0;
 	};
 
 	// Writes an identity claim.

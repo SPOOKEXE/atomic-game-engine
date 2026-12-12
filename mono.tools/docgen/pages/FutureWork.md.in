@@ -61,7 +61,10 @@ Physics, weather, procedural worlds, characters, navigation and streaming.
 - @subpage md_docs_2system-plans_2PLAN-procedural-planets
 - @subpage md_docs_2system-plans_2FULL-PLANET-DEMO
 - @subpage md_docs_2system-plans_2world-streaming
-- @subpage md_docs_2system-plans_2character-system
+- @subpage md_docs_2system-plans_2characters_2overview
+- @subpage md_docs_2system-plans_2characters_2runtime
+- @subpage md_docs_2system-plans_2characters_2player-scripts
+- @subpage md_docs_2system-plans_2characters_2animation
 - @subpage md_docs_2system-plans_2navigation-ai-system
 - @subpage md_docs_2system-plans_2prefab-package-system
 

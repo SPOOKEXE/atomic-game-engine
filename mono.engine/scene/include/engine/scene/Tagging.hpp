@@ -11,11 +11,23 @@
 // draw instance is what makes "does this surface draw this thing" an `and`
 // rather than a set lookup per instance per view, and a wider mask is bytes on
 // every drawable row. Roblox's `CollectionService` has no such limit and pays
-// for it with a hash lookup; this is a rendering filter rather than a general
-// grouping service, and thirty-two is far past what a scene divides itself
-// into. Registering a thirty-third fails rather than silently aliasing onto an
-// existing bit - an alias would mean one tag's objects appearing in another's
-// pass, which is invisible until somebody notices the wrong thing reflected.
+// for it with a hash lookup. Registering a thirty-third fails rather than
+// silently aliasing onto an existing bit - an alias would mean one tag's
+// objects appearing in another's pass, which is invisible until somebody
+// notices the wrong thing reflected.
+//
+// **Any instance can carry tags.** Every `BasePart` has a `Tags` column for the
+// draw walk; `AddTag` gives any other instance one the first time it is tagged,
+// which is what lets `CollectionService` group models, folders and attachments.
+//
+// **A full table reclaims a name nothing uses.** `RegisterTag` frees the slot
+// of a tag no `Tags` row and no `SurfaceCamera` filter holds before refusing,
+// so renaming and deleting tags in an editor does not exhaust the table. A bit
+// still set anywhere is never freed, which keeps the no-alias rule.
+//
+// **Every edge is logged.** `AddTag`, `RemoveTag` and `RegisterTag` append to
+// `TagTable::Changes`, a bounded log each script runtime reads past its own
+// cursor to fire `CollectionService`'s signals.
 //
 // @tier L7 · shared
 
@@ -32,6 +44,28 @@ namespace engine::ecs {
 
 namespace engine::scene {
 
+	// What one entry of `TagTable::Changes` reports.
+	enum class TagChangeKind : uint8_t {
+		// An instance gained a tag it did not carry.
+		InstanceAdded,
+		// An instance lost a tag it carried.
+		InstanceRemoved,
+		// A name took a slot in the table.
+		TagRegistered,
+		// A name nothing used gave its slot back.
+		TagReleased,
+	};
+
+	// One tag edge, in the order the world saw it.
+	struct TagChange {
+		// Increases by one per change over the life of the table.
+		uint64_t Sequence = 0;
+		TagChangeKind Kind = TagChangeKind::InstanceAdded;
+		// The instance, or `ecs::NULL_ENTITY` for a table change.
+		ecs::Entity Instance = ecs::NULL_ENTITY;
+		core::Name Tag;
+	};
+
 	// The names a world's tag bits stand for.
 	//
 	// A resource, for `SurfaceTable`'s reason: it is one table per world rather
@@ -42,20 +76,42 @@ namespace engine::scene {
 		// How many tags one world may have.
 		static constexpr size_t MAXIMUM = 32;
 
+		// Changes kept for runtimes to read; older ones are dropped.
+		static constexpr size_t CHANGE_CAPACITY = 4096;
+
 		// The registered names, in registration order. A tag's bit is its index
-		// in this list.
+		// in this list. A released slot holds an invalid name until a new
+		// registration takes it.
 		//
 		// **Order is registration order and never sorted**, because the index
 		// *is* the bit: sorting would renumber every mask already stored on a
 		// row. `SurfaceTable::Rows` carries the same rule for the same reason.
 		std::vector<core::Name> Names;
 
+		// Recent tag edges, oldest first, at most `CHANGE_CAPACITY`. Never saved
+		// or replicated: the writer carries `Names` only.
+		std::vector<TagChange> Changes;
+
+		// The sequence the next change gets.
+		uint64_t NextChange = 1;
+
 		// The bit a name stands for, registering it if it is new.
+		//
+		// Takes the first released slot before growing the list. Prefer
+		// `RegisterTag`, which also reclaims unused names when the table is
+		// full and logs the registration.
 		//
 		// @param name The tag.
 		// @return The mask with that one bit set, or zero when the table is
 		//         full or the name is invalid.
 		uint32_t Register(const core::Name &name);
+
+		// Appends one change to `Changes`, dropping the oldest past capacity.
+		//
+		// @param kind     What happened.
+		// @param instance The instance, or `ecs::NULL_ENTITY`.
+		// @param tag      The tag.
+		void Record(TagChangeKind kind, ecs::Entity instance, const core::Name &tag);
 
 		// The bit a name stands for, without registering it.
 		//
@@ -71,6 +127,11 @@ namespace engine::scene {
 		// @param mask The mask.
 		// @return The names, in bit order.
 		std::vector<core::Name> Describe(uint32_t mask) const;
+
+		// Every name that holds a slot, in bit order.
+		//
+		// @return The registered names, without released slots.
+		std::vector<core::Name> Registered() const;
 	};
 
 	// The world's tag table, creating it on first use.
@@ -79,28 +140,41 @@ namespace engine::scene {
 	// @return The table.
 	TagTable &TagsOf(ecs::Store &store);
 
-	// Adds a tag to an entity, registering the name if the world has not seen
-	// it.
+	// The bit a name stands for, registering it and reclaiming unused names
+	// when the table is full.
+	//
+	// A slot is reclaimed only when no `Tags` row, no `SurfaceCamera` filter
+	// and no bit in `holding` has it set, so no stored mask changes meaning.
+	//
+	// @param store   The world.
+	// @param name    The tag.
+	// @param holding Bits the caller has taken and not stored yet, such as a
+	//                filter being assembled name by name.
+	// @return The mask with that one bit set, or zero when every slot is in
+	//         use or the name is invalid.
+	uint32_t RegisterTag(ecs::Store &store, const core::Name &name, uint32_t holding = 0);
+
+	// Adds a tag to an instance, registering the name if the world has not
+	// seen it.
+	//
+	// An instance with no `Tags` component gets one. Every `BasePart` already
+	// has one.
 	//
 	// @param store  The world.
-	// @param entity The entity. Must have a `Tags` component; every `BasePart`
-	//               does.
+	// @param entity The instance.
 	// @param name   The tag.
-	// @return `false` when the entity has no `Tags` component or the table is
-	//         full.
+	// @return `false` when the entity is not an instance or the table is full.
 	bool AddTag(ecs::Store &store, ecs::Entity entity, const core::Name &name);
 
-	// Removes a tag from an entity.
+	// Removes a tag from an instance.
 	//
-	// **The name stays in the table.** Removing it would free a bit and
-	// renumber nothing, so a mask stored on another row would keep a bit whose
-	// meaning had changed - the alias failure this file exists to avoid,
-	// arriving through the back door.
+	// **The name stays in the table.** A slot is given back only by
+	// `RegisterTag` when the table is full and nothing holds the bit.
 	//
 	// @param store  The world.
-	// @param entity The entity.
+	// @param entity The instance.
 	// @param name   The tag.
-	// @return `false` when the entity has no `Tags` component.
+	// @return `false` when the entity is not an instance.
 	bool RemoveTag(ecs::Store &store, ecs::Entity entity, const core::Name &name);
 
 	// Whether an entity carries a tag.
@@ -110,6 +184,20 @@ namespace engine::scene {
 	// @param name   The tag.
 	// @return `true` when the entity has the tag.
 	bool HasTag(const ecs::Store &store, ecs::Entity entity, const core::Name &name);
+
+	// The sequence a new reader should start at, so it hears only what
+	// happens after it starts.
+	//
+	// @param store The world.
+	// @return The next change's sequence.
+	uint64_t FirstTagChange(const ecs::Store &store);
+
+	// The changes at or after `cursor`, which then moves past the newest.
+	//
+	// @param store  The world.
+	// @param cursor The reader's position, advanced in place.
+	// @return The changes, oldest first.
+	std::vector<TagChange> TakeTagChanges(const ecs::Store &store, uint64_t &cursor);
 
 	// Whether a mask satisfies a filter.
 	//

@@ -127,7 +127,6 @@ namespace {
 					Name("overlay"),
 					Name("present"),
 					Name("viewer"),
-					Name("shadow-capture"),
 					Name("capture"),
 					Name("output-image")
 				};

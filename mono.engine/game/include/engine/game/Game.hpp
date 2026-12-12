@@ -36,6 +36,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Xml.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -409,6 +410,23 @@ namespace engine::game {
 		size_t maximumBytes = std::numeric_limits<size_t>::max()
 	);
 
+	// What makes a world document come back as the scene it was written from.
+	//
+	// A document carries no entity ids, so reading one mints new handles. A
+	// restore that replaces a world, as Stop does, passes this so the restored
+	// world keeps each instance's own handle and never mints a handle the
+	// replaced store issued: a handle taken before then names the same
+	// instance or nothing.
+	struct WorldDocumentRestore {
+		// The replaced store's `Store::Lineage`, read before it was destroyed.
+		ecs::StoreLineage Previous;
+		// Handles to give back, by document-local id, from `WriteWorldDocument`'s
+		// identities. Keep only instances still alive when the store was
+		// replaced: one destroyed since may have had its index reused, and that
+		// later handle would be the next one this instance's index issues.
+		std::vector<InstanceDocumentIdentity> Keep;
+	};
+
 	// Reads a standalone world document, creating a world for it.
 	//
 	// @param universe The universe to create it in.
@@ -417,13 +435,16 @@ namespace engine::game {
 	//                 Name to keep what the document said.
 	// @param error    Filled in with why, on failure.
 	// @param identities Optional output for restored instances, cleared on failure.
+	// @param restore  Optional handles and lineage of the world this replaces.
+	//                 A kept handle that is already taken gets a new one.
 	// @return The new world, or an invalid handle.
 	world::WorldId ReadWorldDocument(
 		world::Universe &universe,
 		std::string_view document,
 		core::Name rename,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities = nullptr
+		std::vector<InstanceDocumentIdentity> *identities = nullptr,
+		const WorldDocumentRestore *restore = nullptr
 	);
 
 	// Exports one world as a standalone document.
@@ -494,7 +515,12 @@ namespace engine::game {
 	// **One VM per world, with the language selected by its scripts.** Every
 	// role-selected script with source must use the same language. An empty
 	// world uses `limits.EmptyLanguage`; mixed languages are refused before
-	// runtime creation.
+	// runtime creation. Engine default scripts (`script::IsEngineDefaultScript`)
+	// are left out of that check. In a JavaScript world that holds Luau
+	// defaults, and in every JavaScript replica, a Luau companion runtime
+	// (`script::Runtime::Companion`) runs them and the two systems below step it
+	// beside the main one. `script::Runtime::Luau` on the result finds the
+	// world's Luau runtime either way.
 	//
 	// @param store     The world.
 	// @param scheduler The systems to install the heartbeat into.
@@ -522,8 +548,22 @@ namespace engine::game {
 
 	// The "script-heartbeat" system `StartWorldScripts` installs, for a host
 	// that replaces a world's runtime and must point the heartbeat at the new
-	// one. `client` also runs newly arrived client scripts first.
+	// one. Each tick it starts and stops scripts through
+	// `script::Runtime::UpdateScripts` before the beat, for the runtime and its
+	// companion; `client` also refreshes the local player's PlayerGui
+	// projection first.
 	ecs::Scheduler::System WorldScriptHeartbeat(std::shared_ptr<script::Runtime> runtime, bool client);
+
+	// The "script-render-stepped" system `StartWorldScripts` installs on a
+	// client world: `script::Runtime::RenderStepped` each presented frame with
+	// the frame's wall seconds, then clears `InputState::FrameMouseDelta`. A host
+	// replacing the runtime replaces this too.
+	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime);
+
+	// Where "script-render-stepped" sits in `PreRender`: after the client's own
+	// prediction has been published (`replica-camera`), and before anything aims
+	// from or draws through the eye the camera script places there.
+	ecs::SystemOrder ScriptRenderSteppedOrder();
 
 	// --- the whole game ----------------------------------------------------
 

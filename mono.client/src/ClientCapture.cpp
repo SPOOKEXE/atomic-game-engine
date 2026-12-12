@@ -13,7 +13,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 #include <chrono>
 #include <client/Client.hpp>
@@ -58,7 +58,6 @@ namespace client {
 				{"eye_image", view.EyeImage != 0},
 				{"eye_rig", view.EyeRig},
 				{"instances", view.Instances.size()},
-				{"portals", view.Portals.size()},
 			};
 			if (std::getenv("PORTAL_BODY_ROWS_DIAGNOSTIC") != nullptr) {
 				frame["eye_hidden_rows"] =
@@ -75,9 +74,6 @@ namespace client {
 						{"variant", row.Variant},
 						{"position", vector(row.Frame.Position)},
 						{"tint", json::array({row.Tint.R, row.Tint.G, row.Tint.B})},
-						{"seam_normal", vector(row.SeamNormal)},
-						{"seam_offset", row.SeamOffset},
-						{"seam_mask", row.SeamMask},
 					});
 				frame["draw_rows"] = std::move(rows);
 			}
@@ -182,23 +178,24 @@ namespace client {
 									   (PortalNext ? pending(PortalNext->Content) : 0);
 			if (PortalPrevious)
 				frame["retained_world"] = std::string(Universe_->NameOf(PortalPrevious->World).Text());
-			// Whether every room behind a pane of the input world has been seen as a
-			// ready local copy. Before that the client has no state of its own for
-			// the room, so what a pane or eye shows there is whatever arrived first.
+			// Whether every world behind a wormhole mouth of the input world has been
+			// seen as a ready local copy. Before that the client has no state of its
+			// own for the room, so what a mouth or eye shows there is whatever arrived
+			// first.
 			{
 				std::vector<WorldIdentity> worlds;
 				SurveyWorlds(*Universe_, worlds);
 				for (const auto &known : worlds)
 					if (known.IsReplica && known.Ready && known.Authored.IsValid())
 						CapturedReadyDestinations.insert(std::string(known.Authored.Text()));
-				std::vector<scene::PortalSeam> seams;
+				std::vector<scene::WormholeRoute> routes;
 				Universe_->Enter(inputWorld, [&](ecs::Store &store) {
-					scene::GatherPortalSeams(store, seams);
+					scene::GatherWormholeRoutes(store, routes);
 				});
 				bool seen = true;
-				for (const auto &seam : seams)
-					if (seam.Crosses && seam.DestinationWorld.IsValid() &&
-						!CapturedReadyDestinations.contains(std::string(seam.DestinationWorld.Text())))
+				for (const auto &route : routes)
+					if (route.DestinationWorld.IsValid() &&
+						!CapturedReadyDestinations.contains(std::string(route.DestinationWorld.Text())))
 						seen = false;
 				frame["portal_destinations_seen"] = seen;
 			}
@@ -245,8 +242,6 @@ namespace client {
 					{"scope",
 					 capture->Binding.ExpectedScope == render::PortalImageScope::CompleteWorld
 						 ? "complete-world"
-					 : capture->Binding.ExpectedScope == render::PortalImageScope::SeamRadiance
-						 ? "seam-radiance"
 						 : "opaque-lighting"},
 					{"width", capture->Width},
 					{"height", capture->Height},
@@ -256,7 +251,6 @@ namespace client {
 			if (view.EyeImage != 0) {
 				frame["eye_image_handle"] = view.EyeImage;
 				frame["eye_capture"] = captureOf(view.EyeImageKey);
-				frame["eye_composed"] = PortalEyeComposed;
 			}
 			if (view.EyePlayer) frame["eye_player"] = *view.EyePlayer;
 			if (Connection) {
@@ -266,79 +260,10 @@ namespace client {
 				frame["input_local_epoch"] = InputLocalEpoch;
 				frame["input_sequence_epoch"] = InputSequenceEpoch;
 			}
-			frame["portal_views"] = json::array();
-			for (const auto &portal : view.Portals) {
-				const auto demandStatus = [&] {
-					switch (portal.ImageDemandStatus) {
-					case engine::render::PortalDemandStatus::Ready:
-						return "ready";
-					case engine::render::PortalDemandStatus::Hidden:
-						return "hidden";
-					case engine::render::PortalDemandStatus::Invalid:
-						return "invalid";
-					case engine::render::PortalDemandStatus::Unsupported:
-						return "unsupported";
-					}
-					return "invalid";
-				};
-				const auto hiddenReason = [&] {
-					switch (portal.ImageHiddenReason) {
-					case engine::render::PortalDemandHiddenReason::None:
-						return "none";
-					case engine::render::PortalDemandHiddenReason::Frustum:
-						return "frustum";
-					case engine::render::PortalDemandHiddenReason::ClipPlane:
-						return "clip_plane";
-					}
-					return "none";
-				};
-				const auto presentation = [&] {
-					switch (engine::render::PresentationOf(portal)) {
-					case engine::render::PortalPresentation::Current:
-						return "current";
-					case engine::render::PortalPresentation::Unrequested:
-						return "unrequested";
-					case engine::render::PortalPresentation::AwaitingImage:
-						return "awaiting-image";
-					}
-					return "unrequested";
-				};
-				frame["portal_views"].push_back({
-					{"index", portal.Index},
-					{"key", std::string(portal.ImagePortal.Text())},
-					{"external", portal.ExternalImage},
-					{"demand_status", demandStatus()},
-					{"hidden_reason", hiddenReason()},
-					{"frustum_visible", portal.ImageFrustumVisible},
-					{"demand_camera", pose(portal.ImageDemandCamera)},
-					{"demand_camera_revision", portal.ImageCameraRevision},
-					{"warp",
-					 json{
-						 {"frame", pose(portal.Warp.Frame)},
-						 {"origin", vector(portal.Warp.Origin)},
-						 {"scale", portal.Warp.Scale}
-					 }},
-					{"image", portal.ImportedImage},
-					{"presentation", presentation()},
-					{"capture", portal.ExternalImage ? captureOf(portal.ImagePortal) : json(nullptr)},
-					{"centre", vector(portal.Centre)},
-					{"normal", vector(portal.Normal)},
-					{"first", vector(portal.First)},
-					{"second", vector(portal.Second)},
-				});
-			}
 			Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 				frame["tick"] = store.Time().Tick;
 				frame["alpha"] = store.Time().Alpha;
 				const auto *active = store.Resource<scene::ActiveCamera>();
-				const auto *control = store.Resource<scene::CameraController>();
-				if (control) {
-					frame["control_angles"] = json::array({control->Angles.X, control->Angles.Y});
-					frame["control_basis"] = pose(control->Basis);
-					frame["first_person"] = control->Mode == scene::CameraMode::LockFirstPerson;
-					frame["zoom"] = control->Distance;
-					frame["head_offset"] = vector(control->Basis.UpVector() * control->HeadHeight);
-				}
 				if (active) {
 					auto &attributes = frame["camera_attributes"] = json::object();
 					for (const auto name : ecs::AttributeNames(store, active->Entity)) {
@@ -377,20 +302,6 @@ namespace client {
 						frame["subject"] = subject->Target.Id;
 						frame["subject_automatic"] = subject->Automatic;
 						frame["subject_is_humanoid"] = store.Has<scene::Humanoid>(subject->Target);
-					}
-					if (const auto *history = store.Get<scene::CameraPortalView>(active->Entity);
-						history && history->Started) {
-						frame["eye_world"] = history->World;
-						frame["eye_from_input"] = pose(history->FromInput.Frame);
-						frame["eye_origin"] = vector(history->FromInput.Origin);
-						frame["eye_scale"] = history->FromInput.Scale;
-						frame["eye_route_hops"] = history->Route.size();
-						if (!history->ArrivedFrom.empty()) {
-							frame["arrival_from"] = history->ArrivedFrom;
-							frame["arrival_point"] = vector(history->ArrivalPoint);
-							frame["arrival_normal"] = vector(history->ArrivalNormal);
-							frame["arrival_tolerance"] = history->ArrivalTolerance;
-						}
 					}
 				}
 				if (const auto *history = store.Resource<PortalInputHistory>()) {
@@ -452,17 +363,7 @@ namespace client {
 					frame["predicted_move_direction"] = vector(prediction->Humanoid.MoveDirection);
 				}
 			});
-			std::string presentedEyeWorld = frame.value("eye_world", std::string(view.WorldName.Text()));
-			// A held or trailing redraw shows the old route, so name the world it ends in.
-			if (PortalPrevious && PortalDrawing == &PortalPrevious->View && !PortalPrevious->DrawnAsEye) {
-				Universe_->Enter(PortalPrevious->World, [&](ecs::Store &store) {
-					const auto *active = store.Resource<scene::ActiveCamera>();
-					const auto *history =
-						active ? store.Get<scene::CameraPortalView>(active->Entity) : nullptr;
-					if (history && history->Started) presentedEyeWorld = history->World;
-				});
-			}
-			frame["presented_eye_world"] = presentedEyeWorld;
+			frame["presented_eye_world"] = std::string(view.WorldName.Text());
 			if (PortalNext) {
 				const auto &next = *PortalNext;
 				json handoff{

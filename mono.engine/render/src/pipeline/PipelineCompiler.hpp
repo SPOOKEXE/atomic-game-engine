@@ -26,7 +26,6 @@ namespace engine::render {
 		RetainedUpload = 1u << 0,
 		RetainedShadow = 1u << 1,
 		RetainedMirror = 1u << 2,
-		RetainedPortal = 1u << 3,
 		RetainedSurface = 1u << 4,
 		RetainedAuthored = 1u << 5,
 		RetainedShading = 1u << 6,

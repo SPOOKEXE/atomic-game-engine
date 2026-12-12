@@ -22,15 +22,14 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 
+	// A fresh evolve pipeline and simulation state on a shared headless renderer.
 	struct SimulationDevice {
-		test::FixtureDevice Fixture;
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUComputePipeline *Pipeline = nullptr;
 		WeatherSimulationGpu State;
 
-		SimulationDevice() {
-			Fixture.Initialise();
-			Device = static_cast<SDL_GPUDevice *>(Fixture.Render.Backend().Device);
+		explicit SimulationDevice(test::FixtureDevice &fixture) {
+			Device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 			const auto binary = ShaderBinaryFor(Device);
 			std::ifstream file(resources::Shader("weather-evolve.comp", binary.Form), std::ios::binary);
 			const std::vector<char> bytes{
@@ -230,15 +229,13 @@ TEST_CASE(
 	CHECK(sizeof(SimulationGpuUniforms) == 256);
 }
 
-TEST_CASE(
-	"stateful GPU terrain falling water and boundary evolution agree with CPU",
-	"[render][gpu][weather-stateful][.]"
-) {
+// Stateful GPU terrain falling water and boundary evolution agree with CPU.
+static void CheckEvolutionMatchesCpu(test::FixtureDevice &fixture) {
 	for (auto boundary : {
 			 weather::SolverBoundary::Periodic, weather::SolverBoundary::Closed, weather::SolverBoundary::Open
 		 }) {
 		CAPTURE(boundary);
-		SimulationDevice gpu;
+		SimulationDevice gpu{fixture};
 		auto expected = Snapshot(boundary, true);
 		const auto checkpoint = weather::EncodeCheckpoint(expected);
 		REQUIRE(checkpoint);
@@ -269,11 +266,9 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE(
-	"stateful GPU Escape top transports upward moisture with a closed lower face",
-	"[render][gpu][weather-stateful][.]"
-) {
-	SimulationDevice gpu;
+// Stateful GPU Escape top transports upward moisture with a closed lower face.
+static void CheckEscapeTopTransportsMoisture(test::FixtureDevice &fixture) {
+	SimulationDevice gpu{fixture};
 	auto expected = Snapshot(weather::SolverBoundary::Open, false);
 	auto forcing = expected.ForcingHistory.back();
 	forcing.OpenVelocityMetresPerSecond[1] = 1;
@@ -307,11 +302,9 @@ TEST_CASE(
 	CHECK(weather::SimulationWaterKilograms(expected) < initialWater);
 }
 
-TEST_CASE(
-	"rejected stateful GPU trials retain published cells rain and terrain",
-	"[render][gpu][weather-stateful][.]"
-) {
-	SimulationDevice gpu;
+// Rejected stateful GPU trials retain published cells rain and terrain.
+static void CheckRejectedTrialsRetainPublished(test::FixtureDevice &fixture) {
+	SimulationDevice gpu{fixture};
 	auto original = Snapshot(weather::SolverBoundary::Periodic, false);
 	const auto checkpoint = weather::EncodeCheckpoint(original);
 	REQUIRE(checkpoint);
@@ -362,4 +355,14 @@ TEST_CASE(
 		gpu.Device, gpu.Pipeline, gpu.State, 1, profile, *checkpoint, 128, {}, &definition
 	));
 	CHECK_FALSE(gpu.State.Fence);
+}
+
+TEST_CASE(
+	"stateful GPU evolution agrees with CPU and keeps published state", "[render][gpu][weather-stateful][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckEvolutionMatchesCpu(fixture);
+	CheckEscapeTopTransportsMoisture(fixture);
+	CheckRejectedTrialsRetainPublished(fixture);
 }

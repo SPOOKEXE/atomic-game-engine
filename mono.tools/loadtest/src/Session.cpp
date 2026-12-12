@@ -231,6 +231,7 @@ namespace loadtest {
 			heading = RandomHeadingRadians(Settings.RandomHeadingSeed, Settings.SessionOrdinal, interval);
 		}
 		move.Direction = engine::core::Vector3{std::cos(heading), 0.0f, std::sin(heading)};
+		move.PossessionRevision = engine::scene::PossessionRevisionOf(Store_, Mine);
 
 		// The tick this client last applied, which is what the server rewinds
 		// against. `Applied` and not a local count: a client's clock is the

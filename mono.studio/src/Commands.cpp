@@ -1,11 +1,13 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Document.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
 #include <algorithm>
@@ -65,11 +67,19 @@ namespace studio {
 			return nullptr;
 		}
 
+		// Writes recorded component bytes back. Empty bytes mean the instance did not
+		// hold the component, so applying them removes it; bytes for an absent
+		// component attach it, which is how an added component is redone.
 		bool ApplyComponent(
 			Store &store, Entity instance, engine::core::Name name, std::span<const std::byte> bytes
 		) {
 			const engine::ecs::ComponentId id = engine::ecs::Components::Find(name);
-			if (!id.IsValid() || !store.HasComponent(instance, id)) return false;
+			if (!id.IsValid()) return false;
+			if (bytes.empty()) {
+				if (!store.HasComponent(instance, id)) return false;
+				store.RemoveComponent(instance, id);
+				return true;
+			}
 			const engine::ecs::TypeDescriptor &type = engine::ecs::Components::Describe(id);
 			if (!type.Serialisable || type.Size == 0 || type.DefaultConstruct == nullptr ||
 				type.Destruct == nullptr || type.Read == nullptr)
@@ -236,8 +246,8 @@ namespace studio {
 		};
 		const auto remapCommand = [&](Command &command) {
 			remap(command.World, command.UnavailableWorld);
-			for (auto &portal : command.WorldRenamePortals)
-				remap(portal.World, portal.UnavailableWorld);
+			for (auto &mouth : command.WorldRenameMouths)
+				remap(mouth.World, mouth.UnavailableWorld);
 		};
 		for (Command &command : Done)
 			remapCommand(command);
@@ -291,8 +301,8 @@ namespace studio {
 			if (unavailable(child)) return true;
 		for (const auto &binding : command.DocumentBindings)
 			if (unavailable(binding.Instance)) return true;
-		for (const auto &portal : command.WorldRenamePortals)
-			if (portal.UnavailableWorld != 0 || unavailable(portal.Instance)) return true;
+		for (const auto &mouth : command.WorldRenameMouths)
+			if (mouth.UnavailableWorld != 0 || unavailable(mouth.Instance)) return true;
 		for (const auto id : command.Import.Roots)
 			if (unavailable(id)) return true;
 		for (const auto id : command.Import.Themes)
@@ -1122,6 +1132,27 @@ namespace studio {
 		Push(std::move(command));
 	}
 
+	void CommandLog::RecordAttribute(
+		WorldId world,
+		Entity instance,
+		engine::core::Name attribute,
+		const PropertyValue &before,
+		const PropertyValue &after,
+		std::string description
+	) {
+		if (instance == NULL_ENTITY || !attribute.IsValid() || engine::game::ValuesEqual(before, after))
+			return;
+		Command command;
+		command.Kind = CommandKind::Attribute;
+		command.World = world;
+		command.Subject = Track(world, instance);
+		command.Property = attribute;
+		command.Before = before;
+		command.After = after;
+		command.Description = std::move(description);
+		Push(std::move(command));
+	}
+
 	void CommandLog::RecordComponent(
 		WorldId world,
 		Entity instance,
@@ -1202,24 +1233,24 @@ namespace studio {
 			command.WorldNameBefore = current;
 			command.WorldNameAfter = desired;
 			command.Description = "Rename world";
-			std::vector<Bound> portals;
+			std::vector<Bound> mouths;
 			for (const WorldId candidate : Universe->Worlds()) {
 				if (Universe->IsRemote(candidate)) return false;
 				Universe->Enter(candidate, [&](Store &store) {
-					store.Each<const engine::scene::Portal>([&](Entity entity,
-																const engine::scene::Portal &portal) {
-						if (portal.DestinationWorld == current) portals.push_back({candidate, entity});
+					store.Each<const engine::scene::Wormhole>([&](Entity entity,
+																  const engine::scene::Wormhole &mouth) {
+						if (mouth.DestinationWorld == current) mouths.push_back({candidate, entity});
 					});
 				});
 			}
-			added.reserve(portals.size());
-			command.WorldRenamePortals.reserve(portals.size());
+			added.reserve(mouths.size());
+			command.WorldRenameMouths.reserve(mouths.size());
 			Done.reserve(Done.size() + 1);
-			for (const auto &portal : portals) {
-				const bool isNew = !Ids.contains(portal);
-				const auto id = Track(portal.World, portal.Instance);
-				if (isNew) added.push_back(portal);
-				command.WorldRenamePortals.push_back({portal.World, id});
+			for (const auto &mouth : mouths) {
+				const bool isNew = !Ids.contains(mouth);
+				const auto id = Track(mouth.World, mouth.Instance);
+				if (isNew) added.push_back(mouth);
+				command.WorldRenameMouths.push_back({mouth.World, id});
 			}
 			if (!ApplyWorldRename(command, true)) {
 				rollback();
@@ -1266,32 +1297,35 @@ namespace studio {
 			Write Body;
 		};
 		std::vector<PreparedWrite> writes;
-		writes.reserve(command.WorldRenamePortals.size());
+		writes.reserve(command.WorldRenameMouths.size());
 		for (const WorldId world : Universe->Worlds()) {
 			if (Universe->IsRemote(world)) return false;
 			size_t count = 0;
 			bool valid = true;
 			Universe->Enter(world, [&](Store &store, engine::ecs::Scheduler &) {
-				for (const auto &row : command.WorldRenamePortals) {
+				for (const auto &row : command.WorldRenameMouths) {
 					if (row.World != world) continue;
 					const Entity entity = ResolveInWorld(row.Instance, world);
-					const auto *portal = store.Get<engine::scene::Portal>(entity);
-					if (portal == nullptr || portal->DestinationWorld != from) {
+					const auto *mouth = store.Get<engine::scene::Wormhole>(entity);
+					if (mouth == nullptr || mouth->DestinationWorld != from) {
 						valid = false;
 						return;
 					}
 					++count;
-					writes.push_back({world, [entity, to](Store &target, engine::ecs::Scheduler &) {
-										  target.GetMutable<engine::scene::Portal>(entity)->DestinationWorld =
-											  to;
-									  }});
+					writes.push_back(
+						{world, [entity, to](Store &target, engine::ecs::Scheduler &) {
+							 target.GetMutable<engine::scene::Wormhole>(entity)->DestinationWorld = to;
+						 }}
+					);
 				}
 				if (count != 0)
-					store.ReserveChangedEntities(engine::ecs::Components::Of<engine::scene::Portal>(), count);
+					store.ReserveChangedEntities(
+						engine::ecs::Components::Of<engine::scene::Wormhole>(), count
+					);
 			});
 			if (!valid) return false;
 		}
-		if (writes.size() != command.WorldRenamePortals.size()) return false;
+		if (writes.size() != command.WorldRenameMouths.size()) return false;
 		if (!WorldRenameCoordinator(command.World, from, to)) return false;
 		for (const auto &write : writes)
 			Universe->Enter(write.World, write.Body);
@@ -1546,6 +1580,16 @@ namespace studio {
 				);
 				return;
 			}
+			case CommandKind::Attribute: {
+				const Entity subject = Resolve(command.Subject);
+				if (subject == NULL_ENTITY || !store.Alive(subject)) return;
+				// `Opaque` is the absent attribute, and writing it removes one.
+				engine::ecs::AttributeValue value;
+				(void)engine::game::ValueToAttribute(forward ? command.After : command.Before, value);
+				landed = engine::ecs::SetAttribute(store, subject, command.Property, value);
+				return;
+			}
+
 			case CommandKind::RenameWorld:
 			case CommandKind::RenderingProfile:
 				return;
@@ -1626,11 +1670,11 @@ namespace studio {
 	void CommandLog::AppendReplayPublication(
 		std::vector<Command> &publication, const Command &command, bool forward
 	) {
-		// World renames, UI component edits, procedural authority and rendering
-		// profiles are not part of the peer protocol.
+		// World renames, UI component edits, procedural authority, rendering
+		// profiles and attributes are not part of the peer protocol.
 		if (Universe == nullptr || !command.World.IsValid() || command.Kind == CommandKind::RenameWorld ||
 			command.Kind == CommandKind::UiComponent || command.Kind == CommandKind::ProceduralAuthority ||
-			command.Kind == CommandKind::RenderingProfile)
+			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute)
 			return;
 		const auto subjectPath = [&](Command &published) {
 			published.PublicationSubject.clear();
@@ -1864,13 +1908,12 @@ namespace studio {
 			return;
 		}
 		const auto affects = [world](const Command &command) {
-			return command.World == world ||
-				   (command.Kind == CommandKind::RenameWorld &&
-					std::any_of(
-						command.WorldRenamePortals.begin(),
-						command.WorldRenamePortals.end(),
-						[world](const auto &portal) { return portal.World == world; }
-					));
+			return command.World == world || (command.Kind == CommandKind::RenameWorld &&
+											  std::any_of(
+												  command.WorldRenameMouths.begin(),
+												  command.WorldRenameMouths.end(),
+												  [world](const auto &mouth) { return mouth.World == world; }
+											  ));
 		};
 		size_t cutThrough = 0;
 		for (size_t index = 0; index < Done.size(); ++index) {

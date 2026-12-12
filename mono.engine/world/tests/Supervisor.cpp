@@ -135,21 +135,6 @@ TEST_CASE("planning is deterministic", "[world]") {
 	}
 }
 
-TEST_CASE("a per-host count of zero is treated as one", "[world]") {
-	const auto plans = PlanHosts({Shared("a"), Shared("b")}, 0);
-	REQUIRE(plans.size() == 2);
-}
-
-TEST_CASE("a world with no name is not placed", "[world]") {
-	// Everything crossing a boundary addresses a world by name, so an unnamed
-	// one cannot be given to a host that would have to be told about it.
-	const std::vector<WorldSettings> worlds{Shared("named"), WorldSettings{}};
-	const auto plans = PlanHosts(worlds, 8);
-
-	REQUIRE(plans.size() == 1);
-	REQUIRE(plans[0].Worlds.size() == 1);
-}
-
 TEST_CASE("shared worlds are balanced across an exact host count", "[world]") {
 	const auto plans = PlanHostsAcross(
 		{Shared("a"), Shared("b"), Shared("c"), Shared("d"), Shared("e"), Shared("f"), Shared("g")}, 3
@@ -161,11 +146,21 @@ TEST_CASE("shared worlds are balanced across an exact host count", "[world]") {
 	REQUIRE(plans[2].Worlds.size() == 2);
 }
 
-TEST_CASE("exact host planning never creates an empty host", "[world]") {
-	const auto plans = PlanHostsAcross({Shared("a"), Shared("b")}, 8);
-	REQUIRE(plans.size() == 2);
-	REQUIRE(plans[0].Worlds.size() == 1);
-	REQUIRE(plans[1].Worlds.size() == 1);
+TEST_CASE("planning refuses nameless worlds, empty hosts and a zero host size", "[world]") {
+	// Everything crossing a boundary addresses a world by name, so an unnamed
+	// one cannot be given to a host that would have to be told about it.
+	const auto named = PlanHosts({Shared("named"), WorldSettings{}}, 8);
+	REQUIRE(named.size() == 1);
+	REQUIRE(named[0].Worlds.size() == 1);
+
+	// A per-host count of zero is treated as one.
+	REQUIRE(PlanHosts({Shared("a"), Shared("b")}, 0).size() == 2);
+
+	// More hosts than worlds never creates an empty host.
+	const auto exact = PlanHostsAcross({Shared("a"), Shared("b")}, 8);
+	REQUIRE(exact.size() == 2);
+	REQUIRE(exact[0].Worlds.size() == 1);
+	REQUIRE(exact[1].Worlds.size() == 1);
 }
 
 // --- starting -------------------------------------------------------------

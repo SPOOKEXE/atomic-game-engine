@@ -19,7 +19,7 @@ root. Put a new file in the folder of the seam it serves:
 | `content/` | mesh, texture and published catalogues, materials, shaders, terrain |
 | `editable/` | editable meshes and images, packing, image graph |
 | `environment/` | weather, clouds, atmosphere, sunlight, lights, particle and vector fields |
-| `portals/` | portal crossing, portal transfer, camera portal views |
+| `portals/` | wormhole mouths and riders, body identity, cross-world body transfer |
 
 All of it is one CMake target.
 
@@ -65,9 +65,11 @@ rule 6 that makes them conventions, and this is where they are written down.
   module the physics tests cannot use without standing a world up. `scene` takes
   an `ecs::Store &` and nothing larger.
 
-`core`, `ecs` and `spatial` are the whole dependency list, and it should stay
-that way. A new dependency here is a new dependency for everything that will
-link this.
+`core`, `collision`, `ecs`, `parallel`, `spatial` and `wormhole` are the whole
+dependency list, and it should stay that way. `wormhole` (L2) is here for
+`wormhole::Sanitized` and nothing else, so every reader of a mouth sees the
+same clamped values. A new dependency here is a new dependency for everything
+that will link this.
 
 ## `spatial` is here for `LayerMask` and for nothing else
 
@@ -177,10 +179,10 @@ ordered lists; what belongs here is what a reviewer should refuse.
 - **`StarterGui` → `PlayerGui` is `gui::ResetPlayerGui`'s and cannot be here.**
   This module may not link `gui`. Whoever spawns calls both, which is why
   `UpdateRespawns` hands back who it spawned instead of finishing the job.
-- **The per-spawn half is the authority's and must not move into
-  `SetPlayerCharacter`.** That function is also what a *client* runs when a
-  `PlayerCharacter` arrives over the wire, and a client clearing its own
-  `Backpack` would be fighting the replication that fills it.
+- **The per-spawn half is the authority's and must not move into the
+  possession transaction.** `SetActiveCharacter` also runs when a script swaps
+  between bodies it already has, which is not a spawn, and a client clearing
+  its own `Backpack` would be fighting the replication that fills it.
 
 **Everything under a `Player` is that player's**, which `PlayerOwning` already
 said and the three new containers inherit for free. A container added beside them
@@ -313,10 +315,23 @@ Two things about the delay are load-bearing:
   `just replay-check` would fail a long way from here.
 - **`RemoveCharacter` stops, then destroys, then releases**, and that order is
   not tidiness. `Player.CharacterRemoving` rides
-  `Store::OnDescendantRemoving` and filters on `Character::Owner`, so releasing
+  `Store::OnDescendantRemoving` and filters on `PossessorOf`, so releasing
   first fired the signal for nobody on every respawn - and the queued half then
-  reports it with a handle nothing can read. `StopCharacter` is called directly
-  so the release no longer has to happen first to do its job.
+  reports it with a handle nothing can read.
+
+## Who keeps a character is the `Player`'s roster, and who drives one is a lease
+
+`PlayerCharacters` on the `Player` is the one record of which models a player
+keeps and which one it possesses; nothing on the model names a player, and
+`PlayerOf` scans rosters. `CharacterIntent` on the `Humanoid` is the one input
+the step reads, written only under the current lease generation. Refuse:
+
+- **A back-reference from a character to its player.** It is a second record
+  of who keeps the model, and the two disagree the first time a roster changes.
+  `RosterMember` is a tag and names nobody.
+- **A write to `Humanoid::MoveDirection` as input.** It is the step's output.
+- **A `Player` lease from anywhere but `SetActiveCharacter`.** Possession
+  outranks every driver, and a second door would let two players steer one body.
 
 ## `Part` is a class, not a component
 
@@ -503,7 +518,7 @@ come out differently.
 
 ## Both programs are on this module, and there is no second definition left
 
-`mono.client/include/client/Demo.hpp` and
+The client's scene header and
 `mono.server/include/server/Simulation.hpp` each carried their own components
 until v0.4. They do not any more: the client's `Transform`,
 `PreviousTransform`, `Visual`, `SceneBounds` and `ActiveCamera` and the server's
@@ -631,26 +646,19 @@ mute with nothing in the file saying why.
   of `v02v03v04.md` §3.5 belong to `physics` at L8, which reads these components
   and is not read by them.
 
-  Two systems *are* registered here, and the line between them and the ones
-  above is worth stating rather than leaving to be rediscovered:
-  `RegisterGravitySystem` (`Gravity.hpp:62`) and `RegisterOwnershipSystem`
-  (`Ownership.hpp:101`). Both compute a property of a row from that row and its
-  ancestors and from nothing else - no broadphase, no pairs, no solver, no other
-  module's components - which is the same argument `ResolveAttachments` makes
-  about an attachment's world frame being a function of its parent's placement.
-  A system that has to see a second module's data is the kind that does not
-  belong here.
-
-  This bullet read "No systems" until v0.19, by which time there were two.
+  Five systems *are* registered here: gravity, ownership, the animation clock,
+  bone controllers and terrain (`Register*System`). Each computes from this
+  module's own rows and from nothing else - no broadphase, no pairs, no solver,
+  no other module's components - which is the same argument `ResolveAttachments`
+  makes about an attachment's world frame being a function of its parent's
+  placement. A system that has to see a second module's data is the kind that
+  does not belong here.
 - **No world AABB, and no `Ray` anything.** `core::AABB`, `core::Ray` and
   `core::RayHit` exist now - they landed with `spatial`, the module that gave
   them a consumer - and none of them belongs in a component here. A world AABB
   is a function of `Transform` and `Bounds`, and storing a derived fact is how
   it goes stale. `WorldBounds` is not that: it is authored, it is one per world,
   and nothing derives it from anything.
-- **No `Camera` class in the class table.** Only `Part`. A camera is an instance
-  in the v0.6 model and will want one; registering it before anything creates one
-  would be guessing at its component set.
 - **No predicted-entity index range.** That changes how the entity directory is
   laid out and belongs in `ecs`; `Store::SetAdoptOnly` is what guards the hole
   meanwhile.
@@ -753,25 +761,26 @@ the change that gives it one.** A mirror seen inside another mirror is looked at
 from *that* mirror's camera rather than from the eye, so the rule has to compose
 - and it can only compose if it is a function. While it lived inside
 `AimSurfaceCameras`' walk over `ActiveCamera` there was exactly one viewer it
-could ever answer for, which is what drew the inner panes of
-`examples/MirrorDepth.luau` as flat tint.
+could ever answer for, which is what drew the inner panes of the three-pane
+chain in `examples/Mirrors-1-world.luau` as flat tint.
 
-Three shapes to refuse, and the reason is the same each time:
+Two shapes to refuse, and the reason is the same each time:
 
 - **A second derivation of the reflection anywhere.** `AimSurfaceCameras` calls
   this for its own mirrors and `engine.scene.surfacecameras` asserts the
   `Transform` and `SurfaceLens` it writes are bit-for-bit what the function
-  returns. That is `SeamMapping`'s argument applied to a reflection: a second
-  statement of one rule is a second chance to disagree about a sign.
-- **A pane gathered by both halves.** `GatherSurfacePanes` skips a linked portal
-  and `GatherPortalSeams` takes it; an unlinked one is a mirror in both, because
-  a hole leading nowhere is a wall. `LinkedPortalOf` is the single test, and two
-  passes disagreeing about which a pane is means one drawn twice or not at all.
+  returns. A second statement of one rule is a second chance to disagree about a
+  sign.
 - **A viewer's frustum passed as anything but four corners or none.**
   `FrustumCorners`' two overloads hand back directions one unit deep - a
   perspective camera has a field of view and a reflected one has an already
   fitted off-axis lens, and a level of recursion that fell back to "no corners"
   drops the clamp exactly where the pane is nearest.
+
+**The near plane is a real oblique clip onto the pane's plane**, at every level,
+so everything between the reflected camera and the glass is dropped at any
+angle. A near plane pushed out parallel to the face over-clips at a grazing
+angle, which is what it was before.
 
 ## An unarrived mesh draws nothing, and no mesh at all draws a cube
 
@@ -818,19 +827,16 @@ and the client's own private latch came to exist side by side.
 appended to the end grows the object and rewrites the layout `Column::Write`
 sends, silently. `SIZE_IS_PINNED` in `Input.cpp` is what refuses it.
 
-## `ReadMoveIntent` and `ReadAimIntent` are read by two hosts, so they live here
+## Input policy is Luau; the local request it produces lives here
 
-A client sends *intent* and never result - `game/Play.hpp` carries the whole
-argument - and the studio applies the same intent from a `PlayLink` with no
-socket in the middle. Both functions are `const` and write nothing at all, so
-the arithmetic that turns W into "away from the camera", and a camera into a
-ray, is reachable without the thing that acts on it. A copy of either in
-`mono.client` is a copy that drifts, and drifts first in the editor.
-
-**An aim is the live camera's `Transform` and not the controller's angles.** The
-two agree after `PlaceCamera` has run and disagree before it, and a `Scriptable`
-camera has no angles at all - so deriving the ray from yaw and pitch would aim a
-cutscene's shot wherever the player last left the mouse.
+Which key walks and how the camera turns are the default `PlayerModule`'s Luau
+(`ControlModule`, `CameraController`); there is no C++ camera or keyboard
+policy. What they produce is `LocalMoveIntent` (`characters/LocalIntent.hpp`),
+written by `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump` on the
+local character. Two hosts read it - the client's `SubmitMove` and the studio's
+`PlayLink` through `game::ReadLocalMove`, and the authority-hosted client through
+`ApplyLocalIntent` - so it lives here rather than in either. It is client-local
+and never replicated (`replication::Defaults`).
 
 ## A fixture is protected by `InstallServices` and by nothing else
 
@@ -874,8 +880,8 @@ Three things hold it up, and two of them are only obvious once broken:
 
 - **The depth is part of a surface's signature.** A surface whose signature has not moved is not
   redrawn - so without this the measurement says "one deeper", nothing refreshes, the deeper level is
-  never drawn, and the next frame measures the same shallow answer. `MirrorCorridor.luau` sat at one
-  level for ever. Found by running it.
+  never drawn, and the next frame measures the same shallow answer. The facing-pane corridor in
+  `Mirrors-1-world.luau` sat at one level for ever. Found by running it.
 - **The probe is written back only where the pass actually ran.** Writing on a skipped frame says
   "nothing resolved" and throws away what the drawing frames worked out.
 - **"Would one more level render" and not "is a pane visible".** An edge-on pane is visible and draws
@@ -887,266 +893,112 @@ than descends - keeps `DEFAULT_SURFACE_BOUNCES` because there is nothing there t
 
 ## `SurfaceCameras` stays in this module, and the measurement is why
 
-`docs/retired/ARCH_REVIEW.md` §C6 proposed lifting `src/SurfaceCameras.cpp` out as its
-own L7 module. **It was measured at v0.19 and refused.** Both of the numbers the
-finding rested on are wrong, and the claim underneath them - "lifts out cleanly"
-- is the opposite of what the edges say. This section exists so the next person
-to notice that the file is the biggest one here does not re-propose it.
+`docs/retired/ARCH_REVIEW.md` §C6 proposed lifting `src/cameras/SurfaceCameras.cpp`
+out as its own L7 module. **It was measured at v0.19 and refused**, when the file
+was 2,909 lines and also held the planar portal seams. Those are deleted, and the
+file is now about 1,100 lines of mirrors only. The reason for refusing still
+holds: the edges run both ways.
 
-**The numbers.** The file was **2,909 lines** when this was measured, not 4,108,
-and it has never been 4,108: the four commits that touched it read 2,607, 2,684,
-2,895 and 2,910. The 4,108 is closest to the file plus its header (4,343) and
-matches nothing exactly.
-The share is **22.7% of `src/`**, or 18.9% of `src/` and `include/` together, or
-22.0% of the module counting tests and benchmarks. There is no reading of `just
-linecount mono.engine/scene --files` that produces 36%.
+- `scene` calls into it from `Components.hpp`, `cameras/ActiveCamera.hpp`,
+  `src/Registration.cpp`, `src/Services.cpp` (`workspace.SurfaceBounces` and
+  `workspace.MaxSurfaces` over `SurfaceBouncesOf` and `SurfaceLimitOf`),
+  `src/cameras/ActiveCamera.cpp`, `src/cameras/CameraContinuation.cpp` and
+  `src/characters/Controls.cpp`.
+- `SurfaceCameras.cpp` reads back down into `scene`: `ActiveCamera`,
+  `DrawInstance`, `SurfaceLens`, `SurfaceCamera`, `Bounds`, `Transform`,
+  `NormalId`.
 
-**The edges run both ways, which is the part nobody checked.** Four places in
-this module call into `SurfaceCameras` - three sources and, worse, a *public
-header signature*. It was five when this was measured, and the one that went is
-still listed, because losing it changed nothing about the conclusion:
+That is a cycle, not a layer. Above L7, `scene` would call upward; below L7, the
+module could not name the types it is written in. `docs/retired/ARCH_REVIEW.md`
+§C7 and decision 22 are the standing rule: **this repository does not create a
+directory for one thing**, and the bar is three.
 
-- `include/engine/scene/ActiveCamera.hpp` declares
-  `glm::mat4 SeamMatrix(const SeamTransform &)`. A `SurfaceCameras` type is in
-  this module's public API, and `render::ShadowNodes` calls it through that
-  header.
-- `src/ActiveCamera.cpp` used to build the world's camera matrices with
-  `PortalNearPlane(camera->NearPlane, NearestSeamDistance(store, ...))`, inside
-  `ResolveActiveCamera`. **That function and the cached `ActiveCamera::Matrices`
-  were both deleted later in v0.19**, because one cached set cannot serve three
-  consumers that each project against a different target, so this edge is gone
-  and the count above is four rather than five. It is left in the list because
-  the argument does not turn on it: the four that remain are still four sources
-  and a public header signature calling upward. `NearestSeamDistance` survives
-  the deletion with nothing calling it, on purpose, and its header says why.
-- `src/Controls.cpp` calls `PortalCrossing` and `ClearOfPanes` inside
-  `PlaceCamera`.
-- `src/Services.cpp` registers `workspace.SurfaceBounces` and
-  `workspace.MaxSurfaces` over `SurfaceBouncesOf` and `SurfaceLimitOf`.
-- `src/Registration.cpp` registers `scene.SurfaceBounces` and
-  `scene.SurfaceLimit`.
+**What would have to change first:** the components would have to stop being
+`scene.*`. `SurfaceCamera`, `SurfaceLens`, `SurfaceBounces` and `SurfaceLimit`
+are registered under that prefix, and it is what a `.agame` file and a
+replication schema carry. Moving the names is a save-format break for no
+measured gain.
 
-And `SurfaceCameras.cpp` reads back down into `scene`: `Character`,
-`CharacterLimb`, `Humanoid`, `SunOf`, `ActiveCamera`, `DrawInstance`,
-`SurfaceLens`, `SurfaceCamera`, `Portal`, `Bounds`, `Transform`, `NormalId`.
-That is a cycle, not a layer.
+## `portals/` holds wormhole state, and `physics` steps it
 
-**So all three placements fail, and they fail differently.** Above L7: four
-`scene` sources and one public header would call upward. Below L7: the
-module could not name a dozen `scene` types it is written in terms of. Lateral
-at L7: a lateral edge in this repository is one-directional and named in a
-`lateral` array, and this is mutual, which is a different thing.
+Planar portals are deleted (`docs/system-plans/portals.md`,
+`docs/system-plans/wormholes.md`). `include/engine/scene/portals/` holds data
+and value maps only. `physics::StepWormholeRiders` and
+`physics::TraverseWormholeCameras` move things, and
+`script::PumpWormholeTransfers` hands riders to another world.
 
-**Splitting out only the pure maths does not rescue it either.** Of 2,909 lines,
-about 370 take no `ecs::Store`: `SeamMapping`, `SeamOffset`, `RectangleDistance`,
-`SeamDistance`, `PortalNearPlane`, `PortalClipBias`, `SeamCarries`,
-`SeamStraddled`, `CutOfSeam`, `NextSurfaceBounces`, both `FrustumCorners` and
-`ReflectCamera`. The other 87% walks a store full of this module's components.
-And the 370 lines are not a leaf: `SurfacePane`, `PortalSeam`, `MirrorEye` and
-`SeamCut` carry `ecs::Entity` and `SurfaceLens`, so the "pure" half still names
-L7. `docs/retired/ARCH_REVIEW.md` §C7 and decision 22 are the standing rule for this
-shape: **this repository does not create a directory for one thing**, and the bar
-is three.
+- **`Wormhole` is one mouth.** `Destination` names the other mouth. The naming
+  mouth is side A, and the throat's shape comes from it. `ResolveWormholes`
+  copies enabled, linked pairs into `WormholeState` (at most
+  `MAX_SCENE_WORMHOLES`), with throat values already through
+  `wormhole::Sanitized`. That copy is what `render` reads; no store pointer
+  crosses.
+- **A rider is a point on the 4D surface, in mouth-local doubles.**
+  `WormholeRider` holds the library state, the entry pose, and the `Collider` it
+  removed. A parked body loses `Simulated`, `Motion` and `Collider` until it
+  leaves. Side B's chart is mouth B's frame reflected by
+  `wormhole::ChartReflection`. A rider has no wire form: the authority writes
+  `WormholeRiding` every tick, observers draw from it, and a client that
+  predicts the body adopts it as its own rider. `WormholeTraveller` is the
+  bookkeeping for things an owner moves (a camera, a script, a tween).
+  `ResolveWormholeRiders` copies parked riders and the eye's throat state for
+  drawing.
+- **The crossing log is the authority protocol.** `WormholeCrossingLog` records
+  `Offer` (w changed sign), `Commit` (past the band) and `Cancel` (back across
+  w = 0 first), capped at `MAX_WORMHOLE_CROSSING_EVENTS`. The consumer clears it.
+- **`PortalTransform` is the one crossing map.** It is a similarity. `Point`
+  moves and scales a position, `Carry` scales a length or velocity, `Rotate`
+  only turns a unit direction, and `Place` maps a pose. An angular rate goes
+  through `Rotate`: radians per second have no length in them.
+- **`BodyIdentity` is the key a body keeps between worlds.** The world's
+  `BodyIdentityAuthority` resource mints it, so a save or a transferred host
+  continues the sequence. `ObservationTrace` travels with the body.
+- **Cross-world carry.** A mouth with a valid `DestinationWorld` is this world's
+  real mouth, and its `Destination` is a local stand-in placed where the far
+  mouth is. `CapturePortalBody` and `CapturePortalObject` copy a subtree into
+  owned bytes with packet-local names, never source handles, and
+  `AdmitPortalBody` rebuilds it. The rider's state travels as `WormholeCarry`,
+  relative to the source's real mouth, and `AdmitWormholeCarry` maps side 0
+  onto the destination's stand-in.
+- **Routes.** `GatherWormholeRoutes` lists each cross-world mouth with its
+  stand-in and reach, for server interest and client image demand.
 
-**What would have to change first**, if somebody ever wants to revisit it: the
-components would have to stop being `scene.*`. `Portal`, `SurfaceCamera`,
-`SurfaceLens`, `PortalTransit`, `PortalTransitSeen`, `SurfaceBounces` and
-`SurfaceLimit` are registered here under a `scene.` prefix, and that prefix is
-what `just components` files them under and what a `.agame` file and a
-replication schema carry. Moving the code without moving the names files them
-under a module they no longer live in; moving the names is a save-format break
-for no gain the measurement above can find.
+### Authority: `PortalTransitSeen` is a local latch
 
-## What is actually unfinished about portals
-
-`ROADMAP.md` v0.22 asks for "lighting, physics, projection, clipping and geometry
-crossing the seam" to be seamless. This is what each of those five is missing
-today, written by somebody who had just read the pass. It is a survey and not a
-plan: nothing here is a promise about which version closes it.
-
-### Lighting: occlusion crosses, illumination does not
-
-A portal transports the *absence* of light and never light itself.
-`render::ShadowNodes` maps the sun's direction through the partner's warp and
-carries a far-side fragment back with `scene::SeamMatrix`, so a caster on the far
-side darkens the near floor. Nothing adds a second contribution, deliberately:
-that would double-light every floor near a doorway. The consequences:
-
-- **Four beams per frame**, ranked by distance, the rest dropped with a warning.
-- **The beam shadow only reaches the forward path.** `opaque.frag` has
-  `BeamFactor` and applies it; `gbuffer.frag` declares `beamMap` and never
-  samples it, and `deferred-lighting.frag` has no beam code. The shipped pipeline
-  document builds `gbuffer` and `deferred-lighting`, so transported occlusion is
-  visible in portal and mirror captures and not on the default screen path. That
-  is the single largest lighting gap and it is a shader gap, not a maths one.
-- **Seam spill is a two-mouth prototype.** `deferred-lighting.frag` treats the
-  seam as a textured window with a fixed 45 degree spread at 128x128, and the
-  budget is one pair. It exists only in the deferred shader, so a doorway's light
-  pool is invisible inside any portal or mirror capture: the exact complement of
-  the beam gap above.
-- **Transported local lamps ignore the aperture** and spill into the whole far
-  room. One hop, never across worlds, and the copies compete for the same
-  sixteen-light budget as the room's own.
-- **A straddling body is lit as one body and shadowed as two.** The far half is
-  lit through the map and still shadowed along the near room's light matrix.
-
-### Physics: static geometry crosses, momentum does not
-
-`physics::GhostPortalBodies` copies the far room's **static** colliders into the
-near room for a body standing in a seam. That is the whole mechanism, and it is
-deliberately not the picture's mechanism.
-
-- **A far-side dynamic body is refused by name**, because two copies of one body
-  with its own momentum would fight through the wall between them. So a crate on
-  the far side cannot be pushed by a body in the doorway, in either direction,
-  and bodies stacked across a seam interpenetrate.
-- **Angular velocity is mapped since v0.19, and by `Rotate` rather than
-  `Carry`.** `scene::Motion` carries `Linear` and `Angular` and `CrossPortals`
-  now maps both. It went four versions mapping `Linear` alone, and the reason it
-  survived is that the case is invisible in a wall: a seam's destination is
-  `LookAt(centre, centre + normal, UpFor(normal))` and the half-turn is a yaw, so
-  any two upright panes compose to a map that leaves `Y` fixed and a body
-  spinning about `Y` comes out looking right either way. Point a pane at the sky
-  and it does not. `engine.scene.surfacecameras`' "a spinning body keeps its spin
-  in the room it arrives in" is that pane, and it fails on the old pass. **The
-  scale must not touch it**: radians per second have no length in them, so a hole
-  that halves a body halves the radius and halves the speed of every point on it,
-  and the rate is unchanged. `Carry` would spin a body down to nothing over a few
-  crossings of a shrinking pair.
-- **Both portal passes are gated on `scene::Motion`, sleep removes it, and that
-  is a state rather than a hole.** `physics::Publish` drops `Motion` when a body
-  sleeps, and both the straddler walk in `GhostPortalBodies` and the crossing
-  walk in `CrossPortals` query for it, so a body that settles in a doorway is
-  visited by neither. Neither omission can drop it. The same absence takes the
-  row out of `IntegrateMotion`, so removing the far room's floor is removing a
-  floor from under something that was not falling; and a crossing is the segment
-  between `PreviousTransform` and `Transform`, which for a row nothing integrates
-  is a point. Waking is putting `Motion` back, and `character.control` does that
-  in `PreSimulation` **before** `portal.ghost` runs in the same phase - which is
-  safe because registration order inside a phase is `ecs::Scheduler`'s stated
-  contract, not an accident. `engine.physics.portals`' "a body asleep in a seam
-  has no proxies and cannot fall through one" is the case; it was listed here as
-  untested until v0.19.
-- **The proxy carries four components** (`Transform`, `Bounds`, `Collider`,
-  `PortalProxy`) and not `Surface` or `PhysicsProperties`, so a proxy of an ice
-  floor has default friction.
-- **`MAX_PROXIES_PER_BODY` is 32 and the overflow is a warning plus a partial
-  prefix.** The overlap writes dynamic candidates before static ones and the loop
-  then discards every dynamic one, so a busy far room can spend the whole budget
-  on rows that are thrown away and leave the straddler no floor at all. The
-  warning says the opposite ("the rest are not holding it up").
-- **One seam per body per tick**, by an explicit `break`. A body where two panes
-  meet gets one far room.
-- **Only `Raycast` is portal-aware.** `ShapeCast`, `OverlapBox` and
-  `OverlapSphere` are not, and the character's collide-and-slide sweep uses the
-  raw broadphase, so the sweep reaches the far room only through the proxies.
-  Ray continuation is one hop and does not recurse.
-- **No test runs the solver.** `physics/tests/Portals.cpp` proves a proxy is
-  created and retired; nothing proves a proxy generates a contact or holds
-  anything up.
-
-### Projection: the recursion is real, the default is contested
-
-The recursive portal pass derives each level's camera from the camera the pass is
-rendering from, which is what makes a hole seen through a hole correct rather
-than merely fresh. What is open:
-
-- **`RendererState::PortalDepth` is `2` and the comment above it argues at length
-  for `1`**, reporting twenty of twenty runs hanging the device at depth two
-  against none of thirteen at depth one, and naming the fix it needs (a command
-  buffer per top-level hole) as unbuilt. Read in an uncommitted tree while
-  `render` was being edited, so confirm with whoever owns `render` before acting
-  on it, but the comment and the constant cannot both be right.
-- **A view with no pane rectangle still iterates rather than descends.** A camera
-  parented to the world and a cross-world pane have nothing to reflect through,
-  so they resolve their chain by running the whole pass again from the eye. That
-  is the residual of the v0.15 viewpoint fix and it is stated in
-  `SurfaceCameras.hpp` rather than hidden.
-- **A cross-world pane is still a frame behind and does not recurse**, by design:
-  it is a window onto a second simulation rather than a hole in one space.
-- Inside a deep reflection, blended geometry is sorted for the wrong eye, and a
-  faded mirror shows as glass rather than as a reflection.
-
-### Clipping: the oblique clip is real, the bias is measured from the wrong hole
-
-The near plane is a true skew onto the mapped pane, at every level, re-derived
-each time from the unskewed screen projection. What is left:
-
-- **`PortalClipBias` is fed the distance from the viewer to the *nearest* pane in
-  the frame, and then used for every hole at every level.** A distant hole seen
-  while standing in a near one gets the near one's bias, and a level-one
-  sub-camera gets the eye's bias rather than its own. The residual artefact is
-  named in `render::PortalNodes`: a hairline of background around the inside of
-  every hole, with parts poking through it, and pushing the bias the other way
-  cuts a straddling body in two instead.
-- **Two bias conventions coexist**: the seam-light capture uses a fixed stand-off
-  rather than the viewer's distance.
-- **The body cut is a `discard` and not a clip plane**, so it defeats early-Z,
-  which is why what may be cut is bounded by what fits through the hole.
-
-### Geometry: meshes cross, everything else does not
-
-`CutAndCloneSeams` cuts a straddling body at the plane and appends the far half
-as draw rows, carrying rigs in one piece. What does not cross:
-
-- **A body wider than the aperture gets no far half at all.** `CutOfSeam::Fits`
-  refuses it, because the rule that refuses a floor slab is the same rule.
-- **Particles are moved rather than cloned, and only for same-world seams**, so
-  sparks do not cross a cross-world portal.
-- **Ribbons and trails have no seam clause anywhere** in `effects`.
-- **No particles or ribbons are drawn inside any capture**, so a portal or mirror
-  picture contains no smoke, no sparks and no trails.
-- **Transparent panes are omitted from every sub-render.**
-- **Spatial GUI is drawn into sub-renders but is never cut or cloned**; there is
-  no GUI equivalent of `CutAndCloneSeams`.
-- **A partly transparent part in the far world is drawn opaque.**
-- Collision and the picture are deliberately different mechanisms
-  (`GhostPortalBodies` against `CutAndCloneSeams`), so they can disagree, and the
-  size rules they use are not the same rule.
-
-### The sixth seam, which the roadmap does not name: authority
-
-`scene.PortalTransitSeen` was replicated until v0.19, and the bug is the one to
-keep in mind for everything above. It is a **derived local latch**:
-`SnapPortalTransit` writes it after collapsing a client's interpolation onto
-where a body arrived. Replicating it meant the authority's serial arrived in the
-same snapshot as the crossing it described, the client's own pass found
+`scene.PortalTransitSeen` was replicated until v0.19. It is a **derived local
+latch**: `SnapPortalTransit` writes it after collapsing a client's
+interpolation onto where a body arrived. Replicated, the authority's serial
+arrived with the crossing it described, the client's pass found
 `seen->Serial == went.Serial` on its first look, and the body interpolated
-between two rooms instead of arriving. The fix is one entry in
+between two places instead of arriving. The fix is one entry in
 `replication::Defaults`.
 
 Two things follow, and both are conventions rather than mechanisms:
 
-- **`CameraController::SeenTransit` is the same latch in another place**, and it
-  is safe only because the whole `scene.CameraController` resource is local.
-  Replicating any field of it reintroduces the identical defeat, and the view
-  would keep pointing the way it did in the room the player left.
-- **`CrossPortals` writes `PortalTransitSeen` inline**, so the snap is a no-op on
-  the machine that simulated the crossing. That is a simulation pass writing a
-  presentation latch, and it is correct only while the component stays on the
-  local-only list. Nothing but this paragraph and the comment in `Defaults.cpp`
-  says so, which by rule 6 makes it documentation.
+- **The camera script's last seen `GetPortalTransit` serial is the same latch
+  in another place**, and it is safe only because it lives in the client's own
+  script state. Replicating it brings the defeat back.
+- **`physics` writes `PortalTransitSeen` inline when a rider leaves a throat**,
+  so the snap is a no-op on the machine that simulated the crossing. That is a
+  simulation pass writing a presentation latch, and it is correct only while
+  the component stays local-only. Only this paragraph and the comment in
+  `Defaults.cpp` say so.
 
-`PortalTransit::Serial` is also compared for equality rather than ordering, so a
+`PortalTransit::Serial` is compared for equality rather than ordering, so a
 client that rolls prediction back to before a crossing holds a `Seen` ahead of
 the `Transit` and snaps a second time. Untested.
 
-## Ten components here are read by nothing, and that is a state rather than a gap
+## Animation, constraint, LOD, sky and terrain rows are read outside this module
 
 `Skeleton`, `Bone`, `AnimationClip`, `Animator`, `AnimationTrack`, `Constraint`,
-`LevelOfDetail`, `Atmosphere`, `Clouds` and `Terrain` landed at v0.19 with no
-consumer in the engine. That is decision 16 - *a surface may ship complete and
-frozen with its implementation deliberately unwired*, revisited never - and root
-`AGENTS.md`'s warning that an unwired subsystem is not dead code.
-`docs/FUTURE_COMPONENTS.md` is what each gets wired to and in what order; do not
-repeat that argument here, and do not delete one for having no reader.
+`LevelOfDetail`, `Atmosphere`, `Clouds` and `Terrain` are authored here. `render`,
+`physics`, `game` and the client read them, so a field's meaning is shared with
+a module this one cannot include.
 
 **They are registered rather than left to register themselves, and that is not
 tidiness.** `ecs::Components::Seal()` is called by the client and the server at
 start-up, so a type that first reaches `Components::Of<T>` after the seal aborts
-the process - which is the failure `scene.Sun` and `scene.PortalProxy` were both
-found in at v0.19. Declaring the storage up front is also what makes the version
-that wires it a change to behaviour rather than a change to the save format.
+the process.
 
 Four things a reviewer should refuse:
 

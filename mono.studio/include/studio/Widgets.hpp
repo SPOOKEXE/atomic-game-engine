@@ -94,6 +94,9 @@ namespace studio {
 		// A byte offset to move the caret to, or -1. Applied and cleared the
 		// next frame the field is active; the caller focuses the field.
 		int MoveCaretTo = -1;
+		// Where the selection made with `MoveCaretTo` starts, or -1 for none.
+		// Cleared with it.
+		int SelectFrom = -1;
 	};
 
 	// A multi-line text field bound to a `std::string`.
@@ -164,4 +167,12 @@ namespace studio {
 	// @param score    Filled in with how good the match is, higher being better.
 	// @return `true` when every character of `query` appears in order.
 	bool FuzzyMatch(std::string_view query, std::string_view candidate, int &score);
+
+	// The part of an imgui `label###id` somebody reads: the text before `###`,
+	// or the id after it when nothing comes before. For anything shown outside
+	// imgui's own title bar, such as a profiler span or a settings list.
+	//
+	// @param label The whole label.
+	// @return A view into `label`, so a literal stays a literal.
+	std::string_view ShownLabel(std::string_view label);
 }

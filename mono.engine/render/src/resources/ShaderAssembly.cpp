@@ -146,6 +146,16 @@ namespace engine::render {
 				return false;
 			}
 
+			// Appends what engine module `module` needs, and what that needs in
+			// turn, deepest first, each once.
+			bool AppendNeeds(std::string_view module) {
+				const auto needs = EngineModuleNeeds(module);
+				if (!needs) return true;
+				const std::string needed(*needs);
+				if (!Seen.insert(needed).second) return true;
+				return AppendNeeds(needed) && Append(needed, *EngineShaderModule(needed));
+			}
+
 			// Copies `source` with its includes expanded. `#version` is dropped in a
 			// surface, whose wrapper states it.
 			bool Append(std::string_view file, std::string_view source) {
@@ -181,13 +191,19 @@ namespace engine::render {
 						if (Seen.insert(module).second) {
 							if (Seen.size() > MAX_SHADER_INCLUDES) return Fail(where + "too many includes");
 							if (const auto engine = EngineShaderModule(module)) {
-								// A surface already holds every engine module.
-								if (!Surface) {
+								// engine/wrinkle stands alone, so a whole program may
+								// name it; every other engine module needs a surface.
+								if (!Surface && module != "engine/wrinkle") {
 									return Fail(
 										where + "'" + module +
 										"' needs a Surface function, not a whole program"
 									);
 								}
+								// The wrapper holds surface, brdf and pass already;
+								// the rain modules come in when asked, after what they need.
+								if (!AppendNeeds(module)) return false;
+								if (!AlwaysPresentEngineModule(module) && !Append(module, *engine))
+									return false;
 							} else if (const auto text = Modules ? Modules(module) : std::nullopt) {
 								if (!Append(module, *text)) return false;
 							} else {
@@ -211,11 +227,48 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// One engine module: its text, whether every surface already holds
+		// it, and the module it needs included first.
+		struct EngineModule {
+			std::string_view Name;
+			const std::string_view *Text;
+			bool AlwaysPresent;
+			std::string_view Needs;
+		};
+
+		// Sorted by name for the lookup.
+		constexpr std::array<EngineModule, 7> ENGINE_MODULES{{
+			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
+			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
+			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
+			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
+			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
+			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},
+			{"engine/wrinkle", &ENGINE_WRINKLE_GLSL, false, {}},
+		}};
+
+		const EngineModule *FindEngineModule(std::string_view name) {
+			const auto found = std::ranges::lower_bound(ENGINE_MODULES, name, {}, &EngineModule::Name);
+			return found != ENGINE_MODULES.end() && found->Name == name ? &*found : nullptr;
+		}
+	}
+
 	std::optional<std::string_view> EngineShaderModule(std::string_view name) {
-		if (name == "engine/surface") return ENGINE_SURFACE_GLSL;
-		if (name == "engine/brdf") return ENGINE_BRDF_GLSL;
-		if (name == "engine/pass") return ENGINE_PASS_GLSL;
-		return std::nullopt;
+		const EngineModule *module = FindEngineModule(name);
+		if (module == nullptr) return std::nullopt;
+		return *module->Text;
+	}
+
+	bool AlwaysPresentEngineModule(std::string_view name) {
+		const EngineModule *module = FindEngineModule(name);
+		return module != nullptr && module->AlwaysPresent;
+	}
+
+	std::optional<std::string_view> EngineModuleNeeds(std::string_view name) {
+		const EngineModule *module = FindEngineModule(name);
+		if (module == nullptr || module->Needs.empty()) return std::nullopt;
+		return module->Needs;
 	}
 
 	ShaderAssembly
@@ -236,6 +289,38 @@ namespace engine::render {
 		// A Light can live in a module the script includes.
 		if (result.Surface && !result.Lit)
 			result.Lit = Declares(WithoutComments(expansion.Out), "vec3", "Light");
+		result.Content = !main && !result.Surface && !result.Pass && Declares(code, "vec4", "Content");
+		if (result.Content) {
+			// The hook is the script's only text; the engine program around it
+			// owns its bindings, so a content shader declares no values of its own.
+			const scene::MaterialLayout layout = scene::ParseMaterialLayout(source);
+			if (!layout.Error.empty() || !layout.Parameters.empty() || !layout.Textures.empty() ||
+				!layout.Images.empty()) {
+				result.Error = label + ": a content shader declares no parameters, textures or images";
+				return result;
+			}
+			const std::array<std::string_view, CONTENT_PROGRAM_COUNT> programs{
+				PARTICLE_FRAG,
+				GPU_PARTICLE_FIELD_FRAG,
+				ENVIRONMENT_CLOUDS_COMP,
+				WEATHER_RECONSTRUCT_COMP,
+				PARTICLE_LAYER_FRAG,
+				WEATHER_FALLBACK_FRAG
+			};
+			for (size_t index = 0; index < programs.size(); ++index) {
+				// The engine program after its `#version` line, then the hook.
+				const std::string_view program = programs[index];
+				const size_t after = program.find('\n') + 1;
+				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n"
+								   "#define CONTENT_HOOK\n";
+				text += program.substr(after);
+				text += "\n#line 1 \"" + label + "\"\n";
+				text += expansion.Out;
+				result.ContentPrograms[index] = std::move(text);
+			}
+			result.Forward = result.ContentPrograms[0];
+			return result;
+		}
 		if (!result.Surface && !result.Pass) {
 			if (expansion.Seen.empty()) {
 				result.Forward = std::string(source);

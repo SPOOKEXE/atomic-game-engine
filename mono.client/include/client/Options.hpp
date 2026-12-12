@@ -242,6 +242,12 @@ namespace client {
 		// work and `--graph` is otherwise the only thing that asks for it.
 		std::filesystem::path ProfileSnapshot;
 
+		// Also write a snapshot every this many seconds, to `ProfileSnapshot`
+		// with `-1`, `-2`, ... before its extension, then empty the window so
+		// each file covers only its own interval. Zero writes only the final
+		// snapshot. Needs `ProfileSnapshot`.
+		double ProfileSnapshotInterval = 0.0;
+
 		// Write a heap report here when the run ends. Empty writes none.
 		//
 		// Turning it on turns heap sampling on, for the reason
@@ -344,6 +350,11 @@ namespace client {
 		// never retried.
 		int ReconnectAttempts = 5;
 
+		// The process this client must not outlive, or zero. Set by a program
+		// that launched it, such as the studio for a team test, so a launcher
+		// that crashes does not leave the client running.
+		uint64_t ParentProcess = 0;
+
 		// Join the session with this name, rather than the first one found.
 		//
 		// @since v0.13
@@ -384,6 +395,13 @@ namespace client {
 		// `Client::AdoptContentDirectory` - and it never replaces one that was
 		// pinned here.
 		std::string ContentPublisherKey;
+
+		// True when `ContentSources` and `ContentPublisherKey` are only the
+		// development defaults: the local store on this machine and its
+		// well-known key, filled in because nobody named either. They are not a
+		// pin, so a server that names a publisher replaces both - see
+		// `ChooseContentTrust`.
+		bool ContentDevelopmentDefaults = false;
 
 		// The hosts a server-named content origin may live on. Empty allows all.
 		//

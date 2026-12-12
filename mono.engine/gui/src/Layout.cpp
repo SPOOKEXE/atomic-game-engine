@@ -1,4 +1,6 @@
 #include "LayoutScratch.hpp"
+#include "NodeCanvasChrome.hpp"
+#include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
 #include <engine/core/HeapProfile.hpp>
@@ -94,6 +96,7 @@ namespace engine::gui {
 			core::Name Workspace{WORKSPACE};
 			core::Name StarterGui{STARTER_GUI};
 			core::Name PlayerGui{PLAYER_GUI};
+			core::Name PluginGuiService{PLUGIN_GUI_SERVICE};
 		};
 
 		const LayoutContainers &LayoutRoots() {
@@ -114,7 +117,11 @@ namespace engine::gui {
 		//     second, which is the copy Roblox makes when a player spawns.
 		//   - a `SurfaceGui` or a `BillboardGui` draws from those *and* from
 		//     **`Workspace`**, because both are attached to something in the
-		//     world and the world is where that something lives.
+		//     world and the world is where that something lives, and from a
+		//     plugin's **`PluginGuiService`** tree, which is never saved.
+		//   - a `ScreenGui` also draws from `PluginGuiService` when no other
+		//     collector holds it: that is a plugin's overlay on the viewport,
+		//     Roblox's `CoreGui`. One inside a dock widget belongs to the widget.
 		//
 		// Walked upward rather than tested against the immediate parent: a
 		// `ScreenGui` inside a `Folder` inside `StarterGui` is contained, and
@@ -125,6 +132,7 @@ namespace engine::gui {
 		//        two collectors that hang off something in the world.
 		bool Contained(const Store &store, Entity collector, bool spatial) {
 			const LayoutContainers &roots = LayoutRoots();
+			bool nested = false;
 
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
@@ -133,9 +141,13 @@ namespace engine::gui {
 				if (name == roots.StarterGui || name == roots.PlayerGui) {
 					return true;
 				}
-				if (spatial && name == roots.Workspace) {
+				if (spatial && (name == roots.Workspace || name == roots.PluginGuiService)) {
 					return true;
 				}
+				if (name == roots.PluginGuiService && store.ParentOf(above) == ecs::NULL_ENTITY) {
+					return !nested;
+				}
+				nested = nested || store.IsA(above, LayoutClasses().Collector);
 			}
 
 			return false;
@@ -667,6 +679,16 @@ namespace engine::gui {
 			return size;
 		}
 
+		// How far a collector that clips nothing lets its subtree reach.
+		//
+		// **A number rather than an infinity**, because the clip is intersected
+		// on the way down and a `Rect` holding infinities produces a NaN the
+		// first time one is subtracted from another. A canvas is measured in
+		// pixels and no interface is a million of them across in either
+		// direction, so this cuts nothing an author meant to draw and stays
+		// arithmetic every reader can do.
+		constexpr float UNCLIPPED_REACH = 1.0e6f;
+
 		// The text a label actually draws.
 		//
 		// **After the markup is stripped and after the visible limit**, because
@@ -689,9 +711,9 @@ namespace engine::gui {
 
 		float ShapedAdvance(const FontPackage *fonts, const Label &label, std::string_view text, float size) {
 			if (fonts != nullptr) {
-				const ShapedText shaped =
-					ShapeText(*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size});
-				return shaped.Status == TextShapeStatus::Ok ? shaped.Advance : 0.0f;
+				return detail::ShapedAdvanceCached(
+					*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size}
+				);
 			}
 			return static_cast<float>(Characters(text)) * AVERAGE_ADVANCE * size;
 		}
@@ -2078,7 +2100,16 @@ namespace engine::gui {
 			// **The clip is intersected here and inherited downwards**, so a
 			// node clipped by three ancestors costs three intersections in
 			// total rather than three per descendant.
-			const Rect inner = element->ClipsDescendants ? clip.Intersection(rect) : clip;
+			// A NodeCanvas's content lives in its own panned and zoomed space,
+			// where the canvas rectangle and anything clipping it are not where
+			// they look: its children are laid out unclipped, and the compile
+			// clips what it draws to the canvas on screen after the transform.
+			const Vector2 middle = rect.Center();
+			const Rect inner =
+				store.Get<NodeCanvas>(instance) != nullptr
+					? Rect{middle - Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}, middle + Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}}
+				: element->ClipsDescendants ? clip.Intersection(rect)
+											: clip;
 
 			// **Marked before the children are measured and released after they
 			// are placed.** Measuring each child appends that child's own
@@ -2214,16 +2245,6 @@ namespace engine::gui {
 			logical.InterfaceScale = 1.0f;
 			return logical;
 		}
-
-		// How far a collector that clips nothing lets its subtree reach.
-		//
-		// **A number rather than an infinity**, because the clip is intersected
-		// on the way down and a `Rect` holding infinities produces a NaN the
-		// first time one is subtracted from another. A canvas is measured in
-		// pixels and no interface is a million of them across in either
-		// direction, so this cuts nothing an author meant to draw and stays
-		// arithmetic every reader can do.
-		constexpr float UNCLIPPED_REACH = 1.0e6f;
 
 		// The rectangle one collector's roots lay out inside.
 		//
@@ -2543,12 +2564,36 @@ namespace engine::gui {
 		}
 	}
 
-	size_t Layout(Store &store, const Screen &screen, double seconds, const TextResolutionRequest &text) {
+	bool IsPluginOverlay(const Store &store, Entity collector) {
+		const LayoutIds &ids = LayoutClasses();
+		if (!store.Alive(collector) || !store.IsA(collector, ids.ScreenGui)) return false;
+		const LayoutContainers &roots = LayoutRoots();
+		bool nested = false;
+		for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
+			 above = store.ParentOf(above)) {
+			const core::Name name = store.InstanceNameOf(above);
+			if (name == roots.StarterGui || name == roots.PlayerGui) return false;
+			if (name == roots.PluginGuiService && store.ParentOf(above) == ecs::NULL_ENTITY) return !nested;
+			nested = nested || store.IsA(above, ids.Collector);
+		}
+		return false;
+	}
+
+	size_t Layout(
+		Store &store,
+		const Screen &screen,
+		double seconds,
+		const TextResolutionRequest &text,
+		bool pluginOverlays
+	) {
 		ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::ECS);
 
 		// Forces the class table up before the first `IsA` below, which is
 		// what makes a store that has never seen this module still lay out.
 		LayoutClasses();
+		// Node canvases place their `Rows` ports and widgets before anything
+		// resolves. A compile has already done so; a host laying out alone has not.
+		detail::ArrangeNodeCanvases(store);
 		TextResolutionRequest scaledText = text;
 		if (ValidDisplay(screen)) {
 			scaledText.LayoutScale *= screen.TextScale;
@@ -2577,8 +2622,23 @@ namespace engine::gui {
 		// **Only the flag is cleared.** The rectangles stay, so an element
 		// scrolled out of view is distinguishable from one never laid out -
 		// `Resolved`'s own comment gives the reason.
+		//
+		// Plugin overlays left out of this pass keep their flags too: another
+		// view of this world lays them out and draws them.
+		std::vector<Entity> keptOverlays;
+		if (!pluginOverlays) {
+			store.Each<const Layer>([&](Entity entity, const Layer &) {
+				if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
+			});
+		}
+		const auto kept = [&](Entity entity) {
+			return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
+				return entity == overlay || store.IsDescendantOf(entity, overlay);
+			});
+		};
 		store.Each<Resolved>([&](Entity entity, Resolved &resolved) {
-			if (!IsPlayerGuiSource(store, entity)) resolved.Rendered = false;
+			if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
+				resolved.Rendered = false;
 		});
 
 		// **Collected before anything is written.** `Place` writes `Resolved`,
@@ -2622,6 +2682,7 @@ namespace engine::gui {
 				store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
 
 			const bool drawn = layer != nullptr && layer->Enabled && Contained(store, collector, spatial) &&
+							   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
 							   CanvasFor(store, collector, screen, canvas, clip, transform);
 
 			if (!drawn) {
@@ -2658,6 +2719,7 @@ namespace engine::gui {
 			return 0;
 		}
 
+		detail::ArrangeNodeCanvases(store);
 		ReconcileVirtualCollectionAnchors(store, collector);
 		AdvancePages(store, seconds, collector);
 		AdvanceScrolling(store, seconds, collector);

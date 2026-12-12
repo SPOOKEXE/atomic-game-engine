@@ -36,6 +36,23 @@ TEST_SUITE_ID("engine.render.datacapture")
 
 using namespace engine::render;
 
+namespace {
+	// A hang guard on GPU readback, not a timing claim: it only stops a lost
+	// fence from blocking the run, so it is long enough for a loaded machine.
+	constexpr auto READBACK_HANG_GUARD = std::chrono::seconds(60);
+
+	// Polls a queued capture until it leaves Pending.
+	DataCapturePoll PollUntilSettled(Renderer &renderer, DataCaptureTicket &ticket) {
+		DataCapturePoll poll;
+		const auto deadline = std::chrono::steady_clock::now() + READBACK_HANG_GUARD;
+		do {
+			poll = PollDataCapture(renderer, ticket);
+			if (poll.Status == DataCaptureStatus::Pending) SDL_Delay(1);
+		} while (poll.Status == DataCaptureStatus::Pending && std::chrono::steady_clock::now() < deadline);
+		return poll;
+	}
+}
+
 TEST_CASE(
 	"compact depth uses exact binary16 rounding and preserves special classes", "[render][data-capture]"
 ) {
@@ -286,330 +303,323 @@ TEST_CASE("data capture camera convention records the engine projection", "[rend
 	CHECK(convention.MetresPerWorldUnit == 1.0f);
 }
 
+// One device captures through three data-capture pipelines in turn, each
+// with its own pipeline name and snapshot so no queued capture answers another.
 TEST_CASE(
-	"native-resolution data-factory capture retains every starter plane", "[render][gpu][data-capture][.]"
+	"data capture retains native planes, packs bridge planes and times a later batch camera",
+	"[render][gpu][data-capture][.]"
 ) {
 	using namespace engine;
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		graph::PipelineDocumentStatus::Ok
-	);
-	const core::Name pipeline("native-resolution-data-capture");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
 
-	assets::MeshData plane;
-	plane.Vertices = {
-		{{-1, -1, 0}, {0, 0, 1}, {0, 1}},
-		{{1, -1, 0}, {0, 0, 1}, {1, 1}},
-		{{1, 1, 0}, {0, 0, 1}, {1, 0}},
-		{{-1, 1, 0}, {0, 0, 1}, {0, 0}}
-	};
-	plane.Indices = {0, 1, 2, 0, 2, 3};
-	plane.ComputeBounds();
-	const core::Name mesh("first-surface-validity-plane");
-	REQUIRE(renderer.AddMesh(mesh, plane));
-	scene::DrawInstance instance;
-	instance.Source = 1;
-	instance.Mesh = mesh;
-	instance.Frame.Position = {0, 0, -3};
-	instance.HalfExtent = {1, 1, 1};
-	instance.EmissiveTint = {0.25f, 0.5f, 1.0f};
-	instance.EmissiveStrength = 4.0f;
-	instance.CastShadow = false;
-	render::SceneTarget target{1280, 720};
-	render::View view;
-	view.Pipeline = pipeline;
-	view.Target = &target;
-	view.SnapshotId = "native-resolution-snapshot";
-	view.Instances = std::span(&instance, 1);
-	render::DataCaptureRequest request{
-		.SnapshotId = view.SnapshotId,
-		.Pipeline = pipeline,
-		.CaptureNode = core::Name("data-capture"),
-		.Channels =
-			{render::DataCaptureChannel::RgbLinearHdr,
-			 render::DataCaptureChannel::LinearDepth,
-			 render::DataCaptureChannel::ShadingNormal,
-			 render::DataCaptureChannel::PbrAlbedo,
-			 render::DataCaptureChannel::PbrMaterial,
-			 render::DataCaptureChannel::PbrEmissive,
-			 render::DataCaptureChannel::ObjectIds,
-			 render::DataCaptureChannel::SemanticMask,
-			 render::DataCaptureChannel::PartMask,
-			 render::DataCaptureChannel::AmbientOcclusion,
-			 render::DataCaptureChannel::DirectionalResponse,
-			 render::DataCaptureChannel::ShadowVisibility,
-			 render::DataCaptureChannel::FirstSurfaceValidity,
-			 render::DataCaptureChannel::SecondSurfaceDepth,
-			 render::DataCaptureChannel::SecondSurfaceValidity},
-		.ObjectLabels = {},
-		.SemanticLabels = {},
-		.PartLabels = {},
-		.LocalLightIds = {},
-	};
-	render::DataCaptureTicket ticket;
-	REQUIRE(QueueDataCapture(renderer, request, ticket));
-	render::OverlayImage overlay;
-	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	// A native-resolution data-factory capture retains every starter plane.
+	{
+		graph::RenderGraph graph;
+		core::Name offender;
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		const core::Name pipeline("native-resolution-data-capture");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
 
-	render::DataCapturePoll poll;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	do {
-		poll = PollDataCapture(renderer, ticket);
-		if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
-	} while (poll.Status == render::DataCaptureStatus::Pending &&
-			 std::chrono::steady_clock::now() < deadline);
-	REQUIRE(poll.Status == render::DataCaptureStatus::Ready);
-	REQUIRE(poll.Planes.size() == request.Channels.size());
-	bool hasNativeResolutionPlane = false;
-	const render::DataCapturePlane *firstSurfaceValidity = nullptr;
-	const render::DataCapturePlane *pbrEmissive = nullptr;
-	const render::DataCapturePlane *directionalResponse = nullptr;
-	const render::DataCapturePlane *shadowVisibility = nullptr;
-	for (const render::DataCapturePlane &plane : poll.Planes) {
-		CHECK(plane.Status == render::DataCaptureStatus::Ready);
-		hasNativeResolutionPlane =
-			hasNativeResolutionPlane || (plane.Width >= target.Width && plane.Height >= target.Height);
-		if (plane.Channel == render::DataCaptureChannel::FirstSurfaceValidity) firstSurfaceValidity = &plane;
-		if (plane.Channel == render::DataCaptureChannel::PbrEmissive) pbrEmissive = &plane;
-		if (plane.Channel == render::DataCaptureChannel::DirectionalResponse) directionalResponse = &plane;
-		if (plane.Channel == render::DataCaptureChannel::ShadowVisibility) shadowVisibility = &plane;
-	}
-	CHECK(hasNativeResolutionPlane);
-	REQUIRE(firstSurfaceValidity != nullptr);
-	CHECK(firstSurfaceValidity->Scalar == render::DataCaptureScalar::UNorm8);
-	CHECK(
-		firstSurfaceValidity->Provenance ==
-		"first_surface_depth_test/v1;surface=visible_builtin_opaque_or_masked;"
-		"background=0;validity=0_or_255;transparent_geometry=excluded;amodal_ground_truth=false"
-	);
-	const auto values = std::span(firstSurfaceValidity->Bytes);
-	CHECK(std::find(values.begin(), values.end(), std::byte{255}) != values.end());
-	CHECK(std::find(values.begin(), values.end(), std::byte{0}) != values.end());
-	REQUIRE(pbrEmissive != nullptr);
-	REQUIRE(pbrEmissive->Scalar == render::DataCaptureScalar::Float16);
-	float maximumEmissive = 0.0f;
-	for (size_t offset = 0; offset + 1 < pbrEmissive->Bytes.size(); offset += sizeof(uint16_t)) {
-		uint16_t packed = 0;
-		std::memcpy(&packed, pbrEmissive->Bytes.data() + offset, sizeof(packed));
-		maximumEmissive = std::max(maximumEmissive, data_capture_compact::Float16ToFloat32(packed));
-	}
-	CHECK(maximumEmissive > instance.EmissiveStrength - 16.0f / 255.0f);
-	CHECK(maximumEmissive < instance.EmissiveStrength + 16.0f / 255.0f);
-	REQUIRE(directionalResponse != nullptr);
-	REQUIRE(shadowVisibility != nullptr);
-	CHECK(directionalResponse->Scalar == render::DataCaptureScalar::Float32);
-	CHECK(directionalResponse->RowStride == directionalResponse->Width * 16);
-	CHECK(shadowVisibility->Scalar == render::DataCaptureScalar::UNorm8);
-	CHECK(shadowVisibility->RowStride == shadowVisibility->Width);
-	CHECK(shadowVisibility->Width == directionalResponse->Width);
-	CHECK(shadowVisibility->Height == directionalResponse->Height);
-	REQUIRE_FALSE(directionalResponse->Bytes.empty());
-	REQUIRE_FALSE(shadowVisibility->Bytes.empty());
-	const auto visibilityMatches = [&] {
-		for (uint32_t y = 0; y < directionalResponse->Height; ++y) {
-			for (uint32_t x = 0; x < directionalResponse->Width; ++x) {
-				float responseVisibility = 0.0f;
-				std::memcpy(
-					&responseVisibility,
-					directionalResponse->Bytes.data() + y * directionalResponse->RowStride + x * 16 + 12,
-					sizeof(responseVisibility)
-				);
-				if (!std::isfinite(responseVisibility)) return false;
-				const auto expected = static_cast<unsigned char>(
-					std::lround(std::clamp(responseVisibility, 0.0f, 1.0f) * 255.0f)
-				);
-				if (std::to_integer<unsigned char>(
-						shadowVisibility->Bytes[y * shadowVisibility->RowStride + x]
-					) != expected) {
-					return false;
+		assets::MeshData plane;
+		plane.Vertices = {
+			{{-1, -1, 0}, {0, 0, 1}, {0, 1}},
+			{{1, -1, 0}, {0, 0, 1}, {1, 1}},
+			{{1, 1, 0}, {0, 0, 1}, {1, 0}},
+			{{-1, 1, 0}, {0, 0, 1}, {0, 0}}
+		};
+		plane.Indices = {0, 1, 2, 0, 2, 3};
+		plane.ComputeBounds();
+		const core::Name mesh("first-surface-validity-plane");
+		REQUIRE(renderer.AddMesh(mesh, plane));
+		scene::DrawInstance instance;
+		instance.Source = 1;
+		instance.Mesh = mesh;
+		instance.Frame.Position = {0, 0, -3};
+		instance.HalfExtent = {1, 1, 1};
+		instance.EmissiveTint = {0.25f, 0.5f, 1.0f};
+		instance.EmissiveStrength = 4.0f;
+		instance.CastShadow = false;
+		render::SceneTarget target{1280, 720};
+		render::View view;
+		view.Pipeline = pipeline;
+		view.Target = &target;
+		view.SnapshotId = "native-resolution-snapshot";
+		view.Instances = std::span(&instance, 1);
+		render::DataCaptureRequest request{
+			.SnapshotId = view.SnapshotId,
+			.Pipeline = pipeline,
+			.CaptureNode = core::Name("data-capture"),
+			.Channels =
+				{render::DataCaptureChannel::RgbLinearHdr,
+				 render::DataCaptureChannel::LinearDepth,
+				 render::DataCaptureChannel::ShadingNormal,
+				 render::DataCaptureChannel::PbrAlbedo,
+				 render::DataCaptureChannel::PbrMaterial,
+				 render::DataCaptureChannel::PbrEmissive,
+				 render::DataCaptureChannel::ObjectIds,
+				 render::DataCaptureChannel::SemanticMask,
+				 render::DataCaptureChannel::PartMask,
+				 render::DataCaptureChannel::AmbientOcclusion,
+				 render::DataCaptureChannel::DirectionalResponse,
+				 render::DataCaptureChannel::ShadowVisibility,
+				 render::DataCaptureChannel::FirstSurfaceValidity,
+				 render::DataCaptureChannel::SecondSurfaceDepth,
+				 render::DataCaptureChannel::SecondSurfaceValidity},
+			.ObjectLabels = {},
+			.SemanticLabels = {},
+			.PartLabels = {},
+			.LocalLightIds = {},
+		};
+		render::DataCaptureTicket ticket;
+		REQUIRE(QueueDataCapture(renderer, request, ticket));
+		render::OverlayImage overlay;
+		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+
+		const render::DataCapturePoll poll = PollUntilSettled(renderer, ticket);
+		REQUIRE(poll.Status == render::DataCaptureStatus::Ready);
+		REQUIRE(poll.Planes.size() == request.Channels.size());
+		bool hasNativeResolutionPlane = false;
+		const render::DataCapturePlane *firstSurfaceValidity = nullptr;
+		const render::DataCapturePlane *pbrEmissive = nullptr;
+		const render::DataCapturePlane *directionalResponse = nullptr;
+		const render::DataCapturePlane *shadowVisibility = nullptr;
+		for (const render::DataCapturePlane &plane : poll.Planes) {
+			CHECK(plane.Status == render::DataCaptureStatus::Ready);
+			hasNativeResolutionPlane =
+				hasNativeResolutionPlane || (plane.Width >= target.Width && plane.Height >= target.Height);
+			if (plane.Channel == render::DataCaptureChannel::FirstSurfaceValidity)
+				firstSurfaceValidity = &plane;
+			if (plane.Channel == render::DataCaptureChannel::PbrEmissive) pbrEmissive = &plane;
+			if (plane.Channel == render::DataCaptureChannel::DirectionalResponse)
+				directionalResponse = &plane;
+			if (plane.Channel == render::DataCaptureChannel::ShadowVisibility) shadowVisibility = &plane;
+		}
+		CHECK(hasNativeResolutionPlane);
+		REQUIRE(firstSurfaceValidity != nullptr);
+		CHECK(firstSurfaceValidity->Scalar == render::DataCaptureScalar::UNorm8);
+		CHECK(
+			firstSurfaceValidity->Provenance ==
+			"first_surface_depth_test/v1;surface=visible_builtin_opaque_or_masked;"
+			"background=0;validity=0_or_255;transparent_geometry=excluded;amodal_ground_truth=false"
+		);
+		const auto values = std::span(firstSurfaceValidity->Bytes);
+		CHECK(std::find(values.begin(), values.end(), std::byte{255}) != values.end());
+		CHECK(std::find(values.begin(), values.end(), std::byte{0}) != values.end());
+		REQUIRE(pbrEmissive != nullptr);
+		REQUIRE(pbrEmissive->Scalar == render::DataCaptureScalar::Float16);
+		float maximumEmissive = 0.0f;
+		for (size_t offset = 0; offset + 1 < pbrEmissive->Bytes.size(); offset += sizeof(uint16_t)) {
+			uint16_t packed = 0;
+			std::memcpy(&packed, pbrEmissive->Bytes.data() + offset, sizeof(packed));
+			maximumEmissive = std::max(maximumEmissive, data_capture_compact::Float16ToFloat32(packed));
+		}
+		CHECK(maximumEmissive > instance.EmissiveStrength - 16.0f / 255.0f);
+		CHECK(maximumEmissive < instance.EmissiveStrength + 16.0f / 255.0f);
+		REQUIRE(directionalResponse != nullptr);
+		REQUIRE(shadowVisibility != nullptr);
+		CHECK(directionalResponse->Scalar == render::DataCaptureScalar::Float32);
+		CHECK(directionalResponse->RowStride == directionalResponse->Width * 16);
+		CHECK(shadowVisibility->Scalar == render::DataCaptureScalar::UNorm8);
+		CHECK(shadowVisibility->RowStride == shadowVisibility->Width);
+		CHECK(shadowVisibility->Width == directionalResponse->Width);
+		CHECK(shadowVisibility->Height == directionalResponse->Height);
+		REQUIRE_FALSE(directionalResponse->Bytes.empty());
+		REQUIRE_FALSE(shadowVisibility->Bytes.empty());
+		const auto visibilityMatches = [&] {
+			for (uint32_t y = 0; y < directionalResponse->Height; ++y) {
+				for (uint32_t x = 0; x < directionalResponse->Width; ++x) {
+					float responseVisibility = 0.0f;
+					std::memcpy(
+						&responseVisibility,
+						directionalResponse->Bytes.data() + y * directionalResponse->RowStride + x * 16 + 12,
+						sizeof(responseVisibility)
+					);
+					if (!std::isfinite(responseVisibility)) return false;
+					const auto expected = static_cast<unsigned char>(
+						std::lround(std::clamp(responseVisibility, 0.0f, 1.0f) * 255.0f)
+					);
+					if (std::to_integer<unsigned char>(
+							shadowVisibility->Bytes[y * shadowVisibility->RowStride + x]
+						) != expected) {
+						return false;
+					}
 				}
 			}
-		}
-		return true;
-	};
-	CHECK(visibilityMatches());
-}
+			return true;
+		};
+		CHECK(visibilityMatches());
+	}
 
-TEST_CASE("script bridge retains an explicit packed capture plane", "[render][gpu][data-capture][.]") {
-	using namespace engine;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	auto &renderer = fixture.Render;
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		graph::PipelineDocumentStatus::Ok
-	);
-	const core::Name pipeline("bridge-packed-data-capture");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	const auto firstPipeline = renderer.ResolvePipelineIdentity(pipeline);
-	REQUIRE(firstPipeline);
+	// The script bridge retains an explicit packed capture plane.
+	{
+		graph::RenderGraph graph;
+		core::Name offender;
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		const core::Name pipeline("bridge-packed-data-capture");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		const auto firstPipeline = renderer.ResolvePipelineIdentity(pipeline);
+		REQUIRE(firstPipeline);
 
-	world::Universe worlds;
-	const world::WorldId world = worlds.Create({.Name = core::Name("data-world")});
-	world::DataFactorySession session(worlds);
-	session.SetPauseParticipant(
-		[world](world::WorldId candidate, world::DataFactoryPauseScope, bool, std::string &) {
-			return candidate == world;
-		}
-	);
-	REQUIRE(
-		session.Pause("data-world", world::DataFactoryPauseScope::AllSystems, 0).Status ==
-		world::DataFactoryStatus::Ok
-	);
-	std::string snapshot;
-	REQUIRE(session.Snapshot("data-world", snapshot).Status == world::DataFactoryStatus::Ok);
-	ScriptDataCaptureBridge bridge(session, renderer);
-	script::DataCaptureBridgeRequest request{
-		.InstanceId = "data-world",
-		.SnapshotId = snapshot,
-		.Pipeline = std::string(pipeline.Text()),
-		.CaptureNode = "data-capture",
-		.Channels = {"linear_depth", "ambient_occlusion", "pbr_material", "packed_gpu"},
-		.LocalLightIds = {},
-		.TemporalHistory = "preserve",
-		.PackedPlanes = {},
-	};
-	request.PackedPlanes.push_back({
-		.Name = "depth_ao_roughness",
-		.Components = {
-			{{"linear_depth", 0}, {"ambient_occlusion", 0}, {"pbr_material", 0}, {"pbr_material", 2}}
-		},
-	});
-	uint64_t ticket = 0;
-	std::string detail;
-	REQUIRE(bridge.Queue("data-world", request, ticket, detail));
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	const auto queuedPipeline = renderer.ResolvePipelineIdentity(pipeline);
-	REQUIRE(queuedPipeline);
-	CHECK(queuedPipeline->Revision != firstPipeline->Revision);
-	render::SceneTarget target{64, 64};
-	render::View view;
-	view.WorldName = core::Name("data-world");
-	view.Pipeline = pipeline;
-	view.Target = &target;
-	view.SnapshotId = snapshot;
-	bridge.PrepareView(view);
-	render::OverlayImage overlay;
-	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		world::Universe worlds;
+		const world::WorldId world = worlds.Create({.Name = core::Name("data-world")});
+		world::DataFactorySession session(worlds);
+		session.SetPauseParticipant(
+			[world](world::WorldId candidate, world::DataFactoryPauseScope, bool, std::string &) {
+				return candidate == world;
+			}
+		);
+		REQUIRE(
+			session.Pause("data-world", world::DataFactoryPauseScope::AllSystems, 0).Status ==
+			world::DataFactoryStatus::Ok
+		);
+		std::string snapshot;
+		REQUIRE(session.Snapshot("data-world", snapshot).Status == world::DataFactoryStatus::Ok);
+		ScriptDataCaptureBridge bridge(session, renderer);
+		script::DataCaptureBridgeRequest request{
+			.InstanceId = "data-world",
+			.SnapshotId = snapshot,
+			.Pipeline = std::string(pipeline.Text()),
+			.CaptureNode = "data-capture",
+			.Channels = {"linear_depth", "ambient_occlusion", "pbr_material", "packed_gpu"},
+			.LocalLightIds = {},
+			.TemporalHistory = "preserve",
+			.PackedPlanes = {},
+		};
+		request.PackedPlanes.push_back({
+			.Name = "depth_ao_roughness",
+			.Components = {
+				{{"linear_depth", 0}, {"ambient_occlusion", 0}, {"pbr_material", 0}, {"pbr_material", 2}}
+			},
+		});
+		uint64_t ticket = 0;
+		std::string detail;
+		REQUIRE(bridge.Queue("data-world", request, ticket, detail));
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		const auto queuedPipeline = renderer.ResolvePipelineIdentity(pipeline);
+		REQUIRE(queuedPipeline);
+		CHECK(queuedPipeline->Revision != firstPipeline->Revision);
+		render::SceneTarget target{64, 64};
+		render::View view;
+		view.WorldName = core::Name("data-world");
+		view.Pipeline = pipeline;
+		view.Target = &target;
+		view.SnapshotId = snapshot;
+		bridge.PrepareView(view);
+		render::OverlayImage overlay;
+		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 
-	script::DataCaptureBridgePoll poll;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	do {
+		script::DataCaptureBridgePoll poll;
+		const auto deadline = std::chrono::steady_clock::now() + READBACK_HANG_GUARD;
+		do {
+			bridge.Pump();
+			REQUIRE(bridge.Poll("data-world", ticket, poll, detail));
+			if (poll.Status == "pending") SDL_Delay(1);
+		} while (poll.Status == "pending" && std::chrono::steady_clock::now() < deadline);
+		REQUIRE(poll.Status == "ready");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		const auto replacementPipeline = renderer.ResolvePipelineIdentity(pipeline);
+		REQUIRE(replacementPipeline);
+		CHECK(replacementPipeline->Revision != queuedPipeline->Revision);
+		bridge.CancelPending();
 		bridge.Pump();
+		CHECK_FALSE(bridge.HasPending());
 		REQUIRE(bridge.Poll("data-world", ticket, poll, detail));
-		if (poll.Status == "pending") SDL_Delay(1);
-	} while (poll.Status == "pending" && std::chrono::steady_clock::now() < deadline);
-	REQUIRE(poll.Status == "ready");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	const auto replacementPipeline = renderer.ResolvePipelineIdentity(pipeline);
-	REQUIRE(replacementPipeline);
-	CHECK(replacementPipeline->Revision != queuedPipeline->Revision);
-	bridge.CancelPending();
-	bridge.Pump();
-	CHECK_FALSE(bridge.HasPending());
-	REQUIRE(bridge.Poll("data-world", ticket, poll, detail));
-	CHECK(poll.Status == "ready");
-	const auto packed = std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
-		return plane.Channel == "packed/depth_ao_roughness";
-	});
-	REQUIRE(packed != poll.Planes.end());
-	CHECK(packed->Scalar == "float32");
-	CHECK(packed->Packing == "rgba32_float");
-	CHECK(packed->Resampling == "pixel_center_nearest/v1");
-	REQUIRE(packed->Packed);
-	CHECK(packed->Packed->Components[0].SourceChannel == "linear_depth");
-	const auto gpuPacked = std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
-		return plane.Channel == "packed_gpu";
-	});
-	REQUIRE(gpuPacked != poll.Planes.end());
-	CHECK(gpuPacked->Scalar == "float32");
-	CHECK(gpuPacked->Packing == "rgba32_float");
-	CHECK(
-		gpuPacked->Provenance ==
-		"render_graph_pack_channels/v1;mapping=author_defined;resampling=pixel_center_nearest;extent=r"
-	);
-	std::vector<std::byte> bytes, gpuBytes;
-	REQUIRE(bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail));
-	REQUIRE(
-		bridge.ReadPlane("data-world", ticket, gpuPacked->Resource, 0, gpuPacked->ByteSize, gpuBytes, detail)
-	);
-	CHECK(bytes.size() == packed->ByteSize);
-	CHECK(packed->RowStride == packed->Width * 16);
-	CHECK(gpuPacked->RowStride == gpuPacked->Width * 16);
-	CHECK(gpuBytes == bytes);
-	REQUIRE(bridge.Release("data-world", ticket, detail));
-	CHECK_FALSE(bridge.Poll("data-world", ticket, poll, detail));
-	CHECK_FALSE(bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail));
-}
+		CHECK(poll.Status == "ready");
+		const auto packed =
+			std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
+				return plane.Channel == "packed/depth_ao_roughness";
+			});
+		REQUIRE(packed != poll.Planes.end());
+		CHECK(packed->Scalar == "float32");
+		CHECK(packed->Packing == "rgba32_float");
+		CHECK(packed->Resampling == "pixel_center_nearest/v1");
+		REQUIRE(packed->Packed);
+		CHECK(packed->Packed->Components[0].SourceChannel == "linear_depth");
+		const auto gpuPacked =
+			std::ranges::find_if(poll.Planes, [](const script::DataCaptureBridgePlane &plane) {
+				return plane.Channel == "packed_gpu";
+			});
+		REQUIRE(gpuPacked != poll.Planes.end());
+		CHECK(gpuPacked->Scalar == "float32");
+		CHECK(gpuPacked->Packing == "rgba32_float");
+		CHECK(
+			gpuPacked->Provenance ==
+			"render_graph_pack_channels/v1;mapping=author_defined;resampling=pixel_center_nearest;extent=r"
+		);
+		std::vector<std::byte> bytes, gpuBytes;
+		REQUIRE(bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail));
+		REQUIRE(bridge.ReadPlane(
+			"data-world", ticket, gpuPacked->Resource, 0, gpuPacked->ByteSize, gpuBytes, detail
+		));
+		CHECK(bytes.size() == packed->ByteSize);
+		CHECK(packed->RowStride == packed->Width * 16);
+		CHECK(gpuPacked->RowStride == gpuPacked->Width * 16);
+		CHECK(gpuBytes == bytes);
+		REQUIRE(bridge.Release("data-world", ticket, detail));
+		CHECK_FALSE(bridge.Poll("data-world", ticket, poll, detail));
+		CHECK_FALSE(
+			bridge.ReadPlane("data-world", ticket, packed->Resource, 0, packed->ByteSize, bytes, detail)
+		);
+	}
 
-TEST_CASE(
-	"data capture timestamps its later batch camera while profiling is off", "[render][gpu][data-capture][.]"
-) {
-	using namespace engine;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	auto &renderer = fixture.Render;
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		graph::PipelineDocumentStatus::Ok
-	);
-	const core::Name pipeline("data-capture-gpu-timing");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	renderer.SetProfiling(render::ProfilingTier::Off);
+	// Data capture timestamps its later batch camera while profiling is off.
+	{
+		graph::RenderGraph graph;
+		core::Name offender;
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		const core::Name pipeline("data-capture-gpu-timing");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		renderer.SetProfiling(render::ProfilingTier::Off);
 
-	render::SceneTarget firstTarget{64, 64};
-	render::SceneTarget captureTarget{64, 64};
-	render::View first;
-	first.Pipeline = pipeline;
-	first.Target = &firstTarget;
-	first.Slot = 1;
-	render::View capture;
-	capture.Pipeline = pipeline;
-	capture.Target = &captureTarget;
-	capture.Slot = 2;
-	capture.SnapshotId = "gpu-timing-snapshot";
-	render::OverlayImage overlay;
+		render::SceneTarget firstTarget{64, 64};
+		render::SceneTarget captureTarget{64, 64};
+		render::View first;
+		first.Pipeline = pipeline;
+		first.Target = &firstTarget;
+		first.Slot = 1;
+		render::View capture;
+		capture.Pipeline = pipeline;
+		capture.Target = &captureTarget;
+		capture.Slot = 2;
+		capture.SnapshotId = "gpu-timing-snapshot";
+		render::OverlayImage overlay;
 
-	render::DataCaptureTicket ticket;
-	REQUIRE(QueueDataCapture(
-		renderer,
-		{.SnapshotId = capture.SnapshotId,
-		 .Pipeline = pipeline,
-		 .CaptureNode = core::Name("data-capture"),
-		 .ViewSlot = capture.Slot,
-		 .Channels = {render::DataCaptureChannel::RgbLinearHdr},
-		 .ObjectLabels = {},
-		 .SemanticLabels = {},
-		 .PartLabels = {},
-		 .LocalLightIds = {}},
-		ticket
-	));
-	const std::array views{first, capture};
-	REQUIRE(renderer.Render(views, overlay, nullptr, false).Submitted);
+		render::DataCaptureTicket ticket;
+		REQUIRE(QueueDataCapture(
+			renderer,
+			{.SnapshotId = capture.SnapshotId,
+			 .Pipeline = pipeline,
+			 .CaptureNode = core::Name("data-capture"),
+			 .ViewSlot = capture.Slot,
+			 .Channels = {render::DataCaptureChannel::RgbLinearHdr},
+			 .ObjectLabels = {},
+			 .SemanticLabels = {},
+			 .PartLabels = {},
+			 .LocalLightIds = {}},
+			ticket
+		));
+		const std::array views{first, capture};
+		REQUIRE(renderer.Render(views, overlay, nullptr, false).Submitted);
 
-	render::DataCapturePoll poll;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	do {
-		poll = PollDataCapture(renderer, ticket);
-		if (poll.Status == render::DataCaptureStatus::Pending) SDL_Delay(1);
-	} while (poll.Status == render::DataCaptureStatus::Pending &&
-			 std::chrono::steady_clock::now() < deadline);
-	REQUIRE(poll.Status == render::DataCaptureStatus::Ready);
-	REQUIRE(poll.GpuNanoseconds);
-	CHECK(*poll.GpuNanoseconds > 0);
-	CHECK(poll.GpuTimingReason.empty());
-	CHECK(poll.HostReadbackReservedCapacityBytes > 0);
-	CHECK(poll.DeviceReadbackStagingReservedCapacityBytes > 0);
+		const render::DataCapturePoll poll = PollUntilSettled(renderer, ticket);
+		REQUIRE(poll.Status == render::DataCaptureStatus::Ready);
+		REQUIRE(poll.GpuNanoseconds);
+		CHECK(*poll.GpuNanoseconds > 0);
+		CHECK(poll.GpuTimingReason.empty());
+		CHECK(poll.HostReadbackReservedCapacityBytes > 0);
+		CHECK(poll.DeviceReadbackStagingReservedCapacityBytes > 0);
+	}
 }
 
 TEST_CASE("capture bundle alignment includes every camera and extent field", "[render][data-capture]") {
@@ -679,92 +689,6 @@ TEST_CASE("data capture refuses a non-rendering history policy before queueing",
 	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
 	request.LocalLightIds = {"light/key", "light/key"};
 	CHECK_FALSE(QueueDataCapture(renderer, request, ticket));
-}
-
-TEST_CASE(
-	"data capture expands each requested local light into one logical plane", "[render][gpu][data-capture]"
-) {
-	using namespace engine;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	auto &renderer = fixture.Render;
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		graph::PipelineDocumentStatus::Ok
-	);
-	const core::Name pipeline("local-light-capture-expansion");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-
-	DataCaptureRequest request{
-		.SnapshotId = "local-light-snapshot",
-		.Pipeline = pipeline,
-		.CaptureNode = core::Name("data-capture"),
-		.Channels =
-			{DataCaptureChannel::LocalLightContribution, DataCaptureChannel::LocalLightShadowVisibility},
-		.ObjectLabels = {},
-		.SemanticLabels = {},
-		.PartLabels = {},
-		.LocalLightIds = {"light/key", "light/fill"},
-	};
-	DataCaptureTicket ticket;
-	REQUIRE(QueueDataCapture(renderer, request, ticket));
-	CHECK(
-		ticket.Channels == std::vector<DataCaptureChannel>{
-							   DataCaptureChannel::LocalLightContribution,
-							   DataCaptureChannel::LocalLightContribution,
-							   DataCaptureChannel::LocalLightShadowVisibility,
-							   DataCaptureChannel::LocalLightShadowVisibility
-						   }
-	);
-	CHECK(ticket.LightIds == std::vector<std::string>{"light/key", "light/fill", "light/key", "light/fill"});
-	CHECK(ticket.LocalLightMatched == std::vector<uint8_t>{0, 0, 0, 0});
-	CHECK(ticket.ChannelResourceIndices.size() == 4);
-	CHECK(ticket.ResourceTokens.size() == 4);
-	CancelDataCapture(renderer, ticket);
-}
-
-TEST_CASE(
-	"disabled local light shadows complete without a GPU timing result", "[render][gpu][data-capture]"
-) {
-	using namespace engine;
-	render::test::FixtureDevice fixture;
-	fixture.Initialise();
-	auto &renderer = fixture.Render;
-	graph::RenderGraph graph;
-	core::Name offender;
-	REQUIRE(
-		graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		graph::PipelineDocumentStatus::Ok
-	);
-	const core::Name pipeline("disabled-local-light-shadows");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	DataCaptureRequest request{
-		.SnapshotId = "disabled-shadow-snapshot",
-		.Pipeline = pipeline,
-		.CaptureNode = core::Name("data-capture"),
-		.Channels = {DataCaptureChannel::LocalLightShadowVisibility},
-		.ObjectLabels = {},
-		.SemanticLabels = {},
-		.PartLabels = {},
-		.LocalLightIds = {"light/key", "light/fill", "light/rim"},
-	};
-	DataCaptureTicket ticket;
-	REQUIRE(QueueDataCapture(renderer, request, ticket));
-	ticket.LocalLightMatched = {1, 1, 1};
-	ticket.LocalLightShadowAvailable = {0, 0, 0};
-	const DataCapturePoll poll = PollDataCapture(renderer, ticket);
-	REQUIRE(poll.Status == DataCaptureStatus::Unsupported);
-	REQUIRE(poll.Planes.size() == 3);
-	capture_record_validation::State validation;
-	for (size_t index = 0; index < poll.Planes.size(); ++index) {
-		CHECK(poll.Planes[index].LightId == request.LocalLightIds[index]);
-		CHECK(poll.Planes[index].Status == DataCaptureStatus::Unsupported);
-		CHECK(poll.Planes[index].Provenance == "unavailable/local_light_shadows_disabled/v1");
-		CHECK(capture_record_validation::Plane(ticket, poll.Planes[index], 1, validation));
-	}
-	CHECK(ticket.ResourceTokens.empty());
 }
 
 TEST_CASE(
@@ -1227,99 +1151,187 @@ TEST_CASE(
 	);
 }
 
-TEST_CASE("script view.camera bridge tracks apply, restore and cancellation", "[render][data-capture][gpu]") {
-	engine::world::Universe worlds;
-	engine::world::DataFactorySession session(worlds);
-	const std::string snapshot = PauseAndSnapshot(worlds, session);
-	test::FixtureDevice fixture;
+TEST_CASE(
+	"local light capture expands per light, reports disabled shadows, and the view.camera bridge applies, "
+	"restores and cancels",
+	"[render][gpu][data-capture]"
+) {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
-	engine::graph::RenderGraph graph;
-	engine::core::Name offender;
-	REQUIRE(
-		engine::graph::Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
-		engine::graph::PipelineDocumentStatus::Ok
-	);
-	const engine::core::Name pipeline("mutation-lifecycle-pipeline");
-	REQUIRE(renderer.SetPipeline(pipeline, graph));
-	const auto installed = renderer.ResolvePipelineIdentity(pipeline);
-	REQUIRE(installed);
-	ScriptDataCaptureBridge bridge(session, renderer);
-	std::string detail;
-	uint64_t appliedTicket = 0;
-	REQUIRE(bridge.QueueViewCameraMutation(
-		"data-world",
-		MutationRequest("data-world", pipeline.Text(), installed->Revision, snapshot),
-		appliedTicket,
-		detail
-	));
-	View armedView = MutationView(snapshot, pipeline);
-	SceneTarget target{16, 16};
-	armedView.Target = &target;
-	armedView.World = 1;
-	bridge.PrepareView(armedView);
 
-	// A host can return before Render. The armed patch must still choose its
-	// admitted snapshot for the next fresh view rather than waiting forever.
-	View view;
-	view.WorldName = engine::core::Name("data-world");
-	view.Pipeline = pipeline;
-	view.Target = &target;
-	view.World = 1;
-	bridge.PrepareView(view);
-	CHECK(view.SnapshotId == snapshot);
-	const auto identity = MutationIdentity(snapshot, pipeline, installed->Revision);
-	OverlayImage overlay;
-	const FrameResult appliedFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(appliedFrame.Submitted);
-	bridge.Pump();
-	engine::script::ViewCameraMutationPoll poll;
-	REQUIRE(bridge.PollViewCameraMutation("data-world", appliedTicket, poll, detail));
-	CHECK_FALSE(poll.Terminal);
-	CHECK(poll.Status == "pending");
+	// Each requested local light expands into one logical plane.
+	{
+		graph::RenderGraph graph;
+		core::Name offender;
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		const core::Name pipeline("local-light-capture-expansion");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
 
-	// The completed patched image may need its unmodified replacement even if
-	// the scene advances before the restore view is prepared.
-	REQUIRE(session.Resume("data-world", 0).Status == engine::world::DataFactoryStatus::Ok);
-	bridge.PrepareView(view);
-	const FrameResult restoredFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(restoredFrame.Submitted);
-	bridge.Pump();
+		DataCaptureRequest request{
+			.SnapshotId = "local-light-snapshot",
+			.Pipeline = pipeline,
+			.CaptureNode = core::Name("data-capture"),
+			.Channels =
+				{DataCaptureChannel::LocalLightContribution, DataCaptureChannel::LocalLightShadowVisibility},
+			.ObjectLabels = {},
+			.SemanticLabels = {},
+			.PartLabels = {},
+			.LocalLightIds = {"light/key", "light/fill"},
+		};
+		DataCaptureTicket ticket;
+		REQUIRE(QueueDataCapture(renderer, request, ticket));
+		CHECK(
+			ticket.Channels == std::vector<DataCaptureChannel>{
+								   DataCaptureChannel::LocalLightContribution,
+								   DataCaptureChannel::LocalLightContribution,
+								   DataCaptureChannel::LocalLightShadowVisibility,
+								   DataCaptureChannel::LocalLightShadowVisibility
+							   }
+		);
+		CHECK(
+			ticket.LightIds == std::vector<std::string>{"light/key", "light/fill", "light/key", "light/fill"}
+		);
+		CHECK(ticket.LocalLightMatched == std::vector<uint8_t>{0, 0, 0, 0});
+		CHECK(ticket.ChannelResourceIndices.size() == 4);
+		CHECK(ticket.ResourceTokens.size() == 4);
+		CancelDataCapture(renderer, ticket);
+	}
 
-	REQUIRE(
-		session.Pause("data-world", engine::world::DataFactoryPauseScope::AllSystems, 0).Status ==
-		engine::world::DataFactoryStatus::Ok
-	);
-	std::string cancellationSnapshot;
-	REQUIRE(
-		session.Snapshot("data-world", cancellationSnapshot).Status == engine::world::DataFactoryStatus::Ok
-	);
-	view.SnapshotId = cancellationSnapshot;
-	uint64_t cancelledTicket = 0;
-	REQUIRE(bridge.QueueViewCameraMutation(
-		"data-world",
-		MutationRequest("data-world", pipeline.Text(), installed->Revision, cancellationSnapshot),
-		cancelledTicket,
-		detail
-	));
-	bridge.PrepareView(view);
-	REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	bridge.Pump();
-	bridge.CancelViewCameraMutation("data-world", cancelledTicket);
-	bridge.Pump();
-	REQUIRE(bridge.PollViewCameraMutation("data-world", cancelledTicket, poll, detail));
-	CHECK_FALSE(poll.Terminal);
-	// Shutdown owns no future view to restore. It must retire this applied patch
-	// without waiting for another render frame.
-	bridge.CancelPending();
-	bridge.Pump();
-	CHECK_FALSE(bridge.HasPending());
-	REQUIRE(bridge.PollViewCameraMutation("data-world", appliedTicket, poll, detail));
-	CHECK(poll.Terminal);
-	CHECK(poll.Status == "applied");
-	REQUIRE(bridge.PollViewCameraMutation("data-world", cancelledTicket, poll, detail));
-	CHECK(poll.Terminal);
-	CHECK(poll.Status == "cancelled");
+	// Disabled local light shadows complete without a GPU timing result.
+	{
+		graph::RenderGraph graph;
+		core::Name offender;
+		REQUIRE(
+			graph::Build(graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			graph::PipelineDocumentStatus::Ok
+		);
+		const core::Name pipeline("disabled-local-light-shadows");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		DataCaptureRequest request{
+			.SnapshotId = "disabled-shadow-snapshot",
+			.Pipeline = pipeline,
+			.CaptureNode = core::Name("data-capture"),
+			.Channels = {DataCaptureChannel::LocalLightShadowVisibility},
+			.ObjectLabels = {},
+			.SemanticLabels = {},
+			.PartLabels = {},
+			.LocalLightIds = {"light/key", "light/fill", "light/rim"},
+		};
+		DataCaptureTicket ticket;
+		REQUIRE(QueueDataCapture(renderer, request, ticket));
+		ticket.LocalLightMatched = {1, 1, 1};
+		ticket.LocalLightShadowAvailable = {0, 0, 0};
+		const DataCapturePoll poll = PollDataCapture(renderer, ticket);
+		REQUIRE(poll.Status == DataCaptureStatus::Unsupported);
+		REQUIRE(poll.Planes.size() == 3);
+		capture_record_validation::State validation;
+		for (size_t index = 0; index < poll.Planes.size(); ++index) {
+			CHECK(poll.Planes[index].LightId == request.LocalLightIds[index]);
+			CHECK(poll.Planes[index].Status == DataCaptureStatus::Unsupported);
+			CHECK(poll.Planes[index].Provenance == "unavailable/local_light_shadows_disabled/v1");
+			CHECK(capture_record_validation::Plane(ticket, poll.Planes[index], 1, validation));
+		}
+		CHECK(ticket.ResourceTokens.empty());
+	}
+
+	// The script view.camera bridge tracks apply, restore and cancellation.
+	{
+		engine::world::Universe worlds;
+		engine::world::DataFactorySession session(worlds);
+		const std::string snapshot = PauseAndSnapshot(worlds, session);
+		engine::graph::RenderGraph graph;
+		engine::core::Name offender;
+		REQUIRE(
+			engine::graph::Build(engine::graph::DefaultPbrDataCaptureDocument(), graph, offender) ==
+			engine::graph::PipelineDocumentStatus::Ok
+		);
+		const engine::core::Name pipeline("mutation-lifecycle-pipeline");
+		REQUIRE(renderer.SetPipeline(pipeline, graph));
+		const auto installed = renderer.ResolvePipelineIdentity(pipeline);
+		REQUIRE(installed);
+		ScriptDataCaptureBridge bridge(session, renderer);
+		std::string detail;
+		uint64_t appliedTicket = 0;
+		REQUIRE(bridge.QueueViewCameraMutation(
+			"data-world",
+			MutationRequest("data-world", pipeline.Text(), installed->Revision, snapshot),
+			appliedTicket,
+			detail
+		));
+		View armedView = MutationView(snapshot, pipeline);
+		SceneTarget target{16, 16};
+		armedView.Target = &target;
+		armedView.World = 1;
+		bridge.PrepareView(armedView);
+
+		// A host can return before Render. The armed patch must still choose its
+		// admitted snapshot for the next fresh view rather than waiting forever.
+		View view;
+		view.WorldName = engine::core::Name("data-world");
+		view.Pipeline = pipeline;
+		view.Target = &target;
+		view.World = 1;
+		bridge.PrepareView(view);
+		CHECK(view.SnapshotId == snapshot);
+		const auto identity = MutationIdentity(snapshot, pipeline, installed->Revision);
+		OverlayImage overlay;
+		const FrameResult appliedFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(appliedFrame.Submitted);
+		bridge.Pump();
+		engine::script::ViewCameraMutationPoll poll;
+		REQUIRE(bridge.PollViewCameraMutation("data-world", appliedTicket, poll, detail));
+		CHECK_FALSE(poll.Terminal);
+		CHECK(poll.Status == "pending");
+
+		// The completed patched image may need its unmodified replacement even if
+		// the scene advances before the restore view is prepared.
+		REQUIRE(session.Resume("data-world", 0).Status == engine::world::DataFactoryStatus::Ok);
+		bridge.PrepareView(view);
+		const FrameResult restoredFrame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(restoredFrame.Submitted);
+		bridge.Pump();
+
+		REQUIRE(
+			session.Pause("data-world", engine::world::DataFactoryPauseScope::AllSystems, 0).Status ==
+			engine::world::DataFactoryStatus::Ok
+		);
+		std::string cancellationSnapshot;
+		REQUIRE(
+			session.Snapshot("data-world", cancellationSnapshot).Status ==
+			engine::world::DataFactoryStatus::Ok
+		);
+		view.SnapshotId = cancellationSnapshot;
+		uint64_t cancelledTicket = 0;
+		REQUIRE(bridge.QueueViewCameraMutation(
+			"data-world",
+			MutationRequest("data-world", pipeline.Text(), installed->Revision, cancellationSnapshot),
+			cancelledTicket,
+			detail
+		));
+		bridge.PrepareView(view);
+		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		bridge.Pump();
+		bridge.CancelViewCameraMutation("data-world", cancelledTicket);
+		bridge.Pump();
+		REQUIRE(bridge.PollViewCameraMutation("data-world", cancelledTicket, poll, detail));
+		CHECK_FALSE(poll.Terminal);
+		// Shutdown owns no future view to restore. It must retire this applied patch
+		// without waiting for another render frame.
+		bridge.CancelPending();
+		bridge.Pump();
+		CHECK_FALSE(bridge.HasPending());
+		REQUIRE(bridge.PollViewCameraMutation("data-world", appliedTicket, poll, detail));
+		CHECK(poll.Terminal);
+		CHECK(poll.Status == "applied");
+		REQUIRE(bridge.PollViewCameraMutation("data-world", cancelledTicket, poll, detail));
+		CHECK(poll.Terminal);
+		CHECK(poll.Status == "cancelled");
+	}
 }
 
 TEST_CASE(
@@ -1937,7 +1949,10 @@ TEST_CASE("script capture validates requests and isolates ticket owners", "[rend
 	CHECK_FALSE(second.Poll("data-world", firstTicket, reply, detail));
 }
 
-TEST_CASE("script capture synchronizes cancellation with an owner pump", "[render][data-capture]") {
+TEST_CASE(
+	"script capture cancellation synchronizes with an owner pump and releases reuse capacity",
+	"[render][data-capture]"
+) {
 	engine::world::Universe worlds;
 	engine::world::DataFactorySession session(worlds);
 	Renderer renderer;
@@ -1959,30 +1974,25 @@ TEST_CASE("script capture synchronizes cancellation with an owner pump", "[rende
 	REQUIRE(bridge.Poll("data-world", ticket, reply, detail));
 	CHECK(reply.Status == "cancelled");
 	REQUIRE(bridge.Release("data-world", ticket, detail));
-}
 
-TEST_CASE("script capture reuses capacity after sequential terminal releases", "[render][data-capture]") {
-	engine::world::Universe worlds;
-	engine::world::DataFactorySession session(worlds);
-	Renderer renderer;
-	ScriptDataCaptureBridge bridge(session, renderer);
-	std::string detail;
-
+	// More sequential captures than one batch holds, each released when terminal.
 	for (size_t index = 0; index < 8; ++index) {
-		uint64_t ticket = 0;
-		REQUIRE(bridge.Queue("data-world", Request(), ticket, detail));
-		bridge.Cancel("data-world", ticket);
+		uint64_t sequential = 0;
+		REQUIRE(bridge.Queue("data-world", Request(), sequential, detail));
+		bridge.Cancel("data-world", sequential);
 		bridge.Pump();
-		engine::script::DataCaptureBridgePoll reply;
-		REQUIRE(bridge.Poll("data-world", ticket, reply, detail));
+		REQUIRE(bridge.Poll("data-world", sequential, reply, detail));
 		CHECK(reply.Status == "cancelled");
 		std::vector<std::byte> bytes;
-		CHECK_FALSE(bridge.ReadPlane("data-world", ticket, "capture/invalid", 0, 16, bytes, detail));
-		REQUIRE(bridge.Release("data-world", ticket, detail));
+		CHECK_FALSE(bridge.ReadPlane("data-world", sequential, "capture/invalid", 0, 16, bytes, detail));
+		REQUIRE(bridge.Release("data-world", sequential, detail));
 	}
 }
 
-TEST_CASE("script capture owner cancellation drains every pending kind", "[render][data-capture]") {
+TEST_CASE(
+	"script capture owner cancellation drains every pending kind and shutdown discards only terminal tickets",
+	"[render][data-capture]"
+) {
 	engine::world::Universe worlds;
 	engine::world::DataFactorySession session(worlds);
 	Renderer renderer;
@@ -1993,42 +2003,25 @@ TEST_CASE("script capture owner cancellation drains every pending kind", "[rende
 	REQUIRE(bridge.Queue("data-world", Request(), captureTicket, detail));
 	REQUIRE(bridge.QueueViewCameraMutation("data-world", MutationRequest(), mutationTicket, detail));
 	REQUIRE(bridge.HasPending());
+	CHECK(bridge.HasOutstanding());
+	CHECK_FALSE(bridge.DiscardTerminal());
 
 	bridge.CancelPending();
 	bridge.Pump();
 	CHECK_FALSE(bridge.HasPending());
-
 	engine::script::DataCaptureBridgePoll capture;
 	REQUIRE(bridge.Poll("data-world", captureTicket, capture, detail));
 	CHECK(capture.Status == "cancelled");
-	REQUIRE(bridge.Release("data-world", captureTicket, detail));
 	engine::script::ViewCameraMutationPoll mutation;
 	REQUIRE(bridge.PollViewCameraMutation("data-world", mutationTicket, mutation, detail));
 	CHECK(mutation.Terminal);
 	CHECK(mutation.Status == "cancelled");
-}
 
-TEST_CASE("script capture shutdown discards only terminal retained tickets", "[render][data-capture]") {
-	engine::world::Universe worlds;
-	engine::world::DataFactorySession session(worlds);
-	Renderer renderer;
-	ScriptDataCaptureBridge bridge(session, renderer);
-	std::string detail;
-	uint64_t captureTicket = 0;
-	uint64_t mutationTicket = 0;
-	REQUIRE(bridge.Queue("data-world", Request(), captureTicket, detail));
-	REQUIRE(bridge.QueueViewCameraMutation("data-world", MutationRequest(), mutationTicket, detail));
-	CHECK(bridge.HasOutstanding());
-	CHECK_FALSE(bridge.DiscardTerminal());
-	bridge.CancelPending();
-	bridge.Pump();
-	CHECK_FALSE(bridge.HasPending());
+	// Terminal tickets stay outstanding until shutdown discards them.
 	CHECK(bridge.HasOutstanding());
 	REQUIRE(bridge.DiscardTerminal());
 	CHECK_FALSE(bridge.HasOutstanding());
-	engine::script::DataCaptureBridgePoll capture;
 	CHECK_FALSE(bridge.Poll("data-world", captureTicket, capture, detail));
-	engine::script::ViewCameraMutationPoll mutation;
 	CHECK_FALSE(bridge.PollViewCameraMutation("data-world", mutationTicket, mutation, detail));
 }
 

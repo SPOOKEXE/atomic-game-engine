@@ -27,4 +27,13 @@ mono_add_library(scriptjs
 		# edge belongs to the adapter that produced the stack. That is what left
 		# `script` with no vendor at all.
 		Vendor::json
+	# These keep private `Arg`, `Stream` and `KERNELS` helpers under shared
+	# names, so a unity batch holding two of them would define them twice.
+	NO_UNITY
+		src/JsPng.cpp
+		src/JsGeometry.cpp
+		src/JsGeometryKernels.cpp
+		src/JsMeshKernels.cpp
+		src/JsDeformKernels.cpp
+		src/JsRasterKernels.cpp
 )

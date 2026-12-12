@@ -215,8 +215,7 @@ namespace cadence_native_bench {
 								Storage,
 								core::Ray{origin, direction},
 								distance + 1,
-								spatial::LayerMask::All(),
-								actor.Root
+								{.Ignore = {&actor.Root, 1}}
 							);
 							++counts.Rays;
 							if (hit) ++counts.RayHits;
@@ -323,11 +322,9 @@ namespace cadence_native_bench {
 											   Storage.Get<scene::Transform>(actor.Target)->Frame.Position,
 					"cadence native ray did not observe its target"
 				);
-				const auto *behaviour = Storage.Get<script::NpcBehaviour>(actor.Model);
-				Require(Near(behaviour->MoveDirection, Vector3{0, 0, -1}), "cadence native steering changed");
 				Require(
-					Storage.Get<scene::Humanoid>(actor.Humanoid)->MoveDirection == behaviour->MoveDirection,
-					"cadence decision did not reach real Humanoid"
+					Near(scene::CommandOf(Storage, actor.Humanoid).Move, Vector3{0, 0, -1}),
+					"cadence native steering changed"
 				);
 				const bool combat =
 					window == Window::CombatBurst || (window == Window::SingleCombat && index == 0);

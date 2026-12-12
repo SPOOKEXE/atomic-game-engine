@@ -252,12 +252,13 @@ namespace engine::render {
 					controls.Seed ^ weather::WeatherLayerKey(controls.LayerName.Text()) ^ 0x50524543u
 				);
 				// An authored field drawing this weather's precipitation supplies
-				// its look, its population cap and a rate scale.
+				// its look, layers, seed, bounds, following, spawn samples, its
+				// population cap and a rate scale.
 				bool authored = false;
 				bool authoredEnabled = true;
 				float authoredScale = 1.0f;
 				uint32_t authoredCount = 1048576;
-				std::array<scene::GpuParticleStyle, 3> authoredStyles{};
+				const scene::GpuParticleField *authoredField = nullptr;
 				store.Each<const scene::GpuParticleSource, const scene::GpuParticleField>(
 					[&](ecs::Entity,
 						const scene::GpuParticleSource &link,
@@ -267,7 +268,7 @@ namespace engine::render {
 						authoredEnabled = look.Enabled;
 						authoredScale = std::max(link.Scale, 0.0f);
 						authoredCount = look.RequestedCount;
-						authoredStyles = look.Styles;
+						authoredField = &look;
 					}
 				);
 				if (authored) {
@@ -281,11 +282,12 @@ namespace engine::render {
 																 PRECIPITATION_HEIGHT_METRES,
 																 PRECIPITATION_RADIUS_METRES},
 																authored ? authoredCount : 1048576u,
-																authored ? &authoredStyles : nullptr
+																authoredField
 															)
 														  : std::optional<scene::GpuParticleField>{};
 				if (field && field->Enabled) {
-					// One broad pass bounds the ninety-six trajectory queries. Capacity
+					const float reach = std::max(field->HalfExtent.X, field->HalfExtent.Z);
+					// One broad pass bounds the spawn-sample trajectory queries. Capacity
 					// exhaustion suppresses cosmetic drops rather than assuming no roof.
 					std::array<const scene::DrawInstance *, 256> candidates{};
 					size_t candidateCount = 0;
@@ -293,10 +295,8 @@ namespace engine::render {
 					for (const auto &instance : view.Instances) {
 						if (instance.Transparency >= 0.5f) continue;
 						const float radius = instance.HalfExtent.Magnitude();
-						if (std::abs(instance.Frame.Position.X - centre.X) >
-								radius + PRECIPITATION_RADIUS_METRES ||
-							std::abs(instance.Frame.Position.Z - centre.Z) >
-								radius + PRECIPITATION_RADIUS_METRES)
+						if (std::abs(instance.Frame.Position.X - centre.X) > radius + reach ||
+							std::abs(instance.Frame.Position.Z - centre.Z) > radius + reach)
 							continue;
 						if (candidateCount == candidates.size()) {
 							overflow = true;
@@ -356,9 +356,12 @@ namespace engine::render {
 		}
 		if (frame.Fog && frame.Lighting.VolumeCount < scene::MAX_SCENE_VOLUMES)
 			frame.Lighting.Volumes[frame.Lighting.VolumeCount++] = *frame.Fog;
-		if (frame.Precipitation)
+		if (frame.Precipitation) {
 			frame.Precipitation->Seconds =
 				clock.TickRate == 0 ? 0 : (double(clock.Tick) + clock.Fraction) / clock.TickRate;
+			// Rain and snow take the grade of the cloud that drops them.
+			frame.Precipitation->Effect = environment.CloudEffect;
+		}
 		if (events) {
 			for (const auto &event : events->Events)
 				AppendLightning(event, clock, eye, ribbons, lights);

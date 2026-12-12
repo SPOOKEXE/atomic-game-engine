@@ -26,16 +26,24 @@
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/VectorField.hpp>
@@ -92,6 +100,35 @@ namespace engine::scene::part_detail {
 		return name;
 	}
 
+	// `Enum.Material` and `Enum.PartType`, interned for `NormalIdEnum`'s reason.
+	inline const core::Name &MaterialEnum() {
+		static const core::Name name("Material");
+		return name;
+	}
+
+	inline const core::Name &PartTypeEnum() {
+		static const core::Name name("PartType");
+		return name;
+	}
+
+	// Roblox's material names in Roblox's order. The first is a part's
+	// material when its surface names none.
+	inline constexpr std::array<std::string_view, 45> ROBLOX_MATERIALS{
+		"Plastic",		 "SmoothPlastic", "Neon",	   "Wood",		"WoodPlanks",  "Marble",
+		"Slate",		 "Concrete",	  "Granite",   "Brick",		"Pebble",	   "Cobblestone",
+		"CorrodedMetal", "DiamondPlate",  "Foil",	   "Metal",		"Grass",	   "LeafyGrass",
+		"Sand",			 "Fabric",		  "Snow",	   "Mud",		"Ground",	   "Asphalt",
+		"Salt",			 "Ice",			  "Glacier",   "Glass",		"ForceField",  "Air",
+		"Water",		 "Rock",		  "Sandstone", "Basalt",	"CrackedLava", "Limestone",
+		"Pavement",		 "Plaster",		  "Leather",   "Cardboard", "Carpet",	   "CeramicTiles",
+		"ClayRoofTiles", "RoofShingles",  "Rubber",
+	};
+
+	// Roblox's part shapes in Roblox's order.
+	inline constexpr std::array<std::string_view, 5> PART_TYPES{
+		"Ball", "Block", "Cylinder", "Wedge", "CornerWedge"
+	};
+
 	// The surface effect's enum name, interned for `NormalIdEnum`'s reason.
 	inline const core::Name &SurfaceEffectEnum() {
 		static const core::Name name("SurfaceEffect");
@@ -135,6 +172,11 @@ namespace engine::scene::part_detail {
 
 	inline const core::Name &LensShapeEnum() {
 		static const core::Name name("LensShape");
+		return name;
+	}
+
+	inline const core::Name &LightEmitterShapeStyleEnum() {
+		static const core::Name name("LightEmitterShapeStyle");
 		return name;
 	}
 
@@ -183,11 +225,11 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor HumanoidRootPartProperty();
 	PropertyDescriptor CameraSubjectProperty();
 	PropertyDescriptor CameraTypeProperty();
+	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
+	PropertyDescriptor ViewportSizeProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();
-	PropertyDescriptor DestinationProperty();
-	PropertyDescriptor DestinationWorldProperty();
 	PropertyDescriptor FaceProperty();
 	PropertyDescriptor AlphaModeProperty();
 	PropertyDescriptor ResampleModeProperty();
@@ -196,9 +238,16 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor WorldCFrameProperty();
 	PropertyDescriptor WorldPositionProperty();
 	PropertyDescriptor CollisionShapeProperty();
+	// `Part.Shape` (`Enum.PartType`) and `BasePart.Material` (`Enum.Material`).
+	PropertyDescriptor PartShapeProperty();
+	PropertyDescriptor MaterialProperty();
 	PropertyDescriptor CollisionGeometryProperty();
 	PropertyDescriptor LightFaceProperty();
 	PropertyDescriptor GroundedProperty();
+	PropertyDescriptor MoveDirectionProperty();
+	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field);
+	PropertyDescriptor JumpProperty();
+	PropertyDescriptor SimulationTierProperty();
 	PropertyDescriptor HealthProperty();
 	PropertyDescriptor MaxHealthProperty();
 	PropertyDescriptor TrianglesCountProperty();
@@ -210,6 +259,9 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor AnimationBufferSizeProperty();
 	PropertyDescriptor AnimationBufferKeyframeBytesProperty();
 	PropertyDescriptor TrackPriorityProperty();
+	PropertyDescriptor TrackBlendModeProperty();
+	PropertyDescriptor TrackSyncGroupProperty();
+	PropertyDescriptor TrackLengthProperty();
 	PropertyDescriptor Attachment0Property();
 	PropertyDescriptor Attachment1Property();
 	PropertyDescriptor LinearLimitProperty(bool upper);
@@ -236,7 +288,6 @@ namespace engine::scene::part_detail {
 		ecs::ClassId cameraClass;
 		ecs::ClassId worldCamera;
 		ecs::ClassId surfaceCameraClass;
-		ecs::ClassId portalClass;
 		ecs::ClassId soundClass;
 		ecs::ClassId attachmentClass;
 		ecs::ClassId materialClass;
@@ -288,6 +339,9 @@ namespace engine::scene::part_detail {
 
 	// The forward-declared classes' properties (PartForwardDeclaredProperties.cpp).
 	void RegisterForwardDeclaredProperties(const PartClasses &classes);
+
+	// The `LightEmitter` class's properties and tags (PartForwardDeclaredProperties.cpp).
+	void RegisterLightEmitterProperties(ecs::ClassId lightEmitterClass);
 
 	// Builds the class tree once; see PartClassTree.cpp.
 	ecs::ClassId RegisterTree();

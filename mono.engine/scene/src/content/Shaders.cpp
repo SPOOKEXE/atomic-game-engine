@@ -5,6 +5,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/MaterialLayers.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -128,6 +129,14 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(script, "CompileError", core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(script, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(script, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc SCRIPT_PROPERTY_DOCS[] = {
+				{"Source",
+				 "The GLSL fragment code; a Material whose Shader names this script draws with it."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+				{"CompileError",
+				 "Why the latest Source did not compile on this machine, or empty, read-only."},
+			};
+			ecs::Classes::Document(script, SCRIPT_PROPERTY_DOCS);
 			return script;
 		}
 
@@ -140,6 +149,11 @@ namespace engine::scene {
 			ecs::Classes::Computed(module, RevisionProperty());
 			(void)ecs::Classes::SetPropertiesTag(module, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(module, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc MODULE_PROPERTY_DOCS[] = {
+				{"Source", "GLSL that shaders #include by this instance's name."},
+				{"Revision", "How many times Source has been written, read-only."},
+			};
+			ecs::Classes::Document(module, MODULE_PROPERTY_DOCS);
 			return module;
 		}
 
@@ -155,6 +169,14 @@ namespace engine::scene {
 			(void)ecs::Classes::SetPropertiesTag(graph, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "Revision", core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "CompileError", core::Name("Data"));
+			constexpr ecs::PropertyDoc GRAPH_PROPERTY_DOCS[] = {
+				{"Source",
+				 "The graph document, one statement per line, compiled to a surface a Material names."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+				{"CompileError",
+				 "Why the latest Source did not compile on this machine, or empty, read-only."},
+			};
+			ecs::Classes::Document(graph, GRAPH_PROPERTY_DOCS);
 			return graph;
 		}
 
@@ -171,6 +193,11 @@ namespace engine::scene {
 			ecs::Classes::Computed(lens, RevisionProperty());
 			(void)ecs::Classes::SetPropertiesTag(lens, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(lens, "Revision", core::Name("Data"));
+			constexpr ecs::PropertyDoc LENS_PROPERTY_DOCS[] = {
+				{"Source", "The GLSL lens program, compiled against the lens pass's own bindings."},
+				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
+			};
+			ecs::Classes::Document(lens, LENS_PROPERTY_DOCS);
 			return lens;
 		}
 	}
@@ -190,6 +217,36 @@ namespace engine::scene {
 		return module;
 	}
 
+	std::optional<std::string_view> StockShaderModule(std::string_view name) {
+		// Lagarde's wet response over whatever the stack has so far. On an
+		// upward face with `wetPuddles` set, the soaked water is the standing
+		// level and fills the height map's hollows first.
+		static constexpr std::string_view WET = R"glsl(#include "engine/wet"
+#pragma parameter float wetPuddles = 0
+void Layer(SurfaceInput i, inout SurfaceOutput o) {
+	vec4 state = SurfaceWetnessAt(i);
+	if (wetPuddles > 0.5) {
+		float height = lighting.Surface.z > 0.5 ? texture(heightMap, i.UV).r : o.Height;
+		float water = PuddleWater(state.y, height, height);
+		ApplyWetness(o, max(state.x, water), state.y, WetnessPorosity());
+		ApplyStandingWater(o, i, water);
+	} else {
+		ApplyWetness(o, state.x, state.y, WetnessPorosity());
+	}
+}
+)glsl";
+		// Drops drawn as lenses, procedural and from `SetDrops`.
+		static constexpr std::string_view RAIN_DROPS = R"glsl(#include "engine/raindrops"
+#pragma parameter float dropsMetresPerUv = 0
+void Layer(SurfaceInput i, inout SurfaceOutput o) {
+	ApplyRainDrops(o, i, dropsMetresPerUv);
+}
+)glsl";
+		if (name == "Wet") return WET;
+		if (name == "RainDrops") return RAIN_DROPS;
+		return std::nullopt;
+	}
+
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name) {
 		if (!name.IsValid()) return {};
 		const ecs::ClassId moduleClass = ShaderModuleClass();
@@ -199,7 +256,14 @@ namespace engine::scene {
 			if (found == ecs::NULL_ENTITY || entity.Id < found.Id) found = entity;
 		});
 		const ShaderSource *held = found == ecs::NULL_ENTITY ? nullptr : store.Get<ShaderSource>(found);
-		if (held == nullptr) return {};
+		if (held == nullptr) {
+			// A world's own module of the name wins; the stock one answers otherwise.
+			const auto stock = StockShaderModule(name.Text());
+			if (!stock) return {};
+			return ShaderText{
+				.Code = std::string(*stock), .StoreIdentity = store.Identity(), .Revision = 1, .Found = true
+			};
+		}
 		return ShaderText{
 			.Code = held->Code,
 			.StoreIdentity = store.Identity(),
@@ -405,6 +469,9 @@ namespace engine::scene {
 		// than what it holds - the header carries the argument.
 		store.Each<const MaterialRef>([&out](ecs::Entity, const MaterialRef &material) {
 			if (material.Shader.IsValid()) out.push_back(material.Shader);
+		});
+		store.Each<const ContentEffect>([&out](ecs::Entity, const ContentEffect &effect) {
+			if (effect.Shader.IsValid()) out.push_back(effect.Shader);
 		});
 		if (const LayeredShaders *layered = store.Resource<LayeredShaders>())
 			for (const auto &[id, surface] : layered->Surfaces)

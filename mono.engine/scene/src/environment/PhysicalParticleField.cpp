@@ -3,6 +3,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 
 #include <algorithm>
@@ -16,7 +17,7 @@ namespace engine::scene {
 			return std::isfinite(value) ? value : fallback;
 		}
 
-		core::Vector3 FiniteVector(core::Vector3 value) {
+		core::Vector3 FiniteOrZero(core::Vector3 value) {
 			return {Finite(value.X, 0.0f), Finite(value.Y, 0.0f), Finite(value.Z, 0.0f)};
 		}
 	}
@@ -28,8 +29,8 @@ namespace engine::scene {
 			std::clamp(Finite(field.HalfExtent.Y, 0.0f), 0.0f, 4096.0f),
 			std::clamp(Finite(field.HalfExtent.Z, 0.0f), 0.0f, 4096.0f),
 		};
-		out.Velocity = FiniteVector(field.Velocity);
-		out.Acceleration = FiniteVector(field.Acceleration);
+		out.Velocity = FiniteOrZero(field.Velocity);
+		out.Acceleration = FiniteOrZero(field.Acceleration);
 		out.Rate = std::clamp(Finite(field.Rate, 0.0f), 0.0f, 100000.0f);
 		out.Lifetime = std::clamp(Finite(field.Lifetime, 0.0f), 0.0f, MAX_PHYSICAL_PARTICLE_LIFETIME);
 		out.Radius = std::clamp(Finite(field.Radius, 0.0f), 0.001f, 4.0f);
@@ -67,6 +68,9 @@ namespace engine::scene {
 		for (const PhysicalParticleRecord &record : world->Records) {
 			const float alpha = std::clamp(record.Alpha, 0.0f, 1.0f);
 			const float half = record.Settings.Radius;
+			// One lookup per field: every particle of it wears the same shader and grade.
+			const core::Name shader = ContentShaderOf(store, record.Field);
+			const SurfaceEffect effect = ContentEffectOf(store, record.Field);
 			for (const PhysicalParticle &particle : record.Particles) {
 				const auto lerp = [&](int axis) {
 					const double from = static_cast<double>(particle.Previous[axis]) / Q16;
@@ -85,6 +89,8 @@ namespace engine::scene {
 				row.SurfaceColour = record.Settings.Colour;
 				row.Mesh = SPHERE;
 				row.CastShadow = false;
+				row.Shader = shader;
+				row.Effect = effect;
 				// The field names the slot and the particle its form, so each
 				// particle keeps one resident row while it lives.
 				row.Source = record.Field.Id;

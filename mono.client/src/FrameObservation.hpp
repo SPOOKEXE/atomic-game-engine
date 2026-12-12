@@ -37,12 +37,6 @@ namespace client {
 		uint64_t BodyKeyHigh = 0;
 		uint64_t BodyKeyLow = 0;
 		uint64_t BodyGeneration = 0;
-		engine::core::Vector3 SeamNormal;
-		float SeamOffset = 0.0f;
-		engine::core::Vector3 SeamFirst;
-		engine::core::Vector3 SeamSecond;
-		engine::core::Vector3 SeamCentre;
-		uint8_t SeamMask = 0;
 		size_t DrawIndex = 0;
 		// Primary-eye exclusion at the submitted row boundary, not proof of raster visibility.
 		bool HiddenForEye = false;

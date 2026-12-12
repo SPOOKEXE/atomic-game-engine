@@ -22,6 +22,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
@@ -306,7 +307,7 @@ namespace engine::render {
 		};
 
 		beginGroup(ShaderGroup::Modules);
-		SDL_GPUShader *opaqueVertex = LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
+		SDL_GPUShader *opaqueVertex = LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedOpaqueVertex =
 			LoadShader("packed-opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 
@@ -327,7 +328,7 @@ namespace engine::render {
 			3
 		);
 
-		SDL_GPUShader *shadowVertex = LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 4);
+		SDL_GPUShader *shadowVertex = LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedShadowVertex =
 			LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 		SDL_GPUShader *shadowFragment = LoadShader("shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
@@ -349,15 +350,20 @@ namespace engine::render {
 		// Eleven samplers include G-buffer inputs, solid/portal shadows and
 		// the independent weather optical-depth atlas.
 		SDL_GPUShader *deferredLightingFragment =
-			LoadShader("deferred-lighting.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4);
+			LoadShader("deferred-lighting.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2);
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, 1);
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
 		SDL_GPUShader *bloomFragment = LoadShader("bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		SDL_GPUShader *depthOfFieldFragment = LoadShader("dof.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *tonemapFragment = LoadShader("tonemap.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+		// Scene colour, linear depth, both mouths' cube strips and the lens table.
+		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 1);
+		// Scene colour, linear depth and the far mouth's cube strip.
+		SDL_GPUShader *wormholeAmbientFragment =
+			LoadShader("wormhole-ambient.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,
@@ -646,6 +652,21 @@ namespace engine::render {
 			GodRaysPipeline =
 				fullscreen("GodRaysPipeline", godRaysFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
 			TonemapPipeline = fullscreen("TonemapPipeline", tonemapFragment, swapchainFormat);
+			if (wormholeFragment) {
+				WormholePipeline = fullscreen(
+					"WormholePipeline", wormholeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+			}
+			if (WormholePipeline == nullptr) ENGINE_ERROR("wormhole pipeline: {}", SDL_GetError());
+			if (wormholeAmbientFragment) {
+				WormholeAmbientPipeline = fullscreen(
+					"WormholeAmbientPipeline",
+					wormholeAmbientFragment,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+			}
+			if (WormholeAmbientPipeline == nullptr)
+				ENGINE_ERROR("wormhole ambient pipeline: {}", SDL_GetError());
 			if (DepthLinearPipeline == nullptr || DepthValidityPipeline == nullptr ||
 				CameraMotionPipeline == nullptr || SsaoPipeline == nullptr ||
 				SsaoUpsamplePipeline == nullptr || DeferredLightingPipeline == nullptr ||
@@ -668,10 +689,19 @@ namespace engine::render {
 		shadow.vertex_shader = shadowVertex;
 		shadow.fragment_shader = shadowFragment;
 		shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+		// Depth clamp rather than clip: an eye-focused sun map starts its depth
+		// range near the eye, and a caster closer to the sun than that must
+		// still land in the map at depth zero instead of vanishing.
+		shadow.rasterizer_state.enable_depth_clip = false;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 
 		ShadowPipeline = graphics("ShadowPipeline", &shadow);
+		// The rain map draws both faces: there is no acne to hide in it, and a
+		// one-sided sheet or floor must still shelter what is under it.
+		SDL_GPUGraphicsPipelineCreateInfo rainCaster = shadow;
+		rainCaster.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		RainCasterPipeline = graphics("RainCasterPipeline", &rainCaster);
 		if (!ShadowPipeline) {
 			ENGINE_ERROR("shadow pipeline: {}", SDL_GetError());
 		}
@@ -731,11 +761,9 @@ namespace engine::render {
 			}
 		}
 
-		// **The grid, which is the transparent state with no vertex input.** It
-		// blends like a transparent surface, tests depth like one and writes
-		// none - the difference is that its geometry is a fullscreen triangle
-		// and its depth comes from the fragment shader rather than from a
-		// vertex. `grid.frag` carries why that is the whole feature.
+		// **The grid, which is the transparent state with no vertex input and
+		// no depth test.** It blends like a transparent surface and writes no
+		// depth, but draws over every opaque part. `grid.frag` carries why.
 		{
 			SDL_GPUShader *gridFragment = LoadShader("grid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 			if (gridFragment == nullptr) {
@@ -749,6 +777,8 @@ namespace engine::render {
 				// No vertex buffer: the triangle is three indices, exactly as
 				// every other fullscreen pass in this file draws it.
 				grid.vertex_input_state = SDL_GPUVertexInputState{};
+				grid.depth_stencil_state.enable_depth_test = false;
+				grid.depth_stencil_state.enable_depth_write = false;
 
 				GridPipeline = graphics("GridPipeline", &grid);
 				if (GridPipeline == nullptr) {
@@ -769,7 +799,7 @@ namespace engine::render {
 
 		// Grid-only tails blend into a new image without copying their input first.
 		if (hdrSupported) {
-			auto *fragment = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+			auto *fragment = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			if (fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -934,7 +964,7 @@ namespace engine::render {
 		// name one buffer where the opaque pipeline names two.
 
 		SDL_GPUShader *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3);
 
 		if (particleVertex != nullptr && particleFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription particleBuffers[] = {
@@ -1015,11 +1045,28 @@ namespace engine::render {
 				ENGINE_ERROR("additive particle pipeline: {}", SDL_GetError());
 			}
 
+			// Kept for content hook variants, which swap the fragment stage.
+			std::copy_n(particleBuffers, 1, ContentParticleBuffers);
+			std::copy_n(particleAttributes, 5, ContentParticleAttributes);
+			ContentParticleTargets[0] = particleTarget;
+			ContentParticleTargets[1] = additiveTarget;
+			ContentParticleInfo = particle;
+			ContentParticleInfo.vertex_input_state.vertex_buffer_descriptions = ContentParticleBuffers;
+			ContentParticleInfo.vertex_input_state.vertex_attributes = ContentParticleAttributes;
+			ContentParticleInfo.target_info.color_target_descriptions = ContentParticleTargets;
+			ParticleVertexShader = particleVertex;
+			if (std::find(PipelineShaders.begin(), PipelineShaders.end(), particleVertex) ==
+				PipelineShaders.end())
+				PipelineShaders.push_back(particleVertex);
+			std::erase(temporaryShaders, particleVertex);
+
 			particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			additiveTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			HdrParticlePipeline = graphics("HdrParticlePipeline", &particle);
 			HdrAdditiveParticlePipeline = graphics("HdrAdditiveParticlePipeline", &additive);
 
+			releaseShader(Device, particleFragment);
+		} else {
 			releaseShader(Device, particleVertex);
 			releaseShader(Device, particleFragment);
 		}
@@ -1029,7 +1076,7 @@ namespace engine::render {
 		// deliberately has a separate vertex program: allocating the ordinary
 		// particle instance stream as well would double the 50M preset's memory.
 		auto *fieldVertex = LoadShader("gpu-particle-field.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		auto *fieldFragment = LoadShader("gpu-particle-field.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		auto *fieldFragment = LoadShader("gpu-particle-field.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3);
 		if (fieldVertex != nullptr && fieldFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription buffers[] = {
 				{0, sizeof(glm::vec4) * 2, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
@@ -1065,6 +1112,20 @@ namespace engine::render {
 			field.target_info.depth_stencil_format = DepthFormat;
 			field.target_info.has_depth_stencil_target = true;
 			GpuParticleFieldPipeline = graphics("GpuParticleFieldPipeline", &field);
+			// Kept for content hook variants, as the particle description is.
+			std::copy_n(buffers, 1, ContentFieldBuffers);
+			std::copy_n(attributes, 2, ContentFieldAttributes);
+			ContentFieldTarget = colour;
+			ContentFieldInfo = field;
+			ContentFieldInfo.vertex_input_state.vertex_buffer_descriptions = ContentFieldBuffers;
+			ContentFieldInfo.vertex_input_state.vertex_attributes = ContentFieldAttributes;
+			ContentFieldInfo.target_info.color_target_descriptions = &ContentFieldTarget;
+			FieldVertexShader = fieldVertex;
+			if (std::find(PipelineShaders.begin(), PipelineShaders.end(), fieldVertex) ==
+				PipelineShaders.end())
+				PipelineShaders.push_back(fieldVertex);
+			std::erase(temporaryShaders, fieldVertex);
+			fieldVertex = nullptr;
 			colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			HdrGpuParticleFieldPipeline = graphics("HdrGpuParticleFieldPipeline", &field);
 			if (GpuParticleFieldPipeline == nullptr || HdrGpuParticleFieldPipeline == nullptr) {
@@ -1216,6 +1277,8 @@ namespace engine::render {
 		releaseShader(Device, depthOfFieldFragment);
 		releaseShader(Device, godRaysFragment);
 		releaseShader(Device, tonemapFragment);
+		if (wormholeFragment) releaseShader(Device, wormholeFragment);
+		if (wormholeAmbientFragment) releaseShader(Device, wormholeAmbientFragment);
 		releaseShader(Device, overlayVertex);
 		releaseShader(Device, imageFragment);
 		releaseShader(Device, overlayFragment);
@@ -1237,10 +1300,10 @@ namespace engine::render {
 			// reads those plus curves and portal panes, then writes the state pool and
 			// instance stream. The scatter updates changed parameter or curve rows.
 			beginGroup(ShaderGroup::ParticleCompute);
-			ParticleStep = LoadComputePipeline("particle-step.comp", 0, 5, 0, 2, 64, 1);
+			ParticleStep = LoadComputePipeline("particle-step.comp", 0, 4, 0, 2, 64, 1);
 			ParticleEmit = LoadComputePipeline("particle-emission.comp", 0, 2, 0, 2, 64, 1);
 			ParticleScatter = LoadComputePipeline("particle-scatter.comp", 0, 1, 0, 1, 64, 1);
-			GpuParticleFieldStep = LoadComputePipeline("gpu-particle-field.comp", 0, 1, 0, 1, 256, 1);
+			GpuParticleFieldStep = LoadComputePipeline("gpu-particle-field.comp", 1, 1, 0, 2, 256, 1);
 			beginGroup(ShaderGroup::EnvironmentCompute);
 			EnvironmentSkyCompute = LoadComputePipeline("environment.comp", 6, 0, 1, 0, 8, 8);
 			EnvironmentCloudCompute = LoadComputePipeline("environment-clouds.comp", 1, 0, 1, 0, 8, 8);
@@ -1281,6 +1344,60 @@ namespace engine::render {
 		return ready;
 	}
 
+	// The transparent layer's three particle pipelines over one fragment
+	// stage: nearest depth, blended colour and additive colour. The engine's
+	// program and every `Content` hook's share these descriptions.
+	std::array<SDL_GPUGraphicsPipeline *, 3>
+	Renderer::Impl::ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const {
+		const SDL_GPUVertexBufferDescription particleBuffers[] = {
+			{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
+		};
+		const SDL_GPUVertexAttribute particleAttributes[] = {
+			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(effects::ParticleInstance, Position)},
+			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
+			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
+			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
+			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+		};
+		SDL_GPUColorTargetDescription particleTarget{};
+		particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		SDL_GPUGraphicsPipelineCreateInfo particle{};
+		particle.vertex_shader = vertex;
+		particle.fragment_shader = fragment;
+		particle.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+		particle.vertex_input_state.vertex_buffer_descriptions = particleBuffers;
+		particle.vertex_input_state.num_vertex_buffers = 1;
+		particle.vertex_input_state.vertex_attributes = particleAttributes;
+		particle.vertex_input_state.num_vertex_attributes = 5;
+		particle.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		particle.depth_stencil_state.enable_depth_test = true;
+		particle.depth_stencil_state.enable_depth_write = true;
+		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		particle.target_info.color_target_descriptions = &particleTarget;
+		particle.target_info.num_color_targets = 1;
+		particle.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		particle.target_info.has_depth_stencil_target = true;
+		auto *particleNearest = SDL_CreateGPUGraphicsPipeline(Device, &particle);
+
+		particleTarget.blend_state.enable_blend = true;
+		particleTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+		particleTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+		particleTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		particleTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		particle.target_info.has_depth_stencil_target = false;
+		particle.depth_stencil_state.enable_depth_test = false;
+		particle.depth_stencil_state.enable_depth_write = false;
+		auto *particleColour = particleNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		auto *particleAdditive = particleColour ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+
+		return {particleNearest, particleColour, particleAdditive};
+	}
+
 	bool Renderer::Impl::EnsureTransparentLayer() {
 		if (TransparentLayerPipeline && TransparentLayerColourPipeline && PackedTransparentLayerPipeline &&
 			PackedTransparentLayerColourPipeline && ParticleLayerPipeline && ParticleLayerColourPipeline &&
@@ -1289,7 +1406,7 @@ namespace engine::render {
 			return true;
 		auto *fragment = LoadShader("transparent-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4);
 		auto *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		auto *particleFragment = LoadShader("particle-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
+		auto *particleFragment = LoadShader("particle-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 4);
 		auto *ribbonVertex = LoadShader("ribbon.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		auto *ribbonFragment = LoadShader("ribbon-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2);
 		if (!fragment || !particleVertex || !particleFragment || !ribbonVertex || !ribbonFragment) {
@@ -1323,51 +1440,11 @@ namespace engine::render {
 		info.depth_stencil_state.enable_depth_write = true;
 		auto *packedNearest = packedColour ? SDL_CreateGPUGraphicsPipeline(Device, &info) : nullptr;
 
-		const SDL_GPUVertexBufferDescription particleBuffers[] = {
-			{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
-		};
-		const SDL_GPUVertexAttribute particleAttributes[] = {
-			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(effects::ParticleInstance, Position)},
-			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
-			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
-			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
-		};
-		SDL_GPUColorTargetDescription particleTarget{};
-		particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		SDL_GPUGraphicsPipelineCreateInfo particle{};
-		particle.vertex_shader = particleVertex;
-		particle.fragment_shader = particleFragment;
-		particle.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
-		particle.vertex_input_state.vertex_buffer_descriptions = particleBuffers;
-		particle.vertex_input_state.num_vertex_buffers = 1;
-		particle.vertex_input_state.vertex_attributes = particleAttributes;
-		particle.vertex_input_state.num_vertex_attributes = 5;
-		particle.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		particle.depth_stencil_state.enable_depth_test = true;
-		particle.depth_stencil_state.enable_depth_write = true;
-		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-		particle.target_info.color_target_descriptions = &particleTarget;
-		particle.target_info.num_color_targets = 1;
-		particle.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-		particle.target_info.has_depth_stencil_target = true;
-		auto *particleNearest = packedNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
-
-		particleTarget.blend_state.enable_blend = true;
-		particleTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-		particleTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-		particleTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		particleTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		particle.target_info.has_depth_stencil_target = false;
-		particle.depth_stencil_state.enable_depth_test = false;
-		particle.depth_stencil_state.enable_depth_write = false;
-		auto *particleColour = particleNearest ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
-		particleTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		particleTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		auto *particleAdditive = particleColour ? SDL_CreateGPUGraphicsPipeline(Device, &particle) : nullptr;
+		const auto particleLayers = packedNearest ? ParticleLayerPipelines(particleVertex, particleFragment)
+												  : std::array<SDL_GPUGraphicsPipeline *, 3>{};
+		auto *particleNearest = particleLayers[0];
+		auto *particleColour = particleLayers[1];
+		auto *particleAdditive = particleLayers[2];
 
 		const SDL_GPUVertexBufferDescription ribbonBuffers[] = {
 			{0, sizeof(effects::RibbonVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
@@ -1490,7 +1567,7 @@ namespace engine::render {
 	bool Renderer::Impl::EnsureDeferredLightingBaseline() {
 		if (DeferredLightingBaselinePipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-lighting-baseline.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4);
+		auto *fragment = LoadShader("deferred-lighting-baseline.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription targets[2]{};
 			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1516,8 +1593,7 @@ namespace engine::render {
 	bool Renderer::Impl::EnsureDeferredLightingDirectional() {
 		if (DeferredLightingDirectionalPipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment =
-			LoadShader("deferred-lighting-directional.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4);
+		auto *fragment = LoadShader("deferred-lighting-directional.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription targets[3]{};
 			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1544,7 +1620,7 @@ namespace engine::render {
 	bool Renderer::Impl::EnsureDeferredLocalLight() {
 		if (DeferredLocalLightPipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-local-light.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 3);
+		auto *fragment = LoadShader("deferred-local-light.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 3);
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription targets[2]{};
 			targets[0].format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
@@ -1580,7 +1656,7 @@ namespace engine::render {
 	bool Renderer::Impl::EnsureDeferredLocalLightAccumulation() {
 		if (DeferredLocalLightAccumulationPipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-local-light-delta.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 3);
+		auto *fragment = LoadShader("deferred-local-light-delta.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 3);
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription target{};
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1861,6 +1937,8 @@ namespace engine::render {
 				return false;
 			}
 			constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
+			// The full-format stages also read the post-skin stage's rows.
+			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
 			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
 				SDL_GPUShaderCreateInfo info{};
 				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
@@ -1868,7 +1946,7 @@ namespace engine::render {
 				info.entrypoint = Binary.EntryPoint;
 				info.format = Binary.Format;
 				info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-				info.num_storage_buffers = 5;
+				info.num_storage_buffers = STORAGE[stage];
 				info.num_uniform_buffers = UNIFORMS[stage];
 				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
 				if (variant.Vertex[stage] == nullptr) {
@@ -1882,6 +1960,20 @@ namespace engine::render {
 		SDL_GPUShader *const opaqueVertex = variant.Deformed() ? variant.Vertex[0] : OpaqueVertexShader;
 		SDL_GPUShader *const packedVertex = variant.Deformed() ? variant.Vertex[1] : PackedOpaqueVertexShader;
 
+		// Every pipeline the variant needs is described first and created
+		// together below. The infos point at locals of this function.
+		struct PipelineBuild {
+			SDL_GPUGraphicsPipeline **Slot = nullptr;
+			SDL_GPUGraphicsPipelineCreateInfo Info{};
+			std::string Error;
+		};
+		std::vector<PipelineBuild> builds;
+		builds.reserve(12);
+		const auto build = [&](SDL_GPUGraphicsPipeline *&slot,
+							   const SDL_GPUGraphicsPipelineCreateInfo &info) {
+			builds.push_back({&slot, info, {}});
+		};
+
 		SDL_GPUGraphicsPipelineCreateInfo opaque = VariantOpaqueInfo;
 		opaque.vertex_shader = opaqueVertex;
 		opaque.fragment_shader = fragment;
@@ -1892,29 +1984,29 @@ namespace engine::render {
 
 		variant.Fragment = fragment;
 		variant.ArraySlots = MaterialArraySlots(spirv);
-		variant.Opaque = SDL_CreateGPUGraphicsPipeline(Device, &opaque);
-		variant.Transparent = SDL_CreateGPUGraphicsPipeline(Device, &blended);
+		build(variant.Opaque, opaque);
+		build(variant.Transparent, blended);
 		SDL_GPUGraphicsPipelineCreateInfo packedOpaque = opaque;
 		packedOpaque.vertex_shader = packedVertex;
 		packedOpaque.vertex_input_state = SDL_GPUVertexInputState{};
 		SDL_GPUGraphicsPipelineCreateInfo packedBlended = blended;
 		packedBlended.vertex_shader = packedVertex;
 		packedBlended.vertex_input_state = SDL_GPUVertexInputState{};
-		variant.PackedOpaque = SDL_CreateGPUGraphicsPipeline(Device, &packedOpaque);
-		variant.PackedTransparent = SDL_CreateGPUGraphicsPipeline(Device, &packedBlended);
+		build(variant.PackedOpaque, packedOpaque);
+		build(variant.PackedTransparent, packedBlended);
+		SDL_GPUColorTargetDescription hdrOpaque = VariantOpaqueTarget;
+		hdrOpaque.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		SDL_GPUColorTargetDescription hdrBlended = VariantBlendedTarget;
+		hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
-			SDL_GPUColorTargetDescription hdrOpaque = VariantOpaqueTarget;
-			hdrOpaque.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUColorTargetDescription hdrBlended = VariantBlendedTarget;
-			hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			opaque.target_info.color_target_descriptions = &hdrOpaque;
-			blended.target_info.color_target_descriptions = &hdrBlended;
-			packedOpaque.target_info.color_target_descriptions = &hdrOpaque;
-			packedBlended.target_info.color_target_descriptions = &hdrBlended;
-			variant.HdrOpaque = SDL_CreateGPUGraphicsPipeline(Device, &opaque);
-			variant.HdrTransparent = SDL_CreateGPUGraphicsPipeline(Device, &blended);
-			variant.PackedHdrOpaque = SDL_CreateGPUGraphicsPipeline(Device, &packedOpaque);
-			variant.PackedHdrTransparent = SDL_CreateGPUGraphicsPipeline(Device, &packedBlended);
+			for (auto *info : {&opaque, &packedOpaque})
+				info->target_info.color_target_descriptions = &hdrOpaque;
+			for (auto *info : {&blended, &packedBlended})
+				info->target_info.color_target_descriptions = &hdrBlended;
+			build(variant.HdrOpaque, opaque);
+			build(variant.HdrTransparent, blended);
+			build(variant.PackedHdrOpaque, packedOpaque);
+			build(variant.PackedHdrTransparent, packedBlended);
 		}
 
 		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
@@ -1925,21 +2017,44 @@ namespace engine::render {
 				info.fragment_shader = variant.GBufferFragment;
 				info.target_info.color_target_descriptions = VariantGBufferTargets.data();
 				info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
-				variant.GBuffer = SDL_CreateGPUGraphicsPipeline(Device, &info);
+				build(variant.GBuffer, info);
 				info.vertex_shader = packedVertex;
 				info.vertex_input_state = SDL_GPUVertexInputState{};
-				variant.PackedGBuffer = SDL_CreateGPUGraphicsPipeline(Device, &info);
+				build(variant.PackedGBuffer, info);
 			}
 		}
 		if (variant.Deformed() && ShadowFragmentShader != nullptr) {
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantShadowInfo;
 			info.vertex_shader = variant.Vertex[2];
 			info.fragment_shader = ShadowFragmentShader;
-			variant.Shadow = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			build(variant.Shadow, info);
 			info.vertex_shader = variant.Vertex[3];
 			info.vertex_input_state = SDL_GPUVertexInputState{};
-			variant.PackedShadow = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			build(variant.PackedShadow, info);
 		}
+
+		// **Created side by side on the job pool.** Each one is a driver
+		// compile, so a cold driver cache costs one pipeline's wait instead of
+		// a dozen in a row. Vulkan pipeline creation is free-threaded and SDL
+		// locks the layout cache it shares; the Metal path keeps one thread.
+		// SDL's error string is per thread, so each failure keeps its own.
+		parallel::Jobs::For(
+			toMsl ? parallel::JobContext::Serial : parallel::JobContext::Threaded,
+			builds.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					auto &pending = builds[index];
+					*pending.Slot = SDL_CreateGPUGraphicsPipeline(Device, &pending.Info);
+					if (*pending.Slot == nullptr) pending.Error = SDL_GetError();
+				}
+			},
+			2
+		);
+		std::string pipelineError;
+		for (const auto &pending : builds)
+			if (pipelineError.empty()) pipelineError = pending.Error;
+		if (pipelineError.empty()) pipelineError = SDL_GetError();
 		const bool shadowRefused =
 			variant.Deformed() && (variant.Shadow == nullptr || variant.PackedShadow == nullptr);
 		const bool gbufferRefused = !gbufferWords.empty() && GBufferPipeline != nullptr &&
@@ -1952,7 +2067,7 @@ namespace engine::render {
 			(HdrOpaquePipeline != nullptr &&
 			 (variant.HdrOpaque == nullptr || variant.HdrTransparent == nullptr ||
 			  variant.PackedHdrOpaque == nullptr || variant.PackedHdrTransparent == nullptr))) {
-			ENGINE_ERROR("shader '{}' pipeline: {}", name.Text(), SDL_GetError());
+			ENGINE_ERROR("shader '{}' pipeline: {}", name.Text(), pipelineError);
 			if (variant.Opaque != nullptr) {
 				SDL_ReleaseGPUGraphicsPipeline(Device, variant.Opaque);
 			}
@@ -2052,6 +2167,11 @@ namespace engine::render {
 			SDL_ReleaseGPUShader(Device, entry.second.Fragment);
 		}
 		ShaderVariants.clear();
+		for (auto &[key, variant] : ContentVariants)
+			ReleaseContentVariant(variant);
+		ContentVariants.clear();
+		ParticleVertexShader = nullptr;
+		FieldVertexShader = nullptr;
 
 		OpaqueVertexShader = nullptr;
 		PackedOpaqueVertexShader = nullptr;
@@ -2354,11 +2474,13 @@ namespace engine::render {
 		std::erase_if(GraphCaptureReceipts, [pipeline](const GraphCaptureReceipt &receipt) {
 			return receipt.Pipeline == pipeline;
 		});
+		ForgetWeatherPipeline(pipeline);
 		for (size_t index = GraphResources.Targets.size(); index > 0; index--) {
 			GraphTarget &target = GraphResources.Targets[index - 1];
 			if (target.Pipeline != pipeline) {
 				continue;
 			}
+			ForgetEnvironmentTexture(target.Texture);
 			if (target.Texture != nullptr && Device != nullptr) {
 				gpu::ReleaseTexture(Device, target.Texture);
 			}

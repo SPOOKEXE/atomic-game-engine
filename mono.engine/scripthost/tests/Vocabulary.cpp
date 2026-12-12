@@ -130,13 +130,10 @@ TEST_CASE("every offered instance member resolves on a real instance", "[script]
 	// is written as a loop over what is offered rather than as a list of names,
 	// so it grows with the surface instead of having to be remembered.
 	//
-	// It matters most for the Luau signals. Methods live in a table the walk
-	// reads, so they cannot be wrong by construction; `.Changed` and the rest
-	// of them are a chain of string comparisons in `InstanceIndex`
-	// with a list kept next to them, and a list beside a branch is exactly the
-	// arrangement that goes stale. Nothing can enumerate a branch, so nothing
-	// can check the other direction - a signal added to the chain and not to
-	// the list is invisible here, and that is stated rather than papered over.
+	// It matters most for the signals. Methods live in a table the walk reads,
+	// so they cannot be wrong by construction; the Luau signals come from the
+	// `SIGNAL_MEMBERS` table `InstanceIndex` searches, and the JavaScript ones
+	// from accessor rows, so this checks each offered name really resolves.
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		Vm vm(language);
 		REQUIRE(vm.Script != nullptr);

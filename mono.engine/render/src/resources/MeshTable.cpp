@@ -1,3 +1,4 @@
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -8,7 +9,6 @@
 #include <SDL3/SDL_gpu.h>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -167,10 +167,15 @@ namespace engine::render {
 			}
 			if (PackedVertexBuffer != nullptr) gpu::ReleaseBuffer(Device, PackedVertexBuffer);
 			if (AttributeBuffer != nullptr) gpu::ReleaseBuffer(Device, AttributeBuffer);
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(Device, Staging);
 		}
+		Staging = nullptr;
+		StagingCapacity = 0;
 		AttributeBuffer = nullptr;
 		AttributeCapacity = 0;
-		AttributesDirty = true;
+		AttributeRowCapacity = 0;
+		AttributeUploadBytes = 0;
+		AttributeRowsDirty = true;
 
 		VertexBuffer = nullptr;
 		IndexBuffer = nullptr;
@@ -184,12 +189,15 @@ namespace engine::render {
 		FreeVertices.clear();
 		FreeIndices.clear();
 		FreePackedBytes.clear();
+		FreeAttributes.clear();
 		DirtyVertices.clear();
 		DirtyIndices.clear();
 		DirtyPackedBytes.clear();
+		DirtyAttributes.clear();
 		HostVertices.clear();
 		HostIndices.clear();
 		HostPackedVertices.clear();
+		HostAttributeValues.clear();
 		Entries.clear();
 		Fallback = MeshEntry{};
 		Device = nullptr;
@@ -333,7 +341,7 @@ namespace engine::render {
 		// frame - `Claim` refuses a run younger than `DEFERRED_FRAMES` - which
 		// is what keeps the range a frame in flight is drawing from intact.
 		if (const auto outgoing = Entries.find(MeshKey(name, owner)); outgoing != Entries.end()) {
-			NoteAttributes(outgoing->second);
+			ReleaseAttributes(outgoing->second);
 			if (outgoing->second.Packed)
 				Release(
 					FreePackedBytes,
@@ -356,14 +364,22 @@ namespace engine::render {
 		// Reused where a run will have it, appended where none will. Both are
 		// claimed before anything is written, so a table that cannot hold the
 		// mesh is refused without having half-taken it.
+		const bool carrying =
+			std::any_of(mesh.Attributes.begin(), mesh.Attributes.end(), [](const auto &channel) {
+				return !channel.empty();
+			});
+		const size_t records = carrying ? mesh.Vertices.size() : 0;
 		size_t vertexAt = Claim(FreeVertices, mesh.Vertices.size(), Generation);
 		size_t indexAt = Claim(FreeIndices, mesh.Indices.size(), Generation);
+		size_t attributeAt = Claim(FreeAttributes, records, Generation);
 
 		const bool growVertices = vertexAt == NOWHERE;
 		const bool growIndices = indexAt == NOWHERE;
+		const bool growAttributes = carrying && attributeAt == NOWHERE;
 
 		if ((growVertices && HostVertices.size() + mesh.Vertices.size() > MAXIMUM_VERTICES) ||
-			(growIndices && HostIndices.size() + mesh.Indices.size() > MAXIMUM_INDICES)) {
+			(growIndices && HostIndices.size() + mesh.Indices.size() > MAXIMUM_INDICES) ||
+			(growAttributes && HostAttributeValues.size() / 16 + records > MAXIMUM_VERTICES)) {
 			// **Whatever was claimed goes straight back**, or a refusal leaks
 			// the run it had already taken.
 			if (!growVertices) {
@@ -372,6 +388,7 @@ namespace engine::render {
 			if (!growIndices) {
 				Release(FreeIndices, indexAt, mesh.Indices.size(), Generation);
 			}
+			if (carrying && !growAttributes) Release(FreeAttributes, attributeAt, records, Generation);
 			ENGINE_WARN("mesh table: full, refusing {}", name.Text());
 			return false;
 		}
@@ -383,6 +400,10 @@ namespace engine::render {
 		if (growIndices) {
 			indexAt = HostIndices.size();
 			HostIndices.resize(indexAt + mesh.Indices.size());
+		}
+		if (growAttributes) {
+			attributeAt = HostAttributeValues.size() / 16;
+			HostAttributeValues.resize((attributeAt + records) * 16);
 		}
 
 		MeshEntry entry;
@@ -400,18 +421,25 @@ namespace engine::render {
 		entry.Whole.VertexOffset = static_cast<int32_t>(vertexAt);
 		entry.VertexCount = static_cast<uint32_t>(mesh.Vertices.size());
 		entry.JointCount = mesh.JointCount;
-		for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
-			if (mesh.Attributes[channel].empty()) continue;
-			if (entry.AttributeValues.empty()) entry.AttributeValues.assign(mesh.Vertices.size() * 16, 0.0f);
-			entry.AttributeMask |= static_cast<uint8_t>(1u << channel);
-			for (size_t vertex = 0; vertex < mesh.Vertices.size(); vertex++)
-				std::copy(
-					mesh.Attributes[channel][vertex].begin(),
-					mesh.Attributes[channel][vertex].end(),
-					entry.AttributeValues.begin() + static_cast<ptrdiff_t>(vertex * 16 + channel * 4)
-				);
+		if (carrying) {
+			// A reused run holds an old mesh's values, so absent channels are
+			// cleared rather than assumed zero.
+			const auto values = HostAttributeValues.begin() + static_cast<ptrdiff_t>(attributeAt * 16);
+			std::fill(values, values + static_cast<ptrdiff_t>(records * 16), 0.0f);
+			for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
+				if (mesh.Attributes[channel].empty()) continue;
+				entry.AttributeMask |= static_cast<uint8_t>(1u << channel);
+				for (size_t vertex = 0; vertex < records; vertex++)
+					std::copy(
+						mesh.Attributes[channel][vertex].begin(),
+						mesh.Attributes[channel][vertex].end(),
+						values + static_cast<ptrdiff_t>(vertex * 16 + channel * 4)
+					);
+			}
+			entry.AttributeFirst = static_cast<uint32_t>(attributeAt);
+			MarkDirty(DirtyAttributes, attributeAt, records);
+			AttributeRowsDirty = true;
 		}
-		NoteAttributes(entry);
 
 		for (const assets::Submesh &submesh : mesh.Submeshes) {
 			MeshRange run;
@@ -452,6 +480,7 @@ namespace engine::render {
 		if (!name.IsValid() || !mesh.IsValid()) return false;
 
 		if (const auto outgoing = Entries.find(MeshKey(name, owner)); outgoing != Entries.end()) {
+			ReleaseAttributes(outgoing->second);
 			if (outgoing->second.Packed)
 				Release(
 					FreePackedBytes,
@@ -556,16 +585,17 @@ namespace engine::render {
 			if (!patch.TexCoords.empty())
 				std::copy_n(patch.TexCoords.data() + record * 2, 2, vertex.TexCoord);
 		}
+		const size_t firstRecord = size_t(entry.AttributeFirst) + patch.First;
 		for (size_t channel = 0; channel < patch.Attributes.size(); channel++) {
 			if (patch.Attributes[channel].empty()) continue;
 			for (size_t record = 0; record < patch.Count; record++)
 				std::copy_n(
 					patch.Attributes[channel].data() + record * 4,
 					4,
-					entry.AttributeValues.begin() +
-						static_cast<ptrdiff_t>((patch.First + record) * 16 + channel * 4)
+					HostAttributeValues.begin() +
+						static_cast<ptrdiff_t>((firstRecord + record) * 16 + channel * 4)
 				);
-			AttributesDirty = true;
+			MarkDirty(DirtyAttributes, firstRecord, patch.Count);
 		}
 
 		if (!patch.Positions.empty()) {
@@ -585,6 +615,10 @@ namespace engine::render {
 					std::max(maximum.Y, vertex.Position[1]),
 					std::max(maximum.Z, vertex.Position[2])
 				};
+			}
+			if (patch.Fit) {
+				minimum = patch.Fit->first;
+				maximum = patch.Fit->second;
 			}
 			entry.Centre = (minimum + maximum) * 0.5f;
 			entry.Extent = (maximum - minimum) * 0.5f;
@@ -749,7 +783,7 @@ namespace engine::render {
 		const size_t indexCount = Total(DirtyIndices);
 		const size_t packedBytes = Total(DirtyPackedBytes);
 		if (vertexCount == 0 && indexCount == 0 && packedBytes == 0) {
-			if (AttributesDirty) {
+			if (AttributesPending()) {
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 				if (copy == nullptr) return false;
 				const bool uploaded = UploadAttributes(copy);
@@ -763,19 +797,28 @@ namespace engine::render {
 		const size_t vertexBytes = vertexCount * sizeof(assets::MeshVertex);
 		const size_t indexBytes = indexCount * sizeof(uint32_t);
 
-		SDL_GPUTransferBufferCreateInfo transferInfo{};
-		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = static_cast<uint32_t>(vertexBytes + indexBytes + packedBytes);
-
-		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
+		const size_t uploadBytes = vertexBytes + indexBytes + packedBytes;
+		if (Staging == nullptr || uploadBytes > StagingCapacity) {
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(Device, Staging);
+			size_t capacity = StagingCapacity == 0 ? uploadBytes : StagingCapacity;
+			while (capacity < uploadBytes)
+				capacity *= 2;
+			SDL_GPUTransferBufferCreateInfo transferInfo{};
+			transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			transferInfo.size = static_cast<uint32_t>(capacity);
+			Staging = gpu::CreateTransferBuffer(Device, &transferInfo);
+			StagingCapacity = Staging == nullptr ? 0 : capacity;
+		}
+		SDL_GPUTransferBuffer *transfer = Staging;
 		if (transfer == nullptr) {
 			ENGINE_ERROR("mesh table: transfer buffer: {}", SDL_GetError());
 			return false;
 		}
 
 		// The spans laid end to end, vertices then indices, so one transfer
-		// buffer carries a frame's worth of scattered edits.
-		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
+		// buffer carries a frame's worth of scattered edits. Cycled, so a
+		// staging buffer an earlier frame's copy still reads is not written.
+		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, true));
 		size_t written = 0;
 		for (const Span &span : DirtyVertices) {
 			const size_t bytes = span.Count * sizeof(assets::MeshVertex);
@@ -796,7 +839,6 @@ namespace engine::render {
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) {
 			ENGINE_ERROR("mesh table: begin copy pass: {}", SDL_GetError());
-			gpu::ReleaseTransferBuffer(Device, transfer);
 			return false;
 		}
 
@@ -821,7 +863,7 @@ namespace engine::render {
 				static_cast<uint32_t>(span.Offset * sizeof(assets::MeshVertex)),
 				static_cast<uint32_t>(bytes)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh vertices");
 			read += bytes;
 		}
 
@@ -833,7 +875,7 @@ namespace engine::render {
 				static_cast<uint32_t>(span.Offset * sizeof(uint32_t)),
 				static_cast<uint32_t>(bytes)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh indices");
 			read += bytes;
 		}
 
@@ -842,13 +884,12 @@ namespace engine::render {
 			SDL_GPUBufferRegion destination{
 				PackedVertexBuffer, static_cast<uint32_t>(span.Offset), static_cast<uint32_t>(span.Count)
 			};
-			SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+			gpu::UploadBuffer(copy, &source, &destination, false, "mesh packed vertices");
 			read += span.Count;
 		}
 
-		const bool attributesUploaded = !AttributesDirty || UploadAttributes(copy);
+		const bool attributesUploaded = !AttributesPending() || UploadAttributes(copy);
 		SDL_EndGPUCopyPass(copy);
-		gpu::ReleaseTransferBuffer(Device, transfer);
 		if (!attributesUploaded) return false;
 
 		DirtyVertices.clear();
@@ -924,42 +965,60 @@ namespace engine::render {
 		out = std::move(copied);
 		return MeshCopyStatus::Copied;
 	}
-	void MeshTable::NoteAttributes(const MeshEntry &entry) {
+	void MeshTable::ReleaseAttributes(const MeshEntry &entry) {
 		if (entry.AttributeMask == 0) return;
-		AttributesDirty = true;
+		Release(FreeAttributes, entry.AttributeFirst, entry.VertexCount, Generation);
+		AttributeRowsDirty = true;
 		Dirty = true;
 	}
 
-	std::vector<uint32_t> MeshTable::BuildAttributeWords() const {
+	std::vector<uint32_t> MeshTable::BuildAttributeHeader() const {
 		std::vector<const MeshEntry *> carrying;
 		for (const auto &[key, entry] : Entries)
 			if (entry.AttributeMask != 0 && !entry.Packed) carrying.push_back(&entry);
 		std::sort(carrying.begin(), carrying.end(), [](const MeshEntry *left, const MeshEntry *right) {
 			return left->Whole.VertexOffset < right->Whole.VertexOffset;
 		});
-		size_t values = 0;
-		for (const MeshEntry *entry : carrying)
-			values += entry->AttributeValues.size();
+		const size_t rows = std::max(AttributeRowCapacity, carrying.size());
 		std::vector<uint32_t> words;
-		words.reserve(1 + carrying.size() * 4 + values);
+		words.reserve(2 + carrying.size() * 4);
 		words.push_back(static_cast<uint32_t>(carrying.size()));
-		uint32_t first = 0;
+		words.push_back(static_cast<uint32_t>(2 + rows * 4));
 		for (const MeshEntry *entry : carrying) {
 			words.push_back(static_cast<uint32_t>(entry->Whole.VertexOffset));
 			words.push_back(entry->VertexCount);
-			words.push_back(first);
+			words.push_back(entry->AttributeFirst);
 			words.push_back(entry->AttributeMask);
-			first += entry->VertexCount;
 		}
-		for (const MeshEntry *entry : carrying)
-			for (const float value : entry->AttributeValues)
-				words.push_back(std::bit_cast<uint32_t>(value));
+		return words;
+	}
+
+	std::vector<uint32_t> MeshTable::BuildAttributeWords() const {
+		std::vector<uint32_t> words = BuildAttributeHeader();
+		const size_t valuesAt = words[1];
+		words.resize(valuesAt + HostAttributeValues.size());
+		static_assert(sizeof(float) == sizeof(uint32_t));
+		std::memcpy(words.data() + valuesAt, HostAttributeValues.data(), HostAttributeValues.size() * 4);
 		return words;
 	}
 
 	bool MeshTable::UploadAttributes(SDL_GPUCopyPass *copy) {
-		const std::vector<uint32_t> words = BuildAttributeWords();
-		const size_t bytes = words.size() * sizeof(uint32_t);
+		// **Only the rows and the records written since the last upload**, so a
+		// small mesh arriving beside a 60k-vertex body sends its own records,
+		// not the body's (resending all of them cost ~15 ms a frame at -O0). A
+		// growth sends everything: it moves the values or empties the buffer.
+		std::vector<uint32_t> header = BuildAttributeHeader();
+		bool whole = false;
+		if (header[0] > AttributeRowCapacity) {
+			size_t rows = std::max<size_t>(AttributeRowCapacity, 64);
+			while (rows < header[0])
+				rows *= 2;
+			AttributeRowCapacity = rows;
+			header[1] = static_cast<uint32_t>(2 + rows * 4);
+			whole = true;
+		}
+		const size_t valuesAt = header[1];
+		const size_t bytes = (valuesAt + HostAttributeValues.size()) * sizeof(uint32_t);
 		if (AttributeBuffer == nullptr || bytes > AttributeCapacity) {
 			size_t capacity = std::max<size_t>(AttributeCapacity, 256);
 			while (capacity < bytes)
@@ -975,26 +1034,71 @@ namespace engine::render {
 				return false;
 			}
 			AttributeCapacity = capacity;
+			whole = true;
 		}
-		SDL_GPUTransferBufferCreateInfo transferInfo{};
-		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = static_cast<uint32_t>(bytes);
-		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
-		if (transfer == nullptr) return false;
-		void *mapped = SDL_MapGPUTransferBuffer(Device, transfer, false);
-		if (mapped == nullptr) {
+
+		// Pieces as {first word, word count}, laid end to end in one transfer.
+		std::vector<Span> pieces;
+		std::vector<uint32_t> words;
+		if (whole) {
+			words = BuildAttributeWords();
+			pieces.push_back({0, words.size()});
+		} else {
+			if (AttributeRowsDirty) {
+				words = std::move(header);
+				pieces.push_back({0, words.size()});
+			}
+			for (const Span &span : DirtyAttributes)
+				pieces.push_back({valuesAt + span.Offset * 16, span.Count * 16});
+		}
+		size_t sent = 0;
+		for (const Span &piece : pieces)
+			sent += piece.Count;
+		if (sent > 0) {
+			SDL_GPUTransferBufferCreateInfo transferInfo{};
+			transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			transferInfo.size = static_cast<uint32_t>(sent * sizeof(uint32_t));
+			SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
+			if (transfer == nullptr) return false;
+			auto *mapped = static_cast<uint32_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
+			if (mapped == nullptr) {
+				gpu::ReleaseTransferBuffer(Device, transfer);
+				return false;
+			}
+			size_t at = 0;
+			for (const Span &piece : pieces) {
+				// A whole or header piece is in `words`; a record piece is read
+				// straight from the host values.
+				const void *source = whole || piece.Offset < valuesAt
+										 ? static_cast<const void *>(words.data() + piece.Offset)
+										 : HostAttributeValues.data() + (piece.Offset - valuesAt);
+				std::memcpy(mapped + at, source, piece.Count * sizeof(uint32_t));
+				at += piece.Count;
+			}
+			SDL_UnmapGPUTransferBuffer(Device, transfer);
+			// **Cycled only when everything is rewritten**, so a frame in flight
+			// keeps the copy it was recorded against. A partial write cannot
+			// cycle: the fresh allocation would hold nothing but the pieces.
+			// In place is safe for the same reason as the vertex buffer: freed
+			// records wait out `DEFERRED_FRAMES` before reuse.
+			at = 0;
+			for (const Span &piece : pieces) {
+				const SDL_GPUTransferBufferLocation location{
+					transfer, static_cast<uint32_t>(at * sizeof(uint32_t))
+				};
+				const SDL_GPUBufferRegion destination{
+					AttributeBuffer,
+					static_cast<uint32_t>(piece.Offset * sizeof(uint32_t)),
+					static_cast<uint32_t>(piece.Count * sizeof(uint32_t))
+				};
+				gpu::UploadBuffer(copy, &location, &destination, whole, "mesh attributes");
+				at += piece.Count;
+			}
 			gpu::ReleaseTransferBuffer(Device, transfer);
-			return false;
 		}
-		std::memcpy(mapped, words.data(), bytes);
-		SDL_UnmapGPUTransferBuffer(Device, transfer);
-		// Cycled: the whole table is rewritten, so a frame in flight keeps the
-		// copy it was recorded against.
-		const SDL_GPUTransferBufferLocation source{transfer, 0};
-		const SDL_GPUBufferRegion destination{AttributeBuffer, 0, static_cast<uint32_t>(bytes)};
-		SDL_UploadToGPUBuffer(copy, &source, &destination, true);
-		gpu::ReleaseTransferBuffer(Device, transfer);
-		AttributesDirty = false;
+		AttributeUploadBytes += sent * sizeof(uint32_t);
+		DirtyAttributes.clear();
+		AttributeRowsDirty = false;
 		return true;
 	}
 
@@ -1003,7 +1107,7 @@ namespace engine::render {
 		return std::erase_if(Entries, [&](const auto &pair) {
 			if (uint32_t(pair.first >> 32) != owner.Id()) return false;
 			const MeshEntry &entry = pair.second;
-			NoteAttributes(entry);
+			ReleaseAttributes(entry);
 			if (entry.Packed)
 				Release(FreePackedBytes, entry.PackedByteOffset, entry.PackedByteCount, Generation);
 			else
@@ -1020,7 +1124,7 @@ namespace engine::render {
 		const auto found = Entries.find(MeshKey(name, owner));
 		if (found == Entries.end()) return false;
 		const MeshEntry &entry = found->second;
-		NoteAttributes(entry);
+		ReleaseAttributes(entry);
 		if (entry.Packed)
 			Release(FreePackedBytes, entry.PackedByteOffset, entry.PackedByteCount, Generation);
 		else

@@ -1,4 +1,3 @@
-#include "seam-mask.glsl"
 #include "udim.glsl"
 
 layout(location = 0) in vec3 inNormal;
@@ -114,19 +113,6 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// pane's own material instead, which is what a frame is.
 	vec4 PaneNormal;
 
-	// The half-space this draw keeps: xyz a unit world normal, w the offset
-	// along it. A zero normal keeps everything, which is every draw in a world
-	// with no portal in it.
-	//
-	// **A body standing in a hole is one body cut at the plane.** Its far half
-	// is drawn as a second instance in the room beyond, and without the cut both
-	// are drawn whole - the original hanging out of the back of the pane and the
-	// copy out of the far one. See `scene::DrawInstance::SeamNormal`.
-	vec4 SeamPlane;
-	vec4 SeamFirst;
-	vec4 SeamSecond;
-	vec4 SeamCentre;
-
 	// The sky term and eye-relative fog. Kept in this per-draw block because a
 	// mirror or portal pass has its own eye even when it shares the world.
 	vec4 OutdoorAmbient;
@@ -149,6 +135,24 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Parameter3;
 	// x mask of the floats set. y, z whether texture 0 and 1 are bound.
 	vec4 ParameterState;
+	// The rain map's affine transform, one row each: world to clip x, y and
+	// depth along the fall. See engine-rain.glsl.
+	vec4 RainMapX;
+	vec4 RainMapY;
+	vec4 RainMapZ;
+	// xyz the direction rain falls, w the liquid rate over 10 mm/h.
+	vec4 Rain;
+	// x the film and y the standing water of an exposed surface with no
+	// state of its own; z one map texel in UV, 0 without a map; w map depth
+	// units per metre.
+	vec4 RainState;
+	// This draw's `SurfaceWetness`: x porosity, y bead, z 1 when its state
+	// image is bound at 13, w the UDIM tiles it spans.
+	vec4 Wetness;
+	// Where a mirror's picture sits in `surfaceMap`, in UV: xy the top-left
+	// corner, zw the size. The whole map unless the picture is one cell of a
+	// capture atlas page.
+	vec4 SurfaceRect;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE
@@ -156,6 +160,31 @@ layout(set = 3, binding = 0) uniform Lighting {
 #define weatherShadow lighting.CloudShadow
 #include "weather-shadow-lighting.glsl"
 #undef weatherShadow
+
+// Where `uv`, over a mirror's own picture, lies in `surfaceMap`. A picture in
+// an atlas cell is clamped half a texel inside its rectangle, so filtering
+// never reads the cell beside it: what clamp-to-edge gives a whole texture.
+// The position within the cell is rounded to the nearest 1/256 texel, the
+// sampler's precision, from the exact product (its rounding error comes from
+// `fma`), before the cell's corner is added, so the sum is exact in fp32 and
+// the filter weights nearly always match those of the picture in a texture
+// of its own.
+vec2 SurfaceMapUv(vec2 uv) {
+	vec4 rect = lighting.SurfaceRect;
+	if (rect == vec4(0.0, 0.0, 1.0, 1.0)) {
+		return uv;
+	}
+	vec2 page = vec2(textureSize(surfaceMap, 0));
+	vec2 cell = rect.zw * page;
+	precise vec2 product = uv * cell;
+	precise vec2 error = fma(uv, cell, -product);
+	vec2 scaled = product * 256.0;
+	vec2 whole = floor(scaled);
+	precise vec2 over = (scaled - whole - 0.5) + error * 256.0;
+	vec2 texels = (whole + step(vec2(0.0), over)) / 256.0;
+	texels = clamp(texels, vec2(0.5), cell - 0.5);
+	return (rect.xy * page + texels) / page;
+}
 
 float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
@@ -191,148 +220,7 @@ float FogFactor() {
 	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
 }
 
-// The effect ordinals, which are `scene::SurfaceEffect`'s and are the format.
-//
-// **Spelled here as well as there, and that is the one duplication in this
-// pair.** A shader cannot include a C++ header; what stops the two drifting is
-// that the enum's own comment says the ordinals are on the wire and may only be
-// appended to, and that the four below are checked by looking at a mirror.
-#define EFFECT_NIGHT_VISION 1
-#define EFFECT_THERMAL      2
-#define EFFECT_CCTV         3
-#define EFFECT_SWIRL        4
-
-// A cheap hash, for the grain the two sensor effects want.
-//
-// Not a texture: a noise lookup would be a fourth sampler bound on every draw
-// in the frame so that two mirrors can be grainy.
-float MirrorNoise(vec2 at) {
-	return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
-}
-
-// Where a fragment reads the surface texture, once the effect has had its say.
-//
-// **Only `Swirl` moves texels**, so this is a branch that almost always falls
-// through - and it has to be separate from the grade below because a warp
-// happens before the fetch and a grade happens after it.
-vec2 MirrorLookup(vec2 uv, float effect, float seconds) {
-	if (effect < float(EFFECT_SWIRL) - 0.5) {
-		return uv;
-	}
-
-	// About the middle of the pane, falling off to nothing at every edge. Time
-	// changes the amount of twist instead of adding a rotation shared by every
-	// texel, which keeps the pane's frame anchored to the world.
-	vec2 centred = uv - 0.5;
-	float radius = length(centred);
-	vec2 edgeDistance = min(uv, vec2(1.0) - uv);
-	float boundary = smoothstep(0.0, 0.30, min(edgeDistance.x, edgeDistance.y));
-	float centre = 1.0 - smoothstep(0.08, 0.72, radius);
-	float twist = boundary * centre * (2.6 + sin(seconds * 0.55) * 0.65);
-
-	float sine = sin(twist);
-	float cosine = cos(twist);
-	vec2 turned = vec2(
-		centred.x * cosine - centred.y * sine,
-		centred.x * sine + centred.y * cosine
-	);
-	return clamp(turned + 0.5, vec2(0.0), vec2(1.0));
-}
-
-// The heat ramp `Thermal` reads luminance through.
-//
-// Five stops, black through red, orange and yellow to white. Purple reads as a
-// missing-texture diagnostic in this engine, so it is a poor colour for a heat
-// range even though some false-colour palettes use it.
-vec3 ThermalRamp(float level) {
-	if (level < 0.12) {
-		return mix(vec3(0.0), vec3(0.35, 0.0, 0.0), smoothstep(0.0, 0.12, level));
-	}
-	if (level < 0.32) {
-		return mix(
-			vec3(0.35, 0.0, 0.0), vec3(0.92, 0.08, 0.0), smoothstep(0.12, 0.32, level)
-		);
-	}
-	if (level < 0.54) {
-		return mix(
-			vec3(0.92, 0.08, 0.0), vec3(1.0, 0.48, 0.0), smoothstep(0.32, 0.54, level)
-		);
-	}
-	if (level < 0.78) {
-		return mix(
-			vec3(1.0, 0.48, 0.0), vec3(1.0, 0.90, 0.04), smoothstep(0.54, 0.78, level)
-		);
-	}
-	return mix(vec3(1.0, 0.90, 0.04), vec3(1.0), smoothstep(0.78, 1.0, level));
-}
-
-float MirrorVignette(float edge, float inner, float outer) {
-	return 1.0 - smoothstep(inner, outer, edge);
-}
-
-// What the pane shows, once the sampled image has been graded.
-//
-// **A grade over an image that is already rendered**, which is the whole reason
-// these are affordable: the surface pass draws the world exactly as it would
-// have, and every effect here is a handful of instructions on the fragment that
-// samples it.
-vec3 MirrorGrade(vec3 image, vec2 uv, float effect, float seconds) {
-	float level = dot(image, vec3(0.2126, 0.7152, 0.0722));
-
-	// Distance from the middle, which three of the four want for a vignette. A
-	// sensor image that reached the corners as brightly as the centre is the
-	// one thing that stops any of these reading as a screen.
-	float edge = length(uv - 0.5);
-
-	if (effect < float(EFFECT_NIGHT_VISION) + 0.5) {
-		// Night vision: an intensifier, so the gain comes first and the tint
-		// second. Lifted, because the point of one is that a dark scene stops
-		// being dark - but not as hard as an intensifier really does. A gain
-		// that saturated the mid-tones made a lit room a flat green rectangle,
-		// which is a filter rather than a picture: what makes this read as a
-		// scope is that the shapes survive it.
-		float gained = max(1.0 - exp(-max(level, 0.0) * 5.5), 0.07);
-
-		// Grain that moves. A still grain reads as dirt on the glass.
-		float grain = MirrorNoise(uv * 640.0 + seconds * 37.0);
-		gained = clamp(gained + (grain - 0.5) * 0.08, 0.0, 1.0);
-
-		float lines = 0.94 + 0.06 * sin(uv.y * 900.0);
-		float vignette = mix(0.38, 1.0, MirrorVignette(edge, 0.34, 0.70));
-		return vec3(gained * 0.18, gained, gained * 0.30) * lines * vignette;
-	}
-
-	if (effect < float(EFFECT_THERMAL) + 0.5) {
-		// Thermal: luminance stands in for temperature, which is a lie an
-		// engine with no thermal model cannot avoid - `scene::SurfaceEffect`
-		// says so rather than implying otherwise. It reads right because bright
-		// things in a lit scene usually are the hot ones.
-		float temperature = pow(clamp(level * 1.8, 0.0, 1.0), 0.62);
-		return ThermalRamp(temperature);
-	}
-
-	if (effect < float(EFFECT_CCTV) + 0.5) {
-		// A security camera: grey, contrast-crushed, scanlined, and with a
-		// bright band rolling down it. The band is what makes it read as a
-		// *feed* rather than as a black-and-white photograph.
-		float grey = clamp((level - 0.5) * 1.35 + 0.5, 0.0, 1.0);
-
-		float lines = 0.82 + 0.18 * sin(uv.y * 620.0);
-		float grain = MirrorNoise(uv * 380.0 + seconds * 53.0);
-		float band = 1.0 - smoothstep(0.0, 0.10, abs(fract(uv.y + seconds * 0.22) - 0.5));
-		float vignette = mix(0.45, 1.0, MirrorVignette(edge, 0.36, 0.72));
-
-		float value = clamp(grey * lines + (grain - 0.5) * 0.07 + band * 0.16, 0.0, 1.0);
-
-		// Faintly warm rather than neutral, which is what a cheap sensor's
-		// white balance does and what stops this looking like a greyscale
-		// filter.
-		return vec3(value * 1.02, value, value * 0.94) * vignette;
-	}
-
-	// Swirl grades nothing. The warp already happened, in `MirrorLookup`.
-	return image;
-}
+#include "surface-effect.glsl"
 
 // How many local lights one draw may be affected by.
 //
@@ -449,15 +337,17 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	// SDL's viewport convention maps the top of the target to texture v = 0.
 	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
 
-	// Outside the map is lit, not shadowed. The map covers what the scene
-	// reaches; a fragment past its edge is one the light was never fitted to,
-	// and shadowing it would put a hard black border around the world.
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
-		return 1.0;
-	}
-
 	// Scale the bias with the light angle to reduce acne without detached shadows.
 	float slope = 1.0 - max(dot(normal, toLight), 0.0);
+
+	// Outside the map is lit, not shadowed. The map covers what the scene
+	// reaches; a fragment past its edge is one the light was never fitted to,
+	// and shadowing it would put a hard black border around the world. With a
+	// far cascade live, `SunCascade` answers out there instead.
+	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
+		return SunCascade(1.0, projected, inWorldPosition, slope);
+	}
+
 	float bias = 0.0015 + 0.0045 * slope;
 
 	// Four taps in a rotated square. Not sixteen: this is a soft edge rather
@@ -476,7 +366,7 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 		float closest = texture(shadowMap, uv + offsets[index]).r;
 		lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
 	}
-	return lit * 0.25;
+	return SunCascade(lit * 0.25, projected, inWorldPosition, slope);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
@@ -580,19 +470,6 @@ void shadeSurface() {
 	}
 	float alpha = alphaMode == 1u ? inColour.a * materialAlpha : inColour.a;
 
-	// **The seam, before any shading is computed.** A fragment on the far side of
-	// the plane this instance was cut at belongs to the other half of the body,
-	// which is drawn as its own instance in the room through the hole.
-	//
-	// **A discard rather than a clip plane**, because this pipeline declares no
-	// clip-distance slot and the draws this applies to are a handful of
-	// instances a frame - the run breaks wherever the plane changes, so it is
-	// only ever the halves that pay for the branch. It does defeat early-Z on
-	// those draws, which is why what may be cut is bounded by what fits through
-	// the hole.
-	if (!KeepSeamSample(inWorldPosition, lighting.SeamPlane, lighting.SeamFirst, lighting.SeamSecond, lighting.SeamCentre)) {
-		discard;
-	}
 
 	vec3 mappedColour = sampled.rgb * lighting.BaseColour.rgb;
 	vec3 albedo = inColour.rgb * mappedColour * inSurfaceColour;
@@ -607,7 +484,7 @@ void shadeSurface() {
 	// **The darker of the two, never the sum.** The world's map says what this
 	// room's own geometry blocks and a beam says what the room through a hole
 	// blocks; light that fails either test does not arrive.
-	float shadow = min(ShadowFactor(normal, toLight), PortalBeamFactor(inWorldPosition));
+	float shadow = ShadowFactor(normal, toLight);
 	vec3 viewDirection = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
@@ -623,6 +500,8 @@ void shadeSurface() {
 	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
 	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
+	// The surface's own grade. A pane's image keeps the camera's effect below.
+	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
 
 	// **A portal pane reads the sub-render by screen position**, which is the
 	// whole of CodeParade's `portal.frag` and the reason the recursive pass can
@@ -675,7 +554,7 @@ void shadeSurface() {
 	}
 
 	if (lighting.Flags.z > 1.5 && lighting.Flags.z < 2.5 && onPane) {
-		vec2 portalUv = gl_FragCoord.xy / vec2(textureSize(surfaceMap, 0));
+		vec2 portalUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / vec2(textureSize(surfaceMap, 0));
 
 		// **Untinted, unlike the mirror below, because a hole is not glass.**
 		// A coloured mirror is a real thing and multiplying its image by the
@@ -715,7 +594,8 @@ void shadeSurface() {
 			// a white one is unchanged.
 			//
 			// A mirror is not lit by the scene: what it shows is already lit.
-			vec3 image = texture(surfaceMap, MirrorLookup(surfaceUv, effect, seconds)).rgb * inColour.rgb;
+			vec3 image =
+				texture(surfaceMap, SurfaceMapUv(MirrorLookup(surfaceUv, effect, seconds))).rgb * inColour.rgb;
 			if (effect > 0.5) {
 				image = MirrorGrade(image, surfaceUv, effect, seconds);
 			}
@@ -742,7 +622,7 @@ void shadeSurface() {
 	float thickness = max(lighting.Transmission.y, 0.0);
 	float refractionScale = (1.0 - 1.0 / ior) * 0.08;
 	vec2 sourceSize = vec2(textureSize(refractionImage, 0));
-	vec2 screenUv = gl_FragCoord.xy / max(sourceSize, vec2(1.0));
+	vec2 screenUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / max(sourceSize, vec2(1.0));
 	vec2 offset = normal.xy * (refractionScale * transmission / max(abs(normal.z), 0.2));
 	if (thickness > 0.0) {
 		vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);

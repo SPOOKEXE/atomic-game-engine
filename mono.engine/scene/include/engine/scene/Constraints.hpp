@@ -43,8 +43,7 @@
 // is the same decision already made once.
 //
 // arch-waiver public-header: forward API. The solver that reads these rows is
-// `physics`', and `docs/FUTURE_COMPONENTS.md` says what it has to grow.
-// Decision 16.
+// `physics::SolveConstraintJoints` in `physics/Joints.hpp`. Decision 16.
 //
 // @tier L7 · shared
 
@@ -273,6 +272,33 @@ namespace engine::scene {
 	// @return `true` when at least the first end resolves to a part.
 	bool
 	JointBodies(const ecs::Store &store, const Constraint &joint, ecs::Entity &first, ecs::Entity &second);
+
+	// Which joint rows physics solved at its last admission, as a world resource.
+	//
+	// `JointInstance`, `WeldConstraint` and `Constraint` rows share one count
+	// cap (`physics::PhysicsWorkLimits::Joints`). Over it, the rows with the
+	// lowest entity ids are solved and the rest sit out as if disabled, so a
+	// world past the cap keeps simulating. Physics writes this each scheduled
+	// tick; it is derived, so a snapshot restores it empty and the next tick
+	// recounts.
+	//
+	// @since v0.26.2
+	struct JointAdmission {
+		// Joint rows counted at the last admission.
+		uint64_t Joints = 0;
+		// Rows left out at the last admission; zero under the cap.
+		uint64_t Inactive = 0;
+		// The highest entity id solved. Every id at or below it is admitted.
+		uint64_t LastAdmitted = UINT64_MAX;
+	};
+
+	// Whether physics admitted `joint` at its last count. True when no
+	// admission has run, so a world that never ticked reports every joint.
+	//
+	// @param store The world.
+	// @param joint A `JointInstance`, `WeldConstraint` or `Constraint` row.
+	// @return `false` only when the joint sits past the cap.
+	bool JointAdmitted(const ecs::Store &store, ecs::Entity joint);
 
 	// The base `Constraint` class id, registering the scene tree on first call.
 	//

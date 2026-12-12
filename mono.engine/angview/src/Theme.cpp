@@ -58,6 +58,8 @@ namespace engine::angview {
 		theme.Wires = WireStyle::Orthogonal;
 		theme.WireFallback = {0.92f, 0.96f, 1.0f, 1.0f};
 		theme.CornerRadius = 0.0f;
+		theme.CanvasCornerRadius = 2.0f;
+		theme.Accent = {1.0f, 0.85f, 0.3f, 1.0f};
 		theme.DefaultPortShape = PortShape::Square;
 		return theme;
 	}

@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #if defined(__linux__)
@@ -371,7 +372,7 @@ TEST_CASE(
 	CHECK(received.String == "OrbitCamera");
 	REQUIRE(ecs::GetAttribute(link.Client, visible, core::Name("CFrame"), received));
 	CHECK(received.CFrame.Position == frame.CFrame.Position);
-	CHECK(link.Client.Resource<ecs::AttributeTable>()->Entities.size() == 1);
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 1);
 	const auto clientLocal = link.Client.CreatePredicted();
 	value.Double = 71;
 	REQUIRE(ecs::SetAttribute(link.Client, clientLocal, key, value));
@@ -381,9 +382,133 @@ TEST_CASE(
 	link.Steps(8);
 	REQUIRE(ecs::GetAttribute(link.Client, visible, key, received));
 	CHECK(received.Double == 29);
-	CHECK(link.Client.Resource<ecs::AttributeTable>()->Entities.size() == 2);
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
 	REQUIRE(ecs::GetAttribute(link.Client, clientLocal, key, received));
 	CHECK(received.Double == 71);
+}
+
+TEST_CASE("clients sharing a publish receive only the attributes they see", "[replication][schema]") {
+	// Two clients in one lane, each sent the attribute rows of the instances
+	// it sees and no others.
+	Link link;
+	ecs::RegisterAttributeComponents();
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const replication::ClientId other = link.Authority.Admit();
+	ecs::Store otherStore{"dynamic-replica-other"};
+	replication::Replica otherReplica;
+
+	const auto shared = link.Server.Create();
+	const auto first = link.Server.Create();
+	const auto second = link.Server.Create();
+	link.Authority.SetInterest([&](replication::ClientId client, ecs::Entity entity, const ecs::Store &) {
+		return entity == shared || entity == (client == link.Peer ? first : second);
+	});
+	const auto key = core::Name("Value");
+	ecs::AttributeValue value;
+	value.Type = ecs::PropertyType::Double;
+	for (const auto entity : {shared, first, second}) {
+		link.Server.Set(entity, Anchor{1});
+		value.Double = static_cast<double>(entity.Id & 0xFFFF);
+		REQUIRE(ecs::SetAttribute(link.Server, entity, key, value));
+	}
+
+	const auto step = [&] {
+		link.Authority.Publish(link.Server, ++link.Tick);
+		for (const auto &[peer, store, replica] :
+			 {std::tuple{link.Peer, &link.Client, &link.Replica},
+			  std::tuple{other, &otherStore, &otherReplica}}) {
+			for (const auto &message : link.Authority.Outgoing(peer))
+				REQUIRE(replica->Receive(*store, message) == replication::ApplyStatus::Ok);
+			const auto acknowledgement = replica->Acknowledge();
+			if (!acknowledgement.empty()) REQUIRE(link.Authority.Receive(peer, acknowledgement));
+		}
+		link.Server.ClearChanges();
+	};
+	const auto holds = [&](const ecs::Store &store, ecs::Entity entity, double expected) {
+		ecs::AttributeValue received;
+		return ecs::GetAttribute(store, entity, key, received) && received.Double == expected;
+	};
+	for (int index = 0; index < 24; ++index)
+		step();
+	REQUIRE(link.Replica.Joined());
+	REQUIRE(otherReplica.Joined());
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(otherStore.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+	CHECK(holds(otherStore, second, static_cast<double>(second.Id & 0xFFFF)));
+
+	// A change seen by both, then one seen by one client only.
+	value.Double = 40;
+	REQUIRE(ecs::SetAttribute(link.Server, shared, key, value));
+	value.Double = 41;
+	REQUIRE(ecs::SetAttribute(link.Server, second, key, value));
+	for (int index = 0; index < 8; ++index)
+		step();
+	CHECK(holds(link.Client, shared, 40));
+	CHECK(holds(otherStore, shared, 40));
+	CHECK(holds(otherStore, second, 41));
+	CHECK(link.Client.Resource<ecs::AttributeTable>()->Rows().size() == 2);
+	CHECK(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+
+	// Removed from the private two, the clients' visible sets still differ but
+	// hold the same attributes, and both receive the one table.
+	REQUIRE(ecs::SetAttribute(link.Server, first, key, ecs::AttributeValue{}));
+	REQUIRE(ecs::SetAttribute(link.Server, second, key, ecs::AttributeValue{}));
+	value.Double = 42;
+	REQUIRE(ecs::SetAttribute(link.Server, shared, key, value));
+	for (int index = 0; index < 8; ++index)
+		step();
+	CHECK(holds(link.Client, shared, 42));
+	CHECK(holds(otherStore, shared, 42));
+	CHECK_FALSE(holds(link.Client, first, static_cast<double>(first.Id & 0xFFFF)));
+	CHECK_FALSE(holds(otherStore, second, 41));
+}
+
+TEST_CASE("an unchanged attribute table is not resent on quiet ticks", "[replication][schema]") {
+	Link link;
+	ecs::RegisterAttributeComponents();
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const auto entity = link.Server.Create();
+	link.Server.Set(entity, Anchor{1});
+	ecs::AttributeValue value;
+	value.Type = ecs::PropertyType::Double;
+	value.Double = 7;
+	REQUIRE(ecs::SetAttribute(link.Server, entity, core::Name("Value"), value));
+	link.Steps();
+	REQUIRE(link.Replica.Joined());
+
+	// Counts deltas carrying the table among messages delivered since `from`.
+	const auto carried = [&](size_t from) {
+		size_t count = 0;
+		for (size_t index = from; index < link.Delivered.size(); ++index) {
+			core::ByteReader reader(link.Delivered[index]);
+			replication::Message parsed;
+			REQUIRE(replication::ReadMessage(reader, parsed));
+			if (parsed.Kind != replication::MessageKind::Delta) continue;
+			for (const auto &component : parsed.Delta.Components)
+				count += component.Component == core::Name("ecs.AttributeTable") ? 1 : 0;
+		}
+		return count;
+	};
+
+	size_t quiet = link.Delivered.size();
+	link.Steps(16);
+	CHECK(carried(quiet) == 0);
+
+	// A real change still crosses, once, and then goes quiet again.
+	value.Double = 8;
+	REQUIRE(ecs::SetAttribute(link.Server, entity, core::Name("Value"), value));
+	const size_t changed = link.Delivered.size();
+	link.Steps(4);
+	CHECK(carried(changed) >= 1);
+	ecs::AttributeValue received;
+	REQUIRE(ecs::GetAttribute(link.Client, entity, core::Name("Value"), received));
+	CHECK(received.Double == 8);
+	quiet = link.Delivered.size();
+	link.Steps(16);
+	CHECK(carried(quiet) == 0);
 }
 
 TEST_CASE("post-join entities remain auditable with an observed resource", "[replication][schema]") {
@@ -623,6 +748,60 @@ TEST_CASE("resource freshness survives reordered snapshot and delta channels", "
 	}
 	REQUIRE(ecs::GetAttribute(link.Client, visible, key, received));
 	CHECK(received.String == value.String);
+}
+
+TEST_CASE(
+	"an oversized row applies while its parent's hierarchy row is still owed", "[replication][schema]"
+) {
+	// The child's row needs a blob, and the delta carrying its parent's links
+	// is lost; no delta goes out while the blob is owed, so the blob has to
+	// carry that parent itself.
+	Link link;
+	ecs::Components::Register<BulkValue>(
+		"replication_dynamic.BulkValue",
+		[](core::ByteWriter &writer, const void *values, size_t count) {
+			const auto *rows = static_cast<const BulkValue *>(values);
+			for (size_t index = 0; index < count; ++index)
+				writer.WriteString(rows[index].Text);
+		},
+		[](core::ByteReader &reader, void *values, size_t count) {
+			auto *rows = static_cast<BulkValue *>(values);
+			for (size_t index = 0; index < count; ++index)
+				rows[index].Text = reader.ReadString();
+		},
+		16384
+	);
+	link.Authority.Replicate(
+		core::Name("replication_dynamic.BulkValue"), replication::ChangeDetection::Observed
+	);
+	const auto folder =
+		ecs::Classes::Register("ReplicationOversizeParentFolder", ecs::Classes::RegisterInstanceRoot(), {});
+	for (const auto &component : replication::DefaultReplicatedComponents())
+		link.Authority.Replicate(core::Name(component.Name), component.Detection, component.Resource);
+	const auto root = link.Server.CreateInstance(folder, "root");
+	link.Server.Set(root, Anchor{1});
+	link.Steps();
+	REQUIRE(link.Replica.Joined());
+
+	const auto parent = link.Server.CreateInstance(folder, "parent");
+	const auto child = link.Server.CreateInstance(folder, "child");
+	REQUIRE(link.Server.SetParent(parent, root));
+	REQUIRE(link.Server.SetParent(child, parent));
+	link.Server.Set(parent, Anchor{2});
+	link.Server.Set(child, Anchor{3});
+	link.Server.Set(child, BulkValue{std::string(8192, 'b')});
+	link.Authority.Publish(link.Server, ++link.Tick);
+	for (const auto &message : link.Authority.Outgoing(link.Peer))
+		if (replication::PeekMessageKind(message) != replication::MessageKind::Delta)
+			REQUIRE(link.Replica.Receive(link.Client, message) == replication::ApplyStatus::Ok);
+	link.Server.ClearChanges();
+	link.Steps(48);
+
+	REQUIRE(link.Client.Get<BulkValue>(child) != nullptr);
+	CHECK(link.Client.Get<BulkValue>(child)->Text == std::string(8192, 'b'));
+	CHECK(link.Client.ParentOf(child) == parent);
+	CHECK(link.Client.ParentOf(parent) == root);
+	CHECK_FALSE(link.Authority.StatusOf(link.Peer).Streaming);
 }
 
 TEST_CASE(

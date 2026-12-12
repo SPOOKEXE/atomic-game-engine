@@ -9,22 +9,80 @@
 namespace engine::render {
 
 	namespace {
-		struct Library {
-			FT_Library Value = nullptr;
-			Library() {
-				FT_Init_FreeType(&Value);
-			}
-			~Library() {
-				if (Value != nullptr) FT_Done_FreeType(Value);
-			}
-		};
+		// One library for the process, and never closed. An atlas keeps faces
+		// open, and one held by a static (`GuiPainter`'s glyph caches) closes
+		// them during exit, after a static library here would already be gone.
 		FT_Library FreeType() {
-			static Library library;
-			return library.Value;
+			static const FT_Library library = [] {
+				FT_Library opened = nullptr;
+				FT_Init_FreeType(&opened);
+				return opened;
+			}();
+			return library;
 		}
 	}
 
 	ShapedGlyphAtlas::ShapedGlyphAtlas(float pixelSize) : PixelSize(pixelSize) {}
+
+	void ShapedGlyphAtlas::FaceCloser::operator()(FT_FaceRec_ *face) const {
+		FT_Done_Face(face);
+	}
+
+	// The named package face at that raster size, opened on first use and kept
+	// open. Faces are dropped when a package with another signature arrives, and
+	// one is reopened when its bytes moved. Null when the face is missing or its
+	// bytes or size do not load.
+	FT_FaceRec_ *
+	ShapedGlyphAtlas::Face(const gui::FontPackage &package, core::Name name, uint16_t pixelSize) {
+		if (FacePackage != package.Signature()) {
+			Faces.clear();
+			FacePackage = package.Signature();
+		}
+		const auto definition = std::find_if(
+			package.Faces().begin(), package.Faces().end(), [name](const gui::FontPackageFace &candidate) {
+				return candidate.Name == name;
+			}
+		);
+		if (definition == package.Faces().end() || FreeType() == nullptr) return nullptr;
+		auto open = std::find_if(Faces.begin(), Faces.end(), [name](const OpenFace &face) {
+			return face.Name == name;
+		});
+		if (open != Faces.end() &&
+			(open->Bytes != definition->Bytes.data() || open->Size != definition->Bytes.size())) {
+			Faces.erase(open);
+			open = Faces.end();
+		}
+		if (open == Faces.end()) {
+			FT_Face opened = nullptr;
+			if (FT_New_Memory_Face(
+					FreeType(),
+					reinterpret_cast<const FT_Byte *>(definition->Bytes.data()),
+					static_cast<FT_Long>(definition->Bytes.size()),
+					0,
+					&opened
+				) != 0) {
+				return nullptr;
+			}
+			Faces.push_back(
+				OpenFace{
+					.Name = name,
+					.Bytes = definition->Bytes.data(),
+					.Size = definition->Bytes.size(),
+					.PixelSize = 0,
+					.Face = std::unique_ptr<FT_FaceRec_, FaceCloser>(opened),
+				}
+			);
+			open = Faces.end() - 1;
+		}
+		if (open->PixelSize != pixelSize) {
+			if (FT_Set_Pixel_Sizes(open->Face.get(), 0, pixelSize) != 0) {
+				open->PixelSize = 0;
+				return nullptr;
+			}
+			open->PixelSize = pixelSize;
+		}
+		return open->Face.get();
+	}
 
 	size_t ShapedGlyphAtlas::KeyHash::operator()(const Key &key) const {
 		return (static_cast<size_t>(key.Face.Id()) * 1315423911u + key.Index) * 257u + key.PixelSize;
@@ -38,6 +96,7 @@ namespace engine::render {
 				}
 			);
 			Pages.back().LastUse = use;
+			Pages.back().Revision = ++Revisions;
 			PackingPage = static_cast<uint16_t>(Pages.size() - 1);
 			return &Pages.back();
 		}
@@ -55,6 +114,7 @@ namespace engine::render {
 		*victim = Page{
 			.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT),
 			.LastUse = use,
+			.Revision = ++Revisions,
 			.Keys = {}
 		};
 		PackingPage = static_cast<uint16_t>(victim - Pages.begin());
@@ -90,34 +150,24 @@ namespace engine::render {
 				resolved.push_back(found->second.Glyph);
 				continue;
 			}
-			const auto face = std::find_if(
-				package.Faces().begin(),
-				package.Faces().end(),
-				[&shaped](const gui::FontPackageFace &candidate) { return candidate.Name == shaped.Face; }
-			);
-			if (face == package.Faces().end() || FreeType() == nullptr) {
+			if (Blanks.contains(key)) {
 				resolved.push_back({});
 				continue;
 			}
-			FT_Face opened = nullptr;
-			if (FT_New_Memory_Face(
-					FreeType(),
-					reinterpret_cast<const FT_Byte *>(face->Bytes.data()),
-					static_cast<FT_Long>(face->Bytes.size()),
-					0,
-					&opened
-				) != 0 ||
-				FT_Set_Pixel_Sizes(opened, 0, rasterSize) != 0 ||
-				FT_Load_Glyph(opened, shaped.Index, FT_LOAD_RENDER) != 0) {
-				if (opened != nullptr) FT_Done_Face(opened);
+			FT_Face face = Face(package, shaped.Face, rasterSize);
+			if (face == nullptr) {
 				resolved.push_back({});
 				continue;
 			}
-			const FT_Bitmap &bitmap = opened->glyph->bitmap;
-			if (bitmap.width == 0 || bitmap.rows == 0 || bitmap.buffer == nullptr ||
+			// A glyph that does not load or draws no coverage resolves to nothing
+			// for as long as its face bytes are the same, so it is remembered.
+			const bool loaded = FT_Load_Glyph(face, shaped.Index, FT_LOAD_RENDER) == 0;
+			const FT_Bitmap &bitmap = face->glyph->bitmap;
+			if (!loaded || bitmap.width == 0 || bitmap.rows == 0 || bitmap.buffer == nullptr ||
 				bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || bitmap.width > PAGE_EXTENT - 2 ||
 				bitmap.rows > PAGE_EXTENT - 2 || std::abs(bitmap.pitch) < static_cast<int>(bitmap.width)) {
-				FT_Done_Face(opened);
+				if (Blanks.size() == MAXIMUM_BLANKS) Blanks.clear();
+				Blanks.insert(key);
 				resolved.push_back({});
 				continue;
 			}
@@ -125,7 +175,6 @@ namespace engine::render {
 			const uint16_t height = static_cast<uint16_t>(bitmap.rows);
 			Page *page = PackingPage < Pages.size() ? &Pages[PackingPage] : AllocatePage(use);
 			if (page == nullptr) {
-				FT_Done_Face(opened);
 				resolved.push_back({});
 				continue;
 			}
@@ -136,7 +185,6 @@ namespace engine::render {
 			}
 			if (page->NextY + height + 1 > PAGE_EXTENT) page = AllocatePage(use);
 			if (page == nullptr) {
-				FT_Done_Face(opened);
 				resolved.push_back({});
 				continue;
 			}
@@ -155,17 +203,17 @@ namespace engine::render {
 				page->NextY,
 				width,
 				height,
-				static_cast<float>(opened->glyph->bitmap_left),
-				static_cast<float>(-opened->glyph->bitmap_top),
+				static_cast<float>(face->glyph->bitmap_left),
+				static_cast<float>(-face->glyph->bitmap_top),
 				true
 			};
 			page->NextX = static_cast<uint16_t>(page->NextX + width + 1);
 			page->RowHeight = std::max(page->RowHeight, height);
 			page->LastUse = use;
+			page->Revision = ++Revisions;
 			page->Keys.push_back(key);
 			Entries.emplace(key, Entry{glyph, pageIndex});
 			resolved.push_back(glyph);
-			FT_Done_Face(opened);
 		}
 		return resolved;
 	}
@@ -178,9 +226,16 @@ namespace engine::render {
 		return page < Pages.size() ? Pages[page].Pixels : empty;
 	}
 
+	uint64_t ShapedGlyphAtlas::Revision(uint16_t page) const {
+		return page < Pages.size() ? Pages[page].Revision : 0;
+	}
+
 	void ShapedGlyphAtlas::Clear() {
 		Pages.clear();
 		Entries.clear();
+		Blanks.clear();
+		Faces.clear();
+		FacePackage = 0;
 		PackingPage = UINT16_MAX;
 	}
 }

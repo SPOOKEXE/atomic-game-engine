@@ -761,6 +761,438 @@ namespace sourcecheck {
 		return found;
 	}
 
+	namespace {
+
+		// Blanks every preprocessor line, continuations included, so a macro
+		// body is never read as a declaration. Offsets and newlines stay.
+		std::string BlankDirectives(std::string_view stripped) {
+			std::string out(stripped);
+			size_t line = 0;
+			while (line < out.size()) {
+				const size_t first = out.find_first_not_of(" \t", line);
+				size_t end = out.find('\n', line);
+				if (first != std::string::npos && first < (end == std::string::npos ? out.size() : end) &&
+					out[first] == '#') {
+					while (end != std::string::npos && end > 0 && out[end - 1] == '\\') {
+						end = out.find('\n', end + 1);
+					}
+					const size_t stop = end == std::string::npos ? out.size() : end;
+					for (size_t index = first; index < stop; index++) {
+						if (out[index] != '\n') {
+							out[index] = ' ';
+						}
+					}
+				}
+				line = end == std::string::npos ? out.size() : end + 1;
+			}
+			return out;
+		}
+
+		// The offset just past the brace that closes the one at `open`.
+		size_t PastBraces(std::string_view text, size_t open) {
+			int depth = 0;
+			for (size_t index = open; index < text.size(); index++) {
+				if (text[index] == '{') {
+					depth++;
+				} else if (text[index] == '}' && --depth == 0) {
+					return index + 1;
+				}
+			}
+			return text.size();
+		}
+
+		// The first `=` that is an initialiser rather than part of `==`, `<=`,
+		// `>=`, `!=` or `operator=`.
+		size_t Assignment(std::string_view text) {
+			for (size_t index = 0; index < text.size(); index++) {
+				if (text[index] != '=') {
+					continue;
+				}
+				const char before = index > 0 ? text[index - 1] : ' ';
+				const char after = index + 1 < text.size() ? text[index + 1] : ' ';
+				if (after == '=' || before == '=' || before == '<' || before == '>' || before == '!') {
+					index++;
+					continue;
+				}
+				if (index >= 8 && text.substr(index - 8, 8) == "operator") {
+					continue;
+				}
+				return index;
+			}
+			return std::string_view::npos;
+		}
+
+		// The identifier ending just before `end`, skipping spaces.
+		std::string_view WordBefore(std::string_view text, size_t end) {
+			while (end > 0 && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) {
+				end--;
+			}
+			size_t start = end;
+			while (start > 0 && IsSourceIdentifierChar(text[start - 1])) {
+				start--;
+			}
+			return text.substr(start, end - start);
+		}
+
+		bool StartsWithWord(std::string_view text, std::string_view word) {
+			return WordAt(text, 0, word);
+		}
+
+		// Whether a `{` after this head opens an initialiser rather than a body:
+		// `= {...}`, `= T{1}`, or `Type name{...}`.
+		bool IsInitialiser(std::string_view head) {
+			// An `=` inside a parameter list is a default argument, not this.
+			const size_t equals = Assignment(head);
+			if (equals != std::string_view::npos && equals < head.find('(')) {
+				return true;
+			}
+			if (StartsWithWord(head, "struct") || StartsWithWord(head, "class") ||
+				StartsWithWord(head, "union") || StartsWithWord(head, "enum") ||
+				StartsWithWord(head, "template") || head.find('(') != std::string_view::npos) {
+				return false;
+			}
+			return !head.empty() && IsSourceIdentifierChar(head.back()) &&
+				   head.find(' ') != std::string_view::npos;
+		}
+
+		// A parameter list's types: names and defaults dropped, spacing removed,
+		// so `const Vec &a, int b = 2` and `const Vec& x, int` agree.
+		std::string ParameterShape(std::string_view list) {
+			std::string shape;
+			int depth = 0;
+			size_t start = 0;
+			for (size_t index = 0; index <= list.size(); index++) {
+				const char c = index < list.size() ? list[index] : ',';
+				if (c == '(' || c == '<' || c == '[' || c == '{') {
+					depth++;
+					continue;
+				}
+				if (c == ')' || c == '>' || c == ']' || c == '}') {
+					depth--;
+					continue;
+				}
+				if (c != ',' || depth > 0) {
+					continue;
+				}
+				std::string_view parameter = list.substr(start, index - start);
+				start = index + 1;
+				const size_t equals = Assignment(parameter);
+				if (equals != std::string_view::npos) {
+					parameter = parameter.substr(0, equals);
+				}
+				std::string text = Collapse(parameter);
+				// A trailing name follows a space, `&` or `*` and leaves a type.
+				size_t name = text.size();
+				while (name > 0 && IsSourceIdentifierChar(text[name - 1])) {
+					name--;
+				}
+				if (name > 0 && name < text.size() &&
+					(text[name - 1] == ' ' || text[name - 1] == '&' || text[name - 1] == '*')) {
+					text.erase(name);
+				}
+				std::erase(text, ' ');
+				if (!shape.empty()) {
+					shape += ',';
+				}
+				shape += text;
+			}
+			return shape;
+		}
+
+		// Reads one namespace-scope declaration and records it when it is
+		// internal. `body` says whether a `{...}` followed rather than a `;`.
+		void Declare(
+			std::string_view source,
+			size_t offset,
+			std::string_view raw,
+			bool body,
+			bool anonymous,
+			const std::string &chain,
+			std::vector<Internal> &out
+		) {
+			const std::string head = Collapse(raw);
+			if (head.empty()) {
+				return;
+			}
+			const size_t equals = Assignment(head);
+			const size_t paren = head.find('(');
+			const std::string_view before =
+				std::string_view(head).substr(0, std::min({equals, paren, head.size()}));
+			bool isStatic = false;
+			for (size_t index = 0; index < before.size(); index++) {
+				if (WordAt(before, index, "static")) {
+					isStatic = true;
+					break;
+				}
+			}
+			if (!anonymous && !isStatic) {
+				return;
+			}
+			for (const std::string_view skip :
+				 {"namespace",
+				  "friend",
+				  "typedef",
+				  "extern",
+				  "static_assert",
+				  "template class",
+				  "template struct"}) {
+				if (head.starts_with(skip) &&
+					(head.size() == skip.size() || !IsSourceIdentifierChar(head[skip.size()]))) {
+					return;
+				}
+			}
+			if (head.starts_with("using namespace")) {
+				return;
+			}
+
+			Internal found;
+			found.Namespace = chain;
+			const size_t lead = raw.find_first_not_of(" \t\r\n");
+			found.Line = LineOf(source, offset + (lead == std::string_view::npos ? 0 : lead));
+
+			std::string_view rest = head;
+			if (StartsWithWord(rest, "template")) {
+				int depth = 0;
+				size_t index = rest.find('<');
+				for (; index != std::string_view::npos && index < rest.size(); index++) {
+					if (rest[index] == '<') {
+						depth++;
+					} else if (rest[index] == '>' && --depth == 0) {
+						break;
+					}
+				}
+				rest = index == std::string_view::npos || index >= rest.size()
+						   ? std::string_view()
+						   : rest.substr(SkipSpace(rest, index + 1));
+			}
+			const bool isTemplate = rest.size() != head.size();
+
+			if (StartsWithWord(rest, "using")) {
+				size_t cursor = SkipSpace(rest, 5);
+				found.Name = ReadName(rest, cursor);
+				const size_t alias = Assignment(rest);
+				if (found.Name.empty() || alias == std::string_view::npos) {
+					return;
+				}
+				found.What = Internal::Kind::Alias;
+				found.Shape = Collapse(rest.substr(alias + 1));
+				std::erase(found.Shape, ' ');
+				out.push_back(found);
+				return;
+			}
+
+			if (StartsWithWord(rest, "struct") || StartsWithWord(rest, "class") ||
+				StartsWithWord(rest, "union") || StartsWithWord(rest, "enum")) {
+				if (!body || paren != std::string::npos) {
+					return;
+				}
+				const size_t keyword = rest.find(' ');
+				if (keyword == std::string_view::npos) {
+					return;
+				}
+				size_t cursor = SkipSpace(rest, keyword);
+				// `enum class` and `enum struct`.
+				if (WordAt(rest, cursor, "class")) {
+					cursor = SkipSpace(rest, cursor + 5);
+				} else if (WordAt(rest, cursor, "struct")) {
+					cursor = SkipSpace(rest, cursor + 6);
+				}
+				if (rest.substr(cursor).starts_with("[[")) {
+					const size_t close = rest.find("]]", cursor);
+					if (close == std::string_view::npos) {
+						return;
+					}
+					cursor = SkipSpace(rest, close + 2);
+				}
+				found.Name = ReadName(rest, cursor);
+				if (found.Name.empty()) {
+					return;
+				}
+				found.What = Internal::Kind::Type;
+				out.push_back(found);
+				return;
+			}
+
+			if (paren != std::string::npos && (equals == std::string::npos || paren < equals)) {
+				if (!body) {
+					return;
+				}
+				const std::string_view name = WordBefore(head, paren);
+				// `Owner::Method(` defines a member, which is not internal.
+				const size_t nameStart = static_cast<size_t>(name.data() - head.data());
+				if (name.empty() || IsControlWord(name) || IsDeclarationKeyword(name) ||
+					(nameStart > 0 && head[nameStart - 1] == ':')) {
+					return;
+				}
+				if (before.find("operator") != std::string_view::npos) {
+					return;
+				}
+				int depth = 0;
+				size_t close = paren;
+				for (; close < head.size(); close++) {
+					if (head[close] == '(') {
+						depth++;
+					} else if (head[close] == ')' && --depth == 0) {
+						break;
+					}
+				}
+				found.Name = std::string(name);
+				found.What = Internal::Kind::Function;
+				found.Shape = (isTemplate ? "template " : "") +
+							  ParameterShape(std::string_view(head).substr(paren + 1, close - paren - 1));
+				out.push_back(found);
+				return;
+			}
+
+			// A variable: the last identifier before its initialiser, with an
+			// array extent or brace initialiser cut off first.
+			std::string_view declarator = std::string_view(head).substr(0, std::min(equals, head.size()));
+			const size_t brace = declarator.find('{');
+			if (brace != std::string_view::npos) {
+				declarator = declarator.substr(0, brace);
+			}
+			const size_t extent = declarator.find('[');
+			if (extent != std::string_view::npos) {
+				declarator = declarator.substr(0, extent);
+			}
+			const std::string_view name = WordBefore(declarator, declarator.size());
+			if (name.empty() || IsDeclarationKeyword(name) ||
+				Collapse(declarator).find(' ') == std::string::npos) {
+				return;
+			}
+			found.Name = std::string(name);
+			found.What = Internal::Kind::Variable;
+			out.push_back(found);
+		}
+	}
+
+	std::vector<Internal> Internals(std::string_view stripped) {
+		const std::string text = BlankDirectives(stripped);
+		std::vector<Internal> found;
+
+		// Only namespaces are pushed. Every other brace is stepped over whole.
+		struct Scope {
+			bool Anonymous = false;
+			std::string Name;
+		};
+		std::vector<Scope> stack;
+		const auto chain = [&stack]() {
+			std::string joined;
+			for (const Scope &scope : stack) {
+				if (scope.Name.empty()) {
+					continue;
+				}
+				joined += (joined.empty() ? "" : "::") + scope.Name;
+			}
+			return joined;
+		};
+		const auto anonymous = [&stack]() {
+			return std::any_of(stack.begin(), stack.end(), [](const Scope &scope) {
+				return scope.Anonymous;
+			});
+		};
+
+		size_t start = 0;
+		size_t index = 0;
+		while (index < text.size()) {
+			const char c = text[index];
+			if (c == '{') {
+				const std::string_view raw = std::string_view(text).substr(start, index - start);
+				const std::string head = Collapse(raw);
+				if (head == "namespace" || head.starts_with("namespace ") ||
+					head.starts_with("inline namespace")) {
+					const size_t word = head.rfind("namespace") + 9;
+					size_t cursor = SkipSpace(head, word);
+					const std::string name = ReadName(head, cursor);
+					stack.push_back({name.empty(), name});
+					start = index + 1;
+					index++;
+					continue;
+				}
+				if (head.starts_with("extern \"")) {
+					// `extern "C" {` scopes linkage, not names.
+					stack.push_back({false, ""});
+					start = index + 1;
+					index++;
+					continue;
+				}
+				const size_t past = PastBraces(text, index);
+				if (IsInitialiser(head)) {
+					index = past;
+					continue;
+				}
+				Declare(text, start, raw, true, anonymous(), chain(), found);
+				index = past;
+				start = past;
+				continue;
+			}
+			if (c == '}') {
+				if (!stack.empty()) {
+					stack.pop_back();
+				}
+				start = index + 1;
+			} else if (c == ';') {
+				Declare(
+					text,
+					start,
+					std::string_view(text).substr(start, index - start),
+					false,
+					anonymous(),
+					chain(),
+					found
+				);
+				start = index + 1;
+			}
+			index++;
+		}
+		return found;
+	}
+
+	std::vector<std::string> NoUnitySources(std::string_view cmake) {
+		std::vector<std::string> sources;
+		size_t at = 0;
+		while ((at = cmake.find("NO_UNITY", at)) != std::string_view::npos) {
+			const bool word = (at == 0 || !IsSourceIdentifierChar(cmake[at - 1])) &&
+							  (at + 8 >= cmake.size() || !IsSourceIdentifierChar(cmake[at + 8]));
+			size_t cursor = at + 8;
+			at = cursor;
+			if (!word) {
+				continue;
+			}
+			// Tokens until `)` or the next all-capitals keyword. A `#` comment
+			// runs to the end of its line.
+			while (cursor < cmake.size()) {
+				const char c = cmake[cursor];
+				if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+					cursor++;
+					continue;
+				}
+				if (c == '#') {
+					cursor = cmake.find('\n', cursor);
+					cursor = cursor == std::string_view::npos ? cmake.size() : cursor;
+					continue;
+				}
+				if (c == ')') {
+					break;
+				}
+				size_t end = cursor;
+				while (end < cmake.size() && std::isspace(static_cast<unsigned char>(cmake[end])) == 0 &&
+					   cmake[end] != ')') {
+					end++;
+				}
+				const std::string_view token = cmake.substr(cursor, end - cursor);
+				if (std::all_of(token.begin(), token.end(), [](char t) {
+						return (std::isupper(static_cast<unsigned char>(t)) != 0) || t == '_';
+					})) {
+					break;
+				}
+				sources.emplace_back(token);
+				cursor = end;
+			}
+		}
+		return sources;
+	}
+
 	File Parse(std::string_view path, std::string_view text) {
 		File file;
 		file.Path = std::string(path);
@@ -771,6 +1203,7 @@ namespace sourcecheck {
 		file.Includes = Includes(file.Raw);
 		file.Waivers = Waivers(file.Raw);
 		file.Crossings = Crossings(file.Raw);
+		file.Internals = Internals(file.Stripped);
 		return file;
 	}
 
@@ -852,6 +1285,45 @@ namespace sourcecheck {
 						file.Path.starts_with("tests/") || file.Path.starts_with("benchmarks/");
 
 			tree.Files.push_back(std::move(file));
+		}
+
+		const auto readText = [](const fs::path &path) {
+			std::ifstream stream(path, std::ios::binary);
+			std::ostringstream buffer;
+			buffer << stream.rdbuf();
+			return buffer.str();
+		};
+
+		// `set(MONO_UNITY_BATCH "8" ...)`.
+		const std::string top = readText(root / "CMakeLists.txt");
+		const size_t batch = top.find("set(MONO_UNITY_BATCH");
+		if (batch != std::string::npos) {
+			const size_t digits = top.find_first_of("0123456789", batch);
+			if (digits != std::string::npos) {
+				tree.UnityBatch =
+					std::stoul(top.substr(digits, top.find_first_not_of("0123456789", digits) - digits));
+			}
+		}
+
+		// Every module directory holding a `src/` source, read once.
+		std::vector<std::string> modules;
+		for (const File &file : tree.Files) {
+			const size_t src = file.Path.find("/src/");
+			if (!file.Test && src != std::string::npos && file.Path.ends_with(".cpp")) {
+				modules.push_back(file.Path.substr(0, src));
+			}
+		}
+		std::sort(modules.begin(), modules.end());
+		modules.erase(std::unique(modules.begin(), modules.end()), modules.end());
+		for (const std::string &module : modules) {
+			const std::string cmake = readText(root / module / "CMakeLists.txt");
+			if (cmake.find("mono_add_library(") == std::string::npos) {
+				continue;
+			}
+			tree.UnityTargets.push_back(module);
+			for (const std::string &source : NoUnitySources(cmake)) {
+				tree.NoUnity.push_back(module + "/" + source);
+			}
 		}
 
 		return tree;

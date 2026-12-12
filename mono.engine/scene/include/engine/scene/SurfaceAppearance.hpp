@@ -142,8 +142,17 @@ namespace engine::scene {
 		// Texture filtering override for this surface.
 		SurfaceResampleMode Resample = SurfaceResampleMode::Default;
 
+		// The grade this surface's final colour goes through.
+		//
+		// **Derived, exactly as `Shader` is.** `ResolveMaterials` writes it from
+		// the `Material` child's `ContentEffect`, so thermal is chosen once per
+		// material and every part wearing it draws thermal.
+		//
+		// @since v0.26
+		SurfaceEffect Effect = SurfaceEffect::None;
+
 		// Explicit padding, for the reason every other `Reserved` gives.
-		uint8_t Reserved[2] = {};
+		uint8_t Reserved[1] = {};
 	};
 
 }

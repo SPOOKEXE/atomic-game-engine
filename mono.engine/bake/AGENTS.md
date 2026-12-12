@@ -1,7 +1,8 @@
 # bake - module invariants
 
 L9 `shared`. The importers and the node pipeline own format-specific readers
-for `.glb`, `.pmx`, `.obj`, `.bmp`, `.svg`, `.rbxm` and `.rbxmx`. PNG and JPEG
+for `.glb`, `.pmx`, `.obj`, `.bmp`, `.svg`, `.rbxm`, `.rbxmx`, Roblox `.mesh`
+files and a Roblox union's CSGMDL mesh. PNG and JPEG
 decoding belongs to the shared `imagecodec` module; bake wraps its decoder for
 content import. `assets` is what a baked mesh or texture *is*; this is how
 somebody else's file becomes one.
@@ -58,6 +59,17 @@ allocated. Named cases that must not be relaxed:
   parent table's depth, checked against `MAXIMUM_ROBLOX_DEPTH` - which is also
   the cycle check, because a chain that has not reached a root within it is
   either too deep or a loop and both refuse the file.
+- **CSGMDL** (a union's `MeshData`, `RobloxUnion.hpp`): every count, versions
+  2 and 4's vertex and index counts and version 5's per-attribute `uint16`
+  counts, is checked against the bytes left before anything is reserved, every
+  version 5 array must match the position count, and every index is checked
+  against the vertex count after decoding. Version 5's delta-coded indices must
+  consume exactly their stated byte length.
+- **Roblox `.mesh`** (`RobloxMesh.hpp`): version 1's face count is checked
+  against the text left before anything is reserved; versions 2 to 5 check
+  their vertex, skin, face and level-of-detail counts against the bytes left,
+  skip a header by the size it states only when that covers its own fields,
+  and check every index against the vertex count.
 - **`.rbxmx`**: the same tree in XML, and the bounds are different because the
   container is. **It states no length anywhere**, so there is no count to lie
   with - an XML file cannot claim an instance it did not spend bytes on, which
@@ -321,14 +333,11 @@ pipeline puts the node immediately before the write.
   rather than its own transform, because its vertices are already in skin
   space. Combining distinct skins into one mesh is refused until the asset
   format can name more than one palette.
-- **No materials.** `AssetKind::Material` names a kind nothing writes.
-  `Submesh::Material` is what the source file called a run and `Submesh::Texture`
-  is an asset that exists; when a material format arrives, the second becomes
-  what that material references.
-- **No model writer, and no `.rbxl` or `.rbxlx`.** Both readers read; nothing
-  here produces either format. A place file is the same container with more
-  services in it and would read today, but nothing asks for one - Rojo's table
-  maps a *model*.
+- **No material asset from a model.** `assets/Material.hpp` is the format, and
+  no importer here writes one. `Submesh::Material` is what the source file
+  called a run and `Submesh::Texture` is the texture asset it draws with.
+- **No Roblox writer.** `.rbxm`, `.rbxmx`, `.rbxl` and `.rbxlx` are read
+  (`RobloxModel.hpp`); nothing here produces any of them.
 - **No animation, no morph targets, no rigid bodies.** PMX carries all three and
   this reads none of them. The index widths are parsed anyway so that the day
   there is a consumer, the cursor already knows how to step over them.

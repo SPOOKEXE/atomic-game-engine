@@ -66,6 +66,10 @@
 #include <string>
 #include <vector>
 
+namespace engine::render {
+	class Renderer;
+}
+
 namespace studio {
 	// A supported way to open a staged source document.
 	enum class ExternalEditorKind : uint8_t {
@@ -75,19 +79,40 @@ namespace studio {
 		VisualStudioCode,
 		// The platform Notepad executable.
 		Notepad,
-		// A user-selected executable receiving the document path.
+		// A user-selected executable and argument template.
 		Custom,
+		// Zed's command-line launcher, opened at the caret's line.
+		Zed,
+		// Sublime Text's `subl` launcher, opened at the caret's line.
+		SublimeText,
 	};
 
 	// How many external editor choices the settings page presents.
-	inline constexpr size_t EXTERNAL_EDITOR_KIND_COUNT = 4;
+	inline constexpr size_t EXTERNAL_EDITOR_KIND_COUNT = 6;
 
-	// The selected editor and an optional executable override.
+	// The selected editor, how it is launched, and how its edits come back.
+	//
+	// Every source tab opened externally is staged as a file under
+	// `StagingFolder`. Studio watches that file and writes its own edits back
+	// into it, so both editors stay on the same text until one of them
+	// changes it differently, which is a conflict the tab asks about.
 	struct ExternalEditorSettings {
-		// Which launch convention to use.
-		ExternalEditorKind Kind = ExternalEditorKind::System;
+		// Which launch convention to use. VS Code by default, opened on the
+		// staging folder so every synced script is in its explorer.
+		ExternalEditorKind Kind = ExternalEditorKind::VisualStudioCode;
 		// An executable path or command. Empty uses the selected preset's default.
 		std::string Executable;
+		// The Custom editor's arguments. `{file}`, `{line}` and `{column}` are
+		// replaced, and double quotes keep a word with spaces together.
+		std::string Arguments = "{file}";
+		// Where staged documents live. Empty uses `workspace` beside the config
+		// folder, `~/Documents/atomic-game-engine/workspace`.
+		std::string StagingFolder;
+		// Whether opening a script tab also opens it in the external editor.
+		bool OpenOnOpen = false;
+		// Whether a change made in the external editor is saved into the world
+		// at once, rather than left as an unsaved edit in the tab.
+		bool SaveOnChange = false;
 	};
 
 	// The folder every document below lives in.
@@ -295,6 +320,12 @@ namespace studio {
 		// property or a running world's simulation state.
 		bool ShowParticleEmitters = true;
 
+		// Whether the Explorer lists the services it hides by default.
+		bool ShowHiddenServices = false;
+
+		// Whether the Components panel draws components documented as hidden.
+		bool ShowHiddenComponents = false;
+
 		// The rest of the View menu's viewport toggles, kept with the grid
 		// because they sit in the same menu and the same toolbar row.
 		//@{
@@ -459,15 +490,16 @@ namespace studio {
 		float RendererUnfocusedHz = 10.0f;
 		// Decoupled Display, its frame rate (0 follows the monitor) and the
 		// simulation tick rate a run uses when `--tick-rate` is not given.
-		bool DecoupledDisplay = true;
+		bool DecoupledDisplay = false;
 		float DisplayRateHz = 60.0f;
 		bool LatestFrame = false;
 		double TickRate = 60.0;
 		//@}
 
-		// Bypasses every adaptive frame-rate ceiling by default without discarding
-		// the four configured rates. Turning it off restores those rates.
-		bool Uncapped = true;
+		// Bypasses every adaptive frame-rate ceiling without discarding the four
+		// configured rates. Off by default, so an idle editor sleeps at the idle
+		// rate instead of drawing the same picture as fast as the GPU allows.
+		bool Uncapped = false;
 
 		// Empty-world lifecycle settings shown in General Settings.
 		//@{
@@ -533,13 +565,22 @@ namespace studio {
 		bool Save() const;
 	};
 
-	// The minimum-coarse-level distances exactly as a render view and its Studio
+	// The minimum-coarse-level distances exactly as the renderer and Studio's
 	// overlays consume them.
 	// Keeping this conversion shared makes a live preference edit reach rendering,
 	// debug rings, and active-LOD labels through the same ordered values.
 	//
 	// @param preferences The current Studio preferences.
-	// @return The LOD 1, 2, and 3 minimum-coarse-level distances in render-view order.
+	// @return The LOD 1, 2, and 3 minimum-coarse-level distances in render order.
 	// @since v0.25
 	std::array<float, 3> LodMinimumDistances(const Preferences &preferences);
+
+	// Pushes the mesh LOD preferences into the renderer, which every view it
+	// draws then uses. Called when the preferences load and whenever the
+	// Settings page edits them, never per frame.
+	//
+	// @param preferences The current Studio preferences.
+	// @param renderer    The renderer drawing Studio's viewports.
+	// @since v0.26
+	void ApplyLodPreferences(const Preferences &preferences, engine::render::Renderer &renderer);
 }

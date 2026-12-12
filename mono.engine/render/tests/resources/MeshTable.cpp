@@ -1,11 +1,8 @@
 // Device-free checks for the mesh table's host side.
 //
-// **The half of the table that does not need a GPU is the half that had the
-// bug.** `Add` accumulates on the host and hands out ranges into the shared
-// buffers; `Flush` sends what is new. Whether the ranges are right and whether
-// a flush is a delta are both decidable with no device at all, and neither was
-// covered - which is how `Renderer::AddMesh` came to flush on every arrival
-// while the header two files away said a burst costs one upload.
+// `Add` accumulates on the host and hands out ranges into the shared buffers;
+// `Flush` sends what is new. Whether the ranges are right and whether a flush
+// is a delta are both decidable with no device at all.
 //
 // What genuinely needs a device - that the bytes land where the ranges say - is
 // checked by running the client, as `AGENTS.md` requires for `Renderer.hpp`.
@@ -65,27 +62,69 @@ namespace {
 	}
 }
 
-TEST_CASE("adding a mesh registers it without touching the device", "[render][meshtable]") {
+TEST_CASE("adding meshes registers them on the host, one after another", "[render][meshtable]") {
 	// **The property the whole batching argument rests on.** `Add` is host-only,
-	// so a table with no device still answers `Has` and `Resolve` - and a caller
-	// that admits a hundred meshes has done no device work until it flushes.
+	// so a table with no device still answers `Has` and `Resolve`, and a burst of
+	// arrivals is one pending delta rather than one flush per mesh. That pins
+	// `Renderer::AddMesh` flushing per arrival, which re-sent the whole table
+	// per mesh because a copy pass cannot write part of a cycled buffer.
 	MeshTable table;
 	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
+	const MeshData plane = MakeBuiltin(BuiltinMesh::Plane);
+	const MeshData sphere = MakeBuiltin(BuiltinMesh::Sphere);
+
+	// An empty name or an index past the vertices is refused and leaves nothing pending.
+	CHECK_FALSE(table.Add(Name(), cube));
+	MeshData broken = cube;
+	broken.Indices.push_back(static_cast<uint32_t>(broken.Vertices.size() + 100));
+	CHECK_FALSE(table.Add(Name("test.Broken"), broken));
+	CHECK(table.Count() == 0);
+	CHECK(table.PendingVertexCount() == 0);
 
 	REQUIRE(table.Add(Name("test.Cube"), cube));
-
+	REQUIRE(table.Add(Name("test.Plane"), plane));
+	REQUIRE(table.Add(Name("test.Sphere"), sphere));
 	CHECK(table.Has(Name("test.Cube")));
-	CHECK(table.Count() == 1);
+	CHECK(table.Count() == 3);
 	CHECK(table.UploadCount() == 0);
-	CHECK(table.PendingVertexCount() == cube.Vertices.size());
-	CHECK(table.PendingIndexCount() == cube.Indices.size());
-	const MeshEntry &entry = table.Resolve(Name("test.Cube"));
-	REQUIRE(entry.Clusters.size() == 1);
-	CHECK(entry.Clusters[0].Range.IndexCount == cube.Indices.size());
-	CHECK(entry.Clusters[0].SurfaceArea > 0.0f);
-	CHECK(entry.Clusters[0].Material == std::numeric_limits<uint32_t>::max());
-}
+	CHECK(
+		table.PendingVertexCount() == cube.Vertices.size() + plane.Vertices.size() + sphere.Vertices.size()
+	);
+	CHECK(table.PendingIndexCount() == cube.Indices.size() + plane.Indices.size() + sphere.Indices.size());
 
+	// `VertexOffset` is added to every index before it names a vertex, so the
+	// second mesh's indices are the file's own and the offset moves them into
+	// the shared buffer.
+	const MeshEntry &first = table.Resolve(Name("test.Cube"));
+	const MeshEntry &second = table.Resolve(Name("test.Plane"));
+	CHECK(first.Whole.VertexOffset == 0);
+	CHECK(first.Whole.FirstIndex == 0);
+	CHECK(first.Whole.IndexCount == cube.Indices.size());
+	CHECK(second.Whole.VertexOffset == static_cast<int32_t>(cube.Vertices.size()));
+	CHECK(second.Whole.FirstIndex == static_cast<uint32_t>(cube.Indices.size()));
+	CHECK(second.Whole.IndexCount == plane.Indices.size());
+	REQUIRE(first.Clusters.size() == 1);
+	CHECK(first.Clusters[0].Range.IndexCount == cube.Indices.size());
+	CHECK(first.Clusters[0].SurfaceArea > 0.0f);
+	CHECK(first.Clusters[0].Material == std::numeric_limits<uint32_t>::max());
+
+	// `Resolve` is on the draw loop's hot path and never returns null, so an
+	// unregistered name comes back as the default entry.
+	CHECK_FALSE(table.Has(Name("test.Missing")));
+	CHECK(table.Resolve(Name("test.Missing")).Whole.IndexCount == 0);
+	CHECK_FALSE(table.Has(Name()));
+	CHECK(table.Resolve(Name()).Whole.IndexCount == 0);
+
+	// **What turns `MeshPart.Size` into a size rather than a multiplier.** The
+	// renderer scales by `HalfExtent / Extent`, so a model authored off-centre
+	// brings its own centre with it.
+	const MeshData shifted = Offset(cube, 10.0f);
+	REQUIRE(table.Add(Name("test.Shifted"), shifted));
+	const MeshEntry &entry = table.Resolve(Name("test.Shifted"));
+	CHECK(entry.Centre.X == Approx((shifted.Minimum.X + shifted.Maximum.X) * 0.5f));
+	CHECK(entry.Extent.X == Approx((shifted.Maximum.X - shifted.Minimum.X) * 0.5f));
+	CHECK(entry.Extent.Y == Approx((shifted.Maximum.Y - shifted.Minimum.Y) * 0.5f));
+}
 TEST_CASE(
 	"packed mesh bytes stay compact through host residency and upload planning", "[render][meshtable]"
 ) {
@@ -195,75 +234,10 @@ TEST_CASE("resident mesh copies keep geometry, material runs and content owners"
 	CHECK(table.Copy(Name("export.packed"), copied, 3, 3, firstOwner) == MeshCopyStatus::Packed);
 }
 
-TEST_CASE("a burst of arrivals is one pending delta, not one per mesh", "[render][meshtable]") {
-	// **The regression this suite exists for.** `Renderer::AddMesh` used to call
-	// `Flush` itself, and because a copy pass cannot write part of a cycled
-	// buffer that meant re-sending the whole table per mesh: N arrivals moved
-	// O(N^2) bytes. Nothing asserted the documented behaviour, so the header and
-	// the code disagreed for three releases.
-	MeshTable table;
-	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
-	const MeshData plane = MakeBuiltin(BuiltinMesh::Plane);
-	const MeshData sphere = MakeBuiltin(BuiltinMesh::Sphere);
-
-	REQUIRE(table.Add(Name("test.Cube"), cube));
-	REQUIRE(table.Add(Name("test.Plane"), plane));
-	REQUIRE(table.Add(Name("test.Sphere"), sphere));
-
-	CHECK(table.Count() == 3);
-	CHECK(table.UploadCount() == 0);
-	CHECK(
-		table.PendingVertexCount() == cube.Vertices.size() + plane.Vertices.size() + sphere.Vertices.size()
-	);
-	CHECK(table.PendingIndexCount() == cube.Indices.size() + plane.Indices.size() + sphere.Indices.size());
-}
-
-TEST_CASE("each mesh is placed after the one before it", "[render][meshtable]") {
-	// The arithmetic a draw call depends on. `VertexOffset` is added to every
-	// index before it names a vertex, so the second mesh's indices are the
-	// file's own and the offset is what moves them into the shared buffer.
-	MeshTable table;
-	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
-	const MeshData plane = MakeBuiltin(BuiltinMesh::Plane);
-
-	REQUIRE(table.Add(Name("test.Cube"), cube));
-	REQUIRE(table.Add(Name("test.Plane"), plane));
-
-	const MeshEntry &first = table.Resolve(Name("test.Cube"));
-	const MeshEntry &second = table.Resolve(Name("test.Plane"));
-
-	CHECK(first.Whole.VertexOffset == 0);
-	CHECK(first.Whole.FirstIndex == 0);
-	CHECK(first.Whole.IndexCount == cube.Indices.size());
-
-	CHECK(second.Whole.VertexOffset == static_cast<int32_t>(cube.Vertices.size()));
-	CHECK(second.Whole.FirstIndex == static_cast<uint32_t>(cube.Indices.size()));
-	CHECK(second.Whole.IndexCount == plane.Indices.size());
-}
-
-TEST_CASE("replacing a mesh appends rather than rewriting", "[render][meshtable]") {
-	// **Why the delta is safe.** A replacement never touches a byte the device
-	// already has, so everything below the upload mark stays byte-identical -
-	// which is also what keeps a range a frame in flight is drawing from valid.
-	// The table grows and the entry repoints; nothing is edited in place.
-	MeshTable table;
-	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
-
-	REQUIRE(table.Add(Name("test.Cube"), cube));
-	const int32_t before = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
-
-	REQUIRE(table.Add(Name("test.Cube"), cube));
-
-	CHECK(table.Count() == 1);
-	CHECK(table.Resolve(Name("test.Cube")).Whole.VertexOffset != before);
-	CHECK(table.PendingVertexCount() == cube.Vertices.size() * 2);
-}
-
 TEST_CASE("a replaced run is handed back once no frame can still read it", "[render][meshtable]") {
-	// **The whole of why the table stopped growing.** `Add` used to append every
-	// replacement and reclaim nothing, so an `EditableMesh` a script rewrote each
-	// frame walked towards `MAXIMUM_VERTICES` and was eventually refused - a mesh
-	// that silently stopped following its own instance.
+	// A table that appended every replacement and reclaimed nothing would walk
+	// an `EditableMesh` a script rewrites each frame towards `MAXIMUM_VERTICES`
+	// until it was refused and silently stopped following its own instance.
 	MeshTable table;
 	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
 
@@ -271,10 +245,14 @@ TEST_CASE("a replaced run is handed back once no frame can still read it", "[ren
 	const int32_t first = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 
 	// The second write appends: the run it just replaced was freed this instant
-	// and a frame in flight may still be drawing from it.
+	// and a frame in flight may still be drawing from it. It never touches a
+	// byte the device already has, so everything below the upload mark stays
+	// byte-identical and the entry repoints.
 	REQUIRE(table.Add(Name("test.Cube"), cube));
 	const int32_t second = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 	CHECK(second != first);
+	CHECK(table.Count() == 1);
+	CHECK(table.PendingVertexCount() == cube.Vertices.size() * 2);
 	CHECK(table.FreeVertexCount() == cube.Vertices.size());
 
 	// Three flushes is `MeshTable::DEFERRED_FRAMES`, which is the most frames
@@ -363,12 +341,9 @@ TEST_CASE("runs freed beside each other become one run", "[render][meshtable]") 
 }
 
 TEST_CASE("a mesh rewritten forever stops growing the table", "[render][meshtable]") {
-	// **The property the whole change exists for, stated as a bound.** An
-	// `EditableMesh` a script rewrites every frame used to add a copy of itself
-	// to the table every frame - eight million vertices is about four thousand
-	// rewrites of a modest chunk, so a sculpting tool or a voxel terrain reached
-	// "mesh table: full, refusing" inside a minute and then silently stopped
-	// following its own instance.
+	// Eight million vertices is about four thousand rewrites of a modest chunk,
+	// so without reclamation a sculpting tool or a voxel terrain would reach
+	// "mesh table: full, refusing" inside a minute.
 	//
 	// The bound is `DEFERRED_FRAMES + 1` copies: one live, and the runs freed on
 	// each of the frames that may still be reading them.
@@ -391,49 +366,6 @@ TEST_CASE("a mesh rewritten forever stops growing the table", "[render][meshtabl
 	CHECK(static_cast<size_t>(entry.Whole.VertexOffset) + entry.VertexCount <= table.HostVertexCount());
 }
 
-TEST_CASE("an unknown name resolves to the fallback rather than nothing", "[render][meshtable]") {
-	// `Resolve` is on the draw loop's hot path and never returns null, so an
-	// unregistered mesh has to come back as something drawable. Without a device
-	// the fallback is the default entry, which is what a caller gets before
-	// `Initialise` has registered the built-ins.
-	MeshTable table;
-	REQUIRE(table.Add(Name("test.Cube"), MakeBuiltin(BuiltinMesh::Cube)));
-
-	CHECK_FALSE(table.Has(Name("test.Missing")));
-	CHECK(table.Resolve(Name("test.Missing")).Whole.IndexCount == 0);
-	CHECK_FALSE(table.Has(Name()));
-	CHECK(table.Resolve(Name()).Whole.IndexCount == 0);
-}
-
-TEST_CASE("an invalid mesh or name is refused", "[render][meshtable]") {
-	MeshTable table;
-
-	CHECK_FALSE(table.Add(Name(), MakeBuiltin(BuiltinMesh::Cube)));
-
-	MeshData broken = MakeBuiltin(BuiltinMesh::Cube);
-	broken.Indices.push_back(static_cast<uint32_t>(broken.Vertices.size() + 100));
-	CHECK_FALSE(table.Add(Name("test.Broken"), broken));
-
-	CHECK(table.Count() == 0);
-	CHECK(table.PendingVertexCount() == 0);
-}
-
-TEST_CASE("the entry carries the mesh's own box", "[render][meshtable]") {
-	// **What turns `MeshPart.Size` into a size rather than a multiplier.** The
-	// renderer scales by `HalfExtent / Extent`, so a model authored off-centre
-	// has to bring its own centre with it or it sits at an offset nobody can see
-	// the cause of.
-	MeshTable table;
-	const MeshData shifted = Offset(MakeBuiltin(BuiltinMesh::Cube), 10.0f);
-
-	REQUIRE(table.Add(Name("test.Shifted"), shifted));
-
-	const MeshEntry &entry = table.Resolve(Name("test.Shifted"));
-	CHECK(entry.Centre.X == Approx((shifted.Minimum.X + shifted.Maximum.X) * 0.5f));
-	CHECK(entry.Extent.X == Approx((shifted.Maximum.X - shifted.Minimum.X) * 0.5f));
-	CHECK(entry.Extent.Y == Approx((shifted.Maximum.Y - shifted.Minimum.Y) * 0.5f));
-}
-
 TEST_CASE("only meshes with shader channels enter the attribute table", "[render][meshtable]") {
 	MeshTable table;
 	REQUIRE(table.Add(Name("plain"), MakeBuiltin(BuiltinMesh::Cube)));
@@ -444,20 +376,45 @@ TEST_CASE("only meshes with shader channels enter the attribute table", "[render
 	const auto words = table.BuildAttributeWords();
 	const MeshEntry &entry = table.Resolve(Name("carrying"));
 	REQUIRE(words[0] == 1);
-	CHECK(words[1] == static_cast<uint32_t>(entry.Whole.VertexOffset));
-	CHECK(words[2] == carrying.Vertices.size());
-	CHECK(words[3] == 0);
-	CHECK(words[4] == 0b10);
+	REQUIRE(words[1] == 6);
+	CHECK(words[2] == static_cast<uint32_t>(entry.Whole.VertexOffset));
+	CHECK(words[3] == carrying.Vertices.size());
+	CHECK(words[4] == 0);
+	CHECK(words[5] == 0b10);
 	// Vertex 0, channel 1: the four values after channel 0's zeros.
-	CHECK(std::bit_cast<float>(words[5 + 4]) == 1.0f);
-	CHECK(std::bit_cast<float>(words[5 + 7]) == 4.0f);
-	CHECK(words.size() == 5 + carrying.Vertices.size() * 16);
+	CHECK(std::bit_cast<float>(words[6 + 4]) == 1.0f);
+	CHECK(std::bit_cast<float>(words[6 + 7]) == 4.0f);
+	CHECK(words.size() == 6 + carrying.Vertices.size() * 16);
+	CHECK(table.PendingAttributeRecordCount() == carrying.Vertices.size());
 
 	MeshData bad = carrying;
 	bad.Attributes[1].pop_back();
 	CHECK_FALSE(table.Add(Name("bad"), bad));
 	REQUIRE(table.Drop(Name("carrying"), {}));
-	CHECK(table.BuildAttributeWords() == std::vector<uint32_t>{0});
+	CHECK(table.BuildAttributeWords()[0] == 0);
+}
+
+TEST_CASE("channel records are reused once no frame can still read them", "[render][meshtable]") {
+	MeshTable table;
+	MeshData carrying = MakeBuiltin(BuiltinMesh::Cube);
+	carrying.Attributes[0].assign(carrying.Vertices.size(), {1, 2, 3, 4});
+	REQUIRE(table.Add(Name("carrying"), carrying));
+	const uint32_t first = table.Resolve(Name("carrying")).AttributeFirst;
+	REQUIRE(table.Add(Name("carrying"), carrying));
+	CHECK(table.Resolve(Name("carrying")).AttributeFirst != first);
+	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; frame++)
+		table.Flush();
+
+	// The reused run is cleared of the old values for a channel it lacks.
+	MeshData other = MakeBuiltin(BuiltinMesh::Cube);
+	other.Attributes[1].assign(other.Vertices.size(), {5, 6, 7, 8});
+	REQUIRE(table.Add(Name("carrying"), other));
+	const MeshEntry &entry = table.Resolve(Name("carrying"));
+	CHECK(entry.AttributeFirst == first);
+	const auto values = table.AttributeValuesOf(entry);
+	REQUIRE(values.size() == other.Vertices.size() * 16);
+	CHECK(values[0] == 0.0f);
+	CHECK(values[4] == 5.0f);
 }
 
 TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds", "[render][meshtable]") {
@@ -488,8 +445,8 @@ TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds
 	CHECK(after.Revision > before.Revision);
 	CHECK(after.Extent.X > before.Extent.X);
 	CHECK(after.Clusters[0].Extent.X > before.Clusters[0].Extent.X);
-	CHECK(after.AttributeValues[2 * 16 + 4] == 5.0f);
-	CHECK(after.AttributeValues[1 * 16 + 4] == 1.0f);
+	CHECK(table.AttributeValuesOf(after)[2 * 16 + 4] == 5.0f);
+	CHECK(table.AttributeValuesOf(after)[1 * 16 + 4] == 1.0f);
 
 	MeshData copied;
 	REQUIRE(table.Copy(name, copied, 1024, 1024) == MeshCopyStatus::Copied);

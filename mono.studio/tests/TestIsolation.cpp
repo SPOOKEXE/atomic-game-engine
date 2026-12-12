@@ -10,6 +10,9 @@
 // - **No current imgui context.** `ImGui::CreateContext` only makes the new
 //   context current when none is, so a fixture that relies on that drew into
 //   whatever context an earlier case left current.
+// - **No bundled plugins.** `BundledPluginRoot` would find the staged
+//   `assets/plugins`, so a case counting what `LoadPlugins` found would depend
+//   on what the last build staged. A case that wants them points the root back.
 
 #include <engine/testing/Suite.hpp>
 
@@ -25,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <studio/Config.hpp>
+#include <studio/Plugins.hpp>
 #include <system_error>
 
 TEST_SUITE_ID("studio.test_isolation")
@@ -58,12 +62,14 @@ namespace {
 			std::filesystem::create_directories(Home, error);
 			::setenv("HOME", Home.c_str(), 1);
 			studio::SetConfigRoot({});
+			studio::SetBundledPluginRoot(Home / "no-bundled-plugins");
 			ImGui::SetCurrentContext(nullptr);
 		}
 
 		void testCaseEnded(const Catch::TestCaseStats &) override {
 			ImGui::SetCurrentContext(nullptr);
 			studio::SetConfigRoot({});
+			studio::SetBundledPluginRoot({});
 			std::error_code error;
 			if (!Home.empty()) std::filesystem::remove_all(Home, error);
 			Home.clear();

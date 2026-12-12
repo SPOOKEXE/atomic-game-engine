@@ -327,12 +327,7 @@ TEST_CASE("the fitted lens covers the whole pane it was fitted to", "[scene][sur
 	CHECK(covers(Vector3{5.0f, 0.0f, -3.0f}));
 }
 
-TEST_CASE("gathering finds the mirrors and leaves the linked portals alone", "[scene][surfacecameras]") {
-	// **A linked portal is not a mirror, and the split is the point.** Its
-	// camera is a warp rather than a reflection, so a recursion handed both
-	// descriptions of one pane would have two answers for where the camera goes.
-	// An *unlinked* portal is a mirror, by the same rule the aim pass applies: a
-	// hole leading nowhere is a wall.
+TEST_CASE("gathering finds the mirrors", "[scene][surfacecameras]") {
 	Mirror mirror;
 
 	std::vector<engine::scene::SurfacePane> panes;
@@ -351,25 +346,6 @@ TEST_CASE("gathering finds the mirrors and leaves the linked portals alone", "[s
 	// The author's lens, carried rather than replaced.
 	CHECK_THAT(panes[0].NearPlane, Catch::Matchers::WithinAbs(Camera{}.NearPlane, TOLERANCE));
 	CHECK_THAT(panes[0].FarPlane, Catch::Matchers::WithinAbs(Camera{}.FarPlane, TOLERANCE));
-
-	const Entity far =
-		mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
-	mirror.World.Set<Transform>(far, Transform{CFrame(Vector3{100.0f, 0.0f, 0.0f})});
-	mirror.World.Set<Bounds>(far, Bounds{Vector3{8.0f, 4.5f, 0.2f}});
-	mirror.World.Set<engine::scene::Portal>(mirror.Reflection, engine::scene::Portal{far});
-
-	CHECK(engine::scene::GatherSurfacePanes(mirror.World, panes) == 0);
-
-	// The other half of the split, so this is a hand-off rather than a pane
-	// nobody claims.
-	std::vector<engine::scene::PortalSeam> seams;
-	CHECK(engine::scene::GatherPortalSeams(mirror.World, seams) == 1);
-
-	// A destination that was destroyed falls back to a mirror, and the gather has
-	// to agree with the aim pass about that or a recursion would draw a hole
-	// nothing places a camera for.
-	mirror.World.Destroy(far);
-	CHECK(engine::scene::GatherSurfacePanes(mirror.World, panes) == 1);
 }
 
 TEST_CASE("what the aim pass writes is what the rule says", "[scene][surfacecameras]") {
@@ -599,8 +575,8 @@ TEST_CASE("a measured depth grows by one and stops", "[scene][surfacecameras]") 
 }
 
 TEST_CASE("one mirror settles at one level and a corridor deepens itself", "[scene][surfacecameras]") {
-	// **The two scenes the automatic depth exists to tell apart**, and they are
-	// `examples/MirrorDepth.luau` and `examples/MirrorCorridor.luau` as
+	// **The two scenes the automatic depth exists to tell apart**, a room with
+	// one mirror and the corridor in `examples/Mirrors-1-world.luau`, as
 	// arithmetic. A single number served both until v0.15 and was wrong for
 	// each: two levels bought a room with one mirror in it a pass that could
 	// never show anything, and cut the corridor off one level into the effect.
@@ -790,9 +766,7 @@ TEST_CASE("a surface index is wide enough for the pane budget", "[surfacecameras
 	CHECK(engine::scene::MAX_SURFACES > engine::scene::DEFAULT_SURFACE_LIMIT);
 }
 
-TEST_CASE(
-	"surface slot enumeration survives disabled cameras and the render cap", "[surfacecameras][surface-slots]"
-) {
+TEST_CASE("surface slot enumeration survives the render cap", "[surfacecameras][surface-slots]") {
 	using namespace engine;
 	scene::RegisterSceneClasses();
 	Store store("surface-slots");
@@ -808,9 +782,6 @@ TEST_CASE(
 		REQUIRE(store.SetParent(camera, pane));
 		cameras.push_back(camera);
 	}
-	scene::Portal disabled;
-	disabled.Enabled = false;
-	store.Set(cameras.front(), disabled);
 	std::vector<scene::SurfaceSlot> slots;
 	REQUIRE(scene::GatherSurfaceSlots(store, slots) == cameras.size());
 	for (size_t index = 0; index < slots.size(); ++index) {
@@ -822,107 +793,7 @@ TEST_CASE(
 	store.Set(eye, Camera{});
 	store.SetResource(ActiveCamera{eye});
 	(void)AimSurfaceCameras(store);
-	CHECK(store.Get<SurfaceCamera>(cameras.front())->Surface == -1);
-	for (size_t index = 1; index < slots.size(); ++index) {
+	for (size_t index = 0; index < slots.size(); ++index) {
 		CHECK(store.Get<SurfaceCamera>(cameras[index])->Surface == slots[index].Index);
-	}
-}
-
-TEST_CASE(
-	"authored portal face roll survives mapping and fitted camera placement",
-	"[scene][surfacecameras][portal-roll]"
-) {
-	constexpr float HALF_TURN = 3.14159265359f;
-	for (const NormalId face : {
-			 NormalId::Front, NormalId::Back, NormalId::Left, NormalId::Right, NormalId::Top, NormalId::Bottom
-		 }) {
-		for (const bool sourceRolled : {false, true}) {
-			INFO("face=" << static_cast<int>(face) << " source-rolled=" << sourceRolled);
-			const CFrame sourceFrame =
-				CFrame(Vector3{2, 3, 4}) * CFrame::Angles(0, 0, sourceRolled ? 0.37f : 0.0f);
-			const CFrame farFrame = CFrame(Vector3{100, 7, -9}) * CFrame::Angles(0, 0, -0.63f);
-			Mirror mirror(face, sourceFrame);
-			mirror.World.Set(mirror.Pane, Bounds{Vector3{2, 2, 2}});
-			const Entity far =
-				mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
-			mirror.World.Set(far, Transform{farFrame});
-			mirror.World.Set(far, Bounds{Vector3{3, 3, 3}});
-			mirror.World.Set(mirror.Reflection, engine::scene::Portal{far});
-			const Vector3 normal = NormalOf(face);
-			const Vector3 localUp = std::abs(normal.Y) > 0.5f ? Vector3::ZAxis : Vector3::YAxis;
-			const CFrame localFace = CFrame::LookAt(Vector3{}, normal, localUp);
-			const CFrame nearFace = sourceFrame * CFrame(normal * 2) * localFace;
-			const CFrame exitFace = farFrame * CFrame(normal * 3) * localFace;
-			const CFrame expectedRotation = exitFace * CFrame::Angles(0, HALF_TURN, 0) * nearFace.Inverse();
-			const Vector3 eye = nearFace.PointToWorldSpace(Vector3{0.7f, 0.4f, 5});
-			mirror.World.Set(mirror.Eye, Transform{CFrame(eye)});
-			std::vector<engine::scene::PortalSeam> seams;
-			REQUIRE(engine::scene::GatherPortalSeams(mirror.World, seams) == 1);
-			const auto map = engine::scene::SeamMapping(seams.front());
-			CHECK(map.Scale == 1.5f);
-			for (const Vector3 axis : {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis}) {
-				CHECK(
-					(map.Frame.VectorToWorldSpace(axis) - expectedRotation.VectorToWorldSpace(axis))
-						.Magnitude() < TOLERANCE
-				);
-			}
-			const Vector3 expectedEye =
-				exitFace.Position + expectedRotation.VectorToWorldSpace((eye - nearFace.Position) * 1.5f);
-			CHECK((map.Point(eye) - expectedEye).Magnitude() < TOLERANCE);
-			REQUIRE(AimSurfaceCameras(mirror.World) == 1);
-			CHECK((mirror.Placed() - expectedEye).Magnitude() < TOLERANCE);
-			const Entity returnCamera = mirror.World.CreateInstance(
-				engine::ecs::Classes::Find(engine::core::Name("SurfaceCamera")), "Return"
-			);
-			SurfaceCamera returning;
-			returning.Face = face;
-			mirror.World.Set(returnCamera, returning);
-			mirror.World.SetParent(returnCamera, far);
-			mirror.World.Set(returnCamera, engine::scene::Portal{mirror.Pane});
-			REQUIRE(engine::scene::GatherPortalSeams(mirror.World, seams) == 2);
-			const auto reverseSeam = std::find_if(seams.begin(), seams.end(), [&](const auto &seam) {
-				return seam.Camera == returnCamera;
-			});
-			REQUIRE(reverseSeam != seams.end());
-			const auto reverse = engine::scene::SeamMapping(*reverseSeam);
-			CHECK((reverse.Point(map.Point(eye)) - eye).Magnitude() < TOLERANCE);
-			for (const Vector3 axis : {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis})
-				CHECK(
-					(reverse.Frame.VectorToWorldSpace(map.Frame.VectorToWorldSpace(axis)) - axis)
-						.Magnitude() < TOLERANCE
-				);
-		}
-	}
-}
-
-TEST_CASE(
-	"both portal faces cut a rig using its root ownership side", "[scene][surfacecameras][portal-cut]"
-) {
-	for (float side : {-1.0f, 1.0f}) {
-		INFO("owning side=" << side);
-		Mirror mirror;
-		const Entity far =
-			mirror.World.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Part")), "Far");
-		mirror.World.Set(far, Transform{CFrame(Vector3{100, 0, 0}) * CFrame::Angles(0, 3.14159265359f, 0)});
-		mirror.World.Set(far, Bounds{Vector3{16, 9, .4f}});
-		mirror.World.Set(mirror.Reflection, engine::scene::Portal{far});
-		const Entity root = mirror.World.Create();
-		mirror.World.Set(root, Transform{CFrame(Vector3{0, 0, -.2f + side * .15f})});
-		std::vector<engine::scene::DrawInstance> rows(2);
-		for (size_t index = 0; index < rows.size(); index++) {
-			rows[index].Frame.Position = {0, static_cast<float>(index), -.2f + (index ? -.3f : .3f)};
-			rows[index].HalfExtent = {.5f, .5f, .6f};
-			rows[index].Rig = root.Id;
-			rows[index].Source = index + 1;
-		}
-		REQUIRE(engine::scene::CutAndCloneSeams(mirror.World, rows) == 2);
-		REQUIRE(rows.size() == 4);
-		const Vector3 expectedNormal{0, 0, side};
-		for (size_t index = 0; index < 2; index++) {
-			CHECK((rows[index].SeamNormal - expectedNormal).Magnitude() < TOLERANCE);
-			CHECK_THAT(rows[index].SeamOffset, Catch::Matchers::WithinAbs(-.2f * side, TOLERANCE));
-			CHECK((rows[index + 2].SeamNormal + expectedNormal).Magnitude() < TOLERANCE);
-			CHECK(rows[index + 2].HalfExtent == rows[index].HalfExtent * 2);
-		}
 	}
 }

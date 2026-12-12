@@ -36,6 +36,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Sequence.hpp>
 #include <engine/core/types/TweenInfo.hpp>
@@ -73,7 +74,8 @@ namespace engine::script {
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
 	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
-	void ReapJsScripts(JSContext *);
+	// Releases every callback whose source script is destroyed, or is `stopped`.
+	void ReapJsScripts(JSContext *, ecs::Entity stopped = ecs::NULL_ENTITY);
 	bool JsCallbackAlive(JSContext *, CallbackRef);
 	uint64_t JsCallbackGeneration(JSContext *, CallbackRef);
 	JSValue InvokeJsCallback(JSContext *, CallbackRef, int count, JSValueConst *arguments);
@@ -123,6 +125,9 @@ namespace engine::script {
 
 	// Calls every connected Heartbeat function with `delta`.
 	std::string PumpJsHeartbeat(JSContext *context, float delta);
+
+	// Calls every connected RenderStepped function with the frame's seconds.
+	std::string PumpJsRenderStepped(JSContext *context, float delta);
 
 	// Dispatches this tick's deliveries, and resolves the promises waiting on
 	// replies.
@@ -301,6 +306,12 @@ namespace engine::script {
 	// @since v0.17
 	std::string PumpJsCharacters(JSContext *context);
 
+	// The JavaScript half of `PumpAnimationEvents`.
+	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor);
+
+	// The Luau `PumpCharacterStates`' twin.
+	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor);
+
 	// The JavaScript half of `PumpGuiEvents`, with the same argument rule:
 	// `MouseEnter`, `MouseLeave` and `MouseMoved` get `(x, y)`, and the three
 	// input signals get nothing until there is an `InputObject` to hand them.
@@ -333,6 +344,12 @@ namespace engine::script {
 	// a set of names told apart at fire time. Invalid fires every connection.
 	//
 	// @return An error message when a handler threw, or empty.
+	// The one report for a script failure the engine caught outside a start:
+	// a handler that threw or a rejection nothing handled. Logs the value's
+	// message and stack under the script its first frame names, with `prefix`
+	// in front, and returns the text for the beat's first error.
+	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix = {});
+
 	std::string FireJsSignal(
 		JSContext *context,
 		SignalKind kind,
@@ -357,6 +374,7 @@ namespace engine::script {
 
 	// The four `gui` is authored in, added at v0.8 with the property types.
 	JSValue MakeVector2(JSContext *context, const core::Vector2 &value);
+	JSValue MakeRay(JSContext *context, const core::Ray &value);
 	JSValue MakeUDim(JSContext *context, const core::UDim &value);
 	JSValue MakeUDim2(JSContext *context, const core::UDim2 &value);
 	JSValue MakeRect(JSContext *context, const core::Rect &value);
@@ -437,6 +455,24 @@ namespace engine::script {
 	// The frozen `MeshKernels` object: bulk, deterministic kernels over packed
 	// vertex streams (`script/MeshKernels.hpp`). Twin of `OpenMeshKernels`.
 	void InstallJsMeshKernels(JSContext *context, JSValueConst global);
+
+	// Installs the frozen `Triangle` object (`script/Geometry.hpp`).
+	void InstallJsGeometry(JSContext *context, JSValueConst global);
+
+	// Installs the frozen `Png` object (`imagecodec`).
+	void InstallJsPng(JSContext *context, JSValueConst global);
+
+	// Installs the `Spline` datatype (`core/types/Spline.hpp`).
+	void InstallJsSpline(JSContext *context, JSValueConst global);
+
+	// Installs the frozen `DeformKernels` object (`script/DeformKernels.hpp`).
+	void InstallJsDeformKernels(JSContext *context, JSValueConst global);
+
+	// Installs the frozen `RasterKernels` object (`script/RasterKernels.hpp`).
+	void InstallJsRasterKernels(JSContext *context, JSValueConst global);
+
+	// Installs the frozen `GeometryKernels` object (`script/GeometryKernels.hpp`).
+	void InstallJsGeometryKernels(JSContext *context, JSValueConst global);
 
 	// Every service this language binds, from the catalogue.
 	//

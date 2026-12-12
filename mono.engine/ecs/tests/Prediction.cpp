@@ -244,7 +244,7 @@ TEST_CASE("every entity walk sees both regions", "[ecs]") {
 
 // --- what adopt-only now means ---------------------------------------------
 
-TEST_CASE("an adopt-only store refuses authoritative mints and allows predicted ones", "[ecs]") {
+TEST_CASE("every minting path honours adopt-only and its predicted form is allowed", "[ecs]") {
 	// The distinction the range buys, drawn at the call site: `Create` is the
 	// authority's to make and `CreatePredicted` is not.
 	Store replica("replica");
@@ -258,39 +258,22 @@ TEST_CASE("an adopt-only store refuses authoritative mints and allows predicted 
 	REQUIRE(mine != NULL_ENTITY);
 	REQUIRE(replica.Alive(mine));
 	REQUIRE(Store::IsPredicted(mine));
-}
 
-TEST_CASE("CreateInstance honours adopt-only", "[ecs]") {
-	// **The hole this closes.** `Store::Create` checked the flag and
-	// `Store::CreateInstance` did not, so a replica could mint a colliding
-	// entity through the instance path - which is the path `scene::MakePart`
-	// uses, and which grew a guard of its own to work around it.
-	Store replica("replica");
-	replica.SetAdoptOnly(true);
-
+	// The instance path is the one `scene::MakePart` uses, so a replica that
+	// could mint through it would collide with the authority there.
 	REQUIRE(replica.CreateInstance(NodeClass()) == NULL_ENTITY);
 	REQUIRE(replica.CreateInstance(NodeClass(), "named") == NULL_ENTITY);
-}
-
-TEST_CASE("predicted instances use the replica-owned range", "[ecs]") {
-	Store replica("replica");
-	replica.SetAdoptOnly(true);
-
 	const Entity instance = replica.CreatePredictedInstance(NodeClass(), "local");
 	REQUIRE(instance != NULL_ENTITY);
 	CHECK(Store::IsPredicted(instance));
 	CHECK(replica.InstanceNameOf(instance) == engine::core::Name("local"));
-}
 
-TEST_CASE("CloneInstance honours adopt-only", "[ecs]") {
 	// The third minting path, and the one easiest to forget: a clone is a mint.
 	Store world("world");
 	const Entity source = world.CreateInstance(NodeClass(), "source");
 	REQUIRE(source != NULL_ENTITY);
-
 	world.SetAdoptOnly(true);
 	REQUIRE(world.CloneInstance(source) == NULL_ENTITY);
-
 	const Entity copy = world.ClonePredictedInstance(source);
 	REQUIRE(copy != NULL_ENTITY);
 	CHECK(Store::IsPredicted(copy));
@@ -320,19 +303,21 @@ TEST_CASE("an authored property write may inspect a client-local outcome", "[ecs
 
 // --- promotion -------------------------------------------------------------
 
-TEST_CASE("promotion keeps the row and changes the handle", "[ecs]") {
+TEST_CASE("promotion keeps the row and its name, changes the handle, then takes server state", "[ecs]") {
 	// The whole point: a promotion that rebuilt the entity would throw away
 	// what the client predicted, which is the state the prediction existed to
 	// have.
 	Store replica("replica");
 	replica.SetAdoptOnly(true);
 
-	const Entity mine = replica.CreatePredicted();
+	const Entity mine = replica.CreatePredicted("beacon");
+	REQUIRE(replica.Find("beacon") == mine);
 	replica.Set<Spot>(mine, Spot{4.5f});
 	replica.Set<Guess>(mine, Guess{9});
 
 	Store authority("authority");
 	const Entity theirs = authority.Create();
+	authority.Set<Spot>(theirs, Spot{10.0f});
 
 	REQUIRE(replica.Promote(mine, theirs));
 
@@ -351,47 +336,21 @@ TEST_CASE("promotion keeps the row and changes the handle", "[ecs]") {
 	Entity visited = NULL_ENTITY;
 	replica.Each<Spot>([&visited](Entity entity, Spot &) { visited = entity; });
 	REQUIRE(visited == theirs);
-}
 
-TEST_CASE("a promoted entity then takes authoritative state", "[ecs]") {
-	// What promotion is for. Before it, the server's snapshot creates a second
-	// entity beside the prediction; after it, the same snapshot corrects the row
-	// the client already has.
-	Store authority("authority");
-	const Entity theirs = authority.Create();
-	authority.Set<Spot>(theirs, Spot{10.0f});
-
-	Store replica("replica");
-	replica.SetAdoptOnly(true);
-	const Entity mine = replica.CreatePredicted();
-	replica.Set<Spot>(mine, Spot{4.5f});
-
-	REQUIRE(replica.Promote(mine, theirs));
-	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
-
-	REQUIRE(replica.CountMatching<Spot>() == 1);
-	REQUIRE(replica.Get<Spot>(theirs)->X == 10.0f);
-}
-
-TEST_CASE("promotion moves the name with the entity", "[ecs]") {
-	// The store's name map is keyed by index, so a promotion that left it alone
-	// would have `Find` answer with a handle the directory calls dead - the
-	// quietest possible failure, since `NameOf` and `Find` both guard on
+	// The store's name map is keyed by index, so a promotion that left it
+	// alone would have `Find` answer with a handle the directory calls dead -
+	// the quietest possible failure, since `NameOf` and `Find` both guard on
 	// liveness and would simply stop finding anything.
-	Store replica("replica");
-	const Entity mine = replica.CreatePredicted("beacon");
-	REQUIRE(mine != NULL_ENTITY);
-	REQUIRE(Store::IsPredicted(mine));
-	REQUIRE(replica.Find("beacon") == mine);
-
-	Store authority("authority");
-	const Entity theirs = authority.Create();
-
-	REQUIRE(replica.Promote(mine, theirs));
-
 	REQUIRE(replica.Find("beacon") == theirs);
 	REQUIRE(replica.NameOf(theirs) == "beacon");
 	REQUIRE(replica.NameOf(mine).empty());
+
+	// What promotion is for. Before it, the server's snapshot creates a second
+	// entity beside the prediction; after it, the same snapshot corrects the
+	// row the client already has.
+	REQUIRE(ApplyTo(replica, SnapshotOf(authority), ApplyMode::Authoritative));
+	REQUIRE(replica.CountMatching<Spot>() == 1);
+	REQUIRE(replica.Get<Spot>(theirs)->X == 10.0f);
 }
 
 TEST_CASE("a named predicted mint refuses nothing a named authoritative one allows", "[ecs]") {

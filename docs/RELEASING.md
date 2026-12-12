@@ -66,13 +66,17 @@ pasted line has to say which one wrote it.
 # 1. Bump the declared version, and README.md's "Current Version: **v0.18.1**".
 echo 0.18.1 > VERSION
 
-# 2. Check everything from a clean tree: the pull-request gate plus every [slow]
+# 2. Regenerate the schema files a release attaches, and check the API docs.
+just schema-dump
+just docs-check
+
+# 3. Check everything from a clean tree: the pull-request gate plus every [slow]
 #    case. Install node_modules first: without node_modules/.bin/tsc the build
 #    skips the TypeScript example scenes and says so in one STATUS line.
 bun install        # or: npm install
 just check
 
-# 3. Commit, tag, push. The pre-push hook runs `just preset=ci check-pr`.
+# 4. Commit, tag, push. The pre-push hook runs `just preset=ci check-pr`.
 git commit -am "v0.18.1"
 git tag v0.18.1
 git push origin <branch> --follow-tags
@@ -97,7 +101,8 @@ input also builds the `bench` preset and runs
 1. **`version`** reads `VERSION`, checks it against the tag, decides
    pre-release (`0.*`), and emits the build matrix.
 2. **`build`**, one entry per platform and flavour: configure and build
-   `client studio server cdn launcher`, build `release-tests` and run
+   `client studio server cdn launcher` (with `-k 0`, so one run reports every
+   file that fails to compile), build `release-tests` and run
    `test_testrunner "[process]"` (shipped flavour only), then
    `scripts/package-release.sh` and upload `dist-<platform>-<flavour>`. ccache
    and the AccessKit Cargo build are cached between runs with
@@ -177,13 +182,19 @@ PE-aware `x86_64-w64-mingw32-strip` for a cross-built Windows tree), so
 `.symtab` survives and a backtrace still names functions. No debug archive is
 published: the tag rebuilds the same binary with the same symbols.
 
+**MSL shaders are left out except on macOS.** The build writes a `.msl` beside
+every `.spv` so `just shader-check` can read it anywhere, but the renderer
+opens SDL's Vulkan backend, so Linux and Windows never load one. That is
+6.5 MB per program with shaders.
+
 ### Platform status
 
 Linux is the development platform, and a failure there fails the release.
-Windows has a supported build path (`scripts/build-windows.bat`, MSVC on
-`windows-2022`) but has never shipped. macOS has never been run:
+Windows (`scripts/build-windows.bat`, MSVC on `windows-2022`) and macOS
+(`macos-15`, Apple clang) build in the same matrix, and releases carry their
+archives. CI compiles and packages them; it does not run a client on either.
 `CMakeLists.txt` warns when a client configures on Darwin, and
-`docs/DEFERRED.md` D00001 is the entry.
+`docs/DEFERRED.md` D00001 lists what still needs a Mac.
 
 Both are `optional: true` in the matrix, so the `build` job is
 `continue-on-error` for them: they upload what they build and do not hold up a
@@ -244,5 +255,5 @@ root is `~/Documents/atomic-game-engine/studio`.
   tagging.
 - **It does not build on pull requests or branch pushes.** A cold clone
   compiles shaderc, SDL, Luau, QuickJS and Crypto++ from source.
-- **It does not sign or notarise anything.** A macOS build, if one ever
-  succeeds, is unsigned and Gatekeeper will say so.
+- **It does not sign or notarise anything.** The macOS archive is unsigned and
+  Gatekeeper says so.

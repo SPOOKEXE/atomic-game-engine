@@ -863,7 +863,6 @@ A run with other work on the host is workload evidence, not a baseline.
 | `physics` | Paired stress and floor ticks in both orders. | `engine.physics.bench.cell-size-counterbalance` | Serial paired physics scenes: 4m then 2m | 223.79 ms | 24% | call |  |
 |  |  |  | Serial paired physics scenes: 2m then 4m | 218.43 ms | 18% | call |  |
 | `physics` | Camera obstruction and character grounding queries, writes included. | `engine.physics.bench.characterqueries` | Character queries \| real poppercam and grounding callers | 70 ns | 14% | call |  |
-| `physics` | Collider queries through linked portal panes. | `engine.physics.bench.portal-queries` | Portal ray · empty world · 64 rays per batch | 5.62 us | 0% | call |  |
 |  |  |  | Portal ray · one linked pair · 64 rays per batch | 63.06 us | 13% | call |  |
 |  |  |  | Portal ray · 32 rotated/scaled pairs and 4096 distractors · 64 rays per batch | 1.04 ms | 2% | call |  |
 |  |  |  | Portal ray · near wall wins · 64 rays per batch | 49.73 us | 34% | call |  |

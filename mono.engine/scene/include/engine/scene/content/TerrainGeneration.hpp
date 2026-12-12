@@ -1,0 +1,109 @@
+#pragma once
+
+// The runtime half of `Terrain`: chunked ground built from the recipe and
+// streamed around whoever is looking.
+//
+// A chunk is a `TerrainChunk` instance under `Workspace.Terrain`: a `MeshPart`
+// whose own `EditableMesh` holds a height grid, drawn through the editable mesh
+// uploader and collided through `RefreshEditableMeshCollision`, so neither
+// renderer nor physics knows terrain exists. The class is runtime-local, so
+// every host mints its chunks in the predicted range, a game file skips them
+// and replication never sends them: each machine derives the same ground from
+// the replicated recipe instead.
+//
+// `Terrain::Generator` names a height function registered here. Three ship
+// built in (`Flat`, `Hills`, `Ridges`); a game may register more before its
+// worlds tick. An unregistered name generates nothing, like an invalid one.
+//
+// @tier L7 · shared
+
+#include <engine/core/Name.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace engine::ecs {
+	class Scheduler;
+	class Store;
+}
+
+namespace engine::scene {
+
+	// A height function: the ground at world `(x, z)` for `seed`, in `[-1, 1]`.
+	// The recipe's `VerticalExtent` scales it to metres. Must be a pure
+	// function of its arguments, because every host evaluates it separately and
+	// they have to agree on where the floor is.
+	using TerrainHeightFunction = float (*)(uint64_t seed, double x, double z);
+
+	// Registers (or replaces) the height function `name` selects.
+	//
+	// @param name     What `Terrain::Generator` spells.
+	// @param function The height function; null removes the entry.
+	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function);
+
+	// The height function `name` selects, or null when none is registered.
+	TerrainHeightFunction FindTerrainGenerator(core::Name name);
+
+	// Most chunks one tick builds. Fixed rather than timed, so the set of chunks
+	// present after tick N is the same on every machine.
+	inline constexpr size_t TERRAIN_CHUNK_BUILDS_PER_TICK = 8;
+
+	// Most chunks a world keeps at once, nearest first. Caps what a large
+	// `ViewDistance` over a small `ChunkExtent` can ask for.
+	inline constexpr size_t MAX_TERRAIN_CHUNKS = 1024;
+
+	// Which chunk a `TerrainChunk` instance is, and which recipe built it.
+	// Local derived state: never saved (a restored row reads as stale and is
+	// rebuilt), never replicated.
+	//
+	// @since v0.26
+	struct TerrainChunk {
+		// Chunk coordinates: the chunk covers `[X, X + 1) * ChunkExtent` along
+		// world X and the same along Z.
+		int32_t X = 0;
+		int32_t Z = 0;
+
+		// `TerrainRecipeSignature` of the recipe it was built from; zero is stale.
+		uint64_t Signature = 0;
+	};
+
+	// A non-zero process-local signature of everything that shapes a chunk:
+	// seed, generator, chunk extent, vertical extent and resolution.
+	uint64_t TerrainRecipeSignature(const Terrain &terrain);
+
+	// One chunk's grid, in metres relative to `Centre`.
+	struct TerrainChunkMesh {
+		// World position of the chunk's box centre; the part sits here.
+		core::Vector3 Centre;
+		// Half the chunk's box, at least a centimetre on every axis.
+		core::Vector3 HalfExtent;
+		EditableMeshGeometry Geometry;
+	};
+
+	// Builds chunk `(x, z)` of `terrain` with `height`. Pure, so a test or a
+	// worker can run it without a world. Edge vertices sample the same world
+	// points as the neighbouring chunk's, so seams close exactly.
+	TerrainChunkMesh
+	BuildTerrainChunk(const Terrain &terrain, TerrainHeightFunction height, int32_t x, int32_t z);
+
+	// Brings this world's chunks in line with its recipe and viewers.
+	//
+	// Viewers are the active camera and every player-owned character's root.
+	// A chunk whose square comes within `ViewDistance` of a viewer on the
+	// horizontal plane is wanted; a present chunk is kept until it is half a
+	// chunk further than that, so a viewer on a border does not rebuild it every
+	// tick. Missing chunks are built nearest first, at most `maxBuilds` per
+	// call. When the recipe does not `GeneratesGround`, or names no registered
+	// generator, every chunk is removed and nothing is built.
+	//
+	// @param store     The world.
+	// @param maxBuilds Most chunks built by this call.
+	// @return How many chunks were built or removed.
+	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds = TERRAIN_CHUNK_BUILDS_PER_TICK);
+
+	// Runs `StreamTerrain` in `PreSimulation`, before `physics.editable-mesh`
+	// when that is registered, so a chunk built this tick is baked this tick.
+	void RegisterTerrainSystem(ecs::Scheduler &scheduler);
+}

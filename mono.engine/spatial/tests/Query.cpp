@@ -1,5 +1,6 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Ray.hpp>
+#include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/testing/Suite.hpp>
@@ -7,10 +8,12 @@
 // Private: forcing a bucket collision needs the hash, and no public caller has
 // any business knowing which bucket a cell lands in.
 #include "GridInternals.hpp"
+#include "RayBox.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -31,6 +34,8 @@ using engine::core::AABB;
 using engine::core::Ray;
 using engine::core::RayHit;
 using engine::core::Vector3;
+using engine::spatial::CastRay;
+using engine::spatial::DynamicBvh;
 using engine::spatial::GridInternals;
 using engine::spatial::HashGrid;
 using engine::spatial::LayerMask;
@@ -86,27 +91,30 @@ TEST_CASE("an ordered overlap writes each pair from its lower id only", "[query]
 	CHECK(found[0] == 9);
 }
 
-TEST_CASE("a raycast finds the box in its way", "[query]") {
+TEST_CASE("a raycast hits only a box ahead of it within reach", "[query]") {
 	HashGrid grid{UNIT_CELL};
 	const Proxy proxies[] = {Cube(1, Vector3{3.5f, 0.5f, 0.5f}, 0.5f)};
 	grid.Rebuild(proxies);
+	const Ray ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis};
 
-	const std::optional<RayHit> hit = Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 10.0f);
-
+	const std::optional<RayHit> hit = Raycast(grid, ray, 10.0f);
 	REQUIRE(hit.has_value());
 	REQUIRE(hit->Id == 1u);
 	REQUIRE(hit->Distance == Approx(2.5f));
 	REQUIRE(hit->Position.X == Approx(3.0f));
 	REQUIRE(hit->Normal == Vector3{-1.0f, 0.0f, 0.0f});
-}
 
-TEST_CASE("a raycast finds nothing when there is nothing in the way", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{3.5f, 8.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
+	// Nothing, rather than a hit that says it is not one: off the line, beyond
+	// the distance asked for, and behind the origin.
+	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 8.5f, 0.5f}, Vector3::XAxis}, 10.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, 2.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{5.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f).has_value());
 
-	// Nothing, rather than a hit that says it is not one.
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 10.0f).has_value());
+	// Both refused before the grid is consulted. A direction-less ray has no
+	// line to test and a distance of zero travels nowhere.
+	REQUIRE_FALSE(Raycast(grid, Ray{}, 10.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, 0.0f).has_value());
+	REQUIRE_FALSE(Raycast(grid, ray, -1.0f).has_value());
 }
 
 TEST_CASE("the nearest box wins, not the first cell walked", "[query]") {
@@ -133,8 +141,8 @@ TEST_CASE("the nearest box wins, not the first cell walked", "[query]") {
 }
 
 TEST_CASE("a raycast over a proxy list matches the grid's answer", "[query]") {
-	// `RaycastProxies` exists so a one-off cast need not build a grid. It must
-	// answer exactly as a grid over the same boxes does.
+	// The list walk exists so a one-off cast need not build a grid. A nearest
+	// visitor over it must answer exactly as a grid over the same boxes does.
 	std::vector<Proxy> proxies;
 	for (uint64_t id = 1; id <= 400; ++id) {
 		const float x = float((id * 37) % 61) - 30.0f;
@@ -151,10 +159,21 @@ TEST_CASE("a raycast over a proxy list matches the grid's answer", "[query]") {
 			Vector3{std::cos(angle), 0.15f * std::sin(angle * 3.0f), std::sin(angle)}.Unit();
 		const Ray ray{Vector3{0.1f, 0.2f, 0.3f} - direction * 40.0f, direction};
 		const auto expected = Raycast(grid, ray, 100.0f);
-		const auto actual = engine::spatial::RaycastProxies(proxies, ray, 100.0f);
+		std::optional<RayHit> actual;
+		const auto nearest = [&](const Proxy &proxy, float entry, float reach) {
+			if (actual &&
+				(entry > actual->Distance || (entry == actual->Distance && proxy.Id >= actual->Id))) {
+				return reach;
+			}
+			actual = engine::spatial::RaycastBox(ray, proxy.Bounds, reach);
+			actual->Id = proxy.Id;
+			return entry;
+		};
+		CastRay(std::span<const Proxy>{proxies}, ray, 100.0f, LayerMask::All(), nearest);
 		REQUIRE(actual.has_value() == expected.has_value());
 		if (!expected) continue;
 		++hits;
+		CHECK(actual->Id == expected->Id);
 		CHECK(actual->Distance == Approx(expected->Distance));
 		CHECK(actual->Normal == expected->Normal);
 	}
@@ -247,36 +266,6 @@ TEST_CASE("a ray starting inside a box reports it at zero distance", "[query]") 
 	REQUIRE(hit->Position == Vector3{0.5f, 0.5f, 0.5f});
 }
 
-TEST_CASE("a box beyond the distance asked for is not a hit", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{8.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	const Ray ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis};
-	REQUIRE_FALSE(Raycast(grid, ray, 5.0f).has_value());
-	REQUIRE(Raycast(grid, ray, 9.0f).has_value());
-}
-
-TEST_CASE("a box behind the origin is not a hit", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{0.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{5.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f).has_value());
-}
-
-TEST_CASE("a ray with no direction and a distance of zero find nothing", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{0.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
-
-	// Both refused before the grid is consulted. A direction-less ray has no
-	// line to test and a distance of zero travels nowhere.
-	REQUIRE_FALSE(Raycast(grid, Ray{}, 10.0f).has_value());
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 0.0f).has_value());
-	REQUIRE_FALSE(Raycast(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, -1.0f).has_value());
-}
-
 TEST_CASE("a raycast honours the layer mask", "[query]") {
 	HashGrid grid{UNIT_CELL};
 	const Proxy proxies[] = {
@@ -314,77 +303,81 @@ TEST_CASE("RaycastAll reports every box, nearest first", "[query]") {
 	REQUIRE(hits[1].Distance < hits[2].Distance);
 }
 
-TEST_CASE("a full span reports overflow and keeps the nearest", "[query]") {
-	// The boxes are laid out so the walk meets the furthest first: firing
-	// backwards makes the nearest the last candidate found, so an
-	// implementation that stops writing once the span is full keeps exactly the
-	// wrong two.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {
-		Cube(1, Vector3{1.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(2, Vector3{4.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(3, Vector3{7.5f, 0.5f, 0.5f}, 0.5f),
-	};
-	grid.Rebuild(proxies);
+TEST_CASE("a result span reports overflow exactly when it truncates the answer", "[query]") {
+	// A full span reports overflow and keeps the nearest.
+	{
+		// The boxes are laid out so the walk meets the furthest first: firing
+		// backwards makes the nearest the last candidate found, so an
+		// implementation that stops writing once the span is full keeps exactly the
+		// wrong two.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {
+			Cube(1, Vector3{1.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(2, Vector3{4.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(3, Vector3{7.5f, 0.5f, 0.5f}, 0.5f),
+		};
+		grid.Rebuild(proxies);
 
-	std::array<RayHit, 2> hits{};
-	const QueryResult result =
-		RaycastAll(grid, Ray{Vector3{9.5f, 0.5f, 0.5f}, -Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
+		std::array<RayHit, 2> hits{};
+		const QueryResult result =
+			RaycastAll(grid, Ray{Vector3{9.5f, 0.5f, 0.5f}, -Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
 
-	REQUIRE(result.Written == 2);
-	REQUIRE(result.Overflowed);
-	REQUIRE(hits[0].Id == 3u);
-	REQUIRE(hits[1].Id == 2u);
-}
+		REQUIRE(result.Written == 2);
+		REQUIRE(result.Overflowed);
+		REQUIRE(hits[0].Id == 3u);
+		REQUIRE(hits[1].Id == 2u);
+	}
+	// A span exactly the size of the answer does not report overflow.
+	{
+		// The case `Written` alone cannot distinguish from a truncated one, which
+		// is the whole reason the flag is reported rather than inferred.
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {
+			Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f),
+			Cube(2, Vector3{5.5f, 0.5f, 0.5f}, 0.5f),
+		};
+		grid.Rebuild(proxies);
 
-TEST_CASE("a span exactly the size of the answer does not report overflow", "[query]") {
-	// The case `Written` alone cannot distinguish from a truncated one, which
-	// is the whole reason the flag is reported rather than inferred.
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {
-		Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f),
-		Cube(2, Vector3{5.5f, 0.5f, 0.5f}, 0.5f),
-	};
-	grid.Rebuild(proxies);
+		std::array<RayHit, 2> hits{};
+		const QueryResult result =
+			RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
 
-	std::array<RayHit, 2> hits{};
-	const QueryResult result =
-		RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), hits);
+		REQUIRE(result.Written == 2);
+		REQUIRE_FALSE(result.Overflowed);
 
-	REQUIRE(result.Written == 2);
-	REQUIRE_FALSE(result.Overflowed);
+		std::array<uint64_t, 2> ids{};
+		const QueryResult overlap = OverlapBox(
+			grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), ids
+		);
+		REQUIRE(overlap.Written == 2);
+		REQUIRE_FALSE(overlap.Overflowed);
+	}
+	// A zero-length span writes nothing and reports overflow.
+	{
+		HashGrid grid{UNIT_CELL};
+		const Proxy proxies[] = {Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f)};
+		grid.Rebuild(proxies);
 
-	std::array<uint64_t, 2> ids{};
-	const QueryResult overlap =
-		OverlapBox(grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), ids);
-	REQUIRE(overlap.Written == 2);
-	REQUIRE_FALSE(overlap.Overflowed);
-}
+		const std::span<uint64_t> nowhere;
+		const QueryResult overlap = OverlapBox(
+			grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), nowhere
+		);
+		REQUIRE(overlap.Written == 0);
+		REQUIRE(overlap.Overflowed);
 
-TEST_CASE("a zero-length span writes nothing and reports overflow", "[query]") {
-	HashGrid grid{UNIT_CELL};
-	const Proxy proxies[] = {Cube(1, Vector3{2.5f, 0.5f, 0.5f}, 0.5f)};
-	grid.Rebuild(proxies);
+		const std::span<RayHit> noHits;
+		const QueryResult cast =
+			RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), noHits);
+		REQUIRE(cast.Written == 0);
+		REQUIRE(cast.Overflowed);
 
-	const std::span<uint64_t> nowhere;
-	const QueryResult overlap = OverlapBox(
-		grid, AABB{Vector3{0.0f, 0.0f, 0.0f}, Vector3{9.0f, 1.0f, 1.0f}}, LayerMask::All(), nowhere
-	);
-	REQUIRE(overlap.Written == 0);
-	REQUIRE(overlap.Overflowed);
-
-	const std::span<RayHit> noHits;
-	const QueryResult cast =
-		RaycastAll(grid, Ray{Vector3{0.5f, 0.5f, 0.5f}, Vector3::XAxis}, 20.0f, LayerMask::All(), noHits);
-	REQUIRE(cast.Written == 0);
-	REQUIRE(cast.Overflowed);
-
-	// And with nothing to find, an empty span has not overflowed - it held
-	// everything there was.
-	const QueryResult empty = OverlapBox(
-		grid, AABB{Vector3{40.0f, 40.0f, 40.0f}, Vector3{41.0f, 41.0f, 41.0f}}, LayerMask::All(), nowhere
-	);
-	REQUIRE_FALSE(empty.Overflowed);
+		// And with nothing to find, an empty span has not overflowed - it held
+		// everything there was.
+		const QueryResult empty = OverlapBox(
+			grid, AABB{Vector3{40.0f, 40.0f, 40.0f}, Vector3{41.0f, 41.0f, 41.0f}}, LayerMask::All(), nowhere
+		);
+		REQUIRE_FALSE(empty.Overflowed);
+	}
 }
 
 TEST_CASE("a bucket collision still rejects the box", "[query]") {
@@ -1007,4 +1000,135 @@ TEST_CASE("bounded hierarchy and residual walks retain id filters", "[query]") {
 	CHECK(swept.Written == 2);
 	engine::spatial::TraversalBudget noWork{0};
 	CHECK(OverlapBoxAfterId(grid, box, LayerMask::All(), 1, actual, noWork).BudgetExhausted);
+}
+
+namespace {
+	// A deterministic scene of mixed small, long and flat boxes, some sharing
+	// an exact position so equal distances are part of every comparison.
+	std::vector<Proxy> RandomScene(uint64_t seed, size_t count) {
+		uint64_t state = seed;
+		const auto next = [&state](float low, float high) {
+			state = state * 6364136223846793005ull + 1442695040888963407ull;
+			const float unit = static_cast<float>(state >> 40) / static_cast<float>(1ull << 24);
+			return low + (high - low) * unit;
+		};
+		std::vector<Proxy> proxies;
+		for (size_t index = 0; index < count; index++) {
+			const Vector3 centre{next(-40.0f, 40.0f), next(-10.0f, 10.0f), next(-40.0f, 40.0f)};
+			const Vector3 half{next(0.05f, 3.0f), next(0.05f, 1.0f), next(0.05f, 6.0f)};
+			const uint32_t layer = static_cast<uint32_t>(next(0.0f, 3.99f));
+			proxies.push_back({index * 3 + 1, AABB::FromCentre(centre, half), LayerMask::Only(layer)});
+			if (index % 17 == 0)
+				proxies.push_back({index * 3 + 2, AABB::FromCentre(centre, half), LayerMask::All()});
+		}
+		return proxies;
+	}
+
+	// Every proxy the ray enters within reach, nearest first then by id.
+	std::vector<RayHit>
+	BruteForce(std::span<const Proxy> proxies, const Ray &ray, float maxDistance, LayerMask mask) {
+		const RayReciprocal reciprocal{ray.Direction};
+		std::vector<RayHit> hits;
+		for (const Proxy &proxy : proxies) {
+			if (!proxy.Layers.Overlaps(mask)) continue;
+			const auto box = engine::spatial::IntersectRayBox(ray, reciprocal, proxy.Bounds, maxDistance);
+			if (box.Touched) hits.push_back({proxy.Id, box.Distance, ray.PointAt(box.Distance), box.Normal});
+		}
+		std::sort(hits.begin(), hits.end(), [](const RayHit &a, const RayHit &b) {
+			return a.Distance < b.Distance || (a.Distance == b.Distance && a.Id < b.Id);
+		});
+		return hits;
+	}
+}
+
+TEST_CASE("both ray walks agree with a brute-force scan on random scenes", "[query]") {
+	for (uint64_t seed : {1ull, 7ull, 42ull}) {
+		const std::vector<Proxy> proxies = RandomScene(seed, 600);
+		HashGrid grid(4.0f);
+		grid.Rebuild(proxies);
+		DynamicBvh tree;
+		tree.Rebuild(proxies);
+
+		uint64_t state = seed * 31;
+		const auto next = [&state](float low, float high) {
+			state = state * 6364136223846793005ull + 1442695040888963407ull;
+			return low + (high - low) * static_cast<float>(state >> 40) / static_cast<float>(1ull << 24);
+		};
+		for (int cast = 0; cast < 200; cast++) {
+			const Vector3 origin{next(-60.0f, 60.0f), next(-15.0f, 15.0f), next(-60.0f, 60.0f)};
+			const Vector3 toward{next(-1.0f, 1.0f), next(-0.3f, 0.3f), next(-1.0f, 1.0f)};
+			if (toward.MagnitudeSquared() < 1e-4f) continue;
+			// Every fourth ray runs straight along an axis, where parallel slabs decide it.
+			const Vector3 direction = cast % 4 == 0 ? Vector3::ZAxis : toward.Unit();
+			const Ray ray{origin, direction};
+			const float reach = cast % 3 == 0 ? 1000.0f : next(1.0f, 60.0f);
+			const LayerMask mask = cast % 5 == 0 ? LayerMask::Only(2) : LayerMask::All();
+
+			const std::vector<RayHit> expected = BruteForce(proxies, ray, reach, mask);
+			for (const auto &nearest : {Raycast(grid, ray, reach, mask), Raycast(tree, ray, reach, mask)}) {
+				REQUIRE(nearest.has_value() == !expected.empty());
+				if (!nearest) continue;
+				CHECK(nearest->Id == expected.front().Id);
+				CHECK(nearest->Distance == expected.front().Distance);
+				CHECK(nearest->Normal == expected.front().Normal);
+			}
+
+			std::vector<RayHit> gridHits(expected.size() + 1), treeHits(expected.size() + 1);
+			const QueryResult fromGrid = RaycastAll(grid, ray, reach, mask, gridHits);
+			const QueryResult fromTree = RaycastAll(tree, ray, reach, mask, treeHits);
+			REQUIRE(fromGrid.Written == expected.size());
+			REQUIRE(fromTree.Written == expected.size());
+			for (size_t at = 0; at < expected.size(); at++) {
+				CHECK(gridHits[at].Id == expected[at].Id);
+				CHECK(treeHits[at].Id == expected[at].Id);
+			}
+		}
+	}
+}
+
+TEST_CASE("a shrinking reach stops the tree walk behind the first hit", "[query]") {
+	// A row of boxes along the ray. A visitor that keeps only the nearest
+	// sees the first box and none of the ones behind it.
+	std::vector<Proxy> proxies;
+	for (uint64_t index = 0; index < 256; index++) {
+		proxies.push_back(Cube(index + 1, Vector3{static_cast<float>(index) * 2.0f, 0.0f, 0.0f}));
+	}
+	DynamicBvh tree;
+	tree.Rebuild(proxies);
+	HashGrid grid(UNIT_CELL);
+	grid.Rebuild(proxies);
+	const Ray ray{Vector3{-5.0f, 0.0f, 0.0f}, Vector3::XAxis};
+	for (int which = 0; which < 2; which++) {
+		size_t visited = 0;
+		const auto nearestOnly = [&](const Proxy &, float entry, float) {
+			visited++;
+			return entry;
+		};
+		if (which == 0) {
+			CastRay(tree, ray, 1000.0f, LayerMask::All(), nearestOnly);
+		} else {
+			CastRay(grid, ray, 1000.0f, LayerMask::All(), nearestOnly);
+		}
+		CHECK(visited == 1);
+	}
+}
+
+TEST_CASE("a ray walk with no direction or no reach visits nothing", "[query]") {
+	const std::array<Proxy, 1> proxies{Cube(1, Vector3{0.0f, 0.0f, 0.0f})};
+	DynamicBvh tree;
+	tree.Rebuild(proxies);
+	HashGrid grid(UNIT_CELL);
+	grid.Rebuild(proxies);
+	size_t visited = 0;
+	const auto count = [&](const Proxy &, float, float reach) {
+		visited++;
+		return reach;
+	};
+	CastRay(tree, Ray{Vector3{}, Vector3{}}, 10.0f, LayerMask::All(), count);
+	CastRay(grid, Ray{Vector3{}, Vector3{}}, 10.0f, LayerMask::All(), count);
+	CastRay(tree, Ray{Vector3{-2.0f, 0.0f, 0.0f}, Vector3::XAxis}, 0.0f, LayerMask::All(), count);
+	CastRay(grid, Ray{Vector3{-2.0f, 0.0f, 0.0f}, Vector3::XAxis}, 0.0f, LayerMask::All(), count);
+	CHECK(visited == 0);
+	// Starting inside reports an entry of zero.
+	CHECK(Raycast(tree, Ray{Vector3{}, Vector3::XAxis}, 10.0f)->Distance == 0.0f);
 }

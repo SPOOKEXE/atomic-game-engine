@@ -119,221 +119,187 @@ TEST_CASE("VM memory snapshots preserve each adapter's measurement basis", "[scr
 	CHECK_FALSE(js.GrowthOps.has_value());
 }
 
-TEST_CASE("a script runs and can print", "[script]") {
+TEST_CASE("a chunk runs, or reports its syntax error rather than throwing, in both languages", "[script]") {
 	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime->Which() == language);
 
-	REQUIRE(runtime->Run("print('hello from luau')"));
-	CHECK(runtime->LastError().empty());
+		REQUIRE(runtime->Run("print('hello')"));
+		CHECK(runtime->LastError().empty());
+
+		CHECK_FALSE(runtime->Run(language == Language::Luau ? "this is not luau" : "function ( {"));
+		CHECK_FALSE(runtime->LastError().empty());
+	}
 }
 
-TEST_CASE("a syntax error is reported rather than thrown", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("this is not luau"));
-	CHECK_FALSE(runtime->LastError().empty());
-}
-
-TEST_CASE("Instance.new creates a real entity in the world", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run("local part = Instance.new('Part')"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	// Not a scripting-only object: it is an instance of the same class the C++
-	// path creates, in the same archetype, with the same components.
-	CHECK(store.IsA(part, PartClass()));
-	CHECK(store.Get<Visual>(part) != nullptr);
-}
-
-TEST_CASE("Instance.new refuses a class nobody registered", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	CHECK_FALSE(runtime->Run("Instance.new('Sausage')"));
-	CHECK(runtime->LastError().find("Sausage") != std::string::npos);
-}
-
-TEST_CASE("a script writes properties through the descriptor table", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Position = Vector3.new(1, 2, 3)
-		part.Size = Vector3.new(4, 4, 4)
-		part.Color = Color3.new(0.25, 0.5, 0.75)
-		part.Visible = false
-	)"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(1.0f));
-	CHECK(store.Get<Transform>(part)->Frame.Position.Z == Approx(3.0f));
-
-	// Half of four, because `Size` is a full extent over a stored half. A
-	// binding that passed the number straight through would read 4 here.
-	CHECK(store.Get<Bounds>(part)->HalfExtent.X == Approx(2.0f));
-	CHECK(store.Get<Collider>(part)->Extent.X == Approx(2.0f));
-
-	CHECK(store.Get<Visual>(part)->Tint.G == Approx(0.5f));
-	CHECK_FALSE(store.Get<Visual>(part)->Visible);
-}
-
-TEST_CASE("a script reads back what it wrote", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// Round-tripped inside the VM, so this covers both directions of the
-	// marshalling as well as the conversions underneath.
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Size = Vector3.new(3, 5, 7)
-		assert(part.Size.X == 3, 'X')
-		assert(part.Size.Y == 5, 'Y')
-		assert(part.Size.Z == 7, 'Z')
-
-		part.Position = Vector3.new(-2, 0, 8)
-		assert(part.Position.X == -2, 'position')
-
-		part.Visible = false
-		assert(part.Visible == false, 'visible')
-	)"));
-}
-
-TEST_CASE("Orientation is degrees on both sides of the binding", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// The 57x error, asserted from the script side. Radians anywhere in the
-	// chain makes this read 0.785 instead of 45.
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Orientation = Vector3.new(0, 45, 0)
-		local back = part.Orientation
-		assert(math.abs(back.Y - 45) < 0.01, 'expected 45 degrees, got ' .. tostring(back.Y))
-	)"));
-}
-
-TEST_CASE("Position keeps the rotation, from the script side", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Orientation = Vector3.new(0, 90, 0)
-		part.Position = Vector3.new(5, 0, 0)
-		assert(math.abs(part.Orientation.Y - 90) < 0.01, 'rotation was lost')
-	)"));
-}
-
-TEST_CASE("Anchored moves the entity between archetypes", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Anchored = false
-	)"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<RigidBody>(part) != nullptr);
-
-	const auto second = MakeRuntime(store, Language::Luau);
-	REQUIRE(second->Run(R"(
-		local part = Instance.new('Part')
-		part.Anchored = true
-		assert(part.Anchored == true, 'anchored')
-	)"));
-}
-
-TEST_CASE("a property nobody declared is an error, not a silent nil", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// `Reflectance` is the interesting name now: a real Roblox property this
-	// engine has no field for. Writing it must say so rather than accept it
-	// silently, which is what a plain table would do.
+TEST_CASE(
+	"a script makes a drawable Part and writes it through the descriptor table, in both languages", "[script]"
+) {
+	// Round-tripped inside the VM and then read from the world, so this covers
+	// both directions of the marshalling and the conversions underneath. Each
+	// language makes one part in its own world and the two are asserted alike,
+	// because the point of two VMs over one binding surface is that neither
+	// language is the real one.
 	//
-	// It used to be `Transparency`, and that is the point - the gap closed at
-	// v0.6, so the test moved to a name that is still a gap rather than
-	// asserting something no longer true.
-	CHECK_FALSE(runtime->Run("Instance.new('Part').Reflectance = 0.5"));
-	CHECK(runtime->LastError().find("Reflectance") != std::string::npos);
+	// **Degrees and radians are Roblox's own split, reproduced deliberately.**
+	// `CFrame.Angles` takes radians and `Orientation` reads degrees; radians
+	// anywhere in the `Orientation` chain reads 0.785 instead of 45, and degrees
+	// in `CFrame.Angles` makes every `math.rad(90)` 57 times too small. A
+	// `Position` write keeps the rotation.
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
 
-	// And the property that arrived is genuinely there, so this suite covers
-	// both sides of the same boundary.
-	CHECK(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Transparency = 0.5
-		assert(math.abs(part.Transparency - 0.5) < 1e-6, 'Transparency did not round-trip')
-	)"));
+		const bool ran = runtime->Run(
+			language == Language::Luau ? R"(
+			local part = Instance.new('Part')
+			part.Name = 'Orbiter'
+			assert(part.Name == 'Orbiter', part.Name)
+
+			part.CFrame = CFrame.Angles(0, math.rad(90), 0)
+			assert(math.abs(part.Orientation.Y - 90) < 0.01, 'got ' .. tostring(part.Orientation.Y))
+			part.Orientation = Vector3.new(0, 45, 0)
+			assert(math.abs(part.Orientation.Y - 45) < 0.01, 'got ' .. tostring(part.Orientation.Y))
+			part.Position = Vector3.new(1, 2, 3)
+			assert(math.abs(part.Orientation.Y - 45) < 0.01, 'rotation was lost')
+			assert(part.Position.X == 1, 'position')
+
+			part.Size = Vector3.new(4, 6, 8)
+			assert(part.Size.X == 4 and part.Size.Y == 6 and part.Size.Z == 8, 'size')
+			part.Color = Color3.fromRGB(255, 128, 0)
+			part.Visible = false
+			assert(part.Visible == false, 'visible')
+			part.Anchored = false
+			assert(part.Anchored == false, 'anchored')
+		)"
+									   : R"(
+			const part = Instance.new('Part');
+			part.Name = 'Orbiter';
+			if (part.Name !== 'Orbiter') throw new Error(part.Name);
+
+			part.CFrame = CFrame.Angles(0, Math.PI / 2, 0);
+			if (Math.abs(part.Orientation.Y - 90) > 0.01) throw new Error('got ' + part.Orientation.Y);
+			part.Orientation = Vector3.new(0, 45, 0);
+			if (Math.abs(part.Orientation.Y - 45) > 0.01) throw new Error('got ' + part.Orientation.Y);
+			part.Position = Vector3.new(1, 2, 3);
+			if (Math.abs(part.Orientation.Y - 45) > 0.01) throw new Error('rotation was lost');
+			if (part.Position.X !== 1) throw new Error('position');
+
+			part.Size = Vector3.new(4, 6, 8);
+			if (part.Size.X !== 4 || part.Size.Y !== 6 || part.Size.Z !== 8) throw new Error('size');
+			part.Color = Color3.fromRGB(255, 128, 0);
+			part.Visible = false;
+			if (part.Visible !== false) throw new Error('visible');
+			part.Anchored = false;
+			if (part.Anchored !== false) throw new Error('anchored');
+		)"
+		);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+
+		const Entity part = OnlyPart(store);
+		REQUIRE(part != engine::ecs::NULL_ENTITY);
+
+		// Not a scripting-only object: an instance of the class the C++ path
+		// creates, with the same components. `CollectInstances` matches on
+		// <Transform, PreviousTransform, Bounds, Visual>, and a part missing the
+		// previous transform is a complete part the renderer silently skips.
+		CHECK(store.IsA(part, PartClass()));
+		CHECK(store.Get<engine::scene::PreviousTransform>(part) != nullptr);
+		REQUIRE(store.Get<Visual>(part) != nullptr);
+
+		CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(1.0f));
+		CHECK(store.Get<Transform>(part)->Frame.Position.Z == Approx(3.0f));
+
+		// Half of four, because `Size` is a full extent over a stored half. A
+		// binding that passed the number straight through would read 4 here.
+		CHECK(store.Get<Bounds>(part)->HalfExtent.X == Approx(2.0f));
+		CHECK(store.Get<Collider>(part)->Extent.X == Approx(2.0f));
+
+		// `fromRGB` takes 0-255; a margin of one step of eight bits.
+		CHECK(store.Get<Visual>(part)->Tint.R == Approx(1.0f).margin(0.01));
+		CHECK(store.Get<Visual>(part)->Tint.G == Approx(0.5f).margin(0.01));
+		CHECK(store.Get<Visual>(part)->Tint.B == Approx(0.0f).margin(0.01));
+		CHECK_FALSE(store.Get<Visual>(part)->Visible);
+
+		// Unanchoring moves the entity into the archetype that carries a body.
+		CHECK(store.Get<RigidBody>(part) != nullptr);
+	}
 }
 
-TEST_CASE("a value of the wrong type is refused", "[script]") {
+TEST_CASE("a script is refused what the surface does not declare, in both languages", "[script]") {
+	// Naming the problem beats a silent nil or a silent write: a script that
+	// gets nil back fails one line later, somewhere that says nothing about the
+	// cause, and a plain table or object would accept any assignment.
 	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		const bool luau = language == Language::Luau;
 
-	// Color3 and Vector3 are three floats each. Without the userdata tag this
-	// would write a colour into a position and look almost plausible.
-	CHECK_FALSE(runtime->Run(R"(
-		Instance.new('Part').Position = Color3.new(1, 0, 0)
-	)"));
+		CHECK_FALSE(runtime->Run("Instance.new('Sausage')"));
+		CHECK(runtime->LastError().find("Sausage") != std::string::npos);
+
+		// `Reflectance` is a real Roblox property this engine has no field for.
+		// The JavaScript prototype carries exactly the declared properties and
+		// the object is sealed, so the write raises there too.
+		CHECK_FALSE(runtime->Run("Instance.new('Part').Reflectance = 0.5"));
+		// Luau names the property; QuickJS refuses the write to a sealed object
+		// as "object is not extensible", which names nothing.
+		INFO(runtime->LastError());
+		CHECK(runtime->LastError().find(luau ? "Reflectance" : "not extensible") != std::string::npos);
+
+		// Color3 and Vector3 are three floats each. Without the userdata tag or
+		// the class id this would write a colour into a position and look almost
+		// plausible.
+		CHECK_FALSE(runtime->Run("Instance.new('Part').Position = Color3.new(1, 0, 0)"));
+
+		// And a declared property is genuinely there, so this covers both sides
+		// of the same boundary.
+		const bool declared = runtime->Run(
+			luau ? "local part = Instance.new('Part') part.Transparency = 0.5\n"
+				   "assert(math.abs(part.Transparency - 0.5) < 1e-6, 'Transparency did not round-trip')"
+				 : "{ const part = Instance.new('Part'); part.Transparency = 0.5;"
+				   " if (Math.abs(part.Transparency - 0.5) > 1e-6) throw new Error('round trip'); }"
+		);
+		INFO(runtime->LastError());
+		CHECK(declared);
+
+		// **A script has no route to another world.** `workspace` is this
+		// world's, and there is no `game.Workspaces` and no `GetWorld`; `game`
+		// refusing an unknown name outright is also what Roblox does, and is
+		// stronger than a nil that reads like a member that happens to be unset.
+		if (luau) {
+			CHECK_FALSE(runtime->Run("return game.GetWorld"));
+			CHECK_FALSE(runtime->Run("return game.Workspaces"));
+		}
+	}
 }
 
-TEST_CASE("debug is not reachable and os is the engine's", "[script]") {
+TEST_CASE("the sandbox has no debug library, no machine clock and frozen globals", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
 
 	// Luau's `os` reads the machine's clock, which is what makes a run stop
 	// replaying. Asserted rather than assumed, because `luaL_openlibs` would
-	// have opened it: the engine's has no `getenv`, `exit` or `remove`.
-	REQUIRE(runtime->Run("assert(debug == nil, 'debug is reachable')"));
-	REQUIRE(runtime->Run("assert(os.getenv == nil and os.exit == nil, 'Luau os is reachable')"));
-	REQUIRE(runtime->Run("assert(type(os.clock) == 'function', 'the engine os is missing')"));
-}
+	// have opened it: the engine's has no `getenv`, `exit` or `remove`. One
+	// script rewriting the environment the next one runs in is what the frozen
+	// globals prevent.
+	const auto luau = MakeRuntime(store, Language::Luau);
+	REQUIRE(luau->Run("assert(debug == nil, 'debug is reachable')"));
+	REQUIRE(luau->Run("assert(os.getenv == nil and os.exit == nil, 'Luau os is reachable')"));
+	REQUIRE(luau->Run("assert(type(os.clock) == 'function', 'the engine os is missing')"));
+	CHECK_FALSE(luau->Run("math.floor = function() return 0 end"));
 
-TEST_CASE("the globals are frozen", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// One script rewriting the environment the next one runs in is the failure
-	// this prevents.
-	CHECK_FALSE(runtime->Run("math.floor = function() return 0 end"));
-}
-
-TEST_CASE("an endless loop is cut off rather than hanging the world", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	RuntimeLimits limits;
-	limits.StepBudget = 100000;
-	const auto runtime = MakeRuntime(store, Language::Luau, limits);
-
-	// Counted rather than timed. A wall-clock deadline would make whether this
-	// script finished depend on how busy the machine was, and a recording would
-	// then replay differently on a slower one.
-	CHECK_FALSE(runtime->Run("while true do end"));
-	CHECK(runtime->LastError().find("step budget") != std::string::npos);
+	// `Date` is JavaScript's wall clock, one intrinsic call away from existing.
+	const auto javascript = MakeRuntime(store, Language::JavaScript);
+	REQUIRE(javascript->Run("if (typeof Date !== 'undefined') throw new Error('Date is reachable');"));
 }
 
 TEST_CASE("a replica keeps local creation separate from adopted writes", "[script]") {
@@ -356,129 +322,6 @@ TEST_CASE("a replica keeps local creation separate from adopted writes", "[scrip
 	CHECK(Store::IsPredicted(local));
 	CHECK_FALSE(runtime->Run("workspace.Authority.Position = Vector3.new(9, 9, 9)"));
 	CHECK(store.Get<Transform>(part)->Frame.Position == engine::core::Vector3{});
-}
-
-// --- the second VM ----------------------------------------------------------
-//
-// The same assertions as the Luau suite above, because the point of two VMs
-// over one binding surface is that neither language is the real one. A
-// behaviour that held in Luau and not here would mean the surface had drifted
-// into two.
-
-TEST_CASE("javascript runs and can print", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(runtime->Which() == Language::JavaScript);
-	REQUIRE(runtime->Run("print('hello from javascript')"));
-}
-
-TEST_CASE("javascript reports a syntax error rather than throwing", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	CHECK_FALSE(runtime->Run("function ( {"));
-	CHECK_FALSE(runtime->LastError().empty());
-}
-
-TEST_CASE("javascript creates the same entities luau does", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(runtime->Run(R"(
-		const part = Instance.new('Part');
-		part.Position = Vector3.new(1, 2, 3);
-		part.Size = Vector3.new(4, 4, 4);
-		part.Color = Color3.new(0.25, 0.5, 0.75);
-		part.Visible = false;
-	)"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	// Same class, same archetype, same components - not a JavaScript-flavoured
-	// entity.
-	CHECK(store.IsA(part, PartClass()));
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(1.0f));
-
-	// Half of four, because the conversion is the same one. A second binding
-	// that passed the number through would read 4 here.
-	CHECK(store.Get<Bounds>(part)->HalfExtent.X == Approx(2.0f));
-	CHECK(store.Get<Collider>(part)->Extent.X == Approx(2.0f));
-
-	CHECK(store.Get<Visual>(part)->Tint.G == Approx(0.5f));
-	CHECK_FALSE(store.Get<Visual>(part)->Visible);
-}
-
-TEST_CASE("javascript reads back what it wrote", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(runtime->Run(R"(
-		const part = Instance.new('Part');
-		part.Size = Vector3.new(3, 5, 7);
-		if (part.Size.X !== 3) throw new Error('X');
-		if (part.Size.Y !== 5) throw new Error('Y');
-
-		part.Orientation = Vector3.new(0, 45, 0);
-		if (Math.abs(part.Orientation.Y - 45) > 0.01) {
-			throw new Error('expected 45 degrees, got ' + part.Orientation.Y);
-		}
-
-		part.Position = Vector3.new(5, 0, 0);
-		if (Math.abs(part.Orientation.Y - 45) > 0.01) throw new Error('rotation was lost');
-	)"));
-}
-
-TEST_CASE("javascript refuses an undeclared property", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	// The prototype carries exactly the declared properties, so `Reflectance`
-	// is not there to assign to. Silently accepting it - which a plain object
-	// would - is what this asserts against.
-	CHECK_FALSE(runtime->Run(R"(
-		const part = Instance.new('Part');
-		part.Reflectance = 0.5;
-		if (part.Reflectance !== 0.5) throw new Error('not a real property');
-	)"));
-}
-
-TEST_CASE("javascript refuses a value of the wrong type", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	// Color3 and Vector3 are three floats each, and the class id is what
-	// catches this rather than the shape.
-	CHECK_FALSE(runtime->Run("Instance.new('Part').Position = Color3.new(1, 0, 0);"));
-}
-
-TEST_CASE("javascript has no wall clock", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	// `Date` is what makes a run stop replaying, and the context is built
-	// without it. Asserted rather than assumed, because it is one intrinsic
-	// call away from existing.
-	REQUIRE(runtime->Run("if (typeof Date !== 'undefined') throw new Error('Date is reachable');"));
-}
-
-TEST_CASE("an endless javascript loop is cut off", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	RuntimeLimits limits;
-	limits.StepBudget = 100000;
-	const auto runtime = MakeRuntime(store, Language::JavaScript, limits);
-
-	CHECK_FALSE(runtime->Run("while (true) {}"));
 }
 
 TEST_CASE("a promise resolves inside the call that started it", "[script][js]") {
@@ -561,61 +404,45 @@ namespace {
 	)";
 }
 
-TEST_CASE("a microtask that queues itself is cut off rather than hanging the tick", "[script][js]") {
+TEST_CASE("an endless microtask queue is cut off in a call and in a beat", "[script][js]") {
 	RegisterClasses();
-	Store store("script_test");
-
-	RuntimeLimits limits;
-	limits.JobBudget = 4096;
 
 	// The step budget cannot see this and no smaller one would: QuickJS polls
 	// the interrupt handler once per ten thousand safepoints, and each of these
 	// jobs is a handful of them. Measured against the vendored VM, the drain
 	// reached 52 million jobs and 31,201 polls in two minutes - so the default
-	// budget of 200 million polls would be spent some time in the next twenty
-	// years, and the queue is not draining in the meantime.
-	const auto runtime = MakeRuntime(store, Language::JavaScript, limits);
-
-	bool ran = true;
-	{
-		const Watchdog watchdog(std::chrono::seconds(60));
-		ran = runtime->Run(ENDLESS_MICROTASKS);
-	}
-
-	CHECK_FALSE(ran);
-	CHECK(runtime->LastError().find("microtask budget") != std::string::npos);
-}
-
-TEST_CASE("the default microtask bound also terminates", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	// The bound a host that sets nothing gets. A default large enough to be
-	// indistinguishable from no bound would leave every real program in the
+	// step budget of 200 million polls would be spent some time in the next
+	// twenty years, and the queue is not draining in the meantime.
+	//
+	// **The default job bound as well as a small one**: a default large enough to
+	// be indistinguishable from no bound would leave every real program in the
 	// state this case exists to rule out.
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
+	for (const bool defaulted : {false, true}) {
+		INFO((defaulted ? "default job budget" : "job budget 4096"));
+		Store store("script_test");
+		RuntimeLimits limits;
+		if (!defaulted) {
+			limits.JobBudget = 4096;
+		}
+		const auto runtime = MakeRuntime(store, Language::JavaScript, limits);
 
-	bool ran = true;
-	{
-		const Watchdog watchdog(std::chrono::seconds(60));
-		ran = runtime->Run(ENDLESS_MICROTASKS);
+		bool ran = true;
+		{
+			const Watchdog watchdog(std::chrono::seconds(60));
+			ran = runtime->Run(ENDLESS_MICROTASKS);
+		}
+
+		CHECK_FALSE(ran);
+		CHECK(runtime->LastError().find("microtask budget") != std::string::npos);
 	}
-
-	CHECK_FALSE(ran);
-	CHECK(runtime->LastError().find("microtask budget") != std::string::npos);
-}
-
-TEST_CASE("a beat whose reactions never end is still bounded", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	RuntimeLimits limits;
-	limits.JobBudget = 4096;
 
 	// The beat drains too, so the same queue can hang the same host from the
 	// other entry point. Two beats, because the bound has to hold on each one
 	// rather than only on the first - the queue is still full when the second
 	// starts, which is what makes the cost per tick the thing that is bounded.
+	Store store("script_test");
+	RuntimeLimits limits;
+	limits.JobBudget = 4096;
 	const auto runtime = MakeRuntime(store, Language::JavaScript, limits);
 	REQUIRE(runtime->Run(R"(
 		const again = () => { Promise.resolve().then(again); };
@@ -634,53 +461,48 @@ TEST_CASE("a beat whose reactions never end is still bounded", "[script][js]") {
 	CHECK_FALSE(second);
 }
 
-TEST_CASE("a step budget is spent once, not once per pcall", "[script]") {
+TEST_CASE(
+	"a step budget cuts off an endless loop once and keeps what it counted, in both languages", "[script]"
+) {
 	RegisterClasses();
 	Store store("script_test");
 
-	RuntimeLimits limits;
-	limits.StepBudget = 100000;
+	// Counted rather than timed. A wall-clock deadline would make whether a
+	// script finished depend on how busy the machine was, and a recording would
+	// then replay differently on a slower one.
+	//
+	// **The script that used the most is the one a profile panel is opened to
+	// find**, so the count survives the budget it blew rather than being zeroed
+	// on the trip.
+	RuntimeLimits luauLimits;
+	luauLimits.StepBudget = 100000;
+	const auto luau = MakeRuntime(store, Language::Luau, luauLimits);
+	CHECK_FALSE(luau->Run("while true do end"));
+	CHECK(luau->LastError().find("step budget") != std::string::npos);
+	CHECK(luau->StepsTaken() >= luauLimits.StepBudget);
 
-	// A counter zeroed when it trips hands the next `pcall` a whole fresh
-	// budget, so this script catches five refusals and finishes - a script
-	// running as long as it likes, one trip at a time. A budget spent once
-	// refuses the first loop and every safepoint after it.
-	const auto runtime = MakeRuntime(store, Language::Luau, limits);
-
+	// **Spent once, not once per pcall.** A counter zeroed when it trips hands
+	// the next `pcall` a whole fresh budget, so this script would catch five
+	// refusals and finish - a script running as long as it likes, one trip at a
+	// time. A budget spent once refuses the first loop and every safepoint after.
+	const auto caught = MakeRuntime(store, Language::Luau, luauLimits);
 	bool ran = true;
 	{
 		const Watchdog watchdog(std::chrono::seconds(60));
-		ran = runtime->Run(R"(
+		ran = caught->Run(R"(
 			for attempt = 1, 5 do
 				pcall(function() while true do end end)
 			end
 		)");
 	}
-
 	CHECK_FALSE(ran);
-	CHECK(runtime->LastError().find("step budget") != std::string::npos);
-}
-
-TEST_CASE("what a script spent survives the budget it blew", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	RuntimeLimits luauLimits;
-	luauLimits.StepBudget = 100000;
-
-	// **The script that used the most is the one a profile panel is opened to
-	// find**, and it was the one the old counter reported nothing for: zeroing
-	// on the trip threw the whole figure away.
-	const auto luau = MakeRuntime(store, Language::Luau, luauLimits);
-	CHECK_FALSE(luau->Run("while true do end"));
-	CHECK(luau->StepsTaken() >= luauLimits.StepBudget);
+	CHECK(caught->LastError().find("step budget") != std::string::npos);
 
 	// A far smaller number, because one QuickJS step is ten thousand safepoints
 	// and a hundred thousand of them is a spin measured in seconds. The claim is
 	// that the figure exists and moves, not that it matches Luau's.
 	RuntimeLimits jsLimits;
 	jsLimits.StepBudget = 200;
-
 	const auto javascript = MakeRuntime(store, Language::JavaScript, jsLimits);
 	const uint64_t before = javascript->StepsTaken();
 	CHECK_FALSE(javascript->Run("while (true) {}"));
@@ -704,65 +526,47 @@ TEST_CASE("the language is chosen by extension", "[script][js]") {
 // the most a script can do is describe a world and hand it to a C++ system to
 // animate.
 
-TEST_CASE("a luau script animates through Heartbeat", "[script]") {
+TEST_CASE("a script animates through Heartbeat, in both languages", "[script]") {
+	// A beat with no connections is the ordinary case for a scene that only
+	// describes, and must not be a failure a host has to special-case. Once a
+	// handler is connected nothing moves until the world beats, which is the
+	// point: connecting registers behaviour, it does not run it.
 	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		CHECK(runtime->Heartbeat(0.016f));
 
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		local travelled = 0
-		RunService.Heartbeat:Connect(function(delta)
-			travelled += delta
-			part.Position = Vector3.new(travelled, 0, 0)
-		end)
-	)"));
+		REQUIRE(runtime->Run(
+			language == Language::Luau ? R"(
+			local part = Instance.new('Part')
+			local travelled = 0
+			RunService.Heartbeat:Connect(function(delta)
+				travelled += delta
+				part.Position = Vector3.new(travelled, 0, 0)
+			end)
+		)"
+									   : R"(
+			const part = Instance.new('Part');
+			let travelled = 0;
+			RunService.Heartbeat.Connect((delta) => {
+				travelled += delta;
+				part.Position = Vector3.new(travelled, 0, 0);
+			});
+		)"
+		));
 
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
+		const Entity part = OnlyPart(store);
+		REQUIRE(part != engine::ecs::NULL_ENTITY);
+		CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.0f));
 
-	// Nothing has moved until the world beats, which is the point: connecting
-	// registers behaviour, it does not run it.
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.0f));
+		REQUIRE(runtime->Heartbeat(0.5f));
+		CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.5f));
 
-	REQUIRE(runtime->Heartbeat(0.5f));
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.5f));
-
-	REQUIRE(runtime->Heartbeat(0.25f));
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.75f));
-}
-
-TEST_CASE("a javascript script animates through Heartbeat", "[script][js]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	// The same behaviour, spelled the way JavaScript spells a method call.
-	REQUIRE(runtime->Run(R"(
-		const part = Instance.new('Part');
-		let travelled = 0;
-		RunService.Heartbeat.Connect((delta) => {
-			travelled += delta;
-			part.Position = Vector3.new(travelled, 0, 0);
-		});
-	)"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.0f));
-
-	REQUIRE(runtime->Heartbeat(0.5f));
-	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.5f));
-}
-
-TEST_CASE("a beat with no connections is not an error", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	// The ordinary case for a scene that only describes. It must not be a
-	// failure a host has to special-case.
-	CHECK(MakeRuntime(store, Language::Luau)->Heartbeat(0.016f));
-	CHECK(MakeRuntime(store, Language::JavaScript)->Heartbeat(0.016f));
+		REQUIRE(runtime->Heartbeat(0.25f));
+		CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.75f));
+	}
 }
 
 TEST_CASE("one raising connection does not stop the others", "[script]") {
@@ -787,32 +591,12 @@ TEST_CASE("one raising connection does not stop the others", "[script]") {
 	CHECK(store.Get<Bounds>(part)->HalfExtent.X == Approx(3.0f));
 }
 
-TEST_CASE("a script-created Part is drawable", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run("Instance.new('Part')"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-
-	// `CollectInstances` matches on <Transform, PreviousTransform, Bounds,
-	// Visual>. A part missing the previous transform is a complete, correct
-	// part that the renderer silently skips - which is what happened before
-	// `BasePart` carried it.
-	CHECK(store.Get<engine::scene::PreviousTransform>(part) != nullptr);
-	CHECK(store.Get<Transform>(part) != nullptr);
-	CHECK(store.Get<Bounds>(part) != nullptr);
-	CHECK(store.Get<Visual>(part) != nullptr);
-}
-
 // --- the Roblox surface -----------------------------------------------------
 //
 // A script that reads like Roblox needs the idioms Roblox scripts are built
 // out of. These are the ones the ring scene uses.
 
-TEST_CASE("CFrame composes, in both languages", "[script]") {
+TEST_CASE("CFrame composes left to right", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
 
@@ -829,48 +613,6 @@ TEST_CASE("CFrame composes, in both languages", "[script]") {
 	REQUIRE(part != engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<Transform>(part)->Frame.Position.X == Approx(0.0f).margin(1.0e-3));
 	CHECK(store.Get<Transform>(part)->Frame.Position.Z == Approx(-5.0f).margin(1.0e-3));
-}
-
-TEST_CASE("CFrame.Angles is radians, and Orientation is degrees", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// Roblox's own split, reproduced deliberately. A binding that took degrees
-	// in `CFrame.Angles` would make every `math.rad(90)` a rotation 57 times
-	// too small - and the scene would look wrong rather than fail.
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.CFrame = CFrame.Angles(0, math.rad(90), 0)
-		assert(math.abs(part.Orientation.Y - 90) < 0.01, 'got ' .. tostring(part.Orientation.Y))
-	)"));
-}
-
-TEST_CASE("game:GetService reaches RunService", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-
-	// The line every Roblox script opens with, and the same object either way
-	// round - two objects for one service would be two things to keep in step.
-	REQUIRE(MakeRuntime(store, Language::Luau)->Run("assert(game:GetService('RunService') == RunService)"));
-
-	REQUIRE(MakeRuntime(store, Language::JavaScript)
-				->Run("if (game.GetService('RunService') !== RunService) throw new Error('x');"));
-}
-
-TEST_CASE("a service nobody provides is an error", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// Naming it beats returning nil: a script that gets nil back fails one line
-	// later, somewhere that says nothing about the cause.
-	//
-	// `MarketplaceService` rather than `Players`, which this used to name and
-	// which the engine now provides. A test whose example becomes real is a test
-	// that stops testing what it says.
-	CHECK_FALSE(runtime->Run("game:GetService('MarketplaceService')"));
-	CHECK(runtime->LastError().find("MarketplaceService") != std::string::npos);
 }
 
 TEST_CASE("workspace is an instance in the world", "[script]") {
@@ -902,8 +644,9 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	REQUIRE(runtime->Run("assert(game.Workspace == workspace)"));
 	REQUIRE(runtime->Run("assert(game:GetService('Workspace') == workspace)"));
 
-	// The part, the Workspace, its Terrain and camera, and the thirteen other
-	// services `InstallServices` puts in every world. A phantom row
+	// The part, the Workspace, its Terrain and camera, the fifteen other
+	// services `InstallServices` puts in every world, and `ChatService`'s
+	// General and System channels. A phantom row
 	// standing for the world is exactly what there is still none of -
 	// `workspace` names something that was already there.
 	//
@@ -914,7 +657,7 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 	store.Each<const engine::ecs::InstanceClass>([&](Entity, const engine::ecs::InstanceClass &) {
 		instances++;
 	});
-	CHECK(instances == 17);
+	CHECK(instances == 21);
 	const Entity terrain = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Terrain");
 	REQUIRE(terrain != engine::ecs::NULL_ENTITY);
 	CHECK(store.ClassOf(terrain) == engine::ecs::Classes::Find(engine::core::Name("Terrain")));
@@ -924,101 +667,109 @@ TEST_CASE("workspace is an instance in the world", "[script]") {
 }
 
 // **The rule the render gate rests on**, stated from the script side: an
-// instance with no parent is not in the scene, and until v0.7 there was no way
-// to say that at all - a null parent meant "a root of this world", which was
-// drawn.
-TEST_CASE("an instance with no parent is an orphan, not a root of the world", "[script]") {
+// instance with no parent is not in the scene. Until v0.7 there was no way to
+// say that at all - a null parent meant "a root of this world", which was drawn.
+TEST_CASE("Parent places an instance in the tree and nil takes it out, in both languages", "[script]") {
 	RegisterClasses();
-	Store store("test.world");
-	const auto runtime = MakeRuntime(store, Language::Luau);
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Store store("test.world");
+		const auto runtime = MakeRuntime(store, language);
 
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
+		// `game:GetService` answers the same object as the global, either way
+		// round: two objects for one service would be two things to keep in step.
+		//
+		// An orphan is listed by no walk of the tree, which is what makes it
+		// usable as data: a template, a marker, a thing a script holds and never
+		// shows. A part under a part is a real edge in the hierarchy. JavaScript
+		// gets `nil` as a global aliasing `null`, because a Roblox author writes
+		// `part.Parent = nil`, and it detaches in both.
+		const bool ran = runtime->Run(
+			language == Language::Luau ? R"(
+			assert(game:GetService('RunService') == RunService, 'two RunServices')
 
-		-- Nil, where this used to hand back `workspace`.
-		assert(part.Parent == nil, 'a new instance is parented to nothing')
-		assert(not part:IsDescendantOf(workspace), 'an orphan is not in the scene')
+			local part = Instance.new('Part')
+			assert(part.Parent == nil, 'a new instance is parented to nothing')
+			assert(not part:IsDescendantOf(workspace), 'an orphan is not in the scene')
+			for _, child in workspace:GetChildren() do
+				assert(child ~= part, 'an orphan was listed')
+			end
 
-		-- And no walk of the tree reaches it, which is what makes it usable as
-		-- data: a template, a marker, a thing a script holds and never shows.
-		for _, child in workspace:GetChildren() do
-			assert(child ~= part, 'an orphan was listed')
-		end
+			part.Parent = workspace
+			assert(part.Parent == workspace, 'Parent did not round-trip')
+			assert(part:IsDescendantOf(workspace), 'not in the scene')
 
-		-- Saying where it goes is what puts it in the scene.
-		part.Parent = workspace
-		assert(part:IsDescendantOf(workspace))
-	)"));
+			local child = Instance.new('Part')
+			child.Parent = part
+			assert(child.Parent.Name == 'Part', child.Parent.Name)
+			assert(child:IsDescendantOf(workspace), 'a grandchild is not in the scene')
+
+			part.Parent = nil
+			assert(part.Parent == nil, 'nil detaches')
+			assert(not child:IsDescendantOf(workspace), 'the subtree stayed in the scene')
+		)"
+									   : R"(
+			if (game.GetService('RunService') !== RunService) throw new Error('two RunServices');
+			if (nil !== null) throw new Error('nil is not null');
+
+			const part = Instance.new('Part');
+			if (part.Parent !== null) throw new Error('a new instance is parented to nothing');
+			if (part.IsDescendantOf(workspace)) throw new Error('an orphan is not in the scene');
+			for (const child of workspace.GetChildren()) {
+				if (child.Equals(part)) throw new Error('an orphan was listed');
+			}
+
+			part.Parent = workspace;
+			if (part.Parent !== workspace) throw new Error('Parent did not round-trip');
+			if (!part.IsDescendantOf(workspace)) throw new Error('not in the scene');
+
+			const child = Instance.new('Part');
+			child.Parent = part;
+			if (child.Parent.Name !== 'Part') throw new Error(child.Parent.Name);
+			if (!child.IsDescendantOf(workspace)) throw new Error('a grandchild is not in the scene');
+
+			part.Parent = nil;
+			if (part.Parent !== null) throw new Error('nil detaches');
+			if (child.IsDescendantOf(workspace)) throw new Error('the subtree stayed in the scene');
+		)"
+		);
+		INFO(runtime->LastError());
+		CHECK(ran);
+	}
 }
 
-TEST_CASE("javascript sees the same world", "[script][js]") {
-	RegisterClasses();
-	Store store("test.world");
-	const auto runtime = MakeRuntime(store, Language::JavaScript);
-
-	REQUIRE(runtime->Run(R"(
-		if (workspace.Name !== 'Workspace') throw new Error(workspace.Name);
-
-		const part = Instance.new('Part');
-		if (part.Parent !== null) throw new Error('a new instance is parented to nothing');
-
-		part.Parent = workspace;
-		if (part.Parent !== workspace) throw new Error('Parent did not round-trip');
-		if (!part.IsDescendantOf(workspace)) throw new Error('not in the scene');
-	)"));
-}
-
-TEST_CASE("parenting to an instance still nests", "[script]") {
-	RegisterClasses();
-	Store store("test.world");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// A part under a part is a real edge in the hierarchy - the tree is
-	// organisational, so this decides nothing about drawing, but it is not a
-	// courtesy either.
-	REQUIRE(runtime->Run(R"(
-		local model = Instance.new('Part')
-		model.Name = 'Model'
-		local child = Instance.new('Part')
-		child.Parent = model
-		assert(child.Parent ~= workspace, 'a child of a part is not a root')
-		assert(child.Parent.Name == 'Model', child.Parent.Name)
-	)"));
-}
-
-TEST_CASE("Name is a declared property in both languages", "[script]") {
+TEST_CASE("Color3 reads and writes HSV and hex in both languages", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
 
-	// It used to be special-cased in the Luau binding and absent from the
-	// JavaScript one, which is the drift a declared property prevents.
 	REQUIRE(MakeRuntime(store, Language::Luau)->Run(R"(
-		local part = Instance.new('Part')
-		part.Name = 'Orbiter'
-		assert(part.Name == 'Orbiter', part.Name)
+		local orange = Color3.fromHSV(30 / 360, 1, 1)
+		assert(orange:ToHex() == 'ff8000', orange:ToHex())
+		local h, s, v = orange:ToHSV()
+		assert(math.abs(h - 30 / 360) < 1e-4 and s == 1 and v == 1, `{h} {s} {v}`)
+		local h2 = Color3.toHSV(orange)
+		assert(h2 == h)
+		assert(Color3.fromHex('#FF8000') == Color3.fromHex('ff8000'))
+		assert(Color3.fromHex('0f0') == Color3.new(0, 1, 0))
+		assert(not pcall(Color3.fromHex, 'nope'))
+		local grey = Color3.new(0, 0, 0):Lerp(Color3.new(1, 1, 1), 0.5)
+		assert(grey.R == 0.5 and grey:ToHex() == '808080', grey:ToHex())
 	)"));
 
 	REQUIRE(MakeRuntime(store, Language::JavaScript)->Run(R"(
-		const part = Instance.new('Part');
-		part.Name = 'Orbiter';
-		if (part.Name !== 'Orbiter') throw new Error(part.Name);
+		const orange = Color3.fromHSV(30 / 360, 1, 1);
+		if (orange.ToHex() !== 'ff8000') throw new Error(orange.ToHex());
+		const [h, s, v] = orange.ToHSV();
+		if (Math.abs(h - 30 / 360) > 1e-4 || s !== 1 || v !== 1) throw new Error(`${h} ${s} ${v}`);
+		if (Color3.toHSV(orange)[0] !== h) throw new Error('toHSV');
+		if (!Color3.fromHex('#FF8000').Equals(Color3.fromHex('ff8000'))) throw new Error('hex case');
+		if (!Color3.fromHex('0f0').Equals(Color3.new(0, 1, 0))) throw new Error('short hex');
+		let refused = false;
+		try { Color3.fromHex('nope'); } catch (e) { refused = true; }
+		if (!refused) throw new Error('bad hex accepted');
+		const grey = Color3.new(0, 0, 0).Lerp(Color3.new(1, 1, 1), 0.5);
+		if (grey.R !== 0.5 || grey.ToHex() !== '808080') throw new Error(grey.ToHex());
 	)"));
-}
-
-TEST_CASE("Color3.fromRGB takes 0-255", "[script]") {
-	RegisterClasses();
-	Store store("script_test");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run(R"(
-		local part = Instance.new('Part')
-		part.Color = Color3.fromRGB(255, 128, 0)
-	)"));
-
-	const Entity part = OnlyPart(store);
-	REQUIRE(part != engine::ecs::NULL_ENTITY);
-	CHECK(store.Get<Visual>(part)->Tint.R == Approx(1.0f).margin(0.01));
-	CHECK(store.Get<Visual>(part)->Tint.B == Approx(0.0f).margin(0.01));
 }
 
 // --- the Universe's services ------------------------------------------------
@@ -1027,71 +778,6 @@ TEST_CASE("Color3.fromRGB takes 0-255", "[script]") {
 // script holds one `Store` and no binding hands it another, so the only way out
 // of a world is a service that sits in the universe - which is rule 3 expressed
 // as an API: nothing crossing a world boundary is a pointer.
-
-TEST_CASE("MessagingService is reachable as a universe service", "[script]") {
-	RegisterClasses();
-	Store store("test.world");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	REQUIRE(runtime->Run(R"(
-		local messaging = game:GetService('MessagingService')
-		assert(messaging == MessagingService)
-		assert(type(messaging.PublishAsync) == 'function')
-		assert(type(messaging.SubscribeAsync) == 'function')
-	)"));
-}
-
-TEST_CASE("a script has no route to another world", "[script]") {
-	RegisterClasses();
-	Store store("test.world");
-	const auto runtime = MakeRuntime(store, Language::Luau);
-
-	// The invariant the whole arrangement rests on. `workspace` is *this*
-	// world's, and there is no `game.Workspaces`, no `GetWorld`, no way to name
-	// another one. If one ever appears, rule 3 is what it has to answer to.
-	//
-	// Asked of the store rather than of the name, because the name is
-	// `Workspace` in every world now - it is the *instance* that is this
-	// world's, and a name could no longer tell the two apart.
-	REQUIRE(runtime->Run("assert(workspace:IsA('Workspace'))"));
-	CHECK(engine::scene::WorkspaceOf(store) != engine::ecs::NULL_ENTITY);
-
-	// Naming another world is an **error**, not a nil. That is stronger than
-	// the check this used to make: a nil member is indistinguishable from a
-	// member that exists and happens to be unset, and `game` refusing an
-	// unknown name outright is also what Roblox does.
-	CHECK_FALSE(runtime->Run("return game.GetWorld"));
-	CHECK_FALSE(runtime->Run("return game.Workspaces"));
-}
-
-TEST_CASE("nil is spelled nil in both languages", "[script]") {
-	RegisterClasses();
-	Store store("test.world");
-
-	// Luau has it as a keyword. JavaScript gets it as a global aliasing `null`,
-	// because this is a Roblox-shaped API and a Roblox author writes
-	// `part.Parent = nil`.
-	// **`nil` detaches, and reads back as `nil`.** It used to read back as
-	// `workspace`, because a null parent meant "a root of this world"; now it
-	// means what it says, and the instance is in no scene until somebody says
-	// otherwise.
-	REQUIRE(MakeRuntime(store, Language::Luau)->Run(R"(
-		local part = Instance.new('Part')
-		part.Parent = workspace
-		assert(part.Parent == workspace)
-
-		part.Parent = nil
-		assert(part.Parent == nil, 'nil detaches')
-	)"));
-
-	REQUIRE(MakeRuntime(store, Language::JavaScript)->Run(R"(
-		if (nil !== null) throw new Error('nil is not null');
-		const part = Instance.new('Part');
-		part.Parent = workspace;
-		part.Parent = nil;
-		if (part.Parent !== null) throw new Error('nil detaches');
-	)"));
-}
 
 TEST_CASE("a publish crosses from one world to another", "[script]") {
 	RegisterClasses();

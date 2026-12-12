@@ -11,54 +11,66 @@ TEST_SUITE_ID("engine.core.fixedtimestep")
 using Catch::Approx;
 using engine::core::FixedTimestep;
 
-TEST_CASE("the delta is the rate inverted and never varies", "[timestep]") {
-	FixedTimestep timestep(60.0);
+TEST_CASE("the delta is the rate inverted, never varies, and a non-positive rate is refused", "[timestep]") {
+	{
+		FixedTimestep timestep(60.0);
 
-	REQUIRE(timestep.Rate() == Approx(60.0));
-	REQUIRE(timestep.Delta() == Approx(1.0f / 60.0f));
+		REQUIRE(timestep.Rate() == Approx(60.0));
+		REQUIRE(timestep.Delta() == Approx(1.0f / 60.0f));
 
-	// Whatever the frame did, the tick delta is the same. That is the whole
-	// point - a system integrating by it produces the same result at any
-	// frame rate.
-	timestep.Advance(0.100f);
-	REQUIRE(timestep.Delta() == Approx(1.0f / 60.0f));
-}
-
-TEST_CASE("a rate of zero or less is refused", "[timestep]") {
-	// Would divide to infinity, then run the clamp every frame forever.
-	REQUIRE(FixedTimestep(0.0).Rate() > 0.0);
-	REQUIRE(FixedTimestep(-30.0).Rate() > 0.0);
-}
-
-TEST_CASE("a frame shorter than a tick runs no tick", "[timestep]") {
-	FixedTimestep timestep(60.0);
-
-	// 300 fps against a 60 Hz tick. Four frames in five advance nothing, and
-	// that is correct rather than a stall.
-	REQUIRE(timestep.Advance(1.0f / 300.0f) == 0);
-	REQUIRE(timestep.TotalTicks() == 0);
-}
-
-TEST_CASE("leftover time accumulates until it is a tick", "[timestep]") {
-	FixedTimestep timestep(60.0);
-	const float frame = 1.0f / 300.0f;
-
-	int total = 0;
-	for (int index = 0; index < 5; index++) {
-		total += timestep.Advance(frame);
+		// Whatever the frame did, the tick delta is the same. That is the whole
+		// point - a system integrating by it produces the same result at any
+		// frame rate.
+		timestep.Advance(0.100f);
+		REQUIRE(timestep.Delta() == Approx(1.0f / 60.0f));
 	}
 
-	// Five frames of 1/300 is 1/60 exactly.
-	REQUIRE(total == 1);
-	REQUIRE(timestep.TotalTicks() == 1);
+	{
+		// Would divide to infinity, then run the clamp every frame forever.
+		REQUIRE(FixedTimestep(0.0).Rate() > 0.0);
+		REQUIRE(FixedTimestep(-30.0).Rate() > 0.0);
+	}
 }
 
-TEST_CASE("a slow frame runs several ticks", "[timestep]") {
-	FixedTimestep timestep(60.0);
+TEST_CASE("Advance runs whole ticks, carries the remainder and ignores non-positive frames", "[timestep]") {
+	{
+		FixedTimestep timestep(60.0);
 
-	// 20 fps against a 60 Hz tick.
-	REQUIRE(timestep.Advance(1.0f / 20.0f) == 3);
-	REQUIRE(timestep.TotalTicks() == 3);
+		// 300 fps against a 60 Hz tick. Four frames in five advance nothing, and
+		// that is correct rather than a stall.
+		REQUIRE(timestep.Advance(1.0f / 300.0f) == 0);
+		REQUIRE(timestep.TotalTicks() == 0);
+	}
+
+	{
+		FixedTimestep timestep(60.0);
+		const float frame = 1.0f / 300.0f;
+
+		int total = 0;
+		for (int index = 0; index < 5; index++) {
+			total += timestep.Advance(frame);
+		}
+
+		// Five frames of 1/300 is 1/60 exactly.
+		REQUIRE(total == 1);
+		REQUIRE(timestep.TotalTicks() == 1);
+	}
+
+	{
+		FixedTimestep timestep(60.0);
+
+		// 20 fps against a 60 Hz tick.
+		REQUIRE(timestep.Advance(1.0f / 20.0f) == 3);
+		REQUIRE(timestep.TotalTicks() == 3);
+	}
+
+	{
+		FixedTimestep timestep(60.0);
+
+		REQUIRE(timestep.Advance(0.0f) == 0);
+		REQUIRE(timestep.Advance(-1.0f) == 0);
+		REQUIRE(timestep.TotalTicks() == 0);
+	}
 }
 
 TEST_CASE("the tick rate holds across render rates", "[timestep]") {
@@ -105,33 +117,48 @@ TEST_CASE("a host can choose a narrower catch-up ceiling", "[timestep]") {
 	CHECK(timestep.Advance(1.0f / 60.0f, 2) == 1);
 }
 
-TEST_CASE("alpha is where the render sits between ticks", "[timestep]") {
-	FixedTimestep timestep(60.0);
+TEST_CASE("alpha is where the render sits between ticks and stays in range", "[timestep]") {
+	{
+		FixedTimestep timestep(60.0);
 
-	timestep.Advance(1.0f / 60.0f);
-	REQUIRE(timestep.Alpha() == Approx(0.0f).margin(1e-3));
+		timestep.Advance(1.0f / 60.0f);
+		REQUIRE(timestep.Alpha() == Approx(0.0f).margin(1e-3));
 
-	// Half a tick further on.
-	timestep.Advance(1.0f / 120.0f);
-	REQUIRE(timestep.Alpha() == Approx(0.5f).margin(1e-3));
-}
+		// Half a tick further on.
+		timestep.Advance(1.0f / 120.0f);
+		REQUIRE(timestep.Alpha() == Approx(0.5f).margin(1e-3));
+	}
 
-TEST_CASE("alpha stays in range", "[timestep]") {
-	FixedTimestep timestep(60.0);
+	{
+		FixedTimestep timestep(60.0);
 
-	for (const float frame : {0.0f, 0.001f, 0.016f, 0.5f, 2.0f}) {
-		timestep.Advance(frame);
-		REQUIRE(timestep.Alpha() >= 0.0f);
-		REQUIRE(timestep.Alpha() <= 1.0f);
+		for (const float frame : {0.0f, 0.001f, 0.016f, 0.5f, 2.0f}) {
+			timestep.Advance(frame);
+			REQUIRE(timestep.Alpha() >= 0.0f);
+			REQUIRE(timestep.Alpha() <= 1.0f);
+		}
 	}
 }
 
-TEST_CASE("a negative or zero frame time advances nothing", "[timestep]") {
-	FixedTimestep timestep(60.0);
+TEST_CASE("SecondsUntilTick is the frame time left before Advance owes a tick", "[timestep]") {
+	FixedTimestep timestep(50.0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.02));
 
-	REQUIRE(timestep.Advance(0.0f) == 0);
-	REQUIRE(timestep.Advance(-1.0f) == 0);
-	REQUIRE(timestep.TotalTicks() == 0);
+	CHECK(timestep.Advance(0.015f) == 0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.005).margin(1e-6));
+
+	// Feeding the reported wait, past float rounding, makes the tick owed.
+	CHECK(timestep.Advance(static_cast<float>(timestep.SecondsUntilTick() + 1e-6)) == 1);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.02).margin(1e-5));
+
+	// A rate change moves the deadline at once, and an owed tick waits for nothing.
+	timestep.SetRate(200.0);
+	CHECK(timestep.SecondsUntilTick() == Approx(0.005).margin(1e-5));
+	timestep.SetRate(50.0);
+	CHECK(timestep.Advance(0.019f) == 0);
+	timestep.SetRate(100.0);
+	CHECK(timestep.SecondsUntilTick() == 0.0);
+	CHECK(timestep.Advance(0.0f) == 1);
 }
 
 TEST_CASE("changing the rate keeps the accumulated time", "[timestep]") {

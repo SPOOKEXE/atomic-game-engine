@@ -1,6 +1,6 @@
 #pragma once
 
-// Asking a hash grid what is where.
+// Asking a hash grid, a hierarchy or a plain list of boxes what is where.
 //
 // **Everything here answers against boxes.** A grid holds a `Proxy`, a proxy
 // holds an `AABB`, and that is the whole of what these functions know about a
@@ -10,19 +10,21 @@
 // `OverlapSphere` from a metre away, correctly, and it is the caller's job to
 // decide that the exact shapes do not touch.
 //
-// **There will be two functions called `Raycast`.** This one hits proxy boxes
-// in an index. The one `physics` will grow hits colliders, and will call this
-// one to find the candidates it then tests exactly. Reaching for the wrong one
+// **There are two functions called `Raycast`.** This one hits proxy boxes in
+// an index. `physics::Raycast` hits colliders: it walks the same `CastRay`
+// and tests each candidate exactly inside the walk. Reaching for the wrong one
 // does not fail to compile and does not obviously fail at runtime - it returns
 // a plausible answer that is a box away from the right one.
 //
-// **The storage is the caller's.** Every query but one writes into a span the
+// **The storage is the caller's.** Every list query writes into a span the
 // caller owns and returns what it learned about the writing, so a system that
 // queries every tick allocates nothing. `CODE_FORMAT.md` bans an output
 // parameter "where a return value works", and here it does not work: the
 // container has to be the caller's, and `QueryResult` is the struct return that
-// carries the rest. `Raycast` is the exception because there is at most one
-// answer and it fits in the return - the same shape as `assets::Grant::Open`.
+// carries the rest. `Raycast` and `RaycastBox` are the exceptions because
+// there is at most one answer and it fits in the return - the same shape as
+// `assets::Grant::Open` - and `CastRay` hands each candidate to the caller's
+// visitor instead of storing anything.
 //
 // @tier L6 · shared
 
@@ -37,6 +39,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <type_traits>
 
 namespace engine::spatial {
 
@@ -59,12 +62,64 @@ namespace engine::spatial {
 		bool BudgetExhausted = false;
 	};
 
+	// The callback a ray walk hands each candidate to.
+	//
+	// Called with a proxy whose box the ray enters within the current reach,
+	// the distance of that entry, and the reach itself. It returns the reach
+	// the walk keeps: the same value to carry on, a shorter one once something
+	// nearer is known. Proxies whose boxes start beyond the reach are not
+	// visited, so a closest-hit caller running an exact test per candidate
+	// stops the walk as soon as nothing further along can beat its answer.
+	//
+	// A non-owning reference to a callable, so the walk is one compiled body
+	// for every caller and a closure costs no allocation. The callable must
+	// outlive the call it is passed to, which a lambda written in the argument
+	// list does.
+	class RayVisitor {
+	  public:
+		template <class Visit>
+		RayVisitor(Visit &&visit) // NOLINT(google-explicit-constructor)
+			: Context(const_cast<void *>(static_cast<const void *>(&visit))),
+			  Call([](void *context, const Proxy &proxy, float entry, float reach) {
+				  return (*static_cast<std::remove_reference_t<Visit> *>(context))(proxy, entry, reach);
+			  }) {}
+
+		// Hands one candidate to the callable and returns the reach it keeps.
+		float operator()(const Proxy &proxy, float entry, float reach) const {
+			return Call(Context, proxy, entry, reach);
+		}
+
+	  private:
+		void *Context;
+		float (*Call)(void *, const Proxy &, float, float);
+	};
+
+	// Walks the proxies a ray meets, nearest region first, clipped by reach.
+	//
+	// The one ray walk both indexes share. The grid steps cells along the ray
+	// and stops once the reach ends inside the cell just visited; the tree
+	// tests the ray against each node, descends the nearer child first and
+	// skips nodes that start beyond the reach. Every visited proxy passed the
+	// mask and an exact ray-box test against its own tight bounds.
+	//
+	// Visit order is a function of the index and the ray alone, so a caller
+	// that breaks equal distances by proxy id gets the same answer on every
+	// run and thread. A ray with no direction, or a reach that is not
+	// positive, visits nothing.
+	//
+	// @threadsafe
+	void
+	CastRay(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit);
+	// The same walk over a hierarchy.
+	void CastRay(
+		const DynamicBvh &tree, const core::Ray &ray, float maxDistance, LayerMask mask, RayVisitor visit
+	);
+
 	// Finds the nearest proxy box a ray meets.
 	//
-	// The nearest, not the first found: the walk visits cells in a fixed order
-	// that has nothing to do with distance, so every candidate is tested and
-	// the closest kept. Two candidates at the same distance resolve in walk
-	// order, which is stable for a given grid and input.
+	// A `CastRay` visitor that tests each candidate box and keeps the
+	// closest. Two candidates at the same distance resolve to the smaller
+	// proxy id, so the grid and the tree agree.
 	//
 	// @param grid        The index to ask.
 	// @param ray         Origin and **unit** direction. A ray with no direction
@@ -78,25 +133,24 @@ namespace engine::spatial {
 	std::optional<core::RayHit>
 	Raycast(const HashGrid &grid, const core::Ray &ray, float maxDistance, LayerMask mask = LayerMask::All());
 
-	// Finds the nearest proxy box a ray meets, testing every proxy once.
+	// The same walk over a plain list of boxes, testing every proxy once.
 	//
-	// For a single cast over boxes gathered just for it, where building a
-	// `HashGrid` would cost far more than the cast: a grid over a large map
-	// spends millions of cell entries to answer one ray. Equal distances keep
-	// the earlier proxy in `proxies`.
-	//
-	// @param proxies     The boxes to test.
-	// @param ray         Origin and **unit** direction.
-	// @param maxDistance How far to travel, in metres.
-	// @param mask        Which layers to consider.
-	// @return The nearest hit, or nothing.
-	// @threadsafe
-	std::optional<core::RayHit> RaycastProxies(
+	// For a cast over boxes gathered just for it, where building an index
+	// would cost far more than the cast: a grid over a large map spends
+	// millions of cell entries to answer one ray. Visits in list order.
+	void CastRay(
 		std::span<const Proxy> proxies,
 		const core::Ray &ray,
 		float maxDistance,
-		LayerMask mask = LayerMask::All()
+		LayerMask mask,
+		RayVisitor visit
 	);
+
+	// Where a ray enters one axis-aligned box, with the face it entered
+	// through, or nothing. `Id` is zero. For a caller testing a shape of its
+	// own in the shape's local frame, such as an oriented box.
+	// @threadsafe
+	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance);
 
 	// Finds the nearest matching DynamicBvh proxy hit by the ray.
 	std::optional<core::RayHit> Raycast(

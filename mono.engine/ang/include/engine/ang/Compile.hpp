@@ -32,6 +32,7 @@ namespace engine::ang {
 
 	const char *Describe(DiagnosticCode code);
 
+	// One reason Compile refused, naming the node and port where it applies.
 	struct Diagnostic {
 		DiagnosticCode Code = DiagnosticCode::Graph;
 		graphcore::CompileStatus GraphStatus = graphcore::CompileStatus::Ok;
@@ -42,6 +43,7 @@ namespace engine::ang {
 		std::vector<std::string> Cycle{};
 	};
 
+	// Which domain the plan runs in, and the size limits Compile refuses past.
 	struct CompileOptions {
 		Domain Runs = Domain::Tool;
 		size_t MaximumNodes = 4096;
@@ -63,6 +65,7 @@ namespace engine::ang {
 		std::function<Value(const Value &)> Convert{};
 	};
 
+	// One input port of a planned node, with its default and the outputs it reads.
 	struct PlannedInput {
 		std::string Port{};
 		TypeId Type{};
@@ -71,6 +74,7 @@ namespace engine::ang {
 		std::vector<PlannedSource> Sources{};
 	};
 
+	// One node of a Plan, resolved against its definition and flattened out of subgraphs.
 	struct PlannedNode {
 		// Flattened id; subgraph members read "outer/inner".
 		std::string Id{};
@@ -80,6 +84,8 @@ namespace engine::ang {
 		// Params with definition defaults filled in. Shared so async jobs can hold them.
 		std::shared_ptr<const std::map<std::string, Value>> Params{};
 		bool Bypassed = false;
+		// Copied from NodeInstance::Disabled. The runner skips the node.
+		bool Disabled = false;
 		ExecMode Mode = ExecMode::Sync;
 		uint32_t Wave = 0;
 		std::vector<PlannedInput> Inputs{};
@@ -87,10 +93,11 @@ namespace engine::ang {
 		std::vector<TypeId> OutputTypes{};
 		// DataType::Bytes per output, copied so the plan does not need the registry.
 		std::vector<std::function<size_t(const Value &)>> OutputBytes{};
-		// Def id, version, params, bypass and upstream hashes. No time, no addresses.
+		// Def id, version, params, bypass, disabled and upstream hashes. No time, no addresses.
 		uint64_t Hash = 0;
 	};
 
+	// A compiled graph: flattened nodes in dependency waves, ready for a Runner.
 	class Plan {
 	  public:
 		Domain Runs = Domain::Tool;
@@ -115,6 +122,7 @@ namespace engine::ang {
 		std::unordered_map<std::string, uint32_t> Index{};
 	};
 
+	// Whether Compile accepted the graph, and why not when it refused.
 	struct CompileResult {
 		bool Ok = false;
 		std::vector<Diagnostic> Diagnostics{};

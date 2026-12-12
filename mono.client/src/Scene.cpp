@@ -5,6 +5,9 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -16,6 +19,7 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineGraph.hpp>
@@ -25,7 +29,8 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/render/portal/PortalGeometryDraw.hpp>
+#include <engine/physics/Wormholes.hpp>
+#include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Attachments.hpp>
@@ -36,6 +41,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Wire.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
@@ -44,12 +50,16 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
-#include <engine/scene/portals/CameraPortalView.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -59,11 +69,13 @@
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <span>
 #include <string>
 
@@ -124,8 +136,8 @@ namespace client {
 				return;
 			}
 
-			const auto *control = store.Resource<engine::scene::CameraController>();
-			if (control != nullptr && control->Mode == engine::scene::CameraMode::Scriptable) {
+			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
+			if (lens != nullptr && lens->Type == engine::scene::CameraType::Scriptable) {
 				return;
 			}
 			if (engine::scene::CameraSubjectRoot(store, active->Entity) != engine::ecs::NULL_ENTITY) {
@@ -390,233 +402,97 @@ namespace client {
 		return best;
 	}
 
-	engine::world::WorldId ResolveCameraPortalWorld(
-		engine::world::Universe &universe,
-		engine::world::WorldId inputWorld,
-		engine::world::WorldId visualWorld,
-		engine::core::CFrame &eye,
-		engine::scene::Camera &lens,
-		engine::render::PortalImageHost *images,
-		engine::render::PortalImageHost::Time now,
-		engine::world::WorldId topologyOwner
-	) {
-		using namespace engine;
-		scene::CameraPortalView history;
-		ecs::Entity camera = ecs::NULL_ENTITY;
-		std::optional<core::CFrame> armInput;
-		std::optional<core::CFrame> followingHead;
-		bool subjectFollowing = false;
-		universe.Enter(inputWorld, [&](Store &store) {
-			if (const auto *active = store.Resource<scene::ActiveCamera>()) {
-				camera = active->Entity;
-				if (const auto *found = store.Get<scene::CameraPortalView>(camera)) history = *found;
-				const auto *controller = store.Resource<scene::CameraController>();
-				const ecs::Entity subject = scene::CameraSubjectRoot(store, camera);
-				const auto *placement = store.Get<scene::Transform>(subject);
-				if (controller == nullptr || placement == nullptr ||
-					controller->Mode == scene::CameraMode::Scriptable)
-					return;
-				subjectFollowing = true;
-				const core::Vector3 head =
-					placement->Frame.Position + controller->Basis.UpVector() * controller->HeadHeight;
-				followingHead = core::CFrame(head);
-				const core::CFrame orbit = scene::CameraOrbit(
-					*controller,
-					placement->Frame.Position,
-					controller->OccludedDistance >= 0.0f ? controller->OccludedDistance : controller->Distance
-				);
-				scene::SeamTransform pane;
-				if (scene::PortalCrossing(store, head, orbit.Position, pane)) {
-					core::CFrame placed = pane.Place(orbit);
-					(void)scene::ClearOfPanes(store, placed.Position);
-					if ((placed.Position - eye.Position).Magnitude() < .001f &&
-						placed.LookVector().Dot(eye.LookVector()) > .9999f &&
-						placed.UpVector().Dot(eye.UpVector()) > .9999f) {
-						// **The mapped arm, and the reason is the guard above.** The
-						// comparison only passes when `PlaceCamera` already produced
-						// exactly this pose, so the authored input for the route has to
-						// be the pose that carries, not the raw orbit behind it. The raw
-						// orbit is the *pre-crossing* position: handing it to a route
-						// whose own map is still identity returns it unchanged, and the
-						// caller then holds an eye in the room the subject left while its
-						// camera row says otherwise. Culling reads that eye and keeps the
-						// wrong half of the world - the whole picture went black the
-						// moment a same-world seam mapped the arm.
-						armInput = placed;
-					}
-				}
-			}
-		});
-		if (camera == ecs::NULL_ENTITY) return visualWorld;
-		std::vector<WorldIdentity> worlds;
-		SurveyWorlds(universe, worlds);
-		core::Name authored;
-		for (const auto &entry : worlds)
-			if (entry.Id == inputWorld) authored = entry.Authored;
-		if (!authored.IsValid()) return {};
-		const auto sameMap = [](const scene::SeamTransform &left, const scene::SeamTransform &right) {
-			const core::CFrame origin;
-			const core::CFrame leftAtOrigin = left.Place(origin);
-			const core::CFrame rightAtOrigin = right.Place(origin);
-			return std::abs(left.Scale - right.Scale) < .0001f &&
-				   (leftAtOrigin.Position - rightAtOrigin.Position).Magnitude() < .001f &&
-				   std::abs(glm::dot(leftAtOrigin.Rotation(), rightAtOrigin.Rotation())) > .9999f;
-		};
-		// Following placement has already resolved its arm. After body continuation,
-		// an empty local route must drop its old map instead of carrying that eye twice.
-		if (subjectFollowing && history.Route.empty() && history.Started &&
-			history.World == authored.Text() && !sameMap(history.FromInput, {}))
-			history = {};
-		// A route can start before a replica learns its authored name, and then
-		// records the local one. Map a local name to the authored name it now
-		// carries; without that the route would stop resolving for good once the
-		// identity lands.
-		auto resolve = [&](core::Name name) {
-			for (const auto &entry : worlds)
-				if (entry.Authored.IsValid() && universe.NameOf(entry.Id) == name) {
-					name = entry.Authored;
-					break;
-				}
-			if (name == authored) return visualWorld;
-			return ResolveDestinationWorld(worlds, visualWorld, name);
-		};
-		// Resuming follow can place the eye across a foreign pane immediately.
-		// Start in the subject's chart, then let the finite seam loop trace the
-		// arm. A locally mapped arm already carries its pose and must not be retraced.
-		if (!history.Started && followingHead && !armInput &&
-			scene::StepCameraPortalView(history, authored.Text(), *followingHead, {}) ==
-				scene::CameraPortalStep::Invalid)
-			return {};
-		std::vector<scene::PortalSeam> seams;
-		const core::CFrame authoredInput = armInput.value_or(eye);
-		for (size_t hop = 0; hop < scene::MAX_CAMERA_PORTAL_ROUTE_HOPS; ++hop) {
-			const auto selected = history.Started ? resolve(core::Name(history.World)) : visualWorld;
-			if (!selected.IsValid()) {
-				ENGINE_LOG(
-					core::LogLevel::Trace,
-					"client",
-					"camera route missing world {} from {}",
-					history.World,
-					authored.Text()
-				);
-				return {};
-			}
-			if (universe.IsRemote(selected)) {
-				if (images == nullptr) return {};
-				(void)images->RequestTopology(
-					topologyOwner.IsValid() ? topologyOwner : inputWorld, selected, now
-				);
-				const auto *topology = images->Topology(selected, now);
-				if (topology == nullptr) {
-					ENGINE_LOG(
-						core::LogLevel::Trace,
-						"client",
-						"camera route waiting for topology {} from {}",
-						history.World,
-						authored.Text()
+	namespace {
+		// Six face demands per cross-world mouth in view range, each a square
+		// 90 degree camera at the stand-in, which is where the far mouth is.
+		// The pixel budget is shared with portal panes: faces take at most
+		// half, split evenly, with each face between 32 and 256 texels.
+		void AppendWormholeFaceDemands(
+			engine::world::Universe &universe,
+			engine::world::WorldId world,
+			const engine::render::View &viewer,
+			const engine::render::PortalImageDemandSettings &settings,
+			std::span<const engine::scene::WormholeRoute> wormholes,
+			std::vector<engine::render::PortalImageDemand> &demands,
+			std::vector<engine::render::WormholeImportedFace> &faces
+		) {
+			constexpr uint32_t SMALLEST_FACE = 32;
+			constexpr uint32_t LARGEST_FACE = 256;
+			// Beyond this many lens radii a mouth is a few pixels and its cube is not asked for.
+			constexpr float REQUEST_REACH = 64.0f;
+			if (wormholes.empty()) return;
+			const uint64_t perFace = std::max<uint64_t>(
+				1, settings.PixelBudget / 2 / (engine::render::CUBE_FACE_COUNT * wormholes.size())
+			);
+			const uint32_t extent = std::clamp<uint32_t>(
+				uint32_t(std::sqrt(double(perFace))),
+				SMALLEST_FACE,
+				std::min(LARGEST_FACE, settings.MaximumExtent)
+			);
+			const engine::core::Name sourceName = universe.NameOf(world);
+			for (const auto &route : wormholes) {
+				if ((route.StandInFrame.Position - viewer.CameraFrame.Position).Magnitude() >
+					REQUEST_REACH * std::max(route.Reach, 1.0f))
+					continue;
+				for (uint8_t face = 0; face < engine::render::CUBE_FACE_COUNT; ++face) {
+					engine::render::View camera;
+					camera.CameraFrame = engine::render::WormholeCubeFaceFrame(route.StandInFrame, face);
+					camera.Camera.FieldOfViewRadians = std::numbers::pi_v<float> * 0.5f;
+					camera.Camera.NearPlane = 0.05f;
+					camera.Camera.FarPlane = std::max(viewer.Camera.FarPlane, 1.0f);
+					engine::render::PortalImageDemandSettings fitted = settings;
+					fitted.Width = fitted.Height = fitted.MaximumExtent = extent;
+					fitted.RecursionDepth = 0;
+					const engine::core::Name key(
+						"wormhole-" + std::to_string(route.StandIn.Id) + "-" + std::to_string(face)
 					);
-					return {};
+					engine::render::PortalImageDemand demand;
+					if (engine::render::BuildPortalEyeDemand(key, camera, fitted, demand) !=
+						engine::render::PortalDemandStatus::Ready)
+						continue;
+					demand.DestinationWorld = route.DestinationWorld;
+					demand.Binding.World = world.Index;
+					demand.Binding.WorldName = sourceName;
+					demand.Binding.ViewSlot = viewer.Slot;
+					demand.Binding.Portal = key;
+					demands.push_back(std::move(demand));
+					faces.push_back({route.StandIn.Id, face, 0, key});
 				}
-				seams = topology->Seams;
-			} else {
-				universe.Enter(selected, [&](Store &store) { scene::GatherPortalSeams(store, seams); });
 			}
-			const size_t routeDepth = history.Route.size();
-			const auto step = scene::StepCameraPortalView(history, authored.Text(), authoredInput, seams);
-			if (step == scene::CameraPortalStep::Invalid) {
-				ENGINE_LOG(
-					core::LogLevel::Trace,
-					"client",
-					"camera route invalid step in {} from {} at {},{},{}",
-					history.World,
-					authored.Text(),
-					authoredInput.Position.X,
-					authoredInput.Position.Y,
-					authoredInput.Position.Z
-				);
-				return {};
-			}
-			if (step == scene::CameraPortalStep::Crossed) {
-				// A return consumes its exact top-of-stack seam. Reusing the same
-				// authored sample in another hop would immediately feed the returned
-				// eye into a neighbouring same-world mouth.
-				if (history.Route.size() < routeDepth) {
-					const auto returned = resolve(core::Name(history.World));
-					if (!returned.IsValid()) return {};
-					// The mapped crossing plane can differ from the receiving face.
-					// Consume the endpoint so the next frame cannot cross that gap again.
-					history.Previous = history.FromInput.Place(authoredInput);
-					universe.Enter(inputWorld, [&](Store &store) { store.Set(camera, history); });
-					lens.NearPlane *= history.FromInput.Scale;
-					lens.FarPlane *= history.FromInput.Scale;
-					eye = history.FromInput.Place(authoredInput);
-					return returned;
-				}
-				continue;
-			}
-			universe.Enter(inputWorld, [&](Store &store) { store.Set(camera, history); });
-			// `PlaceCamera` may already have mapped a following arm. The route is
-			// evaluated from that immutable authored arm, so its map produces the
-			// same eye instead of applying a second crossing to the rendered pose.
-			lens.NearPlane *= history.FromInput.Scale;
-			lens.FarPlane *= history.FromInput.Scale;
-			eye = history.FromInput.Place(authoredInput);
-			return selected;
 		}
-		ENGINE_LOG(
-			core::LogLevel::Trace,
-			"client",
-			"camera route hop limit in {} from {}",
-			history.World,
-			authored.Text()
-		);
-		return {};
 	}
 
-	bool UpdatePortalImages(
+	void UpdatePortalImages(
 		engine::world::Universe &universe,
 		engine::render::PortalImageHost &images,
 		engine::world::WorldId world,
 		const engine::render::View &viewer,
 		const engine::render::PortalImageDemandSettings &settings,
-		std::vector<engine::render::PortalView> &portals,
-		std::vector<engine::render::SurfaceView> &surfaces,
 		float alpha,
 		engine::render::PortalImageHost::Time now,
-		PortalImageWorldSelection selection
+		PortalImageWorldSelection selection,
+		std::vector<engine::render::WormholeImportedFace> *wormholeFaces
 	) {
 		ENGINE_PROFILE("product.portal images");
-		bool requested = false;
-		universe.Enter(world, [&](engine::ecs::Store &store) {
-			store.Each<const engine::scene::Portal>([&](engine::ecs::Entity, const auto &portal) {
-				requested = requested || (portal.Enabled && portal.DestinationWorld.IsValid());
+		std::vector<engine::scene::WormholeRoute> wormholes;
+		if (wormholeFaces != nullptr) {
+			universe.Enter(world, [&](engine::ecs::Store &store) {
+				engine::scene::GatherWormholeRoutes(store, wormholes);
 			});
-		});
-		if (!requested) {
+			wormholeFaces->clear();
+		}
+		if (wormholes.empty()) {
 			images.RemoveViewport(viewer.Slot);
-			return true;
+			return;
 		}
 		std::vector<engine::render::PortalImageDemand> demands;
-		std::vector<engine::scene::DrawInstance> sourceRows;
-		for (const auto &row : viewer.Instances) {
-			if (!row.SourceWorld.IsValid() || row.SourceWorld == viewer.WorldName) {
-				sourceRows.push_back(row);
-			}
-		}
-		auto sourceView = viewer;
-		sourceView.Instances = sourceRows;
 		std::vector<WorldIdentity> worlds;
 		SurveyWorlds(universe, worlds);
 		const auto admitted = std::find_if(worlds.begin(), worlds.end(), [&](const auto &candidate) {
 			return candidate.Id == selection.AdmittedDestination && candidate.Id != world &&
 				   candidate.IsReplica && candidate.Ready && candidate.Authored.IsValid();
 		});
-		auto captureSettings = settings;
-		captureSettings.ResidentDestinations = {};
-		if (admitted != worlds.end()) captureSettings.ResidentDestinations = {&admitted->Authored, 1};
-		universe.Enter(world, [&](engine::ecs::Store &store) {
-			engine::render::CollectPortalImageDemands(store, sourceView, captureSettings, demands, portals);
-		});
+		AppendWormholeFaceDemands(universe, world, viewer, settings, wormholes, demands, *wormholeFaces);
 		std::vector<engine::render::PortalImageDestination> routes;
 		for (const auto &demand : demands) {
 			if (std::any_of(routes.begin(), routes.end(), [&](const auto &route) {
@@ -633,147 +509,50 @@ namespace client {
 				destination = authority;
 			if (admitted != worlds.end() && admitted->Authored == demand.DestinationWorld)
 				destination = admitted->Id;
-			if (destination.IsValid()) {
-				routes.push_back({demand.DestinationWorld, destination});
-				// Fetch return seams while the entrance image is already demanded.
-				if (universe.IsRemote(destination))
-					(void)images.RequestTopology(
-						selection.TopologyOwner.IsValid() ? selection.TopologyOwner : world, destination, now
-					);
-			}
+			if (destination.IsValid()) routes.push_back({demand.DestinationWorld, destination});
 		}
 		const auto issued = images.Submit(world, viewer.Slot, demands, routes, now);
 		const auto progress = images.Pump(0, alpha, now, world, selection.PresentedDestination);
+		for (auto &face : *wormholeFaces)
+			face.Image = images.Image(viewer.Slot, face.Key);
 		engine::core::Metrics::Count("product.portal.requests", issued);
 		engine::core::Metrics::Count("product.portal.captures", progress.Rendered);
 		engine::core::Metrics::Count("product.portal.replies", progress.Sent);
-		engine::core::Metrics::Count(
-			"product.portal.source-copy-bytes", sourceRows.size() * sizeof(engine::scene::DrawInstance)
-		);
-		for (auto &portal : portals) {
-			if (portal.ExternalImage) {
-				portal.ImportedImage = images.Image(viewer.Slot, portal.ImagePortal);
-				if (portal.LightImagePortal.IsValid())
-					portal.ImportedLightImage = images.Image(viewer.Slot, portal.LightImagePortal);
-				const auto captured = images.Capture(viewer.Slot, portal.ImagePortal);
-				if (!captured || captured->TransparentImages[0] == 0) continue;
-				const auto demand = std::find_if(demands.begin(), demands.end(), [&](const auto &entry) {
-					return entry.Binding.Portal == portal.ImagePortal;
-				});
-				if (demand == demands.end() || captured->EyePlayer.empty() ||
-					captured->EyePlayer != demand->Request.EyePlayer)
-					continue;
-				std::vector<engine::scene::DrawInstance> copied, bodyRows;
-				std::vector<engine::core::CFrame> joints;
-				engine::render::PortalDrawSelection selected{captured->EyePlayer, {}};
-				std::string error;
-				if (!demand->Request.Geometry.empty() &&
-					!engine::render::AppendPortalDraws(
-						demand->Request.Geometry, viewer.WorldName, copied, joints, error, &selected
-					))
-					continue;
-				const bool firstPerson =
-					viewer.EyePlayer && std::to_string(*viewer.EyePlayer) == captured->EyePlayer;
-				if (!firstPerson)
-					for (const auto index : selected.Hidden)
-						bodyRows.push_back(copied[index]);
-				engine::render::SceneTarget target{settings.Width, settings.Height};
-				engine::render::View body;
-				body.World = viewer.World;
-				body.WorldName = viewer.WorldName;
-				body.Slot = viewer.Slot;
-				body.Target = &target;
-				body.Instances = bodyRows;
-				body.JointFrames = joints;
-				const auto composed = images.ComposeBodyImage(portal.ImagePortal, body);
-				if (composed != 0) portal.ImportedImage = composed;
-			}
-		}
-		std::erase_if(surfaces, [&](const engine::render::SurfaceView &surface) {
-			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-				return portal.ExternalImage && portal.Index == surface.Index;
-			});
-		});
-		return std::all_of(demands.begin(), demands.end(), [&](const auto &demand) {
-			if (demand.SeamRadiance) return true;
-			return std::any_of(portals.begin(), portals.end(), [&](const auto &portal) {
-				return portal.ExternalImage && portal.ImagePortal == demand.Binding.Portal &&
-					   portal.ImportedImage != 0;
-			});
-		});
+		// A missing face leaves its cube's last import.
 	}
 
-	size_t AppendForeignPortalClones(
-		engine::world::Universe &universe,
-		engine::world::WorldId world,
-		std::vector<engine::scene::DrawInstance> &drawn,
-		std::vector<engine::core::CFrame> *joints
-	) {
-		ENGINE_PROFILE("product.portal foreground");
-		std::vector<engine::scene::PortalSeam> seams;
-		universe.Enter(world, [&](Store &store) { engine::scene::GatherPortalSeams(store, seams); });
-		std::vector<engine::core::Name> wanted;
-		for (const auto &seam : seams) {
-			if (seam.Crosses &&
-				std::find(wanted.begin(), wanted.end(), seam.DestinationWorld) == wanted.end()) {
-				wanted.push_back(seam.DestinationWorld);
-			}
-		}
-		if (wanted.empty()) {
-			return 0;
-		}
-		std::vector<WorldIdentity> surveyed;
-		SurveyWorlds(universe, surveyed);
-		const auto source = std::find_if(surveyed.begin(), surveyed.end(), [world](const auto &entry) {
-			return entry.Id == world;
-		});
-		if (source == surveyed.end()) {
-			return 0;
-		}
-		const auto here = source->Authored;
-		const size_t first = drawn.size();
-		std::vector<engine::world::WorldId> visited;
-		for (const auto destination : wanted) {
-			const auto far = ResolveDestinationWorld(surveyed, world, destination);
-			if (!far.IsValid() || std::find(visited.begin(), visited.end(), far) != visited.end()) {
-				continue;
-			}
-			visited.push_back(far);
-			const auto farName = universe.NameOf(far);
-			universe.Enter(far, [&](Store &store) {
-				const auto *list = store.Resource<DrawList>();
-				if (list == nullptr) {
-					return;
-				}
-				engine::scene::GatherPortalSeams(store, seams);
-				for (const auto &seam : seams) {
-					if (!seam.Crosses || seam.DestinationWorld != here) {
-						continue;
-					}
-					const size_t begin = drawn.size();
-					engine::scene::AppendPortalClones(store, seam, list->Instances, drawn);
-					auto clones = std::span(drawn).subspan(begin);
-					for (auto &clone : clones) {
-						clone.SourceWorld = farName;
-						const engine::ecs::Entity body{clone.Rig != 0 ? clone.Rig : clone.Source};
-						if (const auto *identity = store.Get<engine::scene::BodyIdentity>(body)) {
-							clone.BodyKeyHigh = identity->Key.High;
-							clone.BodyKeyLow = identity->Key.Low;
-							clone.BodyGeneration = identity->Generation;
-						}
-					}
-					if (joints != nullptr) {
-						engine::render::RebaseSkinPalettes(clones, list->JointFrames, *joints);
-					} else {
-						for (auto &clone : clones) {
-							clone.SkinFirst = 0;
-							clone.SkinCount = 0;
-						}
-					}
-				}
+	size_t ServeWormholeFarCasts(engine::world::Universe &universe) {
+		std::vector<engine::world::WorldId> asking;
+		for (const engine::world::WorldId candidate : universe.Worlds()) {
+			if (universe.IsRemote(candidate)) continue;
+			universe.Enter(candidate, [&](Store &store) {
+				const auto *casts = store.HasResource<engine::scene::WormholeFarCasts>()
+										? store.Resource<engine::scene::WormholeFarCasts>()
+										: nullptr;
+				if (casts != nullptr && (casts->AskedCount != 0 || casts->AnsweredCount != 0))
+					asking.push_back(candidate);
 			});
 		}
-		return drawn.size() - first;
+		if (asking.empty()) return 0;
+		std::vector<WorldIdentity> worlds;
+		SurveyWorlds(universe, worlds);
+		size_t answered = 0;
+		for (const engine::world::WorldId world : asking) {
+			universe.Enter(world, [&](Store &near) {
+				answered +=
+					engine::physics::ServeWormholeFarCasts(near, [&](engine::scene::WormholeFarCast &cast) {
+						const engine::world::WorldId far = ResolveDestinationWorld(worlds, world, cast.World);
+						if (!far.IsValid() || universe.IsRemote(far)) return false;
+						bool reached = false;
+						universe.Enter(far, [&](Store &store) {
+							engine::physics::RaycastWormholeFarCast(store, cast);
+							reached = true;
+						});
+						return reached;
+					});
+			});
+		}
+		return answered;
 	}
 
 	namespace {
@@ -918,46 +697,26 @@ namespace client {
 			if (!store.HasResource<engine::scene::ControllerState>()) {
 				store.SetResource(engine::scene::ControllerState{});
 			}
-			if (!store.HasResource<engine::scene::CameraController>()) {
-				store.SetResource(engine::scene::CameraController{});
+			if (!store.HasResource<engine::scene::TouchState>()) {
+				store.SetResource(engine::scene::TouchState{});
 			}
 		}
 
-		// The camera and character systems, installed together.
+		// The character systems and the local player's input. Movement is the
+		// bound controller's step, which `game::StartWorldScripts` installs
+		// beside the world's runtime.
 		//
-		// **The ground check is the client's rather than `scene`'s**, and that is
-		// the tier doing its job: `scene` may not link `physics`, so
-		// `StepCharacters` reads `Humanoid::Grounded` and this is what writes it.
-		// The same split `replication::DistancePriority::Blocked` already has -
-		// the arithmetic there, the query here.
+		// **No camera here.** The default `PlayerModule`'s `CameraController`
+		// places the camera from `RunService:BindToRenderStep`, and a world with
+		// `LoadDefaultPlayerScripts` off has no camera control at all.
 		void InstallControls(Store &store, Scheduler &scheduler) {
 			InstallInputResources(store);
 
-			// **Camera control in `PreRender` and character control in
-			// `Simulation`**, which is not an inconsistency. A camera is
-			// presentation - it should turn at frame rate, because a mouse moves
-			// at frame rate and a camera locked to the tick judders. A character
-			// moves a body the physics step integrates, so it has to be on the
-			// tick or two players at different frame rates would move at different
-			// speeds.
-			scheduler.Add("camera-control", Phase::PreRender, [](Store &world) {
-				(void)engine::scene::UpdateCameraControl(world);
-				(void)engine::scene::FollowOwnCharacter(world);
-
-				// **Between the two, and that is the whole reason it is not a
-				// separate scheduler entry.** It has to run after
-				// `UpdateCameraControl` has settled the player's own distance
-				// for this frame and before `PlaceCamera` reads
-				// `CameraController::OccludedDistance` - two scheduler
-				// entries in one phase have no ordering promise, and a lambda
-				// does.
-				(void)engine::physics::UpdatePoppercam(world);
-
-				(void)engine::scene::PlaceCamera(world);
-			});
-
+			// What the control script asked for, written as the local player's
+			// intent on the tick, so two players at different frame rates move
+			// at the same speed.
 			scheduler.Add("character-control", Phase::PreSimulation, [](Store &world) {
-				(void)engine::scene::UpdateCharacterControl(world);
+				(void)engine::scene::ApplyLocalIntent(world);
 				if (auto *input = world.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
@@ -967,12 +726,8 @@ namespace client {
 				}
 			});
 
-			// **The other three are `physics`', because grounding needs a
-			// query.** They used to be a static `GroundCharacters` in this file
-			// plus two lambdas beside it, which meant a dedicated server hosting
-			// the same world had no grounding at all and its characters could
-			// never jump. `physics::RegisterCharacterSystems` is the one
-			// installation, and a client, a server and the studio share it.
+			// Linking, wormhole riding and posing: one installation a client, a
+			// server and the studio share.
 			engine::physics::RegisterCharacterSystems(scheduler);
 		}
 
@@ -1026,6 +781,11 @@ namespace client {
 		// render every player's interface together. The example loader installs
 		// these same registries and services idempotently, but it also starts the
 		// script, which is too late for a top-level `Players.LocalPlayer` read.
+		// The engine's default player scripts first, so the join copies them
+		// into `PlayerScripts`.
+		engine::scene::RegisterSceneClasses();
+		(void)engine::scene::InstallServices(store);
+		(void)engine::script::InstallDefaultPlayerScripts(store);
 		const Entity localPlayer = EnsureLocalPlayer(store);
 		if (localPlayer == engine::ecs::NULL_ENTITY) {
 			ENGINE_ERROR("could not establish the single-player client");
@@ -1073,6 +833,9 @@ namespace client {
 			ENGINE_ERROR("script '{}' failed:\n{}", path, error);
 			return false;
 		}
+		// The default chat window, in the world's language; its script starts
+		// with the next `UpdateScripts`.
+		if (runtime != nullptr && *runtime != nullptr) (void)InstallDefaultChat(store, (*runtime)->Which());
 		if (const auto *active = store.Resource<ActiveCamera>();
 			startupFallback != engine::ecs::NULL_ENTITY && active != nullptr &&
 			active->Entity != engine::ecs::NULL_ENTITY && active->Entity != startupFallback &&
@@ -1100,10 +863,14 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(scheduler);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::deform::RegisterClothSystem(scheduler, true);
+		engine::deform::RegisterSoftBodySystem(scheduler, true);
+		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		engine::scene::RegisterTerrainSystem(scheduler);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An
@@ -1136,7 +903,7 @@ namespace client {
 		if (store.Has<FallbackCameraMarker>(camera)) {
 			store.SetResource(
 				FallbackCameraState{
-					engine::scene::FindSpawn(store).Position != Vector3::Zero,
+					engine::scene::SpawnFor(store, engine::ecs::NULL_ENTITY) != engine::ecs::NULL_ENTITY,
 				}
 			);
 			scheduler.Add("move-camera", Phase::Simulation, MoveCamera);
@@ -1156,24 +923,22 @@ namespace client {
 		// **Before the collection, and it was not.** Everything these two
 		// install in `PreRender` produces what the draw list is built *from*:
 		// `character.pose` puts a rig's limbs on its root, `resolve-attachments`
-		// puts an emitter where its part is, `camera-control` settles the eye
-		// the surfaces were just aimed at. A phase runs its systems in the order
-		// they were added, so with these registered after `collect-instances`
-		// every one of them was published a frame late - a character's limbs
-		// drawn where the root was last frame, which is the judder that reads as
-		// a rig lagging its own body. The collection dependencies below now
-		// state that ordering directly.
-		//
-		// Three comments already asserted this order and none of them was true:
-		// the `PreRender` half of `resolve-attachments` says "first in this
-		// phase", `physics::RegisterCharacterSystems` says the pose runs before
-		// the draw list is built, and `camera-control` says `PlaceCamera` sees
-		// this frame's distance.
+		// puts an emitter where its part is. A phase runs its systems in the
+		// order they were added, so with these registered after
+		// `collect-instances` every one of them was published a frame late - a
+		// character's limbs drawn where the root was last frame, which is the
+		// judder that reads as a rig lagging its own body. The collection
+		// dependencies below now state that ordering directly. The camera script
+		// places the eye in `script-render-stepped`, which orders itself before
+		// `aim-surface-cameras`.
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
 
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-instances",
 			Phase::PreRender,
@@ -1219,7 +984,7 @@ namespace client {
 		store.SetResource(live);
 		store.SetResource(
 			FallbackCameraState{
-				engine::scene::FindSpawn(store).Position != Vector3::Zero,
+				engine::scene::SpawnFor(store, engine::ecs::NULL_ENTITY) != engine::ecs::NULL_ENTITY,
 			}
 		);
 
@@ -1301,7 +1066,33 @@ namespace client {
 		return true;
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr engine::ecs::ComponentDoc CLIENT_COMPONENT_DOCS[] = {
+		{"client.FallbackCameraState",
+		 "Whether the client's fallback camera holds its authored view, decided once after the world script "
+		 "has built the world.",
+		 true},
+		{"client.FallbackCameraMarker",
+		 "Tag on the camera the client's fallback orbit owns, so the orbit stops when a script makes another "
+		 "camera active.",
+		 true},
+		{"client.LocalPlayerPrediction",
+		 "Client-local prediction state for the one character this connection predicts, drawn as an overlay "
+		 "on the replica.",
+		 true},
+		{"client.PortalInputHistory",
+		 "The predicted character's submitted moves kept across a portal handoff until the destination "
+		 "confirms them.",
+		 true},
+		{"client.NativePlayerPrediction",
+		 "The replay clock and retained inputs the client reconciles its natively predicted player against.",
+		 true},
+	};
+
 	void RegisterClientComponents() {
+		engine::ecs::Components::Document(CLIENT_COMPONENT_DOCS);
+
 		engine::weather::RegisterWeatherRuntimeComponents();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from
@@ -1378,9 +1169,9 @@ namespace client {
 		// tick's `PreSimulation` has already run.
 		//
 		// **On every world this program presents, replica or not.** The
-		// authority takes its own counter inside `CrossPortals`, so this is an
-		// integer compare that finds nothing there - and a client, which never
-		// runs `CrossPortals` at all, is exactly the case that needs it.
+		// authority takes its own counter when it moves a body through a
+		// wormhole, so this is an integer compare that finds nothing there - and
+		// a client, which never moves the body itself, is the case that needs it.
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)engine::scene::SnapPortalTransit(world);
 		});
@@ -1451,8 +1242,11 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
 
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-instances",
 			Phase::PreRender,

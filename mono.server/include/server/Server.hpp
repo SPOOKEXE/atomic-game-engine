@@ -58,8 +58,9 @@ namespace engine::assets {
 }
 
 namespace engine::scene {
-	struct ClientVisibilityException;
+	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
+	struct RootMotionClips;
 }
 
 namespace engine::game {
@@ -69,7 +70,6 @@ namespace engine::game {
 namespace server {
 	class ContentRelay;
 	class ObservationSink;
-	class RetainedBodyGrants;
 	struct ContentRelayStatistics;
 }
 
@@ -554,6 +554,11 @@ namespace server {
 		// Client public keys admitted to this server. Empty leaves admission open.
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
+
+		// The process this server must not outlive, or zero. Set by a program
+		// that launched it, such as the studio for a team test, so a launcher
+		// that crashes does not leave the server running.
+		uint64_t ParentProcess = 0;
 	};
 
 	// Balanced placement for duplicated headless worlds.
@@ -674,7 +679,7 @@ namespace server {
 
 		// Works out what every client can see, before any of them is served.
 		//
-		// Fills `VisibilityExceptions` - see that member for why the
+		// Refreshes `Visibility` - see that member for why the
 		// client-independent half of the interest predicate is hoisted out of
 		// the per-client loop.
 		//
@@ -832,11 +837,6 @@ namespace server {
 			return Replication.get();
 		}
 
-		// Checks a server-issued retained-body grant for one live presentation receipt.
-		// This is a control boundary, not a decoder for client image-request payloads.
-		bool
-		RetainedBodyAuthorized(const engine::world::PresentationAddress &requester, std::string_view player);
-
 		// The address the replication socket is bound to.
 		//
 		// Worth asking for even though the port was named: `--listen 0` binds an
@@ -949,7 +949,8 @@ namespace server {
 		// one before any content exists, and `ContentShapes` when the store has
 		// been read. Called beside `PrepareSimulation`, so every world this
 		// process simulates gets it and the default Luau benchmark scene - which
-		// has no physics at all - does not.
+		// has no physics at all - does not. The store's root motion curves come
+		// with it.
 		void InstallCollisionShapes(engine::ecs::Store &store);
 
 		// Installs the systems and services used by a factory candidate world.
@@ -1217,6 +1218,14 @@ namespace server {
 		// meshes to produce eight identical tables.
 		std::unique_ptr<engine::scene::CollisionShapes> ContentShapes;
 
+		// Root channels of the store's animations, read once beside
+		// `ContentShapes` for the same reason and merged into each world by
+		// `InstallCollisionShapes`, so root motion moves bodies on this host.
+		// Null without a `--content-store`.
+		// arch-waiver ecs-copy: baked once for the host like `ContentShapes`
+		// and merged into each world's resource.
+		std::unique_ptr<engine::scene::RootMotionClips> ContentRootMotion;
+
 		// One VM per world, while a game file is being hosted.
 		//
 		// **Held here as well as by each world's scheduler**, because the
@@ -1391,18 +1400,15 @@ namespace server {
 				engine::world::WorldId world,
 				engine::replication::ClientId client
 			)
-				: Client(client), Grant(
-									  universe,
-									  world,
-									  (client.Index + 1) * 64,
-									  {{"portal-image-replies", "portal-topology-replies"},
-									   {"portal-image-replies/"},
-									   {"portal-image-requests", "portal-topology-requests"}}
-								  ) {}
+				: Client(client),
+				  Grant(
+					  universe,
+					  world,
+					  (client.Index + 1) * 64,
+					  {{"portal-image-replies"}, {"portal-image-replies/"}, {"portal-image-requests"}}
+				  ) {}
 		};
 		std::vector<std::unique_ptr<PlayerPresentation>> PlayerPresentations;
-		std::unique_ptr<RetainedBodyGrants> RetainedBodyGrantState;
-		void PruneRetainedBodyGrants();
 		std::vector<engine::world::PresentationOutbound> DriverPresentationOutbound;
 		std::vector<engine::world::WorldId> PortalRouteWorlds;
 
@@ -1425,19 +1431,21 @@ namespace server {
 		// two hundred times for one answer. A capture put 41% of the tick in the
 		// interest walk.
 		//
-		// **Derived and thrown away inside one publish, which is what keeps it
-		// out of rule 2's way.** Nothing here is a second copy of a fact the ECS
-		// owns for longer than the call that reads it: `SurveyVisibility` fills
-		// it from the store immediately before `Publish` walks the same store,
-		// and nothing between the two mutates the world. It cannot drift,
-		// because it does not survive long enough to.
+		// **Derived, and checked against the store before every publish.**
+		// `SurveyVisibility` brings it current immediately before `Publish` walks
+		// the same store, and `scene::RefreshClientVisibility` collects again
+		// whenever anything it reads moved, so it cannot drift from the tree. A
+		// tick that only wrote property values reuses the last list rather than
+		// walking every instance, withheld subtrees included.
 		//
-		// The list is sorted by the complete entity id and is usually tiny: rows
-		// under a player, and rows inside `ServerScriptService` or
-		// `ServerStorage`. Everything absent from it is public. The batch callback
-		// merge-walks it with the authority's sorted candidates, so it does one
-		// player-slot lookup per client instead of one per candidate.
-		std::vector<engine::scene::ClientVisibilityException> VisibilityExceptions;
+		// The list is sorted by the complete entity id: rows under a player, and
+		// rows that are not shown at all. Everything absent from it is public.
+		// The batch callback merge-walks it with the authority's sorted
+		// candidates, so it does one player-slot lookup per client instead of
+		// one per candidate.
+		//
+		// Held by pointer so this header does not include `scene/Services.hpp`.
+		std::unique_ptr<engine::scene::ClientVisibilitySurvey> Visibility;
 
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.

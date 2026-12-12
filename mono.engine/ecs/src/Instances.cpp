@@ -79,11 +79,14 @@ namespace engine::ecs {
 		// @param state  The world it is happening in.
 		// @param leaving The subtree root that is going.
 		// @param from   The parent it is leaving, for a reparent.
+		// @param to     The parent it is joining, for a reparent, or nothing.
+		//               The walk stops at the first ancestor `to` shares, which
+		//               keeps the subject and so loses nothing.
 		// @param ownChain Whether each subject announces to its *own* ancestors
 		//                 rather than to `from`'s. True for a destroy, where the
 		//                 ancestors inside the subtree lose their children too;
 		//                 false for a reparent, where they move along with it.
-		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, bool ownChain) {
+		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, Entity to, bool ownChain) {
 			if (!state.BeforeRemoving || state.SilentRemoval || state.Announcing >= MAXIMUM_ANNOUNCING) {
 				return;
 			}
@@ -110,6 +113,12 @@ namespace engine::ecs {
 				for (Entity above = start; above != NULL_ENTITY && steps < MAXIMUM_DEPTH;
 					 above = ParentOf(state, above), steps++) {
 					if (!IsEntityAlive(state, above)) {
+						break;
+					}
+					// Moving between two parents inside `Workspace` leaves it
+					// a descendant of `Workspace`, so neither it nor anything
+					// above it hears a removal.
+					if (to != NULL_ENTITY && IsDescendantOf(state, to, above)) {
 						break;
 					}
 					auto listener = state.BeforeRemoving;
@@ -280,7 +289,61 @@ namespace engine::ecs {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ComponentDoc ECS_COMPONENT_DOCS[] = {
+		{"ecs.WorldTime",
+		 "Per-world singleton clock: simulated seconds elapsed, the fixed tick delta, completed ticks, and "
+		 "the frame's wall delta and interpolation alpha.",
+		 true},
+		{"ecs.DirtyBits",
+		 "One row's changed-component bits, one bit per column position in its archetype's sorted set, so "
+		 "marking a write is an index the store already holds.",
+		 true},
+		{"ecs.NotArchivable",
+		 "A tag meaning this instance is left out of a save. `Archivable` is `!Has<NotArchivable>`, which is "
+		 "the same fact read the cheap way round.",
+		 true},
+		{"ecs.Replicate",
+		 "Present on an instance under a client-visible service, kept current by `scene::SyncReplicate`; "
+		 "`Replicates` is the author's `Instance.Replicates`, and false keeps the instance and its subtree "
+		 "on the server.",
+		 true},
+		{"ecs.WithholdDescendants",
+		 "A tag meaning `Instance.ReplicateDescendants` is false: the instance replicates and "
+		 "`scene::SyncReplicate` places everything under it as not shown, so clients forget the subtree. The "
+		 "author's alone, kept wherever the instance moves.",
+		 true},
+		{"ecs.ClientLocal",
+		 "Viewer-owned provenance for predicted instances; replication and game saves exclude the tagged "
+		 "instance and its descendants, and client mutation is allowed only on predicted rows.",
+		 true},
+		{"ecs.AttributeTable",
+		 "Per-world singleton holding every instance attribute a game has set, as one row per entity of "
+		 "slots keyed by interned attribute name, each beside its revision.",
+		 true},
+		{"ecs.Hierarchy",
+		 "Parent, first and last child and both sibling links for one instance, which is how the instance "
+		 "tree is stored rather than as a child vector per node.",
+		 true},
+		{"ecs.InstanceClass",
+		 "Which registered class an entity was created as, so `ClassName` and `:IsA` are a column read "
+		 "rather than a lookup in a side index.",
+		 true},
+		{"ecs.InstanceName",
+		 "An instance's name, interned, so a thousand parts called \"Part\" cost one string and comparing "
+		 "two names is an integer compare. Names are not unique.",
+		 true},
+		{"ecs.InstanceProjection",
+		 "Viewer-local source identity for a projected instance, used to remap reads between a canonical row "
+		 "and its local copy; restored metadata is inactive until rebuilt.",
+		 true},
+	};
+
 	void RegisterInstanceComponents() {
+		Components::Document(ECS_COMPONENT_DOCS);
+
 		// **The three the table used to name after the compiler, and they are
 		// first here because order is the whole of it.** `Components::Of<T>()`
 		// mints an id under `TypeNameOf<T>()` when it finds nothing, and
@@ -303,6 +366,7 @@ namespace engine::ecs {
 		Components::Register<DirtyBits>("ecs.DirtyBits");
 		Components::Register<NotArchivable>("ecs.NotArchivable");
 		Components::Register<Replicate>("ecs.Replicate");
+		Components::Register<WithholdDescendants>("ecs.WithholdDescendants");
 		Components::Register<WorldTime>("ecs.WorldTime");
 
 		// **The attribute table, registered here rather than by its own entry
@@ -438,9 +502,10 @@ namespace engine::ecs {
 		// have changed: markers, parents and creation move the layout revision,
 		// classes move their mutation version (an escaped class pointer
 		// disables the memo) and class declarations move the class revision.
-		// Direct mapped by entity id; a collision recomputes.
+		// Direct mapped by entity id; a collision recomputes, so it is sized
+		// above a scene of several thousand scripted parts.
 		struct LocalityMemo {
-			static constexpr size_t SLOTS = 4096;
+			static constexpr size_t SLOTS = 16384;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
@@ -504,6 +569,17 @@ namespace engine::ecs {
 		return found;
 	}
 
+	// What each `Instance` property does, shown when Studio's name cell is
+	// hovered. Applied at the end of `RegisterInstanceRoot`.
+	constexpr PropertyDoc INSTANCE_PROPERTY_DOCS[] = {
+		{"Name", "The instance's name, which FindFirstChild and the explorer use."},
+		{"ClassName", "The class this instance was created as. Read-only."},
+		{"Parent", "The instance this one sits under; setting it moves it in the tree."},
+		{"Replicates", "Whether this instance and its subtree may reach clients."},
+		{"ReplicateDescendants",
+		 "Whether this instance's descendants may reach clients; it still follows Replicates."},
+	};
+
 	ClassId Classes::RegisterInstanceRoot() {
 		// The components have to exist before a property can name them, and
 		// this is reachable before any store has been built - a test that
@@ -518,6 +594,10 @@ namespace engine::ecs {
 		// it available to every class tree, including gui-only worlds, while the
 		// virtual `Instance` remains a relationship rather than an insertable row.
 		Classes::Register("Folder", instance, {});
+
+		// Roblox's settings container: a folder by another name whose
+		// attributes hold the settings, as Collection Tags keeps its tag list.
+		Classes::Register("Configuration", instance, {});
 
 		// **A real property over the hierarchy, not a courtesy.**
 		// `Instance.hpp` states the model: the tree is organisational, exactly
@@ -560,6 +640,24 @@ namespace engine::ecs {
 		Classes::Property<&InstanceName::Value>(instance, "Name");
 		(void)Classes::SetPropertiesTag(instance, "Name", core::Name("Identity"));
 
+		// Roblox's `ClassName`: the class `InstanceClass` records, read-only.
+		PropertyDescriptor className;
+		className.Name = core::Name("ClassName");
+		className.PropertiesTag = core::Name("Identity");
+		className.Type = PropertyType::Name;
+		className.Size = sizeof(core::Name);
+		className.Kind = PropertyKind::Computed;
+		className.Writable = false;
+		className.Reads = &ComponentSet::Intern({Components::Of<InstanceClass>()});
+		className.Writes = &ComponentSet::Intern({});
+		className.Get = [](const Store &store, Entity subject, void *out) -> bool {
+			const ClassId id = store.ClassOf(subject);
+			if (!id.IsValid()) return false;
+			*static_cast<core::Name *>(out) = Classes::Describe(id).Name;
+			return true;
+		};
+		Classes::Computed(instance, className);
+
 		// Whether the author lets this instance and its subtree reach clients.
 		// True where no `Replicate` row says otherwise. A write only records
 		// the author's answer; whether the row stays is the location's call,
@@ -587,12 +685,80 @@ namespace engine::ecs {
 		};
 		Classes::Computed(instance, replicates);
 
+		// Whether the author lets this instance's descendants reach clients.
+		// False is the `WithholdDescendants` tag; the instance itself still
+		// follows `Replicates`. Applied by `scene::SyncReplicate`.
+		PropertyDescriptor descendants;
+		descendants.Name = core::Name("ReplicateDescendants");
+		descendants.PropertiesTag = core::Name("Behavior");
+		descendants.Type = PropertyType::Bool;
+		descendants.Size = sizeof(bool);
+		descendants.Kind = PropertyKind::Computed;
+		descendants.Reads = &ComponentSet::Intern({Components::Of<WithholdDescendants>()});
+		descendants.Writes = descendants.Reads;
+		descendants.Get = [](const Store &store, Entity subject, void *out) -> bool {
+			*static_cast<bool *>(out) = !store.Has<WithholdDescendants>(subject);
+			return true;
+		};
+		descendants.Set = [](Store &store, Entity subject, const void *value) -> bool {
+			const bool wanted = *static_cast<const bool *>(value);
+			if (wanted == !store.Has<WithholdDescendants>(subject)) return true;
+			if (wanted)
+				store.Remove<WithholdDescendants>(subject);
+			else
+				store.Set(subject, WithholdDescendants{});
+			return true;
+		};
+		Classes::Computed(instance, descendants);
+
+		Classes::Document(instance, INSTANCE_PROPERTY_DOCS);
 		return instance;
 	}
 
+	namespace {
+		// Fills a live entity that is in no archetype with a class's prototype
+		// row. The shared half of both ways to create an instance.
+		void FurnishInstance(StoreState &state, ClassId id, Entity entity, std::string_view name) {
+			const ClassInfo &info = Classes::Describe(id);
+			const EntityId key = EntityId::Of(entity);
+
+			// A new instance is parentless until somebody parents it.
+			const RootWriteScope scope(state);
+			MarkRootChanged(state, id);
+
+			// Straight into the class's archetype rather than one component at a
+			// time. Adding them one by one would walk the entity through every
+			// intermediate table on the way, creating each of them.
+			const uint32_t table = TableFor(state, *info.Set);
+			Relocate(state, key.Index, EntityLocation{}, table);
+
+			const EntityLocation location = *state.Directory.Locate(key.Index);
+			Archetype &archetype = state.Tables[location.Archetype];
+
+			// The prototype row, copied column by column. This is what makes a
+			// default a value rather than a constructor, and it is the same
+			// operation Clone performs from a different source.
+			ResolvedClassDefaults &defaults = state.ClassDefaults[id.Index];
+			if (const uint64_t revision = Classes::DefaultsRevision(); defaults.Revision != revision) {
+				Classes::ResolveDefaults(id, defaults.Values);
+				defaults.Revision = revision;
+			}
+			for (const auto &[component, value] : defaults.Values) {
+				archetype.Find(component)->Assign(location.Row, value);
+			}
+
+			const InstanceClass declared{id};
+			archetype.Find(Components::Of<InstanceClass>())->Assign(location.Row, &declared);
+
+			if (!name.empty()) {
+				const InstanceName label{core::Name(name)};
+				archetype.Find(Components::Of<InstanceName>())->Assign(location.Row, &label);
+			}
+		}
+	}
+
 	Entity CreateInstance(StoreState &state, ClassId id, std::string_view name, EntityRange range) {
-		const ClassInfo &info = Classes::Describe(id);
-		if (info.Set == nullptr) {
+		if (Classes::Describe(id).Set == nullptr) {
 			return NULL_ENTITY;
 		}
 
@@ -601,37 +767,32 @@ namespace engine::ecs {
 			return NULL_ENTITY;
 		}
 
+		FurnishInstance(state, id, entity, name);
+		return entity;
+	}
+
+	Entity CreateInstanceAt(StoreState &state, ClassId id, Entity entity, std::string_view name) {
+		if (Classes::Describe(id).Set == nullptr || entity == NULL_ENTITY) {
+			return NULL_ENTITY;
+		}
+
 		const EntityId key = EntityId::Of(entity);
-
-		// Straight into the class's archetype rather than one component at a
-		// time. Adding them one by one would walk the entity through every
-		// intermediate table on the way, creating each of them.
-		const uint32_t table = TableFor(state, *info.Set);
-		Relocate(state, key.Index, EntityLocation{}, table);
-
-		const EntityLocation location = *state.Directory.Locate(key.Index);
-		Archetype &archetype = state.Tables[location.Archetype];
-
-		// The prototype row, copied column by column. This is what makes a
-		// default a value rather than a constructor, and it is the same
-		// operation Clone performs from a different source.
-		ResolvedClassDefaults &defaults = state.ClassDefaults[id.Index];
-		if (const uint64_t revision = Classes::DefaultsRevision(); defaults.Revision != revision) {
-			Classes::ResolveDefaults(id, defaults.Values);
-			defaults.Revision = revision;
+		if (key.Index == SparseSet::NO_INDEX) {
+			return NULL_ENTITY;
 		}
-		for (const auto &[component, value] : defaults.Values) {
-			archetype.Find(component)->Assign(location.Row, value);
+		if (state.Directory.Live(key.Index)) {
+			// Only a reservation of this exact handle is taken over. Anything
+			// with a row, or another generation, is somebody else's entity.
+			const EntityLocation *location = state.Directory.Locate(key.Index);
+			if (!state.Directory.Alive(key.Index, key.Generation) || location == nullptr ||
+				location->Archetype != EntityLocation::NO_ARCHETYPE) {
+				return NULL_ENTITY;
+			}
+		} else {
+			state.Directory.Adopt(key.Index, key.Generation);
 		}
 
-		const InstanceClass declared{id};
-		archetype.Find(Components::Of<InstanceClass>())->Assign(location.Row, &declared);
-
-		if (!name.empty()) {
-			const InstanceName label{core::Name(name)};
-			archetype.Find(Components::Of<InstanceName>())->Assign(location.Row, &label);
-		}
-
+		FurnishInstance(state, id, entity, name);
 		return entity;
 	}
 
@@ -986,7 +1147,7 @@ namespace engine::ecs {
 
 		// **Announced here, before the first link moves.** See `NotifyRemoving`.
 		if (node->Parent != NULL_ENTITY) {
-			NotifyRemoving(state, instance, node->Parent, false);
+			NotifyRemoving(state, instance, node->Parent, parent, false);
 
 			// **Everything read above is re-read, because a handler ran.** It
 			// may have destroyed either end, moved the instance somewhere else,
@@ -1026,6 +1187,11 @@ namespace engine::ecs {
 			}
 			PrepareReparent(state);
 		}
+		// From here to the end only this function writes the tree. Joining or
+		// leaving the parentless set is a root change for the instance's class.
+		const RootWriteScope scope(state);
+		if (leaving == NULL_ENTITY || parent == NULL_ENTITY) MarkRootChanged(state, ClassOf(state, instance));
+
 		// An unobserved store has no dirty marks to publish.
 		Hierarchy *moving =
 			state.Watched.empty() ? const_cast<Hierarchy *>(node) : MutableNodeOf(state, instance);
@@ -1186,13 +1352,13 @@ namespace engine::ecs {
 			nested->Handling = true;
 			if (nested->Prepare != nullptr && !nested->Prepare(nested->Context, instance, false)) return;
 			call.Prepared = true;
-			NotifyRemoving(state, instance, ParentOf(state, instance), true);
+			NotifyRemoving(state, instance, ParentOf(state, instance), NULL_ENTITY, true);
 			if (IsEntityAlive(state, instance)) DestroyAnnouncedInstance(state, instance);
 			return;
 		}
 
 		// The subtree and its own ancestors are announced once before destruction.
-		NotifyRemoving(state, instance, ParentOf(state, instance), true);
+		NotifyRemoving(state, instance, ParentOf(state, instance), NULL_ENTITY, true);
 		if (!IsEntityAlive(state, instance)) return;
 		DestroyAnnouncedInstance(state, instance);
 	}
@@ -1226,7 +1392,7 @@ namespace engine::ecs {
 		// that never settles instead of looping forever.
 		constexpr size_t MAX_PARENT_CHANGES = 64;
 		for (size_t attempts = 0;; ++attempts) {
-			NotifyRemoving(state, instance, notifiedParent, true);
+			NotifyRemoving(state, instance, notifiedParent, NULL_ENTITY, true);
 			if (!IsEntityAlive(state, instance) || NodeOf(state, instance) == nullptr ||
 				state.DeferDepth != 0 || state.Protected.contains(instance.Id))
 				return false;

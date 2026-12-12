@@ -209,6 +209,22 @@ namespace {
 	}
 }
 
+namespace {
+	// A move stamped with the player's current possession, as a client stamps it.
+	bool ApplyMove(
+		engine::ecs::Store &store, engine::ecs::Entity player, engine::game::MoveInput move, uint64_t tick = 0
+	) {
+		move.PossessionRevision = engine::scene::PossessionRevisionOf(store, player);
+		return engine::game::ApplyMoveInput(store, player, move, tick);
+	}
+
+	// The intent row an applied move wrote, as the step reads it.
+	engine::scene::CharacterIntent &IntentOf(engine::ecs::Store &store, engine::ecs::Entity humanoid) {
+		REQUIRE(store.Has<engine::scene::CharacterIntent>(humanoid));
+		return *store.GetMutable<engine::scene::CharacterIntent>(humanoid);
+	}
+}
+
 TEST_CASE(
 	"host movement follows a portal player until native destination input", "[game][play][portal-move]"
 ) {
@@ -237,13 +253,13 @@ TEST_CASE(
 		REQUIRE(scene::LoadCharacter(store, oldPlayer) != ecs::NULL_ENTITY);
 		std::string failure;
 		REQUIRE(script::BeginPortalTransfer(store, oldPlayer, "destination", {}, id, failure));
-		REQUIRE(game::ApplyMoveInput(store, oldPlayer, {{1, 0, 0}, false}));
+		REQUIRE(ApplyMove(store, oldPlayer, {{1, 0, 0}, false}));
 	});
 	for (int tick = 0; tick < 8; ++tick)
 		worlds.Tick(1.0f / 60);
 	worlds.Enter(source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(store.Alive(oldPlayer));
-		REQUIRE(game::ApplyMoveInput(store, oldPlayer, {{0, 0, -1}, true}));
+		REQUIRE(ApplyMove(store, oldPlayer, {{0, 0, -1}, true}));
 	});
 	for (int tick = 0; tick < 8; ++tick)
 		worlds.Tick(1.0f / 60);
@@ -252,23 +268,21 @@ TEST_CASE(
 		const auto player = script::PortalTransferPlayer(store, id);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		newHumanoid = store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid;
-		auto *humanoid = store.GetMutable<scene::Humanoid>(newHumanoid);
+		auto *humanoid = &IntentOf(store, newHumanoid);
 		REQUIRE(humanoid->MoveDirection == core::Vector3{0, 0, -1});
-		REQUIRE(humanoid->JumpRequested);
-		humanoid->JumpRequested = false;
-		REQUIRE(game::ApplyMoveInput(store, player, {{-1, 0, 0}, false}));
+		REQUIRE(humanoid->Jump);
+		humanoid->Jump = false;
+		REQUIRE(ApplyMove(store, player, {{-1, 0, 0}, false}));
 	});
-	worlds.Enter(source, [&](ecs::Store &store) { REQUIRE(game::ApplyMoveInput(store, oldPlayer, {})); });
+	worlds.Enter(source, [&](ecs::Store &store) { REQUIRE(ApplyMove(store, oldPlayer, {})); });
 	for (int tick = 0; tick < 8; ++tick)
 		worlds.Tick(1.0f / 60);
 	worlds.Enter(destination, [&](ecs::Store &store) {
-		const auto *humanoid = store.Get<scene::Humanoid>(newHumanoid);
+		const auto *humanoid = &IntentOf(store, newHumanoid);
 		REQUIRE(humanoid->MoveDirection == core::Vector3{-1, 0, 0});
-		REQUIRE_FALSE(humanoid->JumpRequested);
+		REQUIRE_FALSE(humanoid->Jump);
 	});
-	worlds.Enter(source, [&](ecs::Store &store) {
-		REQUIRE_FALSE(game::ApplyMoveInput(store, oldPlayer, {}));
-	});
+	worlds.Enter(source, [&](ecs::Store &store) { REQUIRE_FALSE(ApplyMove(store, oldPlayer, {})); });
 }
 
 TEST_CASE(
@@ -304,7 +318,7 @@ TEST_CASE(
 		REQUIRE(scene::LoadCharacter(store, sourcePlayer) != ecs::NULL_ENTITY);
 		std::string error;
 		REQUIRE(script::BeginPortalTransfer(store, sourcePlayer, "destination", {}, id, error));
-		REQUIRE(game::ApplyMoveInput(store, sourcePlayer, {{1, 0, 0}, false, inputStep}, 100));
+		REQUIRE(ApplyMove(store, sourcePlayer, {{1, 0, 0}, false, inputStep}, 100));
 	});
 	bool forwarded = false;
 	for (int tick = 0; tick < 20 && !forwarded; ++tick) {
@@ -312,8 +326,8 @@ TEST_CASE(
 		worlds.Enter(destination, [&](ecs::Store &store) {
 			player = script::PortalTransferPlayer(store, id);
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-			forwarded =
-				rig && store.Get<scene::Humanoid>(rig->Humanoid)->MoveDirection == core::Vector3{1, 0, 0};
+			forwarded = rig && store.Has<scene::CharacterIntent>(rig->Humanoid) &&
+						IntentOf(store, rig->Humanoid).MoveDirection == core::Vector3{1, 0, 0};
 		});
 	}
 	REQUIRE(forwarded);
@@ -322,14 +336,12 @@ TEST_CASE(
 		REQUIRE(forwardedPose);
 		CHECK(forwardedPose->Motion.InputTick == 100);
 		CHECK(forwardedPose->Motion.SimulationSeconds == store.Time().Elapsed);
-		REQUIRE(game::ApplyMoveInput(store, player, {{-1, 0, 0}, true, inputStep}, 107));
-		REQUIRE(game::ApplyMoveInput(store, player, {{0, 0, 1}, false, inputStep}, 108));
-		REQUIRE(game::ApplyMoveInput(store, player, {{-1, 0, 0}, false, inputStep}, 107));
-		CHECK_FALSE(game::ApplyMoveInput(store, player, {{1, 0, 0}, false, inputStep * 2}, 109));
+		REQUIRE(ApplyMove(store, player, {{-1, 0, 0}, true, inputStep}, 107));
+		REQUIRE(ApplyMove(store, player, {{0, 0, 1}, false, inputStep}, 108));
+		REQUIRE(ApplyMove(store, player, {{-1, 0, 0}, false, inputStep}, 107));
+		CHECK_FALSE(ApplyMove(store, player, {{1, 0, 0}, false, inputStep * 2}, 109));
 		CHECK_FALSE(
-			game::ApplyMoveInput(
-				store, player, {{1, 0, 0}, false, inputStep}, std::numeric_limits<uint64_t>::max()
-			)
+			ApplyMove(store, player, {{1, 0, 0}, false, inputStep}, std::numeric_limits<uint64_t>::max())
 		);
 		const auto sample = game::CapturePlayerMotion(store, player, 108);
 		REQUIRE(sample);
@@ -351,13 +363,13 @@ TEST_CASE(
 		restored.Tick(worldStep);
 		worlds.Enter(destination, [&](ecs::Store &store) {
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-			const auto *humanoid = store.Get<scene::Humanoid>(rig->Humanoid);
+			const auto *humanoid = &IntentOf(store, rig->Humanoid);
 			const auto sample = game::CapturePlayerMotion(store, player, 108);
 			REQUIRE(sample);
 			if (tick == dueSteps) {
 				CHECK(sample->Motion.InputTick == 108);
 				CHECK(humanoid->MoveDirection == core::Vector3{0, 0, 1});
-				CHECK(humanoid->JumpRequested);
+				CHECK(humanoid->Jump);
 			} else if (tick < dueSteps - 1 || worldRate < 120) {
 				CHECK(sample->Motion.InputTick == 100);
 				CHECK(sample->Motion.SimulationSeconds == store.Time().Elapsed);
@@ -365,7 +377,7 @@ TEST_CASE(
 			} else {
 				CHECK(sample->Motion.InputTick == 107);
 				CHECK(humanoid->MoveDirection == core::Vector3{-1, 0, 0});
-				CHECK(humanoid->JumpRequested);
+				CHECK(humanoid->Jump);
 			}
 		});
 	}
@@ -375,31 +387,33 @@ TEST_CASE(
 	CHECK(std::ranges::equal(expected.Bytes(), actual.Bytes()));
 	worlds.Enter(destination, [&](ecs::Store &store) {
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-		store.GetMutable<scene::Humanoid>(rig->Humanoid)->JumpRequested = false;
+		IntentOf(store, rig->Humanoid).Jump = false;
 		if (worldRate == 120) {
-			for (uint64_t input = 109; input <= 172; ++input)
-				REQUIRE(game::ApplyMoveInput(store, player, {{1, 0, 0}, input == 109, inputStep}, input));
-			CHECK_FALSE(game::ApplyMoveInput(store, player, {{1, 0, 0}, true, inputStep}, 173));
+			// Queued input reaches at most one second ahead of the input clock.
+			uint64_t input = 109;
+			while (input < 1000 && ApplyMove(store, player, {{1, 0, 0}, input == 109, inputStep}, input))
+				++input;
+			CHECK(input - 109 == 120);
 			CHECK(script::AppliedPortalPlayerInput(store, player) == 108);
 		} else {
-			REQUIRE(game::ApplyMoveInput(store, player, {{1, 0, 0}, true, inputStep}, 112));
+			REQUIRE(ApplyMove(store, player, {{1, 0, 0}, true, inputStep}, 112));
 		}
 		if (localOverride) {
-			REQUIRE(game::ApplyMoveInput(store, player, {{0, 0, -1}, false}));
+			REQUIRE(ApplyMove(store, player, {{0, 0, -1}, false}));
 			CHECK_FALSE(script::AppliedPortalPlayerInput(store, player));
 		} else {
 			REQUIRE(scene::LoadCharacter(store, player) != ecs::NULL_ENTITY);
 			CHECK_FALSE(script::AppliedPortalPlayerInput(store, player));
-			REQUIRE(game::ApplyMoveInput(store, player, {{0, 0, -1}, false, inputStep}, 200));
+			REQUIRE(ApplyMove(store, player, {{0, 0, -1}, false, inputStep}, 200));
 		}
 	});
 	for (int tick = 0; tick < 4; ++tick)
 		worlds.Tick(worldStep);
 	worlds.Enter(destination, [&](ecs::Store &store) {
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto *humanoid = store.Get<scene::Humanoid>(rig->Humanoid);
+		const auto *humanoid = &IntentOf(store, rig->Humanoid);
 		CHECK(humanoid->MoveDirection == core::Vector3{0, 0, -1});
-		CHECK_FALSE(humanoid->JumpRequested);
+		CHECK_FALSE(humanoid->Jump);
 	});
 	script::PortalTransferId returning;
 	worlds.Enter(destination, [&](ecs::Store &store) {
@@ -440,4 +454,41 @@ TEST_CASE("a resting player's pose is still captured", "[game][play][portal-inpu
 		CHECK(sample->Motion.Linear == core::Vector3{});
 		CHECK(sample->Motion.Frame.Position == store.Get<scene::Transform>(rig->Root)->Frame.Position);
 	});
+}
+
+TEST_CASE("a move read against a body the player has left is refused", "[game][play][move-input]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	ecs::Store store("play.possession");
+	scene::InstallServices(store);
+	const auto player = scene::AddPlayer(store, "swapper");
+	const auto first = scene::LoadCharacter(store, player);
+	const auto second = scene::MakeCharacter(store, scene::CharacterDesc{});
+	REQUIRE(scene::AddRosterCharacter(store, player, second));
+
+	// The client read its keys while it possessed the first body.
+	game::MoveInput stale{{1, 0, 0}, true};
+	stale.FacingDirection = {0, 0, -1};
+	stale.PossessionRevision = scene::PossessionRevisionOf(store, player);
+
+	// The codec carries both new fields.
+	game::MoveInput decoded;
+	REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(stale), decoded));
+	CHECK(decoded.PossessionRevision == stale.PossessionRevision);
+	CHECK(decoded.FacingDirection == stale.FacingDirection);
+
+	REQUIRE(scene::SetActiveCharacter(store, player, second));
+	const auto humanoid = store.Get<scene::Character>(second)->Humanoid;
+	CHECK_FALSE(game::ApplyMoveInput(store, player, stale));
+	CHECK(scene::CommandOf(store, humanoid).Move.Magnitude() == 0.0f);
+	CHECK_FALSE(scene::CommandOf(store, humanoid).Jump);
+	CHECK(scene::CommandOf(store, store.Get<scene::Character>(first)->Humanoid).Move.Magnitude() == 0.0f);
+
+	// Stamped with the current possession, it steers the new body and faces it.
+	game::MoveInput current = stale;
+	current.PossessionRevision = scene::PossessionRevisionOf(store, player);
+	REQUIRE(game::ApplyMoveInput(store, player, current));
+	CHECK(scene::CommandOf(store, humanoid).Move == core::Vector3{1, 0, 0});
+	CHECK(scene::CommandOf(store, humanoid).Facing == core::Vector3{0, 0, -1});
+	CHECK(scene::CommandOf(store, humanoid).Jump);
 }

@@ -8,6 +8,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 
 #include <algorithm>
 #include <array>
@@ -224,6 +225,113 @@ namespace engine::effects {
 
 			return property;
 		}
+
+		// What each property does, shown when Studio's name cell is hovered.
+		// One table per class, applied by `RegisterTree` after the declarations.
+		constexpr ecs::PropertyDoc EMITTER_PROPERTY_DOCS[] = {
+			{"Size", "Particle size over its life, in metres."},
+			{"Transparency", "How see-through a particle is over its life, 0 solid to 1 invisible."},
+			{"Squash", "Stretch over its life: positive is taller, negative is wider, 0 is square."},
+			{"Color", "Particle colour over its life, multiplied by the texture."},
+			{"Lifetime", "How long each particle lives, in seconds, picked from the range."},
+			{"Speed", "Launch speed, in metres per second, picked from the range."},
+			{"Rotation", "Starting angle, in degrees, picked from the range."},
+			{"RotSpeed", "Spin rate, in degrees per second, picked from the range."},
+			{"FlipbookFramerate",
+			 "Flipbook cells per second; 0 uses the texture's rate. Ignored by OneShot."},
+			{"Acceleration", "Constant acceleration on every particle, in metres per second squared."},
+			{"SpreadAngle", "Width of the emission cone on two axes, in degrees."},
+			{"Texture", "The texture each particle is drawn with; none draws a plain square."},
+			{"MaxParticles", "Most particles alive at once; 0 derives it from the rates and lifetime."},
+			{"Rate", "Particles emitted per second while enabled."},
+			{"RateOverDistance", "Particles emitted per metre the parent moves; 0 turns this off."},
+			{"Drag", "Fraction of speed lost per second."},
+			{"MaxSpeed", "Speed limit, in metres per second; 0 means no limit."},
+			{"NoiseStrength", "Strength of the procedural noise force; 0 turns it off."},
+			{"NoiseFrequency", "Spatial frequency of the noise force; higher gives smaller swirls."},
+			{"NoiseScrollSpeed", "How fast the noise pattern moves through time."},
+			{"RadialAcceleration",
+			 "Acceleration away from the emitter, in metres per second squared; negative pulls in."},
+			{"TangentialAcceleration",
+			 "Orbit acceleration around the emitter's up axis; negative reverses it."},
+			{"VelocityInheritance", "Share of the parent's velocity a new particle keeps, 0 to 1."},
+			{"LightEmission", "Blend from normal alpha towards additive glow, 0 to 1."},
+			{"LightInfluence", "How much world lighting tints particles, 0 to 1."},
+			{"Brightness", "Multiplier on the emitted colour."},
+			{"ShapePartial", "Share of the shape that does not emit, 0 uses all of it."},
+			{"TimeScale", "Speed of the emitter's own clock; 1 is real time."},
+			{"ZOffset", "Moves particles towards the camera at draw time, in metres, to fix sorting."},
+			{"FlipbookFrames",
+			 "How many grid cells hold frames; 0 asks the texture, then uses the whole grid."},
+			{"FlipbookStartRandom", "Start each particle on a random flipbook cell."},
+			{"LockedToPart", "Particles move with the parent after they are born."},
+			{"Enabled", "Emits new particles; turning it off keeps live ones."},
+			{"Additive", "Adds colour to the scene instead of blending, so no sorting is needed."},
+			{"SoftParticles", "Untextured particles draw as soft discs instead of squares."},
+			{"EmissionDirection", "Which face of the parent part particles leave from."},
+			{"Orientation", "How each particle turns to face the viewer or follow its velocity."},
+			{"Shape", "The volume particles are born in: box, sphere, cylinder or disc."},
+			{"ShapeStyle", "Born throughout the shape or only on its surface."},
+			{"ShapeInOut", "Whether the shape sends particles outward, inward or both."},
+			{"FlipbookLayout", "How the texture is split into flipbook cells."},
+			{"FlipbookMode", "What the flipbook does after its last cell: loop, stop, bounce or random."},
+			{"Effect", "Image grade applied to just this emitter's particles, such as thermal."},
+			{"ContentShader", "Shader script whose Content hook recolours the particles."},
+		};
+
+		constexpr ecs::PropertyDoc BEAM_PROPERTY_DOCS[] = {
+			{"Color", "Colour along the beam from Attachment0 to Attachment1."},
+			{"Transparency", "How see-through the beam is along its length, 0 solid to 1 invisible."},
+			{"Texture", "The texture drawn along the beam; none draws flat colour."},
+			{"Attachment0", "The attachment the beam starts at."},
+			{"Attachment1", "The attachment the beam ends at."},
+			{"CurveSize0", "How far the curve bends out along Attachment0's axis, in metres."},
+			{"CurveSize1", "How far the curve bends out along Attachment1's axis, in metres."},
+			{"Width0", "Width at Attachment0, in metres."},
+			{"Width1", "Width at Attachment1, in metres."},
+			{"TextureSpeed", "Texture scroll speed, in texture lengths per second."},
+			{"TextureLength", "Length of one texture repeat, in metres."},
+			{"ZOffset", "Moves the beam towards the camera at draw time, in metres."},
+			{"FaceCamera", "Turns the beam to face the camera instead of the attachments' up."},
+			{"Additive", "Adds colour to the scene instead of blending."},
+			{"Enabled", "Whether the beam is drawn."},
+			{"Effect", "Image grade applied to just this beam, such as thermal."},
+		};
+
+		constexpr ecs::PropertyDoc TRAIL_PROPERTY_DOCS[] = {
+			{"Color", "Colour from the newest point to the oldest."},
+			{"Transparency", "How see-through the trail is from head to tail, 0 solid to 1 invisible."},
+			{"Texture", "The texture drawn along the trail."},
+			{"Attachment0", "The attachment that traces the top edge."},
+			{"Attachment1", "The attachment that traces the bottom edge."},
+			{"Lifetime", "How long a recorded point lasts, in seconds."},
+			{"MinLength",
+			 "Smallest angle between segments still drawn, in degrees; sharper turns are dropped."},
+			{"TextureLength", "Length of one texture repeat, in metres."},
+			{"Enabled", "Records new points; turning it off keeps what is drawn."},
+			{"Additive", "Adds colour to the scene instead of blending."},
+			{"Effect", "Image grade applied to just this trail, such as thermal."},
+		};
+
+		constexpr ecs::PropertyDoc DECAL_PROPERTY_DOCS[] = {
+			{"Color3", "Tint multiplied into the image."},
+			{"Texture", "The image projected onto the face."},
+			{"Transparency", "How see-through the image is, 0 solid to 1 invisible."},
+			{"ZIndex", "Draw order among images on the same face, 0 to 10; higher draws on top."},
+			{"Face", "Which face of the parent part the image is on."},
+		};
+
+		constexpr ecs::PropertyDoc TEXTURE_PROPERTY_DOCS[] = {
+			{"Color3", "Tint multiplied into the image."},
+			{"Texture", "The image tiled across the face."},
+			{"Transparency", "How see-through the image is, 0 solid to 1 invisible."},
+			{"StudsPerTileU", "Width of one tile across the face, in metres."},
+			{"StudsPerTileV", "Height of one tile across the face, in metres."},
+			{"OffsetStudsU", "Horizontal shift of the tiling, in metres."},
+			{"OffsetStudsV", "Vertical shift of the tiling, in metres."},
+			{"ZIndex", "Draw order among images on the same face, 0 to 10; higher draws on top."},
+			{"Face", "Which face of the parent part the image is on."},
+		};
 
 		ecs::ClassId RegisterTree() {
 			RegisterEffectComponents();
@@ -452,14 +560,20 @@ namespace engine::effects {
 			);
 			ecs::Classes::Computed(texture, EnumProperty<Texture, &Texture::Face, NormalIdEnum>("Face"));
 
+			ecs::Classes::Computed(emitter, scene::ContentEffectProperty());
+			ecs::Classes::Computed(emitter, scene::ContentShaderProperty("ContentShader"));
 			TagDeclaredProperties(emitter, core::Name("Particles"));
+			TagProperty(emitter, "Effect", "Rendering");
+			TagProperty(emitter, "ContentShader", "Rendering");
 			for (const std::string_view property : {"Color", "Transparency", "Texture"})
 				TagProperty(emitter, property, "Appearance");
 			TagProperty(emitter, "Enabled", "Behavior");
 			TagProperty(emitter, "LockedToPart", "Behavior");
 
 			for (const ecs::ClassId owner : {beam, trail}) {
+				ecs::Classes::Computed(owner, scene::ContentEffectProperty());
 				TagDeclaredProperties(owner, core::Name("Effects"));
+				TagProperty(owner, "Effect", "Rendering");
 				for (const std::string_view property : {"Color", "Transparency", "Texture"})
 					TagProperty(owner, property, "Appearance");
 				for (const std::string_view property : {"Attachment0", "Attachment1"})
@@ -477,6 +591,12 @@ namespace engine::effects {
 				for (const std::string_view property : {"Face", "ZIndex"})
 					TagProperty(owner, property, "Rendering");
 			}
+
+			ecs::Classes::Document(emitter, EMITTER_PROPERTY_DOCS);
+			ecs::Classes::Document(beam, BEAM_PROPERTY_DOCS);
+			ecs::Classes::Document(trail, TRAIL_PROPERTY_DOCS);
+			ecs::Classes::Document(decal, DECAL_PROPERTY_DOCS);
+			ecs::Classes::Document(texture, TEXTURE_PROPERTY_DOCS);
 
 			return emitter;
 		}

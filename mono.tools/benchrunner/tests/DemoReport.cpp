@@ -3,11 +3,12 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
-#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <sstream>
 
 TEST_SUITE_ID("tools.benchrunner.demo-report")
@@ -16,10 +17,11 @@ namespace {
 	using namespace benchrunner;
 
 	struct DemoFixture {
-		std::filesystem::path Directory =
-			std::filesystem::temp_directory_path() /
-			("mono-demo-report-" +
-			 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		// Random rather than clock-derived: two fixtures built in one case, or two
+		// processes started together, can read the same clock tick.
+		std::filesystem::path Directory = std::filesystem::temp_directory_path() /
+										  ("mono-demo-report-" + std::to_string(std::random_device{}()) +
+										   std::to_string(std::random_device{}()));
 		DemoJson Report = {
 			{"schema", 1},
 			{"frame_count", 300},
@@ -74,7 +76,9 @@ TEST_CASE("demo collection averages independent runs and normalizes churn", "[be
 	CHECK(metrics.at("render_ms_per_frame").Minimum == 1);
 	CHECK(metrics.at("render_ms_per_frame").Maximum == 4);
 	CHECK(std::abs(metrics.at("render_ms_per_frame").Deviation - std::sqrt(2.0)) < 1e-12);
-	CHECK(metrics.at("cpu_allocations_per_frame").Mean == 0.1);
+	// 30 allocations over 300 frames, averaged over three runs: a few ulps of
+	// rounding, nowhere near a wrong denominator.
+	CHECK_THAT(metrics.at("cpu_allocations_per_frame").Mean, Catch::Matchers::WithinRel(0.1, 1e-12));
 }
 
 TEST_CASE("demo reports reject incomplete collection and incomplete measurements", "[benchrunner]") {
@@ -139,7 +143,10 @@ TEST_CASE("demo reports do not duplicate runtime normalized metrics", "[benchrun
 	fixture.Report["metrics"]["cpu_allocations_per_frame"] = 0.1;
 	fixture.Write();
 	const auto collection = DemoLoad(fixture.Directory);
-	CHECK(collection.Workloads.at("Demo").Metrics.at("cpu_allocations_per_frame").Mean == 0.1);
+	CHECK_THAT(
+		collection.Workloads.at("Demo").Metrics.at("cpu_allocations_per_frame").Mean,
+		Catch::Matchers::WithinRel(0.1, 1e-12)
+	);
 }
 
 TEST_CASE(

@@ -53,8 +53,8 @@ namespace engine::render {
 	// **Separate from `LightingUniforms` because the two change at different
 	// rates.** That one carries the submesh's base colour and the surface
 	// flags, so it is re-pushed on every draw call; this does not change
-	// within a frame. Folding them would re-upload 784 bytes of light data on
-	// every draw of a scene to say the same thing.
+	// within a pass. Folding them would re-upload nearly a kilobyte of light
+	// data on every draw of a scene to say the same thing.
 	struct LightUniforms {
 		// xyz: position. w: range.
 		glm::vec4 Position[MAX_SCENE_LIGHTS]{};
@@ -67,6 +67,20 @@ namespace engine::render {
 
 		// x: how many are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
+	};
+
+	// The local shadow atlas: one 256-texel tile per cube face (columns)
+	// and light row (rows), so fog and camera-facing particles can test every
+	// shadow-casting local light. `medium-lighting.glsl` rebuilds each face's
+	// projection from the light row and `Near`, so no matrices are uploaded.
+	inline constexpr uint32_t LOCAL_SHADOW_TILE = 256;
+	struct LocalShadowUniforms {
+		// x: the shadow map's near plane. y: 1 when this row has tiles.
+		glm::vec4 Near[MAX_SCENE_LIGHTS]{};
+
+		// x: 1 when the atlas holds this frame's maps. y: one texel in atlas UV
+		// across, z: down.
+		glm::vec4 Atlas{};
 	};
 
 	// Packs a caller's lights into the buffer the shader reads.
@@ -118,7 +132,9 @@ namespace engine::render {
 
 		// x: which `scene::SurfaceEffect` the projected image goes through.
 		// y: the animation clock, for the effects that move.
-		// z: encode radiance for a display attachment. w: unused.
+		// z: encode radiance for a display attachment. w: the corner of the
+		// capture atlas cell being drawn into, as x + y * 4096, which
+		// `CapturePixel` takes off the fragment's position; zero elsewhere.
 		//
 		// **A field of its own rather than the spare lanes in `Surface` or
 		// `Flipbook`.** Both of those are rewritten wholesale per submesh by
@@ -142,22 +158,6 @@ namespace engine::render {
 		// them, because a hole is a hole from either side and the warp already
 		// answers which.
 		glm::vec4 PaneNormal{0.0f, 0.0f, 0.0f, 0.0f};
-
-		// The half-space this draw keeps: xyz a unit world normal, w the offset
-		// along it. A zero normal keeps everything, which is every draw in a
-		// world with no portal in it.
-		//
-		// **Written by `DrawSlots` from the slot's own plane**, like the flipbook
-		// cell and unlike the fields the caller sets, because the run it belongs
-		// to is chosen by that plane - a caller passing one here would be
-		// overwritten by the slot's.
-		glm::vec4 SeamPlane{0.0f, 0.0f, 0.0f, 0.0f};
-		// Finite portal aperture axes and ownership mode. Mode zero preserves the
-		// legacy plane cut; one is the source complement and two is the mapped
-		// destination interior.
-		glm::vec4 SeamFirst{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamSecond{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamCentre{0.0f, 0.0f, 0.0f, 0.0f};
 
 		// The sky term, fog colour and eye-relative fog interval. Appended so
 		// built-in and user shaders that copy the established prefix keep every
@@ -188,40 +188,31 @@ namespace engine::render {
 		// are bound.
 		glm::vec4 Parameters[4]{};
 		glm::vec4 ParameterState{0.0f};
+		// The rain map's affine rows, world to clip x, y and depth; see
+		// `engine-rain.glsl`.
+		glm::vec4 RainMapX{0.0f};
+		glm::vec4 RainMapY{0.0f};
+		glm::vec4 RainMapZ{0.0f};
+		// xyz the fall direction, w the liquid rate over 10 mm/h.
+		glm::vec4 Rain{0.0f, -1.0f, 0.0f, 0.0f};
+		// x the film and y the standing water of an exposed surface with no
+		// state of its own, z one map texel (0 without a map), w map depth
+		// units per metre.
+		glm::vec4 RainState{0.0f};
+		// The draw's `SurfaceWetness`: porosity, bead, whether its state image
+		// is bound, UDIM tiles.
+		glm::vec4 Wetness{-1.0f, 0.5f, 0.0f, 1.0f};
+		// Where a mirror's picture sits in the texture bound as its surface
+		// map, in UV: x, y the top-left corner, z, w the size. The whole
+		// texture unless the picture is a cell of a capture atlas page.
+		glm::vec4 SurfaceRect{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 
 	struct ShadowUniforms {
-		glm::vec4 Plane{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamFirst{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamSecond{0.0f, 0.0f, 0.0f, 0.0f};
-		glm::vec4 SeamCentre{0.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
 		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.
 		glm::vec4 Flipbook{1.0f, 0.0f, 0.0f, 0.0f};
 	};
-
-	// How many portal mouths may project their light field in one frame.
-	//
-	// **Two receiver fields, not one pair, and it is the prototype's budget.**
-	// Each is a sampler binding and four vec4s in `PbrUniforms`, both spelled out
-	// in `deferred-lighting.frag` - the three counts move together. Candidates
-	// rank by receiver influence first, then projected coverage, so nearest mouths
-	// do not automatically win.
-	constexpr size_t MAX_SEAM_LIGHTS = 2;
-
-	// Each mouth needs a capture for both receiver half-spaces. The final pass
-	// still binds only `MAX_SEAM_LIGHTS` fields, after choosing the side that can
-	// reach the current view.
-	constexpr size_t SEAM_LIGHT_SIDES = 2;
-	constexpr size_t MAX_SEAM_LIGHT_TARGETS = scene::MAX_SURFACES * SEAM_LIGHT_SIDES;
-
-	// The side of one seam light-field capture, in texels.
-	//
-	// Small on purpose: the capture is read back as a pool of light on the
-	// floor, low-frequency by the time the spread and the falloff have been
-	// applied, and 128 keeps a pair of captures cheaper than one shadow
-	// cascade.
-	constexpr uint32_t SEAM_LIGHT_RESOLUTION = 128;
 
 	// Shared by the default graph's fullscreen passes. One block keeps the
 	// camera and authored Lighting state identical from depth reconstruction
@@ -261,17 +252,6 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
-
-		// The seam light projectors - see the matching `SeamCentre` block in
-		// `deferred-lighting.frag`. `Centre.w` is the live flag, `Outward.w`
-		// the spill range; zeroed slots project nothing, so a frame with no
-		// portals pays two dot products per pixel and no texture taps.
-		//@{
-		glm::vec4 SeamCentre[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamOutward[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamFirst[MAX_SEAM_LIGHTS]{};
-		glm::vec4 SeamSecond[MAX_SEAM_LIGHTS]{};
-		//@}
 
 		// The local participating media selected from the scene. Each entry is
 		// seven vec4 values so the CPU and GLSL layouts remain explicit and the
@@ -316,7 +296,7 @@ namespace engine::render {
 		// x: twinkle, y: horizon fade (sine of elevation), z: seconds, w: enabled.
 		glm::vec4 StarMotion{};
 	};
-	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, SeamCentre));
+	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
 	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
 
 	// The sky pass uniforms for one view: `pass` supplies the shared prefix and
@@ -370,6 +350,7 @@ namespace engine::render {
 			glm::vec4 AxisXInner{};
 			glm::vec4 AxisYFalloff{};
 			glm::vec4 AxisZStrength{};
+			// x: spin, y: priority, z: `PackLensColour` tint, w: unused.
 			glm::vec4 SpinPriority{};
 		};
 		LensUniform Lenses[scene::MAX_SCENE_SHADER_LENSES]{};
@@ -377,6 +358,15 @@ namespace engine::render {
 		// their six-member prefix and their lens-array offset.
 		glm::vec4 CameraDepth{};
 	};
+
+	// A lens tint as the exact integer 0xRRGGBB held in one float. 24 bits fit a
+	// float's mantissa, so the shader's `LensColour` recovers every channel.
+	inline float PackLensColour(const core::Color3 &colour) {
+		const auto channel = [](float value) {
+			return static_cast<uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+		};
+		return static_cast<float>(channel(colour.R) << 16 | channel(colour.G) << 8 | channel(colour.B));
+	}
 
 	// Slot zero for an authored raster shader or an authored compute node whose
 	// `uniforms` parameter is `view`. Target is width, height and reciprocals.
@@ -400,40 +390,33 @@ namespace engine::render {
 		glm::vec4 Parameters[3]{};
 	};
 
-	// Six Tunnels mouths fit in one 2x3 atlas. Every fragment tests every live
-	// beam, so this remains a hard per-pixel budget; larger scenes choose the
-	// beams whose volumes reach visible receivers.
+	// The authored `Beams` block's array length. The arrays are unused and stay zero.
 	constexpr uint32_t MAX_PORTAL_BEAMS = 6;
-	constexpr uint32_t PORTAL_BEAM_COLUMNS = 2;
-	constexpr uint32_t PORTAL_BEAM_ROWS = 3;
-	constexpr uint32_t PORTAL_BEAM_RESOLUTION = 1024;
 
-	// What `opaque.frag` needs to look a fragment up in one hole's beam.
-	//
-	// **Two matrices and a plane per beam, and the second matrix is the
-	// surprising one.** The casters are left in the near room and the
-	// *receiver* is mapped back to it - see `docs/retired/NON-EUCLIDEAN.md` Part V.3 -
-	// so a far-side fragment goes through `Back` before it goes through
-	// `Light`, and the plane is what says it was on the far side to begin
-	// with.
+	// The far sun cascade atlas, bound at the authored `beamMap` slot: a square
+	// of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION` texels a side.
+	constexpr uint32_t SUN_CASCADE_TILES = 2;
+	constexpr uint32_t SUN_CASCADE_RESOLUTION = 1024;
+
+	// The shadow atlas block every lit pass binds. Authored shaders declare this
+	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
+	// and `Count` are unused and always zero. Only the far sun cascade is live.
 	struct BeamUniforms {
-		// The beam's own view-projection, in the near room's coordinates.
 		glm::mat4 Light[MAX_PORTAL_BEAMS];
-
-		// The far side back to the near one: the partner pane's own warp,
-		// which is this pane's exact inverse.
 		glm::mat4 Back[MAX_PORTAL_BEAMS];
-
-		// The near pane's plane, as xyz normal and w offset. A mapped
-		// fragment on the wrong side of it is in the near room already and
-		// is shadowed by the world map rather than by this.
 		glm::vec4 Plane[MAX_PORTAL_BEAMS];
-
-		// Where this beam sits in the atlas: xy the scale, zw the offset.
 		glm::vec4 Region[MAX_PORTAL_BEAMS];
-
-		// x: how many beam slots are in use.
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The far sun cascade's view-projection. See `SunCascade`.
+		glm::mat4 SunFar{1.0f};
+
+		// Where the far cascade sits in the atlas: xy the scale, zw the offset.
+		glm::vec4 SunFarRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// x: 1 while the main map is the near cascade and `SunFar` covers the
+		// rest of the world. y: one far-map texel in its own 0..1 coordinates.
+		glm::vec4 SunCascade{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty
@@ -495,10 +478,8 @@ namespace engine::render {
 	// The one directional light this pipeline has.
 	//
 	// One directional light; shadow fitting and shading share its direction.
-	// **`scene::SUN_DIRECTION`, converted rather than repeated.** The number
-	// moved to `scene` when `CutAndCloneSeams` had to map it through a seam -
-	// the far half of a body in a hole is lit by `R · L` - and a second
-	// spelling here would be two suns that agree until somebody edits one.
+	// **`scene::SUN_DIRECTION`, converted rather than repeated**, so there is
+	// one spelling of the default sun.
 	//
 	// **The default, and no longer the answer.** `Renderer::SetSun` is what a
 	// host calls with the world's `scene::Sun`, and a host that never calls it
@@ -542,7 +523,39 @@ namespace engine::render {
 		return bytes;
 	}
 
-	inline SDL_GPUTextureFormat DeviceFormat(graph::ResourceFormat format) {
+	// The one depth format every depth texture and every pipeline depth target
+	// uses, chosen once at startup. Stored in `Impl::DepthFormat`.
+	//
+	// Most precision first. The shadow pass compares depths across a whole
+	// scene, so the extra bits are worth asking for, and D16_UNORM is the
+	// fallback rather than the preference because a sixteen-bit shadow map
+	// stair-steps on a large world. No pass reads or tests stencil, so no
+	// stencil format is asked for: AMD Vulkan drivers expose no
+	// D24_UNORM_S8_UINT, and the depth formats below exist everywhere.
+	//
+	// @param supports Whether the device accepts a format as a sampled depth
+	// target.
+	// @return D32_FLOAT, else D24_UNORM, else D16_UNORM, which SDL guarantees.
+	template <typename Supports> SDL_GPUTextureFormat ChooseDepthFormat(Supports &&supports) {
+		if (supports(SDL_GPU_TEXTUREFORMAT_D32_FLOAT)) {
+			return SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		}
+		if (supports(SDL_GPU_TEXTUREFORMAT_D24_UNORM)) {
+			return SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+		}
+		return SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+	}
+
+	// The device format the renderer allocates a graph format in.
+	//
+	// `D24S8` is the scene depth a graph declares, so it allocates in
+	// `sceneDepth`, the renderer's `ChooseDepthFormat` result, and matches the
+	// pipelines that draw into it on every device.
+	//
+	// @param format The graph format.
+	// @param sceneDepth The renderer's chosen depth format.
+	// @return The SDL format, or `SDL_GPU_TEXTUREFORMAT_INVALID` for none.
+	inline SDL_GPUTextureFormat DeviceFormat(graph::ResourceFormat format, SDL_GPUTextureFormat sceneDepth) {
 		switch (format) {
 		case graph::ResourceFormat::R8:
 			return SDL_GPU_TEXTUREFORMAT_R8_UNORM;
@@ -571,7 +584,7 @@ namespace engine::render {
 		case graph::ResourceFormat::RG32F:
 			return SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT;
 		case graph::ResourceFormat::D24S8:
-			return SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+			return sceneDepth;
 		case graph::ResourceFormat::D32F:
 			return SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 		case graph::ResourceFormat::BC1_SRGB:

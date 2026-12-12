@@ -29,9 +29,9 @@
 // rather than an entry in a table, and nothing can enumerate a branch. Instance
 // *methods* are fine: they live in a real table, Luau's in the registry under
 // `engine.instance.methods` and JavaScript's in `__instanceMethods`, so a walk
-// finds them. Instance *signals* on the Luau side are the branch chain, so
-// `LuauInstances.cpp` keeps a list beside it and the suite checks every entry
-// against a live VM.
+// finds them. Instance *signals* on the Luau side are not in a Lua table, so
+// `LuauInstances.cpp` hands over the `SIGNAL_MEMBERS` table its lookup
+// searches, and the suite checks every entry against a live VM.
 //
 // Classes, properties and enums are not here at all, because `ecs::Classes` and
 // `ecs::EnumTable` already answer for them and a copy would be the drift this

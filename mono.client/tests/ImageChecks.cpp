@@ -169,31 +169,6 @@ TEST_CASE("actual rotated box surfaces reject a matching bounding-rectangle dist
 	CHECK(std::count(unionMask.begin(), unionMask.end(), uint8_t(1)) == 1);
 }
 
-TEST_CASE("actual box surface samples retain the copied seam half and aperture masks", "[client][image]") {
-	auto image = Image();
-	Colour(image, 255, 0, 255);
-	auto object = Object();
-	const auto full = client::tests::CountObjectPixels(image, object, MagentaSample);
-	REQUIRE(full.Status == client::tests::ObjectPixelStatus::Tested);
-	CHECK(full.Pixels.Matching == 400);
-	object.SeamNormal = {1, 0, 0};
-	object.SeamOffset = 0;
-	const auto half = client::tests::CountObjectPixels(image, object, MagentaSample);
-	CHECK(half.Pixels.Matching == 200);
-	object.SeamCentre = {0, 0, -9};
-	object.SeamFirst = {.5f, 0, 0};
-	object.SeamSecond = {0, .5f, 0};
-	object.SeamMask = 1;
-	const auto outside = client::tests::CountObjectPixels(image, object, MagentaSample);
-	CHECK(outside.Pixels.Matching == 350);
-	object.SeamMask = 2;
-	const auto inside = client::tests::CountObjectPixels(image, object, MagentaSample);
-	CHECK(inside.Pixels.Matching == 50);
-	CHECK_FALSE(client::tests::KeepObjectSurface({-.25f, 0, -9}, object));
-	CHECK(client::tests::KeepObjectSurface({.25f, 0, -9}, object));
-	CHECK_FALSE(client::tests::KeepObjectSurface({.25f, 1, -9}, object));
-}
-
 TEST_CASE(
 	"explicit same-world portal routes transform boxes and require the finite aperture", "[client][image]"
 ) {
@@ -255,11 +230,6 @@ TEST_CASE(
 	CHECK(
 		client::tests::CountObjectPixels(image, object, MagentaSample).Status ==
 		ObjectPixelStatus::Unsupported
-	);
-	object = Object();
-	object.SeamNormal.X = std::numeric_limits<float>::quiet_NaN();
-	CHECK(
-		client::tests::CountObjectPixels(image, object, MagentaSample).Status == ObjectPixelStatus::Invalid
 	);
 	object = Object();
 	image.Projection[0][0] = std::numeric_limits<float>::infinity();

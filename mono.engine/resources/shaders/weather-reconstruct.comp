@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "surface-effect.glsl"
+#include "content-hook.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D sourceImage;
@@ -35,8 +38,6 @@ void main() {
 	vec2 point = uv * vec2(halfExtent) - .5;
 	ivec2 base = ivec2(floor(point));
 	vec2 fraction = fract(point);
-	ivec2 nearest = clamp(ivec2(round(point)), ivec2(0), halfExtent - 1);
-	vec4 medium = texelFetch(cloudDepthImage, nearest, 0);
 	vec4 cloud = vec4(0.0);
 	float total = 0.0;
 	bool allNeutral = true;
@@ -50,10 +51,6 @@ void main() {
 		float weight = (x == 0 ? 1.0 - fraction.x : fraction.x) *
 			(y == 0 ? 1.0 - fraction.y : fraction.y);
 		if (!sky) weight *= max(.001, 1.0 - depthDelta / depthTolerance);
-		if (metadata.w >= .5 && medium.w >= .5) {
-			float cloudTolerance = max(32.0, medium.y * .1);
-			weight *= 1.0 / (1.0 + abs(metadata.y - medium.y) / cloudTolerance);
-		}
 		vec4 sampleCloud = texelFetch(cloudsImage, samplePixel, 0);
 		if (weight > 0.0 && any(notEqual(sampleCloud, vec4(0.0, 0.0, 0.0, 1.0))))
 			allNeutral = false;
@@ -67,6 +64,22 @@ void main() {
 	}
 	cloud = total > .000001 ? cloud / total : vec4(0.0, 0.0, 0.0, 1.0);
 	float transmittance = clamp(cloud.a, 0.0, 1.0);
+	// CloudDisplacement.w is the cloud's grade, over its own colour (radiance
+	// over coverage) so thin edges grade like the core. Grain holds still,
+	// since temporal history would smear a moving one.
+	float coverage = 1.0 - transmittance;
+#ifdef CONTENT_HOOK
+	// An authored `Content` hook sees the cloud's own colour and coverage.
+	if (coverage > 0.0001) {
+		vec3 direction = normalize(WorldAt(uv, 1.0) - pass.Eye.xyz);
+		vec4 hooked = ApplyContentHook(vec4(cloud.rgb / coverage, coverage), direction.xz, pass.Eye.xyz, direction, 0.0);
+		coverage = clamp(hooked.a, 0.0, 1.0);
+		transmittance = 1.0 - coverage;
+		cloud.rgb = hooked.rgb * coverage;
+	}
+#endif
+	if (pass.CloudDisplacement.w > 0.5 && coverage > 0.0001)
+		cloud.rgb = ContentGrade(cloud.rgb / coverage, vec2(pixel), pass.CloudDisplacement.w, 0.0) * coverage;
 	imageStore(outputImage, pixel, vec4(cloud.rgb + scene.rgb * transmittance,
 		1.0 - (1.0 - scene.a) * transmittance));
 }

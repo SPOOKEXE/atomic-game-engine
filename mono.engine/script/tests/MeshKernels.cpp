@@ -71,12 +71,25 @@ namespace {
 	}
 }
 
-TEST_CASE("Axpy adds a scaled stream and refuses a short one untouched", "[script][meshkernels]") {
+TEST_CASE(
+	"Axpy adds a scaled stream at any alignment and refuses a short one untouched", "[script][meshkernels]"
+) {
 	std::vector<float> out = {1, 2, 3}, x = {10, 20, 30};
 	CHECK(mk::Axpy(Span(out), 0.5f, Span(x), 3));
 	CHECK(out == std::vector<float>{6, 12, 18});
 	CHECK_FALSE(mk::Axpy(Span(out), 1.0f, Span(x), 4));
 	CHECK(out == std::vector<float>{6, 12, 18});
+
+	// One byte in, so every f32 straddles an alignment boundary, and the bytes
+	// match the aligned call.
+	std::vector<std::byte> raw(1 + 12), deltaRaw(1 + 12);
+	const float start[3] = {1, 2, 3};
+	std::memcpy(raw.data() + 1, start, 12);
+	std::memcpy(deltaRaw.data() + 1, x.data(), 12);
+	CHECK(mk::Axpy(mk::Bytes(raw).subspan(1), 0.5f, mk::Bytes(deltaRaw).subspan(1), 3));
+	std::vector<float> unaligned(3);
+	std::memcpy(unaligned.data(), raw.data() + 1, 12);
+	CHECK(unaligned == std::vector<float>{6, 12, 18});
 }
 
 TEST_CASE("WeightedAxpy weights each vertex of a strided stream", "[script][meshkernels]") {
@@ -167,6 +180,71 @@ TEST_CASE("Gather and Scatter remap elements and are inverses", "[script][meshke
 	CHECK_FALSE(mk::Gather(Span(display), Span(canonical), Span(indices), 0));
 }
 
+TEST_CASE(
+	"Interleave converts strided fields by index and refuses an out-of-range row", "[script][meshkernels]"
+) {
+	// Two source rows of three bytes; rows taken in the order 1, 0, 1.
+	std::vector<uint8_t> source = {10, 20, 30, 40, 50, 60};
+	std::vector<uint32_t> indices = {1, 0, 1};
+	std::vector<float> out(3 * 4, -1.0f);
+	const mk::Field to{4, 16, mk::FieldType::F32}, from{1, 3, mk::FieldType::U8};
+	CHECK(mk::Interleave(Span(out), to, Span(source), from, 2, 3, Span(indices), 0, 1.0, 10.0));
+	CHECK(out == std::vector<float>{-1, 5, 6, -1, -1, 2, 3, -1, -1, 5, 6, -1});
+
+	// An f32 doubled into u16, rows in order.
+	std::vector<float> weights = {1.0f, 2.5f};
+	std::vector<uint16_t> packed(2);
+	CHECK(
+		mk::Interleave(
+			Span(packed),
+			{0, 2, mk::FieldType::U16},
+			Span(weights),
+			{0, 4, mk::FieldType::F32},
+			1,
+			2,
+			std::nullopt,
+			0,
+			2.0,
+			1.0
+		)
+	);
+	CHECK(packed == std::vector<uint16_t>{2, 5});
+
+	indices[2] = 2;
+	const std::vector<float> before = out;
+	CHECK_FALSE(mk::Interleave(Span(out), to, Span(source), from, 2, 3, Span(indices), 0, 1.0, 10.0));
+	CHECK(out == before);
+}
+
+TEST_CASE(
+	"InnerDepth measures to the nearest other surface and skips started vertices", "[script][meshkernels]"
+) {
+	// Two unit squares 0.5 apart: the top faces up, the bottom faces down.
+	std::vector<float> positions = {0, 1,	 0, 1, 1,	 0, 0, 1,	 1, 1, 1,	 1,
+									0, 0.5f, 0, 1, 0.5f, 0, 0, 0.5f, 1, 1, 0.5f, 1};
+	std::vector<float> normals = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0};
+	std::vector<uint32_t> triangles = {0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6};
+	std::vector<float> starts(8, 0.0f), depth(8);
+	starts[3] = 4.0f;
+	REQUIRE(
+		mk::InnerDepth(
+			Span(depth), Span(positions), Span(normals), Span(triangles), 4, 8, Span(starts), 4.0, 2.0, 0.02
+		)
+	);
+	// A top corner: in 0.02, then 0.48 to the bottom square, plus the inset.
+	CHECK(std::abs(depth[0] - 0.5f) < 1e-5f);
+	// A bottom corner faces down, so its inward ray rises to the top square.
+	CHECK(std::abs(depth[4] - 0.5f) < 1e-5f);
+	// Started at the limit: no march.
+	CHECK(depth[3] == float(4.0 + 0.02));
+	triangles[11] = 8;
+	CHECK_FALSE(
+		mk::InnerDepth(
+			Span(depth), Span(positions), Span(normals), Span(triangles), 4, 8, Span(starts), 4.0, 2.0, 0.02
+		)
+	);
+}
+
 TEST_CASE("every kernel writes the same bytes on every platform", "[script][meshkernels]") {
 	const Grid grid = MakeGrid(160);
 	std::vector<float> positions = grid.Positions;
@@ -213,18 +291,4 @@ TEST_CASE("every kernel writes the same bytes on every platform", "[script][mesh
 	CHECK(Fnv(skinned) == 0x91c94e5dd0c8762cull);
 	CHECK(Fnv(normals) == 0xca8aec165b9d77c5ull);
 	CHECK(Fnv(relaxed) == 0xd021e91a6e0be3f6ull);
-}
-
-TEST_CASE("an unaligned stream gives the same bytes as an aligned one", "[script][meshkernels]") {
-	// One byte in, so every f32 straddles an alignment boundary.
-	std::vector<std::byte> raw(1 + 12), deltaRaw(1 + 12);
-	const float start[3] = {1, 2, 3}, delta[3] = {10, 20, 30};
-	std::memcpy(raw.data() + 1, start, 12);
-	std::memcpy(deltaRaw.data() + 1, delta, 12);
-	CHECK(mk::Axpy(mk::Bytes(raw).subspan(1), 0.5f, mk::Bytes(deltaRaw).subspan(1), 3));
-	float result[3];
-	std::memcpy(result, raw.data() + 1, 12);
-	CHECK(result[0] == 6.0f);
-	CHECK(result[1] == 12.0f);
-	CHECK(result[2] == 18.0f);
 }

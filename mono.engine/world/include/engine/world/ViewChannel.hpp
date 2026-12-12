@@ -107,6 +107,27 @@ namespace engine::world {
 		// @return `false` only when the payload is too large.
 		bool Publish(const ViewHeader &header, std::span<const std::byte> payload);
 
+		// Publishes one frame whose bytes are written straight into the slot.
+		//
+		// For a producer that would otherwise assemble the payload in a buffer
+		// of its own only for `Publish` to copy it again: `fill` receives the
+		// free slot's `bytes` bytes and writes all of them. Same contract as
+		// `Publish` otherwise.
+		//
+		// @param header What the frame is. `Serial` is overwritten.
+		// @param bytes  The payload size. Refused when larger than the maximum.
+		// @param fill   Called once with the slot's bytes, on this thread.
+		// @return `false` only when the payload is too large.
+		template <typename Fill> bool PublishInPlace(const ViewHeader &header, size_t bytes, Fill &&fill) {
+			if (bytes > Maximum.load(std::memory_order_relaxed)) return false;
+			const uint32_t write = FreeSlot();
+			std::vector<std::byte> &payload = Slots[write].Payload;
+			payload.resize(bytes);
+			fill(std::span<std::byte>(payload));
+			Commit(write, header, bytes);
+			return true;
+		}
+
 		// Takes the newest frame, if one has arrived since the last call.
 		//
 		// @param header  Filled with the frame's header.
@@ -206,6 +227,12 @@ namespace engine::world {
 	  private:
 		// The value meaning "no slot".
 		static constexpr uint32_t NONE = 0xFFFFFFFFu;
+
+		// The slot that is neither published nor being read.
+		uint32_t FreeSlot() const;
+
+		// Stamps a written slot's header and makes it the published frame.
+		void Commit(uint32_t write, const ViewHeader &header, size_t bytes);
 
 		struct Slot {
 			ViewHeader Header;

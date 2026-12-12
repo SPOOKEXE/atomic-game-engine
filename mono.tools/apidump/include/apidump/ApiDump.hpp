@@ -47,6 +47,7 @@ namespace apidump {
 		std::vector<ReflectedProperty> Properties;
 	};
 
+	// One enum and its item names, from the class table.
 	struct ReflectedEnum {
 		std::string Name;
 		std::vector<std::string> Items;
@@ -72,6 +73,7 @@ namespace apidump {
 		std::vector<std::string> Tags;
 	};
 
+	// Everything the class table and service catalogue say, as Generate reads it.
 	struct Reflection {
 		std::vector<ReflectedClass> Classes;
 		std::vector<ReflectedEnum> Enums;
@@ -79,6 +81,7 @@ namespace apidump {
 		std::vector<ReflectedGlobalTag> GlobalTags;
 	};
 
+	// What Generate returns: the JSON dump, or why it could not be built.
 	struct Result {
 		bool Ok = false;
 

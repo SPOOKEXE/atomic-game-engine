@@ -1,8 +1,10 @@
 #include "LuauBindings.hpp"
 
 #include <engine/physics/Query.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
+#include <engine/script/RainExposure.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -181,16 +183,19 @@ namespace engine::script {
 			// like to touch" is the question an author asks a hit result. A part
 			// nobody gave a surface reads back an empty string, which is the same
 			// nothing an unregistered name has always meant.
-			if (const auto *surface = world.Get<scene::Surface>(hit.Owner); surface != nullptr) {
-				// **The empty view's pointer is null, and Luau asserts on one.**
-				// An invalid `core::Name` reads back a default `string_view`, so
-				// pushing `.data()` unchecked traps inside the VM rather than
-				// pushing an empty string - a part with no surface is the common
-				// case, not the edge one.
-				const std::string_view material = surface->Material.Text();
-				lua_pushlstring(state, material.empty() ? "" : material.data(), material.size());
-				lua_setfield(state, -2, "Material");
-			}
+			//
+			// **Always present**, as the declaration says and the JavaScript half
+			// does: a collider with no `Surface` reads back an empty string rather
+			// than leaving the field nil.
+			const auto *surface = world.Get<scene::Surface>(hit.Owner);
+			const std::string_view material =
+				surface != nullptr ? surface->Material.Text() : std::string_view{};
+			// **The empty view's pointer is null, and Luau asserts on one.** An
+			// invalid `core::Name` reads back a default `string_view`, so pushing
+			// `.data()` unchecked traps inside the VM rather than pushing an empty
+			// string.
+			lua_pushlstring(state, material.empty() ? "" : material.data(), material.size());
+			lua_setfield(state, -2, "Material");
 		}
 
 		// The entities an overlap or a cast found, as a one-based array.
@@ -246,7 +251,8 @@ namespace engine::script {
 				return 1;
 			}
 
-			const auto hit = physics::Raycast(*context.World, ray, distance, FilterAt(state, 4).Mask);
+			const auto hit =
+				physics::Raycast(*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask});
 			if (!hit.has_value()) {
 				// **Nil, not a result with a flag.** `core::RayHit` carries no
 				// validity field for the same reason: a flag makes reading the
@@ -261,14 +267,9 @@ namespace engine::script {
 
 		// `workspace:RaycastThroughPortals(origin, direction, params)`
 		//
-		// **The one query with no Roblox name**, because Roblox has no seams. It
-		// carries whatever the ray has left out of the far side of a pane, which
-		// is what a character standing in a doorway needs to find the floor it is
-		// visibly on. `physics::RaycastThroughPortals` carries the whole of why.
-		//
-		// The distance comes back measured from the *original* origin, so a
-		// script comparing against its own reach needs to know nothing about the
-		// hole it went through.
+		// Kept for scripts written against planar portals, which the engine no
+		// longer has. It is the same straight cast as `Raycast` with the mask
+		// only: a ray is not carried through a wormhole.
 		int WorkspaceRaycastThroughPortals(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 
@@ -279,18 +280,68 @@ namespace engine::script {
 				return 1;
 			}
 
-			// **The mutable store, where `Raycast` above takes it const.** The
-			// portal walk resolves the far pane through the scene, which is a
-			// non-const path, and that is a real difference between the two
-			// rather than an oversight in one of them.
 			const auto hit =
-				physics::RaycastThroughPortals(*context.World, ray, distance, FilterAt(state, 4).Mask);
+				physics::Raycast(*context.World, ray, distance, {.Mask = FilterAt(state, 4).Mask});
 			if (!hit.has_value()) {
 				lua_pushnil(state);
 				return 1;
 			}
 
 			PushHit(state, *context.World, *hit);
+			return 1;
+		}
+
+		// `workspace:GetRainExposure(position)` -> number
+		//
+		// 1 when rain falling in this world reaches `position`, 0 under a
+		// roof: one ray up against the fall. See `script::RainExposureAt`.
+		int WorkspaceGetRainExposure(lua_State *state) {
+			LuauContext &context = UpvalueContext(state);
+			lua_pushnumber(state, script::RainExposureAt(*context.World, CheckVector3(state, 2)));
+			return 1;
+		}
+
+		// `workspace:GetWormholeArm(origin, direction)`
+		//
+		// Where a camera arm from `origin` along `direction` (whose length is
+		// the arm's) goes through the first wormhole mouth it enters, or nil
+		// when it enters none. A table with `EntryDistance`, `Exits`, and when
+		// it exits `ExitPosition`, `ExitDirection` and `ExitLength`; an arm
+		// leaving into another world adds `ExitWorld` and, once that world has
+		// answered, `FarDistance`. See `physics::AskWormholeArm`. A camera
+		// script casts the arm in two pieces from it, so occlusion follows the
+		// arm the way the eye is carried.
+		int WorkspaceGetWormholeArm(lua_State *state) {
+			LuauContext &context = UpvalueContext(state);
+			const core::Vector3 origin = CheckVector3(state, 2);
+			const core::Vector3 travel = CheckVector3(state, 3);
+			const auto arm = physics::AskWormholeArm(*context.World, origin, origin + travel);
+			if (!arm.has_value()) {
+				lua_pushnil(state);
+				return 1;
+			}
+			lua_newtable(state);
+			lua_pushnumber(state, arm->EntryDistance);
+			lua_setfield(state, -2, "EntryDistance");
+			lua_pushboolean(state, arm->Exits);
+			lua_setfield(state, -2, "Exits");
+			if (arm->Exits) {
+				*PushVector3(state) = arm->ExitPosition;
+				lua_setfield(state, -2, "ExitPosition");
+				*PushVector3(state) = arm->ExitDirection;
+				lua_setfield(state, -2, "ExitDirection");
+				lua_pushnumber(state, arm->ExitLength);
+				lua_setfield(state, -2, "ExitLength");
+			}
+			if (arm->ExitWorld.IsValid()) {
+				const std::string_view world = arm->ExitWorld.Text();
+				lua_pushlstring(state, world.data(), world.size());
+				lua_setfield(state, -2, "ExitWorld");
+			}
+			if (arm->FarDistance) {
+				lua_pushnumber(state, *arm->FarDistance);
+				lua_setfield(state, -2, "FarDistance");
+			}
 			return 1;
 		}
 
@@ -444,6 +495,8 @@ namespace engine::script {
 		} methods[] = {
 			{"Raycast", WorkspaceRaycast},
 			{"RaycastThroughPortals", WorkspaceRaycastThroughPortals},
+			{"GetWormholeArm", WorkspaceGetWormholeArm},
+			{"GetRainExposure", WorkspaceGetRainExposure},
 			{"OverlapBox", WorkspaceOverlapBox},
 			{"OverlapSphere", WorkspaceOverlapSphere},
 			{"BlockCast", WorkspaceBlockCast},

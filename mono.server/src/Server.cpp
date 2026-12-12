@@ -1,5 +1,4 @@
 #include "ObservationSink.hpp"
-#include "RetainedBodyGrant.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
@@ -29,9 +28,10 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
-#include <engine/game/PortalSeamCoordinator.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/game/RootMotion.hpp>
+#include <engine/game/TextChat.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -54,14 +54,17 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/PortalObservation.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
+#include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
@@ -83,6 +86,7 @@
 #include <network/SessionKey.hpp>
 #include <optional>
 #include <server/ContentRelay.hpp>
+#include <server/PortalApproach.hpp>
 #include <server/PortalJournal.hpp>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>
@@ -388,9 +392,9 @@ namespace server {
 	Server::~Server() {
 		HostExchange.reset();
 		PlayerPresentations.clear();
-		RetainedBodyGrantState.reset();
 		StopPresentationProducer();
 		ContentShapes.reset();
+		ContentRootMotion.reset();
 		ContentLink.reset();
 		ContentService.reset();
 		ContentOrigin.reset();
@@ -416,6 +420,9 @@ namespace server {
 		engine::game::RecordBuiltinCollisionShapes(store);
 		if (ContentShapes) {
 			engine::game::MergeCollisionShapes(store, *ContentShapes);
+		}
+		if (ContentRootMotion) {
+			engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 		}
 	}
 
@@ -496,6 +503,11 @@ namespace server {
 		if (shapes != 0) {
 			ENGINE_INFO("server: baked collision geometry for {} mesh(es)", shapes);
 		}
+		ContentRootMotion = std::make_unique<engine::scene::RootMotionClips>();
+		const size_t roots = engine::game::AddRootMotionClipsFrom(*ContentRootMotion, *store, *manifest);
+		if (roots != 0) {
+			ENGINE_INFO("server: read root motion for {} animation(s)", roots);
+		}
 		if (!ContentOrigin->Publish(
 				std::make_shared<const cdn::Publication>(*mounted, std::move(*manifest))
 			)) {
@@ -522,6 +534,7 @@ namespace server {
 			}
 			Worlds().Enter(id, [this](engine::ecs::Store &store) {
 				engine::game::MergeCollisionShapes(store, *ContentShapes);
+				engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 			});
 		}
 
@@ -776,6 +789,10 @@ namespace server {
 		// Stop is process-global because signal handlers cannot borrow a host. A
 		// fresh host must clear a prior host's stop before any early return.
 		StopRequested.store(false);
+		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
+			ENGINE_ERROR("the process this server was told to follow has already ended");
+			return false;
+		}
 		if (Settings.BenchmarkWaitForClient && (Settings.BenchmarkReport.empty() || !Settings.Listening)) {
 			ENGINE_ERROR("--benchmark-wait-for-client requires --benchmark-report and --listen");
 			return false;
@@ -999,7 +1016,6 @@ namespace server {
 				state == engine::world::WorldState::Suspended || state == engine::world::WorldState::Faulted
 			);
 		});
-		Driver_->SetFixedStepBarrier(engine::game::MakePortalIslandCoordinator().Callbacks());
 		if (Settings.DataFactory) {
 			const auto prepareFactoryWorld = [this](
 												 engine::ecs::Store &store, engine::ecs::Scheduler &systems
@@ -1452,6 +1468,38 @@ namespace server {
 					store, decision.Receipt.Id, decision.Receipt.Fence.BaselineHash
 				);
 		});
+		// A decision whose destination acknowledged the commit is final: record
+		// that, so a restart does not replay it and compaction can drop it.
+		std::vector<engine::script::PortalTransferReceipt> receipts;
+		Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
+			receipts = engine::script::PortalTransferReceipts(store);
+		});
+		std::vector<PortalJournalRecord> completed;
+		for (const auto &record : DurablePortalTransferDecisions) {
+			if (record.Outcome != PortalJournalOutcome::Commit) continue;
+			const bool done = std::any_of(receipts.begin(), receipts.end(), [&](const auto &receipt) {
+				return receipt.Id == record.Decision.Receipt.Id &&
+					   receipt.Fence == record.Decision.Receipt.Fence &&
+					   receipt.Stage == engine::script::PortalTransferStage::Committed;
+			});
+			if (done) completed.push_back({record.Decision, PortalJournalOutcome::Completed});
+		}
+		if (completed.empty()) return true;
+		const auto path = PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld));
+		if (!AppendPortalJournal(path, completed)) return false;
+		for (auto &record : DurablePortalTransferDecisions)
+			for (const auto &done : completed)
+				if (PortalJournalContains(std::span{&done, size_t{1}}, record.Decision))
+					record.Outcome = PortalJournalOutcome::Completed;
+		// Keep the file well under the load cap.
+		constexpr size_t COMPACT_AFTER = 256;
+		const auto finished = std::count_if(
+			DurablePortalTransferDecisions.begin(),
+			DurablePortalTransferDecisions.end(),
+			[](const auto &record) { return record.Outcome == PortalJournalOutcome::Completed; }
+		);
+		if (static_cast<size_t>(finished) >= COMPACT_AFTER)
+			return CompactPortalJournal(path, DurablePortalTransferDecisions);
 		return true;
 	}
 
@@ -1715,6 +1763,7 @@ namespace server {
 					// idempotent for saved projects that already carry them.
 					(void)engine::scene::InstallServices(store);
 					(void)engine::gui::InstallGuiServices(store);
+					(void)engine::script::InstallDefaultPlayerScripts(store);
 
 					// **Before the scripts, because a script may create a
 					// part.** `PreparePhysicsWorld` calls `Store::Observe`,
@@ -1780,6 +1829,7 @@ namespace server {
 			// only passes the requested count through a serialized world attribute.
 			engine::scene::RegisterSceneClasses();
 			const engine::ecs::Entity workspace = engine::scene::InstallServices(store);
+			(void)engine::script::InstallDefaultPlayerScripts(store);
 			engine::ecs::AttributeValue count;
 			count.Type = engine::ecs::PropertyType::Double;
 			count.Double = Settings.Entities;
@@ -1994,8 +2044,26 @@ namespace server {
 
 				// `Publishing` is non-null here because `PositionOf` answered,
 				// and that is the only way it does.
+				//
+				// **The viewer's own body is passed through.** The viewpoint is
+				// the centre of the character's root part, so a ray from it
+				// starts inside that collider and its nearest hit is the root
+				// at distance zero - which read as "blocked" for every entity
+				// in the world. Triggers are volumes, not walls, and do not hide
+				// anything either.
+				std::array<engine::ecs::Entity, 2> viewer{};
+				if (const auto found = Players.find(client.Index);
+					found != Players.end() && found->second.Generation == client.Generation) {
+					const engine::ecs::Entity model =
+						engine::scene::CharacterOf(*Publishing, found->second.Instance);
+					const auto *rig = Publishing->Get<engine::scene::Character>(model);
+					viewer = {model, rig != nullptr ? rig->Root : engine::ecs::NULL_ENTITY};
+				}
+				engine::physics::RaycastFilter filter;
+				filter.Ignore = viewer;
+				filter.IncludeTriggers = false;
 				const engine::core::Ray ray(eye, gap.Unit());
-				const auto hit = engine::physics::Raycast(*Publishing, ray, distance);
+				const auto hit = engine::physics::Raycast(*Publishing, ray, distance, filter);
 
 				// **A margin, because the entity is hit by its own ray.** Ten
 				// centimetres is well inside anything a wall could be and well
@@ -2084,6 +2152,22 @@ namespace server {
 												   const engine::ecs::Store &store) {
 				return engine::scene::InReplicatedFirst(store, entity);
 			});
+			// And the parts nearest the joining player, so a large world arrives
+			// around them first. See `Authority::SetJoinNearness`.
+			Replication->Authority().SetJoinNearness(
+				[this](
+					engine::replication::ClientId client,
+					engine::ecs::Entity entity,
+					const engine::ecs::Store &store
+				) {
+					engine::ecs::Entity player = engine::ecs::NULL_ENTITY;
+					if (const auto found = Players.find(client.Index);
+						found != Players.end() && found->second.Generation == client.Generation)
+						player = found->second.Instance;
+					return engine::scene::DistanceFromPlayer(store, player, entity);
+				},
+				engine::scene::JOIN_NEARBY_ENTITIES
+			);
 		}
 
 		// Transport admission alone creates no player. Repeated fresh requests
@@ -2220,6 +2304,19 @@ namespace server {
 					}
 					return;
 				}
+				engine::script::TextChatSendRequest chat;
+				if (engine::game::DecodeTextChatSend(payload, chat)) {
+					// The sender is the player this connection owns, never a name
+					// in the payload. Fan-out happens with the motion samples.
+					const auto assigned = Players.find(client.Index);
+					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+					const engine::ecs::Entity sender = assigned->second.Instance;
+					Worlds().Enter(PrimaryWorld, [sender, &chat](engine::ecs::Store &store) {
+						engine::script::ReachTextChat(store).Fanout = true;
+						(void)engine::script::SubmitTextChat(store, sender, chat.Channel, chat.Text);
+					});
+					return;
+				}
 				engine::game::TeleportClaim claim;
 				if (engine::game::DecodeTeleportClaim(payload, claim)) {
 					ClaimTeleport(client, claim);
@@ -2336,7 +2433,6 @@ namespace server {
 				PortalApproaches.erase(approach);
 			}
 			PortalLeases.Drop((uint64_t(client.Generation) << 32) | (uint64_t(client.Index) + 1));
-			if (RetainedBodyGrantState) RetainedBodyGrantState->Drop(client);
 			const auto reply = AdmissionReplies.find(client.Index);
 			if (reply != AdmissionReplies.end() && reply->second.Client == client) {
 				AdmissionReplies.erase(reply);
@@ -2366,7 +2462,11 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
-				(void)engine::game::ApplyMoveInput(store, player, {});
+				// A neutral move under the current possession, which also stops
+				// any portal forwarding this player still had open.
+				engine::game::MoveInput stop;
+				stop.PossessionRevision = engine::scene::PossessionRevisionOf(store, player);
+				(void)engine::game::ApplyMoveInput(store, player, stop);
 				(void)engine::scene::RemoveCharacter(store, player);
 				store.DestroyInstance(player);
 			});
@@ -2431,19 +2531,19 @@ namespace server {
 					? occupant->second.Instance
 					: engine::ecs::NULL_ENTITY;
 
+			static const std::vector<engine::scene::ClientVisibilityException> none;
+			const auto &exceptions = Visibility ? Visibility->Exceptions : none;
 			size_t exception = 0;
 			for (size_t index = 0; index < candidates.size(); index++) {
 				const uint64_t entityId = candidates[index].Id;
-				while (exception < VisibilityExceptions.size() &&
-					   VisibilityExceptions[exception].EntityId < entityId) {
+				while (exception < exceptions.size() && exceptions[exception].EntityId < entityId) {
 					exception++;
 				}
 
 				uint8_t visible = 1;
-				if (exception < VisibilityExceptions.size() &&
-					VisibilityExceptions[exception].EntityId == entityId) {
+				if (exception < exceptions.size() && exceptions[exception].EntityId == entityId) {
 					using engine::scene::ClientVisibilityExceptionKind;
-					const auto &entry = VisibilityExceptions[exception];
+					const auto &entry = exceptions[exception];
 					switch (entry.Kind) {
 					case ClientVisibilityExceptionKind::Hidden:
 						visible = 0;
@@ -2492,6 +2592,13 @@ namespace server {
 					"could not recover portal transfer journal '{}'",
 					PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld)).string()
 				);
+				return false;
+			}
+			if (durability == engine::script::PortalTransferDurability::RequirePrepareCommit &&
+				!CompactPortalJournal(
+					PortalJournalPath(Settings, Worlds().NameOf(PrimaryWorld)), DurablePortalTransferDecisions
+				)) {
+				ENGINE_ERROR("could not compact portal transfer journal");
 				return false;
 			}
 			if (durability == engine::script::PortalTransferDurability::Disabled)
@@ -2548,11 +2655,12 @@ namespace server {
 	void Server::SurveyVisibility(engine::ecs::Store &store) {
 		ENGINE_PROFILE_CAT("Server::SurveyVisibility", engine::core::ProfileCategory::Network);
 
-		VisibilityExceptions.clear();
+		if (!Visibility) Visibility = std::make_unique<engine::scene::ClientVisibilitySurvey>();
 		if (Settings.GamePath.empty()) {
+			*Visibility = {};
 			return;
 		}
-		engine::scene::CollectClientVisibilityExceptions(store, VisibilityExceptions);
+		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
 	}
 
 	bool Server::PositionOf(engine::ecs::Entity entity, engine::core::Vector3 &out) const {
@@ -2656,8 +2764,8 @@ namespace server {
 
 				// **The root's origin and not the eye.** Where a client's
 				// *camera* is depends on its zoom and its pitch, and neither
-				// crosses the wire - `CameraController` is a resource on
-				// whichever host is looking. The body is what the server knows,
+				// crosses the wire - the camera script runs on whichever host
+				// is looking. The body is what the server knows,
 				// it is within a couple of metres of the eye in every camera
 				// mode, and the score it feeds is a falloff over tens of metres.
 				SetClientViewpoint(
@@ -2983,40 +3091,12 @@ namespace server {
 				} else {
 					if (!PortalLeases.Commit(request.Claim, peer, PollNow)) return;
 					Players.insert_or_assign(client.Index, Occupant{player, client.Generation});
-					const auto *playerIdentity = store.Get<scene::PlayerIdentity>(player);
-					if (playerIdentity && playerIdentity->UserId > 0) {
-						if (!RetainedBodyGrantState)
-							RetainedBodyGrantState = std::make_unique<RetainedBodyGrants>();
-						(void)RetainedBodyGrantState->Issue(
-							{client,
-							 request.Claim.Transfer,
-							 request.Claim.DestinationIncarnation,
-							 playerIdentity->UserId}
-						);
-					}
 					response.Kind = game::PortalSessionKind::Committed;
 				}
 				response.Player = player;
 			});
 		}
 		ReplyToAdmission(client, game::EncodePortalSession(response));
-	}
-
-	void Server::PruneRetainedBodyGrants() {
-		if (!RetainedBodyGrantState) return;
-		RetainedBodyGrantState->Prune([this](const RetainedBodyGrants::Grant &grant) {
-			const auto player = Players.find(grant.Client.Index);
-			if (player == Players.end() || player->second.Generation != grant.Client.Generation) return false;
-			bool current = false;
-			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
-				if (engine::script::PortalTransferIncarnation(store) != grant.DestinationIncarnation) return;
-				const auto committed = engine::script::PortalTransferPlayer(store, grant.Transfer);
-				const auto *identity = store.Get<engine::scene::PlayerIdentity>(committed);
-				current = committed != engine::ecs::NULL_ENTITY && committed == player->second.Instance &&
-						  identity && identity->UserId == grant.UserId;
-			});
-			return current;
-		});
 	}
 
 	void Server::ProceedThroughPortal(
@@ -3071,34 +3151,30 @@ namespace server {
 		using namespace engine;
 		if (PortalSessionEndpoint.Generation == 0 || !Identity) return;
 
-		std::vector<scene::PortalSeam> seams;
-		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) { scene::GatherPortalSeams(store, seams); });
+		std::vector<ApproachMouth> mouths;
+		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
+			std::vector<scene::WormholeRoute> routes;
+			scene::GatherWormholeRoutes(store, routes);
+			for (const auto &route : routes)
+				mouths.push_back({route, store.GetFullName(route.Mouth), store.GetFullName(route.StandIn)});
+		});
 		const std::string source(Worlds().NameOf(PrimaryWorld).Text());
 		for (const auto &[index, player] : Players) {
 			const replication::ClientId client{index, player.Generation};
 			core::Vector3 eye;
 			if (!ViewpointOf(client, eye)) continue;
-			const scene::PortalSeam *nearest = nullptr;
-			float nearestDistance = 20.0f;
-			for (const scene::PortalSeam &seam : seams) {
-				if (!seam.Crosses || !seam.DestinationWorld.IsValid() || seam.PanePath.empty() ||
-					seam.FarPath.empty())
-					continue;
-				const float distance = (seam.Centre - eye).Magnitude();
-				if (distance < nearestDistance) {
-					nearest = &seam;
-					nearestDistance = distance;
-				}
-			}
-			if (!nearest) {
+			const std::optional<ApproachCrossing> crossing = NearestApproach(eye, source, mouths);
+			if (!crossing) {
 				PortalApproaches.erase(index);
 				continue;
 			}
-			const std::string route = source + "/" + nearest->PanePath + "|" + nearest->FarPath;
+			const std::string &route = crossing->Route;
+			const std::string &destinationWorld = crossing->Destination;
+			const scene::PortalTransform &through = crossing->Through;
 			auto current = PortalApproaches.find(index);
 			if (current != PortalApproaches.end() &&
 				(current->second.Client != client || current->second.Request.Seam != route ||
-				 current->second.Request.Destination != nearest->DestinationWorld.Text())) {
+				 current->second.Request.Destination != destinationWorld)) {
 				PortalApproaches.erase(current);
 				current = PortalApproaches.end();
 			}
@@ -3109,9 +3185,9 @@ namespace server {
 				approach.Request.Kind = game::PortalSessionKind::Approach;
 				approach.Request.Attempt = NextPortalAttempt++;
 				approach.Request.World = source;
-				approach.Request.Destination = nearest->DestinationWorld.Text();
+				approach.Request.Destination = destinationWorld;
 				approach.Request.Seam = route;
-				approach.Request.Through = scene::SeamMapping(*nearest);
+				approach.Request.Through = through;
 				approach.Request.Identity = Identity->Public();
 				current = PortalApproaches.emplace(index, std::move(approach)).first;
 			}
@@ -3808,6 +3884,21 @@ namespace server {
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
 				}
+				// Chat for each connected player, after this tick's delta so a
+				// message never outruns the world it was said in. A link with no
+				// room keeps the rest for the next tick, in order.
+				engine::script::ReachTextChat(store).Fanout = true;
+				for (const auto &[index, occupant] : Players) {
+					const engine::replication::ClientId client{index, occupant.Generation};
+					engine::script::DeliverTextChat(
+						store,
+						occupant.Instance,
+						[this, client, nowSeconds](const engine::script::TextChatMessage &message) {
+							const std::vector<std::byte> bytes = engine::game::EncodeTextChatMessage(message);
+							return bytes.empty() || Replication->SendTo(client, bytes, nowSeconds);
+						}
+					);
+				}
 			}
 		);
 
@@ -4027,7 +4118,6 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			HostExchange->SetFixedStepBarrier(engine::game::MakePortalIslandCoordinator().Callbacks());
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
@@ -4248,7 +4338,6 @@ namespace server {
 	void Server::Shutdown() {
 		if (HostExchange) HostExchange->Disconnect();
 		PlayerPresentations.clear();
-		RetainedBodyGrantState.reset();
 		StopPresentationProducer();
 		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushDataStore()) {
 			ENGINE_ERROR("could not flush the configured DataStore during shutdown");
@@ -4428,6 +4517,10 @@ namespace server {
 		}
 
 		while (Running && !StopRequested.load()) {
+			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
+				ENGINE_INFO("server: the process that started this one has ended; stopping");
+				break;
+			}
 			if (!benchmark && Settings.BenchmarkWaitForClient) {
 				if (Replication && Replication->Carrying() > 0) {
 					benchmark.emplace(engine::core::HeapProfile::Totals());

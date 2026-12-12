@@ -1,5 +1,6 @@
 #include "compute/ComputeGraph.hpp"
 
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "presentation/GpuQueueBatch.hpp"
@@ -361,7 +362,7 @@ namespace engine::render {
 				auto *copy = SDL_BeginGPUCopyPass(command);
 				if (!copy) return false;
 				for (const auto &upload : Uploads)
-					SDL_UploadToGPUBuffer(copy, &upload.Source, &upload.Target, false);
+					gpu::UploadBuffer(copy, &upload.Source, &upload.Target, false, "compute graph upload");
 				for (const auto &buffer : Copies)
 					SDL_CopyGPUBufferToBuffer(copy, &buffer.Source, &buffer.Target, buffer.Bytes, false);
 				SDL_EndGPUCopyPass(copy);
@@ -392,7 +393,7 @@ namespace engine::render {
 				auto *copy = SDL_BeginGPUCopyPass(command);
 				if (!copy) return false;
 				for (const auto &download : Downloads)
-					SDL_DownloadFromGPUBuffer(copy, &download.Source, &download.Target);
+					gpu::DownloadBuffer(copy, &download.Source, &download.Target, "compute graph readback");
 				SDL_EndGPUCopyPass(copy);
 				return true;
 			}
@@ -628,7 +629,7 @@ namespace engine::render {
 				if (upload.Bytes == 0) continue;
 				const SDL_GPUTransferBufferLocation source{job.Source, upload.Offset};
 				const SDL_GPUBufferRegion target{job.Buffers[upload.Buffer], 0, upload.Bytes};
-				SDL_UploadToGPUBuffer(copy, &source, &target, false);
+				gpu::UploadBuffer(copy, &source, &target, false, "compute job upload");
 			}
 			for (size_t index = 0; index < plan.Definition.Buffers.size(); ++index) {
 				const auto &buffer = plan.Definition.Buffers[index];
@@ -693,7 +694,7 @@ namespace engine::render {
 				if (download.Bytes == 0) continue;
 				const SDL_GPUBufferRegion source{job.Buffers[download.Buffer], 0, download.Bytes};
 				const SDL_GPUTransferBufferLocation target{job.Target, download.Offset};
-				SDL_DownloadFromGPUBuffer(copy, &source, &target);
+				gpu::DownloadBuffer(copy, &source, &target, "compute job readback");
 			}
 			SDL_EndGPUCopyPass(copy);
 			core::Metrics::Count("render.compute.readback_bytes", job.DownloadBytes);
@@ -1255,7 +1256,7 @@ namespace engine::render {
 				batch->RetainUntilDeviceDestruction(job, job->DeviceBytes);
 			if (job->Fence) {
 				ENGINE_PROFILE_CAT("compute graph retirement wait", core::ProfileCategory::Idle);
-				if (!SDL_WaitForGPUFences(Held->Device, true, &job->Fence, 1)) {
+				if (!gpu::WaitForFences(Held->Device, true, &job->Fence, 1, "compute graph retirement")) {
 					timingsRetired = false;
 					failedWaits[index] = true;
 				}
@@ -1264,7 +1265,7 @@ namespace engine::render {
 		}
 		if (!timingsRetired) {
 			ENGINE_PROFILE_CAT("compute graph failed retirement drain", core::ProfileCategory::Idle);
-			timingsRetired = SDL_WaitForGPUIdle(Held->Device);
+			timingsRetired = gpu::WaitForIdle(Held->Device, "compute graph retirement");
 			if (!timingsRetired && batch)
 				for (size_t index = 0; index < Held->Jobs.size(); ++index)
 					if (failedWaits[index])
@@ -1405,4 +1406,14 @@ namespace engine::render {
 		}
 		return computegraph::Status::Ok;
 	}
+
+	bool LoadComputeKernel(const ComputeKernelCode &code, ComputeKernelBinary &out, std::string &error) {
+		computegraph_detail::Binary binary;
+		if (!computegraph_detail::Load(code, binary, error)) return false;
+		out.Words = std::move(binary.Words);
+		out.Reflection = std::move(binary.Reflection);
+		out.Uniform = binary.Uniform;
+		return true;
+	}
+	static_assert(sizeof(ComputeKernelParameters) == sizeof(computegraph_detail::Parameters));
 }

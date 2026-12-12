@@ -86,62 +86,42 @@ TEST_CASE("the 3D branch hangs off GuiBase", "[gui][adornments]") {
 	CHECK(store.IsA(handle, GuiClass("PVAdornment")));
 }
 
-TEST_CASE("an unset adornee means the parent", "[gui][adornments]") {
-	// **Roblox's rule, and the reason an unset `Adornee` is a meaningful value
-	// rather than an incomplete one.** It is what makes a `SelectionBox` usable
-	// by parenting it to the thing it outlines and setting nothing else, which
-	// is how nearly every one is used.
-	World world("adornments.parent");
+TEST_CASE(
+	"an adornee resolves to the set target, else the parent, and never past a dead target",
+	"[gui][adornments]"
+) {
+	World world("adornments.adornee");
 
+	// **An unset `Adornee` means the parent**, Roblox's rule: a `SelectionBox`
+	// parented to the thing it outlines needs nothing else set.
 	const Entity part = world.Bare("Rock", world.Workspace);
-	const Entity box = world.Adorn("SelectionBox", part);
+	const Entity parented = world.Adorn("SelectionBox", part);
+	CHECK(AdorneeOf(world.Data, parented) == part);
+	CHECK(AdornmentDrawn(world.Data, parented));
 
-	CHECK(AdorneeOf(world.Data, box) == part);
-	CHECK(AdornmentDrawn(world.Data, box));
-}
-
-TEST_CASE("a set adornee wins over the parent", "[gui][adornments]") {
-	World world("adornments.explicit");
-
+	// A set adornee wins over the parent.
 	const Entity holder = world.Bare("Holder", world.Workspace);
 	const Entity target = world.Bare("Target", world.Workspace);
 	const Entity box = world.Adorn("SelectionBox", holder);
-
 	Adornment state;
 	state.Adornee = target;
 	world.Data.Set(box, state);
-
 	CHECK(AdorneeOf(world.Data, box) == target);
-}
 
-TEST_CASE("an adornee that is gone is not silently replaced by the parent", "[gui][adornments]") {
-	// **The one place the fallback must not fire.** An `Adornee` pointing at
-	// something destroyed is an adornment about nothing; quietly re-aiming it at
-	// whatever it happens to be parented to would draw a box around the wrong
-	// object, which is worse than drawing none - a wrong selection box is a
-	// wrong answer to "what am I about to delete".
-	World world("adornments.dangling");
-
-	const Entity holder = world.Bare("Holder", world.Workspace);
-	const Entity target = world.Bare("Target", world.Workspace);
-	const Entity box = world.Adorn("SelectionBox", holder);
-
-	Adornment state;
-	state.Adornee = target;
-	world.Data.Set(box, state);
-	REQUIRE(AdorneeOf(world.Data, box) == target);
-
+	// **A destroyed adornee is not silently replaced by the parent.** Re-aiming
+	// it would outline the wrong object, a wrong answer to "what am I about to
+	// delete".
 	world.Data.Destroy(target);
-
 	CHECK(AdorneeOf(world.Data, box) == NULL_ENTITY);
 	CHECK_FALSE(AdornmentDrawn(world.Data, box));
 }
 
-TEST_CASE("an adornment draws from the world and the gui containers", "[gui][adornments]") {
-	// The same containment `Layout` applies to a `SurfaceGui`, and for the same
-	// reason: an adornment hangs off something in the world, so the world is a
-	// legal home for it - and so are the two interface containers, because an
-	// editor keeps its gizmos somewhere a game's tree does not.
+TEST_CASE(
+	"an adornment draws only when visible and inside the world or a gui container", "[gui][adornments]"
+) {
+	// The containment `Layout` applies to a `SurfaceGui`: the world is a legal
+	// home, and so are the two interface containers, where an editor keeps its
+	// gizmos.
 	World world("adornments.contained");
 
 	const Entity starter = world.Bare(std::string(STARTER_GUI));
@@ -155,95 +135,97 @@ TEST_CASE("an adornment draws from the world and the gui containers", "[gui][ado
 	CHECK(AdornmentDrawn(world.Data, inWorld));
 	CHECK(AdornmentDrawn(world.Data, inStarter));
 	CHECK(AdornmentDrawn(world.Data, inPlayer));
-}
 
-TEST_CASE("an adornment outside a container does not draw", "[gui][adornments]") {
-	// **Under a `Part` is not contained, and the distinction is the one that
-	// would otherwise be discovered by somebody wondering why their handle
-	// vanished when they tidied the tree.** The part is what an adornment
-	// *adorns*, not where it lives - and a part that is itself outside the
-	// world is nowhere at all.
-	World world("adornments.uncontained");
-
+	// **Outside every container the adornee still resolves and nothing draws**,
+	// which is what separates the two questions.
 	const Entity loose = world.Bare("Loose");
-	const Entity box = world.Adorn("SelectionBox", loose);
+	const Entity uncontained = world.Adorn("SelectionBox", loose);
+	CHECK(AdorneeOf(world.Data, uncontained) == loose);
+	CHECK_FALSE(AdornmentDrawn(world.Data, uncontained));
 
-	// The adornee resolves - its parent is right there - and it still must not
-	// draw, which is what separates the two questions.
-	CHECK(AdorneeOf(world.Data, box) == loose);
-	CHECK_FALSE(AdornmentDrawn(world.Data, box));
-}
-
-TEST_CASE("an invisible adornment does not draw", "[gui][adornments]") {
-	World world("adornments.invisible");
-
-	const Entity part = world.Bare("Rock", world.Workspace);
-	const Entity box = world.Adorn("SelectionBox", part);
-
-	Adornment state;
-	state.Visible = false;
-	world.Data.Set(box, state);
-
-	CHECK_FALSE(AdornmentDrawn(world.Data, box));
-}
-
-TEST_CASE("adornments are visited in ZIndex order", "[gui][adornments]") {
-	// **Ordered here rather than by each drawer**, because two drawers sorting
-	// independently is two answers to what covers what - and an editor drawing
-	// a move gizmo under the selection box it belongs to reads as the gizmo
-	// being broken.
-	World world("adornments.order");
-
-	const Entity part = world.Bare("Rock", world.Workspace);
-
-	const auto make = [&](const char *name, int32_t zIndex) {
-		const Entity made = world.Adorn("SelectionBox", part);
-		world.Data.SetInstanceName(made, name);
-		Adornment state;
-		state.ZIndex = zIndex;
-		world.Data.Set(made, state);
-		return made;
-	};
-
-	make("Third", 5);
-	make("First", -1);
-	make("Second", 0);
-
-	std::vector<std::string> order;
-	EachAdornment(world.Data, [&](Entity adornment, Entity adornee) {
-		CHECK(adornee == part);
-		order.emplace_back(world.Data.InstanceNameOf(adornment).Text());
-	});
-
-	REQUIRE(order.size() == 3);
-	CHECK(order[0] == "First");
-	CHECK(order[1] == "Second");
-	CHECK(order[2] == "Third");
-}
-
-TEST_CASE("the walk skips what a drawer must not draw", "[gui][adornments]") {
-	// One of each refusal in one walk, so a change that dropped a check fails
-	// here whichever check it dropped.
-	World world("adornments.skips");
-
-	const Entity part = world.Bare("Rock", world.Workspace);
-	const Entity drawn = world.Adorn("SelectionBox", part);
-
-	const Entity hidden = world.Adorn("SelectionBox", part);
 	Adornment invisible;
 	invisible.Visible = false;
-	world.Data.Set(hidden, invisible);
+	world.Data.Set(inWorld, invisible);
+	CHECK_FALSE(AdornmentDrawn(world.Data, inWorld));
+}
 
-	const Entity loose = world.Adorn("SelectionBox", world.Bare("Nowhere"));
+TEST_CASE("adornments are walked in ZIndex order, skipping what must not draw", "[gui][adornments]") {
+	SECTION("adornments are visited in ZIndex order") {
+		// **Ordered here rather than by each drawer**, because two drawers sorting
+		// independently is two answers to what covers what - and an editor drawing
+		// a move gizmo under the selection box it belongs to reads as the gizmo
+		// being broken.
+		World world("adornments.order");
 
-	size_t visited = 0;
-	Entity only = NULL_ENTITY;
-	EachAdornment(world.Data, [&](Entity adornment, Entity) {
-		visited++;
-		only = adornment;
-	});
+		const Entity part = world.Bare("Rock", world.Workspace);
 
-	CHECK(visited == 1);
-	CHECK(only == drawn);
-	CHECK(loose != drawn);
+		const auto make = [&](const char *name, int32_t zIndex) {
+			const Entity made = world.Adorn("SelectionBox", part);
+			world.Data.SetInstanceName(made, name);
+			Adornment state;
+			state.ZIndex = zIndex;
+			world.Data.Set(made, state);
+			return made;
+		};
+
+		make("Third", 5);
+		make("First", -1);
+		make("Second", 0);
+
+		std::vector<std::string> order;
+		EachAdornment(world.Data, [&](Entity adornment, Entity adornee) {
+			CHECK(adornee == part);
+			order.emplace_back(world.Data.InstanceNameOf(adornment).Text());
+		});
+
+		REQUIRE(order.size() == 3);
+		CHECK(order[0] == "First");
+		CHECK(order[1] == "Second");
+		CHECK(order[2] == "Third");
+	}
+
+	SECTION("the walk skips what a drawer must not draw") {
+		// One of each refusal in one walk, so a change that dropped a check fails
+		// here whichever check it dropped.
+		World world("adornments.skips");
+
+		const Entity part = world.Bare("Rock", world.Workspace);
+		const Entity drawn = world.Adorn("SelectionBox", part);
+
+		const Entity hidden = world.Adorn("SelectionBox", part);
+		Adornment invisible;
+		invisible.Visible = false;
+		world.Data.Set(hidden, invisible);
+
+		const Entity loose = world.Adorn("SelectionBox", world.Bare("Nowhere"));
+
+		size_t visited = 0;
+		Entity only = NULL_ENTITY;
+		EachAdornment(world.Data, [&](Entity adornment, Entity) {
+			visited++;
+			only = adornment;
+		});
+
+		CHECK(visited == 1);
+		CHECK(only == drawn);
+		CHECK(loose != drawn);
+	}
+}
+
+TEST_CASE("a plugin's own tree draws its adornments", "[gui][adornments]") {
+	// A Studio plugin keeps its world visuals under `PluginGuiService`, which
+	// is never saved, so the adornee lives in the world and the adornment does
+	// not.
+	World world("adornments.plugin");
+	CHECK(PLUGIN_GUI_SERVICE == "PluginGuiService");
+
+	const Entity part = world.Bare("Door", world.Workspace);
+	const Entity plugins = world.Bare(std::string(PLUGIN_GUI_SERVICE));
+	const Entity visuals = world.Bare("Visuals", plugins);
+	const Entity box = world.Adorn("SelectionBox", visuals);
+	auto *state = world.Data.GetMutable<Adornment>(box);
+	REQUIRE(state != nullptr);
+	state->Adornee = part;
+
+	CHECK(AdornmentDrawn(world.Data, box));
 }

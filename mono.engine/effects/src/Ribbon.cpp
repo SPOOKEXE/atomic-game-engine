@@ -8,6 +8,8 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -27,48 +29,61 @@ namespace engine::effects {
 		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Simulation);
 
 		size_t recorded = 0;
-		store.Each<Trail>([&store, delta, &recorded](ecs::Entity, Trail &trail) {
-			// Ageing happens whether or not the trail is enabled, so a disabled
-			// trail fades out rather than freezing. That is the other half of
-			// "disabling does not clear": it stops recording and lets what is
-			// there expire.
-			for (uint32_t index = 0; index < trail.Recorded; index++) {
-				trail.Age[(trail.Head + index) % TRAIL_POINTS] += delta;
-			}
-
-			// Retire from the tail, which is where the oldest is. One per step is
-			// enough at any frame rate that matters - sixteen points over a
-			// lifetime means a point expires every lifetime/16 seconds, and a step
-			// long enough to expire two is a step in which the trail has already
-			// stopped being continuous.
-			while (trail.Recorded > 0) {
-				const uint32_t tail = (trail.Head + trail.Recorded - 1) % TRAIL_POINTS;
-				if (trail.Age[tail] < trail.Lifetime) {
-					break;
-				}
-				trail.Recorded--;
-			}
-
-			if (!trail.Enabled) {
-				return;
-			}
-
-			const CFrame top = scene::ResolveAttachment(store, trail.Attachment0);
-			const CFrame bottom = scene::ResolveAttachment(store, trail.Attachment1);
-
-			// **A new point every step, not only when the trail has moved.** A
-			// stationary trail recording nothing looks correct until it starts
-			// moving again, at which point the newest point is however old the
-			// pause was and the first segment stretches across it. Recording
-			// always keeps the ring's ages honest, and the minimum-angle test
-			// below is what removes the segments that are not worth drawing.
-			trail.Head = (trail.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
-			trail.Top[trail.Head] = top.Position;
-			trail.Bottom[trail.Head] = bottom.Position;
-			trail.Age[trail.Head] = 0.0f;
-			trail.Recorded = std::min(trail.Recorded + 1, TRAIL_POINTS);
-			recorded++;
+		// A trail in storage records nothing and keeps no points, so one taken
+		// back into Workspace does not draw a streak from where it was stored.
+		static thread_local std::vector<ecs::Entity> stale;
+		stale.clear();
+		store.Query<const Trail>().With<scene::OutsideWorld>().Each([](ecs::Entity entity,
+																	   const Trail &trail) {
+			if (trail.Recorded > 0) stale.push_back(entity);
 		});
+		for (const ecs::Entity entity : stale)
+			store.GetMutable<Trail>(entity)->Recorded = 0;
+
+		store.Query<Trail>().Without<scene::OutsideWorld>().Each(
+			[&store, delta, &recorded](ecs::Entity, Trail &trail) {
+				// Ageing happens whether or not the trail is enabled, so a disabled
+				// trail fades out rather than freezing. That is the other half of
+				// "disabling does not clear": it stops recording and lets what is
+				// there expire.
+				for (uint32_t index = 0; index < trail.Recorded; index++) {
+					trail.Age[(trail.Head + index) % TRAIL_POINTS] += delta;
+				}
+
+				// Retire from the tail, which is where the oldest is. One per step is
+				// enough at any frame rate that matters - sixteen points over a
+				// lifetime means a point expires every lifetime/16 seconds, and a step
+				// long enough to expire two is a step in which the trail has already
+				// stopped being continuous.
+				while (trail.Recorded > 0) {
+					const uint32_t tail = (trail.Head + trail.Recorded - 1) % TRAIL_POINTS;
+					if (trail.Age[tail] < trail.Lifetime) {
+						break;
+					}
+					trail.Recorded--;
+				}
+
+				if (!trail.Enabled) {
+					return;
+				}
+
+				const CFrame top = scene::ResolveAttachment(store, trail.Attachment0);
+				const CFrame bottom = scene::ResolveAttachment(store, trail.Attachment1);
+
+				// **A new point every step, not only when the trail has moved.** A
+				// stationary trail recording nothing looks correct until it starts
+				// moving again, at which point the newest point is however old the
+				// pause was and the first segment stretches across it. Recording
+				// always keeps the ring's ages honest, and the minimum-angle test
+				// below is what removes the segments that are not worth drawing.
+				trail.Head = (trail.Head + TRAIL_POINTS - 1) % TRAIL_POINTS;
+				trail.Top[trail.Head] = top.Position;
+				trail.Bottom[trail.Head] = bottom.Position;
+				trail.Age[trail.Head] = 0.0f;
+				trail.Recorded = std::min(trail.Recorded + 1, TRAIL_POINTS);
+				recorded++;
+			}
+		);
 
 		return recorded;
 	}
@@ -224,7 +239,10 @@ namespace engine::effects {
 		buffer->Vertices.clear();
 		buffer->Runs.clear();
 
-		store.Each<const Beam>([&](ecs::Entity entity, const Beam &beam) {
+		// Beams, trails, decals and textures in storage are not drawn; see
+		// `scene/WorldMembership.hpp`.
+		store.Query<const Beam>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		  const Beam &beam) {
 			if (!beam.Enabled) {
 				return;
 			}
@@ -243,6 +261,7 @@ namespace engine::effects {
 			run.ZOffset = beam.ZOffset;
 			run.Additive = beam.Additive;
 			run.FaceCamera = beam.FaceCamera;
+			run.Effect = scene::ContentEffectOf(store, entity);
 			if (run.Count >= 4) {
 				buffer->Runs.push_back(run);
 			} else {
@@ -253,7 +272,8 @@ namespace engine::effects {
 			}
 		});
 
-		store.Each<const Trail>([&](ecs::Entity, const Trail &trail) {
+		store.Query<const Trail>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		   const Trail &trail) {
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 			BuildTrail(trail, eye, buffer->Vertices);
 
@@ -262,6 +282,7 @@ namespace engine::effects {
 			run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
 			run.Texture = trail.Texture;
 			run.Additive = trail.Additive;
+			run.Effect = scene::ContentEffectOf(store, entity);
 			if (run.Count >= 4) {
 				buffer->Runs.push_back(run);
 			} else {
@@ -278,7 +299,8 @@ namespace engine::effects {
 			}
 		});
 
-		store.Each<const Decal>([&](ecs::Entity entity, const Decal &decal) {
+		store.Query<const Decal>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																		   const Decal &decal) {
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
 			if (!BuildFaceImage(store, entity, decal, 0.0f, 0.0f, 1.0f, 1.0f, buffer->Vertices)) {
 				return;
@@ -292,7 +314,8 @@ namespace engine::effects {
 			buffer->Runs.push_back(run);
 		});
 
-		store.Each<const Texture>([&](ecs::Entity entity, const Texture &texture) {
+		store.Query<const Texture>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																			 const Texture &texture) {
 			const ecs::Entity parent = store.ParentOf(entity);
 			const auto *bounds = store.Get<scene::Bounds>(parent);
 			if (bounds == nullptr) {
@@ -381,70 +404,6 @@ namespace engine::effects {
 					beam_geometry::RibbonSideVector(along, (eye - centre).Unit()) * halfWidth;
 				output[at].Position = centre + offset;
 				output[at + 1].Position = centre - offset;
-			}
-		}
-		return true;
-	}
-
-	bool ProjectRibbonsThroughPortal(
-		std::span<const RibbonVertex> source,
-		std::span<const RibbonRun> runs,
-		const Vector3 &centre,
-		const Vector3 &normal,
-		const CFrame &mapping,
-		float scale,
-		std::vector<RibbonVertex> &vertices,
-		std::vector<RibbonRun> &projectedRuns
-	) {
-		vertices.clear();
-		projectedRuns.clear();
-		if (normal.Magnitude() < 1e-5f || !(scale > 0.0f)) return false;
-		const auto map = [&](RibbonVertex vertex) {
-			vertex.Position = mapping.PointToWorldSpace(centre + (vertex.Position - centre) * scale);
-			return vertex;
-		};
-		const auto blend = [](const RibbonVertex &a, const RibbonVertex &b, float t) {
-			RibbonVertex result = a;
-			result.Position = a.Position + (b.Position - a.Position) * t;
-			result.Coordinate = a.Coordinate + (b.Coordinate - a.Coordinate) * t;
-			return result;
-		};
-		for (const RibbonRun &run : runs) {
-			if (uint64_t(run.First) + run.Count > source.size() || run.Count < 4 || run.Count % 2 != 0)
-				return false;
-			const uint32_t first = static_cast<uint32_t>(vertices.size());
-			bool active = false;
-			for (uint32_t at = 0; at < run.Count; at += 2) {
-				const auto &top = source[run.First + at];
-				const auto &bottom = source[run.First + at + 1];
-				const float depth = ((top.Position + bottom.Position) * .5f - centre).Dot(normal);
-				if (at > 0) {
-					const auto &previousTop = source[run.First + at - 2];
-					const auto &previousBottom = source[run.First + at - 1];
-					const float previousDepth =
-						((previousTop.Position + previousBottom.Position) * .5f - centre).Dot(normal);
-					if ((previousDepth < 0.0f) != (depth < 0.0f)) {
-						const float t = previousDepth / (previousDepth - depth);
-						vertices.push_back(map(blend(previousTop, top, t)));
-						vertices.push_back(map(blend(previousBottom, bottom, t)));
-					}
-				}
-				if (depth < 0.0f) {
-					vertices.push_back(map(top));
-					vertices.push_back(map(bottom));
-					active = true;
-				} else if (active) {
-					break;
-				}
-			}
-			const uint32_t count = static_cast<uint32_t>(vertices.size()) - first;
-			if (count >= 4) {
-				auto mapped = run;
-				mapped.First = first;
-				mapped.Count = count;
-				projectedRuns.push_back(mapped);
-			} else {
-				vertices.resize(first);
 			}
 		}
 		return true;

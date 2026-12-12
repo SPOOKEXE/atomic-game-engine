@@ -55,38 +55,30 @@ TEST_CASE("nearer scores higher, and the ramp is linear", "[replication][priorit
 	CHECK(score(Client(), At(75)) == Approx(0.25f));
 }
 
-TEST_CASE("past the falloff everything scores nothing", "[replication][priority]") {
-	const DistancePriority score = Ramp(10.0f);
+TEST_CASE("past the falloff, or with half a scorer, everything scores nothing", "[replication][priority]") {
+	const DistancePriority far = Ramp(10.0f);
+	CHECK(far(Client(), At(10)) == Approx(0.0f));
+	CHECK(far(Client(), At(1000)) == Approx(0.0f));
+	CHECK(far(Client(), At(1000)) >= 0.0f);
 
-	CHECK(score(Client(), At(10)) == Approx(0.0f));
-	CHECK(score(Client(), At(1000)) == Approx(0.0f));
+	// A client with no viewpoint scores everything the same.
+	DistancePriority blind = Ramp();
+	blind.Viewpoint = [](ClientId, Vector3 &) { return false; };
+	CHECK(blind(Client(), At(0)) == Approx(0.0f));
+	CHECK(blind(Client(), At(1000)) == Approx(0.0f));
 
-	CHECK(score(Client(), At(1000)) >= 0.0f);
-}
+	// An entity with no position sinks to the bottom.
+	DistancePriority nowhere = Ramp();
+	nowhere.Position = [](Entity, Vector3 &) { return false; };
+	CHECK(nowhere(Client(), At(0)) == Approx(0.0f));
 
-TEST_CASE("a client with no viewpoint scores everything the same", "[replication][priority]") {
-	DistancePriority score = Ramp();
-	score.Viewpoint = [](ClientId, Vector3 &) { return false; };
-
-	CHECK(score(Client(), At(0)) == Approx(0.0f));
-	CHECK(score(Client(), At(1000)) == Approx(0.0f));
-}
-
-TEST_CASE("an entity with no position sinks to the bottom", "[replication][priority]") {
-	DistancePriority score = Ramp();
-	score.Position = [](Entity, Vector3 &) { return false; };
-
-	CHECK(score(Client(), At(0)) == Approx(0.0f));
-}
-
-TEST_CASE("half a scorer scores everything the same", "[replication][priority]") {
+	// A scorer missing either half scores everything the same.
 	DistancePriority missingPosition;
 	missingPosition.Viewpoint = [](ClientId, Vector3 &out) {
 		out = Vector3{};
 		return true;
 	};
 	CHECK(missingPosition(Client(), At(0)) == Approx(0.0f));
-
 	DistancePriority empty;
 	CHECK(empty(Client(), At(0)) == Approx(0.0f));
 }

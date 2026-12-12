@@ -13,6 +13,13 @@ TEST_SUITE_ID("engine.render.startupcompilation")
 
 using namespace engine::render;
 
+namespace {
+	// How long a worker waits for the owner to release it. The owner releases
+	// after a fixed number of its own callbacks, so this only bounds a broken
+	// handshake; a loaded machine may take seconds to pump them.
+	constexpr auto RELEASE_WAIT = std::chrono::seconds(60);
+}
+
 TEST_CASE("startup compilation keeps callbacks on the owner while native work blocks", "[render][startup]") {
 	StartupCompilation compilation;
 	const auto owner = std::this_thread::get_id();
@@ -29,7 +36,7 @@ TEST_CASE("startup compilation keeps callbacks on the owner while native work bl
 			compilation.Plan(2);
 			compilation.BeginGroup();
 			compilation.Operation("opaque.frag");
-			if (!release.try_acquire_for(std::chrono::seconds(2))) return false;
+			if (!release.try_acquire_for(RELEASE_WAIT)) return false;
 			compilation.Operation("OpaquePipeline two-sided");
 			compilation.BeginGroup();
 			compilation.Operation("weather-clouds.comp");
@@ -75,7 +82,7 @@ TEST_CASE(
 			compilation.Plan(1);
 			compilation.BeginGroup();
 			compilation.Operation("opaque.frag");
-			if (!release.try_acquire_for(std::chrono::seconds(2))) return false;
+			if (!release.try_acquire_for(RELEASE_WAIT)) return false;
 			compilation.Operation("OpaquePipeline");
 			reachedNextOperation = true;
 			compilation.Complete();
@@ -101,7 +108,7 @@ TEST_CASE(
 	CHECK(lastCompleted == 0);
 }
 
-TEST_CASE("startup failures join and fresh attempts start with empty progress", "[render][startup]") {
+TEST_CASE("startup exceptions on either thread join before propagating", "[render][startup]") {
 	StartupCompilation failed;
 	bool workerFinished = false;
 	CHECK_THROWS_AS(
@@ -121,6 +128,32 @@ TEST_CASE("startup failures join and fresh attempts start with empty progress", 
 	);
 	CHECK(workerFinished);
 
+	// An exception from the owner's callback cancels the worker and joins it
+	// before it propagates.
+	StartupCompilation blocked;
+	std::atomic_bool blockedFinished = false;
+	CHECK_THROWS_AS(
+		blocked.Run(
+			[&] {
+				struct Finished {
+					std::atomic_bool &Flag;
+					~Finished() {
+						Flag = true;
+					}
+				} finished{blockedFinished};
+				for (;;) {
+					blocked.Operation("blocked.frag");
+					std::this_thread::yield();
+				}
+				return true;
+			},
+			[](const auto &) -> bool { throw std::runtime_error("popup failed"); }
+		),
+		std::runtime_error
+	);
+	CHECK(blockedFinished);
+
+	// A fresh attempt starts with empty progress.
 	StartupCompilation retry;
 	CHECK(retry.Run(
 		[&] {
@@ -132,31 +165,6 @@ TEST_CASE("startup failures join and fresh attempts start with empty progress", 
 		},
 		[](const StartupProgress &progress) { return progress.Completed <= progress.Total; }
 	));
-}
-
-TEST_CASE("startup callback exceptions cancel and join before propagating", "[render][startup]") {
-	StartupCompilation compilation;
-	std::atomic_bool workerFinished = false;
-	CHECK_THROWS_AS(
-		compilation.Run(
-			[&] {
-				struct Finished {
-					std::atomic_bool &Flag;
-					~Finished() {
-						Flag = true;
-					}
-				} finished{workerFinished};
-				for (;;) {
-					compilation.Operation("blocked.frag");
-					std::this_thread::yield();
-				}
-				return true;
-			},
-			[](const auto &) -> bool { throw std::runtime_error("popup failed"); }
-		),
-		std::runtime_error
-	);
-	CHECK(workerFinished);
 }
 
 TEST_CASE("startup without a progress callback stays synchronous", "[render][startup]") {

@@ -9,6 +9,9 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace engine::script {
 
@@ -17,9 +20,10 @@ namespace engine::script {
 		// ancestor walk reads can have changed. Membership, parents and
 		// creation move the layout revision; class and projection values move
 		// their mutation versions, and an escaped pointer to either disables the
-		// memo. Direct mapped by entity id: a collision recomputes.
+		// memo. Direct mapped by entity id: a collision recomputes, so it is
+		// sized above a scene of several thousand scripted parts.
 		struct VisibilityMemo {
-			static constexpr size_t SLOTS = 4096;
+			static constexpr size_t SLOTS = 16384;
 
 			uint64_t Identity = 0;
 			uint64_t Layout = 0;
@@ -72,17 +76,23 @@ namespace engine::script {
 
 	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (!store.Alive(instance)) return false;
-		return clientExecution || store.AdoptOnly() ? !gui::IsPlayerGuiSource(store, instance)
+		// A client sees its own copies, never the server rows they come from,
+		// including a row whose copy the projection has not made yet.
+		return clientExecution || store.AdoptOnly() ? !gui::IsPlayerGuiSource(store, instance) &&
+														  !gui::IsUnprojectedPlayerGuiRow(store, instance)
 													: ServerVisible(store, instance);
 	}
 
 	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (instance == ecs::NULL_ENTITY) return instance;
-		if ((clientExecution || store.AdoptOnly()) &&
-			(!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance))) {
+		if (!clientExecution && !store.AdoptOnly()) {
+			return store.Alive(instance) && ServerVisible(store, instance) ? instance : ecs::NULL_ENTITY;
+		}
+		// A client reads a server row through its copy.
+		if (!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance)) {
 			return gui::FindPlayerGuiCopy(store, instance);
 		}
-		return InstanceVisibleToScript(store, instance, clientExecution) ? instance : ecs::NULL_ENTITY;
+		return gui::IsUnprojectedPlayerGuiRow(store, instance) ? ecs::NULL_ENTITY : instance;
 	}
 
 	void EachInstanceChild(
@@ -122,14 +132,56 @@ namespace engine::script {
 		return properties;
 	}
 
+	namespace {
+		// Which scriptable property each name read on a class resolves to,
+		// null included, so a script's member reads stop scanning the class's
+		// property list. Kept while `Classes::Revision` holds still, which is
+		// also what keeps descriptor pointers in place; per class index, and
+		// started again past a size a script's vocabulary does not reach.
+		struct PropertyLookups {
+			static constexpr size_t MAXIMUM = 8192;
+
+			struct TextHash {
+				using is_transparent = void;
+				size_t operator()(std::string_view text) const {
+					return std::hash<std::string_view>{}(text);
+				}
+			};
+			using Names =
+				std::unordered_map<std::string, const ecs::PropertyDescriptor *, TextHash, std::equal_to<>>;
+
+			uint64_t Revision = 0;
+			size_t Size = 0;
+			std::vector<Names> Classes;
+		};
+	}
+
 	const ecs::PropertyDescriptor *
 	ScriptableProperty(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
-		for (const ecs::PropertyDescriptor &property : store.PropertiesOf(instance)) {
+		const ecs::ClassId id = store.ClassOf(instance);
+		if (!id.IsValid()) return nullptr;
+
+		thread_local PropertyLookups lookups;
+		const uint64_t revision = ecs::Classes::Revision();
+		if (lookups.Revision != revision || lookups.Size >= PropertyLookups::MAXIMUM) {
+			lookups.Revision = revision;
+			lookups.Size = 0;
+			lookups.Classes.clear();
+		}
+		if (lookups.Classes.size() <= id.Index) lookups.Classes.resize(static_cast<size_t>(id.Index) + 1);
+		PropertyLookups::Names &names = lookups.Classes[id.Index];
+		if (const auto found = names.find(name); found != names.end()) return found->second;
+
+		const ecs::PropertyDescriptor *resolved = nullptr;
+		for (const ecs::PropertyDescriptor &property : ecs::Classes::Describe(id).Properties) {
 			if (property.Spelling == name) {
-				return property.Scriptable ? &property : nullptr;
+				resolved = property.Scriptable ? &property : nullptr;
+				break;
 			}
 		}
-		return nullptr;
+		names.emplace(std::string(name), resolved);
+		lookups.Size++;
+		return resolved;
 	}
 
 	bool ReadInstanceProperty(
@@ -179,7 +231,7 @@ namespace engine::script {
 							   active->Entity == instance;
 		}
 		if ((clientExecution || store.AdoptOnly()) && !owned && !standaloneCamera &&
-			!(property.PredictedWritable && ecs::Store::IsPredicted(instance)))
+			!(property.PredictedWritable && ecs::Store::IsPredicted(instance)) && !property.ReplicaLocalWrite)
 			return false;
 		if (!owned) return store.SetProperty(instance, property, value, bytes);
 		return store.SetPropertyAuthored(instance, property, value, bytes);

@@ -42,6 +42,7 @@ namespace engine::gui {
 		struct OpenFace {
 			const FontPackageFace *Definition = nullptr;
 			FT_Face Value = nullptr;
+			hb_font_t *Font = nullptr;
 		};
 
 		struct FaceSlice {
@@ -49,14 +50,6 @@ namespace engine::gui {
 			uint32_t Begin = 0;
 			uint32_t End = 0;
 		};
-
-		void Close(std::vector<OpenFace> &faces) {
-			for (OpenFace &face : faces) {
-				if (face.Value != nullptr) {
-					FT_Done_Face(face.Value);
-				}
-			}
-		}
 
 		bool Open(const FontPackageFace &definition, FT_Face &out) {
 			out = nullptr;
@@ -70,6 +63,78 @@ namespace engine::gui {
 					   0,
 					   &out
 				   ) == 0;
+		}
+
+		// Faces opened at one pixel size, kept per thread. Opening a face parses
+		// its tables and a new HarfBuzz font rebuilds its shape plans, which cost
+		// far more than shaping a label, and a label whose text changes every
+		// frame is shaped every frame. An entry is keyed by the package's content
+		// signature and the face's byte address and length, so it is reused only
+		// while those same bytes are live. A full cache is emptied, not evicted.
+		class FaceCache {
+		  public:
+			~FaceCache() {
+				Clear();
+			}
+
+			// The face at that size, opened on a miss. A null face when the bytes
+			// do not open or do not take the size; a miss is not remembered.
+			OpenFace Find(uint64_t package, const FontPackageFace &definition, FT_UInt pixels) {
+				for (const Entry &entry : Entries) {
+					if (entry.Package == package && entry.Bytes == definition.Bytes.data() &&
+						entry.Size == definition.Bytes.size() && entry.Pixels == pixels) {
+						return OpenFace{&definition, entry.Face, entry.Font};
+					}
+				}
+				FT_Face face = nullptr;
+				if (!Open(definition, face)) {
+					return {};
+				}
+				if (FT_Set_Pixel_Sizes(face, 0, pixels) != 0) {
+					FT_Done_Face(face);
+					return {};
+				}
+				hb_font_t *font = hb_ft_font_create_referenced(face);
+				if (font == nullptr) {
+					FT_Done_Face(face);
+					return {};
+				}
+				if (Entries.size() == CAPACITY) {
+					Clear();
+				}
+				Entries.push_back(
+					Entry{package, definition.Bytes.data(), definition.Bytes.size(), pixels, face, font}
+				);
+				return OpenFace{&definition, face, font};
+			}
+
+		  private:
+			// A few faces at a few sizes each, with room to spare.
+			static constexpr size_t CAPACITY = 64;
+
+			struct Entry {
+				uint64_t Package = 0;
+				const std::byte *Bytes = nullptr;
+				size_t Size = 0;
+				FT_UInt Pixels = 0;
+				FT_Face Face = nullptr;
+				hb_font_t *Font = nullptr;
+			};
+
+			void Clear() {
+				for (const Entry &entry : Entries) {
+					hb_font_destroy(entry.Font);
+					FT_Done_Face(entry.Face);
+				}
+				Entries.clear();
+			}
+
+			std::vector<Entry> Entries;
+		};
+
+		FaceCache &OpenFaces() {
+			thread_local FaceCache cache;
+			return cache;
 		}
 
 		bool Decode(
@@ -189,14 +254,11 @@ namespace engine::gui {
 			bool rightToLeft,
 			ShapedText &out
 		) {
-			hb_font_t *font = hb_ft_font_create_referenced(face.Value);
+			hb_font_t *font = face.Font;
 			hb_buffer_t *buffer = hb_buffer_create();
 			if (font == nullptr || buffer == nullptr) {
 				if (buffer != nullptr) {
 					hb_buffer_destroy(buffer);
-				}
-				if (font != nullptr) {
-					hb_font_destroy(font);
 				}
 				return false;
 			}
@@ -228,7 +290,6 @@ namespace engine::gui {
 			for (unsigned int index = 0; index < count; index++) {
 				if (out.Glyphs.size() == MAXIMUM_SHAPED_GLYPHS) {
 					hb_buffer_destroy(buffer);
-					hb_font_destroy(font);
 					return false;
 				}
 				const float advanceX = static_cast<float>(position[index].x_advance) / 64.0f;
@@ -258,7 +319,6 @@ namespace engine::gui {
 				}
 			);
 			hb_buffer_destroy(buffer);
-			hb_font_destroy(font);
 			return true;
 		}
 	}
@@ -351,15 +411,11 @@ namespace engine::gui {
 		std::vector<OpenFace> faces;
 		faces.reserve(package.Faces().size());
 		for (const FontPackageFace &definition : package.Faces()) {
-			FT_Face face = nullptr;
-			if (!Open(definition, face)) {
-				continue;
+			const OpenFace face =
+				OpenFaces().Find(package.Signature(), definition, static_cast<FT_UInt>(pixelHeight));
+			if (face.Value != nullptr) {
+				faces.push_back(face);
 			}
-			if (FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(pixelHeight)) != 0) {
-				FT_Done_Face(face);
-				continue;
-			}
-			faces.push_back(OpenFace{&definition, face});
 		}
 		if (faces.empty()) {
 			out.Status = TextShapeStatus::NoUsableFont;
@@ -370,7 +426,6 @@ namespace engine::gui {
 		const SBCodepointSequence sequence{SBStringEncodingUTF8, request.Text.data(), request.Text.size()};
 		SBAlgorithmRef algorithm = SBAlgorithmCreate(&sequence);
 		if (algorithm == nullptr) {
-			Close(faces);
 			out.Status = TextShapeStatus::InvalidUtf8;
 			return out;
 		}
@@ -381,7 +436,6 @@ namespace engine::gui {
 		SBParagraphRef paragraph = SBAlgorithmCreateParagraph(algorithm, 0, request.Text.size(), baseLevel);
 		if (paragraph == nullptr) {
 			SBAlgorithmRelease(algorithm);
-			Close(faces);
 			out.Status = TextShapeStatus::InvalidUtf8;
 			return out;
 		}
@@ -468,7 +522,6 @@ namespace engine::gui {
 
 		SBParagraphRelease(paragraph);
 		SBAlgorithmRelease(algorithm);
-		Close(faces);
 		if (!withinGlyphLimit) {
 			out.Status = TextShapeStatus::TooLarge;
 			out.Glyphs.clear();

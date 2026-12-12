@@ -23,6 +23,9 @@ layout(set = 2, binding = 0) uniform Detail {
 	vec4 DetailVoxels;
 	// Layer base and top in metres, the profile, unused.
 	vec4 Layer;
+	// The drawing cloud's `WeatherLook::Texture`, and its seed key's bits in x.
+	vec4 Texture;
+	vec4 Seed;
 } detail;
 
 // One thread per (x, z) column, writing every voxel of it.
@@ -31,6 +34,8 @@ void main() {
 	ivec2 column = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(column, voxels.xz))) return;
 	uint profile = uint(detail.Layer.z);
+	profileTexture = detail.Texture;
+	profileSeed = floatBitsToUint(detail.Seed.x);
 	float cellSize = detail.BakeOrigin.w;
 	vec3 coarseSize = vec3(textureSize(coarseDensity, 0));
 	for (int y = 0; y < voxels.y; ++y) {

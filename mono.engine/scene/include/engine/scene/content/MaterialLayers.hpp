@@ -89,6 +89,7 @@ namespace engine::scene {
 		uint8_t Channels = LAYER_ALL;
 	};
 
+	// What ComposeLayers wrote: the surface's source, or the error that stopped it.
 	struct LayeredSurface {
 		std::string Source;
 		// Each layer's opacity parameter; empty where it was written in as a constant.
@@ -129,6 +130,7 @@ namespace engine::scene {
 
 	// Generated surfaces by name. Derived by `ResolveMaterials` and never saved.
 	struct LayeredShaders {
+		// One generated surface's source and how many parts draw with it.
 		struct Entry {
 			std::string Source;
 			// The script a compile error is reported on.

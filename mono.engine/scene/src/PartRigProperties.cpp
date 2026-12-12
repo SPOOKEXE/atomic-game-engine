@@ -229,6 +229,93 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	const core::Name &AnimationBlendModeEnum() {
+		static const core::Name name("AnimationBlendMode");
+		return name;
+	}
+
+	// Whether a track's sample replaces or adds to the pose, as an enum for
+	// `TrackPriorityProperty`'s reason.
+	PropertyDescriptor TrackBlendModeProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("BlendMode");
+		property.Type = PropertyType::Enum;
+		property.EnumName = AnimationBlendModeEnum();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Field;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AnimationTrack>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const AnimationTrack *track = store.Get<AnimationTrack>(instance);
+			if (track == nullptr) {
+				return false;
+			}
+			*static_cast<core::Name *>(out) =
+				ecs::EnumTable::MemberAt(AnimationBlendModeEnum(), static_cast<size_t>(track->BlendMode));
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			AnimationTrack *track = store.GetMutable<AnimationTrack>(instance);
+			size_t ordinal = 0;
+			if (track == nullptr ||
+				!ecs::EnumTable::OrdinalOf(
+					AnimationBlendModeEnum(), *static_cast<const core::Name *>(value), ordinal
+				)) {
+				return false;
+			}
+			track->BlendMode = static_cast<AnimationBlendMode>(ordinal);
+			return true;
+		};
+		return property;
+	}
+
+	// The sync group, on the optional `AnimationTrackLayer` row. Reads as empty
+	// when the row is absent; writing one adds it.
+	PropertyDescriptor TrackSyncGroupProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("SyncGroup");
+		property.Type = PropertyType::Name;
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AnimationTrackLayer>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (store.Get<AnimationTrack>(instance) == nullptr) {
+				return false;
+			}
+			const AnimationTrackLayer *layer = store.Get<AnimationTrackLayer>(instance);
+			*static_cast<core::Name *>(out) = layer == nullptr ? core::Name{} : layer->SyncGroup;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			return SetAnimationTrackSyncGroup(store, instance, *static_cast<const core::Name *>(value));
+		};
+		return property;
+	}
+
+	// The clip's length in seconds, or zero while its content is unknown here.
+	// Content-owned, so computed and read-only.
+	PropertyDescriptor TrackLengthProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Length");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<AnimationTrack>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Writable = false;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const AnimationTrack *track = store.Get<AnimationTrack>(instance);
+			if (track == nullptr) {
+				return false;
+			}
+			const ClipTimeline *timeline = ClipTimelineOf(store, track->Clip);
+			*static_cast<float *>(out) = timeline == nullptr ? 0.0f : timeline->Duration;
+			return true;
+		};
+		return property;
+	}
+
 	// Whether an entity is usable as a constraint's anchor.
 	//
 	// **An `Attachment` and nothing else**, which is `DestinationProperty`'s

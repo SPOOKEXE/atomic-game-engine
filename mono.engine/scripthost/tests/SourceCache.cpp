@@ -22,6 +22,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <system_error>
 
@@ -44,79 +45,60 @@ namespace {
 		ScriptClass();
 		return Store{"sourcecache"};
 	}
-}
 
-TEST_CASE("a cached program is used and the file is not read", "[script][sourcecache]") {
-	Store store = MakeWorld();
-
-	SourceCache cache;
-	cache.Set(Name("does/not/exist.luau"), "return 42");
-	store.SetResource(cache);
-
-	std::string program;
-	std::string error;
-
-	// The path names nothing on disk at all. If the resolution order were the
-	// other way round this would fail to open a file - which is exactly the
-	// assertion, stated as a path that could not possibly succeed by accident.
-	REQUIRE(ReadSource(store, Name("does/not/exist.luau"), program, error));
-	CHECK(program == "return 42");
-	CHECK(error.empty());
-}
-
-TEST_CASE("a path with nothing cached falls through to the filesystem", "[script][sourcecache]") {
-	Store store = MakeWorld();
-
-	// **The half that keeps v0.6 working.** `--script Rings.luau` and every
-	// asset a game references but did not author arrive this way, so a cache
-	// that shadowed the disk unconditionally would be a cache that broke every
-	// existing entry point.
-	const std::filesystem::path path =
-		std::filesystem::temp_directory_path() / "engine-sourcecache-fallthrough.luau";
-	{
-		std::ofstream file(path, std::ios::binary);
-		file << "-- from disk";
+	// Puts `script` in `ServerScriptService`, where a `Script` runs.
+	void InServerScripts(Store &store, engine::ecs::Entity script) {
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(script, store.FindFirstRoot("ServerScriptService")));
 	}
+}
+
+TEST_CASE("ReadSource consults the cache, then the source root, then the disk", "[script][sourcecache]") {
+	Store store = MakeWorld();
+
+	// A directory of this run's own, so two runs of the suite at once never
+	// write one file.
+	const std::filesystem::path root = std::filesystem::temp_directory_path() /
+									   ("engine-sourcecache-" + std::to_string(std::random_device{}()));
+	std::filesystem::create_directories(root / "src");
+	std::ofstream(root / "disk.luau", std::ios::binary) << "-- from disk";
+	std::ofstream(root / "src" / "Hud.client.luau", std::ios::binary) << "-- from the project";
+	std::ofstream(root / "src" / "Shadowed.luau", std::ios::binary) << "-- stale on disk";
 
 	std::string program;
 	std::string error;
-	REQUIRE(ReadSource(store, Name(path.string()), program, error));
+
+	// A miss is a failure with a reason, never an empty program: a script that
+	// ran, did nothing and reported success is the failure this refuses.
+	CHECK_FALSE(ReadSource(store, Name("nowhere/at/all.luau"), program, error));
+	CHECK_FALSE(error.empty());
+
+	// With nothing cached an absolute path falls through to the filesystem,
+	// which is how every asset a game references but did not author arrives.
+	REQUIRE(ReadSource(store, Name((root / "disk.luau").string()), program, error));
 	CHECK(program == "-- from disk");
 
-	std::filesystem::remove(path);
-}
-
-TEST_CASE("a relative path reads from the world's source root", "[script][sourcecache]") {
-	Store store = MakeWorld();
-
-	// A Rojo project keys its sources relative to the project file. Without the
-	// root a relative path falls to `Paths::Assets()`, which is the directory
-	// the running program happens to be staged in.
-	const std::filesystem::path root = std::filesystem::temp_directory_path() / "engine-sourcecache-root";
-	std::filesystem::create_directories(root / "src");
-	std::ofstream(root / "src" / "Hud.client.luau", std::ios::binary) << "-- from the project";
-
-	std::string program;
-	std::string error;
+	// A relative path reads from the world's source root, the way a Rojo
+	// project keys its sources relative to the project file.
 	CHECK_FALSE(ReadSource(store, Name("src/Hud.client.luau"), program, error));
-
 	store.SetResource(engine::script::SourceRoot{root.string()});
 	REQUIRE(ReadSource(store, Name("src/Hud.client.luau"), program, error));
 	CHECK(program == "-- from the project");
 
+	// A cached program wins over the disk, so an editor's unsaved change is the
+	// one that runs; and a path that exists nowhere on disk still reads.
+	SourceCache cache;
+	cache.Set(Name("src/Shadowed.luau"), "-- the editor's");
+	cache.Set(Name("does/not/exist.luau"), "return 42");
+	store.SetResource(cache);
+	REQUIRE(ReadSource(store, Name("src/Shadowed.luau"), program, error));
+	CHECK(program == "-- the editor's");
+	std::string cachedError;
+	REQUIRE(ReadSource(store, Name("does/not/exist.luau"), program, cachedError));
+	CHECK(program == "return 42");
+	CHECK(cachedError.empty());
+
 	std::filesystem::remove_all(root);
-}
-
-TEST_CASE("a miss is a failure with a reason, never an empty program", "[script][sourcecache]") {
-	Store store = MakeWorld();
-
-	// A script that ran, did nothing and reported success is the failure this
-	// refuses. `SourceCache::Find` has no get-or-default for the same reason
-	// `scene::SurfaceTable` has none.
-	std::string program;
-	std::string error;
-	CHECK_FALSE(ReadSource(store, Name("nowhere/at/all.luau"), program, error));
-	CHECK_FALSE(error.empty());
 }
 
 TEST_CASE("setting a path twice replaces rather than appends", "[script][sourcecache]") {
@@ -147,7 +129,7 @@ TEST_CASE("a script instance runs from the cache", "[script][sourcecache]") {
 	cache.Set(Name("Cached.luau"), "Instance.new('Part', workspace).Name = 'FromCache'");
 	store.SetResource(cache);
 
-	engine::script::MakeScript(store, "Cached.luau", "Runner");
+	InServerScripts(store, engine::script::MakeScript(store, "Cached.luau", "Runner"));
 
 	RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfServer();
@@ -174,7 +156,8 @@ TEST_CASE("a failed top-level script is disabled without stopping its world", "[
 	store.SetResource(cache);
 
 	const engine::ecs::Entity broken = engine::script::MakeScript(store, "Broken.luau", "Broken");
-	engine::script::MakeScript(store, "Healthy.luau", "Healthy");
+	InServerScripts(store, broken);
+	InServerScripts(store, engine::script::MakeScript(store, "Healthy.luau", "Healthy"));
 
 	RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfServer();
@@ -386,7 +369,9 @@ TEST_CASE("a replica does not mirror and reads what arrived", "[script][sourceca
 	// the row, and `RunNewScripts` would start it. A client quietly running a
 	// file of its own in place of the program it was sent is the one outcome
 	// worse than not running it.
-	const std::filesystem::path own = std::filesystem::temp_directory_path() / "sourcecache_replica_own.luau";
+	const std::filesystem::path own =
+		std::filesystem::temp_directory_path() /
+		("sourcecache_replica_own_" + std::to_string(std::random_device{}()) + ".luau");
 	{
 		std::ofstream file(own, std::ios::trunc);
 		REQUIRE(file);

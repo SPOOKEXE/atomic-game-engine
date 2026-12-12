@@ -528,8 +528,8 @@ this module always had.
 
 **What is missing is the ordering over the scripts, not the scripts.** Roblox
 also runs `ReplicatedFirst`'s scripts before the rest of the tree arrives.
-`client::BuildReplicatedWorld` opens a `script::Runtime` and `replica-scripts`
-runs every client-side `LocalScript` as it lands, so a client does run scripts
+`client::BuildReplicatedWorld` opens a `script::Runtime` and its
+`Runtime::UpdateScripts` runs every client-side `LocalScript` as it lands, so a client does run scripts
 out of its replica - what nothing states is which of them may run before the
 world's first chunk has. The preface is the half that exists; the guarantee that
 a named script goes ahead of it is the half that does not.
@@ -861,6 +861,40 @@ Three things about it, and each was reached by getting it wrong first:
 `Statistics::Oversized` is the number that says it is happening, and it is
 cumulative rather than per-`Publish`.
 
+## Attributes cross per instance, as changes against what the client holds
+
+`ecs.AttributeTable` is a resource, but a resource crosses whole, and a table
+that a game writes every tick and that is larger than one message then crosses
+as an overlay blob every tick: the client spends its life streaming it and
+`RetainStreamingChanges` runs for it on every tick of that. Since protocol 18 a
+delta carries one entry per instance instead, written by
+`ecs::WriteAttributeChanges`, holding the slots whose revision is above what
+`Client::AttributeAcked` says that client holds, removals included.
+
+- **The table's revisions are the version vector.** `AttributeAcked` is set for
+  every row a snapshot carried (to the table's newest revision then, in
+  `SettleAttributes`) and moved forward when the publication carrying an entry
+  is acknowledged (`Outstanding::Through`). An instance with no entry is sent its
+  whole row, marked to replace what the client holds, which is what a newly
+  visible instance gets; its entry is dropped when it leaves the client's view.
+- **What changed comes from the table's journal**, read once a tick in
+  `SurveyAttributes`, so the work scales with the attributes written and not with
+  the table. A table this authority has not read (a copy, a load, another store)
+  advances `AttributeEpoch`, which voids every client's revisions and sends their
+  rows whole once.
+- **Changed rows join the unconfirmed set; the recovery walk sends them.** A
+  changed row has its last send cleared, since an acknowledgement of that send
+  cannot cover the change, and only rows just made visible are offered
+  directly. A game rewriting thousands of rows a tick then costs each client
+  `RecoveryRowsPerTick` offers, not every row, and the walk's rotation keeps it
+  fair. Loss is the same path: an unacknowledged entry stays in the set and the
+  walk offers it again, computed afresh against `AttributeAcked`. A late older
+  publication is refused as stale by `Replica` before it can overwrite a newer
+  value.
+- **The whole table still goes in a blob for a join, and for a row no message
+  can hold**, which stages a resource overlay through `StageOversize`. Saved
+  files and recordings carry the table as before; only the delta changed.
+
 ## The detector is declared once and turned on here
 
 `ChangeDetection::Observed` means "read the store's dirty bits", and a store that
@@ -956,11 +990,11 @@ that fits. What a given row costs is only known once `offer` has written it.
 
 ## Not here yet
 
-- **A weapon, a health pool, or anything else a game decides.**
-  `examples::Shooting` is the demo's rule and `mono.server` joins it to `Rewind`;
-  a second game would write its own, which is the point of `Input::Bytes` being
+- **A weapon, a health pool, or anything else a game decides.** `Rewind` keeps
+  the positions a game needs to check a shot against the tick its sender saw.
+  Which shot hits is the game's, which is the point of `Input::Bytes` being
   "the game's own encoding". A hit test in *this* module would be a game rule in
-  a network one.
+  a network one, and no program here calls `Rewind` yet.
 - **A line of sight in the priority score.** Supplied at v0.9 as
   `DistancePriority::Blocked`, on the same terms as the rest. Distance is
   supplied too -
@@ -979,11 +1013,9 @@ that fits. What a given row costs is only known once `offer` has written it.
   dearer than the subtraction beside it, so anything already scoring below
   `OcclusionFloor` is never asked about - it cannot be moved far enough by
   occlusion to change its place in the order.
-- **Authenticating a *client*.** The server is authenticated at v0.9 - see
-  below - and the other direction is not: `SetAdmission` still decides who gets
-  in on whatever a game knows, and the default admits anybody who completes the
-  handshake. A client identity would be a second key pair and a second pin, and
-  it is a different problem from the relay one.
+- **An account.** A client can prove a key (`ConnectorSettings::ClientIdentity`,
+  `Listener::SetClientPolicy`, `Listener::RequireClientIdentity`). What that key
+  is worth to a game, and who may hold one, is the host's to decide.
 
 ## The server's identity is what makes the encryption worth having
 

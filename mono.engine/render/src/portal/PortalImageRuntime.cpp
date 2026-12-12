@@ -130,12 +130,6 @@ namespace engine::render {
 		}
 		for (const unsigned char byte : request.EyePlayer)
 			request.Key.SeamRevision = scene::MixSignature(request.Key.SeamRevision, byte);
-		if (!request.RetainedBodyPlayer.empty()) {
-			request.Key.SeamRevision =
-				scene::MixSignature(request.Key.SeamRevision, request.RetainedBodyPlayer.size());
-			for (const unsigned char byte : request.RetainedBodyPlayer)
-				request.Key.SeamRevision = scene::MixSignature(request.Key.SeamRevision, byte);
-		}
 		if (!request.Geometry.empty()) {
 			const auto hash = assets::Hasher::Of(request.Geometry);
 			for (const auto byte : hash.Digest) {
@@ -161,7 +155,6 @@ namespace engine::render {
 		// demand. Geometry contributes to CameraRevision above, before this decision.
 		if (existing != state.Previews.end() && existing->Pending != 0 && existing->Producer == producer &&
 			existing->OrderedLayers == request.OrderedLayers && existing->EyePlayer == request.EyePlayer &&
-			existing->RetainedBodyPlayer == request.RetainedBodyPlayer &&
 			state.SameBindingProfile(existing->Binding, binding) &&
 			existing->Binding.Expected.SeamRevision == request.Key.SeamRevision &&
 			existing->Binding.ExpectedScope == request.Scope &&
@@ -255,7 +248,6 @@ namespace engine::render {
 		preview.EyePlayer = issued.Request.EyePlayer;
 		preview.PendingRequest = issued.Request;
 		preview.OrderedLayers = issued.Request.OrderedLayers;
-		preview.RetainedBodyPlayer = issued.Request.RetainedBodyPlayer;
 		const auto published = PublishedEndpoint(state.EndpointBindings, Borrow(producer));
 		preview.ExpectedProducer = {
 			std::string(published.World),
@@ -305,31 +297,12 @@ namespace engine::render {
 				preview.CapturedEyePlayer = std::move(existing->CapturedEyePlayer);
 				preview.CapturedEntranceWorld = std::move(existing->CapturedEntranceWorld);
 				preview.CapturedWorldProvenanceKnown = existing->CapturedWorldProvenanceKnown;
-				preview.CapturedRetainedBodyPlayer = std::move(existing->CapturedRetainedBodyPlayer);
 			} else {
 				state.Drop(*existing);
 			}
 			*existing = std::move(preview);
 		}
 		return result;
-	}
-	std::optional<world::PresentationMessage> PortalImageSource::TakeShadowReply() {
-		if (!State->ShadowReply) return {};
-		const auto &target = State->ShadowReplyTarget;
-		if (State->Universe.LookupPresentation(State->World, State->Replies.Channel) != State->Replies ||
-			!CurrentEndpoint(State->Universe, Borrow(State->ShadowReply->From)) ||
-			(State->ShadowReplyTargetWasCurrent &&
-			 !State->EndpointCurrent({target.World, target.Channel, target.Session, target.Generation}))) {
-			State->ShadowReply.reset();
-			State->ShadowReplyTarget = {};
-			State->ShadowReplyTargetWasCurrent = false;
-			return {};
-		}
-		auto reply = std::move(State->ShadowReply);
-		State->ShadowReply.reset();
-		State->ShadowReplyTarget = {};
-		State->ShadowReplyTargetWasCurrent = false;
-		return reply;
 	}
 	std::optional<PortalCaptureTree> PortalImageSource::TakeTree(std::string_view portal, Time now) {
 		auto &state = *State;
@@ -367,8 +340,7 @@ namespace engine::render {
 					  camera.Frustum,
 					  camera.ClipPlane,
 					  preview->CapturedBinding.ExpectedProjection},
-					 std::move(*layers),
-					 preview->CapturedRetainedBodyPlayer}
+					 std::move(*layers)}
 				);
 			}
 		}
@@ -443,9 +415,7 @@ namespace engine::render {
 	}
 	bool PortalImageSource::RenameIdle() const {
 		const auto usage = State->Inbox.Usage();
-		if (usage.PendingCount != 0 || usage.HeldCount != 0 || State->ShadowReply ||
-			!State->PinnedCaptures.empty())
-			return false;
+		if (usage.PendingCount != 0 || usage.HeldCount != 0 || !State->PinnedCaptures.empty()) return false;
 		for (const auto &preview : State->Previews) {
 			if (preview.Pending != 0 || preview.Deferred || preview.PayloadReady || preview.CapturePinned ||
 				preview.CaptureLease != 0 || preview.UploadTree != 0 || preview.UploadVersion ||
@@ -486,21 +456,6 @@ namespace engine::render {
 			for (const auto *pairs : {&State->EndpointBindings->Exports, &State->EndpointBindings->Returns})
 				for (const auto &pair : *pairs)
 					if (pair.Local.World == world && State->Inbox.ReferencesWorld(pair.Published.World))
-						return true;
-		if (State->ShadowReply &&
-			(State->ShadowReply->From.World == world || State->ShadowReply->To.World == world ||
-			 State->ShadowReplyTarget.World == world))
-			return true;
-		if (State->ShadowReply && State->EndpointBindings)
-			for (const auto *pairs : {&State->EndpointBindings->Exports, &State->EndpointBindings->Returns})
-				for (const auto &pair : *pairs)
-					if (pair.Local.World == world &&
-						Borrow(pair.Published) == PortalEndpointView{
-													  State->ShadowReplyTarget.World,
-													  State->ShadowReplyTarget.Channel,
-													  State->ShadowReplyTarget.Session,
-													  State->ShadowReplyTarget.Generation
-												  })
 						return true;
 		const auto references = [&](const auto &producers) {
 			return std::any_of(producers.begin(), producers.end(), [&](const auto &entry) {
@@ -555,7 +510,6 @@ namespace engine::render {
 					preview.CapturedLenses,
 					preview.LensPrograms,
 					preview.Tree,
-					preview.CapturedRetainedBodyPlayer,
 					preview.AcceptedAt,
 					preview.ImageVersion->CaptureTick
 				};
@@ -630,12 +584,6 @@ namespace engine::render {
 			};
 			return address == Borrow(endpoint) || (invalidatePublished && address == published);
 		};
-		if (State->ShadowReply && (State->ShadowReply->From == endpoint ||
-								   State->ShadowReply->To == endpoint || matches(State->ShadowReplyTarget))) {
-			State->ShadowReply.reset();
-			State->ShadowReplyTarget = {};
-			State->ShadowReplyTargetWasCurrent = false;
-		}
 		std::erase_if(State->PinnedCaptures, [&](Impl::PinnedCapture &capture) {
 			const auto dependent = capture.Producer == endpoint ||
 								   std::any_of(capture.Producers.begin(), capture.Producers.end(), matches);
@@ -687,9 +635,6 @@ namespace engine::render {
 		});
 	}
 	void PortalImageSource::Clear() {
-		State->ShadowReply.reset();
-		State->ShadowReplyTarget = {};
-		State->ShadowReplyTargetWasCurrent = false;
 		for (auto &preview : State->Previews) {
 			State->Drop(preview);
 		}

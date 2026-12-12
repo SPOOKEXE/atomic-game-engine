@@ -53,7 +53,7 @@ become opaque grayscale, and floating source values are clamped to the SDR range
 
 | Node | Controls and result |
 |---|---|
-| Source | Project-relative PNG, JPEG, BMP, GIF atlas, or ordinary `.atex`. SVG rasterization and recursive graph sources are refused. |
+| Source | Project-relative PNG, JPEG, BMP, GIF atlas, ordinary `.atex`, or a saved graph call `graph.imagegraph#output`. A graph call evaluates that project with its default inputs. A call chain that reopens a graph, or nests deeper than eight calls, is refused. SVG rasterization is refused. |
 | Solid | Positive integer Width and Height, and RGBA Colour. |
 | Resize | Explicit Width and Height; `nearest` or `bilinear` sampling. |
 | Crop | Integer X and Y, and explicit Width and Height. Pixels outside the source are transparent. |

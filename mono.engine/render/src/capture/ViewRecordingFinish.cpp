@@ -4,6 +4,7 @@
 #include "DisplayColour.hpp"
 #include "SurfaceScale.hpp"
 #include "capture/ViewRecording.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -37,8 +38,6 @@ namespace engine::render {
 			RegisterShadowNodes(table);
 			table.SelectFamily(RetainedMirror);
 			RegisterMirrorNodes(table);
-			table.SelectFamily(RetainedPortal);
-			RegisterPortalNodes(table);
 			table.SelectFamily(RetainedSurface);
 			RegisterSurfaceNodes(table);
 			table.SelectFamily(RetainedAuthored);
@@ -47,6 +46,7 @@ namespace engine::render {
 			RegisterGeometryNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
+			RegisterWormholeNodes(table);
 			table.SelectFamily(0);
 			RegisterOutputNodes(table);
 			return table;
@@ -144,6 +144,7 @@ namespace engine::render {
 			Activity.Fog = GraphEnabled(core::Name("fog")) &&
 						   (Uniforms.VolumeCount.x >= 0.5f || Uniforms.CloudCentreEnabled.w >= 0.5f);
 			Activity.ShaderLenses = GraphEnabled(core::Name("shader-lenses")) && LensGroupCount != 0;
+			Activity.Wormholes = GraphEnabled(core::Name("wormholes")) && CurrentLighting.WormholeCount != 0;
 			Activity.DepthOfField = GraphEnabled(core::Name("dof")) && State->DepthOfFieldIntensity > 0.0f &&
 									State->DepthOfFieldRadius > 0.0f;
 			Activity.Bloom = GraphEnabled(core::Name("bloom")) && State->BloomIntensity > 0.0f &&
@@ -151,20 +152,19 @@ namespace engine::render {
 			for (size_t index = 0; index < scene::MAX_SURFACES; ++index) {
 				const auto &run = CameraRuns[index];
 				if (!HaveInstances || (run.OpaqueCount == 0 && run.BlendedCount == 0)) continue;
-				if (PortalOf[index] != nullptr && HavePortals && GraphEnabled(core::Name("portal-overlay")))
-					Activity.PortalOverlay = true;
-				if (PortalOf[index] == nullptr && GraphEnabled(core::Name("mirror-overlay")))
-					Activity.MirrorOverlay = true;
+				if (GraphEnabled(core::Name("mirror-overlay"))) Activity.MirrorOverlay = true;
 			}
 			Activity.Grid = Request.Source->Grid.Enabled && Request.Source->Grid.Strength != 0.0f;
 			Activity.Particles = ParticleCount != 0;
 			Activity.Ribbons = RibbonCount != 0;
+			Activity.Highlights = HaveInstances && !Request.Source->Highlights.empty() &&
+								  !Request.Source->HighlightSources.empty();
 			const bool worldInterface = DrawInterface && Request.GameInterfaceHook != nullptr &&
 										Request.GameInterfaceHook->AffectsScene();
 			Activity.Transparent =
 				GraphEnabled(core::Name("transparent")) &&
 				(Activity.Grid || PlainTransparent != 0 || worldInterface || Activity.Particles ||
-				 Activity.Ribbons ||
+				 Activity.Ribbons || Activity.Highlights ||
 				 (Request.Source->SpatialSnapshotSequence != 0 && Request.Source->SnapshotLayersKnown &&
 				  Request.Source->CaptureSpatialDepth));
 		}
@@ -360,6 +360,8 @@ namespace engine::render {
 								output = first;
 							else if (kind == core::Name("shader-lenses") && !Activity.ShaderLenses)
 								output = first;
+							else if (kind == core::Name("wormholes") && !Activity.Wormholes)
+								output = first;
 							else if (kind == core::Name("dof") && !Activity.DepthOfField)
 								output = first;
 							else if (kind == core::Name("god-rays") && !Activity.GodRays)
@@ -377,8 +379,9 @@ namespace engine::render {
 								snapshotScreenFailed = (first & 8) != 0;
 							}
 							SDL_GPUTexture *written = SnapshotNodeOutput;
-							if (!written && (kind == core::Name("shader-lenses") ||
-											 kind == core::Name("dof") || kind == core::Name("god-rays"))) {
+							if (!written &&
+								(kind == core::Name("shader-lenses") || kind == core::Name("wormholes") ||
+								 kind == core::Name("dof") || kind == core::Name("god-rays"))) {
 								for (size_t w = 0; w < context.Writes.size(); ++w) {
 									if (kind == core::Name("shader-lenses") &&
 										(!node || w >= node->WritePorts.size() ||
@@ -481,13 +484,9 @@ namespace engine::render {
 		if (State->BatchActive) {
 			const bool frameSetup =
 				Request.Damage.Scene && State->PreparedScopes.NeedsFrame(selectedPipeline);
-			const bool isolatedShadow = Request.Source->ImportedDirectionalShadow != 0 ||
-										Request.Source->DirectionalShadowBounds.has_value() ||
-										State->HasShadowCaptureRequest(Request.Pipeline, Request.TargetSlot);
-			const bool worldSetup =
-				Request.Damage.Scene
-					? (isolatedShadow || State->PreparedScopes.NeedsWorld(selectedPipeline, world))
-					: State->BatchShared;
+			const bool worldSetup = Request.Damage.Scene
+										? State->PreparedScopes.NeedsWorld(selectedPipeline, world)
+										: State->BatchShared;
 			dispatched = graph::ExecuteRenderView(
 				selectedPipeline->Graph,
 				selectedPipeline->Projection,
@@ -499,8 +498,6 @@ namespace engine::render {
 				observer
 			);
 			State->PreparedScopes.Complete(selectedPipeline, world, dispatched && Request.Damage.Scene);
-			if (isolatedShadow && dispatched && Request.Damage.Scene)
-				State->PreparedScopes.InvalidateWorld(selectedPipeline, world);
 			if (dispatched && State->BatchFinal) {
 				if (State->BatchPresentationCommand != nullptr) {
 					closePass();
@@ -519,6 +516,7 @@ namespace engine::render {
 			);
 		}
 		State->DroppedProfileMarks += frameRunner.DroppedProfileMarks();
+		core::GpuFrameGraph::ReportDropped(frameRunner.DroppedProfileMarks());
 		if (!dispatched) {
 			const core::Name failed =
 				frameRunner.Rejected().IsValid() ? frameRunner.Rejected() : frameRunner.Unhandled();
@@ -656,7 +654,7 @@ namespace engine::render {
 			destination.transfer_buffer = owned.Transfer;
 			destination.pixels_per_row = sceneWidth;
 			destination.rows_per_layer = sceneHeight;
-			SDL_DownloadFromGPUTexture(copy, &source, &destination);
+			gpu::DownloadTexture(copy, &source, &destination, bytes, "scene capture readback");
 			SDL_EndGPUCopyPass(copy);
 			core::Metrics::Count("render.scene_capture.download_bytes", bytes);
 			core::Metrics::Count("render.scene_capture.downloads", 1);
@@ -732,7 +730,13 @@ namespace engine::render {
 				destination.pixels_per_row = captureSource.Width;
 				destination.rows_per_layer = captureSource.Height;
 
-				SDL_DownloadFromGPUTexture(copy, &source, &destination);
+				gpu::DownloadTexture(
+					copy,
+					&source,
+					&destination,
+					static_cast<uint64_t>(captureSource.Width) * captureSource.Height * sizeof(uint32_t),
+					"screenshot readback"
+				);
 				SDL_EndGPUCopyPass(copy);
 				core::Metrics::Count("render.scene_capture.download_bytes", captureBytes);
 				core::Metrics::Count("render.scene_capture.downloads", 1);
@@ -824,6 +828,17 @@ namespace engine::render {
 			return;
 		}
 
+		// The coarse GPU frame graph's one range for the whole frame.
+		if (timingSlot < VulkanTimestamps::SLOTS && State->FrameOpenedMark < VulkanTimestamps::MARKS) {
+			const uint32_t closed = State->Timestamps.Mark(command);
+			if (closed < VulkanTimestamps::MARKS) {
+				State->PendingMarks[timingSlot].push_back(
+					{core::Name("frame"), State->FrameOpenedMark, closed}
+				);
+			}
+			State->FrameOpenedMark = VulkanTimestamps::MARKS;
+		}
+
 		// Before the submit rather than after it, so a frame that fails to
 		// submit still reports what it built.
 
@@ -904,7 +919,8 @@ namespace engine::render {
 							State->Preview.Histogram = ImageHistogram{};
 						}
 					} else {
-						const bool captureCompleted = SDL_WaitForGPUFences(State->Device, true, &fence, 1);
+						const bool captureCompleted =
+							gpu::WaitForFences(State->Device, true, &fence, 1, "scene capture completion");
 						State->CompleteSceneCaptures(captureCompleted);
 						SDL_ReleaseGPUFence(State->Device, fence);
 						if (State->PreviewSubmitted) {

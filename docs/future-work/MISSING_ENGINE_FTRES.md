@@ -45,24 +45,23 @@ These are present in the reviewed checkout. Recommendations below extend them.
 
 | Area | What already exists | Repository evidence |
 |---|---|---|
-| Rendering | Graph-driven rendering, PBR texture maps, shadows, SSAO, temporal/post effects, portals and mirrors, editable images/meshes, automatic mesh LOD, GPU culling and indirect work | [Renderer](../mono.engine/render/include/engine/render/Renderer.hpp), [materials](../mono.engine/scene/include/engine/scene/content/Materials.hpp), [mesh residency](../mono.engine/render/include/engine/render/resources/MeshTable.hpp), [LOD](../mono.engine/render/include/engine/render/resources/AutomaticMeshLod.hpp) |
-| Graphs | Typed node declarations, dependency waves, execution plans, barriers, resource lifetimes, transient allocation planning, profiling, and Studio graph editing | render graph (`mono.engine/graph/include/engine/graph/RenderGraph.hpp`), [schedule](../mono.engine/graph/include/engine/graph/Schedule.hpp), [allocation planning](../mono.engine/graph/include/engine/graph/PipelineProfile.hpp), Studio graph (`mono.studio/src/RenderPipelineGraph.cpp`) |
-| Compute and VFX | Authored compute dispatch, GPU particles and fields, weather, live image graphs, and bounded capture/readback paths | authored nodes (`mono.engine/render/src/nodes/AuthoredNodes.cpp`), [particle fields](../mono.engine/scene/include/engine/scene/environment/GpuParticleField.hpp), image graphs (`mono.engine/imagegraph/include/engine/imagegraph/Document.hpp`), capture (`mono.engine/render/include/engine/render/capture/DataCapture.hpp`) |
-| Physics | Fixed-tick rigid bodies, contacts, solver, sleeping, fast-body sweeps, weld assemblies, named collision groups and a C++ collision matrix, raycasts, overlaps, and shape casts | [physics world](../mono.engine/physics/include/engine/physics/PhysicsWorld.hpp), queries (`mono.engine/physics/include/engine/physics/Query.hpp`), [continuous collision](../mono.engine/physics/include/engine/physics/Continuous.hpp), [collision groups](../mono.engine/spatial/include/engine/spatial/CollisionGroups.hpp), BasePart.CollisionGroup (`mono.engine/scene/src/Part.cpp`) |
-| Characters and animation | Humanoid movement, health/damage and respawn, tools, skeletons, animation clips/tracks, weighted playback, and rendered bone poses | characters (`mono.engine/scene/include/engine/scene/characters/Characters.hpp`), [tools](../mono.engine/scene/include/engine/scene/characters/Tools.hpp), animation state (`mono.engine/scene/include/engine/scene/characters/Animation.hpp`), pose evaluation (`mono.engine/render/include/engine/render/presentation/Animation.hpp`) |
-| Networking | Transport, discovery, admission, snapshots/deltas, interest predicates, priority, ownership records, native client movement prediction with input replay/reconciliation and correction smoothing, cross-process portal handoff, and a position-rewind helper | [authority](../mono.engine/replication/include/engine/replication/Authority.hpp), [prediction](../mono.engine/replication/include/engine/replication/Prediction.hpp), client prediction (`mono.client/src/Replicated.cpp`), [portal session](../mono.engine/game/include/engine/game/PortalSession.hpp), [rewind](../mono.engine/replication/include/engine/replication/Rewind.hpp) |
-| Persistence | DataStore routing, file/SQLite/HTTP adapters, script services, and actual server load/save/flush integration | [world stores](../mono.engine/world/include/engine/world/DataStore.hpp), [SQLite](../mono.engine/datastore/include/engine/datastore/Sqlite.hpp), [HTTP](../mono.engine/datastore/include/engine/datastore/Http.hpp), server integration (`mono.server/src/Server.cpp`) |
-| Replay | Universe snapshots and ordered barrier-envelope recording/replay, with an explicit same-binary, same-machine contract | [recording](../mono.engine/world/include/engine/world/Recording.hpp) |
-| Audio | Scene sounds/listeners, stereo spatialisation, a mixer graph, and sample-deadline command scheduling | audio graph (`mono.engine/audio/include/engine/audio/Graph.hpp`), [mixer](../mono.engine/audio/include/engine/audio/Mixer.hpp), [spatialisation](../mono.engine/audio/include/engine/audio/Spatial.hpp) |
-| Game UI | Retained layout, bindings, virtual collections, shaped/bidirectional text, localisation catalogues, semantic accessibility, and native accessibility adapters | GUI APIs (`mono.engine/gui/include/engine/gui`), [localisation](../mono.engine/gui/include/engine/gui/Localization.hpp), semantics (`mono.engine/gui/include/engine/gui/Accessibility.hpp`), native adapter (`mono.client/src/Accessibility.cpp`) |
+| Rendering | Graph-driven rendering, PBR texture maps, shadows, SSAO, temporal/post effects, portals and mirrors, editable images/meshes, automatic mesh LOD, GPU culling and indirect work | Renderer (`mono.engine/render/include/engine/render/Renderer.hpp`), materials (`mono.engine/scene/include/engine/scene/content/Materials.hpp`), mesh residency (`mono.engine/render/include/engine/render/resources/MeshTable.hpp`), LOD (`mono.engine/render/include/engine/render/resources/AutomaticMeshLod.hpp`) |
+| Graphs | Typed node declarations, dependency waves, execution plans, barriers, resource lifetimes, transient allocation planning, profiling, and Studio graph editing | render graph (`mono.engine/graph/include/engine/graph/RenderGraph.hpp`), schedule (`mono.engine/graph/include/engine/graph/Schedule.hpp`), allocation planning (`mono.engine/graph/include/engine/graph/PipelineProfile.hpp`), Studio graph (`mono.studio/src/RenderPipelineGraph.cpp`) |
+| Compute and VFX | Authored compute dispatch, GPU particles and fields, weather, live image graphs, and bounded capture/readback paths | authored nodes (`mono.engine/render/src/nodes/AuthoredNodes.cpp`), particle fields (`mono.engine/scene/include/engine/scene/environment/GpuParticleField.hpp`), image graphs (`mono.engine/imagegraph/include/engine/imagegraph/Document.hpp`), capture (`mono.engine/render/include/engine/render/capture/DataCapture.hpp`) |
+| Physics | Fixed-tick rigid bodies, contacts, solver, sleeping, fast-body sweeps, weld assemblies, named collision groups and a C++ collision matrix, raycasts, overlaps, and shape casts | physics world (`mono.engine/physics/include/engine/physics/PhysicsWorld.hpp`), queries (`mono.engine/physics/include/engine/physics/Query.hpp`), continuous collision (`mono.engine/physics/include/engine/physics/Continuous.hpp`), collision groups (`mono.engine/spatial/include/engine/spatial/CollisionGroups.hpp`), BasePart.CollisionGroup (`mono.engine/scene/src/Part.cpp`) |
+| Characters and animation | Humanoid movement, health/damage and respawn, tools, skeletons, animation clips/tracks, weighted playback, and rendered bone poses | characters (`mono.engine/scene/include/engine/scene/characters/Characters.hpp`), tools (`mono.engine/scene/include/engine/scene/characters/Tools.hpp`), animation state (`mono.engine/scene/include/engine/scene/characters/Animation.hpp`), pose evaluation (`mono.engine/render/include/engine/render/presentation/Animation.hpp`) |
+| Networking | Transport, discovery, admission, snapshots/deltas, interest predicates, priority, ownership records, native client movement prediction with input replay/reconciliation and correction smoothing, cross-process portal handoff, and a position-rewind helper | authority (`mono.engine/replication/include/engine/replication/Authority.hpp`), prediction (`mono.engine/replication/include/engine/replication/Prediction.hpp`), client prediction (`mono.client/src/Replicated.cpp`), portal session (`mono.engine/game/include/engine/game/PortalSession.hpp`), rewind (`mono.engine/replication/include/engine/replication/Rewind.hpp`) |
+| Persistence | DataStore routing, file/SQLite/HTTP adapters, script services, and actual server load/save/flush integration | world stores (`mono.engine/world/include/engine/world/DataStore.hpp`), SQLite (`mono.engine/datastore/include/engine/datastore/Sqlite.hpp`), HTTP (`mono.engine/datastore/include/engine/datastore/Http.hpp`), server integration (`mono.server/src/Server.cpp`) |
+| Replay | Universe snapshots and ordered barrier-envelope recording/replay, with an explicit same-binary, same-machine contract | recording (`mono.engine/world/include/engine/world/Recording.hpp`) |
+| Audio | Scene sounds/listeners, stereo spatialisation, a mixer graph, and sample-deadline command scheduling | audio graph (`mono.engine/audio/include/engine/audio/Graph.hpp`), mixer (`mono.engine/audio/include/engine/audio/Mixer.hpp`), spatialisation (`mono.engine/audio/include/engine/audio/Spatial.hpp`) |
+| Game UI | Retained layout, bindings, virtual collections, shaped/bidirectional text, localisation catalogues, semantic accessibility, and native accessibility adapters | GUI APIs (`mono.engine/gui/include/engine/gui`), localisation (`mono.engine/gui/include/engine/gui/Localization.hpp`), semantics (`mono.engine/gui/include/engine/gui/Accessibility.hpp`), native adapter (`mono.client/src/Accessibility.cpp`) |
 | Studio | Explorer/properties, asset tools, live graph editors, play sessions, collaborative editing, profiling, debugger tools, and automation surfaces | Studio sources (`mono.studio/src`), control APIs (`mono.engine/control/include/engine/control`) |
 
 Two especially important limits:
 
 1. Client prediction reconciliation (`mono.client/src/Replicated.cpp`)
    already rebuilds local predicted state from authority, replays unconfirmed
-   movement inputs, and retains visual correction for smoothing. Deferred item
-   D00109 in [DEFERRED.md](../DEFERRED.md) is stale. The remaining gap is a shared,
+   movement inputs, and retains visual correction for smoothing. The remaining gap is a shared,
    player-independent capsule and movement-mode simulation with richer
    collision-aware parity. The existing rewind helper retains positions, not
    complete historical combat hitboxes. The Arena example (`mono.engine/examples/assets/scripts/Arena.luau`)
@@ -116,12 +115,12 @@ specific game, follow the genre table later in this document instead.
 
 ### G01. Character intent, shared movement, and prediction parity
 
-P1. Extension and planned. Owners: [character system](character-system.md)
-and [input system](input-system.md).
+P1. Extension and planned. Owners: [character runtime](../system-plans/characters/runtime.md)
+and [input system](../system-plans/input-system.md).
 
 The character plan also defines player-independent NPC characters, player roster
 and possession ownership, and the lease boundary between a human driver and AI.
-The [navigation and AI plan](navigation-ai-system.md) specifies the
+The [navigation and AI plan](../system-plans/navigation-ai-system.md) specifies the
 correlated named-action request and acknowledgement seam.
 
 The native client already predicts movement, reconciles authoritative state,
@@ -192,7 +191,7 @@ engine/game contract, not a claim about that article's network implementation.
 
 ### G05. Tiled navigation meshes and bounded route queries
 
-P1. Extension and planned: [navigation and AI](navigation-ai-system.md).
+P1. Extension and planned: [navigation and AI](../system-plans/navigation-ai-system.md).
 
 The current path query (`mono.engine/physics/include/engine/physics/Query.hpp`)
 uses a small set of authored horizontal box tops. Extend beyond that with
@@ -223,7 +222,7 @@ on different levels do not avoid each other. Godot explicitly documents that
 
 ### G07. Perception, inspectable behaviours, and tactical queries
 
-P2. Planned in the [navigation and AI plan](navigation-ai-system.md).
+P2. Planned in the [navigation and AI plan](../system-plans/navigation-ai-system.md).
 Useful for shooter bots, MMO enemies, pets, and village simulations.
 
 Add sight/hearing/proximity facts, named hierarchical AI states, Boolean
@@ -244,23 +243,8 @@ provide useful references for state inspection and candidate scoring.
 
 ### G08. Animation graphs, masks, synchronisation, and event markers
 
-P1. Extension and planned in the [character system plan](character-system.md).
-Clips and weighted tracks already play; adding another clip player would
-duplicate existing work. AI requests named character actions through the
-[navigation and AI plan](navigation-ai-system.md), which does not
-own animation state or bones.
-
-Add locomotion blend spaces, state transitions, upper/lower-body masks,
-additive aim/recoil, sync groups, and event markers. Define looping, reverse
-playback, interruptions, and event deduplication. Root-motion properties already
-exist, but authority-side movement consumption needs a real controller contract.
-Gameplay hit windows must be available headlessly instead of depending on a
-client-only pose evaluator.
-
-First useful slice: run and strafe while reloading, then interrupt with a stun.
-Footstep and weapon events must remain correct across blends and reconciliation.
-Godot's [AnimationTree](https://docs.godotengine.org/en/stable/tutorials/animation/animation_tree.html)
-shows the relevant blend-tree and state-machine workflows.
+Planned in [characters/animation.md](../system-plans/characters/animation.md):
+markers, masks, additive layers, sync groups, Luau animation graphs and the default controllers.
 
 ### G09. Retargeting, procedural rig controls, and avatar deformation
 
@@ -298,9 +282,9 @@ live spectating. Use this to inspect G02 and G04 before building a broadcast UI.
 
 ### P01. Solve the existing generic constraints
 
-P1. Extension and planned: [physics expansion](physics-expansion.md).
+P1. Extension and planned: [physics expansion](../system-plans/physics-expansion.md).
 
-The saved, script-visible [six-axis constraint](../mono.engine/scene/include/engine/scene/Constraints.hpp)
+The saved, script-visible six-axis constraint (`mono.engine/scene/include/engine/scene/Constraints.hpp`)
 is not currently solved. Connect it to the existing contact/impulse pipeline,
 including limits, drives, break thresholds, sleeping, and assembly ownership.
 Unify the relevant weld path as the plan specifies.
@@ -367,7 +351,7 @@ networked ownership changes before adding tuning-heavy specialist models.
 
 P2 for destruction games; P3 otherwise. Planned in the physics plan.
 
-The existing [BreakGroup](../mono.engine/scene/include/engine/scene/BreakGroup.hpp)
+The existing BreakGroup (`mono.engine/scene/include/engine/scene/BreakGroup.hpp`)
 already releases authored anchored parts into simulation. Extend it with
 fracture authoring, break conditions, fragment budgets, and coordinated
 collision/navigation updates. Replicate authoritative breaks and gameplay-relevant
@@ -446,7 +430,7 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Extension and planned: [VFX system](vfx-system.md). Face-bound
+P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
 Add pooled world-projected decals with receiver layers, depth/normal fading,
@@ -480,7 +464,7 @@ shows a distinct benefit beyond per-mesh triangle reduction.
 
 P2; virtual texturing P3. Extension. Texture delivery, mip chains, budgets,
 owner scoping, and runtime updates already exist in the
-[texture table](../mono.engine/render/include/engine/render/resources/TextureTable.hpp).
+texture table (`mono.engine/render/include/engine/render/resources/TextureTable.hpp`).
 The reviewed upload path uploads the supplied levels together.
 
 Add requested/resident mip ranges, priorities across cameras and portals,
@@ -564,19 +548,8 @@ is a useful API reference and explicitly warns about immediate synchronisation.
 
 ### C02. Simulation and animation levels of detail
 
-P2 for MMOs, MOBAs, and battle scenes. Extension; a complete coordinated policy
-was not found. Mesh LOD and an animator throttling property already exist.
-
-Introduce explicit update tiers for perception, behaviour, animation, and
-non-critical effects, with ownership and maximum staleness per subsystem.
-Distance alone is insufficient: a far-away projectile, combatant, or player-owned
-object may still require full gameplay fidelity. Lower-frequency simulation
-must run at defined tick multiples with deterministic scheduling.
-
-First useful slice: a populated town with a few active combatants. Inspect why
-each agent is in its tier, then provoke combat during promotion. Measure tick
-cost, promotion spikes, and stale decisions. Keep combat authority and gameplay
-animation events separate from visual pose throttling.
+Planned in [characters/runtime.md](../system-plans/characters/runtime.md#simulation-lod)
+and [characters/animation.md](../system-plans/characters/animation.md#animation-lod).
 
 ### C03. Reusable graph assets, versioning, and live replacement
 
@@ -598,7 +571,7 @@ before material/VFX/behaviour users establish their actual common needs.
 ### C04. Physical GPU queue overlap and parallel recording
 
 P3 until a profile justifies it. Extension. The current
-[execution plan](../mono.engine/graph/include/engine/graph/ExecutionPlan.hpp)
+execution plan (`mono.engine/graph/include/engine/graph/ExecutionPlan.hpp`)
 already classifies graphics/compute/transfer work. The SDL adapter advertises
 `UnifiedQueue = true`; separate command buffers do not prove simultaneous work.
 
@@ -631,7 +604,7 @@ unrelated profiler. RDG's resource-lifetime/overlap views are a useful compariso
 
 ### C06. Procedural content graphs with reproducible outputs
 
-P2. Planned: [procedural generation](procedural-generation.md).
+P2. Planned: [procedural generation](../system-plans/procedural-generation.md).
 Noise jobs, editable meshes, image graphs, and scripted terrain examples already
 provide parts of the foundation.
 
@@ -651,7 +624,7 @@ is a useful reference for authoring a procedural workflow.
 ### W01. Production terrain and landscape authoring
 
 P2; P1 for a terrain-centred game. Extension and planned:
-[terrain system](terrain-system.md).
+[terrain system](../system-plans/terrain-system.md).
 
 Saved `Workspace.Terrain` data and the scripted
 `mono.engine/examples/assets/scripts/libraries/TerrainCore`/TerrainRuntime (`mono.engine/examples/assets/scripts/libraries/TerrainRuntime/init.luau`)
@@ -670,7 +643,7 @@ rendering, networking, and asset placement.
 ### W02. World cell streaming with explicit activation
 
 P1 for MMOs/open worlds. Extension and planned:
-[world streaming](world-streaming.md).
+[world streaming](../system-plans/world-streaming.md).
 
 Asset delivery, interest filtering, multiple worlds, portals, and chunk indexes
 are real foundations. Add cell manifests, staged load/activate/deactivate,
@@ -688,7 +661,7 @@ show useful author-facing concepts; they do not solve cross-server MMO placement
 ### W03. Prefabs, variants, and versioned content packages
 
 P1. Extension and planned:
-[prefab/package system](prefab-package-system.md).
+[prefab/package system](../system-plans/prefab-package-system.md).
 
 Clone/subtree documents and project archives already exist. Add stable member
 identity, prefab definitions, instance overrides, nested prefabs, variants,
@@ -704,14 +677,14 @@ useful comparison for reuse and overrides.
 ### W04. Parties, matchmaking, and cross-server travel
 
 P1 for hosted multiplayer; P2 for local/private games. Extension and planned:
-[session/social system](session-and-social.md).
+[session/social system](../system-plans/session-and-social.md).
 
 Discovery, rendezvous, session keys, presence, local world travel, and
 cross-process portal handoff already exist. The authenticated, resumable
 handoff gates source retirement on destination acknowledgment; a durable
 prepare/commit journal is wired when a DataStore root is configured. See
 portal transfer (`mono.engine/script/src/PortalTransfer.cpp`) and
-[portal session](../mono.engine/game/include/engine/game/PortalSession.hpp).
+portal session (`mono.engine/game/include/engine/game/PortalSession.hpp`).
 A hosted control plane still needs account identity, party membership, lobby
 and match allocation, reconnect orchestration, and broader travel policies.
 Region placement and host recovery need a real multi-host deployment to validate.
@@ -780,7 +753,7 @@ advertise an MMO player capacity from an empty-world connection test.
 
 ### U01. Project-owned gameplay actions and device profiles
 
-P1/P2. Extension and planned: [input system](input-system.md).
+P1/P2. Extension and planned: [input system](../system-plans/input-system.md).
 
 Raw devices, IME, GUI actions, and named `ContextActionService` callbacks
 already exist. Add serialisable typed game actions, contexts, composite axes,
@@ -795,7 +768,7 @@ samples rather than introducing a second movement input path.
 
 ### U02. Audio effects, spatial filtering, and acoustic zones
 
-P2. Extension and planned: [audio system](audio-system.md).
+P2. Extension and planned: [audio system](../system-plans/audio-system.md).
 
 The current graph has Player, Fader, Emitter, Bus, and Output nodes. Extend it
 with filters, sends, reverb, limiting, ducking, voice prioritisation, and
@@ -827,7 +800,7 @@ For video, prove seek/pause and bounded decoded residency. Existing deferred
 ### U04. Camera rigs, sequences, and cinematic authoring
 
 P2. Extension and planned:
-[camera/cinematics](camera-and-cinematics.md).
+[camera/cinematics](../system-plans/camera-and-cinematics.md).
 
 Follow cameras, first-person modes, portal views, and scripted cameras already
 exist. Add reusable rigs, blending, rails, target framing, shake channels, and
@@ -842,7 +815,7 @@ cinematic timeline the required way to implement ordinary gameplay.
 
 ### U05. VR views, tracked controllers and bodies, and calibration
 
-P2/P3. Planned in the [VR system plan](vr-system.md). This is a
+P2/P3. Planned in the [VR system plan](../system-plans/vr-system.md). This is a
 proposal, with Rift S as a requested validation target rather than confirmed
 runtime support.
 

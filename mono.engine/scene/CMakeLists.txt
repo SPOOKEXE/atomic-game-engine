@@ -9,8 +9,10 @@
 # `DrawInstance` and a client-tier consumer reads it, so the payload cannot be
 # either tier - see AGENTS.md on why no device type may appear here.
 #
-# No vendor. glm reaches the resolved camera matrices through `Engine::core`,
-# which already propagates it for `CFrame`; nothing else here needs one.
+# One private vendor, zstd, which packs the pixels and arrays an EditableImage
+# or EditableMesh saves as text (`src/editable/SavedBlob.cpp`). It reaches no
+# public header. glm reaches the resolved camera matrices through
+# `Engine::core`, which already propagates it for `CFrame`.
 #
 # `spatial` is here for one type. `Collider` carries the layer it is on and the
 # set it collides with, and those are the same two numbers a query takes - so
@@ -25,6 +27,8 @@
 # `server`-tier host that merely wants to *fill* it at L8 too. It buys nothing
 # else - no file reading, no hull building at load time - and must not start to.
 #
+# `wormhole` (L2) is here for its parameter sanitiser and nothing else.
+#
 # Deliberately does not depend on: physics, render or world. AGENTS.md in this
 # directory gives the reason for each, and each of them is a convention the tier
 # check cannot catch because they are all `shared` too.
@@ -36,4 +40,9 @@ mono_add_library(scene
 		Engine::ecs
 		Engine::parallel
 		Engine::spatial
+		# L2, for `wormhole::Sanitized`: the one place a mouth's valid ranges
+		# live, so the snapshot every reader takes is already clamped.
+		Engine::wormhole
+	VENDOR
+		Vendor::zstd
 )

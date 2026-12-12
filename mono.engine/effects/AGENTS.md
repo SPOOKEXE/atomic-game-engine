@@ -60,16 +60,12 @@ worked.
 
 - **Particle collision.** Roblox has it; it needs a broad-phase query per particle
   and that is a different order of cost. The property is not declared.
-- **`WindAffectsDrag`.** There is no wind.
-- **`LightEmission` and `LightInfluence` are stored and not consumed.** The
-  particle pass is unlit. They are the two exceptions to the rule above and they
-  are here because they are what a *lit* variant would be selected by - an author
-  setting them is describing the effect correctly and the renderer has not caught
-  up.
-- **A GPU simulation.** The step is a CPU parallel loop. A compute-shader step is
-  the right answer at ten million particles and the wrong one at half a million,
-  where the upload dominates and a compute path buys a second copy of every
-  emitter's rules living in a shader.
+- **`WindAffectsDrag`.** `weather` has wind and an emitter does not read it. An
+  author sets `Acceleration`. The property is not declared.
+
+`PhysicalParticleField` in `scene` is the particle that lands on the world and
+reports hits. The pool a client draws is stepped on the device by
+`particle-step.comp` in `render`; the step here is its CPU form.
 
 ---
 

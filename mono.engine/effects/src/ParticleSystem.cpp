@@ -6,6 +6,8 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 
@@ -759,6 +761,7 @@ namespace engine::effects {
 		store.Observe<scene::VectorField2D>();
 		store.Observe<scene::VectorField3D>();
 		store.Observe<ecs::Hierarchy>();
+		store.Observe<scene::ContentEffect>();
 	}
 
 	namespace {
@@ -872,9 +875,16 @@ namespace engine::effects {
 	}
 
 	namespace {
+		// The emitter's grade and hook shader, or neither without a row.
+		scene::ContentEffect ContentOf(const ecs::Store &store, ecs::Entity entity) {
+			const scene::ContentEffect *content = store.Get<scene::ContentEffect>(entity);
+			return content == nullptr ? scene::ContentEffect{} : *content;
+		}
+
 		// Folds the authored fields `render::CollectParticleBatches` copies into
-		// a batch. Keep the two lists the same.
-		uint64_t BatchKeyOf(const ParticleEmitter &emitter) {
+		// a batch, the emitter's `scene::ContentEffect` grade and shader among them. Keep the
+		// two lists the same.
+		uint64_t BatchKeyOf(const ParticleEmitter &emitter, const scene::ContentEffect &content) {
 			uint64_t key = 0xcbf29ce484222325ull;
 			const auto fold = [&key](uint64_t value) {
 				key ^= value;
@@ -888,6 +898,8 @@ namespace engine::effects {
 			fold(static_cast<uint64_t>(emitter.Orientation));
 			fold(emitter.Additive ? 1u : 0u);
 			fold(emitter.SoftParticles ? 1u : 0u);
+			fold(static_cast<uint64_t>(content.Effect));
+			fold(std::hash<core::Name>{}(content.Shader));
 			return key;
 		}
 	}
@@ -900,6 +912,9 @@ namespace engine::effects {
 		if (system == nullptr) {
 			return 0;
 		}
+
+		// Membership epochs read zero for a component nobody observes.
+		store.Observe<scene::OutsideWorld>();
 
 		const scene::TextureCatalogue *catalogue = store.Resource<scene::TextureCatalogue>();
 		const uint64_t textureRevision = catalogue == nullptr ? 0 : catalogue->Revision;
@@ -922,7 +937,9 @@ namespace engine::effects {
 			system->VectorField2DChangeVersion = store.ComponentChangeVersion<scene::VectorField2D>();
 			system->VectorField3DChangeVersion = store.ComponentChangeVersion<scene::VectorField3D>();
 			system->HierarchyChangeVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
+			system->OutsideWorldMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
 			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
+			system->ContentEffectChangeVersion = store.ComponentChangeVersion<scene::ContentEffect>();
 			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 			system->Statistics.EmitterClaimAttempts = 0;
 			system->EmitterRows = 0;
@@ -1085,7 +1102,7 @@ namespace engine::effects {
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
 						}
-						const uint64_t batchKey = BatchKeyOf(emitter);
+						const uint64_t batchKey = BatchKeyOf(emitter, ContentOf(store, entity));
 						if (system->BatchKeys[slot->Index] != batchKey) {
 							system->BatchKeys[slot->Index] = batchKey;
 							layoutChanged = true;
@@ -1129,6 +1146,24 @@ namespace engine::effects {
 				);
 			}
 		}
+		bool gradesChanged = false;
+		// A grade written on an emitter changes its batch and nothing it simulates.
+		VisitWrittenSince<const scene::ContentEffect>(
+			store,
+			system->ContentEffectChangeVersion,
+			[&](ecs::Entity entity, const scene::ContentEffect &effect) {
+				const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
+				const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
+				if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
+				const uint64_t batchKey = BatchKeyOf(*emitter, effect);
+				if (system->BatchKeys[slot->Index] != batchKey) {
+					system->BatchKeys[slot->Index] = batchKey;
+					layoutChanged = true;
+					gradesChanged = true;
+				}
+			}
+		);
+
 		const uint64_t slotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 		const bool queuedOperations = system->EmitterSlotChangeVersion != slotChangeVersion;
 
@@ -1138,9 +1173,13 @@ namespace engine::effects {
 			emitterRows = store.CountMatching<EmitterSlot>();
 		}
 		const bool explicitlyRequested = std::exchange(system->RefreshRequested, false);
-		if (changedEmitters == 0 && !emitterHierarchyChanged && movedParents.empty() &&
-			changedFields.empty() && !catalogueChanged && !activationChanged && !retryRefused &&
-			!queuedOperations && !explicitlyRequested && emitterRows == system->EmitterRows) {
+		const uint64_t outsideMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
+		const bool membershipChanged =
+			std::exchange(system->OutsideWorldMembership, outsideMembership) != outsideMembership;
+		if (!membershipChanged && changedEmitters == 0 && !gradesChanged && !emitterHierarchyChanged &&
+			movedParents.empty() && changedFields.empty() && !catalogueChanged && !activationChanged &&
+			!retryRefused && !queuedOperations && !explicitlyRequested &&
+			emitterRows == system->EmitterRows) {
 			return system->Statistics.Blocks;
 		}
 		system->Statistics.EmittersRefused = 0;
@@ -1171,7 +1210,25 @@ namespace engine::effects {
 		{
 			ENGINE_PROFILE_CAT("emitters.claim", core::ProfileCategory::Simulation);
 
-			store.Each<EmitterSlot>([&](ecs::Entity entity, EmitterSlot &slot) {
+			// An emitter that has left Workspace gives its block back at once,
+			// particles in the air included, as Roblox stops drawing it. Its
+			// queued `Emit` requests are dropped. Only rows that hold a block or
+			// a request are touched, and only on a membership or slot change, so
+			// templates in storage cost nothing on a quiet tick.
+			if (membershipChanged || queuedOperations) {
+				store.Query<EmitterSlot>().With<scene::OutsideWorld>().Each([&](ecs::Entity,
+																				EmitterSlot &slot) {
+					if (slot.Index != NO_SLOT) {
+						if (slot.Index < system->Blocks.size()) system->Blocks[slot.Index].Generation++;
+						releaseBlock(slot);
+					}
+					slot.Requested = 0;
+					slot.ClearRequested = false;
+				});
+			}
+
+			store.Query<EmitterSlot>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
+																			   EmitterSlot &slot) {
 				if (!slot.Configured) {
 					const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
 					if (emitter == nullptr) {
@@ -1451,14 +1508,14 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
-					system->BatchKeys[reused] = BatchKeyOf(*emitter);
+					system->BatchKeys[reused] = BatchKeyOf(*emitter, ContentOf(store, entity));
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
-					system->BatchKeys.push_back(BatchKeyOf(*emitter));
+					system->BatchKeys.push_back(BatchKeyOf(*emitter, ContentOf(store, entity)));
 				}
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;

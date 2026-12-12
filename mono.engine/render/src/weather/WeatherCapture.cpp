@@ -79,6 +79,13 @@ namespace engine::render {
 		}
 	}
 
+	bool ViewRecording::CaptureWeatherVisible(const scene::WorldLighting &lighting) {
+		const auto &environment = lighting.EnvironmentState;
+		return VisibleWeatherMedium(environment) && scene::ValidWeatherCompute(environment.Weather) &&
+			   !(environment.Weather.Mode == scene::WeatherMode::Procedural &&
+				 environment.Weather.Coverage == 0);
+	}
+
 	bool ViewRecording::RecordCaptureWeather(
 		const graph::RunContext &context,
 		SDL_GPUTexture *colour,
@@ -92,9 +99,7 @@ namespace engine::render {
 		uint32_t backingHeight
 	) {
 		const auto &environment = lighting.EnvironmentState;
-		if (!VisibleWeatherMedium(environment) || !scene::ValidWeatherCompute(environment.Weather) ||
-			(environment.Weather.Mode == scene::WeatherMode::Procedural && environment.Weather.Coverage == 0))
-			return true;
+		if (!CaptureWeatherVisible(lighting)) return true;
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);
@@ -184,6 +189,7 @@ namespace engine::render {
 				std::bit_cast<uint32_t>(resident ? found->TransitionAlpha : 1.0f)
 			};
 			rays.Field = inputs->Uniforms;
+			ApplyWeatherLook(rays, WeatherLookOf(environment, controls));
 			// The same cached sun transmittance the main view lights clouds with.
 			SDL_GPUTexture *sunShadow = nullptr;
 			if (resident && controls.ShadowsEnabled && found->Shadows.Texture != nullptr)
@@ -212,7 +218,7 @@ namespace engine::render {
 			else
 				++Result.ComputeDispatches;
 			Result.ComputeDispatches +=
-				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->OverlaySampler, rays);
+				RecordWeatherDetails(Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays);
 			if (!RecordWeatherRays(
 					Command,
 					State->WeatherRaysCompute,
@@ -223,7 +229,7 @@ namespace engine::render {
 					depth,
 					scratch.Clouds,
 					scratch.Depth,
-					State->OverlaySampler,
+					State->WeatherSampler,
 					marched.x,
 					marched.y,
 					rays,
@@ -238,11 +244,12 @@ namespace engine::render {
 			reconstruction.Eye = rays.Eye;
 			reconstruction.Limits.x = 0;
 			reconstruction.Extents = {width, height, marched.x, marched.y};
+			reconstruction.CloudDisplacement.w = static_cast<float>(environment.CloudEffect);
 			WeatherTemporalHistory noHistory;
 			if (!RecordWeatherReconstruction(
 					Command,
 					State->WeatherTemporalCompute,
-					State->WeatherReconstructCompute,
+					State->WeatherReconstructFor(environment.CloudShader),
 					colour,
 					depth,
 					scratch.Clouds,
@@ -250,7 +257,7 @@ namespace engine::render {
 					scratch.Resolved,
 					scratch.Composite,
 					noHistory,
-					State->OverlaySampler,
+					State->WeatherSampler,
 					reconstruction,
 					false
 				))

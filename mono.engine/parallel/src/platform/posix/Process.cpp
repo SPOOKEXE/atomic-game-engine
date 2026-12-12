@@ -8,9 +8,13 @@
 #include <engine/parallel/Process.hpp>
 
 #include <csignal>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <spawn.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -267,6 +271,33 @@ namespace engine::parallel {
 		return ::kill(static_cast<pid_t>(Identifier), SIGKILL) == 0;
 	}
 
+	namespace {
+		// The parent `WatchParent` was given, or zero.
+		pid_t WatchedParent = 0;
+	}
+
+	uint64_t CurrentProcessId() {
+		return static_cast<uint64_t>(::getpid());
+	}
+
+	bool WatchParent(uint64_t parent) {
+		WatchedParent = static_cast<pid_t>(parent);
+#if defined(__linux__)
+		// Sent when the thread that spawned this process ends, which for the
+		// callers here is the parent's main thread, so its exit or crash.
+		(void)::prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
+		// Checked after asking, because a parent that died before the request
+		// was made sends nothing.
+		return !ParentGone();
+	}
+
+	bool ParentGone() {
+		// An orphan is adopted by init or a subreaper, so its parent id
+		// changes the moment the original one ends.
+		return WatchedParent != 0 && ::getppid() != WatchedParent;
+	}
+
 	uint64_t PeakResidentBytes() {
 		rusage usage{};
 		if (getrusage(RUSAGE_SELF, &usage) != 0) return 0;
@@ -275,6 +306,22 @@ namespace engine::parallel {
 		return static_cast<uint64_t>(usage.ru_maxrss);
 #else
 		return static_cast<uint64_t>(usage.ru_maxrss) * 1024u;
+#endif
+	}
+
+	uint64_t ResidentBytes() {
+#if defined(__linux__)
+		// The second field of statm is resident pages.
+		std::FILE *file = std::fopen("/proc/self/statm", "r");
+		if (file == nullptr) return 0;
+		unsigned long long size = 0;
+		unsigned long long resident = 0;
+		const int read = std::fscanf(file, "%llu %llu", &size, &resident);
+		std::fclose(file);
+		if (read != 2) return 0;
+		return static_cast<uint64_t>(resident) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
+#else
+		return 0;
 #endif
 	}
 }

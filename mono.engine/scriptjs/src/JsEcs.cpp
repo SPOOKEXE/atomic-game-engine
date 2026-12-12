@@ -1227,6 +1227,19 @@ namespace engine::script {
 		JS_SetPropertyFunctionList(context, world, WORLD, static_cast<int>(std::size(WORLD)));
 		JS_SetPropertyStr(context, global, "World", world);
 
+		// `EngineComponents.Visual` -> "scene.Visual"; see `EngineComponentNames`.
+		JSValue engineComponents = JS_NewObject(context);
+		for (const auto &[shortName, fullName] : EngineComponentNames()) {
+			JS_SetPropertyStr(
+				context,
+				engineComponents,
+				std::string(shortName).c_str(),
+				JS_NewStringLen(context, fullName.data(), fullName.size())
+			);
+		}
+		JS_FreezeObject(context, engineComponents);
+		JS_SetPropertyStr(context, global, "EngineComponents", engineComponents);
+
 		// **Onto the object `InstallJsInstanceMethods` built**, rather than a
 		// list of its own: the thing a component attaches to is an entity, and
 		// every instance object already is one. A separate `Entity` type would

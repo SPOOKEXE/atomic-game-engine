@@ -19,12 +19,16 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/Runtime.hpp>
@@ -309,76 +313,15 @@ namespace engine::game {
 			return saved;
 		}
 
-		// Copies the member `Type` selects between `PropertyValue` and
-		// `ecs::AttributeValue`, which spell every member the same.
-		template <typename From, typename To> bool CopyTypedValue(const From &from, To &to) {
-			to.Type = from.Type;
-			switch (from.Type) {
-			case PropertyType::Bool:
-				to.Bool = from.Bool;
-				return true;
-			case PropertyType::Int32:
-				to.Int32 = from.Int32;
-				return true;
-			case PropertyType::Int64:
-				to.Int64 = from.Int64;
-				return true;
-			case PropertyType::Float:
-				to.Float = from.Float;
-				return true;
-			case PropertyType::Double:
-				to.Double = from.Double;
-				return true;
-			case PropertyType::Name:
-			case PropertyType::Enum:
-				to.Name = from.Name;
-				return true;
-			case PropertyType::String:
-				to.String = from.String;
-				return true;
-			case PropertyType::Vector3:
-				to.Vector3 = from.Vector3;
-				return true;
-			case PropertyType::CFrame:
-				to.CFrame = from.CFrame;
-				return true;
-			case PropertyType::Color3:
-				to.Color3 = from.Color3;
-				return true;
-			case PropertyType::Vector2:
-				to.Vector2 = from.Vector2;
-				return true;
-			case PropertyType::UDim:
-				to.UDim = from.UDim;
-				return true;
-			case PropertyType::UDim2:
-				to.UDim2 = from.UDim2;
-				return true;
-			case PropertyType::Rect:
-				to.Rect = from.Rect;
-				return true;
-			case PropertyType::NumberRange:
-				to.NumberRange = from.NumberRange;
-				return true;
-			case PropertyType::NumberSequence:
-				to.NumberSequence = from.NumberSequence;
-				return true;
-			case PropertyType::ColorSequence:
-				to.ColorSequence = from.ColorSequence;
-				return true;
-			case PropertyType::Reference:
-			case PropertyType::Opaque:
-				return false;
-			}
-			return false;
-		}
-
-		// Writes an instance's saved script components and its attributes.
+		// Writes an instance's saved script components, its attributes and its
+		// `CollectionService` tags.
 		//
 		// `<Component name>` holds one `<Field name type>` per field, in the
 		// property text form. A reference field is written as a document id
 		// and only when its target is in the same document, as a reference
-		// property is. `<Attribute name type>` holds one attribute each.
+		// property is. `<Attribute name type>` holds one attribute each, and
+		// `<Tag>` one tag name each, sorted, because a mask's bits mean nothing
+		// outside the world that numbered them.
 		void
 		WriteScriptState(XmlWriter &writer, const Store &store, Entity instance, const Numbering &numbering) {
 			for (const ecs::ComponentId component : SavedComponentsOf(store, instance)) {
@@ -417,11 +360,25 @@ namespace engine::game {
 			for (const core::Name name : attributes) {
 				ecs::AttributeValue held;
 				PropertyValue value;
-				if (!ecs::GetAttribute(store, instance, name, held) || !CopyTypedValue(held, value)) continue;
+				if (!ecs::GetAttribute(store, instance, name, held) || !AttributeToValue(held, value))
+					continue;
 				writer.Open("Attribute");
 				writer.Attribute("name", name.Text());
 				writer.Attribute("type", TypeTag(value.Type));
 				writer.Text(FormatValue(value));
+				writer.Close();
+			}
+
+			const scene::Tags *tags = store.Get<scene::Tags>(instance);
+			const scene::TagTable *table = store.Resource<scene::TagTable>();
+			if (tags == nullptr || table == nullptr) return;
+			std::vector<core::Name> names = table->Describe(tags->Mask);
+			std::sort(names.begin(), names.end(), [](core::Name left, core::Name right) {
+				return left.Text() < right.Text();
+			});
+			for (const core::Name name : names) {
+				writer.Open("Tag");
+				writer.Text(name.Text());
 				writer.Close();
 			}
 		}
@@ -839,13 +796,26 @@ namespace engine::game {
 			const bool typed = TypeFromTag(element.Attribute("type"), type);
 			if (type == PropertyType::Name) type = PropertyType::String;
 			if (!name.IsValid() || !typed || !ParseValue(type, element.Text, parsed, reason) ||
-				!CopyTypedValue(parsed, value) || !ecs::SetAttribute(store, instance, name, value)) {
+				!ValueToAttribute(parsed, value) || !ecs::SetAttribute(store, instance, name, value)) {
 				ENGINE_WARN(
 					"game file: attribute '{}' of type '{}' refused, ignored",
 					element.Attribute("name"),
 					element.Attribute("type")
 				);
 			}
+		}
+
+		// Planar portals were removed from the engine. A saved `Portal` item is
+		// skipped with its children, and the log names it, so an old file still
+		// opens with the rest of its world. Returns whether `element` was one.
+		bool SkipRetiredPortal(const XmlElement &element) {
+			if (element.Attribute("class") != "Portal") return false;
+			ENGINE_WARN(
+				"game file: Portal '{}' was not loaded: planar portals were replaced by Wormhole; author a "
+				"Wormhole doorway instead",
+				element.Attribute("name")
+			);
+			return true;
 		}
 
 		bool ReadInstance(
@@ -856,8 +826,10 @@ namespace engine::game {
 			std::unordered_map<uint32_t, Entity> &byId,
 			std::vector<PendingReference> &pending,
 			std::string &error,
-			const std::vector<core::Name> &refusedComponents
+			const std::vector<core::Name> &refusedComponents,
+			const std::unordered_map<uint32_t, Entity> *handles = nullptr
 		) {
+			if (SkipRetiredPortal(element)) return true;
 			const std::string_view className = element.Attribute("class");
 			const ClassId id = Classes::Find(core::Name(className));
 			if (!id.IsValid()) {
@@ -871,9 +843,26 @@ namespace engine::game {
 				return false;
 			}
 
+			uint32_t local = 0;
+			if (element.HasAttribute("id")) {
+				const std::string_view text = element.Attribute("id");
+				if (std::from_chars(text.data(), text.data() + text.size(), local).ec != std::errc{})
+					local = 0;
+			}
+
+			// A restore hands back the handle this instance had when it was
+			// written. One that is taken here, or a class that cannot hold it,
+			// falls back to a new handle rather than refusing the world.
 			const bool localParent = ecs::IsClientLocalInstance(store, parent);
-			const Entity instance = localParent ? store.CreatePredictedInstance(id, element.Attribute("name"))
-												: store.CreateInstance(id, element.Attribute("name"));
+			Entity instance = NULL_ENTITY;
+			if (!localParent && handles != nullptr && local != 0) {
+				if (const auto wanted = handles->find(local); wanted != handles->end())
+					instance = store.CreateInstanceAt(id, wanted->second, element.Attribute("name"));
+			}
+			if (instance == NULL_ENTITY) {
+				instance = localParent ? store.CreatePredictedInstance(id, element.Attribute("name"))
+									   : store.CreateInstance(id, element.Attribute("name"));
+			}
 			if (instance == NULL_ENTITY) {
 				error = "the world refused an instance of '" + std::string(className) + "'";
 				return false;
@@ -884,13 +873,8 @@ namespace engine::game {
 				store.SetParent(instance, parent);
 			}
 
-			if (element.HasAttribute("id")) {
-				const std::string_view text = element.Attribute("id");
-				uint32_t local = 0;
-				if (std::from_chars(text.data(), text.data() + text.size(), local).ec == std::errc{} &&
-					local != 0) {
-					byId.emplace(local, instance);
-				}
+			if (local != 0) {
+				byId.emplace(local, instance);
 			}
 
 			const ecs::ClassInfo &info = Classes::Describe(id);
@@ -908,9 +892,25 @@ namespace engine::game {
 					if (child->Name == "Item") {
 						if (aliases) continue;
 						if (!ReadInstance(
-								document, *child, store, instance, byId, pending, error, refusedComponents
+								document,
+								*child,
+								store,
+								instance,
+								byId,
+								pending,
+								error,
+								refusedComponents,
+								handles
 							)) {
 							return false;
+						}
+						continue;
+					}
+
+					if (child->Name == "Tag") {
+						if (aliases) continue;
+						if (!scene::AddTag(store, instance, core::Name(child->Text))) {
+							ENGINE_WARN("game file: tag '{}' refused, the tag table is full", child->Text);
 						}
 						continue;
 					}
@@ -1745,7 +1745,18 @@ namespace engine::game {
 		}
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"bake.PipelineSet",
+		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
+		 "one text block.",
+		 true},
+	};
+
 	void RegisterGameClasses() {
+		ecs::Components::Document(GAME_COMPONENT_DOCS);
+
 		// `scene` first: `script`'s tree derives from `Instance`, which `scene`
 		// registers, and `ScriptClass` reaches for it through `PartClass`
 		// anyway. Naming both is what makes the order impossible to get wrong
@@ -1829,7 +1840,8 @@ namespace engine::game {
 		const XmlElement &element,
 		Store &store,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities
+		std::vector<InstanceDocumentIdentity> *identities,
+		const std::unordered_map<uint32_t, Entity> *handles = nullptr
 	) {
 		if (!UniqueInstanceIds(document, element, error)) return false;
 		RegisterGameClasses();
@@ -1874,7 +1886,7 @@ namespace engine::game {
 			}
 
 			if (!ReadInstance(
-					document, *child, store, NULL_ENTITY, byId, pending, error, refusedComponents
+					document, *child, store, NULL_ENTITY, byId, pending, error, refusedComponents, handles
 				)) {
 				return false;
 			}
@@ -1923,6 +1935,19 @@ namespace engine::game {
 		return ReadWorldBodyWithIdentities(document, element, store, error, nullptr);
 	}
 
+	namespace {
+		// Whether the world holds a Luau engine default script or module.
+		bool HasLuauEngineDefaults(Store &store) {
+			bool found = false;
+			store.Each<const script::LuaSourceContainer>([&](Entity instance,
+															 const script::LuaSourceContainer &) {
+				found = found || (script::IsEngineDefaultScript(store, instance) &&
+								  script::ActiveLanguageOf(store, instance) == script::Language::Luau);
+			});
+			return found;
+		}
+	}
+
 	std::shared_ptr<script::Runtime> StartWorldScripts(
 		Store &store,
 		ecs::Scheduler &scheduler,
@@ -1934,8 +1959,11 @@ namespace engine::game {
 	) {
 		error.clear();
 		std::vector<Entity> scripts = script::ScriptsIn(store, limits.Role.Server, limits.Role.Client);
+		// Engine defaults are not the game's code, so they do not decide or
+		// break its language; see `script::IsEngineDefaultScript`.
 		std::erase_if(scripts, [&](Entity instance) {
-			return !script::ActiveSourceOf(store, instance).IsValid();
+			return !script::ActiveSourceOf(store, instance).IsValid() ||
+				   script::IsEngineDefaultScript(store, instance);
 		});
 		script::Language language =
 			scripts.empty() ? limits.EmptyLanguage : script::ActiveLanguageOf(store, scripts.front());
@@ -1966,9 +1994,25 @@ namespace engine::game {
 			script::SetScriptTickRate(store, scriptTickRate);
 		}
 		const size_t ran = runtime->RunWorldScripts();
+		// A JavaScript world still runs the Luau engine defaults, in a Luau
+		// companion the main runtime owns and the systems below step. A replica
+		// receives them later, so it always gets one.
+		if (language == script::Language::JavaScript && (store.AdoptOnly() || HasLuauEngineDefaults(store))) {
+			std::shared_ptr<script::Runtime> companion =
+				script::MakeRuntime(store, script::Language::Luau, limits);
+			companion->SelectEngineDefaultsOnly();
+			if (breakpoints != nullptr) companion->Debug().Adopt(*breakpoints);
+			(void)companion->RunWorldScripts();
+			if (!companion->LastError().empty() && runtime->LastError().empty())
+				error = companion->LastError();
+			runtime->SetCompanion(std::move(companion));
+		}
 		if (clockStart == ScriptClockStart::Reset) {
 			script::SetScriptTickRate(store, scriptTickRate);
 		}
+		// The character step binds `StarterPlayer.CharacterController` in this
+		// world's Luau runtime; a replica uses the binding only to predict.
+		script::InstallCharacterController(store, scheduler, runtime);
 		if (!runtime->LastError().empty()) {
 			error = runtime->LastError();
 		}
@@ -1984,6 +2028,18 @@ namespace engine::game {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		// A client world's frame: `BindToRenderStep` functions and
+		// `RunService.RenderStepped` with the frame's wall seconds. The camera
+		// script places the eye here, so everything aimed from or drawn through
+		// it comes after.
+		if (limits.Role.Client)
+			scheduler.Add(
+				"script-render-stepped",
+				ecs::Phase::PreRender,
+				WorldScriptRenderStepped(runtime),
+				ScriptRenderSteppedOrder(),
+				ecs::SystemLifetime::WorldBound
+			);
 
 		if (ran > 0) {
 			ENGINE_INFO("world '{}': {} script(s) started", store.Name(), ran);
@@ -2000,14 +2056,21 @@ namespace engine::game {
 					(void)gui::RefreshPlayerGuiProjection(
 						world, local->Instance, scene::CharacterOf(world, local->Instance)
 					);
-				(void)runtime->RunNewScripts(script::ClientScriptsIn(world));
 			}
+			// Every role: a server `Script` cloned in at runtime starts here
+			// exactly as a `LocalScript` arriving in a replica does.
+			(void)runtime->UpdateScripts();
+			// The Luau companion, when there is one, beats on the same deltas.
+			script::Runtime *companion = runtime->Companion();
+			if (companion != nullptr) (void)companion->UpdateScripts();
 			std::optional<float> delta = script::TakeScriptUpdate(world);
 			while (delta) {
+				if (companion != nullptr && !companion->Heartbeat(*delta) && !companion->LastErrorLogged())
+					ENGINE_ERROR("heartbeat: {}", companion->LastError());
 				if (!runtime->Heartbeat(*delta)) {
 					// Logged per tick rather than swallowed. A world that silently
 					// stopped animating is a bug report with nothing in it.
-					ENGINE_ERROR("heartbeat: {}", runtime->LastError());
+					if (!runtime->LastErrorLogged()) ENGINE_ERROR("heartbeat: {}", runtime->LastError());
 					return;
 				}
 
@@ -2018,6 +2081,28 @@ namespace engine::game {
 				}
 				delta = script::TakeScriptUpdate(world);
 			}
+		};
+	}
+
+	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime) {
+		return [runtime = std::move(runtime)](Store &world) {
+			if (script::Runtime *companion = runtime->Companion();
+				companion != nullptr && !companion->RenderStepped(world.Time().FrameDelta))
+				ENGINE_ERROR("render stepped: {}", companion->LastError());
+			if (!runtime->RenderStepped(world.Time().FrameDelta))
+				ENGINE_ERROR("render stepped: {}", runtime->LastError());
+			// The frame's scripts have read the pointer motion.
+			if (auto *input = world.ResourceMutable<scene::InputState>(); input != nullptr)
+				input->FrameMouseDelta = {};
+		};
+	}
+
+	ecs::SystemOrder ScriptRenderSteppedOrder() {
+		return ecs::SystemOrder{
+			{},
+			{},
+			{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+			{"replica-camera"}
 		};
 	}
 
@@ -2853,6 +2938,7 @@ namespace engine::game {
 		while (!pending.empty()) {
 			const XmlElement *element = pending.back();
 			pending.pop_back();
+			if (element->Attribute("class") == "Portal") continue;
 			const ClassId klass = Classes::Find(core::Name(element->Attribute("class")));
 			if (!klass.IsValid()) {
 				error = "no class named '" + std::string(element->Attribute("class")) + "'";
@@ -3171,7 +3257,8 @@ namespace engine::game {
 		std::string_view document,
 		core::Name rename,
 		std::string &error,
-		std::vector<InstanceDocumentIdentity> *identities
+		std::vector<InstanceDocumentIdentity> *identities,
+		const WorldDocumentRestore *restore
 	) {
 		if (identities != nullptr) identities->clear();
 		// A standalone world can hold hundreds of thousands of imported instances.
@@ -3210,9 +3297,39 @@ namespace engine::game {
 		std::string worldError;
 		std::vector<InstanceDocumentIdentity> restoredIdentities;
 		universe.Enter(id, [&](Store &store) {
+			if (restore == nullptr) {
+				ReadWorldBodyWithIdentities(
+					parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr
+				);
+				return;
+			}
+
+			// Before any instance is created, so nothing minted below reuses a
+			// handle the replaced store gave out. Every kept handle is reserved
+			// first, so an instance read early cannot be handed the index of one
+			// read later.
+			store.Succeed(restore->Previous);
+			std::unordered_map<uint32_t, Entity> handles;
+			std::vector<Entity> reserved;
+			handles.reserve(restore->Keep.size());
+			reserved.reserve(restore->Keep.size());
+			for (const InstanceDocumentIdentity &kept : restore->Keep) {
+				if (kept.LocalId == 0 || !store.Reserve(kept.Instance)) continue;
+				handles.emplace(kept.LocalId, kept.Instance);
+				reserved.push_back(kept.Instance);
+			}
 			ReadWorldBodyWithIdentities(
-				parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr
+				parsed,
+				root,
+				store,
+				worldError,
+				identities != nullptr ? &restoredIdentities : nullptr,
+				&handles
 			);
+			// A reservation no instance took, such as one whose class could not
+			// hold it, is an empty entity nothing names. It goes.
+			for (const Entity entity : reserved)
+				if (store.Alive(entity) && !store.ClassOf(entity).IsValid()) store.Destroy(entity);
 		});
 
 		if (!worldError.empty()) {

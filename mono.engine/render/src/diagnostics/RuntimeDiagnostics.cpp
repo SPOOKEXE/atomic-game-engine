@@ -100,11 +100,7 @@ namespace engine::render {
 				const auto hit = RayBoxDistance(ray, bounds, maximum);
 				if (!hit) continue;
 				const float contact = hit->Enter >= MINIMUM_DISTANCE ? hit->Enter : hit->Leave;
-				if (instance.SurfaceIsPortal) {
-					// A portal samples a surface slot but opens into another view. It
-					// does not reverse this ray, so make its aperture visible as an
-					// orange pass-through interval instead of a reflection.
-				} else if (instance.Surface >= 0) {
+				if (instance.Surface >= 0) {
 					if (result.Reflection == nullptr || contact < result.ReflectionDistance) {
 						result.Reflection = &instance;
 						result.ReflectionDistance = contact;

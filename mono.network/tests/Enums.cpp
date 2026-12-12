@@ -20,7 +20,7 @@ using network::Access;
 using network::Purpose;
 using network::Reach;
 
-TEST_CASE("every ordinal is the one that reached a wire", "[network][enums]") {
+TEST_CASE("every wire value, order and name is fixed", "[network][enums]") {
 	// Written out rather than derived. A test that computed these from the
 	// enum would agree with any reordering, which is the one thing it is here
 	// to refuse.
@@ -35,9 +35,11 @@ TEST_CASE("every ordinal is the one that reached a wire", "[network][enums]") {
 	CHECK(static_cast<uint8_t>(Purpose::Game) == 0);
 	CHECK(static_cast<uint8_t>(Purpose::Studio) == 1);
 	CHECK(static_cast<uint8_t>(Purpose::Content) == 2);
-}
 
-TEST_CASE("the reach order is how much has to keep working", "[network][enums]") {
+	// The discovery port is wire state too: two builds that disagree on it
+	// never hear each other.
+	CHECK(network::DISCOVERY_PORT == 47600);
+
 	// `Directory::Admit` prefers the smaller value when one session arrives
 	// twice, so this ordering is behaviour rather than documentation: a LAN
 	// address survives a router forgetting a mapping and a punched one does
@@ -45,9 +47,7 @@ TEST_CASE("the reach order is how much has to keep working", "[network][enums]")
 	CHECK(Reach::Loopback < Reach::Lan);
 	CHECK(Reach::Lan < Reach::Peer);
 	CHECK(Reach::Peer < Reach::Remote);
-}
 
-TEST_CASE("every value names itself and no two share a name", "[network][enums]") {
 	const std::string_view reaches[] = {
 		network::Describe(Reach::Loopback),
 		network::Describe(Reach::Lan),
@@ -73,8 +73,4 @@ TEST_CASE("every value names itself and no two share a name", "[network][enums]"
 	// anything cast one without checking. It names itself as unknown rather
 	// than reading past the end of a table.
 	CHECK(std::string_view(network::Describe(static_cast<Reach>(200))) == "?");
-}
-
-TEST_CASE("the two well-known ports are distinct and stated", "[network][enums]") {
-	CHECK(network::DISCOVERY_PORT == 47600);
 }

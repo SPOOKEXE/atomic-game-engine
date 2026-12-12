@@ -184,12 +184,6 @@ TEST_CASE(
 	row.BodyKeyHigh = 123;
 	row.BodyKeyLow = 456;
 	row.BodyGeneration = 7;
-	row.SeamNormal = {1, 0, 0};
-	row.SeamOffset = 0.2f;
-	row.SeamFirst = {0, 2, 0};
-	row.SeamSecond = {0, 0, 3};
-	row.SeamCentre = {0.2f, 0, 0.5f};
-	row.SeamMask = 2;
 	render::View view;
 	view.WorldName = core::Name("eye");
 	view.Instances = std::span<const scene::DrawInstance>(&row, 1);
@@ -208,12 +202,6 @@ TEST_CASE(
 	CHECK(object.Frame.Position == row.Frame.Position);
 	CHECK(object.HalfExtent == row.HalfExtent);
 	CHECK(object.Tint == row.Tint);
-	CHECK(object.SeamNormal == row.SeamNormal);
-	CHECK(object.SeamOffset == row.SeamOffset);
-	CHECK(object.SeamFirst == row.SeamFirst);
-	CHECK(object.SeamSecond == row.SeamSecond);
-	CHECK(object.SeamCentre == row.SeamCentre);
-	CHECK(object.SeamMask == row.SeamMask);
 	CHECK(object.DrawIndex == 0);
 	CHECK_FALSE(object.HiddenForEye);
 

@@ -1,8 +1,12 @@
 #include <engine/core/Metrics.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Characters.hpp>
@@ -15,7 +19,9 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
@@ -71,6 +77,11 @@ namespace server {
 		// Earth's.
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		// Not presenting: cloth is simulated for server queries and never
+		// written into replicated rows.
+		engine::deform::RegisterClothSystem(scheduler, false);
+		engine::deform::RegisterSoftBodySystem(scheduler, false);
+		engine::deform::RegisterStrandSystem(scheduler, false);
 
 		// **This process is the authority, so this process reclaims.** A body
 		// handed to a player who then leaves is owned by a dead entity, and
@@ -78,6 +89,7 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::scene::RegisterTerrainSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
@@ -91,13 +103,15 @@ namespace server {
 		// went to. `script::RegisterTeleportAdmission` carries the argument.
 		engine::script::RegisterTeleportAdmission(scheduler);
 
-		// **A server grounds, steps and poses its own characters.** Until this
-		// the three lived in `mono.client` alone, so a character on a dedicated
-		// server walked and could never jump - `Humanoid::Grounded` had no
-		// writer. The input half stays out: a server has no keyboard, and what
-		// moves a client-owned character here is its submitted `Motion`.
+		// **A server links and poses its own characters.** Their movement is the
+		// bound controller's step, installed with the world's runtime by
+		// `game::StartWorldScripts`. The input half stays out: a server has no
+		// keyboard, and what moves a player's character here is its submitted
+		// move input.
 		engine::physics::RegisterCharacterSystems(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		// Root motion moves bodies here, so clients receive it as movement.
+		engine::game::RegisterRootMotionSystem(scheduler);
 
 		// **The respawn loop, and it is here rather than in `physics` because
 		// half of it is `gui`'s.** A spawn is two things: a new body, which is
@@ -129,6 +143,16 @@ namespace server {
 				}
 			},
 			SystemOrder{{}, {"character.link"}}
+		);
+
+		// Default overhead nameplates follow each player's display name. Every
+		// tick, so a rename from a script shows without a respawn; a settled
+		// world only compares one label per player.
+		scheduler.Add(
+			"player.nameplates",
+			Phase::PreSimulation,
+			[](Store &store) { (void)engine::script::SyncNameplates(store); },
+			SystemOrder{{}, {"player.respawn"}}
 		);
 
 		// **The authority derives the derived half of an `Attachment` too**, and
@@ -168,7 +192,22 @@ namespace server {
 		});
 	}
 
+	// What each component is for, shown on hover in Studio. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr engine::ecs::ComponentDoc SERVER_COMPONENT_DOCS[] = {
+		{"server.Chatter",
+		 "Makes a world talk on the bus under a topic when the server runs with --chatter, to check "
+		 "cross-process traffic.",
+		 true},
+		{"server.Heard",
+		 "Per-world count of chatter messages received and who sent the last one, so a test can ask what "
+		 "reached a world.",
+		 true},
+	};
+
 	void RegisterServerComponents() {
+		engine::ecs::Components::Document(SERVER_COMPONENT_DOCS);
+
 		engine::weather::RegisterWeatherRuntimeComponents();
 		// The optional bus diagnostic opens a Postbox. Register its resources
 		// here with the rest of the program's stable component names so a test or

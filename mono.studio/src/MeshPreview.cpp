@@ -36,6 +36,8 @@
 // clones the same way - walk first, refuse with a sentence, never clone and
 // regret it.
 
+#include "EditorState.hpp"
+
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/LocalStore.hpp>
@@ -44,6 +46,8 @@
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>

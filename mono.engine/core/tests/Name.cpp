@@ -24,37 +24,62 @@ namespace {
 	}
 }
 
-TEST_CASE("the same text interns to the same id", "[name]") {
-	const std::string text = Unique("same");
+TEST_CASE("text interns to one id that maps back to its text and hashes as a key", "[name]") {
+	{
+		const std::string text = Unique("same");
 
-	const Name first(text);
-	const Name second(text);
+		const Name first(text);
+		const Name second(text);
 
-	REQUIRE(first.IsValid());
-	REQUIRE(first == second);
-	REQUIRE(first.Id() == second.Id());
+		REQUIRE(first.IsValid());
+		REQUIRE(first == second);
+		REQUIRE(first.Id() == second.Id());
+	}
+
+	{ REQUIRE(Name(Unique("a")) != Name(Unique("b"))); }
+
+	{
+		const std::string text = Unique("round-trip");
+		REQUIRE(Name(text).Text() == text);
+	}
+
+	{
+		const std::string text = Unique("from-id");
+		const Name original(text);
+
+		const Name recovered = Name::FromId(original.Id());
+		REQUIRE(recovered == original);
+		REQUIRE(recovered.Text() == text);
+	}
+
+	{
+		std::unordered_set<Name> names;
+		const std::string text = Unique("hashable");
+
+		names.insert(Name(text));
+		names.insert(Name(text));
+
+		REQUIRE(names.size() == 1);
+		REQUIRE(names.count(Name(text)) == 1);
+	}
 }
 
-TEST_CASE("different text interns to different ids", "[name]") {
-	REQUIRE(Name(Unique("a")) != Name(Unique("b")));
-}
+TEST_CASE("a default, empty or unknown name is invalid rather than a crash", "[name]") {
+	{
+		const Name empty;
 
-TEST_CASE("the text comes back", "[name]") {
-	const std::string text = Unique("round-trip");
-	REQUIRE(Name(text).Text() == text);
-}
+		REQUIRE_FALSE(empty.IsValid());
+		REQUIRE_FALSE(static_cast<bool>(empty));
+		REQUIRE(empty.Id() == Name::INVALID);
+		REQUIRE(empty.Text().empty());
+	}
 
-TEST_CASE("a default Name is invalid and has no text", "[name]") {
-	const Name empty;
+	{ REQUIRE_FALSE(Name("").IsValid()); }
 
-	REQUIRE_FALSE(empty.IsValid());
-	REQUIRE_FALSE(static_cast<bool>(empty));
-	REQUIRE(empty.Id() == Name::INVALID);
-	REQUIRE(empty.Text().empty());
-}
-
-TEST_CASE("empty text is not a name", "[name]") {
-	REQUIRE_FALSE(Name("").IsValid());
+	{
+		REQUIRE_FALSE(Name::FromId(900'000).IsValid());
+		REQUIRE_FALSE(Name::FromId(Name::INVALID).IsValid());
+	}
 }
 
 TEST_CASE("a view into a temporary is safe to intern", "[name]") {
@@ -86,20 +111,6 @@ TEST_CASE("text stays valid after many more names are interned", "[name]") {
 	REQUIRE(early.Text() == text);
 }
 
-TEST_CASE("FromId returns the same name", "[name]") {
-	const std::string text = Unique("from-id");
-	const Name original(text);
-
-	const Name recovered = Name::FromId(original.Id());
-	REQUIRE(recovered == original);
-	REQUIRE(recovered.Text() == text);
-}
-
-TEST_CASE("FromId on an unknown id is invalid rather than a crash", "[name]") {
-	REQUIRE_FALSE(Name::FromId(900'000).IsValid());
-	REQUIRE_FALSE(Name::FromId(Name::INVALID).IsValid());
-}
-
 TEST_CASE("Exists does not intern", "[name]") {
 	const std::string text = Unique("exists");
 
@@ -112,36 +123,38 @@ TEST_CASE("Exists does not intern", "[name]") {
 	REQUIRE(Name::Exists(text));
 }
 
-TEST_CASE("Reserve pins a name to a chosen id", "[name]") {
-	const std::string text = Unique("reserved");
+TEST_CASE("Reserve pins a name to an id, repeats harmlessly and refuses a contradiction", "[name]") {
+	{
+		const std::string text = Unique("reserved");
 
-	const Name pinned = Name::Reserve(text, 500'000);
-	REQUIRE(pinned.IsValid());
-	REQUIRE(pinned.Id() == 500'000);
-	REQUIRE(pinned.Text() == text);
+		const Name pinned = Name::Reserve(text, 500'000);
+		REQUIRE(pinned.IsValid());
+		REQUIRE(pinned.Id() == 500'000);
+		REQUIRE(pinned.Text() == text);
 
-	// Interning the same text afterwards has to find the pin, not allocate a
-	// second id for the same name.
-	REQUIRE(Name(text) == pinned);
-}
+		// Interning the same text afterwards has to find the pin, not allocate a
+		// second id for the same name.
+		REQUIRE(Name(text) == pinned);
+	}
 
-TEST_CASE("Reserve is idempotent for the same pairing", "[name]") {
-	const std::string text = Unique("re-reserved");
+	{
+		const std::string text = Unique("re-reserved");
 
-	REQUIRE(Name::Reserve(text, 500'100).Id() == 500'100);
-	REQUIRE(Name::Reserve(text, 500'100).Id() == 500'100);
-}
+		REQUIRE(Name::Reserve(text, 500'100).Id() == 500'100);
+		REQUIRE(Name::Reserve(text, 500'100).Id() == 500'100);
+	}
 
-TEST_CASE("Reserve refuses a contradiction", "[name]") {
-	const std::string first = Unique("clash-a");
-	const std::string second = Unique("clash-b");
+	{
+		const std::string first = Unique("clash-a");
+		const std::string second = Unique("clash-b");
 
-	REQUIRE(Name::Reserve(first, 500'200).IsValid());
+		REQUIRE(Name::Reserve(first, 500'200).IsValid());
 
-	// Two names on one id would compare equal, and one name on two ids would
-	// make the mapping ambiguous. Both are startup errors worth failing on.
-	REQUIRE_FALSE(Name::Reserve(second, 500'200).IsValid());
-	REQUIRE_FALSE(Name::Reserve(first, 500'201).IsValid());
+		// Two names on one id would compare equal, and one name on two ids would
+		// make the mapping ambiguous. Both are startup errors worth failing on.
+		REQUIRE_FALSE(Name::Reserve(second, 500'200).IsValid());
+		REQUIRE_FALSE(Name::Reserve(first, 500'201).IsValid());
+	}
 }
 
 TEST_CASE("an auto-assigned id never lands on a reserved one", "[name]") {
@@ -159,17 +172,6 @@ TEST_CASE("an auto-assigned id never lands on a reserved one", "[name]") {
 		// the pin that something else might want to reserve later.
 		REQUIRE(fresh.Id() < pinned.Id());
 	}
-}
-
-TEST_CASE("ids are usable as map keys", "[name]") {
-	std::unordered_set<Name> names;
-	const std::string text = Unique("hashable");
-
-	names.insert(Name(text));
-	names.insert(Name(text));
-
-	REQUIRE(names.size() == 1);
-	REQUIRE(names.count(Name(text)) == 1);
 }
 
 TEST_CASE("interning the same text from many threads yields one id", "[name]") {

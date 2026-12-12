@@ -996,7 +996,7 @@ generic procedural mesh graph.
 
 ### Animation
 
-The [character plan](character-system.md) owns `PoseBuffer`, procedural pose
+The [character animation plan](characters/animation.md) owns `PoseBuffer`, procedural pose
 nodes, marker semantics, and baking. A procedural animation request uses a
 time-range scope and publishes canonical bytes into the existing
 `AnimationBuffer` path.

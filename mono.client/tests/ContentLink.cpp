@@ -17,7 +17,9 @@ TEST_DEPENDS("engine.game.content")
 TEST_DEPENDS("engine.delivery.relay")
 
 using client::AcceptOfferedContent;
+using client::ChooseContentTrust;
 using client::ContentLink;
+using client::ContentTrust;
 using client::MAXIMUM_RELAYED_ROUTE_BYTES;
 using client::MergeContentSources;
 using client::OfferedContent;
@@ -225,7 +227,7 @@ TEST_CASE("a kind this build has no row for costs nothing else", "[client][conte
 	CHECK(accepted.UnknownKinds == 2);
 }
 
-TEST_CASE("this client's own sources come first and the link comes last", "[client][content]") {
+TEST_CASE("this client's own sources come first and a read-only link comes last", "[client][content]") {
 	const std::vector<std::string> configured{"dir:/home/me/store", "127.0.0.1:9080"};
 	const std::vector<Source> offered{
 		Source{.Name = "edge", .Kind = SourceKind::Http, .Location = "10.0.0.4:9080", .Enabled = true},
@@ -245,33 +247,51 @@ TEST_CASE("this client's own sources come first and the link comes last", "[clie
 	CHECK(merged[3].Kind == SourceKind::Relay);
 	CHECK(merged[3].Name == "server");
 	CHECK(merged[3].Location == "10.0.0.1:9000");
-}
 
-TEST_CASE("a server's list is appended and never replaces what was configured", "[client][content]") {
-	const std::vector<std::string> configured{"dir:/home/me/store"};
-	const std::vector<Source> offered{
-		Source{.Name = "edge", .Kind = SourceKind::Http, .Location = "10.0.0.4:9080", .Enabled = true},
-	};
-
-	const std::vector<Source> merged = MergeContentSources(configured, offered, {});
-	REQUIRE(merged.size() == 2);
-	CHECK(merged[0].Location == "/home/me/store");
-	CHECK(merged[1].Name == "edge");
-
-	// With no link there is no relay entry at all, which is what a
+	// A server's list is appended and never replaces what was configured, and
+	// with no link there is no relay entry at all, which is what a
 	// single-player run gets.
-	for (const Source &source : merged) {
+	const std::vector<Source> alone = MergeContentSources({"dir:/home/me/store"}, offered, {});
+	REQUIRE(alone.size() == 2);
+	CHECK(alone[0].Location == "/home/me/store");
+	CHECK(alone[1].Name == "edge");
+	for (const Source &source : alone) {
 		CHECK(source.Kind != SourceKind::Relay);
 	}
+
+	// A relay is never written to. The routes a relay carries are the three an origin *serves*, and
+	// `net/http` is `GET` and `HEAD` only - so there is no upload to relay, and a client that tried would be
+	// asking a game server to publish on its behalf.
+	const std::vector<Source> relayOnly = MergeContentSources({}, {}, "server");
+	REQUIRE(relayOnly.size() == 1);
+	CHECK(relayOnly.front().Readable());
+	CHECK_FALSE(relayOnly.front().Writable());
 }
 
-TEST_CASE("a relay is never written to", "[client][content]") {
-	const std::vector<Source> merged = MergeContentSources({}, {}, "server");
-	REQUIRE(merged.size() == 1);
+TEST_CASE(
+	"a pinned publisher key wins, else the server's replaces the development default", "[client][content]"
+) {
+	const std::vector<std::string> configured{"dir:/home/me/store"};
+	const ContentTrust trust = ChooseContentTrust(configured, "aa", false, "bb");
+	CHECK(trust.PublisherKey == "aa");
+	CHECK(trust.Configured == configured);
 
-	// The routes a relay carries are the three an origin *serves*, and `net/http`
-	// is `GET` and `HEAD` only - so there is no upload to relay, and a client
-	// that tried would be asking a game server to publish on its behalf.
-	CHECK(merged.front().Readable());
-	CHECK_FALSE(merged.front().Writable());
+	// A client that pinned no key takes the server's.
+	const ContentTrust unpinned = ChooseContentTrust({"127.0.0.1:9080"}, {}, false, "bb");
+	CHECK(unpinned.PublisherKey == "bb");
+	CHECK(unpinned.Configured.size() == 1);
+
+	// The development defaults give way to a server-named publisher. The local store and its well-known key
+	// fill in for a client that named nothing. Kept, they verified a relayed manifest against the development
+	// key and refused every server's content.
+	const std::vector<std::string> development{"dir:/home/me/Documents/atomic-game-engine/cdn/processed"};
+
+	const ContentTrust served = ChooseContentTrust(development, "dev", true, "bb");
+	CHECK(served.PublisherKey == "bb");
+	CHECK(served.Configured.empty());
+
+	// A server that names no publisher leaves the local store as it was.
+	const ContentTrust alone = ChooseContentTrust(development, "dev", true, {});
+	CHECK(alone.PublisherKey == "dev");
+	CHECK(alone.Configured == development);
 }

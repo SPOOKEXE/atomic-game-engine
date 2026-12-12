@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -55,6 +56,10 @@ namespace engine::imagegraph {
 		static constexpr double MaximumBlurRadius = 64;
 		// Largest mesh attribute dilation in pixels.
 		static constexpr uint32_t MaximumPadding = 16;
+		// Largest number of capsules in one mesh capsules node.
+		static constexpr size_t MaximumCapsules = 8192;
+		// Largest number of kind rows in one mesh capsules node.
+		static constexpr size_t MaximumCapsuleKinds = 256;
 		// Deepest nested JSON value accepted by the document reader.
 		static constexpr size_t MaximumJsonDepth = 16;
 	};
@@ -237,6 +242,10 @@ namespace engine::imagegraph {
 		double Bandwidth = 1;
 		// Gabor only: sinusoids per cell.
 		uint32_t Impulses = 4;
+		// Tile across the image's edges: each octave's lattice repeats once
+		// across the extent, its cell count Scale times that octave's
+		// frequency rounded to a whole number (at least 1).
+		bool Seamless = false;
 	};
 	// Value a voronoi node writes.
 	enum class VoronoiFeature : uint8_t {
@@ -265,6 +274,9 @@ namespace engine::imagegraph {
 		VoronoiFeature Feature = VoronoiFeature::F1;
 		// Selects an independent point set.
 		uint32_t Seed = 0;
+		// Tile across the image's edges: the points repeat once across the
+		// extent, Scale rounded to a whole number of cells (at least 1).
+		bool Seamless = false;
 	};
 	// Gradient shape.
 	enum class GradientType : uint8_t {
@@ -407,6 +419,8 @@ namespace engine::imagegraph {
 	struct Blur {
 		// Kernel radius in pixels; sigma is Radius / 3. Zero copies.
 		double Radius = 2;
+		// Wrap round the edges instead, so a tiling image still tiles.
+		bool Seamless = false;
 	};
 	// Converts a height channel to a tangent-space normal encoded as 0.5 + 0.5n.
 	struct NormalMap {
@@ -416,6 +430,9 @@ namespace engine::imagegraph {
 		Channel Height = Channel::Red;
 		// Negate green for DirectX-style maps.
 		bool FlipY = false;
+		// Read heights across the edges from the far side, so a tiling height
+		// map gives a tiling normal map.
+		bool Seamless = false;
 	};
 	// Offsets each pixel by the second input's red and green channels.
 	struct Warp {
@@ -423,6 +440,10 @@ namespace engine::imagegraph {
 		double Strength = 8;
 		// Filter used to sample the displaced position.
 		Sampling Filter = Sampling::Bilinear;
+		// A displaced position past an edge reads from the far side instead of
+		// the nearest edge pixel, so a tiling image warped by a tiling field
+		// still tiles.
+		bool Seamless = false;
 	};
 	// Rasterizes one float4 attribute channel of a host-supplied mesh into a UV tile.
 	// Uncovered pixels are transparent; Padding dilates covered edges outwards.
@@ -447,6 +468,32 @@ namespace engine::imagegraph {
 		double Maximum = 1;
 		// Dilation in pixels.
 		uint32_t Padding = 2;
+	};
+	// Rasterizes capsules (a segment and a radius) placed on a host mesh's surface into one
+	// UDIM tile, as `core::raster::Capsules` does, so the bytes match the `RasterKernels`
+	// script kernel. Plain mode starts from the neutral fill (128, 0, 128, 0) and writes
+	// height, pigment and tint from the kind table into red, green and blue, with the
+	// interpolated value channel in alpha. Channel mode starts from zero and raises the
+	// channel each capsule's kind names (0 to 3) to its reach. Pixels are bytes / 255.
+	struct MeshCapsules {
+		// Output pixel width.
+		uint32_t Width = 1024;
+		// Output pixel height.
+		uint32_t Height = 1024;
+		// Host mesh reference, such as `editable-mesh://42`.
+		std::string Mesh = "editable-mesh://1";
+		// UDIM tile column; triangles whose first corner's u lies in [Tile, Tile + 1).
+		int32_t Tile = 0;
+		// Attribute channel whose x interpolates into alpha in plain mode, or -1 for zero.
+		int32_t ValueAttribute = -1;
+		// Per capsule: a x, y, z, b x, y, z, radius, strength, kind. Read as f32.
+		std::vector<std::array<double, 9>> Capsules;
+		// Per kind id from 0: height, pigment, tint. Plain mode only.
+		std::vector<std::array<double, 3>> Kinds;
+		// Edge of the hash cubes capsules are found through, in mesh units.
+		double Cell = 2;
+		// Channel mode instead of plain mode.
+		bool Channels = false;
 	};
 	// Addressing for coordinates outside [0, 1] in image.lookup.
 	enum class LookupWrap : uint8_t {
@@ -495,7 +542,8 @@ namespace engine::imagegraph {
 		NormalMap,
 		Warp,
 		MeshAttribute,
-		Lookup>;
+		Lookup,
+		MeshCapsules>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {
@@ -621,24 +669,27 @@ namespace engine::imagegraph {
 
 	// Receives the interpretation needed to normalize colour versus numeric textures.
 	using TypedSourceResolver = std::function<bool(const Source &, Image &, std::string &)>;
-	// Triangles and one attribute channel copied from a host mesh for rasterization.
+	// Triangles, positions and one attribute channel copied from a host mesh for rasterization.
 	struct MeshAttributeData {
 		// Per-vertex texture coordinates.
 		std::vector<std::array<float, 2>> UVs;
-		// Per-vertex float4 values of the selected attribute channel.
+		// Per-vertex float4 values of the selected attribute channel; empty when it has none.
 		std::vector<std::array<float, 4>> Values;
-		// Triangle list; every index is below UVs.size() and Values.size().
+		// Per-vertex object-space positions.
+		std::vector<std::array<float, 3>> Positions;
+		// Triangle list; nodes refuse an index past the streams they read.
 		std::vector<uint32_t> Indices;
 	};
-	// Copies a mesh attribute node's triangle data. A missing mesh or channel returns
-	// false with a host diagnostic.
+	// Copies the mesh and attribute channel a request names. A missing mesh returns false
+	// with a host diagnostic; an empty channel leaves Values empty for the node to judge.
+	// Mesh capsules nodes ask through MeshRequest.
 	using MeshResolver = std::function<bool(const MeshAttribute &, MeshAttributeData &, std::string &)>;
 	// Host callbacks for evaluation. A graph without mesh attribute nodes needs no Meshes.
 	struct Resolvers {
 		// Decodes image sources.
 		TypedSourceResolver Sources;
 		// Copies mesh attributes.
-		MeshResolver Meshes;
+		MeshResolver Meshes{};
 	};
 	// Rasterizes one attribute into straight RGBA float pixels in [0, 1], alpha one where
 	// covered, Width * Height * 4 values. GPU hosts upload this as a data source.
@@ -646,6 +697,19 @@ namespace engine::imagegraph {
 	bool RasteriseMeshAttribute(
 		const MeshAttribute &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
 	);
+	// The resolver request for a capsules node: its mesh and value channel (0 when none).
+	MeshAttribute MeshRequest(const MeshCapsules &);
+	// Rasterizes capsules into RGBA float pixels, bytes / 255, Width * Height * 4 values.
+	// Refusal preserves out.
+	bool RasteriseMeshCapsules(
+		const MeshCapsules &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
+	);
+	// Host mesh reference of a node that reads one (mesh attribute or mesh capsules), else null.
+	const std::string *MeshReference(const Operation &);
+	// The resolver request a mesh-reading node makes; only valid when MeshReference is not null.
+	MeshAttribute MeshRequestFor(const Operation &);
+	// Rasterizes either mesh-reading node from its resolved data. Refusal preserves out.
+	bool RasteriseMesh(const Operation &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
 	// How a host can edit or bind one authored property.
 	enum class PropertyKind : uint8_t {
 		// Integer pixel extent.
@@ -671,7 +735,9 @@ namespace engine::imagegraph {
 		// Channel set, as text such as `rgb`.
 		ChannelSet,
 		// Four channel picks, as text `0.r 0.g 0.b 0.a`.
-		Picks
+		Picks,
+		// Rows of numbers, as text `1 2 3; 4 5 6`.
+		Rows
 	};
 	// One authored property of a node kind.
 	struct PropertySpec {
@@ -727,6 +793,65 @@ namespace engine::imagegraph {
 	bool EvaluateWith(
 		const Document &, const Plan &, std::string_view output, const Resolvers &, Image &out, Diagnostic &
 	);
+	// One node of a stepped evaluation, in run order.
+	struct StepNode {
+		// Document node id.
+		std::string Id;
+		// Stable kind spelling, such as `image.blur`.
+		std::string Kind;
+		// True once the node's image exists.
+		bool Done = false;
+		// Wall time the node's kernel took; zero for sources, decoded at Begin.
+		double Milliseconds = 0;
+		// Planned image size.
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+	};
+	// Evaluates one dependency cone a node at a time and keeps every node's image, so a
+	// host can show progress, pause between nodes and read any finished node. Uses the
+	// same kernels as EvaluateWith, so a finished run gives the same bytes. Keeping every
+	// image costs more memory than EvaluateWith; Begin refuses a cone whose images
+	// together exceed Limits::MaximumRetainedBytes. Sources are decoded by Begin; mesh
+	// nodes read their mesh when they run, so the mesh resolver must stay valid for the
+	// whole run.
+	class Stepper {
+	  public:
+		// Targets a named output, or a node id when node is true (its image is RGBA8 sRGB).
+		// Resolves inputs and parameters, compiles, checks budgets and decodes sources.
+		// Refusal leaves the stepper empty.
+		bool Begin(
+			const Document &,
+			std::string_view target,
+			bool node,
+			const Resolvers &,
+			Diagnostic &,
+			std::span<const InputOverride> inputs = {}
+		);
+		// Runs up to count more nodes. A kernel refusal stops the run and names the node.
+		bool Step(size_t count, Diagnostic &);
+		// Runs every remaining node.
+		bool Finish(Diagnostic &diagnostic) {
+			return Step(Total(), diagnostic);
+		}
+		// True once the target's image exists.
+		bool Finished() const noexcept;
+		// Nodes done, sources included.
+		size_t Done() const noexcept;
+		// Nodes in the cone.
+		size_t Total() const noexcept;
+		// The cone in run order with each node's state.
+		std::span<const StepNode> Nodes() const noexcept;
+		// A finished node's image as straight-alpha RGBA8, declared sRGB.
+		bool NodeImage(std::string_view id, Image &out, Diagnostic &) const;
+		// The target's image, in the selected output's format and space once finished.
+		bool Result(Image &out, Diagnostic &) const;
+
+	  private:
+		struct State;
+		std::shared_ptr<State> Run;
+	};
+	// Evaluates one node's dependency cone and returns that node's image as RGBA8.
+	bool EvaluateNode(const Document &, std::string_view node, const Resolvers &, Image &out, Diagnostic &);
 	// Evaluates one selected output while passing source interpretation to its resolver.
 	// Refusal preserves out.
 	bool EvaluateTyped(

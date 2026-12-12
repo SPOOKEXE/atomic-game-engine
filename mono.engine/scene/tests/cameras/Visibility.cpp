@@ -78,14 +78,22 @@ namespace visibility_test {
 TEST_CASE("a visible part in Workspace is tagged and nothing else is", "[scene][visibility]") {
 	visibility_test::Ready();
 
+	// An unfurnished world draws nothing: an empty screen somebody
+	// investigates, not a scene that draws its own storage.
+	Store bare("visibility_test.bare");
+	const Entity orphan = MakePart(bare, PartDesc{});
+	REQUIRE(orphan != NULL_ENTITY);
+	REQUIRE(WorkspaceOf(bare) == NULL_ENTITY);
+	CHECK(SyncRendered(bare) == 0);
+	CHECK_FALSE(bare.Has<Rendered>(orphan));
+
 	Store store("visibility_test.basic");
 	const Entity workspace = InstallServices(store);
 	REQUIRE(workspace != NULL_ENTITY);
-
 	const Entity drawn = visibility_test::PartIn(store, workspace);
 
-	// Storage rather than scene: a complete part by every component test, and
-	// not a descendant of `Workspace`. Before `Rendered` existed this drew.
+	// A complete part by every component test, but not a descendant of
+	// `Workspace`, so it does not draw.
 	const Entity stored = MakePart(store, PartDesc{});
 	REQUIRE(stored != NULL_ENTITY);
 
@@ -167,27 +175,54 @@ TEST_CASE("a steady visibility sync does no entity-sized walk", "[scene][visibil
 	CHECK_FALSE(sweep);
 }
 
-TEST_CASE("hiding a part re-syncs, with no tree change at all", "[scene][visibility]") {
-	// **The case that says a `Hierarchy`-only signature is not enough.** A
-	// script or a wire delta writes `Visual::Visible` and touches no link, so a
-	// fold over the tree alone would match, skip, and leave a hidden part
-	// drawing.
+TEST_CASE("every change to a part's answer re-syncs, tree link or not", "[scene][visibility]") {
 	visibility_test::Ready();
 
-	Store store("visibility_test.visible");
+	Store store("visibility_test.changes");
 	const Entity workspace = InstallServices(store);
 	const Entity part = visibility_test::PartIn(store, workspace);
+	const Entity model = visibility_test::PartIn(store, workspace);
+	const Entity child = visibility_test::PartIn(store, model);
+	REQUIRE(SyncRendered(store) == 3);
 
-	REQUIRE(SyncRendered(store) == 1);
-	REQUIRE(store.Has<Rendered>(part));
-
+	// Hiding writes `Visual::Visible` and touches no link, so a signature over
+	// the tree alone would match, skip, and leave a hidden part drawing.
 	visibility_test::SetVisible(store, part, false);
-	CHECK(SyncRendered(store) == 0);
+	CHECK(SyncRendered(store) == 2);
 	CHECK_FALSE(store.Has<Rendered>(part));
-
 	visibility_test::SetVisible(store, part, true);
-	CHECK(SyncRendered(store) == 1);
+	CHECK(SyncRendered(store) == 3);
 	CHECK(store.Has<Rendered>(part));
+
+	// Reparenting alone: nothing about the part changed, only where it sits.
+	REQUIRE(store.SetParent(part, NULL_ENTITY));
+	CHECK(SyncRendered(store) == 2);
+	CHECK_FALSE(store.Has<Rendered>(part));
+	REQUIRE(store.SetParent(part, workspace));
+	CHECK(SyncRendered(store) == 3);
+
+	// Ancestry is not local: a link written on the model moves its child.
+	REQUIRE(store.SetParent(model, NULL_ENTITY));
+	CHECK(SyncRendered(store) == 1);
+	CHECK_FALSE(store.Has<Rendered>(model));
+	CHECK_FALSE(store.Has<Rendered>(child));
+	REQUIRE(store.SetParent(model, workspace));
+	CHECK(SyncRendered(store) == 3);
+
+	// Losing and regaining a `Visual` on an already parented row changes the
+	// answer with no hierarchy write, as `Instance.new("Part")` does.
+	const Visual original = *store.Get<Visual>(part);
+	store.Remove<Visual>(part);
+	CHECK(SyncRendered(store) == 2);
+	CHECK_FALSE(store.Has<Rendered>(part));
+	store.Set(part, original);
+	CHECK(SyncRendered(store) == 3);
+	CHECK(store.Has<Rendered>(part));
+
+	// A destroyed instance leaves the walk and unparents on its way out.
+	store.DestroyInstance(child);
+	CHECK(SyncRendered(store) == 2);
+	CHECK(store.Has<Rendered>(model));
 }
 
 TEST_CASE("a Visual-only write reconciles flags without a tree walk", "[scene][visibility][profile]") {
@@ -223,50 +258,6 @@ TEST_CASE("a Visual-only write reconciles flags without a tree walk", "[scene][v
 	CHECK(store.Has<Rendered>(hidden));
 	CHECK(store.Get<Rendered>(hidden)->Mark == 0);
 	CHECK_FALSE(store.Has<Rendered>(stored));
-}
-
-TEST_CASE("reparenting alone re-syncs", "[scene][visibility]") {
-	visibility_test::Ready();
-
-	Store store("visibility_test.reparent");
-	const Entity workspace = InstallServices(store);
-	const Entity part = visibility_test::PartIn(store, workspace);
-
-	REQUIRE(SyncRendered(store) == 1);
-	REQUIRE(store.Has<Rendered>(part));
-
-	// Out of the scene and into storage. Nothing about the part changed; only
-	// where it sits, which is the whole rule this file exists to enforce.
-	REQUIRE(store.SetParent(part, NULL_ENTITY));
-	CHECK(SyncRendered(store) == 0);
-	CHECK_FALSE(store.Has<Rendered>(part));
-
-	REQUIRE(store.SetParent(part, workspace));
-	CHECK(SyncRendered(store) == 1);
-	CHECK(store.Has<Rendered>(part));
-}
-
-TEST_CASE("reparenting an ancestor moves the whole subtree", "[scene][visibility]") {
-	// Ancestry is not local, which is why this is a walk rather than a hook.
-	// The signature has to catch a link written on the *model*, not on the part
-	// whose answer changed.
-	visibility_test::Ready();
-
-	Store store("visibility_test.subtree");
-	const Entity workspace = InstallServices(store);
-
-	const Entity model = MakePart(store, PartDesc{});
-	REQUIRE(model != NULL_ENTITY);
-	REQUIRE(store.SetParent(model, workspace));
-
-	const Entity child = visibility_test::PartIn(store, model);
-
-	REQUIRE(SyncRendered(store) == 2);
-
-	REQUIRE(store.SetParent(model, NULL_ENTITY));
-	CHECK(SyncRendered(store) == 0);
-	CHECK_FALSE(store.Has<Rendered>(model));
-	CHECK_FALSE(store.Has<Rendered>(child));
 }
 
 TEST_CASE("parenting a part beside a model walks only the part", "[scene][visibility][profile]") {
@@ -306,51 +297,6 @@ TEST_CASE("parenting a part beside a model walks only the part", "[scene][visibi
 	store.ClearChanges();
 	REQUIRE(store.SetParent(model, workspace));
 	CHECK(SyncRendered(store) == 10);
-}
-
-TEST_CASE("gaining a Visual after being parented re-syncs", "[scene][visibility]") {
-	// **The other half of the argument for folding the `Visual` pass.**
-	// `Instance.new("Part")` and a later `Set<Visual>` change the answer with
-	// no hierarchy write at all when the row was already parented, so folding
-	// the entity id in that pass is what makes the row's arrival visible.
-	visibility_test::Ready();
-
-	Store store("visibility_test.gained");
-	const Entity workspace = InstallServices(store);
-	const Entity part = visibility_test::PartIn(store, workspace);
-
-	REQUIRE(SyncRendered(store) == 1);
-
-	const Visual *made = store.Get<Visual>(part);
-	REQUIRE(made != nullptr);
-	const Visual original = *made;
-
-	store.Remove<Visual>(part);
-	CHECK(SyncRendered(store) == 0);
-	CHECK_FALSE(store.Has<Rendered>(part));
-
-	store.Set(part, original);
-	CHECK(SyncRendered(store) == 1);
-	CHECK(store.Has<Rendered>(part));
-}
-
-TEST_CASE("destroying a part re-syncs", "[scene][visibility]") {
-	visibility_test::Ready();
-
-	Store store("visibility_test.destroy");
-	const Entity workspace = InstallServices(store);
-	const Entity kept = visibility_test::PartIn(store, workspace);
-	const Entity gone = visibility_test::PartIn(store, workspace);
-
-	REQUIRE(SyncRendered(store) == 2);
-
-	// A destroyed instance leaves the `Hierarchy` pass whether or not the links
-	// around it were tidied, so the count alone would catch this - and
-	// `DestroyInstance` unparents on its way out, so the parent's links move
-	// too.
-	store.DestroyInstance(gone);
-	CHECK(SyncRendered(store) == 1);
-	CHECK(store.Has<Rendered>(kept));
 }
 
 TEST_CASE("Workspace class changes invalidate visibility without a link write", "[scene][visibility]") {
@@ -416,26 +362,10 @@ TEST_CASE("equal-count drawable replacements invalidate visibility", "[scene][vi
 	CHECK(store.Has<Rendered>(second));
 }
 
-TEST_CASE("a world with no Workspace draws nothing", "[scene][visibility]") {
-	// The safe direction: an unfurnished world is an empty screen somebody
-	// investigates, not a scene that draws its own storage.
-	visibility_test::Ready();
-
-	Store store("visibility_test.bare");
-	const Entity orphan = MakePart(store, PartDesc{});
-	REQUIRE(orphan != NULL_ENTITY);
-	REQUIRE(WorkspaceOf(store) == NULL_ENTITY);
-
-	CHECK(SyncRendered(store) == 0);
-	CHECK_FALSE(store.Has<Rendered>(orphan));
-}
-
 TEST_CASE("syncing a steady world moves no change version", "[scene][visibility]") {
-	// **The invariant `physics/SyncBroadphase.cpp` states and depends on**: an
-	// unchanged `ChangeVersion` means nothing authored has happened. Writing
-	// the tag through `GetMutable` used to bump it once per rendered entity per
-	// frame, so that gate never held and two dirty-bit scans ran every tick for
-	// nothing. `gui::Compiled` rests on the same counter.
+	// `physics/SyncBroadphase.cpp` and `gui::Compiled` both rely on an
+	// unchanged `ChangeVersion` meaning nothing authored has happened, so the
+	// tag is written without marking.
 	visibility_test::Ready();
 
 	Store store("visibility_test.quiet");
@@ -457,32 +387,14 @@ TEST_CASE("syncing a steady world moves no change version", "[scene][visibility]
 	}
 	CHECK(store.ChangeVersion() == settled);
 	CHECK_FALSE(store.Changed<Transform>(part));
-}
 
-TEST_CASE("a non-marking write is the only one that does not move the counter", "[scene][visibility]") {
-	// `MarkWritten` marks any component sitting in a table that carries a
-	// `DirtyBits` column rather than only an observed one, so `Rendered` on a
-	// part counts as a change purely because `Transform` is watched. That is
-	// the mechanism `Store::GetUnobserved` exists to step around, and this is
-	// the case that pins both halves of it.
-	visibility_test::Ready();
-
-	Store store("visibility_test.unobserved");
-	store.Observe<Transform>();
-
-	const Entity workspace = InstallServices(store);
-	const Entity part = visibility_test::PartIn(store, workspace);
-
-	REQUIRE(SyncRendered(store) == 1);
-	store.ClearChanges();
-
-	const uint64_t settled = store.ChangeVersion();
+	// `MarkWritten` marks any component in a table with a `DirtyBits` column,
+	// so `Rendered` on a part counts as a change because `Transform` is
+	// watched. `GetUnobserved` steps around that; `GetMutable` stays the
+	// default, since a change reported that did not happen costs a rebuild
+	// where a change missed costs correctness.
 	REQUIRE(store.GetUnobserved<Rendered>(part) != nullptr);
 	CHECK(store.ChangeVersion() == settled);
-
-	// The default, and still the right one for anything that might be watched:
-	// a change reported that did not happen costs a rebuild, where a change
-	// missed costs correctness.
 	REQUIRE(store.GetMutable<Rendered>(part) != nullptr);
 	CHECK(store.ChangeVersion() > settled);
 }
@@ -526,95 +438,43 @@ TEST_CASE("the signature never crosses a snapshot alive", "[scene][visibility]")
 
 // --- the frame a row is interpolated from -------------------------------------
 
-// **The flash, asserted.** `client::BuildDrawList` draws
-// `PreviousTransform.NLerp(Transform, alpha)`, so a row whose previous frame is
-// the identity is drawn sliding in from the origin - which is what every block
-// `examples/Slide.luau` spawns did, for the five frames between being parented
-// and the next tick's `capture-previous`.
-//
-// The rule this checks is narrow on purpose: a row that was **not drawn last
-// frame** did not travel from anywhere, so the frame it is interpolated from is
-// where it is. A row that was already drawn keeps its history, because that
-// history *is* the motion - clearing it on every write is the fix that was tried
-// first and it turns every scripted animation into stepped motion at the tick
-// rate.
-TEST_CASE("a row drawn for the first time is not interpolated from the origin", "[scene][visibility]") {
+TEST_CASE(
+	"a row is interpolated from where it is when it first draws, and keeps its history after",
+	"[scene][visibility]"
+) {
 	visibility_test::Ready();
 
 	Store store("visibility_test.arrival");
 	const Entity workspace = InstallServices(store);
 
-	// Made outside the tree and placed, exactly as `Instance.new("Part")` and
-	// then a `Position` write leave it: a real transform and a previous frame
-	// nothing has ever written.
+	// Made outside the tree and placed, as `Instance.new("Part")` and then a
+	// `Position` write leave it: a real transform and a previous frame nothing
+	// has written.
 	const Entity part = MakePart(store, PartDesc{});
 	REQUIRE(part != NULL_ENTITY);
+	store.Set(part, Transform{engine::core::CFrame(engine::core::Vector3{40.0f, 9.0f, -3.0f})});
+	REQUIRE(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position.X == 0.0f);
 
-	Transform placed;
-	placed.Frame = engine::core::CFrame(engine::core::Vector3{40.0f, 9.0f, -3.0f});
-	store.Set(part, placed);
-
-	const engine::scene::PreviousTransform *before = store.Get<engine::scene::PreviousTransform>(part);
-	REQUIRE(before != nullptr);
-	CHECK(before->Frame.Position.X == 0.0f);
-
-	// Parenting it is what puts it on screen, and the sync is what notices.
+	// Parenting puts it on screen and the sync seeds its previous frame.
 	REQUIRE(store.SetParent(part, workspace));
 	CHECK(SyncRendered(store) == 1);
-
-	const engine::scene::PreviousTransform *after = store.Get<engine::scene::PreviousTransform>(part);
-	REQUIRE(after != nullptr);
-	CHECK(after->Frame.Position.X == 40.0f);
-	CHECK(after->Frame.Position.Y == 9.0f);
-	CHECK(after->Frame.Position.Z == -3.0f);
-}
-
-TEST_CASE("a row already on screen keeps the frame it came from", "[scene][visibility]") {
-	visibility_test::Ready();
-
-	Store store("visibility_test.moving");
-	const Entity workspace = InstallServices(store);
-	const Entity part = visibility_test::PartIn(store, workspace);
-
-	CHECK(SyncRendered(store) == 1);
-
-	// Moved the way a script animating something does, once per tick.
-	Transform moved;
-	moved.Frame = engine::core::CFrame(engine::core::Vector3{5.0f, 0.0f, 0.0f});
-	store.Set(part, moved);
-
-	CHECK(SyncRendered(store) == 1);
-
-	// **Still the old frame**, which is what buys smooth motion between ticks.
-	// If this ever reads 5, the seeding above has stopped asking whether the row
-	// is new and every animation in the engine is stepping at the tick rate.
 	const engine::scene::PreviousTransform *previous = store.Get<engine::scene::PreviousTransform>(part);
 	REQUIRE(previous != nullptr);
-	CHECK(previous->Frame.Position.X == 0.0f);
-}
+	CHECK(previous->Frame.Position == engine::core::Vector3{40.0f, 9.0f, -3.0f});
 
-TEST_CASE("a part shown again after being moved while hidden does not slide", "[scene][visibility]") {
-	visibility_test::Ready();
-
-	Store store("visibility_test.hidden");
-	const Entity workspace = InstallServices(store);
-	const Entity part = visibility_test::PartIn(store, workspace);
-
+	// Moved while on screen, as an animating script does once per tick: the
+	// old frame stays, which is what buys smooth motion between ticks. If this
+	// read the new one every animation would step at the tick rate.
+	store.Set(part, Transform{engine::core::CFrame(engine::core::Vector3{5.0f, 0.0f, 0.0f})});
 	CHECK(SyncRendered(store) == 1);
+	CHECK(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position.X == 40.0f);
 
+	// Moved while hidden and shown again: nobody watched it travel, so it does
+	// not slide a hundred studs.
 	visibility_test::SetVisible(store, part, false);
 	CHECK(SyncRendered(store) == 0);
-
-	Transform moved;
-	moved.Frame = engine::core::CFrame(engine::core::Vector3{0.0f, 100.0f, 0.0f});
-	store.Set(part, moved);
-
+	store.Set(part, Transform{engine::core::CFrame(engine::core::Vector3{0.0f, 100.0f, 0.0f})});
 	visibility_test::SetVisible(store, part, true);
 	CHECK(SyncRendered(store) == 1);
-
-	// It did not travel a hundred studs - nobody was watching, and drawing the
-	// journey is inventing motion that never happened.
-	const engine::scene::PreviousTransform *previous = store.Get<engine::scene::PreviousTransform>(part);
-	REQUIRE(previous != nullptr);
-	CHECK(previous->Frame.Position.Y == 100.0f);
+	CHECK(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position.Y == 100.0f);
 }

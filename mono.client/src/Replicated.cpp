@@ -4,19 +4,23 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
-#include <engine/physics/Characters.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Wormholes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
@@ -25,19 +29,28 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/Materials.hpp>
+#include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>
@@ -107,29 +120,109 @@ namespace client {
 				histories[index] = {};
 		}
 
-		void AdvanceLocalPlayerPrediction(
-			LocalPlayerPrediction &prediction, const engine::game::MoveInput &move, float delta
+		// Advances the local prediction by one move.
+		//
+		// **With a store, through the bound controller's `Step`** - the same Luau
+		// function the authority runs - with `ctx.Predicting` set, against the
+		// geometry the replica indexes. So the drawn character walks, falls,
+		// lands, jumps and stops at walls the way the authority will, and an
+		// edit to the module changes both sides at once.
+		//
+		// Without one (the portal replays, whose poses are in another world's
+		// coordinates), or with no controller bound, the pose carries on at its
+		// velocity: there is no second movement policy here.
+		//
+		// **Through a wormhole throat as the authority goes**, with a store: a
+		// step that enters a mouth makes the prediction a rider, and a riding
+		// prediction is steered along the throat by the move instead of
+		// stepped (`physics::StepPredictedThroat`), held at a stand-in's edge
+		// for the authority's handoff. Without a store a riding pose holds.
+		//
+		// @return Whether the bound `Step`, or the throat, advanced it.
+		bool AdvanceLocalPlayerPrediction(
+			LocalPlayerPrediction &prediction,
+			const engine::game::MoveInput &move,
+			float delta,
+			Store *store = nullptr
 		) {
+			// The move as the authority's intent row will hold it.
+			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
-			prediction.Linear.X = move.Direction.X * prediction.Humanoid.WalkSpeed;
-			prediction.Linear.Z = move.Direction.Z * prediction.Humanoid.WalkSpeed;
-
-			if (move.Jump && prediction.Humanoid.Grounded) {
-				prediction.Linear.Y = prediction.Humanoid.JumpSpeed;
-				prediction.Humanoid.Grounded = false;
+			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
+				if (!map) return;
+				prediction.PendingTransit = (*map * prediction.PendingTransit).Orthonormalize();
+				++prediction.PendingTransits;
+			};
+			if (prediction.Throat.Riding) {
+				if (store == nullptr) return false;
+				prediction.Angular = {};
+				crossed(
+					engine::physics::StepPredictedThroat(
+						*store,
+						prediction.Throat,
+						prediction.Frame,
+						prediction.Linear,
+						move.Direction,
+						prediction.Humanoid.WalkSpeed,
+						delta
+					)
+				);
+				return true;
 			}
-
+			const CFrame before = prediction.Frame;
+			const auto enter = [&](bool stepped) {
+				if (store != nullptr)
+					crossed(
+						engine::physics::CapturePredictedThroat(
+							*store, prediction.Throat, before, prediction.Frame, prediction.Linear, delta
+						)
+					);
+				return stepped;
+			};
+			if (store != nullptr) {
+				engine::script::PredictedCharacter character{
+					prediction.Frame,
+					prediction.Linear,
+					prediction.Angular,
+					prediction.Humanoid,
+					prediction.State
+				};
+				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
+					prediction.Frame = character.Frame;
+					prediction.Linear = character.Velocity;
+					prediction.Angular = character.Angular;
+					prediction.Humanoid = character.Humanoid;
+					prediction.State = character.State;
+					return enter(true);
+				}
+			}
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
+			return enter(false);
+		}
+
+		// Takes the authority's riding of the predicted root, if it publishes
+		// one, as the prediction's throat, so the replay that follows starts in
+		// the throat where the authority is. A root that is not riding there
+		// starts outside, and its replay captures it again where it enters.
+		void SeedPredictedThroat(const Store &store, LocalPlayerPrediction &prediction) {
+			prediction.Throat = {};
+			if (const auto *riding = store.Get<engine::scene::WormholeRiding>(prediction.Root))
+				(void)engine::physics::AdoptPredictedThroat(
+					store, prediction.Throat, *riding, prediction.Frame
+				);
 		}
 
 		bool ReplayLocalPlayerInput(
-			LocalPlayerPrediction &prediction, const engine::game::MoveInput &move, float fallbackStep
+			LocalPlayerPrediction &prediction,
+			const engine::game::MoveInput &move,
+			float fallbackStep,
+			Store *store = nullptr
 		) {
 			if (move.StepSeconds > std::numeric_limits<float>::max()) return false;
 			// Timed input retains its source clock when replay moves to another world.
 			const float step = move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : fallbackStep;
-			AdvanceLocalPlayerPrediction(prediction, move, step);
+			AdvanceLocalPlayerPrediction(prediction, move, step, store);
 			return true;
 		}
 
@@ -164,17 +257,86 @@ namespace client {
 				);
 		}
 
+		// A timed replay's progress: the completed time still to skip, and the
+		// last input whose whole interval that time covered, held for the next
+		// input that has time left.
+		struct TimedReplay {
+			double Skip = 0;
+			std::optional<engine::game::MoveInput> Held;
+		};
+
+		// Replays one input over what is left of its interval once the
+		// completed time is skipped. Unacknowledged control edges still apply
+		// when their interval overlaps the completed pose; only integration
+		// time is skipped. An input with no time left is held and its jump
+		// carried into the next step that has time, so a jump whose edge lands
+		// in skipped time takes off on that step as it would on the authority,
+		// not on a zero-length step that leaves the next one already falling.
 		void ReplayTimedInput(
-			LocalPlayerPrediction &prediction, engine::game::MoveInput move, float delta, double &skip
+			LocalPlayerPrediction &prediction,
+			engine::game::MoveInput move,
+			float delta,
+			TimedReplay &replay,
+			Store *store = nullptr
 		) {
-			const double skipped = std::min(skip, static_cast<double>(delta));
-			skip -= skipped;
-			// Unacknowledged control edges still apply when their elapsed interval
-			// overlaps the completed pose. Only the integration time is skipped.
-			AdvanceLocalPlayerPrediction(prediction, move, static_cast<float>(delta - skipped));
+			const double skipped = std::min(replay.Skip, static_cast<double>(delta));
+			replay.Skip -= skipped;
+			if (replay.Held) move.Jump = move.Jump || replay.Held->Jump;
+			const float remaining = static_cast<float>(delta - skipped);
+			if (!(remaining > 0)) {
+				replay.Held = move;
+				return;
+			}
+			replay.Held.reset();
+			AdvanceLocalPlayerPrediction(prediction, move, remaining, store);
 		}
 
-		constexpr float MAX_POSITION_CORRECTION_SECONDS = 1.f;
+		// Applies an input still held when the replay runs out of inputs, over
+		// no time: its edges (a jump) register without moving the pose.
+		void
+		FinishTimedReplay(LocalPlayerPrediction &prediction, TimedReplay &replay, Store *store = nullptr) {
+			if (!replay.Held) return;
+			AdvanceLocalPlayerPrediction(prediction, *replay.Held, 0.0f, store);
+			replay.Held.reset();
+		}
+
+		// How near a replay inside a throat must land to the prediction it
+		// replaces for the prediction to stand, in studs.
+		constexpr float THROAT_AGREEMENT = .1f;
+
+		// Keeps the previous prediction's throat state when a replay of the
+		// same inputs lands in the same throat within `THROAT_AGREEMENT` of it.
+		//
+		// **Why keep rather than blend.** A throat point is drawn through the
+		// mouth on its side of the centre, so a replay a hair across the
+		// centre from the prediction is drawn at the other mouth: a blend in
+		// world space cannot hide that, and the body would flash to the other
+		// mouth for a tick. Both answer the same inputs, so either is right to
+		// within the tolerance, and the one already drawn is kept. Each later
+		// reconcile tests again against the authority's newer pose, so the
+		// kept state never drifts further than the tolerance.
+		void KeepAgreeingThroat(
+			const Store &store, const LocalPlayerPrediction &previous, LocalPlayerPrediction &next
+		) {
+			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root ||
+				!previous.Throat.Riding || !next.Throat.Riding)
+				return;
+			const float apart =
+				engine::physics::PredictedThroatDifference(
+					store, previous.Throat, previous.Frame.Position, next.Throat, next.Frame.Position
+				)
+					.Magnitude();
+			if (!(apart <= THROAT_AGREEMENT)) return;
+			next.Throat = previous.Throat;
+			next.Frame = previous.Frame;
+			next.Linear = previous.Linear;
+			next.Angular = previous.Angular;
+		}
+
+		// The longest blend a correction gets, two studs at the default walk.
+		// A longer one is a teleport or a respawn rather than a misprediction,
+		// and is snapped instead of drawn sliding there.
+		constexpr float MAX_POSITION_CORRECTION_SECONDS = .25f;
 
 		void RetainPositionCorrection(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
 			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root) return;
@@ -191,7 +353,8 @@ namespace client {
 				return;
 			}
 			// Fixed-duration large corrections can cancel walking for the whole blend.
-			// Limit their speed to half walking speed; snap corrections beyond one second.
+			// Limit their speed to half walking speed; snap corrections longer than
+			// the blend limit.
 			const float speed = std::max(.01f, next.Humanoid.WalkSpeed * .5f);
 			next.CorrectionSeconds = std::max(.1f, distance / speed);
 			if (next.CorrectionSeconds > MAX_POSITION_CORRECTION_SECONDS) {
@@ -235,27 +398,57 @@ namespace client {
 			}
 			const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
 			if (limb != nullptr && limb->Root == prediction->Root) {
-				return presented * limb->Offset;
+				return presented * engine::scene::CharacterLimbFrame(store, *limb);
 			}
 			return std::nullopt;
 		}
 
-		void OffsetReplicaCameraForPrediction(Store &store) {
+		// Publishes where the replica's own character is drawn this frame, which
+		// is the prediction rather than the authority's row, so the camera script
+		// (through `BasePart:GetRenderCFrame`) keeps the eye on the body it sees
+		// and a portal arm is mapped from the drawn pose.
+		//
+		// **And what the drawn root's throat and crossings are.** While the
+		// prediction rides a throat its rider is mirrored onto the root as a
+		// client-local `scene::WormholeRider` (no wire form), so the lens draws
+		// it at its predicted throat point and a following camera marches from
+		// it; the authority's riding of that root, which lags, is not drawn
+		// (`scene::ResolveWormholeRiders`). Crossings the prediction made ahead
+		// of the row are composed onto the row's `PortalTransit`, so the camera
+		// script turns when the body is drawn through, not a round trip later.
+		void PublishRenderPose(Store &store) {
+			engine::scene::RenderPose drawn;
+			const Entity before = store.HasResource<engine::scene::RenderPose>()
+									  ? store.Resource<engine::scene::RenderPose>()->Root
+									  : engine::ecs::NULL_ENTITY;
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			const auto *active = store.Resource<engine::scene::ActiveCamera>();
-			const auto *control = store.Resource<engine::scene::CameraController>();
-			if (!prediction || !prediction->Active || !active || !control ||
-				control->Mode == engine::scene::CameraMode::Scriptable)
-				return;
-			const Entity subject = engine::scene::CameraSubjectRoot(store, active->Entity);
-			const auto presented =
-				PredictedFrame(store, subject, PredictionPresentationFrame(store, *prediction));
-			if (!presented) return;
-			const auto *authoritative = store.Get<Transform>(subject);
-			auto *camera = store.GetMutable<Transform>(active->Entity);
-			if (!authoritative || !camera) return;
-			const engine::core::Vector3 offset = presented->Position - authoritative->Frame.Position;
-			camera->Frame = CFrame{camera->Frame.Position + offset, camera->Frame.Rotation()};
+			const bool riding = prediction != nullptr && prediction->Active && prediction->Throat.Riding &&
+								store.Alive(prediction->Root);
+			if (prediction != nullptr && prediction->Active) {
+				drawn.Root = prediction->Root;
+				drawn.Frame = PredictionPresentationFrame(store, *prediction);
+				if (prediction->PendingTransits != 0) {
+					engine::scene::PortalTransit row;
+					if (const auto *went = store.Get<engine::scene::PortalTransit>(prediction->Root))
+						row = *went;
+					drawn.TransitFrame = (prediction->PendingTransit * row.Frame).Orthonormalize();
+					drawn.TransitScale = row.Scale;
+					drawn.TransitSerial = row.Serial + prediction->PendingTransits;
+					drawn.PredictedTransits = prediction->PendingTransits;
+				}
+			}
+			const auto unmirror = [&store](Entity root) {
+				if (const auto *mirrored = store.Get<engine::scene::WormholeRider>(root);
+					mirrored != nullptr && mirrored->Kind == engine::scene::WormholeRiderKind::Character)
+					store.Remove<engine::scene::WormholeRider>(root);
+			};
+			if (before != engine::ecs::NULL_ENTITY && before != drawn.Root && store.Alive(before))
+				unmirror(before);
+			if (riding)
+				store.Set(prediction->Root, prediction->Throat.Rider);
+			else if (drawn.Root != engine::ecs::NULL_ENTITY && store.Alive(drawn.Root))
+				unmirror(drawn.Root);
+			store.SetResource(drawn);
 		}
 
 		// Derives render poses from received ticks; interpolated poses never enter ECS.
@@ -348,7 +541,10 @@ namespace client {
 			drawList->RowsRevision = engine::render::NextDrawRowsRevision();
 			drawList->Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
 
-			// The authority owns ancestry filtering; the replica only honors `Visible`.
+			// Only Workspace is drawn. The authority sends shared storage too
+			// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows
+			// marked `scene::OutsideWorld` by `scene.world-membership.present`
+			// are left out here, and so is a row the replica hid with `Visible`.
 			// Optional appearance and tag components must not be query requirements.
 			//
 			// **Serial, and the reason is not the crossover.** Rule 5 asks for
@@ -423,108 +619,95 @@ namespace client {
 				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
 			};
-			store.Each<const Transform, const Bounds, const Visual>(
-				[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
-					Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
-				) {
-					if (!visual.Visible) {
-						return;
-					}
-					columnsFor(entity);
-
-					const auto *limb =
-						optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
-					std::optional<CFrame> interpolated;
-					if (limb != nullptr) {
-						interpolated = buffer->Sample(limb->Root);
-						if (interpolated.has_value()) {
-							interpolated = *interpolated * limb->Offset;
+			store.Query<const Transform, const Bounds, const Visual>()
+				.Without<engine::scene::OutsideWorld>()
+				.Each(
+					[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
+						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
+					) {
+						if (!visual.Visible) {
+							return;
 						}
-					} else {
-						interpolated = buffer->Sample(entity);
-					}
-					const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
-					if (predicted.has_value()) {
-						interpolated = predicted;
-					}
+						columnsFor(entity);
 
-					// **Only a pose the buffer produced is guessed forward.**
-					// Falling back to the live row already means this client has
-					// no history for the entity - a row that arrived this frame,
-					// or the predicted range - and neither is something to
-					// extrapolate.
-					if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
-						interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
+						const auto *limb =
+							optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
+						std::optional<CFrame> interpolated;
+						if (limb != nullptr) {
+							interpolated = buffer->Sample(limb->Root);
+							if (interpolated.has_value()) {
+								interpolated =
+									*interpolated * engine::scene::CharacterLimbFrame(store, *limb);
+							}
+						} else {
+							interpolated = buffer->Sample(entity);
+						}
+						const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						if (predicted.has_value()) {
+							interpolated = predicted;
+						}
+
+						// **Only a pose the buffer produced is guessed forward.**
+						// Falling back to the live row already means this client has
+						// no history for the entity - a row that arrived this frame,
+						// or the predicted range - and neither is something to
+						// extrapolate.
+						if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
+							interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
+						}
+
+						const SurfaceAppearance *appearance =
+							optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
+						const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
+
+						// **Local, and never over the wire.** A replica's own copy
+						// of `scene::LocalTransparency` is this machine's alone -
+						// nothing arrived to fill the row, and nothing sends what a
+						// script or a camera pass writes into it later. `Get`
+						// rather than a required column, for the reason `appearance`
+						// and `tags` already are here: an optional join is exactly
+						// what a plain `Each` can express and a batched parallel
+						// walk cannot.
+						const LocalTransparency *local =
+							optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
+
+						// Every replicated visual field, through the builder both
+						// collectors share. Fully transparent rows stop here, before
+						// residency, sorting, shadows or portal cloning can charge for
+						// geometry that contributes no pixel.
+						const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
+							interpolated.value_or(transform.Frame),
+							bounds,
+							visual,
+							appearance,
+							tags,
+							entity.Id,
+							local,
+							// Which rig this row belongs to, so a portal cuts a
+							// replicated character in one piece. Optional like
+							// the two above it, and for the same reason: most
+							// rows are not a limb of anything.
+							limb,
+							optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
+							optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
+							optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
+							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
+						);
+						if (!(instance.Transparency >= 1.0f)) {
+							drawList->Instances.push_back(instance);
+						}
 					}
-
-					const SurfaceAppearance *appearance =
-						optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
-					const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
-
-					// **Local, and never over the wire.** A replica's own copy
-					// of `scene::LocalTransparency` is this machine's alone -
-					// nothing arrived to fill the row, and nothing sends what a
-					// script or a camera pass writes into it later. `Get`
-					// rather than a required column, for the reason `appearance`
-					// and `tags` already are here: an optional join is exactly
-					// what a plain `Each` can express and a batched parallel
-					// walk cannot.
-					const LocalTransparency *local =
-						optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
-
-					// Every replicated visual field, through the builder both
-					// collectors share. Fully transparent rows stop here, before
-					// residency, sorting, shadows or portal cloning can charge for
-					// geometry that contributes no pixel.
-					const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
-						interpolated.value_or(transform.Frame),
-						bounds,
-						visual,
-						appearance,
-						tags,
-						entity.Id,
-						local,
-						// Which rig this row belongs to, so a portal cuts a
-						// replicated character in one piece. Optional like
-						// the two above it, and for the same reason: most
-						// rows are not a limb of anything.
-						limb,
-						optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
-						optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
-						optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
-						optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
-					);
-					if (!(instance.Transparency >= 1.0f)) {
-						drawList->Instances.push_back(instance);
-					}
-				}
-			);
+				);
 
 			engine::render::CollectSkinPalettes(store, *drawList);
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(
 				store, presented, drawList->Instances, drawList->JointFrames
 			);
 			if (!continuedBody) engine::core::Metrics::Count("replica.body-pose.refused", 1);
-			const auto *heldBody = store.Resource<engine::scene::CameraCharacterHold>();
-			Entity bodyRoot = engine::ecs::NULL_ENTITY;
-			if (continuedBody) {
-				if (heldBody && heldBody->Active)
-					bodyRoot = heldBody->SourceRoot;
-				else if (prediction && prediction->Active)
-					bodyRoot = prediction->Root;
-			}
-			engine::scene::UpdatePortalBodyView(store, bodyRoot, presented.Position, drawList->Instances);
 			engine::core::Metrics::Count(
 				"replica.instances", static_cast<double>(drawList->Instances.size())
 			);
 
-			// **A client sees itself in the hole too, and this is where.** The
-			// ghost is built from the list above, which holds interpolated
-			// frames - the ones this machine actually draws - so the far half of
-			// a body lines up with the near half rather than trailing it by
-			// however far the character walked since the last tick. After the
-			// metric for the reason `engine::render::CollectInstances` gives.
-			(void)engine::scene::CutAndCloneSeams(store, drawList->Instances);
 			engine::scene::AppendPhysicalParticleRows(store, drawList->Instances);
 
 			engine::core::Metrics::Count("replica.behind.ticks", buffer->Behind());
@@ -548,16 +731,6 @@ namespace client {
 		engine::ecs::Components::Register<NativePlayerPrediction>(
 			"client.NativePlayerPrediction", WriteNativePredictions, ReadNativePredictions
 		);
-	}
-
-	namespace {
-		// Runs client scripts as they arrive over the wire, once each.
-		Scheduler::System ReplicaScripts(std::shared_ptr<engine::script::Runtime> runtime) {
-			return [runtime = std::move(runtime)](Store &world) {
-				ParentReplicaCamera(world);
-				(void)runtime->RunNewScripts(engine::script::ClientScriptsIn(world));
-			};
-		}
 	}
 
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
@@ -624,9 +797,24 @@ namespace client {
 		// the walls the authority sent. The broadphase is derived presentation
 		// state here: it indexes received colliders and never moves a body.
 		engine::physics::PreparePhysicsWorld(store);
+		// The fall the local prediction applies until the authority's
+		// replicated `scene::Gravity` arrives.
+		engine::scene::PrepareGravity(store);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// **Cloth, soft bodies and strands are secondary motion every presenting
+		// machine steps for itself.** The authority steps them only for its own
+		// queries and publishes no mesh, so without these a replica would draw
+		// every lattice and strand without vertices and every soft body rigid.
+		engine::deform::RegisterClothSystem(scheduler, true);
+		engine::deform::RegisterSoftBodySystem(scheduler, true);
+		engine::deform::RegisterStrandSystem(scheduler, true);
+		// Clip timelines for every track, and the clock for this client's own
+		// tracks: the predicted character's locomotion advances and fires its
+		// markers here, while the authority's tracks keep what was sent.
+		engine::game::RegisterRootMotionSystem(scheduler);
+		engine::scene::RegisterAnimationClockSystem(scheduler);
 
 		// **The two resources that make a replica somewhere a player stands
 		// rather than somewhere they watch.** Both are on
@@ -636,7 +824,7 @@ namespace client {
 		// whose every other row is somebody else's answer.
 		store.SetResource(engine::scene::InputState{});
 		store.SetResource(engine::scene::ControllerState{});
-		store.SetResource(engine::scene::CameraController{});
+		store.SetResource(engine::scene::TouchState{});
 
 		// Scripts create local emitters and trails here. Use the same device
 		// requests and attachment/ribbon passes as other displayed worlds.
@@ -644,28 +832,32 @@ namespace client {
 
 		// PreRender derives draw data and mirror aim; the replica does not simulate.
 		//
-		// **The camera is the one thing here that is driven and not derived**,
-		// and it is not a simulation: turning the view moves no row the server
-		// owns. `FollowOwnCharacter` between the two halves is what points it at
-		// the body that arrived over the wire - a client never calls
-		// `LoadCharacter`, so there is no spawn moment for it to hook.
+		// **The camera itself is the client's camera script**, which runs in
+		// `script-render-stepped` after this has published the predicted root it
+		// follows. Turning the view moves no row the server owns.
 		scheduler.Add("replica-camera", Phase::PreRender, [](Store &store) {
 			ParentReplicaCamera(store);
 			AdvancePositionCorrection(store);
-			(void)engine::scene::UpdateCameraControl(store);
-			(void)engine::scene::FollowOwnCharacter(store);
-			(void)engine::physics::UpdatePoppercam(store);
-			(void)engine::scene::PlaceCamera(store);
-			OffsetReplicaCameraForPrediction(store);
+			PublishRenderPose(store);
 		});
 
 		// **Posed here and never stepped here.** A character's limbs hang off a
 		// root the *server* moved and this machine interpolated, so the product
 		// that places them has to run wherever the picture is made. The step and
 		// the ground query deliberately do not: this world simulates nothing.
-		scheduler.Add("pose-characters", Phase::PreRender, [](Store &store) {
-			(void)engine::scene::PoseCharacters(store);
-		});
+		// After the sampler and IK, so limbs follow this frame's bones.
+		scheduler.Add(
+			"pose-characters",
+			Phase::PreRender,
+			[](Store &store) { (void)engine::scene::PoseCharacters(store); },
+			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
+		);
+
+		// **The camera is this machine's own, so it crosses throats here.** A
+		// scripted or following eye that flies into a mouth is carried along the
+		// throat by the same pass a simulating world runs; without it Studio's
+		// Play client and a `--connect` client stopped the camera at the mouth.
+		engine::physics::RegisterWormholeCameraSystem(scheduler);
 
 		scheduler.Add(
 			"aim-surface-cameras",
@@ -679,6 +871,11 @@ namespace client {
 			(void)engine::scene::ResolveMaterials(world);
 		});
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
+		engine::scene::RegisterBoneControllerSystem(scheduler);
+		// What `collect-replicated` and the effect collectors leave out. A
+		// derived local tag: it never crosses the wire, and writing it advances
+		// nothing the authority owns.
+		engine::scene::RegisterPresentedWorldMembership(scheduler);
 		scheduler.Add(
 			"collect-replicated",
 			Phase::PreRender,
@@ -738,20 +935,32 @@ namespace client {
 		}
 		if (!runtime) return nullptr;
 
-		// **The one thing about a replica's scripts that is not a host's.** A
-		// host starts a world's scripts once because the world is already built;
-		// this one fills from the wire, so what has to be asked every tick is
-		// what arrived - and `RunNewScripts` is what makes asking repeatedly
-		// cost one binary search per script rather than a second run of it.
-		//
-		// Before the heartbeat, because `StartWorldScripts` installs that in
-		// `Phase::Simulation`: a script that arrived this tick connects to
-		// `RunService.Heartbeat` in time to be beaten on the same tick, which is
-		// the ordering every other loader already gives.
+		// The scripts that arrive over the wire are started by the heartbeat
+		// `StartWorldScripts` installed, through `Runtime::UpdateScripts`, the
+		// same per-tick pass every host runs. The camera is parented ahead of
+		// it, so a script that arrived this tick finds it under `Workspace`.
 		scheduler.Add(
-			"replica-scripts",
+			"replica-camera",
 			Phase::PreSimulation,
-			ReplicaScripts(runtime),
+			[](Store &world) { ParentReplicaCamera(world); },
+			{},
+			engine::ecs::SystemLifetime::WorldBound
+		);
+
+		// The default chat window, once the join has built `ReplicatedFirst`
+		// and named the local player. Its script starts with the next
+		// `UpdateScripts`, like one that arrived over the wire.
+		scheduler.Add(
+			"replica-default-chat",
+			Phase::PreSimulation,
+			[installed = engine::ecs::NULL_ENTITY](Store &world) mutable {
+				if (IsDefaultChat(world, installed)) return;
+				const auto *replica = world.Resource<engine::world::Replica>();
+				if (replica == nullptr || !replica->Joined ||
+					world.Resource<engine::scene::LocalPlayer>() == nullptr)
+					return;
+				installed = InstallDefaultChat(world, DefaultChatLanguage(world));
+			},
 			{},
 			engine::ecs::SystemLifetime::WorldBound
 		);
@@ -768,7 +977,8 @@ namespace client {
 	) {
 		std::vector<Entity> arrived = engine::script::ClientScriptsIn(store);
 		std::erase_if(arrived, [&](Entity script) {
-			return !engine::script::ActiveSourceOf(store, script).IsValid();
+			return !engine::script::ActiveSourceOf(store, script).IsValid() || IsDefaultChat(store, script) ||
+				   engine::script::IsEngineDefaultScript(store, script);
 		});
 		if (arrived.empty()) return nullptr;
 		settled = true;
@@ -779,6 +989,10 @@ namespace client {
 			return engine::script::ActiveLanguageOf(store, script) == current.Which();
 		});
 		if (language == current.Which() || anyCurrent) return nullptr;
+
+		// One world runs one language: a window in the other one goes, and the
+		// install system puts back one in this language on the next tick.
+		RemoveDefaultChat(store, language);
 
 		engine::script::RuntimeLimits limits = runtimeLimits;
 		limits.Role = engine::script::HostRole::OfClient();
@@ -796,10 +1010,12 @@ namespace client {
 			scheduler.SystemRevision("script-heartbeat") + 1,
 			engine::game::WorldScriptHeartbeat(fresh, true)
 		);
-		const bool scripts = scheduler.Replace(
-			"replica-scripts", scheduler.SystemRevision("replica-scripts") + 1, ReplicaScripts(fresh)
+		const bool frame = scheduler.Replace(
+			"script-render-stepped",
+			scheduler.SystemRevision("script-render-stepped") + 1,
+			engine::game::WorldScriptRenderStepped(fresh)
 		);
-		if (!beat || !scripts) {
+		if (!beat || !frame) {
 			ENGINE_ERROR("replica '{}': could not switch its scripts to the server's language", store.Name());
 			return nullptr;
 		}
@@ -843,9 +1059,9 @@ namespace client {
 		// The local world's pose is only a fallback while automatic follow waits
 		// for a subject. Explicit selections and scripted cameras own their pose.
 		const auto *selection = store.Get<engine::scene::CameraSubject>(camera);
-		const auto *control = store.Resource<engine::scene::CameraController>();
+		const auto *shown = store.Get<engine::scene::Camera>(camera);
 		if ((selection && !selection->Automatic) ||
-			(control && control->Mode == engine::scene::CameraMode::Scriptable) ||
+			(shown && shown->Type == engine::scene::CameraType::Scriptable) ||
 			engine::scene::CameraSubjectRoot(store, camera) != engine::ecs::NULL_ENTITY)
 			return camera;
 
@@ -875,6 +1091,7 @@ namespace client {
 	}
 
 	void RecordReplicatedTick(Store &store, uint64_t tick, uint64_t publication) {
+		ENGINE_PROFILE_CAT("replica.record-tick", engine::core::ProfileCategory::Network);
 		auto *buffer = store.ResourceMutable<SnapshotBuffer>();
 		if (buffer == nullptr || tick == 0 || buffer->Holds(tick, publication)) {
 			return;
@@ -898,18 +1115,25 @@ namespace client {
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,
 		// so the local poppercam queries the same geometry the replica draws.
-		// Portal openings derive from the received links before camera queries use them.
-		(void)engine::scene::OpenPortals(store);
 		engine::physics::SyncBroadphase(store);
 	}
 
 	void ForgetReplicatedRows(Store &store, std::span<const Entity> forgotten) {
 		auto *buffer = store.ResourceMutable<SnapshotBuffer>();
+		std::vector<Entity> local;
 		for (const Entity entity : forgotten) {
 			if (!Store::IsPredicted(entity) && store.Alive(entity)) {
 				if (buffer != nullptr) {
 					buffer->Forget(entity);
 				}
+				// This client's own rows under it (the tracks a predicting
+				// client loaded on its character's animator) go with it.
+				local.clear();
+				store.EachChild(entity, [&](Entity child) {
+					if (Store::IsPredicted(child)) local.push_back(child);
+				});
+				for (const Entity child : local)
+					store.DestroyInstance(child);
 				store.Destroy(entity);
 			}
 		}
@@ -964,24 +1188,34 @@ namespace client {
 		prediction.Root = rig->Root;
 		prediction.Frame = frame->Frame;
 		prediction.Humanoid = *humanoid;
+		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
+			prediction.State = *state;
 		prediction.AuthorityTick = tick;
 		prediction.Active = true;
 		if (const auto *motion = store.Get<engine::scene::Motion>(rig->Root); motion != nullptr) {
 			prediction.Linear = motion->Linear;
 			prediction.Angular = motion->Angular;
 		}
+		SeedPredictedThroat(store, prediction);
 
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>(); buffer != nullptr) {
 			buffer->Predict(prediction.Root);
 		}
 
+		// Past the replay window the client takes the authority's pose rather
+		// than replaying a long run of inputs in one frame.
+		if (unconfirmed.size() > engine::script::PREDICTION_REPLAY_WINDOW) {
+			RetainPositionCorrection(previousPrediction, prediction);
+			return;
+		}
 		const float delta = store.Time().Delta;
 		for (const engine::replication::Input &input : unconfirmed) {
 			engine::game::MoveInput move;
 			if (engine::game::DecodeMoveInput(input.Bytes, move)) {
-				(void)ReplayLocalPlayerInput(prediction, move, delta);
+				(void)ReplayLocalPlayerInput(prediction, move, delta, &store);
 			}
 		}
+		KeepAgreeingThroat(store, previousPrediction, prediction);
 		RetainPositionCorrection(previousPrediction, prediction);
 	}
 
@@ -1030,12 +1264,25 @@ namespace client {
 		if (prediction == nullptr || !prediction->Active) {
 			return;
 		}
-		AdvanceLocalPlayerPrediction(*prediction, move, delta);
+		if (!AdvanceLocalPlayerPrediction(*prediction, move, delta, &store)) return;
+		// `Animate` once, on the newest predicted state: replays never animate,
+		// so a correction reaches the tracks as this state's crossfade.
+		const auto *rig =
+			store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, prediction->Player));
+		if (rig == nullptr || rig->Root != prediction->Root) return;
+		const engine::script::PredictedCharacter newest{
+			prediction->Frame,
+			prediction->Linear,
+			prediction->Angular,
+			prediction->Humanoid,
+			prediction->State
+		};
+		(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, newest, delta);
 	}
 	bool BeginPortalInputHistory(
 		Store &store,
 		const engine::game::PortalResume &claim,
-		const engine::scene::SeamTransform &through,
+		const engine::scene::PortalTransform &through,
 		uint64_t submittedTick
 	) {
 		const auto finite = [](const engine::core::Vector3 &v) {
@@ -1259,8 +1506,11 @@ namespace client {
 		prediction.Humanoid.WalkSpeed = sample.Motion.WalkSpeed;
 		prediction.Humanoid.JumpSpeed = sample.Motion.JumpSpeed;
 		prediction.Humanoid.Grounded = sample.Motion.Grounded;
+		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
+			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
 		prediction.Active = true;
+		SeedPredictedThroat(store, prediction);
 		double acknowledgedSeconds = 0;
 		uint64_t acknowledgedThrough = native->Clock.InputTick;
 		for (const auto &input : inputs) {
@@ -1273,7 +1523,7 @@ namespace client {
 		auto clock = ReplayClock(native->Clock, sample.Motion, acknowledgedSeconds, acknowledgedThrough);
 		if (!clock) return refused("clock");
 		BeginTimedReplay(prediction, clock->InputLeadSeconds);
-		double skip = std::max(0.0, -clock->InputLeadSeconds);
+		TimedReplay replay{std::max(0.0, -clock->InputLeadSeconds), std::nullopt};
 		for (const auto &input : inputs) {
 			if (input.Tick <= sample.Motion.InputTick) continue;
 			engine::game::MoveInput move;
@@ -1281,17 +1531,20 @@ namespace client {
 			if (move.StepSeconds > std::numeric_limits<float>::max()) return refused("duration");
 			const float delta =
 				move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : store.Time().Delta;
-			ReplayTimedInput(prediction, move, delta, skip);
+			ReplayTimedInput(prediction, move, delta, replay, &store);
 		}
+		FinishTimedReplay(prediction, replay, &store);
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.
-		clock->InputLeadSeconds += skip;
+		clock->InputLeadSeconds += replay.Skip;
 		auto validated = sample.Motion;
 		validated.Frame = prediction.Frame;
 		validated.Linear = prediction.Linear;
 		if (!engine::script::ValidPortalTransferMotion(validated)) return refused("invalid-replay");
-		if (const auto *previous = store.Resource<LocalPlayerPrediction>())
+		if (const auto *previous = store.Resource<LocalPlayerPrediction>()) {
+			KeepAgreeingThroat(store, *previous, prediction);
 			RetainPositionCorrection(*previous, prediction);
+		}
 		store.SetResource(prediction);
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>()) buffer->Predict(prediction.Root);
 		native->AppliedPoseTick = sample.Motion.DestinationTick;
@@ -1362,18 +1615,19 @@ namespace client {
 		auto clock = ReplayClock(history->Clock, motion, acknowledgedSeconds, acknowledgedThrough);
 		if (!clock) return false;
 		BeginTimedReplay(replayed, clock->InputLeadSeconds);
-		double skip = std::max(0.0, -clock->InputLeadSeconds);
+		TimedReplay replay{std::max(0.0, -clock->InputLeadSeconds), std::nullopt};
 		for (size_t index = 0; index < history->Count; ++index) {
 			const auto &entry = history->Inputs[(history->Begin + index) % PortalInputHistory::CAPACITY];
 			if (entry.Tick <= motion.InputTick) continue;
 			auto move = entry.Move;
 			move.Direction = history->Through.Rotate(move.Direction);
-			ReplayTimedInput(replayed, move, entry.Delta, skip);
+			ReplayTimedInput(replayed, move, entry.Delta, replay);
 		}
+		FinishTimedReplay(replayed, replay);
 		// A slow client can remain behind authority indefinitely. Rebase the
 		// uncovered time onto this completed pose after preserving pending controls.
-		clock->InputLeadSeconds += skip;
-		const engine::scene::SeamTransform reverse{
+		clock->InputLeadSeconds += replay.Skip;
+		const engine::scene::PortalTransform reverse{
 			history->Through.Frame.Inverse(),
 			history->Through.Point(history->Through.Origin),
 			1 / history->Through.Scale

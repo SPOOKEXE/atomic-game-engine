@@ -8,6 +8,8 @@
 // replace it outright, which is the whole difference between "painting" and
 // "stamping."
 
+#include <engine/core/Base64.hpp>
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -447,4 +449,47 @@ TEST_CASE("replica image edits require predicted local ownership", "[scene][edit
 	CHECK(scene::EditableImageToBuffer(store, local) == std::vector<std::byte>(pixels.begin(), pixels.end()));
 	REQUIRE(scene::SetEditableImagePixels(store, child, 1, 1, pixels));
 	CHECK(store.Get<scene::EditableImage>(authority)->Revision == 0);
+}
+
+TEST_CASE(
+	"saved pixels load the raw form and refuse a corrupt or oversized packed one", "[scene][editableimage]"
+) {
+	Store store("editableimage.saved-forms");
+	const Entity image = MakeEditableImage(store);
+	REQUIRE(ResizeEditableImage(store, image, 2, 1));
+	std::string saved;
+	REQUIRE(store.GetProperty(image, Name("Pixels"), &saved, sizeof(saved)));
+	CHECK(saved.starts_with("atomic-image-2:"));
+
+	// The raw form files written before the packed one still carry: width,
+	// height, colour space and the RGBA8 rows.
+	engine::core::ByteWriter raw;
+	raw.WriteUInt32(2);
+	raw.WriteUInt32(1);
+	raw.WriteUInt8(static_cast<uint8_t>(engine::scene::EditableImageSpace::SRGB));
+	for (const uint8_t byte : {10, 20, 30, 255, 40, 50, 60, 128})
+		raw.WriteUInt8(byte);
+	const Entity old = MakeEditableImage(store);
+	std::string text = "atomic-image-1:" + engine::core::EncodeBase64(raw.Bytes());
+	REQUIRE(store.SetProperty(old, Name("Pixels"), &text, sizeof(text)));
+	const EditableImage *loaded = store.Get<EditableImage>(old);
+	REQUIRE(loaded != nullptr);
+	CHECK(loaded->Width == 2);
+	CHECK(loaded->Height == 1);
+	CHECK(loaded->Space == engine::scene::EditableImageSpace::SRGB);
+	CHECK(loaded->Pixels == std::vector<uint8_t>{10, 20, 30, 255, 40, 50, 60, 128});
+
+	// Every refusal leaves the image it was written to as it was.
+	const auto refused = [&](std::string hostile) {
+		CHECK_FALSE(store.SetProperty(image, Name("Pixels"), &hostile, sizeof(hostile)));
+		CHECK(store.Get<EditableImage>(image)->Width == 2);
+	};
+	refused("atomic-image-2:not base64!");
+	refused("atomic-image-2:" + engine::core::EncodeBase64(raw.Bytes()));
+	// A zstd frame header declaring a terabyte, refused before it is allocated.
+	engine::core::ByteWriter huge;
+	huge.WriteUInt32(0xFD2FB528u);
+	huge.WriteUInt8(0xE0);
+	huge.WriteUInt64(uint64_t(1) << 40);
+	refused("atomic-image-2:" + engine::core::EncodeBase64(huge.Bytes()));
 }

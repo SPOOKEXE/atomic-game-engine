@@ -215,6 +215,15 @@ namespace engine::ang {
 					found->Bypassed = set.Bypassed;
 					return Done(change, {edit::SetBypass{set.Node, previous}});
 				},
+				[&](const edit::SetDisabled &set) -> EditResult {
+					auto found = FindById(NodeList, set.Node);
+					if (found == NodeList.end()) {
+						return Refuse("node '" + set.Node + "' does not exist");
+					}
+					const bool previous = found->Disabled;
+					found->Disabled = set.Disabled;
+					return Done(change, {edit::SetDisabled{set.Node, previous}});
+				},
 				[&](const edit::SetCollapsed &set) -> EditResult {
 					auto found = FindById(NodeList, set.Node);
 					if (found == NodeList.end()) {

@@ -1,3 +1,5 @@
+#include "WalkCharacters.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -27,6 +29,14 @@
 
 TEST_SUITE_ID("engine.script.portaltransfer")
 TEST_DEPENDS("engine.scene.portaltransfer")
+
+namespace {
+	// The intent row a carried or applied move wrote, as the step reads it.
+	engine::scene::CharacterIntent &IntentOf(engine::ecs::Store &store, engine::ecs::Entity humanoid) {
+		REQUIRE(store.Has<engine::scene::CharacterIntent>(humanoid));
+		return *store.GetMutable<engine::scene::CharacterIntent>(humanoid);
+	}
+}
 
 using namespace engine;
 using namespace engine::script;
@@ -172,11 +182,15 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"portal precommit refusal restores exact source motion and humanoid while budget refusal never fences",
+	"portal precommit refusal restores exact source motion, humanoid and current movement while budget "
+	"refusal never fences",
 	"[script][portal-transfer]"
 ) {
 	Pair pair;
 	pair.Begin("missing-world");
+	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
+		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, 1}, true));
+	});
 	pair.Tick(6);
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE(store.Alive(pair.Player));
@@ -184,6 +198,12 @@ TEST_CASE(
 		REQUIRE(store.Get<scene::Motion>(pair.Root)->Linear == core::Vector3{3, 1, -8});
 		REQUIRE(store.Get<scene::Humanoid>(pair.Humanoid)->Enabled);
 		REQUIRE(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Refused);
+		// The movement forwarded while it was fenced is restored, not the
+		// movement captured at the offer, and forwarding ends with the refusal.
+		const auto *intent = &IntentOf(store, pair.Humanoid);
+		REQUIRE(intent->MoveDirection == core::Vector3{0, 0, 1});
+		REQUIRE(intent->Jump);
+		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
 		store.SetResource(world::BusBudget{0, 0});
 		PortalTransferId id;
 		std::string failure;
@@ -194,21 +214,30 @@ TEST_CASE(
 	});
 }
 
-TEST_CASE("portal durable decision waits for host journal acknowledgement", "[script][portal-transfer]") {
+TEST_CASE(
+	"portal durable decision waits for host journal acknowledgement and replays from either snapshot",
+	"[script][portal-transfer]"
+) {
 	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
+	core::ByteWriter beforeCrossing;
+	REQUIRE(pair.Worlds.Save(beforeCrossing));
 	const auto id = pair.Begin();
 	pair.Tick(8);
+	core::ByteWriter sealed;
+	REQUIRE(pair.Worlds.Save(sealed));
+	PortalTransferDecision decision;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE(store.Alive(pair.Player));
 		const auto pending = PortalTransferPendingDecisions(store);
 		REQUIRE(pending.size() == 1);
-		CHECK(pending.front().Receipt.Id == id);
-		CHECK(pending.front().Receipt.Fence.BaselineId != 0);
-		CHECK_FALSE(pending.front().Receipt.Fence.BaselineHash.IsZero());
-		CHECK(pending.front().Body.Key.IsValid());
+		decision = pending.front();
+		CHECK(decision.Receipt.Id == id);
+		CHECK(decision.Receipt.Fence.BaselineId != 0);
+		CHECK_FALSE(decision.Receipt.Fence.BaselineHash.IsZero());
+		CHECK(decision.Body.Key.IsValid());
 		CHECK_FALSE(MarkPortalTransferDurable(store, id, {}));
-		REQUIRE(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
-		CHECK(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
+		REQUIRE(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
+		CHECK(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
 		CHECK(PortalTransferPendingDecisions(store).empty());
 	});
 	pair.Tick(20);
@@ -216,70 +245,47 @@ TEST_CASE("portal durable decision waits for host journal acknowledgement", "[sc
 		CHECK_FALSE(store.Alive(pair.Player));
 		CHECK(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Committed);
 	});
-}
 
-TEST_CASE("portal durable acknowledgement reopens a sealed snapshot receipt", "[script][portal-transfer]") {
-	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
-	const auto id = pair.Begin();
-	pair.Tick(8);
-	core::ByteWriter snapshot;
-	REQUIRE(pair.Worlds.Save(snapshot));
+	const auto restore = [](world::Universe &restored, const core::ByteWriter &snapshot) {
+		core::ByteReader reader(snapshot.Bytes());
+		REQUIRE(restored.Load(reader));
+		for (const auto world : restored.Worlds())
+			restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
+				RegisterTeleportAdmission(scheduler);
+			});
+	};
 
-	world::Universe restored;
-	core::ByteReader reader(snapshot.Bytes());
-	REQUIRE(restored.Load(reader));
-	for (const auto world : restored.Worlds())
-		restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
-			RegisterTeleportAdmission(scheduler);
-		});
-	const auto source = restored.Find(core::Name("source"));
-	restored.Enter(source, [&](ecs::Store &store) {
+	// A snapshot taken while the decision waited reopens it, and the
+	// acknowledgement commits there too.
+	world::Universe reopened;
+	restore(reopened, sealed);
+	const auto reopenedSource = reopened.Find(core::Name("source"));
+	reopened.Enter(reopenedSource, [&](ecs::Store &store) {
 		const auto pending = PortalTransferPendingDecisions(store);
 		REQUIRE(pending.size() == 1);
 		REQUIRE(pending.front().Receipt.Id == id);
 		REQUIRE(MarkPortalTransferDurable(store, id, pending.front().Receipt.Fence.BaselineHash));
 	});
 	for (int tick = 0; tick < 20; ++tick)
-		restored.Tick(1.0f / 60);
-	restored.Enter(source, [&](ecs::Store &store) {
+		reopened.Tick(1.0f / 60);
+	reopened.Enter(reopenedSource, [&](ecs::Store &store) {
 		const auto receipt = PortalTransferOfPlayer(store, pair.Player);
 		REQUIRE(receipt);
 		CHECK(receipt->Stage == PortalTransferStage::Committed);
 	});
-}
 
-TEST_CASE(
-	"portal journal replays a sealed decision into a snapshot before the crossing",
-	"[script][portal-transfer]"
-) {
-	Pair pair({}, false, PortalTransferDurability::RequirePrepareCommit);
-	core::ByteWriter before;
-	REQUIRE(pair.Worlds.Save(before));
-	const auto id = pair.Begin();
-	pair.Tick(8);
-	PortalTransferDecision decision;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pending = PortalTransferPendingDecisions(store);
-		REQUIRE(pending.size() == 1);
-		decision = pending.front();
-	});
-
-	world::Universe restored;
-	core::ByteReader reader(before.Bytes());
-	REQUIRE(restored.Load(reader));
-	for (const auto world : restored.Worlds())
-		restored.Enter(world, [](ecs::Store &, ecs::Scheduler &scheduler) {
-			RegisterTeleportAdmission(scheduler);
-		});
-	const auto source = restored.Find(core::Name("source"));
-	restored.Enter(source, [&](ecs::Store &store) {
+	// The host journal replays the sealed decision into a snapshot from before
+	// the crossing, idempotently, and the body arrives once.
+	world::Universe replayed;
+	restore(replayed, beforeCrossing);
+	replayed.Enter(replayed.Find(core::Name("source")), [&](ecs::Store &store) {
 		REQUIRE(RestorePortalTransferDecision(store, decision));
 		CHECK(RestorePortalTransferDecision(store, decision));
 		REQUIRE(MarkPortalTransferDurable(store, id, decision.Receipt.Fence.BaselineHash));
 	});
 	for (int tick = 0; tick < 24; ++tick)
-		restored.Tick(1.0f / 60);
-	restored.Enter(restored.Find(core::Name("destination")), [&](ecs::Store &store) {
+		replayed.Tick(1.0f / 60);
+	replayed.Enter(replayed.Find(core::Name("destination")), [&](ecs::Store &store) {
 		CHECK(scene::PlayerCount(store) == 1);
 		CHECK(PortalTransferPlayer(store, id) != ecs::NULL_ENTITY);
 	});
@@ -301,7 +307,7 @@ TEST_CASE(
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, destinationPlayer));
 		destinationPosition = store.Get<scene::Transform>(rig.Root)->Frame.Position;
 	});
-	const scene::SeamTransform returnThrough{core::CFrame({-20, 4, 7}), {}, 2};
+	const scene::PortalTransform returnThrough{core::CFrame({-20, 4, 7}), {}, 2};
 	PortalTransferId returnId;
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		std::string failure;
@@ -388,62 +394,6 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"installed nearest foreign sweep transfers a moving rig and resolves the destination suffix wall",
-	"[script][portal-transfer]"
-) {
-	Pair pair;
-	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
-		physics::PreparePhysicsWorld(store);
-		const auto wall = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "wall");
-		store.Set(wall, scene::Transform{core::CFrame({100, 2.5f, -5})});
-		scene::Collider collider;
-		collider.Extent = {5, 5, .1f};
-		collider.CanQuery = false;
-		store.Set(wall, collider);
-	});
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "pane");
-		store.Set(pane, scene::Transform{core::CFrame({0, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "beyond");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({100, 2.5f, 0}, {100, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface = store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "portal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("destination");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		store.Set(pair.Root, scene::PreviousTransform{core::CFrame({0, 2.5f, 10})});
-		store.Set(pair.Root, scene::Transform{core::CFrame({0, 2.5f, -10})});
-		store.Set(pair.Root, scene::Motion{{0, 0, -1200}, {}});
-	});
-	pair.Tick();
-	PortalTransferId id;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto receipt = PortalTransferOfPlayer(store, pair.Player);
-		REQUIRE(receipt.has_value());
-		id = receipt->Id;
-		REQUIRE(store.Has<scene::NetworkOwner>(pair.Root));
-	});
-	pair.Tick(8);
-	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto player = PortalTransferPlayer(store, id);
-		REQUIRE(player != ecs::NULL_ENTITY);
-		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto position = store.Get<scene::Transform>(rig.Root)->Frame.Position;
-		INFO(position.X << ", " << position.Y << ", " << position.Z);
-		CHECK(position.X == Catch::Approx(100));
-		CHECK(position.Z > -5);
-		CHECK(position.Z < 0);
-		CHECK(store.Get<scene::Motion>(rig.Root)->Linear.Z == Catch::Approx(-1200));
-	});
-}
-
-TEST_CASE(
 	"portal retries lost ready and done without duplicating or restoring committed authority",
 	"[script][portal-transfer]"
 ) {
@@ -483,6 +433,10 @@ TEST_CASE(
 	Pair pair;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		physics::PreparePhysicsWorld(store);
+		// A character's own root is kinematic and never sleeps; a dynamic root
+		// is the body this case is about.
+		store.GetMutable<scene::RigidBody>(pair.Root)->Kind = scene::BodyKind::Dynamic;
+		store.Remove<scene::CharacterRoot>(pair.Root);
 		REQUIRE(physics::SetSleeping(store, pair.Root, true));
 		REQUIRE(physics::Sleeping(store, pair.Root));
 		REQUIRE_FALSE(store.Has<scene::Motion>(pair.Root));
@@ -589,7 +543,7 @@ TEST_CASE(
 	Pair pair;
 	ecs::Entity object;
 	PortalTransferId outward, inward;
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		object = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "shared label");
 		store.SetParent(object, scene::WorkspaceOf(store));
@@ -622,7 +576,7 @@ TEST_CASE(
 		REQUIRE(store.Get<scene::Collider>(arrived)->Extent.X == Catch::Approx(4));
 		REQUIRE((store.Get<scene::Motion>(arrived)->Linear - through.Carry({3, 4, 5})).Magnitude() < 1e-5f);
 		REQUIRE((store.Get<scene::Motion>(arrived)->Angular - through.Rotate({1, 2, 3})).Magnitude() < 1e-5f);
-		const scene::SeamTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
+		const scene::PortalTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
 		std::string failure;
 		REQUIRE(BeginPortalObjectTransfer(store, arrived, "source", reverse, inward, failure));
 	});
@@ -689,85 +643,6 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"installed nearest foreign sweep transfers a moving object and resolves the destination suffix wall",
-	"[script][portal-transfer][portal-object]"
-) {
-	Pair pair;
-	ecs::Entity object;
-	pair.Worlds.Enter(pair.Destination, [](ecs::Store &store) {
-		physics::PreparePhysicsWorld(store);
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "reciprocal pane");
-		store.Set(pane, scene::Transform{core::CFrame({100, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "source stand-in");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({0, 2.5f, 0}, {0, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface =
-			store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "reciprocal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("source");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		store.Remove<scene::Collider>(pane);
-		store.Remove<scene::Collider>(beyond);
-
-		const auto wall = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "wall");
-		store.Set(wall, scene::Transform{core::CFrame({100, 2.5f, -5})});
-		scene::Collider collider;
-		collider.Extent = {5, 5, .1f};
-		collider.CanQuery = false;
-		store.Set(wall, collider);
-	});
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto pane = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "pane");
-		store.Set(pane, scene::Transform{core::CFrame({0, 2.5f, 0})});
-		store.Set(pane, scene::Bounds{{5, 5, .1f}});
-		const auto beyond = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "beyond");
-		store.Set(beyond, scene::Transform{core::CFrame::LookAt({100, 2.5f, 0}, {100, 2.5f, 1})});
-		store.Set(beyond, scene::Bounds{{5, 5, .1f}});
-		const auto surface = store.CreateInstance(ecs::Classes::Find(core::Name("SurfaceCamera")), "portal");
-		scene::SurfaceCamera camera;
-		camera.Face = scene::NormalId::Back;
-		camera.Surface = 0;
-		store.Set(surface, camera);
-		scene::Portal portal{beyond};
-		portal.DestinationWorld = core::Name("destination");
-		store.Set(surface, portal);
-		store.SetParent(surface, pane);
-		object = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "cargo");
-		store.SetParent(object, scene::WorkspaceOf(store));
-		store.Set(object, scene::Simulated{});
-		store.Set(object, scene::PreviousTransform{core::CFrame({0, 2.5f, 10})});
-		store.Set(object, scene::Transform{core::CFrame({0, 2.5f, -10})});
-		store.Set(object, scene::Motion{{0, 0, -1200}, {}});
-	});
-	pair.Tick();
-	PortalTransferId id;
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		const auto receipt = PortalTransferOfObject(store, object);
-		REQUIRE(receipt.has_value());
-		id = receipt->Id;
-		REQUIRE(store.Has<scene::Motion>(object));
-	});
-	pair.Tick(8);
-	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto arrived = PortalTransferObject(store, id);
-		REQUIRE(arrived != ecs::NULL_ENTITY);
-		const auto position = store.Get<scene::Transform>(arrived)->Frame.Position;
-		INFO(position.X << ", " << position.Y << ", " << position.Z);
-		CHECK(position.X == Catch::Approx(100));
-		CHECK(position.Z > -5);
-		CHECK(position.Z < 0);
-		REQUIRE(store.Get<scene::Motion>(arrived) != nullptr);
-		CHECK(store.Get<scene::Motion>(arrived)->Linear.Z == Catch::Approx(-1200));
-	});
-}
-
-TEST_CASE(
 	"portal preparation freezes animation and restores its exact rows after refusal and replay",
 	"[script][portal-transfer][portal-animation]"
 ) {
@@ -783,11 +658,10 @@ TEST_CASE(
 	playing.Looped = true;
 	playing.Reserved[0] = 7;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		store.Set(pair.Root, scene::Skeleton{});
-		animator = store.CreateInstance(scene::AnimatorClass(), "animator");
-		store.SetParent(animator, pair.Root);
-		scene::Animator driver;
-		driver.Rig = pair.Root;
+		// The character's own R6 rig and animator.
+		animator = scene::AnimatorFor(store, pair.Root);
+		REQUIRE(animator != ecs::NULL_ENTITY);
+		scene::Animator driver = *store.Get<scene::Animator>(animator);
 		driver.Reserved[0] = 9;
 		store.Set(animator, driver);
 		track = store.CreateInstance(ecs::Classes::Find(core::Name("AnimationTrack")), "playing");
@@ -1065,7 +939,7 @@ TEST_CASE(
 	"portal movement survives retirement and yields to native input", "[script][portal-transfer][portal-move]"
 ) {
 	Pair pair;
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	PortalTransferId id;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {1, 0, 0}, false));
@@ -1081,12 +955,12 @@ TEST_CASE(
 		player = PortalTransferPlayer(store, id);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		humanoid = store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid;
-		auto *state = store.GetMutable<scene::Humanoid>(humanoid);
+		auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == through.Rotate({1, 0, 0}));
 		REQUIRE(state->MoveDirection.Magnitude() == Catch::Approx(1));
-		REQUIRE(state->WalkSpeed == Catch::Approx(32));
-		REQUIRE(state->JumpRequested);
-		state->JumpRequested = false;
+		REQUIRE(store.Get<scene::Humanoid>(humanoid)->WalkSpeed == Catch::Approx(32));
+		REQUIRE(state->Jump);
+		state->Jump = false;
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(store.Alive(pair.Player));
@@ -1098,9 +972,9 @@ TEST_CASE(
 	});
 	pair.Tick(8);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		auto *state = store.GetMutable<scene::Humanoid>(humanoid);
+		auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 		ClosePortalPlayerMoveForwarding(store, player);
 		state->MoveDirection = {0, 0, 1};
 	});
@@ -1109,9 +983,9 @@ TEST_CASE(
 	});
 	pair.Tick(8);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto *state = store.Get<scene::Humanoid>(humanoid);
+		const auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{0, 0, 1});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
@@ -1132,7 +1006,7 @@ TEST_CASE(
 		const auto player = PortalTransferPlayer(store, id);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		REQUIRE(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, -1});
+		REQUIRE(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, -1});
 		CHECK(
 			SchedulePortalPlayerMove(store, player, {0, 0, 1}, false, 119, 1.0 / 30) ==
 			PortalInputDisposition::Refused
@@ -1150,7 +1024,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		CHECK(store.Get<scene::Humanoid>(rig.Humanoid)->MoveDirection == core::Vector3{0, 0, 1});
+		CHECK(IntentOf(store, rig.Humanoid).MoveDirection == core::Vector3{0, 0, 1});
 	});
 }
 
@@ -1228,10 +1102,10 @@ TEST_CASE(
 		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 			const auto player = PortalTransferPlayer(store, id);
 			humanoid = store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid;
-			auto *state = store.GetMutable<scene::Humanoid>(humanoid);
-			if (sawJump) REQUIRE_FALSE(state->JumpRequested);
-			if (state->JumpRequested) sawJump = true;
-			state->JumpRequested = false;
+			auto *state = &IntentOf(store, humanoid);
+			if (sawJump) REQUIRE_FALSE(state->Jump);
+			if (state->Jump) sawJump = true;
+			state->Jump = false;
 			store.ResourceMutable<world::Outbox>()->Pending.clear();
 		});
 	}
@@ -1248,9 +1122,9 @@ TEST_CASE(
 	REQUIRE(pair.Worlds.Deliver(core::Name("destination"), delayed));
 	pair.Tick(4);
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
-		const auto *state = store.Get<scene::Humanoid>(humanoid);
+		const auto *state = &IntentOf(store, humanoid);
 		REQUIRE(state->MoveDirection == core::Vector3{});
-		REQUIRE_FALSE(state->JumpRequested);
+		REQUIRE_FALSE(state->Jump);
 	});
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
 		auto &pending = store.ResourceMutable<world::Outbox>()->Pending;
@@ -1300,9 +1174,9 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		const auto *humanoid = store.Get<scene::Humanoid>(rig.Humanoid);
+		const auto *humanoid = &IntentOf(store, rig.Humanoid);
 		CHECK(humanoid->MoveDirection == core::Vector3{});
-		CHECK_FALSE(humanoid->JumpRequested);
+		CHECK_FALSE(humanoid->Jump);
 	});
 	delivery.Payload = segment.Payload;
 	REQUIRE(pair.Worlds.Deliver(core::Name("destination"), delivery));
@@ -1310,12 +1184,11 @@ TEST_CASE(
 		pair.Tick();
 		pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 			const auto player = PortalTransferPlayer(store, id);
-			auto *humanoid = store.GetMutable<scene::Humanoid>(
-				store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid
-			);
+			auto *humanoid =
+				&IntentOf(store, store.Get<scene::Character>(scene::CharacterOf(store, player))->Humanoid);
 			directions.push_back(humanoid->MoveDirection);
-			jumped |= humanoid->JumpRequested;
-			humanoid->JumpRequested = false;
+			jumped |= humanoid->Jump;
+			humanoid->Jump = false;
 		});
 	}
 	CHECK(directions == std::vector<core::Vector3>{{1, 0, 0}, {0, 0, 1}, {}});
@@ -1326,27 +1199,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store) {
 		const auto player = PortalTransferPlayer(store, id);
 		const auto rig = *store.Get<scene::Character>(scene::CharacterOf(store, player));
-		CHECK_FALSE(store.Get<scene::Humanoid>(rig.Humanoid)->JumpRequested);
-	});
-}
-
-TEST_CASE(
-	"refused portal restores current movement instead of captured movement",
-	"[script][portal-transfer][portal-move]"
-) {
-	Pair pair;
-	pair.Begin("missing-world");
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		REQUIRE(ForwardPortalPlayerMove(store, pair.Player, {0, 0, 1}, true));
-	});
-	pair.Tick(4);
-	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {
-		REQUIRE(PortalTransferOfPlayer(store, pair.Player)->Stage == PortalTransferStage::Refused);
-		const auto *humanoid = store.Get<scene::Humanoid>(pair.Humanoid);
-		REQUIRE(humanoid->Enabled);
-		REQUIRE(humanoid->MoveDirection == core::Vector3{0, 0, 1});
-		REQUIRE(humanoid->JumpRequested);
-		REQUIRE_FALSE(ForwardPortalPlayerMove(store, pair.Player, {}, false));
+		CHECK_FALSE(IntentOf(store, rig.Humanoid).Jump);
 	});
 }
 
@@ -1389,7 +1242,7 @@ TEST_CASE(
 		const auto player = PortalTransferPlayer(store, first);
 		REQUIRE(player != ecs::NULL_ENTITY);
 		const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
-		REQUIRE(store.Get<scene::Humanoid>(rig->Humanoid)->MoveDirection == core::Vector3{1, 0, 0});
+		REQUIRE(IntentOf(store, rig->Humanoid).MoveDirection == core::Vector3{1, 0, 0});
 		ClosePortalPlayerMoveForwarding(store, player);
 	});
 	pair.Tick(4);
@@ -1453,6 +1306,7 @@ TEST_CASE(
 	pair.Worlds.Enter(pair.Destination, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
 		physics::PreparePhysicsWorld(store);
 		physics::RegisterPhysicsSystems(scheduler);
+		scheduler.Add("test.walk", ecs::Phase::PreSimulation, script_test::WalkCharacters);
 		scheduler.Add(
 			"test.completed-pose",
 			ecs::Phase::Replication,
@@ -1567,7 +1421,7 @@ TEST_CASE(
 ) {
 	CHECK(
 		std::vector<std::string_view>(PortalObservationHooks().begin(), PortalObservationHooks().end()) ==
-		std::vector<std::string_view>{"portal.crossing", "portal.arrival", "portal.input", "portal.handoff"}
+		std::vector<std::string_view>{"portal.arrival", "portal.input", "portal.handoff"}
 	);
 	Pair pair;
 	constexpr uint64_t TRACE = 0xabc;

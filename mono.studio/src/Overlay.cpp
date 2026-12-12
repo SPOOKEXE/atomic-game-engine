@@ -20,12 +20,19 @@
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/ui/Theme.hpp>
@@ -44,6 +51,8 @@
 #include <optional>
 #include <string>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
+#include <studio/SimulationInspection.hpp>
 #include <studio/TeamCreate.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>
@@ -250,6 +259,53 @@ namespace studio {
 					3.0f
 				);
 				list->AddText(ImVec2(x + 5.0f, y + 4.0f), IM_COL32(255, 235, 150, 255), label.c_str());
+			});
+		}
+
+		// Labels each character's root part with its tier, reason and step
+		// interval, in the tier's colour. `tiers` comes from the world that
+		// decides them, which for a replica is its authority.
+		void DrawCharacterTierLabels(
+			Store &store,
+			ImDrawList *list,
+			const PanelProjection &panel,
+			std::span<const CharacterTierEntry> tiers
+		) {
+			const glm::vec2 imageMaximum = panel.ImageMin + panel.ImageSize;
+			store.Each<const engine::scene::Character>([&](Entity,
+														   const engine::scene::Character &character) {
+				const engine::scene::CharacterFidelity *row = FindCharacterTier(tiers, character.Humanoid);
+				const auto *transform = store.Get<engine::scene::Transform>(character.Root);
+				const auto *bounds = store.Get<engine::scene::Bounds>(character.Root);
+				if (row == nullptr || transform == nullptr || bounds == nullptr) return;
+
+				glm::vec2 minimum{};
+				glm::vec2 maximum{};
+				if (!ProjectBoxBounds(panel, transform->Frame, bounds->HalfExtent, minimum, maximum)) return;
+				if (maximum.x < panel.ImageMin.x || maximum.y < panel.ImageMin.y ||
+					minimum.x > imageMaximum.x || minimum.y > imageMaximum.y)
+					return;
+
+				char label[64];
+				std::snprintf(
+					label,
+					sizeof(label),
+					"%s %s /%u",
+					engine::scene::DescribeTier(row->Tier).data(),
+					engine::scene::DescribeReason(row->Reason).data(),
+					row->Interval
+				);
+				const ImVec2 textSize = ImGui::CalcTextSize(label);
+				const float width = textSize.x + 10.0f;
+				const float maxX = std::max(panel.ImageMin.x, imageMaximum.x - width);
+				const float maxY = std::max(panel.ImageMin.y, imageMaximum.y - textSize.y - 8.0f);
+				const float x =
+					std::clamp(CenteredLodLabelX(minimum.x, maximum.x, width), panel.ImageMin.x, maxX);
+				const float y = std::clamp(minimum.y - textSize.y - 8.0f, panel.ImageMin.y, maxY);
+				list->AddRectFilled(
+					ImVec2(x, y), ImVec2(x + width, y + textSize.y + 8.0f), IM_COL32(0, 0, 0, 205)
+				);
+				list->AddText(ImVec2(x + 5.0f, y + 4.0f), ImU32(TierColour(row->Tier)), label);
 			});
 		}
 	} // namespace
@@ -883,6 +939,19 @@ namespace studio {
 					Universe->Enter(ViewportWorld(index), [&](Store &store) {
 						DrawActiveLodLabels(store, list, panel, behaviour, distanceBands);
 					});
+				}
+				if (ShowCharacterTiers && Universe != nullptr) {
+					// Rows first, from the world that decides them, then the
+					// shown world's poses: two enters, never nested.
+					const WorldId shownWorld = ViewportWorld(index);
+					std::vector<CharacterTierEntry> tiers;
+					Universe->Enter(VisualWorldOf(shownWorld), [&](Store &store) {
+						tiers = CharacterTiers(store);
+					});
+					if (!tiers.empty())
+						Universe->Enter(shownWorld, [&](Store &store) {
+							DrawCharacterTierLabels(store, list, panel, tiers);
+						});
 				}
 
 				// **`PushClipRect` is a scissor, not a reject.** It stops the pixels
@@ -2231,8 +2300,10 @@ namespace studio {
 		}
 
 		// Built from what is drawable now. See the declaration for why this is
-		// not the physics broadphase.
+		// not the physics broadphase. Each proxy's box bounds the part; the
+		// part's own frame and size sit beside it for the exact test.
 		std::vector<engine::spatial::Proxy> proxies;
+		std::vector<std::pair<engine::core::CFrame, engine::core::Vector3>> parts;
 
 		Universe->Enter(world, [&](Store &store) {
 			store.Each<engine::scene::Transform, engine::scene::Bounds>(
@@ -2270,18 +2341,43 @@ namespace studio {
 					proxy.Bounds = OrientedBoxBounds(transform.Frame, bounds.HalfExtent);
 					proxy.Layers = engine::spatial::LayerMask::All();
 					proxies.push_back(proxy);
+					parts.emplace_back(transform.Frame, bounds.HalfExtent);
 				}
 			);
 		});
 
-		if (proxies.empty()) {
-			return std::nullopt;
-		}
-
 		// One ray over boxes gathered for it: a straight pass. Building a grid
 		// here spent over five million cell entries on a large imported map,
 		// every time the cursor moved.
-		return engine::spatial::RaycastProxies(proxies, ray, PICK_REACH);
+		//
+		// **The part, not its bounding box.** The box of a rotated part reaches
+		// past its corners, so a click in the empty space beside a diagonal
+		// beam used to select the beam. A box the ray enters is tested again
+		// in the part's own frame, where it is axis-aligned; the rotation keeps
+		// the direction unit, so the distance needs no rescaling.
+		std::optional<engine::core::RayHit> nearest;
+		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
+			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
+			const Ray local{frame.PointToObjectSpace(ray.Origin), frame.VectorToObjectSpace(ray.Direction)};
+			const std::optional<engine::core::RayHit> hit =
+				engine::spatial::RaycastBox(local, engine::core::AABB{-half, half}, reach);
+			if (!hit || (nearest && (hit->Distance > nearest->Distance ||
+									 (hit->Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
+				return reach;
+			}
+			nearest = engine::core::RayHit{
+				proxy.Id, hit->Distance, ray.PointAt(hit->Distance), frame.VectorToWorldSpace(hit->Normal)
+			};
+			return hit->Distance;
+		};
+		engine::spatial::CastRay(
+			std::span<const engine::spatial::Proxy>{proxies},
+			ray,
+			PICK_REACH,
+			engine::spatial::LayerMask::All(),
+			exact
+		);
+		return nearest;
 	}
 
 	bool Editor::DragOnSurface(size_t viewport, const PanelProjection &panel) {
@@ -2649,6 +2745,65 @@ namespace studio {
 		PluginMouse.Valid = false;
 	}
 
+	namespace {
+		// Whether an instance belongs to a plugin's `PluginGuiService` tree,
+		// whose overlays draw over the edit view but are not authored content.
+		bool InPluginGuiService(const Store &store, Entity instance) {
+			const Entity service = store.FindFirstRoot("PluginGuiService");
+			return service != NULL_ENTITY && store.IsDescendantOf(instance, service);
+		}
+
+		// Writes an edit world's pointer for its plugins, since no client does.
+		//
+		// Inside a panel showing the world, the pointer is in that panel's GUI
+		// canvas pixels, the space `GetMouseLocation` and a `ScreenGui` share,
+		// and `PresentedView` carries the eye the panel drew so
+		// `Camera:ViewportPointToRay` maps the pointer through it. Elsewhere,
+		// the position holds and `PointerElsewhere` marks this frame's motion as
+		// taken. `MouseDelta` accumulates until `PumpPlugins` has delivered it.
+		void FeedEditPointer(
+			Store &store,
+			bool inside,
+			engine::core::Vector2 position,
+			engine::core::Vector2 motion,
+			engine::core::Vector2 canvas,
+			const engine::core::CFrame &eye,
+			float fieldOfViewRadians
+		) {
+			if (!store.HasResource<engine::scene::InputState>())
+				store.SetResource(engine::scene::InputState{});
+			const auto *current = store.Resource<engine::scene::InputState>();
+			if (inside) {
+				const engine::core::Vector2 delta = position - current->MousePosition;
+				if (delta.X != 0.0f || delta.Y != 0.0f || current->PointerElsewhere) {
+					auto *input = store.ResourceMutable<engine::scene::InputState>();
+					input->MouseDelta = input->MouseDelta + delta;
+					input->MousePosition = position;
+					input->PointerElsewhere = false;
+				}
+				const auto *active = store.Resource<engine::scene::ActiveCamera>();
+				if (active == nullptr || fieldOfViewRadians <= 0.0f) return;
+				const engine::scene::PresentedView view{active->Entity, eye, fieldOfViewRadians, canvas};
+				const auto *existing = store.Resource<engine::scene::PresentedView>();
+				const auto same = [](const engine::core::CFrame &a, const engine::core::CFrame &b) {
+					return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
+						   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
+						   a.QuaternionW == b.QuaternionW;
+				};
+				if (existing == nullptr || existing->Camera != view.Camera ||
+					!same(existing->Frame, view.Frame) ||
+					existing->FieldOfViewRadians != view.FieldOfViewRadians || existing->Size != view.Size)
+					store.SetResource(view);
+				return;
+			}
+			if (!current->PointerElsewhere || motion.X != 0.0f || motion.Y != 0.0f) {
+				auto *input = store.ResourceMutable<engine::scene::InputState>();
+				input->MouseDelta = input->MouseDelta + motion;
+				input->PointerElsewhere = true;
+			}
+		}
+	} // namespace
+
 	void Editor::PickInViewport(size_t viewport, float x, float y, bool add, const PanelProjection &panel) {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
@@ -2685,7 +2840,14 @@ namespace studio {
 						canvas.PointerX * canvasX / canvas.Width, canvas.PointerY * canvasY / canvas.Height
 					}
 				);
-				if (gui != NULL_ENTITY) {
+				// A plugin's overlay is not authored content; the click goes on
+				// to whatever is behind it.
+				bool overlay = false;
+				if (gui != NULL_ENTITY)
+					Universe->Enter(shown, [&](const Store &store) {
+						overlay = InPluginGuiService(store, gui);
+					});
+				if (gui != NULL_ENTITY && !overlay) {
 					Select(shown, gui, add);
 					SelectionAnchor = gui;
 					OpenPathTo(shown, gui);
@@ -2766,6 +2928,10 @@ namespace studio {
 		request.ScreenGuis = source == ViewportGuiSource::PlayerGui
 								 ? engine::gui::ScreenGuiSource::PlayerGui
 								 : engine::gui::ScreenGuiSource::StarterGui;
+		// A plugin's overlay draws in one panel of an edit world, the one its
+		// plugins see as the view. Other panels leave its layout alone.
+		request.PluginOverlays =
+			source == ViewportGuiSource::PlayerGui || PluginOverlayViewport(shown) == index;
 
 		// The clock a page slide and a rubber band are measured against. See
 		// `CompileRequest::Seconds` for why it is handed in.
@@ -2779,6 +2945,12 @@ namespace studio {
 		request.Hovered = GuiRouters[index].Hovered();
 		request.Pressed = GuiRouters[index].Pressed();
 		request.Wire = GuiRouters[index].NodeWire();
+		request.Drag = GuiRouters[index].NodeDrag();
+		request.Menu = GuiRouters[index].NodeMenu();
+		{
+			const auto selection = GuiRouters[index].NodeSelection();
+			request.NodeSelection.assign(selection.begin(), selection.end());
+		}
 		if (preview.State != GuiPreviewState::None && SelectionWorld == shown && Selection.size() == 1) {
 			const Entity selectedGui = Selection.front();
 			if (preview.State == GuiPreviewState::Hovered) {
@@ -2800,6 +2972,10 @@ namespace studio {
 		// selected, which the same click does before this runs.
 		const bool selected = FocusedIsViewport && FocusedViewport == index;
 		pointer.Down = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+		pointer.Shift = ImGui::GetIO().KeyShift;
+		pointer.Control = ImGui::GetIO().KeyCtrl;
+		pointer.Alt = ImGui::GetIO().KeyAlt;
 		pointer.ScreenOnly = true;
 
 		// **imgui owns the mouse whenever it is over its own chrome**, so a
@@ -2808,9 +2984,7 @@ namespace studio {
 		// item active through a click here is this panel's own `##surface`, so
 		// this panel's drag (`driving`) is the one blocked item seen through.
 		const bool driving = viewport != nullptr ? viewport->Active : ViewportActive;
-		const bool previewControlsCapture =
-			index < GuiPreviewControlsCapture.size() && GuiPreviewControlsCapture[index];
-		pointer.Inside = !previewControlsCapture && (ImGui::IsWindowHovered() || driving) &&
+		pointer.Inside = (ImGui::IsWindowHovered() || driving) &&
 						 ImGui::IsMouseHoveringRect(
 							 ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), false
 						 );
@@ -2818,8 +2992,54 @@ namespace studio {
 		// The same notches the client hands over, so a `ScrollingFrame` moves by
 		// the same amount in the editor as in the game.
 		pointer.Wheel = pointer.Inside ? ImGui::GetIO().MouseWheel : 0.0f;
+
+		// An edit world's pointer is its plugins'. `FeedPluginPointers` writes
+		// it from the panel it is over once every panel has said so here.
+		slot.PointerInside = pointer.Inside;
+		slot.PointerX = pointer.Position.X;
+		slot.PointerY = pointer.Position.Y;
+		slot.CanvasWidth = request.Display.Width;
+		slot.CanvasHeight = request.Display.Height;
+		slot.PointerEye = panel.CameraFrame;
+		slot.PointerFieldOfView = panel.FieldOfViewRadians;
+
+		// A held GUI drag takes this frame's pointer motion before the layout
+		// below runs, so the list rendered this frame and the outline drawn over
+		// it both put the element under the cursor. Applying it after the
+		// compile, through `PendingGuiEdit`, drew every drag a frame behind.
+		// The release still goes through `PendingGuiEdit`, which records undo.
+		bool previewGuiDrag = false;
+		if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.World == shown &&
+			GuiDragging.Viewport == index && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+			!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+			const ImVec2 delta = ImGui::GetIO().MouseDelta;
+			if (delta.x != 0.0f || delta.y != 0.0f) {
+				const float canvasX = delta.x * request.Display.Width / slot.Width;
+				const float canvasY = delta.y * request.Display.Height / slot.Height;
+				if (GuiDragging.Resize) {
+					GuiDragging.Size.X.Offset = std::max(0.0f, GuiDragging.Size.X.Offset + canvasX);
+					GuiDragging.Size.Y.Offset = std::max(0.0f, GuiDragging.Size.Y.Offset + canvasY);
+				} else {
+					GuiDragging.Position.X.Offset += canvasX;
+					GuiDragging.Position.Y.Offset += canvasY;
+				}
+				GuiDragging.Moved = true;
+				previewGuiDrag = AuthorityOf(shown) == EditAuthority::Authoritative;
+			}
+		}
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
+			if (previewGuiDrag && store.Identity() == GuiDragging.StoreIdentity &&
+				store.Alive(GuiDragging.Instance)) {
+				const engine::core::UDim2 &value =
+					GuiDragging.Resize ? GuiDragging.Size : GuiDragging.Position;
+				(void)store.SetPropertyAuthored(
+					GuiDragging.Instance,
+					engine::core::Name(GuiDragging.Resize ? "Size" : "Position"),
+					&value,
+					sizeof(value)
+				);
+			}
 			if (index < GuiLocalizations.size()) {
 				request.Catalogue = GuiLocalizations[index].Refresh(store);
 				request.Locale = editablePreview.Locale.data();
@@ -2827,6 +3047,15 @@ namespace studio {
 			}
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
+			}
+
+			// `UserInputService:GetMouseLocation()` in a played client is this
+			// canvas-space pointer, the same space its `ScreenGui`s are laid
+			// out in. Only the selected panel moves it, as only it has the keys.
+			if (selected && IsReplicaWorld(shown)) {
+				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
+					input->MousePosition = pointer.Position;
+				}
 			}
 
 			// **Per panel, because a panel is a canvas with its own camera.**
@@ -3011,53 +3240,22 @@ namespace studio {
 			}
 
 			if (GuiDragging.Instance != NULL_ENTITY && GuiDragging.World == shown &&
-				GuiDragging.Viewport == index) {
-				if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-					const ImVec2 delta = ImGui::GetIO().MouseDelta;
-					if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-						(delta.x != 0.0f || delta.y != 0.0f)) {
-						if (GuiDragging.Resize) {
-							const float canvasX = delta.x * request.Display.Width / slot.Width;
-							const float canvasY = delta.y * request.Display.Height / slot.Height;
-							GuiDragging.Size.X.Offset = std::max(0.0f, GuiDragging.Size.X.Offset + canvasX);
-							GuiDragging.Size.Y.Offset = std::max(0.0f, GuiDragging.Size.Y.Offset + canvasY);
-						} else {
-							GuiDragging.Position.X.Offset += delta.x * request.Display.Width / slot.Width;
-							GuiDragging.Position.Y.Offset += delta.y * request.Display.Height / slot.Height;
-						}
-						GuiDragging.Moved = true;
-					}
-
-					if (GuiDragging.Moved) {
-						PendingGuiEdit = {
-							.World = GuiDragging.World,
-							.StoreIdentity = GuiDragging.StoreIdentity,
-							.Instance = GuiDragging.Instance,
-							.Position = GuiDragging.Position,
-							.Size = GuiDragging.Size,
-							.BeforePosition = GuiDragging.BeforePosition,
-							.BeforeSize = GuiDragging.BeforeSize,
-							.Resize = GuiDragging.Resize,
-							.Wanted = true,
-						};
-					}
-				} else {
-					if (GuiDragging.Moved) {
-						PendingGuiEdit = {
-							.World = GuiDragging.World,
-							.StoreIdentity = GuiDragging.StoreIdentity,
-							.Instance = GuiDragging.Instance,
-							.Position = GuiDragging.Position,
-							.Size = GuiDragging.Size,
-							.BeforePosition = GuiDragging.BeforePosition,
-							.BeforeSize = GuiDragging.BeforeSize,
-							.Resize = GuiDragging.Resize,
-							.Commit = true,
-							.Wanted = true,
-						};
-					}
-					GuiDragging = GuiCanvasDrag{};
+				GuiDragging.Viewport == index && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				if (GuiDragging.Moved) {
+					PendingGuiEdit = {
+						.World = GuiDragging.World,
+						.StoreIdentity = GuiDragging.StoreIdentity,
+						.Instance = GuiDragging.Instance,
+						.Position = GuiDragging.Position,
+						.Size = GuiDragging.Size,
+						.BeforePosition = GuiDragging.BeforePosition,
+						.BeforeSize = GuiDragging.BeforeSize,
+						.Resize = GuiDragging.Resize,
+						.Commit = true,
+						.Wanted = true,
+					};
 				}
+				GuiDragging = GuiCanvasDrag{};
 			}
 			draw->PopClipRect();
 		}
@@ -3074,6 +3272,69 @@ namespace studio {
 		// hover and press shades behave while authoring, and there is no VM to
 		// tell. That is the same split `RunMode` already draws everywhere else.
 		DeliverViewportGuiEvents(shown, events);
+	}
+
+	size_t Editor::PluginOverlayViewport(WorldId world) {
+		const auto shows = [&](size_t panel) {
+			const ViewportState *extra = ExtraAt(panel);
+			const bool open = extra != nullptr ? extra->Open : ShowViewport;
+			return panel < Overlays.size() && open && ViewportWorld(panel) == world;
+		};
+		for (const auto &[owner, panel] : PluginOverlayPanels)
+			if (owner == world && shows(panel)) return panel;
+		for (size_t panel = 0; panel < Overlays.size(); panel++)
+			if (shows(panel)) return panel;
+		return NO_VIEWPORT;
+	}
+
+	void Editor::FeedPluginPointers() {
+		if (Universe == nullptr) return;
+		// Panels of a world that is gone, or of one no panel shows, lose their
+		// claim, so the list stays as long as the worlds on screen.
+		std::erase_if(PluginOverlayPanels, [&](const std::pair<WorldId, size_t> &claim) {
+			return PluginOverlayViewport(claim.first) == NO_VIEWPORT;
+		});
+
+		const ImVec2 motion = ImGui::GetIO().MouseDelta;
+		std::vector<WorldId> fed;
+		for (size_t index = 0; index < Overlays.size(); index++) {
+			if (!Overlays[index].Drawn) continue;
+			const WorldId world = ViewportWorld(index);
+			if (!world.IsValid() || IsRunning(world) || IsReplicaWorld(world) ||
+				std::find(fed.begin(), fed.end(), world) != fed.end())
+				continue;
+			fed.push_back(world);
+
+			size_t hovered = NO_VIEWPORT;
+			for (size_t other = index; other < Overlays.size() && hovered == NO_VIEWPORT; other++) {
+				if (Overlays[other].Drawn && Overlays[other].PointerInside && ViewportWorld(other) == world)
+					hovered = other;
+			}
+			if (hovered != NO_VIEWPORT) {
+				const auto claim = std::find_if(
+					PluginOverlayPanels.begin(), PluginOverlayPanels.end(), [&](const auto &entry) {
+						return entry.first == world;
+					}
+				);
+				if (claim != PluginOverlayPanels.end())
+					claim->second = hovered;
+				else
+					PluginOverlayPanels.emplace_back(world, hovered);
+			}
+
+			const OverlaySlot &slot = Overlays[hovered != NO_VIEWPORT ? hovered : index];
+			Universe->Enter(world, [&](Store &store) {
+				FeedEditPointer(
+					store,
+					hovered != NO_VIEWPORT,
+					engine::core::Vector2{slot.PointerX, slot.PointerY},
+					engine::core::Vector2{motion.x, motion.y},
+					engine::core::Vector2{slot.CanvasWidth, slot.CanvasHeight},
+					slot.PointerEye,
+					slot.PointerFieldOfView
+				);
+			});
+		}
 	}
 
 	// Routes the selected viewport's GUI keys: arrow and pad navigation,
@@ -3230,52 +3491,23 @@ namespace studio {
 		}
 	}
 
-	bool Editor::DrawViewportGuiControls(size_t index, glm::vec2 position) {
-		if (index >= GuiPreviewControlsCapture.size()) {
-			return false;
-		}
-
-		GuiPreviewControlsCapture[index] = false;
-		if (!ShowGuiPreviewControls) {
-			return false;
-		}
-
-		ViewportState *viewport = ExtraAt(index);
-		GuiPreviewSettings &preview = viewport != nullptr ? viewport->GuiPreview : MainGuiPreview;
-		const char *profiles[] = {"Desktop", "Phone", "Tablet"};
+	void Editor::DrawGuiPreviewItems() {
+		// The viewport last worked in, which is the one a person is looking at
+		// while this menu holds the focus.
+		GuiPreviewSettings &preview = PanelPreview(FocusedViewport);
 		const char *states[] = {"State", "Hover", "Pressed"};
-		bool capturesPointer = false;
-		const auto capture = [&] {
-			capturesPointer = capturesPointer || ImGui::IsItemHovered() || ImGui::IsItemActive();
-		};
 
-		ImGui::SetCursorScreenPos(ImVec2(position.x, position.y));
-		ImGui::SetNextItemWidth(100.0f);
-		int profile = static_cast<int>(preview.Profile);
-		if (ImGui::Combo("##gui-preview-profile", &profile, profiles, 3)) {
-			preview.Profile = static_cast<GuiPreviewProfile>(profile);
-		}
-		capture();
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::TextDisabled("viewport %zu", FocusedViewport + 1);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-interface-scale", &preview.InterfaceScale, 0.01f, 0.1f, 4.0f, "UI %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(70.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-text-scale", &preview.TextScale, 0.01f, 0.1f, 4.0f, "Text %.2f");
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(80.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		ImGui::InputText("##gui-preview-locale", preview.Locale.data(), preview.Locale.size());
-		capture();
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(72.0f);
+		ImGui::SetNextItemWidth(160.0f);
 		int previewState = static_cast<int>(preview.State);
 		if (ImGui::Combo("##gui-preview-state", &previewState, states, 3)) {
 			preview.State = static_cast<GuiPreviewState>(previewState);
 		}
-		capture();
-
-		GuiPreviewControlsCapture[index] = capturesPointer;
-		return capturesPointer;
 	}
 } // namespace studio

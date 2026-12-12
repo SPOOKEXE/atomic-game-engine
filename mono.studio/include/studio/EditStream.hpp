@@ -73,6 +73,7 @@
 #include <engine/replication/Listener.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -81,6 +82,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <studio/Commands.hpp>
 #include <studio/EditLocks.hpp>
 #include <studio/InstancePath.hpp>
@@ -219,13 +221,131 @@ namespace studio {
 		Hello = 5,
 		Welcome = 6,
 
-		// A collaborator's transient view and selection. Unlike a waypoint this
-		// never enters document history or undo.
+		// A guest's transient view and selection, sent to the host. Unlike a
+		// waypoint this never enters document history or undo. The host hands
+		// views on in a `PresenceBatch`.
 		Presence = 7,
 		PresenceGone = 8,
 		// Explicit opt-in capability exchange. Edit traffic remains v3/v4.
 		V5Hello = 9,
 		V5Welcome = 10,
+
+		// One line of team chat. A guest sends it to the host, which stamps
+		// the author and relays it to everybody else.
+		Chat = 11,
+
+		// The host's team test as it stands: stopped, starting or running,
+		// and where and how to join it. Sent on every change and to every
+		// guest that says hello, so a late joiner sees a test already running.
+		TeamTest = 12,
+
+		// A guest asking the host to start a team test. Only the host starts
+		// one, because the game server runs on the host's machine.
+		TeamTestRequest = 13,
+
+		// Every collaborator view that changed since the last batch, in one
+		// message. The host sends this instead of relaying each `Presence`
+		// on arrival, which kept host fan-out at one message per editor per
+		// editor per update.
+		PresenceBatch = 14,
+	};
+
+	// Whether the host's team test is running.
+	//
+	// **A closed list whose ordinal reaches a wire.**
+	enum class TeamTestState : uint8_t {
+		Stopped = 0,
+		// The server process is launched and has not bound its port yet.
+		Starting = 1,
+		// The server is listening. Guests may launch a client against it.
+		Running = 2,
+	};
+
+	// What a guest needs to join the host's team test.
+	//
+	// The address is not here: a guest reaches the test server at the same
+	// host it reached the edit stream at, on `Port`.
+	struct TeamTestOffer {
+		// Whether there is anything to join.
+		TeamTestState State = TeamTestState::Stopped;
+
+		// The game server's UDP port on the host's machine.
+		uint16_t Port = 0;
+
+		// Which test this is, so a guest can tell a restarted test from the
+		// one its client is already in.
+		uint32_t Generation = 0;
+
+		// The test's secret. The server identity and the one client identity
+		// the server admits are both derived from it, so only editors in this
+		// session can join and a guest can pin the server it reaches.
+		std::array<std::byte, 32> Secret{};
+
+		// The publisher the server's content is signed by, all zero for none.
+		// Handed to each client as its root of trust for the relayed content.
+		std::array<std::byte, 32> Publisher{};
+
+		bool operator==(const TeamTestOffer &) const = default;
+	};
+
+	// One line of team chat.
+	struct ChatLine {
+		// Who wrote it, as the session numbers editors.
+		EditorId Author = HOST_EDITOR;
+
+		// The name the author chose for themselves.
+		std::string Name;
+
+		// What they wrote. One line, at most `MAXIMUM_CHAT_BYTES`.
+		std::string Text;
+
+		// When the author sent it, in Unix seconds by the author's clock.
+		// Display only: nothing orders or expires by it.
+		uint64_t SentAtUnixSeconds = 0;
+	};
+
+	// The longest chat line, in bytes. Longer input is cut, not refused.
+	inline constexpr size_t MAXIMUM_CHAT_BYTES = 400;
+
+	// The longest author name a chat line or a presence may carry, in bytes.
+	inline constexpr size_t MAXIMUM_DISPLAY_NAME_BYTES = 64;
+
+	// How many chat lines an editor keeps. Older lines are dropped first.
+	inline constexpr size_t MAXIMUM_CHAT_HISTORY = 200;
+
+	// Makes chat text safe to show and send: control characters become
+	// spaces, surrounding spaces go, and the result is cut to `limit` bytes
+	// on a UTF-8 character boundary.
+	//
+	// @param text  What somebody typed or what arrived.
+	// @param limit The most bytes to keep.
+	// @return The cleaned text, empty when nothing printable was left.
+	std::string CleanChatText(std::string_view text, size_t limit = MAXIMUM_CHAT_BYTES);
+
+	// The latest cursor and selection state published by another editor.
+	struct RemotePresence {
+		// The session id of the editor publishing this state.
+		EditorId Editor = HOST_EDITOR;
+
+		// The display name shown beside the remote cursor.
+		std::string DisplayName;
+
+		// The world containing the remote editor's selection.
+		std::string World;
+
+		// The remote editor's camera or cursor position in that world.
+		engine::core::Vector3 Position{};
+
+		// The selected instance path, if one is selected.
+		InstancePath Selection;
+
+		// The sender's timestamp for this presence update, in seconds.
+		double UpdatedAtSeconds = 0.0;
+
+		// In a `PresenceBatch`: only `Position` is carried, and the rest is
+		// as the last full entry for this editor said. A moving camera is
+		// almost every update, and the name and path are most of the bytes.
+		bool PositionOnly = false;
 	};
 
 	// One message, whichever kind it is.
@@ -269,27 +389,15 @@ namespace studio {
 
 		// The selected instance path associated with the presence update.
 		InstancePath PresenceSelection;
-	};
 
-	// The latest cursor and selection state published by another editor.
-	struct RemotePresence {
-		// The session id of the editor publishing this state.
-		EditorId Editor = HOST_EDITOR;
+		// `PresenceBatch`. Each entry's `Editor` says whose view it is.
+		std::vector<RemotePresence> Presences;
 
-		// The display name shown beside the remote cursor.
-		std::string DisplayName;
+		// `Chat`. The host overwrites `Author` with the sender's number.
+		ChatLine Chat;
 
-		// The world containing the remote editor's selection.
-		std::string World;
-
-		// The remote editor's camera or cursor position in that world.
-		engine::core::Vector3 Position{};
-
-		// The selected instance path, if one is selected.
-		InstancePath Selection;
-
-		// The sender's timestamp for this presence update, in seconds.
-		double UpdatedAtSeconds = 0.0;
+		// `TeamTest`.
+		TeamTestOffer Test;
 	};
 
 	// Encodes one waypoint's records.
@@ -510,6 +618,68 @@ namespace studio {
 			return Presences;
 		}
 
+		// Sends one line of team chat to everybody in the session.
+		//
+		// The line is cleaned and cut with `CleanChatText`, and kept in this
+		// editor's own history at once. A host sends it to every guest; a guest
+		// sends it to the host, which relays it.
+		//
+		// @param name       The author's chosen name.
+		// @param text       What they typed.
+		// @param unixSeconds The author's wall clock, for display.
+		// @param nowSeconds The current time.
+		// @return `false` when nothing printable was typed or the link is down.
+		bool SendChat(std::string_view name, std::string_view text, uint64_t unixSeconds, double nowSeconds);
+
+		// The most recent chat lines, oldest first, at most
+		// `MAXIMUM_CHAT_HISTORY` of them.
+		std::span<const ChatLine> Chat() const {
+			return ChatHistory;
+		}
+
+		// How many chat lines this editor has ever held, including dropped
+		// ones. A panel compares it with what it last showed to count unread.
+		uint64_t ChatCount() const {
+			return ChatTotal;
+		}
+
+		// Tells every guest the state of the host's team test. Host only.
+		//
+		// @param offer      What to announce. Stored and sent to late joiners.
+		// @param nowSeconds The current time.
+		void OfferTeamTest(const TeamTestOffer &offer, double nowSeconds);
+
+		// The team test as this editor last heard of it. On a host it is what
+		// `OfferTeamTest` stored; on a guest it is the host's last word, reset
+		// to stopped when the link goes down.
+		const TeamTestOffer &TeamTest() const {
+			return Test;
+		}
+
+		// Asks the host to start a team test. Guest only.
+		//
+		// @param name       The asker's chosen name, shown to the host.
+		// @param nowSeconds The current time.
+		// @return `false` on a host or when the link would not take it.
+		bool RequestTeamTest(std::string_view name, double nowSeconds);
+
+		// One guest that asked for a team test. Host only.
+		struct TestRequest {
+			EditorId Editor = HOST_EDITOR;
+			std::string Name;
+		};
+
+		// Who has asked for a team test since the host last cleared the list.
+		// One entry per editor, however often they asked.
+		std::span<const TestRequest> TeamTestRequests() const {
+			return TestRequests;
+		}
+
+		// Forgets the requests, once the host has answered them.
+		void ClearTeamTestRequests() {
+			TestRequests.clear();
+		}
+
 		// Carries what is waiting, in both directions.
 		//
 		// @param nowSeconds The current time.
@@ -619,6 +789,18 @@ namespace studio {
 		// Retry v5 welcome responses that have not entered the transport.
 		void FlushV5Welcomes(double nowSeconds);
 
+		// Keeps one chat line, dropping the oldest past the history cap.
+		void Remember(ChatLine line);
+
+		// Takes one chat token from an editor's allowance. Host only.
+		bool AllowChat(EditorId editor, double nowSeconds);
+
+		// Stores one remote view, replacing that editor's last one.
+		void Adopt(RemotePresence presence);
+
+		// Sends the views that changed since the last batch. Host only.
+		void FlushPresences(double nowSeconds);
+
 		// Sends to every editor that completed the edit-stream hello.
 		size_t Broadcast(
 			std::span<const std::byte> payload, double nowSeconds, engine::replication::ClientId except = {}
@@ -666,6 +848,44 @@ namespace studio {
 		// Host only.
 		std::vector<std::pair<EditorId, engine::replication::ClientId>> Members;
 		std::vector<RemotePresence> Presences;
+
+		// Host only: editors whose view changed since the last batch, and
+		// when the last batch went.
+		std::vector<EditorId> PresenceChanged;
+		double PresenceFlushedAt = -1.0;
+
+		// Host only: each view as the last batch carried it, so a batch can
+		// send a position alone when nothing else changed.
+		std::vector<RemotePresence> Batched;
+
+		// How often the host batches views. Matches the editor's own presence
+		// cadence, so batching adds at most one cadence of delay.
+		static constexpr double PRESENCE_BATCH_SECONDS = 0.1;
+
+		// What this editor last published, so an unchanged view is not sent
+		// again.
+		std::optional<RemotePresence> PresenceSent;
+
+		// Chat history, and the total ever held.
+		std::vector<ChatLine> ChatHistory;
+		uint64_t ChatTotal = 0;
+
+		// Host only: each guest's chat allowance, refilled at
+		// `CHAT_LINES_PER_SECOND` up to `CHAT_BURST`.
+		struct ChatAllowance {
+			EditorId Editor = HOST_EDITOR;
+			double Tokens = 0.0;
+			double RefilledAt = 0.0;
+		};
+		std::vector<ChatAllowance> ChatAllowances;
+		static constexpr double CHAT_LINES_PER_SECOND = 1.0;
+		static constexpr double CHAT_BURST = 5.0;
+
+		// The team test as last offered or heard of.
+		TeamTestOffer Test;
+
+		// Host only: who asked for a team test.
+		std::vector<TestRequest> TestRequests;
 
 		// Domain-separated identities derived from a private invitation key.
 		// The listener and connector borrow these. Declaring the identities first

@@ -23,8 +23,10 @@ namespace engine::script {
 		) override;
 
 		bool RunInstance(ecs::Entity instance) override;
+		void StopScript(ecs::Entity instance) override;
 
 		bool Heartbeat(float delta) override;
+		bool RenderStepped(float delta) override;
 		bool DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) override;
 
 		Language Which() const override {
@@ -54,6 +56,16 @@ namespace engine::script {
 		bool ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) override;
 		bool FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) override;
 		void Release(HostCallback callback) override;
+
+		// --- the character controller (`LuauCharacterController.cpp`) -------
+
+		bool BindCharacterController(
+			ecs::Entity module, std::span<const ecs::Entity> reload, std::string &error
+		) override;
+		void UnbindCharacterController() override;
+		bool StepCharacter(CharacterStepFrame &frame, std::string &error) override;
+		bool AnimateCharacter(const CharacterAnimateFrame &frame, std::string &error) override;
+		void ReleaseCharacter(ecs::Entity humanoid) override;
 
 	  private:
 		// Both `Invoke`s; a null `result` lets the handler run as a coroutine.

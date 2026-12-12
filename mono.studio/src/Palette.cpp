@@ -1,4 +1,5 @@
-// The operator table's contents, and the palette that walks it.
+// The operator table's contents, the command list built over it and the
+// panels, and the palette that walks that list.
 //
 // **The registrations are here rather than beside the things they call**, which
 // is the one arrangement that makes the table readable as a list of what the
@@ -7,10 +8,14 @@
 // it at all is that there is one place to look.
 
 #include <engine/core/Log.hpp>
+#include <engine/render/Renderer.hpp>
 #include <engine/ui/Theme.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <imgui.h>
 #include <string>
+#include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
 #include <studio/Widgets.hpp>
@@ -225,7 +230,7 @@ namespace studio {
 
 		// --- the panels -----------------------------------------------------
 
-		// Toggles, like the View menu's rows for the same panels, so the key
+		// Toggles, like the Profilers menu's rows for the same panels, so the key
 		// that opens one also closes it.
 		Operators.Add(
 			{Action::ShowStatistics, "Statistics", "Show or hide the frame rate panel", always, [this] {
@@ -234,13 +239,27 @@ namespace studio {
 		);
 
 		Operators.Add(
-			{Action::ShowFrameGraph, "Frame Graph", "Show or hide where the frame went", always, [this] {
-				 ShowFrameGraph = !ShowFrameGraph;
-			 }}
+			{Action::ShowFrameGraph,
+			 "CPU FrameGraph",
+			 "Show or hide where the frame's CPU time went",
+			 always,
+			 [this] { ShowFrameGraph = !ShowFrameGraph; }}
 		);
-		Operators.Add({Action::ShowHeap, "Heap", "Show or hide where the memory went", always, [this] {
+		Operators.Add(
+			{Action::ShowGpuFrameGraph,
+			 "GPU FrameGraph",
+			 "Show or hide where the frame's GPU time went",
+			 always,
+			 [this] { ShowGpuFrameGraph = !ShowGpuFrameGraph; }}
+		);
+		Operators.Add({Action::ShowHeap, "CPU Heap", "Show or hide where the memory went", always, [this] {
 						   ShowHeap = !ShowHeap;
 					   }});
+		Operators.Add(
+			{Action::ShowGpuHeap, "GPU Heap", "Show or hide where the GPU memory went", always, [this] {
+				 ShowGpuHeap = !ShowGpuHeap;
+			 }}
+		);
 		Operators.Add(
 			{Action::ShowPreferences, "Preferences", "Show or hide Studio preferences", always, [this] {
 				 ShowSettings = !ShowSettings;
@@ -253,6 +272,20 @@ namespace studio {
 		Operators.Add({Action::CommandPalette, "Command Palette", "Find and run any command", always, [this] {
 						   ShowPalette = !ShowPalette;
 					   }});
+
+		Operators.Add(
+			{Action::TakeScreenshot,
+			 "Screenshot",
+			 "Save a 1920x1080 image of the selected viewport",
+			 [this] {
+				 if (ScreenshotToken != 0 || ScreenshotViewport.has_value())
+					 return Availability::No("a screenshot is already being taken");
+				 const ViewportState *extra = ExtraAt(FocusedViewport);
+				 const bool open = extra != nullptr ? extra->Open : ShowViewport;
+				 return open ? Availability::Yes() : Availability::No("no viewport is open");
+			 },
+			 [this] { ScreenshotViewport = FocusedViewport; }}
+		);
 
 		Operators.Add(
 			{Action::SearchAllReplaceAll,
@@ -276,8 +309,184 @@ namespace studio {
 		// unreachable and an editor that refused to start over it would make
 		// every command unreachable.
 		for (const Keybind &binding : Keybinds::All()) {
-			if (Operators.Find(binding.Bound) == nullptr) {
+			if (binding.Bound != Action::Count && Operators.Find(binding.Bound) == nullptr) {
 				ENGINE_WARN("command '{}' has a binding and no operator", binding.Id);
+			}
+		}
+	}
+
+	std::vector<EditorCommand> Editor::ToggleCommands() {
+		std::vector<EditorCommand> commands;
+
+		// Every panel. The id is the panel's `panels.json` id in lower case,
+		// which is also the id of the six panels that have an `Action`, so
+		// those merge into their action rather than listing twice.
+		for (const PanelToggle &panel : PanelToggles()) {
+			std::string id = std::string("panel.") + panel.Id;
+			std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) {
+				return static_cast<char>(std::tolower(c));
+			});
+			AddCommand(
+				commands,
+				FlagCommand(
+					std::move(id),
+					"Panel",
+					std::string("Toggle ") + panel.Label,
+					std::string("Show or hide the ") + panel.Label + " panel",
+					panel.Open
+				)
+			);
+		}
+
+		// Every running plugin's dock widget. One that hosts a built-in panel
+		// shares that panel's open flag and is already listed above.
+		for (PluginPresentation *plugin : Plugins) {
+			if (plugin == nullptr || !plugin->Running) {
+				continue;
+			}
+			for (PluginWidget &widget : plugin->Widgets) {
+				if (widget.BuiltinPanel != BuiltinStudioPanel::None) {
+					continue;
+				}
+				AddCommand(
+					commands,
+					FlagCommand(
+						"plugin." + CommandId(PluginIdentity(*plugin), widget.Id),
+						"Plugin",
+						"Toggle " + widget.Title,
+						"Show or hide the " + widget.Title + " widget of " + plugin->Manifest.Name,
+						&widget.Open
+					)
+				);
+			}
+		}
+
+		// What is drawn over the viewports. Ids are `CommandId("View", label)`,
+		// the id a View menu row with the same label generates, so the topbar
+		// rows below merge with these by id and by flag and keep these
+		// descriptions.
+		const auto view = [&](const char *label, const char *description, bool *flag) {
+			AddCommand(commands, FlagCommand(CommandId("View", label), "View", label, description, flag));
+		};
+		view("Ground Grid", "Draw the ground grid and origin axes", &ShowGrid);
+		view("Direction Gizmo", "Draw the axis widget in the viewport corner", &ShowDirectionGizmo);
+		view("3D Cursor", "Draw the 3D cursor", &ShowCursor);
+		view("Orbit Around Cursor", "Orbit the camera around the 3D cursor", &OrbitCamera);
+		view("Lock Camera Direction", "Keep the camera facing one way while it moves", &DirectionLocked);
+		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
+		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
+		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);
+		view("Character Tiers", "Label each character with its simulation tier", &ShowCharacterTiers);
+		view("LOD Debug Radii", "Draw the distances levels of detail switch at", &ShowLodDebugRadii);
+
+		// The renderer keeps this one, so it has no flag to point at.
+		EditorCommand wireframe;
+		wireframe.Id = CommandId("View", "Wireframe");
+		wireframe.Category = "View";
+		wireframe.Name = "Wireframe";
+		wireframe.Description = "Draw the world as triangle edges";
+		wireframe.Checked = [this] { return Renderer.Wireframe(); };
+		wireframe.Run = [this] { Renderer.SetWireframe(!Renderer.Wireframe()); };
+		AddCommand(commands, std::move(wireframe));
+
+		// Every first-order topbar dropdown row that is a toggle or a call, so
+		// each one has a keybind row and a palette entry. Operator rows are
+		// already listed through their `Action`, and rows that draw a list or a
+		// submenu are not one command. A row whose flag a panel or view toggle
+		// above already holds merges into it, and a greyed row refuses there
+		// too, with its hint as the reason, so the menu and the palette agree.
+		for (TopbarItem &row : TopbarItems()) {
+			if (row.Command || row.Draw) {
+				continue;
+			}
+			EditorCommand command;
+			if (row.Toggle != nullptr) {
+				command =
+					FlagCommand(CommandId(row.Menu, row.Label), row.Menu, row.Label, row.Hint, row.Toggle);
+			} else if (row.Run) {
+				command.Id = CommandId(row.Menu, row.Label);
+				command.Category = row.Menu;
+				command.Name = row.Label;
+				command.Description = row.Hint;
+				command.Run = std::move(row.Run);
+			} else {
+				continue;
+			}
+			if (!row.Enabled) {
+				std::string reason = row.Hint[0] != '\0' ? row.Hint : "not available right now";
+				command.Poll = [reason = std::move(reason)] { return Availability::No(reason); };
+			}
+			AddCommand(commands, std::move(command));
+		}
+
+		return commands;
+	}
+
+	std::vector<EditorCommand> Editor::PaletteCommands() {
+		std::vector<EditorCommand> commands;
+		for (const Operator &op : Operators.All()) {
+			EditorCommand command;
+			for (const Keybind &binding : Keybinds::All()) {
+				if (binding.Bound == op.Id) {
+					command.Id = binding.Id;
+					break;
+				}
+			}
+			command.Category = CommandCategory(command.Id);
+			command.Name = op.Name;
+			command.Description = op.Description;
+			command.Bound = op.Id;
+			AddCommand(commands, std::move(command));
+		}
+
+		// Another source is a loop like this one, appending through
+		// `AddCommand` so a command two sources name is listed once.
+		for (EditorCommand &command : ToggleCommands()) {
+			AddCommand(commands, std::move(command));
+		}
+		return commands;
+	}
+
+	void Editor::RunToggleShortcuts() {
+		// Registered every frame because the list changes as plugins start and
+		// stop; `Register` finds an existing row by id and does nothing else.
+		for (const EditorCommand &command : ToggleCommands()) {
+			const Keybind &row =
+				Keybinds::Register(command.Id, command.Name, command.Description, Scope::Global);
+
+			// A row that is an `Action` fires through the operator loop in
+			// `DrawShortcuts`; firing it here too would toggle it twice.
+			if (row.Bound == Action::Count && Keybinds::Fired(command.Id)) {
+				studio::RunCommand(command, Operators);
+			}
+		}
+	}
+
+	namespace {
+		// Paints a palette label, the matched characters in the accent colour.
+		// Runs of one colour are drawn as one string, so a multi-byte
+		// character is never split unless the query itself matched inside it.
+		void PaintMatchedLabel(
+			ImDrawList *draw,
+			ImVec2 at,
+			const std::string &label,
+			const std::vector<size_t> &highlight,
+			ImU32 colour
+		) {
+			const ImU32 accent = engine::ui::AccentColour();
+			size_t start = 0;
+			while (start < label.size()) {
+				const bool lit = std::binary_search(highlight.begin(), highlight.end(), start);
+				size_t end = start + 1;
+				while (end < label.size() &&
+					   std::binary_search(highlight.begin(), highlight.end(), end) == lit) {
+					end++;
+				}
+				const char *begin = label.data() + start;
+				const char *finish = label.data() + end;
+				draw->AddText(at, lit ? accent : colour, begin, finish);
+				at.x += ImGui::CalcTextSize(begin, finish).x;
+				start = end;
 			}
 		}
 	}
@@ -296,7 +505,7 @@ namespace studio {
 			ImGuiCond_Always,
 			ImVec2(0.5f, 0.0f)
 		);
-		ImGui::SetNextWindowSize(ImVec2(520.0f * Settings.Scale, 0.0f), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(640.0f * Settings.Scale, 0.0f), ImGuiCond_Always);
 
 		if (!ImGui::BeginPopup("##palette")) {
 			ShowPalette = false;
@@ -310,17 +519,20 @@ namespace studio {
 
 		// Focused on the frame it opens, so the first keystroke is part of the
 		// query rather than being swallowed. The same trick `PathPrompt` uses.
-		if (ImGui::IsWindowAppearing()) {
+		const bool appearing = ImGui::IsWindowAppearing();
+		if (appearing) {
 			ImGui::SetKeyboardFocusHere();
 			PaletteQuery.clear();
 			PaletteCursor = 0;
 		}
 
 		ImGui::SetNextItemWidth(-1.0f);
+		bool moved = appearing;
 		if (TextField("##palette-query", PaletteQuery, "type a command")) {
 			// The row that was second for one query is not the second for the
 			// next, so the cursor cannot survive a change to the filter.
 			PaletteCursor = 0;
+			moved = true;
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
 			ShowPalette = false;
@@ -329,7 +541,10 @@ namespace studio {
 			return;
 		}
 
-		const std::vector<const Operator *> found = Operators.Matching(PaletteQuery);
+		// Built while the palette is open only, so panels and plugin widgets
+		// that appeared since it last opened are in it.
+		const std::vector<EditorCommand> commands = PaletteCommands();
+		const std::vector<CommandMatch> found = RankCommands(commands, PaletteQuery, PaletteRecent);
 
 		if (found.empty()) {
 			ImGui::Separator();
@@ -341,71 +556,92 @@ namespace studio {
 		const int last = static_cast<int>(found.size()) - 1;
 		if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
 			PaletteCursor = PaletteCursor >= last ? 0 : PaletteCursor + 1;
+			moved = true;
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
 			PaletteCursor = PaletteCursor <= 0 ? last : PaletteCursor - 1;
+			moved = true;
 		}
 		PaletteCursor = std::clamp(PaletteCursor, 0, last);
 
 		ImGui::Separator();
 
-		// **Chosen outside the loop and run after `EndPopup`.** Running an
-		// operator from inside the row that drew it would let an operator that
-		// closes the palette - or opens a modal - do so while imgui is still
-		// inside the popup it belongs to.
-		const Operator *chosen = nullptr;
+		// **Chosen outside the loop and run after `EndPopup`.** Running a
+		// command from inside the row that drew it would let one that closes
+		// the palette - or opens a modal - do so while imgui is still inside
+		// the popup it belongs to.
+		int chosen = -1;
 
-		if (ImGui::BeginChild("##palette-rows", ImVec2(0.0f, 320.0f * Settings.Scale))) {
+		const float lineHeight = ImGui::GetTextLineHeight();
+		const float spacing = ImGui::GetStyle().ItemSpacing.x;
+		const float box = lineHeight * 0.7f;
+
+		if (ImGui::BeginChild("##palette-rows", ImVec2(0.0f, 360.0f * Settings.Scale))) {
+			ImDrawList *draw = ImGui::GetWindowDrawList();
+			const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
+			const ImU32 muted = engine::ui::MutedColour();
+
 			for (int index = 0; index <= last; index++) {
-				const Operator *op = found[static_cast<size_t>(index)];
-				const Availability state = op->Poll();
+				const CommandMatch &match = found[static_cast<size_t>(index)];
+				const EditorCommand &command = commands[match.Index];
+				const Availability state = CommandAvailability(command, Operators);
 
 				// The id is pinned to the command rather than to the label, so
 				// a row keeps its identity as the filter reorders the list.
-				ImGui::PushID(static_cast<int>(op->Id));
-
-				if (!state.Ready) {
-					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-				}
-
+				ImGui::PushID(command.Id.c_str());
 				if (ImGui::Selectable(
-						std::string(op->Name).c_str(),
-						index == PaletteCursor,
-						ImGuiSelectableFlags_AllowDoubleClick
+						"##command", index == PaletteCursor, ImGuiSelectableFlags_AllowDoubleClick
 					)) {
-					chosen = op;
+					chosen = index;
+				}
+				const ImVec2 rowMin = ImGui::GetItemRectMin();
+				const ImVec2 rowMax = ImGui::GetItemRectMax();
+				if (ImGui::IsItemHovered() && !command.Description.empty()) {
+					ImGui::SetTooltip("%s", command.Description.c_str());
 				}
 
-				if (!state.Ready) {
-					ImGui::PopStyleColor();
+				// A box for every toggle, filled when it is on. Every row keeps
+				// the column, so labels line up whether or not they toggle.
+				const ImVec2 boxMin(rowMin.x, rowMin.y + (lineHeight - box) * 0.5f);
+				const ImVec2 boxMax(boxMin.x + box, boxMin.y + box);
+				if (IsChecked(command)) {
+					draw->AddRectFilled(boxMin, boxMax, engine::ui::AccentColour());
+				} else if (IsToggle(command)) {
+					draw->AddRect(boxMin, boxMax, muted);
 				}
+
+				PaintMatchedLabel(
+					draw,
+					ImVec2(boxMax.x + spacing, rowMin.y),
+					CommandLabel(command),
+					match.Highlight,
+					state.Ready ? text : muted
+				);
 
 				// **The reason, where a shortcut would go when there is one.**
 				// A greyed row that does not say why is a row somebody clicks
 				// twice before giving up. See `Operators.hpp`.
-				const std::string right = state.Ready ? Keybinds::Of(op->Id).Text() : state.Reason;
-
+				const Keybind *binding = Keybinds::Find(command.Id);
+				const std::string keys = binding != nullptr ? binding->Keys.Text() : std::string();
+				const std::string right = state.Ready ? keys : state.Reason;
 				if (!right.empty()) {
-					ImGui::SameLine();
 					const float width = ImGui::CalcTextSize(right.c_str()).x;
-					ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - width);
-					ImGui::TextDisabled("%s", right.c_str());
+					draw->AddText(ImVec2(rowMax.x - width, rowMin.y), muted, right.c_str());
 				}
 
-				if (index == PaletteCursor && ImGui::IsWindowAppearing()) {
+				if (index == PaletteCursor && moved) {
 					ImGui::SetScrollHereY();
 				}
-
 				ImGui::PopID();
 			}
 		}
 		ImGui::EndChild();
 
 		if (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) {
-			chosen = found[static_cast<size_t>(PaletteCursor)];
+			chosen = PaletteCursor;
 		}
 
-		if (chosen != nullptr) {
+		if (chosen >= 0) {
 			ShowPalette = false;
 			ImGui::CloseCurrentPopup();
 		}
@@ -414,9 +650,12 @@ namespace studio {
 
 		// Outside the popup, per the note above. An unavailable command is a
 		// no-op rather than a refusal with a message: the reason is already on
-		// the row that was clicked.
-		if (chosen != nullptr) {
-			Operators.Run(chosen->Id);
+		// the row that was chosen.
+		if (chosen >= 0) {
+			const EditorCommand &command = commands[found[static_cast<size_t>(chosen)].Index];
+			if (studio::RunCommand(command, Operators)) {
+				RememberCommand(PaletteRecent, command.Id);
+			}
 		}
 	}
 }

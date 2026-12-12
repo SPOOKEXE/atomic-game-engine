@@ -18,32 +18,10 @@ namespace studio {
 
 	engine::gui::Screen
 	ResolveGuiPreviewScreen(GuiPreviewSettings settings, float panelWidth, float panelHeight) {
-		engine::gui::Screen screen;
-		switch (settings.Profile) {
-		case GuiPreviewProfile::Desktop:
-			screen.Width = panelWidth;
-			screen.Height = panelHeight;
-			break;
-		case GuiPreviewProfile::Phone:
-			screen.Width = 390.0f;
-			screen.Height = 844.0f;
-			screen.SafeArea.Top = 47.0f;
-			screen.SafeArea.Bottom = 34.0f;
-			break;
-		case GuiPreviewProfile::Tablet:
-			screen.Width = 1024.0f;
-			screen.Height = 1366.0f;
-			screen.SafeArea.Top = 24.0f;
-			screen.SafeArea.Bottom = 20.0f;
-			break;
-		}
-		screen.InterfaceScale = std::max(0.1f, settings.InterfaceScale);
-		screen.TextScale = std::max(0.1f, settings.TextScale);
-		return screen;
-	}
-
-	glm::vec2 GuiPreviewControlsPosition(glm::vec2 imageMinimum) {
-		return imageMinimum + glm::vec2{8.0f, 8.0f};
+		return ResolveEmulatedDisplay(
+				   settings.Device, panelWidth, panelHeight, settings.InterfaceScale, settings.TextScale
+		)
+			.Screen;
 	}
 
 	bool ViewportDirectionControls::WireframeContains(float x, float y) const {
@@ -139,27 +117,6 @@ namespace studio {
 			return engine::ecs::NULL_ENTITY;
 		}
 		return active->Entity;
-	}
-
-	bool CarryViewportCamera(engine::ecs::Store &store, const CFrame &previous, ViewportCameraPose &pose) {
-		if (previous.Position == pose.Frame.Position) {
-			return false;
-		}
-
-		engine::scene::SeamTransform through;
-		if (!engine::scene::PortalCrossing(store, previous.Position, pose.Frame.Position, through)) {
-			return false;
-		}
-
-		pose.Frame = through.Place(pose.Frame);
-		Vector3 position = pose.Frame.Position;
-		(void)engine::scene::ClearOfPanes(store, position);
-		pose.Frame.Position = position;
-
-		const Vector3 angles = pose.Frame.ToAngles();
-		pose.Pitch = angles.X;
-		pose.Yaw = angles.Y;
-		return true;
 	}
 
 	Vector3

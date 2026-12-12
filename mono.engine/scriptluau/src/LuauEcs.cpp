@@ -1041,6 +1041,27 @@ namespace engine::script {
 		}
 		lua_setglobal(state, "World");
 
+		// `EngineComponents.Visual` -> "scene.Visual", for the component finders
+		// and every other method that takes a component name. Reading a name
+		// that is not there raises, so a typo is not a silent nil.
+		lua_newtable(state);
+		for (const auto &[shortName, fullName] : EngineComponentNames()) {
+			lua_pushlstring(state, fullName.data(), fullName.size());
+			lua_setfield(state, -2, std::string(shortName).c_str());
+		}
+		lua_newtable(state);
+		lua_pushcfunction(
+			state,
+			[](lua_State *inner) -> int {
+				luaL_errorL(inner, "no engine component named '%s'", luaL_tolstring(inner, 2, nullptr));
+			},
+			"EngineComponents.__index"
+		);
+		lua_setfield(state, -2, "__index");
+		lua_setmetatable(state, -2);
+		lua_setreadonly(state, -1, true);
+		lua_setglobal(state, "EngineComponents");
+
 		// **On the shared instance method table rather than on a wrapper**, and
 		// that follows from the model rather than being a convenience: the thing
 		// a component is attached to is an entity, and every `Instance` userdata

@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "surface-effect.glsl"
 #include "transparent-layer-filter.glsl"
 
 // A ribbon's fragment: the texture along its length, tinted by the sequence.
@@ -19,8 +20,10 @@ layout(set = 3, binding = 0) uniform Material {
 	// draws its gradient flat, which is a visible strip rather than nothing -
 	// the missing-texture rule the mesh and particle paths both follow.
 	// y: wrap V as well as U for a tiled face Texture.
-	// z, w: unused, named so the struct's size is stated.
+	// z: the run's grade. w: the clock its grain moves on.
 	vec4 Flags;
+	// x: a capture atlas cell's corner; always zero on the main view's layers.
+	vec4 Capture;
 } material;
 
 layout(location = 0) out vec4 outColour;
@@ -40,6 +43,8 @@ void main() {
 
 	vec4 texel = material.Flags.x > 0.5 ? texture(ribbonTexture, uv) : vec4(1.0);
 	vec4 result = texel * inColour;
+	// Flags z is the beam or trail grade and w its clock.
+	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Flags.z, material.Flags.w);
 
 	// Below what an 8-bit target can represent at all. See the particle pass:
 	// the tail of every fading effect is fragments that cost a blend and show

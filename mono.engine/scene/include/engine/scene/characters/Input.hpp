@@ -29,6 +29,7 @@
 
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/characters/Controller.hpp>
 
 #include <cstdint>
 #include <string_view>
@@ -115,6 +116,8 @@ namespace engine::scene {
 		F10,
 		F11,
 		F12,
+		// "/", which opens the default chat entry.
+		Slash,
 
 		// The keyboard bitset ends here. Controller buttons live in
 		// `ControllerState`, so adding them does not move `InputState`'s saved
@@ -193,6 +196,9 @@ namespace engine::scene {
 		Gamepad6,
 		Gamepad7,
 		Gamepad8,
+		// A finger on a touch screen. Every contact reports as this one source;
+		// `TouchEvent::Contact` tells contacts apart.
+		Touch,
 
 		// Not a source. The count.
 		Count,
@@ -267,144 +273,119 @@ namespace engine::scene {
 		}
 	};
 
-	// The stable controller slots exposed as `Gamepad1` through `Gamepad8`.
-	//
-	// @since v0.21
-	inline constexpr size_t MAX_CONTROLLERS = 8;
-
-	// A standardized gamepad button, or the corresponding raw joystick button.
-	//
-	// @since v0.21
-	enum class ControllerButton : uint8_t {
-		A,
-		B,
-		X,
-		Y,
-		LeftShoulder,
-		RightShoulder,
-		LeftTrigger,
-		RightTrigger,
-		LeftStick,
-		RightStick,
-		Start,
-		Select,
-		DPadUp,
-		DPadDown,
-		DPadLeft,
-		DPadRight,
-		Count,
-	};
-
-	// A standardized gamepad axis, normalized to a float by the input adapter.
-	//
-	// @since v0.21
-	enum class ControllerAxis : uint8_t {
-		LeftX,
-		LeftY,
-		RightX,
-		RightY,
-		LeftTrigger,
-		RightTrigger,
-		Count,
-	};
-
-	// One connected gamepad or raw joystick, normalized for a world.
-	//
-	// @since v0.21
-	struct ControllerSlot {
-		// Current, previous and tick-latched standardized button bits.
-		//@{
-		uint32_t Buttons = 0;
-		uint32_t PreviousButtons = 0;
-		uint32_t PressedButtons = 0;
-		//@}
-
-		// Current and previous normalized axis values.
-		//@{
-		float Axes[static_cast<size_t>(ControllerAxis::Count)] = {};
-		float PreviousAxes[static_cast<size_t>(ControllerAxis::Count)] = {};
-		//@}
-
-		// Current and previous connection state.
-		//@{
-		bool Connected = false;
-		bool PreviousConnected = false;
-		//@}
-
-		// Whether SDL recognized this as a standardized gamepad.
-		bool Mapped = false;
-
-		// Keeps the serialized layout explicitly initialized.
-		uint8_t Reserved = 0;
-
-		// Reports whether a button is currently held.
-		bool IsDown(ControllerButton button) const {
-			return (Buttons & (1u << static_cast<uint8_t>(button))) != 0;
-		}
-
-		// Reports a button's up-to-down edge in this frame.
-		bool WasPressed(ControllerButton button) const {
-			const uint32_t bit = 1u << static_cast<uint8_t>(button);
-			return (Buttons & bit) != 0 && (PreviousButtons & bit) == 0;
-		}
-
-		// Reports a button's down-to-up edge in this frame.
-		bool WasReleased(ControllerButton button) const {
-			const uint32_t bit = 1u << static_cast<uint8_t>(button);
-			return (Buttons & bit) == 0 && (PreviousButtons & bit) != 0;
-		}
-	};
-
-	// Controller input is separate from `InputState` so its addition does not
-	// rewrite the established keyboard and pointer save layout.
-	//
-	// @since v0.21
-	struct ControllerState {
-		// Stable Gamepad1 through Gamepad8 slots.
-		ControllerSlot Slots[MAX_CONTROLLERS];
-
-		// Retains button presses until the simulation tick consumes them.
-		void LatchPresses() {
-			for (ControllerSlot &slot : Slots) {
-				slot.PressedButtons |= slot.Buttons & ~slot.PreviousButtons;
-			}
-		}
-
-		// Clears every retained button press after a simulation tick.
-		void ConsumeTaps() {
-			for (ControllerSlot &slot : Slots) {
-				slot.PressedButtons = 0;
-			}
-		}
-
-		// Reports whether at least one controller slot is connected.
-		bool AnyConnected() const {
-			for (const ControllerSlot &slot : Slots) {
-				if (slot.Connected) {
-					return true;
-				}
-			}
-			return false;
-		}
-
-		// Reports whether a connection, button or axis changed this frame.
-		bool HasFrameEvents() const {
-			for (const ControllerSlot &slot : Slots) {
-				if (slot.Connected != slot.PreviousConnected || slot.Buttons != slot.PreviousButtons) {
-					return true;
-				}
-				for (size_t axis = 0; axis < static_cast<size_t>(ControllerAxis::Count); axis++) {
-					if (slot.Axes[axis] != slot.PreviousAxes[axis]) {
-						return true;
-					}
-				}
-			}
-			return false;
-		}
-	};
-
 	// Returns the script-facing key name for a standardized button.
 	KeyCode KeyOf(ControllerButton button);
+
+	// The most touch contacts tracked at once. A finger past this is ignored
+	// until one of the tracked ones lifts.
+	//
+	// @since v0.26
+	inline constexpr size_t MAX_TOUCHES = 10;
+
+	// How many touch events a world keeps for readers that run less often than
+	// input is written. A reader more than this far behind loses the oldest.
+	//
+	// @since v0.26
+	inline constexpr size_t TOUCH_EVENT_CAPACITY = 64;
+
+	// What one touch event reports.
+	//
+	// @since v0.26
+	enum class TouchEventKind : uint8_t {
+		// A finger landed.
+		Started,
+		// A finger moved.
+		Moved,
+		// A finger lifted or the platform cancelled it.
+		Ended,
+		// A finger lifted soon after landing, without travelling far or pinching.
+		Tap,
+		// Two fingers moved apart or together.
+		Pinch,
+	};
+
+	// Where a pinch is, as `Enum.UserInputState` spells it.
+	//
+	// @since v0.26
+	enum class TouchGesturePhase : uint8_t {
+		Begin,
+		Change,
+		End,
+	};
+
+	// One touch edge or gesture, in window pixels.
+	//
+	// Contact events (`Started`, `Moved`, `Ended`, `Tap`) describe one finger.
+	// A `Pinch` describes two: `Position` and `Other` are the two fingers.
+	//
+	// @since v0.26
+	struct TouchEvent {
+		// The finger's position, or the first pinching finger's.
+		core::Vector2 Position;
+		// Motion since this finger's previous event.
+		core::Vector2 Delta;
+		// Where the finger landed. Read by the script pump to decide whether
+		// the touch began on the 2D interface.
+		core::Vector2 StartPosition;
+		// The second pinching finger. Zero for a contact event.
+		core::Vector2 Other;
+		// A pinch's distance over its distance when it began.
+		float Scale = 1.0f;
+		// How fast `Scale` changed, per second.
+		float Velocity = 0.0f;
+		// A per-finger number, stable from `Started` to `Ended`. Never zero.
+		uint32_t Contact = 0;
+		TouchEventKind Kind = TouchEventKind::Started;
+		TouchGesturePhase Phase = TouchGesturePhase::Begin;
+		// Explicit padding, so a save carries no unwritten bytes.
+		uint8_t Reserved[2] = {};
+	};
+
+	// The touch screen, as a world can see it.
+	//
+	// **A ring of events rather than a set of contacts with `Previous` twins.**
+	// A finger can land and lift between two script ticks, and a tap is nothing
+	// but that. Each reader keeps the count it last read up to, so nothing is
+	// read twice and nothing is missed until it falls `TOUCH_EVENT_CAPACITY`
+	// behind. The client writes a whole copy each frame; nothing in a world
+	// appends.
+	//
+	// Separate from `InputState` so touch does not move that type's saved
+	// layout, which is `ControllerState`'s reason too.
+	//
+	// @since v0.26
+	struct TouchState {
+		// Event `n` (counting from zero) is at `Events[n % TOUCH_EVENT_CAPACITY]`.
+		TouchEvent Events[TOUCH_EVENT_CAPACITY];
+		// Events ever written.
+		uint64_t Written = 0;
+		// Fingers down now.
+		uint32_t Active = 0;
+		// Whether the machine has a touch screen or a touch has been seen.
+		// `UserInputService.TouchEnabled`.
+		bool Enabled = false;
+		// Explicit padding, so a save carries no unwritten bytes.
+		uint8_t Reserved[3] = {};
+
+		// Appends one event, overwriting the oldest once the ring is full.
+		void Push(const TouchEvent &event) {
+			Events[Written % TOUCH_EVENT_CAPACITY] = event;
+			Written++;
+		}
+
+		// The event numbered `index`, which must be in `[Oldest(), Written)`.
+		const TouchEvent &At(uint64_t index) const {
+			return Events[index % TOUCH_EVENT_CAPACITY];
+		}
+
+		// The oldest event still held.
+		uint64_t Oldest() const {
+			return Written > TOUCH_EVENT_CAPACITY ? Written - TOUCH_EVENT_CAPACITY : 0;
+		}
+	};
+
+	// The `Enum.UserInputState` member a pinch phase reports as.
+	const char *Describe(TouchGesturePhase phase);
 
 	// What the player is doing this frame.
 	//
@@ -460,6 +441,18 @@ namespace engine::scene {
 
 		// How far the wheel has turned since the last frame, in notches.
 		float WheelDelta = 0.0f;
+
+		// `UserInputService.MouseDeltaSensitivity`: the scale
+		// `GetMouseDelta` applies. Written by scripts and kept across the
+		// host's per-frame overwrite, like `Behaviour`.
+		float MouseDeltaSensitivity = 1.0f;
+
+		// Pointer motion since the client's scripts last rendered a frame, in
+		// pixels. `LatchPresses` adds each input write's `MouseDelta`, and the
+		// render-stepped barrier clears it, so a camera script that runs once per
+		// presented frame sees every input write's motion even when input is
+		// written more often than frames are presented.
+		core::Vector2 FrameMouseDelta;
 
 		// Which mouse buttons are down, one bit each.
 		uint8_t Buttons = 0;
@@ -548,25 +541,33 @@ namespace engine::scene {
 		// were already being written; they simply had no name.
 		bool PreviousFocused = true;
 
+		// Whether the pointer is over something other than this world's view,
+		// such as another editor panel. Pointer reports then arrive with
+		// `gameProcessed` true, as though an interface had taken them, so a
+		// script can tell motion it should act on from motion elsewhere.
+		//
+		// Written by a host that shows a world in one panel among several.
+		// Taken out of `Reserved`, so `sizeof` is unchanged.
+		bool PointerElsewhere = false;
+
 		// Explicit padding, so the object representation a snapshot writes holds
 		// no uninitialised bytes.
 		//
 		// **It has to reach the end or it is not doing the job it is here for.**
-		// The members above end at 52 and the type aligns to 8, so four declared
-		// bytes are what stops the compiler inserting four nobody named - and
+		// The members above end at 90 and the type aligns to 8, so six declared
+		// bytes are what stops the compiler inserting six nobody named - and
 		// those would be written to a save file by `Column::Write`, which sends
 		// `sizeof(T)` bytes and does not know which of them a member claimed.
 		// This is the only component in the module where that was got wrong
 		// once, and the rest are the reason the rule is worth keeping.
 		//
-		// **Three since `MouseIconEnabled`, the two source fields and
-		// `PressedButtons` took four of the seven**, so `sizeof` has not moved
-		// and no save format has either. That is the whole reason a padding
-		// member is declared rather than left to the compiler: a field added at
-		// the *end* would grow the object and rewrite the layout
-		// `Column::Write` sends, where a field taken out of here costs nothing.
-		// `SIZE_IS_PINNED` in `Input.cpp` is what checks it.
-		uint8_t Reserved[3] = {};
+		// **Six, because `MouseDeltaSensitivity` and `FrameMouseDelta` grew
+		// the object to 96 on purpose and `PointerElsewhere` took one.** Twelve
+		// bytes did not fit in the three that were left. A field taken out of
+		// here costs nothing; one added at the end rewrites the layout
+		// `Column::Write` sends. `SIZE_IS_PINNED` in `Input.cpp` is what checks
+		// it.
+		uint8_t Reserved[6] = {};
 
 		// Whether a key is down now.
 		//
@@ -592,7 +593,8 @@ namespace engine::scene {
 			return !Down.Has(key) && Previous.Has(key);
 		}
 
-		// Records this frame's press edges, so a tick can still see them.
+		// Records this frame's press edges, so a tick can still see them, and
+		// adds this write's pointer motion to `FrameMouseDelta`.
 		//
 		// **Called by whoever writes `Down`, once per frame, after it is
 		// filled.** It is the writer's job rather than the reader's because
@@ -609,6 +611,7 @@ namespace engine::scene {
 			// second input path - which is precisely how `PlayLink::PendingJump`
 			// and the client's own latch came to exist side by side.
 			PressedButtons |= static_cast<uint8_t>(Buttons & ~PreviousButtons);
+			FrameMouseDelta = FrameMouseDelta + MouseDelta;
 		}
 
 		// Whether a key went down since a tick last consumed the edges.

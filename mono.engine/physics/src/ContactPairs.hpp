@@ -132,8 +132,17 @@ namespace engine::physics {
 
 	// Finds the nearest surfaces of a separated pair, including a convex shape
 	// against a triangle soup. The distance cap bounds the mesh triangle walk.
-	SeparatedContact
-	SeparatedBetween(const ShapeInstance &first, const ShapeInstance &second, float maximumDistance);
+	//
+	// `admitFlush` also answers two box faces lying exactly flush, which the
+	// box pair does not report as touching. The narrow phase wants them, so a
+	// stack authored face to face gets rows; the motion sweep does not, because
+	// it treats such a pair as resting on a supporting plane and slides along it.
+	SeparatedContact SeparatedBetween(
+		const ShapeInstance &first,
+		const ShapeInstance &second,
+		float maximumDistance,
+		bool admitFlush = false
+	);
 
 	ContactSolution ContactBetween(const ShapeInstance &first, const ShapeInstance &second);
 
@@ -147,6 +156,18 @@ namespace engine::physics {
 	// @param second The second shape.
 	// @return The contact, or a solution marked not touching.
 	ContactSolution BoxBox(const ShapeInstance &first, const ShapeInstance &second);
+
+	// The axis `BoxBox` builds its manifold on, without the manifold.
+	//
+	// `BoxBox(first, second)` touches exactly when this does and carries this
+	// normal, so a caller that needs only whether two boxes touch and along
+	// what skips the face clipping. The sweeps in `ConvexQuery.cpp` are those
+	// callers.
+	//
+	// @param first  The first box.
+	// @param second The second box.
+	// @return The least-overlap axis, or a choice marked not touching.
+	AxisChoice BoxBoxAxis(const ShapeInstance &first, const ShapeInstance &second);
 
 	// @copydoc BoxBox
 	ContactSolution BoxSphere(const ShapeInstance &first, const ShapeInstance &second);

@@ -1,12 +1,15 @@
 #include <engine/assets/Animation.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Skinning.hpp>
@@ -16,6 +19,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -86,6 +90,75 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	REQUIRE(render::EvaluateAnimations(store) == 2);
 	CHECK(store.Get<scene::Bone>(first.Bone)->Transform.Position.X == 0);
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
+}
+
+// Roblox animates rigs in Workspace and in a ViewportFrame. A template rig
+// kept in storage is neither, so its tracks are not sampled.
+TEST_CASE("a rig in storage is not animated and one in a ViewportFrame is", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.storage");
+	scene::InstallServices(store);
+	const ecs::Entity storage = scene::ServiceOf(store, ecs::Classes::Find(Name("ServerStorage")));
+	const auto stored = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(stored.Rig, storage));
+	const auto shown = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(shown.Rig, scene::WorkspaceOf(store)));
+	// A ViewportFrame draws its contents wherever it sits.
+	const ecs::Entity viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Preview");
+	REQUIRE(store.SetParent(viewport, storage));
+	const auto previewed = MakeCadencedRig(store);
+	REQUIRE(store.SetParent(previewed.Rig, viewport));
+	for (const auto *rig : {&stored, &shown, &previewed})
+		store.GetMutable<scene::AnimationTrack>(rig->Track)->TimePosition = 1;
+	scene::SyncWorldMembership(store);
+	CHECK_FALSE(scene::IsPresented(store, stored.Bone));
+	CHECK(scene::IsPresented(store, previewed.Bone));
+	CHECK(store.Has<scene::OutsideWorld>(previewed.Bone));
+
+	CHECK(render::EvaluateAnimations(store) == 2);
+	CHECK(store.Get<scene::Bone>(stored.Bone)->Transform.Position.X == 0);
+	CHECK(store.Get<scene::Bone>(shown.Bone)->Transform.Position.X == 4);
+	CHECK(store.Get<scene::Bone>(previewed.Bone)->Transform.Position.X == 4);
+
+	// Taking the rig out of storage animates it on the next sync.
+	REQUIRE(store.SetParent(stored.Rig, scene::WorkspaceOf(store)));
+	scene::SyncWorldMembership(store);
+	store.GetMutable<scene::AnimationTrack>(stored.Track)->TimePosition = 2;
+	render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(stored.Bone)->Transform.Position.X == 8);
+}
+
+TEST_CASE("a client's own track hides the authority's track of the same clip", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.local-shadow");
+	const auto own = MakeCadencedRig(store);
+	const auto other = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(own.Track)->TimePosition = 1;
+	store.GetMutable<scene::AnimationTrack>(other.Track)->TimePosition = 2;
+	// What a predicting client's `LoadAnimation` makes: a local row of the
+	// same clip, a round trip ahead of the authority's.
+	const ecs::Entity local =
+		store.CreatePredictedInstance(ecs::Classes::Find(Name("AnimationTrack")), "Track");
+	store.Set(local, ecs::ClientLocal{});
+	REQUIRE(store.SetParent(local, own.Animator));
+	scene::AnimationTrack ahead = *store.Get<scene::AnimationTrack>(own.Track);
+	ahead.TimePosition = 3;
+	store.Set(local, ahead);
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(own.Bone)->Transform.Position.X == 12);
+	CHECK(store.Get<scene::Bone>(other.Bone)->Transform.Position.X == 8);
+	// Faded out, it still holds the clip: the authority's copy, still playing
+	// a round trip late, stays hidden.
+	store.GetMutable<scene::AnimationTrack>(local)->Playing = false;
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(own.Bone)->Transform.Position.X == 0);
+	CHECK(store.Get<scene::Bone>(other.Bone)->Transform.Position.X == 8);
+	CHECK(store.Get<scene::AnimationTrack>(own.Track)->TimePosition == 1);
 }
 
 TEST_CASE("animation tracks sample clip channels into bone transforms", "[render][animation]") {
@@ -163,18 +236,12 @@ TEST_CASE(
 	const auto player = scene::AddPlayer(source, "animated");
 	const auto model = scene::LoadCharacter(source, player);
 	const auto root = source.Get<scene::Character>(model)->Root;
-	source.Set(root, scene::Skeleton{Name("portal.rig"), 1, {}});
-	const auto bone = source.CreateInstance(scene::BoneClass(), "joint");
-	source.SetParent(bone, root);
-	scene::Bone joint;
-	joint.Rest.Position = {0, 1, 0};
-	joint.InverseBind.Position = {0, -1, 0};
-	source.Set(bone, joint);
-	const auto animator = source.CreateInstance(scene::AnimatorClass(), "animator");
-	source.SetParent(animator, root);
-	scene::Animator driver;
-	driver.Rig = root;
-	source.Set(animator, driver);
+	// The character's own R6 skeleton and animator, under a rig name of its own.
+	scene::Skeleton renamed = *source.Get<scene::Skeleton>(root);
+	renamed.Rig = Name("portal.rig");
+	source.Set(root, renamed);
+	const auto animator = scene::AnimatorFor(source, root);
+	REQUIRE(animator != ecs::NULL_ENTITY);
 	const auto clip = source.CreateInstance(ecs::Classes::Find(Name("Animation")), "shared clip");
 	const auto buffer = source.CreateInstance(ecs::Classes::Find(Name("AnimationBuffer")), "shared buffer");
 	assets::AnimationData animation;
@@ -202,14 +269,14 @@ TEST_CASE(
 		instance.HalfExtent = store.Get<scene::Bounds>(root)->HalfExtent;
 		draw.Instances.push_back(instance);
 		render::CollectSkinPalettes(store, draw);
-		REQUIRE(draw.JointFrames.size() == 1);
+		REQUIRE(draw.JointFrames.size() == store.Get<scene::Skeleton>(root)->JointCount);
 		const auto local = draw.JointFrames[0].PointToWorldSpace(mesh);
 		const auto size = instance.HalfExtent * 2;
 		return instance.Frame.PointToWorldSpace({local.X * size.X, local.Y * size.Y, local.Z * size.Z});
 	};
 	const core::Vector3 mesh{.25f, .5f, -.75f};
 	const auto original = vertex(source, root, mesh);
-	const scene::SeamTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
+	const scene::PortalTransform through{core::CFrame::LookAt({40, 20, 10}, {41, 20, 10}), {}, 2};
 	scene::PortalBodyCopy body;
 	std::string failure;
 	REQUIRE(scene::CapturePortalBody(source, player, body, failure));
@@ -222,7 +289,7 @@ TEST_CASE(
 	const auto mapped = vertex(destination, arrived.Root, mesh);
 	CHECK((mapped - through.Point(original)).Magnitude() < 1e-4f);
 	REQUIRE(scene::CapturePortalBody(destination, arrived.Player, body, failure));
-	const scene::SeamTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
+	const scene::PortalTransform reverse{through.Frame.Inverse(), through.Point(through.Origin), .5f};
 	REQUIRE(scene::MapPortalBody(body, reverse, failure));
 	scene::PortalBodyArrival back;
 	REQUIRE(scene::AdmitPortalBody(returned, body, back, failure));
@@ -351,8 +418,9 @@ TEST_CASE(
 			store.Set(rig.Rig, scene::NetworkOwner{owner});
 		}
 		if (requirement == 1) {
-			const auto owner = store.CreateInstance(ecs::Classes::Find(Name("Player")), "Owner");
-			store.Set(rig.Rig, scene::Character{rig.Rig, {}, owner});
+			// A model some player's roster keeps.
+			store.Set(rig.Rig, scene::Character{rig.Rig, {}});
+			store.Set(rig.Rig, scene::RosterMember{});
 		}
 		if (requirement == 2) store.GetMutable<scene::Animator>(rig.Animator)->EvaluationThrottled = false;
 		if (requirement == 3) store.GetMutable<scene::Animator>(rig.Animator)->RootMotion = true;
@@ -407,4 +475,99 @@ TEST_CASE(
 	store.DestroyInstance(rig.Animator);
 	(void)render::EvaluateAnimations(store);
 	CHECK(store.Resource<scene::PoseCadenceHistory>()->Poses.empty());
+}
+
+TEST_CASE("root motion takes the weighted planar movement out of the root joint", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.root-motion-pose");
+	const auto rig = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = 8;
+	const auto poseAt = [&](bool rootMotion, float weight) {
+		auto *driver = store.GetMutable<scene::Animator>(rig.Animator);
+		driver->RootMotion = rootMotion;
+		driver->RootMotionWeight = weight;
+		(void)render::EvaluateAnimations(store);
+		return store.Get<scene::Bone>(rig.Bone)->Transform.Position.X;
+	};
+	CHECK(poseAt(false, 1) == Catch::Approx(32));
+	CHECK(poseAt(true, 1) == Catch::Approx(0).margin(1e-4));
+	CHECK(poseAt(true, 0.5f) == Catch::Approx(16));
+}
+
+TEST_CASE(
+	"a masked track poses only its bones and an additive track offsets the blend", "[render][animation]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation-layers");
+
+	const ecs::Entity rig = store.CreateInstance(ecs::Classes::Find(Name("MeshPart")), "Rig");
+	store.Set(rig, scene::Skeleton{Name("layers.Rig"), 2, {}});
+	const ecs::Entity root = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(root, rig));
+	const ecs::Entity arm = store.CreateInstance(scene::BoneClass(), "Arm");
+	REQUIRE(store.SetParent(arm, root));
+	scene::Bone armBone;
+	armBone.Joint = 1;
+	armBone.ParentJoint = 0;
+	store.Set(arm, armBone);
+	const ecs::Entity animator = store.CreateInstance(scene::AnimatorClass(), "Animator");
+	REQUIRE(store.SetParent(animator, rig));
+
+	// Both joints slide 4 studs along X over one second.
+	const core::CFrame moved(core::Vector3{4, 0, 0});
+	assets::AnimationData slide;
+	slide.Duration = 1.0f;
+	slide.Channels = {{0, {{0.0f, {}}, {1.0f, moved}}}, {1, {{0.0f, {}}, {1.0f, moved}}}};
+	REQUIRE(render::RecordAnimation(store, Name("layers.Slide"), slide));
+	const ecs::Entity clip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Slide");
+	store.Set(clip, scene::AnimationClip{Name("layers.Slide"), Name("layers.Rig")});
+
+	const ecs::Entity track = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Track");
+	REQUIRE(store.SetParent(track, animator));
+	scene::AnimationTrack playing;
+	playing.Clip = clip;
+	playing.TimePosition = 0.5f;
+	playing.Weight = 1.0f;
+	playing.Playing = true;
+	store.Set(track, playing);
+
+	const std::array mask{Name("Arm")};
+	REQUIRE(scene::SetAnimationTrackMask(store, track, mask, false));
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(0.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
+
+	// Listing the root with its descendants reaches the arm as well.
+	const std::array rootOnly{Name("Root")};
+	REQUIRE(scene::SetAnimationTrackMask(store, track, rootOnly, true));
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(2.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
+	REQUIRE(scene::SetAnimationTrackMask(store, track, {}, false));
+
+	// An additive clip whose first key is already 10 studs out adds only its
+	// change from that key, scaled by weight, on top of the override pose.
+	assets::AnimationData offset;
+	offset.Duration = 1.0f;
+	offset.Channels = {
+		{0, {{0.0f, core::CFrame(core::Vector3{10, 0, 0})}, {1.0f, core::CFrame(core::Vector3{12, 0, 0})}}}
+	};
+	REQUIRE(render::RecordAnimation(store, Name("layers.Offset"), offset));
+	const ecs::Entity additiveClip = store.CreateInstance(ecs::Classes::Find(Name("Animation")), "Offset");
+	store.Set(additiveClip, scene::AnimationClip{Name("layers.Offset"), Name("layers.Rig")});
+	const ecs::Entity additive = store.CreateInstance(ecs::Classes::Find(Name("AnimationTrack")), "Additive");
+	REQUIRE(store.SetParent(additive, animator));
+	scene::AnimationTrack layered = playing;
+	layered.Clip = additiveClip;
+	layered.TimePosition = 1.0f;
+	layered.Weight = 0.5f;
+	layered.BlendMode = scene::AnimationBlendMode::Additive;
+	store.Set(additive, layered);
+	(void)render::EvaluateAnimations(store);
+	CHECK(store.Get<scene::Bone>(root)->Transform.Position.X == Catch::Approx(3.0f));
+	CHECK(store.Get<scene::Bone>(arm)->Transform.Position.X == Catch::Approx(2.0f));
 }

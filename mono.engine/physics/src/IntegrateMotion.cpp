@@ -1,4 +1,5 @@
 #include "Integration.hpp"
+#include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -9,17 +10,23 @@
 #include <engine/physics/Integrate.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
 
 namespace engine::physics {
 
 	void IntegrateMotion(ecs::Store &store) {
-		const auto movingCount =
-			store.Query<const scene::Transform, const scene::Motion>().Without<scene::OutsideWorld>().Count();
-		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		IntegrateMotion(store, PrimaryScope(store));
+	}
+
+	void IntegrateMotion(ecs::Store &store, const PhysicsScope &scope) {
+		const auto movingCount = CountScoped(store, scope, [&] {
+			return store.Query<const scene::Transform, const scene::Motion>().Without<scene::CharacterRoot>();
+		});
+		const PhysicsWorkBudget *budget = scope.Budget;
 		// A windowed tick integrates only its admitted bodies; see `WindowTurn`.
 		const bool windowed = budget != nullptr && budget->InProgress && budget->Windowed;
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Integration, windowed ? budget->Active.size() : movingCount
+			scope, PhysicsWorkStage::Integration, windowed ? budget->Active.size() : movingCount
 		);
 		ENGINE_PROFILE_CAT("physics.integrate", core::ProfileCategory::Physics);
 
@@ -29,6 +36,9 @@ namespace engine::physics {
 		// in which case it is that rate's step - see `Clock.hpp`.
 		const float delta = PhysicsStepSeconds(store);
 
+		// A character root is moved by its controller's step and is skipped
+		// here, so it is not moved twice (`scene::CharacterRoot`).
+		//
 		// `const Motion`, so the query cannot be widened into one that writes
 		// velocity - that is the solver's job and it runs in another phase. No
 		// `RigidBody` term: this loads no mass, which is the reason the two
@@ -41,12 +51,15 @@ namespace engine::physics {
 		// the static index every tick, forever. A consumer that needs a
 		// replication delta out of an integrated world marks it in its own
 		// publish step, where the claim belongs.
-		store.Query<scene::Transform, const scene::Motion>().Without<scene::OutsideWorld>().EachParallel(
-			[delta, budget](ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion) {
-				if (PhysicsBodyParked(budget, entity)) return;
-				IntegrateOne(transform, motion, delta);
-			},
-			INTEGRATE_GRAIN
-		);
+		Scoped(store.Query<scene::Transform, const scene::Motion>().Without<scene::CharacterRoot>(), scope)
+			.EachParallel(
+				[delta, budget, &store, &scope](
+					ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion
+				) {
+					if (PhysicsBodyParked(budget, entity) || !InScopeRow(store, entity, scope)) return;
+					IntegrateOne(transform, motion, delta);
+				},
+				INTEGRATE_GRAIN
+			);
 	}
 }

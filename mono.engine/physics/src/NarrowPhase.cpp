@@ -1,6 +1,7 @@
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
 #include "PipelineInternals.hpp"
+#include "RootScope.hpp"
 #include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -35,11 +36,6 @@ namespace engine::physics {
 		// same reason.
 		constexpr float PERSISTENT_NORMAL_DOT = 0.999999f;
 		constexpr float PERSISTENT_TANGENT_DISTANCE = CONTACT_TOLERANCE * 0.1f;
-
-		core::Vector3 VelocityAt(const PlacedCollider &collider, const core::Vector3 &point) {
-			return collider.LinearVelocity +
-				   collider.AngularVelocity.Cross(point - collider.Shape.Frame.Position);
-		}
 
 		bool Before(const ContactManifold &left, const ContactManifold &right) {
 			return left.A.Id < right.A.Id || (left.A.Id == right.A.Id && left.B.Id < right.B.Id);
@@ -243,26 +239,30 @@ namespace engine::physics {
 	}
 
 	void NarrowPhase(ecs::Store &store) {
-		ChargePhysicsWork(store, PhysicsWorkStage::Narrowphase, 0);
+		NarrowPhase(store, PrimaryScope(store));
+	}
+
+	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope) {
+		ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, 0);
 		ENGINE_PROFILE_CAT("physics.narrowphase", core::ProfileCategory::Physics);
 
-		PhysicsWorld *world = PreparedWorldMutable(store);
+		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
 			return;
 		}
 
 		// Sparse new pairs can still retire an entire previous contact cache.
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifolds(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifolds(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidates(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidates(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifoldBatches(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentManifoldBatches(*world).size()
 		);
 		ChargePhysicsWork(
-			store, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidateBatches(*world).size()
+			scope, PhysicsWorkStage::Narrowphase, PipelineInternals::PersistentCandidateBatches(*world).size()
 		);
 
 		// Refilled, never freed - this step owns both lists. Manifolds keep their
@@ -336,7 +336,7 @@ namespace engine::physics {
 			if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
 				continue;
 			ChargePhysicsPairWork(
-				store,
+				scope,
 				PhysicsWorkStage::Narrowphase,
 				firstTable[source.FirstIndex()].Shape,
 				secondTable[source.SecondIndex()].Shape
@@ -492,19 +492,22 @@ namespace engine::physics {
 
 							stats.SpeculativeTested++;
 							const SeparatedContact separated =
-								SeparatedBetween(first.Shape, second.Shape, SPECULATIVE_DISTANCE);
+								SeparatedBetween(first.Shape, second.Shape, SPECULATIVE_DISTANCE, true);
 							if (!separated.Found) {
 								continue;
 							}
 							stats.SpeculativeWithinSkin++;
 
-							const float separatingSpeed = (VelocityAt(second, separated.OnSecond) -
-														   VelocityAt(first, separated.OnFirst))
-															  .Dot(separated.Normal);
-							const float reachable = -separatingSpeed * deltaSeconds + SPECULATIVE_DISTANCE;
-							if (!(separatingSpeed < 0.0f) || separated.Distance > reachable) {
-								continue;
-							}
+							// **Every pair inside the skin gets a row, closing or not.**
+							// The row only caps closing speed at what reaches the
+							// surface, so a still or separating pair feels nothing. What
+							// it buys is the pair the solve itself starts closing: in a
+							// stack authored face to face every box falls together, the
+							// floor stops the bottom one, and the box above it has to
+							// be caught in the same solve. Gated on the integrated
+							// velocities instead, each layer landed one tick after the
+							// one below and the top of a sixteen-box column hit at
+							// 2.5 m/s.
 
 							ContactManifold speculative;
 							speculative.A = pair.A;

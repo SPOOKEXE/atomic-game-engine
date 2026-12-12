@@ -167,6 +167,10 @@ namespace engine::ecs {
 		// Studio's presentation group. An invalid name leaves the property unassigned.
 		core::Name PropertiesTag;
 
+		// What the property does, shown when Studio's name cell is hovered.
+		// Empty when undocumented. Static lifetime; set by `Classes::Document`.
+		std::string_view Description;
+
 		// That same name's text, resolved once when the property is declared.
 		//
 		// **`core::Name::Text()` takes the process-wide name registry's lock**,
@@ -243,6 +247,13 @@ namespace engine::ecs {
 		// replica. The setter must not mutate authority-owned rows through references.
 		// Store::SetProperty enforces both this opt-in and the predicted index range.
 		bool PredictedWritable = false;
+
+		// Allows runtime writes on any live instance in a replica, because the
+		// setter writes only client-local state and never the instance's
+		// replicated rows. `Humanoid.Jump` is the one: on the local player's
+		// active character it latches the client's own jump request. The setter
+		// refuses what it cannot keep local.
+		bool ReplicaLocalWrite = false;
 
 		// False for a property a *script* may not touch, in either direction.
 		//
@@ -381,12 +392,31 @@ namespace engine::ecs {
 		// Derived classes choose separately so authored surface cameras stay content.
 		bool RuntimeLocal = false;
 
+		// This exact class stays with the authority, and so does everything
+		// under an instance of it: `scene::SyncReplicate` places it like an
+		// instance outside every client-visible service. The server still sees,
+		// saves and runs it; only clients never receive it.
+		bool AuthorityOnly = false;
+
 		// Whether Studio may offer this class for insertion. A class can remain
 		// part of `IsA` while being absent from authoring surfaces.
 		bool StudioVisible = true;
 
 		// The class's object-model role.
 		ClassKind Kind = ClassKind::Concrete;
+	};
+
+	// One property's description, for `Classes::Document`.
+	//
+	// Both strings are views and must have static lifetime: write them as
+	// literals in a `constexpr` table beside the class's declarations.
+	//
+	// @since v0.26
+	struct PropertyDoc {
+		// The declared property name.
+		std::string_view Property;
+		// One short sentence on what it does, with units where they matter.
+		std::string_view Description;
 	};
 
 	// Registers classes and answers questions about them.
@@ -558,10 +588,15 @@ namespace engine::ecs {
 		// Declares viewer ownership for this exact class, without inheriting it.
 		static void SetRuntimeLocal(ClassId id, bool local);
 
+		// Declares that this exact class and its instances' subtrees never
+		// replicate to clients, without inheriting it.
+		static void SetAuthorityOnly(ClassId id, bool authorityOnly);
+
 		// Advances whenever a declaration changes what `Describe` answers for
-		// an existing class: a property list or a viewer-only flag. A cached
-		// property lookup or locality answer is valid while this repeats, and
-		// descriptor pointers stay put while it does.
+		// an existing class: a property list, a viewer-only flag or an
+		// authority-only flag. A cached property lookup or locality answer is
+		// valid while this repeats, and descriptor pointers stay put while it
+		// does.
 		//
 		// @return A counter that only increases.
 		static uint64_t Revision();
@@ -591,6 +626,17 @@ namespace engine::ecs {
 		// @param tag          The presentation group, or invalid to leave it unassigned.
 		// @return Whether that exact class declares the property.
 		static bool SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag);
+
+		// Sets descriptions on properties declared by one exact class.
+		//
+		// Descendants receive them through the merged descriptor. A name the
+		// class does not declare is logged as an error, so a typo in a table
+		// shows up on the first run rather than as a silently missing tooltip.
+		//
+		// @param owner The class that declares the properties.
+		// @param docs  Property names and descriptions, with static lifetime.
+		// @return Whether every name was declared by `owner`.
+		static bool Document(ClassId owner, std::span<const PropertyDoc> docs);
 
 		// Reports whether `derived` is `base` or descends from it.
 		//

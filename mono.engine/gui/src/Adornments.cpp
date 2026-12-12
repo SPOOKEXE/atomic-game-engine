@@ -23,6 +23,7 @@ namespace engine::gui {
 			core::Name Workspace{WORKSPACE};
 			core::Name StarterGui{STARTER_GUI};
 			core::Name PlayerGui{PLAYER_GUI};
+			core::Name PluginGuiService{PLUGIN_GUI_SERVICE};
 		};
 
 		const Containers &Roots() {
@@ -59,12 +60,17 @@ namespace engine::gui {
 			return false;
 		}
 
+		return InsideAdornmentContainer(store, adornment);
+	}
+
+	bool InsideAdornmentContainer(const Store &store, Entity instance) {
 		const Containers &roots = Roots();
 
-		for (Entity above = store.ParentOf(adornment); above != ecs::NULL_ENTITY;
+		for (Entity above = store.ParentOf(instance); above != ecs::NULL_ENTITY;
 			 above = store.ParentOf(above)) {
 			const core::Name name = store.InstanceNameOf(above);
-			if (name == roots.Workspace || name == roots.StarterGui || name == roots.PlayerGui) {
+			if (name == roots.Workspace || name == roots.StarterGui || name == roots.PlayerGui ||
+				name == roots.PluginGuiService) {
 				return true;
 			}
 		}

@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -31,115 +32,67 @@ namespace signals_test {
 
 using namespace signals_test;
 
-TEST_CASE("a signal fires at the boundary, not at the write", "[ecs]") {
+TEST_CASE("a signal fires at the boundary, once, with the value it ended at", "[ecs]") {
 	Store store("signals");
 
 	std::vector<Entity> heard;
-	store.OnChanged<Health>([&heard](Store &, Entity entity, const Health &) { heard.push_back(entity); });
-
-	const Entity entity = store.Create();
-	store.Set<Health>(entity, Health{10});
-
-	// Nothing yet. This is the property the whole design exists for: a script
-	// mutating the world from inside a loop over it is what a mid-batch
-	// callback allows.
-	REQUIRE(heard.empty());
-
-	REQUIRE(store.FlushSignals() == 1);
-	REQUIRE(heard.size() == 1);
-	REQUIRE(heard[0] == entity);
-}
-
-TEST_CASE("three writes in one tick signal once, with the value it ended at", "[ecs]") {
-	Store store("signals");
-
 	std::vector<int> values;
-	store.OnChanged<Health>([&values](Store &, Entity, const Health &health) {
+	store.OnChanged<Health>([&](Store &, Entity entity, const Health &health) {
+		heard.push_back(entity);
 		values.push_back(health.Value);
 	});
 
 	const Entity entity = store.Create();
 	store.Set<Health>(entity, Health{1});
 	store.Set<Health>(entity, Health{2});
-	store.Set<Health>(entity, Health{3});
-
-	REQUIRE(store.FlushSignals() == 1);
-	REQUIRE(values == std::vector<int>{3});
-}
-
-TEST_CASE("a listener sees the current value, not one captured at the write", "[ecs]") {
-	// Which is what makes the coalescing above meaningful rather than a lie:
-	// the one signal reports the world as it is at the boundary.
-	Store store("signals");
-
-	int seen = 0;
-	store.OnChanged<Health>([&seen](Store &, Entity, const Health &health) { seen = health.Value; });
-
-	const Entity entity = store.Create();
-	store.Set<Health>(entity, Health{1});
 	store.GetMutable<Health>(entity)->Value = 42;
 
-	store.FlushSignals();
-	REQUIRE(seen == 42);
-}
+	// Nothing yet. This is the property the whole design exists for: a script
+	// mutating the world from inside a loop over it is what a mid-batch
+	// callback allows.
+	REQUIRE(heard.empty());
 
-TEST_CASE("a flush with nothing changed fires nothing", "[ecs]") {
-	Store store("signals");
-
-	size_t calls = 0;
-	store.OnChanged<Health>([&calls](Store &, Entity, const Health &) { calls++; });
-
-	const Entity entity = store.Create();
-	store.Set<Health>(entity, Health{1});
+	// One signal for three writes, reporting the world as it is at the
+	// boundary rather than a value captured at any write.
 	REQUIRE(store.FlushSignals() == 1);
+	REQUIRE(heard == std::vector<Entity>{entity});
+	REQUIRE(values == std::vector<int>{42});
 
 	// Bits are not cleared by firing - a replication delta and a render
 	// invalidation read the same bits, and one consumer clearing them out from
 	// under another is the bug that shape avoids. So this fires again until
 	// something clears.
 	REQUIRE(store.FlushSignals() == 1);
-
 	store.ClearChanges();
 	REQUIRE(store.FlushSignals() == 0);
-	REQUIRE(calls == 2);
+	REQUIRE(heard.size() == 2);
 }
 
-TEST_CASE("listening to a type observes it, so a signal is never silent", "[ecs]") {
+TEST_CASE("every listener on a type hears it, and only its own type", "[ecs]") {
+	Store store("signals");
+
+	// With no listeners a flush costs nothing even when observed rows changed.
+	store.Observe<Health>();
+	for (int index = 0; index < 100; index++) {
+		store.Set<Health>(store.Create(), Health{index});
+	}
+	REQUIRE(store.FlushSignals() == 0);
+	REQUIRE(store.Listeners() == 0);
+	store.ClearChanges();
+
 	// A signal on a type nothing records would never fire, and the silence
 	// would look like a bug in the listener rather than a missing `Observe`.
-	Store store("signals");
 	REQUIRE_FALSE(store.Observed<Shield>());
-
-	store.OnChanged<Shield>([](Store &, Entity, const Shield &) {});
+	std::vector<std::string> heard;
+	store.OnChanged<Health>([&heard](Store &, Entity, const Health &) { heard.emplace_back("health.1"); });
+	store.OnChanged<Health>([&heard](Store &, Entity, const Health &) { heard.emplace_back("health.2"); });
+	store.OnChanged<Shield>([&heard](Store &, Entity, const Shield &) { heard.emplace_back("shield"); });
 	REQUIRE(store.Observed<Shield>());
-}
-
-TEST_CASE("several listeners on one type all hear it", "[ecs]") {
-	Store store("signals");
-
-	int first = 0;
-	int second = 0;
-	store.OnChanged<Health>([&first](Store &, Entity, const Health &) { first++; });
-	store.OnChanged<Health>([&second](Store &, Entity, const Health &) { second++; });
 
 	store.Set<Health>(store.Create(), Health{1});
 	REQUIRE(store.FlushSignals() == 2);
-	REQUIRE(first == 1);
-	REQUIRE(second == 1);
-}
-
-TEST_CASE("listeners on different types each hear only their own", "[ecs]") {
-	Store store("signals");
-
-	std::vector<std::string> heard;
-	store.OnChanged<Health>([&heard](Store &, Entity, const Health &) { heard.emplace_back("health"); });
-	store.OnChanged<Shield>([&heard](Store &, Entity, const Shield &) { heard.emplace_back("shield"); });
-
-	const Entity entity = store.Create();
-	store.Set<Health>(entity, Health{1});
-
-	store.FlushSignals();
-	REQUIRE(heard == std::vector<std::string>{"health"});
+	std::sort(heard.begin(), heard.end());
+	REQUIRE(heard == std::vector<std::string>{"health.1", "health.2"});
 }
 
 TEST_CASE("a disconnected listener stops hearing", "[ecs]") {
@@ -265,18 +218,6 @@ TEST_CASE("a listener that removes the component it listens to is not called aga
 	store.FlushSignals();
 
 	REQUIRE(calls == 1);
-}
-
-TEST_CASE("a store with no listeners costs a flush nothing", "[ecs]") {
-	Store store("signals");
-	store.Observe<Health>();
-
-	for (int index = 0; index < 100; index++) {
-		store.Set<Health>(store.Create(), Health{index});
-	}
-
-	REQUIRE(store.FlushSignals() == 0);
-	REQUIRE(store.Listeners() == 0);
 }
 
 TEST_CASE("signals do not survive a snapshot, and say so by being absent", "[ecs]") {

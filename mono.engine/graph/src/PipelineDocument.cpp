@@ -636,7 +636,19 @@ namespace engine::graph {
 		return PipelineDocumentStatus::Ok;
 	}
 
+	// What each component is for, shown on hover in Studio and written into
+	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
+	// bookkeeping the Components panel leaves out unless asked.
+	constexpr ecs::ComponentDoc GRAPH_COMPONENT_DOCS[] = {
+		{"graph.PipelineSet",
+		 "Per-world singleton holding the named render pipeline documents a game file carried. A legacy load "
+		 "path: `game` reads it once and then removes it.",
+		 true},
+	};
+
 	void RegisterPipelineComponents() {
+		ecs::Components::Document(GRAPH_COMPONENT_DOCS);
+
 		// No writer or reader: a pipeline set is authored content that travels
 		// in the world document, not state that travels in a replication
 		// snapshot. Registering it with serialisers would claim it belonged on
@@ -723,8 +735,6 @@ namespace engine::graph {
 		resource("shadow", ResourceKind::Depth, ResourceFormat::D32F, 1, true);
 		resource("last-frame", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("mirror-views", ResourceKind::Colour, ResourceFormat::RGBA16F, 1, true);
-		resource("portal-image", ResourceKind::Texture, ResourceFormat::RGBA16F, 1, true);
-		resource("portal-light", ResourceKind::Texture, ResourceFormat::RGBA16F, 1, true);
 		resource("world-entities", ResourceKind::Entities, ResourceFormat::R8);
 		resource("view-camera", ResourceKind::Camera, ResourceFormat::R8);
 		resource("view-entities", ResourceKind::Entities, ResourceFormat::R8);
@@ -799,12 +809,17 @@ namespace engine::graph {
 		resource("god-rays", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("bloom", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("tonemapped", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
-		resource("portaled", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("mirrored", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("display", ResourceKind::Colour, ResourceFormat::RGBA16F);
+		resource("wormholed", ResourceKind::Colour, ResourceFormat::RGBA16F);
 		resource("scene-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
 		resource("interface-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB, 1, true);
 		resource("composed-image", ResourceKind::Colour, ResourceFormat::RGBA8_SRGB);
+
+		// The rain exposure map and the SurfaceWetness states: the renderer owns
+		// both, so these only order their writers before the G-buffer.
+		resource("rain-exposure", ResourceKind::Buffer, ResourceFormat::R8);
+		resource("surface-wetness", ResourceKind::Buffer, ResourceFormat::R8);
 
 		node("world", NodeScope::World);
 		touches(EditKind::Writes, "world-entities", "entities");
@@ -816,6 +831,16 @@ namespace engine::graph {
 		touches(EditKind::Reads, "world-entities", "entities");
 		touches(EditKind::Reads, "resident-meshes", "meshes");
 		touches(EditKind::Writes, "shadow", "shadow");
+
+		node("rain-exposure", NodeScope::World);
+		touches(EditKind::Reads, "world-entities", "entities");
+		touches(EditKind::Reads, "resident-meshes", "meshes");
+		touches(EditKind::Writes, "rain-exposure", "rain");
+
+		node("surface-wetness", NodeScope::World);
+		touches(EditKind::Reads, "rain-exposure", "rain");
+		touches(EditKind::Reads, "resident-meshes", "meshes");
+		touches(EditKind::Writes, "surface-wetness", "wetness");
 
 		node("skybox-compute", NodeScope::World);
 		touches(EditKind::Writes, "environment-sky", "sky");
@@ -877,11 +902,11 @@ namespace engine::graph {
 		touches(EditKind::Reads, "ordered-entities", "entities");
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "mirror-views", "surface");
-		touches(EditKind::Writes, "portal-image", "portal");
-		touches(EditKind::Writes, "portal-light", "light");
 
 		node("gbuffer", NodeScope::View);
 		touches(EditKind::Reads, "shadow", "shadow");
+		touches(EditKind::Reads, "rain-exposure", "rain");
+		touches(EditKind::Reads, "surface-wetness", "wetness");
 		touches(EditKind::Reads, "ordered-entities", "entities");
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "albedo", "albedo");
@@ -933,9 +958,6 @@ namespace engine::graph {
 		touches(EditKind::Reads, "occlusion", "occlusion");
 		touches(EditKind::Reads, "shadow", "shadow");
 		touches(EditKind::Reads, "weather-shadow", "weather-shadow");
-		// The seam light-field orders this pass after surface-capture, so
-		// the projection samples this frame's captures rather than last frame's.
-		touches(EditKind::Reads, "portal-light", "portal-light");
 		touches(EditKind::Writes, "lit", "colour");
 		if (captureObservations) {
 			touches(EditKind::Writes, "lighting-baseline", "lighting-baseline");
@@ -989,16 +1011,8 @@ namespace engine::graph {
 		touches(EditKind::Reads, "depth", "depth");
 		touches(EditKind::Writes, "volume-lit", "colour");
 
-		node("portal-overlay", NodeScope::View);
-		touches(EditKind::Reads, "volume-lit", "colour");
-		touches(EditKind::Reads, "depth", "depth");
-		touches(EditKind::Reads, "portal-image", "portal");
-		touches(EditKind::Reads, "ordered-entities", "entities");
-		touches(EditKind::Reads, "lod-instances", "instances");
-		touches(EditKind::Writes, "portaled", "colour");
-
 		node("mirror-overlay", NodeScope::View);
-		touches(EditKind::Reads, "portaled", "colour");
+		touches(EditKind::Reads, "volume-lit", "colour");
 		touches(EditKind::Reads, "depth", "depth");
 		touches(EditKind::Reads, "mirror-views", "surface");
 		touches(EditKind::Reads, "ordered-entities", "entities");
@@ -1012,8 +1026,14 @@ namespace engine::graph {
 		touches(EditKind::Reads, "lod-instances", "instances");
 		touches(EditKind::Writes, "display", "colour");
 
-		node("shader-lenses", NodeScope::View);
+		node("wormholes", NodeScope::View);
 		touches(EditKind::Reads, "display", "colour");
+		touches(EditKind::Reads, "linear-depth", "depth");
+		touches(EditKind::Reads, "environment-clouds", "environment");
+		touches(EditKind::Writes, "wormholed", "colour");
+
+		node("shader-lenses", NodeScope::View);
+		touches(EditKind::Reads, "wormholed", "colour");
 		touches(EditKind::Reads, "linear-depth", "depth");
 		touches(EditKind::Writes, "lens-b", "colour");
 		touches(EditKind::Writes, "lens-scratch", "scratch");
@@ -1261,7 +1281,6 @@ namespace engine::graph {
 		bool orderedLayers,
 		bool spatialOverlay,
 		bool shaderLenses,
-		bool nestedApertures,
 		size_t transparentLayerCount,
 		bool retainedAmbient,
 		bool retainedDirectional
@@ -1316,21 +1335,9 @@ namespace engine::graph {
 			document.Record({.Kind = kind, .Target = core::Name(name), .Key = core::Name(port)});
 		};
 		const auto appendOpaque = [&] {
-			if (nestedApertures) {
-				resource("aperture-colour", ResourceFormat::RGBA16F);
-				node("portal-overlay", "portal-overlay");
-				edge(EditKind::Reads, "lit", "colour");
-				edge(EditKind::Reads, "depth", "depth");
-				edge(EditKind::Reads, "portal-image", "portal");
-				edge(EditKind::Reads, "ordered-entities", "entities");
-				edge(EditKind::Reads, "view-instances", "instances");
-				edge(EditKind::Writes, "aperture-colour", "colour");
-			}
 			resource("opaque-depth", ResourceFormat::R32F);
 			node("opaque-depth-export", "depth-linearise");
 			edge(EditKind::Reads, "depth", "depth");
-			// Portal overlay writes shared hardware depth as well as its colour target.
-			if (nestedApertures) edge(EditKind::Reads, "aperture-colour", "after-colour");
 			edge(EditKind::Writes, "opaque-depth", "linear");
 			document.Record({.Kind = EditKind::Set, .Key = core::Name("background"), .Value = "zero"});
 		};
@@ -1383,7 +1390,7 @@ namespace engine::graph {
 		if (retainedAmbient) appendOpaque();
 		node("body-compose", "depth-compose");
 		edge(EditKind::Reads, "room-depth", "background-depth");
-		edge(EditKind::Reads, nestedApertures ? "aperture-colour" : "lit", "foreground");
+		edge(EditKind::Reads, "lit", "foreground");
 		edge(EditKind::Reads, retainedAmbient ? "room-ambient-colour" : "room-colour", "background");
 		edge(EditKind::Reads, "opaque-depth", "foreground-depth");
 		edge(EditKind::Writes, "composed-depth", "depth");

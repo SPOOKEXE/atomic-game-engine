@@ -7,6 +7,7 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Project.hpp>
+#include <engine/parallel/Process.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -40,10 +41,14 @@ namespace {
 	struct ScratchTree {
 		fs::path Root;
 
+		// Named by the process as well as a serial, so two copies of this
+		// binary running at once (parallel suites, or several checkouts on one
+		// machine) never share or delete each other's trees.
 		explicit ScratchTree(std::string_view name) {
 			static uint64_t serial = 0;
 			Root = fs::temp_directory_path() /
-				   ("atomic-project-test-" + std::string(name) + "-" + std::to_string(++serial));
+				   ("atomic-project-test-" + std::to_string(engine::parallel::CurrentProcessId()) + "-" +
+					std::string(name) + "-" + std::to_string(++serial));
 			std::error_code ignored;
 			fs::remove_all(Root, ignored);
 			fs::create_directories(Root);
@@ -292,21 +297,24 @@ TEST_CASE("project paths have one shared classification", "[game][project]") {
 	CHECK(std::string(engine::game::ExtensionOf(engine::game::ExportProduct::ProjectZip)) == ".zip");
 }
 
-TEST_CASE("plain world projects open without extraction", "[game][project]") {
-	ScratchTree tree("world");
-	const fs::path path = tree.Root / "demo.aworld";
-	std::ofstream(path, std::ios::binary) << "<World format=\"3\" name=\"Demo\"/>";
+TEST_CASE(
+	"a plain world opens in place and a project ZIP is deterministic and owns its extraction",
+	"[game][project]"
+) {
+	{
+		ScratchTree tree("world");
+		const fs::path path = tree.Root / "demo.aworld";
+		std::ofstream(path, std::ios::binary) << "<World format=\"3\" name=\"Demo\"/>";
 
-	engine::game::ProjectValidationReport report;
-	auto opened = engine::game::OpenProject(path, {}, report);
-	REQUIRE(opened.has_value());
-	CHECK(report.Passed());
-	CHECK_FALSE(opened->Temporary());
-	CHECK(opened->Entrypoint() == path);
-	CHECK(opened->Assets().empty());
-}
+		engine::game::ProjectValidationReport report;
+		auto opened = engine::game::OpenProject(path, {}, report);
+		REQUIRE(opened.has_value());
+		CHECK(report.Passed());
+		CHECK_FALSE(opened->Temporary());
+		CHECK(opened->Entrypoint() == path);
+		CHECK(opened->Assets().empty());
+	}
 
-TEST_CASE("project ZIP is deterministic and owns extraction lifetime", "[game][project]") {
 	ScratchTree tree("roundtrip");
 	PreparedProject project = PrepareProject(tree.Root);
 	auto options = PackageOptions(project);
@@ -341,27 +349,24 @@ TEST_CASE("project ZIP is deterministic and owns extraction lifetime", "[game][p
 	CHECK_FALSE(fs::exists(extractedRoot));
 }
 
-TEST_CASE("project writer requires a complete trusted processed store", "[game][project]") {
-	ScratchTree tree("content");
-	PreparedProject project = PrepareProject(tree.Root);
-	fs::remove(project.Staging / "assets" / engine::assets::ChunkStore::MANIFEST_FILE);
-
-	engine::game::ProjectPackageInfo info;
-	engine::game::ProjectValidationReport report;
-	const fs::path destination = tree.Root / "missing.zip";
-	CHECK_FALSE(
-		engine::game::WriteProjectPackage(project.Staging, destination, PackageOptions(project), info, report)
-	);
-	CHECK(HasFinding(report, "content.manifest.missing"));
-	CHECK_FALSE(fs::exists(destination));
-}
-
 TEST_CASE(
-	"project writer rejects invalid signatures unbundled assets and missing chunks", "[game][project]"
+	"project writer refuses a processed store that is missing, unsigned, unbundled or short of chunks",
+	"[game][project]"
 ) {
 	ScratchTree tree("content-integrity");
 	engine::game::ProjectPackageInfo info;
 	engine::game::ProjectValidationReport report;
+
+	PreparedProject noManifest = PrepareProject(tree.Root / "manifest");
+	fs::remove(noManifest.Staging / "assets" / engine::assets::ChunkStore::MANIFEST_FILE);
+	const fs::path noManifestPath = tree.Root / "missing.zip";
+	CHECK_FALSE(
+		engine::game::WriteProjectPackage(
+			noManifest.Staging, noManifestPath, PackageOptions(noManifest), info, report
+		)
+	);
+	CHECK(HasFinding(report, "content.manifest.missing"));
+	CHECK_FALSE(fs::exists(noManifestPath));
 
 	PreparedProject badSignature = PrepareProject(tree.Root / "signature");
 	const fs::path manifestPath = badSignature.Staging / "assets" / engine::assets::ChunkStore::MANIFEST_FILE;
@@ -409,7 +414,8 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"project writer rejects a missing authored world and sensitive authoring files", "[game][project]"
+	"project writer refuses a missing world, sensitive or linked authoring files and an existing destination",
+	"[game][project]"
 ) {
 	ScratchTree tree("staging-policy");
 	PreparedProject project = PrepareProject(tree.Root);
@@ -448,14 +454,28 @@ TEST_CASE(
 		);
 		CHECK(HasFinding(report, "package.staging.special"));
 	}
+
+	// A refused publication leaves what was already at the destination alone.
+	project = PrepareProject(tree.Root / "fourth");
+	const fs::path destination = tree.Root / "project.zip";
+	std::ofstream(destination, std::ios::binary) << "existing";
+	CHECK_FALSE(
+		engine::game::WriteProjectPackage(project.Staging, destination, PackageOptions(project), info, report)
+	);
+	CHECK(HasFinding(report, "package.destination.exists"));
+	const auto bytes = ReadFile(destination);
+	CHECK(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()) == "existing");
 }
 
-TEST_CASE("project reader requires exactly one project entrypoint", "[game][project]") {
-	ScratchTree tree("entrypoint");
+TEST_CASE("project reader refuses tampered archives and enforces its resource limits", "[game][project]") {
+	// One valid package, and every refusal is a copy of its bytes with one thing
+	// changed, so each finding is caused by that change and nothing else.
+	ScratchTree tree("reader");
 	PreparedProject project = PrepareProject(tree.Root);
 	const fs::path valid = WriteValidPackage(tree, project);
 	const std::vector<std::byte> original = ReadFile(valid);
 
+	// Exactly one project entrypoint.
 	std::vector<std::byte> missing = original;
 	REQUIRE(PatchEntryName(missing, "project.xml", "project.xmo"));
 	const fs::path missingPath = tree.Root / "missing-project.zip";
@@ -468,29 +488,24 @@ TEST_CASE("project reader requires exactly one project entrypoint", "[game][proj
 	REQUIRE(PatchEntryName(duplicate, "authoring/p", "project.xml"));
 	const fs::path duplicatePath = tree.Root / "duplicate-project.zip";
 	WriteFile(duplicatePath, duplicate);
-	CHECK_FALSE(engine::game::OpenProject(duplicatePath, {}, report).has_value());
-	CHECK(HasFinding(report, "archive.path.duplicate"));
-}
+	engine::game::ProjectValidationReport duplicateReport;
+	CHECK_FALSE(engine::game::OpenProject(duplicatePath, {}, duplicateReport).has_value());
+	CHECK(HasFinding(duplicateReport, "archive.path.duplicate"));
 
-TEST_CASE("project reader refuses hostile paths and ambiguous archives", "[game][project]") {
-	ScratchTree tree("hostile");
-	PreparedProject project = PrepareProject(tree.Root);
-	const fs::path valid = WriteValidPackage(tree, project);
-	const std::vector<std::byte> original = ReadFile(valid);
-
+	// Hostile and ambiguous paths, and bytes after the archive.
 	auto refuseRenamed = [&](std::string_view from, std::string_view to, std::string_view code) {
 		std::vector<std::byte> hostile = original;
 		REQUIRE(PatchEntryName(hostile, from, to));
 		const fs::path path = tree.Root / (std::string(code) + ".zip");
 		WriteFile(path, hostile);
-		engine::game::ProjectValidationReport report;
-		CHECK_FALSE(engine::game::OpenProject(path, {}, report).has_value());
+		engine::game::ProjectValidationReport refused;
+		CHECK_FALSE(engine::game::OpenProject(path, {}, refused).has_value());
 		std::string codes;
-		for (const auto &finding : report.Findings) {
+		for (const auto &finding : refused.Findings) {
 			codes += finding.Code + " ";
 		}
 		INFO("findings: " << codes);
-		CHECK(HasFinding(report, code));
+		CHECK(HasFinding(refused, code));
 	};
 
 	refuseRenamed("authoring/b.txt", "/uthoring/b.txt", "archive.path.invalid");
@@ -502,61 +517,24 @@ TEST_CASE("project reader refuses hostile paths and ambiguous archives", "[game]
 	trailing.push_back(std::byte{0});
 	const fs::path trailingPath = tree.Root / "trailing.zip";
 	WriteFile(trailingPath, trailing);
-	engine::game::ProjectValidationReport report;
-	CHECK_FALSE(engine::game::OpenProject(trailingPath, {}, report).has_value());
-	CHECK(HasFinding(report, "archive.trailing"));
-}
+	engine::game::ProjectValidationReport trailingReport;
+	CHECK_FALSE(engine::game::OpenProject(trailingPath, {}, trailingReport).has_value());
+	CHECK(HasFinding(trailingReport, "archive.trailing"));
 
-TEST_CASE("project reader enforces archive resource limits", "[game][project]") {
-	ScratchTree tree("limits");
-	PreparedProject project = PrepareProject(tree.Root);
-	const fs::path path = WriteValidPackage(tree, project);
-
-	auto refuses = [&](engine::game::ProjectPackageLimits limits, std::string_view code) {
-		engine::game::ProjectValidationReport report;
-		CHECK_FALSE(engine::game::OpenProject(path, limits, report).has_value());
-		CHECK(HasFinding(report, code));
-	};
-
-	engine::game::ProjectPackageLimits entries;
-	entries.MaximumEntries = 1;
-	refuses(entries, "archive.entry.count");
-	engine::game::ProjectPackageLimits paths;
-	paths.MaximumPathBytes = 4;
-	refuses(paths, "archive.path.length");
-	engine::game::ProjectPackageLimits nesting;
-	nesting.MaximumNesting = 1;
-	refuses(nesting, "archive.path.invalid");
-	engine::game::ProjectPackageLimits fileBytes;
-	fileBytes.MaximumFileBytes = 1;
-	refuses(fileBytes, "archive.entry.size");
-	engine::game::ProjectPackageLimits totalBytes;
-	totalBytes.MaximumTotalBytes = 1;
-	refuses(totalBytes, "archive.entry.size");
-	engine::game::ProjectPackageLimits ratio;
-	ratio.MaximumCompressionRatio = 0;
-	refuses(ratio, "archive.entry.ratio");
-}
-
-TEST_CASE("project reader refuses encrypted unsupported and linked entries", "[game][project]") {
-	ScratchTree tree("headers");
-	PreparedProject project = PrepareProject(tree.Root);
-	const fs::path valid = WriteValidPackage(tree, project);
-	const std::vector<std::byte> original = ReadFile(valid);
-
+	// Encrypted, unsupported and linked entries.
 	auto refusePatched = [&](std::string_view label, auto patch, std::string_view code) {
 		std::vector<std::byte> hostile = original;
 		REQUIRE(PatchEntryHeaders(hostile, "authoring/a.txt", patch));
 		const fs::path path = tree.Root / (std::string(label) + ".zip");
 		WriteFile(path, hostile);
-		engine::game::ProjectValidationReport report;
-		CHECK_FALSE(engine::game::OpenProject(path, {}, report).has_value());
+		engine::game::ProjectValidationReport refused;
+		CHECK_FALSE(engine::game::OpenProject(path, {}, refused).has_value());
 		std::string codes;
-		for (const auto &finding : report.Findings) {
+		for (const auto &finding : refused.Findings) {
 			codes += finding.Code + " ";
 		}
 		INFO("findings: " << codes);
-		CHECK(HasFinding(report, code));
+		CHECK(HasFinding(refused, code));
 	};
 
 	refusePatched(
@@ -585,20 +563,30 @@ TEST_CASE("project reader refuses encrypted unsupported and linked entries", "[g
 	engine::game::ProjectValidationReport linkedReport;
 	CHECK_FALSE(engine::game::OpenProject(linkedPath, {}, linkedReport).has_value());
 	CHECK(HasFinding(linkedReport, "archive.entry.special"));
-}
 
-TEST_CASE("failed package publication preserves existing output", "[game][project]") {
-	ScratchTree tree("publish");
-	PreparedProject project = PrepareProject(tree.Root);
-	const fs::path destination = tree.Root / "project.zip";
-	std::ofstream(destination, std::ios::binary) << "existing";
+	// Every resource limit refuses the same valid package.
+	auto refuses = [&](engine::game::ProjectPackageLimits limits, std::string_view code) {
+		engine::game::ProjectValidationReport refused;
+		CHECK_FALSE(engine::game::OpenProject(valid, limits, refused).has_value());
+		CHECK(HasFinding(refused, code));
+	};
 
-	engine::game::ProjectPackageInfo info;
-	engine::game::ProjectValidationReport report;
-	CHECK_FALSE(
-		engine::game::WriteProjectPackage(project.Staging, destination, PackageOptions(project), info, report)
-	);
-	CHECK(HasFinding(report, "package.destination.exists"));
-	const auto bytes = ReadFile(destination);
-	CHECK(std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()) == "existing");
+	engine::game::ProjectPackageLimits entries;
+	entries.MaximumEntries = 1;
+	refuses(entries, "archive.entry.count");
+	engine::game::ProjectPackageLimits paths;
+	paths.MaximumPathBytes = 4;
+	refuses(paths, "archive.path.length");
+	engine::game::ProjectPackageLimits nesting;
+	nesting.MaximumNesting = 1;
+	refuses(nesting, "archive.path.invalid");
+	engine::game::ProjectPackageLimits fileBytes;
+	fileBytes.MaximumFileBytes = 1;
+	refuses(fileBytes, "archive.entry.size");
+	engine::game::ProjectPackageLimits totalBytes;
+	totalBytes.MaximumTotalBytes = 1;
+	refuses(totalBytes, "archive.entry.size");
+	engine::game::ProjectPackageLimits ratio;
+	ratio.MaximumCompressionRatio = 0;
+	refuses(ratio, "archive.entry.ratio");
 }

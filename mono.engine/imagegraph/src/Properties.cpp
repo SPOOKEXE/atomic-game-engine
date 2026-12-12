@@ -186,6 +186,37 @@ namespace engine::imagegraph {
 			return true;
 		}
 
+		template <size_t N> std::string FormatRows(const std::vector<std::array<double, N>> &rows) {
+			std::string text;
+			for (const auto &row : rows) {
+				if (!text.empty()) text += "; ";
+				for (size_t column = 0; column < N; ++column)
+					text += (column ? " " : "") + FormatNumber(row[column]);
+			}
+			return text;
+		}
+		// `1 2 3; 4 5 6`; an empty or blank text is no rows.
+		template <size_t N> bool ParseRows(std::string_view text, std::vector<std::array<double, N>> &out) {
+			std::vector<std::array<double, N>> rows;
+			size_t begin = 0;
+			while (begin <= text.size()) {
+				const size_t end = std::min(text.find(';', begin), text.size());
+				const auto words = Words(text.substr(begin, end - begin));
+				if (words.empty()) {
+					if (end < text.size() || !rows.empty()) return false;
+				} else {
+					if (words.size() != N) return false;
+					std::array<double, N> row{};
+					for (size_t column = 0; column < N; ++column)
+						if (!ParseNumber(words[column], row[column])) return false;
+					rows.push_back(row);
+				}
+				begin = end + 1;
+			}
+			out = std::move(rows);
+			return true;
+		}
+
 		bool PropertyDimensions(uint32_t width, uint32_t height) {
 			return width > 0 && height > 0 && width <= Limits::MaximumDimension &&
 				   height <= Limits::MaximumDimension &&
@@ -248,6 +279,7 @@ namespace engine::imagegraph {
 			v.Number("lacunarity", value.Lacunarity, 1, 16);
 			v.Number("gain", value.Gain, 0, 1);
 			v.Count("seed", value.Seed, 0, UINT32_MAX);
+			v.Flag("seamless", value.Seamless, true);
 			// Present only for gabor, so other noise keeps its encoding.
 			if (value.Type != NoiseType::Gabor) return;
 			v.Number("degrees", value.Degrees, -1e6, 1e6);
@@ -261,6 +293,7 @@ namespace engine::imagegraph {
 			v.Number("randomness", value.Randomness, 0, 1);
 			v.Choice("feature", value.Feature, VORONOI_FEATURES);
 			v.Count("seed", value.Seed, 0, UINT32_MAX);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(Gradient &value, V &v) {
 			Extent(value.Width, value.Height, v);
@@ -338,15 +371,18 @@ namespace engine::imagegraph {
 		}
 		template <class V> void Describe(Blur &value, V &v) {
 			v.Number("radius", value.Radius, 0, Limits::MaximumBlurRadius);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(NormalMap &value, V &v) {
 			v.Number("strength", value.Strength, -1e3, 1e3);
 			v.Choice("height", value.Height, CHANNELS);
 			v.Flag("flip_y", value.FlipY);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(Warp &value, V &v) {
 			v.Number("strength", value.Strength, -4096, 4096);
 			v.Choice("filter", value.Filter, FILTERS);
+			v.Flag("seamless", value.Seamless, true);
 		}
 		template <class V> void Describe(MeshAttribute &value, V &v) {
 			Extent(value.Width, value.Height, v);
@@ -361,6 +397,36 @@ namespace engine::imagegraph {
 			v.Check(!value.Mesh.empty() && PortableText(value.Mesh), "mesh reference is empty or invalid");
 			v.Check(ComponentsValid(value.Components), "components must be one to three of xyzw");
 			v.Check(value.Minimum != value.Maximum, "attribute range must not be empty");
+		}
+		template <class V> void Describe(MeshCapsules &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Text("mesh", value.Mesh);
+			v.Offset("tile", value.Tile, 0, 1024);
+			v.Offset("value_attribute", value.ValueAttribute, -1, 3);
+			v.Rows("capsules", value.Capsules, Limits::MaximumCapsules);
+			v.Rows("kinds", value.Kinds, Limits::MaximumCapsuleKinds);
+			v.Number("cell", value.Cell, 1e-6, 1e6);
+			v.Flag("channels", value.Channels);
+			v.Check(!value.Mesh.empty() && PortableText(value.Mesh), "mesh reference is empty or invalid");
+			v.Check(value.Capsules.size() <= Limits::MaximumCapsules, "too many capsules");
+			v.Check(value.Kinds.size() <= Limits::MaximumCapsuleKinds, "too many capsule kinds");
+			bool kinds = true, finite = true;
+			for (const auto &capsule : value.Capsules) {
+				for (const double number : capsule)
+					finite = finite && std::isfinite(number) && std::abs(number) <= 1e30;
+				const double kind = capsule[8];
+				kinds = kinds && kind >= 0 && std::floor(kind) == kind &&
+						(value.Channels ? kind <= 3 : kind < double(value.Kinds.size()));
+			}
+			for (const auto &kind : value.Kinds)
+				for (const double number : kind)
+					finite = finite && std::isfinite(number);
+			v.Check(finite, "capsule and kind numbers must be finite");
+			v.Check(
+				kinds,
+				value.Channels ? "capsule kinds must be channels 0 to 3"
+							   : "every capsule kind needs a row in kinds"
+			);
 		}
 		template <class V> void Describe(Lookup &value, V &v) {
 			v.Choice("filter", value.Filter, FILTERS);
@@ -407,7 +473,7 @@ namespace engine::imagegraph {
 						FormatNumber(maximum) + "]"
 					);
 			}
-			void Flag(std::string_view, bool &) {}
+			void Flag(std::string_view, bool &, bool = false) {}
 			template <class E>
 			void Choice(std::string_view key, E &value, Names names, bool = true, bool = false) {
 				if (static_cast<size_t>(value) >= names.size()) Fail("unsupported " + std::string(key));
@@ -422,6 +488,7 @@ namespace engine::imagegraph {
 				if (value == 0 || value > 15) Fail(std::string(key) + " must name at least one of rgba");
 			}
 			void Picks(std::string_view, std::array<ChannelPick, 4> &) {}
+			template <size_t N> void Rows(std::string_view, std::vector<std::array<double, N>> &, size_t) {}
 		};
 
 		int64_t JsonInteger(const json &value, int64_t minimum, int64_t maximum) {
@@ -487,8 +554,11 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &value, double, double) {
 				value = JsonReal(*Field(key));
 			}
-			void Flag(std::string_view key, bool &value) {
-				value = Field(key)->get<bool>();
+			// An optional flag absent from the document is false.
+			void Flag(std::string_view key, bool &value, bool optional = false) {
+				const json *field = Field(key, optional);
+				if (field == nullptr) return;
+				value = field->get<bool>();
 			}
 			template <class E>
 			void Choice(std::string_view key, E &value, Names names, bool = true, bool optional = false) {
@@ -537,6 +607,25 @@ namespace engine::imagegraph {
 					if (!ParsePick(picks[index].get<std::string>(), value[index]))
 						throw std::runtime_error("channel pick must be 0.r to 3.a, zero or one");
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t maximum) {
+				const json &rows = *Field(key);
+				if (!rows.is_array() || rows.size() > maximum)
+					throw std::runtime_error(
+						std::string(key) + " must be an array of at most " + std::to_string(maximum) + " rows"
+					);
+				value.clear();
+				for (const auto &row : rows) {
+					if (!row.is_array() || row.size() != N)
+						throw std::runtime_error(
+							std::string(key) + " rows need " + std::to_string(N) + " numbers"
+						);
+					std::array<double, N> numbers{};
+					for (size_t column = 0; column < N; ++column)
+						numbers[column] = JsonReal(row[column]);
+					value.push_back(numbers);
+				}
+			}
 		};
 
 		struct Encoder : Visitor {
@@ -553,7 +642,10 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &value, double, double) {
 				Out[std::string(key)] = value;
 			}
-			void Flag(std::string_view key, bool &value) {
+			// An optional flag is written only when set, so documents without it
+			// keep their original encoding.
+			void Flag(std::string_view key, bool &value, bool optional = false) {
+				if (optional && !value) return;
 				Out[std::string(key)] = value;
 			}
 			template <class E>
@@ -587,6 +679,13 @@ namespace engine::imagegraph {
 					picks.push_back(FormatPick(pick));
 				Out[std::string(key)] = std::move(picks);
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t) {
+				json rows = json::array();
+				for (const auto &row : value)
+					rows.push_back(row);
+				Out[std::string(key)] = std::move(rows);
+			}
 		};
 
 		struct Specs : Visitor {
@@ -606,7 +705,7 @@ namespace engine::imagegraph {
 			void Number(std::string_view key, double &, double minimum, double maximum) {
 				Add(key, PropertyKind::Number, minimum, maximum);
 			}
-			void Flag(std::string_view key, bool &) {
+			void Flag(std::string_view key, bool &, bool = false) {
 				Add(key, PropertyKind::Flag);
 			}
 			template <class E>
@@ -632,6 +731,10 @@ namespace engine::imagegraph {
 			}
 			void Picks(std::string_view key, std::array<ChannelPick, 4> &) {
 				Add(key, PropertyKind::Picks);
+			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &, size_t) {
+				Add(key, PropertyKind::Rows);
 			}
 		};
 
@@ -689,7 +792,7 @@ namespace engine::imagegraph {
 						return true;
 					});
 			}
-			void Flag(std::string_view key, bool &value) {
+			void Flag(std::string_view key, bool &value, bool = false) {
 				if (!Match(key)) return;
 				Use([&] { return InputValue(value); },
 					[&] {
@@ -768,6 +871,12 @@ namespace engine::imagegraph {
 					return ParsePicks(text, out);
 				});
 			}
+			template <size_t N>
+			void Rows(std::string_view key, std::vector<std::array<double, N>> &value, size_t) {
+				Spelled(key, value, FormatRows<N>, [](const std::string &text, auto &out) {
+					return ParseRows<N>(text, out);
+				});
+			}
 		};
 
 		uint64_t PropertyFold(uint64_t signature, uint64_t word) {
@@ -790,7 +899,7 @@ namespace engine::imagegraph {
 			void Number(std::string_view, double &value, double, double) {
 				Signature = PropertyFold(Signature, std::bit_cast<uint64_t>(value));
 			}
-			void Flag(std::string_view, bool &value) {
+			void Flag(std::string_view, bool &value, bool = false) {
 				Signature = PropertyFold(Signature, value);
 			}
 			template <class E> void Choice(std::string_view, E &value, Names, bool = true, bool = false) {
@@ -823,6 +932,13 @@ namespace engine::imagegraph {
 					Signature =
 						PropertyFold(PropertyFold(Signature, static_cast<uint8_t>(pick.Input)), pick.Channel);
 			}
+			template <size_t N>
+			void Rows(std::string_view, std::vector<std::array<double, N>> &value, size_t) {
+				Signature = PropertyFold(Signature, value.size());
+				for (const auto &row : value)
+					for (double number : row)
+						Signature = PropertyFold(Signature, std::bit_cast<uint64_t>(number));
+			}
 		};
 
 		template <size_t Index = 0> bool DefaultFor(std::string_view kind, Operation &out) {
@@ -839,6 +955,9 @@ namespace engine::imagegraph {
 
 	bool detail::SourceValid(std::string_view path) {
 		if (IsEditableImageReference(path)) return true;
+		// Another graph instance's output in the same world, `imagegraph-instance://key#output`.
+		Reference reference;
+		if (ParseReference(path, reference)) return reference.Kind == ReferenceKind::Instance;
 		if (path.empty() || path.size() > 4096 || path.front() == '/' ||
 			path.find('\\') != std::string_view::npos || path.find(':') != std::string_view::npos)
 			return false;

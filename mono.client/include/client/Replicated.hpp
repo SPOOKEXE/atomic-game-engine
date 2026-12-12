@@ -79,8 +79,10 @@
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/Runtime.hpp>
 
 #include <array>
@@ -110,8 +112,11 @@ namespace client {
 		engine::core::Vector3 Linear;
 		// Angular velocity associated with this record.
 		engine::core::Vector3 Angular;
-		// Humanoid state associated with this record.
+		// Humanoid tuning and ground facts associated with this record.
 		engine::scene::Humanoid Humanoid;
+		// The predicted `CharacterState`, replayed by the bound controller's
+		// state policy.
+		engine::scene::CharacterState State;
 		// Latest authoritative tick represented by this state.
 		uint64_t AuthorityTick = 0;
 		// Keeps fractional input time continuous when adoption changes local clocks.
@@ -120,6 +125,16 @@ namespace client {
 		engine::core::Vector3 PositionCorrection;
 		// Duration over which the presentation correction is blended.
 		float CorrectionSeconds = 0;
+		// The throat the predicted character is riding, if any: stepped by
+		// the same rules the authority's `wormhole.ride` uses, seeded from the
+		// authority's `scene::WormholeRiding` at each reconcile.
+		engine::scene::PredictedThroat Throat;
+		// Crossings this prediction made that the authority's
+		// `scene::PortalTransit` does not hold yet, and their composed map.
+		// The drawn root reports them (`scene::RenderPose::Transit`), so the
+		// camera turns, and a move is read, when the body is drawn through.
+		engine::core::CFrame PendingTransit;
+		uint32_t PendingTransits = 0;
 		// Whether this state is currently active.
 		bool Active = false;
 	};
@@ -150,8 +165,8 @@ namespace client {
 		static constexpr size_t CAPACITY = 1024;
 		// Portal resume claim that owns this history.
 		engine::game::PortalResume Claim;
-		// Portal seam transform used to carry prediction state.
-		engine::scene::SeamTransform Through;
+		// Portal transform used to carry prediction state.
+		engine::scene::PortalTransform Through;
 		// Inputs retained for reconciliation.
 		std::array<PortalPredictionInput, CAPACITY> Inputs{};
 		// Ring-buffer index of the first retained entry.
@@ -176,7 +191,7 @@ namespace client {
 	bool BeginPortalInputHistory(
 		engine::ecs::Store &store,
 		const engine::game::PortalResume &claim,
-		const engine::scene::SeamTransform &through,
+		const engine::scene::PortalTransform &through,
 		uint64_t submittedTick
 	);
 	// Appends one locally submitted move input to the active portal prediction history.
@@ -266,9 +281,9 @@ namespace client {
 	// way a replica differs from every other world that runs scripts. A host
 	// calls `game::StartWorldScripts` over a world it has already built, so
 	// `RunWorldScripts` starts everything in one pass; this world is empty when
-	// its runtime opens and fills from the wire, so `replica-scripts` starts
-	// what arrived on the tick it arrives - `script::ClientScriptsIn` decides
-	// which, and `script::Runtime::RunNewScripts` starts each exactly once.
+	// its runtime opens and fills from the wire, so the heartbeat's
+	// `script::Runtime::UpdateScripts` starts what arrived on the tick it
+	// arrives - `script::ClientScriptsIn` decides which, and each starts once.
 	//
 	// **Through `game::StartWorldScripts` and not a loader of its own**, so the
 	// heartbeat is installed on the fixed tick delta by the same call the studio
@@ -300,7 +315,7 @@ namespace client {
 	// between ticks until `settled` turns true: once client scripts with source
 	// have arrived. When they are in another language and none in the current
 	// one exists, a fresh runtime runs them and replaces the old one in the
-	// "script-heartbeat" and "replica-scripts" systems.
+	// "script-heartbeat" system.
 	//
 	// @return The fresh runtime for the caller to hold instead, or nullptr
 	//         when nothing changed.

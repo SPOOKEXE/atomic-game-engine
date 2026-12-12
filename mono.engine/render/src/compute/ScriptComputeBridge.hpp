@@ -50,6 +50,12 @@ namespace engine::render {
 		script::ComputeBridgeFactory ForWorld(std::string world, uint32_t view = UINT32_MAX);
 		// Device owner thread only. Outside bytes are ordinary renderer graph buffers.
 		void Pump(uint64_t outsideBytes);
+		// The program last installed under `name` by a runtime of the world named
+		// `world`, and a number that moves with every install. False when none is.
+		// Device owner thread only.
+		bool FindProgram(
+			std::string_view world, std::string_view name, computegraph::Program &out, uint64_t &revision
+		) const;
 		// Includes every installed and retired executor until its GPU jobs complete.
 		uint64_t ReservedDeviceBytes() const;
 		// Owner-only private instrumentation on an actual endpoint returned by ForWorld.

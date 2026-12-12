@@ -58,7 +58,7 @@ TEST_CASE("the product is projection times view, in that order", "[scene][active
 TEST_CASE("widening the window widens the field and stretches nothing", "[scene][activecamera]") {
 	// **The invariant behind "the viewport image is stretched", pinned so that
 	// the next report of it has something to fail.** Both of the v0.19 reports
-	// - the studio's viewport and the `MipProbe` mesh while the camera flies -
+	// - the studio's viewport and a tiled checker floor while the camera flies -
 	// reduce to one question: does a wider window change how tall a thing is?
 	// It was answered in pixels twice, from captures at two window shapes and
 	// from a moving camera against a stopped one, and both times the answer was

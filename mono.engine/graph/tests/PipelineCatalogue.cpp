@@ -94,16 +94,71 @@ TEST_CASE("every refusal has a reason and every acceptance has none", "[graph][c
 // **The exemption is `Source` and not `Draw`.** It was `Draw`, and `clear` broke
 // it: a pass can be a compositing kind and still produce from nothing, and the
 // category is about where a menu puts it rather than about what it reads.
-TEST_CASE("every pass that is not a source takes an input", "[graph][catalogue]") {
-	Kinds();
+TEST_CASE(
+	"every catalogue row can be wired into a chain and the rows list in a stable order", "[graph][catalogue]"
+) {
+	{
+		Kinds();
 
-	for (const NodeKindSpec &spec : NodeCatalogue::All()) {
-		if (spec.Source) {
-			continue;
+		for (const NodeKindSpec &spec : NodeCatalogue::All()) {
+			if (spec.Source) {
+				continue;
+			}
+
+			INFO("kind: " << spec.Kind.Text());
+			CHECK_FALSE(spec.Inputs.empty());
 		}
+	}
+	{
+		Kinds();
 
-		INFO("kind: " << spec.Kind.Text());
-		CHECK_FALSE(spec.Inputs.empty());
+		for (const NodeKindSpec &spec : NodeCatalogue::All()) {
+			if (!spec.Source) {
+				continue;
+			}
+			INFO("kind: " << spec.Kind.Text());
+
+			for (const PortSpec &input : spec.Inputs) {
+				INFO("input: " << input.Name.Text());
+				CHECK(input.Kind == engine::graph::ResourceKind::Entities);
+
+				// **And it has to be optional.** A source with a required input is
+				// a kind that cannot start a chain, whatever it carries.
+				CHECK_FALSE(input.Required);
+			}
+		}
+	}
+	{
+		Kinds();
+
+		for (const NodeKindSpec &spec : NodeCatalogue::All()) {
+			for (const PortSpec &output : spec.Outputs) {
+				bool accepted = false;
+				for (const NodeKindSpec &other : NodeCatalogue::All()) {
+					if (other.Kind == spec.Kind) {
+						continue;
+					}
+					for (const PortSpec &input : other.Inputs) {
+						accepted = accepted || PortsCompatible(output.Kind, input.Kind);
+					}
+				}
+
+				INFO("kind: " << spec.Kind.Text() << ", output: " << output.Name.Text());
+				CHECK(accepted);
+			}
+		}
+	}
+	{
+		Kinds();
+
+		// **Sorted rather than in registration order**, so the add menu reads the
+		// same way whatever order the registrations happened to run in.
+		std::string previous;
+		for (const NodeKindSpec &spec : NodeCatalogue::All()) {
+			const std::string name(spec.Kind.Text());
+			CHECK(previous < name);
+			previous = name;
+		}
 	}
 }
 
@@ -118,79 +173,16 @@ TEST_CASE("every pass that is not a source takes an input", "[graph][catalogue]"
 // but they will now take a list if one is offered. Reading the rule as "reads
 // nothing at all" would have forced them to stop being sources, which is the
 // opposite of true.
-TEST_CASE("a source reads no image", "[graph][catalogue]") {
-	Kinds();
-
-	for (const NodeKindSpec &spec : NodeCatalogue::All()) {
-		if (!spec.Source) {
-			continue;
-		}
-		INFO("kind: " << spec.Kind.Text());
-
-		for (const PortSpec &input : spec.Inputs) {
-			INFO("input: " << input.Name.Text());
-			CHECK(input.Kind == engine::graph::ResourceKind::Entities);
-
-			// **And it has to be optional.** A source with a required input is
-			// a kind that cannot start a chain, whatever it carries.
-			CHECK_FALSE(input.Required);
-		}
-	}
-}
-
 // The other half: a kind whose output nothing accepts is one that can be added
 // and then never joined to the frame.
-TEST_CASE("every output can land somewhere", "[graph][catalogue]") {
-	Kinds();
-
-	for (const NodeKindSpec &spec : NodeCatalogue::All()) {
-		for (const PortSpec &output : spec.Outputs) {
-			bool accepted = false;
-			for (const NodeKindSpec &other : NodeCatalogue::All()) {
-				if (other.Kind == spec.Kind) {
-					continue;
-				}
-				for (const PortSpec &input : other.Inputs) {
-					accepted = accepted || PortsCompatible(output.Kind, input.Kind);
-				}
-			}
-
-			INFO("kind: " << spec.Kind.Text() << ", output: " << output.Name.Text());
-			CHECK(accepted);
-		}
-	}
-}
-
 TEST_CASE("the default PBR frame's kinds and material ports are registered", "[graph][catalogue]") {
 	Kinds();
 	for (const char *name :
-		 {"world",
-		  "shadow",
-		  "camera",
-		  "last-frame",
-		  "entities",
-		  "cull-frustum",
-		  "order-draw",
-		  "mesh-residency",
-		  "delta-upload",
-		  "select-lod",
-		  "mirror-capture",
-		  "portal-capture",
-		  "portal-tonemap",
-		  "gbuffer",
-		  "depth-linearise",
-		  "ssao",
-		  "deferred-lighting",
-		  "shader-lenses",
-		  "bloom",
-		  "tonemap",
-		  "portal-overlay",
-		  "mirror-overlay",
-		  "transparent",
-		  "present",
-		  "overlay",
-		  "interface",
-		  "output-image"}) {
+		 {"world",			"shadow",	  "camera",			 "last-frame",	   "entities",
+		  "cull-frustum",	"order-draw", "mesh-residency",	 "delta-upload",   "select-lod",
+		  "mirror-capture", "gbuffer",	  "depth-linearise", "ssao",		   "deferred-lighting",
+		  "shader-lenses",	"bloom",	  "tonemap",		 "mirror-overlay", "transparent",
+		  "present",		"overlay",	  "interface",		 "output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}
@@ -286,9 +278,7 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("delta-upload", 2, 1);
 	ports("select-lod", 2, 1);
 	ports("mirror-capture", 5, 1);
-	ports("surface-capture", 4, 3);
-	ports("portal-capture", 3, 2);
-	ports("portal-tonemap", 1, 1);
+	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
 	ports("depth-peel", 3, 3);
 	ports("depth-linearise", 1, 1);
@@ -297,7 +287,6 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("deferred-lighting", 8, 1);
 	ports("bloom", 1, 1);
 	ports("tonemap", 2, 1);
-	ports("portal-overlay", 5, 1);
 	ports("mirror-overlay", 5, 1);
 	ports("transparent", 4, 1);
 	ports("present", 1, 1);
@@ -432,34 +421,84 @@ TEST_CASE("parameter schemas have unique names and valid defaults", "[graph][cat
 	}
 }
 
-TEST_CASE("registering a kind twice replaces it", "[graph][catalogue]") {
-	Kinds();
+TEST_CASE("registering replaces a kind by name and a new kind shifts later slots", "[graph][catalogue]") {
+	{
+		Kinds();
 
-	const size_t before = NodeCatalogue::All().size();
+		const size_t before = NodeCatalogue::All().size();
 
-	NodeKindSpec replacement;
-	replacement.Kind = Name("gbuffer");
-	replacement.Label = "Replaced";
-	replacement.Outputs.push_back(
-		PortSpec{
-			.Name = Name("colour"),
-			.Kind = ResourceKind::Colour,
-			.Format = engine::graph::ResourceFormat::RGBA8,
-			.Required = true,
-			.Summary = {},
-		}
-	);
-	REQUIRE(NodeCatalogue::Register(replacement));
+		NodeKindSpec replacement;
+		replacement.Kind = Name("gbuffer");
+		replacement.Label = "Replaced";
+		replacement.Outputs.push_back(
+			PortSpec{
+				.Name = Name("colour"),
+				.Kind = ResourceKind::Colour,
+				.Format = engine::graph::ResourceFormat::RGBA8,
+				.Required = true,
+				.Summary = {},
+			}
+		);
+		REQUIRE(NodeCatalogue::Register(replacement));
 
-	CHECK(NodeCatalogue::All().size() == before);
-	CHECK(NodeCatalogue::Find(Name("gbuffer"))->Label == "Replaced");
+		CHECK(NodeCatalogue::All().size() == before);
+		CHECK(NodeCatalogue::Find(Name("gbuffer"))->Label == "Replaced");
 
-	// Put it back, because the catalogue is process-wide and the next case in
-	// whatever order the runner picked is entitled to the real one.
-	Kinds();
-	CHECK(NodeCatalogue::Find(Name("gbuffer"))->Label == "G-buffer");
+		// Put it back, because the catalogue is process-wide and the next case in
+		// whatever order the runner picked is entitled to the real one.
+		Kinds();
+		CHECK(NodeCatalogue::Find(Name("gbuffer"))->Label == "G-buffer");
 
-	CHECK_FALSE(NodeCatalogue::Register(NodeKindSpec{}));
+		CHECK_FALSE(NodeCatalogue::Register(NodeKindSpec{}));
+	}
+	{
+		Kinds();
+
+		// The documented lifetime on `Find` and `All`, demonstrated by index rather
+		// than by pointer. Reading a stale pointer is the bug the contract exists to
+		// forbid, so a case that read one to prove the point would be the same
+		// mistake wearing a `CHECK`.
+		//
+		// `Specs` is sorted by `Kind`'s text, so registering a name that sorts
+		// before an existing one shifts every later entry by a slot. A pointer taken
+		// before this now names the neighbour, and nothing about it looks wrong.
+		const auto slotOf = [](std::string_view kind) -> size_t {
+			const std::span<const NodeKindSpec> specs = NodeCatalogue::All();
+			for (size_t index = 0; index < specs.size(); ++index) {
+				if (specs[index].Kind.Text() == kind) {
+					return index;
+				}
+			}
+			return specs.size();
+		};
+
+		const size_t before = slotOf("gbuffer");
+		REQUIRE(before < NodeCatalogue::All().size());
+
+		NodeKindSpec earlier;
+		earlier.Kind = Name("aaa-sorts-first");
+		earlier.Label = "Sorts first";
+		earlier.Outputs.push_back(
+			PortSpec{
+				.Name = Name("colour"),
+				.Kind = ResourceKind::Colour,
+				.Format = engine::graph::ResourceFormat::RGBA8,
+				.Required = true,
+				.Summary = {},
+			}
+		);
+		REQUIRE(NodeCatalogue::Register(earlier));
+
+		CHECK(slotOf("gbuffer") == before + 1);
+
+		// Process-wide table, so hand the next case the real one back. `Kinds()`
+		// registers and does not clear, so this is the one case that has to
+		// `Reset` - every other case here only ever replaces a built-in.
+		NodeCatalogue::Reset();
+		Kinds();
+		CHECK(NodeCatalogue::Find(Name("aaa-sorts-first")) == nullptr);
+		CHECK(NodeCatalogue::Find(Name("gbuffer")) != nullptr);
+	}
 }
 
 TEST_CASE("builtin registration restores replacements and keeps custom kinds", "[graph][catalogue]") {
@@ -556,68 +595,6 @@ TEST_CASE("concurrent builtin registration does not certify a changed catalogue"
 	const auto *gbuffer = NodeCatalogue::Find(Name("gbuffer"));
 	REQUIRE(gbuffer != nullptr);
 	CHECK(gbuffer->Label == "G-buffer");
-}
-
-TEST_CASE("the catalogue lists in a stable order", "[graph][catalogue]") {
-	Kinds();
-
-	// **Sorted rather than in registration order**, so the add menu reads the
-	// same way whatever order the registrations happened to run in.
-	std::string previous;
-	for (const NodeKindSpec &spec : NodeCatalogue::All()) {
-		const std::string name(spec.Kind.Text());
-		CHECK(previous < name);
-		previous = name;
-	}
-}
-
-TEST_CASE("a later Register moves what an earlier Find named", "[graph][catalogue]") {
-	Kinds();
-
-	// The documented lifetime on `Find` and `All`, demonstrated by index rather
-	// than by pointer. Reading a stale pointer is the bug the contract exists to
-	// forbid, so a case that read one to prove the point would be the same
-	// mistake wearing a `CHECK`.
-	//
-	// `Specs` is sorted by `Kind`'s text, so registering a name that sorts
-	// before an existing one shifts every later entry by a slot. A pointer taken
-	// before this now names the neighbour, and nothing about it looks wrong.
-	const auto slotOf = [](std::string_view kind) -> size_t {
-		const std::span<const NodeKindSpec> specs = NodeCatalogue::All();
-		for (size_t index = 0; index < specs.size(); ++index) {
-			if (specs[index].Kind.Text() == kind) {
-				return index;
-			}
-		}
-		return specs.size();
-	};
-
-	const size_t before = slotOf("gbuffer");
-	REQUIRE(before < NodeCatalogue::All().size());
-
-	NodeKindSpec earlier;
-	earlier.Kind = Name("aaa-sorts-first");
-	earlier.Label = "Sorts first";
-	earlier.Outputs.push_back(
-		PortSpec{
-			.Name = Name("colour"),
-			.Kind = ResourceKind::Colour,
-			.Format = engine::graph::ResourceFormat::RGBA8,
-			.Required = true,
-			.Summary = {},
-		}
-	);
-	REQUIRE(NodeCatalogue::Register(earlier));
-
-	CHECK(slotOf("gbuffer") == before + 1);
-
-	// Process-wide table, so hand the next case the real one back. `Kinds()`
-	// registers and does not clear, so this is the one case that has to
-	// `Reset` - every other case here only ever replaces a built-in.
-	NodeCatalogue::Reset();
-	Kinds();
-	CHECK(NodeCatalogue::Find(Name("aaa-sorts-first")) == nullptr);
-	CHECK(NodeCatalogue::Find(Name("gbuffer")) != nullptr);
 }
 
 TEST_CASE("registered render declarations drive named and positional port lookup", "[graph][catalogue]") {

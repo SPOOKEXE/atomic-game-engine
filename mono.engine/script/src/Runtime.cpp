@@ -1,15 +1,23 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/AffordanceService.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/TextChatService.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -46,11 +54,18 @@ namespace engine::script {
 		  ScriptOriginValue(limits.Origin), ScriptCapabilitiesValue(limits.EffectiveCapabilities()),
 		  DataCapture(limits.DataCapture), DataLifecycle(limits.DataLifecycle),
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
-		  PackageOnly(limits.PackageOnly) {}
+		  PackageOnly(limits.PackageOnly), AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  TextChatCursor(FirstTextChatRecord(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
 		if (Procedural) Procedural->Detach();
+	}
+
+	CharacterControllerBinding &Runtime::CharacterController() {
+		if (ControllerBinding == nullptr)
+			ControllerBinding = std::make_unique<CharacterControllerBinding>(*this);
+		return *ControllerBinding;
 	}
 
 	void Runtime::BindProceduralEndpoint() {
@@ -369,7 +384,7 @@ namespace engine::script {
 				);
 		}
 
-		const std::vector<ecs::Entity> scripts = ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+		const std::vector<ecs::Entity> scripts = WantedScripts();
 
 		size_t ran = 0;
 		std::string firstError;
@@ -452,6 +467,79 @@ namespace engine::script {
 		return true;
 	}
 
+	std::vector<ecs::Entity> Runtime::WantedScripts() {
+		std::vector<ecs::Entity> wanted = Store.AdoptOnly()
+											  ? ClientScriptsIn(Store)
+											  : ScriptsIn(Store, HostRoleValue.Server, HostRoleValue.Client);
+		std::erase_if(wanted, [&](ecs::Entity instance) {
+			const bool engineDefault = IsEngineDefaultScript(Store, instance);
+			const bool ownLanguage = ActiveLanguageOf(Store, instance) == Which();
+			return EngineDefaultsOnly ? !engineDefault || !ownLanguage : engineDefault && !ownLanguage;
+		});
+		return wanted;
+	}
+
+	size_t Runtime::UpdateScripts() {
+		// Everything the selection reads: membership, the Disabled tag and
+		// creation move the layout; a snapshot apply writes parents, classes,
+		// names and projections as values, which move their mutation versions.
+		// An escaped pointer to any of them could write without a version, so
+		// the walk then runs every time.
+		const ecs::ComponentId watched[] = {
+			ecs::Components::Of<ecs::InstanceClass>(),
+			ecs::Components::Of<ecs::Hierarchy>(),
+			ecs::Components::Of<ecs::InstanceName>(),
+			ecs::Components::Of<ecs::InstanceProjection>(),
+		};
+		bool escaped = false;
+		for (const ecs::ComponentId id : watched)
+			escaped = escaped || Store.ComponentMutationEscaped(id);
+		const auto *local = Store.Resource<scene::LocalPlayer>();
+		const auto *replica = Store.Resource<world::Replica>();
+		const DiscoveryKey key{
+			.Identity = Store.Identity(),
+			.Layout = Store.LayoutRevision(),
+			.Classes = Store.ComponentMutationVersion(watched[0]),
+			.Parents = Store.ComponentMutationVersion(watched[1]),
+			.Names = Store.ComponentMutationVersion(watched[2]),
+			.Projections = Store.ComponentMutationVersion(watched[3]),
+			.ClassRevision = ecs::Classes::Revision(),
+			.LocalPlayer = local != nullptr ? local->Instance : ecs::NULL_ENTITY,
+			.Joining = replica != nullptr && replica->Active && !replica->Joined,
+		};
+		if (!escaped && LastDiscovery == key) {
+			Error.clear();
+			return 0;
+		}
+		LastDiscovery = key;
+
+		const std::vector<ecs::Entity> wanted = WantedScripts();
+
+		// Both lists are sorted by id, so one merge finds every started script
+		// that is no longer wanted. A destroyed one is only forgotten: the VM
+		// already releases what a dead instance owned on its next entry.
+		std::vector<ecs::Entity> stopping;
+		std::vector<ecs::Entity> kept;
+		kept.reserve(StartedScripts.size());
+		auto next = wanted.begin();
+		for (const ecs::Entity started : StartedScripts) {
+			while (next != wanted.end() && next->Id < started.Id)
+				++next;
+			if (next != wanted.end() && *next == started) {
+				kept.push_back(started);
+				continue;
+			}
+			if (Store.Alive(started)) stopping.push_back(started);
+		}
+		StartedScripts = std::move(kept);
+		for (const ecs::Entity instance : stopping) {
+			MarkWorldSwapUsed();
+			StopScript(instance);
+		}
+
+		return RunNewScripts(wanted);
+	}
+
 	size_t Runtime::RunNewScripts(std::span<const ecs::Entity> wanted) {
 		Error.clear();
 
@@ -460,6 +548,12 @@ namespace engine::script {
 
 		for (const ecs::Entity instance : wanted) {
 			MarkWorldSwapUsed();
+			// A host-installed client-local script in the other language waits
+			// for the runtime of its language rather than failing in this one.
+			if (Store.Has<ecs::ClientLocal>(instance) && ActiveSourceOf(Store, instance).IsValid() &&
+				ActiveLanguageOf(Store, instance) != Which()) {
+				continue;
+			}
 			if (!RememberStarted(instance)) {
 				continue;
 			}
@@ -491,8 +585,12 @@ namespace engine::script {
 			// A replica can receive the script instance before the observed
 			// `Program` row that carries its source. Do not turn that temporary
 			// gap into a permanent disabled tag; the next arrival pass must retry
-			// the instance once the row is present.
-			if (Store.AdoptOnly() && Store.Get<Program>(instance) == nullptr) {
+			// the instance once the row is present. A program that could be read
+			// and then failed is a real error, reported below.
+			core::Name missingPath;
+			std::string missingText;
+			std::string missingError;
+			if (Store.AdoptOnly() && !ReadProgram(Store, instance, missingPath, missingText, missingError)) {
 				const auto found = std::find_if(
 					StartedScripts.begin(), StartedScripts.end(), [instance](ecs::Entity started) {
 						return started.Id == instance.Id;

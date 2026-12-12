@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -28,7 +29,8 @@
 // `Solver.hpp` would make either suite fail for a reason that is not about the
 // header it is named after.
 //
-// The remaining §3.7 case, a raycast against a rotated box, is in
+// Landing, resting, sleeping and stacking are one flow in
+// `tests/e2e/DropAndRest.cpp`. The remaining §3.7 case, a raycast against a rotated box, is in
 // `tests/Query.cpp`: it is about one function and does not need a tick.
 
 TEST_SUITE_ID("engine.physics.behaviour")
@@ -63,7 +65,6 @@ namespace {
 	constexpr float THIRTY_HERTZ = 1.0f / 30.0f;
 	constexpr float TWO_FORTY_HERTZ = 1.0f / 240.0f;
 	constexpr float GRAVITY = 9.81f;
-	constexpr float QUARTER_TURN = 1.5707963268f;
 
 	// Weight, as a `PreSimulation` system.
 	//
@@ -140,156 +141,6 @@ namespace {
 
 	Vector3 PositionOf(const Store &store, Entity entity) {
 		return store.Get<Transform>(entity)->Frame.Position;
-	}
-
-	// How far a frame's up vector has tipped away from world up, in radians.
-	float TiltOf(const Store &store, Entity entity) {
-		const float upright = store.Get<Transform>(entity)->Frame.UpVector().Dot(Vector3::YAxis);
-		const float clamped = upright > 1.0f ? 1.0f : (upright < -1.0f ? -1.0f : upright);
-		return std::acos(clamped);
-	}
-}
-
-TEST_CASE("a dropped box comes to rest and stays at rest", "[physics][behaviour]") {
-	// **The case that catches jitter at a resting contact**, and the reason
-	// box-box needs a clipped multi-point manifold: one contact point is one
-	// constraint, so a box on a floor pivots about it and rocks, and the
-	// rocking never damps because every tick is a fresh single constraint.
-	Store store("behaviour.dropped");
-	PreparePhysicsWorld(store, 4.0f);
-	Floor(store);
-	const Entity crate = Place(store, Part{.Position = Vector3{0.0f, 3.0f, 0.0f}});
-
-	Scheduler scheduler;
-	Drive(scheduler);
-
-	for (int tick = 0; tick < 180; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-
-	// On the floor, whose top face is at zero, so a half-metre box rests with
-	// its centre at a half metre. The tolerance is the solver's steady-state
-	// overlap and nothing more - a millimetre and a half.
-	CHECK(HeightOf(store, crate) == Approx(0.5f).margin(0.005));
-	CHECK(TiltOf(store, crate) == Approx(0.0f).margin(0.01));
-
-	// Asleep, so it is not merely still - it has stopped costing anything.
-	CHECK(store.Resource<PhysicsWorld>()->Sleeping(crate));
-
-	// And it stays there. Ten more seconds of gravity move it by nothing at
-	// all, because a sleeping row has no `Motion` for gravity to reach.
-	const Vector3 settled = PositionOf(store, crate);
-	for (int tick = 0; tick < 600; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-	CHECK(PositionOf(store, crate).X == Approx(settled.X));
-	CHECK(PositionOf(store, crate).Y == Approx(settled.Y));
-	CHECK(PositionOf(store, crate).Z == Approx(settled.Z));
-}
-
-TEST_CASE("a cylinder rests on its flat end without wobble or drift", "[physics][behaviour]") {
-	// One of the two cases the exact narrow phase was chosen for. A cap against
-	// a face is a disc of contact, and a manifold that reported it as one point
-	// would let the cylinder tip over the moment it landed.
-	Store store("behaviour.cylinder.upright");
-	PreparePhysicsWorld(store, 4.0f);
-	Floor(store);
-	const Entity barrel = Place(
-		store,
-		Part{
-			.Position = Vector3{0.0f, 2.0f, 0.0f},
-			.Extent = Vector3{0.5f, 1.0f, 0.0f},
-			.Shape = ShapeKind::Cylinder
-		}
-	);
-
-	Scheduler scheduler;
-	Drive(scheduler);
-	for (int tick = 0; tick < 180; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-
-	CHECK(HeightOf(store, barrel) == Approx(1.0f).margin(0.01));
-
-	// Upright, and in the same place it landed. A wobble shows up as tilt and a
-	// drift as a sideways offset, and the disc contact is what prevents both.
-	CHECK(TiltOf(store, barrel) == Approx(0.0f).margin(0.02));
-	CHECK(PositionOf(store, barrel).X == Approx(0.0f).margin(0.01));
-	CHECK(PositionOf(store, barrel).Z == Approx(0.0f).margin(0.01));
-}
-
-TEST_CASE("a cylinder rests on its side without sinking", "[physics][behaviour]") {
-	// The other one. A barrel against a face touches along a line, so the
-	// manifold has two points; with one it would roll in place, and with none
-	// of the barrel case at all it would sink to wherever the cap test decided.
-	Store store("behaviour.cylinder.side");
-	PreparePhysicsWorld(store, 4.0f);
-	Floor(store);
-	const Entity barrel = Place(
-		store,
-		Part{
-			.Position = Vector3{0.0f, 2.0f, 0.0f},
-			.Extent = Vector3{0.5f, 1.5f, 0.0f},
-			.Shape = ShapeKind::Cylinder,
-			.Rotation = CFrame::Angles(0.0f, 0.0f, QUARTER_TURN),
-		}
-	);
-
-	Scheduler scheduler;
-	Drive(scheduler);
-	for (int tick = 0; tick < 180; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-
-	// Lying on its side, its centre is one radius above the floor.
-	const float landed = HeightOf(store, barrel);
-	CHECK(landed == Approx(0.5f).margin(0.01));
-
-	// **Sinking is a drift and not an offset**, so the check that matters is
-	// that another three seconds change nothing. A solver whose correction was
-	// too weak passes the line above and fails this one.
-	for (int tick = 0; tick < 180; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-	CHECK(HeightOf(store, barrel) == Approx(landed).margin(0.0005));
-}
-
-TEST_CASE("a stack of boxes does not drift", "[physics][behaviour]") {
-	// Four boxes and a floor. Each contact has to hold the weight of everything
-	// above it, which is what the warm start is for - without last tick's
-	// impulses to start from, sixteen sweeps do not reach the bottom of a stack
-	// and it sinks a little further every tick.
-	Store store("behaviour.stack");
-	PreparePhysicsWorld(store, 4.0f);
-	Floor(store);
-
-	Entity boxes[4];
-	for (int index = 0; index < 4; index++) {
-		boxes[index] =
-			Place(store, Part{.Position = Vector3{0.0f, 0.5f + static_cast<float>(index) * 1.02f, 0.0f}});
-	}
-
-	Scheduler scheduler;
-	Drive(scheduler);
-	for (int tick = 0; tick < 240; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-
-	float settled[4];
-	for (int index = 0; index < 4; index++) {
-		settled[index] = HeightOf(store, boxes[index]);
-		// Still in a stack: each box a metre above the one below, to within the
-		// overlap the solver allows.
-		CHECK(settled[index] == Approx(0.5f + static_cast<float>(index)).margin(0.02));
-		CHECK(std::abs(PositionOf(store, boxes[index]).X) < 0.02f);
-		CHECK(std::abs(PositionOf(store, boxes[index]).Z) < 0.02f);
-	}
-
-	for (int tick = 0; tick < 240; tick++) {
-		scheduler.Tick(store, SIXTY_HERTZ);
-	}
-	for (int index = 0; index < 4; index++) {
-		CHECK(HeightOf(store, boxes[index]) == Approx(settled[index]).margin(0.0005));
 	}
 }
 
@@ -542,4 +393,60 @@ TEST_CASE("a custom elasticity makes a part bounce", "[physics][behaviour]") {
 	// The one with no override took the material's restitution, which is zero:
 	// it stops dead.
 	CHECK(HeightOf(store, dead) == Approx(0.5f).margin(0.05f));
+}
+
+// A fast ball driven into a line of balls at rest, with no floor and no
+// gravity, at 30, 60, 144 and 240 ticks a second. At 40 studs a second a ball
+// covers more than four of its diameters in one 30 Hz tick, so an impact that
+// is resolved late lets one ball end inside or past another. The start moves
+// through one tick of travel, so the impact lands at every phase of a tick.
+TEST_CASE("a fast ball never ends inside or past a ball at rest", "[physics][behaviour]") {
+	const int rate = GENERATE(30, 60, 144, 240);
+	const float speed = GENERATE(20.0f, 40.0f);
+	const int resting = GENERATE(1, 2);
+	CAPTURE(rate, speed, resting);
+	constexpr float RADIUS = 0.15f;
+	// Contacts settle within a few millimetres of touching.
+	constexpr float OVERLAP_SLACK = 0.01f;
+	const float step = 1.0f / float(rate);
+	for (int phase = 0; phase < 12; ++phase) {
+		CAPTURE(phase);
+		Store store("physics_test.ball-line");
+		Scheduler scheduler;
+		RegisterPhysicsSystems(scheduler);
+		PreparePhysicsWorld(store);
+		std::vector<Entity> line;
+		for (int index = 0; index < resting; ++index) {
+			const float x = 2.0f * RADIUS * float(index);
+			line.push_back(Place(
+				store,
+				Part{
+					.Position = Vector3{x, 0.0f, 0.0f},
+					.Extent = Vector3{RADIUS, RADIUS, RADIUS},
+					.Shape = ShapeKind::Sphere
+				}
+			));
+		}
+		const float start = -4.0f - speed * step * float(phase) / 12.0f;
+		const Entity fast = Place(
+			store,
+			Part{
+				.Position = Vector3{start, 0.0f, 0.0f},
+				.Extent = Vector3{RADIUS, RADIUS, RADIUS},
+				.Shape = ShapeKind::Sphere
+			}
+		);
+		store.GetMutable<Motion>(fast)->Linear = Vector3{speed, 0.0f, 0.0f};
+		line.insert(line.begin(), fast);
+		const int ticks = int(std::lround(1.0 * rate));
+		for (int tick = 0; tick < ticks; ++tick) {
+			scheduler.Tick(store, step);
+			for (size_t index = 0; index + 1 < line.size(); ++index) {
+				const float behind = PositionOf(store, line[index]).X;
+				const float ahead = PositionOf(store, line[index + 1]).X;
+				CAPTURE(tick, index, behind, ahead);
+				REQUIRE(ahead - behind > 2.0f * RADIUS - OVERLAP_SLACK);
+			}
+		}
+	}
 }

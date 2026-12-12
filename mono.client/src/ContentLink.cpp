@@ -94,6 +94,21 @@ namespace client {
 		return merged;
 	}
 
+	ContentTrust ChooseContentTrust(
+		const std::vector<std::string> &configured,
+		std::string_view pinnedKey,
+		bool developmentDefaults,
+		std::string_view offeredKey
+	) {
+		if (offeredKey.empty() || (!pinnedKey.empty() && !developmentDefaults)) {
+			return ContentTrust{.Configured = configured, .PublisherKey = std::string(pinnedKey)};
+		}
+		if (developmentDefaults) {
+			return ContentTrust{.Configured = {}, .PublisherKey = std::string(offeredKey)};
+		}
+		return ContentTrust{.Configured = configured, .PublisherKey = std::string(offeredKey)};
+	}
+
 	ContentLink::ContentLink(Sender send) : Send(std::move(send)) {}
 
 	ContentLink::Arriving *ContentLink::Find(uint64_t ticket) {

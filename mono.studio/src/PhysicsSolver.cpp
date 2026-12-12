@@ -57,7 +57,7 @@ namespace studio {
 	void Editor::DrawPhysicsSolver() {
 		if (!ShowPhysicsSolver) return;
 		ImGui::SetNextWindowSize(ImVec2(900.0f, 500.0f), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Physics Profiler", &ShowPhysicsSolver)) {
+		if (!BeginPanel("Physics Profiler", &ShowPhysicsSolver)) {
 			ImGui::End();
 			return;
 		}

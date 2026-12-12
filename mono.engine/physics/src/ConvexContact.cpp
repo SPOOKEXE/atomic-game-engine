@@ -47,8 +47,14 @@ namespace engine::physics {
 		// corner distance, where the largest SAT gap is not the Euclidean distance.
 		// Those ambiguous cases stay discrete instead of manufacturing a witness
 		// outside either box.
-		SeparatedContact
-		SeparatedBoxFacePair(const ShapeInstance &first, const ShapeInstance &second, float maximumDistance) {
+		//
+		// **With `admitFlush`, a gap of exactly zero is separated.** The box-box
+		// pair reports a touch only for a positive overlap, so two faces authored
+		// flush - every box of a stack placed at whole metres - would otherwise be
+		// neither touching nor separated and get no row at all.
+		SeparatedContact SeparatedBoxFacePair(
+			const ShapeInstance &first, const ShapeInstance &second, float maximumDistance, bool admitFlush
+		) {
 			core::Vector3 axes[15];
 			size_t count = 0;
 			for (size_t axis = 0; axis < 3; axis++) {
@@ -63,6 +69,7 @@ namespace engine::physics {
 
 			const core::Vector3 offset = second.Frame.Position - first.Frame.Position;
 			float gapDistance = 0.0f;
+			bool separated = false;
 			core::Vector3 normal;
 			for (size_t at = 0; at < count; at++) {
 				const float lengthSquared = axes[at].MagnitudeSquared();
@@ -76,19 +83,20 @@ namespace engine::physics {
 				if (gap > maximumDistance) {
 					return {};
 				}
-				if (!(gap > CONVEX_EPSILON)) {
+				if (admitFlush ? !(gap >= 0.0f) : !(gap > CONVEX_EPSILON)) {
 					continue;
 				}
 				const core::Vector3 oriented = projected >= 0.0f ? axis : -axis;
-				if (gapDistance > 0.0f && std::abs(oriented.Dot(normal)) < 0.9999f) {
+				if (separated && std::abs(oriented.Dot(normal)) < 0.9999f) {
 					return {};
 				}
-				if (gap > gapDistance) {
+				if (!separated || gap > gapDistance) {
 					gapDistance = gap;
 					normal = oriented;
 				}
+				separated = true;
 			}
-			if (!(gapDistance > 0.0f)) {
+			if (!separated) {
 				return {};
 			}
 
@@ -251,8 +259,9 @@ namespace engine::physics {
 		return ConvexPair(first, second);
 	}
 
-	SeparatedContact
-	SeparatedBetween(const ShapeInstance &first, const ShapeInstance &second, float maximumDistance) {
+	SeparatedContact SeparatedBetween(
+		const ShapeInstance &first, const ShapeInstance &second, float maximumDistance, bool admitFlush
+	) {
 		SeparatedContact answer;
 		if (!(maximumDistance > 0.0f)) {
 			return answer;
@@ -264,7 +273,7 @@ namespace engine::physics {
 			return answer;
 		}
 		if (first.Shape == scene::ShapeKind::Box && second.Shape == scene::ShapeKind::Box) {
-			return SeparatedBoxFacePair(first, second, maximumDistance);
+			return SeparatedBoxFacePair(first, second, maximumDistance, admitFlush);
 		}
 
 		const ConvexSeparation gap = ClosestPoints(first, second);

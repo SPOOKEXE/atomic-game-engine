@@ -94,8 +94,10 @@ Two rules keep it honest, and both are in `Commands.hpp`:
   restore has already discarded.
 - **`Forget(world)` on `EndRun`**, because a scene *can* be edited while it runs
   - the gizmo and the explorer both work during a play test, deliberately - and
-  those commands are not merely stale but unreversible, since the restore gives
-  every instance a new handle.
+  those commands are not merely stale but unreversible, since the restore puts
+  the scene back as it was before the run: an instance alive at Stop keeps its
+  handle, but one created during the run is gone and one destroyed during it
+  comes back under a new handle.
 
 The History panel is a reader over the two stacks. Walking to a point in it is
 repeated `Undo`/`Redo` rather than a second way to move the log.
@@ -121,17 +123,16 @@ That is the same property the properties panel has, for the same reason.
 
 ## The example menu never hard-codes a scene either
 
-`New Scene from Example` lists whatever `examples::ExampleScenes` found in the
-staged directory, sorted. A scene added to `mono.engine/examples` is in the menu
-after a build, with nothing here changing.
+The `Demos` menu lists whatever `examples::DemosLoader` found in the staged
+directory. A scene added to `mono.engine/examples` is in the menu after a build,
+with nothing here changing.
 
-**Three places offer it and one function submits it.** The `World` menu, the
-universe's context menu in the explorer and the Worlds panel all offer "add a
-world" already, so all three offer this too - through `DrawExampleSceneItems`,
-because three copies of a list read off a directory would be three chances to
-filter it differently. The rows sit in a scrolling child: there are more than
-forty scenes and an imgui menu that does not fit is clamped rather than
-scrolled, so the bottom of the list would be unreachable.
+**One function submits it.** `DrawExampleSceneItems` is the Demos menu's rows,
+and any other place that offers a demo world draws them too, because two copies
+of a list read off a directory would be two chances to filter it differently.
+The rows sit in a scrolling child: there are more than forty scenes and an imgui
+menu that does not fit is clamped rather than scrolled, so the bottom of the
+list would be unreachable.
 
 The ten scenes named by hand in `RecreateDefaultWorlds` are a different thing
 and stay one: those are what a *new place* opens with, which is a choice about
@@ -209,10 +210,11 @@ The cost is honest and unchanged: `PresentWorld` round-robins one panel per
 frame, so N open panels each refresh at a Nth of the frame rate. That is the
 person opening them deciding to pay it, which is why the count is theirs.
 
-## Every panel is closable, and the View menu is the only way back
+## Every panel is closable, and the top bar is the only way back
 
 A closable panel with no way back is a panel somebody loses permanently.
-Anything added to the layout goes in `DrawViewMenu` in the same change.
+Anything added to the layout gets a row in `Editor::TopbarItems` (Window,
+Profilers or View) in the same change.
 
 ## Bump the dockspace version when you add a panel
 
@@ -244,22 +246,19 @@ stable - the instance, not the text.
 
 - **One VM per world.** Before execution, select the common language among
   active runnable scripts selected by role; refuse mixed-language worlds.
-  Default empty worlds to Luau. Replicated worlds still start Luau, and
-  JavaScript LocalScripts remain unsupported.
+  Default empty worlds to Luau. A replicated world starts Luau and switches to
+  the language of the first client scripts that arrive, unless one in the
+  current language is among them (`client::AdoptReplicaScriptLanguage`).
 - **Headless runs no interface backends.** `--headless` starts the imgui
   context but not its platform or renderer backends, so panel *drawing* is
   skipped entirely - what a headless run exercises is the universe, the scripts,
   the presentation phase and the render. Driving the panels themselves without a
   window needs the backends replaced rather than skipped, and that is the shape
   a scripted or agent-driven editor will need.
-- **No reference picker.** A `PropertyType::Reference` shows its target's name
-  and cannot be changed. Picking one means a modal over the tree.
-- **No syntax highlighting and no line-number gutter.** The script editor is a
-  plain multiline field in imgui's default proportional font. A monospace font
-  is a file this repository does not have and a licence somebody has to choose.
-- **No two-way sync.** A Rojo project is read, never written back. Conflict
-  semantics for everything the editor can touch is a real piece of work rather
-  than a flag, and `docs/retired/v07v08.md` files it under v0.10.
+- **No write back to a Rojo project.** A Rojo project is read, never written.
+  Conflict semantics for everything the editor can touch is a real piece of work
+  rather than a flag. One script opened in an external editor does sync both
+  ways, through its staged file (`studio::ExternalEditorSettings`).
 
 ## A file's shape decides its class, and its class decides its context
 
@@ -393,12 +392,12 @@ world with no local viewer draws no screen interface. The source selection is
 signed, so entering or leaving Run forces the correct interface to replace the
 old one even when their contents happen to match.
 
-The Frame Graph window has a `Cascaded Cache Hits` view for this state. Keep it
+The CPU FrameGraph window has a `Cascaded Cache Hits` view for this state. Keep it
 as counters rather than timing bars: it reports whether resident sources,
 retained images and their compositions were reused or written, while the normal
-view reports how long actual work took. Portal-history writes come from
-`FrameResult::PortalPasses`, not from guessing that a changed descriptor must
-have produced a visible pass. GPU heap statistics and transfer counters remain
+view reports how long actual work took. Surface capture plan writes come from
+`FrameResult::SurfaceCapturePlanWrite`, not from guessing that a changed
+descriptor must have produced one. GPU heap statistics and transfer counters remain
 the other half of the check.
 
 An inactive source is reported as `n/a`, never as a hit. A hidden panel may
@@ -472,6 +471,21 @@ own `ang::Registry`, so a palette only offers its own nodes:
 `src/ImageComposerGraph.cpp` adapts image-composer documents. Node ids are
 durable document ids, params hold values with `ParamDef::Widget` hints, and
 the inspectors draw params from those hints (`src/GraphParams.cpp`).
+
+The Image Composer applies a result to image slots in two ways: a baked
+`.atex` written straight into the slot (static) or a live graph output behind
+an ImageGraph controller (dynamic). Outputs named after a slot (`NormalMap`)
+apply as one PBR set; numeric PBR slots refuse an sRGB output.
+
+The graph button on every texture field in Properties (any class whose property
+`ContentKindOfProperty` reports as a texture) links that slot to a saved graph.
+A slot without a graph gets a new project `<Slot>-<n>.imagegraph` in the raw
+content root, seeded from the slot's image file when there is one; it is
+published as `<Slot>-<n>.aimagegraph` and the slot's value becomes
+`imagegraph://<Slot>-<n>.aimagegraph#image`, which the renderer resolves with
+no controller instance. A slot already holding that reference reopens the
+project, and Save republishes it in place. The composer's Graphs list shows
+every saved project in the raw root.
 
 Editor undo stores the `ang::EditRecord`s the graph returns
 (`studio/GraphHistory.hpp`): a canvas gesture is one record from

@@ -1,3 +1,5 @@
+#include "fixtures/GroundProbe.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -14,6 +16,7 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -24,8 +27,16 @@ TEST_SUITE_ID("engine.weather.runtime")
 using namespace engine;
 
 namespace {
-	std::optional<float> FlatGround(const ecs::Store &, core::Vector3 origin, float maximumDistance) {
-		return origin.Y >= 0 && origin.Y <= maximumDistance ? std::optional(0.0f) : std::nullopt;
+	void FlatGround(
+		const ecs::Store &,
+		std::span<const weather::WeatherGroundProbe> probes,
+		std::span<std::optional<float>> heights
+	) {
+		for (size_t at = 0; at < probes.size(); ++at) {
+			const weather::WeatherGroundProbe &probe = probes[at];
+			heights[at] = probe.Origin.Y >= 0 && probe.Origin.Y <= probe.MaximumDistance ? std::optional(0.0f)
+																						 : std::nullopt;
+		}
 	}
 	ecs::Entity Storm(ecs::Store &store) {
 		scene::RegisterSceneClasses();
@@ -130,7 +141,7 @@ TEST_CASE("storm checkpoints preserve event identity and replicas only receive t
 	core::ByteReader reader(writer.Bytes());
 	REQUIRE(restored.Load(reader));
 	REQUIRE(restored.Resource<weather::WeatherGroundQuery>());
-	CHECK(restored.Resource<weather::WeatherGroundQuery>()->Height == nullptr);
+	CHECK(restored.Resource<weather::WeatherGroundQuery>()->Heights == nullptr);
 	restored.SetResource(weather::WeatherGroundQuery{FlatGround});
 	CHECK(reader.AtEnd());
 	for (uint64_t tick = 81; tick <= 160; ++tick) {
@@ -213,7 +224,7 @@ TEST_CASE("weather runtime follows clock and the host ground binding in the fixe
 	scheduler.RunPhases(store, ecs::Phase::PreSimulation, ecs::Phase::Animation);
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider) != nullptr);
 	REQUIRE(store.Resource<weather::WeatherGroundQuery>());
-	CHECK(store.Resource<weather::WeatherGroundQuery>()->Height != nullptr);
+	CHECK(store.Resource<weather::WeatherGroundQuery>()->Heights != nullptr);
 }
 
 TEST_CASE("authoritative impacts resolve elevated and sloped ground before copying identity", "[weather]") {
@@ -221,12 +232,18 @@ TEST_CASE("authoritative impacts resolve elevated and sloped ground before copyi
 	ecs::Store sloped("weather.sloped");
 	const auto elevatedProvider = Storm(elevated);
 	const auto slopedProvider = Storm(sloped);
-	elevated.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) {
-		return std::optional(125.0f);
-	}});
-	sloped.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3 origin, float) {
-		return std::optional(125.0f + origin.X * 0.01f + origin.Z * 0.02f);
-	}});
+	elevated.SetResource(
+		weather::WeatherGroundQuery{weather::testing::PerProbe<[](const ecs::Store &, core::Vector3, float) {
+			return std::optional(125.0f);
+		}>}
+	);
+	sloped.SetResource(
+		weather::WeatherGroundQuery{
+			weather::testing::PerProbe<[](const ecs::Store &, core::Vector3 origin, float) {
+				return std::optional(125.0f + origin.X * 0.01f + origin.Z * 0.02f);
+			}>
+		}
+	);
 	for (uint64_t tick = 1; tick <= 40; ++tick) {
 		Step(elevated, elevatedProvider, tick);
 		Step(sloped, slopedProvider, tick);
@@ -267,25 +284,32 @@ TEST_CASE("absent or malformed ground hits refuse event identity and damage", "[
 	REQUIRE(store.Get<weather::WeatherEvents>(provider));
 	CHECK(store.Get<weather::WeatherEvents>(provider)->Events.empty());
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider)->NextSequence == 1);
-	store.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) {
-		return std::optional<float>{};
-	}});
+	store.SetResource(
+		weather::WeatherGroundQuery{weather::testing::PerProbe<[](const ecs::Store &, core::Vector3, float) {
+			return std::optional<float>{};
+		}>}
+	);
 	Step(store, provider, 41);
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider)->NextSequence == 1);
-	store.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3 origin, float) {
-		return std::optional(origin.Y + 1);
-	}});
+	store.SetResource(
+		weather::WeatherGroundQuery{weather::testing::PerProbe<
+			[](const ecs::Store &, core::Vector3 origin, float) { return std::optional(origin.Y + 1); }>}
+	);
 	Step(store, provider, 42);
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider)->NextSequence == 1);
-	store.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) {
-		return std::optional(std::numeric_limits<float>::quiet_NaN());
-	}});
+	store.SetResource(
+		weather::WeatherGroundQuery{weather::testing::PerProbe<[](const ecs::Store &, core::Vector3, float) {
+			return std::optional(std::numeric_limits<float>::quiet_NaN());
+		}>}
+	);
 	Step(store, provider, 43);
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider)->NextSequence == 1);
 	store.SetResource(
-		weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3 origin, float maximum) {
-			return std::optional(origin.Y - maximum - 1);
-		}}
+		weather::WeatherGroundQuery{
+			weather::testing::PerProbe<[](const ecs::Store &, core::Vector3 origin, float maximum) {
+				return std::optional(origin.Y - maximum - 1);
+			}>
+		}
 	);
 	Step(store, provider, 44);
 	CHECK(store.Get<weather::WeatherRuntimeState>(provider)->NextSequence == 1);
@@ -650,9 +674,11 @@ TEST_CASE(
 	REQUIRE(controls.LightningRate > 0);
 	REQUIRE(controls.HailIntensity > 0);
 	store.Set(provider, controls);
-	store.SetResource(weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) {
-		return std::optional(512.0f);
-	}});
+	store.SetResource(
+		weather::WeatherGroundQuery{weather::testing::PerProbe<[](const ecs::Store &, core::Vector3, float) {
+			return std::optional(512.0f);
+		}>}
+	);
 	store.AdvanceTick(2.0f);
 	weather::UpdateWeatherClocks(store);
 	weather::UpdateStatefulWeather(store);
@@ -737,10 +763,11 @@ TEST_CASE("a volume sourced from weather scales its density by the sampled chann
 	REQUIRE(rain > 0.0f);
 	const auto *factor = store.Get<scene::VolumeFieldSample>(volume);
 	REQUIRE(factor);
-	CHECK(factor->Factor == rain * 0.25f);
+	// Products of a sampled rate: the engine may group the multiplies differently.
+	CHECK(factor->Factor == Catch::Approx(rain * 0.25f).epsilon(1e-6));
 	std::array<scene::VolumeState, 4> resolved{};
 	REQUIRE(scene::ResolveVolumes(store, resolved) == 1);
-	CHECK(resolved[0].Density == 0.5f * rain * 0.25f);
+	CHECK(resolved[0].Density == Catch::Approx(0.5f * rain * 0.25f).epsilon(1e-6));
 
 	// Without a source the authored density applies alone again.
 	store.Set(volume, scene::VolumeSource{});

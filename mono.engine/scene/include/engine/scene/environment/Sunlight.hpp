@@ -2,14 +2,8 @@
 
 // The world's resolved lighting, and where it comes from.
 //
-// **Here rather than in `render`, because something other than the renderer
-// needs it now.** The direction lived as a `constexpr` in `Renderer.cpp`, which
-// was right while the only thing that could ask was the pass that shades with
-// it. A hole changed that: the far half of a body standing in a portal is a
-// *copy* of the near half turned by the seam's rotation, and a copy turned by
-// `R` has to be lit by `R · L` or its two halves are shaded by two suns that
-// differ by exactly that turn. `scene::CutAndCloneSeams` is what maps it, and it
-// cannot reach a constant in the renderer's anonymous namespace.
+// Here rather than in `render` because simulation-side code (portal image
+// requests, presentation) asks for the sun too.
 //
 // `Lighting` is the authored source. `LightingOf` resolves its clock and
 // latitude into one directional light, then resolves effect children and ambient
@@ -26,6 +20,7 @@
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 
 #include <array>
 
@@ -101,6 +96,9 @@ namespace engine::scene {
 		// depth, from `Lighting.AmbientOcclusionQuality`.
 		bool HalfResolutionAmbientOcclusion = false;
 
+		// Screen-space reflections, from `Lighting.ScreenSpaceReflections`.
+		ScreenSpaceReflectionsQuality ScreenSpaceReflections = ScreenSpaceReflectionsQuality::Off;
+
 		// Passes a script added over the lit image, in order.
 		std::array<ResolvedPass, MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;
@@ -156,6 +154,17 @@ namespace engine::scene {
 		std::array<ShaderLensState, MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		// Number of leading entries in ShaderLenses selected for this presentation frame.
 		size_t ShaderLensCount = 0;
+
+		// Wormhole mouth pairs, resolved like the lenses so a renderer never
+		// reads the instance tree. Same-world only for now.
+		std::array<WormholeState, MAX_SCENE_WORMHOLES> Wormholes{};
+		// Number of leading entries in Wormholes selected for this presentation frame.
+		size_t WormholeCount = 0;
+		// Parked riders of those pairs, drawn through the lens rather than in place.
+		std::array<WormholeRiderState, MAX_SCENE_WORMHOLE_RIDERS> WormholeRiders{};
+		size_t WormholeRiderCount = 0;
+		// The active camera's throat state when it is itself a rider.
+		WormholeEyeState WormholeEye{};
 	};
 
 	// Resolves the `Lighting` service into the values a renderer consumes.
@@ -163,6 +172,10 @@ namespace engine::scene {
 	// The solar arc is an equinox arc. `ClockTime` supplies the hour angle and
 	// `GeographicLatitude` supplies the noon elevation; a date is deliberately
 	// not invented when the service carries none.
+	//
+	// Post effects (bloom, depth of field, god rays, stars, fog) are the first
+	// of each kind beneath `Lighting`, as `EnvironmentOf` finds its providers.
+	// Parts, models and rigs there are storage and are not entered.
 	//
 	// @param store The world.
 	// @return Its resolved lighting, or the legacy defaults when it has no

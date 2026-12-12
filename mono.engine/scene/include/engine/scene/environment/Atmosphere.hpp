@@ -27,6 +27,7 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Enums.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 
@@ -252,9 +253,12 @@ namespace engine::scene {
 	// The weather field a `CloudCompute` draws.
 	//
 	// Set, the cloud draws the referenced `WeatherCompute`'s field with its own
-	// look (colour, cover, steps, shader), and that `WeatherCompute` stops
-	// drawing itself. Unset, a `WeatherCompute` draws its own field and any
-	// other cloud draws its own procedural volume.
+	// look, and that `WeatherCompute` stops drawing itself. The look is
+	// presentation only: colour, density, cover, steps and shader as usual;
+	// `CloudCompute` height and thickness scale the drawn layer's base and
+	// depth, cell size and detail scale the sub-cell texture, seed reseeds it
+	// and the cloud's wind drifts it, each relative to the default cloud. Unset, a `WeatherCompute` draws its
+	// own field and any other cloud draws its own procedural volume.
 	//
 	// @since v0.26
 	struct CloudSource {
@@ -357,9 +361,13 @@ namespace engine::scene {
 		// The cloud instance that is drawn: the first under `Lighting`. Studio
 		// uses it to tell an author when a cloud they selected is not drawn.
 		ecs::Entity CloudInstance = ecs::NULL_ENTITY;
+		// The drawn cloud's `ContentEffect` grade and `Content` hook shader,
+		// read off `CloudInstance`.
+		SurfaceEffect CloudEffect = SurfaceEffect::None;
+		core::Name CloudShader;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[2] = {};
 	};
 
 	// The world's atmosphere, or the defaults when it has none.
@@ -383,7 +391,8 @@ namespace engine::scene {
 	Clouds CloudsOf(const ecs::Store &store);
 
 	// Resolves the first skybox, atmosphere and cloud provider beneath
-	// `Lighting`. Each category is independent and follows tree order.
+	// `Lighting`. Each category is independent and follows tree order. Parts,
+	// models and rigs under `Lighting` are storage and are not entered.
 	//
 	// @param store The world.
 	// @return The selected authored environment.

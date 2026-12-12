@@ -221,5 +221,10 @@ exit /b 1
 set "TARGETS="
 if not "%~1"=="" set "TARGETS=--target %*"
 
-cmake --build "%BUILD%" %TARGETS%
+REM A runner keeps going past a failed file, so one run reports every compile
+REM error. At a keyboard the first one is enough.
+set "KEEPGOING="
+if defined CI set "KEEPGOING=-- -k 0"
+
+cmake --build "%BUILD%" %TARGETS% %KEEPGOING%
 exit /b %ERRORLEVEL%

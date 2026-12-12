@@ -36,132 +36,6 @@ namespace {
 	}
 }
 
-TEST_CASE("live image application and its controller undo as one saved edit", "[studio][imagecomposer]") {
-	using namespace engine;
-	parallel::Jobs::Start(1);
-	struct StopJobs {
-		~StopJobs() {
-			parallel::Jobs::Stop();
-		}
-	} stop;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	world::Universe universe;
-	world::WorldSettings settings;
-	settings.Name = core::Name("composer.apply");
-	const auto world = universe.Create(settings);
-	studio::CommandLog log(universe);
-	std::array<ecs::Entity, 2> labels;
-	universe.Enter(world, [&](ecs::Store &store) {
-		scene::InstallServices(store);
-		labels = {
-			store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "First"),
-			store.CreateInstance(ecs::Classes::Find(core::Name("ImageButton")), "Second")
-		};
-	});
-	const auto recording = log.TryBeginRecording("composer.apply", "Apply live image");
-	REQUIRE(recording.has_value());
-	universe.Enter(world, [&](ecs::Store &store) {
-		ecs::Entity controller = ecs::NULL_ENTITY;
-		std::vector<studio::ImageComposerWrite> writes;
-		std::string failure;
-		REQUIRE(
-			studio::ApplyImageComposerSelection(
-				store,
-				labels,
-				core::Name("Image"),
-				core::Name("published.aimagegraph"),
-				core::Name("image"),
-				core::Name("saved-controller"),
-				true,
-				controller,
-				writes,
-				failure
-			)
-		);
-		REQUIRE(writes.size() == 2);
-		CHECK(store.ParentOf(controller) == scene::WorkspaceOf(store));
-		CHECK(store.Get<scene::ImageGraph>(controller)->Inputs.empty());
-		log.RecordCreate(store, world, controller, "Create ImageGraph");
-		for (const auto &write : writes)
-			log.RecordProperty(
-				world, write.Instance, core::Name("Image"), write.Before, write.After, "Apply live image"
-			);
-		CHECK(Image(store, labels[0]).Name.Text() == "imagegraph-instance://saved-controller#image");
-		CHECK(Image(store, labels[1]).Name == Image(store, labels[0]).Name);
-	});
-	REQUIRE(log.FinishRecording(*recording, studio::FinishOperation::Commit));
-	REQUIRE(log.Undo());
-	universe.Enter(world, [&](ecs::Store &store) {
-		CHECK_FALSE(Image(store, labels[0]).Name.IsValid());
-		CHECK_FALSE(Image(store, labels[1]).Name.IsValid());
-		size_t controllers = 0;
-		store.Each<scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &) { ++controllers; });
-		CHECK(controllers == 0);
-	});
-	REQUIRE(log.Redo());
-	universe.Enter(world, [&](ecs::Store &store) {
-		CHECK(Image(store, labels[0]).Name.Text() == "imagegraph-instance://saved-controller#image");
-		size_t controllers = 0;
-		store.Each<scene::ImageGraph>([&](ecs::Entity controller, const scene::ImageGraph &value) {
-			++controllers;
-			CHECK(value.Graph.Text() == "published.aimagegraph");
-			CHECK(scene::ImageGraphContentName(store, controller) == Image(store, labels[0]).Name);
-		});
-		CHECK(controllers == 1);
-	});
-}
-
-TEST_CASE(
-	"live image application refuses unauthorized or unsuitable targets atomically", "[studio][imagecomposer]"
-) {
-	using namespace engine;
-	scene::RegisterSceneClasses();
-	gui::RegisterGuiClasses();
-	ecs::Store store("composer.refusal");
-	const auto label = store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "Label");
-	const auto part = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Part");
-	ecs::Entity created = ecs::NULL_ENTITY;
-	std::vector<studio::ImageComposerWrite> writes;
-	std::string failure;
-	const std::array selected{label};
-	CHECK_FALSE(
-		studio::ApplyImageComposerSelection(
-			store,
-			selected,
-			core::Name("Image"),
-			core::Name("published.aimagegraph"),
-			core::Name("image"),
-			core::Name("identity"),
-			false,
-			created,
-			writes,
-			failure
-		)
-	);
-	const std::array mixed{label, part};
-	CHECK_FALSE(
-		studio::ApplyImageComposerSelection(
-			store,
-			mixed,
-			core::Name("Image"),
-			core::Name("published.aimagegraph"),
-			core::Name("image"),
-			core::Name("identity"),
-			true,
-			created,
-			writes,
-			failure
-		)
-	);
-	CHECK_FALSE(Image(store, label).Name.IsValid());
-	CHECK(created == ecs::NULL_ENTITY);
-	CHECK(writes.empty());
-	size_t controllers = 0;
-	store.Each<scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &) { ++controllers; });
-	CHECK(controllers == 0);
-}
-
 TEST_CASE(
 	"named scene input edits validate graph types and preserve undo values", "[studio][imagecomposer]"
 ) {
@@ -203,4 +77,167 @@ TEST_CASE(
 		)
 	);
 	CHECK(store.Get<scene::ImageGraph>(instance)->Inputs.empty());
+}
+
+TEST_CASE("live image application writes selected slots as one undoable edit", "[studio][imagecomposer]") {
+	SECTION("live image application and its controller undo as one saved edit") {
+		using namespace engine;
+		parallel::Jobs::Start(1);
+		struct StopJobs {
+			~StopJobs() {
+				parallel::Jobs::Stop();
+			}
+		} stop;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		world::Universe universe;
+		world::WorldSettings settings;
+		settings.Name = core::Name("composer.apply");
+		const auto world = universe.Create(settings);
+		studio::CommandLog log(universe);
+		std::array<ecs::Entity, 2> labels;
+		universe.Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			labels = {
+				store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "First"),
+				store.CreateInstance(ecs::Classes::Find(core::Name("ImageButton")), "Second")
+			};
+		});
+		const auto recording = log.TryBeginRecording("composer.apply", "Apply live image");
+		REQUIRE(recording.has_value());
+		universe.Enter(world, [&](ecs::Store &store) {
+			ecs::Entity controller = ecs::NULL_ENTITY;
+			std::vector<studio::ImageComposerWrite> writes;
+			std::string failure;
+			REQUIRE(
+				studio::ApplyImageComposerSelection(
+					store,
+					labels,
+					core::Name("Image"),
+					core::Name("published.aimagegraph"),
+					core::Name("image"),
+					core::Name("saved-controller"),
+					true,
+					controller,
+					writes,
+					failure
+				)
+			);
+			REQUIRE(writes.size() == 2);
+			CHECK(store.ParentOf(controller) == scene::WorkspaceOf(store));
+			CHECK(store.Get<scene::ImageGraph>(controller)->Inputs.empty());
+			log.RecordCreate(store, world, controller, "Create ImageGraph");
+			for (const auto &write : writes)
+				log.RecordProperty(
+					world, write.Instance, core::Name("Image"), write.Before, write.After, "Apply live image"
+				);
+			CHECK(Image(store, labels[0]).Name.Text() == "imagegraph-instance://saved-controller#image");
+			CHECK(Image(store, labels[1]).Name == Image(store, labels[0]).Name);
+		});
+		REQUIRE(log.FinishRecording(*recording, studio::FinishOperation::Commit));
+		REQUIRE(log.Undo());
+		universe.Enter(world, [&](ecs::Store &store) {
+			CHECK_FALSE(Image(store, labels[0]).Name.IsValid());
+			CHECK_FALSE(Image(store, labels[1]).Name.IsValid());
+			size_t controllers = 0;
+			store.Each<scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &) { ++controllers; });
+			CHECK(controllers == 0);
+		});
+		REQUIRE(log.Redo());
+		universe.Enter(world, [&](ecs::Store &store) {
+			CHECK(Image(store, labels[0]).Name.Text() == "imagegraph-instance://saved-controller#image");
+			size_t controllers = 0;
+			store.Each<scene::ImageGraph>([&](ecs::Entity controller, const scene::ImageGraph &value) {
+				++controllers;
+				CHECK(value.Graph.Text() == "published.aimagegraph");
+				CHECK(scene::ImageGraphContentName(store, controller) == Image(store, labels[0]).Name);
+			});
+			CHECK(controllers == 1);
+		});
+	}
+
+	SECTION("live image application refuses unauthorized or unsuitable targets atomically") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		ecs::Store store("composer.refusal");
+		const auto label = store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "Label");
+		const auto part = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Part");
+		ecs::Entity created = ecs::NULL_ENTITY;
+		std::vector<studio::ImageComposerWrite> writes;
+		std::string failure;
+		const std::array selected{label};
+		CHECK_FALSE(
+			studio::ApplyImageComposerSelection(
+				store,
+				selected,
+				core::Name("Image"),
+				core::Name("published.aimagegraph"),
+				core::Name("image"),
+				core::Name("identity"),
+				false,
+				created,
+				writes,
+				failure
+			)
+		);
+		const std::array mixed{label, part};
+		CHECK_FALSE(
+			studio::ApplyImageComposerSelection(
+				store,
+				mixed,
+				core::Name("Image"),
+				core::Name("published.aimagegraph"),
+				core::Name("image"),
+				core::Name("identity"),
+				true,
+				created,
+				writes,
+				failure
+			)
+		);
+		CHECK_FALSE(Image(store, label).Name.IsValid());
+		CHECK(created == ecs::NULL_ENTITY);
+		CHECK(writes.empty());
+		size_t controllers = 0;
+		store.Each<scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &) { ++controllers; });
+		CHECK(controllers == 0);
+	}
+
+	SECTION("a static composer result writes its texture name into every selected slot") {
+		using namespace engine;
+		scene::RegisterSceneClasses();
+		gui::RegisterGuiClasses();
+		world::Universe universe;
+		world::WorldSettings settings;
+		settings.Name = core::Name("composer.static");
+		const auto world = universe.Create(settings);
+		universe.Enter(world, [&](ecs::Store &store) {
+			scene::InstallServices(store);
+			const std::array<ecs::Entity, 2> labels{
+				store.CreateInstance(ecs::Classes::Find(core::Name("ImageLabel")), "First"),
+				store.CreateInstance(ecs::Classes::Find(core::Name("ImageButton")), "Second")
+			};
+			std::vector<studio::ImageComposerWrite> writes;
+			std::string failure;
+			REQUIRE(
+				studio::ApplyImageComposerStatic(
+					store, labels, core::Name("Image"), core::Name("baked.atex"), true, writes, failure
+				)
+			);
+			REQUIRE(writes.size() == 2);
+			for (const auto label : labels)
+				CHECK(Image(store, label).Name == core::Name("baked.atex"));
+			// A slot the selection lacks writes nothing.
+			const auto before = Image(store, labels[0]);
+			CHECK_FALSE(
+				studio::ApplyImageComposerStatic(
+					store, labels, core::Name("NormalMap"), core::Name("other.atex"), true, writes, failure
+				)
+			);
+			CHECK(Image(store, labels[0]).Name == before.Name);
+		});
+		CHECK(studio::ImageComposerNumericSlot("NormalMap"));
+		CHECK_FALSE(studio::ImageComposerNumericSlot("TextureID"));
+	}
 }

@@ -40,8 +40,10 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Capabilities.hpp>
+#include <engine/script/CharacterController.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -158,8 +160,8 @@ namespace engine::script {
 		void WatchJsTreeFor(JSContext *context, SignalKind kind) {
 			JsContext &bound = JsOf(context);
 
-			if (kind == SignalKind::ChildAdded || kind == SignalKind::ChildRemoved ||
-				kind == SignalKind::DescendantAdded || kind == SignalKind::AncestryChanged) {
+			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
+				kind == SignalKind::AncestryChanged) {
 				bound.World->ObserveTree();
 				return;
 			}
@@ -169,15 +171,36 @@ namespace engine::script {
 				return;
 			}
 
-			const bool removing = kind == SignalKind::DescendantRemoving ||
-								  kind == SignalKind::PlayerRemoving || kind == SignalKind::CharacterRemoving;
-			if (!removing || bound.RemovingHooked) {
+			// `ChildRemoved` is delivered at the barrier like the four above,
+			// and also needs the removal hook below to note each leaving
+			// instance's name, so a handler can read a destroyed child's `Name`.
+			if (kind == SignalKind::ChildRemoved) {
+				bound.World->ObserveTree();
+			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
+					   kind == SignalKind::CharacterRemoving) {
+				bound.RemovingSignals = true;
+			} else {
+				return;
+			}
+			if (bound.RemovingHooked) {
 				return;
 			}
 			bound.RemovingHooked = true;
 
 			ecs::Store *world = bound.World;
 			bound.World->OnDescendantRemoving([context, world](Entity ancestor, Entity leaving) {
+				JsContext &hooked = JsOf(context);
+				// Once per leaving instance, from its own parent, and only while
+				// a tree pump will deliver and then drop the record.
+				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+					hooked.Departed.Record(
+						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+					);
+				}
+				if (!hooked.RemovingSignals) {
+					return;
+				}
+
 				JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
 				if (runtime == nullptr) {
 					ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
@@ -649,25 +672,43 @@ namespace engine::script {
 			return object;
 		}
 
-		// One `DateTime` method, by `magic`: the getters and the methods share
-		// the receiver check.
+		// Which `DateTime` method a `JS_CFUNC_MAGIC_DEF` row stands for. QuickJS
+		// hands the row's `magic` back as an int, so the enum names it at both
+		// ends: the member table below and the switch in `DateTimeMember`.
+		enum class DateTimeMethod {
+			ToUniversal,
+			ToLocal,
+			ToIso,
+			FormatUniversal,
+			FormatLocal,
+			Equals,
+			ValueOf,
+		};
+
+		// Which `DateTime` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class DateTimeField {
+			UnixSeconds,
+			UnixMillis,
+		};
+
+		// One `DateTime` method, by `magic`: the methods share the receiver check.
 		JSValue
 		DateTimeMember(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
 			const int64_t *held = DateTimeOf(context, self);
 			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
 			const int64_t millis = *held;
-			switch (magic) {
-			case 0:
+			switch (static_cast<DateTimeMethod>(magic)) {
+			case DateTimeMethod::ToUniversal:
 				return PartsObject(context, millis);
-			case 1:
+			case DateTimeMethod::ToLocal:
 				return PartsObject(context, millis + LocalOffsetMillis(context));
-			case 2:
+			case DateTimeMethod::ToIso:
 				return JS_NewString(context, datetime::ToIso(millis).c_str());
-			case 3:
+			case DateTimeMethod::FormatUniversal:
 				return JS_NewString(
 					context, datetime::Format(millis, StringArgument(context, argc, argv, 0, "")).c_str()
 				);
-			case 4:
+			case DateTimeMethod::FormatLocal:
 				return JS_NewString(
 					context,
 					datetime::Format(
@@ -675,21 +716,27 @@ namespace engine::script {
 					)
 						.c_str()
 				);
-			case 5: {
+			case DateTimeMethod::Equals: {
 				const int64_t *other = argc > 0 ? DateTimeOf(context, argv[0]) : nullptr;
 				return JS_NewBool(context, other != nullptr && *other == millis);
 			}
-			default:
+			case DateTimeMethod::ValueOf:
 				// `valueOf`, so `<` and `>` compare two dates.
 				return JS_NewFloat64(context, static_cast<double>(millis));
 			}
+			return JS_ThrowInternalError(context, "unknown DateTime method %d", magic);
 		}
 
 		JSValue DateTimeGet(JSContext *context, JSValueConst self, int magic) {
 			const int64_t *held = DateTimeOf(context, self);
 			if (held == nullptr) return JS_ThrowTypeError(context, "not a DateTime");
 			return JS_NewFloat64(
-				context, static_cast<double>(magic == 0 ? datetime::FloorSeconds(*held) : *held)
+				context,
+				static_cast<double>(
+					static_cast<DateTimeField>(magic) == DateTimeField::UnixSeconds
+						? datetime::FloorSeconds(*held)
+						: *held
+				)
 			);
 		}
 
@@ -785,16 +832,31 @@ namespace engine::script {
 			JS_NewClass(runtime, bound.DateTimeClass, &definition);
 
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("UnixTimestamp", DateTimeGet, nullptr, 0),
-				JS_CGETSET_MAGIC_DEF("UnixTimestampMillis", DateTimeGet, nullptr, 1),
-				JS_CFUNC_MAGIC_DEF("ToUniversalTime", 0, DateTimeMember, 0),
-				JS_CFUNC_MAGIC_DEF("ToLocalTime", 0, DateTimeMember, 1),
-				JS_CFUNC_MAGIC_DEF("ToIsoDate", 0, DateTimeMember, 2),
-				JS_CFUNC_MAGIC_DEF("toString", 0, DateTimeMember, 2),
-				JS_CFUNC_MAGIC_DEF("FormatUniversalTime", 2, DateTimeMember, 3),
-				JS_CFUNC_MAGIC_DEF("FormatLocalTime", 2, DateTimeMember, 4),
-				JS_CFUNC_MAGIC_DEF("Equals", 1, DateTimeMember, 5),
-				JS_CFUNC_MAGIC_DEF("valueOf", 0, DateTimeMember, 6),
+				JS_CGETSET_MAGIC_DEF(
+					"UnixTimestamp", DateTimeGet, nullptr, static_cast<int>(DateTimeField::UnixSeconds)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"UnixTimestampMillis", DateTimeGet, nullptr, static_cast<int>(DateTimeField::UnixMillis)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToUniversalTime", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToUniversal)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"ToLocalTime", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToLocal)
+				),
+				JS_CFUNC_MAGIC_DEF("ToIsoDate", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToIso)),
+				JS_CFUNC_MAGIC_DEF("toString", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ToIso)),
+				JS_CFUNC_MAGIC_DEF(
+					"FormatUniversalTime",
+					2,
+					DateTimeMember,
+					static_cast<int>(DateTimeMethod::FormatUniversal)
+				),
+				JS_CFUNC_MAGIC_DEF(
+					"FormatLocalTime", 2, DateTimeMember, static_cast<int>(DateTimeMethod::FormatLocal)
+				),
+				JS_CFUNC_MAGIC_DEF("Equals", 1, DateTimeMember, static_cast<int>(DateTimeMethod::Equals)),
+				JS_CFUNC_MAGIC_DEF("valueOf", 0, DateTimeMember, static_cast<int>(DateTimeMethod::ValueOf)),
 			};
 			JSValue proto = JS_NewObject(context);
 			JS_SetPropertyFunctionList(context, proto, members, static_cast<int>(std::size(members)));
@@ -860,6 +922,7 @@ namespace engine::script {
 				{bound.TweenInfoClass, "TweenInfo"},
 				{bound.RayClass, "Ray"},
 				{bound.RandomClass, "Random"},
+				{bound.SplineClass, "Spline"},
 				{bound.SignalClass, "RBXScriptSignal"},
 				{bound.ConnectionClass, "RBXScriptConnection"},
 				{bound.EnumItemClass, "EnumItem"},
@@ -1215,9 +1278,11 @@ namespace engine::script {
 			// the symptom - half a scene animating - points nowhere near the
 			// cause.
 			if (JS_IsException(result)) {
-				const std::string message = ExceptionOf(context, "a connection failed");
+				JSValue thrown = JS_GetException(context);
+				std::string message = ReportJsFailure(context, thrown);
+				JS_FreeValue(context, thrown);
 				if (firstError.empty()) {
-					firstError = message;
+					firstError = std::move(message);
 				}
 			}
 			JS_FreeValue(context, result);
@@ -1247,12 +1312,17 @@ namespace engine::script {
 
 		std::string firstError;
 		bound.Changes.Drain([&](Entity instance, Name property) {
-			JSValue name = JS_NewString(context, property.Text().data());
-
-			const std::string changed = FireJsSignal(context, SignalKind::Changed, instance, 1, &name);
-			if (firstError.empty()) {
-				firstError = changed;
+			// A signal with no connection is skipped before its argument is built:
+			// most queued changes have no listener of either kind.
+			if (bound.Signals.Connected(SignalKind::Changed, instance)) {
+				JSValue name = JS_NewString(context, property.Text().data());
+				const std::string changed = FireJsSignal(context, SignalKind::Changed, instance, 1, &name);
+				if (firstError.empty()) {
+					firstError = changed;
+				}
+				JS_FreeValue(context, name);
 			}
+			if (!bound.Signals.Connected(SignalKind::PropertyChanged, instance)) return;
 
 			// `GetPropertyChangedSignal` takes no argument and fires only for
 			// its own name, which is Roblox's split and the reason it exists -
@@ -1272,8 +1342,6 @@ namespace engine::script {
 				}
 				JS_FreeValue(context, result);
 			});
-
-			JS_FreeValue(context, name);
 		});
 		return firstError;
 	}
@@ -1290,6 +1358,16 @@ namespace engine::script {
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
 		bound.World->TakeTreeChanges(changes);
+
+		// The names recorded so far stay readable until this delivery ends.
+		bound.Departed.Begin();
+		struct FinishDeparted {
+			DepartedInstances &Departed;
+			~FinishDeparted() {
+				Departed.Finish();
+			}
+		} finish{bound.Departed};
+
 		if (changes.empty()) {
 			return {};
 		}
@@ -1327,9 +1405,13 @@ namespace engine::script {
 
 				// `DescendantAdded` is every ancestor's, not just the new
 				// parent's - that is the whole difference between it and
-				// `ChildAdded`.
+				// `ChildAdded`. It stops at the first ancestor the old parent
+				// shares, which already had it.
 				for (Entity above = change.To; above != ecs::NULL_ENTITY;
 					 above = InstanceParentOf(*bound.World, above)) {
+					if (change.From != ecs::NULL_ENTITY && bound.World->IsDescendantOf(change.From, above)) {
+						break;
+					}
 					fire(SignalKind::DescendantAdded, above, change.Instance);
 				}
 			}
@@ -1415,7 +1497,16 @@ namespace engine::script {
 			// **A model that has gone is not reported here**, which is the Luau
 			// pump's rule and the reason the two halves are disjoint: a
 			// destroyed body already fired `CharacterRemoving` synchronously
-			// with the instance still readable.
+			// with the instance still readable. A roster change carries no model
+			// to its handler and fires either way.
+			if (change.Kind == scene::CharacterChangeKind::Roster) {
+				const std::string failed =
+					FireJsSignal(context, SignalKind::CharacterRosterChanged, change.Player, 0, nullptr);
+				if (firstError.empty() && !failed.empty()) {
+					firstError = failed;
+				}
+				continue;
+			}
 			if (!InstanceAlive(*bound.World, change.Character)) {
 				continue;
 			}
@@ -1426,7 +1517,8 @@ namespace engine::script {
 			JSValue value = MakeJsInstance(context, change.Character);
 			const std::string failed = FireJsSignal(
 				context,
-				change.Added ? SignalKind::CharacterAdded : SignalKind::CharacterRemoving,
+				change.Kind == scene::CharacterChangeKind::Added ? SignalKind::CharacterAdded
+																 : SignalKind::CharacterRemoving,
 				change.Player,
 				1,
 				&value
@@ -1436,6 +1528,81 @@ namespace engine::script {
 			if (firstError.empty() && !failed.empty()) {
 				firstError = failed;
 			}
+		}
+		return firstError;
+	}
+
+	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		const std::vector<scene::AnimationEvent> events = scene::TakeAnimationEvents(*bound.World, cursor);
+
+		std::string firstError;
+		for (const scene::AnimationEvent &event : events) {
+			// The Luau pump's rule: a handler may have destroyed the track.
+			if (!InstanceAlive(*bound.World, event.Track)) {
+				continue;
+			}
+			std::string failed;
+			switch (event.Kind) {
+			case scene::AnimationEventKind::MarkerReached: {
+				const std::string_view name = event.Marker.Text();
+				JSValue argument = JS_NewStringLen(context, name.data(), name.size());
+				failed = FireJsSignal(
+					context, SignalKind::AnimationMarkerReached, event.Track, 1, &argument, event.Marker
+				);
+				JS_FreeValue(context, argument);
+				break;
+			}
+			case scene::AnimationEventKind::DidLoop:
+				failed = FireJsSignal(context, SignalKind::AnimationDidLoop, event.Track, 0, nullptr);
+				break;
+			case scene::AnimationEventKind::Stopped:
+				failed = FireJsSignal(context, SignalKind::AnimationStopped, event.Track, 0, nullptr);
+				break;
+			}
+			if (firstError.empty() && !failed.empty()) {
+				firstError = std::move(failed);
+			}
+		}
+		return firstError;
+	}
+
+	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		const std::vector<scene::CharacterStateEvent> events =
+			scene::TakeCharacterStateEvents(*bound.World, cursor);
+
+		std::string firstError;
+		const auto note = [&](std::string failed) {
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		const auto fire = [&](SignalKind kind, ecs::Entity subject, JSValue argument) {
+			note(FireJsSignal(context, kind, subject, 1, &argument));
+			JS_FreeValue(context, argument);
+		};
+		for (const scene::CharacterStateEvent &event : events) {
+			// The Luau pump's rule: a handler may have destroyed the humanoid.
+			if (!InstanceAlive(*bound.World, event.Humanoid)) continue;
+			const CharacterStateSignals signals = CharacterStateSignalsOf(event);
+			const std::string_view from = event.From.IsValid() ? event.From.Text() : std::string_view("");
+			const std::string_view to = event.To.Text();
+			JSValue names[2] = {
+				JS_NewStringLen(context, from.data(), from.size()),
+				JS_NewStringLen(context, to.data(), to.size())
+			};
+			note(FireJsSignal(context, SignalKind::HumanoidStateChanged, event.Humanoid, 2, names));
+			JS_FreeValue(context, names[0]);
+			JS_FreeValue(context, names[1]);
+			if (signals.LeftJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_FALSE);
+			if (signals.LeftFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_FALSE);
+			if (signals.Died)
+				note(FireJsSignal(context, SignalKind::HumanoidDied, event.Humanoid, 0, nullptr));
+			if (signals.EnteredJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_TRUE);
+			if (signals.EnteredFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_TRUE);
+			if (signals.Running)
+				fire(
+					SignalKind::HumanoidRunning, event.Humanoid, JS_NewFloat64(context, signals.RunningSpeed)
+				);
 		}
 		return firstError;
 	}
@@ -1536,6 +1703,27 @@ namespace engine::script {
 					JS_NewFloat64(context, event.Local.Y),
 				};
 				note(FireJsSignal(context, kind, event.Instance, 4, arguments));
+				break;
+			}
+
+			case gui::EventKind::NodeInsertRequested: {
+				// The Luau pump's six: node position, pointer, the port or null,
+				// then the wire whose `+` was pressed or null.
+				JSValue arguments[6]{
+					JS_NewFloat64(context, event.Local.X),
+					JS_NewFloat64(context, event.Local.Y),
+					JS_NewFloat64(context, event.Position.X),
+					JS_NewFloat64(context, event.Position.Y),
+					event.Port != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Port)
+						? MakeJsInstance(context, event.Port)
+						: JS_NULL,
+					event.Link != ecs::NULL_ENTITY && InstanceAlive(*bound.World, event.Link)
+						? MakeJsInstance(context, event.Link)
+						: JS_NULL,
+				};
+				note(FireJsSignal(context, SignalKind::GuiNodeInsertRequested, event.Instance, 6, arguments));
+				JS_FreeValue(context, arguments[4]);
+				JS_FreeValue(context, arguments[5]);
 				break;
 			}
 
@@ -1654,7 +1842,26 @@ namespace engine::script {
 			JS_CGETSET_DEF("PlayerRemoving", InstanceTreeSignal<SignalKind::PlayerRemoving>, nullptr),
 			JS_CGETSET_DEF("CharacterAdded", InstanceTreeSignal<SignalKind::CharacterAdded>, nullptr),
 			JS_CGETSET_DEF("CharacterRemoving", InstanceTreeSignal<SignalKind::CharacterRemoving>, nullptr),
+			JS_CGETSET_DEF(
+				"CharacterRosterChanged", InstanceTreeSignal<SignalKind::CharacterRosterChanged>, nullptr
+			),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
+			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
+			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::SkinContactTouched>, nullptr),
+			// A humanoid's state signals, fired by the character-state pump.
+			JS_CGETSET_DEF("StateChanged", InstanceTreeSignal<SignalKind::HumanoidStateChanged>, nullptr),
+			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),
+			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
+			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
+			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
+			// A track's two, fired on the track by the animation pump.
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::AnimationDidLoop>, nullptr),
+			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::AnimationStopped>, nullptr),
+			// `ChatService`'s two, fired on that instance.
+			JS_CGETSET_DEF(
+				"MessageReceived", InstanceTreeSignal<SignalKind::TextChatMessageReceived>, nullptr
+			),
+			JS_CGETSET_DEF("SendingMessage", InstanceTreeSignal<SignalKind::TextChatSendingMessage>, nullptr),
 
 			// The 2D tree's input. Same template, because a gui signal is a
 			// handle onto `SignalTable` exactly as a tree signal is - what
@@ -1696,6 +1903,10 @@ namespace engine::script {
 			JS_CGETSET_DEF("DragStart", InstanceTreeSignal<SignalKind::GuiDragBegan>, nullptr),
 			JS_CGETSET_DEF("DragContinue", InstanceTreeSignal<SignalKind::GuiDragContinue>, nullptr),
 			JS_CGETSET_DEF("DragEnd", InstanceTreeSignal<SignalKind::GuiDragEnded>, nullptr),
+			// A `NodeCanvas`'s request for an insert menu, inert anywhere else.
+			JS_CGETSET_DEF(
+				"InsertRequested", InstanceTreeSignal<SignalKind::GuiNodeInsertRequested>, nullptr
+			),
 
 			// A `TextBox`'s pair. On every instance and inert anywhere else, for
 			// the reason the six above are - `LuauInstances.cpp` says the same
@@ -1783,6 +1994,12 @@ namespace engine::script {
 
 		InstallJsDatatypes(context, global);
 		InstallJsMeshKernels(context, global);
+		InstallJsGeometry(context, global);
+		InstallJsPng(context, global);
+		InstallJsSpline(context, global);
+		InstallJsDeformKernels(context, global);
+		InstallJsGeometryKernels(context, global);
+		InstallJsRasterKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered

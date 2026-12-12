@@ -5,7 +5,7 @@
 // translation unit - so a surface that names no VM was compiled against
 // `<lua.h>`, and the pump that fires its signals sat under a heading rather than
 // behind a file name. `LuauInput.cpp` is the pump and `JsInput.cpp` is its twin;
-// what is left here is the eight methods, the ten properties and the six signal
+// what is left here is the methods, the properties and the signal
 // rows, every one of which both languages install from this one description.
 //
 // **The tag is the single Luau fact still in the file, and it is a number.**
@@ -20,7 +20,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Services.hpp>
-#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
 #include <engine/script/LuauTags.hpp>
@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -124,14 +125,19 @@ namespace engine::script {
 			call.ReturnVector2(input == nullptr ? core::Vector2{} : input->MousePosition);
 		}
 
-		// `UserInputService:GetMouseDelta()` - how far it moved this frame.
+		// `UserInputService:GetMouseDelta()` - how far it moved since the last
+		// rendered frame, scaled by `MouseDeltaSensitivity`.
 		//
 		// **Roblox's spelling, and the value a locked pointer needs.** See
 		// `InputState::MouseDelta`: under `LockCenter` the position does not
-		// change and only this does.
+		// change and only this does. `FrameMouseDelta` rather than the last
+		// write's delta, so a camera turning once per frame loses no motion when
+		// input is written more often than frames are drawn.
 		void GetMouseDelta(ScriptCall &call) {
 			const InputState *input = InputOf(call);
-			call.ReturnVector2(input == nullptr ? core::Vector2{} : input->MouseDelta);
+			call.ReturnVector2(
+				input == nullptr ? core::Vector2{} : input->FrameMouseDelta * input->MouseDeltaSensitivity
+			);
 		}
 
 		// `UserInputService:GetLastInputType()` - which device spoke last.
@@ -378,38 +384,17 @@ namespace engine::script {
 			ReportDroppedWindowWrite("MouseIconEnabled");
 		}
 
-		// What a `MouseDeltaSensitivity` of one means, in radians per pixel.
-		//
-		// **The same literal `scene::CameraController::Sensitivity` defaults to**,
-		// which is what makes a world nobody has configured answer exactly 1 -
-		// and it is a named constant because the getter and the setter both need
-		// it and a property whose two halves disagree by a digit is a round trip
-		// that does not close.
-		constexpr float RADIANS_PER_PIXEL = 0.0035f;
-
-		// `UserInputService.MouseDeltaSensitivity`, read and written.
-		//
-		// Read off the camera controller rather than kept twice. Roblox puts it on
-		// `UserInputService` and the value it scales is the camera's, so one
-		// number in one place with two names beats two numbers that agree until
-		// somebody sets one.
+		// `UserInputService.MouseDeltaSensitivity`, read and written. Stored on
+		// `InputState` beside the pointer mode, and applied by `GetMouseDelta`.
 		void GetMouseDeltaSensitivity(ScriptCall &call) {
-			const auto *controller = call.World().Resource<scene::CameraController>();
-
-			// **Divided in `float` and widened after**, which is not a style
-			// choice: 0.0035 has no exact binary form, so promoting the stored
-			// `float` to `double` first and dividing by the `double` literal
-			// answers 1.000000030866691 for a controller nobody has touched. In
-			// `float` the two are the same bits and the quotient is exactly one.
-			call.ReturnNumber(
-				controller == nullptr ? 1.0 : static_cast<double>(controller->Sensitivity / RADIANS_PER_PIXEL)
-			);
+			const InputState *input = InputOf(call);
+			call.ReturnNumber(input == nullptr ? 1.0 : static_cast<double>(input->MouseDeltaSensitivity));
 		}
 
 		void SetMouseDeltaSensitivity(ScriptCall &call) {
 			const auto scale = static_cast<float>(call.AsNumber(0));
-			if (auto *controller = call.World().ResourceMutable<scene::CameraController>()) {
-				controller->Sensitivity = RADIANS_PER_PIXEL * std::max(scale, 0.0f);
+			if (auto *input = call.World().ResourceMutable<InputState>()) {
+				input->MouseDeltaSensitivity = std::isfinite(scale) ? std::max(scale, 0.0f) : 1.0f;
 				return;
 			}
 			ReportDroppedWindowWrite("MouseDeltaSensitivity");
@@ -432,29 +417,72 @@ namespace engine::script {
 			call.ReturnInstance(gui::FocusedTextBox(call.World()));
 		}
 
-		// `UserInputService.KeyboardEnabled` and `.MouseEnabled`.
+		// **An emulated device answers for the hardware.** Studio's device
+		// emulator sets `scene::DeviceProfile` on a played world, and then a
+		// phone has no keyboard even though the author's desk does. Null on
+		// real hardware, where each getter below falls back to the resources.
+		const scene::DeviceProfile *DeviceOf(ScriptCall &call) {
+			return scene::EmulatedDevice(call.World());
+		}
+
+		// `UserInputService.KeyboardEnabled`.
 		//
 		// True on anything with a window and false headless, which is what "is
 		// there a keyboard" actually asks. A world with no input state is a world
 		// nobody is typing at.
-		void GetInputDevicePresent(ScriptCall &call) {
-			call.ReturnBoolean(InputOf(call) != nullptr);
+		void GetKeyboardPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			call.ReturnBoolean(
+				device != nullptr ? device->Has(scene::DeviceInput::Keyboard) : InputOf(call) != nullptr
+			);
 		}
 
+		// `UserInputService.MouseEnabled`, on the same rule.
+		void GetMousePresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			call.ReturnBoolean(
+				device != nullptr ? device->Has(scene::DeviceInput::Mouse) : InputOf(call) != nullptr
+			);
+		}
+
+		// `UserInputService.GamepadEnabled`: a pad is connected, or the
+		// emulated device is one that has a pad.
 		void GetGamepadPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			if (device != nullptr && device->Has(scene::DeviceInput::Gamepad)) {
+				call.ReturnBoolean(true);
+				return;
+			}
 			const auto *controllers = ControllersOf(call);
 			call.ReturnBoolean(controllers != nullptr && controllers->AnyConnected());
 		}
 
-		// `TouchEnabled`, `VREnabled`, `AccelerometerEnabled` and
-		// `GyroscopeEnabled`.
+		// `UserInputService.TouchEnabled`: the host found a touch screen, or a
+		// finger has landed. False headless and on a world with no touch row.
+		// An emulated device decides outright.
+		void GetTouchPresent(ScriptCall &call) {
+			if (const scene::DeviceProfile *device = DeviceOf(call)) {
+				call.ReturnBoolean(device->Has(scene::DeviceInput::Touch));
+				return;
+			}
+			const auto *touches = call.World().Resource<scene::TouchState>();
+			call.ReturnBoolean(touches != nullptr && touches->Enabled);
+		}
+
+		// `UserInputService.VREnabled`: a headset is offered and tracking. The
+		// same answer as `VRService.VREnabled`.
+		void GetHeadsetPresent(ScriptCall &call) {
+			const scene::DeviceProfile *device = DeviceOf(call);
+			const bool offered = device == nullptr || device->Has(scene::DeviceInput::Headset);
+			call.ReturnBoolean(offered && call.World().Resource<scene::HeadsetState>() != nullptr);
+		}
+
+		// `AccelerometerEnabled` and `GyroscopeEnabled`.
 		//
 		// **Present and false, which is better than absent.** Roblox scripts
-		// branch on these - `if UserInputService.TouchEnabled then` is how a place
-		// picks its control scheme - and a missing property raises where a false
-		// one takes the other branch. There is no touch, headset or sensor
-		// adapter, so the answer is a constant and
-		// saying so is the honest version of not having one.
+		// branch on these, and a missing property raises where a false one takes
+		// the other branch. There is no sensor adapter, so the answer is a
+		// constant and saying so is the honest version of not having one.
 		void GetNoSuchDevice(ScriptCall &call) {
 			call.ReturnBoolean(false);
 		}
@@ -465,15 +493,15 @@ namespace engine::script {
 		// rule `SoundService.cpp` states at length and `HttpService.cpp` one door
 		// along: a member that exists looks decided, so a script author writes
 		// against it and finds out later that it was never going to work. A
-		// property that answers a *constant* is the exception and the five above
-		// are it - a place branches on `TouchEnabled` to pick a control scheme, and
-		// a false answer is true.
+		// property that answers a *constant* is the exception and the two above
+		// are it - a place branches on `GyroscopeEnabled` to pick a control
+		// scheme, and a false answer is true.
 		//
 		// What is missing, and what each would need first:
 		//
-		// - **`TouchStarted` and its five neighbours.** There is no touch
-		//   surface anywhere in `input::Translator`, so every one of them would
-		//   be a signal that never fires.
+		// - **`TouchLongPress`, `TouchRotate`, `TouchSwipe` and `TouchPan`.**
+		//   `input::Translator` recognises taps and pinches; these four need
+		//   their own thresholds there before a signal here could fire.
 		//
 		// - **`TextBoxFocused` and `TextBoxFocusReleased`**, which are the
 		//   service-wide twins of the pair a `TextBox` now carries. Not absent
@@ -524,11 +552,11 @@ namespace engine::script {
 			{"MouseBehavior", GetMouseBehavior, SetMouseBehavior},
 			{"MouseIconEnabled", GetMouseIconEnabled, SetMouseIconEnabled},
 			{"MouseDeltaSensitivity", GetMouseDeltaSensitivity, SetMouseDeltaSensitivity},
-			{"KeyboardEnabled", GetInputDevicePresent, nullptr},
-			{"MouseEnabled", GetInputDevicePresent, nullptr},
+			{"KeyboardEnabled", GetKeyboardPresent, nullptr},
+			{"MouseEnabled", GetMousePresent, nullptr},
 			{"GamepadEnabled", GetGamepadPresent, nullptr},
-			{"TouchEnabled", GetNoSuchDevice, nullptr},
-			{"VREnabled", GetNoSuchDevice, nullptr},
+			{"TouchEnabled", GetTouchPresent, nullptr},
+			{"VREnabled", GetHeadsetPresent, nullptr},
 			{"AccelerometerEnabled", GetNoSuchDevice, nullptr},
 			{"GyroscopeEnabled", GetNoSuchDevice, nullptr},
 		}};
@@ -538,7 +566,11 @@ namespace engine::script {
 		// `ServiceSignal::Property`. The subject is `NULL_ENTITY` because these
 		// are the world's edges and not any instance's, and both pumps fire the
 		// row whose name matches.
-		static constexpr std::array<ServiceSignal, 8> SIGNALS{{
+		//
+		// The five touch signals fire from `scene::TouchState`'s ring: a
+		// finger's `InputObject` for the first three, Roblox's position lists
+		// for `TouchTap` and `TouchPinch`.
+		static constexpr std::array<ServiceSignal, 13> SIGNALS{{
 			{"InputBegan", SignalKind::Input, "InputBegan"},
 			{"InputEnded", SignalKind::Input, "InputEnded"},
 			{"InputChanged", SignalKind::Input, "InputChanged"},
@@ -547,6 +579,11 @@ namespace engine::script {
 			{"WindowFocused", SignalKind::Input, "WindowFocused"},
 			{"WindowFocusReleased", SignalKind::Input, "WindowFocusReleased"},
 			{"LastInputTypeChanged", SignalKind::Input, "LastInputTypeChanged"},
+			{"TouchStarted", SignalKind::Input, "TouchStarted"},
+			{"TouchMoved", SignalKind::Input, "TouchMoved"},
+			{"TouchEnded", SignalKind::Input, "TouchEnded"},
+			{"TouchTap", SignalKind::Input, "TouchTap"},
+			{"TouchPinch", SignalKind::Input, "TouchPinch"},
 		}};
 
 		static const ServiceSurface SURFACE = [] {

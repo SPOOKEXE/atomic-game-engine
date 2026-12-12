@@ -22,9 +22,13 @@
 // `false` one draws over the wall anyway, and the header says so rather than
 // pretending otherwise.
 
+#include "EditorState.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <algorithm>
 #include <cmath>

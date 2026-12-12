@@ -119,12 +119,12 @@ namespace engine::script {
 		// a reparent, so `PlayerAdded` is `ChildAdded` with a filter; a character
 		// is a `Model` under `Workspace` and the link to its player is a
 		// component, so nothing in the tree changes shape when somebody
-		// respawns. What records it is `scene::SetPlayerCharacter` - the one
-		// door every assignment goes through - and `scene::TakeCharacterChanges`
-		// is what both pumps drain.
+		// respawns. What records it is `scene::SetActiveCharacter` - the one
+		// door every possession goes through - and `scene::TakeCharacterChanges`
+		// is what both pumps drain. Both fire for the *active* character only.
 		//
 		// **Two different mechanisms, matching the pair above them.**
-		// `CharacterAdded` is recorded by `scene::SetPlayerCharacter` and
+		// `CharacterAdded` is recorded by `scene::SetActiveCharacter` and
 		// delivered at the barrier like every other arrival. `CharacterRemoving`
 		// rides `Store::OnDescendantRemoving` instead, for the reason
 		// `PlayerRemoving` does: dying in this engine *is* the model being
@@ -209,6 +209,17 @@ namespace engine::script {
 		GuiDragBegan,
 		GuiDragContinue,
 		GuiDragEnded,
+
+		// `nodeCanvas.InsertRequested(x, y, screenX, screenY, port, link)` - the
+		// canvas asks for an insert menu: a wire was dropped on empty canvas,
+		// the secondary button clicked there, the insert command was given, or a
+		// wire's `+` was pressed. `(x, y)` is where the new node goes in the
+		// canvas's node coordinates, `(screenX, screenY)` is the pointer, `port`
+		// is the port a dropped wire came from or nil, and `link` the wire whose
+		// `+` was pressed or nil.
+		//
+		// @since v0.26
+		GuiNodeInsertRequested,
 
 		// `textBox.Focused` - a press landed on it and the keyboard is now its.
 		//
@@ -329,6 +340,126 @@ namespace engine::script {
 		//
 		// @since v0.26
 		HostEvent,
+
+		// `RunService.RenderStepped`. One per world, no subject, called with the
+		// frame's wall seconds. Fired once per presented frame on a client
+		// world, before the camera is placed, so a script can move what the
+		// frame draws at frame rate rather than tick rate.
+		//
+		// @since v0.26
+		RenderStepped,
+
+		// `contact.Touched` - a contactor began pressing a `SkinContact`, as
+		// the presenting side's readback reports it (a few frames after the
+		// GPU saw it). The subject is the SkinContact; called with the contactor.
+		// Client-only: a host with no renderer reads nothing back.
+		//
+		// @since v0.26
+		SkinContactTouched,
+
+		// `part.Interacted` - `AffordanceService:Interact` accepted an
+		// interaction with the part's Interactable affordance. The subject is
+		// the part, and the handler is called with `{ Id, Character }`
+		// (`AffordanceService.hpp`). Fired at the barrier after the call.
+		//
+		// @since v0.26
+		AffordanceInteracted,
+
+		// `ChatService.MessageReceived` - a chat message this world logged:
+		// delivered, accepted, or a refusal of this host's own send. Fired on
+		// the `ChatService` instance with the `TextChatService.hpp` message table.
+		//
+		// @since v0.26
+		TextChatMessageReceived,
+
+		// `ChatService.SendingMessage` - this host's own `SendAsync` was
+		// queued. Called with the same table, `Status` "Sending".
+		//
+		// @since v0.26
+		TextChatSendingMessage,
+
+		// `track:GetMarkerReachedSignal(name)` - the track clock crossed a
+		// marker. The subject is the track, the connection carries the marker
+		// name, and the handler is called with that name. Fired at the barrier
+		// from `scene::AnimationEvents`.
+		//
+		// @since v0.26
+		AnimationMarkerReached,
+
+		// `track.DidLoop` - the track's play head wrapped. No arguments.
+		//
+		// @since v0.26
+		AnimationDidLoop,
+
+		// `track.Stopped` - the track finished, or faded to zero after `Stop`.
+		// No arguments.
+		//
+		// @since v0.26
+		AnimationStopped,
+
+		// `player.CharacterRosterChanged` - the player's roster gained or lost a
+		// character. The subject is the `Player`; no arguments, a handler reads
+		// `GetCharacters()`. Recorded by the roster functions and drained with
+		// `CharacterAdded` at the barrier.
+		//
+		// @since v0.26
+		CharacterRosterChanged,
+
+		// `humanoid.StateChanged(old, new)` - the character step committed a
+		// new `CharacterState`. Fired on the `Humanoid` at the barrier from
+		// `scene::CharacterStateEvents`, with the two state names.
+		//
+		// @since v0.26
+		HumanoidStateChanged,
+
+		// `humanoid.Died` - the committed state became `Dead`. No arguments.
+		//
+		// @since v0.26
+		HumanoidDied,
+
+		// `humanoid.Jumping(active)` - `Jumping` was entered (true) or left
+		// (false).
+		//
+		// @since v0.26
+		HumanoidJumping,
+
+		// `humanoid.FreeFalling(active)` - `Freefall` was entered or left.
+		//
+		// @since v0.26
+		HumanoidFreeFalling,
+
+		// `humanoid.Running(speed)` - `Running` was entered, with the
+		// horizontal speed, or `Idle` was entered from it, with zero.
+		//
+		// @since v0.26
+		HumanoidRunning,
+
+		// `CollectionService:GetInstanceAddedSignal(tag)` - an instance gained
+		// the tag. No subject; the connection carries the tag name and the
+		// handler is called with the instance. Fired at the barrier from
+		// `scene::TagTable::Changes`.
+		//
+		// @since v0.26
+		CollectionInstanceAdded,
+
+		// `CollectionService:GetInstanceRemovedSignal(tag)` - an instance lost
+		// the tag. Shaped as `CollectionInstanceAdded`. Not fired for an
+		// instance destroyed before the barrier.
+		//
+		// @since v0.26
+		CollectionInstanceRemoved,
+
+		// `CollectionService.TagAdded(tag)` - a name took a slot in the
+		// world's tag table.
+		//
+		// @since v0.26
+		CollectionTagAdded,
+
+		// `CollectionService.TagRemoved(tag)` - a name nothing used gave its
+		// slot back.
+		//
+		// @since v0.26
+		CollectionTagRemoved,
 	};
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
@@ -478,6 +609,13 @@ namespace engine::script {
 		// @param subject The instance, or `NULL_ENTITY` for a world signal.
 		// @param body    Called with each live callable.
 		void Fire(SignalKind kind, ecs::Entity subject, const std::function<void(const Connection &)> &body);
+
+		// Reports whether one signal holds any connection, live or awaiting
+		// retirement. A pump skips building a fire's arguments when it holds none.
+		//
+		// @param kind    Which signal.
+		// @param subject The instance, or `NULL_ENTITY` for a world signal.
+		bool Connected(SignalKind kind, ecs::Entity subject) const;
 
 		// Every instance with at least one connection of a kind, in the order
 		// their first connection was made.

@@ -71,7 +71,10 @@ TEST_CASE("unavailable stateful queries preserve saved store bytes", "[weather][
 	CHECK(std::ranges::equal(before.Bytes(), after.Bytes()));
 }
 
-TEST_CASE("fresh uninitialized stateful components survive store save and load", "[weather][stateful]") {
+TEST_CASE(
+	"fresh uninitialized stateful components survive save and load with deterministic bytes",
+	"[weather][stateful]"
+) {
 	Register();
 	ecs::Store store("uninitialized");
 	const auto provider = store.Create("weather");
@@ -100,10 +103,8 @@ TEST_CASE("fresh uninitialized stateful components survive store save and load",
 	CHECK_FALSE(weather::ValidateSimulation(state->Simulation));
 	weather::SimulationState physical;
 	CHECK_FALSE(weather::DecodeCheckpoint(checkpoint->Bytes, physical));
-}
 
-TEST_CASE("stateful default component arrays retain deterministic envelope bytes", "[weather][stateful]") {
-	Register();
+	// Arrays of defaults re-encode to the same envelope bytes.
 	const auto roundTrip = []<class Component>() {
 		const auto &descriptor = ecs::Components::Describe(ecs::Components::Assigned<Component>());
 		std::array<Component, 3> source{};
@@ -431,8 +432,11 @@ TEST_CASE("replica terrain and precipitation queries use saved falling water", "
 	controls.FogStrength = 1;
 	authority.Set(provider, controls);
 	authority.SetResource(
-		weather::WeatherGroundQuery{[](const ecs::Store &, core::Vector3, float) -> std::optional<float> {
-			return 64;
+		weather::WeatherGroundQuery{[](const ecs::Store &,
+									   std::span<const weather::WeatherGroundProbe>,
+									   std::span<std::optional<float>> heights) {
+			for (std::optional<float> &height : heights)
+				height = 64;
 		}}
 	);
 	Tick(authority, 0);

@@ -30,7 +30,9 @@ namespace engine::scene {
 
 	// What a particle does when it hits a static part.
 	enum class ParticleResponse : uint8_t {
-		// Reflects with `Restitution`, and rests once it is slow.
+		// Reflects with `Restitution`. Once a bounce leaves it too slow to
+		// hop, it rolls along the surface under gravity, slowed by rolling
+		// resistance, and rests when it stops on ground too flat to roll down.
 		Bounce = 0,
 		// Rests where it hit until its lifetime ends.
 		Stick = 1,
@@ -116,10 +118,15 @@ namespace engine::scene {
 		std::array<int64_t, 3> Previous{};
 		// Velocity in 1/65536 metres per second.
 		std::array<int64_t, 3> Velocity{};
+		// Unit normal, in 1/65536, of the last surface hit, or zero before the
+		// first hit. A rolling particle rolls on this surface.
+		std::array<int64_t, 3> Contact{};
 		// Spawn step shifted left 12 bits, plus the index within that step.
 		uint64_t Id = 0;
 		// Steps since spawn.
 		uint32_t Age = 0;
+		// On the `Contact` surface, moving along it.
+		bool Rolling = false;
 		bool Resting = false;
 	};
 

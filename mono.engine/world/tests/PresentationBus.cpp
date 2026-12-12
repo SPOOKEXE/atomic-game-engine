@@ -25,6 +25,11 @@ namespace {
 	using core::Name;
 	using Status = PresentationStatus;
 
+	// How long a child process may take to answer. A liveness bound rather than
+	// a timing check: it is only reached when the child hangs, so it sits far
+	// above a loaded machine's start-up time.
+	constexpr std::chrono::seconds CHILD_DEADLINE{30};
+
 	WorldSettings Named(const char *name) {
 		WorldSettings settings;
 		settings.Name = Name(name);
@@ -38,7 +43,7 @@ namespace {
 	}
 
 	bool Await(HostLink &link, std::vector<HostFrame> &frames) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 		while (std::chrono::steady_clock::now() < deadline) {
 			if (link.Receive(frames) > 0) {
 				return true;
@@ -415,7 +420,7 @@ TEST_CASE("presentation bytes cross a real process with the same endpoint checks
 	REQUIRE(bus.Send(source, destination, 719, {}) == Status::Ok);
 	const auto acknowledgment = bus.TakeOutbound();
 	REQUIRE(link.SendPresentation(acknowledgment[0].Message));
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
 	auto ended = child.Poll();
 	while (ended.Alive() && std::chrono::steady_clock::now() < deadline) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));

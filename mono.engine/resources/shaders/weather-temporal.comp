@@ -33,13 +33,47 @@ void main() {
 	vec2 uv = (vec2(pixel) + .5) / vec2(extent);
 	vec4 current = texelFetch(cloudsImage, pixel, 0);
 	vec4 metadata = texelFetch(cloudDepthImage, pixel, 0);
-	// An empty ray cannot borrow a cloud that moved out of its current medium.
-	if (pass.Limits.x <= 0.0 || metadata.w < .5 || metadata.y <= 0.0) {
+	if (pass.Limits.x <= 0.0) {
+		imageStore(resolvedImage, pixel, current);
+		return;
+	}
+	// The neighbourhood bounds the history colour, and says whether this ray
+	// sits on a cloud silhouette: next to both a clear ray and a cloud, or to
+	// clouds at distances no one medium spans.
+	vec4 minimum = current;
+	vec4 maximum = current;
+	bool cloudy = false;
+	bool clear = false;
+	float nearest = 3.0e38;
+	float farthest = 0.0;
+	float cloudDistance = metadata.w >= .5 && metadata.y > 0.0 ? metadata.y : 0.0;
+	for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+		ivec2 neighbour = clamp(pixel + ivec2(x, y), ivec2(0), extent - 1);
+		vec4 colour = texelFetch(cloudsImage, neighbour, 0);
+		minimum = min(minimum, colour);
+		maximum = max(maximum, colour);
+		vec4 medium = texelFetch(cloudDepthImage, neighbour, 0);
+		if (medium.w >= .5 && medium.y > 0.0) {
+			cloudy = true;
+			nearest = min(nearest, medium.y);
+			farthest = max(farthest, medium.y);
+			if (cloudDistance <= 0.0) cloudDistance = medium.y;
+		} else {
+			clear = true;
+		}
+	}
+	bool silhouette = cloudy && (clear || !DepthCompatible(nearest, farthest));
+	// An empty ray away from any cloud cannot borrow a cloud that moved out of
+	// its current medium. On a silhouette the march's subpixel jitter puts the
+	// ray in and out of the cloud from frame to frame, and the history it
+	// accumulates is the edge's coverage, so an empty ray there reprojects at
+	// its cloudy neighbour's distance.
+	if (cloudDistance <= 0.0) {
 		imageStore(resolvedImage, pixel, current);
 		return;
 	}
 	vec3 ray = RayAt(uv);
-	vec3 cloud = pass.Eye.xyz + ray * metadata.y - pass.CloudDisplacement.xyz;
+	vec3 cloud = pass.Eye.xyz + ray * cloudDistance - pass.CloudDisplacement.xyz;
 	vec4 previousClip = pass.PreviousViewProjection * vec4(cloud, 1.0);
 	if (previousClip.w <= 0.0) { imageStore(resolvedImage, pixel, current); return; }
 	vec3 projected = previousClip.xyz / previousClip.w;
@@ -55,7 +89,10 @@ void main() {
 	float expectedCloudDistance = length(cloud - pass.PreviousEye.xyz);
 	vec3 surface = pass.Eye.xyz + ray * metadata.z;
 	float expectedSurfaceDistance = length(surface - pass.PreviousEye.xyz);
-	bool sameMedium = previousDepth.w >= .5 && DepthCompatible(expectedCloudDistance, previousDepth.y);
+	// On a silhouette the last ray may have met the other medium, or none; the
+	// neighbourhood clamp below is what bounds that history.
+	bool sameMedium =
+		silhouette || (previousDepth.w >= .5 && DepthCompatible(expectedCloudDistance, previousDepth.y));
 	bool sameSurface = metadata.x == previousDepth.x &&
 		(metadata.x >= .5 || DepthCompatible(expectedSurfaceDistance, previousDepth.z));
 	bool occluded = previousDepth.x < .5 && previousDepth.z + pass.Limits.z < expectedCloudDistance;
@@ -63,16 +100,16 @@ void main() {
 		imageStore(resolvedImage, pixel, current);
 		return;
 	}
-	vec4 minimum = current;
-	vec4 maximum = current;
-	for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
-		vec4 neighbor = texelFetch(cloudsImage, clamp(pixel + ivec2(x, y), ivec2(0), extent - 1), 0);
-		minimum = min(minimum, neighbor);
-		maximum = max(maximum, neighbor);
-	}
-	vec4 previous = clamp(texelFetch(previousCloudsImage, previousPixel, 0), minimum, maximum);
+	// Filtered, so a camera that moves by part of a pixel does not snap history
+	// to whole texels. Kept inside the marched corner of the history image.
+	vec2 historySize = vec2(textureSize(previousCloudsImage, 0));
+	vec2 historyPoint = clamp(previousUv * vec2(extent), vec2(.5), vec2(extent) - .5);
+	vec4 previous = clamp(texture(previousCloudsImage, historyPoint / historySize), minimum, maximum);
 	// Opacity changes indicate a medium boundary. Reduce history before clamping
 	// can hide the change, avoiding a trailing opaque cloud after rapid evolution.
-	float opacityConfidence = max(0.0, 1.0 - abs(previous.a - current.a) / max(pass.Limits.w, .001));
+	// On a silhouette the jittered rays change opacity every frame by design,
+	// and the clamp alone bounds the history that antialiases the edge.
+	float opacityConfidence =
+		silhouette ? 1.0 : max(0.0, 1.0 - abs(previous.a - current.a) / max(pass.Limits.w, .001));
 	imageStore(resolvedImage, pixel, mix(current, previous, pass.Limits.x * opacityConfidence));
 }

@@ -960,12 +960,10 @@ the same decision runtime without passing through the character adapter.
 
 ### Ownership and possession changes
 
-AI ownership, player roster membership, and the current driver lease are three
-different relations. An NPC/gameplay owner may keep an AI controller attached
-to an agent; a player may keep several characters in a roster; one active
-driver token holds the current right to write character intent. Player
-possession does not transfer character ownership or destroy the NPC's
-controller.
+AI ownership, player roster membership, and the driver lease are three
+different relations; roster, possession and leases are defined in
+[characters/runtime.md](characters/runtime.md#roster-and-possession). Player possession does not transfer
+AI ownership or destroy the NPC's controller.
 
 When possession revokes the AI driver's character lease, pending character
 action requests are cancelled or suspended by a declared policy, task work
@@ -1067,21 +1065,13 @@ tick.
 An AI controller for a non-character agent produces that agent's declared
 bounded action requests without `BotController` or a character component.
 
-The intent includes desired movement, facing, jump and action edges, source
-tick, sequence, and expiry as defined by the character plan. It contains no bot
-pointer or player id.
+The intent row is defined in [characters/runtime.md](characters/runtime.md#character-intent).
 
 ### Control lease
 
-A higher-level driver authority owns the control lease. The bot controller may
-write intent only while its stable driver token holds that lease. A player may
-possess the same character later through `Players`; possession changes revoke
-the bot lease and neutralise its intent atomically.
-
-An inactive player character may be handed to a bot without respawning or
-changing the character core. A player can then swap back by changing the lease.
-No character has two independent writers. Shared control would require an
-explicit mixer that resolves one intent before this pipeline.
+`BotController` writes intent only while its driver token holds the lease.
+Leases, possession handoff and the no-two-writers rule are in
+[characters/runtime.md](characters/runtime.md#driver-leases).
 
 ### Feedback
 
@@ -1511,8 +1501,8 @@ code. A dynamic log level may trace one agent without logging every crowd.
 
 The migration keeps the engine working after each phase.
 
-1. Land the neutral character intent and control lease cuts described by the
-   character plan. Existing player input writes the new intent.
+1. Land the neutral character intent and control lease cuts described in
+   [characters/runtime.md](characters/runtime.md#character-intent). Existing player input writes the new intent.
 2. Add generic scene world-query request and result rows. Physics resolves them
    while existing direct query APIs remain for local callers.
 3. Add navigation scene classes and registration with no active runtime.

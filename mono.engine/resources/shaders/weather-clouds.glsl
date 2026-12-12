@@ -68,6 +68,14 @@ layout(set = 2, binding = 0) uniform Pass {
 	// whether it is in use.
 	vec4 DetailOrigin[3];
 	vec4 DetailVoxels[3];
+	// x: the frame in the temporal jitter sequence, zero for none; see
+	// `WeatherRayUniforms::Frame`.
+	uvec4 Frame;
+	// The drawing cloud's `WeatherLook`: canonical y = presented y * x + y,
+	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key.
+	vec4 Vertical;
+	vec4 Texture;
+	uvec4 LookKeys;
 } pass;
 
 // The cloud shadow map cached this frame, read as each sample's sun
@@ -413,16 +421,40 @@ float CoarseDensity(uint profile, vec3 world) {
 	return ProfileDetail(profile, density, world, pass.Minimum.w, pass.Minimum.w);
 }
 
+// Radical inverse of `index` in `base`: the Halton sequence.
+float Halton(uint index, uint base) {
+	float result = 0.0;
+	float scale = 1.0;
+	while (index > 0u) {
+		scale /= float(base);
+		result += scale * float(index % base);
+		index /= base;
+	}
+	return result;
+}
+
+// Where in its pixel frame `frame`'s ray passes, in pixels from the centre.
+// Eight Halton (2, 3) points cover the pixel evenly over eight frames, so the
+// temporal pass's running average filters cloud silhouettes the way
+// supersampling would. Frame zero is the centre.
+vec2 SubpixelOffset(uint frame) {
+	if (frame == 0u) return vec2(0.0);
+	uint index = frame % 8u + 1u;
+	return vec2(Halton(index, 2u), Halton(index, 3u)) - 0.5;
+}
+
 void main() {
 	effectiveField = WeatherClockField(pass.Field);
 	// The `CloudComputeShader` preset; see weather-profile.glsl.
 	uint profile = pass.ImageExtent.z;
+	profileTexture = pass.Texture;
+	profileSeed = pass.LookKeys.x;
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	// The budgeted corner of the image this pass marches; see WeatherRayExtent.
 	ivec2 size = pass.ImageExtent.w != 0u
 		? ivec2(pass.ImageExtent.w & 0xffffu, pass.ImageExtent.w >> 16u) : imageSize(outputImage);
 	if (any(greaterThanEqual(pixel, size))) return;
-	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+	vec2 uv = (vec2(pixel) + 0.5 + SubpixelOffset(pass.Frame.x)) / vec2(size);
 	ivec2 fullExtent = all(greaterThan(pass.ImageExtent.xy, uvec2(0)))
 		? ivec2(pass.ImageExtent.xy) : textureSize(depthImage, 0);
 	ivec2 depthPixel = clamp(ivec2(uv * vec2(fullExtent)), ivec2(0), fullExtent - 1);
@@ -438,9 +470,14 @@ void main() {
 	if (effectiveField.Phase.z == 0xffffffffu) return;
 	if (!(rayLength > 0.0) || !(maximum > 0.0)) return;
 	vec3 ray = delta / rayLength;
+	// The field is read along the ray mapped to canonical height, so a cloud
+	// drawn higher or thicker than its weather layer reads the layer itself.
+	// Distances along `canonicalRay` stay in drawn metres.
+	vec3 canonicalEye = vec3(pass.Eye.x, pass.Eye.y * pass.Vertical.x + pass.Vertical.y, pass.Eye.z);
+	vec3 canonicalRay = ray * vec3(1.0, pass.Vertical.x, 1.0);
 	float enter;
 	float exit;
-	if (!Interval(pass.Eye.xyz, ray, maximum, enter, exit)) return;
+	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
 	enter = max(enter, max(0.0, dot(WorldAt(uv, 0.0) - pass.Eye.xyz, ray)));
@@ -448,14 +485,19 @@ void main() {
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);
 	uint steps = clamp(pass.Quality.x, 1u, 256u);
-	// Steps are spaced on a square curve, short beside the eye and long far
-	// away. Even spacing over a ray that crosses kilometres of layer took
-	// hundreds of metres per step, so a camera inside a cloud sampled the fog
-	// around it at most once per pixel and the view read as clear until
-	// temporal history filled it in. Each step still integrates its own
-	// length, so the total extinction along the ray is unchanged.
+	// Samples sit between world-fixed planes across the ray's dominant axis,
+	// so moving the camera never slides them through the field: only the
+	// plane spacing, a power of two of metres, changes with distance (LOD).
+	// The spacing follows a square curve over the ray's span, short beside
+	// the eye and long far away, so a camera inside a cloud still samples the
+	// fog around it finely. Each step integrates its own length, so the
+	// total extinction along the ray is unchanged.
 	float span = exit - enter;
 	float invSteps = 1.0 / float(steps);
+	vec3 axisRay = abs(canonicalRay);
+	int axis = axisRay.x >= axisRay.y && axisRay.x >= axisRay.z ? 0 : axisRay.y >= axisRay.z ? 1 : 2;
+	float axisDirection = canonicalRay[axis];
+	float axisEye = canonicalEye[axis];
 	float transmittance = 1.0;
 	vec3 scattered = vec3(0.0);
 	float weightedDistance = 0.0;
@@ -470,16 +512,21 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
-	// View jitter only changes integration samples, never canonical weather cells.
-	float jitter = (float(WeatherHash(uint(pixel.x) ^ WeatherHash(uint(pixel.y)) ^
-		WeatherHash(effectiveField.Phase.x) ^ WeatherHash(effectiveField.Phase.y))) + .5) / 4294967296.0;
-	for (uint index = 0u; index < steps; ++index) {
-		float near = float(index) * invSteps;
-		float far = float(index + 1u) * invSteps;
-		float segmentStart = enter + span * near * near;
-		float stepLength = span * (far * far - near * near);
-		float distance = segmentStart + jitter * stepLength;
-		vec3 world = pass.Eye.xyz + ray * distance;
+	float segmentStart = enter;
+	for (uint index = 0u; index < steps + 8u && segmentStart < exit; ++index) {
+		// The square curve's step length here, rounded up to a power of two
+		// along the axis, ends at the next plane of that spacing.
+		float fraction = sqrt(max(segmentStart - enter, 0.0) / span);
+		float nominal = span * ((fraction + invSteps) * (fraction + invSteps) - fraction * fraction);
+		float quantum = exp2(ceil(log2(max(nominal * abs(axisDirection), 1e-3))));
+		float axisAt = axisEye + axisDirection * segmentStart;
+		float plane = axisDirection > 0.0 ? (floor(axisAt / quantum) + 1.0) * quantum
+										  : (ceil(axisAt / quantum) - 1.0) * quantum;
+		float segmentEnd = min(max((plane - axisEye) / axisDirection, segmentStart + 1e-3), exit);
+		float stepLength = segmentEnd - segmentStart;
+		float distance = segmentStart + 0.5 * stepLength;
+		segmentStart = segmentEnd;
+		vec3 world = canonicalEye + canonicalRay * distance;
 		// The finest level that holds the sample, blended into the next one
 		// out, and the coarse path past the last.
 		vec2 levels[3];
@@ -495,7 +542,8 @@ void main() {
 		float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
 		float stepTransmittance = exp(-pass.ColourExtinction.w * density * stepLength);
 		float contribution = transmittance * (1.0 - stepTransmittance);
-		float sunShadow = WeatherShadowFactor(world);
+		// The shadow map covers the drawn band, so it is read at the drawn position.
+		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;

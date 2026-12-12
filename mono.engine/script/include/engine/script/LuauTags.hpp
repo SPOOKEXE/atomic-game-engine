@@ -142,5 +142,12 @@ namespace engine::script {
 		// `PhysicsService`, a userdata for `TAG_INPUT_SERVICE`'s reason: its
 		// `CollisionGroupCount` changes as groups register. No payload.
 		TAG_PHYSICS_SERVICE = 30,
+
+		// `Spline`, a `core::Spline` held inline: fixed size, no destructor.
+		TAG_SPLINE = 31,
+
+		// `VRService`, a userdata for `TAG_INPUT_SERVICE`'s reason: `VREnabled`
+		// changes when a headset is emulated or connected. No payload.
+		TAG_VR_SERVICE = 32,
 	};
 }

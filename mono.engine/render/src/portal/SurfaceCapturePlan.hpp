@@ -1,5 +1,7 @@
 #pragma once
 
+#include <engine/core/types/AABB.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
@@ -12,10 +14,13 @@ namespace engine::render {
 
 	// Indices identify copied inputs inside one view only. No world identity or
 	// GPU handle enters the camera plan. Children execute before their parent.
-	enum class SurfaceCaptureKind : uint8_t { Mirror, Portal };
+	enum class SurfaceCaptureKind : uint8_t { Mirror };
 	enum class SurfaceCaptureStatus : uint8_t { Ok, Invalid, BudgetExceeded };
 	inline constexpr uint16_t NO_SURFACE_CAPTURE = UINT16_MAX;
-	inline constexpr size_t MAX_SURFACE_CAPTURES = 512;
+	inline constexpr size_t MAX_SURFACE_CAPTURES = scene::MAX_SURFACES;
+
+	// The smallest side a mirror capture is shrunk to for its screen footprint.
+	inline constexpr uint32_t MIN_MIRROR_CAPTURE_EXTENT = 16;
 
 	struct SurfaceCaptureEntry {
 		core::CFrame Frame;
@@ -41,7 +46,6 @@ namespace engine::render {
 
 	struct SurfaceCaptureRequest {
 		std::span<const SurfaceView> Mirrors;
-		std::span<const PortalView> Portals;
 		core::CFrame Frame;
 		glm::mat4 Projection{1};
 		uint64_t PixelBudget = 0;
@@ -50,6 +54,10 @@ namespace engine::render {
 		uint32_t Depth = 0;
 		// Mirror captures along one path; the total path remains bounded by Depth.
 		uint32_t MirrorDepth = 32;
+		// The larger side of the texture each root slot holds now, indexed by
+		// slot; zero or a missing entry means none. A root mirror keeps a held
+		// size while it still covers more than a quarter of it on screen.
+		std::span<const uint32_t> Held;
 	};
 
 	struct CaptureBlendSlot {
@@ -69,8 +77,61 @@ namespace engine::render {
 		std::vector<CaptureBlendSlot> &output
 	);
 
+	// The larger side of a mirror capture whose authored larger side is
+	// `authored`, when its pane spans `needed` pixels on its parent's image.
+	//
+	// A capture maps its whole pane onto its texture, so the texture needs no
+	// more texels than the pane covers pixels. The result is the authored size
+	// halved until one more halving would drop below `needed`, and never below
+	// MIN_MIRROR_CAPTURE_EXTENT: the authored size is a ceiling, and the steps are
+	// powers of two so a moving pane reallocates its targets rarely. A `held`
+	// size larger than that is kept until `needed` falls to a quarter of it, so a
+	// pane hovering at one step's edge does not reallocate every frame.
+	uint32_t MirrorCaptureExtent(uint32_t authored, uint32_t needed, uint32_t held);
+
+	// How many pixels the larger axis of a pane's projected bounding box spans
+	// on a `width` x `height` image seen through `viewProjection`. A pane with a
+	// corner at or behind the eye's plane returns UINT32_MAX, since its
+	// footprint has no bound.
+	uint32_t PaneScreenExtent(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &centre,
+		const core::Vector3 &first,
+		const core::Vector3 &second,
+		uint32_t width,
+		uint32_t height
+	);
+
+	// The world-space box of each packed slot a capture draws, built once a
+	// frame and shared by every capture. Consecutive slots are also grouped in
+	// blocks of BLOCK, each with the union of its slots' boxes, so a capture can
+	// reject a whole block with one test.
+	struct CaptureSlotBounds {
+		static constexpr uint32_t BLOCK = 16;
+		std::vector<core::AABB> Slots;
+		std::vector<core::AABB> Blocks;
+
+		// Bounds packed slots [0, count), where `packed[slot]` indexes `instances`.
+		// Returns false, leaving nothing built, when a slot names no instance.
+		bool Build(
+			std::span<const scene::DrawInstance> instances, std::span<const uint32_t> packed, uint32_t count
+		);
+
+		void Clear();
+
+		// Appends one box as the next slot.
+		void Add(const core::AABB &box);
+	};
+
+	// Sets `mask[slot]` to 1 for each bounded slot whose box `frustum` may see
+	// and 0 for the rest, and returns how many may be seen. Conservative: a slot
+	// that is visible is never cleared.
+	uint32_t CullCaptureSlots(
+		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
+	);
+
 	// Failure clears the partial plan before any target can be allocated. The
-	// entry ceiling also bounds work for tiny images with many visible apertures.
+	// entry ceiling also bounds work for tiny images with many visible panes.
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan);
 
 	// The inputs PlanSurfaceCaptures reads, as a stable per-view cache key.

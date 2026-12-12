@@ -79,6 +79,8 @@ namespace client {
 		ToggleWireframe,
 		// Toggles the interactive F9 debug panel.
 		ToggleDebugPanel,
+		// Saves a 1920x1080 PNG of the shown camera. See `client/Screenshot.hpp`.
+		TakeScreenshot,
 
 		// Counts actions and is not itself an action.
 		Count,

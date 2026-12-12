@@ -2765,6 +2765,12 @@
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
       },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
+      },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2926,6 +2932,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -4366,7 +4378,7 @@
         "name": "instance_get"
       },
       "instance_set": {
-        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
+        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components, case-sensitive ({\"X\":1,\"Y\":2,\"Z\":3}, {\"R\":1,\"G\":0,\"B\":0}); a missing component is zero and an unknown one is refused; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -5272,7 +5284,7 @@
         "name": "world_create"
       },
       "world_list": {
-        "description": "Every scene, with its state, its tick statistics and how many instances it holds. A world is a scene; the universe is the game.",
+        "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",
         "inputSchema": {
           "type": "object"
         },
@@ -5368,7 +5380,7 @@
         "name": "world_retire"
       },
       "world_tree": {
-        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going.",
+        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going. Ids hold until the scene is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so pass it back to have a stale id refused.",
         "inputSchema": {
           "properties": {
             "depth": {
@@ -6315,6 +6327,12 @@
         "name": "AGENTS.md (engine/datastore)",
         "uri": "atomic://agents/engine/datastore"
       },
+      "atomic://agents/engine/deform": {
+        "description": "The invariants specific to engine/deform. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/deform)",
+        "uri": "atomic://agents/engine/deform"
+      },
       "atomic://agents/engine/delivery": {
         "description": "The invariants specific to engine/delivery. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6476,6 +6494,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
+      },
+      "atomic://agents/engine/wormhole": {
+        "description": "The invariants specific to engine/wormhole. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/wormhole)",
+        "uri": "atomic://agents/engine/wormhole"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -6871,7 +6895,7 @@
         "name": "instance_get"
       },
       "instance_set": {
-        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
+        "description": "Writes one property of one instance. Vector3 and Color3 take an object of named components, case-sensitive ({\"X\":1,\"Y\":2,\"Z\":3}, {\"R\":1,\"G\":0,\"B\":0}); a missing component is zero and an unknown one is refused; an enum takes its member name as a string; a reference takes an instance id from the same scene, or null to clear it.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -7073,14 +7097,14 @@
         "name": "test_run"
       },
       "world_list": {
-        "description": "Every scene, with its state, its tick statistics and how many instances it holds. A world is a scene; the universe is the game.",
+        "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",
         "inputSchema": {
           "type": "object"
         },
         "name": "world_list"
       },
       "world_tree": {
-        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going.",
+        "description": "The instance tree of one scene, as an author sees it in the explorer. Depth-limited and count-limited; ask for more when you know where you are going. Ids hold until the scene is rebuilt (world_run edit, which restores the snapshot, or a reload); `store` changes then, so pass it back to have a stale id refused.",
         "inputSchema": {
           "properties": {
             "depth": {
