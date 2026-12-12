@@ -752,6 +752,50 @@ namespace engine::world {
 		return accepted;
 	}
 
+	std::vector<core::Name> BusRouter::AbsentDestinations(const WorldDirectory &directory) const {
+		std::vector<core::Name> absent;
+		const auto note = [&](const Envelope &envelope) {
+			if (envelope.Bus == BusKind::Teleport && envelope.Operation == BusOperation::Send &&
+				envelope.Key.IsValid() && !envelope.Key.Text().empty() &&
+				!directory.Find(envelope.Key).IsValid()) {
+				absent.push_back(envelope.Key);
+			}
+		};
+		// A host's envelope whose sender has since gone is never applied.
+		const auto noteSent = [&](std::span<const Envelope> traffic) {
+			for (const Envelope &envelope : traffic) {
+				if (directory.Find(envelope.From).IsValid()) note(envelope);
+			}
+		};
+
+		if (Replaying) {
+			noteSent(Injected);
+		} else {
+			for (size_t index = 0; index < directory.Registry.size(); index++) {
+				const auto &world = directory.Registry[index];
+				if (world == nullptr ||
+					(index < directory.Hosts.size() && directory.Hosts[index].IsValid())) {
+					continue;
+				}
+				world->Storage().BindToCallingThread();
+				if (const Outbox *outbox = world->Storage().ResourceMutable<Outbox>(); outbox != nullptr) {
+					for (const Envelope &envelope : outbox->Pending) {
+						note(envelope);
+					}
+				}
+			}
+			noteSent(Ingested);
+		}
+
+		// By text, so the order worlds are provisioned in does not depend on
+		// which name this process met first.
+		std::sort(absent.begin(), absent.end(), [](core::Name left, core::Name right) {
+			return left.Text() < right.Text();
+		});
+		absent.erase(std::unique(absent.begin(), absent.end()), absent.end());
+		return absent;
+	}
+
 	std::vector<RemoteDelivery> BusRouter::TakeOutbound() {
 		std::vector<RemoteDelivery> taken;
 		taken.swap(Outgoing);

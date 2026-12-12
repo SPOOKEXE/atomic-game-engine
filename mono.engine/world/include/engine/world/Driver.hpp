@@ -25,6 +25,11 @@
 // own and nothing else. That is what makes `IngestTraffic`'s check possible,
 // and it is why a host cannot address a neighbour except through a bus.
 //
+// **A host may also be started on demand.** `SetWorldProvider` answers a
+// teleport to a world nobody holds with a host of its own, and such a host may
+// ask to end for good. The universe never waits for one: until it is ready the
+// others tick without it and what arrives for it is kept here.
+//
 // @tier L4 · shared
 
 #include <engine/core/Name.hpp>
@@ -33,7 +38,9 @@
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace engine::world {
@@ -77,7 +84,8 @@ namespace engine::world {
 		// Deliveries sent out to hosts.
 		size_t DeliveriesSent = 0;
 
-		// Deliveries that could not be sent because a link was gone.
+		// Deliveries that could not be sent because a link was gone, or kept
+		// because an on-demand host is not up and too much is waiting already.
 		size_t DeliveriesDropped = 0;
 
 		// Hosts restarted by this barrier.
@@ -166,6 +174,30 @@ namespace engine::world {
 		// @return The number of hosts started.
 		size_t Start(const std::vector<WorldSettings> &remote);
 
+		// Installs what decides whether a world nobody holds may be started.
+		//
+		// Asked at the barrier about every teleport to a name the directory does
+		// not know, once per name, before any of that barrier's traffic is
+		// applied. Returned settings start one host holding just that world, and
+		// the teleport is delivered when it is ready. `nullopt` refuses, and the
+		// sender is told `NoSuchWorld`, as it is when the host will not launch.
+		//
+		// Runs inside `Tick` on the driver thread. It may read the driver, and
+		// `OnDemandHosts` already counts what it allowed earlier in the barrier.
+		// It must not change the universe.
+		//
+		// @param provider Given the name, returns the world's settings. Their
+		//                 `Name` is ignored. Empty refuses everything.
+		void SetWorldProvider(std::function<std::optional<WorldSettings>(core::Name destination)> provider);
+
+		// How many on-demand hosts are running or starting. One that retired or
+		// was given up on is not counted, though its process may still be ending.
+		//
+		// @return The host count.
+		size_t OnDemandHosts() const {
+			return Demand.size();
+		}
+
 		// One barrier over everything.
 		//
 		// @param frameSeconds Wall seconds since the last call.
@@ -205,7 +237,25 @@ namespace engine::world {
 		}
 
 	  private:
+		// A host started for one world nobody held.
+		struct DemandHost {
+			core::Name Host;
+			core::Name World;
+
+			// What the barrier decided for the world and the host has not taken.
+			std::vector<HostDelivery> Waiting;
+
+			// Whether its request to retire was in when this barrier began, which
+			// is what makes the world's last traffic part of the barrier.
+			bool Retiring = false;
+		};
+
 		bool TickHosts(float frameSeconds, double now);
+		void Provision(core::Name destination);
+		void DispatchOutbound();
+		void SendWaiting(DemandHost &demand);
+		void SettleDemandHosts(double now);
+		DemandHost *FindDemand(core::Name host);
 		DriverSettings Settings_;
 		Universe Universe_;
 		TickExchangeHost LocalExchange;
@@ -214,6 +264,10 @@ namespace engine::world {
 		uint64_t ObservedPresentationDrops = 0;
 		uint64_t ExchangeFrame = 0;
 		FixedStepBarrierCallbacks Barrier;
+
+		std::function<std::optional<WorldSettings>(core::Name)> Provider;
+		std::vector<DemandHost> Demand;
+		uint64_t DemandLaunches = 0;
 
 		// Reused between barriers so a driver stops allocating.
 		std::vector<HostDelivery> Batch;

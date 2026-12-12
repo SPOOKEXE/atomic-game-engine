@@ -377,6 +377,42 @@ TEST_CASE("a driver can send deliveries and a stop", "[world]") {
 	REQUIRE(got[1].Signal == HostSignal::Stop);
 }
 
+TEST_CASE("a retire request crosses the link and says which arrivals it read", "[world]") {
+	Pair pair;
+	CHECK(std::string(Describe(HostSignal::Retire)) == "retire");
+
+	HostDelivery arrival;
+	arrival.World = Name("arena");
+	arrival.Message.Bus = engine::world::BusKind::Teleport;
+	HostDelivery reply = arrival;
+	reply.Message.Reply.Value = 4;
+	const std::vector<HostDelivery> batch{arrival, reply, arrival};
+	REQUIRE(pair.Driver->SendDeliveries(batch));
+	CHECK(pair.Driver->ArrivalsSent() == 2);
+
+	// Nothing read yet, so the request does not vouch for the two on the way.
+	REQUIRE(pair.Host->Retire());
+	std::vector<HostFrame> got;
+	REQUIRE(pair.Host->Receive(got) == 1);
+	REQUIRE(pair.Host->Retire());
+
+	got.clear();
+	REQUIRE(pair.Driver->Receive(got) == 2);
+	CHECK(got[0].Signal == HostSignal::Retire);
+	CHECK(got[0].Host == Name("host.one"));
+	CHECK(got[0].Tick == 0);
+	CHECK(got[1].Tick == 2);
+
+	// The signal after the last one is still refused.
+	ByteWriter writer;
+	WriteHostFrame(writer, got[0]);
+	std::vector<std::byte> unknown(writer.Bytes().begin(), writer.Bytes().end());
+	unknown[sizeof(uint32_t)] = static_cast<std::byte>(static_cast<uint8_t>(HostSignal::Retire) + 1);
+	ByteReader reader(unknown);
+	HostFrame frame;
+	CHECK_FALSE(ReadHostFrame(reader, frame));
+}
+
 TEST_CASE("a host whose link closes is treated as dead", "[world]") {
 	// Sooner than the deadline, and it works for an in-process host that has no
 	// child to reap. The deadline stays as the answer for one that is wedged

@@ -164,9 +164,7 @@ namespace engine::world {
 		if (Ticking || !std::isfinite(frameSeconds) || frameSeconds < 0) return -1;
 		ExchangeStarted = core::Clock::Nanoseconds();
 		DrainControls();
-		const auto barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
-		Stats.BusOperations = barrier.BusOperations;
-		Stats.Deliveries = barrier.Deliveries;
+		RouteBarrier();
 		RefreshLanes(parallel::Jobs::PinnedWorkerCount());
 		ActiveList.clear();
 		ActiveLanes.clear();

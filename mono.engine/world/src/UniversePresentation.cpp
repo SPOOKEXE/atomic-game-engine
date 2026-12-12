@@ -74,6 +74,11 @@ namespace engine::world {
 		NoteGlobalMutation();
 		if (!Ticking && host.IsValid()) PresentationMessages.RetireHost(host);
 	}
+	void Universe::ForgetPresentationHost(core::Name host) {
+		RequireDriverThread("ForgetPresentationHost");
+		NoteGlobalMutation();
+		if (!Ticking && host.IsValid()) PresentationMessages.ForgetHost(host);
+	}
 	PresentationDirectory Universe::PresentationRoutesFor(core::Name consumer) const {
 		RequireDriverThread("PresentationRoutesFor");
 		return PresentationMessages.RoutesFor(consumer);

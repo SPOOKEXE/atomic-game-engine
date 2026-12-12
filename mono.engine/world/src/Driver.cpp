@@ -3,8 +3,16 @@
 #include <engine/world/Driver.hpp>
 
 #include <algorithm>
+#include <string>
+#include <utility>
 
 namespace engine::world {
+
+	namespace {
+		// The most payload kept for one on-demand host that cannot take it yet.
+		// Half a link frame, so all of it always goes over in one.
+		constexpr size_t MAXIMUM_WAITING_BYTES = parallel::Channel::DEFAULT_MAXIMUM_FRAME / 2;
+	}
 
 	Driver::Driver(const DriverSettings &settings)
 		: Settings_(settings), Universe_(settings.Universe), LocalExchange(Universe_),
@@ -85,6 +93,12 @@ namespace engine::world {
 				Stats.TrafficRefused += Envelopes.size() - accepted;
 				index = end;
 			}
+
+			// Noted with the traffic they follow on the link. A request that
+			// arrives later in this call may follow traffic not ingested yet.
+			for (DemandHost &demand : Demand) {
+				demand.Retiring = Supervisor_.StatusOf(demand.Host).RetireRequested;
+			}
 		}
 
 		// --- 3. one barrier, local and remote worlds together ---
@@ -94,42 +108,11 @@ namespace engine::world {
 			Universe_.Tick(frameSeconds);
 
 		// --- 4. what the barrier decided for worlds that live elsewhere ---
-		const std::vector<RemoteDelivery> outbound = Universe_.TakeOutbound();
-		if (!outbound.empty()) {
-			// Grouped by host, so a host with twenty deliveries gets one frame
-			// rather than twenty. The list is already in barrier order and the
-			// grouping is stable, so each host's slice keeps that order.
-			core::Name current;
-			Batch.clear();
-
-			const auto flush = [this, &current] {
-				if (Batch.empty()) {
-					return;
-				}
-				if (Supervisor_.DeliverTo(current, Batch)) {
-					Stats.DeliveriesSent += Batch.size();
-				} else {
-					// A host that died between the barrier and this line. The
-					// deliveries go nowhere, and it is worth counting rather
-					// than swallowing: a restored host restores from a snapshot
-					// and these were never in one.
-					Stats.DeliveriesDropped += Batch.size();
-				}
-				Batch.clear();
-			};
-
-			for (const RemoteDelivery &delivery : outbound) {
-				if (delivery.Host != current) {
-					flush();
-					current = delivery.Host;
-				}
-				Batch.push_back(HostDelivery{delivery.World, delivery.Message});
-			}
-			flush();
-		}
+		DispatchOutbound();
 
 		// --- 5. restart what died ---
 		Stats.Restarted = Supervisor_.Poll(now);
+		SettleDemandHosts(now);
 
 		// --- what the hosts said their tick cost ---
 		//
@@ -145,6 +128,153 @@ namespace engine::world {
 				);
 			}
 		}
+	}
+
+	void Driver::DispatchOutbound() {
+		const std::vector<RemoteDelivery> outbound = Universe_.TakeOutbound();
+
+		// Grouped by host, so a host with twenty deliveries gets one frame
+		// rather than twenty. The list is already in barrier order and the
+		// grouping is stable, so each host's slice keeps that order.
+		core::Name current;
+		Batch.clear();
+
+		const auto flush = [this, &current] {
+			if (Batch.empty()) {
+				return;
+			}
+			if (Supervisor_.DeliverTo(current, Batch)) {
+				Stats.DeliveriesSent += Batch.size();
+			} else {
+				// A host that died between the barrier and this line. The
+				// deliveries go nowhere, and it is worth counting rather
+				// than swallowing: a restored host restores from a snapshot
+				// and these were never in one.
+				Stats.DeliveriesDropped += Batch.size();
+			}
+			Batch.clear();
+		};
+
+		for (const RemoteDelivery &delivery : outbound) {
+			if (DemandHost *demand = FindDemand(delivery.Host); demand != nullptr) {
+				demand->Waiting.push_back(HostDelivery{delivery.World, delivery.Message});
+				continue;
+			}
+			if (delivery.Host != current) {
+				flush();
+				current = delivery.Host;
+			}
+			Batch.push_back(HostDelivery{delivery.World, delivery.Message});
+		}
+		flush();
+
+		for (DemandHost &demand : Demand) {
+			SendWaiting(demand);
+		}
+	}
+
+	void Driver::SendWaiting(DemandHost &demand) {
+		if (demand.Waiting.empty()) {
+			return;
+		}
+		if (Supervisor_.StatusOf(demand.Host).Ready && Supervisor_.DeliverTo(demand.Host, demand.Waiting)) {
+			Stats.DeliveriesSent += demand.Waiting.size();
+			demand.Waiting.clear();
+			return;
+		}
+
+		// Kept here rather than in the link, which a restart throws away. Not the
+		// replies: they answer a process that may be gone, and the next one
+		// numbers its tickets from the start again.
+		const size_t before = demand.Waiting.size();
+		std::erase_if(demand.Waiting, [](const HostDelivery &delivery) {
+			return delivery.Message.Reply.Expected();
+		});
+
+		size_t kept = 0;
+		size_t bytes = 0;
+		const size_t limit = std::min<size_t>(demand.Waiting.size(), Universe_.Settings().ChannelQueueLimit);
+		while (kept < limit && demand.Waiting[kept].Message.Payload.size() <= MAXIMUM_WAITING_BYTES - bytes) {
+			bytes += demand.Waiting[kept].Message.Payload.size();
+			kept++;
+		}
+		demand.Waiting.resize(kept);
+		Stats.DeliveriesDropped += before - kept;
+	}
+
+	Driver::DemandHost *Driver::FindDemand(core::Name host) {
+		const auto found = std::find_if(Demand.begin(), Demand.end(), [host](const DemandHost &demand) {
+			return demand.Host == host;
+		});
+		return found == Demand.end() ? nullptr : &*found;
+	}
+
+	void Driver::SetWorldProvider(std::function<std::optional<WorldSettings>(core::Name)> provider) {
+		Provider = std::move(provider);
+		Universe_.SetAbsentDestinationHandler(
+			Provider ? [this](core::Name destination) { Provision(destination); }
+					 : std::function<void(core::Name)>{}
+		);
+	}
+
+	void Driver::Provision(core::Name destination) {
+		std::optional<WorldSettings> settings = Provider(destination);
+		if (!settings) {
+			return;
+		}
+		settings->Name = destination;
+
+		// Numbered, because the last host of this world may still be shutting
+		// down, and outside the `host.` names the planner gives out.
+		HostPlan plan;
+		plan.Name = core::Name(
+			"ondemand." + std::to_string(++DemandLaunches) + "." + std::string(destination.Text())
+		);
+		plan.Worlds.push_back(destination);
+		plan.Dedicated = true;
+
+		WorldStatus status = WorldStatus::Ok;
+		const WorldId world = Universe_.CreateRemote(*settings, plan.Name, &status);
+		if (status != WorldStatus::Ok) {
+			ENGINE_ERROR(
+				"driver: could not register on-demand world '{}': {}", destination.Text(), Describe(status)
+			);
+			return;
+		}
+		if (!Supervisor_.StartOnDemand(plan)) {
+			Universe_.Destroy(world);
+			return;
+		}
+		Demand.push_back(DemandHost{plan.Name, destination, {}, false});
+	}
+
+	void Driver::SettleDemandHosts(double now) {
+		std::erase_if(Demand, [this, now](const DemandHost &demand) {
+			const HostStatus status = Supervisor_.StatusOf(demand.Host);
+			if (status.State != HostState::Failed) {
+				// A barrier that did not complete may not have applied the world's
+				// last traffic, so the request waits for one that did.
+				if (!demand.Retiring || Stats.TickExchangeFailed) {
+					return false;
+				}
+				if (!demand.Waiting.empty() || status.ArrivalsUnread) {
+					// Somebody is on the way to a world that thought it was done.
+					Supervisor_.KeepRunning(demand.Host);
+					return false;
+				}
+				ENGINE_INFO("on-demand host '{}' retired.", demand.Host.Text());
+			}
+
+			// The name is free again from here, so the next teleport to it starts
+			// another host.
+			Stats.DeliveriesDropped += demand.Waiting.size();
+			Supervisor_.Dismiss(demand.Host, now);
+			if (const WorldId world = Universe_.Find(demand.World); Universe_.HostOf(world) == demand.Host) {
+				Universe_.Destroy(world);
+			}
+			Universe_.ForgetPresentationHost(demand.Host);
+			return true;
+		});
 	}
 
 	PresentationPumpResult Driver::PumpPresentation(double now) {
@@ -209,5 +339,6 @@ namespace engine::world {
 
 	void Driver::Stop() {
 		Supervisor_.StopAll();
+		Demand.clear();
 	}
 }

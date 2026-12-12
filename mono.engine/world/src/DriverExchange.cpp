@@ -30,6 +30,12 @@ namespace engine::world {
 				if (host.Linked) Supervisor_.CloseLink(host.Name);
 				continue;
 			}
+			// Started late, restarting or on its way out, so it is not waited for.
+			// It joins at the first frame that finds it ready.
+			if (host.OnDemand &&
+				(!host.Linked || !host.Ready || host.RetireRequested || host.State != HostState::Running)) {
+				continue;
+			}
 			if (!host.Linked || !host.Ready || host.State != HostState::Running) return false;
 			participants.emplace_back();
 			participants.back().Host = host.Name;

@@ -2,6 +2,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/world/HostLink.hpp>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -21,6 +22,16 @@ namespace engine::world {
 		// A bound on what a malformed count can make this allocate. Far above
 		// any real barrier's traffic and far below anything that would hurt.
 		constexpr uint32_t MAXIMUM_TRAFFIC = 1u << 20u;
+
+		// How many of these put a player into a world, rather than answer a
+		// request one of the host's worlds made.
+		uint64_t CountArrivals(std::span<const HostDelivery> deliveries) {
+			return static_cast<uint64_t>(
+				std::count_if(deliveries.begin(), deliveries.end(), [](const HostDelivery &delivery) {
+					return delivery.Message.Bus == BusKind::Teleport && !delivery.Message.Reply.Expected();
+				})
+			);
+		}
 	}
 
 	const char *Describe(HostSignal signal) {
@@ -49,6 +60,8 @@ namespace engine::world {
 			return "tick-exchange-command";
 		case HostSignal::TickExchangeResult:
 			return "tick-exchange-result";
+		case HostSignal::Retire:
+			return "retire";
 		}
 		// No default label, so adding a signal is a compiler warning here.
 		return "?";
@@ -212,7 +225,7 @@ namespace engine::world {
 
 		HostFrame read;
 		const auto signal = reader.ReadUInt8();
-		if (signal > static_cast<uint8_t>(HostSignal::PresentationBindings)) {
+		if (signal > static_cast<uint8_t>(HostSignal::Retire)) {
 			return false;
 		}
 		read.Signal = static_cast<HostSignal>(signal);
@@ -361,6 +374,13 @@ namespace engine::world {
 		return Send(frame);
 	}
 
+	bool HostLink::Retire() {
+		HostFrame frame;
+		frame.Signal = HostSignal::Retire;
+		frame.Tick = ArrivalsRead_;
+		return Send(frame);
+	}
+
 	bool HostLink::PublishPresentationDirectory(const PresentationDirectory &directory) {
 		return PublishDirectory(directory, false);
 	}
@@ -429,7 +449,11 @@ namespace engine::world {
 		HostFrame frame;
 		frame.Signal = HostSignal::Deliveries;
 		frame.Deliveries.assign(deliveries.begin(), deliveries.end());
-		return Send(frame);
+		if (!Send(frame)) {
+			return false;
+		}
+		ArrivalsSent_ += CountArrivals(deliveries);
+		return true;
 	}
 
 	size_t HostLink::Receive(std::vector<HostFrame> &frames) {
@@ -470,6 +494,7 @@ namespace engine::world {
 					"world.tickexchange.transport.received.bytes", static_cast<double>(Scratch.size())
 				);
 			}
+			ArrivalsRead_ += CountArrivals(frame.Deliveries);
 			frames.push_back(std::move(frame));
 			taken++;
 		}

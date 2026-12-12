@@ -464,6 +464,24 @@ namespace engine::world {
 		}
 	}
 
+	void Universe::SetAbsentDestinationHandler(std::function<void(core::Name)> handler) {
+		RequireDriverThread("SetAbsentDestinationHandler");
+		AbsentDestination = std::move(handler);
+	}
+
+	void Universe::RouteBarrier() {
+		// Asked before the router walks the registry, because an answer adds to it.
+		if (AbsentDestination && !Settings_.Federated) {
+			for (const core::Name name : Router->AbsentDestinations(WorldDirectory{Registry, Hosts})) {
+				AbsentDestination(name);
+			}
+		}
+
+		const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
+		Stats.BusOperations = barrier.BusOperations;
+		Stats.Deliveries = barrier.Deliveries;
+	}
+
 	WorldId Universe::Find(core::Name name) const {
 		return WorldDirectory{Registry, Hosts}.Find(name);
 	}
@@ -1173,10 +1191,7 @@ namespace engine::world {
 		{
 			ENGINE_PROFILE_CAT("barrier", engine::core::ProfileCategory::Simulation);
 			DrainControls();
-
-			const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
-			Stats.BusOperations = barrier.BusOperations;
-			Stats.Deliveries = barrier.Deliveries;
+			RouteBarrier();
 		}
 
 		// --- 2. who owes a tick ---
@@ -1394,9 +1409,7 @@ namespace engine::world {
 		if (world == nullptr) return WorldStatus::NoSuchWorld;
 		if (world->State() != WorldState::Suspended) return WorldStatus::WrongThread;
 
-		const BarrierCounts barrier = Router->Route(WorldDirectory{Registry, Hosts}, Settings_);
-		Stats.BusOperations = barrier.BusOperations;
-		Stats.Deliveries = barrier.Deliveries;
+		RouteBarrier();
 
 		Ticking = true;
 		try {

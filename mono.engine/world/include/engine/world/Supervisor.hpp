@@ -128,6 +128,9 @@ namespace engine::world {
 
 		// Stopped too many times. Held down deliberately.
 		Failed,
+
+		// Let go for good. Told to stop, and off the list once it has.
+		Retiring,
 	};
 
 	// Returns a stable, human-readable name for a host state.
@@ -178,6 +181,16 @@ namespace engine::world {
 		// Whether it has said its worlds are built.
 		bool Ready = false;
 
+		// Whether it was started on demand rather than by `Start`.
+		bool OnDemand = false;
+
+		// Whether it asked to retire and has not been answered yet.
+		bool RetireRequested = false;
+
+		// Whether a teleport arrival was sent to it that it had not read when it
+		// asked to retire.
+		bool ArrivalsUnread = false;
+
 		// The worlds it was given.
 		std::vector<core::Name> Worlds;
 
@@ -189,7 +202,7 @@ namespace engine::world {
 		// are not pinned.
 		uint32_t PhysicalCore = UINT32_MAX;
 
-		// Stable one-based process selector assigned by the driver.
+		// One-based process selector assigned by the driver, never used twice.
 		uint32_t ProcessIndex = 0;
 	};
 
@@ -270,6 +283,32 @@ namespace engine::world {
 		// @param plans The plans to run.
 		// @return The number of hosts that started.
 		size_t Start(const std::vector<HostPlan> &plans);
+
+		// Starts one more host, which may later ask to retire.
+		//
+		// Not pinned to a physical core: the slots `Start` hands out are counted
+		// against the machine once, and a host that comes and goes is not in that
+		// count.
+		//
+		// @param plan The plan to run. Its name must not be in use.
+		// @return `false` when it could not be started. Nothing is kept of it.
+		bool StartOnDemand(const HostPlan &plan);
+
+		// Lets an on-demand host go for good.
+		//
+		// Asks it to stop and returns at once. `Poll` takes it off the list when
+		// it has ended, killing it after `ShutdownSeconds`, and nothing it still
+		// sends is listened to.
+		//
+		// @param host The host to let go.
+		// @param now  The current time, in seconds.
+		// @return `false` when no on-demand host has that name.
+		bool Dismiss(core::Name host, double now);
+
+		// Turns down a request to retire. The host runs on and may ask again.
+		//
+		// @param host The host that asked.
+		void KeepRunning(core::Name host);
 
 		// Gives a host a link, in place of the one a spawn would have made.
 		//
@@ -394,7 +433,9 @@ namespace engine::world {
 		//             caller is using consistently.
 		void Heartbeat(core::Name host, double now);
 
-		// Checks every host, restarting the ones that have died or gone silent.
+		// Checks every host, restarting the ones that have died or gone silent and
+		// dropping dismissed ones that have ended. A host that asked to retire is
+		// left alone until it is answered.
 		//
 		// @param now The current time, in seconds.
 		// @return The number of hosts restarted by this call.
@@ -405,7 +446,8 @@ namespace engine::world {
 
 		// What every host is doing.
 		//
-		// @return One record per host, in start order.
+		// @return One record per host, in start order. A host that has retired is
+		//         not listed.
 		std::vector<HostStatus> Hosts() const;
 
 		// One host's record.
@@ -441,7 +483,15 @@ namespace engine::world {
 			uint16_t Port = 0;
 			bool EverBeat = false;
 			bool Ready = false;
+			bool OnDemand = false;
 			bool PresentationSubscriber = false;
+
+			// How many arrivals it had read when it asked to retire. Empty while
+			// no request is waiting.
+			std::optional<uint64_t> RetireArrivals;
+
+			// When a dismissed host is killed rather than waited for.
+			double StopDeadline = 0.0;
 			std::optional<TickExchangeCommand> ExchangePending;
 			std::optional<TickExchangeResult> ExchangeReceived;
 			uint32_t PhysicalCore = UINT32_MAX;
@@ -449,6 +499,8 @@ namespace engine::world {
 		};
 
 		bool Launch(Entry &entry);
+		static bool Ended(Entry &entry, double now);
+		static HostStatus StatusFrom(const Entry &entry);
 		Entry *Find(core::Name host);
 		void RetireLink(core::Name host);
 		const Entry *Find(core::Name host) const;
@@ -456,6 +508,9 @@ namespace engine::world {
 		SupervisorSettings Settings_;
 		Launcher Launch_;
 		std::vector<Entry> Entries;
+
+		// How many hosts were ever given a process index.
+		uint32_t ProcessIndices = 0;
 
 		// What hosts have handed over, awaiting the driver's barrier.
 		std::vector<HostTraffic> Inbound;

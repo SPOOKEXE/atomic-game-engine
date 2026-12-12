@@ -1,17 +1,27 @@
 #include <engine/core/Name.hpp>
+#include <engine/core/Paths.hpp>
+#include <engine/parallel/Channel.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/HostLink.hpp>
 #include <engine/world/Supervisor.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.world.supervisor")
 
 using engine::core::Name;
+using engine::world::HostFrame;
+using engine::world::HostLink;
 using engine::world::HostPlan;
+using engine::world::HostSignal;
 using engine::world::HostState;
 using engine::world::Isolation;
 using engine::world::PlanHosts;
@@ -21,6 +31,9 @@ using engine::world::SupervisorSettings;
 using engine::world::WorldSettings;
 
 namespace supervisor_test {
+	// Only a hang reaches it.
+	constexpr std::chrono::seconds CHILD_DEADLINE{20};
+
 	WorldSettings Shared(const char *name) {
 		WorldSettings settings;
 		settings.Name = Name(name);
@@ -424,4 +437,114 @@ TEST_CASE("a supervisor with no program spawns nothing and reports success", "[w
 	Supervisor supervisor;
 	REQUIRE(supervisor.Start(PlanHosts({Shared("a")}, 8)) == 1);
 	REQUIRE(supervisor.Hosts()[0].State == HostState::Running);
+}
+
+// --- on demand ------------------------------------------------------------
+
+TEST_CASE("a dismissed on-demand host is reaped without being waited for", "[world]") {
+	SupervisorSettings settings;
+	settings.ShutdownSeconds = 2.0;
+	settings.HeartbeatSeconds = 1.0;
+
+	FakeLauncher launcher;
+	Supervisor supervisor(settings);
+	supervisor.SetLauncher(launcher.Bind());
+	REQUIRE(supervisor.Start(PlanHosts({Shared("a")}, 8)) == 1);
+	const Name ordinary = supervisor.Hosts()[0].Name;
+
+	const auto start = [&](const char *name) {
+		HostPlan plan;
+		plan.Name = Name(name);
+		plan.Worlds.push_back(Name("arena"));
+		REQUIRE(supervisor.StartOnDemand(plan));
+		auto [driverEnd, hostEnd] = engine::parallel::MakeLocalChannel();
+		REQUIRE(supervisor.Attach(plan.Name, std::move(driverEnd)));
+		return std::make_unique<HostLink>(std::move(hostEnd), plan.Name);
+	};
+
+	// Refused to launch: nothing is kept of it.
+	launcher.Refuse = true;
+	HostPlan refused;
+	refused.Name = Name("extra.0");
+	CHECK_FALSE(supervisor.StartOnDemand(refused));
+	CHECK(supervisor.Count() == 1);
+	launcher.Refuse = false;
+
+	const auto polite = start("extra.1");
+	const auto stuck = start("extra.2");
+	CHECK(supervisor.StatusOf(Name("extra.1")).OnDemand);
+	CHECK_FALSE(supervisor.StatusOf(ordinary).OnDemand);
+
+	// Every index is given once, whatever has come and gone.
+	CHECK(
+		supervisor.StatusOf(Name("extra.2")).ProcessIndex > supervisor.StatusOf(Name("extra.1")).ProcessIndex
+	);
+
+	// A request holds the crash policy off until somebody answers it.
+	supervisor.Heartbeat(Name("extra.1"), 0.0);
+	REQUIRE(polite->Retire());
+	supervisor.Pump(0.0);
+	CHECK(supervisor.StatusOf(Name("extra.1")).RetireRequested);
+	CHECK(supervisor.Poll(50.0) == 0);
+	CHECK(launcher.CountOf(Name("extra.1")) == 1);
+
+	// Only an on-demand host may go.
+	CHECK_FALSE(supervisor.Dismiss(ordinary, 50.0));
+	REQUIRE(supervisor.Dismiss(Name("extra.1"), 50.0));
+	REQUIRE(supervisor.Dismiss(Name("extra.2"), 50.0));
+	CHECK(supervisor.StatusOf(Name("extra.1")).State == HostState::Retiring);
+
+	std::vector<HostFrame> told;
+	REQUIRE(polite->Receive(told) == 1);
+	CHECK(told[0].Signal == HostSignal::Stop);
+
+	// One ends when asked and is gone at the next poll. The other never does,
+	// is not listened to, and goes at the deadline.
+	polite->Close();
+	REQUIRE(stuck->Heartbeat(9));
+	supervisor.Pump(50.5);
+	CHECK(supervisor.Poll(50.5) == 0);
+	CHECK(supervisor.StatusOf(Name("extra.1")).State == HostState::Idle);
+	CHECK(supervisor.StatusOf(Name("extra.2")).State == HostState::Retiring);
+	CHECK(supervisor.StatusOf(Name("extra.2")).Tick == 0);
+	CHECK(supervisor.Poll(52.0) == 0);
+	REQUIRE(supervisor.Count() == 1);
+	CHECK(supervisor.Hosts()[0].Name == ordinary);
+
+	// Stopping everything covers one still on its way out.
+	const auto leaving = start("extra.3");
+	REQUIRE(supervisor.Dismiss(Name("extra.3"), 60.0));
+	supervisor.StopAll();
+	CHECK_FALSE(leaving->Connected());
+	CHECK(supervisor.StatusOf(Name("extra.3")).State == HostState::Idle);
+}
+
+TEST_CASE("dismissed host process child", "[.dismissed-host-child]") {
+	// Never ends by itself within the parent's deadline.
+	std::this_thread::sleep_for(CHILD_DEADLINE * 2);
+}
+
+TEST_CASE("a dismissed host process past its deadline is killed and reaped", "[world][process]") {
+	SupervisorSettings settings;
+	settings.ShutdownSeconds = 2.0;
+	Supervisor supervisor(settings);
+	supervisor.SetLauncher([](const HostPlan &, engine::parallel::Process &child) {
+		return child.Start(
+			engine::core::Paths::Base() / engine::core::Paths::Program("test_world"),
+			{"dismissed host process child"}
+		);
+	});
+
+	HostPlan plan;
+	plan.Name = Name("extra.process");
+	REQUIRE(supervisor.StartOnDemand(plan));
+	CHECK(supervisor.StatusOf(plan.Name).ProcessId != 0);
+	REQUIRE(supervisor.Dismiss(plan.Name, 1.0));
+
+	const auto deadline = std::chrono::steady_clock::now() + CHILD_DEADLINE;
+	while (supervisor.Count() != 0 && std::chrono::steady_clock::now() < deadline) {
+		CHECK(supervisor.Poll(3.0) == 0);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(supervisor.Count() == 0);
 }

@@ -832,6 +832,17 @@ namespace engine::world {
 		// Both universes must be idle and owned by the calling driver thread.
 		void ReplaceWith(Universe &candidate);
 
+		// Installs what is told about a teleport no world answers to.
+		//
+		// Called at the barrier before any of its traffic is applied, once for
+		// each distinct destination name, in name order. The registry may grow
+		// here: a world created under that name receives the teleport at this same
+		// barrier, and otherwise the sender is told `NoSuchWorld`. Never called in
+		// a federated universe, which applies no traffic of its own.
+		//
+		// @param handler What to call, or an empty function to stop.
+		void SetAbsentDestinationHandler(std::function<void(core::Name)> handler);
+
 		// The bus traffic applied at the most recent barrier.
 		//
 		// This is what a recording records. Stamped with `From` and ordered
@@ -924,6 +935,8 @@ namespace engine::world {
 		PresentationStatus AcceptPresentationRoutesFromDriver(const PresentationDirectory &directory);
 		// Withdraws a retired remote host and its queued presentation traffic.
 		void RetirePresentationHost(core::Name host);
+		// Withdraws a remote host whose name is never used again.
+		void ForgetPresentationHost(core::Name host);
 		// Applies a newer complete presentation directory from a remote host.
 		PresentationStatus
 		ApplyPresentationDirectory(core::Name host, const PresentationDirectory &directory);
@@ -1053,6 +1066,9 @@ namespace engine::world {
 		void Apply(const Control &control);
 		void ApplyState(WorldId id, WorldState state);
 		void DrainControls();
+
+		// Offers absent teleport destinations, then routes one barrier's traffic.
+		void RouteBarrier();
 		void RefreshLanes(unsigned laneCount);
 
 		// Whether spreading `total` milliseconds of world work over `lanes`
@@ -1135,6 +1151,10 @@ namespace engine::world {
 		// DataStore's table is nobody else's business, and neither is the order
 		// the driver puts a tick's envelopes in.
 		std::unique_ptr<class BusRouter> Router;
+
+		// Told about teleports to worlds nobody holds. Belongs to whoever drives
+		// this universe, so replacing the state leaves it in place.
+		std::function<void(core::Name)> AbsentDestination;
 
 		std::thread::id Driver;
 		size_t EntryDepth = 0;

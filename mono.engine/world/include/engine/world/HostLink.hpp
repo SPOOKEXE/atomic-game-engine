@@ -17,6 +17,7 @@
 //                ◀──────── Ready ───────────    worlds built, first tick due
 //                ◀──────── Heartbeat ───────    still alive, tick N
 //                ◀──────── Traffic ─────────    what its worlds posted
+//                ◀──────── Retire ──────────    worlds finished, do not restart me
 //
 // **Names, never ids.** A `WorldId` is an index into one process's registry and
 // means something else in the other. Everything addressed here is a
@@ -122,6 +123,14 @@ namespace engine::world {
 		TickExchangeCommand,
 		TickExchangeResult,
 		PresentationBindings,
+
+		// Host to driver: my worlds are finished, let me end for good.
+		//
+		// A request, honoured only for a host the driver started on demand, and
+		// answered with `Stop`. The host keeps running until that arrives. A
+		// teleport that crosses the request wins: the driver drops the request
+		// without a word, and the host asks again once it is empty again.
+		Retire,
 	};
 
 	// Returns a stable, human-readable name for a signal.
@@ -172,7 +181,8 @@ namespace engine::world {
 		// The world a `Faulted` frame is about. Unset otherwise.
 		core::Name World;
 
-		// The sender's tick count, for `Heartbeat` and `Ready`.
+		// The sender's tick count, for `Heartbeat` and `Ready`. For `Retire`, how
+		// many teleport arrivals the sender had read off this link when it asked.
 		//
 		// A number that stops moving is a host that is stuck rather than dead,
 		// which a heartbeat alone cannot distinguish - the heartbeat says the
@@ -268,6 +278,15 @@ namespace engine::world {
 		// @return `false` when it could not be sent.
 		bool Heartbeat(uint64_t tick, float milliseconds = 0.0f);
 
+		// Asks the driver to let this on-demand host end. See `HostSignal::Retire`
+		// for what may happen instead of a `Stop`.
+		//
+		// Ask after a tick that left every world empty and no read delivery still
+		// waiting for its world, because the request vouches for everything read.
+		//
+		// @return `false` when it could not be sent.
+		bool Retire();
+
 		// Sends whatever a set of worlds posted.
 		//
 		// An empty list sends nothing at all rather than an empty frame: a
@@ -320,6 +339,14 @@ namespace engine::world {
 			return Dropped_;
 		}
 
+		// How many teleport arrivals this end has sent. Compared with the count a
+		// `Retire` carries, it tells whether one was still on its way.
+		//
+		// @return The arrival count.
+		uint64_t ArrivalsSent() const {
+			return ArrivalsSent_;
+		}
+
 		// How many frames arrived unreadable.
 		//
 		// @return The malformed frame count.
@@ -337,6 +364,8 @@ namespace engine::world {
 
 		uint64_t Dropped_ = 0;
 		uint64_t Malformed_ = 0;
+		uint64_t ArrivalsSent_ = 0;
+		uint64_t ArrivalsRead_ = 0;
 		uint64_t PublishedDirectorySession = 0;
 		uint64_t PublishedDirectoryRevision = 0;
 		uint64_t PublishedRoutesSession = 0;

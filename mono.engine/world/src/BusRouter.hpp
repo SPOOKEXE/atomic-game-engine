@@ -137,6 +137,12 @@ namespace engine::world {
 		// @return The number accepted. Anything less means some were refused.
 		size_t Ingest(core::Name host, std::span<const Envelope> traffic, const WorldDirectory &directory);
 
+		// Where the next barrier's teleports go that no world answers to.
+		//
+		// @param directory The worlds the barrier will cover.
+		// @return Each name once, in name order.
+		std::vector<core::Name> AbsentDestinations(const WorldDirectory &directory) const;
+
 		// The traffic applied at the most recent barrier.
 		//
 		// @return A view valid until the next barrier.

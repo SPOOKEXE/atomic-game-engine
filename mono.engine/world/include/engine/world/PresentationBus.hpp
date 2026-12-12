@@ -176,6 +176,9 @@ namespace engine::world {
 		PresentationStatus ApplyDirectory(core::Name host, const PresentationDirectory &directory);
 		// Removes a remote host's routes and queued traffic.
 		void RetireHost(core::Name host);
+		// Retires a host whose name never comes back, so it keeps no version row.
+		// The rows are bounded, and a stream of one-off hosts would fill them.
+		void ForgetHost(core::Name host);
 		// Returns routes the named local consumer may use for remote sends.
 		PresentationDirectory RoutesFor(core::Name consumer) const;
 		// Applies authenticated routes supplied by the presentation driver.

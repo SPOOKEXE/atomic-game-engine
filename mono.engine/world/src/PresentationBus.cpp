@@ -226,6 +226,11 @@ namespace engine::world {
 		});
 	}
 
+	void PresentationBus::ForgetHost(core::Name host) {
+		RetireHost(host);
+		std::erase_if(DirectoryVersions, [host](const auto &version) { return version.Host == host; });
+	}
+
 	PresentationBus::PresentationBus(uint64_t session, const PresentationLimits &limits)
 		: Session(session), Limits(limits) {}
 
