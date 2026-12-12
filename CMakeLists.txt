@@ -40,8 +40,10 @@ set_property(DIRECTORY APPEND
 # docs/engine/ECS_COMPONENTS.md reads differently under clang), and `just check`
 # compares builds against files the GCC `ci` preset wrote. The libFuzzer builds
 # are the exception, since libFuzzer is clang-only; they arrive with a
-# MONO_FUZZ_* option set on the command line.
+# MONO_FUZZ_* option set on the command line. A cross build ships nothing and
+# takes the compiler its toolchain file names.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   NOT CMAKE_CROSSCOMPILING AND
    NOT (MONO_FUZZ_GUI OR MONO_FUZZ_BAKE OR MONO_FUZZ_SHADER OR MONO_FUZZ_PRESENTATION OR
         MONO_FUZZ_PORTAL_EXCHANGE OR MONO_FUZZ_WEATHER OR MONO_FUZZ_PROCEDURAL OR
         MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE))

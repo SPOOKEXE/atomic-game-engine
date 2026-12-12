@@ -399,6 +399,43 @@ render-check filter="[render][gpu]" backend="vulkan": (build "test_render")
     export MONO_RENDER_REVISION="$(git describe --always --dirty)"
     ./{{build}}/tests/test_render "{{filter}}"
 
+# The weather suite on aarch64, under qemu from an x86_64 machine, so the NEON
+# evaluation branch meets the same scalar parity cases the SSE2 one does. That
+# branch exists only in optimised builds, hence -O2. The compiler is zig from
+# its Python wheel, which needs no root and carries the aarch64 libc.
+[group('test')]
+[doc("Run the weather suite's NEON branch under qemu-aarch64.")]
+weather-neon *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    qemu=$(command -v qemu-aarch64 || command -v qemu-aarch64-static || true)
+    if [ -z "$qemu" ]; then
+        echo "weather-neon skipped: qemu-aarch64 is not installed (Arch: qemu-user, Debian and Ubuntu: qemu-user-static)."
+        exit 0
+    fi
+    if ! command -v uv > /dev/null; then
+        echo "weather-neon skipped: uv is not installed. It fetches the cross compiler."
+        exit 0
+    fi
+    zig_version=0.17.1
+    zig_root="$PWD/.cache/vendor/zig/$zig_version"
+    zig="$zig_root/ziglang/zig"
+    [ -x "$zig" ] || uv pip install --quiet --target "$zig_root" "ziglang==$zig_version"
+    neon_build=".cache/build/weather-neon"
+    cmake --preset server -B "$neon_build" --toolchain mono.build/Toolchain-zig-aarch64.cmake -DMONO_ZIG="$zig" \
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMONO_OPTIMISE=ON -DMONO_OPTIMISE_LEVEL=2 -DMONO_DEBUG_INFO=line-tables \
+        -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_CCACHE=OFF
+    cmake --build "$neon_build" --target test_weather -j 6
+    "$qemu" "$neon_build/tests/test_weather" {{args}}
+
+# Weather on Apple hardware: generated MSL through the Metal compiler, the
+# weather suite on native NEON, and the GPU weather cases on the Metal device.
+# The same script runs in .github/workflows/weather-metal.yml.
+[group('test')]
+[doc("Run weather on a Mac's Metal device and arm64 CPU.")]
+weather-metal:
+    scripts/weather-metal-test.sh
+
 # Static checks and gates.
 
 # Every check except the [slow] cases, in the order to run them, against one preset.

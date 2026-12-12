@@ -170,6 +170,8 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `test-all [args...]` | Run every test suite. |
 | `test-list` | Show selected test suites without running them. |
 | `render-check [filter] [backend]` | Run GPU render tests. Defaults: `[render][gpu]`, `vulkan`. |
+| `weather-neon [args...]` | Cross-compile the weather suite for aarch64 and run its NEON branch under qemu. Needs `uv` and `qemu-aarch64`; says so and stops when one is missing. |
+| `weather-metal` | On a Mac with Xcode: compile the generated MSL with Apple's compiler, run the weather suite, and run the GPU weather cases on the Metal device. Logs and captures go to `.cache/build/release-tests/weather-metal/`. |
 | `check-pr` | Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it. |
 | `check` | Run `check-pr`, then `test-slow`. Use before a release. |
 | `regression-check [baseline]` | Run `check`, then `demo-impact` against the baseline. Default: `origin/v0.26.1`. |

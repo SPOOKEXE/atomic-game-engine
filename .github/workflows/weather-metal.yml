@@ -1,0 +1,113 @@
+# Runs weather on Apple hardware: the NEON evaluation branch on arm64, every
+# generated MSL file through Apple's Metal compiler, and the GPU weather cases
+# on the runner's Metal device through MoltenVK.
+#
+# The checks are scripts/weather-metal-test.sh, which `just weather-metal` runs
+# on any Mac. This file only prepares the runner. The script fails when the
+# runner offers no Metal device rather than passing with nothing run.
+#
+# A cold build is long, so this starts only for a pull request that changes
+# weather or what carries it to Metal, for a push that changes this job itself,
+# and by hand. `workflow_dispatch` works once this file is on the default branch.
+
+name: weather metal
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/weather-metal.yml'
+      - 'scripts/weather-metal-test.sh'
+  pull_request:
+    paths:
+      - '.github/workflows/weather-metal.yml'
+      - 'scripts/weather-metal-test.sh'
+      - 'scripts/fetch-moltenvk.sh'
+      - 'mono.engine/weather/**'
+      - 'mono.engine/msl/**'
+      - 'mono.engine/render/src/weather/**'
+      - 'mono.engine/render/tests/weather/**'
+      - 'mono.engine/resources/shaders/weather*'
+      - 'mono.engine/resources/shaders/environment-clouds*'
+      - 'mono.engine/resources/shaders/gpu-particle-field*'
+      - 'mono.engine/resources/shaders/wetness*'
+      - 'mono.engine/resources/shaders/rain*'
+
+concurrency:
+  group: weather-metal-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  metal:
+    name: macos-arm64 weather
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      # The same cache build.yml keeps, under the same key.
+      - name: Restore shaderc dependencies
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            mono.vendor/shaderc/third_party/abseil_cpp
+            mono.vendor/shaderc/third_party/effcee
+            mono.vendor/shaderc/third_party/googletest
+            mono.vendor/shaderc/third_party/glslang
+            mono.vendor/shaderc/third_party/re2
+            mono.vendor/shaderc/third_party/spirv-headers
+            mono.vendor/shaderc/third_party/spirv-tools
+          key: shaderc-deps-${{ runner.os }}-${{ hashFiles('mono.vendor/shaderc/DEPS', 'mono.vendor/shaderc/utils/git-sync-deps') }}
+
+      - name: Fetch shaderc dependencies
+        run: python3 mono.vendor/shaderc/utils/git-sync-deps
+
+      - name: Install dependencies
+        run: |
+          # The release build's value, so this tests the binary shape that ships.
+          echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
+          brew install ninja ccache
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-weather-metal-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-weather-metal-
+
+      - name: Configure the compiler cache
+        run: |
+          ccache --set-config max_size=1G
+          ccache --set-config compiler_check=content
+          ccache --zero-stats
+
+      - name: Run weather on Metal
+        run: scripts/weather-metal-test.sh
+
+      - name: Save the compiler cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-weather-metal-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload logs and captures
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: weather-metal
+          path: |
+            .cache/build/release-tests/weather-metal/
+            !.cache/build/release-tests/weather-metal/air/
+          include-hidden-files: true
+          if-no-files-found: warn
