@@ -126,6 +126,9 @@ namespace {
 		"gui.NodeCanvasWaypoint",
 		"gui.NodeCanvasWidget",
 		"gui.Highlight",
+		"gui.LabelShaping",
+		"gui.PointerInteraction",
+		"gui.LoadedImages",
 		"gui.VideoSource",
 		"gui.VideoPlaying",
 		"gui.VideoPlayback",
@@ -209,6 +212,14 @@ namespace {
 		{"UIModalScope", "Enabled"},
 		{"UIAnimation", "StartTime"},
 		{"UIAnimation", "Playing"},
+		{"GuiObject", "GuiState", false},
+		{"ImageLabel", "IsLoaded", false},
+		{"ImageButton", "IsLoaded", false},
+		{"TextLabel", "TextDirection"},
+		{"TextLabel", "OpenTypeFeatures"},
+		{"TextLabel", "OpenTypeFeaturesError", false},
+		{"TextBox", "TextDirection"},
+		{"UIStroke", "ZIndex"},
 	};
 }
 
@@ -565,6 +576,33 @@ TEST_CASE(
 		CHECK(read.PressedImage == written.PressedImage);
 		CHECK(read.Resample == written.Resample);
 	}
+}
+
+TEST_CASE("text shaping choices round-trip and report a refused feature list", "[gui][registration]") {
+	RegisterGuiClasses();
+	const LabelShaping written{TextDirection::RightToLeft, "zero, -kern"};
+	const TypeDescriptor &descriptor = Components::Describe(Components::Of<LabelShaping>());
+	ByteWriter writer;
+	descriptor.Write(writer, &written, 1);
+	LabelShaping read;
+	ByteReader reader(writer.Bytes());
+	descriptor.Read(reader, &read, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(read.Direction == TextDirection::RightToLeft);
+	CHECK(read.OpenTypeFeatures == "zero, -kern");
+
+	Store store("gui_registration.label_shaping");
+	const Entity label = store.CreateInstance(GuiClass("TextLabel"), "Label");
+	const auto errorFor = [&](std::string_view features) {
+		const std::string authored(features);
+		REQUIRE(store.SetProperty(label, Name("OpenTypeFeatures"), &authored, sizeof(authored)));
+		std::string error = "unread";
+		REQUIRE(store.GetProperty(label, Name("OpenTypeFeaturesError"), &error, sizeof(error)));
+		return error;
+	};
+	CHECK(errorFor("zero, ss03").empty());
+	CHECK(errorFor("nonsense") == "Failed to parse features.");
+	CHECK(errorFor("zero[1:3]") == "Partial feature enabling not supported.");
 }
 
 TEST_CASE("localized label arguments round-trip and save only what resolution uses", "[gui][registration]") {

@@ -4215,6 +4215,14 @@ namespace studio {
 		engine::render::InterfacePass &GameInterface;
 		engine::core::Name GameInterfaceImageOwner;
 		engine::core::Name GameInterfaceImageFallbackOwner;
+		// The content namespace that holds a game interface's image: the shown
+		// world for an editable image or an instance reference, then the world its
+		// scene comes from, and the shared one for everything else.
+		engine::core::Name GameImageOwner(
+			const engine::core::Name &image, const engine::core::Name &shown, const engine::core::Name &visual
+		) const;
+		// Answers `ImageLabel.IsLoaded` for a world one of the panels is drawing.
+		void RefreshGameImages(engine::world::WorldId world, engine::ecs::Store &store);
 		engine::ui::Interface Interface;
 		engine::render::ViewportFrames &ViewportImages;
 		engine::core::FrameClock Clock;

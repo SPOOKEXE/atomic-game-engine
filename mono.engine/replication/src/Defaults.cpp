@@ -254,16 +254,16 @@ namespace engine::replication {
 		// The node canvas style rows and widgets are authored text in the same
 		// way; a link's value text changes once per run that changes it.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
-			   component == "gui.Entry" || component == "gui.Binding" || component == "gui.NodeCanvasNode" ||
-			   component == "gui.NodeCanvasNodeStatus" || component == "gui.NodeCanvasGroup" ||
-			   component == "gui.NodeCanvasNodeStyle" || component == "gui.NodeCanvasPortStyle" ||
-			   component == "gui.NodeCanvasLinkStyle" || component == "gui.NodeCanvasWidget" ||
-			   component == "gui.VirtualCollection" || component == "script.Program" ||
-			   component == "scene.EditableMesh" || component == "scene.EditableImage" ||
-			   component == "scene.TextContent" || component == "scene.ShaderSource" ||
-			   component == "scene.ImageGraph" || component == "scene.GpuParticleField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "gui.LabelShaping" || component == "gui.Entry" || component == "gui.Binding" ||
+			   component == "gui.NodeCanvasNode" || component == "gui.NodeCanvasNodeStatus" ||
+			   component == "gui.NodeCanvasGroup" || component == "gui.NodeCanvasNodeStyle" ||
+			   component == "gui.NodeCanvasPortStyle" || component == "gui.NodeCanvasLinkStyle" ||
+			   component == "gui.NodeCanvasWidget" || component == "gui.VirtualCollection" ||
+			   component == "script.Program" || component == "scene.EditableMesh" ||
+			   component == "scene.EditableImage" || component == "scene.TextContent" ||
+			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
+			   component == "scene.GpuParticleField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {

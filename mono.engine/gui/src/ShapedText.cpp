@@ -252,6 +252,7 @@ namespace engine::gui {
 			size_t endIndex,
 			uint32_t sourceEnd,
 			bool rightToLeft,
+			std::span<const TextFeature> requested,
 			ShapedText &out
 		) {
 			hb_font_t *font = face.Font;
@@ -277,10 +278,19 @@ namespace engine::gui {
 			// Source spans, carets and selection are addressed in UTF-8 boundaries.
 			// A discretionary ligature collapses two independently stylable source
 			// characters into one cluster, so keep those characters separate until
-			// the API can represent an intra-ligature paint split.
-			hb_feature_t features[1]{};
-			hb_feature_from_string("liga=0", -1, &features[0]);
-			hb_shape(font, buffer, features, 1);
+			// the API can represent an intra-ligature paint split. An author who
+			// asks for `liga` by name gets it, because later settings win.
+			std::array<hb_feature_t, MAXIMUM_TEXT_FEATURES + 1> features{};
+			unsigned int featureCount = 0;
+			const auto select = [&](uint32_t tag, uint32_t value) {
+				features[featureCount++] =
+					hb_feature_t{tag, value, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END};
+			};
+			select(HB_TAG('l', 'i', 'g', 'a'), 0);
+			for (const TextFeature &feature :
+				 requested.first(std::min(requested.size(), MAXIMUM_TEXT_FEATURES)))
+				select(feature.Tag, feature.Value);
+			hb_shape(font, buffer, features.data(), featureCount);
 
 			unsigned int count = 0;
 			const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
@@ -320,6 +330,39 @@ namespace engine::gui {
 			);
 			hb_buffer_destroy(buffer);
 			return true;
+		}
+	}
+
+	TextFeatures ParseTextFeatures(std::string_view list) {
+		TextFeatures out;
+		const auto refuse = [&out](TextFeatureStatus status) {
+			out.Count = 0;
+			out.Status = status;
+			return out;
+		};
+		const auto trim = [](std::string_view text) {
+			constexpr std::string_view BLANK = " \t\r\n";
+			const size_t first = text.find_first_not_of(BLANK);
+			if (first == std::string_view::npos) return std::string_view{};
+			return text.substr(first, text.find_last_not_of(BLANK) - first + 1);
+		};
+		if (trim(list).empty()) return out;
+
+		while (true) {
+			const size_t comma = list.find(',');
+			const std::string_view entry = trim(list.substr(0, comma));
+			if (entry.empty()) return refuse(TextFeatureStatus::Malformed);
+			if (entry.find('[') != std::string_view::npos) return refuse(TextFeatureStatus::Partial);
+			// HarfBuzz pads a short tag with spaces; no registered tag is short.
+			hb_feature_t feature{};
+			if (out.Count == MAXIMUM_TEXT_FEATURES ||
+				!hb_feature_from_string(entry.data(), static_cast<int>(entry.size()), &feature) ||
+				(feature.tag & 0xFFu) == ' ') {
+				return refuse(TextFeatureStatus::Malformed);
+			}
+			out.Values[out.Count++] = TextFeature{feature.tag, feature.value};
+			if (comma == std::string_view::npos) return out;
+			list.remove_prefix(comma + 1);
 		}
 	}
 
@@ -507,6 +550,7 @@ namespace engine::gui {
 							slice.End,
 							sourceEnd,
 							rightToLeft,
+							request.Features,
 							out
 						)) {
 						withinGlyphLimit = false;
@@ -551,7 +595,8 @@ namespace engine::gui {
 					request.Text.substr(paragraph, end - paragraph),
 					request.Role,
 					request.Direction,
-					request.PixelSize
+					request.PixelSize,
+					request.Features
 				}
 			);
 			if (part.Status != TextShapeStatus::Ok) return part;
@@ -646,8 +691,9 @@ namespace engine::gui {
 			for (ContextShape &context : contexts)
 				if (context.Role == role && context.PixelSize == pixelSize) return &context;
 			if (contexts.size() == 64) return nullptr;
-			ShapedText contextual =
-				ShapeText(package, TextShapeRequest{request.Text, role, request.Direction, pixelSize});
+			ShapedText contextual = ShapeText(
+				package, TextShapeRequest{request.Text, role, request.Direction, pixelSize, request.Features}
+			);
 			if (contextual.Status != TextShapeStatus::Ok) return nullptr;
 			contexts.push_back(indexed(role, pixelSize, std::move(contextual)));
 			return &contexts.back();
@@ -881,6 +927,31 @@ namespace engine::gui {
 					descent
 				}
 			);
+			// Where the caret stands between two characters drawn as one joined
+			// glyph: its share of the way across, in reading order.
+			const auto insideCluster = [&](uint32_t boundary, bool rtl) {
+				uint32_t first = begin;
+				uint32_t next = end;
+				for (const uint32_t sourceIndex : lineGlyphs) {
+					const uint32_t source = shaped.Glyphs[sourceIndex].SourceByte;
+					if (source < boundary) first = std::max(first, source);
+					if (source > boundary) next = std::min(next, source);
+				}
+				float low = std::numeric_limits<float>::max();
+				float high = std::numeric_limits<float>::lowest();
+				for (const uint32_t sourceIndex : lineGlyphs) {
+					const ShapedGlyph &glyph = shaped.Glyphs[sourceIndex];
+					if (glyph.SourceByte != first) continue;
+					low = std::min(low, glyph.X);
+					high = std::max(high, glyph.X + glyph.AdvanceX);
+				}
+				const size_t from = boundaryIndex(first);
+				const size_t to = boundaryIndex(next);
+				if (low > high || to <= from) return left <= right ? left : 0.0f;
+				const float share =
+					static_cast<float>(boundaryIndex(boundary) - from) / static_cast<float>(to - from);
+				return rtl ? high - (high - low) * share : low + (high - low) * share;
+			};
 			for (size_t boundaryIndexValue = boundaryIndex(begin); boundaryIndexValue <= boundaryIndex(end);
 				 ++boundaryIndexValue) {
 				const uint32_t boundary = out.GraphemeBoundaries[boundaryIndexValue];
@@ -902,6 +973,9 @@ namespace engine::gui {
 					found = true;
 				}
 				if (!found && boundary == end && run != nullptr && run->RightToLeft) stop = 0.0f;
+				if (!found && boundary != end) {
+					stop = insideCluster(boundary, run != nullptr && run->RightToLeft) - origin;
+				}
 				out.CaretStops.push_back(ShapedCaretStop{line, boundary, stop});
 			}
 			out.Advance = std::max(out.Advance, advance);
@@ -921,7 +995,10 @@ namespace engine::gui {
 				if (truncate == TextTruncate::AtEnd && available > 0.0f &&
 					lineWidth(paragraph, end) > available) {
 					dots = ShapeText(
-						package, TextShapeRequest{"...", request.Role, request.Direction, request.PixelSize}
+						package,
+						TextShapeRequest{
+							"...", request.Role, request.Direction, request.PixelSize, request.Features
+						}
 					);
 					fit = paragraph;
 					for (uint32_t boundary : out.GraphemeBoundaries) {

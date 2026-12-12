@@ -1,4 +1,5 @@
 #include <engine/core/Name.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -21,7 +22,11 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1956,6 +1961,96 @@ TEST_CASE("gradients resolve to their ramp line, and a stroke takes only its own
 		const DrawGradient &ramp = world.List.Commands().Gradients[std::size_t(outline->Gradient)];
 		CHECK(ramp.Color.Evaluate(0.5f).B == Approx(1.0f));
 	}
+}
+
+TEST_CASE("sibling strokes paint back to front by ZIndex", "[gui][compile]") {
+	World world("gui_compile.strokeorder");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	Label text;
+	text.Text = "outlined";
+	world.Data.Set(label, text);
+
+	const auto add = [&](float thickness, int32_t order, StrokeMode apply) {
+		const Entity instance = world.Make("UIStroke", label);
+		Stroke stroke;
+		stroke.Color = Color3{thickness / 10.0f, 0.0f, 0.0f};
+		stroke.Thickness = thickness;
+		stroke.ZIndex = order;
+		stroke.Apply = apply;
+		world.Data.Set(instance, stroke);
+		return instance;
+	};
+	// Made front first, so tree order alone would paint them the other way round.
+	const Entity front = add(2.0f, 5, StrokeMode::Border);
+	add(4.0f, -1, StrokeMode::Border);
+	add(3.0f, 0, StrokeMode::Border);
+	add(6.0f, 0, StrokeMode::Contextual);
+	add(1.0f, 1, StrokeMode::Contextual);
+
+	const auto rings = [&]() {
+		REQUIRE(world.Rebuild());
+		std::vector<float> found;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Outline && command.Thickness >= 2.0f)
+				found.push_back(command.Thickness);
+		}
+		return found;
+	};
+	CHECK(rings() == std::vector<float>{4.0f, 3.0f, 2.0f});
+
+	// Glyphs carry one outline, so the front contextual stroke is the one drawn.
+	const auto &commands = world.List.Commands().Commands;
+	const auto run = std::find_if(commands.begin(), commands.end(), [&](const DrawCommand &command) {
+		return command.Source == label && command.Kind == DrawKind::Text;
+	});
+	REQUIRE(run != commands.end());
+	CHECK(run->StrokeTint.R == Approx(0.1f));
+
+	world.Data.GetMutable<Stroke>(front)->ZIndex = -2;
+	CHECK(rings() == std::vector<float>{2.0f, 4.0f, 3.0f});
+}
+
+TEST_CASE("a label's reading direction orders its glyphs", "[gui][compile]") {
+	const std::filesystem::path staged = engine::core::Paths::Base() / "fonts" / "NotoSans.ttf";
+	std::ifstream file(staged, std::ios::binary);
+	const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+	FontPackage fonts;
+	REQUIRE(fonts.Add(
+		Name("fonts/NotoSans.ttf"), FontFace::Regular, std::as_bytes(std::span(bytes.data(), bytes.size()))
+	));
+
+	World world("gui_compile.direction");
+	world.Request.Fonts = &fonts;
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	Element box;
+	box.Size = UDim2{0.0f, 400.0f, 0.0f, 40.0f};
+	world.Data.Set(label, box);
+	Label text;
+	text.Text = "abc!";
+	world.Data.Set(label, text);
+
+	// A closing mark has no direction of its own, so it follows the paragraph.
+	const auto markLeads = [&](TextDirection direction) {
+		world.Data.Set(label, LabelShaping{direction, {}});
+		REQUIRE(world.Rebuild());
+		const ShapedText *run = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) run = &command.Shaping;
+		}
+		REQUIRE(run != nullptr);
+		float letter = 0.0f;
+		float mark = 0.0f;
+		for (const ShapedGlyph &glyph : run->Glyphs) {
+			if (glyph.SourceByte == 0) letter = glyph.X;
+			if (glyph.SourceByte == 3) mark = glyph.X;
+		}
+		return mark < letter;
+	};
+	CHECK_FALSE(markLeads(TextDirection::Automatic));
+	CHECK(markLeads(TextDirection::RightToLeft));
+	CHECK_FALSE(markLeads(TextDirection::LeftToRight));
 }
 
 TEST_CASE("rich text reaches the list as spans, and the visible limit cuts both", "[gui][compile]") {

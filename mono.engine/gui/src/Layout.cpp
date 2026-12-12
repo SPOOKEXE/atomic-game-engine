@@ -1,3 +1,4 @@
+#include "LabelShaping.hpp"
 #include "LayoutScratch.hpp"
 #include "NodeCanvasChrome.hpp"
 #include "TextShapeCache.hpp"
@@ -709,10 +710,17 @@ namespace engine::gui {
 			return std::string(FirstCharacters(text, label.MaxVisible));
 		}
 
-		float ShapedAdvance(const FontPackage *fonts, const Label &label, std::string_view text, float size) {
+		float ShapedAdvance(
+			const FontPackage *fonts,
+			const Label &label,
+			const detail::ResolvedShaping &shaping,
+			std::string_view text,
+			float size
+		) {
 			if (fonts != nullptr) {
 				return detail::ShapedAdvanceCached(
-					*fonts, TextShapeRequest{text, label.Font, TextDirection::Automatic, size}
+					*fonts,
+					TextShapeRequest{text, label.Font, shaping.Direction, size, shaping.Features.View()}
 				);
 			}
 			return static_cast<float>(Characters(text)) * AVERAGE_ADVANCE * size;
@@ -733,6 +741,7 @@ namespace engine::gui {
 		// @param factor `UIScale`'s multiplier, or one where there is none.
 		int32_t FittedTextSize(
 			const Label &label,
+			const detail::ResolvedShaping &shaping,
 			std::string_view text,
 			const Vector2 &box,
 			const TextSizeLimits *limits,
@@ -750,7 +759,8 @@ namespace engine::gui {
 
 			if (label.Scaled) {
 				const std::string visible = DrawnText(label, text);
-				const float advanceAtSize = ShapedAdvance(fonts, label, visible, std::max(size, 1.0f));
+				const float advanceAtSize =
+					ShapedAdvance(fonts, label, shaping, visible, std::max(size, 1.0f));
 				const float byWidth = box.X * size / std::max(advanceAtSize, 1.0f);
 				const float byHeight = box.Y / LINE_SPACING;
 
@@ -1036,8 +1046,13 @@ namespace engine::gui {
 				const std::string resolved = ResolveText(store, instance, *label, text);
 				const std::string visible = DrawnText(*label, resolved);
 				const float scale = text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f;
-				const float advance =
-					ShapedAdvance(text.Fonts, *label, visible, static_cast<float>(label->Size) * scale);
+				const float advance = ShapedAdvance(
+					text.Fonts,
+					*label,
+					detail::ShapingOf(store, instance),
+					visible,
+					static_cast<float>(label->Size) * scale
+				);
 				const float lineHeight = static_cast<float>(TextLines(visible)) * LINE_SPACING *
 										 static_cast<float>(label->Size) * scale;
 
@@ -2075,8 +2090,10 @@ namespace engine::gui {
 
 			if (const Label *label = store.Get<Label>(instance)) {
 				const std::string text = ResolveText(store, instance, *label, *scan.Text);
+				const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance);
 				value.TextSize = FittedTextSize(
 					*label,
+					shaping,
 					text,
 					rect.Size(),
 					modifiers.TextLimits,
@@ -2087,7 +2104,7 @@ namespace engine::gui {
 				const auto drawn = static_cast<float>(value.TextSize);
 				const std::string visible = DrawnText(*label, text);
 				const auto lines = static_cast<float>(TextLines(visible));
-				const float advance = ShapedAdvance(scan.Text->Fonts, *label, visible, drawn);
+				const float advance = ShapedAdvance(scan.Text->Fonts, *label, shaping, visible, drawn);
 				value.TextBounds = Vector2{
 					advance,
 					lines * LINE_SPACING * drawn,

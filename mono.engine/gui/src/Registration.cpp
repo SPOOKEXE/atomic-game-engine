@@ -6,6 +6,7 @@
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Style.hpp>
@@ -116,6 +117,22 @@ namespace engine::gui {
 			auto *presentations = static_cast<LabelPresentation *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				presentations[index].LocalizationKey = reader.ReadName();
+			}
+		}
+
+		void WriteLabelShapings(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *shapings = static_cast<const LabelShaping *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteInt8(static_cast<int8_t>(shapings[index].Direction));
+				writer.WriteString(shapings[index].OpenTypeFeatures);
+			}
+		}
+
+		void ReadLabelShapings(core::ByteReader &reader, void *destination, size_t count) {
+			auto *shapings = static_cast<LabelShaping *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				shapings[index].Direction = static_cast<TextDirection>(reader.ReadInt8());
+				shapings[index].OpenTypeFeatures = std::string(reader.ReadString());
 			}
 		}
 
@@ -1015,6 +1032,7 @@ namespace engine::gui {
 		{"gui.LabelPresentation",
 		 "Optional text presentation metadata: a stable localization key and style class, plus the explicit "
 		 "choice to use the style text colour."},
+		{"gui.LabelShaping", "The paragraph direction and OpenType feature list a text is shaped with."},
 		{"gui.Layer",
 		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
 		 "whether it resets on spawn, and the top-bar inset."},
@@ -1061,6 +1079,7 @@ namespace engine::gui {
 		{"gui.NodeCanvasWidget",
 		 "One editable control on a graph node (slider, number, toggle, dropdown, text or colour) with its "
 		 "key, caption, range and value."},
+		{"gui.LoadedImages", "Which images named by this world's interface this machine can draw."},
 		{"gui.Padding",
 		 "`UIPadding`: space held back inside the parent element on each of its four edges before its "
 		 "children are placed."},
@@ -1078,6 +1097,8 @@ namespace engine::gui {
 		 "Stable path from a StarterGui template, used to reconnect a retained local collector when the "
 		 "server replaces its source rows.",
 		 true},
+		{"gui.PointerInteraction",
+		 "The element the local viewer's pointer is over and the one it holds, read by `GuiState`."},
 		{"gui.PresentationState",
 		 "The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit "
 		 "UI timeline and never saved or replicated.",
@@ -1123,7 +1144,7 @@ namespace engine::gui {
 		 true},
 		{"gui.Stroke",
 		 "`UIStroke`: an outline drawn around the parent outside its own border, with its own colour, "
-		 "thickness, transparency, join and sizing."},
+		 "thickness, transparency, join, sizing and order among its sibling strokes."},
 		{"gui.StyleClass", "Stable style class names attached to one GUI element for bounded rule matching."},
 		{"gui.StyleDirect",
 		 "Authored mask recording which visual properties were explicitly assigned on an element.",
@@ -1414,6 +1435,18 @@ namespace engine::gui {
 		// Appended for the same reason. Authored and trivially copied: the
 		// adornee is an entity, which `ecs::Store::Load` remaps.
 		ecs::Components::Register<Highlight>("gui.Highlight");
+
+		// Appended for the same reason. The feature list is written as text.
+		ecs::Components::Register<LabelShaping>("gui.LabelShaping", WriteLabelShapings, ReadLabelShapings);
+		ecs::Components::Register<PointerInteraction>(
+			"gui.PointerInteraction",
+			WriteTransientStates<PointerInteraction>,
+			ReadTransientStates<PointerInteraction>
+		);
+		ecs::Components::Register<LoadedImages>(
+			"gui.LoadedImages", WriteTransientStates<LoadedImages>, ReadTransientStates<LoadedImages>
+		);
+
 		// Appended for the same reason. The position in a video is this viewer's.
 		ecs::Components::Register<VideoSource>("gui.VideoSource", WriteVideoSources, ReadVideoSources);
 		ecs::Components::Register<VideoPlaying>("gui.VideoPlaying");

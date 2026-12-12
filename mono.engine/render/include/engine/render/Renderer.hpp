@@ -704,6 +704,15 @@ namespace engine::render {
 		// @since v0.10
 		void *TextureHandle(const core::Name &name, core::Name owner = {}) const;
 
+		// Moves whenever a texture is added, replaced or dropped.
+		//
+		// For a caller that keeps an answer derived from `TextureHandle` and wants
+		// to know when to ask again.
+		//
+		// @return The revision, which is never zero.
+		// @since v0.27
+		uint64_t TextureRevision() const;
+
 		// Whether TextureHandle's RGB is decoded from sRGB during hardware sampling.
 		// Missing textures return false, with the same exact owner lookup as the handle.
 		bool TextureSamplesSRGB(const core::Name &name, core::Name owner = {}) const;

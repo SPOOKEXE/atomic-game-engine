@@ -466,9 +466,10 @@ namespace engine::gui {
 		// Works out what changed since the last call.
 		//
 		// **Mutable, because a press moves the keyboard focus** and that fact is
-		// the world's rather than this object's - see the note above. Nothing
-		// else here writes to the store, and a world with no `GuiService` is
-		// routed exactly as it was before focus existed.
+		// the world's rather than this object's - see the note above. The hover
+		// and the press are copied onto the `GuiService` when they change, for
+		// `GuiObject.GuiState`. A world with no `GuiService` is routed the same
+		// way and keeps neither.
 		//
 		// @param store   The world.
 		// @param list    The compiled list for this frame.
@@ -517,6 +518,9 @@ namespace engine::gui {
 		ecs::Entity NodeCanvasFocused() const;
 
 		// The element the pointer is over, or null.
+		//
+		// `GuiObject.GuiState` reads the same answer from the world, through
+		// `PointerInteraction`.
 		//
 		// Feed this back into `CompileRequest::Hovered` so an
 		// `AutoButtonColor` button lights up. That is a deliberate one-frame
@@ -626,6 +630,13 @@ namespace engine::gui {
 		ecs::Entity CapturedCollector(const ecs::Store &store) const;
 
 	  private:
+		// Turns one pointer sample into events; `Update` without its last step.
+		void Route(ecs::Store &store, const DrawList &list, const Pointer &pointer);
+		// Copies the hover and the press onto the world's `PointerInteraction`.
+		//
+		// Only when they changed here, so two routers on one world do not undo each
+		// other.
+		void PublishInteraction(ecs::Store &store);
 		void DropNodeCanvasGesture();
 		detail::NodeCanvasEditor &Editor();
 		// Follows the secondary button on a NodeCanvas: a drag pans, a click
@@ -768,6 +779,12 @@ namespace engine::gui {
 		// @since v0.26
 		std::shared_ptr<detail::NodeCanvasEditor> Graph;
 		bool SecondaryWasDown = false;
+
+		// What `PublishInteraction` last wrote.
+		//@{
+		ecs::Entity PublishedHover;
+		ecs::Entity PublishedPress;
+		//@}
 
 		core::Vector2 Last;
 		bool WasDown = false;

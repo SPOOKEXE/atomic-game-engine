@@ -785,6 +785,8 @@ end
 declare extern type Enum_Font extends EnumItem with
 end
 
+declare extern type Enum_GuiState extends EnumItem with
+end
 declare extern type Enum_HighlightDepthMode extends EnumItem with
 end
 
@@ -953,6 +955,8 @@ end
 declare extern type Enum_TensionSource extends EnumItem with
 end
 
+declare extern type Enum_TextDirection extends EnumItem with
+end
 declare extern type Enum_TextTruncate extends EnumItem with
 end
 
@@ -1207,6 +1211,12 @@ declare Enum: {
 		Bold: Enum_Font,
 		Italic: Enum_Font,
 		Code: Enum_Font,
+	},
+	GuiState: {
+		Idle: Enum_GuiState,
+		Hover: Enum_GuiState,
+		Press: Enum_GuiState,
+		NonInteractable: Enum_GuiState,
 	},
 	HighlightDepthMode: {
 		AlwaysOnTop: Enum_HighlightDepthMode,
@@ -1644,6 +1654,11 @@ declare Enum: {
 	TensionSource: {
 		Rest: Enum_TensionSource,
 		Attribute: Enum_TensionSource,
+	},
+	TextDirection: {
+		Auto: Enum_TextDirection,
+		LeftToRight: Enum_TextDirection,
+		RightToLeft: Enum_TextDirection,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -3962,6 +3977,7 @@ declare extern type GuiObject extends GuiBase2d with
 	BorderMode: Enum_BorderMode
 	BorderSizePixel: number
 	ClipsDescendants: boolean
+	read GuiState: Enum_GuiState
 	Interactable: boolean
 	LayoutOrder: number
 	NextSelectionDown: Instance
@@ -4151,10 +4167,13 @@ declare extern type TextButton extends GuiButton with
 	read LocalizationKey: string
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	RichText: boolean
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4176,6 +4195,7 @@ declare extern type ImageButton extends GuiButton with
 	ImageRectOffset: Vector2
 	ImageRectSize: Vector2
 	ImageTransparency: number
+	read IsLoaded: boolean
 	read PressedImage: string
 	write PressedImage: string?
 	ResampleMode: Enum_ResamplerMode
@@ -4198,10 +4218,13 @@ declare extern type TextLabel extends GuiLabel with
 	read LocalizationKey: string
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	RichText: boolean
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4221,6 +4244,7 @@ declare extern type ImageLabel extends GuiLabel with
 	ImageRectOffset: Vector2
 	ImageRectSize: Vector2
 	ImageTransparency: number
+	read IsLoaded: boolean
 	ResampleMode: Enum_ResamplerMode
 	ScaleType: Enum_ScaleType
 	read Shader: string
@@ -4241,6 +4265,8 @@ declare extern type TextBox extends GuiObject with
 	write LocalizationKey: string?
 	MaxVisibleGraphemes: number
 	MultiLine: boolean
+	OpenTypeFeatures: string
+	read OpenTypeFeaturesError: string
 	Password: boolean
 	PlaceholderColor3: Color3
 	PlaceholderText: string
@@ -4249,6 +4275,7 @@ declare extern type TextBox extends GuiObject with
 	Text: string
 	read TextBounds: Vector2
 	TextColor3: Color3
+	TextDirection: Enum_TextDirection
 	TextEditable: boolean
 	read TextFits: boolean
 	TextScaled: boolean
@@ -4454,6 +4481,7 @@ declare extern type UIStroke extends UIComponent with
 	StrokeSizingMode: Enum_StrokeSizingMode
 	Thickness: number
 	Transparency: number
+	ZIndex: number
 end
 
 declare extern type UIScale extends UIComponent with

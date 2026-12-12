@@ -13,6 +13,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/gui/Enums.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -34,12 +35,50 @@ namespace engine::gui {
 	// Largest accepted text em size in logical pixels.
 	constexpr float MAXIMUM_SHAPED_PIXEL_SIZE = 4096.0f;
 
-	// The paragraph direction supplied to Unicode bidirectional resolution.
-	enum class TextDirection : uint8_t {
-		Automatic,
-		LeftToRight,
-		RightToLeft,
+	// Largest number of OpenType features one text may select.
+	constexpr size_t MAXIMUM_TEXT_FEATURES = 16;
+
+	// One OpenType feature setting applied to a whole text.
+	struct TextFeature {
+		// The four-byte OpenType tag, first character in the high byte.
+		uint32_t Tag = 0;
+		// Zero turns the feature off, one turns it on, and a larger number picks
+		// an alternate from a feature that has several.
+		uint32_t Value = 0;
 	};
+
+	// Why an OpenType feature list was refused.
+	enum class TextFeatureStatus : uint8_t {
+		Ok,
+		// Not a comma-separated list of features, or too long a one.
+		Malformed,
+		// A bracketed character range, such as `zero[1:3]`.
+		Partial,
+	};
+
+	// The bounded result of reading an OpenType feature list.
+	struct TextFeatures {
+		// Accepted settings. Only the first Count entries are meaningful.
+		std::array<TextFeature, MAXIMUM_TEXT_FEATURES> Values{};
+		// Number of accepted settings. Zero whenever Status is not Ok.
+		size_t Count = 0;
+		// Outcome of the read.
+		TextFeatureStatus Status = TextFeatureStatus::Ok;
+
+		// The accepted settings.
+		std::span<const TextFeature> View() const {
+			return std::span(Values).first(Count);
+		}
+	};
+
+	// Reads a comma-separated feature list such as `zero, ss03, -kern, salt=2`.
+	//
+	// One bad entry refuses the whole list, so a text is never drawn with half of
+	// what its author asked for.
+	//
+	// @param list The authored list. Empty selects nothing and is accepted.
+	// @return The settings, or the reason there are none.
+	TextFeatures ParseTextFeatures(std::string_view list);
 
 	// Why a shape request produced no reusable result.
 	enum class TextShapeStatus : uint8_t {
@@ -218,6 +257,9 @@ namespace engine::gui {
 		TextDirection Direction = TextDirection::Automatic;
 		// Requested em size in logical pixels.
 		float PixelSize = 16.0f;
+		// OpenType settings applied to every glyph. Entries past
+		// MAXIMUM_TEXT_FEATURES are ignored.
+		std::span<const TextFeature> Features = {};
 	};
 
 	// Shapes UTF-8 with only package faces. It refuses malformed or over-limit

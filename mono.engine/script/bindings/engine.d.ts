@@ -625,6 +625,7 @@ declare namespace Enum {
 	interface FillDirection extends EnumItem { readonly __enum: "FillDirection"; }
 	interface FinishRecordingOperation extends EnumItem { readonly __enum: "FinishRecordingOperation"; }
 	interface Font extends EnumItem { readonly __enum: "Font"; }
+	interface GuiState extends EnumItem { readonly __enum: "GuiState"; }
 	interface HighlightDepthMode extends EnumItem { readonly __enum: "HighlightDepthMode"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
 	interface IKSolver extends EnumItem { readonly __enum: "IKSolver"; }
@@ -681,6 +682,7 @@ declare namespace Enum {
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
 	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
+	interface TextDirection extends EnumItem { readonly __enum: "TextDirection"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -893,6 +895,12 @@ declare namespace Enum {
 		readonly Bold: Font;
 		readonly Italic: Font;
 		readonly Code: Font;
+	};
+	const GuiState: {
+		readonly Idle: GuiState;
+		readonly Hover: GuiState;
+		readonly Press: GuiState;
+		readonly NonInteractable: GuiState;
 	};
 	const HighlightDepthMode: {
 		readonly AlwaysOnTop: HighlightDepthMode;
@@ -1330,6 +1338,11 @@ declare namespace Enum {
 	const TensionSource: {
 		readonly Rest: TensionSource;
 		readonly Attribute: TensionSource;
+	};
+	const TextDirection: {
+		readonly Auto: TextDirection;
+		readonly LeftToRight: TextDirection;
+		readonly RightToLeft: TextDirection;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -3643,6 +3656,7 @@ declare interface GuiObject extends GuiBase2d {
 	BorderMode: Enum.BorderMode;
 	BorderSizePixel: number;
 	ClipsDescendants: boolean;
+	readonly GuiState: Enum.GuiState;
 	Interactable: boolean;
 	LayoutOrder: number;
 	NextSelectionDown: Instance;
@@ -3813,10 +3827,13 @@ declare interface TextButton extends GuiButton {
 	LocalizationArgumentCount: number;
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	RichText: boolean;
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -3836,6 +3853,7 @@ declare interface ImageButton extends GuiButton {
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
 	ImageTransparency: number;
+	readonly IsLoaded: boolean;
 	PressedImage: string;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
@@ -3855,10 +3873,13 @@ declare interface TextLabel extends GuiLabel {
 	LocalizationArgumentCount: number;
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	RichText: boolean;
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -3877,6 +3898,7 @@ declare interface ImageLabel extends GuiLabel {
 	ImageRectOffset: Vector2;
 	ImageRectSize: Vector2;
 	ImageTransparency: number;
+	readonly IsLoaded: boolean;
 	ResampleMode: Enum.ResamplerMode;
 	ScaleType: Enum.ScaleType;
 	Shader: string;
@@ -3895,6 +3917,8 @@ declare interface TextBox extends GuiObject {
 	LocalizationKey: string;
 	MaxVisibleGraphemes: number;
 	MultiLine: boolean;
+	OpenTypeFeatures: string;
+	readonly OpenTypeFeaturesError: string;
 	Password: boolean;
 	PlaceholderColor3: Color3;
 	PlaceholderText: string;
@@ -3903,6 +3927,7 @@ declare interface TextBox extends GuiObject {
 	Text: string;
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
+	TextDirection: Enum.TextDirection;
 	TextEditable: boolean;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
@@ -4107,6 +4132,7 @@ declare interface UIStroke extends UIComponent {
 	StrokeSizingMode: Enum.StrokeSizingMode;
 	Thickness: number;
 	Transparency: number;
+	ZIndex: number;
 }
 
 declare interface UIScale extends UIComponent {

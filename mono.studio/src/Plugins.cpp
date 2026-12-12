@@ -2671,6 +2671,7 @@ namespace studio {
 							}
 							request.Seconds = engine::core::Clock::Seconds();
 							request.Fonts = &engine::ui::GuiFontPackage();
+							RefreshGameImages(script->World, store);
 							current.GuiList.RebuildCollector(store, current.Gui, request);
 
 							const size_t renderedViewports = ViewportImages.Render(

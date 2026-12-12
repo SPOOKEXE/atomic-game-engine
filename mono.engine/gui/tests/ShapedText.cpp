@@ -20,10 +20,13 @@ using engine::gui::FontPackage;
 using engine::gui::LayoutText;
 using engine::gui::MAXIMUM_FONT_PACKAGE_BYTES;
 using engine::gui::MAXIMUM_SHAPED_GLYPHS;
+using engine::gui::ParseTextFeatures;
 using engine::gui::SelectionFor;
 using engine::gui::ShapeText;
 using engine::gui::SourceAt;
 using engine::gui::TextDirection;
+using engine::gui::TextFeatures;
+using engine::gui::TextFeatureStatus;
 using engine::gui::TextShapeRequest;
 using engine::gui::TextShapeStatus;
 using engine::gui::TextStyleSpan;
@@ -540,4 +543,63 @@ TEST_CASE("rich-text style spans reshape their clusters and keep ligature source
 		CHECK(styled.Lines.size() > 1);
 		CHECK(styled.Lines.front().Ascent == Catch::Approx(38.4f));
 	}
+}
+
+TEST_CASE("an OpenType feature list is read whole or refused", "[gui][text]") {
+	const TextFeatures read = ParseTextFeatures(" zero, +ss03 ,-kern, salt=2 ");
+	REQUIRE(read.Status == TextFeatureStatus::Ok);
+	REQUIRE(read.Count == 4);
+	CHECK(read.Values[0].Tag == 0x7A65726FU);
+	CHECK(read.Values[0].Value == 1);
+	CHECK(read.Values[1].Value == 1);
+	CHECK(read.Values[2].Value == 0);
+	CHECK(read.Values[3].Value == 2);
+	CHECK(ParseTextFeatures("").Status == TextFeatureStatus::Ok);
+
+	for (const std::string_view bad : {"zeroes", "zero, !!", "salt=x"}) {
+		INFO("list: " << bad);
+		const TextFeatures refused = ParseTextFeatures(bad);
+		CHECK(refused.Status == TextFeatureStatus::Malformed);
+		CHECK(refused.Count == 0);
+	}
+	CHECK(ParseTextFeatures("kern, zero[1:3]").Status == TextFeatureStatus::Partial);
+
+	std::string many = "zero";
+	for (size_t index = 0; index < engine::gui::MAXIMUM_TEXT_FEATURES; index++)
+		many += ",zero";
+	CHECK(ParseTextFeatures(many).Status == TextFeatureStatus::Malformed);
+}
+
+TEST_CASE("OpenType features choose the shaped glyphs", "[gui][text]") {
+	const StagedAssets assets;
+	FontPackage package;
+	REQUIRE(package.Add(Name("fonts/NotoSans.ttf"), FontFace::Regular, ReadFont("NotoSans.ttf")));
+	const auto request = [](std::string_view text, const TextFeatures &features) {
+		TextShapeRequest result{.Text = text, .PixelSize = 18.0f};
+		result.Features = features.View();
+		return result;
+	};
+	const TextFeatures none;
+	const TextFeatures zero = ParseTextFeatures("zero");
+	const TextFeatures ligatures = ParseTextFeatures("liga");
+
+	const auto plain = ShapeText(package, request("0", none));
+	const auto slashed = ShapeText(package, request("0", zero));
+	REQUIRE(plain.Glyphs.size() == 1);
+	REQUIRE(slashed.Glyphs.size() == 1);
+	CHECK(plain.Glyphs[0].Index != slashed.Glyphs[0].Index);
+
+	// A joined glyph still wraps between words and still has a place for the
+	// caret between the characters it joins.
+	const float word = ShapeText(package, request("fi ", ligatures)).Advance;
+	const auto joined =
+		LayoutText(package, request("fi fi", ligatures), word + 0.5f, true, TextTruncate::None);
+	REQUIRE(joined.Status == TextShapeStatus::Ok);
+	REQUIRE(joined.Lines.size() == 2);
+	CHECK(joined.Lines[1].SourceBegin == 3);
+	CHECK(std::none_of(joined.Glyphs.begin(), joined.Glyphs.end(), [](const auto &glyph) {
+		return glyph.SourceByte == 1 || glyph.SourceByte == 4;
+	}));
+	CHECK(CaretFor(joined, 1).X > CaretFor(joined, 0).X);
+	CHECK(CaretFor(joined, 1).X < CaretFor(joined, 2).X);
 }

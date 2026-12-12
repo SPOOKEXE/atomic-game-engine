@@ -1925,6 +1925,27 @@ namespace engine::gui {
 	}
 
 	std::span<const GuiEvent> Router::Update(Store &store, const DrawList &list, const Pointer &pointer) {
+		Route(store, list, pointer);
+		PublishInteraction(store);
+		return Events;
+	}
+
+	void Router::PublishInteraction(Store &store) {
+		if (Over == PublishedHover && Holding == PublishedPress) return;
+		const Entity service = GuiServiceOf(store);
+		auto *shown = service != NULL_ENTITY ? store.GetMutable<PointerInteraction>(service) : nullptr;
+		if (shown == nullptr) return;
+		// Several routers can serve one world, so a router that lets go clears only
+		// what it wrote itself.
+		const auto publish = [](Entity now, Entity &before, Entity &value) {
+			if (now != before && (now != NULL_ENTITY || value == before)) value = now;
+			before = now;
+		};
+		publish(Over, PublishedHover, shown->Hovered);
+		publish(Holding, PublishedPress, shown->Pressed);
+	}
+
+	void Router::Route(Store &store, const DrawList &list, const Pointer &pointer) {
 		ENGINE_PROFILE_CAT("gui route", engine::core::ProfileCategory::ECS);
 
 		Events.clear();
@@ -2004,7 +2025,7 @@ namespace engine::gui {
 		if (RouteSecondary(store, list, pointer)) {
 			Last = pointer.Position;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		const auto lostOwner = [&](Entity owner) {
@@ -2057,7 +2078,7 @@ namespace engine::gui {
 			WasDown = pointer.Down;
 			Last = pointer.Position;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **Leave before enter**, so a handler that moves something on leave
@@ -2084,7 +2105,7 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held canvas, on the same footing as a held bar**, and before the
@@ -2095,7 +2116,7 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held drag detector, on the same footing as a held bar.** The
@@ -2120,7 +2141,7 @@ namespace engine::gui {
 			Last = pointer.Position;
 			WasDown = true;
 			Started = true;
-			return Events;
+			return;
 		}
 
 		// **A held node canvas press.** Until it travels it is an ordinary press
@@ -2144,7 +2165,7 @@ namespace engine::gui {
 					Last = pointer.Position;
 					WasDown = true;
 					Started = true;
-					return Events;
+					return;
 				}
 			}
 		}
@@ -2171,7 +2192,7 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **After the bars and before the pick.** A scroll bar drawn over a
@@ -2194,7 +2215,7 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **Last of the three gestures, and gated on the pick finding
@@ -2207,7 +2228,7 @@ namespace engine::gui {
 				Last = pointer.Position;
 				WasDown = true;
 				Started = true;
-				return Events;
+				return;
 			}
 
 			// **A press inside a NodeCanvas is a gesture candidate and still a
@@ -2371,8 +2392,6 @@ namespace engine::gui {
 		Last = pointer.Position;
 		WasDown = pointer.Down;
 		Started = true;
-
-		return Events;
 	}
 	// Compare prospective semantic effects before routing delayed input.
 	bool Router::MatchesSemanticFrame(

@@ -242,17 +242,19 @@ carrying a "being dragged" flag would be one replicated row two clients write.
 
 ## The keyboard's focus is the world's; the router only decides it
 
-`Router` holds the hover and the press privately, because nobody else reads
-where a mouse is. The focused `TextBox` is the opposite case and lives in
-`GuiServiceState::FocusedTextBox`: the scripting layer reads it for
-`UserInputService:GetFocusedTextBox` and L9 has no route to a router, so a
-handle kept beside the decision would be rule 2's second statement of one fact.
+The focused `TextBox` lives in `GuiServiceState::FocusedTextBox`: the scripting
+layer reads it for `UserInputService:GetFocusedTextBox` and L9 has no route to a
+router, so a handle kept beside the decision would be rule 2's second statement
+of one fact.
 
-That is why `Router::Update` takes a **mutable** `ecs::Store &`, and it is the
-only thing in the class that writes one. A world with no `GuiService` routes the
-pointer exactly as it did before focus existed and takes none at all - the
-honest answer rather than an oversight, since there is nowhere for the fact to
-live.
+The hover and the press are the router's, and it copies them onto the
+`GuiService` as `PointerInteraction` when they change. `GuiObject.GuiState` reads
+that row. A world may have several routers, so each one clears only what it wrote
+itself.
+
+That is why `Router::Update` takes a **mutable** `ecs::Store &`. A world with no
+`GuiService` routes the pointer the same way, takes no focus and records no
+hover, since there is nowhere for either fact to live.
 
 Three rules inside it, none of which the build can check:
 
@@ -393,13 +395,13 @@ nothing and starts nothing: the client and Studio own the players, write
 volume does not undo a viewer's pause. `VideoPlayback` is one viewer's clock and
 never crosses.
 
-## An interface replicates, and four components deliberately do not
+## An interface replicates, except what one viewer decides
 
 A server authors a `ScreenGui` and a client is shown it: that is what `shared`
 was for, and from v0.15 it is what actually happens.
-`replication::DefaultReplicatedComponents` takes the whole `gui.` prefix less
-four names, and the four are the module's own answer to what a *viewer* decides
-rather than what an author does.
+`replication::DefaultReplicatedComponents` takes the whole `gui.` prefix less a
+short list, and the list is the module's own answer to what a *viewer* decides
+rather than what an author does. The ones with a reason worth knowing:
 
 - **`ScrollState`** joined the list at v0.18 and is `Resolved`'s case for one
   class: the pixel canvas, the visible window and the thumb rectangles are all
@@ -418,16 +420,20 @@ rather than what an author does.
   why `client::BuildReplicatedWorld` still calls `InstallGuiServices` every tick
   to complete a service that arrives with no state on it.
 
-The hover and the press need no entry: `Router` holds them privately and they
-are not components, which is the same fact this file states one section up from
-the other side.
+- **`PointerInteraction`** is the same one row per world for the hover and the
+  press, so it is excluded for the same reason.
 
-**`Label` and `Entry` are observed rather than signed, and that is forced.** A
-signature hashes the object representation and both hold a `std::string`, whose
-object representation is a pointer - so two boxes with the same words hash
-differently and text edited inside its own capacity hashes the same.
-`replication::Authority::Resign` declines a non-trivial component outright and
-says to observe it instead.
+`LoadedImages` is a resource with a container in it and cannot cross. It says
+which images *this machine's* textures hold: the client and Studio fill it
+through `RefreshLoadedImages`, and a headless server answers that nothing is
+loaded.
+
+**`Label`, `LabelShaping` and `Entry` are observed rather than signed, and that
+is forced.** A signature hashes the object representation and all three hold a
+`std::string`, whose object representation is a pointer - so two boxes with the
+same words hash differently and text edited inside its own capacity hashes the
+same. `replication::Authority::Resign` declines a non-trivial component outright
+and says to observe it instead.
 
 **A `TextBox`'s text is suppressed on the wire, and that is a decision about a
 person rather than about bandwidth.** `Type` writes `Label::Text` in the replica

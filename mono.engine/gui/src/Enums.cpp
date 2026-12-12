@@ -98,6 +98,32 @@ namespace engine::gui {
 		return "Center";
 	}
 
+	const char *Describe(TextDirection value) {
+		switch (value) {
+		case TextDirection::Automatic:
+			return "Auto";
+		case TextDirection::LeftToRight:
+			return "LeftToRight";
+		case TextDirection::RightToLeft:
+			return "RightToLeft";
+		}
+		return "Auto";
+	}
+
+	const char *Describe(GuiState value) {
+		switch (value) {
+		case GuiState::Idle:
+			return "Idle";
+		case GuiState::Hover:
+			return "Hover";
+		case GuiState::Press:
+			return "Press";
+		case GuiState::NonInteractable:
+			return "NonInteractable";
+		}
+		return "Idle";
+	}
+
 	const char *Describe(TextTruncate value) {
 		switch (value) {
 		case TextTruncate::None:

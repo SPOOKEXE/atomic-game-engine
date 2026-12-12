@@ -65,6 +65,8 @@ TEST_CASE("every stored enum set keeps Roblox's order", "[gui][enums]") {
 	Expect<TextYAlignment, 3>({"Top", "Center", "Bottom"});
 
 	Expect<TextTruncate, 2>({"None", "AtEnd"});
+	Expect<TextDirection, 3>({"Auto", "LeftToRight", "RightToLeft"});
+	Expect<GuiState, 4>({"Idle", "Hover", "Press", "NonInteractable"});
 	Expect<LocalizedArgumentType, 3>({"String", "Number", "Date"});
 	Expect<FontFace, 4>({"Regular", "Bold", "Italic", "Code"});
 	Expect<ScaleType, 5>({"Stretch", "Slice", "Tile", "Fit", "Crop"});

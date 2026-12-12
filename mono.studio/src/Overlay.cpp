@@ -16,10 +16,13 @@
 #include <engine/game/Values.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/Video.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
@@ -2879,6 +2882,30 @@ namespace studio {
 		RevealSelection = true;
 	}
 
+	engine::core::Name Editor::GameImageOwner(
+		const engine::core::Name &image, const engine::core::Name &shown, const engine::core::Name &visual
+	) const {
+		engine::imagegraph::Reference reference;
+		const bool ownedByWorld = (engine::imagegraph::ParseReference(image.Text(), reference) &&
+								   reference.Kind == engine::imagegraph::ReferenceKind::Instance) ||
+								  engine::imagegraph::IsEditableImageReference(image.Text()) ||
+								  image.Text().starts_with(engine::gui::VIDEO_TEXTURE_PREFIX);
+		if (!ownedByWorld) return {};
+		const bool fallsBack =
+			shown.IsValid() && visual.IsValid() && Renderer.TextureHandle(image, shown) == nullptr;
+		return fallsBack ? visual : shown;
+	}
+
+	void Editor::RefreshGameImages(WorldId world, Store &store) {
+		const WorldId visual = VisualWorldOf(world);
+		const engine::core::Name shownOwner = Universe->NameOf(world);
+		const engine::core::Name visualOwner =
+			visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
+		engine::gui::RefreshLoadedImages(store, Renderer.TextureRevision(), [&](engine::core::Name image) {
+			return Renderer.TextureHandle(image, GameImageOwner(image, shownOwner, visualOwner)) != nullptr;
+		});
+	}
+
 	void Editor::DrawViewportGui(size_t index, const PanelProjection &panel) {
 		if (index >= Overlays.size() || Universe == nullptr) {
 			return;
@@ -3072,6 +3099,7 @@ namespace studio {
 			// orientation.
 			const engine::core::CFrame &behaviourEye = diagnostics.EffectiveFrustum(panel.CameraFrame);
 			engine::render::ResolveSpatialCanvases(store, request.Display, &viewportCamera, &behaviourEye);
+			RefreshGameImages(shown, store);
 			const uint64_t previousSignature = GuiLists[index].Signature();
 			GuiLists[index].Rebuild(store, request);
 			// A list the person is touching that changed (a hover or press

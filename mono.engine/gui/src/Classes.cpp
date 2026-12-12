@@ -7,8 +7,11 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/RichText.hpp>
+#include <engine/gui/Services.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/gui/Style.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
@@ -78,6 +81,8 @@ namespace engine::gui {
 		GUI_ENUM_NAME(TextXAlignment, "TextXAlignment")
 		GUI_ENUM_NAME(TextYAlignment, "TextYAlignment")
 		GUI_ENUM_NAME(TextTruncate, "TextTruncate")
+		GUI_ENUM_NAME(TextDirection, "TextDirection")
+		GUI_ENUM_NAME(GuiState, "GuiState")
 		GUI_ENUM_NAME(LocalizedArgumentType, "LocalizedArgumentType")
 		GUI_ENUM_NAME(FontFace, "Font")
 		GUI_ENUM_NAME(FillDirection, "FillDirection")
@@ -153,6 +158,8 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(TextXAlignment, 3)
 		GUI_ENUM_COUNT(TextYAlignment, 3)
 		GUI_ENUM_COUNT(TextTruncate, 2)
+		GUI_ENUM_COUNT(TextDirection, 3)
+		GUI_ENUM_COUNT(GuiState, 4)
 		GUI_ENUM_COUNT(LocalizedArgumentType, 3)
 		GUI_ENUM_COUNT(FontFace, 4)
 		GUI_ENUM_COUNT(FillDirection, 2)
@@ -590,6 +597,98 @@ namespace engine::gui {
 			return property;
 		}
 
+		// Why `OpenTypeFeatures` selected nothing, or empty when it was accepted.
+		//
+		// The words are Roblox's.
+		PropertyDescriptor OpenTypeFeaturesErrorField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("OpenTypeFeaturesError");
+			property.Type = PropertyType::String;
+			property.Size = sizeof(std::string);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads = &ComponentSet::Intern({Components::Of<LabelShaping>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				auto &result = *static_cast<std::string *>(out);
+				result.clear();
+				const LabelShaping *shaping = store.Get<LabelShaping>(instance);
+				if (shaping == nullptr) return true;
+				switch (ParseTextFeatures(shaping->OpenTypeFeatures).Status) {
+				case TextFeatureStatus::Ok:
+					break;
+				case TextFeatureStatus::Malformed:
+					result = "Failed to parse features.";
+					break;
+				case TextFeatureStatus::Partial:
+					result = "Partial feature enabling not supported.";
+					break;
+				}
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
+		// What the local pointer is doing to an element. Always `Idle` where no
+		// viewer routes a pointer, as on a server.
+		PropertyDescriptor GuiStateField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("GuiState");
+			property.Type = PropertyType::Enum;
+			property.EnumName = EnumNameOf<GuiState>();
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads =
+				&ComponentSet::Intern({Components::Of<Element>(), Components::Of<PointerInteraction>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Element *element = store.Get<Element>(instance);
+				const ecs::Entity service = GuiServiceOf(store);
+				const auto *pointer =
+					service != ecs::NULL_ENTITY ? store.Get<PointerInteraction>(service) : nullptr;
+				GuiState state = GuiState::Idle;
+				if (element != nullptr && !element->Interactable) {
+					state = GuiState::NonInteractable;
+				} else if (pointer != nullptr && pointer->Pressed == instance) {
+					state = GuiState::Press;
+				} else if (pointer != nullptr && pointer->Hovered == instance) {
+					state = GuiState::Hover;
+				}
+				*static_cast<core::Name *>(out) =
+					ecs::EnumTable::MemberAt(EnumNameOf<GuiState>(), static_cast<size_t>(state));
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
+		// Whether this machine holds the texture `Image` names.
+		PropertyDescriptor ImageLoadedField() {
+			PropertyDescriptor property;
+			property.Name = core::Name("IsLoaded");
+			property.Type = PropertyType::Bool;
+			property.Size = sizeof(bool);
+			property.Kind = PropertyKind::Computed;
+			property.Writable = false;
+			property.Reads = &ComponentSet::Intern({Components::Of<Picture>()});
+			property.Writes = &ComponentSet::Intern({});
+
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Picture *picture = store.Get<Picture>(instance);
+				*static_cast<bool *>(out) = picture != nullptr && IsImageLoaded(store, picture->Image);
+				return true;
+			};
+
+			property.Set = [](ecs::Store &, ecs::Entity, const void *) -> bool { return false; };
+			return property;
+		}
+
 		// The position in a video. Assigning it seeks: the write moves
 		// `VideoPlayback::Seeks`, which is how the player tells it from its own.
 		PropertyDescriptor VideoTimePositionField() {
@@ -721,6 +820,8 @@ namespace engine::gui {
 			{"Selectable", "Whether gamepad or keyboard selection may land on this element."},
 			{"Interactable",
 			 "Whether the element reacts to the pointer; off greys a button out but still swallows clicks."},
+			{"GuiState",
+			 "What this viewer's pointer is doing to it: Idle, Hover, Press or NonInteractable. Read-only."},
 			{"NextSelectionUp", "Element selection moves to on up; empty lets geometry decide."},
 			{"NextSelectionDown", "Element selection moves to on down; empty lets geometry decide."},
 			{"NextSelectionLeft", "Element selection moves to on left; empty lets geometry decide."},
@@ -760,6 +861,10 @@ namespace engine::gui {
 			{"TextXAlignment", "Horizontal placement of the text inside the element."},
 			{"TextYAlignment", "Vertical placement of the text inside the element."},
 			{"TextTruncate", "What happens to text that still does not fit; AtEnd cuts it off at the end."},
+			{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
+			{"OpenTypeFeatures",
+			 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
+			{"OpenTypeFeaturesError", "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc TEXT_BOX_PROPERTY_DOCS[] = {
@@ -788,6 +893,7 @@ namespace engine::gui {
 			{"ResampleMode", "Texel filtering when drawn at another size; Pixelated keeps hard edges."},
 			{"Shader",
 			 "ShaderScript or built-in shader that samples and colours the image; empty uses the default."},
+			{"IsLoaded", "Whether this machine holds the image and can draw it. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc IMAGE_BUTTON_PROPERTY_DOCS[] = {
@@ -1096,6 +1202,7 @@ namespace engine::gui {
 			 "Outlines the rectangle (Border) or the content, such as text glyphs (Contextual)."},
 			{"LineJoinMode", "How corners are turned: Round, Bevel or Miter."},
 			{"StrokeSizingMode", "Whether Thickness is pixels or a fraction of the element's smaller side."},
+			{"ZIndex", "Paint order among the parent's other UIStrokes; higher is in front."},
 		};
 
 		constexpr ecs::PropertyDoc UI_SCALE_PROPERTY_DOCS[] = {
@@ -1297,6 +1404,8 @@ namespace engine::gui {
 			RegisterEnum<TextXAlignment>();
 			RegisterEnum<TextYAlignment>();
 			RegisterEnum<TextTruncate>();
+			RegisterEnum<TextDirection>();
+			RegisterEnum<GuiState>();
 			RegisterEnum<LocalizedArgumentType>();
 			RegisterEnum<FontFace>();
 			RegisterEnum<FillDirection>();
@@ -1373,7 +1482,8 @@ namespace engine::gui {
 			const std::array guiServiceState{
 				Components::Of<GuiServiceState>(),
 				Components::Of<VirtualFocusState>(),
-				Components::Of<TextCompositionState>()
+				Components::Of<TextCompositionState>(),
+				Components::Of<PointerInteraction>()
 			};
 			const ClassId guiService = Classes::Register("GuiService", instance, guiServiceState);
 			Classes::SetCreatable(guiService, false);
@@ -1512,7 +1622,8 @@ namespace engine::gui {
 			const std::array label{
 				Components::Of<Label>(),
 				Components::Of<LabelPresentation>(),
-				Components::Of<LabelLocalizationArguments>()
+				Components::Of<LabelLocalizationArguments>(),
+				Components::Of<LabelShaping>()
 			};
 			const std::array picture{Components::Of<Picture>()};
 
@@ -1531,12 +1642,14 @@ namespace engine::gui {
 				Components::Of<Label>(),
 				Components::Of<LabelPresentation>(),
 				Components::Of<LabelLocalizationArguments>(),
+				Components::Of<LabelShaping>(),
 				Components::Of<Entry>()
 			};
 			const ClassId textBox = Classes::Register("TextBox", guiObject, entry);
 
 			const std::array viewport{Components::Of<Viewport>()};
 			const ClassId viewportFrame = Classes::Register("ViewportFrame", guiObject, viewport);
+
 			const std::array video{
 				Components::Of<VideoSource>(), Components::Of<VideoPlaying>(), Components::Of<VideoPlayback>()
 			};
@@ -1685,6 +1798,7 @@ namespace engine::gui {
 			Classes::Property<&Element::Active>(guiObject, "Active");
 			Classes::Property<&Element::Selectable>(guiObject, "Selectable");
 			Classes::Property<&Element::Interactable>(guiObject, "Interactable");
+			Classes::Computed(guiObject, GuiStateField());
 			Classes::Property<&ThemeBinding::Theme>(layerCollector, "Theme");
 
 			// **The four overrides and the highlight, on `GuiObject` because
@@ -1758,6 +1872,9 @@ namespace engine::gui {
 				Classes::Computed(owner, EnumField<&Label::XAlignment>("TextXAlignment"));
 				Classes::Computed(owner, EnumField<&Label::YAlignment>("TextYAlignment"));
 				Classes::Computed(owner, EnumField<&Label::Truncate>("TextTruncate"));
+				Classes::Computed(owner, EnumField<&LabelShaping::Direction>("TextDirection"));
+				Classes::Property<&LabelShaping::OpenTypeFeatures>(owner, "OpenTypeFeatures");
+				Classes::Computed(owner, OpenTypeFeaturesErrorField());
 			}
 
 			// Images, on both classes that carry a `Picture`, for the same
@@ -1786,7 +1903,9 @@ namespace engine::gui {
 				// for why an `ImageLabel` names it directly rather than
 				// through a child instance.
 				Classes::Property<&Picture::Shader>(owner, "Shader");
+				Classes::Computed(owner, ImageLoadedField());
 			}
+
 			Classes::Property<&VideoSource::Video>(videoFrame, "Video");
 			Classes::ClampedProperty<&VideoSource::Volume, 0.0f, 10.0f>(videoFrame, "Volume");
 			Classes::Property<&VideoSource::Looped>(videoFrame, "Looped");
@@ -2073,6 +2192,7 @@ namespace engine::gui {
 			Classes::Computed(uiStroke, EnumField<&Stroke::Apply>("ApplyStrokeMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Join>("LineJoinMode"));
 			Classes::Computed(uiStroke, EnumField<&Stroke::Sizing>("StrokeSizingMode"));
+			Classes::Property<&Stroke::ZIndex>(uiStroke, "ZIndex");
 
 			Classes::Property<&Scale::Factor>(uiScale, "Scale");
 

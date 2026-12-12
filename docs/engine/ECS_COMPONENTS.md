@@ -98,9 +98,11 @@ state until v0.19.
 | `gui.Label` | 88 | 8 | yes | . | . | . | . | The text a `TextLabel`, `TextButton` or `TextBox` shows: the string, font, size, colour and alignment, with the wrap, scale and rich-text flags. |
 | `gui.LabelLocalizationArguments` | 456 | 8 | yes | . | . | . | . | Named string, number and date values substituted into a localized label message. |
 | `gui.LabelPresentation` | 4 | 4 | yes | . | . | . | . | Optional text presentation metadata: a stable localization key and style class, plus the explicit choice to use the style text colour. |
+| `gui.LabelShaping` | 40 | 8 | yes | . | . | . | . | The paragraph direction and OpenType feature list a text is shaped with. |
 | `gui.Layer` | 20 | 4 | yes | yes | . | . | . | What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, whether it resets on spawn, and the top-bar inset. |
 | `gui.LineHandleShape` | 8 | 4 | yes | yes | . | . | . | The length and overlay thickness of a `LineHandleAdornment`. |
 | `gui.ListLayout` | 16 | 4 | yes | yes | . | . | . | `UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, flex behaviour and wrapping. |
+| `gui.LoadedImages` | 80 | 8 | yes | . | . | . | . | Which images named by this world's interface this machine can draw. |
 | `gui.Mask` | 12 | 4 | yes | yes | . | . | . | `UIMask`: enables a rounded rectangle clip around a `GuiObject` and its subtree, with a radius resolved from the element's extent. |
 | `gui.ModalScope` | 1 | 1 | yes | yes | . | . | . | `UIModalScope`: marks the parent subtree as the active input scope while enabled. |
 | `gui.NodeCanvas` | 28 | 4 | yes | yes | . | . | . | The view state of a typed graph editor: its pan, zoom and background grid policy, while graph nodes and links remain ordinary instances beneath it. |
@@ -120,6 +122,7 @@ state until v0.19.
 | `gui.PageMotion` | 32 | 8 | yes | . | . | . | yes | Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and how far along the eased curve it is. |
 | `gui.Picture` | 92 | 4 | yes | . | yes | . | . | The image an `ImageLabel` or `ImageButton` shows: the asset name, tint, scale mode, slice and tile settings, and the hover and pressed swaps. |
 | `gui.PlayerGuiTemplateOrigin` | 4 | 4 | yes | . | . | . | yes | Stable path from a StarterGui template, used to reconnect a retained local collector when the server replaces its source rows. |
+| `gui.PointerInteraction` | 16 | 8 | yes | . | . | . | . | The element the local viewer's pointer is over and the one it holds, read by `GuiState`. |
 | `gui.PresentationState` | 656 | 8 | yes | . | yes | . | yes | The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit UI timeline and never saved or replicated. |
 | `gui.Resolved` | 60 | 4 | yes | . | . | . | yes | Where the layout pass actually put a 2D element: absolute position, size and rotation, the clip rectangle, the drawn text size and the paint order. |
 | `gui.ResolvedStyle` | 792 | 8 | yes | . | yes | . | yes | Viewer-local result of resolving theme tokens, class rules, interaction state and direct properties. |
@@ -133,7 +136,7 @@ state until v0.19.
 | `gui.SizeLimits` | 16 | 4 | yes | yes | . | . | . | `UISizeConstraint`: clamps the parent element's resolved size between a minimum and a maximum, in pixels. |
 | `gui.SpatialCanvas` | 104 | 4 | yes | . | . | . | yes | Where a `SurfaceGui` or `BillboardGui` was resolved to for the display looking at it: its pixel size, world plane, lighting and draw distance. |
 | `gui.SphereHandleShape` | 4 | 4 | yes | yes | . | . | . | The radius of a `SphereHandleAdornment`. |
-| `gui.Stroke` | 24 | 4 | yes | yes | . | . | . | `UIStroke`: an outline drawn around the parent outside its own border, with its own colour, thickness, transparency, join and sizing. |
+| `gui.Stroke` | 28 | 4 | yes | yes | . | . | . | `UIStroke`: an outline drawn around the parent outside its own border, with its own colour, thickness, transparency, join, sizing and order among its sibling strokes. |
 | `gui.StyleClass` | 40 | 8 | yes | . | . | . | . | Stable style class names attached to one GUI element for bounded rule matching. |
 | `gui.StyleDirect` | 1 | 1 | yes | yes | . | . | yes | Authored mask recording which visual properties were explicitly assigned on an element. |
 | `gui.Surface` | 48 | 8 | yes | yes | . | . | . | What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its lighting, z-offset and draw distance. |
@@ -471,4 +474,4 @@ state until v0.19.
 
 ---
 
-382 components registered by the engine, 0 without a description.
+385 components registered by the engine, 0 without a description.

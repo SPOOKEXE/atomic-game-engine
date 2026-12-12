@@ -1,3 +1,4 @@
+#include "LabelShaping.hpp"
 #include "NodeCanvasChrome.hpp"
 #include "NodeCanvasPaint.hpp"
 #include "TextShapeCache.hpp"
@@ -340,6 +341,10 @@ namespace engine::gui {
 
 		uint64_t Fold(uint64_t running, const LabelPresentation &value) {
 			return Fold(running, value.LocalizationKey);
+		}
+
+		uint64_t Fold(uint64_t running, const LabelShaping &value) {
+			return Fold(Fold(running, value.Direction), value.OpenTypeFeatures);
 		}
 
 		uint64_t Fold(uint64_t running, const LabelLocalizationArguments &value) {
@@ -839,7 +844,8 @@ namespace engine::gui {
 			running = Fold(running, value.Enabled);
 			running = Fold(running, value.Apply);
 			running = Fold(running, value.Join);
-			return Fold(running, value.Sizing);
+			running = Fold(running, value.Sizing);
+			return Fold(running, value.ZIndex);
 		}
 
 		uint64_t Fold(uint64_t running, const Scale &value) {
@@ -1298,8 +1304,11 @@ namespace engine::gui {
 
 			float radius = 0.0f;
 			bool cornered = false;
-			const Stroke *stroke = nullptr;
-			Entity strokeInstance;
+			struct StrokeChild {
+				const Stroke *Value = nullptr;
+				Entity Instance;
+			};
+			std::vector<StrokeChild> strokes;
 			const Gradient *gradient = nullptr;
 			const PresentationState *presentation = nullptr;
 			store.EachChild(instance, [&](Entity child) {
@@ -1310,11 +1319,9 @@ namespace engine::gui {
 						corner->Radius.Resolve(std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y));
 					cornered = true;
 				}
-				if (stroke == nullptr) {
-					if (const Stroke *found = store.Get<Stroke>(child)) {
-						stroke = found;
-						strokeInstance = child;
-					}
+				if (const Stroke *found = store.Get<Stroke>(child);
+					found != nullptr && found->Enabled && found->Transparency < 1.0f) {
+					strokes.push_back(StrokeChild{found, child});
 				}
 				if (gradient == nullptr) {
 					gradient = store.Get<Gradient>(child);
@@ -1323,6 +1330,14 @@ namespace engine::gui {
 					presentation = store.Get<PresentationState>(child);
 				}
 			});
+
+			// Back to front. A stroke's `ZIndex` orders it among its siblings
+			// only; the element's own place in the list is the element's.
+			std::stable_sort(
+				strokes.begin(), strokes.end(), [](const StrokeChild &left, const StrokeChild &right) {
+					return left.Value->ZIndex < right.Value->ZIndex;
+				}
+			);
 
 			// A node canvas node and port round themselves unless a `UICorner`
 			// says otherwise: the node by its style, the port by its shape.
@@ -1711,11 +1726,13 @@ namespace engine::gui {
 						);
 					}
 					if (request.Fonts != nullptr) {
+						const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance);
 						const TextShapeRequest shape{
 							.Text = shown,
 							.Role = label->Font,
-							.Direction = TextDirection::Automatic,
+							.Direction = shaping.Direction,
 							.PixelSize = static_cast<float>(resolved.TextSize),
+							.Features = shaping.Features.View(),
 						};
 						// Unstyled runs come from the shaping cache, so a pan or a
 						// colour change does not reshape text whose words did not move.
@@ -1766,15 +1783,20 @@ namespace engine::gui {
 					// authored one.** `resolved.TextSize` is what `TextScaled`
 					// settled on, so a scaled stroke on a shrinking label stays
 					// in proportion to the glyphs it is actually outlining.
-					const float glyphStroke =
-						stroke != nullptr
-							? StrokeThickness(*stroke, static_cast<float>(std::max(resolved.TextSize, 0)))
-							: 0.0f;
-
-					if (stroke != nullptr && stroke->Enabled && glyphStroke > 0.0f &&
-						stroke->Transparency < 1.0f && stroke->Apply == StrokeMode::Contextual) {
-						run.StrokeTint = tintByGroup(stroke->Color);
-						run.StrokeTransparency = fadeByGroup(stroke->Transparency);
+					//
+					// A text run carries one outline of one width, so the front
+					// contextual stroke is the one that shows.
+					const auto front = std::find_if(
+						strokes.rbegin(), strokes.rend(), [&resolved](const StrokeChild &stroke) {
+							return stroke.Value->Apply == StrokeMode::Contextual &&
+								   StrokeThickness(
+									   *stroke.Value, static_cast<float>(std::max(resolved.TextSize, 0))
+								   ) > 0.0f;
+						}
+					);
+					if (front != strokes.rend()) {
+						run.StrokeTint = tintByGroup(front->Value->Color);
+						run.StrokeTransparency = fadeByGroup(front->Value->Transparency);
 					}
 
 					// **Text clips to the element as well as to its
@@ -1796,16 +1818,15 @@ namespace engine::gui {
 			// word. An element with no `Label` has no content to be contextual
 			// about, so `Contextual` falls back to the rectangle there, which is
 			// Roblox's rule and the reason the default member is the one it is.
-			const bool tookByText = stroke != nullptr && stroke->Apply == StrokeMode::Contextual &&
-									store.Get<Label>(instance) != nullptr &&
-									!store.Get<Label>(instance)->Text.empty();
+			const Label *content = store.Get<Label>(instance);
+			const bool hasText = content != nullptr && !content->Text.empty();
+			for (const StrokeChild &child : strokes) {
+				const Stroke *stroke = child.Value;
+				const float ringStroke = StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()));
+				if ((hasText && stroke->Apply == StrokeMode::Contextual) || ringStroke <= 0.0f) {
+					continue;
+				}
 
-			const float ringStroke = stroke != nullptr
-										 ? StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()))
-										 : 0.0f;
-
-			if (stroke != nullptr && stroke->Enabled && !tookByText && stroke->Transparency < 1.0f &&
-				ringStroke > 0.0f) {
 				DrawCommand outline = base;
 				outline.Kind = DrawKind::Outline;
 				outline.Bounds = BorderRect(bounds, BorderMode::Outline, ringStroke);
@@ -1818,9 +1839,9 @@ namespace engine::gui {
 				// separate thing an author gave a separate colour, so inheriting
 				// the fill's gradient would tint it with a ramp nobody asked for.
 				const Gradient *own = nullptr;
-				store.EachChild(strokeInstance, [&](Entity child) {
+				store.EachChild(child.Instance, [&](Entity ramping) {
 					if (own == nullptr) {
-						own = store.Get<Gradient>(child);
+						own = store.Get<Gradient>(ramping);
 					}
 				});
 				outline.Gradient = ResolveGradient(own, outline.Bounds, out);
@@ -2650,6 +2671,7 @@ namespace engine::gui {
 			stamp = FoldRows<Background>(store, stamp, collector);
 			stamp = FoldRows<Label>(store, stamp, collector);
 			stamp = FoldRows<LabelPresentation>(store, stamp, collector);
+			stamp = FoldRows<LabelShaping>(store, stamp, collector);
 			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, collector);
 			stamp = FoldRows<StyleClass>(store, stamp, collector);
 			stamp = FoldRows<UIStyle>(store, stamp, collector);
@@ -2760,6 +2782,7 @@ namespace engine::gui {
 			stamp = FoldRows<Element>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldLayoutRows(store, stamp);
 			stamp = FoldRows<LabelPresentation>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<LabelShaping>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<BindingOutput>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<TextCompositionState>(store, stamp, ecs::NULL_ENTITY);

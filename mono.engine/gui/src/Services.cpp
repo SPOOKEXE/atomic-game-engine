@@ -122,6 +122,9 @@ namespace engine::gui {
 		if (store.Get<TextCompositionState>(service) == nullptr) {
 			store.Set(service, TextCompositionState{});
 		}
+		if (store.Get<PointerInteraction>(service) == nullptr) {
+			store.Set(service, PointerInteraction{});
+		}
 
 		return service;
 	}

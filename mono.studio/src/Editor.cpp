@@ -25,8 +25,6 @@
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
-#include <engine/gui/Video.hpp>
-#include <engine/imagegraph/Reference.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -913,13 +911,8 @@ namespace studio {
 		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;
-			engine::imagegraph::Reference reference;
-			auto owner = (engine::imagegraph::ParseReference(name.Text(), reference) &&
-						  reference.Kind == engine::imagegraph::ReferenceKind::Instance) ||
-								 engine::imagegraph::IsEditableImageReference(name.Text()) ||
-								 name.Text().starts_with(engine::gui::VIDEO_TEXTURE_PREFIX)
-							 ? GameInterfaceImageOwner
-							 : engine::core::Name{};
+			const engine::core::Name owner =
+				GameImageOwner(name, GameInterfaceImageOwner, GameInterfaceImageFallbackOwner);
 			image.Texture = Renderer.TextureHandle(name, owner);
 			if (image.Texture == nullptr && owner.IsValid() && GameInterfaceImageFallbackOwner.IsValid()) {
 				owner = GameInterfaceImageFallbackOwner;

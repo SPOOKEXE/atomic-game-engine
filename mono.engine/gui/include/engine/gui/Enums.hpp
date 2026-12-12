@@ -122,6 +122,28 @@ namespace engine::gui {
 		AtEnd = 1,
 	};
 
+	// The base direction of a text paragraph.
+	//
+	// `Automatic` takes it from the first strong character, by the Unicode
+	// bidirectional algorithm. Described as Roblox's `Auto`.
+	//
+	// @since v0.27
+	enum class TextDirection : uint8_t {
+		Automatic = 0,
+		LeftToRight = 1,
+		RightToLeft = 2,
+	};
+
+	// What the local viewer's pointer is doing to an element.
+	//
+	// @since v0.27
+	enum class GuiState : uint8_t {
+		Idle = 0,
+		Hover = 1,
+		Press = 2,
+		NonInteractable = 3,
+	};
+
 	// The value representation an authored localized label argument carries.
 	//
 	// This is deliberately distinct from a property type. A localized message
@@ -605,6 +627,8 @@ namespace engine::gui {
 	const char *Describe(TextXAlignment value);
 	const char *Describe(TextYAlignment value);
 	const char *Describe(TextTruncate value);
+	const char *Describe(TextDirection value);
+	const char *Describe(GuiState value);
 	const char *Describe(LocalizedArgumentType value);
 	const char *Describe(FontFace value);
 	const char *Describe(FillDirection value);

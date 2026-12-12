@@ -1,7 +1,9 @@
 #include "TextShapeCache.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
+#include <span>
 #include <string>
 #include <unordered_map>
 
@@ -29,6 +31,16 @@ namespace engine::gui::detail {
 			std::memcpy(bytes, &value, sizeof(T));
 			key.append(bytes, sizeof(T));
 		}
+
+		// The count goes first, so a feature cannot read as text.
+		void AppendFeatures(std::string &key, std::span<const TextFeature> features) {
+			Append(key, static_cast<uint8_t>(std::min(features.size(), MAXIMUM_TEXT_FEATURES)));
+			for (const TextFeature &feature :
+				 features.first(std::min(features.size(), MAXIMUM_TEXT_FEATURES))) {
+				Append(key, feature.Tag);
+				Append(key, feature.Value);
+			}
+		}
 	}
 
 	ShapedText LayoutTextCached(
@@ -50,6 +62,7 @@ namespace engine::gui::detail {
 		Append(key, wrapped);
 		Append(key, static_cast<uint8_t>(truncate));
 		Append(key, lineHeight);
+		AppendFeatures(key, request.Features);
 		key.append(request.Text);
 		if (const auto found = cache.Entries.find(key); found != cache.Entries.end()) {
 			return found->second;
@@ -67,6 +80,7 @@ namespace engine::gui::detail {
 		Append(key, static_cast<uint8_t>(request.Role));
 		Append(key, static_cast<uint8_t>(request.Direction));
 		Append(key, request.PixelSize);
+		AppendFeatures(key, request.Features);
 		key.append(request.Text);
 		if (const auto found = cache.Entries.find(key); found != cache.Entries.end()) {
 			return found->second;

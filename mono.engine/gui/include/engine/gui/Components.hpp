@@ -308,6 +308,21 @@ namespace engine::gui {
 		core::Name LocalizationKey;
 	};
 
+	// How a text instance's characters become glyphs, beyond its font and size.
+	//
+	// Outside `Label` for `LabelPresentation`'s reason: the packed `Label` row
+	// predates these fields.
+	//
+	// @since v0.27
+	struct LabelShaping {
+		// The paragraph direction. `Automatic` reads it from the text.
+		TextDirection Direction = TextDirection::Automatic;
+
+		// A comma-separated OpenType feature list, read by `ParseTextFeatures`.
+		// A refused list shapes the text as if it were empty.
+		std::string OpenTypeFeatures;
+	};
+
 	// One bounded typed value supplied to a localized label message.
 	//
 	// A name is stable authored data. String values are bounded before they
@@ -1898,6 +1913,12 @@ namespace engine::gui {
 		LineJoin Join = LineJoin::Round;
 		StrokeSizing Sizing = StrokeSizing::FixedSize;
 		//@}
+
+		// Where this outline paints among its parent's other `UIStroke`s; a
+		// higher one is in front. Equal ones keep sibling order.
+		//
+		// @since v0.27
+		int32_t ZIndex = 0;
 	};
 
 	// Multiplies a ramp of colour and transparency into what the parent draws.
@@ -2329,6 +2350,21 @@ namespace engine::gui {
 		// Explicit padding, for the reason every other `Reserved` gives. Both
 		// handles align the whole component to eight.
 		uint8_t Reserved[6] = {};
+	};
+
+	// What the local viewer's pointer is over and holding.
+	//
+	// `Router` writes it onto the `GuiService` and `GuiObject.GuiState` reads it.
+	// One row per world rather than a flag per element, so a destroyed element
+	// needs no clean-up. Never saved or replicated: each client's pointer is its
+	// own.
+	//
+	// @since v0.27
+	struct PointerInteraction {
+		// The element under the pointer, or null.
+		ecs::Entity Hovered;
+		// The element the button went down on and still holds, or null.
+		ecs::Entity Pressed;
 	};
 
 	// Viewer-local input-method text. Kept apart from the serializable service

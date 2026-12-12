@@ -39,6 +39,7 @@
 #include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/ImageLoads.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/SettingsMenu.hpp>
@@ -4807,6 +4808,14 @@ namespace client {
 				if (const auto *local = store.Resource<engine::scene::LocalPlayer>()) {
 					request.Viewer = local->Instance;
 				}
+
+				engine::gui::RefreshLoadedImages(
+					store,
+					Renderer.TextureRevision(),
+					[this, owner = Universe_->NameOf(interfaceWorld)](engine::core::Name image) {
+						return Renderer.TextureHandle(image, owner) != nullptr;
+					}
+				);
 
 				const bool interfaceRebuilt = InterfaceList.Rebuild(store, request);
 				if (NextInterfaceSnapshot != 0 && (DisplayedInterfaceSnapshot != 0 ||

@@ -539,6 +539,10 @@ namespace engine::render {
 		return State->Textures.Find(name, Impl::TextureContentOwner(name, owner));
 	}
 
+	uint64_t Renderer::TextureRevision() const {
+		return State == nullptr ? 1 : State->Textures.TimingRevision();
+	}
+
 	bool Renderer::TextureSamplesSRGB(const core::Name &name, core::Name owner) const {
 		assets::TextureFormat format{};
 		return State != nullptr &&

@@ -2240,6 +2240,7 @@
 				{"kind":"property","name":"BorderMode","type":"Enum.BorderMode","writable":true,"valueType":"Enum.BorderMode","storage":"field"},
 				{"kind":"property","name":"BorderSizePixel","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"ClipsDescendants","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"GuiState","type":"Enum.GuiState","writable":false,"valueType":"Enum.GuiState","storage":"computed"},
 				{"kind":"property","name":"Interactable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"LayoutOrder","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"NextSelectionDown","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
@@ -2457,10 +2458,13 @@
 				{"kind":"property","name":"LocalizationArgumentCount","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"LocalizationKey","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaxVisibleGraphemes","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeatures","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeaturesError","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"RichText","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Text","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"TextBounds","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2484,6 +2488,7 @@
 				{"kind":"property","name":"ImageRectOffset","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"ImageRectSize","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"ImageTransparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"IsLoaded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"PressedImage","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"ResampleMode","type":"Enum.ResamplerMode","writable":true,"valueType":"Enum.ResamplerMode","storage":"field"},
 				{"kind":"property","name":"ScaleType","type":"Enum.ScaleType","writable":true,"valueType":"Enum.ScaleType","storage":"field"},
@@ -2510,10 +2515,13 @@
 				{"kind":"property","name":"LocalizationArgumentCount","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"LocalizationKey","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaxVisibleGraphemes","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeatures","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeaturesError","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"RichText","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Text","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"TextBounds","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2536,6 +2544,7 @@
 				{"kind":"property","name":"ImageRectOffset","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"ImageRectSize","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
 				{"kind":"property","name":"ImageTransparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"IsLoaded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"ResampleMode","type":"Enum.ResamplerMode","writable":true,"valueType":"Enum.ResamplerMode","storage":"field"},
 				{"kind":"property","name":"ScaleType","type":"Enum.ScaleType","writable":true,"valueType":"Enum.ScaleType","storage":"field"},
 				{"kind":"property","name":"Shader","type":"string","writable":true,"valueType":"Name","storage":"field"},
@@ -2559,6 +2568,8 @@
 				{"kind":"property","name":"LocalizationKey","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"MaxVisibleGraphemes","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"MultiLine","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeatures","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"OpenTypeFeaturesError","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Password","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"PlaceholderColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"PlaceholderText","type":"string","writable":true,"valueType":"String","storage":"field"},
@@ -2568,6 +2579,7 @@
 				{"kind":"property","name":"Text","type":"string","writable":true,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"TextBounds","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
 				{"kind":"property","name":"TextEditable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -2856,7 +2868,8 @@
 				{"kind":"property","name":"LineJoinMode","type":"Enum.LineJoinMode","writable":true,"valueType":"Enum.LineJoinMode","storage":"field"},
 				{"kind":"property","name":"StrokeSizingMode","type":"Enum.StrokeSizingMode","writable":true,"valueType":"Enum.StrokeSizingMode","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ZIndex","type":"number","writable":true,"valueType":"int32","storage":"field"}
 			]
 		},
 		{
@@ -4743,6 +4756,15 @@
 			]
 		},
 		{
+			"name": "GuiState",
+			"items": [
+				{"name":"Idle","value":0},
+				{"name":"Hover","value":1},
+				{"name":"Press","value":2},
+				{"name":"NonInteractable","value":3}
+			]
+		},
+		{
 			"name": "HighlightDepthMode",
 			"items": [
 				{"name":"AlwaysOnTop","value":0},
@@ -5345,6 +5367,14 @@
 			"items": [
 				{"name":"Rest","value":0},
 				{"name":"Attribute","value":1}
+			]
+		},
+		{
+			"name": "TextDirection",
+			"items": [
+				{"name":"Auto","value":0},
+				{"name":"LeftToRight","value":1},
+				{"name":"RightToLeft","value":2}
 			]
 		},
 		{

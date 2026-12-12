@@ -201,6 +201,39 @@ TEST_CASE("a cancel ends capture without a press or activation", "[gui][input][t
 	}
 }
 
+TEST_CASE("GuiState follows the pointer of the viewer that routes it", "[gui][input]") {
+	World world("gui_input.gui_state");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity button = world.Make("TextButton", screen);
+	world.Box(button, 0.0f, 0.0f, 80.0f, 40.0f);
+	const auto state = [&]() {
+		engine::core::Name value;
+		REQUIRE(world.Data.GetProperty(button, engine::core::Name("GuiState"), &value, sizeof(value)));
+		return value;
+	};
+
+	CHECK(state() == engine::core::Name("Idle"));
+	world.Move(20.0f, 20.0f);
+	CHECK(state() == engine::core::Name("Hover"));
+	world.Move(20.0f, 20.0f, true);
+	CHECK(state() == engine::core::Name("Press"));
+
+	// A second router on the world, idle elsewhere, takes nothing away.
+	Router other;
+	Pointer outside;
+	outside.Inside = false;
+	other.Update(world.Data, world.List.Commands(), outside);
+	CHECK(state() == engine::core::Name("Press"));
+
+	world.Data.GetMutable<Element>(button)->Interactable = false;
+	CHECK(state() == engine::core::Name("NonInteractable"));
+	world.Data.GetMutable<Element>(button)->Interactable = true;
+	world.Move(20.0f, 20.0f);
+	CHECK(state() == engine::core::Name("Hover"));
+	world.Move(200.0f, 200.0f);
+	CHECK(state() == engine::core::Name("Idle"));
+}
+
 TEST_CASE("a modal scope blocks outside targets within its own collector", "[gui][input][modal]") {
 	SECTION("a modal scope blocks outside pointer and semantic targets") {
 		World world("gui_input.modal");
