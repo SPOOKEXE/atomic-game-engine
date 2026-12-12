@@ -152,6 +152,9 @@ namespace client {
 		// client moves to a different server with a hard cut. The portal
 		// handoff is the seamless path; this is the one with nothing carried.
 		//
+		// The server dialled becomes the home server: where a client goes when a
+		// server a teleport or portal led it to is lost for good.
+		//
 		// @param address `host:port` of the server.
 		// @return False when the address does not parse or the socket or the
 		//         replicated world could not be made. The client is then left
@@ -1238,6 +1241,27 @@ namespace client {
 		// none is pending; `ReconnectsLeft` refills on every successful join.
 		double ReconnectAt = 0.0;
 		int ReconnectsLeft = 0;
+
+		// The server the person asked for, as opposed to one a teleport or a
+		// portal led to. Set by the first dial after a deliberate `Connect`,
+		// `Disconnect` or start, and kept through every move after it.
+		struct HomeServer {
+			engine::net::Endpoint Server;
+			// The key the person pinned it with, or empty.
+			std::string ServerKey;
+		};
+		std::optional<HomeServer> Home;
+
+		// `Connect` and `Disconnect` without touching `Home`: what a teleport, a
+		// redial and a lost session use.
+		bool Dial(const std::string &address);
+		void ReleaseSession();
+
+		// Plans a fresh join of the home server, with a full set of retries, when
+		// the server given up on is a different one. At home there is nowhere
+		// left to go, so this happens once. `ReconnectAttempts` of zero asked
+		// for no automatic dialling, this included.
+		void GoHome(double nowSeconds);
 
 		// A handoff the server sent during a poll, acted on after it: the
 		// connection that delivered it cannot be torn down inside its own poll.

@@ -64,7 +64,7 @@ namespace {
 
 static void RunPortalSuccessor(int outcome) {
 	using namespace engine;
-	const bool renderContent = outcome >= 10;
+	const bool renderContent = outcome >= 10 && outcome <= 16;
 	const bool meshContent = outcome == 11 || outcome == 13;
 	const bool refuseSourceContent = outcome == 12 || outcome == 13;
 	const bool lateLocalDemand = outcome == 14;
@@ -75,6 +75,9 @@ static void RunPortalSuccessor(int outcome) {
 	const bool readinessExpiry = outcome == 7;
 	const bool readinessDisconnect = outcome == 8;
 	const bool delayedDestination = outcome == 16;
+	// The destination dies after adoption, so the client must come home.
+	const bool loseDestination = outcome == 17;
+	bool destinationLost = false;
 	const bool returnSeam = renderContent && !delayedDestination;
 	const bool withheldSnapshot = readinessExpiry || readinessDisconnect;
 	const bool retryRefusal = outcome == 1 || lostCancellationAck || withheldSnapshot;
@@ -100,7 +103,12 @@ static void RunPortalSuccessor(int outcome) {
 	replication::Listener from(*sourceSocket, settings);
 	auto to = std::make_unique<replication::Listener>(*destinationSocket, settings);
 	from.SetIdentity(&*identity);
-	to->SetIdentity(&*identity);
+	// Its own key, so coming home also proves the home pin was kept.
+	seed.fill(std::byte{39});
+	const auto foreignIdentity = assets::SigningKey::FromSeed(seed);
+	REQUIRE(foreignIdentity);
+	const auto &destinationIdentity = loseDestination ? *foreignIdentity : *identity;
+	to->SetIdentity(&destinationIdentity);
 	const auto configure = [&](replication::Listener *listener) {
 		for (const auto &component : replication::DefaultReplicatedComponents()) {
 			listener->Authority().Replicate(
@@ -122,7 +130,7 @@ static void RunPortalSuccessor(int outcome) {
 	offer.Claim.DestinationIncarnation = 202;
 	offer.Claim.SourceSession = 123;
 	offer.Claim.Capability.fill(std::byte{42});
-	offer.Identity = identity->Public();
+	offer.Identity = destinationIdentity.Public();
 	if (retryRefusal && !withheldSnapshot) {
 		seed.fill(std::byte{38});
 		offer.Identity = assets::SigningKey::FromSeed(seed)->Public();
@@ -157,7 +165,7 @@ static void RunPortalSuccessor(int outcome) {
 	size_t sourceFresh = 0, destinationFresh = 0, sourceInputsAfterAdoption = 0,
 		   sourceInputsDuringContinuation = 0;
 	std::optional<double> destinationInputAt;
-	world::PresentationStream sourcePresentation;
+	auto sourcePresentation = std::make_unique<world::PresentationStream>();
 	auto destinationPresentation = std::make_unique<world::PresentationStream>();
 	std::optional<replication::ClientId> destinationPeer;
 	bool destinationRoutesPublished = false;
@@ -400,7 +408,13 @@ static void RunPortalSuccessor(int outcome) {
 	double now = core::Clock::Seconds();
 	from.OnUserMessage([&](replication::ClientId peer, std::span<const std::byte> bytes) {
 		if (contentRequest(sourceContent, peer, bytes)) return;
-		if (receivePresentation(sourcePresentation, sourceConsumers, bytes)) return;
+		if (destinationLost && sourcePeer && *sourcePeer != peer) {
+			sourcePeer = peer;
+			sourcePresentation = std::make_unique<world::PresentationStream>();
+			sourceConsumers = {};
+			publishedRoutes = false;
+		}
+		if (receivePresentation(*sourcePresentation, sourceConsumers, bytes)) return;
 		game::PortalSessionMessage request;
 		if (!game::DecodePortalSession(bytes, request)) return;
 		if (request.Kind == game::PortalSessionKind::Fresh) {
@@ -544,7 +558,8 @@ static void RunPortalSuccessor(int outcome) {
 		"--frames",
 		"100000",
 		"--profile-seconds",
-		readinessExpiry		 ? "25"
+		loseDestination		 ? "32"
+		: readinessExpiry	 ? "25"
 		: delayedDestination ? "20"
 		: outcome >= 4		 ? "15"
 		: outcome == 0		 ? "8"
@@ -655,7 +670,8 @@ end)
 	bool offered = false;
 	uint64_t tick = 0;
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(
-																 readinessExpiry	  ? 30
+																 loseDestination	  ? 45
+																 : readinessExpiry	  ? 30
 																 : delayedDestination ? 25
 																					  : 20
 															 );
@@ -683,7 +699,7 @@ end)
 			destinationInput |= !to->Inputs().empty();
 			if (destinationInput && !destinationInputAt) destinationInputAt = now;
 			// Allow already-sent source packets to drain across the two independent connections.
-			if (destinationInputAt && now > *destinationInputAt + .2)
+			if (destinationInputAt && now > *destinationInputAt + .2 && !destinationLost)
 				sourceInputsAfterAdoption += from.Inputs().size();
 		}
 		if (observeContent && destinationInputAt && !lateContentAuthored) {
@@ -703,6 +719,10 @@ end)
 			sourceSocket->Close();
 			sourceClosed = true;
 		}
+		if (loseDestination && !destinationLost && destinationInputAt && now > *destinationInputAt + 1) {
+			destinationSocket->Close();
+			destinationLost = true;
+		}
 		serveContent(sourceContent, from, sourcePeer, now);
 		serveContent(destinationContent, *to, destinationPeer, now);
 		from.ClearInputs();
@@ -720,7 +740,7 @@ end)
 			world::PresentationStreamFrame routes;
 			routes.Kind = world::PresentationStreamKind::Routes;
 			routes.Directory = producerRoutes;
-			REQUIRE(sourcePresentation.Queue(routes) == world::PresentationStatus::Ok);
+			REQUIRE(sourcePresentation->Queue(routes) == world::PresentationStatus::Ok);
 			publishedRoutes = true;
 		}
 		if (destinationPeer && !destinationRoutesPublished && destinationConsumers.Revision != 0) {
@@ -731,7 +751,7 @@ end)
 			destinationRoutesPublished = true;
 		}
 		if (sourcePeer)
-			sourcePresentation.Flush([&](auto bytes) { return from.SendTo(*sourcePeer, bytes, now); });
+			sourcePresentation->Flush([&](auto bytes) { return from.SendTo(*sourcePeer, bytes, now); });
 		if (destinationPeer)
 			destinationPresentation->Flush([&](auto bytes) {
 				return to->SendTo(*destinationPeer, bytes, now);
@@ -868,7 +888,7 @@ end)
 	}
 
 	if (outcome >= 2) CHECK(sourceInputsDuringContinuation > 0);
-	CHECK(sourceFresh == 1);
+	CHECK(sourceFresh == (loseDestination ? 2 : 1));
 	CHECK(destinationFresh == 0);
 	const bool portalConsumersExpected = outcome == 0 || delayedDestination || returnSeam;
 	CHECK(sourceConsumers.Endpoints.empty() == !portalConsumersExpected);
@@ -957,4 +977,11 @@ TEST_CASE(
 	"[slow][client][portal-published-retirement][gpu][.]"
 ) {
 	RunPortalSuccessor(15);
+}
+
+TEST_CASE(
+	"a client adopted through a portal comes home when the destination dies",
+	"[slow][client][portal-successor][portal-home][gpu][.]"
+) {
+	RunPortalSuccessor(17);
 }

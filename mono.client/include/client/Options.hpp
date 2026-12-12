@@ -346,7 +346,8 @@ namespace client {
 		// How many times to dial the same server again after a live session is
 		// lost. Each attempt starts from a fully released session, a second
 		// apart. Zero leaves the client disconnected. A refused admission is
-		// never retried.
+		// never retried. When the server given up on was reached by a teleport or
+		// a portal, the client then joins the server it first connected to.
 		int ReconnectAttempts = 5;
 
 		// The process this client must not outlive, or zero. Set by a program

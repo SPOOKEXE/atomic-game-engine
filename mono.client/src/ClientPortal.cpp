@@ -1,5 +1,6 @@
 #include "FrameObservation.hpp"
 #include "PortalReadiness.hpp"
+#include "RouteEndpoint.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -451,7 +452,8 @@ namespace client {
 			if (PortalApproach && PortalApproach->Route.Seam == message.Seam &&
 				PortalApproach->Route.Destination == message.Destination) {
 				if (PortalApproach->Route.Identity == message.Identity &&
-					PortalApproach->Route.Port == message.Port) {
+					PortalApproach->Route.Port == message.Port &&
+					PortalApproach->Route.Address == message.Address) {
 					PortalApproach->Route = message;
 					PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
 					return true;
@@ -460,8 +462,7 @@ namespace client {
 			DropPortalApproach();
 			PortalApproach = std::make_unique<PortalApproachReplica>();
 			PortalApproach->Route = message;
-			PortalApproach->Endpoint = ConnectedServer;
-			PortalApproach->Endpoint.Port = message.Port;
+			PortalApproach->Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
 			PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
 			return true;
 		}
@@ -480,8 +481,7 @@ namespace client {
 			PortalNext = std::make_unique<PortalSuccessor>();
 			auto &next = *PortalNext;
 			next.Offer = message;
-			next.Endpoint = ConnectedServer;
-			next.Endpoint.Port = message.Port;
+			next.Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
 			next.Deadline = core::Clock::Seconds() + 15;
 			next.View.Pipeline = PipelineSelected;
 			next.Readiness = std::make_shared<PortalReadinessController>(PortalReadinessSettings{
@@ -729,6 +729,14 @@ namespace client {
 	}
 
 	void Client::Disconnect() {
+		// A pin a teleport or a portal brought belongs to that server alone, so
+		// the next dial gets the person's own back.
+		if (Home) Settings.ServerKey = Home->ServerKey;
+		Home.reset();
+		ReleaseSession();
+	}
+
+	void Client::ReleaseSession() {
 		using namespace engine;
 		ReconnectAt = 0.0;
 		PendingHandoff.reset();
@@ -793,11 +801,26 @@ namespace client {
 
 	bool Client::Connect(const std::string &address) {
 		Disconnect();
+		return Dial(address);
+	}
+
+	bool Client::Dial(const std::string &address) {
+		ReleaseSession();
 		Settings.ConnectAddress = address;
 		if (address.empty()) return false;
 		if (BeginConnecting()) return true;
-		Disconnect();
+		ReleaseSession();
 		return false;
+	}
+
+	void Client::GoHome(double nowSeconds) {
+		if (Settings.ReconnectAttempts <= 0 || !Home) return;
+		if (engine::net::Endpoint::Parse(Settings.ConnectAddress) == Home->Server) return;
+		ENGINE_WARN("client: gave up on {}; going home to {}", Settings.ConnectAddress, Home->Server.Text());
+		Settings.ConnectAddress = Home->Server.Text();
+		Settings.ServerKey = Home->ServerKey;
+		ReconnectsLeft = Settings.ReconnectAttempts;
+		ReconnectAt = nowSeconds;
 	}
 
 	void Client::DropPortalReplica(engine::world::WorldId world) {
@@ -1352,6 +1375,8 @@ namespace client {
 		PlayDirectorySession = PlayDirectoryRevision = 0;
 		ConnectedServer = next.Endpoint;
 		Settings.ConnectAddress = next.Endpoint.Text();
+		// A redial must expect this server's key, not the one it was reached from.
+		Settings.ServerKey = next.Offer.Identity.ToHex();
 		Replicated = next.World;
 		ReportedJoin = true;
 		ReportedAdmission = true;

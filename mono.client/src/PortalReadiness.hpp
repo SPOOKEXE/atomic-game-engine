@@ -25,7 +25,7 @@ namespace client {
 		return approach.Kind == engine::game::PortalSessionKind::Approach &&
 			   transfer.Kind == engine::game::PortalSessionKind::Transfer &&
 			   approach.Destination == transfer.Claim.Destination && approach.Identity == transfer.Identity &&
-			   approach.Port == transfer.Port;
+			   approach.Port == transfer.Port && approach.Address == transfer.Address;
 	}
 	// Only a live authenticated replica may keep producing an aperture image.
 	// The successor takes precedence once an advisory approach becomes a transfer.

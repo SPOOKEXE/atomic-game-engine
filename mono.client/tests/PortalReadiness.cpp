@@ -1,5 +1,7 @@
 #include "PortalReadiness.hpp"
 
+#include "RouteEndpoint.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
@@ -340,6 +342,26 @@ TEST_CASE("Portal approach promotes only its authenticated destination route") {
 	transfer.Port = approach.Port;
 	transfer.Identity.Value[0] = 8;
 	CHECK_FALSE(client::PortalApproachMatchesTransfer(approach, transfer));
+	transfer.Identity = approach.Identity;
+	transfer.Address = "198.51.100.4";
+	CHECK_FALSE(client::PortalApproachMatchesTransfer(approach, transfer));
+	approach.Address = transfer.Address;
+	CHECK(client::PortalApproachMatchesTransfer(approach, transfer));
+}
+
+TEST_CASE("a route is dialled at its own address, or at the host that sent it") {
+	using engine::net::Endpoint;
+	const auto connected = Endpoint::FromIPv4({192, 168, 1, 20}, 7777);
+	CHECK(client::RouteEndpoint(connected, "", 9000).Text() == "192.168.1.20:9000");
+	CHECK(client::RouteEndpoint(connected, "198.51.100.4", 9000).Text() == "198.51.100.4:9000");
+	CHECK(client::RouteEndpoint(connected, "2001:db8::9", 9000).Text() == "[2001:db8::9]:9000");
+	// Every address the decoder lets through must parse here too.
+	CHECK(
+		client::RouteEndpoint(connected, "::ffff:192.168.100.200", 9000).Family ==
+		engine::net::AddressFamily::IPv6
+	);
+	CHECK_FALSE(client::RouteEndpoint(connected, "play.example", 9000).IsValid());
+	CHECK_FALSE(client::RouteEndpoint(connected, "198.51.100.4:80", 9000).IsValid());
 }
 
 TEST_CASE("Portal image producer stays on an admitted local route through handoff") {

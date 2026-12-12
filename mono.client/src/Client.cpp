@@ -8,6 +8,7 @@
 #include "PortalReadiness.hpp"
 #include "PresentationFrameMetadata.hpp"
 #include "PresentationPacing.hpp"
+#include "RouteEndpoint.hpp"
 #include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
@@ -2128,6 +2129,7 @@ namespace client {
 			ENGINE_ERROR("--connect '{}' is not a host:port", Settings.ConnectAddress);
 			return false;
 		}
+		if (!Home) Home = HomeServer{*server, Settings.ServerKey};
 
 		engine::world::WorldSettings world;
 		world.Name = engine::core::Name(
@@ -2285,10 +2287,8 @@ namespace client {
 	}
 
 	void Client::FollowTeleportHandoff(const engine::game::TeleportHandoff &handoff) {
-		// The destination listens on the host this client already reached, which
-		// is the same assumption a portal successor makes.
-		engine::net::Endpoint destination = ConnectedServer;
-		destination.Port = handoff.Port;
+		const engine::net::Endpoint destination =
+			RouteEndpoint(ConnectedServer, handoff.Address, handoff.Port);
 		ENGINE_INFO("client: teleporting to '{}' at {}", handoff.Place, destination.Text());
 		// Twenty seconds covers the destination's handshake and its answer, and
 		// stays inside the thirty it holds the player for.
@@ -2297,7 +2297,7 @@ namespace client {
 		};
 		TeleportReturnPending = false;
 		Settings.ServerKey = handoff.Identity.ToHex();
-		if (!Connect(destination.Text())) {
+		if (!Dial(destination.Text())) {
 			ReturnFromFailedTeleport("the destination could not be dialled");
 			return;
 		}
@@ -2311,7 +2311,7 @@ namespace client {
 		TeleportReturnPending = false;
 		ENGINE_WARN("client: teleport failed ({}); rejoining {}", why, back.Address);
 		Settings.ServerKey = back.ServerKey;
-		if (!Connect(back.Address)) ENGINE_ERROR("client: could not rejoin {}", back.Address);
+		if (!Dial(back.Address)) ENGINE_ERROR("client: could not rejoin {}", back.Address);
 	}
 
 	size_t Client::WorldCount() const {
@@ -2654,9 +2654,13 @@ namespace client {
 				ReconnectAt = 0.0;
 				const std::string address = Settings.ConnectAddress;
 				ENGINE_INFO("client: redialling {} ({} attempt(s) left)", address, ReconnectsLeft);
-				if (!Connect(address) && ReconnectsLeft > 0) {
-					ReconnectsLeft--;
-					ReconnectAt = nowSeconds + 1.0;
+				if (!Dial(address)) {
+					if (ReconnectsLeft > 0) {
+						ReconnectsLeft--;
+						ReconnectAt = nowSeconds + 1.0;
+					} else {
+						GoHome(nowSeconds);
+					}
 				}
 			}
 			return;
@@ -2773,8 +2777,9 @@ namespace client {
 
 		// **A lost session is released here, not left frozen.** A presentation
 		// host is the exception: `PumpPresentationHost` ends that process on loss.
-		// A refusal is final; a session that was admitted and then died is
-		// redialled a bounded number of times, each from a clean slate.
+		// A refusal is final, and a server that never answers counts as one; a
+		// session that was admitted and then died is redialled a bounded number of
+		// times, each from a clean slate. Past either, only home is left to try.
 		if (PresentationLink == nullptr && Connection != nullptr) {
 			const bool refused = Connection->Rejected();
 			const bool lost = Connection->Admitted() && !Connection->Live();
@@ -2788,10 +2793,12 @@ namespace client {
 					ReturnFromFailedTeleport("the destination could not be reached");
 					return;
 				}
-				Disconnect();
+				ReleaseSession();
 				if (lost && ReconnectsLeft > 0) {
 					ReconnectsLeft--;
 					ReconnectAt = nowSeconds + 1.0;
+				} else {
+					GoHome(nowSeconds);
 				}
 			}
 		}

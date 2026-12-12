@@ -108,10 +108,18 @@ runtime to admit arrivals.
 A place held by another server process under the same driver also hands the
 client over. The source adds a random token and the client's key to the
 envelope. The destination rebuilds the player, holds it for 30 seconds, and
-answers on the `teleport-handoff` bus channel with its port and identity. The
-source forwards that to the client as `game::TeleportHandoff`. The client drops
-its session, dials that port on the same host, and presents the token in a
+answers on the `teleport-handoff` bus channel with its address, port and
+identity. The source forwards that to the client as `game::TeleportHandoff`. The
+client drops its session, dials the destination, and presents the token in a
 `game::TeleportClaim`. The token is single use and bound to the client's key.
+
+A route names its destination's machine, and a teleport handoff and a portal
+session message follow one rule. The destination stamps its own public address.
+It stamps nothing when it runs on the driver's machine. A source elsewhere fills
+an empty address with the driver machine's address before it forwards the route.
+A client reads an empty address as the host it is connected to. So servers on
+one machine send no address at all. The address is one bare IPv4 or IPv6
+address. The decoder refuses a name, a port or anything longer.
 
 The source keeps its player for the whole exchange. `TeleportService.Teleported`
 fires there with the player and the place once the destination has accepted
@@ -124,10 +132,16 @@ client whose claim is refused or not answered in 20 seconds, or that cannot
 reach the destination, rejoins the source. That is a fresh join, so
 `PlayerAdded` fires again there.
 
-Future work: servers on different machines. The destination is assumed to
-share the source's host address, which a portal handoff also assumes. Swapping
-to a server on another machine needs an address the destination or the control
-plane hands out, and a join ticket issued before the source lets go.
+A client whose server dies goes home. It dials the lost server again up to
+`client.reconnect-attempts` times, a second apart, and a redial that nothing
+answers ends that early. Home is the server the person first asked for, with the
+key they pinned, and it is kept through every teleport and portal. When the
+server given up on is not home, the client joins home once, as a fresh join with
+a full set of retries. Losing home itself leaves the client disconnected, and so
+does `client.reconnect-attempts` of zero. A deliberate connect or disconnect
+picks a new home.
+
+Future work: a join ticket issued before the source lets go.
 
 The current stores are gameplay services. They are not a session ledger,
 account database, chat archive, or moderation audit log. Control-plane state
