@@ -140,6 +140,9 @@ namespace engine::assets {
 		// Canonical generated region source and its ordinary baked placement list.
 		RegionArtifact,
 		AProcedural,
+
+		// One streaming cell of a world, cooked. See `CellBundle`.
+		ACell,
 	};
 
 	// The lowercase name for a form, which is also its canonical extension.

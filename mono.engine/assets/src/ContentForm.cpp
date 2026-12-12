@@ -112,6 +112,7 @@ namespace engine::assets {
 			{ContentForm::AImageGraph, "aimagegraph", AssetKind::ImageGraph, false},
 			{ContentForm::RegionArtifact, "rga", AssetKind::Data, true},
 			{ContentForm::AProcedural, "aproc", AssetKind::Data, false},
+			{ContentForm::ACell, "acell", AssetKind::Data, false},
 		};
 
 		const Row *RowOf(ContentForm form) {

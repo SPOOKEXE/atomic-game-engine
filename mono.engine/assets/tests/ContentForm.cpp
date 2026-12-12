@@ -51,6 +51,7 @@ namespace {
 		{"aimagegraph", ContentForm::AImageGraph, AssetKind::ImageGraph, false},
 		{"rga", ContentForm::RegionArtifact, AssetKind::Data, true},
 		{"aproc", ContentForm::AProcedural, AssetKind::Data, false},
+		{"acell", ContentForm::ACell, AssetKind::Data, false},
 
 		{"atex", ContentForm::ATex, AssetKind::Texture, false},
 		{"aseq", ContentForm::ASeq, AssetKind::Animation, false},

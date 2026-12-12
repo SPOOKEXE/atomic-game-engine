@@ -63,3 +63,20 @@ if(MONO_FUZZ_PROCEDURAL_DESCRIPTION)
 	set_target_properties(fuzz_procedural_description PROPERTIES
 		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()
+
+option(MONO_FUZZ_CELL_BUNDLE "Build the streaming cell bundle parser with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_CELL_BUNDLE)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_CELL_BUNDLE requires Clang with libFuzzer")
+	endif()
+	# Instrument the parser and the byte and hash helpers under it.
+	add_executable(fuzz_cell_bundle
+		fuzz/CellBundle.cpp src/CellBundle.cpp src/ContentHash.cpp ../core/src/Bytes.cpp)
+	target_include_directories(fuzz_cell_bundle PRIVATE include)
+	target_link_libraries(fuzz_cell_bundle PRIVATE Engine::core Vendor::blake3)
+	target_compile_options(fuzz_cell_bundle PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_cell_bundle PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_cell_bundle PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
