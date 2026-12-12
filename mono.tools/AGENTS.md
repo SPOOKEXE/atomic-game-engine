@@ -117,5 +117,5 @@ regenerated when the build complains. Do not add a `--update` flag.
 
 ## Not here yet
 
-`bindgen`, `assetc`, `scenemerge`, `tsluau` and `mcp` are named in
+A scene merge tool and a TypeScript to Luau compiler are named in
 `repo_layout.md` §3 and do not exist. Each arrives with the thing it serves.

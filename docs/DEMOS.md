@@ -7,6 +7,28 @@ These are built-in demo projects that are available to all users under the dropd
 
 <img src="../assets/demos/built-in-demo-dropdown-list.png" width="500px">
 
+In Studio, open the `Demos` menu. In the client, pass the path:
+`just run --script mono.engine/examples/assets/scripts/Cloth.luau`. Each script
+starts with a comment that says what it shows and how to run it. `TornadoSim`
+is an authored world in `mono.engine/examples/assets/worlds/`.
+
+## Demo list
+
+| Demo | What it shows |
+|---|---|
+| `Rings`, `Playground`, `Slide`, `Workshop` | First scenes: scripted parts, a character world, a physics park, meshes and images made in Luau. |
+| `Materials`, `Environment`, `Particles`, `Planet`, `Terrain`, `Magic` | Authored materials, sky and fog, emitters, procedural planets, endless terrain, spells that dig into it. |
+| `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
+| `BlackHoleSimulator` | A gravitational lens and its light emission as two separate instances. |
+| `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour. |
+| `SoftBodies`, `SkinBench`, `RainYard` | Soft bodies and spring bones; skin deformation; water on surfaces. |
+| `WormholeLab`, `WormholeDoors`, `WormholeBalls`, `WormholeBreath`, `WormholeFlythrough`, `WormholeLight` | Wormholes in one world: the lens, flat doorways, physics through every mouth shape, a throat that changes size, a long throat, light through a doorway. |
+| `WormholeHub`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. |
+| `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
+| `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
+| `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
+| `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
+
 ## Demo GIFs
 
 ### Blackhole Lens Effect

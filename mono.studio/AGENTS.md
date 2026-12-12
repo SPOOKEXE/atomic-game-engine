@@ -246,22 +246,19 @@ stable - the instance, not the text.
 
 - **One VM per world.** Before execution, select the common language among
   active runnable scripts selected by role; refuse mixed-language worlds.
-  Default empty worlds to Luau. Replicated worlds still start Luau, and
-  JavaScript LocalScripts remain unsupported.
+  Default empty worlds to Luau. A replicated world starts Luau and switches to
+  the language of the first client scripts that arrive, unless one in the
+  current language is among them (`client::AdoptReplicaScriptLanguage`).
 - **Headless runs no interface backends.** `--headless` starts the imgui
   context but not its platform or renderer backends, so panel *drawing* is
   skipped entirely - what a headless run exercises is the universe, the scripts,
   the presentation phase and the render. Driving the panels themselves without a
   window needs the backends replaced rather than skipped, and that is the shape
   a scripted or agent-driven editor will need.
-- **No reference picker.** A `PropertyType::Reference` shows its target's name
-  and cannot be changed. Picking one means a modal over the tree.
-- **No syntax highlighting and no line-number gutter.** The script editor is a
-  plain multiline field in imgui's default proportional font. A monospace font
-  is a file this repository does not have and a licence somebody has to choose.
-- **No two-way sync.** A Rojo project is read, never written back. Conflict
-  semantics for everything the editor can touch is a real piece of work rather
-  than a flag, and `docs/retired/v07v08.md` files it under v0.10.
+- **No write back to a Rojo project.** A Rojo project is read, never written.
+  Conflict semantics for everything the editor can touch is a real piece of work
+  rather than a flag. One script opened in an external editor does sync both
+  ways, through its staged file (`studio::ExternalEditorSettings`).
 
 ## A file's shape decides its class, and its class decides its context
 

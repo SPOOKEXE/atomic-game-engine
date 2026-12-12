@@ -783,11 +783,11 @@ is, and `tests/PhysicsWorld.cpp` no longer holds the case that pinned it.
 
 What is still absent:
 
-- **Gravity.** There is no gravity row in §3.5, `scene::RigidBody` has no
-  gravity scale, and a world with no down - an orbital simulation, a top-down
-  game - should not have to switch one off. A host applies weight in its own
-  `PreSimulation` system, which is what `tests/Behaviour.cpp` does. Adding a
-  gravity term here is a change to the design note first.
+- **Gravity.** This module applies none, and `scene::RigidBody` has no gravity
+  scale: a world with no down should not have to switch one off. A host
+  registers `scene::RegisterGravitySystem`, which turns the `scene::Gravity`
+  row into acceleration in `PreSimulation`. Adding a gravity term here is a
+  change to the design note first.
 - **Speculative contacts.** Pairs separated by up to `SPECULATIVE_DISTANCE`
   (two millimetres, `NarrowPhase.hpp`) get a single-point solver *row* with a
   bias that stops them at the surface, and nothing else: no friction, no
@@ -807,10 +807,10 @@ What is still absent:
   reads the speed left after cached impulses, not raw gravity, so one tick of
   gravity on a resting body does not wake its sleeping support.
   `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard all three.
-- **Joints and constraints of any other kind.** The solver's row is a contact:
-  a normal, two friction directions and a correction. A distance joint or a
-  motor is a different row type and a different setup pass, and half of one is
-  worse than none.
+- **Joints inside the contact solver.** Its row is a contact: a normal, two
+  friction directions and a correction. Motors, welds and constraint classes
+  are solved by their own passes in `src/Joints.cpp` (`SolveRigidJoints`,
+  `SolveConstraintJoints`), with their own row type.
 - **Continuous collision between two *moving* bodies.** `SweepFastBodies`
   pairs each moving body against the full dynamic index through
   `spatial::ShapeCast`, in canonical index order. A still body never queries:
@@ -841,7 +841,7 @@ What is still absent:
   rather than flooding an island at once. That is bounded and deterministic;
   what it is not is instant, and a tall stack takes as many ticks to wake as it
   is high.
-- **Lag-compensation rewind.** It needs a history of transforms per world, which
-  is a storage decision and not a physics one.
+- **Lag-compensation rewind.** `replication::Rewind` keeps a history of
+  positions. No query here runs against a past tick.
 - **Cross-platform determinism.** Not promised, and §3.5 says to document it as
   not promised. Same binary and same platform is the guarantee.

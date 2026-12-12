@@ -333,14 +333,11 @@ pipeline puts the node immediately before the write.
   rather than its own transform, because its vertices are already in skin
   space. Combining distinct skins into one mesh is refused until the asset
   format can name more than one palette.
-- **No materials.** `AssetKind::Material` names a kind nothing writes.
-  `Submesh::Material` is what the source file called a run and `Submesh::Texture`
-  is an asset that exists; when a material format arrives, the second becomes
-  what that material references.
-- **No model writer, and no `.rbxl` or `.rbxlx`.** Both readers read; nothing
-  here produces either format. A place file is the same container with more
-  services in it and would read today, but nothing asks for one - Rojo's table
-  maps a *model*.
+- **No material asset from a model.** `assets/Material.hpp` is the format, and
+  no importer here writes one. `Submesh::Material` is what the source file
+  called a run and `Submesh::Texture` is the texture asset it draws with.
+- **No Roblox writer.** `.rbxm`, `.rbxmx`, `.rbxl` and `.rbxlx` are read
+  (`RobloxModel.hpp`); nothing here produces any of them.
 - **No animation, no morph targets, no rigid bodies.** PMX carries all three and
   this reads none of them. The index widths are parsed anyway so that the day
   there is a consumer, the cursor already knows how to step over them.

@@ -1,6 +1,15 @@
 # DEFERRED
 
-Retired deferred items are in `docs/retired/DEFERRED.md`.
+Retired documents live in git, not in the tree. A comment that cites
+`docs/retired/`, `docs/QUIC.md` or `docs/FUTURE_COMPONENTS.md` names one of
+these. Read it from the last revision that has it:
+
+| Document | Command |
+|---|---|
+| Retired deferred items | `git show v0.23.1:docs/retired/DEFERRED.md` |
+| `ARCH_REVIEW.md`, `NON-EUCLIDEAN.md`, `ROADMAP.md` | `git show v0.26.1:docs/retired/<name>` |
+| `QUIC.md`, `FUTURE_COMPONENTS.md` | `git show v0.19.0:docs/<name>` |
+| `SCRIPT_CONCURRENCY.md`, `v07v08.md` | `git show ee40afbf4^:docs/retired/<name>` |
 
 ## Format
 
@@ -35,8 +44,10 @@ Completed interface work is archived as D00130.
 - **`ImageLabel.IsLoaded` and `ImageButton.IsLoaded`.** Need a shared,
   per-content state table filled by the client texture cache. `gui` is shared
   and cannot depend on the client cache.
-- **`TextLabel.OpenTypeFeatures` and `.TextDirection`.** Need HarfBuzz or an
-  equivalent shaping layer behind `GlyphAtlas`.
+- **`TextLabel.OpenTypeFeatures` and `.TextDirection`.** Text is shaped and a
+  `TextShapeRequest` takes a direction, but the compiler always passes
+  `Automatic`. The direction needs a `Label` field with its saved and wire
+  form. Features also need a list on `TextShapeRequest`.
 - **`GuiObject.GuiState`.** Router hover and press state is local to one client
   and deliberately is not replicated. Exposing it as a component would make
   several clients write the same instance.
@@ -73,18 +84,6 @@ needs client-initiated travel and supplies that policy. The shared client
 follow behaviour belongs beside `game::ApplyMoveInput`, not in a second host
 implementation.
 Completed replica script and GUI arrival work is archived as D00132.
-
-### [_] D00109
-
-`replication::Prediction` records and reconciles opaque inputs, but no client
-simulation replays `Connector::Unconfirmed()`. That is deliberate: the current
-character controller sends intent to the server and does not run a local physics
-step, so it has no state to reconcile.
-
-Reopen this only for an interaction whose latency requires a client simulation
-step. The consumer must apply the remaining opaque inputs after reconciliation;
-`Connector` cannot do that without knowing what each input means.
-Completed input-path wiring is archived as D00133.
 
 ### [_] D00106
 

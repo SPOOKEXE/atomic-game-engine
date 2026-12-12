@@ -518,7 +518,7 @@ come out differently.
 
 ## Both programs are on this module, and there is no second definition left
 
-`mono.client/include/client/Demo.hpp` and
+The client's scene header and
 `mono.server/include/server/Simulation.hpp` each carried their own components
 until v0.4. They do not any more: the client's `Transform`,
 `PreviousTransform`, `Visual`, `SceneBounds` and `ActiveCamera` and the server's
@@ -646,26 +646,19 @@ mute with nothing in the file saying why.
   of `v02v03v04.md` §3.5 belong to `physics` at L8, which reads these components
   and is not read by them.
 
-  Two systems *are* registered here, and the line between them and the ones
-  above is worth stating rather than leaving to be rediscovered:
-  `RegisterGravitySystem` (`Gravity.hpp:62`) and `RegisterOwnershipSystem`
-  (`Ownership.hpp:101`). Both compute a property of a row from that row and its
-  ancestors and from nothing else - no broadphase, no pairs, no solver, no other
-  module's components - which is the same argument `ResolveAttachments` makes
-  about an attachment's world frame being a function of its parent's placement.
-  A system that has to see a second module's data is the kind that does not
-  belong here.
-
-  This bullet read "No systems" until v0.19, by which time there were two.
+  Five systems *are* registered here: gravity, ownership, the animation clock,
+  bone controllers and terrain (`Register*System`). Each computes from this
+  module's own rows and from nothing else - no broadphase, no pairs, no solver,
+  no other module's components - which is the same argument `ResolveAttachments`
+  makes about an attachment's world frame being a function of its parent's
+  placement. A system that has to see a second module's data is the kind that
+  does not belong here.
 - **No world AABB, and no `Ray` anything.** `core::AABB`, `core::Ray` and
   `core::RayHit` exist now - they landed with `spatial`, the module that gave
   them a consumer - and none of them belongs in a component here. A world AABB
   is a function of `Transform` and `Bounds`, and storing a derived fact is how
   it goes stale. `WorldBounds` is not that: it is authored, it is one per world,
   and nothing derives it from anything.
-- **No `Camera` class in the class table.** Only `Part`. A camera is an instance
-  in the v0.6 model and will want one; registering it before anything creates one
-  would be guessing at its component set.
 - **No predicted-entity index range.** That changes how the entity directory is
   laid out and belongs in `ecs`; `Store::SetAdoptOnly` is what guards the hole
   meanwhile.
@@ -995,22 +988,17 @@ Two things follow, and both are conventions rather than mechanisms:
 client that rolls prediction back to before a crossing holds a `Seen` ahead of
 the `Transit` and snaps a second time. Untested.
 
-## Ten components here are read by nothing, and that is a state rather than a gap
+## Animation, constraint, LOD, sky and terrain rows are read outside this module
 
 `Skeleton`, `Bone`, `AnimationClip`, `Animator`, `AnimationTrack`, `Constraint`,
-`LevelOfDetail`, `Atmosphere`, `Clouds` and `Terrain` landed at v0.19 with no
-consumer in the engine. That is decision 16 - *a surface may ship complete and
-frozen with its implementation deliberately unwired*, revisited never - and root
-`AGENTS.md`'s warning that an unwired subsystem is not dead code.
-`docs/FUTURE_COMPONENTS.md` is what each gets wired to and in what order; do not
-repeat that argument here, and do not delete one for having no reader.
+`LevelOfDetail`, `Atmosphere`, `Clouds` and `Terrain` are authored here. `render`,
+`physics`, `game` and the client read them, so a field's meaning is shared with
+a module this one cannot include.
 
 **They are registered rather than left to register themselves, and that is not
 tidiness.** `ecs::Components::Seal()` is called by the client and the server at
 start-up, so a type that first reaches `Components::Of<T>` after the seal aborts
-the process - which is the failure `scene.Sun` was found in at
-v0.19. Declaring the storage up front is also what makes the version
-that wires it a change to behaviour rather than a change to the save format.
+the process.
 
 Four things a reviewer should refuse:
 

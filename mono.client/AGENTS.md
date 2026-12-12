@@ -119,8 +119,8 @@ a draw list yes, a window no.
 ## The demo scene is gone, and what replaced it
 
 `Demo.hpp` and `Demo.cpp` were to go away when there was a game file to load a
-scene from. **There is one now**: `mono.engine/examples/Rings.luau` builds the
-ring scene through the same class table `Instance.new("Part")` resolves against,
+scene from. **There is one now**:
+`mono.engine/examples/assets/scripts/Rings.luau` builds the ring scene through the same class table `Instance.new("Part")` resolves against,
 and `--script` loads it. The C++ `BuildDemoWorld` is deleted and the files are
 `Scene.hpp` and `Scene.cpp`, which is what they now hold - the client's own half
 of loading a world, and no scene of their own.

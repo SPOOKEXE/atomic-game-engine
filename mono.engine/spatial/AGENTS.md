@@ -224,15 +224,13 @@ Raising either is a measurement, not an opinion.
   contact cache are L8 and are all in that module now. This one holds the index
   and the queries over it, and a contact list or a manifold appearing here means
   the layers have been inverted.
-- **No frustum culling.** It is the second consumer this structure was made a
-  module for, and it wants a `render` consumer that arrives at v0.6. A plane set
-  and a half-space test with nothing calling them is surface with a maintenance
-  cost and no benefit - §3.4's rule applied to this module.
-- **No BVH.** Decision 4 chose the uniform grid on the grounds that a world is a
-  bounded subarea. Replacing it is an *algorithmic* change, which by the
-  allocation and algorithms rule needs a measurement taken in `release` and a
-  number written into a comment. `benchmarks/HashGrid.cpp` is where that number
-  would come from.
+- **No frustum culling.** `graph::Frustum` is the plane set and `render` tests
+  its own draw bounds against it. A second one here would have no caller.
+- **No BVH behind `HashGrid`.** `DynamicBvh` is a separate index beside it. The
+  grid is uniform on the grounds that a world is a bounded subarea. Replacing it
+  is an *algorithmic* change, which by the allocation and algorithms rule needs
+  a measurement taken in `release` and a number written into a comment.
+  `benchmarks/HashGrid.cpp` is where that number would come from.
 - **No walk along a swept box.** `ShapeCast` still asks the volume walk for the
   union of where the box starts and where it ends, which is loose for a long
   sweep in the same way a raycast's segment bounds were. The ray walk does not

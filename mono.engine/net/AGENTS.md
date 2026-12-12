@@ -349,23 +349,10 @@ may call it.
 
 ## Not here yet
 
-- **The transports.** A loopback and an asio UDP socket, both driving `Link`.
-- **Reliability.** The acknowledgement window is carried and recorded; nothing
-  resends against it yet.
-- ~~**Binding the agreement to a server identity.**~~ Closed. On the datagram
-  wire it is a signature over the admission transcript; under QUIC it is RFC
-  7250's raw public key inside the handshake, checked against
-  `ConnectorSettings::ServerIdentity`. The argument is unchanged and worth
-  keeping: an unauthenticated agreement is safe against a listener and not
-  against a relay, which can hold one exchange with each side and read
-  everything.
-- `upstream/`, `downstream/`, `predict/` - replication, v0.3's remaining items.
-- `http/`, `websocket/` - userland networking and the origin's asset serving,
-  which is what `mono.cdn`'s streaming waits on.
 - **NAT traversal and relay**, a known gap: the transport encrypts, orders and
   rate-limits and has no answer for two peers that cannot see each other.
-- **Interest management and lag compensation**, both later and both with their
-  own plans.
+- **Replication.** Interest, priority, prediction and the rewind history are
+  `replication`'s, above this module. Nothing here reads a world.
 - **HTTP/3**, which `quic/` could carry and the in-tree TLS gives up. It is the
   half of `D00014`'s second-consumer argument that is now unserved, and it comes
   back with a certificate-verifying backend rather than with new transport

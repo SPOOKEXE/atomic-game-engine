@@ -990,11 +990,11 @@ that fits. What a given row costs is only known once `offer` has written it.
 
 ## Not here yet
 
-- **A weapon, a health pool, or anything else a game decides.**
-  `examples::Shooting` is the demo's rule and `mono.server` joins it to `Rewind`;
-  a second game would write its own, which is the point of `Input::Bytes` being
+- **A weapon, a health pool, or anything else a game decides.** `Rewind` keeps
+  the positions a game needs to check a shot against the tick its sender saw.
+  Which shot hits is the game's, which is the point of `Input::Bytes` being
   "the game's own encoding". A hit test in *this* module would be a game rule in
-  a network one.
+  a network one, and no program here calls `Rewind` yet.
 - **A line of sight in the priority score.** Supplied at v0.9 as
   `DistancePriority::Blocked`, on the same terms as the rest. Distance is
   supplied too -
@@ -1013,11 +1013,9 @@ that fits. What a given row costs is only known once `offer` has written it.
   dearer than the subtraction beside it, so anything already scoring below
   `OcclusionFloor` is never asked about - it cannot be moved far enough by
   occlusion to change its place in the order.
-- **Authenticating a *client*.** The server is authenticated at v0.9 - see
-  below - and the other direction is not: `SetAdmission` still decides who gets
-  in on whatever a game knows, and the default admits anybody who completes the
-  handshake. A client identity would be a second key pair and a second pin, and
-  it is a different problem from the relay one.
+- **An account.** A client can prove a key (`ConnectorSettings::ClientIdentity`,
+  `Listener::SetClientPolicy`, `Listener::RequireClientIdentity`). What that key
+  is worth to a game, and who may hold one, is the host's to decide.
 
 ## The server's identity is what makes the encryption worth having
 

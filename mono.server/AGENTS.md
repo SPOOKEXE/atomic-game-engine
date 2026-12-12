@@ -348,7 +348,8 @@ public header.
 ## Not here yet
 
 `orchestration` at L12 - sessions, matchmaking, sharding, drain - is a `server`
-module and does not exist. Neither do `ledger` nor `persistence`.
+module and does not exist. Neither does `ledger`. Durable DataStore providers
+are `Engine::datastore`.
 
 Two things this section used to list have since arrived, and neither grew inside
 `mono.server`, which is the point:
