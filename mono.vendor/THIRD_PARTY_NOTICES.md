@@ -45,7 +45,7 @@ distributions must carry its notice. Configuration lives in
 | cryptopp-cmake | **no** | **no** | **no** | BSD-3-Clause |
 | BLAKE3 | once `assets` is linked | once `assets` is linked | — | CC0-1.0 **or** Apache-2.0 **or** Apache-2.0-LLVM |
 | Zstandard | once `cdn` links it | once `cdn` links it | — | BSD-3-Clause **or** GPLv2 — **we take BSD** |
-| pl_mpeg | yes | **no** | — | MIT |
+| pl_mpeg | yes | **no** | - | MIT |
 
 shaderc is one submodule and **four** notices: it pins glslang, SPIRV-Tools and
 SPIRV-Headers in its own `DEPS` file rather than as submodules, so they arrive

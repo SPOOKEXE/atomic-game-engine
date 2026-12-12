@@ -6267,6 +6267,7 @@ type CreatableInstances = {
 	ImageLabel: ImageLabel,
 	TextBox: TextBox,
 	ViewportFrame: ViewportFrame,
+	VideoFrame: VideoFrame,
 	ScreenGui: ScreenGui,
 	SurfaceGui: SurfaceGui,
 	BillboardGui: BillboardGui,

@@ -687,10 +687,8 @@ portal transfer (`mono.engine/script/src/PortalTransfer.cpp`) and
 portal session (`mono.engine/game/include/engine/game/PortalSession.hpp`).
 A hosted control plane still needs account identity, party membership, lobby
 and match allocation, reconnect orchestration, and broader travel policies.
-Worlds are placed on hosts across several machines and come back on another one
-when a host dies (`mono.engine/world/include/engine/world/Placement.hpp`).
-Placement by region is open: every host in one fleet must be a few milliseconds
-from its driver.
+Region placement and host recovery need a real multi-host deployment to validate.
+They cannot be proved with only several worlds in one executable.
 
 First useful slice: a party enters a reserved match, reconnects after a dropped
 connection, and returns together. Name what happens when a destination fails.
