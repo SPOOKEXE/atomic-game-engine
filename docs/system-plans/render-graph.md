@@ -87,7 +87,7 @@ the frame that was authored flat before:
 | `engine.lighting` | view | ssao, deferred-lighting, then the passes split out of it |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
 | `engine.translucency` | view | mirror-overlay, transparent, wormholes, then the passes split out of it |
-| `engine.post` | view | shader-lenses, dof, god-rays, bloom, tonemap |
+| `engine.post` | view | shader-lenses, dof, god-rays, bloom, tonemap, adornments |
 | `engine.output` | frame | present, interface, overlay, output-image |
 
 ## 4. Easy to write
