@@ -98,6 +98,9 @@ namespace studio {
 			// `Sound.SoundId`.
 			{"SoundId", AssetKind::Audio},
 
+			// `VideoFrame.Video`.
+			{"Video", AssetKind::Video},
+
 			// `ImageLabel.Image`, in the interface tree.
 			{"Image", AssetKind::Texture},
 			{"HoverImage", AssetKind::Texture},
@@ -288,6 +291,7 @@ namespace studio {
 					"no %s in the store%s",
 					kind == AssetKind::Mesh	   ? "meshes"
 					: kind == AssetKind::Audio ? "sounds"
+					: kind == AssetKind::Video ? "videos"
 											   : "textures",
 					PickerFilter.empty() ? "" : " matching that"
 				);

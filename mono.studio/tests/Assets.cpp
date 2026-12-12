@@ -102,6 +102,7 @@ TEST_CASE("a picker is offered exactly on the properties that name content", "[s
 		CHECK(ContentKindOfProperty("Texture") == AssetKind::Texture);
 
 		CHECK(ContentKindOfProperty("SoundId") == AssetKind::Audio);
+		CHECK(ContentKindOfProperty("Video") == AssetKind::Video);
 		CHECK(ContentKindOfProperty("Image") == AssetKind::Texture);
 
 		// The `Material` instance's one property. **`MaterialId` and not

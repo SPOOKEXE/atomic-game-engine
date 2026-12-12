@@ -560,6 +560,11 @@ TEST_CASE("an interface crosses and the machine looking at it does not", "[repli
 	// one row of it per world - so two clients typing into two boxes would be
 	// two clients writing one row.
 	CHECK(LocalToTheClient("gui.GuiServiceState"));
+	// What a video is and whether it starts cross. Where this viewer is in it
+	// does not.
+	CHECK_FALSE(LocalToTheClient("gui.VideoSource"));
+	CHECK_FALSE(LocalToTheClient("gui.VideoPlaying"));
+	CHECK(LocalToTheClient("gui.VideoPlayback"));
 	CHECK(LocalToTheClient("gui.SettingsMenuExtensions"));
 
 	// Everything else about an interface is authored, and authored state is what

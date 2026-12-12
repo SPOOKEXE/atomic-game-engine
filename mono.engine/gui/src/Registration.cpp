@@ -9,6 +9,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Style.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
 #include <algorithm>
@@ -523,6 +524,25 @@ namespace engine::gui {
 				gradient.Offset.Y = reader.ReadFloat();
 				gradient.Rotation = reader.ReadFloat();
 				gradient.Enabled = reader.ReadBool();
+			}
+		}
+
+		// `Video` is a name, so it is written as text. See the note on names above.
+		void WriteVideoSources(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *videos = static_cast<const VideoSource *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(videos[index].Video);
+				writer.WriteFloat(videos[index].Volume);
+				writer.WriteBool(videos[index].Looped);
+			}
+		}
+
+		void ReadVideoSources(core::ByteReader &reader, void *destination, size_t count) {
+			auto *videos = static_cast<VideoSource *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				videos[index].Video = reader.ReadName();
+				videos[index].Volume = reader.ReadFloat();
+				videos[index].Looped = reader.ReadBool();
 			}
 		}
 
@@ -1125,6 +1145,16 @@ namespace engine::gui {
 		 "An authored bounded style rule with optional class, interaction state and typed declarations."},
 		{"gui.UITheme",
 		 "Authored typed tokens shared by GUI style rules through a collector's theme binding."},
+		{"gui.VideoEvents",
+		 "The latest reports of this viewer's video player, read by scripts for `Loaded`, `Played`, `Paused`, "
+		 "`DidLoop` and `Ended`."},
+		{"gui.VideoPlayback",
+		 "Where this viewer is in a `VideoFrame`'s video, with the length and size the video turned out to "
+		 "have. Written by the local player, never saved or replicated."},
+		{"gui.VideoPlaying",
+		 "Whether a `VideoFrame` is playing. Its own row, so a server write to the source does not undo a "
+		 "viewer's own pause."},
+		{"gui.VideoSource", "`VideoFrame`: the video it shows, its volume and whether it loops."},
 		{"gui.Viewport",
 		 "What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and "
 		 "directional light, and a tint over the result."},
@@ -1384,5 +1414,14 @@ namespace engine::gui {
 		// Appended for the same reason. Authored and trivially copied: the
 		// adornee is an entity, which `ecs::Store::Load` remaps.
 		ecs::Components::Register<Highlight>("gui.Highlight");
+		// Appended for the same reason. The position in a video is this viewer's.
+		ecs::Components::Register<VideoSource>("gui.VideoSource", WriteVideoSources, ReadVideoSources);
+		ecs::Components::Register<VideoPlaying>("gui.VideoPlaying");
+		ecs::Components::Register<VideoPlayback>(
+			"gui.VideoPlayback", WriteTransientStates<VideoPlayback>, ReadTransientStates<VideoPlayback>
+		);
+		ecs::Components::Register<VideoEvents>(
+			"gui.VideoEvents", WriteTransientStates<VideoEvents>, ReadTransientStates<VideoEvents>
+		);
 	}
 }

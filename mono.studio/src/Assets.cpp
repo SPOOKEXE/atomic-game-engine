@@ -435,6 +435,7 @@ namespace studio {
 						   : state == PreviewState::Pending			  ? nullptr
 						   : kind == engine::assets::AssetKind::Mesh  ? "M"
 						   : kind == engine::assets::AssetKind::Audio ? "S"
+						   : kind == engine::assets::AssetKind::Video ? "V"
 																	  : "-";
 		if (mark != nullptr) {
 			const ImVec2 text = ImGui::CalcTextSize(mark);

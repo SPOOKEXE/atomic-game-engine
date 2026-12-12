@@ -1376,6 +1376,69 @@ namespace engine::gui {
 	// @since v0.26
 	struct ViewportPhysicsEnabled {};
 
+	// The video a `VideoFrame` shows and how it plays.
+	//
+	// `gui` names the video and never decodes it. A client's player does, and
+	// keeps the texture `VideoTextureName` names up to date.
+	//
+	// @since v0.27
+	struct VideoSource {
+		// The content name of an MPEG-1 program stream.
+		core::Name Video;
+
+		// How loud its sound track is: 1 as recorded, on `scene::Sound`'s scale.
+		float Volume = 1.0f;
+
+		// Whether it starts again when it ends.
+		bool Looped = false;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
+	};
+
+	// Whether a `VideoFrame` should be playing.
+	//
+	// Apart from `VideoSource` because the two are written by different
+	// machines. A viewer's own `Play` and `Pause`, and the end of the video,
+	// write this row locally. A server write to it starts or stops the video for
+	// every viewer. A server write to the volume must do neither, and a shared
+	// row would bring the server's old answer along with it.
+	//
+	// @since v0.27
+	struct VideoPlaying {
+		// Whether the video advances.
+		bool Playing = false;
+	};
+
+	// Where this viewer's playback of a `VideoFrame` is.
+	//
+	// Derived and viewer-local: never saved and never replicated. The player
+	// writes it every frame the video advances. Assigning
+	// `VideoFrame.TimePosition` is the one other writer, and it moves `Seeks`.
+	// No draw reads this row, so a playing video leaves the compiled interface
+	// alone.
+	//
+	// @since v0.27
+	struct VideoPlayback {
+		// The position in the video, in seconds.
+		double TimePosition = 0.0;
+
+		// How long the video is, in seconds. Zero until it has loaded.
+		double TimeLength = 0.0;
+
+		// The video's own size, in pixels. Zero until it has loaded.
+		core::Vector2 Resolution;
+
+		// Moves when something other than the player set `TimePosition`.
+		uint32_t Seeks = 0;
+
+		// Whether the player holds the video and can show it.
+		bool IsLoaded = false;
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
+	};
+
 	// --- the modifiers ------------------------------------------------------
 	//
 	// Each is a component on a child instance rather than a field on the

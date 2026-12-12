@@ -19,6 +19,7 @@
 #include <engine/gui/RichText.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/TextResolution.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
 #include <algorithm>
@@ -510,6 +511,12 @@ namespace engine::gui {
 			running = Fold(running, value.HoverImage);
 			running = Fold(running, value.PressedImage);
 			return Fold(running, value.Resample);
+		}
+
+		// Which video and nothing about playing it: the picture arrives as a
+		// texture update under a name that does not change.
+		uint64_t Fold(uint64_t running, const VideoSource &value) {
+			return Fold(running, value.Video);
 		}
 
 		uint64_t Fold(uint64_t running, const Button &value) {
@@ -1558,6 +1565,16 @@ namespace engine::gui {
 					image.Shader = picture->Shader;
 					out.Commands.push_back(image);
 				}
+			}
+
+			if (const VideoSource *video = store.Get<VideoSource>(instance);
+				video != nullptr && video->Video.IsValid()) {
+				DrawCommand picture = base;
+				picture.Kind = DrawKind::Image;
+				picture.Image = VideoTextureName(instance);
+				picture.Tint = tintByGroup(Color3{1.0f, 1.0f, 1.0f});
+				picture.Transparency = fadeByGroup(0.0f);
+				out.Commands.push_back(picture);
 			}
 
 			if (const Viewport *viewport = store.Get<Viewport>(instance);
@@ -2638,6 +2655,7 @@ namespace engine::gui {
 			stamp = FoldRows<UIStyle>(store, stamp, collector);
 			stamp = FoldRows<ThemeBinding>(store, stamp, collector);
 			stamp = FoldRows<Picture>(store, stamp, collector);
+			stamp = FoldRows<VideoSource>(store, stamp, collector);
 			stamp = FoldRows<Button>(store, stamp, collector);
 			stamp = FoldRows<Scrolling>(store, stamp, collector);
 			stamp = FoldRows<NodeCanvas>(store, stamp, collector);

@@ -42,6 +42,8 @@ namespace studio {
 			return "not an image this reads";
 		case engine::assets::AssetKind::Audio:
 			return "sound";
+		case engine::assets::AssetKind::Video:
+			return "video";
 		default:
 			break;
 		}

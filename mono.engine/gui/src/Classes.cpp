@@ -12,6 +12,7 @@
 #include <engine/gui/Style.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -461,6 +462,8 @@ namespace engine::gui {
 				return PropertyType::Bool;
 			} else if constexpr (std::is_same_v<T, int32_t> || std::is_same_v<T, uint32_t>) {
 				return PropertyType::Int32;
+			} else if constexpr (std::is_same_v<T, double>) {
+				return PropertyType::Double;
 			} else {
 				static_assert(std::is_same_v<T, float>, "add a case for this type");
 				return PropertyType::Float;
@@ -587,6 +590,29 @@ namespace engine::gui {
 			return property;
 		}
 
+		// The position in a video. Assigning it seeks: the write moves
+		// `VideoPlayback::Seeks`, which is how the player tells it from its own.
+		PropertyDescriptor VideoTimePositionField() {
+			PropertyDescriptor property = DerivedField<&VideoPlayback::TimePosition>("TimePosition");
+			property.Writable = true;
+			property.Writes = property.Reads;
+
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				const double seconds = *static_cast<const double *>(value);
+				if (!std::isfinite(seconds)) return false;
+				const VideoPlayback *held = store.Get<VideoPlayback>(instance);
+				VideoPlayback playback = held != nullptr ? *held : VideoPlayback{};
+				playback.TimePosition = std::max(0.0, seconds);
+				if (playback.IsLoaded) {
+					playback.TimePosition = std::min(playback.TimePosition, playback.TimeLength);
+				}
+				playback.Seeks++;
+				store.Set(instance, playback);
+				return true;
+			};
+			return property;
+		}
+
 		// Every class this module registers, in registration order.
 		//
 		// **One list, read by three callers** - the registration below, the
@@ -616,6 +642,7 @@ namespace engine::gui {
 			"ImageLabel",
 			"TextBox",
 			"ViewportFrame",
+			"VideoFrame",
 			"LayerCollector",
 			"ScreenGui",
 			"SurfaceGui",
@@ -905,6 +932,18 @@ namespace engine::gui {
 		constexpr ecs::PropertyDoc UI_MASK_PROPERTY_DOCS[] = {
 			{"CornerRadius", "Corner radius of the rounded clip, as scale of the parent plus pixels."},
 			{"Enabled", "Whether the mask clips the parent and its subtree."},
+		};
+
+		constexpr ecs::PropertyDoc VIDEO_FRAME_PROPERTY_DOCS[] = {
+			{"Video", "Content id of the MPEG-1 video shown."},
+			{"Volume", "Loudness of the sound track, 1 as recorded, 0 to 10."},
+			{"Looped", "Starts again when it ends."},
+			{"Playing",
+			 "Whether it is playing. A server write reaches every client; a client's own write stays there."},
+			{"TimePosition", "Position in the video, in seconds; assigning it seeks. Local to this machine."},
+			{"TimeLength", "Length of the video, in seconds; 0 until it has loaded. Read-only."},
+			{"Resolution", "The video's own size, in pixels; 0 until it has loaded. Read-only."},
+			{"IsLoaded", "Whether this machine holds the video and can play it. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc VIEWPORT_FRAME_PROPERTY_DOCS[] = {
@@ -1498,6 +1537,10 @@ namespace engine::gui {
 
 			const std::array viewport{Components::Of<Viewport>()};
 			const ClassId viewportFrame = Classes::Register("ViewportFrame", guiObject, viewport);
+			const std::array video{
+				Components::Of<VideoSource>(), Components::Of<VideoPlaying>(), Components::Of<VideoPlayback>()
+			};
+			const ClassId videoFrame = Classes::Register("VideoFrame", guiObject, video);
 
 			// --- the collectors ----------------------------------------------
 
@@ -1744,6 +1787,14 @@ namespace engine::gui {
 				// through a child instance.
 				Classes::Property<&Picture::Shader>(owner, "Shader");
 			}
+			Classes::Property<&VideoSource::Video>(videoFrame, "Video");
+			Classes::ClampedProperty<&VideoSource::Volume, 0.0f, 10.0f>(videoFrame, "Volume");
+			Classes::Property<&VideoSource::Looped>(videoFrame, "Looped");
+			Classes::Property<&VideoPlaying::Playing>(videoFrame, "Playing");
+			Classes::Computed(videoFrame, VideoTimePositionField());
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::TimeLength>("TimeLength"));
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::Resolution>("Resolution"));
+			Classes::Computed(videoFrame, DerivedField<&VideoPlayback::IsLoaded>("IsLoaded"));
 
 			// **On `ImageButton` alone**, because an image swapped under the
 			// pointer is what a button does with one and an `ImageLabel` has no
@@ -2171,6 +2222,7 @@ namespace engine::gui {
 				TagDeclaredProperties(owner, core::Name("Text"));
 			for (const ClassId owner : {imageButton, imageLabel})
 				TagDeclaredProperties(owner, core::Name("Image"));
+			TagDeclaredProperties(videoFrame, core::Name("Video"));
 			for (const ClassId owner : {layerCollector, surfaceGui, billboardGui, viewportFrame})
 				TagDeclaredProperties(owner, core::Name("Rendering"));
 			for (const ClassId owner :
@@ -2339,6 +2391,7 @@ namespace engine::gui {
 			Classes::Document(canvasGroup, CANVAS_GROUP_PROPERTY_DOCS);
 			Classes::Document(uiMask, UI_MASK_PROPERTY_DOCS);
 			Classes::Document(viewportFrame, VIEWPORT_FRAME_PROPERTY_DOCS);
+			Classes::Document(videoFrame, VIDEO_FRAME_PROPERTY_DOCS);
 			Classes::Document(layerCollector, LAYER_COLLECTOR_PROPERTY_DOCS);
 			Classes::Document(screenGui, SCREEN_GUI_PROPERTY_DOCS);
 			Classes::Document(surfaceGui, SURFACE_GUI_PROPERTY_DOCS);

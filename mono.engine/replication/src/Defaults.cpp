@@ -508,7 +508,7 @@ namespace engine::replication {
 			component == "gui.TextCompositionState" || component == "gui.BindingOutput" ||
 			component == "gui.BindingDependency" || component == "gui.VirtualFocusState" ||
 			component == "gui.VirtualAnchorState" || component == "gui.PresentationState" ||
-			component == "gui.ResolvedStyle") {
+			component == "gui.ResolvedStyle" || component == "gui.VideoPlayback") {
 			return true;
 		}
 

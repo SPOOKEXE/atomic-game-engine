@@ -143,6 +143,10 @@ state until v0.19.
 | `gui.ThemeBinding` | 8 | 8 | yes | yes | . | . | . | Authored reference selecting the UI theme for one collector. |
 | `gui.UIStyle` | 792 | 8 | yes | . | yes | . | . | An authored bounded style rule with optional class, interaction state and typed declarations. |
 | `gui.UITheme` | 784 | 8 | yes | . | yes | . | . | Authored typed tokens shared by GUI style rules through a collector's theme binding. |
+| `gui.VideoEvents` | 88 | 8 | yes | . | . | . | . | The latest reports of this viewer's video player, read by scripts for `Loaded`, `Played`, `Paused`, `DidLoop` and `Ended`. |
+| `gui.VideoPlayback` | 32 | 8 | yes | . | . | . | . | Where this viewer is in a `VideoFrame`'s video, with the length and size the video turned out to have. Written by the local player, never saved or replicated. |
+| `gui.VideoPlaying` | 1 | 1 | yes | yes | . | . | . | Whether a `VideoFrame` is playing. Its own row, so a server write to the source does not undo a viewer's own pause. |
+| `gui.VideoSource` | 12 | 4 | yes | . | . | . | . | `VideoFrame`: the video it shows, its volume and whether it loops. |
 | `gui.Viewport` | 88 | 8 | yes | yes | . | . | . | What a `ViewportFrame` renders into itself: the camera to render from, the frame's own ambient and directional light, and a tint over the result. |
 | `gui.ViewportPhysicsEnabled` | 0 | 1 | . | . | . | . | . | Tag on a `ViewportFrame` whose `PhysicsEnabled` is true: the frame is the root of its own physics world, apart from Workspace. |
 | `gui.VirtualAnchorState` | 48 | 8 | yes | . | . | . | yes | Viewer-local keyed scroll anchor preserved while a virtual page changes. |
@@ -466,4 +470,4 @@ state until v0.19.
 
 ---
 
-377 components registered by the engine, 0 without a description.
+381 components registered by the engine, 0 without a description.

@@ -11,6 +11,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Style.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -829,6 +830,7 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 			"ImageLabel",
 			"TextBox",
 			"ViewportFrame",
+			"VideoFrame",
 			"UIListLayout",
 			"UIGridLayout",
 			"UIAspectRatioConstraint",
@@ -857,10 +859,13 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 				// tree. Both are covered by their own cases below. `Replicates`
 				// and `ReplicateDescendants` decide what a server sends and draw
 				// nothing. `PhysicsEnabled` makes a ViewportFrame a physics root
-				// and draws nothing by itself.
+				// and draws nothing by itself. A video's playback properties
+				// decide what its texture holds and not what the list says.
 				if (property.Name == Name("Name") || property.Name == Name("Parent") ||
 					property.Name == Name("Replicates") || property.Name == Name("ReplicateDescendants") ||
-					property.Name == Name("PhysicsEnabled")) {
+					property.Name == Name("PhysicsEnabled") || property.Name == Name("Volume") ||
+					property.Name == Name("Looped") || property.Name == Name("Playing") ||
+					property.Name == Name("TimePosition")) {
 					continue;
 				}
 
@@ -1644,6 +1649,37 @@ TEST_CASE("a viewport frame emits its camera image with authored tint", "[gui][c
 	REQUIRE(found != world.List.Commands().Commands.end());
 	CHECK(found->Tint == viewport.Color);
 	CHECK(found->Transparency == Approx(0.2f));
+}
+
+TEST_CASE("a playing video frame draws one stable texture and recompiles nothing", "[gui][compile][video]") {
+	World world("gui_compile.video");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity video = world.Make("VideoFrame", screen);
+	const auto pictures = [&] {
+		std::vector<Name> names;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Kind == DrawKind::Image && command.Source == video) names.push_back(command.Image);
+		}
+		return names;
+	};
+
+	REQUIRE(world.Rebuild());
+	CHECK(pictures().empty());
+
+	world.Data.GetMutable<VideoSource>(video)->Video = Name("clips/intro.mpg");
+	REQUIRE(world.Rebuild());
+	CHECK(pictures() == std::vector<Name>{engine::gui::VideoTextureName(video)});
+
+	// What a player writes on every frame of a playing video.
+	world.Data.Set(video, VideoPlaying{true});
+	VideoPlayback playback;
+	playback.TimeLength = 2.0;
+	playback.IsLoaded = true;
+	for (int frame = 1; frame <= 3; ++frame) {
+		playback.TimePosition = frame / 25.0;
+		world.Data.Set(video, playback);
+		CHECK_FALSE(world.Rebuild());
+	}
 }
 
 TEST_CASE("a scrolling frame emits bars and an automatic canvas grows to its content", "[gui][compile]") {

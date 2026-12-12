@@ -126,6 +126,10 @@ namespace {
 		"gui.NodeCanvasWaypoint",
 		"gui.NodeCanvasWidget",
 		"gui.Highlight",
+		"gui.VideoSource",
+		"gui.VideoPlaying",
+		"gui.VideoPlayback",
+		"gui.VideoEvents",
 	};
 
 	struct ExpectedProperty {
@@ -342,7 +346,7 @@ TEST_CASE("the class tree registers every promised class", "[gui][registration]"
 	// `scene`'s because it is a `gui` class - the two modules may not link each
 	// other - and it is registered at all because it owns the selection, which
 	// is what finally gave `GuiObject::Selectable` a reader.
-	CHECK(GuiClassNames().size() == 66);
+	CHECK(GuiClassNames().size() == 67);
 }
 
 TEST_CASE("the 2D tree descends the way a script expects", "[gui][registration]") {
@@ -692,6 +696,58 @@ TEST_CASE("a GUI snapshot retains explicit default visual values", "[gui][regist
 	const StyleDirect *direct = restored.Get<StyleDirect>(label);
 	REQUIRE(direct != nullptr);
 	CHECK(direct->Has(StyleDirectProperty::TextColor));
+}
+
+TEST_CASE("a video frame seeks through TimePosition and reports what it loaded", "[gui][registration][video]") {
+	RegisterGuiClasses();
+	Store store("gui_video_properties");
+	const Entity video = store.CreateInstance(GuiClass("VideoFrame"), "Intro");
+	const auto read = [&]<class T>(std::string_view name, T value) {
+		REQUIRE(store.GetProperty(video, Name(name), &value, sizeof(value)));
+		return value;
+	};
+	const auto write = [&]<class T>(std::string_view name, T value) {
+		return store.SetProperty(video, Name(name), &value, sizeof(value));
+	};
+
+	CHECK(read("TimeLength", -1.0) == 0.0);
+	CHECK_FALSE(read("IsLoaded", true));
+	CHECK(read("Volume", 0.0f) == 1.0f);
+	CHECK_FALSE(write("TimeLength", 4.0));
+
+	// Before the video is here nothing is known to clamp against, and the
+	// position is where it will start.
+	REQUIRE(write("TimePosition", 30.0));
+	CHECK(read("TimePosition", 0.0) == 30.0);
+	CHECK(store.Get<VideoPlayback>(video)->Seeks == 1);
+
+	VideoPlayback loaded = *store.Get<VideoPlayback>(video);
+	loaded.TimeLength = 4.0;
+	loaded.IsLoaded = true;
+	store.Set(video, loaded);
+	REQUIRE(write("TimePosition", 30.0));
+	CHECK(read("TimePosition", 0.0) == 4.0);
+	REQUIRE(write("TimePosition", -1.0));
+	CHECK(read("TimePosition", 9.0) == 0.0);
+	CHECK_FALSE(write("TimePosition", std::numeric_limits<double>::quiet_NaN()));
+	CHECK(store.Get<VideoPlayback>(video)->Seeks == 3);
+
+	// The source and its start state are saved. The position is not.
+	store.Set(video, VideoSource{.Video = Name("clips/intro.mpg"), .Volume = 0.25f, .Looped = true});
+	store.Set(video, VideoPlaying{true});
+	ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store restored("gui_video_restored");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	const VideoSource *source = restored.Get<VideoSource>(video);
+	REQUIRE(source != nullptr);
+	CHECK(source->Video == Name("clips/intro.mpg"));
+	CHECK(source->Volume == 0.25f);
+	CHECK(source->Looped);
+	CHECK(restored.Get<VideoPlaying>(video)->Playing);
+	CHECK_FALSE(restored.Get<VideoPlayback>(video)->IsLoaded);
+	CHECK(restored.Get<VideoPlayback>(video)->Seeks == 0);
 }
 
 TEST_CASE("local and transient state stays out of a GUI snapshot", "[gui][registration][snapshot]") {

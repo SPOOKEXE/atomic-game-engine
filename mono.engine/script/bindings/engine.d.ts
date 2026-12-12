@@ -5734,6 +5734,7 @@ declare const Instance: {
 		(className: "ImageLabel", parent?: Instance): ImageLabel;
 		(className: "TextBox", parent?: Instance): TextBox;
 		(className: "ViewportFrame", parent?: Instance): ViewportFrame;
+		(className: "VideoFrame", parent?: Instance): VideoFrame;
 		(className: "ScreenGui", parent?: Instance): ScreenGui;
 		(className: "SurfaceGui", parent?: Instance): SurfaceGui;
 		(className: "BillboardGui", parent?: Instance): BillboardGui;

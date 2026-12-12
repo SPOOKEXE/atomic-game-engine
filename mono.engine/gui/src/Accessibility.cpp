@@ -69,6 +69,7 @@ namespace engine::gui {
 		const ecs::ClassId button = GuiClass("GuiButton");
 		const ecs::ClassId image = GuiClass("ImageLabel");
 		const ecs::ClassId imageButton = GuiClass("ImageButton");
+		const ecs::ClassId video = GuiClass("VideoFrame");
 		const Entity service = GuiServiceOf(store);
 		const GuiServiceState *state = store.Get<GuiServiceState>(service);
 		const Entity selected = state != nullptr ? state->SelectedObject : ecs::NULL_ENTITY;
@@ -111,7 +112,8 @@ namespace engine::gui {
 				role = SemanticRole::TextField;
 			} else if (store.IsA(command.Source, button)) {
 				role = SemanticRole::Button;
-			} else if (store.IsA(command.Source, image) || store.IsA(command.Source, imageButton)) {
+			} else if (store.IsA(command.Source, image) || store.IsA(command.Source, imageButton) ||
+					   store.IsA(command.Source, video)) {
 				role = SemanticRole::Image;
 			} else if (label != nullptr) {
 				role = SemanticRole::Text;
