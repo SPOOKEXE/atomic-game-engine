@@ -63,7 +63,7 @@ At 1M objects, software BVH traversal in compute shaders becomes too slow for de
 
 At 1M scale, CPU-to-GPU draw/dispatch overhead and empty threads will stall your pipeline. Make the physics engine 100% GPU-driven:
 1. Broad-Phase Culling Pass: Outputs colliding pairs into an AppendStructuredBuffer while atomically incrementing an IndirectArgs counter (DispatchX = ceil(pairCount / 64)).
-2. Indirect Narrow-Phase & AVBD: The GPU launches only the exact number of thread groups needed for active collisions—zero wasted threads on sleeping or isolated objects.
+2. Indirect Narrow-Phase & AVBD: The GPU launches only the exact number of thread groups needed for active collisions, with zero wasted threads on sleeping or isolated objects.
 3. Zero-Copy Rendering: Write the final simulated transforms directly into the Renderer's Instance Buffer and RT TLAS Instance Buffer in-place. The CPU never touches the 1M transforms.
 
 
@@ -73,10 +73,10 @@ To fit 1M active objects inside L2 cache (typically 32MB-96MB on modern GPUs), s
 • Position: 3 × uint32 fixed-point world coordinates (millimeter precision across ±2,000 km, zero floating-point drift at far distances).
 • Rotation: 1 × uint32 using Smallest-Three Quaternion Packing (10 bits per component + 2 bits for largest index).
 • Velocity + Flags: 2 × uint32 packing fp16 linear/angular velocity + collision mask + sleep bit.
-• Total hot footprint for 1M bodies: 24 MB—fitting entirely inside modern GPU L2 caches.
+• Total hot footprint for 1M bodies: 24 MB, which fits entirely inside modern GPU L2 caches.
 
 To render an entire procedurally generated island with all trees, rocks, and props visible from horizon to horizon alongside real-time shadows and 1M-scale physics, use a GPU-Driven Hierarchical Quadtree/Clipmap with Procedural Instancing, Meshlet Culling, and Virtual Shadow Maps (VSMs) / Cascaded Voxel Cone Tracing.
-At island scale (millions of trees across tens of kilometers), CPU-side scene graphs and traditional shadow maps collapse. Everything—from terrain tessellation to tree placement and shadow casting—must live permanently on the GPU.
+At island scale (millions of trees across tens of kilometers), CPU-side scene graphs and traditional shadow maps collapse. Everything, from terrain tessellation to tree placement and shadow casting, must live permanently on the GPU.
 
 1. Extreme World Streaming: GPU-Driven Quadtree & Procedural Placement
 
@@ -87,7 +87,7 @@ Instead of streaming gigabytes of object transforms from disk/CPU, generate and 
 • Physics Hydration Bubble (LOD-Based Physics):
 	• 0m – 150m (Near): Full AVBD rigid bodies + custom mesh colliders/SDFs loaded into the active TLAS.
 	• 150m – 1km (Mid): Static proxy colliders only (for long-range P03 ballistics/raycasts).
-	• 1km+ (Horizon): Visual-only GPU instances—zero physics memory or solver cost.
+	• 1km+ (Horizon): Visual-only GPU instances with zero physics memory or solver cost.
 
 2. Rendering Millions of Trees at 120+ FPS
 
@@ -99,7 +99,7 @@ Traditional triangle rendering chokes on dense foliage due to alpha-test overdra
 • Geometric LODs → Octahedral Impostors:
 	• Near: Full 3D meshlets with wind vertex animation.
 	• Mid: Simplified low-poly trunk + cross-cards.
-	• Far (Horizon): Octahedral Impostors—a single camera-facing quad per tree sampling a pre-baked 2D texture atlas of the tree viewed from 64+ angles, complete with normal and depth maps for accurate lighting.
+	• Far (Horizon): Octahedral Impostors: a single camera-facing quad per tree sampling a pre-baked 2D texture atlas of the tree viewed from 64+ angles, complete with normal and depth maps for accurate lighting.
 
 3. Island-Wide Shadows Without Melting the GPU
 
@@ -119,19 +119,19 @@ Also, we can use billboards which are 4 quads and bake the image.
 
 we can use images as well and bake the lighting which slowly updates when you walk far enough (further ones update slower since they move less on screen).
 
-That approach—using baked image impostors with distance-based, amortized lighting updates—is the exact technique used by AAA open-world engines (like Horizon Forbidden West and Nanite/World Partition pipelines) to render infinite forests at locked frame rates.
+That approach (baked image impostors with distance-based, amortized lighting updates) is the exact technique used by AAA open-world engines (like Horizon Forbidden West and Nanite/World Partition pipelines) to render infinite forests at locked frame rates.
 By pairing Octahedral/Planar Image Impostors with Parallax-Driven Amortized Baking, you convert millions of dynamic 3D trees and shadows into single textured quads that cost virtually 0ms per frame once cached.
 
 1. Parallax-Based Amortized Update Scheduler (The "Walk Far Enough" Rule)
 
-Instead of updating distant impostor textures on a fixed timer, trigger updates based on angular parallax error—how much the viewing angle or sun angle has actually changed relative to that tree cluster:
+Instead of updating distant impostor textures on a fixed timer, trigger updates based on angular parallax error: how much the viewing angle or sun angle has actually changed relative to that tree cluster:
 • Angular Error Metric: For each tree archetype or world-space cluster, store the BakedViewDir and BakedSunDir. Each frame, compute the angular delta:
 \(\Delta \theta =\arccos (\text{dot}(\text{CurrentViewDir},\text{BakedViewDir}))\)
 • Distance-Scaled Thresholds: Multiply the angular error by screen-space projection size (1 / distance).
 	• Near-Mid (150m – 500m): Re-bake when view shifts by > 3° or sun moves > 1°.
 	• Far (500m – 2km): Re-bake when view shifts by > 10°.
 	• Horizon (2km+): Re-bake only when the sun moves significantly (time-of-day shift), because walking 100 meters shifts a 5km-away tree by less than 1 degree.
-• Frame-Budgeted Round-Robin Queue: Push dirty impostors into a GPU priority queue sorted by ErrorScore. Only render 2 to 4 impostor tiles per frame into a persistent Texture Array / Virtual Atlas—spreading the baking cost evenly so frame times never spike when you sprint or turn rapidly.
+• Frame-Budgeted Round-Robin Queue: Push dirty impostors into a GPU priority queue sorted by ErrorScore. Only render 2 to 4 impostor tiles per frame into a persistent Texture Array / Virtual Atlas. This spreads the baking cost evenly, so frame times never spike when you sprint or turn rapidly.
 
 2. What to Bake Into the Impostor Atlas (G-Buffer Cards)
 
