@@ -127,23 +127,11 @@ namespace {
 	}
 
 	engine::graph::PipelineDocument
-	WithSetting(const engine::graph::PipelineDocument &source, Name node, Name key, std::string value) {
-		engine::graph::PipelineDocument configured;
-		bool found = false;
-		for (const engine::graph::Edit &edit : source.Edits()) {
-			configured.Record(edit);
-			if (edit.Kind != engine::graph::EditKind::AddNode || edit.Name != node) {
-				continue;
-			}
-			engine::graph::Edit setting;
-			setting.Kind = engine::graph::EditKind::Set;
-			setting.Key = key;
-			setting.Value = std::move(value);
-			configured.Record(std::move(setting));
-			found = true;
-		}
-		REQUIRE(found);
-		return configured;
+	WithSetting(engine::graph::PipelineDocument document, Name node, Name key, std::string value) {
+		document.Record(
+			{.Kind = engine::graph::EditKind::Set, .Name = node, .Key = key, .Value = std::move(value)}
+		);
+		return document;
 	}
 }
 
@@ -528,29 +516,26 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	CHECK(package.RetainedFamilies == 0);
 
 	const std::vector<std::string> expectedResources{
-		"shadow",
-		"last-frame",
-		"mirror-views",
 		"world-entities",
-		"view-camera",
-		"view-entities",
-		"visible-entities",
-		"ordered-entities",
 		"resident-meshes",
+		"shadow",
+		"rain-exposure",
+		"surface-wetness",
 		"environment-sky",
 		"environment-clouds",
 		"weather-pages",
 		"weather-previous-pages",
 		"weather-field",
 		"weather-summary",
-		"weather-cloud-history",
-		"weather-depth-history",
-		"weather-clouds",
-		"weather-cloud-depth",
-		"weather-resolved",
 		"weather-shadow",
+		"view-camera",
+		"last-frame",
+		"view-entities",
+		"visible-entities",
+		"ordered-entities",
 		"view-instances",
 		"lod-instances",
+		"mirror-views",
 		"albedo",
 		"normal",
 		"material",
@@ -560,29 +545,32 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"semantic-ids",
 		"part-ids",
 		"depth",
-		"linear-depth",
 		"second-surface-z",
 		"second-surface-depth",
 		"second-surface-validity",
+		"linear-depth",
 		"occlusion",
 		"lit",
 		"sky-lit",
+		"weather-clouds",
+		"weather-cloud-depth",
+		"weather-cloud-history",
+		"weather-depth-history",
+		"weather-resolved",
 		"weather-lit",
 		"volume-lit",
+		"mirrored",
+		"display",
+		"wormholed",
 		"lens-b",
 		"lens-scratch",
 		"dof",
 		"god-rays",
 		"bloom",
 		"tonemapped",
-		"mirrored",
-		"display",
-		"wormholed",
 		"scene-image",
 		"interface-image",
 		"composed-image",
-		"rain-exposure",
-		"surface-wetness",
 	};
 	CHECK(ResourceNames(installed->Graph) == expectedResources);
 
@@ -752,21 +740,31 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(resource.Name == Name(expectedResources[index]));
 		CHECK(resource.Allocation == installed->Aliases.AllocationOf(resource.Id));
 	}
-	CHECK(profile.At(23, 20) == Access::Write);
-	CHECK(profile.At(31, 20) == Access::Write);
-	CHECK(profile.At(31, 21) == Access::Read);
-	CHECK(profile.At(32, 22) == Access::Read);
-	CHECK(profile.At(50, 36) == Access::Write);
-	CHECK(profile.At(51, 38) == Access::Read);
-	CHECK(profile.At(53, 5) == Access::Write);
-	CHECK(profile.At(53, 8) == Access::Read);
-	CHECK(profile.At(54, 8) == Access::Write);
-	CHECK(profile.At(53, 20) == Access::Read);
-	CHECK(profile.At(54, 20) == Access::Read);
-	CHECK(profile.Resources[9].Width == 1024);
-	CHECK(profile.Resources[9].Height == 512);
-	CHECK(profile.Resources[36].Width == 320);
-	CHECK(profile.Resources[36].Height == 240);
+	const auto access = [&](std::string_view resource, std::string_view pass) {
+		const auto row = std::find(expectedResources.begin(), expectedResources.end(), resource);
+		const auto column = std::find(expectedPasses.begin(), expectedPasses.end(), pass);
+		REQUIRE(row != expectedResources.end());
+		REQUIRE(column != expectedPasses.end());
+		return profile.At(
+			static_cast<size_t>(row - expectedResources.begin()),
+			static_cast<size_t>(column - expectedPasses.begin())
+		);
+	};
+	CHECK(access("albedo", "gbuffer") == Access::Write);
+	CHECK(access("depth", "gbuffer") == Access::Write);
+	CHECK(access("depth", "depth-linearise") == Access::Read);
+	CHECK(access("linear-depth", "ssao") == Access::Read);
+	CHECK(access("scene-image", "present") == Access::Write);
+	CHECK(access("interface-image", "overlay") == Access::Read);
+	CHECK(access("rain-exposure", "rain-exposure") == Access::Write);
+	CHECK(access("rain-exposure", "surface-wetness") == Access::Read);
+	CHECK(access("surface-wetness", "surface-wetness") == Access::Write);
+	CHECK(access("rain-exposure", "gbuffer") == Access::Read);
+	CHECK(access("surface-wetness", "gbuffer") == Access::Read);
+	CHECK(profile.Resources[5].Width == 1024);
+	CHECK(profile.Resources[5].Height == 512);
+	CHECK(profile.Resources[33].Width == 320);
+	CHECK(profile.Resources[33].Height == 240);
 	// Potential identity inputs stay alive for named previews and captures.
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
@@ -797,9 +795,6 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"-",
 		"-",
-		"weather-clouds",
-		"weather-cloud-depth",
-		"weather-resolved",
 		"-",
 		"-",
 		"-",
@@ -812,29 +807,32 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"semantic-ids",
 		"part-ids",
 		"depth",
+		"-",
+		"-",
+		"-",
 		"linear-depth",
-		"-",
-		"-",
-		"-",
 		"-",
 		"lit",
 		"emissive",
+		"weather-clouds",
+		"weather-cloud-depth",
+		"-",
+		"-",
+		"weather-resolved",
 		"weather-lit",
 		"volume-lit",
+		"mirrored",
+		"display",
+		"wormholed",
 		"lens-b",
 		"lens-scratch",
 		"lens-scratch",
 		"god-rays",
 		"bloom",
 		"albedo",
-		"mirrored",
-		"display",
-		"wormholed",
 		"scene-image",
 		"-",
 		"composed-image",
-		"-",
-		"-",
 	};
 	CHECK(AliasOwnerNames(installed->Graph, installed->Aliases) == expectedAliases);
 	const std::vector<std::string> expectedWaves{
@@ -945,7 +943,7 @@ TEST_CASE(
 	"retained shadow correction requires its complete input group", "[render][graph][directional-correct]"
 ) {
 	using namespace engine::graph;
-	const auto base = DefaultPortalBodyDocument(false, true, true, true, 2, true);
+	const auto base = FlatDocument(DefaultPortalBodyDocument(false, true, true, true, 2, true));
 	for (unsigned mask = 0; mask < 16; ++mask) {
 		CAPTURE(mask);
 		PipelineDocument document;
@@ -993,7 +991,7 @@ TEST_CASE(
 TEST_CASE("depth exports preserve the lighting depth singleton", "[render][graph][depth-export]") {
 	using namespace engine::graph;
 	for (const bool zeroBackground : {false, true}) {
-		const auto base = DefaultPbrDocument();
+		const auto base = FlatDocument(DefaultPbrDocument());
 		PipelineDocument document;
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddNode && edit.Name == Name("present")) {
@@ -1427,6 +1425,36 @@ TEST_CASE("culling hints cannot be attached to a pass that ignores entity filter
 	// path: the default document carries the gbuffer pass whose early phase
 	// seeds the pyramid.
 	CHECK(install(Name("occlusion#1"), Name("cull-frustum"), "occlusion"));
+}
+
+TEST_CASE("a precision is drawn where the graph picks the format and refused elsewhere", "[render][graph]") {
+	Renderer renderer;
+	engine::graph::PipelineSet library;
+	// The lines go in ahead of the output passes, where a view pass still can.
+	const auto install = [&](const std::string &lines) {
+		engine::graph::PipelineDocument document;
+		engine::graph::PipelineDocumentError error;
+		std::string text = Write(engine::graph::DefaultPbrDocument());
+		text.insert(text.find("node \"output\""), lines);
+		REQUIRE(engine::graph::Read(text, document, error) == engine::graph::PipelineDocumentStatus::Ok);
+		return renderer.SetPipelineDocument(Name("precision#1"), document, &library);
+	};
+	CHECK(install("set \"precision\" \"float16\" \"deferred-lighting\"\n"));
+	CHECK(install(
+		"node \"soft\" \"blur\" view\nreads \"lit\" \"source\"\nwrites \"soft\" \"colour\"\n"
+		"set \"precision\" \"float32\"\n"
+	));
+
+	const auto fixed = install("set \"precision\" \"float11\" \"deferred-lighting\"\n");
+	REQUIRE_FALSE(fixed);
+	CHECK(fixed.Failure->Stage == engine::render::PipelineAdmissionStage::Backend);
+	CHECK(fixed.Failure->Offender == Name("deferred-lighting"));
+	CHECK(fixed.Failure->Reason.find("float16") != std::string::npos);
+
+	// A part of a frame is never installed, whoever asks.
+	CHECK_FALSE(renderer.SetPipelineDocument(
+		Name("part#1"), *engine::graph::BuiltinSubgraph(Name("engine.post")), &library
+	));
 }
 
 TEST_CASE("occlusion culling is refused without the pass that seeds its pyramid", "[render][graph][cull]") {

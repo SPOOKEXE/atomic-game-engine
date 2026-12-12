@@ -151,7 +151,8 @@ namespace studio {
 		);
 		if (canvasNode != RenderPipelineGraph.Nodes().end() &&
 			SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, document, error) &&
-			engine::graph::Build(document, graph, offender) == engine::graph::PipelineDocumentStatus::Ok &&
+			engine::graph::ReplayDocument(document, graph, offender) ==
+				engine::graph::PipelineDocumentStatus::Ok &&
 			graph.Compile(compiled, offender) == engine::graph::GraphStatus::Ok) {
 			const auto offset = static_cast<uint32_t>(canvasNode - RenderPipelineGraph.Nodes().begin());
 			const engine::graph::Node *renderNode = graph.Find(engine::graph::NodeId{offset + 1});

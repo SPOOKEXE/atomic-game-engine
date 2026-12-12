@@ -32,13 +32,16 @@ namespace studio::render_pipeline {
 
 	// Edits a plugin may make to a document. Each one checks the edit against
 	// the node catalogue and replays the result, and on refusal fills `error`
-	// and leaves the document unchanged.
+	// and leaves the document unchanged. `library` is the set the document belongs
+	// to, where its composites are looked up. A name may be a node's, a composite's
+	// or, to place or switch it, a node's inside one.
 
 	// Adds a node of a registered kind, with one empty row per port, placed
 	// at `(x, y)`. Refuses a taken name, an unknown kind, and a second node of
 	// a kind that is not `Repeatable`.
 	bool AddNode(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name name,
 		engine::core::Name kind,
 		float x,
@@ -49,6 +52,7 @@ namespace studio::render_pipeline {
 	// Places an existing node on the canvas.
 	bool MoveNode(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name name,
 		float x,
 		float y,
@@ -57,7 +61,11 @@ namespace studio::render_pipeline {
 
 	// Turns an existing node on or off.
 	bool SetNodeEnabled(
-		engine::graph::PipelineDocument &document, engine::core::Name name, bool enabled, std::string &error
+		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
+		engine::core::Name name,
+		bool enabled,
+		std::string &error
 	);
 
 	// Wires an output port into an input port. The output's resource is reused
@@ -67,6 +75,7 @@ namespace studio::render_pipeline {
 	// @param resource Set to the resource the two ports now share.
 	bool ConnectPorts(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name from,
 		engine::core::Name output,
 		engine::core::Name to,
@@ -78,6 +87,7 @@ namespace studio::render_pipeline {
 	// Unbinds one port of a node, leaving its row empty.
 	bool DisconnectPort(
 		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		engine::core::Name node,
 		engine::core::Name port,
 		std::string &error

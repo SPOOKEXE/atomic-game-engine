@@ -38,13 +38,15 @@ namespace studio {
 	// The image output a pass previews, or empty when it writes no image.
 	std::string RenderPipelinePreviewPort(std::string_view def);
 
-	// Rebuilds a canvas graph from a saved pipeline. Pass output bindings are
-	// retained as hidden params, while reads become typed links.
+	// Rebuilds a canvas graph from a pipeline with no composites, as
+	// `graph::FlatDocument` gives. Pass output bindings are retained as hidden
+	// params, while reads become typed links.
 	bool LoadRenderPipelineGraph(
 		const engine::graph::PipelineDocument &document, engine::ang::Graph &graph, std::string &error
 	);
 
-	// Rebuilds an engine document from the canvas. Existing resource descriptors
+	// Rebuilds an engine document from the canvas. `basis` is the document the
+	// canvas was loaded from. Existing resource descriptors
 	// are retained and newly introduced outputs receive descriptors from their
 	// catalogue ports. Nodes save in graph order, so canvas node `i` is render
 	// node `i + 1`.
@@ -78,9 +80,12 @@ namespace studio {
 		return !triedWorld.has_value() || *triedWorld != activeWorld;
 	}
 
-	// Reports the renderer's admission failure without changing the document.
+	// Reports why the renderer would refuse a frame without changing the document.
+	// A subgraph is no frame, so it only has to replay. `library` is the set the
+	// document belongs to.
 	bool ValidateRenderPipelineAdmission(
 		const engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		const engine::render::Renderer &renderer,
 		std::string &error
 	);

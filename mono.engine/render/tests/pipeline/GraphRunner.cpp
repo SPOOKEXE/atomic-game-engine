@@ -91,7 +91,8 @@ namespace {
 		const engine::graph::Edit baselineWrite{
 			.Kind = EditKind::Writes, .Target = Name("lighting-baseline"), .Key = Name("lighting-baseline")
 		};
-		const engine::graph::PipelineDocument base = engine::graph::DefaultPbrDocument();
+		const engine::graph::PipelineDocument base =
+			engine::graph::FlatDocument(engine::graph::DefaultPbrDocument());
 		for (auto edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddResource && edit.Name == Name("lit")) {
 				edit.Width = 65;

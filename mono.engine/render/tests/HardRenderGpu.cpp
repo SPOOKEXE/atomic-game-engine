@@ -196,7 +196,7 @@ layout(set = 3, binding = 0, std140) uniform Pass {
 
 	graph::PipelineDocument TessellationDocument() {
 		graph::PipelineDocument result;
-		const graph::PipelineDocument base = graph::DefaultPbrDocument();
+		const graph::PipelineDocument base = graph::FlatDocument(graph::DefaultPbrDocument());
 		Resource(
 			result,
 			"hard-tessellated-vertices",

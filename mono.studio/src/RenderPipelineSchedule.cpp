@@ -17,7 +17,8 @@ namespace studio {
 		}
 		engine::graph::RenderGraph graph;
 		engine::core::Name offender;
-		if (engine::graph::Build(document, graph, offender) != engine::graph::PipelineDocumentStatus::Ok) {
+		if (engine::graph::ReplayDocument(document, graph, offender) !=
+			engine::graph::PipelineDocumentStatus::Ok) {
 			ImGui::TextWrapped("cannot build %s", std::string(offender.Text()).c_str());
 			return;
 		}

@@ -177,8 +177,10 @@ namespace engine::render {
 			if (!renderer.HasDevice()) {
 				return false;
 			}
-			const auto base = scope == PortalImageScope::CompleteWorld ? graph::DefaultWorldHdrDocument()
-																	   : graph::DefaultPbrDocument();
+			const auto base = graph::FlatDocument(
+				scope == PortalImageScope::CompleteWorld ? graph::DefaultWorldHdrDocument()
+														 : graph::DefaultPbrDocument()
+			);
 			graph::PipelineDocument document;
 			const bool opaque = scope != PortalImageScope::CompleteWorld;
 			if (ordered)

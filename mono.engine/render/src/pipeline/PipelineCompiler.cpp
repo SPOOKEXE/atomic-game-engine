@@ -5,6 +5,7 @@
 #include "pipeline/RenderNodeExecutor.hpp"
 
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/Precision.hpp>
 
 #include <algorithm>
 #include <array>
@@ -67,6 +68,93 @@ namespace engine::render {
 		bool DependsOnKind(const graph::RenderGraph &pipeline, graph::NodeId consumer, core::Name required) {
 			std::unordered_set<uint32_t> visited;
 			return DependsOnKind(pipeline, consumer, required, visited);
+		}
+
+		// Whether a node of this kind draws into whatever format the graph declares,
+		// with a device pipeline made for it. Every other pass draws into a target
+		// whose format the renderer fixes.
+		bool DrawsAnyFormat(core::Name kind, std::span<const core::Name> customKinds) {
+			static constexpr std::array authored{
+				std::string_view("raster"),
+				std::string_view("fxaa"),
+				std::string_view("taa"),
+				std::string_view("smaa-edges"),
+				std::string_view("smaa-blend"),
+				std::string_view("smaa-resolve"),
+				std::string_view("exposure-grade"),
+				std::string_view("hsv"),
+				std::string_view("mix"),
+				std::string_view("transform-crop"),
+				std::string_view("blur"),
+			};
+			return std::find(authored.begin(), authored.end(), kind.Text()) != authored.end() ||
+				   std::find(customKinds.begin(), customKinds.end(), kind) != customKinds.end();
+		}
+
+		const graph::PortSpec *
+		WrittenPort(const graph::Node &node, const graph::NodeKindSpec &spec, size_t output) {
+			const core::Name name = output < node.WritePorts.size() ? node.WritePorts[output] : core::Name{};
+			if (!name.IsValid()) return output < spec.Outputs.size() ? &spec.Outputs[output] : nullptr;
+			for (const graph::PortSpec &port : spec.Outputs)
+				if (port.Name == name) return &port;
+			return nullptr;
+		}
+
+		// Whether an enabled node asks for a precision on a resource it writes.
+		bool AsksForPrecision(const graph::RenderGraph &pipeline, graph::ResourceId resource) {
+			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+				const graph::NodeKindSpec *spec = graph::FindNodeKind(node.Kind);
+				if (!node.Enabled || spec == nullptr) continue;
+				for (size_t output = 0; output < node.Writes.size(); ++output) {
+					if (node.Writes[output] != resource) continue;
+					const graph::PortSpec *port = WrittenPort(node, *spec, output);
+					if (port == nullptr) continue;
+					const std::string *asked = node.Parameter(
+						core::Name(
+							std::string(graph::PRECISION_PORT_SETTING) + std::string(port->Name.Text())
+						)
+					);
+					if (asked == nullptr) asked = node.Parameter(core::Name(graph::PRECISION_SETTING));
+					if (asked != nullptr && *asked != graph::PRECISION_AUTO) return true;
+				}
+			}
+			return false;
+		}
+
+		// Refuses a precision on a target whose format this renderer fixes, and asks
+		// the device for the formats it is told to draw into otherwise.
+		//
+		// @param needs  Gains the format of every written resource a precision set.
+		// @param reason Filled on refusal with the target, its width and the remedy.
+		// @return Whether the node has to be refused.
+		bool FixedTargetRefusesPrecision(
+			const graph::RenderGraph &pipeline,
+			const graph::Node &node,
+			const graph::NodeKindSpec &spec,
+			std::span<const core::Name> customKinds,
+			graph::NodeRequirements &needs,
+			std::string &reason
+		) {
+			for (size_t output = 0; output < node.Writes.size(); ++output) {
+				const graph::ResourceDesc &target = *pipeline.FindResourceDesc(node.Writes[output]);
+				graph::Precision asked{};
+				graph::Precision fixed{};
+				if (!graph::PrecisionOf(target.Format, asked) ||
+					!AsksForPrecision(pipeline, node.Writes[output]))
+					continue;
+				if (DrawsAnyFormat(node.Kind, customKinds)) {
+					needs.Formats.push_back(target.Format);
+					continue;
+				}
+				const graph::PortSpec *port = WrittenPort(node, spec, output);
+				if (port == nullptr || !graph::PrecisionOf(port->Format, fixed) || asked == fixed) continue;
+				reason = "this renderer draws '" + std::string(port->Name.Text()) + "' of " +
+						 std::string(node.Kind.Text()) + " at " + graph::Describe(fixed) + " and not " +
+						 graph::Describe(asked) + "; set its precision to auto";
+				return true;
+			}
+			return false;
 		}
 
 		bool ValidatePipeline(
@@ -300,6 +388,11 @@ namespace engine::render {
 							return false;
 						}
 						needs.Formats = {targetFormat};
+					}
+					if (FixedTargetRefusesPrecision(pipeline, *node, *spec, customKinds, needs, reason)) {
+						stage = PipelineAdmissionStage::Backend;
+						offender = node->Name;
+						return false;
 					}
 					if (caps != nullptr) {
 						const CapabilityCheck capability = CheckCapabilities(*caps, needs);

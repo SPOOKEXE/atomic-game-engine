@@ -9194,6 +9194,9 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		move.Y = -4.0f;
 		document.Record(move);
 		editor.RenderingProfiles.Set(engine::core::Name("Moved"), document);
+		const engine::core::Name shared("engine.post");
+		editor.RenderingProfiles.Set(shared, *engine::graph::BuiltinSubgraph(shared));
+		editor.RenderingProfiles.Set(engine::core::Name("Frame"), engine::graph::DefaultPbrDocument());
 
 		const auto world = editor.Universe->Worlds().front();
 		studio::LoadedPlugin plugin;
@@ -9207,6 +9210,24 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
+			// A subgraph is a part of a frame, so no world can select it.
+			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
+				return item.AsText() == "engine.post";
+			}));
+
+			const auto frame = engine::script::HostValue::Of(std::string_view("Frame"));
+			result = {};
+			REQUIRE(surface->Call("RenderPipelineService.GetNodes", std::span(&frame, 1), result, failure));
+			const auto field = [](const engine::script::HostValue &record, std::string_view key) {
+				for (const auto &[name, value] : record.Entries)
+					if (name == key) return std::string(value.AsText());
+				return std::string();
+			};
+			const auto bloom = std::find_if(result.Items.begin(), result.Items.end(), [&](const auto &item) {
+				return field(item, "Name") == "bloom";
+			});
+			REQUIRE(bloom != result.Items.end());
+			CHECK(field(*bloom, "Composite") == "post");
 
 			const auto profile = engine::script::HostValue::Of(std::string_view("Moved"));
 			REQUIRE(surface->Call(

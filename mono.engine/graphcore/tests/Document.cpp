@@ -43,7 +43,7 @@ TEST_CASE("sections split a set and refuse lines outside one", "[graphcore][docu
 	std::string_view text = "doc 1\r\npipeline \"b\"\nx\n\npipeline \"a\"\ny\nz\n";
 	REQUIRE(TakeHeader(text, headers) == 1);
 	std::vector<std::string> seen;
-	std::string offender;
+	std::string_view offender;
 	REQUIRE(ReadSections(
 		text,
 		[&](std::string_view name) { seen.push_back("open " + std::string(name)); },

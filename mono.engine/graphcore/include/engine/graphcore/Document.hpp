@@ -64,12 +64,13 @@ namespace engine::graphcore::text {
 	// Reads the lines after a set header. Each `pipeline "name"` line calls
 	// `open`; every other nonempty line goes to `line` for the open section. A
 	// line outside any section, a bad section line, or a `line` refusal stops
-	// with that line in `offender`. Returns true when every line was accepted.
+	// with `offender` viewing that line inside `text`. Returns true when every line
+	// was accepted.
 	bool ReadSections(
 		std::string_view text,
 		const std::function<void(std::string_view name)> &open,
 		const std::function<bool(std::string_view line)> &line,
-		std::string &offender
+		std::string_view &offender
 	);
 
 	// Named documents of one format, which is what a world carries. Names are

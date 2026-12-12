@@ -965,7 +965,7 @@ TEST_CASE("later fixed publication preserves an earlier identity image", "[rende
 	);
 	core::Name currentNode;
 	std::vector<graph::Edit> fog;
-	const auto basis = graph::DefaultPbrDocument();
+	const auto basis = graph::FlatDocument(graph::DefaultPbrDocument());
 	for (auto edit : basis.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode) currentNode = edit.Name;
 		if (currentNode == core::Name("fog")) {
@@ -1311,7 +1311,7 @@ TEST_CASE("authored environment output keeps the sky draw", "[render][gpu][empty
 	fixture.Initialise();
 	graph::PipelineDocument document;
 	bool inserted = false;
-	const auto baseDocument = graph::DefaultWorldHdrDocument();
+	const auto baseDocument = graph::FlatDocument(graph::DefaultWorldHdrDocument());
 	for (const auto &edit : baseDocument.Edits()) {
 		if (!inserted && edit.Kind == graph::EditKind::AddNode && edit.Scope == graph::NodeScope::View) {
 			document.Record(
@@ -1417,7 +1417,7 @@ TEST_CASE("early Lit readers keep fog colour and capture baseline", "[render][gp
 		 .Format = graph::ResourceFormat::RGBA16F}
 	);
 	bool inserted = false;
-	const auto captureDocument = graph::DefaultPbrDataCaptureDocument();
+	const auto captureDocument = graph::FlatDocument(graph::DefaultPbrDataCaptureDocument());
 	for (const auto &edit : captureDocument.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("sky")) {
 			document.Record(

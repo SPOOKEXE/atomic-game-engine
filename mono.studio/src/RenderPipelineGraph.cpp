@@ -1000,6 +1000,10 @@ namespace studio {
 		for (const Name resource : resourceOrder) {
 			document.Record(resources.at(resource.Id()));
 		}
+		// The canvas does not draw a boundary, so a subgraph keeps the one it had.
+		for (const Edit &edit : basis.Edits()) {
+			if (edit.Kind == EditKind::Input || edit.Kind == EditKind::Output) document.Record(edit);
+		}
 
 		std::vector<Edit> enables;
 		std::vector<Edit> moves;

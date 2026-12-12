@@ -659,7 +659,8 @@ namespace client {
 				);
 				if (!graph) {
 					const engine::graph::PipelineDocument *document = RenderingProfiles.Find(requested);
-					if (document != nullptr && RenderGraphAdmissionFailure(Renderer, *document, failure)) {
+					if (document != nullptr &&
+						RenderGraphAdmissionFailure(Renderer, *document, RenderingProfiles, failure)) {
 						return nlohmann::json(nullptr);
 					}
 					failure = "unavailable: pipeline is not installed";

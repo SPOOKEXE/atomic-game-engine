@@ -16,12 +16,19 @@ namespace engine::graph {
 
 	// Replaces `types` and `out` with the document's passes. Each pass is a node
 	// of its kind; a read links to the last earlier enabled pass that wrote the
-	// same resource. A disabled pass carries the param `enabled` = false. On refusal both are unchanged and
-	// `error` says why.
-	bool
-	ToAngGraph(const PipelineDocument &document, ang::Registry &types, ang::Graph &out, std::string &error);
+	// same resource. A disabled pass carries the param `enabled` = false. Composites
+	// are expanded against `library`, which may be null. On refusal both are
+	// unchanged and `error` says why.
+	bool ToAngGraph(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		ang::Registry &types,
+		ang::Graph &out,
+		std::string &error
+	);
 
-	// The names a set answers for, including the built-in "Default PBR".
+	// The frames a set holds, and the built-in "Default PBR". Subgraphs are left
+	// out, though `OpenPipelineGraph` opens one by name.
 	std::vector<std::string> PipelineGraphNames(const PipelineSet &set);
 
 	// `ToAngGraph` for one named pipeline of a set or the built-in default.

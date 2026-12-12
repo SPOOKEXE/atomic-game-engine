@@ -792,7 +792,7 @@ TEST_CASE("render graph MCP errors retain renderer admission details", "[client]
 		"unavailable: refused during schedule: a scheduling hint is not valid at 'bad-dispatch'";
 	engine::control::Surface surface("client", "render graph admission test");
 	surface.SetRenderGraphProvider([&](const nlohmann::json &, std::string &failure) {
-		CHECK(client::RenderGraphAdmissionFailure(renderer, document, failure));
+		CHECK(client::RenderGraphAdmissionFailure(renderer, document, {}, failure));
 		return nlohmann::json(nullptr);
 	});
 	engine::control::test::Install(surface, std::array{engine::control::test::RenderGraph()});

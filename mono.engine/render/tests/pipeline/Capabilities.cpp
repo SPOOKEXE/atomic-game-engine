@@ -151,7 +151,7 @@ namespace engine::render::tests {
 	}
 
 	TEST_CASE("the non-compute default removes environment compute producers", "[render][capabilities]") {
-		const graph::PipelineDocument reduced = graph::DefaultPbrTierBDocument();
+		const graph::PipelineDocument reduced = graph::FlatDocument(graph::DefaultPbrTierBDocument());
 		for (const graph::Edit &edit : reduced.Edits()) {
 			CHECK(edit.Name != core::Name("environment-sky"));
 			CHECK(edit.Name != core::Name("environment-clouds"));

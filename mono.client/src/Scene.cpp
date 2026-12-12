@@ -1040,20 +1040,17 @@ namespace client {
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 
 		engine::graph::PipelineDocument document;
-		engine::core::Name offender;
-		const engine::graph::PipelineDocumentStatus read = engine::graph::Read(text, document, offender);
-		if (read != engine::graph::PipelineDocumentStatus::Ok) {
-			error = engine::graph::Describe(read);
-			if (offender.IsValid()) error += ": " + std::string(offender.Text());
+		engine::graph::PipelineDocumentError refused;
+		if (engine::graph::Read(text, document, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+			error = std::move(refused.Reason);
 			return false;
 		}
 
 		engine::graph::RegisterRenderNodeKinds();
 		engine::graph::RenderGraph graph;
-		const engine::graph::PipelineDocumentStatus built = engine::graph::Build(document, graph, offender);
-		if (built != engine::graph::PipelineDocumentStatus::Ok) {
-			error = engine::graph::Describe(built);
-			if (offender.IsValid()) error += ": " + std::string(offender.Text());
+		if (engine::graph::Build(document, &profiles, graph, refused) !=
+			engine::graph::PipelineDocumentStatus::Ok) {
+			error = std::move(refused.Reason);
 			return false;
 		}
 

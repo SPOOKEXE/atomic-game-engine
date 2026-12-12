@@ -92,7 +92,8 @@ namespace {
 		bool separateCaptures = false,
 		bool flatMirrorFeedback = false
 	) {
-		const auto basis = hdr ? graph::DefaultWorldHdrDocument() : graph::DefaultPbrDocument();
+		const auto basis =
+			graph::FlatDocument(hdr ? graph::DefaultWorldHdrDocument() : graph::DefaultPbrDocument());
 		graph::PipelineDocument document;
 		bool replacingCapture = false;
 		for (const auto &edit : basis.Edits()) {

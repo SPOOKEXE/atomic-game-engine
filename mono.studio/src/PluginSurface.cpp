@@ -1444,10 +1444,11 @@ namespace studio {
 		) {
 			const engine::graph::PipelineSet &profiles = Owner.RenderingProfiles;
 
-			// `GetProfiles()`: every profile name, in the set's order.
+			// `GetProfiles()`: every profile a world can select, in the set's order.
+			// A subgraph is not one.
 			if (method == "GetProfiles") {
 				std::vector<HostValue> names;
-				for (const engine::core::Name profile : profiles.Names()) {
+				for (const engine::core::Name profile : engine::graph::FrameNames(profiles)) {
 					names.push_back(HostValue::Of(profile.Text()));
 				}
 				result = HostValue::List(std::move(names));
@@ -1500,13 +1501,22 @@ namespace studio {
 			}
 
 			// `GetNodes(profile)`: every node as `{ Name, Kind, Scope, Enabled,
-			// X, Y, Moved, Reads, Writes, Parameters }`, in document order.
-			// `Reads` and `Writes` are `{ { Port, Resource } }`, with `Resource`
-			// nil for an empty row. Nil for an unknown profile.
+			// X, Y, Moved, Reads, Writes, Parameters, Composite }`, in the order
+			// they run. Composites are expanded, and `Composite` is the path of the
+			// one a node came out of, nil for a node of the profile's own. `Reads`
+			// and `Writes` are `{ { Port, Resource } }`, with `Resource` nil for an
+			// empty row. Nil for an unknown profile.
 			if (method == "GetNodes") {
 				const engine::graph::PipelineDocument *document =
 					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
 				if (document == nullptr) return true;
+				engine::graph::PipelineExpansion expansion;
+				engine::graph::PipelineDocumentError refused;
+				if (engine::graph::ExpandDocument(*document, &profiles, expansion, refused) !=
+					engine::graph::PipelineDocumentStatus::Ok) {
+					failure = "GetNodes: " + refused.Reason;
+					return false;
+				}
 				const auto bindings = [](const std::vector<render_pipeline::Binding> &rows) {
 					std::vector<HostValue> items;
 					for (const render_pipeline::Binding &row : rows) {
@@ -1519,7 +1529,8 @@ namespace studio {
 					return HostValue::List(std::move(items));
 				};
 				std::vector<HostValue> nodes;
-				for (const render_pipeline::AuthoredNode &node : render_pipeline::AuthoredNodes(*document)) {
+				for (const render_pipeline::AuthoredNode &node :
+					 render_pipeline::AuthoredNodes(expansion.Flat)) {
 					HostValue item(HostTag::Map);
 					item.Entries.emplace_back("Name", HostValue::Of(node.Name.Text()));
 					item.Entries.emplace_back("Kind", HostValue::Of(node.Kind.Text()));
@@ -1539,6 +1550,9 @@ namespace studio {
 							HostValue::Of(std::string_view(parameter.Value))
 						);
 					item.Entries.emplace_back("Parameters", std::move(parameters));
+					if (const auto composite = expansion.CompositeOf.find(node.Name.Id());
+						composite != expansion.CompositeOf.end())
+						item.Entries.emplace_back("Composite", HostValue::Of(composite->second.Text()));
 					nodes.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(nodes));
@@ -1611,6 +1625,7 @@ namespace studio {
 				if (method == "AddNode") {
 					done = render_pipeline::AddNode(
 						document,
+						profiles,
 						name(1),
 						name(2),
 						static_cast<float>(At(arguments, 3).AsNumber()),
@@ -1620,6 +1635,7 @@ namespace studio {
 				} else if (method == "MoveNode") {
 					done = render_pipeline::MoveNode(
 						document,
+						profiles,
 						name(1),
 						static_cast<float>(At(arguments, 2).AsNumber()),
 						static_cast<float>(At(arguments, 3).AsNumber()),
@@ -1627,16 +1643,16 @@ namespace studio {
 					);
 				} else if (method == "SetNodeEnabled") {
 					done = render_pipeline::SetNodeEnabled(
-						document, name(1), At(arguments, 2).AsBoolean(), error
+						document, profiles, name(1), At(arguments, 2).AsBoolean(), error
 					);
 				} else if (method == "ConnectPorts") {
 					engine::core::Name resource;
 					done = render_pipeline::ConnectPorts(
-						document, name(1), name(2), name(3), name(4), resource, error
+						document, profiles, name(1), name(2), name(3), name(4), resource, error
 					);
 					if (done) result = HostValue::Of(resource.Text());
 				} else {
-					done = render_pipeline::DisconnectPort(document, name(1), name(2), error);
+					done = render_pipeline::DisconnectPort(document, profiles, name(1), name(2), error);
 				}
 				if (!done ||
 					!Owner.EditRenderingProfile(profile, document, "Plugin: " + std::string(method), error)) {

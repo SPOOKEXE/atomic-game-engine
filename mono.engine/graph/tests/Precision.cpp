@@ -154,6 +154,7 @@ TEST_CASE("the catalogue offers each output's widths as choices", "[graph][preci
 	// A kind a game registers gets them from what its own outputs declare.
 	NodeKindSpec custom;
 	custom.Kind = Name("precision-test-kind");
+	custom.Source = true;
 	custom.Outputs = {{.Name = Name("mask"), .Format = ResourceFormat::R8, .FixedFormat = false}};
 	REQUIRE(RegisterNodeKind(custom));
 	CHECK(options("precision-test-kind", "precision").size() == 7);

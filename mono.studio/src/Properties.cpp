@@ -1,6 +1,7 @@
 #include "EditorState.hpp"
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -157,51 +158,19 @@ namespace studio {
 			std::vector<Name> PostProcess;
 		};
 
-		RenderEffectChoices RenderEffectNodes(const engine::graph::PipelineDocument *document) {
+		// The authored passes of a profile that an effect component can attach to.
+		RenderEffectChoices RenderEffectNodes(const engine::graph::PipelineSet &profiles, Name profile) {
 			RenderEffectChoices choices;
+			const engine::graph::PipelineDocument *document = profiles.Find(profile);
 			if (document == nullptr) return choices;
-
-			struct AuthoredNode {
-				Name NodeName;
-				Name NodeKind;
-				bool Visual = false;
-				bool Enabled = true;
-			};
-			std::vector<AuthoredNode> nodes;
-			Name nodeName;
-			Name nodeKind;
-			bool visualAttachment = false;
-			bool building = false;
-			const auto appendNode = [&] {
-				if (building) {
-					nodes.push_back({nodeName, nodeKind, visualAttachment});
-					building = false;
-				}
-			};
-			for (const engine::graph::Edit &edit : document->Edits()) {
-				if (edit.Kind == engine::graph::EditKind::AddNode) {
-					appendNode();
-					nodeName = edit.Name;
-					nodeKind = edit.NodeKind;
-					visualAttachment = false;
-					building = true;
-				} else if (edit.Kind == engine::graph::EditKind::AddResource) {
-					appendNode();
-				} else if (edit.Kind == engine::graph::EditKind::Enable) {
-					appendNode();
-					for (AuthoredNode &node : nodes) {
-						if (node.NodeName == edit.Name) node.Enabled = edit.Enabled;
-					}
-				} else if (edit.Kind == engine::graph::EditKind::Set && building &&
-						   edit.Key == Name("attachment")) {
-					visualAttachment = edit.Value == "visual";
-				}
-			}
-			appendNode();
-			for (const AuthoredNode &node : nodes) {
-				if (!node.NodeName.IsValid() || !node.Enabled || !node.Visual) continue;
-				if (node.NodeKind == Name("dispatch")) choices.Compute.push_back(node.NodeName);
-				if (node.NodeKind == Name("raster")) choices.PostProcess.push_back(node.NodeName);
+			for (const render_pipeline::AuthoredNode &node :
+				 render_pipeline::AuthoredNodes(engine::graph::FlatDocument(*document, &profiles))) {
+				bool visual = false;
+				for (const engine::graph::NodeParameter &setting : node.Parameters)
+					if (setting.Key == Name("attachment")) visual = setting.Value == "visual";
+				if (!node.Name.IsValid() || !node.Enabled || !visual) continue;
+				if (node.Kind == Name("dispatch")) choices.Compute.push_back(node.Name);
+				if (node.Kind == Name("raster")) choices.PostProcess.push_back(node.Name);
 			}
 			return choices;
 		}
@@ -1203,7 +1172,7 @@ namespace studio {
 			selectionContext = (selectionContext * 1099511628211ULL) ^ instance.Id;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
 		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
+			RenderEffectNodes(RenderingProfiles, worldSettings.RenderingProfile);
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			selectionStoreIdentity = store.Identity();
 			if (!PropertyWidgetContextValid || PropertyWidgetContext != selectionContext ||
@@ -2081,7 +2050,7 @@ namespace studio {
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
 		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles.Find(worldSettings.RenderingProfile));
+			RenderEffectNodes(RenderingProfiles, worldSettings.RenderingProfile);
 		std::optional<PanelProjection> focusedProjection;
 		if (FocusedViewport < Overlays.size() && ViewportWorld(FocusedViewport) == SelectionWorld) {
 			// ProjectionFor may enter a replica world. Finish that work before the

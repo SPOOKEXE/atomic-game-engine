@@ -81,7 +81,7 @@ namespace {
 TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "[studio][pipeline]") {
 	ang::Graph canvas;
 	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(DefaultPbrDocument(), canvas, error));
+	REQUIRE(studio::LoadRenderPipelineGraph(FlatDocument(DefaultPbrDocument()), canvas, error));
 
 	CHECK(canvas.Nodes().size() == 41);
 
@@ -145,7 +145,7 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 TEST_CASE(
 	"weather pins and resource layouts round trip to an executable pipeline", "[studio][pipeline][weather]"
 ) {
-	const PipelineDocument basis = DefaultPbrDocument();
+	const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 	ang::Graph canvas;
 	std::string error;
 	REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -254,7 +254,7 @@ TEST_CASE(
 	"[studio][pipeline][compositor][mirror]"
 ) {
 	SECTION("canvas save keeps authoring metadata without canvas controls") {
-		PipelineDocument basis = DefaultPbrDocument();
+		PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		PipelineDocument expected;
 		for (const Edit &edit : std::array{
 				 Edit{
@@ -286,6 +286,24 @@ TEST_CASE(
 		RenderGraph rebuilt;
 		engine::core::Name offender;
 		CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::Ok);
+	}
+
+	SECTION("a subgraph keeps its boundary through a canvas save") {
+		const PipelineDocument *basis = BuiltinSubgraph(engine::core::Name("engine.post"));
+		REQUIRE(basis != nullptr);
+		ang::Graph canvas;
+		std::string error;
+		REQUIRE(studio::LoadRenderPipelineGraph(FlatDocument(*basis), canvas, error));
+		PipelineDocument saved;
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, FlatDocument(*basis), saved, error));
+		const std::vector<BoundaryPort> before = BoundaryOf(*basis);
+		const std::vector<BoundaryPort> after = BoundaryOf(saved);
+		REQUIRE(after.size() == before.size());
+		for (size_t index = 0; index < before.size(); ++index) {
+			CHECK(after[index].Name == before[index].Name);
+			CHECK(after[index].Required == before[index].Required);
+			CHECK(after[index].Direction == before[index].Direction);
+		}
 	}
 
 	SECTION("canvas document round trip retains resource and unknown authored data") {
@@ -397,7 +415,7 @@ TEST_CASE(
 		// The catalogue is read before any graph load registers it, so register
 		// here rather than depend on an earlier case having run.
 		RegisterRenderNodeKinds();
-		const PipelineDocument defaults = DefaultPbrDocument();
+		const PipelineDocument defaults = FlatDocument(DefaultPbrDocument());
 		std::vector<Edit> edits(defaults.Edits().begin(), defaults.Edits().end());
 		const NodeKindSpec *ssao = NodeCatalogue::Find(engine::core::Name("ssao"));
 		REQUIRE(ssao != nullptr);
@@ -488,7 +506,7 @@ TEST_CASE(
 	}
 
 	SECTION("group, comment, mute, and selected preview metadata follow canvas edits") {
-		PipelineDocument basis = DefaultPbrDocument();
+		PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		basis.Record(
 			{.Kind = EditKind::Group,
 			 .Name = engine::core::Name("lighting"),
@@ -595,6 +613,7 @@ TEST_CASE(
 		PipelineDocument basis;
 		engine::core::Name offender;
 		REQUIRE(Read(text, basis, offender) == PipelineDocumentStatus::Ok);
+		basis = FlatDocument(basis);
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -640,7 +659,7 @@ TEST_CASE(
 	}
 
 	SECTION("an authored mirror capture keeps its feedback policy through a canvas round trip") {
-		PipelineDocument basis = DefaultPbrDocument();
+		PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		basis.Record(
 			{.Kind = EditKind::Enable, .Name = engine::core::Name("surface-capture"), .Enabled = false}
 		);
@@ -697,7 +716,7 @@ TEST_CASE(
 	}
 
 	SECTION("preview controls belong to image nodes and round trip with the profile") {
-		const PipelineDocument basis = DefaultPbrDocument();
+		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -725,7 +744,7 @@ TEST_CASE(
 	}
 
 	SECTION("a canvas edit round trips to a schedulable world document") {
-		const PipelineDocument basis = DefaultPbrDocument();
+		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -756,7 +775,7 @@ TEST_CASE(
 	}
 
 	SECTION("a renamed pass and a new group save under their edited names") {
-		const PipelineDocument basis = DefaultPbrDocument();
+		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -846,7 +865,7 @@ TEST_CASE(
 		has("render.pass.viewer", {"view"});
 		has("render.pass.capture", {"view", "path", "capture.mode"});
 
-		const PipelineDocument basis = DefaultPbrDocument();
+		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
@@ -942,7 +961,7 @@ TEST_CASE(
 	}
 
 	SECTION("profile numbers become per-pass canvas feedback") {
-		const PipelineDocument basis = DefaultPbrDocument();
+		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));

@@ -26,7 +26,10 @@ namespace studio::render_pipeline {
 				}
 				break;
 			case EditKind::Set:
-				if (current != nullptr) {
+				if (edit.Name.IsValid()) {
+					for (AuthoredNode &node : nodes)
+						if (node.Name == edit.Name) node.Parameters.push_back({edit.Key, edit.Value});
+				} else if (current != nullptr) {
 					current->Parameters.push_back({edit.Key, edit.Value});
 				}
 				break;
@@ -50,6 +53,8 @@ namespace studio::render_pipeline {
 			case EditKind::Comment:
 			case EditKind::Mute:
 			case EditKind::Preview:
+			case EditKind::Input:
+			case EditKind::Output:
 				break;
 			}
 		}
@@ -74,6 +79,7 @@ namespace studio::render_pipeline {
 		using engine::graph::EditKind;
 		using engine::graph::NodeKindSpec;
 		using engine::graph::PipelineDocument;
+		using engine::graph::PipelineSet;
 		using engine::graph::PortSpec;
 
 		const AuthoredNode *FindNode(const std::vector<AuthoredNode> &nodes, Name name) {
@@ -82,13 +88,41 @@ namespace studio::render_pipeline {
 			return nullptr;
 		}
 
-		// The node and its kind, or a refusal naming what is missing.
+		// A document's nodes with its composites expanded, under the names an edit
+		// reaches them by. The authored nodes when it does not expand.
+		std::vector<AuthoredNode> FlatNodes(const PipelineDocument &document, const PipelineSet &library) {
+			engine::graph::PipelineExpansion expansion;
+			engine::graph::PipelineDocumentError refused;
+			const auto expanded = engine::graph::ExpandDocument(document, &library, expansion, refused);
+			return AuthoredNodes(
+				expanded == engine::graph::PipelineDocumentStatus::Ok ? expansion.Flat : document
+			);
+		}
+
+		// Whether an `enable` or `move` line can name this: a node of the document,
+		// a composite, or a node inside one.
+		bool NamesNode(
+			const PipelineDocument &document, const PipelineSet &library, Name name, std::string &error
+		) {
+			if (FindNode(AuthoredNodes(document), name) != nullptr ||
+				FindNode(FlatNodes(document, library), name) != nullptr)
+				return true;
+			error = "no node named '" + std::string(name.Text()) + "'";
+			return false;
+		}
+
+		// The node and its kind, or a refusal naming what is missing. Ports of a node
+		// inside a composite belong to its subgraph.
 		const NodeKindSpec *NodeKind(
 			const std::vector<AuthoredNode> &nodes, Name name, const AuthoredNode *&node, std::string &error
 		) {
 			node = FindNode(nodes, name);
 			if (node == nullptr) {
-				error = "no node named '" + std::string(name.Text()) + "'";
+				error = "no node named '" + std::string(name.Text()) + "' on this canvas";
+				return nullptr;
+			}
+			if (node->Kind == Name(engine::graph::COMPOSITE_KIND)) {
+				error = "'" + std::string(name.Text()) + "' is a composite; edit the subgraph it names";
 				return nullptr;
 			}
 			const NodeKindSpec *spec = engine::graph::NodeCatalogue::Find(node->Kind);
@@ -104,23 +138,28 @@ namespace studio::render_pipeline {
 
 		bool HasResource(const PipelineDocument &document, Name name) {
 			for (const Edit &edit : document.Edits())
-				if (edit.Kind == EditKind::AddResource && edit.Name == name) return true;
+				if ((edit.Kind == EditKind::AddResource && edit.Name == name) ||
+					(edit.Kind == EditKind::Writes && edit.Target == name))
+					return true;
 			return false;
 		}
 
 		// Replaces `document` with `edits` when they replay, which is the one
 		// check every edit below shares.
-		bool Commit(PipelineDocument &document, const std::vector<Edit> &edits, std::string &error) {
+		bool Commit(
+			PipelineDocument &document,
+			const PipelineSet &library,
+			const std::vector<Edit> &edits,
+			std::string &error
+		) {
 			PipelineDocument next;
 			for (const Edit &edit : edits)
 				next.Record(edit);
 			engine::graph::RenderGraph graph;
-			Name offender;
-			const auto status = engine::graph::ReplayDocument(next, graph, offender);
-			if (status != engine::graph::PipelineDocumentStatus::Ok) {
-				error =
-					std::string("the edited document does not replay: ") + engine::graph::Describe(status);
-				if (offender.IsValid()) error += " '" + std::string(offender.Text()) + "'";
+			engine::graph::PipelineDocumentError refused;
+			if (engine::graph::ReplayDocument(next, &library, graph, refused) !=
+				engine::graph::PipelineDocumentStatus::Ok) {
+				error = "the edited document does not replay: " + refused.Reason;
 				return false;
 			}
 			document = std::move(next);
@@ -170,13 +209,21 @@ namespace studio::render_pipeline {
 		}
 	}
 
-	bool AddNode(PipelineDocument &document, Name name, Name kind, float x, float y, std::string &error) {
+	bool AddNode(
+		PipelineDocument &document,
+		const PipelineSet &library,
+		Name name,
+		Name kind,
+		float x,
+		float y,
+		std::string &error
+	) {
 		if (!name.IsValid()) {
 			error = "a node needs a name";
 			return false;
 		}
-		const std::vector<AuthoredNode> nodes = AuthoredNodes(document);
-		if (FindNode(nodes, name) != nullptr) {
+		std::vector<AuthoredNode> nodes = FlatNodes(document, library);
+		if (FindNode(nodes, name) != nullptr || FindNode(AuthoredNodes(document), name) != nullptr) {
 			error = "a node named '" + std::string(name.Text()) + "' already exists";
 			return false;
 		}
@@ -218,14 +265,18 @@ namespace studio::render_pipeline {
 		move.X = x;
 		move.Y = y;
 		edits.push_back(move);
-		return Commit(document, edits, error);
+		return Commit(document, library, edits, error);
 	}
 
-	bool MoveNode(PipelineDocument &document, Name name, float x, float y, std::string &error) {
-		if (FindNode(AuthoredNodes(document), name) == nullptr) {
-			error = "no node named '" + std::string(name.Text()) + "'";
-			return false;
-		}
+	bool MoveNode(
+		PipelineDocument &document,
+		const PipelineSet &library,
+		Name name,
+		float x,
+		float y,
+		std::string &error
+	) {
+		if (!NamesNode(document, library, name, error)) return false;
 		std::vector<Edit> edits(document.Edits().begin(), document.Edits().end());
 		Edit move;
 		move.Kind = EditKind::Move;
@@ -233,25 +284,25 @@ namespace studio::render_pipeline {
 		move.X = x;
 		move.Y = y;
 		edits.push_back(move);
-		return Commit(document, edits, error);
+		return Commit(document, library, edits, error);
 	}
 
-	bool SetNodeEnabled(PipelineDocument &document, Name name, bool enabled, std::string &error) {
-		if (FindNode(AuthoredNodes(document), name) == nullptr) {
-			error = "no node named '" + std::string(name.Text()) + "'";
-			return false;
-		}
+	bool SetNodeEnabled(
+		PipelineDocument &document, const PipelineSet &library, Name name, bool enabled, std::string &error
+	) {
+		if (!NamesNode(document, library, name, error)) return false;
 		std::vector<Edit> edits(document.Edits().begin(), document.Edits().end());
 		Edit enable;
 		enable.Kind = EditKind::Enable;
 		enable.Name = name;
 		enable.Enabled = enabled;
 		edits.push_back(enable);
-		return Commit(document, edits, error);
+		return Commit(document, library, edits, error);
 	}
 
 	bool ConnectPorts(
 		PipelineDocument &document,
+		const PipelineSet &library,
 		Name from,
 		Name output,
 		Name to,
@@ -310,13 +361,15 @@ namespace studio::render_pipeline {
 				return bound;
 			}();
 		}
-		if (!Commit(working, Bind(working, to, EditKind::Reads, input, shared), error)) return false;
+		if (!Commit(working, library, Bind(working, to, EditKind::Reads, input, shared), error)) return false;
 		document = std::move(working);
 		resource = shared;
 		return true;
 	}
 
-	bool DisconnectPort(PipelineDocument &document, Name node, Name port, std::string &error) {
+	bool DisconnectPort(
+		PipelineDocument &document, const PipelineSet &library, Name node, Name port, std::string &error
+	) {
 		const std::vector<AuthoredNode> nodes = AuthoredNodes(document);
 		const AuthoredNode *found = nullptr;
 		const NodeKindSpec *spec = NodeKind(nodes, node, found, error);
@@ -328,6 +381,6 @@ namespace studio::render_pipeline {
 			error = "'" + std::string(node.Text()) + "' has no port '" + std::string(port.Text()) + "'";
 			return false;
 		}
-		return Commit(document, Bind(document, node, kind, port, Name{}), error);
+		return Commit(document, library, Bind(document, node, kind, port, Name{}), error);
 	}
 }

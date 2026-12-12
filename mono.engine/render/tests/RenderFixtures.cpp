@@ -176,7 +176,7 @@ namespace {
 	}
 
 	graph::PipelineDocument InstallFixture(render::Renderer &renderer) {
-		graph::PipelineDocument document = graph::DefaultPbrDocument();
+		graph::PipelineDocument document = graph::FlatDocument(graph::DefaultPbrDocument());
 		// This final consumer keeps captured intermediates alive through every graph write.
 		const core::Name captureKind("fixture-capture-boundary");
 		graph::NodeKindSpec capture;

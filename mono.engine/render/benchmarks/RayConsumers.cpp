@@ -212,7 +212,7 @@ namespace {
 	InstallPipeline(Device &device, std::string_view family, std::string_view scene, bool oracle = true) {
 		graph::PipelineDocument document;
 		bool omit = false;
-		const auto basis = graph::DefaultPbrDocument();
+		const auto basis = graph::FlatDocument(graph::DefaultPbrDocument());
 		for (auto edit : basis.Edits()) {
 			if (family == "fallback") {
 				if (edit.Kind == graph::EditKind::AddNode) {

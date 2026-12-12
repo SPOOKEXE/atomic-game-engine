@@ -16,7 +16,7 @@ TEST_CASE(
 	auto &renderer = fixture.Render;
 	InstallImageCapture(renderer, "lit", true);
 	graph::PipelineDocument document;
-	const auto opaqueDocument = graph::DefaultPortalBodyDocument();
+	const auto opaqueDocument = graph::FlatDocument(graph::DefaultPortalBodyDocument());
 	for (const auto &edit : opaqueDocument.Edits()) {
 		document.Record(edit);
 		if (edit.Kind == graph::EditKind::AddNode && edit.Name == core::Name("body-compose"))
@@ -176,7 +176,7 @@ TEST_CASE(
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	PipelineDocument document;
-	const auto worldDocument = DefaultWorldHdrDocument();
+	const auto worldDocument = FlatDocument(DefaultWorldHdrDocument());
 	for (const auto &edit : worldDocument.Edits()) {
 		if (edit.Kind == EditKind::AddNode && edit.Name == core::Name("present")) break;
 		document.Record(edit);

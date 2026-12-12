@@ -96,9 +96,11 @@ namespace client {
 	bool RenderGraphAdmissionFailure(
 		const engine::render::Renderer &renderer,
 		const engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
 		std::string &failure
 	) {
-		const engine::render::PipelineAdmissionResult admission = renderer.ValidatePipelineDocument(document);
+		const engine::render::PipelineAdmissionResult admission =
+			renderer.ValidatePipelineDocument(document, &library);
 		if (admission) {
 			failure.clear();
 			return false;

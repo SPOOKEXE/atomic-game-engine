@@ -97,7 +97,7 @@ namespace resource_image_test {
 				 .Resource = graph::ResourceKind::Colour,
 				 .Format = graph::ResourceFormat::RGBA32F}
 			);
-		const auto base = graph::DefaultPbrDocument();
+		const auto base = graph::FlatDocument(graph::DefaultPbrDocument());
 		bool shared = false;
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == graph::EditKind::AddNode)

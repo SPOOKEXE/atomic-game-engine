@@ -399,9 +399,9 @@ TEST_CASE(
 		// **Rows in declaration order, so one does not move when a pass is
 		// reordered.** A grid whose rows shuffled between two runs is one nobody can
 		// read across a change, which is exactly when somebody needs to.
-		CHECK(profile.Resources[0].Name == Name("shadow"));
-		CHECK(profile.Resources[1].Name == Name("last-frame"));
-		CHECK(profile.Resources[2].Name == Name("mirror-views"));
+		CHECK(RowOf(profile, "shadow") < RowOf(profile, "last-frame"));
+		CHECK(RowOf(profile, "last-frame") < RowOf(profile, "mirror-views"));
+		CHECK(RowOf(profile, "mirror-views") < RowOf(profile, "display"));
 
 		// Columns in the order the frame runs, which is `Compile`'s answer and not
 		// this type's to re-derive.

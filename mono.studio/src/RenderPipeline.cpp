@@ -103,7 +103,7 @@ namespace studio {
 				}
 				if (ImGui::MenuItem("New Profile")) {
 					RenderPipelineName = {};
-					RenderPipelineBasis = engine::graph::DefaultPbrDocument();
+					RenderPipelineBasis = engine::graph::FlatDocument(engine::graph::DefaultPbrDocument());
 					LoadRenderPipelineGraph(RenderPipelineBasis, RenderPipelineGraph, RenderPipelineStatus);
 					RenderPipelineHistory.Clear();
 					RenderPipelineCanvas->Select({});
@@ -210,7 +210,7 @@ namespace studio {
 			if (SaveRenderPipelineGraph(
 					RenderPipelineGraph, RenderPipelineBasis, previewDocument, previewError
 				) &&
-				engine::graph::Build(previewDocument, previewGraph, previewOffender) ==
+				engine::graph::ReplayDocument(previewDocument, previewGraph, previewOffender) ==
 					engine::graph::PipelineDocumentStatus::Ok) {
 				const auto canvasNodes = RenderPipelineGraph.Nodes();
 				for (size_t index = 0; index < canvasNodes.size(); index++) {
@@ -446,7 +446,7 @@ namespace studio {
 																  : "(renderer default)";
 		ImGui::SetNextItemWidth(-1.0f);
 		if (ImGui::BeginCombo("Rendering Profile", current)) {
-			for (const engine::core::Name name : RenderingProfiles.Names()) {
+			for (const engine::core::Name name : engine::graph::FrameNames(RenderingProfiles)) {
 				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) {
 					selected = name;
 				}

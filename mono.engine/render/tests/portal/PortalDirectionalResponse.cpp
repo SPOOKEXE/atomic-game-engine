@@ -94,7 +94,7 @@ namespace {
 				 .Resource = ResourceKind::Colour,
 				 .Format = ResourceFormat::RGBA32F}
 			);
-		const auto base = DefaultPbrDocument();
+		const auto base = FlatDocument(DefaultPbrDocument());
 		PipelineDocument nativeDocument;
 		bool deferredReached = false;
 		// stop after deferred writes; later volumetrics reuses the native lit texture.
@@ -519,7 +519,7 @@ static void CheckExtentValidation(test::FixtureDevice &fixture, bool responseFir
 		.Target = core::Name("directional-response"),
 		.Key = core::Name("directional-response")
 	};
-	const auto base = DefaultPbrDocument();
+	const auto base = FlatDocument(DefaultPbrDocument());
 	for (auto edit : base.Edits()) {
 		if (edit.Kind == EditKind::AddResource && edit.Name == core::Name("lit")) {
 			edit.Width = 65;
@@ -563,7 +563,7 @@ static void CheckPairedDistinctOutputs(render::test::FixtureDevice &fixture, boo
 		 .Resource = ResourceKind::Colour,
 		 .Format = ResourceFormat::RGBA32F}
 	);
-	const auto base = DefaultPbrDocument();
+	const auto base = FlatDocument(DefaultPbrDocument());
 	for (const auto &edit : base.Edits()) {
 		document.Record(edit);
 		if (edit.Kind == EditKind::Writes && edit.Target == core::Name("lit"))

@@ -24,6 +24,22 @@
 // exactly this: a pass somebody turned off has to survive a save, and a node
 // nobody demanded is a different thing from one somebody disabled.
 //
+// ## A subgraph is a document with a boundary, and a composite is a use of one
+//
+// `input` and `output` edits name declared resources and make a document a
+// **subgraph**: something to place inside a frame, never a frame. A node of kind
+// `composite` whose `graph` setting names a subgraph stands for its nodes, and
+// its ports are that subgraph's boundary names.
+//
+//     node "post" "composite" view
+//     set "graph" "engine.post"
+//     reads "wormholed" "colour"
+//     writes "tonemapped"
+//
+// **Composites exist only in documents.** Replay expands them in place, so a
+// `RenderGraph` never holds one and nothing past this file knows the structure
+// was there. `ExpandDocument` states the rules.
+//
 // ## The UI is a consumer of this and not its owner
 //
 // Everything a Render Pipeline panel does is `Record` with a different
@@ -34,6 +50,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graphcore/Document.hpp>
 
@@ -71,6 +88,10 @@ namespace engine::graph {
 		// **Applies to the node above it**, exactly as `reads` and `writes` do,
 		// so a node and everything about it is one contiguous run of lines. See
 		// `Node::Parameters` for why a parameter is text.
+		//
+		// **Or to the node its `Name` gives**, wherever the line is. That is how
+		// a setting reaches a node inside a composite, which has no line of its
+		// own to follow.
 		Set,
 
 		// Places a node on an editor's canvas.
@@ -94,6 +115,13 @@ namespace engine::graph {
 		Comment,
 		Mute,
 		Preview,
+
+		// Marks a declared resource as something a composite's caller hands in,
+		// or takes out. A document holding either is a subgraph.
+		//@{
+		Input,
+		Output,
+		//@}
 	};
 
 	// A stable, human-readable name for an edit kind.
@@ -179,6 +207,10 @@ namespace engine::graph {
 		// `Enable`'s new state.
 		bool Enabled = true;
 
+		// `Input`: whether a caller may leave it unbound. Legal only when every
+		// inner reader's port is itself optional; the unbound reads are dropped.
+		bool Optional = false;
+
 		// For `Set`: which parameter, and what to.
 		//@{
 		core::Name Key{};
@@ -220,6 +252,43 @@ namespace engine::graph {
 		// uncompilable graph is a broken save file and saying so at load is the
 		// difference between a diagnostic and a black screen.
 		Invalid,
+
+		// The document has a boundary, so it is a part of a frame and not one.
+		Subgraph,
+
+		// A composite names a subgraph that neither the set nor the built-in
+		// library holds, or names none.
+		UnknownSubgraph,
+
+		// A composite names a document with no boundary.
+		NotSubgraph,
+
+		// A subgraph contains itself, directly or through another.
+		RecursiveSubgraph,
+
+		// Composites nest deeper than `MAXIMUM_SUBGRAPH_DEPTH`.
+		TooDeep,
+
+		// A composite leaves a required input unbound.
+		UnboundInput,
+
+		// A composite names a port its subgraph's boundary does not have, or
+		// binds one port twice.
+		UnknownPort,
+
+		// A composite's scope is not the scope of every node inside it.
+		ScopeMismatch,
+
+		// An `input` line marked optional feeds a node that needs it, or names a
+		// resource the subgraph writes.
+		BadInput,
+
+		// A setting the node cannot take: anything but `graph` on a composite,
+		// or a precision that names no output or that an output refuses.
+		BadSetting,
+
+		// Two nodes that write one resource ask for different precisions.
+		PrecisionConflict,
 	};
 
 	// A stable, human-readable name for a status.
@@ -227,6 +296,25 @@ namespace engine::graph {
 	// @param status The status to name.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(PipelineDocumentStatus status);
+
+	// Why a document would not parse, expand, replay or build.
+	//
+	// @since v0.27
+	struct PipelineDocumentError {
+		// The node, resource, port or line that was refused.
+		core::Name Offender{};
+
+		// One sentence naming what was refused and what was expected instead.
+		std::string Reason{};
+	};
+
+	// The node kind that stands for a subgraph. Never in `NodeCatalogue`: its
+	// ports depend on which subgraph it names.
+	inline constexpr std::string_view COMPOSITE_KIND = "composite";
+	// The one setting a composite takes: the subgraph's name.
+	inline constexpr std::string_view COMPOSITE_GRAPH_SETTING = "graph";
+	// How many composites may sit inside one another.
+	inline constexpr size_t MAXIMUM_SUBGRAPH_DEPTH = 16;
 
 	// An ordered list of edits.
 	//
@@ -267,51 +355,6 @@ namespace engine::graph {
 		std::vector<Edit> Records;
 	};
 
-	// Replays edits into an empty graph without validating the resulting graph.
-	// Callers must validate or compile it before use. On refusal, graph may
-	// contain the successfully replayed prefix.
-	//
-	// @param document The edits.
-	// @param graph Filled in. Must be empty.
-	// @param offender Set to the name of what failed; untouched on success.
-	// @return `Ok`, `UnknownName`, or `Refused`.
-	PipelineDocumentStatus
-	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
-
-	// Replays and validates a document into a graph.
-	//
-	// **Into an empty graph**, for `bake::Build`'s reason: replaying onto one
-	// that already holds nodes would make a name resolve to something the
-	// document did not declare.
-	//
-	// @param document The edits.
-	// @param graph    Filled in. Must be empty.
-	// @param offender Set to the name or position of what failed, or cleared on success.
-	// @return `Ok`, or why not.
-	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
-
-	// Writes a document as text.
-	//
-	// **The same line-oriented shape `bake::Write` produces**, one edit per
-	// line, so a saved pipeline reviews as a list of what somebody did and the
-	// two editors' files look like each other.
-	//
-	// @param document The edits.
-	// @return The text, ending in a newline.
-	std::string Write(const PipelineDocument &document);
-
-	// Reads a document back.
-	//
-	// **Round trips exactly**: `Read(Write(d))` is `d` for every document,
-	// including the ones that would not build.
-	//
-	// @param text     What `Write` produced.
-	// @param document Filled in. Cleared first.
-	// @param offender Set to the offending line's text, interned. Untouched on
-	//                 success.
-	// @return `Ok`, or why not.
-	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender);
-
 	// Several named pipelines, which is what one editor holds.
 	//
 	// **The requirement: many node trees in one editor, and render "as
@@ -319,6 +362,10 @@ namespace engine::graph {
 	// than it has *a* script: a frame may be described by a main pass chain, a
 	// cheaper one for a reflection, and a debug one somebody switches to. This
 	// is the container for that, and it is what a save file carries.
+	//
+	// **It is also a library.** A composite looks its subgraph up here before it
+	// looks in the built-in library, so a set holding a pipeline named
+	// `engine.post` replaces that subsystem in every frame that uses it.
 	//
 	// **Names are sorted on the way out.** A set written twice with the same
 	// contents produces byte-identical text whatever order the editor happened
@@ -329,6 +376,211 @@ namespace engine::graph {
 	// The collection is graphcore's `DocumentSet`, shared with the bake
 	// pipeline set. An empty name is refused because it cannot be written back.
 	class PipelineSet : public graphcore::text::DocumentSet<PipelineDocument> {};
+
+	// Whether a document has a boundary. Such a document is never installed as a
+	// frame and never offered as one.
+	bool IsSubgraph(const PipelineDocument &document);
+
+	// The names in a set that a world may select: every document with no boundary,
+	// sorted by text.
+	std::vector<core::Name> FrameNames(const PipelineSet &set);
+
+	// Adds every document of one set to another and keeps every frame on both sides
+	// what it was.
+	//
+	// A name that already means something else in `into` arrives as `prefix/name`,
+	// with a number after it when that is taken too. So does a replacement for a
+	// built-in subgraph, and a document whose own subgraph was renamed. Composites
+	// that arrive name their subgraphs by the new names.
+	//
+	// @return Each arriving name's id to the name it has in `into`.
+	std::unordered_map<uint32_t, core::Name>
+	MergePipelines(PipelineSet &into, const PipelineSet &from, std::string_view prefix);
+
+	// One port of a composite, read from its subgraph's boundary.
+	//
+	// @since v0.27
+	struct BoundaryPort {
+		// The resource's name inside the subgraph, which is the port's name.
+		core::Name Name{};
+		// What the caller binds into it.
+		ResourceKind Kind = ResourceKind::Colour;
+		ResourceFormat Format = ResourceFormat::RGBA8;
+		// Whether the caller hands it in or takes it out.
+		PortDirection Direction = PortDirection::Input;
+		// Whether a composite is refused without it. An output never is.
+		bool Required = false;
+	};
+
+	// The ports a composite of this document has, in boundary order.
+	//
+	// @param document The subgraph.
+	// @param library  Where its own composites look first. May be null.
+	// @return The ports. Empty for a document with no boundary or one that does
+	//         not expand.
+	std::vector<BoundaryPort>
+	BoundaryOf(const PipelineDocument &document, const PipelineSet *library = nullptr);
+
+	// The subgraphs the engine ships, sorted by text: `engine.geometry`,
+	// `engine.post` and the rest of the default frame's parts.
+	std::span<const core::Name> BuiltinSubgraphs();
+
+	// One of them as a document, or null for a name the engine does not ship.
+	// Valid for the lifetime of the process.
+	const PipelineDocument *BuiltinSubgraph(core::Name name);
+
+	// A document with every composite replaced by the nodes it stands for.
+	//
+	// @since v0.27
+	struct PipelineExpansion {
+		// The flat document. Each node's own edits follow it, settings made from
+		// outside included, and a node that ends up off is followed by its
+		// `enable` edit.
+		PipelineDocument Flat;
+
+		// The flat name id of every node that came out of a composite, to that
+		// composite's path: `post`, or `outer/inner` when they nest. What a
+		// profile sums by.
+		std::unordered_map<uint32_t, core::Name> CompositeOf;
+	};
+
+	// Replaces every composite with its subgraph's nodes.
+	//
+	// - **Lookup**: `library` first, then the built-in library. A name the
+	//   library holds is used even when that document turns out to be unusable.
+	// - **Ports**: a `reads` or `writes` line with no port name means the port of
+	//   the same name as the resource. A bound boundary resource becomes the
+	//   caller's resource with the caller's descriptor; an output the caller never
+	//   declared is declared with the subgraph's own.
+	// - **Unbound**: an output nobody takes stays an ordinary resource. A required
+	//   input is refused. An optional one disappears with the reads of it.
+	// - **Names**: an inner name keeps its spelling while it is free and becomes
+	//   `<composite>/<name>` when it is taken. Names this document declares with
+	//   `resource`, `node` or `writes` are taken wherever the line stands, so they
+	//   always mean what this document says. Nodes and resources do not share a
+	//   namespace.
+	// - **Later edits reach inside**: `enable`, `set` and `move` find an inner node
+	//   by its flat name, and `reads` an inner resource. `enable` on a composite
+	//   switches every node in it and forgets none of their own states.
+	// - **Scope**: a composite has the scope of every node inside it.
+	//
+	// A disabled composite is a set of disabled nodes and nothing more: a later
+	// reader of a transient resource only they wrote makes `Build` refuse, exactly
+	// as it does for one disabled node.
+	//
+	// A document with no composite comes back unchanged.
+	//
+	// @param document What to expand. May itself be a subgraph, whose boundary is kept.
+	// @param library  The set the document belongs to. May be null.
+	// @param out      Filled on success.
+	// @param error    Filled on refusal.
+	// @return `Ok`, or which rule was broken.
+	PipelineDocumentStatus ExpandDocument(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		PipelineExpansion &out,
+		PipelineDocumentError &error
+	);
+
+	// The flat document alone, for code that walks or patches a frame node by node.
+	// Every resource has a `resource` line here, before the node that first writes
+	// it, so each one can be found and changed.
+	//
+	// @return The expansion, or an empty document when it was refused.
+	PipelineDocument FlatDocument(const PipelineDocument &document, const PipelineSet *library = nullptr);
+
+	// Expands a document and replays it into an empty graph, without validating the
+	// resulting graph. Callers must validate or compile it before use. On refusal
+	// the graph's contents are unspecified.
+	//
+	// A node may write a resource nobody declared: the output port it is written
+	// through declares it, with that port's kind and format. Precision settings are
+	// resolved here too, onto the descriptor of the resource each output writes, so
+	// every reader and the byte counts see one format. A node that is switched off
+	// asks for nothing.
+	//
+	// A subgraph replays so that it can be previewed: its inputs become external
+	// resources.
+	//
+	// @param document The edits.
+	// @param library  The set the document belongs to. May be null.
+	// @param graph    Filled in. Must be empty.
+	// @param error    Filled on refusal, untouched on success.
+	// @return `Ok`, or why not.
+	PipelineDocumentStatus ReplayDocument(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		RenderGraph &graph,
+		PipelineDocumentError &error
+	);
+
+	// The same against the built-in library alone, naming only the offender.
+	PipelineDocumentStatus
+	ReplayDocument(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
+
+	// Replays and validates a document into a graph that can run as a frame.
+	//
+	// **Into an empty graph**, for `bake::Build`'s reason: replaying onto one
+	// that already holds nodes would make a name resolve to something the
+	// document did not declare.
+	//
+	// @param document The edits. A subgraph is refused.
+	// @param library  The set the document belongs to. May be null.
+	// @param graph    Filled in. Must be empty.
+	// @param error    Filled on refusal, cleared on success.
+	// @return `Ok`, or why not.
+	PipelineDocumentStatus Build(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		RenderGraph &graph,
+		PipelineDocumentError &error
+	);
+
+	// The same against the built-in library alone, naming only the offender.
+	PipelineDocumentStatus Build(const PipelineDocument &document, RenderGraph &graph, core::Name &offender);
+
+	// Writes a document as version 4 text.
+	//
+	// **The same line-oriented shape `bake::Write` produces**, one edit per
+	// line, so a saved pipeline reviews as a list of what somebody did and the
+	// two editors' files look like each other.
+	//
+	//     resource "lit" colour RGBA16F divisor=2
+	//     node "ssao" view
+	//     node "second" "blur" view
+	//     set "precision" "float11" "deferred-lighting"
+	//     input "depth"
+	//     input "shadow" optional
+	//
+	// A resource line states its kind and format, then only the fields that
+	// differ from the default as `key=value`: `size=1024x512`, `divisor`,
+	// `external`, `access`, `samples`, `depth`, `layers`, `first-mip`, `mips`,
+	// `colour-space`, `alpha`, `stride`, `lifetime`, `owner` and `generation`.
+	// A node's kind is written when it is not the node's name, and a `set` line
+	// names its node when that is not the one above.
+	//
+	// @param document The edits.
+	// @return The text, ending in a newline.
+	std::string Write(const PipelineDocument &document);
+
+	// Reads a document back.
+	//
+	// **Round trips exactly**: `Read(Write(d))` is `d` for every document,
+	// including the ones that would not build. One thing is normalised on the way
+	// out: a `move` is written as whole pixels.
+	//
+	// Versions 1 to 3 load as well.
+	//
+	// @param text     What `Write` produced.
+	// @param document Filled in. Cleared first.
+	// @param error    Filled on refusal: the offending line, and its number with
+	//                 what was expected there. Untouched on success.
+	// @return `Ok`, or why not.
+	PipelineDocumentStatus
+	Read(std::string_view text, PipelineDocument &document, PipelineDocumentError &error);
+
+	// The same, naming only the offending line.
+	PipelineDocumentStatus Read(std::string_view text, PipelineDocument &document, core::Name &offender);
 
 	// Writes a set as text.
 	//
@@ -348,8 +600,11 @@ namespace engine::graph {
 	//
 	// @param text     What `Write` produced.
 	// @param set      Filled in. Cleared first.
-	// @param offender Set to the offending line, interned. Untouched on success.
+	// @param error    Filled on refusal as it is for one document.
 	// @return `Ok`, or why not.
+	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, PipelineDocumentError &error);
+
+	// The same, naming only the offending line.
 	PipelineDocumentStatus Read(std::string_view text, PipelineSet &set, core::Name &offender);
 
 	// Registers `PipelineSet` under a stable name.
@@ -383,7 +638,9 @@ namespace engine::graph {
 
 	// The default physically based frame authored for the node editor.
 	//
-	// This is the engine's complete runnable graph document. G-buffer material
+	// This is the engine's complete runnable graph document: a main graph of
+	// composites over the built-in subgraphs. `FlatDocument` gives its nodes one
+	// by one. G-buffer material
 	// data and emissive are produced once,
 	// ambient occlusion is derived from depth and normals, deferred lighting
 	// consumes all three. Surface images, transparent geometry and spatial GUI

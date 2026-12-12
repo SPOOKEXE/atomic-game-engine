@@ -113,7 +113,7 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 	fixture.Initialise();
 	auto &renderer = fixture.Render;
 	graph::PipelineDocument document;
-	const auto basis = graph::DefaultWorldHdrDocument();
+	const auto basis = graph::FlatDocument(graph::DefaultWorldHdrDocument());
 	for (auto edit : basis.Edits()) {
 		if (edit.Kind == graph::EditKind::AddResource && edit.Name == core::Name("mirror-views")) {
 			edit.Format = graph::ResourceFormat::RGBA16F;

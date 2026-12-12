@@ -1000,7 +1000,7 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	fixture.Initialise();
 	graph::RenderGraph pipeline;
 	core::Name offender;
-	const auto base = graph::DefaultPbrDocument();
+	const auto base = graph::FlatDocument(graph::DefaultPbrDocument());
 	graph::PipelineDocument document;
 	bool output = false;
 	for (auto edit : base.Edits()) {

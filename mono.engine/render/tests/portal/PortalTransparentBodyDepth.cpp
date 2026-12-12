@@ -20,7 +20,7 @@ namespace {
 
 	void Install(render::Renderer &renderer, bool imported) {
 		PipelineDocument document;
-		const auto base = DefaultWorldHdrDocument();
+		const auto base = FlatDocument(DefaultWorldHdrDocument());
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddNode && edit.Scope == NodeScope::Frame) break;
 			document.Record(edit);

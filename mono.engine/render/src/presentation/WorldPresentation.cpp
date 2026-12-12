@@ -1778,7 +1778,8 @@ namespace engine::render {
 
 		std::vector<core::Name> candidates;
 		const auto addCandidate = [&](core::Name name) {
-			if (name.IsValid() && available->Find(name) != nullptr &&
+			const graph::PipelineDocument *document = name.IsValid() ? available->Find(name) : nullptr;
+			if (document != nullptr && !graph::IsSubgraph(*document) &&
 				std::find(candidates.begin(), candidates.end(), name) == candidates.end()) {
 				candidates.push_back(name);
 			}
@@ -1794,7 +1795,7 @@ namespace engine::render {
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
-			if (renderer.SetPipelineDocument(key, *document)) {
+			if (renderer.SetPipelineDocument(key, *document, available)) {
 				return key;
 			}
 		}

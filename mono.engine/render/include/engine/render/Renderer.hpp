@@ -72,6 +72,7 @@ struct SDL_Window;
 
 namespace engine::graph {
 	class PipelineDocument;
+	class PipelineSet;
 }
 
 namespace engine::imagegraph {
@@ -338,11 +339,20 @@ namespace engine::render {
 		PipelineAdmissionResult SetPipelineWithResult(core::Name name, const graph::RenderGraph &pipeline);
 
 		// Builds and installs an authored document with the same diagnostics as
-		// direct graph admission.
-		PipelineAdmissionResult SetPipelineDocument(core::Name name, const graph::PipelineDocument &document);
+		// direct graph admission. A subgraph is refused: it is not a frame.
+		//
+		// @param library The set the document belongs to, where its composites look
+		//                before the built-in library. Null for the library alone.
+		PipelineAdmissionResult SetPipelineDocument(
+			core::Name name,
+			const graph::PipelineDocument &document,
+			const graph::PipelineSet *library = nullptr
+		);
 
 		// Checks an authored document against this renderer without installing it.
-		PipelineAdmissionResult ValidatePipelineDocument(const graph::PipelineDocument &document) const;
+		PipelineAdmissionResult ValidatePipelineDocument(
+			const graph::PipelineDocument &document, const graph::PipelineSet *library = nullptr
+		) const;
 
 		// Installs, or replaces, the native implementation of a custom node kind.
 		//

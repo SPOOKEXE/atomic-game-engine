@@ -180,7 +180,7 @@ namespace engine::graphcore::text {
 		std::string_view text,
 		const std::function<void(std::string_view name)> &open,
 		const std::function<bool(std::string_view line)> &line,
-		std::string &offender
+		std::string_view &offender
 	) {
 		bool opened = false;
 		while (!text.empty()) {
@@ -192,7 +192,7 @@ namespace engine::graphcore::text {
 			if (TakeWord(rest) == SECTION) {
 				std::string name;
 				if (!TakeQuoted(rest, name) || !AtEnd(rest) || name.empty()) {
-					offender = std::string(whole);
+					offender = whole;
 					return false;
 				}
 				open(name);
@@ -201,7 +201,7 @@ namespace engine::graphcore::text {
 			}
 			// A line belonging to no section is a shape a set cannot write back.
 			if (!opened || !line(whole)) {
-				offender = std::string(whole);
+				offender = whole;
 				return false;
 			}
 		}

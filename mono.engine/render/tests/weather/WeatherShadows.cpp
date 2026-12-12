@@ -546,7 +546,7 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		 .Format = graph::ResourceFormat::RGBA32F}
 	);
 	bool deferredReached = false;
-	const auto nativeDocument = graph::DefaultPbrDocument();
+	const auto nativeDocument = graph::FlatDocument(graph::DefaultPbrDocument());
 	for (const auto &edit : nativeDocument.Edits()) {
 		if (edit.Kind == graph::EditKind::AddNode) {
 			if (deferredReached) break;

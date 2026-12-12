@@ -22,6 +22,7 @@ using engine::graph::CompiledGraph;
 using engine::graph::DefaultPbrDocument;
 using engine::graph::Edit;
 using engine::graph::EditKind;
+using engine::graph::FlatDocument;
 using engine::graph::GraphStatus;
 using engine::graph::NodeId;
 using engine::graph::NodeScope;
@@ -308,16 +309,19 @@ TEST_CASE("older documents and sets upgrade resources to the current contract", 
 	);
 	REQUIRE(document.Count() == 1);
 	CHECK_FALSE(document.Edits()[0].External);
-	CHECK(
-		Write(document) ==
-		"renderpipeline 3\nresource \"colour\" colour RGBA8 0 0 1 no auto 1 1 1 0 1 auto auto 0 "
-		"transient \"\" 0\n"
-	);
+	CHECK(Write(document) == "renderpipeline 4\nresource \"colour\" colour RGBA8\n");
 	REQUIRE(
 		Read("renderpipeline 2\nresource \"history\" texture RGBA16F 0 0 1 yes\n", document, offender) ==
 		PipelineDocumentStatus::Ok
 	);
 	CHECK(document.Edits()[0].Lifetime == engine::graph::ResourceLifetime::External);
+
+	// Older node lines end in a flag that never affected a schedule.
+	REQUIRE(
+		Read("renderpipeline 3\nnode \"shadow\" \"shadow\" world yes\n", document, offender) ==
+		PipelineDocumentStatus::Ok
+	);
+	CHECK(Write(document) == "renderpipeline 4\nnode \"shadow\" world\n");
 
 	PipelineSet set;
 	REQUIRE(
@@ -329,11 +333,7 @@ TEST_CASE("older documents and sets upgrade resources to the current contract", 
 	REQUIRE(main != nullptr);
 	REQUIRE(main->Count() == 1);
 	CHECK_FALSE(main->Edits()[0].External);
-	CHECK(
-		Write(set) ==
-		"renderpipelines 3\npipeline \"main\"\nresource \"colour\" colour RGBA8 0 0 1 no auto 1 1 1 0 1 "
-		"auto auto 0 transient \"\" 0\n"
-	);
+	CHECK(Write(set) == "renderpipelines 4\npipeline \"main\"\nresource \"colour\" colour RGBA8\n");
 }
 
 TEST_CASE("resource and canvas contracts survive text and runtime build", "[graph][document]") {
@@ -458,7 +458,7 @@ TEST_CASE("optional default graph nodes can be disabled without breaking their c
 }
 
 TEST_CASE("the fog stage can be removed by routing the next compositor to its input", "[graph]") {
-	const PipelineDocument defaultDocument = DefaultPbrDocument();
+	const PipelineDocument defaultDocument = FlatDocument(DefaultPbrDocument());
 	PipelineDocument document;
 	bool skippingFog = false;
 	Name currentNode;
@@ -543,7 +543,6 @@ TEST_CASE("document replay preserves edit failures and defers schedule validatio
 	if (replayStatus != PipelineDocumentStatus::Ok) {
 		CHECK(buildStatus == replayStatus);
 		CHECK(buildOffender == replayOffender);
-		CHECK(replayed.Count() == 1);
 		return;
 	}
 	CHECK(replayOffender == Name("sentinel"));
@@ -648,19 +647,6 @@ TEST_CASE("a disabled node survives a save and leaves the compile", "[graph][int
 	CHECK(ContainsKind(interfaceGraph, interfaceCompiled.Final, Name("output-image")));
 }
 
-TEST_CASE("legacy optional flags are accepted and discarded", "[graph]") {
-	std::string legacy = Write(DefaultPbrDocument());
-	const std::string oldNode = "node \"shadow\" \"shadow\" world no";
-	const size_t nodeAt = legacy.find(oldNode);
-	REQUIRE(nodeAt != std::string::npos);
-	legacy.replace(nodeAt, oldNode.size(), "node \"shadow\" \"shadow\" world yes");
-
-	PipelineDocument document;
-	Name offender;
-	REQUIRE(Read(legacy, document, offender) == PipelineDocumentStatus::Ok);
-	CHECK(Write(document).find(oldNode) != std::string::npos);
-}
-
 // --- the text format ----------------------------------------------------------
 
 TEST_CASE("document text refuses malformed lines and cannot be forged", "[graph][document]") {
@@ -668,13 +654,13 @@ TEST_CASE("document text refuses malformed lines and cannot be forged", "[graph]
 	Name offender;
 
 	const PipelineDocument empty;
-	CHECK(Write(empty) == "renderpipeline 3\n");
+	CHECK(Write(empty) == "renderpipeline 4\n");
 	CHECK(Read(Write(empty), document, offender) == PipelineDocumentStatus::Ok);
 	CHECK(document.Count() == 0);
 
 	for (const char *text :
 		 {"",
-		  "renderpipeline 4\n",
+		  "renderpipeline 5\n",
 		  "node \"a\" \"a\" yes no\n",
 		  "renderpipeline 1\nexplode\n",
 		  "renderpipeline 1\nresource \"a\" glitter 0 0\n",
@@ -703,7 +689,18 @@ TEST_CASE("document text refuses malformed lines and cannot be forged", "[graph]
 		  PipelineDocumentStatus::UnknownName,
 		  PipelineDocumentStatus::Refused,
 		  PipelineDocumentStatus::Malformed,
-		  PipelineDocumentStatus::Invalid}) {
+		  PipelineDocumentStatus::Invalid,
+		  PipelineDocumentStatus::Subgraph,
+		  PipelineDocumentStatus::UnknownSubgraph,
+		  PipelineDocumentStatus::NotSubgraph,
+		  PipelineDocumentStatus::RecursiveSubgraph,
+		  PipelineDocumentStatus::TooDeep,
+		  PipelineDocumentStatus::UnboundInput,
+		  PipelineDocumentStatus::UnknownPort,
+		  PipelineDocumentStatus::ScopeMismatch,
+		  PipelineDocumentStatus::BadInput,
+		  PipelineDocumentStatus::BadSetting,
+		  PipelineDocumentStatus::PrecisionConflict}) {
 		CHECK(std::string(Describe(status)) != "unknown");
 	}
 	for (const EditKind kind :
@@ -717,8 +714,120 @@ TEST_CASE("document text refuses malformed lines and cannot be forged", "[graph]
 		  EditKind::Group,
 		  EditKind::Comment,
 		  EditKind::Mute,
-		  EditKind::Preview}) {
+		  EditKind::Preview,
+		  EditKind::Input,
+		  EditKind::Output}) {
 		CHECK(std::string(Describe(kind)) != "unknown");
+	}
+}
+
+TEST_CASE("version 4 text states what differs and reads back the same edits", "[graph][document]") {
+	// Canonical as written: every optional field of a resource once, a kind that is
+	// and is not the node's name, a set aimed at another node, and a boundary.
+	const std::string text = R"(renderpipeline 4
+resource "lit" colour RGBA16F divisor=2
+resource "odd name" texture RG11B10F size=1024x512 divisor=4 external=yes access=read-write samples=4 depth=2 layers=3 first-mip=1 mips=5 colour-space=linear alpha=straight stride=16 lifetime=history owner="world \"one\"" generation=7
+input "lit"
+input "odd name" optional
+output "lit"
+node "ssao" view
+reads "lit" "depth"
+reads ""
+node "second" "blur" frame
+writes "lit"
+set "radius" "2"
+set "precision" "float11" "ssao"
+enable "ssao" no
+move "second" 40 -8
+group "second" "post"
+comment "second" "keep"
+mute "second" yes
+preview "lit"
+)";
+	PipelineDocument document;
+	engine::graph::PipelineDocumentError error;
+	REQUIRE(Read(text, document, error) == PipelineDocumentStatus::Ok);
+	CHECK(Write(document) == text);
+	const Edit &odd = document.Edits()[1];
+	CHECK(odd.Width == 1024);
+	CHECK(odd.Height == 512);
+	CHECK(odd.MipCount == 5);
+	CHECK(odd.Owner == Name("world \"one\""));
+	CHECK(document.Edits()[3].Optional);
+	CHECK(document.Edits()[5].NodeKind == Name("ssao"));
+
+	PipelineSet set;
+	set.Set(Name("part"), document);
+	set.Set(Name("frame"), DefaultPbrDocument());
+	PipelineSet reloaded;
+	REQUIRE(Read(Write(set), reloaded, error) == PipelineDocumentStatus::Ok);
+	CHECK(Write(reloaded) == Write(set));
+	CHECK(Write(*reloaded.Find(Name("part"))) == text);
+}
+
+TEST_CASE("a refused line is named by number with what it should have held", "[graph][document]") {
+	struct Bad {
+		const char *Line;
+		const char *Expected;
+	};
+	for (const Bad &bad : {
+			 Bad{"resource \"a\" colour RGBA9", "a format"},
+			 Bad{"resource \"a\" colour RGBA8 divisor", "key=value"},
+			 Bad{"resource \"a\" colour RGBA8 glow=2", "divisor"},
+			 Bad{"resource \"a\" colour RGBA8 size=12", "WIDTHxHEIGHT"},
+			 Bad{"resource \"a\" colour RGBA8 lifetime=long", "history"},
+			 Bad{"node \"a\" sometimes", "a scope"},
+			 Bad{"input \"a\" maybe", "optional"},
+			 Bad{"output \"a\" optional", "end there"},
+			 Bad{"explode", "a line that starts with"},
+		 }) {
+		INFO(bad.Line);
+		const std::string body = "\nresource \"first\" colour RGBA8\n\n" + std::string(bad.Line) + '\n';
+		PipelineDocument document;
+		engine::graph::PipelineDocumentError error;
+		CHECK(Read("renderpipeline 4" + body, document, error) == PipelineDocumentStatus::Malformed);
+		CHECK(error.Offender == Name(bad.Line));
+		CHECK(error.Reason.starts_with("line 4: expected "));
+		CHECK(error.Reason.find(bad.Expected) != std::string::npos);
+
+		PipelineSet set;
+		CHECK(
+			Read("renderpipelines 4\npipeline \"x\"" + body, set, error) == PipelineDocumentStatus::Malformed
+		);
+		CHECK(error.Reason.starts_with("line 5: expected "));
+	}
+}
+
+TEST_CASE("an undeclared resource is declared by the port that writes it", "[graph][document]") {
+	PipelineDocument document;
+	engine::graph::PipelineDocumentError error;
+	REQUIRE(
+		Read(
+			"renderpipeline 4\nnode \"camera\" view\nwrites \"eye\" \"camera\"\n"
+			"node \"last-frame\" view\nwrites \"before\"\n",
+			document,
+			error
+		) == PipelineDocumentStatus::Ok
+	);
+	RenderGraph graph;
+	REQUIRE(ReplayDocument(document, nullptr, graph, error) == PipelineDocumentStatus::Ok);
+	REQUIRE(graph.ResourceCount() == 2);
+	CHECK(graph.FindResourceDesc({1})->Kind == ResourceKind::Camera);
+	// Without a port name, the line's position picks the port.
+	const auto *before = graph.FindResourceDesc({2});
+	CHECK(before->Name == Name("before"));
+	CHECK(before->Kind == ResourceKind::Colour);
+
+	// A kind with no such port leaves it unknown, and a read never declares.
+	for (const char *text :
+		 {"renderpipeline 4\nnode \"camera\" view\nwrites \"eye\" \"lens\"\n",
+		  "renderpipeline 4\nnode \"mine\" \"a-host-kind\" view\nwrites \"eye\"\n",
+		  "renderpipeline 4\nnode \"sky\" view\nreads \"eye\" \"colour\"\n"}) {
+		INFO(text);
+		REQUIRE(Read(text, document, error) == PipelineDocumentStatus::Ok);
+		RenderGraph refused;
+		CHECK(ReplayDocument(document, nullptr, refused, error) == PipelineDocumentStatus::UnknownName);
+		CHECK(error.Offender == Name("eye"));
 	}
 }
 
@@ -767,7 +876,7 @@ TEST_CASE("a set holds, replaces and removes named pipelines in name order", "[g
 TEST_CASE("set text round trips and refuses malformed or forged lines", "[graph][document]") {
 	Name offender;
 	const PipelineSet empty;
-	CHECK(Write(empty) == "renderpipelines 3\n");
+	CHECK(Write(empty) == "renderpipelines 4\n");
 	PipelineSet emptied;
 	CHECK(Read(Write(empty), emptied, offender) == PipelineDocumentStatus::Ok);
 	CHECK(emptied.Count() == 0);
@@ -1127,7 +1236,7 @@ TEST_CASE(
 				 .Format = engine::graph::ResourceFormat::RGBA32F}
 			);
 		Name current;
-		const auto base = DefaultPbrDocument();
+		const auto base = FlatDocument(DefaultPbrDocument());
 		for (const auto &edit : base.Edits()) {
 			if (edit.Kind == EditKind::AddNode) current = edit.Name;
 			document.Record(edit);

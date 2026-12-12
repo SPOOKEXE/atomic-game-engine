@@ -1152,17 +1152,12 @@ namespace engine::game {
 		}
 
 		void ReadRenderingProfiles(const XmlElement &element, graph::PipelineSet &profiles) {
-			core::Name offender;
-			const graph::PipelineDocumentStatus status = graph::Read(element.Text, profiles, offender);
-			if (status == graph::PipelineDocumentStatus::Ok) {
+			graph::PipelineDocumentError error;
+			if (graph::Read(element.Text, profiles, error) == graph::PipelineDocumentStatus::Ok) {
 				return;
 			}
 
-			ENGINE_WARN(
-				"rendering profiles: {} at '{}'; the universe loads with the standard graph",
-				graph::Describe(status),
-				offender.IsValid() ? offender.Text() : ""
-			);
+			ENGINE_WARN("rendering profiles: {}; the universe loads with the standard graph", error.Reason);
 			profiles.Clear();
 		}
 
@@ -1171,14 +1166,9 @@ namespace engine::game {
 		// repairable in Studio.
 		void ReadPipelines(const XmlElement &element, Store &store) {
 			graph::PipelineSet set;
-			core::Name offender;
-			const graph::PipelineDocumentStatus status = graph::Read(element.Text, set, offender);
-			if (status != graph::PipelineDocumentStatus::Ok) {
-				ENGINE_WARN(
-					"world pipelines: {} at '{}'; the world loads with the standard graph",
-					graph::Describe(status),
-					offender.IsValid() ? offender.Text() : ""
-				);
+			graph::PipelineDocumentError error;
+			if (graph::Read(element.Text, set, error) != graph::PipelineDocumentStatus::Ok) {
+				ENGINE_WARN("world pipelines: {}; the world loads with the standard graph", error.Reason);
 				return;
 			}
 
@@ -1194,26 +1184,11 @@ namespace engine::game {
 				return {};
 			}
 
+			const auto names = graph::MergePipelines(renderingProfiles, *legacy, worldName.Text());
 			core::Name selected;
-			for (const core::Name name : legacy->Names()) {
-				const graph::PipelineDocument *document = legacy->Find(name);
-				if (document == nullptr) {
-					continue;
-				}
-
-				core::Name destination = name;
-				if (const graph::PipelineDocument *existing = renderingProfiles.Find(name);
-					existing != nullptr && graph::Write(*existing) != graph::Write(*document)) {
-					const std::string base = std::string(worldName.Text()) + "/" + std::string(name.Text());
-					destination = core::Name(base);
-					for (uint32_t suffix = 2; renderingProfiles.Find(destination) != nullptr; suffix++) {
-						destination = core::Name(base + " " + std::to_string(suffix));
-					}
-				}
-
-				renderingProfiles.Set(destination, *document);
+			for (const core::Name name : graph::FrameNames(*legacy)) {
 				if (!selected.IsValid() || name == core::Name("main")) {
-					selected = destination;
+					selected = names.at(name.Id());
 				}
 			}
 

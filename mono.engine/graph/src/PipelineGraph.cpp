@@ -42,14 +42,19 @@ namespace engine::graph {
 		}
 	}
 
-	bool
-	ToAngGraph(const PipelineDocument &document, ang::Registry &types, ang::Graph &out, std::string &error) {
+	bool ToAngGraph(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		ang::Registry &types,
+		ang::Graph &out,
+		std::string &error
+	) {
 		using namespace pipeline_graph_detail;
 		RenderGraph graph;
-		core::Name offender;
-		if (const PipelineDocumentStatus status = Build(document, graph, offender);
-			status != PipelineDocumentStatus::Ok) {
-			error = std::string(Describe(status)) + ": " + std::string(offender.Text());
+		PipelineDocumentError refused;
+		if ((IsSubgraph(document) ? ReplayDocument(document, library, graph, refused)
+								  : Build(document, library, graph, refused)) != PipelineDocumentStatus::Ok) {
+			error = std::move(refused.Reason);
 			return false;
 		}
 		struct Writer {
@@ -133,7 +138,7 @@ namespace engine::graph {
 	std::vector<std::string> PipelineGraphNames(const PipelineSet &set) {
 		using namespace pipeline_graph_detail;
 		std::vector<std::string> names;
-		for (const core::Name name : set.Names()) {
+		for (const core::Name name : FrameNames(set)) {
 			names.emplace_back(name.Text());
 		}
 		if (set.Find(core::Name(DEFAULT_NAME)) == nullptr) {
@@ -153,11 +158,11 @@ namespace engine::graph {
 		// Compared as text so a script cannot intern names by guessing them.
 		for (const core::Name held : set.Names()) {
 			if (held.Text() == name) {
-				return ToAngGraph(*set.Find(held), types, out, error);
+				return ToAngGraph(*set.Find(held), &set, types, out, error);
 			}
 		}
 		if (name == DEFAULT_NAME) {
-			return ToAngGraph(DefaultPbrDocument(), types, out, error);
+			return ToAngGraph(DefaultPbrDocument(), &set, types, out, error);
 		}
 		error = "no pipeline has that name";
 		return false;

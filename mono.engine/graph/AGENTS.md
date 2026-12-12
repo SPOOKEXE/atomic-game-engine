@@ -88,3 +88,39 @@ or feedback values are modelled outside the same-run dependency list.
 `PipelineDocument` owns its words and fields only. Quoting, numbers, headers,
 `pipeline` sections and the sorted `PipelineSet` come from
 `graphcore/Document.hpp`, the same reader `bakegraph` uses.
+
+## Composites exist only in documents
+
+A document with an `input` or `output` line is a **subgraph**: a part of a frame,
+never a frame. `Build` refuses one, and `FrameNames` is the list a world may
+select from. A `composite` node stands for a subgraph's nodes, and
+`ExpandDocument` puts them in its place before anything else looks at the
+document, so **`RenderGraph`, the scheduler, the renderer and `NodeCatalogue`
+never see one**. Code that walks or patches a frame node by node starts from
+`FlatDocument`.
+
+The order is fixed, and each step reads only what the one before it made:
+
+1. **Expand**, against the owning `PipelineSet` first and the built-in library
+   (`src/PipelineLibrary.cpp`) second.
+2. **Apply** `enable` and `set` lines that name an inner node by its flat name.
+   The last one wins.
+3. **Declare** resources: `resource` lines, then the output port that first
+   writes a name nobody declared.
+4. **Resolve precision** onto those resources.
+
+The expanded default frame is compared node for node and descriptor for
+descriptor with `tests/golden/DefaultFrames.pipelines`. A pass added to the frame
+is added to both.
+
+## Precision lands on the resource
+
+`precision` and `precision.<port>` are settings of a node, and what they change
+is the format of the resource that output writes. Readers, byte counts and the
+renderer see one format and never the word. A node that is switched off asks for
+nothing, and two nodes that write one resource have to ask for the same thing.
+
+**What an output can be is stated on its `PortSpec`**: channels from the format,
+`Range`, `Alpha` and `FixedFormat` from what the shader writes. Those are facts
+about the shader. Changing the shader changes the row; widening the row to make a
+document load is a wrong picture.

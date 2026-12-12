@@ -188,7 +188,7 @@ TEST_CASE(
 	{
 		graph::RenderGraph pipeline;
 		core::Name offender;
-		auto document = graph::DefaultPbrDataCaptureDocument();
+		auto document = graph::FlatDocument(graph::DefaultPbrDataCaptureDocument());
 		for (const char *resource : {"lighting-baseline", "directional-response"}) {
 			document.Record(
 				{.Kind = graph::EditKind::AddNode,

@@ -63,7 +63,8 @@ namespace studio {
 		engine::core::Name offender;
 		engine::graph::CompiledGraph compiled;
 		if (!SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, document, error) ||
-			engine::graph::Build(document, graph, offender) != engine::graph::PipelineDocumentStatus::Ok ||
+			engine::graph::ReplayDocument(document, graph, offender) !=
+				engine::graph::PipelineDocumentStatus::Ok ||
 			graph.Compile(compiled, offender) != engine::graph::GraphStatus::Ok) {
 			ImGui::TextWrapped(
 				"The edited pipeline does not compile: %s",

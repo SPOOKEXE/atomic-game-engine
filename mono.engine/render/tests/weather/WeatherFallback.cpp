@@ -164,7 +164,9 @@ TEST_CASE(
 	};
 	for (size_t scenario = 0; scenario < pipelines.size(); ++scenario) {
 		INFO("fallback scenario=" << scenario);
-		const auto original = scenario == 0 ? graph::DefaultPbrTierBDocument() : graph::DefaultPbrDocument();
+		const auto original = graph::FlatDocument(
+			scenario == 0 ? graph::DefaultPbrTierBDocument() : graph::DefaultPbrDocument()
+		);
 		graph::PipelineDocument document;
 		bool skipNode = false;
 		for (auto edit : original.Edits()) {

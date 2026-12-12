@@ -6023,26 +6023,8 @@ namespace studio {
 		// Rendering profiles belong to the imported universe, not to any one
 		// world. Merge them once and redirect only the imported worlds when a
 		// same-named profile already means something different here.
-		std::unordered_map<uint32_t, Name> importedProfileNames;
-		for (const Name name : info.RenderingProfiles.Names()) {
-			const engine::graph::PipelineDocument *incoming = info.RenderingProfiles.Find(name);
-			if (incoming == nullptr) {
-				continue;
-			}
-
-			Name destination = name;
-			if (const engine::graph::PipelineDocument *existing = RenderingProfiles.Find(name);
-				existing != nullptr && engine::graph::Write(*existing) != engine::graph::Write(*incoming)) {
-				const std::string base = std::string(info.Name.Text()) + "/" + std::string(name.Text());
-				destination = Name(base);
-				for (uint32_t suffix = 2; RenderingProfiles.Find(destination) != nullptr; suffix++) {
-					destination = Name(base + " " + std::to_string(suffix));
-				}
-			}
-
-			RenderingProfiles.Set(destination, *incoming);
-			importedProfileNames[name.Id()] = destination;
-		}
+		const std::unordered_map<uint32_t, Name> importedProfileNames =
+			engine::graph::MergePipelines(RenderingProfiles, info.RenderingProfiles, info.Name.Text());
 
 		for (const Name worldName : info.Worlds) {
 			const WorldId importedWorld = Universe->Find(worldName);
