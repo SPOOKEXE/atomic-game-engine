@@ -54,7 +54,7 @@ namespace {
 			{"luau-lsp.types.definitionFiles", {".atomic/engine.d.luau"}},
 			{"luau-lsp.fflags.enableNewSolver", true},
 			// The same subtyping budget scriptcheck sets, so `Instance.new` checks.
-			{"luau-lsp.fflags.override", {{"FIntLuauSubtypingIterationLimit", "200000"}}},
+			{"luau-lsp.fflags.override", {{"LuauSubtypingIterationLimit", "200000"}}},
 			{"luau-lsp.platform.type", "standard"},
 			{"luau-lsp.sourcemap.enabled", false},
 			{"luau-lsp.require.useOriginalRequireByStringSemantics", false},
