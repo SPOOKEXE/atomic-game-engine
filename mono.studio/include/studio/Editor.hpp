@@ -4231,6 +4231,16 @@ namespace studio {
 		// Pumps due weather events for the focused Play viewport or silences stale
 		// playback.
 		void PumpWeatherAudio();
+
+		// Moves the videos of every world a viewport shows on by one frame, and
+		// lets go of those nobody shows any more.
+		void PumpVideos(double seconds);
+		uint64_t VideoPass = 0;
+
+		// Hands a world's new pictures to the renderer.
+		//
+		// @return Whether any texture changed.
+		bool UploadVideos(const engine::ecs::Store &store);
 		// Selected portal images.
 		std::unique_ptr<engine::render::PortalImageHost> PortalImages;
 		// Selected factory host.

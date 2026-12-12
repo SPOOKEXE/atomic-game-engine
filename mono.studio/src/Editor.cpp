@@ -25,6 +25,7 @@
 #include <engine/graph/Cull.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -909,12 +910,14 @@ namespace studio {
 				"be drawn"
 			);
 		}
+		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;
 			engine::imagegraph::Reference reference;
 			auto owner = (engine::imagegraph::ParseReference(name.Text(), reference) &&
 						  reference.Kind == engine::imagegraph::ReferenceKind::Instance) ||
-								 engine::imagegraph::IsEditableImageReference(name.Text())
+								 engine::imagegraph::IsEditableImageReference(name.Text()) ||
+								 name.Text().starts_with(engine::gui::VIDEO_TEXTURE_PREFIX)
 							 ? GameInterfaceImageOwner
 							 : engine::core::Name{};
 			image.Texture = Renderer.TextureHandle(name, owner);
@@ -1511,6 +1514,7 @@ namespace studio {
 				}
 				++Rates.Loops;
 				SampleLoopRates();
+				PumpVideos(delta);
 				PumpWeatherAudio();
 				if (engine::core::Clock::Seconds() >= NextDataStoreFlush) {
 					(void)FlushDataStore();
@@ -3444,6 +3448,7 @@ namespace studio {
 				// The interface is client-local even when its scene is authority-backed.
 				// It is submitted from the replica store before that store boundary
 				// closes; only copied draw rows leave the boundary.
+				if (viewportGuiPresent && UploadVideos(store)) ++VisualResourceRevision;
 				if (viewportGuiPresent && viewport < GuiLists.size() && target.IsValid()) {
 					(void)ViewportImages.Render(
 						Renderer,

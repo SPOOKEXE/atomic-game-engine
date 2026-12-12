@@ -40,6 +40,7 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
+#include <client/Videos.hpp>
 #include <studio/Editor.hpp>
 #include <unordered_map>
 #include <vector>
@@ -153,6 +154,15 @@ namespace studio {
 		bool Reset = false;
 	};
 
+	// The videos of one world a viewport shows; see `Editor::PumpVideos`.
+	struct ViewportVideos {
+		client::VideoStage Stage;
+		// The residency namespace its textures are in.
+		engine::core::Name Owner;
+		// The pump that last found the world on screen.
+		uint64_t Pass = 0;
+	};
+
 	struct EditorState {
 		engine::render::Renderer Renderer;
 		std::vector<engine::render::SurfaceView> Surfaces;
@@ -178,6 +188,9 @@ namespace studio {
 		engine::render::EditableMeshUploader EditableMeshes;
 		engine::render::EditableImageUploader EditableImages;
 		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
+		client::VideoLibrary Videos;
+		// By `Store::Identity`. After the library, whose worker they hold.
+		std::unordered_map<uint64_t, ViewportVideos> VideoStages;
 		engine::render::InterfacePass GameInterface;
 		engine::render::ViewportFrames ViewportImages;
 		engine::game::UniverseFileOptions UniverseFileSettings;
