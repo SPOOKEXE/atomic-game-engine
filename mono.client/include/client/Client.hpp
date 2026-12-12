@@ -7,6 +7,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
 #include <engine/control/HookRegistry.hpp>
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
@@ -764,6 +765,7 @@ namespace client {
 		// The loopback MCP surface. It registers nothing and opens no socket when
 		// `Options::ControlPort` is negative.
 		engine::control::Server ControlServer;
+		engine::control::HookClient ControlHookClient;
 		engine::control::Surface ControlSurface{
 			"atomic-client",
 			"A shipped atomic game client. Its universe contains local scenes and may also contain a "

@@ -2,6 +2,7 @@
 
 // Headless server-owned tick, world set and shutdown path.
 
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
@@ -1081,9 +1082,14 @@ namespace server {
 		// Activates this run's ordered core and data-factory control hooks.
 		void ConfigureControlHooks();
 
+		// Turns a departed client's hook families off and points the authority's
+		// exchange records at whoever still reads them.
+		void FollowHookConsumers();
+
 		// The control surface. Started only when asked; a server that was never
 		// started costs a thread that was never spawned.
 		engine::control::Server ControlServer;
+		engine::control::HookClient ControlHookClient;
 		engine::control::Surface ControlSurface{
 			"atomic-server",
 			"A dedicated server of the atomic game engine, hosting worlds headlessly. `world_list` "

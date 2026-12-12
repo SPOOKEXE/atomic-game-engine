@@ -54,6 +54,21 @@ namespace server {
 		return true;
 	}
 
+	void ObservationSink::Attach(engine::world::Universe &worlds) {
+		using engine::core::HookFamily;
+		if (!Out) return;
+		for (const auto id : worlds.Worlds()) {
+			if (worlds.IsRemote(id)) continue;
+			worlds.Enter(id, [&](engine::ecs::Store &store) {
+				if (!store.Hooks().AskedBy(engine::core::HookConsumer::Host).IsEmpty()) return;
+				store.AskHooks(
+					engine::core::HookConsumer::Host, {HookFamily::Physics, HookFamily::Replication}
+				);
+				if (Trace != 0) engine::script::SetPortalObservationTrace(store, Trace);
+			});
+		}
+	}
+
 	void ObservationSink::Collect(engine::world::Universe &worlds) {
 		if (!Out) return;
 		using namespace engine::script;
@@ -62,10 +77,6 @@ namespace server {
 			const std::string world(worlds.NameOf(id).Text());
 			Cursor &cursor = Cursors[world];
 			worlds.Enter(id, [&](engine::ecs::Store &store) {
-				if (!cursor.Traced && Trace != 0) {
-					SetPortalObservationTrace(store, Trace);
-					cursor.Traced = true;
-				}
 				const auto portal = CopyPortalObservations(store);
 				const auto fresh = [&](const PortalObservationStamp &stamp) {
 					return stamp.Sequence > cursor.Portal;

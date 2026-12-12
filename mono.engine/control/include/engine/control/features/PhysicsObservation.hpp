@@ -5,6 +5,7 @@
 // @tier L13 · shared
 
 #include <engine/control/DataFactoryReadFence.hpp>
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
@@ -69,9 +70,10 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"physics_observation_records",
-				"Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook "
-				"name declares post-integration, pre-solve, or completed-solver state. Values retain exact "
-				"tick, physics step, step seconds and availability; unavailable fields are null. "
+				"Returns the newest completed fixed-step physics records for one factory-owned world. A world "
+				"records only while somebody reads it: the first call turns recording on and returns "
+				"`was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: "
+				"false` to turn it off; disconnecting does the same. Unavailable fields are null. "
 				"The read cannot change physics state.",
 				[] {
 					return json{
@@ -80,7 +82,8 @@ namespace engine::control {
 						 {{"instance_id", {{"type", "string"}, {"minLength", 1}, {"maxLength", 128}}},
 						  {"expected_tick", {{"type", "integer"}, {"minimum", 0}}},
 						  {"expected_world_epoch", {{"type", "integer"}, {"minimum", 0}}},
-						  {"expected_world_version", {{"type", "integer"}, {"minimum", 0}}}}},
+						  {"expected_world_version", {{"type", "integer"}, {"minimum", 0}}},
+						  {"subscribe", {{"type", "boolean"}}}}},
 						{"required",
 						 {"instance_id", "expected_tick", "expected_world_epoch", "expected_world_version"}},
 						{"additionalProperties", false}
@@ -94,7 +97,7 @@ namespace engine::control {
 					for (auto field = arguments.begin(); field != arguments.end(); ++field)
 						if (field.key() != "instance_id" && field.key() != "expected_tick" &&
 							field.key() != "expected_world_epoch" &&
-							field.key() != "expected_world_version") {
+							field.key() != "expected_world_version" && field.key() != "subscribe") {
 							failure = "validation_failed: unknown argument: " + field.key();
 							return nullptr;
 						}
@@ -103,6 +106,8 @@ namespace engine::control {
 					json fence;
 					if (!data_factory_read_fence::Validate(&session, instance, arguments, fence, failure))
 						return fence;
+					bool subscribe = true;
+					if (!SubscribeArgument(arguments, subscribe, failure)) return nullptr;
 					world::Universe &universe = session.UniverseOf();
 					const world::WorldId id = universe.Find(core::Name(instance));
 					if (!id.IsValid()) {
@@ -112,7 +117,9 @@ namespace engine::control {
 					std::vector<physics::PhysicsObservationRecord> copied;
 					uint64_t overwritten = 0;
 					bool available = false;
+					bool wasRecording = false;
 					if (universe.Enter(id, [&](ecs::Store &store) {
+							wasRecording = SubscribeHooks(store, core::HookFamily::Physics, subscribe);
 							available = store.Resource<physics::PhysicsObservationLog>() != nullptr;
 							copied = physics::CopyPhysicsObservationRecords(store);
 							overwritten = physics::OverwrittenPhysicsObservationRecords(store);
@@ -130,6 +137,7 @@ namespace engine::control {
 						{"status", "ok"},
 						{"instance_id", instance},
 						{"available", available},
+						{"was_recording", wasRecording},
 						{"hooks", std::move(hooks)},
 						{"records", std::move(records)},
 						{"capacity", physics::PhysicsObservationLog::CAPACITY},

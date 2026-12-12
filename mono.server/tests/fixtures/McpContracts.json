@@ -2571,6 +2571,9 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
+              },
+              "subscribe": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -4730,7 +4733,7 @@
         "name": "physics_observation_hooks"
       },
       "physics_observation_records": {
-        "description": "Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook name declares post-integration, pre-solve, or completed-solver state. Values retain exact tick, physics step, step seconds and availability; unavailable fields are null. The read cannot change physics state.",
+        "description": "Returns the newest completed fixed-step physics records for one factory-owned world. A world records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: false` to turn it off; disconnecting does the same. Unavailable fields are null. The read cannot change physics state.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -4750,6 +4753,9 @@
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "subscribe": {
+              "type": "boolean"
             }
           },
           "required": [

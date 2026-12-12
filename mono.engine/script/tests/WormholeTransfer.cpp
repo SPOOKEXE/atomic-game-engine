@@ -165,6 +165,7 @@ namespace {
 			script::PortalTransferDurability durability,
 			bool characters
 		) {
+			store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 			scene::InstallServices(store);
 			store.SetResource(scene::Gravity{core::Vector3{}});
 			physics::PreparePhysicsWorld(store);

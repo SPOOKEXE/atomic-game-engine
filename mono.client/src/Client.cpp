@@ -3674,6 +3674,7 @@ namespace client {
 				(void)ReconcileDataFactoryWorlds();
 				return answer;
 			});
+			ControlHookClient.Follow(ControlServer.IsConnected(), *Universe_);
 		}
 		if (Settings.DataFactory) (void)ReconcileDataFactoryWorlds();
 		auto allSystemsPaused = [this] {

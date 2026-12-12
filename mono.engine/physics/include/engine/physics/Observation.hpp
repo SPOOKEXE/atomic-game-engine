@@ -7,7 +7,12 @@
 // instead copies a small summary into a bounded world resource, and consumers
 // take completed value copies after the tick.
 //
+// A world records while `Store::Hooks` has `core::HookFamily::Physics`, which a
+// host turns on with `Store::AskHooks` for the consumer that asked.
+//
 // @tier L8 · shared
+
+#include <engine/core/HookRing.hpp>
 
 #include <array>
 #include <cstddef>
@@ -170,30 +175,9 @@ namespace engine::physics {
 		std::string_view WorldName() const;
 	};
 
-	// Per-world, overwrite-on-full storage. Its fixed capacity keeps observation
-	// from becoming a backlog when a consumer is absent or slow.
-	class PhysicsObservationLog {
-	  public:
-		// Maximum completed records retained for one world.
-		static constexpr size_t CAPACITY = 96;
-
-		// Copies retained records in production order.
-		std::vector<PhysicsObservationRecord> Copy() const;
-		// Returns records overwritten after the ring became full.
-		uint64_t Overwritten() const;
-
-	  private:
-		friend void RecordPostIntegration(ecs::Store &store);
-		friend void RecordPreSolve(ecs::Store &store);
-		friend void RecordCompletedSolver(ecs::Store &store);
-
-		void Append(const PhysicsObservationRecord &record);
-
-		std::array<PhysicsObservationRecord, CAPACITY> Records = {};
-		size_t First = 0;
-		size_t Count = 0;
-		uint64_t OverwrittenRecords = 0;
-	};
+	// One world's completed records, empty and without storage until the physics
+	// family records there. See `ecs::Store::AskHooks`.
+	using PhysicsObservationLog = core::HookRing<PhysicsObservationRecord, 96>;
 
 	// Returns completed observations in production order as values. The caller
 	// owns the returned records and receives no access to physics state.

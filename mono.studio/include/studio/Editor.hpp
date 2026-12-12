@@ -32,6 +32,7 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Texture.hpp>
+#include <engine/control/HookClient.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
@@ -4136,6 +4137,7 @@ namespace studio {
 		// The listener and the table. Held by value and started only when asked;
 		// a server that was never started costs a thread that was never spawned.
 		engine::control::Server ControlServer;
+		engine::control::HookClient ControlHookClient;
 		// What the control server exposes, and how it describes itself to
 		// whatever connected.
 		engine::control::Surface ControlSurface{

@@ -142,7 +142,7 @@ TEST_CASE("a client joins a separate server and receives its live Part stream", 
 				 << " latestDeltaTick=" << latestDeltaTick << " deltas=" << replica.Deltas
 				 << " incomplete=" << replica.Incomplete << " partial=" << replica.Partial
 				 << " stale=" << replica.Stale << " malformed=" << replica.Malformed
-				 << " observationDrops=" << remote.Observations.Dropped()
+				 << " observationDrops=" << remote.Observations.Overwritten()
 				 << " rejectedObservations=" << rejectedObservations << rejectionDetails
 	);
 	INFO(

@@ -127,6 +127,7 @@ TEST_CASE("work charges accept the exact limit and retain one sticky refusal", "
 
 TEST_CASE("row admission refuses before any body integrates", "[physics][work-budget]") {
 	ecs::Store store("work.admission");
+	store.AskHooks(core::HookConsumer::Host, core::HookFamily::Physics);
 	PreparePhysicsWorld(store);
 	const ecs::Entity body = Drift(store);
 	PhysicsWorkLimits limits;
@@ -385,6 +386,7 @@ TEST_CASE("one engine tick shares its work across every physics substep", "[phys
 
 TEST_CASE("a later refusal stops completed solver output after integration", "[physics][work-budget]") {
 	ecs::Store store("work.later-failure");
+	store.AskHooks(core::HookConsumer::Host, core::HookFamily::Physics);
 	ContactScene(store);
 	ecs::Entity moving;
 	store.Each<const scene::Motion>([&](ecs::Entity entity, const scene::Motion &) { moving = entity; });

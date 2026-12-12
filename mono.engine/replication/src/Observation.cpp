@@ -1,5 +1,7 @@
 #include <engine/replication/Observation.hpp>
 
+#include <utility>
+
 namespace engine::replication {
 
 	const char *Describe(ReplicationHook hook) {
@@ -21,58 +23,26 @@ namespace engine::replication {
 		case ReplicationHook::ReplicaRejected:
 			return "replication.replica.rejected";
 		}
-		return "replication.unknown";
+		return "";
 	}
 
-	ReplicationObservations::ReplicationObservations() {
-		for (size_t index = 0; index < Slots.size(); index++) {
-			Slots[index].Sequence.store(index, std::memory_order_relaxed);
-		}
-	}
-
-	bool ReplicationObservations::Record(ReplicationObservationRecord record) {
-		size_t position = Enqueue.load(std::memory_order_relaxed);
-		for (;;) {
-			Slot &slot = Slots[position % Slots.size()];
-			const size_t sequence = slot.Sequence.load(std::memory_order_acquire);
-			const ptrdiff_t difference = static_cast<ptrdiff_t>(sequence) - static_cast<ptrdiff_t>(position);
-			if (difference == 0) {
-				if (Enqueue.compare_exchange_weak(
-						position, position + 1, std::memory_order_relaxed, std::memory_order_relaxed
-					)) {
-					slot.Record.emplace(std::move(record));
-					slot.Sequence.store(position + 1, std::memory_order_release);
-					return true;
-				}
-				continue;
-			}
-			if (difference < 0) {
-				DroppedRecords.fetch_add(1, std::memory_order_relaxed);
-				return false;
-			}
-			position = Enqueue.load(std::memory_order_relaxed);
-		}
+	void ReplicationObservations::Record(ReplicationObservationRecord record) {
+		const std::lock_guard held(Lock);
+		Ring.Append(std::move(record));
 	}
 
 	std::optional<ReplicationObservationRecord> ReplicationObservations::Poll() {
-		Slot &slot = Slots[Dequeue % Slots.size()];
-		if (slot.Sequence.load(std::memory_order_acquire) != Dequeue + 1) {
-			return std::nullopt;
-		}
-
-		std::optional<ReplicationObservationRecord> record = std::move(slot.Record);
-		slot.Record.reset();
-		slot.Sequence.store(Dequeue + Slots.size(), std::memory_order_release);
-		Dequeue++;
-		return record;
+		const std::lock_guard held(Lock);
+		return Ring.Take();
 	}
 
 	void ReplicationObservations::Clear() {
-		while (Poll().has_value()) {}
-		DroppedRecords.store(0, std::memory_order_relaxed);
+		const std::lock_guard held(Lock);
+		Ring.Clear();
 	}
 
-	uint64_t ReplicationObservations::Dropped() const {
-		return DroppedRecords.load(std::memory_order_relaxed);
+	uint64_t ReplicationObservations::Overwritten() const {
+		const std::lock_guard held(Lock);
+		return Ring.Overwritten();
 	}
 }

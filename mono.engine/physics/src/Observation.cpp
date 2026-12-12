@@ -107,30 +107,6 @@ namespace engine::physics {
 		return World.data();
 	}
 
-	std::vector<PhysicsObservationRecord> PhysicsObservationLog::Copy() const {
-		std::vector<PhysicsObservationRecord> copied;
-		copied.reserve(Count);
-		for (size_t index = 0; index < Count; index++) {
-			copied.push_back(Records[(First + index) % CAPACITY]);
-		}
-		return copied;
-	}
-
-	uint64_t PhysicsObservationLog::Overwritten() const {
-		return OverwrittenRecords;
-	}
-
-	void PhysicsObservationLog::Append(const PhysicsObservationRecord &record) {
-		const size_t at = (First + Count) % CAPACITY;
-		Records[at] = record;
-		if (Count < CAPACITY) {
-			Count++;
-		} else {
-			First = (First + 1) % CAPACITY;
-			OverwrittenRecords++;
-		}
-	}
-
 	std::vector<PhysicsObservationRecord> CopyPhysicsObservationRecords(const ecs::Store &store) {
 		const PhysicsObservationLog *log = store.Resource<PhysicsObservationLog>();
 		return log == nullptr ? std::vector<PhysicsObservationRecord>{} : log->Copy();
@@ -142,6 +118,7 @@ namespace engine::physics {
 	}
 
 	void RecordPostIntegration(ecs::Store &store) {
+		if (!store.Hooks().Has(core::HookFamily::Physics)) return;
 		const PostIntegrationObservationContext context{
 			.Identity = IdentityOf(store, PhysicsObservationBoundary::PostIntegration),
 			.MovingBodies = store.CountMatching<scene::Transform, scene::Motion>(),
@@ -156,6 +133,7 @@ namespace engine::physics {
 	}
 
 	void RecordPreSolve(ecs::Store &store) {
+		if (!store.Hooks().Has(core::HookFamily::Physics)) return;
 		const PhysicsWorld *world = PreparedWorld(store);
 		if (world == nullptr) {
 			return;
@@ -176,6 +154,7 @@ namespace engine::physics {
 	}
 
 	void RecordCompletedSolver(ecs::Store &store) {
+		if (!store.Hooks().Has(core::HookFamily::Physics)) return;
 		const PhysicsWorld *world = PreparedWorld(store);
 		if (world == nullptr) {
 			return;

@@ -1896,10 +1896,6 @@ namespace server {
 					std::make_unique<engine::replication::ReplicationObservations>();
 			else
 				ReplicationObservationRecords->Clear();
-			const engine::core::Name worldName = Worlds().NameOf(PrimaryWorld);
-			Replication->Authority().SetObservations(
-				worldName, worldName, ReplicationObservationRecords.get()
-			);
 		}
 
 		AdmittedClientKeys.clear();
@@ -4522,6 +4518,20 @@ namespace server {
 			// hand on the mouse does, so it lands at the same point in the loop.
 			if (ControlServer.IsRunning()) {
 				ControlServer.Pump([this](const std::string &line) { return ControlSurface.Answer(line); });
+				FollowHookConsumers();
+			}
+
+			if (!Settings.ObserveDirectory.empty()) {
+				if (!Observations) {
+					Observations = std::make_unique<ObservationSink>();
+					if (!Observations->Open(
+							Settings.ObserveDirectory,
+							IsHost() ? Settings.HostName : std::string("driver"),
+							Settings.ObserveTrace
+						))
+						Settings.ObserveDirectory.clear();
+				}
+				Observations->Attach(Worlds());
 			}
 
 			// Beside the control surface and for its reason: telling Discord
@@ -4619,18 +4629,7 @@ namespace server {
 				// Other deployments start their fixed frame through Driver here.
 				if (!HostExchange)
 					Driver_->Tick(delta, static_cast<double>(engine::core::Clock::Nanoseconds()) / 1e9);
-				if (!Settings.ObserveDirectory.empty()) {
-					if (!Observations) {
-						Observations = std::make_unique<ObservationSink>();
-						if (!Observations->Open(
-								Settings.ObserveDirectory,
-								IsHost() ? Settings.HostName : std::string("driver"),
-								Settings.ObserveTrace
-							))
-							Settings.ObserveDirectory.clear();
-					}
-					if (Observations) Observations->Collect(Worlds());
-				}
+				if (Observations) Observations->Collect(Worlds());
 
 				if (Link == nullptr && !Settings.RemoteWorlds.empty()) {
 					const engine::world::DriverStatistics &driverStats = Driver_->Statistics();

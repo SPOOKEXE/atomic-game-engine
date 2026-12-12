@@ -66,6 +66,7 @@ namespace {
 			Source = Worlds.Create(source);
 			Destination = Worlds.Create(destination);
 			Worlds.Enter(Source, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 				scene::InstallServices(store);
 				REQUIRE(ConfigurePortalTransfers(store, 101, requireAdmission, durability));
 				RegisterTeleportAdmission(scheduler);
@@ -91,6 +92,7 @@ namespace {
 				store.GetMutable<scene::Humanoid>(Humanoid)->Health = 23;
 			});
 			Worlds.Enter(Destination, [&](ecs::Store &store, ecs::Scheduler &scheduler) {
+				store.AskHooks(core::HookConsumer::Host, core::HookFamily::Replication);
 				scene::InstallServices(store);
 				REQUIRE(ConfigurePortalTransfers(store, 202, false, durability));
 				RegisterTeleportAdmission(scheduler);

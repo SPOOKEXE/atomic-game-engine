@@ -192,6 +192,7 @@ namespace studio {
 		}
 
 		ControlServer.Pump([this](const std::string &line) { return ControlSurface.Answer(line); });
+		ControlHookClient.Follow(ControlServer.IsConnected(), *Universe);
 	}
 
 	void Editor::RegisterControlTools(engine::control::HookRegistration &registration) {
@@ -1007,6 +1008,7 @@ namespace studio {
 	void Editor::ToggleControl() {
 		if (ControlServer.IsRunning()) {
 			ControlServer.Stop();
+			ControlHookClient.Follow(false, *Universe);
 			Say("control: stopped listening");
 			return;
 		}

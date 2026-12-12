@@ -21,6 +21,8 @@ TEST_DEPENDS("engine.physics.pipeline")
 
 using Catch::Approx;
 using engine::core::CFrame;
+using engine::core::HookConsumer;
+using engine::core::HookFamily;
 using engine::core::Vector3;
 using engine::ecs::Entity;
 using engine::ecs::Scheduler;
@@ -66,6 +68,7 @@ TEST_CASE(
 	"physics observations expose one immutable summary at each fixed-step boundary", "[physics][observation]"
 ) {
 	Store store{"physics-observation-world"};
+	store.AskHooks(HookConsumer::Host, HookFamily::Physics);
 	PreparePhysicsWorld(store, 1.0f);
 	AddBox(store, Vector3{-0.4f, 0.0f, 0.0f}, Vector3{1.0f, 0.0f, 0.0f});
 	AddBox(store, Vector3{0.4f, 0.0f, 0.0f}, Vector3{-1.0f, 0.0f, 0.0f});
@@ -117,6 +120,7 @@ TEST_CASE(
 	"[physics][observation]"
 ) {
 	Store store{"physics-observation-bound"};
+	store.AskHooks(HookConsumer::Host, HookFamily::Physics);
 	PreparePhysicsWorld(store);
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
@@ -134,6 +138,7 @@ TEST_CASE(
 TEST_CASE("physics observations retain a 128-byte DataFactory world id exactly", "[physics][observation]") {
 	const std::string world(128, 'w');
 	Store store{world};
+	store.AskHooks(HookConsumer::Host, HookFamily::Physics);
 	PreparePhysicsWorld(store);
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
@@ -152,6 +157,7 @@ TEST_CASE(
 	"[physics][observation]"
 ) {
 	Store store{std::string(PhysicsObservationRecord::MAXIMUM_WORLD_NAME_BYTES, 'w')};
+	store.AskHooks(HookConsumer::Host, HookFamily::Physics);
 	PreparePhysicsWorld(store);
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
@@ -171,6 +177,7 @@ TEST_CASE(
 	"[physics][observation]"
 ) {
 	Store store{"physics-observation-no-clock"};
+	store.AskHooks(HookConsumer::Host, HookFamily::Physics);
 	PreparePhysicsWorld(store);
 	store.RemoveResource<PhysicsClock>();
 	Scheduler scheduler;
