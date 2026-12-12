@@ -487,6 +487,47 @@ TEST_CASE("children keep insertion order and every move relinks the list", "[ecs
 	REQUIRE(store.Alive(parts[4]));
 }
 
+TEST_CASE("a child is put back in front of a named sibling", "[ecs][instance]") {
+	const Tree &tree = ClassTree();
+	Store store("place-before");
+	const Entity model = store.CreateInstance(tree.Model, "Model");
+	const Entity other = store.CreateInstance(tree.Model, "Other");
+	std::vector<Entity> parts;
+	for (int index = 0; index < 4; index++) {
+		parts.push_back(store.CreateInstance(tree.Part, "Part" + std::to_string(index)));
+		REQUIRE(store.SetParent(parts.back(), model));
+	}
+	const Entity elsewhere = store.CreateInstance(tree.Part, "Elsewhere");
+	REQUIRE(store.SetParent(elsewhere, other));
+	const auto order = [&](std::initializer_list<int> wanted) {
+		std::vector<Name> names;
+		for (const int index : wanted)
+			names.emplace_back("Part" + std::to_string(index));
+		return ChildNames(store, model) == names;
+	};
+
+	// Last to first, first to the middle, a neighbour, and one already there.
+	REQUIRE(store.PlaceBefore(parts[3], parts[0]));
+	CHECK(order({3, 0, 1, 2}));
+	REQUIRE(store.PlaceBefore(parts[3], parts[2]));
+	CHECK(order({0, 1, 3, 2}));
+	REQUIRE(store.PlaceBefore(parts[1], parts[0]));
+	CHECK(order({1, 0, 3, 2}));
+	REQUIRE(store.PlaceBefore(parts[1], parts[0]));
+	CHECK(order({1, 0, 3, 2}));
+
+	CHECK_FALSE(store.PlaceBefore(parts[0], parts[0]));
+	CHECK_FALSE(store.PlaceBefore(parts[0], elsewhere));
+	CHECK_FALSE(store.PlaceBefore(model, other));
+	CHECK_FALSE(store.PlaceBefore(parts[0], NULL_ENTITY));
+
+	// The links still hold for an append and a removal from either end.
+	REQUIRE(store.SetParent(elsewhere, model));
+	store.DestroyInstance(parts[1]);
+	store.DestroyInstance(elsewhere);
+	CHECK(order({0, 3, 2}));
+}
+
 TEST_CASE("tree changes report the parent left after a removing callback reparents", "[ecs][instance]") {
 	const Tree &tree = ClassTree();
 	Store store("reentrant-parent");

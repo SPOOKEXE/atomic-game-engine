@@ -1270,6 +1270,35 @@ namespace engine::ecs {
 		return ReparentResult::Changed;
 	}
 
+	bool PlaceBefore(StoreState &state, Entity instance, Entity sibling) {
+		const Hierarchy *node = NodeOf(state, instance);
+		const Hierarchy *beside = NodeOf(state, sibling);
+		if (node == nullptr || beside == nullptr || instance == sibling || node->Parent == NULL_ENTITY ||
+			beside->Parent != node->Parent)
+			return false;
+		if (node->NextSibling == sibling) return true;
+
+		const RootWriteScope scope(state);
+		const Entity parent = node->Parent;
+		const Entity left = node->PreviousSibling;
+		const Entity right = node->NextSibling;
+		const Entity before = beside->PreviousSibling;
+		if (left != NULL_ENTITY) MutableNodeOf(state, left)->NextSibling = right;
+		if (right != NULL_ENTITY) MutableNodeOf(state, right)->PreviousSibling = left;
+		if (before != NULL_ENTITY) MutableNodeOf(state, before)->NextSibling = instance;
+		MutableNodeOf(state, sibling)->PreviousSibling = instance;
+		Hierarchy *moving = MutableNodeOf(state, instance);
+		moving->PreviousSibling = before;
+		moving->NextSibling = sibling;
+		Hierarchy *host = MutableNodeOf(state, parent);
+		if (host->FirstChild == instance) host->FirstChild = right;
+		if (host->LastChild == instance) host->LastChild = left;
+		if (before == NULL_ENTITY) host->FirstChild = instance;
+		++state.TreeRevision;
+		++state.LayoutRevision;
+		return true;
+	}
+
 	void DetachFromTree(StoreState &state, Entity instance) {
 		// **`Assigned`, never `Of`.** This runs on every `Store::Destroy`,
 		// including in a process that has not registered a single class yet -

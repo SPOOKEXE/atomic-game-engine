@@ -1542,6 +1542,16 @@ namespace engine::ecs {
 		// @return `false` when the move was refused.
 		bool SetParent(Entity instance, Entity parent);
 
+		// Moves an instance in front of one of its siblings.
+		//
+		// For putting back content that was cut out of an authored tree: the
+		// parent does not change, so nothing is announced as added or removed.
+		//
+		// @param instance The instance to move.
+		// @param sibling  The child of the same parent it goes in front of.
+		// @return `false`, changing nothing, when the two are not siblings.
+		bool PlaceBefore(Entity instance, Entity sibling);
+
 		// Reparents an instance on behalf of whoever is authoring the world.
 		//
 		// `DestroyAuthored`'s twin, for `DestroyAuthored`'s reason.

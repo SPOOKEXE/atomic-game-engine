@@ -1212,6 +1212,11 @@ namespace engine::ecs {
 		return engine::ecs::IsDescendantOf(*State, instance, ancestor);
 	}
 
+	bool Store::PlaceBefore(Entity instance, Entity sibling) {
+		RequireOwningThread("PlaceBefore");
+		return engine::ecs::PlaceBefore(*State, instance, sibling);
+	}
+
 	bool Store::SetParent(Entity instance, Entity parent) {
 		RequireOwningThread("SetParent");
 

@@ -228,6 +228,9 @@ namespace engine::ecs {
 	//         would make `instance` its own ancestor.
 	bool SetParent(StoreState &state, Entity instance, Entity parent);
 
+	// Implements `Store::PlaceBefore`.
+	bool PlaceBefore(StoreState &state, Entity instance, Entity sibling);
+
 	// As SetParent, with an allocation-ready callback before changing links.
 	ReparentResult SetParentPrepared(
 		StoreState &state,
