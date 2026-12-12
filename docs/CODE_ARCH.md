@@ -158,6 +158,7 @@ checks it.
 | 12 | `render` `ui` `input` `audio` | client | presentation |
 | 12 | `datastore` `replication` `network` | shared | persistence, what the wire means, and finding a peer |
 | 12 | `game` `examples` | shared | what a game file is |
+| 12 | `orchestration` | server | admitting a host from another machine |
 | 11 | `net` `delivery` `discord` | shared | transport, fetching, presence |
 | 11 | `resources` `msl` | client | built-in GLSL, SPIR-V to MSL |
 | 11 | `scripthost` | shared | which VM to open |
@@ -172,7 +173,7 @@ checks it.
 | 2 | `graphcore` `parallel` | shared | shared dependency compilation, jobs, threads, processes, ipc |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 55 module entries: 41 layered entries and 14 entries in
+The current graph has 65 module entries: 46 layered entries and 19 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -429,6 +430,7 @@ loadtest and 42 for tests.
 | `game` | 12 | shared | O | O | O | . | . | O | O |
 | `input` | 12 | client | O | . | O | . | . | . | O |
 | `network` | 12 | shared | O | O | O | . | O | . | O |
+| `orchestration` | 12 | server | . | . | . | . | . | . | . |
 | `render` | 12 | client | O | . | O | O | . | . | O |
 | `replication` | 12 | shared | O | O | O | . | . | O | O |
 | `ui` | 12 | client | O | . | O | O | . | . | O |

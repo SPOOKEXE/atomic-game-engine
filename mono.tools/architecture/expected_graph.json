@@ -580,6 +580,16 @@
         "parallel"
       ]
     },
+    "orchestration": {
+      "tier": "server",
+      "layer": 12,
+      "links": [
+        "core",
+        "net",
+        "parallel"
+      ],
+      "requires": "MONO_BUILD_SERVER"
+    },
     "parallel": {
       "tier": "shared",
       "layer": 2,

@@ -63,7 +63,8 @@ if(MONO_BUILD_CLIENT)
 	add_subdirectory(ui)      # L12 the editor's toolkit     [client]
 endif()
 
-# TODO(D00017): the hosting half of L12 - orchestration - is a [server] module
-# and gets the mirror-image guard on MONO_BUILD_SERVER when it arrives. Filed
-# rather than versioned, because no version schedules it and `--worlds N` is a
-# harness rather than a caller.
+# The hosting half of L12, configured only when something links it. The mirror
+# of the guard above: a client machine has no hosts to admit.
+if(MONO_BUILD_SERVER)
+	add_subdirectory(orchestration) # L12 hosts on other machines [server]
+endif()
