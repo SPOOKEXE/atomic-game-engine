@@ -222,6 +222,11 @@ namespace engine::deform {
 		// A collider that moves further than this in one step is taken to have
 		// jumped there (a teleport) and is not swept.
 		float SweepLimit = 20.0f;
+		// How far past its rest length a whole Stretch link may be at the end of
+		// a substep, as a share of it; 0 leaves links to their compliance. Cloth
+		// at this limit is as good as rigid to a pushable shape, which then
+		// takes the whole of what is left of their overlap.
+		float StretchLimit = 0.0f;
 		// Studs a second no particle may exceed; 0 for no limit.
 		float MaxSpeed = 0.0f;
 		// Pull partial anchors before the constraints rather than after, so
@@ -361,6 +366,20 @@ namespace engine::deform {
 			const PlaneSource &planes
 		);
 		void Retether();
+		// Ends a substep with no link past `StretchLimit` and every pushable
+		// shape clear of the cloth, which stays where the limit left it.
+		void HoldLimits(const Settings &settings, std::span<const Collider> colliders, float from, float to);
+		// Pulls whole Stretch links back to within `limit` of their rest.
+		void LimitStretch(float limit);
+		// The links `LimitStretch` holds and the longest each may be.
+		struct LimitedLink {
+			uint32_t A = 0;
+			uint32_t B = 0;
+			float Most = 0.0f;
+		};
+		std::vector<LimitedLink> Limited;
+		// Whether contact moves only pushable shapes, the cloth staying put.
+		bool ClothHeld = false;
 		// Fills `FaceWhole`.
 		void MarkWholeFaces();
 		// Per face, whether no link along its edges has torn; empty when no
@@ -435,6 +454,7 @@ namespace engine::deform {
 		// `out` (a unit vector): none straight into a fixed shape under it, its
 		// own along that shape.
 		float WeightAgainst(uint32_t i, float shoveWeight, const Vector3 &out) const {
+			if (ClothHeld) return 0.0f;
 			if (shoveWeight <= 0.0f || i >= Grounds.size()) return Weights[i];
 			return Weights[i] * (1.0f + std::min(out.Dot(Grounds[i]), 0.0f));
 		}

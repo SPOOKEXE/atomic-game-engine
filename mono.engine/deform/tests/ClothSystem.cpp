@@ -695,14 +695,13 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	CHECK(torn < 200);
 }
 
-// Hidden (`[.trampoline]`): it fails today, and is the reproduction for the
-// trampoline item in ROADMAP.md.
-TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[.trampoline]") {
+TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
 	// all four sides, meeting parts with its faces and links, fired at with
 	// small bricks from above and around at 10 to 120 studs a second, aimed
 	// across the middle 6 studs. Every brick over the sheet stays above it
-	// (as the bench counts, 0.3 below the sheet particle nearest across).
+	// (as the bench counts, 0.3 below the sheet particle nearest across), no
+	// link draws out, and a heap set down at the end comes to rest on it.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
 	ecs::Store store{"trampoline"};
@@ -743,7 +742,24 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		store.SetParent(anchor, sheet);
 		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
 	}
-	std::vector<ecs::Entity> bricks;
+	struct Brick {
+		ecs::Entity Part;
+		int Number = 0;
+		// Whether it has been over the sheet: one that then goes over the rim
+		// is out of play, and may roll back under the sheet along the floor.
+		bool Over = false;
+	};
+	std::vector<Brick> bricks;
+	int made = 0;
+	auto place = [&](const core::Vector3 &at, const core::Vector3 &velocity) {
+		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
+		write(brick, "CFrame", core::CFrame(at));
+		write(brick, "Anchored", false);
+		physics::SetLinearVelocity(store, brick, velocity);
+		bricks.push_back({brick, ++made, false});
+	};
 	auto fire = [&](int k) {
 		const float angle = std::fmod(float(k) * 2.39996f, 6.2831853f);
 		const float lift = 0.4f + 0.5f * std::fmod(float(k) * 0.618f, 1.0f);
@@ -753,40 +769,47 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		const core::Vector3 aim(
 			(std::fmod(float(k) * 0.37f, 1.0f) - 0.5f) * 6, 5, (std::fmod(float(k) * 0.71f, 1.0f) - 0.5f) * 6
 		);
-		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
-		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
-		write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
-		write(brick, "CFrame", core::CFrame(from));
-		write(brick, "Anchored", false);
 		const core::Vector3 d = aim - from;
 		const float speed = float(10 + (k * 53) % 111);
-		physics::SetLinearVelocity(store, brick, d * (speed / std::sqrt(d.MagnitudeSquared())));
-		bricks.push_back(brick);
+		place(from, d * (speed / std::sqrt(d.MagnitudeSquared())));
 	};
+	constexpr int FIRING = 60 * 8, SETTLING = 60 * 3, HEAP = 12;
 	int through = 0;
 	float worst = 0.0f;
 	const float rest = 10.0f / 29.0f;
-	for (int tick = 0; tick < 60 * 8; ++tick) {
-		if (tick % 15 == 0) fire(int(bricks.size()) + 1);
+	for (int tick = 0; tick < FIRING + SETTLING; ++tick) {
+		if (tick < FIRING && tick % 15 == 0) fire(made + 1);
+		if (tick == FIRING)
+			for (int k = 0; k < HEAP; ++k)
+				place(
+					core::Vector3(
+						float(k % 3 - 1) * 0.7f, 6.0f + float(k / 6) * 0.6f, float(k / 3 % 2) * 0.6f - 0.3f
+					),
+					core::Vector3()
+				);
 		scheduler.Tick(store, 1.0f / 60.0f);
 		const auto particles = deform::ParticlesOf(store, sheet);
 		if (!particles) continue;
 		const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
-		for (size_t k = 0; k < bricks.size(); ++k) {
-			const core::Vector3 at = store.Get<scene::Transform>(bricks[k])->Frame.Position;
-			if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) continue;
+		std::erase_if(bricks, [&](Brick &brick) {
+			const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
+			if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) {
+				// A brick leaving over the rim goes out above it; one further
+				// down went through the sheet on its way.
+				if (brick.Over && at.Y < 4.0f) ++through;
+				return brick.Over;
+			}
 			float nearest = 1e9f, height = 0.0f;
 			for (const core::Vector3 &q : p) {
 				const float d = (q.X - at.X) * (q.X - at.X) + (q.Z - at.Z) * (q.Z - at.Z);
 				if (d < nearest) nearest = d, height = q.Y;
 			}
-			if (at.Y < height - 0.3f) {
-				UNSCOPED_INFO("brick " << k + 1 << " under the sheet at tick " << tick);
-				++through;
-				bricks.erase(bricks.begin() + std::ptrdiff_t(k));
-				break;
-			}
-		}
+			brick.Over = true;
+			if (at.Y >= height - 0.3f) return false;
+			UNSCOPED_INFO("brick " << brick.Number << " under the sheet at tick " << tick);
+			++through;
+			return true;
+		});
 		for (int r = 0; r < 30; ++r)
 			for (int c = 0; c + 1 < 30; ++c) {
 				const auto length = [&](size_t a, size_t b) {
@@ -798,5 +821,21 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 	}
 	INFO("largest stretch " << worst);
 	CHECK(through == 0);
-	CHECK(worst < 0.5f);
+	CHECK(worst < 0.05f);
+	// The heap lies where it was set down, on the sheet (which sags to it) and
+	// all but still.
+	int resting = 0;
+	for (const Brick &brick : bricks) {
+		if (brick.Number <= made - HEAP) continue;
+		const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
+		const float speed = std::sqrt(physics::LinearVelocity(store, brick.Part).MagnitudeSquared());
+		INFO("brick " << brick.Number << " at height " << at.Y << " moving at " << speed);
+		CHECK(std::abs(at.X) < 4.0f);
+		CHECK(std::abs(at.Z) < 4.0f);
+		CHECK(at.Y > 3.0f);
+		CHECK(at.Y < 6.0f);
+		CHECK(speed < 3.0f);
+		++resting;
+	}
+	CHECK(resting == HEAP);
 }

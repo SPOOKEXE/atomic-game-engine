@@ -872,6 +872,18 @@ namespace engine::deform {
 					row && row->TearStretch > 1.0f)
 					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
 			settings.TearStretch = tear;
+			// A sheet that pushes parts back has to stop them, however its
+			// solver is getting on: nothing but the limit holds a fast brick.
+			// Cloth that tears must get past it, and Spring cloth is its springs.
+			if (settingsRow.PushParts && tear == 0.0f)
+				for (const LatticeSlot &slot : state.Lattices) {
+					const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
+					if (row == nullptr || slot.Mode == scene::ClothStretchMode::Spring) {
+						settings.StretchLimit = 0.0f;
+						break;
+					}
+					settings.StretchLimit = std::max(settings.StretchLimit, StretchLimit(row->Elasticity));
+				}
 
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;

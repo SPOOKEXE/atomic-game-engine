@@ -87,6 +87,12 @@ namespace engine::deform {
 	// the links failed to hold.
 	float TetherSlack(float elasticity);
 
+	// How far past its rest any one link goes in a lattice that pushes parts
+	// back (Settings::StretchLimit): less than the sheet would stretch under
+	// its own weight when elastic, so a brick is stopped by the whole sheet
+	// instead of drawing out the few links it lands on.
+	float StretchLimit(float elasticity);
+
 	// What a lattice's links hold: the rest length between neighbouring
 	// columns and rows, and a compliance per kind of link.
 	struct LatticeMaterial {

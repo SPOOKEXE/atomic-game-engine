@@ -51,6 +51,11 @@ namespace engine::deform {
 		return 0.005f + e * e * 0.5f;
 	}
 
+	float StretchLimit(float elasticity) {
+		const float e = std::clamp(elasticity, 0.0f, 1.0f);
+		return 0.01f + e * e * 0.2f;
+	}
+
 	LatticeMaterial FixedMaterial(
 		float cellWidth, float cellHeight, size_t particles, float mass, float elasticity, float rigidity
 	) {

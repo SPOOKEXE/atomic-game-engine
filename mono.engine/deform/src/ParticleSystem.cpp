@@ -279,6 +279,7 @@ namespace engine::deform {
 				SubstepDescent(h, settings, moving, from, to, planes);
 			else
 				Substep(h, settings, moving, from, to);
+			if (settings.StretchLimit > 0.0f) HoldLimits(settings, moving, from, to);
 			if (after) after(h, from, to);
 		}
 
@@ -454,6 +455,53 @@ namespace engine::deform {
 		}
 	}
 
+	void ParticleSystem::LimitStretch(float limit) {
+		// Over-relaxed passes in link order, which carry a pull from a dent to
+		// the held edges of a sheet in about as many passes as it has rows. A
+		// link within TOLERANCE of the limit is let be.
+		constexpr int PASSES = 80;
+		constexpr float RELAX = 1.85f, TOLERANCE = 1.002f;
+		Limited.clear();
+		for (const Link &link : Links)
+			if (!link.Torn && link.Kind == LinkKind::Stretch && Weights[link.A] + Weights[link.B] > 0.0f)
+				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit)});
+		for (int pass = 0; pass < PASSES; ++pass) {
+			bool over = false;
+			for (const LimitedLink &link : Limited) {
+				const Vector3 d = Positions[link.B] - Positions[link.A];
+				const float squared = d.MagnitudeSquared(), loose = link.Most * TOLERANCE;
+				if (squared <= loose * loose) continue;
+				const float wa = Weights[link.A], wb = Weights[link.B];
+				const Vector3 pull = d * (RELAX * (1.0f - link.Most / std::sqrt(squared)) / (wa + wb));
+				Positions[link.A] = Positions[link.A] + pull * wa;
+				Positions[link.B] = Positions[link.B] - pull * wb;
+				over = true;
+			}
+			if (!over) break;
+		}
+	}
+
+	void ParticleSystem::HoldLimits(
+		const Settings &settings, std::span<const Collider> colliders, float from, float to
+	) {
+		LimitStretch(settings.StretchLimit);
+		ClothHeld = true;
+		// What this pushes is rubbed with here, on top of what the solver did.
+		Pushes.assign(Positions.size() * colliders.size(), 0.0f);
+		FaceStartReady.assign(colliders.size(), 0);
+		for (int pass = 0; pass < 4; ++pass) {
+			const std::vector<Vector3> before = ColliderShoves;
+			if (settings.EdgeCollision) {
+				CollideFaces(settings, colliders, from, to);
+				CollideEdges(settings, colliders, from, to);
+			}
+			Collide(settings, colliders, from, to, false);
+			if (before == ColliderShoves) break;
+		}
+		Collide(settings, colliders, from, to, true);
+		ClothHeld = false;
+	}
+
 	void ParticleSystem::ResetMultipliers() {
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
@@ -597,6 +645,7 @@ namespace engine::deform {
 		for (size_t round = 0; round < 2 * colliders.size(); ++round) {
 			const size_t ci = round % colliders.size();
 			if ((colliders[ci].Mass > 0.0f) != (round >= colliders.size())) continue;
+			if (ClothHeld && colliders[ci].Mass <= 0.0f) continue;
 			const Collider &collider = colliders[ci];
 			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
 			const FrameMath start(
@@ -698,7 +747,7 @@ namespace engine::deform {
 				if (shoveWeight > 0.0f) {
 					const Vector3 world = end.VectorToWorldSpace(correction);
 					const Vector3 held = Held(uint32_t(i), world);
-					const float share = Weights[i] / (Weights[i] + shoveWeight);
+					const float share = ClothHeld ? 0.0f : Weights[i] / (Weights[i] + shoveWeight);
 					ColliderShoves[ci] = ColliderShoves[ci] - held - (world - held) * (1.0f - share);
 					correction = end.VectorToObjectSpace((world - held) * share);
 				}
@@ -718,7 +767,8 @@ namespace engine::deform {
 						carried = slide - Rub(slide, slide, pushes * shoveWeight, friction);
 						ColliderShoves[ci] = ColliderShoves[ci] + end.VectorToWorldSpace(carried);
 					}
-					correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
+					if (!ClothHeld)
+						correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
 				}
 				Positions[i] = end.PointToWorldSpace(b + correction) + shove;
 				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = end.VectorToWorldSpace(pushed / push);
@@ -741,7 +791,7 @@ namespace engine::deform {
 		box.Fit(Positions);
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
-			if (collider.Shape == ColliderShape::Plane) continue;
+			if (collider.Shape == ColliderShape::Plane || (ClothHeld && collider.Mass <= 0.0f)) continue;
 			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
 			const Vector3 centre = end.Position + ColliderShoves[ci];
 			if (collider.Shape == ColliderShape::Box) {
@@ -1024,7 +1074,7 @@ namespace engine::deform {
 		};
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
-			if (collider.Shape == ColliderShape::Plane) continue;
+			if (collider.Shape == ColliderShape::Plane || (ClothHeld && collider.Mass <= 0.0f)) continue;
 			const float shoveWeight = ShoveWeight(collider);
 			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
 			const FrameMath start(
