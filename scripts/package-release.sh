@@ -208,6 +208,9 @@ case $platform in
 			strip $strip_flags "$directory/$program"
 			for library in "$directory"/*.so* "$directory"/*.dylib; do
 				[ -f "$library" ] || continue
+				# MoltenVK arrives stripped and signed, and an arm64 Mac refuses
+				# a library whose signature an edit broke.
+				[ "${library##*/}" = libMoltenVK.dylib ] && continue
 				strip $strip_flags "$library"
 			done
 		done

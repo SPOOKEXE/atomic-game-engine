@@ -645,6 +645,9 @@ function(mono_add_tests name)
 		_mono_stage_renderer_shaders(${target} "${MONO_STAGE_ROOT}/tests")
 	endif()
 
+	_mono_transitive_deps("${_mono_test_deps}" _mono_test_all_deps)
+	_mono_stage_moltenvk(${target} "${_mono_test_all_deps}" "${MONO_STAGE_ROOT}/tests")
+
 	add_test(NAME ${name} COMMAND ${target})
 	set_property(GLOBAL APPEND PROPERTY MONO_ALL_TEST_TARGETS ${target})
 endfunction()
@@ -719,6 +722,8 @@ function(mono_add_benchmarks name)
 	if("Engine::render" IN_LIST ARG_DEPS)
 		_mono_stage_renderer_shaders(${target} "${MONO_STAGE_ROOT}/bench")
 	endif()
+	_mono_transitive_deps("${ARG_DEPS}" _mono_bench_all_deps)
+	_mono_stage_moltenvk(${target} "${_mono_bench_all_deps}" "${MONO_STAGE_ROOT}/bench")
 	set_property(GLOBAL APPEND PROPERTY MONO_ALL_BENCH_TARGETS ${target})
 endfunction()
 
@@ -944,18 +949,23 @@ function(mono_add_program name)
 		endif()
 	endif()
 
-	# A Vulkan presentation program on Apple needs the portability driver beside
-	# its executable. The renderer links the imported runtime only to declare
-	# that packaging edge; SDL opens it dynamically through its Vulkan loader.
-	if(APPLE AND TARGET MoltenVK::Runtime)
-		list(FIND all_deps MoltenVK::Runtime links_moltenvk)
-		if(links_moltenvk GREATER_EQUAL 0)
-			add_custom_command(TARGET ${target} POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different
-					"$<TARGET_FILE:MoltenVK::Runtime>" "${stage}"
-				VERBATIM)
-		endif()
+	_mono_stage_moltenvk(${target} "${all_deps}" "${stage}")
+endfunction()
+
+# A Vulkan presentation executable on Apple needs the portability driver beside
+# it. The renderer links the imported runtime only to declare that packaging
+# edge; SDL opens it dynamically, from the path `Renderer::Initialise` names.
+#
+# `deps` comes from _mono_transitive_deps, which resolves aliases, so the test
+# is for the real target name rather than `MoltenVK::Runtime`.
+function(_mono_stage_moltenvk target deps stage)
+	if(NOT APPLE OR NOT "MoltenVK-runtime" IN_LIST deps)
+		return()
 	endif()
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"$<TARGET_FILE:MoltenVK::Runtime>" "${stage}"
+		VERBATIM)
 endfunction()
 
 # Walks MONO_DEPS breadth-first. Vendor targets have no such property, so the
