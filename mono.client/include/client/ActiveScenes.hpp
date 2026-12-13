@@ -75,6 +75,25 @@ namespace client {
 			bool frozen = false
 		);
 
+		// Copies the active-camera packet of one world that was presented on its
+		// own, such as a joined replica. The caller has the store open, after its
+		// PreRender walk. The packet stays out of `Scenes` and `Views`, because
+		// its world is drawn by the displayed view and not as a batch entry.
+		//
+		// @param store The world's open store.
+		// @param world The world's process-local handle.
+		// @param name The world's stable name.
+		// @param pipeline The renderer key selected for the world.
+		// @param extent Pixel extent used by camera-dependent spatial layers.
+		// @return The packet, valid until the next call, or null with no camera.
+		const ActiveScene *CollectSeparate(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			const engine::core::Name &name,
+			const engine::core::Name &pipeline,
+			const engine::core::Vector2 &extent
+		);
+
 		// Builds one camera batch and invokes its sink exactly once. Offscreen
 		// targets remain owned by the collector until the next call. A headless
 		// product display needs its own target because it has no swapchain.
@@ -138,6 +157,7 @@ namespace client {
 	  private:
 		std::vector<ActiveSceneDemand> Demands;
 		std::vector<ActiveScene> Collected;
+		ActiveScene Separate;
 		std::vector<engine::render::View> Submitted;
 		std::vector<engine::render::SceneTarget> BatchTargets;
 		std::vector<engine::render::View> BatchViews;

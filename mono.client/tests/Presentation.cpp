@@ -274,6 +274,22 @@ TEST_CASE("active scenes submit a collected GPU particle field", "[client][activ
 		CHECK(views.front().GpuParticles->Field.Seed == 73);
 		return render::FrameResult{};
 	});
+
+	// A joined replica is presented alone and drawn by the displayed view.
+	client::ActiveSceneCollector joined;
+	worlds.Enter(fieldWorld, [&](Store &store) {
+		const client::ActiveScene *separate =
+			joined.CollectSeparate(store, fieldWorld, Name("Field"), Name("field-pipeline"), {960, 540});
+		REQUIRE(separate != nullptr);
+		CHECK(separate->View.CameraFrame.Position == Vector3{0, 80, 240});
+		render::View view;
+		client::BindDisplayedSceneFields(separate, view);
+		REQUIRE(view.GpuParticles.has_value());
+		CHECK(view.GpuParticles->Field.Seed == 73);
+		store.SetResource(scene::ActiveCamera{});
+		CHECK(joined.CollectSeparate(store, fieldWorld, Name("Field"), {}, {960, 540}) == nullptr);
+	});
+	CHECK(joined.Scenes().empty());
 }
 
 TEST_CASE(

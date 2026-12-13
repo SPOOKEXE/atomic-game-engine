@@ -55,6 +55,7 @@
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
+#include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
@@ -3641,7 +3642,8 @@ namespace client {
 				(void)ReconcileDataFactoryWorlds();
 				return answer;
 			});
-			ControlHookClient.Follow(ControlServer.IsConnected(), *Universe_);
+			if (ControlHookClient.Follow(ControlServer.IsConnected(), *Universe_))
+				engine::render::AskRenderHooks(Renderer, engine::core::HookConsumer::Control, {});
 		}
 		if (Settings.DataFactory) (void)ReconcileDataFactoryWorlds();
 		auto allSystemsPaused = [this] {
@@ -4146,6 +4148,24 @@ namespace client {
 					(void)engine::render::CollectLights(store, eye, Lights);
 				};
 
+			// Makes one collected packet the displayed game view.
+			const auto showScene = [&](const ActiveScene &scene) {
+				displayedActiveScene = &scene;
+				drawnObjectLabels = scene.Frame->ObjectLabels;
+				drawnSemanticLabels = scene.Frame->SemanticLabels;
+				drawnPartLabels = scene.Frame->PartLabels;
+				drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
+				drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
+				drawnPartLabelsValid = scene.Frame->PartLabelsValid;
+				Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
+				Windowed = scene.Frame->CrossWorld;
+				RibbonVertices = scene.View.RibbonVertices;
+				RibbonRuns = scene.View.RibbonRuns;
+				Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
+				particleFrameCollected = true;
+				PipelineSelected = installWorldPipeline(scene.World);
+			};
+
 			for (const auto &scene : ActiveScenes.Scenes()) {
 				if (scene.World == Rendered) {
 					// Kept for the replicated view below, which has no camera of its own.
@@ -4153,20 +4173,7 @@ namespace client {
 					ComposedCamera = scene.View.Camera;
 					displayedCameraTemporalId = scene.View.CameraTemporalId;
 					if (!ReportedJoin) {
-						displayedActiveScene = &scene;
-						drawnObjectLabels = scene.Frame->ObjectLabels;
-						drawnSemanticLabels = scene.Frame->SemanticLabels;
-						drawnPartLabels = scene.Frame->PartLabels;
-						drawnObjectLabelsValid = scene.Frame->ObjectLabelsValid;
-						drawnSemanticLabelsValid = scene.Frame->SemanticLabelsValid;
-						drawnPartLabelsValid = scene.Frame->PartLabelsValid;
-						Surfaces.assign(scene.View.Surfaces.begin(), scene.View.Surfaces.end());
-						Windowed = scene.Frame->CrossWorld;
-						RibbonVertices = scene.View.RibbonVertices;
-						RibbonRuns = scene.View.RibbonRuns;
-						Lights.assign(scene.View.Lights.begin(), scene.View.Lights.end());
-						particleFrameCollected = true;
-						PipelineSelected = installWorldPipeline(scene.World);
+						showScene(scene);
 					}
 				}
 				Views.Publish(
@@ -4285,6 +4292,32 @@ namespace client {
 							frame = placement->Frame;
 							lens = *found;
 						}
+					}
+
+					// The replica takes the packet the local world takes, so its
+					// particle fields, weather and lights reach the view too.
+					if (const ActiveScene *scene = ActiveScenes.CollectSeparate(
+							store,
+							Replicated,
+							Universe_->NameOf(Replicated),
+							installWorldPipeline(Replicated),
+							engine::core::Vector2{
+								static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)
+							}
+						)) {
+						displayedCameraTemporalId = scene->View.CameraTemporalId;
+						showScene(*scene);
+						Views.Publish(
+							Replicated,
+							scene->View.CameraFrame,
+							scene->View.Camera,
+							scene->Frame->Instances,
+							scene->Frame->Tick,
+							store.Time().Alpha,
+							scene->Frame->Joints,
+							scene->Frame->InstanceRevision
+						);
+						return;
 					}
 
 					collectPresentation(Replicated, store, frame.Position);
