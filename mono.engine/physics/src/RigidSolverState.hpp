@@ -6,6 +6,7 @@
 // @tier L8 · shared
 
 #include "Assemblies.hpp"
+#include "BodyTargets.hpp"
 #include "Islands.hpp"
 #include "JointRows.hpp"
 #include "RigidBlocks.hpp"
@@ -27,6 +28,9 @@ namespace engine::physics {
 		AssemblySet Assemblies;
 		// The parts given a velocity since then, by id; see `SpreadVelocity`.
 		std::vector<ecs::Entity> Launched;
+
+		// Kinematic bodies on their way somewhere, by id.
+		std::vector<BodyTarget> Targets;
 
 		// Per body of `PhysicsWorld::Bodies`.
 		//@{
@@ -129,6 +133,7 @@ namespace engine::physics {
 			visit(Assemblies.List);
 			visit(Assemblies.Members);
 			visit(Launched);
+			visit(Targets);
 			visit(Lead);
 			visit(Movable);
 			visit(Stopped);

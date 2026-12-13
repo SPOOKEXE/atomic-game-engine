@@ -1,4 +1,9 @@
+#include "Assemblies.hpp"
+#include "BodyTargets.hpp"
 #include "Inertia.hpp"
+#include "PipelineInternals.hpp"
+#include "RigidBlocks.hpp"
+#include "RigidSolverState.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -7,12 +12,14 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -64,6 +71,98 @@ namespace engine::physics {
 			return mass > 0.0f && std::isfinite(mass);
 		}
 
+		bool Finite(const core::CFrame &frame) {
+			const glm::quat turn = frame.Rotation();
+			return Finite(frame.Position) && std::isfinite(turn.x) && std::isfinite(turn.y) &&
+				   std::isfinite(turn.z) && std::isfinite(turn.w);
+		}
+
+		// The motion that one step of integration turns into exactly the way from
+		// `from` to `to`, the shorter way round.
+		scene::Motion MotionTo(const core::CFrame &from, const core::CFrame &to, float seconds) {
+			constexpr float HALF_TURN = 1e-3f;
+			glm::quat turn = to.Rotation() * glm::conjugate(from.Rotation());
+			if (turn.w < 0.0f) turn = -turn;
+			const float rate = 2.0f / (std::max(turn.w, HALF_TURN) * seconds);
+			return scene::Motion{
+				(to.Position - from.Position) / seconds, core::Vector3{turn.x, turn.y, turn.z} * rate
+			};
+		}
+
+		// How much a body's spin changes by an angular impulse about its centre of
+		// mass.
+		core::Vector3 SpinFrom(
+			const core::CFrame &frame,
+			const scene::Collider &collider,
+			float mass,
+			const scene::CollisionShapes *shapes,
+			const core::Vector3 &impulse
+		) {
+			if (const collision::CompoundHull *compound = CompoundOf(collider, shapes)) {
+				float inertia[6], inverse[6] = {};
+				CompoundInertia(*compound, mass, inertia);
+				InvertSymmetric(inertia, inverse);
+				return frame.VectorToWorldSpace(TimesTensor(inverse, frame.VectorToObjectSpace(impulse)));
+			}
+			const std::array<core::Vector3, 3> axes{
+				frame.RightVector(),
+				frame.UpVector(),
+				frame.VectorToWorldSpace(core::Vector3::ZAxis),
+			};
+			return AngularAcceleration(axes, InverseInertiaOf(collider, mass), impulse);
+		}
+
+		// Gives a dynamic body an impulse through its centre of mass and one about
+		// it.
+		bool Strike(
+			ecs::Store &store,
+			ecs::Entity body,
+			const core::Vector3 &impulse,
+			const core::Vector3 &angular,
+			const core::Vector3 *position
+		) {
+			const scene::RigidBody *rigidBody = store.Get<scene::RigidBody>(body);
+			const scene::Collider *collider = store.Get<scene::Collider>(body);
+			const scene::Transform *transform = store.Get<scene::Transform>(body);
+			if (rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Dynamic || collider == nullptr ||
+				transform == nullptr)
+				return false;
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const float mass =
+				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body), shapes);
+			if (!(mass > 0.0f) || !std::isfinite(mass)) return false;
+			// `Motion` is at the frame's origin, and a compound's weight is not.
+			const core::CFrame &frame = transform->Frame;
+			core::Vector3 centre = frame.Position;
+			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes))
+				centre = frame.PointToWorldSpace(compound->Mass.Centre);
+			core::Vector3 turning = angular;
+			if (position != nullptr) turning = turning + (*position - centre).Cross(impulse);
+			const core::Vector3 spin = SpinFrom(frame, *collider, mass, shapes, turning);
+			const core::Vector3 push = impulse / mass + spin.Cross(frame.Position - centre);
+			if (!Finite(spin) || !Finite(push)) return false;
+			PhysicsWorld *world = WorldOfBodyMutable(store, body);
+			if (world == nullptr) return false;
+			world->Wake(body);
+			const scene::Motion *previous = store.Get<scene::Motion>(body);
+			const scene::Motion motion = previous == nullptr ? scene::Motion{} : *previous;
+			store.Set<scene::Motion>(body, scene::Motion{motion.Linear + push, motion.Angular + spin});
+			return true;
+		}
+
+		// Calls `visit` with every part welded to `body`, itself included, as the
+		// last step found them.
+		template <class Visit> void EachWelded(PhysicsWorld &world, ecs::Entity body, Visit &&visit) {
+			const AssemblySet &set = PipelineInternals::Solver(world).Assemblies;
+			const RigidAssembly *assembly = set.Find(world.RigidAssemblyRoot(body));
+			if (assembly == nullptr) {
+				visit(body);
+				return;
+			}
+			for (uint32_t at = 0; at < assembly->MemberCount; at++)
+				visit(set.Members[assembly->FirstMember + at].Part);
+		}
+
 		bool Wake(ecs::Store &store, ecs::Entity body) {
 			PhysicsWorld *world = WorldOfBodyMutable(store, body);
 			if (world == nullptr) {
@@ -108,7 +207,9 @@ namespace engine::physics {
 		}
 		if (sleeping) {
 			world->Sleep(body);
-			if (store.Has<scene::Motion>(body)) store.Remove<scene::Motion>(body);
+			EachWelded(*world, body, [&store](ecs::Entity part) {
+				if (store.Has<scene::Motion>(part)) store.Remove<scene::Motion>(part);
+			});
 			return true;
 		}
 		world->Wake(body);
@@ -125,6 +226,7 @@ namespace engine::physics {
 		store.Set<scene::Motion>(
 			body, scene::Motion{velocity, previous == nullptr ? core::Vector3::Zero : previous->Angular}
 		);
+		SpreadVelocity(store, *WorldOfBodyMutable(store, body), body);
 		return true;
 	}
 
@@ -137,6 +239,7 @@ namespace engine::physics {
 		store.Set<scene::Motion>(
 			body, scene::Motion{previous == nullptr ? core::Vector3::Zero : previous->Linear, velocity}
 		);
+		SpreadVelocity(store, *WorldOfBodyMutable(store, body), body);
 		return true;
 	}
 
@@ -148,25 +251,102 @@ namespace engine::physics {
 			return ApplyCharacterImpulse(store, body, impulse);
 		}
 
+		return Strike(store, body, impulse, {}, nullptr);
+	}
+
+	bool ApplyImpulseAtPosition(
+		ecs::Store &store, ecs::Entity body, const core::Vector3 &impulse, const core::Vector3 &position
+	) {
+		if (!Finite(impulse) || !Finite(position) || !CanSetVelocity(store, body)) return false;
+		if (store.Has<scene::CharacterRoot>(body)) return ApplyCharacterImpulse(store, body, impulse);
+		return Strike(store, body, impulse, {}, &position);
+	}
+
+	bool ApplyAngularImpulse(ecs::Store &store, ecs::Entity body, const core::Vector3 &impulse) {
+		if (!Finite(impulse) || !CanSetVelocity(store, body) || store.Has<scene::CharacterRoot>(body))
+			return false;
+		return Strike(store, body, {}, impulse, nullptr);
+	}
+
+	bool SetKinematicTarget(ecs::Store &store, ecs::Entity body, const core::CFrame &target) {
 		const scene::RigidBody *rigidBody = store.Get<scene::RigidBody>(body);
-		const scene::Collider *collider = store.Get<scene::Collider>(body);
-		if (rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Dynamic || collider == nullptr) {
+		PhysicsWorld *world = WorldOfBodyMutable(store, body);
+		if (world == nullptr || rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Kinematic ||
+			!store.Has<scene::Simulated>(body) || !store.Has<scene::Transform>(body) || !Finite(target))
 			return false;
-		}
-
-		const float mass = scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body));
-		if (!(mass > 0.0f) || !std::isfinite(mass)) {
-			return false;
-		}
-		if (!Wake(store, body)) {
-			return false;
-		}
-
-		const scene::Motion *previous = store.Get<scene::Motion>(body);
-		const core::Vector3 linear = previous == nullptr ? core::Vector3::Zero : previous->Linear;
-		const core::Vector3 angular = previous == nullptr ? core::Vector3::Zero : previous->Angular;
-		store.Set<scene::Motion>(body, scene::Motion{linear + impulse / mass, angular});
+		std::vector<BodyTarget> &targets = PipelineInternals::Solver(*world).Targets;
+		const auto found = std::lower_bound(
+			targets.begin(), targets.end(), body, [](const BodyTarget &entry, ecs::Entity wanted) {
+				return entry.Body.Id < wanted.Id;
+			}
+		);
+		if (found != targets.end() && found->Body == body)
+			*found = {body, target, false};
+		else
+			targets.insert(found, {body, target, false});
 		return true;
+	}
+
+	void AimKinematics(ecs::Store &store, const PhysicsScope &scope) {
+		if (scope.World == nullptr) return;
+		std::vector<BodyTarget> &targets = PipelineInternals::Solver(*scope.World).Targets;
+		if (targets.empty()) return;
+		ChargePhysicsWork(scope, PhysicsWorkStage::Integration, targets.size());
+		const float delta = PhysicsStepSeconds(store);
+		std::erase_if(targets, [&](BodyTarget &target) {
+			const scene::RigidBody *rigidBody = store.Get<scene::RigidBody>(target.Body);
+			const scene::Transform *transform = store.Get<scene::Transform>(target.Body);
+			if (rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Kinematic ||
+				transform == nullptr || !store.Has<scene::Simulated>(target.Body))
+				return true;
+			// It got there last step and was given nowhere else to go.
+			if (target.Reached) {
+				store.Set(target.Body, scene::Motion{});
+				return true;
+			}
+			store.Set(target.Body, MotionTo(transform->Frame, target.Frame, delta));
+			target.Reached = true;
+			return false;
+		});
+	}
+
+	bool Teleport(ecs::Store &store, ecs::Entity body, const core::CFrame &frame) {
+		const scene::Transform *transform = store.Get<scene::Transform>(body);
+		PhysicsWorld *world = WorldOfBodyMutable(store, body);
+		if (world == nullptr || transform == nullptr || !Finite(frame)) return false;
+		const core::CFrame before = transform->Frame;
+		std::vector<ecs::Entity> parts;
+		EachWelded(*world, body, [&parts](ecs::Entity part) { parts.push_back(part); });
+		std::sort(parts.begin(), parts.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		const auto moved = [&parts](ecs::Entity part) {
+			return std::binary_search(parts.begin(), parts.end(), part, [](ecs::Entity a, ecs::Entity b) {
+				return a.Id < b.Id;
+			});
+		};
+		RigidSolverState &state = PipelineInternals::Solver(*world);
+		// What slept against it has lost what held it, even a wall's.
+		for (const DormantContact &contact : state.Sleep.Contacts)
+			if (moved(contact.A) || moved(contact.B)) state.Sleep.Disturb(contact.Group);
+		const auto touches = [&moved](const auto &entry) { return moved(entry.A) || moved(entry.B); };
+		std::erase_if(PipelineInternals::ImpulseCache(*world), touches);
+		std::erase_if(PipelineInternals::PersistentManifolds(*world), touches);
+		for (const ecs::Entity part : parts) {
+			const scene::Transform *old = store.Get<scene::Transform>(part);
+			if (old == nullptr) continue;
+			store.Set(
+				part, scene::Transform{part == body ? frame : frame * before.ToObjectSpace(old->Frame)}
+			);
+			const scene::RigidBody *rigidBody = store.Get<scene::RigidBody>(part);
+			world->Wake(part);
+			if (rigidBody != nullptr && rigidBody->Kind == scene::BodyKind::Dynamic &&
+				store.Has<scene::Simulated>(part) && !store.Has<scene::Motion>(part))
+				store.Set(part, scene::Motion{});
+		}
+		return true;
+	}
+
+	bool RebuildMass(ecs::Store &store, ecs::Entity body) {
+		return CanApplyLoad(store, body) && SetSleeping(store, body, false);
 	}
 
 	bool SetAppliedForce(ecs::Store &store, ecs::Entity body, const core::Vector3 &force) {
@@ -232,13 +412,14 @@ namespace engine::physics {
 		}
 
 		const PhysicsWorkBudget *budget = scope.Budget;
+		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 		Scoped(
 			store
 				.Query<scene::Motion, const scene::Transform, const scene::Collider, const scene::RigidBody>()
 				.With<scene::Simulated>(),
 			scope
 		)
-			.Each([&store, &scope, delta, budget](
+			.Each([&store, &scope, delta, budget, shapes](
 					  ecs::Entity entity,
 					  scene::Motion &motion,
 					  const scene::Transform &transform,
@@ -258,19 +439,15 @@ namespace engine::physics {
 				if (body.AngularDamping > 0.0f) {
 					motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
 				}
-				const float mass = scene::MassOf(collider, body, store.Get<scene::PhysicsProperties>(entity));
+				const float mass =
+					scene::MassOf(collider, body, store.Get<scene::PhysicsProperties>(entity), shapes);
 				if (!(mass > 0.0f) || !std::isfinite(mass)) {
 					return;
 				}
-				const std::array<core::Vector3, 3> axes{
-					transform.Frame.RightVector(),
-					transform.Frame.UpVector(),
-					transform.Frame.VectorToWorldSpace(core::Vector3::ZAxis),
-				};
 				motion.Linear = motion.Linear + body.AppliedForce * (delta / mass);
 				motion.Angular =
 					motion.Angular +
-					AngularAcceleration(axes, InverseInertiaOf(collider, mass), body.AppliedTorque) * delta;
+					SpinFrom(transform.Frame, collider, mass, shapes, body.AppliedTorque * delta);
 			});
 	}
 }

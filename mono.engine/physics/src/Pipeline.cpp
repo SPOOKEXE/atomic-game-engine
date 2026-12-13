@@ -1,4 +1,5 @@
 #include "Assemblies.hpp"
+#include "BodyTargets.hpp"
 #include "Islands.hpp"
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
@@ -176,6 +177,7 @@ namespace engine::physics {
 
 		// The integration half of one step, up to the index rebuild.
 		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
+			AimKinematics(store, scope);
 			ApplyPersistentLoads(store, scope);
 			BeginAssemblies(store, scope);
 			RefreshJointedPairs(store, scope);

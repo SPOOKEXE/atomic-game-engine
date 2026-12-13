@@ -1,3 +1,5 @@
+#include "fixtures/ConstraintWorld.hpp"
+
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -185,4 +187,111 @@ TEST_CASE("rigid body damping drags velocity independent of step count", "[physi
 	}
 	CHECK(engine::physics::LinearVelocity(store, part).X == Approx(10.0f * std::exp(-0.5f)).epsilon(1e-3));
 	CHECK(engine::physics::AngularVelocity(store, part).Y == Approx(4.0f * std::exp(-2.0f)).epsilon(1e-3));
+}
+
+TEST_CASE("an impulse at a point turns a body, and a welded one answers whole", "[physics][bodymotion]") {
+	using engine::core::CFrame;
+	for (const float rate : engine::physics::testing::RATES) {
+		INFO(rate << " Hz");
+		engine::physics::testing::ConstraintWorld world(rate);
+		// A cube of 12 kg and a metre a side: 2 kg m2 about each axis.
+		const Entity lone = world.Box({0.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 12.0f);
+		REQUIRE(
+			engine::physics::ApplyImpulseAtPosition(
+				world.Store, lone, Vector3{0.0f, 12.0f, 0.0f}, Vector3{0.5f, 0.0f, 0.0f}
+			)
+		);
+		REQUIRE(engine::physics::ApplyAngularImpulse(world.Store, lone, Vector3{4.0f, 0.0f, 0.0f}));
+		CHECK((world.Velocity(lone) - Vector3{0.0f, 1.0f, 0.0f}).Magnitude() < 1e-4f);
+		CHECK((world.Spin(lone) - Vector3{2.0f, 0.0f, 3.0f}).Magnitude() < 1e-4f);
+
+		// Two such cubes side by side weigh 24 kg, with 10 kg m2 across the pair.
+		const Entity left = world.Box({10.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 12.0f);
+		const Entity right = world.Box({11.0f, 0.0f, 0.0f}, {0.5f, 0.5f, 0.5f}, 12.0f);
+		const Entity weld = world.Store.CreateInstance(
+			engine::ecs::Classes::Find(engine::core::Name("WeldConstraint")), "Weld"
+		);
+		world.Store.SetParent(weld, world.Workspace);
+		engine::scene::WeldConstraint link = *world.Store.Get<engine::scene::WeldConstraint>(weld);
+		link.Part0 = left;
+		link.Part1 = right;
+		world.Store.Set(weld, link);
+		world.Step(0.0f);
+		REQUIRE(
+			engine::physics::ApplyImpulseAtPosition(
+				world.Store, right, Vector3{0.0f, 24.0f, 0.0f}, Vector3{11.0f, 0.0f, 0.0f}
+			)
+		);
+		world.Step(0.0f);
+		for (const Entity half : {left, right})
+			CHECK((world.Spin(half) - Vector3{0.0f, 0.0f, 1.2f}).Magnitude() < 1e-3f);
+		CHECK(std::abs(world.Velocity(left).Y + world.Velocity(right).Y - 2.0f) < 1e-3f);
+	}
+}
+
+TEST_CASE(
+	"a kinematic body ends the step on its target, carries a rider and stops", "[physics][bodymotion]"
+) {
+	using engine::core::CFrame;
+	for (const float rate : engine::physics::testing::RATES) {
+		INFO(rate << " Hz");
+		engine::physics::testing::ConstraintWorld world(rate);
+		const Entity lift = world.Box({0.0f, 0.0f, 0.0f}, {2.0f, 0.25f, 2.0f}, 100.0f);
+		engine::scene::RigidBody body = *world.Store.Get<engine::scene::RigidBody>(lift);
+		body.Kind = engine::scene::BodyKind::Kinematic;
+		world.Store.Set(lift, body);
+		const Entity rider = world.Box({0.0f, 0.75f, 0.0f}, {0.5f, 0.5f, 0.5f}, 1.0f);
+		world.Run(1.5f, 0.0f);
+
+		CFrame target;
+		for (int step = 0; step < static_cast<int>(rate); step++) {
+			const float share = float(step + 1) / rate;
+			target = CFrame(Vector3{0.0f, share, 0.0f}) * CFrame::FromAxisAngle(Vector3::YAxis, share);
+			REQUIRE(engine::physics::SetKinematicTarget(world.Store, lift, target));
+			world.Step(9.81f);
+			CHECK((world.Frame(lift).Position - target.Position).Magnitude() < 1e-4f);
+		}
+		CHECK((world.Frame(lift).RightVector() - target.RightVector()).Magnitude() < 1e-3f);
+		CHECK(std::abs(world.Frame(rider).Position.Y - 1.75f) < 0.02f);
+		world.Run(0.5f, 9.81f);
+		CHECK((world.Frame(lift).Position - target.Position).Magnitude() < 1e-4f);
+		CHECK(world.Velocity(lift) == Vector3::Zero);
+		CHECK(std::abs(world.Frame(rider).Position.Y - 1.75f) < 0.02f);
+
+		// A dynamic body has no target to follow.
+		CHECK_FALSE(engine::physics::SetKinematicTarget(world.Store, rider, target));
+	}
+}
+
+TEST_CASE("a teleport forgets contacts and wakes what is left behind", "[physics][bodymotion]") {
+	using engine::core::CFrame;
+	engine::physics::testing::ConstraintWorld world(60.0f);
+	const Entity floor = world.Box({0.0f, -0.5f, 0.0f}, {20.0f, 0.5f, 20.0f}, 0.0f);
+	const Entity lower = world.Box({0.0f, 0.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 1.0f);
+	const Entity upper = world.Box({0.0f, 1.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 1.0f);
+	world.Run(3.0f, 9.81f);
+	REQUIRE(engine::physics::Sleeping(world.Store, lower));
+	REQUIRE(engine::physics::Sleeping(world.Store, upper));
+
+	// A box stands in the way, and is not touched.
+	const Entity bystander = world.Box({5.0f, 0.5f, 0.0f}, {0.5f, 0.5f, 0.5f}, 1.0f);
+	REQUIRE(engine::physics::Teleport(world.Store, lower, CFrame(Vector3{10.0f, 0.5f, 0.0f})));
+	world.Step(9.81f);
+	CHECK((world.Frame(lower).Position - Vector3{10.0f, 0.5f, 0.0f}).Magnitude() < 0.01f);
+	CHECK(world.Velocity(lower).Magnitude() < 0.2f);
+	CHECK_FALSE(engine::physics::Sleeping(world.Store, upper));
+	world.Run(2.0f, 9.81f);
+	CHECK(std::abs(world.Frame(upper).Position.Y - 0.5f) < 0.01f);
+	CHECK(std::abs(world.Frame(bystander).Position.X - 5.0f) < 1e-3f);
+
+	// Sleepers standing on a part that is taken away fall too.
+	REQUIRE(engine::physics::Sleeping(world.Store, upper));
+	REQUIRE(engine::physics::Teleport(world.Store, floor, CFrame(Vector3{0.0f, -10.5f, 0.0f})));
+	world.Run(0.5f, 9.81f);
+	CHECK(world.Frame(upper).Position.Y < 0.0f);
+	CHECK_FALSE(
+		engine::physics::Teleport(
+			world.Store, upper, CFrame(Vector3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f})
+		)
+	);
 }
