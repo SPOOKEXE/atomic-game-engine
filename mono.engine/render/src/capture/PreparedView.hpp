@@ -9,6 +9,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -149,6 +150,8 @@ namespace engine::render {
 		LightingUniforms Lighting;
 		FrameUniforms Frame;
 		PbrUniforms Uniforms;
+		// The tornado each of `Uniforms.Volumes` follows; unused slots are not read.
+		std::array<VortexUniform, scene::MAX_SCENE_VOLUMES> VolumeVortices{};
 
 		// Lenses arrive ordered by priority. A run only combines consecutive
 		// entries with one shader, because combining the same shader across an

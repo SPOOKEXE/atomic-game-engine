@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Fills the precipitation map round a particle field: each node samples the precipitation channel of
+// its canonical column, from the analytic field or from the resident solver cells.
+#include "weather-common.glsl"
+#include "weather-precipitation-map.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer PhysicalCells { vec4 rows[]; } physicalCells;
+layout(set = 0, binding = 1, std430) readonly buffer PhysicalRain { float rows[]; } physicalRain;
+layout(set = 0, binding = 2, std430) readonly buffer PhysicalTerrain { uint flags[]; } physicalTerrain;
+layout(set = 0, binding = 3, std430) readonly buffer PhysicalHail { vec2 rows[]; } physicalHail;
+layout(set = 1, binding = 0, std430) writeonly buffer Map { vec4 rows[]; } outputMap;
+
+#define WEATHER_PHYSICAL_CELLS physicalCells.rows
+#define WEATHER_PHYSICAL_RAIN physicalRain.rows
+#define WEATHER_PHYSICAL_TERRAIN physicalTerrain.flags
+#define WEATHER_PHYSICAL_HAIL physicalHail.rows
+#include "weather-precipitation.glsl"
+
+layout(set = 2, binding = 0) uniform Pass {
+	WeatherField Field;
+	WeatherFallModel Model;
+	PrecipitationMap Map;
+	// Canonical column of the first node, then columns between nodes.
+	ivec4 Column;
+} pass;
+
+void main() {
+	uvec3 counts = uvec3(pass.Map.Shape.xyx);
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counts.x * counts.y * counts.z) return;
+	uvec3 node = uvec3(index % counts.x, index / (counts.x * counts.z), (index / counts.x) % counts.z);
+	ivec2 column = pass.Column.xy + ivec2(node.xz) * pass.Column.z;
+	WeatherFall fall =
+		WeatherFallAt(pass.Field, pass.Model, column, PrecipitationNodeMetres(pass.Map, node).y);
+	outputMap.rows[index * 2u] = vec4(fall.Rates, fall.Rates.z * fall.HailDiameterMetres);
+	outputMap.rows[index * 2u + 1u] = vec4(fall.WindMetresPerSecond, 0.0);
+}

@@ -2810,50 +2810,28 @@ declare extern type WeatherSample with
 	SnowMillimetresPerHour: number
 	HailMillimetresPerHour: number
 	MeltingFraction: number
+	HailDiameterMetres: number
+	EvaporatedFraction: number
 	SpawnSeed: number
 	FogExtinctionPerMetre: number
 	ChargeSeparation: number
 	HailGrowth: number
-end
-
--- The shared analytical tornado field. Configure and Preset require the
--- authoritative server role; the remaining queries are read-only everywhere.
-declare extern type StormFieldSample with
-	Velocity: Vector3
-	Influence: number
+	Debris: number
 	DamagePotential: number
-	Condensation: number
 end
 
-declare extern type StormVisibility with
-	Clarity: number
-	EffectiveDistance: number
-	Rain: number
-	Condensation: number
-end
-
-declare extern type StormDamage with
-	Wind: Vector3
-	DynamicPressure: number
-	Potential: number
-	Band: number
-end
-
-declare extern type StormSnapshot with
-	Position: Vector3
+-- One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+-- air the layer gives up to it there.
+declare extern type WeatherVortexSample with
 	ElapsedSeconds: number
-	LifecycleEnabled: boolean
-	Enabled: boolean
-	Parameters: { [string]: any }
-end
-
-declare extern type StormService with
-	function Configure(self, values: { [string]: any }): ()
-	function Preset(self, name: string): ()
-	function Sample(self, position: Vector3): StormFieldSample
-	function Snapshot(self): StormSnapshot
-	function Visibility(self, position: Vector3, viewDistance: number): StormVisibility
-	function Damage(self, position: Vector3): StormDamage
+	CentreMetres: Vector3
+	Energy: number
+	WindMetresPerSecond: Vector3
+	PressureDeficitHectopascals: number
+	Condensation: number
+	Debris: number
+	DamagePotential: number
+	Influence: number
 end
 
 -- --- the globals -----------------------------------------------------------
@@ -2864,7 +2842,6 @@ declare CrossWorldService: CrossWorldService
 declare MemoryStoreService: MemoryStoreService
 declare DataStoreService: DataStoreService
 declare RunService: RunService
-declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
@@ -3600,6 +3577,8 @@ declare task: {
 				out << "\t-- WeatherCompute only. Missing, disabled or unavailable models return nil.\n";
 				out << "\tfunction Sample(self, positionMetres: Vector3, groundHeightMetres: number?): "
 					   "WeatherSample?\n";
+				out << "\t-- WeatherVortex only. Nil while it is disabled or outside a WeatherCompute.\n";
+				out << "\tfunction SampleVortex(self, positionMetres: Vector3): WeatherVortexSample?\n";
 				out << "\tfunction SetSpawnSamples(self, samples: buffer): boolean\n";
 				out << "\tfunction SetLayer(self, index: number, colour: Color3, alpha: number, size: "
 					   "number, acceleration: Vector3): boolean\n";
@@ -5560,10 +5539,28 @@ declare interface WeatherSample {
 	SnowMillimetresPerHour: number;
 	HailMillimetresPerHour: number;
 	MeltingFraction: number;
+	HailDiameterMetres: number;
+	EvaporatedFraction: number;
 	SpawnSeed: number;
 	FogExtinctionPerMetre: number;
 	ChargeSeparation: number;
 	HailGrowth: number;
+	Debris: number;
+	DamagePotential: number;
+}
+
+// One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+// air the layer gives up to it there.
+declare interface WeatherVortexSample {
+	ElapsedSeconds: number;
+	CentreMetres: Vector3;
+	Energy: number;
+	WindMetresPerSecond: Vector3;
+	PressureDeficitHectopascals: number;
+	Condensation: number;
+	Debris: number;
+	DamagePotential: number;
+	Influence: number;
 }
 
 declare interface RunService {
@@ -6874,6 +6871,8 @@ declare const task: {
 				out << "\t// WeatherCompute only. Missing, disabled or unavailable models return null.\n";
 				out << "\tSample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample "
 					   "| null;\n";
+				out << "\t// WeatherVortex only. Null while it is disabled or outside a WeatherCompute.\n";
+				out << "\tSampleVortex(positionMetres: Vector3): WeatherVortexSample | null;\n";
 				out << "\tSetSpawnSamples(samples: ArrayBuffer): boolean;\n";
 				out << "\tSetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: "
 					   "Vector3): boolean;\n";

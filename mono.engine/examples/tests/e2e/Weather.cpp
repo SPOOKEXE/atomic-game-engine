@@ -125,7 +125,7 @@ TEST_CASE("weather controls select six recipes and reachable layer views", "[exa
 	const auto *hailSource = store.Get<engine::scene::PhysicalParticleSource>(hail);
 	REQUIRE(hailSource);
 	CHECK(hailSource->Source == provider);
-	CHECK(hailSource->Channel == engine::scene::ParticleChannel::All);
+	CHECK(hailSource->Channel == engine::scene::ParticleChannel::Hail);
 	const auto templates = store.FindFirstChild(store.FindFirstRoot("StarterPlayer"), "StarterPlayerScripts");
 	const auto camera = store.FindFirstChild(templates, "DemoCamera");
 	REQUIRE(camera != engine::ecs::NULL_ENTITY);
@@ -247,7 +247,7 @@ TEST_CASE("weather controls select six recipes and reachable layer views", "[exa
 			  13,
 			  .016f,
 			  .24f,
-			  .3f,
+			  .6f,
 			  5,
 			  .96f,
 			  .96f,
@@ -320,10 +320,13 @@ TEST_CASE("weather controls select six recipes and reachable layer views", "[exa
 		const auto sample = engine::weather::SampleConsumers(*compiled, *time, *weather, {0, 2, 0}, 0);
 		REQUIRE(sample);
 		const auto &precipitation = sample->Precipitation;
+		// Storm cells decide how much of the rate falls here, and some of the rain evaporates.
+		const float share =
+			float(engine::weather::PrecipitationCode(compiled->Definition, *time, 0, 0)) / 255;
 		CHECK(
-			precipitation.LiquidMillimetresPerHour + precipitation.SnowMillimetresPerHour +
-				precipitation.HailMillimetresPerHour ==
-			Catch::Approx(preset.Precipitation)
+			precipitation.LiquidMillimetresPerHour / (1 - precipitation.EvaporatedFraction) +
+				precipitation.SnowMillimetresPerHour + precipitation.HailMillimetresPerHour ==
+			Catch::Approx(preset.Precipitation * share)
 		);
 		if (std::string_view(preset.Button) == "Weather Preset WISPY ICE") {
 			CHECK(precipitation.SnowMillimetresPerHour > 0);
@@ -332,6 +335,14 @@ TEST_CASE("weather controls select six recipes and reachable layer views", "[exa
 		}
 		if (std::string_view(preset.Button) == "Weather Preset GROUND FOG")
 			CHECK(sample->FogExtinctionPerMetre > 0);
+		// Only the storm has layered air, with cells, outflow and a front in it.
+		const bool storm = preset.Shader == CloudShader::Storm;
+		CHECK(weather->SoundingLevels == (storm ? 4u : 0u));
+		CHECK((weather->CellStrength > 0) == storm);
+		CHECK((weather->ColdPoolCelsius > 0) == storm);
+		CHECK((weather->FrontDropCelsius > 0) == storm);
+		CHECK((weather->RainEvaporation > 0) == storm);
+		if (storm) CHECK(weather->Levels[3].TemperatureCelsius == -28);
 		// Hail lands only in the storm.
 		const auto *hailField = store.Get<engine::scene::PhysicalParticleField>(hail);
 		REQUIRE(hailField);

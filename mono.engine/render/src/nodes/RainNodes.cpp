@@ -302,8 +302,12 @@ namespace engine::render {
 		StepExposedSurface(world, rate, State->AnimationSeconds, State->FrameCounter);
 		world.Rate = rate;
 		world.Falling = view.RainDirection;
-		// Without rain the last map still says what is sheltered while things dry.
-		if (!(rate > 0.0f)) return true;
+		// Rain near the eye lands on the map too. Without any the last map still says what is
+		// sheltered while things dry.
+		const bool rainsNearby = std::ranges::any_of(view.WeatherParticles, [](const auto &packet) {
+			return packet.Precipitation.BoundMillimetresPerHour > 0;
+		});
+		if (!(rate > 0.0f) && !rainsNearby) return true;
 		const float extent = std::clamp(view.RainExposureExtentMetres, 4.0f, 4096.0f);
 		const core::Vector3 eye = Input.VisibilityCameraFrame.Position;
 		const bool due = !world.Valid || State->FrameCounter - world.DrawnFrame >= RAIN_MAP_INTERVAL_FRAMES ||

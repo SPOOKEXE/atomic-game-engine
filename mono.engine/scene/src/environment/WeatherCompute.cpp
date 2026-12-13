@@ -12,6 +12,7 @@
 #include <cmath>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace engine::scene {
 
@@ -25,6 +26,7 @@ namespace engine::scene {
 				weather.AtmosphereDensityStrength,
 				weather.AtmosphereHazeStrength,
 				weather.AtmosphereGlareSuppression,
+				weather.AmbientDimming,
 
 				weather.CellSizeMetres,
 				weather.BaseHeightMetres,
@@ -63,8 +65,28 @@ namespace engine::scene {
 				weather.HailIntensity,
 				weather.LightningRate,
 				weather.GroundVapourFluxKilogramsPerSquareMetreSecond,
-				weather.RainFallSpeedMetresPerSecond
+				weather.RainFallSpeedMetresPerSecond,
+				weather.CellStrength,
+				weather.CellSpacingMetres,
+				weather.CellLifetimeSeconds,
+				weather.CellUpdraftMetresPerSecond,
+				weather.ColdPoolCelsius,
+				weather.ColdPoolDepthMetres,
+				weather.FrontDropCelsius,
+				weather.FrontHeadingDegrees,
+				weather.FrontOffsetMetres,
+				weather.FrontSpeedMetresPerSecond,
+				weather.FrontWidthMetres,
+				weather.RainEvaporation
 			};
+			const bool levels =
+				std::all_of(weather.Levels.begin(), weather.Levels.end(), [](const auto &level) {
+					const auto &wind = level.WindMetresPerSecond;
+					return std::isfinite(level.AltitudeMetres) && std::isfinite(level.TemperatureCelsius) &&
+						   std::isfinite(level.VapourMixingRatio) && std::isfinite(wind.X) &&
+						   std::isfinite(wind.Y) && std::isfinite(wind.Z);
+				});
+			if (!levels) return false;
 			return std::all_of(scalars.begin(), scalars.end(), [](float scalar) {
 				return std::isfinite(scalar);
 			});
@@ -74,8 +96,18 @@ namespace engine::scene {
 			return core::Name("WeatherMode");
 		}
 
-		template <auto Member> ecs::PropertyDescriptor WeatherProperty(std::string_view name) {
-			using Value = std::remove_cvref_t<decltype(WeatherCompute{}.*Member)>;
+		// The control a member pointer names: one of the layer's own, or one of level `Level`.
+		template <auto Member, size_t Level, class Weather> auto &Control(Weather &weather) {
+			if constexpr (requires { weather.*Member; })
+				return weather.*Member;
+			else
+				return weather.Levels[Level].*Member;
+		}
+
+		template <auto Member, size_t Level = 0>
+		ecs::PropertyDescriptor WeatherProperty(std::string_view name) {
+			using Value =
+				std::remove_cvref_t<decltype(Control<Member, Level>(std::declval<WeatherCompute &>()))>;
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name(name);
 			if constexpr (std::is_same_v<Value, float>) {
@@ -97,7 +129,7 @@ namespace engine::scene {
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *output) {
 				const auto *weather = store.Get<WeatherCompute>(instance);
 				if (weather == nullptr) return false;
-				*static_cast<Value *>(output) = weather->*Member;
+				*static_cast<Value *>(output) = Control<Member, Level>(*weather);
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *input) {
@@ -113,7 +145,7 @@ namespace engine::scene {
 					if (!name.IsValid() || name.Text().size() > MAX_WEATHER_LAYER_NAME_BYTES) return false;
 				}
 				WeatherCompute candidate = *weather;
-				candidate.*Member = *static_cast<const Value *>(input);
+				Control<Member, Level>(candidate) = *static_cast<const Value *>(input);
 				if (!Finite(candidate)) return false;
 				candidate = ClampedWeatherCompute(candidate);
 				if (!ValidWeatherCompute(candidate)) return false;
@@ -197,6 +229,41 @@ namespace engine::scene {
 	const WeatherCompute *WeatherControlsOf(const ecs::Store &store, ecs::Entity provider) {
 		if (const auto *accepted = store.Get<WeatherAcceptedDefinition>(provider)) return &accepted->Controls;
 		return store.Get<WeatherCompute>(provider);
+	}
+
+	WeatherSounding SoundingOf(const WeatherCompute &weather) {
+		WeatherSounding sounding;
+		sounding.Count = std::min(weather.SoundingLevels, MAX_WEATHER_LEVELS);
+		sounding.Levels = weather.Levels;
+		const auto end = sounding.Levels.begin() + sounding.Count;
+		std::stable_sort(
+			sounding.Levels.begin(), end, [](const WeatherLevel &first, const WeatherLevel &second) {
+				return first.AltitudeMetres < second.AltitudeMetres;
+			}
+		);
+		for (uint32_t index = 1; index < sounding.Count; ++index)
+			sounding.Levels[index].AltitudeMetres = std::max(
+				sounding.Levels[index].AltitudeMetres, sounding.Levels[index - 1].AltitudeMetres + 1.0f
+			);
+		return sounding;
+	}
+
+	WeatherLevel SampleSounding(const WeatherSounding &sounding, float altitudeMetres) {
+		uint32_t upper = 0;
+		while (upper < sounding.Count && sounding.Levels[upper].AltitudeMetres <= altitudeMetres)
+			++upper;
+		WeatherLevel level = sounding.Levels[upper == 0 ? 0 : upper - 1];
+		if (upper > 0 && upper < sounding.Count) {
+			const WeatherLevel &next = sounding.Levels[upper];
+			const float fraction =
+				(altitudeMetres - level.AltitudeMetres) / (next.AltitudeMetres - level.AltitudeMetres);
+			level.TemperatureCelsius = std::lerp(level.TemperatureCelsius, next.TemperatureCelsius, fraction);
+			level.VapourMixingRatio = std::lerp(level.VapourMixingRatio, next.VapourMixingRatio, fraction);
+			level.WindMetresPerSecond =
+				level.WindMetresPerSecond + (next.WindMetresPerSecond - level.WindMetresPerSecond) * fraction;
+		}
+		level.AltitudeMetres = altitudeMetres;
+		return level;
 	}
 
 	const char *Describe(WeatherMode mode) {
@@ -314,6 +381,7 @@ namespace engine::scene {
 			Bounded(weather.AtmosphereHazeStrength, 0.0f, 1.0f, defaults.AtmosphereHazeStrength);
 		weather.AtmosphereGlareSuppression =
 			Bounded(weather.AtmosphereGlareSuppression, 0.0f, 1.0f, defaults.AtmosphereGlareSuppression);
+		weather.AmbientDimming = Bounded(weather.AmbientDimming, 0.0f, 1.0f, defaults.AmbientDimming);
 		weather.FogStrength = Bounded(weather.FogStrength, 0.0f, 1.0f, defaults.FogStrength);
 		weather.PrecipitationRate =
 			Bounded(weather.PrecipitationRate, 0.0f, 1000.0f, defaults.PrecipitationRate);
@@ -360,6 +428,45 @@ namespace engine::scene {
 		);
 		weather.RainFallSpeedMetresPerSecond =
 			Bounded(weather.RainFallSpeedMetresPerSecond, 0, 64, defaults.RainFallSpeedMetresPerSecond);
+		weather.CellStrength = Bounded(weather.CellStrength, 0.0f, 1.0f, defaults.CellStrength);
+		weather.CellSpacingMetres =
+			Bounded(weather.CellSpacingMetres, 16.0f, 1048576.0f, defaults.CellSpacingMetres);
+		weather.CellLifetimeSeconds =
+			Bounded(weather.CellLifetimeSeconds, 60.0f, 86400.0f, defaults.CellLifetimeSeconds);
+		weather.CellUpdraftMetresPerSecond =
+			Bounded(weather.CellUpdraftMetresPerSecond, 0.0f, 64.0f, defaults.CellUpdraftMetresPerSecond);
+		weather.ColdPoolCelsius = Bounded(weather.ColdPoolCelsius, 0.0f, 30.0f, defaults.ColdPoolCelsius);
+		weather.ColdPoolDepthMetres =
+			Bounded(weather.ColdPoolDepthMetres, 1.0f, 16384.0f, defaults.ColdPoolDepthMetres);
+		weather.FrontDropCelsius =
+			Bounded(weather.FrontDropCelsius, -30.0f, 30.0f, defaults.FrontDropCelsius);
+		weather.FrontHeadingDegrees =
+			Bounded(weather.FrontHeadingDegrees, -360.0f, 360.0f, defaults.FrontHeadingDegrees);
+		weather.FrontOffsetMetres =
+			Bounded(weather.FrontOffsetMetres, -1048576.0f, 1048576.0f, defaults.FrontOffsetMetres);
+		weather.FrontSpeedMetresPerSecond =
+			Bounded(weather.FrontSpeedMetresPerSecond, 0.0f, 64.0f, defaults.FrontSpeedMetresPerSecond);
+		weather.FrontWidthMetres =
+			Bounded(weather.FrontWidthMetres, 1.0f, 262144.0f, defaults.FrontWidthMetres);
+		weather.RainEvaporation = Bounded(weather.RainEvaporation, 0.0f, 1.0f, defaults.RainEvaporation);
+		weather.SoundingLevels = std::min(weather.SoundingLevels, MAX_WEATHER_LEVELS);
+		for (uint32_t index = 0; index < MAX_WEATHER_LEVELS; ++index) {
+			WeatherLevel &level = weather.Levels[index];
+			const WeatherLevel &fallback = defaults.Levels[index];
+			level.AltitudeMetres =
+				Bounded(level.AltitudeMetres, -16384.0f, 65536.0f, fallback.AltitudeMetres);
+			level.TemperatureCelsius =
+				Bounded(level.TemperatureCelsius, -100.0f, 60.0f, fallback.TemperatureCelsius);
+			level.VapourMixingRatio = std::min(
+				Bounded(level.VapourMixingRatio, 0.0f, 0.1f, fallback.VapourMixingRatio), weather.VapourScale
+			);
+			level.WindMetresPerSecond.X =
+				Bounded(level.WindMetresPerSecond.X, -64.0f, 64.0f, fallback.WindMetresPerSecond.X);
+			level.WindMetresPerSecond.Y =
+				Bounded(level.WindMetresPerSecond.Y, -16.0f, 16.0f, fallback.WindMetresPerSecond.Y);
+			level.WindMetresPerSecond.Z =
+				Bounded(level.WindMetresPerSecond.Z, -64.0f, 64.0f, fallback.WindMetresPerSecond.Z);
+		}
 		if (!weather.LayerName.IsValid() || weather.LayerName.Text().size() > MAX_WEATHER_LAYER_NAME_BYTES)
 			weather.LayerName = defaults.LayerName;
 		return weather;
@@ -411,6 +518,81 @@ namespace engine::scene {
 			owner,
 			WeatherProperty<&WeatherCompute::RainFallSpeedMetresPerSecond>("RainFallSpeedMetresPerSecond")
 		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::SoundingLevels>("SoundingLevels"));
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::AltitudeMetres, 0>("Level1AltitudeMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::TemperatureCelsius, 0>("Level1TemperatureCelsius")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::VapourMixingRatio, 0>("Level1VapourMixingRatio")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::WindMetresPerSecond, 0>("Level1WindMetresPerSecond")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::AltitudeMetres, 1>("Level2AltitudeMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::TemperatureCelsius, 1>("Level2TemperatureCelsius")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::VapourMixingRatio, 1>("Level2VapourMixingRatio")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::WindMetresPerSecond, 1>("Level2WindMetresPerSecond")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::AltitudeMetres, 2>("Level3AltitudeMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::TemperatureCelsius, 2>("Level3TemperatureCelsius")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::VapourMixingRatio, 2>("Level3VapourMixingRatio")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::WindMetresPerSecond, 2>("Level3WindMetresPerSecond")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::AltitudeMetres, 3>("Level4AltitudeMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::TemperatureCelsius, 3>("Level4TemperatureCelsius")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::VapourMixingRatio, 3>("Level4VapourMixingRatio")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherLevel::WindMetresPerSecond, 3>("Level4WindMetresPerSecond")
+		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::CellStrength>("CellStrength"));
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::CellSpacingMetres>("CellSpacingMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::CellLifetimeSeconds>("CellLifetimeSeconds")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::CellUpdraftMetresPerSecond>("CellUpdraftMetresPerSecond")
+		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::ColdPoolCelsius>("ColdPoolCelsius"));
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::ColdPoolDepthMetres>("ColdPoolDepthMetres")
+		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::FrontDropCelsius>("FrontDropCelsius"));
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::FrontHeadingDegrees>("FrontHeadingDegrees")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::FrontOffsetMetres>("FrontOffsetMetres")
+		);
+		ecs::Classes::Computed(
+			owner, WeatherProperty<&WeatherCompute::FrontSpeedMetresPerSecond>("FrontSpeedMetresPerSecond")
+		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::FrontWidthMetres>("FrontWidthMetres"));
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::RainEvaporation>("RainEvaporation"));
 		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::CellSizeMetres>("CellSizeMetres"));
 		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::BaseHeightMetres>("BaseHeightMetres"));
 		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::ThicknessMetres>("ThicknessMetres"));
@@ -474,6 +656,7 @@ namespace engine::scene {
 		ecs::Classes::Computed(
 			owner, WeatherProperty<&WeatherCompute::AtmosphereGlareSuppression>("AtmosphereGlareSuppression")
 		);
+		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::AmbientDimming>("AmbientDimming"));
 		ecs::Classes::Computed(owner, WeatherProperty<&WeatherCompute::FogStrength>("FogStrength"));
 		ecs::Classes::Computed(
 			owner, WeatherProperty<&WeatherCompute::PrecipitationRate>("PrecipitationRate")
@@ -566,13 +749,57 @@ namespace engine::scene {
 			 "How much the weather changes the Atmosphere's haze, 0 keeps the authored value."},
 			{"AtmosphereGlareSuppression",
 			 "How much storm charge dims the Atmosphere's glare, 0 keeps the authored value."},
+			{"AmbientDimming",
+			 "How much the cloud overhead dims ambient light, 0 to 1; 0 keeps the authored ambient."},
 			{"FogStrength", "How much the weather drives fog, 0 to 1."},
 			{"PrecipitationRate", "Rain or snow rate, in millimetres of water per hour, 0 to 1000."},
 			{"IceFraction", "Share of condensate that is frozen, 0 to 1."},
 			{"StormIntensity", "Storm forcing, 0 to 1."},
 			{"HailIntensity", "Hail growth, 0 to 1; full is up to one impact per second."},
 			{"LightningRate", "Most lightning discharges per second at full charge, 0 to 10."},
-			{"WindMetresPerSecond", "Prevailing wind, in metres per second."},
+			{"WindMetresPerSecond",
+			 "Prevailing wind, in metres per second; with a sounding, the storm motion."},
+			{"SoundingLevels",
+			 "How many of the four atmosphere levels are in use, 0 to 4; 0 keeps the linear lapse rate and "
+			 "uniform wind."},
+			{"Level1AltitudeMetres", "World height of the first sounding level, in metres."},
+			{"Level1TemperatureCelsius", "Air temperature at the first sounding level, in degrees Celsius."},
+			{"Level1VapourMixingRatio",
+			 "Water vapour at the first sounding level, in kilograms per kilogram of dry air."},
+			{"Level1WindMetresPerSecond", "Wind at the first sounding level, in metres per second."},
+			{"Level2AltitudeMetres", "World height of the second sounding level, in metres."},
+			{"Level2TemperatureCelsius", "Air temperature at the second sounding level, in degrees Celsius."},
+			{"Level2VapourMixingRatio",
+			 "Water vapour at the second sounding level, in kilograms per kilogram of dry air."},
+			{"Level2WindMetresPerSecond", "Wind at the second sounding level, in metres per second."},
+			{"Level3AltitudeMetres", "World height of the third sounding level, in metres."},
+			{"Level3TemperatureCelsius", "Air temperature at the third sounding level, in degrees Celsius."},
+			{"Level3VapourMixingRatio",
+			 "Water vapour at the third sounding level, in kilograms per kilogram of dry air."},
+			{"Level3WindMetresPerSecond", "Wind at the third sounding level, in metres per second."},
+			{"Level4AltitudeMetres", "World height of the fourth sounding level, in metres."},
+			{"Level4TemperatureCelsius", "Air temperature at the fourth sounding level, in degrees Celsius."},
+			{"Level4VapourMixingRatio",
+			 "Water vapour at the fourth sounding level, in kilograms per kilogram of dry air."},
+			{"Level4WindMetresPerSecond", "Wind at the fourth sounding level, in metres per second."},
+			{"CellStrength", "How strongly storm cells form, 0 to 1; 0 has none."},
+			{"CellSpacingMetres", "Distance between neighbouring storm cells, in metres."},
+			{"CellLifetimeSeconds", "How long one storm cell lives from first cloud to decay, in seconds."},
+			{"CellUpdraftMetresPerSecond", "Speed of a mature storm cell's updraft, in metres per second."},
+			{"ColdPoolCelsius",
+			 "How much colder the rain-cooled outflow under a procedural storm cell is, in degrees; 0 has "
+			 "none."},
+			{"ColdPoolDepthMetres", "Depth of the rain-cooled outflow above world height zero, in metres."},
+			{"FrontDropCelsius",
+			 "How much colder the air behind the moving front is, in degrees; negative for a warm front, 0 "
+			 "for none."},
+			{"FrontHeadingDegrees", "Direction the front moves, 0 toward +X and 90 toward +Z."},
+			{"FrontOffsetMetres",
+			 "Where the front stands along its heading from the world origin at weather phase zero."},
+			{"FrontSpeedMetresPerSecond", "How fast the front moves along its heading."},
+			{"FrontWidthMetres", "Width of the front's transition, in metres."},
+			{"RainEvaporation",
+			 "How freely falling rain evaporates into dry air and cools it, 0 to 1; 0 has none."},
 			{"FeatureCells", "Width of cloud features in cells, a power of two from 1 to 1024."},
 			{"TickRate", "Weather clock ticks per second, 1 to 120."},
 			{"Paused", "Stop the weather clock while keeping its state."},

@@ -68,8 +68,8 @@ void main() {
 			float exit;
 			if (!Interval(volume, pass.Eye.xyz, ray, maximum, enter, exit) || distanceAlongRay < enter ||
 				distanceAlongRay > exit) continue;
-			float density = DensityAt(volume, point);
-			float light = hasDirectLight ? LightTransmittance(volume, point) : 1.0;
+			float density = DensityAt(volume, volumeIndex, point);
+			float light = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
 			extinction += volume.ExtinctionNoise.x * density;
 			if (refresh && !localSampled && density > 0.0) {
 				local = LocalInScatter(point);

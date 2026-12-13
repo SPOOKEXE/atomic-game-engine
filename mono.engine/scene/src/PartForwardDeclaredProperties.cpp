@@ -231,9 +231,12 @@ namespace engine::scene::part_detail {
 		{"ShadowSteps", "Most samples per shadow ray through the volume."},
 		{"Seed", "Seed for the density noise."},
 		{"Shape", "Boundary shape: Box or Ellipsoid."},
-		{"Source", "A WeatherCompute whose sample at the centre scales the density; nil uses Density alone."},
+		{"Source",
+		 "A WeatherCompute whose sample at the centre scales the density, or a WeatherVortex whose shape the "
+		 "medium takes; nil uses Density alone."},
 		{"SourceScale", "Multiplier on the sampled channel value."},
-		{"SourceChannel", "Which weather sample scales the density: Fog, Humidity, Condensate or Rain."},
+		{"SourceChannel",
+		 "Which weather sample scales the density: Fog, Humidity, Condensate, Rain or Debris."},
 		{"Enabled", "Whether the volume is drawn."},
 	};
 
@@ -252,9 +255,12 @@ namespace engine::scene::part_detail {
 		{"MaxEventsPerStep", "Collisions reported per step, at most 256; the rest still respond."},
 		{"Response", "What a particle does on hitting an anchored part: Bounce, Stick or Die."},
 		{"Enabled", "Whether new particles spawn."},
-		{"Source", "A WeatherCompute whose clock steps the particles and whose precipitation scales Rate."},
-		{"SourceScale", "Multiplier on the source's precipitation rate."},
-		{"SourceChannel", "Which precipitation scales the rate: Rain, Snow, Hail or All."},
+		{"Source",
+		 "A WeatherCompute, or a WeatherVortex the field follows, whose clock steps the particles and whose "
+		 "weather scales Rate."},
+		{"SourceScale", "Multiplier on the source's channel."},
+		{"SourceChannel", "Which weather scales the rate: Rain, Snow, Hail, All three, or Debris."},
+		{"WindResponse", "How fast airborne particles take up the source's wind, per second; 0 ignores it."},
 		{"Effect", "Image grade applied to the particles, such as thermal."},
 		{"Shader", "Surface shader the particles are drawn with; empty uses the engine's."},
 	};
@@ -555,6 +561,9 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&Particles::Enabled>(physicalParticleClass, "Enabled");
 		ecs::Classes::Property<&PhysicalParticleSource::Source>(physicalParticleClass, "Source");
 		ecs::Classes::Property<&PhysicalParticleSource::Scale>(physicalParticleClass, "SourceScale");
+		ecs::Classes::ClampedProperty<&PhysicalParticleSource::WindResponse, 0.0f, 100.0f>(
+			physicalParticleClass, "WindResponse"
+		);
 		ecs::Classes::Computed(
 			physicalParticleClass,
 			EnumFieldProperty<PhysicalParticleSource, &PhysicalParticleSource::Channel, ParticleChannelEnum>(

@@ -5,6 +5,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
@@ -97,10 +98,14 @@ namespace {
 		number("SnowMillimetresPerHour", sample->Precipitation.SnowMillimetresPerHour);
 		number("HailMillimetresPerHour", sample->Precipitation.HailMillimetresPerHour);
 		number("MeltingFraction", sample->Precipitation.MeltingFraction);
+		number("HailDiameterMetres", sample->Precipitation.HailDiameterMetres);
+		number("EvaporatedFraction", sample->Precipitation.EvaporatedFraction);
 		number("SpawnSeed", sample->Precipitation.SpawnSeed);
 		number("FogExtinctionPerMetre", sample->FogExtinctionPerMetre);
 		number("ChargeSeparation", sample->ChargeSeparation);
 		number("HailGrowth", sample->HailGrowth);
+		number("Debris", sample->Debris);
+		number("DamagePotential", sample->DamagePotential);
 	}
 	std::string Prefix(script::Language language) {
 		return language == script::Language::Luau
@@ -117,9 +122,9 @@ namespace {
 		if (language == script::Language::Luau) {
 			source += "local count = 0\nfor k, v in pairs(s) do\n count += 1\n";
 			source += " local expected = workspace:GetAttribute('" + std::string(prefix) + "' .. k)\n";
-			source += " assert(v == expected, k)\nend\nassert(count == 19)\n";
+			source += " assert(v == expected, k)\nend\nassert(count == 23)\n";
 		} else {
-			source += "if (Object.keys(s).length !== 19) throw new Error('sample shape');\nfor (const k of "
+			source += "if (Object.keys(s).length !== 23) throw new Error('sample shape');\nfor (const k of "
 					  "Object.keys(s)) {\n";
 			source += " const expected = workspace.GetAttribute('" + std::string(prefix) + "' + k);\n";
 			source += " if (k === 'WindMetresPerSecond' ? !s[k].Equals(expected) : s[k] !== expected) throw "
@@ -327,5 +332,55 @@ TEST_CASE(
 				(language == script::Language::Luau
 					 ? "assert(w:Sample(p) == nil)"
 					 : "if (w.Sample(p) !== null) throw new Error('malformed checkpoint query');"));
+	}
+}
+
+TEST_CASE("scripts read the air of a tornado from its own source", "[script][weather][vortex]") {
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		Register();
+		ecs::Store store("script.weather.vortex");
+		const auto provider = Provider(store, Controls());
+		store.Set(provider, scene::WeatherClock{});
+		const auto tornado = store.CreateInstance(ecs::Classes::Find(core::Name("WeatherVortex")), "Tornado");
+		REQUIRE(tornado != ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(tornado, provider));
+		const auto field = scene::VortexFieldOf(store, tornado);
+		REQUIRE(field);
+		const auto sample = scene::SampleVortex(*field, {60, 5, 0});
+		REQUIRE(sample.WindMetresPerSecond.Magnitude() > 10);
+		ecs::AttributeValue wind;
+		wind.Type = ecs::PropertyType::Vector3;
+		wind.Vector3 = sample.WindMetresPerSecond;
+		Attribute(store, "Wind", wind);
+		ecs::AttributeValue deficit;
+		deficit.Type = ecs::PropertyType::Double;
+		deficit.Double = sample.PressureDeficitHectopascals;
+		Attribute(store, "Deficit", deficit);
+		const auto runtime = script::MakeRuntime(store, language);
+		const std::string source = language == script::Language::Luau ? R"(
+local w = game:GetService('Lighting'):FindFirstChild('Weather')
+local t = w:FindFirstChild('Tornado')
+local s = t:SampleVortex(Vector3.new(60, 5, 0))
+assert(s.WindMetresPerSecond == workspace:GetAttribute('Wind'))
+assert(s.PressureDeficitHectopascals == workspace:GetAttribute('Deficit'))
+assert(s.Energy > 0 and s.Influence > 0)
+assert(not pcall(function() t:SampleVortex() end))
+assert(not pcall(function() t:SampleVortex(Vector3.new(0/0, 0, 0)) end))
+assert(not pcall(function() w:SampleVortex(Vector3.zero) end))
+t.Enabled = false
+assert(t:SampleVortex(Vector3.zero) == nil)
+)"
+																	  : R"(
+const w = game.GetService('Lighting').FindFirstChild('Weather');
+const t = w.FindFirstChild('Tornado');
+const s = t.SampleVortex(Vector3.new(60, 5, 0));
+if (!s.WindMetresPerSecond.Equals(workspace.GetAttribute('Wind'))) throw new Error('wind');
+if (s.PressureDeficitHectopascals !== workspace.GetAttribute('Deficit')) throw new Error('pressure');
+let refused = false; try { w.SampleVortex(Vector3.zero); } catch (_) { refused = true; }
+if (!refused) throw new Error('layer accepted');
+t.Enabled = false;
+if (t.SampleVortex(Vector3.zero) !== null) throw new Error('disabled');
+)";
+		Run(*runtime, language, source);
 	}
 }

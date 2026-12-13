@@ -578,8 +578,11 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc GPU_PARTICLE_FIELD_PROPERTY_DOCS[] = {
 		{"Enabled", "Whether the field is simulated and drawn."},
-		{"Source", "The WeatherCompute whose rain, snow and hail this field draws; empty for none."},
-		{"SourceScale", "Multiplier on the source weather's precipitation rates; negative acts as 0."},
+		{"Source",
+		 "The WeatherCompute whose rain, snow and hail this field draws, or the WeatherVortex that carries "
+		 "its particles; empty for none."},
+		{"SourceScale",
+		 "Multiplier on the source's precipitation rates, or on a vortex's wind; negative acts as 0."},
 		{"Layers", "Bit mask of the three particle groups that are drawn, 0 to 7."},
 		{"RequestedCount", "Desired particle count, rounded to a supported preset up to fifty million."},
 		{"Seed", "Seed that picks the particle layout."},

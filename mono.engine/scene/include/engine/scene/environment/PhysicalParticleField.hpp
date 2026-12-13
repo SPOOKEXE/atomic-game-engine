@@ -41,12 +41,14 @@ namespace engine::scene {
 	};
 
 	// Which precipitation rate of a field source scales the spawn rate, in
-	// millimetres per hour.
+	// millimetres per hour, or the airborne debris that does, from 0 to 1.
 	enum class ParticleChannel : uint8_t {
 		Rain = 0,
 		Snow = 1,
 		Hail = 2,
+		// Rain, snow and hail together.
 		All = 3,
+		Debris = 4,
 	};
 
 	// Most live particles one field may hold.
@@ -101,6 +103,9 @@ namespace engine::scene {
 	// agree. Unset, the field steps on each world's own tick and spawns at
 	// `Rate`, so machines need not agree.
 	//
+	// A `WeatherVortex` source uses its layer's clock, precipitation and wind,
+	// and makes the field's position an offset from the vortex's moving foot.
+	//
 	// @since v0.26
 	struct PhysicalParticleSource {
 		ecs::Entity Source;
@@ -109,6 +114,10 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+
+		// Rate at which particles in the air take up the source's wind, per second. Zero ignores it.
+		float WindResponse = 0.0f;
+		uint8_t ReservedTail[4] = {};
 	};
 
 	// One live particle, in Q16 fixed point so every machine steps it the same.

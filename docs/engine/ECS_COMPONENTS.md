@@ -265,7 +265,7 @@ state until v0.19.
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
 | `scene.GpuParticleField` | 152 | 8 | yes | . | . | . | . | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU. |
-| `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. |
+| `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead. |
 | `scene.Gravity` | 12 | 4 | yes | yes | . | . | yes | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default. |
 | `scene.HeadsetState` | 232 | 4 | yes | yes | . | . | yes | Resource: a headset's tracked head, hands and floor in tracking space with the previous frame's poses, tracked flags and recenter requests, read by `VRService`. |
 | `scene.Humanoid` | 88 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and external velocity the character step commits. |
@@ -305,7 +305,7 @@ state until v0.19.
 | `scene.OutsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.ParticleCollisionLog` | 88 | 8 | . | . | . | . | yes | Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never saved or replicated. |
 | `scene.PhysicalParticleField` | 84 | 4 | yes | yes | . | . | . | An emitter of particles that collide with anchored parts and fire `OnParticleCollision`: spawn box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and seed. Live particles are stepped on each machine and never cross the wire. |
-| `scene.PhysicalParticleSource` | 16 | 8 | yes | . | . | . | . | On a `PhysicalParticleField`: the `WeatherCompute` whose clock steps the particles and whose precipitation (rain, snow, hail or all) scales the spawn rate, with a scale. |
+| `scene.PhysicalParticleSource` | 24 | 8 | yes | . | . | . | . | On a `PhysicalParticleField`: the `WeatherCompute` or `WeatherVortex` whose clock steps the particles and whose precipitation (rain, snow, hail or all) or debris scales the spawn rate, with a scale and how fast the particles take up its wind. |
 | `scene.PhysicalParticleWorld` | 24 | 8 | . | . | . | . | yes | The live particles of every physical field in Q16 fixed point, stepped by `particles.physical` and drawn as small spheres. A record outlives its destroyed field until its last particle is gone. Never saved or replicated. |
 | `scene.PhysicsProperties` | 16 | 4 | yes | yes | . | . | . | Per-part density, friction and elasticity overrides, used by the narrow phase and by the mass computation only when the `Custom` flag is set. |
 | `scene.PhysicsRoot` | 0 | 1 | . | . | . | . | yes | Tag on the root of an isolated physics scene: `Workspace`, and a `ViewportFrame` while its `PhysicsEnabled` is true. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
@@ -394,13 +394,14 @@ state until v0.19.
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
-| `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate or rain) and a scale. |
-| `scene.WeatherAcceptedDefinition` | 264 | 8 | yes | . | . | . | yes | Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the authored provider. |
+| `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
+| `scene.WeatherAcceptedDefinition` | 416 | 8 | yes | . | . | . | yes | Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the authored provider. |
 | `scene.WeatherClock` | 136 | 8 | yes | . | yes | . | yes | Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, independent of local world elapsed time. |
 | `scene.WeatherClockEstimate` | 200 | 8 | yes | . | yes | . | yes | Local-only receipt and RTT estimate for weather display time; saved state resets it and canonical weather clocks remain authoritative. |
 | `scene.WeatherClockInbox` | 5128 | 8 | yes | . | yes | . | yes | Bounded local final-anchor inbox retained until replicated weather providers arrive. |
 | `scene.WeatherClockPublication` | 32 | 8 | yes | . | yes | . | yes | Local reliable weather-clock publication generation and heartbeat schedule; pending state covers periodic updates and pause/resume anchors. |
-| `scene.WeatherCompute` | 232 | 4 | yes | . | yes | . | . | Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, thermodynamics, wind, progression, sparse quality and optional consumer responses. |
+| `scene.WeatherCompute` | 384 | 4 | yes | . | yes | . | . | Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, thermodynamics, wind, progression, sparse quality and optional consumer responses. |
+| `scene.WeatherVortex` | 108 | 4 | yes | yes | . | . | . | An analytic tornado, as a child of a `WeatherCompute`: core and influence radius, height, peak speeds, pressure drop, moisture, debris, and where its foot stands and moves on the layer's clock. Its wind, pressure and cloud are computed from these wherever they are read. |
 | `scene.WeatherWorldPause` | 1 | 1 | yes | . | . | . | yes | Local world suspension control shared by weather-clock updates. |
 | `scene.WeldConstraint` | 24 | 8 | yes | yes | . | . | . | A direct rigid link between two parts whose initial relative frame is captured by the physics world. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
@@ -459,9 +460,9 @@ state until v0.19.
 | `weather.Listener` | 64 | 8 | yes | . | . | . | yes | Local-only thunder listener cursor and bounded due events derived from accepted lightning observations. |
 | `weather.RuntimeCache` | 88 | 8 | yes | . | . | . | yes | Disposable prepared weather arithmetic and changed-input epochs; definitions and timelines remain on their ECS rows. |
 | `weather.RuntimeState` | 40 | 8 | yes | . | yes | . | yes | Persistent authoritative storm charge, hail growth and event sequence driven by canonical weather ticks. |
-| `weather.StatefulCheckpoint` | 416 | 8 | yes | . | . | . | yes | Complete versioned canonical stateful-weather checkpoint published at a bounded cadence for save, late join and replay. |
+| `weather.StatefulCheckpoint` | 560 | 8 | yes | . | . | . | yes | Complete versioned canonical stateful-weather checkpoint published at a bounded cadence for save, late join and replay. |
 | `weather.StatefulInitializationFailure` | 24 | 8 | yes | . | yes | . | yes | Saved authoritative initialization-refusal revision that allows corrective weather edits without publishing an invalid atmosphere or checkpoint; excluded from replication. |
-| `weather.StatefulState` | 544 | 8 | yes | . | . | . | yes | Authoritative full-precision canonical weather solver state with source budgets and forcing history; replicas reconstruct device-local state. |
+| `weather.StatefulState` | 800 | 8 | yes | . | . | . | yes | Authoritative full-precision canonical weather solver state with source budgets and forcing history; replicas reconstruct device-local state. |
 
 ## `world`
 
@@ -478,4 +479,4 @@ state until v0.19.
 
 ---
 
-385 components registered by the engine, 0 without a description.
+386 components registered by the engine, 0 without a description.

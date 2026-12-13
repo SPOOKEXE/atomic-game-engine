@@ -14,9 +14,11 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace engine::ecs {
@@ -35,12 +37,14 @@ namespace engine::scene {
 
 	// Which sample of a field source scales a volume's density, and its unit:
 	// fog extinction per kilometre, vapour in grams per kilogram, condensate in
-	// grams per cubic metre, or precipitation in millimetres per hour.
+	// grams per cubic metre, precipitation in millimetres per hour, or airborne
+	// debris from 0 to 1.
 	enum class VolumeChannel : uint8_t {
 		Fog = 0,
 		Humidity = 1,
 		Condensate = 2,
 		Rain = 3,
+		Debris = 4,
 	};
 
 	// On a `Volume`: a field source (a `WeatherCompute`) whose sample at the
@@ -48,6 +52,11 @@ namespace engine::scene {
 	// channel's value. Unset, the authored density applies alone. The sample
 	// is canonical, so server and client compute the same factor and nothing
 	// replicates per tick.
+	//
+	// A `WeatherVortex` source shapes the medium instead: density follows that
+	// vortex's cloud, or its debris with the `Debris` channel, at every point
+	// inside the bounds, and the volume's position is an offset from the
+	// vortex's moving foot.
 	//
 	// @since v0.26
 	struct VolumeSource {
@@ -126,6 +135,11 @@ namespace engine::scene {
 		uint32_t Seed = 1;
 		// Resolved boundary geometry.
 		VolumeShape Shape = VolumeShape::Box;
+		// The vortex whose cloud, or debris when `VortexDebris`, multiplies the density at every point.
+		//@{
+		std::optional<VortexField> Vortex;
+		bool VortexDebris = false;
+		//@}
 		// Whether this snapshot slot contains an enabled volume.
 		bool Enabled = false;
 	};

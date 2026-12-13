@@ -94,6 +94,34 @@ extern "C" int LLVMFuzzerInitialize(int *count, char ***arguments) {
 	Require(engine::weather::StepSimulation(*escape) == engine::weather::SimulationStatus::Success);
 	Require(escape->Budget.BoundaryWaterKilograms < 0);
 	WriteSeed(directory, "weather.escaped-top.checkpoint", *escape);
+
+	// Every storm control at once, with stones already falling.
+	definition = {};
+	definition.LayerName = "storm";
+	definition.Grid.Cells = {4, 4, 4};
+	definition.Grid.CellSizeMetres = 1000;
+	definition.Storm.Enabled = definition.Storm.WindFromLevels = true;
+	definition.Storm.SurfacePressurePascals = 100000;
+	definition.Storm.LevelCount = 2;
+	definition.Storm.Levels[0] = {0, 26, 0.015f, {-4, 2}};
+	definition.Storm.Levels[1] = {4000, -5, 0.002f, {9, 1}};
+	definition.Storm.CellStrength = 1;
+	definition.Storm.CellSpacingMetres = 4000;
+	definition.Storm.CellLifetimeSeconds = 600;
+	definition.Storm.CellUpdraftMetresPerSecond = 16;
+	definition.Storm.FrontDropCelsius = 6;
+	definition.Storm.FrontSpeedMetresPerSecond = 8;
+	definition.Storm.FrontWidthMetres = 1500;
+	definition.Storm.RainEvaporation = definition.Storm.HailIntensity = 1;
+	auto storm = engine::weather::CreateSimulation(definition, engine::weather::SolverCell{});
+	Require(storm.has_value());
+	std::fill(storm->HailKilogramsPerCubicMetre.begin(), storm->HailKilogramsPerCubicMetre.end(), 0.0002f);
+	std::fill(storm->HailStonesPerCubicMetre.begin(), storm->HailStonesPerCubicMetre.end(), 0.1f);
+	storm->Budget.InitialWaterKilograms = engine::weather::SimulationWaterKilograms(*storm);
+	storm->Budget.InitialEnthalpyJoules = engine::weather::SimulationEnthalpyJoules(*storm);
+	Require(engine::weather::StepSimulation(*storm) == engine::weather::SimulationStatus::Success);
+	Require(storm->Budget.HailWaterKilograms > 0);
+	WriteSeed(directory, "weather.storm.checkpoint", *storm);
 	std::exit(0);
 }
 

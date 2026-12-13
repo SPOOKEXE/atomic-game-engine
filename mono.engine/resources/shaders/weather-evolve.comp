@@ -8,11 +8,17 @@ layout(set = 0, binding = 1, std430) readonly buffer ProjectedCells { vec4 rows[
 layout(set = 0, binding = 2, std430) readonly buffer PreviousScratch { vec4 rows[]; } previousScratch;
 layout(set = 0, binding = 3, std430) readonly buffer Terrain { uint flags[]; } terrain;
 layout(set = 0, binding = 4, std430) readonly buffer PreviousRain { float rows[]; } previousRain;
+// Ice mass and stone count per cubic metre, read and written only while hail is simulated.
+layout(set = 0, binding = 5, std430) readonly buffer PreviousHail { vec2 rows[]; } previousHail;
+// One frame per tick, as `AppendStormFrame` writes it: four header rows, two rows per lattice level and the
+// level above the top, then one row per trigger.
+layout(set = 0, binding = 6, std430) readonly buffer StormFrames { vec4 rows[]; } stormFrames;
 layout(set = 1, binding = 0, std430) buffer NextCells { vec4 rows[]; } nextCells;
 layout(set = 1, binding = 1, std430) buffer NextScratch { vec4 rows[]; } nextScratch;
 layout(set = 1, binding = 2, std430) buffer PackedCells { uvec2 rows[]; } packedCells;
 layout(set = 1, binding = 3, std430) buffer Diagnostics { vec4 rows[]; } diagnostics;
 layout(set = 1, binding = 4, std430) buffer NextRain { float rows[]; } nextRain;
+layout(set = 1, binding = 5, std430) buffer NextHail { vec2 rows[]; } nextHail;
 layout(set = 2, binding = 0, std140) uniform Solver {
 	uvec4 grid;
 	uvec4 boundaries;
@@ -29,8 +35,31 @@ layout(set = 2, binding = 0, std140) uniform Solver {
 	vec4 encodingScalar;
 	vec4 encodingBackground;
 	vec4 encodingWind;
+	// Lattice origin, then this tick's first row in `stormFrames`, negative without storm dynamics.
 	ivec4 origin;
 } solver;
+
+// Storm constants and formulas mirror `weather/src/StormSimulation.cpp`.
+const float GRAVITY = 9.80665;
+const float KELVIN = 273.15;
+const float REFERENCE_HUMIDITY = 0.95;
+const float FUSION_HEAT = 334000.0;
+const float TRIGGER_RELAXATION_PER_SECOND = 1.0 / 60.0;
+const float RAIN_REFERENCE = 0.001;
+const float RAIN_COLLECTION_PER_SECOND = 0.0052;
+const float RAIN_COLLECTION_EXPONENT = 0.875;
+const float RAIN_EVAPORATION_PER_SECOND = 0.0015;
+const float RAIN_EVAPORATION_EXPONENT = 0.65;
+const float HAIL_SPHERE = 917.0 * 3.14159265 / 6.0;
+const float HAIL_EMBRYO_METRES = 0.005;
+const float HAIL_MAXIMUM_METRES = 0.1;
+const float HAIL_MINIMUM_METRES = 0.001;
+const float HAIL_MINIMUM_CONCENTRATION = 1.0e-9;
+const float HAIL_EMBRYOS_PER_SECOND = 0.00003;
+const float HAIL_RETENTION_UPDRAFT = 8.0;
+const float HOMOGENEOUS_FREEZING_CELSIUS = -40.0;
+const float HAIL_FALL_SPEED_PER_ROOT_METRE = 114.5;
+const float HAIL_MELT_PER_DEGREE_METRE = 3.74e-9;
 
 uvec3 Coordinate(uint index) {
 	return uvec3(index % solver.grid.x, (index / solver.grid.x) % solver.grid.y,
@@ -53,12 +82,46 @@ bool OpenFace(uint axis, int direction) {
 bool HasOpenBoundary() {
 	return any(equal(solver.boundaries.xyz, uvec3(2u))) || solver.boundaries.y == 3u;
 }
+bool StormActive() { return solver.origin.w >= 0; }
+vec4 StormWord(uint word) { return stormFrames.rows[uint(solver.origin.w) + word]; }
+// Reference temperature, vapour, pressure and front share of a lattice row.
+vec4 StormRow(uint row) { return StormWord(4u + 2u * row); }
+// Reference wind of a lattice row, then the temperature its packed code counts from.
+vec4 StormRowWind(uint row) { return StormWord(5u + 2u * row); }
+bool HailActive() { return StormActive() && StormWord(0u).z > 0.0; }
+float SaturationRatio(float temperature, float pressure) {
+	float kelvin = temperature + KELVIN;
+	float vapour = min(0.5 * pressure, 611.21 * exp(17.502 * (kelvin - 273.16) / (kelvin - 32.19)));
+	return 0.622 * vapour / (pressure - vapour);
+}
+// Reference air one cell outside `index`: temperature, vapour and horizontal wind, with the front.
+vec4 StormAirOutside(uint index, uint axis, int direction) {
+	ivec3 cell = ivec3(Coordinate(index));
+	cell[axis] += direction;
+	uint level = uint(clamp(cell.y, 0, int(StormWord(0u).x) - 1));
+	vec4 row = StormRow(level);
+	vec4 air = vec4(row.xy, StormRowWind(level).xy);
+	vec4 front = StormWord(2u), cold = StormWord(3u);
+	if (cold.x == 0.0 || row.w == 0.0) return air;
+	vec2 position = (vec2(solver.origin.xz + cell.xz) + 0.5) * solver.integration.y;
+	float behind = clamp(0.5 - (dot(position, front.xy) - front.z) / front.w, 0.0, 1.0);
+	float share = behind * behind * (3.0 - 2.0 * behind) * row.w;
+	if (share == 0.0) return air;
+	air.x -= cold.x * share;
+	air.y = min(air.y, REFERENCE_HUMIDITY * SaturationRatio(air.x, row.z));
+	air.zw += share * (cold.y - dot(air.zw, front.xy)) * front.xy;
+	return air;
+}
+float OutsideVelocity(uint index, uint axis, int direction) {
+	if (!StormActive() || axis == 1u) return solver.openVelocity[axis];
+	return StormAirOutside(index, axis, direction)[axis == 0u ? 2 : 3];
+}
 float LowVelocity(uint index, uint axis, bool projected) {
 	int low = Neighbor(index, axis, -1);
 	if (low >= 0) return projected ? projectedCells.rows[2u * uint(low) + 1u][axis]
 	                                : previousCells.rows[2u * uint(low) + 1u][axis];
 	if (low != -1 || !OpenFace(axis, -1)) return 0.0;
-	return solver.openVelocity[axis] - (projected ? solver.integration.x /
+	return OutsideVelocity(index, axis, -1) - (projected ? solver.integration.x /
 	    (solver.integration.z * solver.integration.y) * projectedCells.rows[2u * index + 1u].w : 0.0);
 }
 float Divergence(uint index, bool projected) {
@@ -84,11 +147,272 @@ bool ValidCell(vec4 scalars, vec4 velocity) {
 	       scalars.z >= -100.0 && scalars.z <= 100.0 && scalars.w >= 1000.0 && scalars.w <= 200000.0 &&
 	       all(lessThanEqual(abs(velocity.xyz), vec3(solver.thermal.w))) && abs(velocity.w) <= 1.0e9;
 }
+float HailMeanDiameter(vec2 hail) {
+	return hail.x <= 0.0 || hail.y <= 0.0 ? 0.0
+	    : min(HAIL_MAXIMUM_METRES, pow(hail.x / (hail.y * HAIL_SPHERE), 1.0 / 3.0));
+}
+float HailFallSpeed(float diameter) { return HAIL_FALL_SPEED_PER_ROOT_METRE * sqrt(diameter); }
+float StormBuoyancy(uint index) {
+	vec4 cell = previousCells.rows[2u * index];
+	vec4 row = StormRow(Coordinate(index).y);
+	float falling = previousRain.rows[index] + (HailActive() ? previousHail.rows[index].x : 0.0);
+	return GRAVITY * clamp((cell.z - row.x) / (row.x + KELVIN) + 0.61 * (cell.x - row.y) -
+	    (cell.y + falling) / solver.integration.z, -1.0, 1.0);
+}
+// Low-face velocity of published cells, whose open faces carry the last projection's correction.
+float PublishedLowVelocity(uint index, uint axis) {
+	float velocity = LowVelocity(index, axis, false);
+	return Neighbor(index, axis, -1) == -1 && OpenFace(axis, -1)
+	    ? velocity - solver.integration.x / (solver.integration.z * solver.integration.y) *
+	        previousCells.rows[2u * index + 1u].w
+	    : velocity;
+}
+// Wind component `axis` beside a face across another axis: the neighbour's, outside air or its own.
+float BesideVelocity(uint index, uint axis, uint across, int direction, float own) {
+	int neighbor = Neighbor(index, across, direction);
+	if (neighbor >= 0) return previousCells.rows[2u * uint(neighbor) + 1u][axis];
+	if (axis == 1u || neighbor != -1 || !OpenFace(across, direction)) return own;
+	return StormAirOutside(index, across, direction)[axis == 0u ? 2 : 3];
+}
+// Upwind momentum transport, buoyancy with condensate loading and relaxation towards the sounding.
+void StormMomentum(uint index) {
+	vec4 velocity = previousCells.rows[2u * index + 1u], next = velocity;
+	float seconds = solver.integration.x, cellSize = solver.integration.y;
+	vec4 rowWind = StormRowWind(Coordinate(index).y);
+	for (uint axis = 0u; axis < 3u; ++axis) {
+		int high = Neighbor(index, axis, 1);
+		if (high < 0) {
+			next[axis] = high == -1 && OpenFace(axis, 1) ? OutsideVelocity(index, axis, 1) : 0.0;
+			continue;
+		}
+		vec4 highVelocity = previousCells.rows[2u * uint(high) + 1u];
+		float own = velocity[axis], transport = 0.0;
+		for (uint across = 0u; across < 3u; ++across) {
+			if (across == axis) {
+				float before = PublishedLowVelocity(index, axis), after = highVelocity[axis];
+				float lowSpeed = 0.5 * (before + own), highSpeed = 0.5 * (own + after);
+				transport += highSpeed * (highSpeed >= 0.0 ? own : after) -
+				    lowSpeed * (lowSpeed >= 0.0 ? before : own);
+				continue;
+			}
+			float lowSpeed = 0.5 * (PublishedLowVelocity(index, across) + PublishedLowVelocity(uint(high), across));
+			float highSpeed = 0.5 * (velocity[across] + highVelocity[across]);
+			transport += highSpeed * (highSpeed >= 0.0 ? own : BesideVelocity(index, axis, across, 1, own)) -
+			    lowSpeed * (lowSpeed >= 0.0 ? BesideVelocity(index, axis, across, -1, own) : own);
+		}
+		float force = axis == 1u ? 0.5 * (StormBuoyancy(index) + StormBuoyancy(uint(high)))
+		    : solver.windRelaxation.w * (rowWind[axis == 0u ? 0 : 1] - own);
+		next[axis] += seconds * (solver.acceleration[axis] + force - transport / cellSize);
+	}
+	nextCells.rows[2u * index] = previousCells.rows[2u * index];
+	nextCells.rows[2u * index + 1u] = next;
+}
+// Vapour that must condense, negative to evaporate, for air to end saturated after its latent heating.
+float SaturationTransfer(vec2 air, float pressure, float heatScale) {
+	float transfer = 0.0;
+	for (uint iteration = 0u; iteration < 4u; ++iteration) {
+		float warmed = air.y + heatScale * transfer;
+		float ratio = SaturationRatio(warmed, pressure);
+		float denominator = warmed + KELVIN - 32.19;
+		float slope = ratio * (1.0 + ratio / 0.622) * 17.502 * 240.97 / (denominator * denominator);
+		transfer += (air.x - transfer - ratio) / (1.0 + heatScale * slope);
+	}
+	return transfer;
+}
+// Strongest share of any bubble over this cell.
+float TriggerAmount(uint index) {
+	vec4 header = StormWord(0u), shape = StormWord(1u);
+	uint first = 4u + 2u * uint(header.x);
+	vec3 centre = (vec3(solver.origin.xyz + ivec3(Coordinate(index))) + 0.5) * solver.integration.y;
+	float amount = 0.0;
+	for (uint trigger = 0u; trigger < uint(header.y); ++trigger) {
+		vec4 bubble = StormWord(first + trigger);
+		vec2 away = centre.xz - bubble.xz;
+		for (uint axis = 0u; axis < 2u; ++axis) if (solver.boundaries[axis * 2u] == 0u) {
+			float extent = float(solver.grid[axis * 2u]) * solver.integration.y;
+			away[axis] -= extent * floor(away[axis] / extent + 0.5);
+		}
+		float up = (centre.y - bubble.y) / (0.5 * shape.y) - 1.0;
+		amount = max(amount, bubble.w * (1.0 - dot(away, away) / (shape.x * shape.x) - up * up));
+	}
+	return amount;
+}
+// Grows hail from supercooled cloud in an updraft, then melts it in warm air.
+void ConvertHail(inout vec4 cell, inout float falling, inout vec2 hail, float updraft) {
+	float seconds = solver.integration.x;
+	float fusionScale = FUSION_HEAT / (solver.thermal.y * solver.integration.z);
+	if (cell.z < 0.0 && cell.y > 0.0) {
+		float supercooled = max(0.0, 1.0 - cell.z / HOMOGENEOUS_FREEZING_CELSIUS);
+		float diameter = HailMeanDiameter(hail);
+		float embryoRate = HAIL_EMBRYOS_PER_SECOND * clamp(updraft / HAIL_RETENTION_UPDRAFT, 0.0, 1.0);
+		float sweptRate = diameter < HAIL_MAXIMUM_METRES
+		    ? hail.y * 3.14159265 / 4.0 * diameter * diameter * HailFallSpeed(diameter) : 0.0;
+		float rate = embryoRate + sweptRate;
+		float frozen = min(cell.y * min(1.0, seconds * StormWord(0u).z * supercooled * rate), -cell.z / fusionScale);
+		if (frozen > 0.0) {
+			hail.y += frozen * (embryoRate / rate) /
+			    (HAIL_SPHERE * HAIL_EMBRYO_METRES * HAIL_EMBRYO_METRES * HAIL_EMBRYO_METRES);
+			hail.x += frozen;
+			cell.y -= frozen;
+			cell.z += fusionScale * frozen;
+		}
+	}
+	if (hail.x <= 0.0) return;
+	float melted = hail.x < HAIL_MINIMUM_CONCENTRATION ? hail.x : 0.0;
+	if (cell.z > 0.0 && melted == 0.0) {
+		float diameter = HailMeanDiameter(hail);
+		float remaining = pow(diameter, 1.25) - 1.25 / 1.75 * HAIL_MELT_PER_DEGREE_METRE *
+		    HAIL_FALL_SPEED_PER_ROOT_METRE * cell.z * seconds;
+		float left = remaining > 0.0 ? pow(remaining, 0.8) : 0.0;
+		float share = left < HAIL_MINIMUM_METRES ? 0.0 : left / diameter;
+		melted = min(hail.x * (1.0 - share * share * share), cell.z / fusionScale);
+	}
+	hail.x -= melted;
+	falling += melted;
+	cell.z -= fusionScale * melted;
+	if (hail.x <= 0.0) hail = vec2(0.0);
+}
 uint UnsignedCode(float normalized) { return uint(floor(clamp(normalized, 0.0, 1.0) * 255.0 + 0.5)); }
 uint SignedCode(float normalized) {
 	float code = clamp(normalized, -1.0, 1.0) * 127.0;
 	int rounded = code >= 0.0 ? int(floor(code + 0.5)) : -int(floor(-code + 0.5));
 	return uint(rounded + 127);
+}
+
+// Transports rain, hail, vapour, cloud and heat, then solves triggers, condensation, rain and hail.
+void StormTransition(uint index) {
+	vec4 cell = previousCells.rows[2u * index], projected = projectedCells.rows[2u * index + 1u];
+	float seconds = solver.integration.x, cellSize = solver.integration.y, airDensity = solver.integration.z;
+	float courant = seconds / cellSize, mixing = solver.integration.w / cellSize;
+	float heatScale = solver.thermal.x / solver.thermal.y, lapse = GRAVITY / solver.thermal.y;
+	uint level = Coordinate(index).y;
+	vec4 row = StormRow(level);
+	bool hailActive = HailActive();
+	vec2 hail = hailActive ? previousHail.rows[index] : vec2(0.0), hailChange = vec2(0.0);
+	float falling = previousRain.rows[index], rainChange = 0.0;
+	float ownHeat = cell.z - row.x, ownFall = HailFallSpeed(HailMeanDiameter(hail));
+	// Vapour, cloud and heat above the reference row.
+	vec3 changes = vec3(0.0);
+	float outgoing = 0.0, rainOutgoing = 0.0, hailOutgoing = 0.0;
+	float boundaryWater = 0.0, boundaryEnthalpy = 0.0, sink = 0.0;
+	bool velocityValid = true;
+	for (uint axis = 0u; axis < 3u; ++axis) for (int direction = -1; direction <= 1; direction += 2) {
+		int neighbor = Neighbor(index, axis, direction);
+		bool open = neighbor == -1 && OpenFace(axis, direction);
+		bool ground = axis == 1u && direction < 0 && neighbor < 0 && !open;
+		// Positive speed leaves this cell through the face.
+		float speed = direction > 0 ? projected[axis] : -LowVelocity(index, axis, true);
+		velocityValid = velocityValid && abs(speed) <= solver.thermal.w;
+		outgoing += max(0.0, speed);
+		if (neighbor < 0 && !open && !ground) continue;
+		float downwards = axis == 1u ? float(direction) : 0.0;
+		float rainSpeed = speed - downwards * solver.precipitation.w;
+		float rainFlux = rainSpeed * (rainSpeed >= 0.0 ? falling
+		    : neighbor >= 0 ? previousRain.rows[uint(neighbor)] : 0.0);
+		rainChange -= courant * rainFlux;
+		rainOutgoing += max(0.0, rainSpeed);
+		if (hailActive) {
+			vec2 other = neighbor >= 0 ? previousHail.rows[uint(neighbor)] : vec2(0.0);
+			float leaving = max(0.0, speed - downwards * ownFall);
+			float entering = other.x > 0.0
+			    ? max(0.0, -(speed - downwards * HailFallSpeed(HailMeanDiameter(other)))) : 0.0;
+			hailOutgoing += leaving;
+			hailChange += courant * (entering * other - leaving * hail);
+			if (ground) sink += courant * leaving * hail.x;
+			else if (open) {
+				boundaryWater -= courant * leaving * hail.x;
+				boundaryEnthalpy += courant * leaving * hail.x * FUSION_HEAT;
+			}
+		}
+		if (ground) {
+			sink += courant * rainFlux;
+			continue;
+		}
+		vec4 other = axis != 1u ? row : StormRow(direction > 0 ? level + 1u : level - min(level, 1u));
+		vec3 air;
+		if (neighbor >= 0) air = previousCells.rows[2u * uint(neighbor)].xyz;
+		else {
+			vec4 outside = StormAirOutside(index, axis, direction);
+			air = vec3(outside.y, solver.inflowScalars.y, outside.x);
+		}
+		float otherHeat = air.z - other.x;
+		vec3 flux = speed * (speed >= 0.0 ? vec3(cell.xy, ownHeat) : vec3(air.xy, otherHeat)) -
+		    mixing * vec3((air.x - other.y) - (cell.x - row.y), air.y - cell.y, otherHeat - ownHeat);
+		changes -= courant * flux;
+		// Entering air brings its reference temperature and works against gravity on the way.
+		if (axis == 1u && speed < 0.0)
+			changes.z -= courant * speed * (other.x - row.x + lapse * float(direction) * cellSize);
+		if (open) {
+			boundaryWater -= courant * (airDensity * flux.x + flux.y + rainFlux);
+			boundaryEnthalpy -= courant * airDensity * (solver.thermal.y *
+			    (flux.z + speed * ((speed >= 0.0 ? row : other).x + KELVIN)) + solver.thermal.x * flux.x);
+		}
+	}
+	float rain = falling + rainChange;
+	hail = max(vec2(0.0), hail + hailChange);
+	if (hail.x <= 0.0 || hail.y <= 0.0) hail = hail.x > 0.0 ? vec2(hail.x, 0.0) : vec2(0.0);
+	float groundSource = (terrain.flags[index] & 2u) != 0u ? solver.sources.z / (airDensity * cellSize) : 0.0;
+	vec2 source = seconds * (solver.sources.xy + vec2(groundSource, 0.0));
+	cell.xy = max(vec2(0.0), cell.xy + changes.xy) + source;
+	cell.z += changes.z - seconds * solver.acceleration.w;
+	float amount = TriggerAmount(index);
+	if (amount > 0.0) {
+		float share = min(1.0, seconds * TRIGGER_RELAXATION_PER_SECOND);
+		float moist = row.y + amount * (REFERENCE_HUMIDITY * SaturationRatio(row.x, row.z) - row.y);
+		float warming = share * max(0.0, row.x + StormWord(1u).z * amount - cell.z);
+		float wetting = share * max(0.0, moist - cell.x);
+		cell.xz += vec2(wetting, warming);
+		source.x += wetting;
+		boundaryEnthalpy += airDensity * solver.thermal.y * warming;
+	}
+	bool supersaturated = cell.x > SaturationRatio(cell.z, row.z);
+	if (solver.phase.w > 0.0 && (supersaturated || cell.y > 0.0)) {
+		float transfer = min(1.0, seconds * solver.phase.w) * SaturationTransfer(cell.xz, row.z, heatScale);
+		float condensed = max(airDensity * transfer, -cell.y);
+		cell.y += condensed;
+		cell.x = max(0.0, cell.x - condensed / airDensity);
+		cell.z += heatScale * condensed / airDensity;
+	}
+	float rained = min(1.0, seconds * solver.precipitation.y) * max(0.0, cell.y - solver.precipitation.x);
+	if (solver.precipitation.y > 0.0 && rain > 0.0 && cell.y > 0.0) {
+		float exposure = seconds * RAIN_COLLECTION_PER_SECOND * pow(rain / RAIN_REFERENCE, RAIN_COLLECTION_EXPONENT);
+		rained += (cell.y - rained) * exposure / (1.0 + exposure);
+	}
+	rained = min(rained, 100.0 - rain);
+	cell.y -= rained;
+	rain += rained;
+	float evaporation = StormWord(0u).w;
+	if (evaporation > 0.0 && rain > 0.0 && !supersaturated) {
+		float deficit = -SaturationTransfer(cell.xz, row.z, heatScale);
+		if (deficit > 0.0) {
+			float exposure = seconds * evaporation * RAIN_EVAPORATION_PER_SECOND *
+			    pow(rain / RAIN_REFERENCE, RAIN_EVAPORATION_EXPONENT);
+			float evaporated = min(rain, airDensity * deficit * exposure / (1.0 + exposure));
+			rain -= evaporated;
+			cell.x += evaporated / airDensity;
+			cell.z -= heatScale * evaporated / airDensity;
+		}
+	}
+	if (hailActive) {
+		ConvertHail(cell, rain, hail, 0.5 * (projected.y + LowVelocity(index, 1u, true)));
+		nextHail.rows[index] = hail;
+	}
+	nextRain.rows[index] = rain;
+	nextCells.rows[2u * index] = cell;
+	nextCells.rows[2u * index + 1u] = projected;
+	float volume = cellSize * cellSize * cellSize;
+	diagnostics.rows[2u * index] += volume * vec4(boundaryWater, airDensity * source.x + source.y, sink,
+	    boundaryEnthalpy + airDensity * (solver.thermal.x * source.x - solver.thermal.y * seconds * solver.acceleration.w));
+	float divergence = abs(Divergence(index, true));
+	float cfl = max(courant * max(rainOutgoing, hailOutgoing),
+	    courant * outgoing + seconds * 6.0 * solver.integration.w / (cellSize * cellSize));
+	bool rainValid = !isnan(rain) && !isinf(rain) && rain >= 0.0 && rain <= 100.0;
+	bool hailValid = !any(isnan(hail)) && !any(isinf(hail)) && hail.x <= 100.0 && hail.y <= 1.0e9 &&
+	    (hail.x > 0.0) == (hail.y > 0.0);
+	vec4 previous = diagnostics.rows[2u * index + 1u];
+	diagnostics.rows[2u * index + 1u] = vec4(max(previous.x, divergence), max(previous.y, cfl),
+	    min(previous.z, velocityValid && rainValid && hailValid && ValidCell(cell, projected) &&
+	        divergence <= solver.precipitation.z && cfl <= 1.0 ? 1.0 : 0.0), 0.0);
 }
 
 void main() {
@@ -105,11 +429,16 @@ void main() {
 		}
 		if (pass == 1u || pass == 2u) nextScratch.rows[index] = vec4(0.0);
 		if (pass == 4u) nextRain.rows[index] = 0.0;
+		if (pass == 4u && HailActive()) nextHail.rows[index] = vec2(0.0);
 		if (pass == 5u) packedCells.rows[index] = uvec2(0x7f007f00u, 0x007f7f7fu);
 		if (pass == 6u) {
 			diagnostics.rows[index * 2u] = vec4(0.0);
 			diagnostics.rows[index * 2u + 1u] = vec4(0.0, 0.0, 1.0, 0.0);
 		}
+		return;
+	}
+	if (pass == 0u && StormActive()) {
+		StormMomentum(index);
 		return;
 	}
 	if (pass == 0u) {
@@ -154,6 +483,10 @@ void main() {
 		velocity.w = HasOpenBoundary() ? pressure : pressure - previousScratch.rows[0].x;
 		nextCells.rows[index * 2u] = scalars;
 		nextCells.rows[index * 2u + 1u] = velocity;
+		return;
+	}
+	if (pass == 4u && StormActive()) {
+		StormTransition(index);
 		return;
 	}
 	if (pass == 4u) {
@@ -244,10 +577,13 @@ void main() {
 	if (pass == 5u) {
 		float altitude = (float(solver.origin.y) + float(Coordinate(index).y) + 0.5) * solver.encodingBackground.w;
 		uint density = UnsignedCode(scalars.y / solver.encodingScalar.x);
-		uint temperature = SignedCode((scalars.z - solver.encodingBackground.x +
-		    solver.encodingBackground.z * altitude / 1000.0) / solver.encodingScalar.z);
+		uint temperature = SignedCode((StormActive() ? scalars.z - StormRowWind(Coordinate(index).y).z
+		    : scalars.z - solver.encodingBackground.x + solver.encodingBackground.z * altitude / 1000.0) /
+		    solver.encodingScalar.z);
 		uint vapour = UnsignedCode(scalars.x / solver.encodingScalar.y);
-		uint pressure = SignedCode((scalars.w / 100.0 - solver.encodingBackground.y) / solver.encodingScalar.w);
+		// Storm cells hold their reference pressure, which is no anomaly.
+		uint pressure = SignedCode(StormActive() ? 0.0
+		    : (scalars.w / 100.0 - solver.encodingBackground.y) / solver.encodingScalar.w);
 		uvec3 wind = uvec3(SignedCode(velocity.x / solver.encodingWind.x), SignedCode(velocity.y / solver.encodingWind.y),
 		                   SignedCode(velocity.z / solver.encodingWind.z));
 		uint ice = UnsignedCode(clamp(-scalars.z / 20.0, 0.0, 1.0));

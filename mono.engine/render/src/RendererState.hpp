@@ -37,6 +37,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
+#include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
@@ -55,7 +56,6 @@
 #include <engine/render/capture/VisibilityObservation.hpp>
 #include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
-#include <engine/render/raytrace/Bvh.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
@@ -87,6 +87,7 @@
 #include <vector>
 
 namespace engine::render {
+	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
@@ -739,6 +740,8 @@ namespace engine::render {
 		SDL_GPUComputePipeline *WeatherEvolutionCompute = nullptr;
 		// Private fixture clock; live weather presentation uses steady_clock when absent.
 		std::optional<double> WeatherPresentationSeconds;
+		// Fills a weather population's precipitation map; see `PrecipitationGpu.hpp`.
+		SDL_GPUComputePipeline *WeatherPrecipitationCompute = nullptr;
 		std::vector<WeatherGpuGeneration> WeatherGenerations;
 		// The resident weather field a pipeline keeps for one world, or null.
 		// Every pass that reads a world's field finds it here.
@@ -1986,6 +1989,10 @@ namespace engine::render {
 			SDL_GPUBuffer *Samples = nullptr;
 			SDL_GPUTransferBuffer *SampleTransfer = nullptr;
 			uint32_t SampleCapacity = 0;
+			// What falls round a weather population, and the plan it was filled from; zero for none.
+			SDL_GPUBuffer *Precipitation = nullptr;
+			uint64_t PrecipitationSignature = 0;
+			LocalPrecipitation Fall;
 			bool SamplesDirty = true;
 			bool SampleUploadPending = false;
 			core::CFrame Frame;
@@ -2032,6 +2039,16 @@ namespace engine::render {
 		};
 		GpuParticleFieldPreparation
 		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		// Refreshes a weather population's precipitation map and describes it. False while the
+		// weather's field is not on the device.
+		bool PrepareLocalPrecipitation(
+			const View &view,
+			const GpuParticleFieldView &source,
+			SDL_GPUCommandBuffer *command,
+			GpuParticleFieldWorld &state,
+			LocalPrecipitationUniforms &uniforms,
+			GpuParticleFieldPreparation &prepared
+		);
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
 			const GpuParticleFieldView &source,
@@ -2719,6 +2736,7 @@ namespace engine::render {
 				// A command buffer that never submitted cannot have initialized the
 				// replacement buffer. Re-run the device-only reset next frame.
 				if (!submitted) world.ResetPending = true;
+				if (!submitted) world.PrecipitationSignature = 0;
 				world.SubmissionPending = false;
 			}
 		}
@@ -3387,28 +3405,9 @@ namespace engine::render {
 		SDL_GPUShader *BakeVertexShader = nullptr;
 		// Builds or replaces a bake pipeline; false when it cannot be built.
 		bool AddBakeVariant(const core::Name &name, core::Name owner, std::span<const uint32_t> spirv);
-		// The reference path tracer's state: mesh trees by mesh and owner, the
-		// pipeline, and the running average.
-		struct ReferenceTrace {
-			struct MeshTree {
-				uint64_t Revision = 0;
-				std::unique_ptr<MeshBvh> Tree;
-				// Texture coordinates of each corner, in the tree's leaf order.
-				std::vector<glm::vec2> Uvs;
-			};
-			std::unordered_map<uint64_t, MeshTree> Meshes;
-			SDL_GPUComputePipeline *Pipeline = nullptr;
-			// Colour and material (roughness, metalness) textures, each blitted
-			// into a cell of an atlas the tracer samples.
-			SDL_GPUTexture *ColourAtlas = nullptr;
-			SDL_GPUTexture *MaterialAtlas = nullptr;
-			SDL_GPUTexture *Accumulation = nullptr;
-			uint32_t Width = 0, Height = 0;
-			uint64_t Signature = 0;
-			uint32_t Frame = 0;
-			uint32_t Samples = 0;
-		};
-		ReferenceTrace Reference;
+		// What geometry rays trace against and the pictures traced with them, made on
+		// first use; see raytrace/RayScene.hpp.
+		std::shared_ptr<RayTraceState> Rays;
 
 		// Asks the texture table for the detail `view`'s drawn textures need.
 		void RequestTextureDetail(const View &view);

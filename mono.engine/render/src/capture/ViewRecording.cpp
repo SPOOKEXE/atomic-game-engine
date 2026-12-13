@@ -1489,7 +1489,9 @@ namespace engine::render {
 				x.Z,
 				volume.Shape == scene::VolumeShape::Ellipsoid ? 1.0f : 0.0f,
 			};
-			out.AxisY = glm::vec4{y.X, y.Y, y.Z, 0.0f};
+			out.AxisY =
+				glm::vec4{y.X, y.Y, y.Z, !volume.Vortex ? 0.0f : volume.VortexDebris ? 2.0f : 1.0f};
+			if (volume.Vortex) Prepared.VolumeVortices[index] = VortexUniformOf(*volume.Vortex);
 			out.AxisZ = glm::vec4{z.X, z.Y, z.Z, volume.HalfExtent.Z};
 			out.ColourDensity = glm::vec4{volume.Colour.R, volume.Colour.G, volume.Colour.B, volume.Density};
 			out.ExtinctionNoise = glm::vec4{

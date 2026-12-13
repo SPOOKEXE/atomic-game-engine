@@ -4,6 +4,8 @@
 #define MAX_VOLUMES 8
 #endif
 
+#include "weather-vortex.glsl"
+
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 
@@ -14,6 +16,7 @@ struct Volume {
 	// xyz: centre. w: fraction of each local half extent used to soften the edge.
 	vec4 Origin;
 	vec4 AxisX;
+	// xyz: local +Y axis. w: 1 when the medium follows its vortex's cloud, 2 its debris.
 	vec4 AxisY;
 	// xyz: local +Z axis. w: local Z half extent.
 	vec4 AxisZ;
@@ -56,6 +59,11 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 CloudSizeDepth;
 	vec4 CloudCentreEnabled;
 } pass;
+
+// The vortex each volume follows, in volume order.
+layout(set = 3, binding = 3) uniform Vortices {
+	VortexField Fields[MAX_VOLUMES];
+} vortices;
 
 #define MEDIUM_LIGHTS_BINDING 1
 #define MEDIUM_SHADOW_BINDING 2
@@ -147,7 +155,14 @@ bool Interval(Volume volume, vec3 origin, vec3 direction, float maximum, out flo
 	return exit > enter;
 }
 
-float DensityAt(Volume volume, vec3 world, inout NoiseCache cache) {
+// What the vortex of volume `index` makes of the medium at a point, or 1 without one.
+float VortexDensity(Volume volume, uint index, vec3 world) {
+	if (volume.AxisY.w < 0.5) return 1.0;
+	VortexSample air = SampleVortex(vortices.Fields[index], world);
+	return volume.AxisY.w < 1.5 ? air.Condensation : air.Debris;
+}
+
+float DensityAt(Volume volume, uint index, vec3 world, inout NoiseCache cache) {
 	vec3 offset = world - volume.Origin.xyz;
 	vec3 local = vec3(dot(offset, volume.AxisX.xyz), dot(offset, volume.AxisY.xyz), dot(offset, volume.AxisZ.xyz));
 	float fade = 1.0;
@@ -159,12 +174,13 @@ float DensityAt(Volume volume, vec3 world, inout NoiseCache cache) {
 		fade = smoothstep(0.0, volume.Origin.w, edge);
 	}
 	float signal = Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
-	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z);
+	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z) *
+		VortexDensity(volume, index, world);
 }
 
-float DensityAt(Volume volume, vec3 world) {
+float DensityAt(Volume volume, uint index, vec3 world) {
 	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
-	return DensityAt(volume, world, cache);
+	return DensityAt(volume, index, world, cache);
 }
 
 bool CloudInterval(vec3 origin, vec3 direction, float maximum, out float enter, out float exit) {
@@ -208,7 +224,7 @@ float CloudDensityAt(vec3 world) {
 	return 0.0;
 }
 
-float LightTransmittance(Volume volume, vec3 point) {
+float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 	vec3 toLight = normalize(-pass.Direction.xyz);
 	float enter;
 	float exit;
@@ -225,7 +241,8 @@ float LightTransmittance(Volume volume, vec3 point) {
 		if (index >= steps) {
 			break;
 		}
-		opticalDepth += DensityAt(volume, point + toLight * (enter + (float(index) + 0.5) * delta), cache) * delta;
+		vec3 shaded = point + toLight * (enter + (float(index) + 0.5) * delta);
+		opticalDepth += DensityAt(volume, volumeIndex, shaded, cache) * delta;
 	}
 	return exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
@@ -251,7 +268,7 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 		float volumeDelta = (exit - enter) / float(SHADOW_STEPS);
 		float depth = 0.0;
 		for (uint index = 0u; index < SHADOW_STEPS; index++)
-			depth += DensityAt(volume, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
+			depth += DensityAt(volume, volumeIndex, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
 		opticalDepth += volume.ExtinctionNoise.x * depth * volumeDelta;
 	}
 	if (pass.CloudCentreEnabled.w > 0.5) {

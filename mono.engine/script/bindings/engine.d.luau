@@ -1495,6 +1495,7 @@ declare Enum: {
 		Snow: Enum_ParticleChannel,
 		Hail: Enum_ParticleChannel,
 		All: Enum_ParticleChannel,
+		Debris: Enum_ParticleChannel,
 	},
 	ParticleEmitterShape: {
 		Box: Enum_ParticleEmitterShape,
@@ -1772,6 +1773,7 @@ declare Enum: {
 		Humidity: Enum_VolumeChannel,
 		Condensate: Enum_VolumeChannel,
 		Rain: Enum_VolumeChannel,
+		Debris: Enum_VolumeChannel,
 	},
 	VolumeShape: {
 		Box: Enum_VolumeShape,
@@ -2277,6 +2279,8 @@ declare extern type Instance with
 	function SetAppliedTorque(self, torque: Vector3): ()
 	-- WeatherCompute only. Missing, disabled or unavailable models return nil.
 	function Sample(self, positionMetres: Vector3, groundHeightMetres: number?): WeatherSample?
+	-- WeatherVortex only. Nil while it is disabled or outside a WeatherCompute.
+	function SampleVortex(self, positionMetres: Vector3): WeatherVortexSample?
 	function SetSpawnSamples(self, samples: buffer): boolean
 	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
@@ -2965,6 +2969,7 @@ declare extern type PhysicalParticleField extends PVInstance with
 	SourceChannel: Enum_ParticleChannel
 	SourceScale: number
 	Velocity: Vector3
+	WindResponse: number
 end
 
 declare extern type ShaderLens extends PVInstance with
@@ -3095,6 +3100,7 @@ end
 
 declare extern type WeatherCompute extends CloudCompute with
 	read AlgorithmVersion: number
+	AmbientDimming: number
 	AtmosphereDensityStrength: number
 	AtmosphereGlareSuppression: number
 	AtmosphereHazeStrength: number
@@ -3103,7 +3109,13 @@ declare extern type WeatherCompute extends CloudCompute with
 	BaseTemperatureCelsius: number
 	BoundaryX: Enum_WeatherBoundary
 	BoundaryZ: Enum_WeatherBoundary
+	CellLifetimeSeconds: number
 	CellSizeMetres: number
+	CellSpacingMetres: number
+	CellStrength: number
+	CellUpdraftMetresPerSecond: number
+	ColdPoolCelsius: number
+	ColdPoolDepthMetres: number
 	CondensateScale: number
 	Coverage: number
 	read DefinitionRevision: number
@@ -3112,6 +3124,11 @@ declare extern type WeatherCompute extends CloudCompute with
 	FeatureCells: number
 	FogStrength: number
 	FrontContrast: number
+	FrontDropCelsius: number
+	FrontHeadingDegrees: number
+	FrontOffsetMetres: number
+	FrontSpeedMetresPerSecond: number
+	FrontWidthMetres: number
 	GroundVapourFluxKilogramsPerSquareMetreSecond: number
 	GrowthRate: number
 	HailIntensity: number
@@ -3119,6 +3136,22 @@ declare extern type WeatherCompute extends CloudCompute with
 	IceFraction: number
 	read LayerName: string
 	write LayerName: string?
+	Level1AltitudeMetres: number
+	Level1TemperatureCelsius: number
+	Level1VapourMixingRatio: number
+	Level1WindMetresPerSecond: Vector3
+	Level2AltitudeMetres: number
+	Level2TemperatureCelsius: number
+	Level2VapourMixingRatio: number
+	Level2WindMetresPerSecond: Vector3
+	Level3AltitudeMetres: number
+	Level3TemperatureCelsius: number
+	Level3VapourMixingRatio: number
+	Level3WindMetresPerSecond: Vector3
+	Level4AltitudeMetres: number
+	Level4TemperatureCelsius: number
+	Level4VapourMixingRatio: number
+	Level4WindMetresPerSecond: Vector3
 	LiftMetresPerSecond: number
 	LightningRate: number
 	LodError: number
@@ -3129,6 +3162,7 @@ declare extern type WeatherCompute extends CloudCompute with
 	Paused: boolean
 	PrecipitationRate: number
 	PressureVariationHectopascals: number
+	RainEvaporation: number
 	RainFallSpeedMetresPerSecond: number
 	ShadowCascades: number
 	ShadowDistanceMetres: number
@@ -3137,6 +3171,7 @@ declare extern type WeatherCompute extends CloudCompute with
 	ShadowUpdateSeconds: number
 	ShadowsEnabled: boolean
 	ShearMetresPerSecond: number
+	SoundingLevels: number
 	StormIntensity: number
 	TemperatureLapseCelsiusPerKilometre: number
 	TemperatureVariationCelsius: number
@@ -3610,6 +3645,31 @@ declare extern type MeshDeformer extends Instance with
 	OutputAttribute: number
 	read Program: string
 	write Program: string?
+end
+
+declare extern type WeatherVortex extends Instance with
+	CoreRadiusMetres: number
+	CounterClockwise: boolean
+	DebrisDensity: number
+	DowndraftMetresPerSecond: number
+	Enabled: boolean
+	Energy: number
+	GroundFriction: number
+	Humidity: number
+	InflowMetresPerSecond: number
+	InfluenceRadiusMetres: number
+	LifecycleSeconds: number
+	OriginMetres: Vector3
+	OriginSeconds: number
+	OutflowMetresPerSecond: number
+	PressureDropHectopascals: number
+	TangentialMetresPerSecond: number
+	Tightness: number
+	TopHeightMetres: number
+	TranslationMetresPerSecond: Vector3
+	TurbulenceMetresPerSecond: number
+	UpdraftMetresPerSecond: number
+	UpperWindMetresPerSecond: Vector3
 end
 
 declare extern type ShaderScript extends Instance with
@@ -5851,50 +5911,30 @@ declare extern type WeatherSample with
 	SnowMillimetresPerHour: number
 	HailMillimetresPerHour: number
 	MeltingFraction: number
+	HailDiameterMetres: number
+	EvaporatedFraction: number
 	SpawnSeed: number
 	FogExtinctionPerMetre: number
 	ChargeSeparation: number
 	HailGrowth: number
+	Debris: number
 end
 
 -- The shared analytical tornado field. Configure and Preset require the
 -- authoritative server role; the remaining queries are read-only everywhere.
-declare extern type StormFieldSample with
 	Velocity: Vector3
-	Influence: number
-	DamagePotential: number
-	Condensation: number
-end
-
-declare extern type StormVisibility with
-	Clarity: number
-	EffectiveDistance: number
-	Rain: number
-	Condensation: number
-end
-
-declare extern type StormDamage with
-	Wind: Vector3
-	DynamicPressure: number
-	Potential: number
-	Band: number
-end
-
-declare extern type StormSnapshot with
-	Position: Vector3
+-- One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+-- air the layer gives up to it there.
+declare extern type WeatherVortexSample with
 	ElapsedSeconds: number
-	LifecycleEnabled: boolean
-	Enabled: boolean
-	Parameters: { [string]: any }
-end
-
-declare extern type StormService with
-	function Configure(self, values: { [string]: any }): ()
-	function Preset(self, name: string): ()
-	function Sample(self, position: Vector3): StormFieldSample
-	function Snapshot(self): StormSnapshot
-	function Visibility(self, position: Vector3, viewDistance: number): StormVisibility
-	function Damage(self, position: Vector3): StormDamage
+	CentreMetres: Vector3
+	Energy: number
+	WindMetresPerSecond: Vector3
+	PressureDeficitHectopascals: number
+	Condensation: number
+	Debris: number
+	DamagePotential: number
+	Influence: number
 end
 
 -- --- the globals -----------------------------------------------------------
@@ -5905,7 +5945,6 @@ declare CrossWorldService: CrossWorldService
 declare MemoryStoreService: MemoryStoreService
 declare DataStoreService: DataStoreService
 declare RunService: RunService
-declare Storm: StormService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
@@ -6335,6 +6374,7 @@ type CreatableInstances = {
 	WrinkleMesh: WrinkleMesh,
 	SkinContact: SkinContact,
 	MeshDeformer: MeshDeformer,
+	WeatherVortex: WeatherVortex,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

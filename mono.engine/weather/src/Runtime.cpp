@@ -474,6 +474,45 @@ namespace engine::weather {
 			store, provider, positionMetres, groundHeightMetres, clock ? clock->Tick : UINT64_MAX
 		);
 	}
+	namespace {
+		// The layer's own air, without its tornadoes.
+		std::optional<ConsumerSample> QueryBackground(
+			ecs::Store &store,
+			ecs::Entity provider,
+			core::Vector3 positionMetres,
+			float groundHeightMetres,
+			uint64_t tick
+		) {
+			PrepareWeatherRuntime(store);
+			const auto *controls = scene::WeatherControlsOf(store, provider);
+			const auto *cache = store.Resource<WeatherRuntimeCache>();
+			const auto layer =
+				std::find_if(cache->Layers.begin(), cache->Layers.end(), [&](const auto &prepared) {
+					return prepared.Provider == provider;
+				});
+			if (!controls || layer == cache->Layers.end() || !layer->Compiled) return std::nullopt;
+			if (controls->Mode == scene::WeatherMode::Stateful)
+				return QueryStatefulWeather(store, provider, positionMetres, groundHeightMetres);
+			const auto *clock = store.Get<scene::WeatherClock>(provider);
+			if (!clock) return std::nullopt;
+			const auto time = WeatherTimeAt(*clock, tick);
+			if (!time) return std::nullopt;
+			return SampleConsumers(*layer->Compiled, *time, *controls, positionMetres, groundHeightMetres);
+		}
+
+		// The layer's tornadoes at a tick of its clock.
+		size_t VorticesAt(
+			const ecs::Store &store,
+			ecs::Entity provider,
+			uint64_t tick,
+			std::span<scene::VortexField> output
+		) {
+			const auto *clock = store.Get<scene::WeatherClock>(provider);
+			const double seconds = clock ? scene::WeatherSecondsAt(*clock, tick) : 0.0;
+			return scene::CollectVortices(store, provider, seconds, output);
+		}
+	}
+
 	std::optional<ConsumerSample> QueryWeatherAt(
 		ecs::Store &store,
 		ecs::Entity provider,
@@ -481,21 +520,25 @@ namespace engine::weather {
 		float groundHeightMetres,
 		uint64_t tick
 	) {
-		PrepareWeatherRuntime(store);
-		const auto *controls = scene::WeatherControlsOf(store, provider);
-		const auto *cache = store.Resource<WeatherRuntimeCache>();
-		const auto layer =
-			std::find_if(cache->Layers.begin(), cache->Layers.end(), [&](const auto &prepared) {
-				return prepared.Provider == provider;
-			});
-		if (!controls || layer == cache->Layers.end() || !layer->Compiled) return std::nullopt;
-		if (controls->Mode == scene::WeatherMode::Stateful)
-			return QueryStatefulWeather(store, provider, positionMetres, groundHeightMetres);
-		const auto *clock = store.Get<scene::WeatherClock>(provider);
-		if (!clock) return std::nullopt;
-		const auto time = WeatherTimeAt(*clock, tick);
-		if (!time) return std::nullopt;
-		return SampleConsumers(*layer->Compiled, *time, *controls, positionMetres, groundHeightMetres);
+		auto sample = QueryBackground(store, provider, positionMetres, groundHeightMetres, tick);
+		if (!sample) return sample;
+		std::array<scene::VortexField, scene::MAX_WEATHER_VORTICES> vortices;
+		const size_t count = VorticesAt(store, provider, tick, vortices);
+		ApplyVortices(*sample, std::span(vortices).first(count), positionMetres);
+		return sample;
+	}
+	std::optional<WeatherWind> QueryWeatherWind(
+		ecs::Store &store,
+		ecs::Entity provider,
+		core::Vector3 positionMetres,
+		float groundHeightMetres,
+		uint64_t tick
+	) {
+		const auto sample = QueryBackground(store, provider, positionMetres, groundHeightMetres, tick);
+		if (!sample) return std::nullopt;
+		WeatherWind wind{.Background = sample->Air.WindMetresPerSecond};
+		wind.VortexCount = VorticesAt(store, provider, tick, wind.Vortices);
+		return wind;
 	}
 	bool ApplyStormDamage(ecs::Store &store, WeatherEventCursor &cursor, const StormEvent &event) {
 		if (store.AdoptOnly() || !AcceptWeatherEvent(cursor, event)) return false;
@@ -707,6 +750,9 @@ namespace engine::weather {
 						value = sample->Precipitation.LiquidMillimetresPerHour +
 								sample->Precipitation.SnowMillimetresPerHour +
 								sample->Precipitation.HailMillimetresPerHour;
+						break;
+					case scene::VolumeChannel::Debris:
+						value = sample->Debris;
 						break;
 					}
 				pending.push_back({entity, std::max(value * link.Scale, 0.0f), true});

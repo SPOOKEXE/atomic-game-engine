@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <span>
 #include <string>
@@ -175,6 +176,50 @@ TEST_CASE("raw weather reads sanitize finite bounds without rewriting ECS", "[sc
 	CHECK(store.Get<scene::WeatherCompute>(provider)->CellSizeMetres == -1);
 }
 
+TEST_CASE("a weather sounding sorts its levels and interpolates them by altitude", "[scene][weather]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("weather.sounding");
+	const auto provider = Weather(store);
+	const auto set = [&](const char *name, auto value) {
+		return store.SetProperty(provider, core::Name(name), &value, sizeof(value));
+	};
+	CHECK(scene::SoundingOf(*store.Get<scene::WeatherCompute>(provider)).Count == 0);
+	REQUIRE(set("SoundingLevels", int32_t{3}));
+	// Level order does not matter: the first authored level is moved to the top of the three.
+	REQUIRE(set("Level1AltitudeMetres", 9000.0f));
+	REQUIRE(set("Level1TemperatureCelsius", -40.0f));
+	REQUIRE(set("Level3WindMetresPerSecond", core::Vector3{20, 0, -8}));
+	float altitude = 0;
+	REQUIRE(store.GetProperty(provider, core::Name("Level1AltitudeMetres"), &altitude, sizeof(altitude)));
+	CHECK(altitude == 9000.0f);
+	const auto &weather = *store.Get<scene::WeatherCompute>(provider);
+	CHECK(weather.DefinitionRevision == 5);
+	const auto sounding = scene::SoundingOf(weather);
+	REQUIRE(sounding.Count == 3);
+	CHECK(sounding.Levels[0] == weather.Levels[1]);
+	CHECK(sounding.Levels[1] == weather.Levels[2]);
+	CHECK(sounding.Levels[2] == weather.Levels[0]);
+	// Beyond the ends the end levels extend; halfway between two levels is their mean.
+	CHECK(scene::SampleSounding(sounding, -500).TemperatureCelsius == weather.Levels[1].TemperatureCelsius);
+	CHECK(scene::SampleSounding(sounding, 20000).TemperatureCelsius == -40.0f);
+	const auto middle = scene::SampleSounding(sounding, 3750);
+	CHECK(middle.AltitudeMetres == 3750.0f);
+	CHECK(middle.TemperatureCelsius == 0.0f);
+	CHECK(middle.WindMetresPerSecond == core::Vector3{13, 0, -2});
+	// Levels authored at one altitude stay distinct, so nothing divides by zero.
+	auto stacked = weather;
+	for (auto &level : stacked.Levels)
+		level.AltitudeMetres = 100;
+	const auto separated = scene::SoundingOf(stacked);
+	CHECK(separated.Levels[2].AltitudeMetres == 102.0f);
+	CHECK(std::isfinite(scene::SampleSounding(separated, 101.5f).TemperatureCelsius));
+	// Vapour never exceeds the scale that encodes it, and extra levels are refused down to four.
+	REQUIRE(set("Level2VapourMixingRatio", 0.09f));
+	CHECK(store.Get<scene::WeatherCompute>(provider)->Levels[1].VapourMixingRatio == 0.03f);
+	REQUIRE(set("SoundingLevels", int32_t{9}));
+	CHECK(store.Get<scene::WeatherCompute>(provider)->SoundingLevels == 4);
+}
+
 TEST_CASE("every authored weather control survives named snapshot serialization", "[scene][weather]") {
 	ecs::Store store("weather.save");
 	const auto provider = Weather(store);
@@ -248,6 +293,25 @@ TEST_CASE("every authored weather control survives named snapshot serialization"
 	authored.TerrainRevision = 4;
 	authored.GroundVapourFluxKilogramsPerSquareMetreSecond = 0.003f;
 	authored.RainFallSpeedMetresPerSecond = 12;
+	authored.SoundingLevels = 3;
+	for (uint32_t index = 0; index < scene::MAX_WEATHER_LEVELS; ++index) {
+		const float step = static_cast<float>(index);
+		authored.Levels[index] = {
+			100.0f + 900.0f * step, 21.0f - 9.0f * step, 0.011f - 0.002f * step, {step, 1.0f, -2.0f * step}
+		};
+	}
+	authored.CellStrength = 0.6f;
+	authored.CellSpacingMetres = 9000;
+	authored.CellLifetimeSeconds = 1500;
+	authored.CellUpdraftMetresPerSecond = 22;
+	authored.ColdPoolCelsius = 6;
+	authored.ColdPoolDepthMetres = 700;
+	authored.FrontDropCelsius = -4;
+	authored.FrontHeadingDegrees = 210;
+	authored.FrontOffsetMetres = -3000;
+	authored.FrontSpeedMetresPerSecond = 13;
+	authored.FrontWidthMetres = 1200;
+	authored.RainEvaporation = 0.7f;
 
 	REQUIRE(scene::ValidWeatherCompute(authored));
 	store.Set(provider, authored);
@@ -284,13 +348,14 @@ TEST_CASE("malformed weather serialization refuses partial publication", "[scene
 		CHECK(destination.Seed == 900);
 	}
 	std::array<std::vector<std::byte>, 4> malformed{valid, valid, valid, valid};
-	malformed[0][0] = std::byte{4};
+	// A version no writer has used.
+	malformed[0][0] = std::byte{255};
 	// First scalar becomes a quiet NaN in the explicit little-endian float encoding.
 	malformed[1][4] = std::byte{0};
 	malformed[1][5] = std::byte{0};
 	malformed[1][6] = std::byte{0xc0};
 	malformed[1][7] = std::byte{0x7f};
-	// The final authored float, the horizon distance, must also refuse a nonfinite value.
+	// The final authored float must also refuse a nonfinite value.
 	malformed[2][valid.size() - 4] = std::byte{0};
 	malformed[2][valid.size() - 3] = std::byte{0};
 	malformed[2][valid.size() - 2] = std::byte{0xc0};

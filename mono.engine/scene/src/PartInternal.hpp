@@ -47,6 +47,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 
 #include <algorithm>

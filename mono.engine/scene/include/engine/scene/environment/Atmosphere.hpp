@@ -33,6 +33,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace engine::ecs {
 	class Store;
@@ -365,6 +366,10 @@ namespace engine::scene {
 		// read off `CloudInstance`.
 		SurfaceEffect CloudEffect = SurfaceEffect::None;
 		core::Name CloudShader;
+
+		// Sky light above the drawn cloud, set where the cloud has dimmed the
+		// `OutdoorAmbient` this environment travels with. The cloud is lit by this.
+		std::optional<core::Color3> SkyAmbientAboveCloud;
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[2] = {};

@@ -51,8 +51,14 @@ namespace engine::render {
 		glm::uvec4 Phase;
 		glm::uvec4 Bricks;
 		glm::ivec4 Thermodynamics;
+		// The sounding, storm cells, cold pool and front, packed as `WeatherField` documents.
+		glm::ivec4 Levels[4];
+		glm::ivec4 Sounding;
+		glm::uvec4 Storm;
+		glm::ivec4 Front;
+		glm::ivec4 FrontBand;
 	};
-	static_assert(sizeof(WeatherGpuUniforms) == 176);
+	static_assert(sizeof(WeatherGpuUniforms) == 304);
 
 	// The horizontal span clouds are drawn over, in world metres, as minimum X, minimum
 	// Z, maximum X and maximum Z: the authored extent, or for a horizon layer
@@ -108,7 +114,7 @@ namespace engine::render {
 		glm::vec4 Texture{1.0f, 1.0f, 0.0f, 0.0f};
 		glm::uvec4 LookKeys{};
 	};
-	static_assert(sizeof(WeatherRayUniforms) == 688);
+	static_assert(sizeof(WeatherRayUniforms) == 816);
 
 	// Writes `look` into the march uniforms, profile included.
 	void ApplyWeatherLook(WeatherRayUniforms &uniforms, const WeatherLook &look);

@@ -188,3 +188,80 @@ TEST_CASE(
 		CHECK(restored == published);
 	}
 }
+
+TEST_CASE("a storm replays bit for bit from a checkpoint taken in its middle", "[weather][checkpoint]") {
+	SimulationDefinition definition;
+	definition.Grid.Cells = {10, 14, 8};
+	definition.Grid.Origin = {-5, 0, -4};
+	definition.Grid.CellSizeMetres = 500;
+	definition.Grid.Boundaries = {SolverBoundary::Open, SolverBoundary::GroundOpen, SolverBoundary::Periodic};
+	definition.TickRate = 1;
+	definition.MaximumVelocityMetresPerSecond = 80;
+	definition.PrecipitationPerSecond = 0.01f;
+	auto &storm = definition.Storm;
+	storm.Enabled = true;
+	storm.WindFromLevels = true;
+	storm.SurfacePressurePascals = 100000;
+	storm.LevelCount = 4;
+	storm.Levels = {
+		{{0, 27, 0.016f, {-3, 1}},
+		 {1500, 16, 0.011f, {3, 1}},
+		 {5000, -9, 0.003f, {6, 1}},
+		 {9000, -37, 0.0003f, {9, 0}}}
+	};
+	storm.CellStrength = 1;
+	storm.CellSpacingMetres = 4000;
+	storm.CellLifetimeSeconds = 900;
+	storm.CellUpdraftMetresPerSecond = 24;
+	storm.FrontDropCelsius = 6;
+	storm.FrontOffsetMetres = -3000;
+	storm.FrontSpeedMetresPerSecond = 5;
+	storm.FrontWidthMetres = 2000;
+	storm.RainEvaporation = 1;
+	storm.HailIntensity = 1;
+	SimulationForcing forcing;
+	forcing.WindTargetMetresPerSecond = {2, 0, 0};
+	forcing.WindRelaxationPerSecond = 0.0005f;
+	std::vector<float> heights(80, NO_TERRAIN_HEIGHT);
+	heights[33] = 500;
+	auto state = CreateSimulation(definition, SolverCell{}, forcing, heights);
+	REQUIRE(state);
+	SimulationWorkspace workspace;
+	while (state->Tick < 1200 && (state->Budget.PrecipitationWaterKilograms == 0 ||
+								  state->LastStorm.MaximumHailDiameterMetres == 0))
+		REQUIRE(StepSimulation(*state, workspace) == SimulationStatus::Success);
+	REQUIRE(state->Tick < 1200);
+	REQUIRE(state->LastStorm.ColdPoolSpeedMetresPerSecond > 0);
+
+	const auto encoded = EncodeCheckpoint(*state);
+	REQUIRE(encoded);
+	SimulationState restored;
+	REQUIRE(DecodeCheckpoint(*encoded, restored));
+	CHECK(restored == *state);
+	CHECK(EncodeCheckpoint(restored) == encoded);
+	SimulationState replayed;
+	REQUIRE(ReplaySimulation(restored, state->Tick + 8, 8, replayed) == SimulationStatus::Success);
+	for (uint32_t tick = 0; tick < 8; ++tick) {
+		REQUIRE(StepSimulation(*state, workspace) == SimulationStatus::Success);
+		REQUIRE(StepSimulation(restored) == SimulationStatus::Success);
+	}
+	CHECK(restored == *state);
+	CHECK(replayed == *state);
+
+	// A valid integrity word does not excuse a wrong version or an impossible flag.
+	const auto refuses = [&](size_t offset, std::byte value) {
+		auto edited = *encoded;
+		edited[offset] = value;
+		uint64_t digest = 14695981039346656037ull;
+		for (size_t index = 0; index + 8 < edited.size(); ++index)
+			digest = (digest ^ std::to_integer<uint8_t>(edited[index])) * 1099511628211ull;
+		for (size_t lane = 0; lane < 8; ++lane)
+			edited[edited.size() - 8 + lane] = static_cast<std::byte>(digest >> (8 * lane));
+		return !DecodeCheckpoint(edited, replayed);
+	};
+	CHECK_FALSE(refuses(4, (*encoded)[4]));
+	CHECK(refuses(4, std::byte{4}));
+	auto hailless = restored;
+	hailless.HailStonesPerCubicMetre.clear();
+	CHECK_FALSE(EncodeCheckpoint(hailless));
+}

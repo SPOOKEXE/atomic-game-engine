@@ -1,3 +1,4 @@
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -8,6 +9,8 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -211,6 +214,81 @@ TEST_CASE("a late joiner on a weather clock replays to the same particles", "[ga
 	const auto *earlyLog = early.Resource<scene::ParticleCollisionLog>();
 	REQUIRE(earlyLog);
 	CHECK((lateLog ? lateLog->Records.size() : 0) < earlyLog->Records.size());
+}
+
+TEST_CASE(
+	"debris round a tornado follows its foot and its wind alike on every machine", "[game][particles][weather]"
+) {
+	Register();
+	const auto build = [](ecs::Store &store, ecs::Scheduler &scheduler, float response, float density) {
+		physics::PreparePhysicsWorld(store);
+		Ground(store);
+		physics::SyncBroadphase(store);
+		const auto layer = store.CreateInstance(ecs::Classes::Find(core::Name("WeatherCompute")), "Storm");
+		const auto tornado = store.CreateInstance(ecs::Classes::Find(core::Name("WeatherVortex")), "Tornado");
+		store.SetParent(tornado, layer);
+		scene::WeatherVortex vortex;
+		vortex.OriginMetres = {-60, 1, 0};
+		vortex.TranslationMetresPerSecond = {10, 0, 0};
+		vortex.DebrisDensity = density;
+		store.Set(tornado, vortex);
+		const auto field = Field(store, scene::ParticleResponse::Bounce);
+		store.Set(field, scene::Transform{core::CFrame({34, 10, 0})});
+		auto settings = *store.Get<scene::PhysicalParticleField>(field);
+		settings.Velocity = {};
+		settings.HalfExtent = {4, 2, 4};
+		store.Set(field, settings);
+		store.Set(
+			field,
+			scene::PhysicalParticleSource{
+				.Source = tornado,
+				.Scale = 4.0f,
+				.Channel = scene::ParticleChannel::Debris,
+				.WindResponse = response
+			}
+		);
+		weather::RegisterWeatherClockSystem(scheduler);
+		game::RegisterWeatherGroundSystem(scheduler);
+	};
+	const auto mean = [](const ecs::Store &store, auto member) {
+		core::Vector3 sum;
+		for (const auto &particle : Particles(store))
+			for (size_t axis = 0; axis < 3; ++axis)
+				(&sum.X)[axis] += float(double((particle.*member)[axis]) / 65536.0);
+		return sum / std::max(float(Particles(store).size()), 1.0f);
+	};
+
+	ecs::Store early("particles.tornado.early"), late("particles.tornado.late");
+	ecs::Store calm("particles.tornado.calm"), clean("particles.tornado.clean");
+	ecs::Scheduler earlySystems, lateSystems, calmSystems, cleanSystems;
+	build(early, earlySystems, 2.0f, 0.65f);
+	build(late, lateSystems, 2.0f, 0.65f);
+	build(calm, calmSystems, 0.0f, 0.65f);
+	build(clean, cleanSystems, 2.0f, 0.0f);
+	for (auto *scheduler : {&earlySystems, &calmSystems, &cleanSystems})
+		game::RegisterPhysicalParticleSystem(*scheduler);
+	// Six seconds: the foot crosses from -60 to the middle of the ground.
+	for (int tick = 0; tick < 120; ++tick) {
+		earlySystems.Tick(early, 0.05f);
+		lateSystems.Tick(late, 0.05f);
+		calmSystems.Tick(calm, 0.05f);
+		cleanSystems.Tick(clean, 0.05f);
+	}
+	game::StepPhysicalParticles(late);
+
+	REQUIRE_FALSE(Particles(early).empty());
+	CHECK(Same(Particles(early), Particles(late)));
+	// Debris that ignores the wind falls where the box was when it spawned, at the foot's side.
+	REQUIRE_FALSE(Particles(calm).empty());
+	const float x = mean(calm, &scene::PhysicalParticle::Position).X;
+	CHECK(x > 10);
+	CHECK(x < 38);
+	// Carried debris swirls: it leaves the line the box travels along.
+	const auto drifted = mean(early, &scene::PhysicalParticle::Position) -
+						 mean(calm, &scene::PhysicalParticle::Position);
+	CHECK(core::Vector3{drifted.X, 0, drifted.Z}.Magnitude() > 10);
+	// No loose material, no debris.
+	CHECK(Particles(clean).empty());
 }
 
 namespace {

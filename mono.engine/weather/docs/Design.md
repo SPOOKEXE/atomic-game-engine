@@ -24,9 +24,16 @@ Luau and null in JavaScript. Malformed arguments are refused.
 `Layer` and `Mode` are strings. `Tick` and `Epoch` are decimal strings so values
 above 2^53 survive both VMs. `DefinitionRevision` is numeric. The record includes
 condensate kg/m^3, vapour kg/kg, temperature Celsius, pressure hPa, wind m/s,
-ice fraction, liquid/snow/hail mm/h, melting fraction and spawn seed, fog
-extinction per metre, charge separation and hail growth. Returned values are
-copies; editing the record does not edit ECS state.
+ice fraction, liquid/snow/hail mm/h, melting fraction and spawn seed, hail
+diameter in metres, evaporated fraction, fog extinction per metre, charge
+separation, hail growth, and the debris and damage potential of the layer's
+tornadoes. Returned values are copies; editing the record does not edit ECS
+state.
+
+`WeatherVortex:SampleVortex(position)` returns what one tornado does to the air
+there: wind, pressure deficit, condensation, debris, damage potential and
+influence, with the foot's position, the energy and the clock seconds they were
+evaluated at.
 
 ## Algorithm version 1
 
@@ -70,6 +77,74 @@ envelope, coverage response, growth envelope and moisture surplus. A named
 linear cosmetic saturation proxy responds to the authored temperature/lapse
 profile. This field is a designed weather approximation, not an atmospheric
 forecast or a mass-conserving fluid simulation.
+
+## Storm structure
+
+Every control below defaults to zero, and zero leaves the bytes of the plain
+field unchanged. `Compile` quantizes them once; scalar, batch and GLSL evaluation
+share the same integer responses.
+
+A sounding replaces the linear lapse, the single vapour ratio and the uniform
+wind with up to four levels, interpolated by altitude. Each level carries the
+code that saturates at its temperature, so a moist layer under a dry one makes
+cloud only where it belongs. `WindMetresPerSecond` is then the storm motion. The
+difference between a level's wind and that motion carries each noise lattice
+away over that lattice's own life, so shear tilts and stretches cloud by a
+bounded amount however old the weather is.
+
+Storm cells live on a square lattice that drifts with the storm motion. Each
+square hashes one cell per lifetime: whether it forms, how strong it is and where
+it stands. The cell grows, rains and decays as a pure function of the phase tick
+and stays inside its square, so one lookup is complete. It adds an updraft,
+inflow below its middle, outflow above and an anvil over its upper half, and
+scales rain through `PrecipitationCode`. Its cold pool spreads over the ground
+with the gust fastest at the edge and warm air riding up over it.
+
+A front is a line carried along its heading and bent by the large-scale noise.
+The colder air forms a wedge under the warmer, two cells back per cell of height.
+Air behind differs by the authored drop over the authored width, with a gust and
+lift along the line.
+
+`DensityUpperBound` includes the largest lift a cell or front adds, so an empty
+certificate stays valid with storms on.
+
+## Precipitation through the column
+
+Rate, phase and temperature come from the column above the query. Hail grows with
+the cold updraft it was held in: the mass-mean diameter runs from 5 to 50 mm
+aloft, inside an exponential size distribution. A ventilated stone's diameter to
+the power 1.75 shrinks with the warm degree-metres it falls through, so pea hail
+melts out where large stones land. What is lost becomes rain.
+
+`RainEvaporation` lets rain below cloud evaporate toward the wet-bulb
+temperature. The vapour it adds and the heat it takes balance through the latent
+heat used by the solver.
+
+`weather-precipitation.glsl` mirrors this on the device for particles. The CPU
+sampler stays the reference, and a GPU test compares them.
+
+## Light under cloud
+
+`QueryOverheadCloud` samples extinction on world-fixed columns round a viewer, and
+`SkyLightBelow` turns it into the share of sky light left there: a two-stream
+transmittance per column, averaged with weights that reach zero at the patch edge.
+The share is continuous in the viewer's position, is 1 above the layer and never
+falls below `MINIMUM_SKY_LIGHT`. The renderer multiplies `OutdoorAmbient` by it,
+scaled by `WeatherCompute::AmbientDimming`; `Ambient`, which also lights indoors, is
+left alone. The cloud itself stays lit by the undimmed sky.
+
+## Tornadoes
+
+A `WeatherVortex` is a child of its layer. `scene::PrepareVortex` resolves its
+controls at the layer's clock and `scene::SampleVortex` evaluates it anywhere, so
+every reader on every peer sees one tornado and nothing replicates per tick.
+`weather-vortex.glsl` mirrors the same terms for clouds of dust and particles.
+`ApplyVortices` puts it into a weather sample: the wind blends to the vortex by
+influence, pressure falls by the deficit, the air cools as it expands into it,
+and the funnel adds condensate.
+
+The vortex is authored flow, not a solved one. It does not feed back into the
+stateful solver or the layer's canonical cells.
 
 ## Time and changes
 
@@ -118,7 +193,7 @@ NEON, then apply the shared scalar semantic response. Tail cells and unsupported
 architectures use the scalar reference. O0 also selects scalar evaluation:
 its unoptimized intrinsic wrappers measured slower on the available x86 host.
 Exact byte parity is checked across spatial/phase boundaries and every tail
-length. The NEON branch has not been executed on this x86 host.
+length. `just weather-neon` runs the NEON branch under qemu.
 Stateful evolution and its complete checkpoints have separate owning APIs.
 
 ## Stateful terrain and falling water
@@ -148,10 +223,11 @@ enter the signed boundary budget. The declared dry-air/vapour enthalpy model
 omits liquid sensible heat consistently. The solver checks CFL, finite ranges,
 divergence and water/enthalpy residuals before publishing an entire tick.
 
-Checkpoint format 3 contains the complete definition, forcing history, budgets,
-terrain heights and mask, falling reservoir and physical cells. Decoding is
-bounded and transactional. Replicas retain checkpoint bytes with a derived
-query index, not another solver grid. Both integrity metadata and observed ECS
+Checkpoint format 5 contains the complete definition with its storm controls,
+forcing history, budgets, storm diagnostics, terrain heights and mask, falling
+reservoir, hail mass and stone count, and physical cells. Older formats are
+refused. Decoding is bounded and transactional. Replicas retain checkpoint bytes
+with a derived query index, not another solver grid. Both integrity metadata and observed ECS
 write versions invalidate that index, including replacements that retain the
 old footer. Failed initialization retains a diagnostic and retries after
 accepted inputs or checkpoint writes change. Terrain preparation uses ECS
@@ -163,6 +239,41 @@ them only after completed validation. Resource and recording failures retain a
 compatible completed publication or select the graphics fallback. Runtime
 parity and timing require the opt-in real-device fixtures.
 
+## Stateful storm dynamics
+
+With a sounding, storm cells, a front, rain evaporation or hail on, the solver
+measures air against a hydrostatic reference built from the sounding, or from
+the linear lapse without one. With all of them at zero the plain solver runs,
+bit for bit. Buoyancy in m/s² is `g * clamp((T - T0) / T0K + 0.61 * (rv - rv0)
+- (cloud + rain + hail) / rho, -1, 1)`, with `rho` fixed at 1.225 kg/m³. Rising
+air cools at `g / 1005` °C per metre. Saturation uses the Tetens formula at
+reference pressure, and reference humidity is capped at 95%.
+
+Storm triggers are warm, moist bubbles placed by seed, epoch and tick. They
+live for the first quarter of a cell's life and relax air over 60 s toward at
+most 10 °C of extra warmth. A front is full depth to 1500 m above the bottom of
+the grid, fades out by 4500 m, and sets matching inflow at open faces.
+
+Rain collects cloud at `0.0052 * (rain / 1 g/m³)^0.875` per second. It
+evaporates toward the wet bulb at `0.0015 * RainEvaporation *
+(rain / 1 g/m³)^0.65` per second, which makes cold pools.
+
+Hail stores mass (kg/m³) and stones (1/m³) per cell. Embryos start at 5 mm,
+stones stop at 100 mm, fall speed is `114.5 * sqrt(D)` m/s, and `D^1.25`
+shrinks linearly with time in warm air. Freezing releases 334 kJ/kg and melting
+takes it back. Stones under 1 mm become rain.
+
+Lift work, divergence enthalpy, trigger water and heat, and ground hail each
+have a named budget, so the water and enthalpy residuals cover every source.
+Substeps respect all three axes and the fastest stone.
+
+Memory admission is 200 bytes per cell on the CPU and 260 on the GPU, or 224 and
+284 with hail; the GPU also counts its diagnostics readback and storm frames.
+Grids hold at most 65,536 cells, 2 to 128 per axis.
+
+The GPU reads one storm frame per tick, built by the same CPU code, and mirrors
+the cell formulas in `weather-evolve.comp`. It agrees within tested tolerances,
+not bit for bit. Checkpoint replay is bit-exact only within one binary.
 
 ## CPU packing comparison
 

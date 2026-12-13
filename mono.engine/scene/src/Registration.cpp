@@ -74,6 +74,7 @@
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
@@ -622,7 +623,7 @@ namespace engine::scene {
 			const auto *layers = static_cast<const WeatherCompute *>(source);
 			for (size_t index = 0; index < count; ++index) {
 				const auto &layer = layers[index];
-				writer.WriteUInt32(3);
+				writer.WriteUInt32(5);
 				writer.WriteFloat(layer.CellSizeMetres);
 				writer.WriteFloat(layer.BaseHeightMetres);
 				writer.WriteFloat(layer.ThicknessMetres);
@@ -684,6 +685,30 @@ namespace engine::scene {
 				// Version 3: the presentation domain and its horizon distance.
 				writer.WriteName(core::Name(Describe(layer.Domain)));
 				writer.WriteFloat(layer.HorizonDistanceMetres);
+				// Version 4: ambient dimming under cloud.
+				writer.WriteFloat(layer.AmbientDimming);
+				// Version 5: the sounding, storm cells, cold pool, front and rain evaporation.
+				writer.WriteUInt32(layer.SoundingLevels);
+				for (const WeatherLevel &level : layer.Levels) {
+					writer.WriteFloat(level.AltitudeMetres);
+					writer.WriteFloat(level.TemperatureCelsius);
+					writer.WriteFloat(level.VapourMixingRatio);
+					writer.WriteFloat(level.WindMetresPerSecond.X);
+					writer.WriteFloat(level.WindMetresPerSecond.Y);
+					writer.WriteFloat(level.WindMetresPerSecond.Z);
+				}
+				writer.WriteFloat(layer.CellStrength);
+				writer.WriteFloat(layer.CellSpacingMetres);
+				writer.WriteFloat(layer.CellLifetimeSeconds);
+				writer.WriteFloat(layer.CellUpdraftMetresPerSecond);
+				writer.WriteFloat(layer.ColdPoolCelsius);
+				writer.WriteFloat(layer.ColdPoolDepthMetres);
+				writer.WriteFloat(layer.FrontDropCelsius);
+				writer.WriteFloat(layer.FrontHeadingDegrees);
+				writer.WriteFloat(layer.FrontOffsetMetres);
+				writer.WriteFloat(layer.FrontSpeedMetresPerSecond);
+				writer.WriteFloat(layer.FrontWidthMetres);
+				writer.WriteFloat(layer.RainEvaporation);
 			}
 		}
 
@@ -695,9 +720,9 @@ namespace engine::scene {
 			std::vector<WeatherCompute> candidate;
 			candidate.reserve(count);
 			for (size_t index = 0; index < count; ++index) {
-				// Version 2 predates the presentation domain and reads as Bounded.
+				// An older version ends before the fields later ones append, which keep their defaults.
 				const uint32_t version = reader.ReadUInt32();
-				if (version != 2 && version != 3) {
+				if (version < 2 || version > 5) {
 					reader.Fail();
 					return;
 				}
@@ -788,6 +813,30 @@ namespace engine::scene {
 						return;
 					}
 					layer.HorizonDistanceMetres = reader.ReadFloat();
+				}
+				if (version >= 4) layer.AmbientDimming = reader.ReadFloat();
+				if (version >= 5) {
+					layer.SoundingLevels = reader.ReadUInt32();
+					for (WeatherLevel &level : layer.Levels) {
+						level.AltitudeMetres = reader.ReadFloat();
+						level.TemperatureCelsius = reader.ReadFloat();
+						level.VapourMixingRatio = reader.ReadFloat();
+						level.WindMetresPerSecond = {
+							reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()
+						};
+					}
+					layer.CellStrength = reader.ReadFloat();
+					layer.CellSpacingMetres = reader.ReadFloat();
+					layer.CellLifetimeSeconds = reader.ReadFloat();
+					layer.CellUpdraftMetresPerSecond = reader.ReadFloat();
+					layer.ColdPoolCelsius = reader.ReadFloat();
+					layer.ColdPoolDepthMetres = reader.ReadFloat();
+					layer.FrontDropCelsius = reader.ReadFloat();
+					layer.FrontHeadingDegrees = reader.ReadFloat();
+					layer.FrontOffsetMetres = reader.ReadFloat();
+					layer.FrontSpeedMetresPerSecond = reader.ReadFloat();
+					layer.FrontWidthMetres = reader.ReadFloat();
+					layer.RainEvaporation = reader.ReadFloat();
 				}
 				if (reader.Failed() || !ValidWeatherCompute(layer)) {
 					reader.Fail();
@@ -893,7 +942,7 @@ namespace engine::scene {
 				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
 				sources[index].Scale = reader.ReadFloat();
 				const uint8_t channel = reader.ReadUInt8();
-				sources[index].Channel = channel <= static_cast<uint8_t>(VolumeChannel::Rain)
+				sources[index].Channel = channel <= static_cast<uint8_t>(VolumeChannel::Debris)
 											 ? static_cast<VolumeChannel>(channel)
 											 : VolumeChannel::Fog;
 			}
@@ -904,6 +953,7 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				writer.WriteUInt64(sources[index].Source.Id);
 				writer.WriteFloat(sources[index].Scale);
+				writer.WriteFloat(sources[index].WindResponse);
 				writer.WriteUInt8(static_cast<uint8_t>(sources[index].Channel));
 			}
 		}
@@ -913,8 +963,9 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				sources[index].Source = ecs::Entity{reader.ReadUInt64()};
 				sources[index].Scale = reader.ReadFloat();
+				sources[index].WindResponse = reader.ReadFloat();
 				const uint8_t channel = reader.ReadUInt8();
-				sources[index].Channel = channel <= static_cast<uint8_t>(ParticleChannel::All)
+				sources[index].Channel = channel <= static_cast<uint8_t>(ParticleChannel::Debris)
 											 ? static_cast<ParticleChannel>(channel)
 											 : ParticleChannel::Hail;
 			}
@@ -2038,8 +2089,9 @@ namespace engine::scene {
 		 "box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and "
 		 "seed. Live particles are stepped on each machine and never cross the wire."},
 		{"scene.PhysicalParticleSource",
-		 "On a `PhysicalParticleField`: the `WeatherCompute` whose clock steps the particles and whose "
-		 "precipitation (rain, snow, hail or all) scales the spawn rate, with a scale."},
+		 "On a `PhysicalParticleField`: the `WeatherCompute` or `WeatherVortex` whose clock steps the "
+		 "particles and whose precipitation (rain, snow, hail or all) or debris scales the spawn rate, "
+		 "with a scale and how fast the particles take up its wind."},
 		{"scene.PhysicalParticleWorld",
 		 "The live particles of every physical field in Q16 fixed point, stepped by `particles.physical` "
 		 "and drawn as small spheres. A record outlives its destroyed field until its last particle is "
@@ -2290,7 +2342,7 @@ namespace engine::scene {
 		{"scene.GpuParticleSource",
 		 "On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather "
 		 "supplies where and how fast rain, snow and hail fall; the field supplies their look, a "
-		 "population cap and a rate scale."},
+		 "population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead."},
 		{"scene.Humanoid",
 		 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
 		 "slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and "
@@ -2677,7 +2729,8 @@ namespace engine::scene {
 		 true},
 		{"scene.VolumeSource",
 		 "On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
-		 "each tick, the channel read (fog, humidity, condensate or rain) and a scale."},
+		 "each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A "
+		 "`WeatherVortex` shapes the medium point by point instead."},
 		{"scene.WorldBounds",
 		 "Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce "
 		 "loop and wire quantisation all read it.",
@@ -2685,6 +2738,10 @@ namespace engine::scene {
 		{"scene.WeatherCompute",
 		 "Authored world-unit weather controls on a WeatherCompute cloud provider: versioned seed, "
 		 "thermodynamics, wind, progression, sparse quality and optional consumer responses."},
+		{"scene.WeatherVortex",
+		 "An analytic tornado, as a child of a `WeatherCompute`: core and influence radius, height, peak "
+		 "speeds, pressure drop, moisture, debris, and where its foot stands and moves on the layer's "
+		 "clock. Its wind, pressure and cloud are computed from these wherever they are read."},
 		{"scene.WeatherAcceptedDefinition",
 		 "Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the "
 		 "authored provider.",
@@ -3669,6 +3726,11 @@ namespace engine::scene {
 		RegisterClothTuningComponents();
 		// Appended for the same reason: the uses of held tools.
 		RegisterToolActivationComponents();
+		// Appended for the same reason; explicit padding keeps the generated form deterministic.
+		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
+
+		ecs::Components::Register<ContactReporting>("scene.ContactReporting");
+		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
 	}
 
 	void RegisterSceneClasses() {

@@ -34,6 +34,15 @@ With no vector field, particles retain their initial velocity plus acceleration.
 Changing samples resets the device population. Changing tint, size or
 acceleration preserves live positions.
 
+`Source` and `SourceScale` make the field draw the precipitation of a
+`WeatherCompute` instead of its own population. The device samples that weather
+on a small grid of columns round the camera, so each particle shows as rain,
+snow or hail only where that phase falls, as many of them as the local rate
+asks for, carried by the local wind. `RequestedCount` caps the population,
+which stands for the heaviest rate the weather may bring. Non-empty
+`SpawnSamples` replace the generated drops; their velocities are relative to
+the air.
+
 The durable `Definition` property is an internal bounded encoding of styles and
 samples. Authored worlds and ECS snapshots retain it; scripts use the explicit
 methods above. Physics, damage, weather formulas and application-specific group

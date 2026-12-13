@@ -154,6 +154,7 @@ namespace engine::render {
 		profile.BaseTemperatureCelsius = controls.BaseTemperatureCelsius;
 		profile.BasePressureHectopascals = controls.BasePressureHectopascals;
 		profile.TemperatureLapseCelsiusPerKilometre = controls.TemperatureLapseCelsiusPerKilometre;
+		profile.Sounding = scene::SoundingOf(controls);
 		return profile;
 	}
 
@@ -167,11 +168,13 @@ namespace engine::render {
 				? glm::vec4{direction.X / length, direction.Y / length, direction.Z / length, 0}
 				: glm::vec4{0, -1, 0, 0};
 		result.Direct = {lighting.Direct.R, lighting.Direct.G, lighting.Direct.B, 0};
-		// The cloud volume receives the base ambient and the average hemispheric sky contribution.
+		// The cloud volume receives the base ambient and the average hemispheric sky
+		// contribution, from the sky above it rather than what is left below it.
+		const auto &sky = lighting.EnvironmentState.SkyAmbientAboveCloud.value_or(lighting.OutdoorAmbient);
 		result.Ambient = {
-			lighting.Ambient.R + lighting.OutdoorAmbient.R * .5f,
-			lighting.Ambient.G + lighting.OutdoorAmbient.G * .5f,
-			lighting.Ambient.B + lighting.OutdoorAmbient.B * .5f,
+			lighting.Ambient.R + sky.R * .5f,
+			lighting.Ambient.G + sky.G * .5f,
+			lighting.Ambient.B + sky.B * .5f,
 			0
 		};
 		return result;
@@ -182,7 +185,7 @@ namespace engine::render {
 		const weather::WeatherTime &time,
 		const WeatherGpuGrid &grid
 	) {
-		return {
+		WeatherGpuUniforms uniforms{
 			.Grid = {grid.Dimensions, grid.CellCount},
 			.Origin = {grid.Origin.X, grid.Origin.Y, grid.Origin.Z, int32_t(grid.Stride)},
 			.Identity = {definition.Seed, definition.LayerKey, definition.Revision, definition.Version},
@@ -209,13 +212,42 @@ namespace engine::render {
 			.Time = {time.DisplacementQ8[0], time.DisplacementQ8[1], time.DisplacementQ8[2], time.Revision},
 			.Phase = {uint32_t(time.PhaseTick), uint32_t(time.PhaseTick >> 32), 0, 0},
 			.Bricks = {grid.BrickDimensions, grid.BrickCount},
-			.Thermodynamics = {
-				definition.SaturationBase,
-				definition.SaturationLapseQ8,
-				int32_t(definition.TemperatureSaturationQ8),
-				0
+			.Thermodynamics =
+				{definition.SaturationBase,
+				 definition.SaturationLapseQ8,
+				 int32_t(definition.TemperatureSaturationQ8),
+				 0},
+			.Levels = {},
+			.Sounding =
+				{int32_t(definition.LevelCount), 0, definition.IceCell, int32_t(definition.IceSpanCells)},
+			.Storm =
+				{definition.CellStrength,
+				 definition.CellShift,
+				 definition.CellLifetimeShift,
+				 definition.CellUpdraft | definition.CellInflow << 8 | definition.ColdPool << 16 |
+					 definition.ColdPoolGust << 24},
+			.Front =
+				{definition.FrontCosQ8,
+				 definition.FrontSinQ8,
+				 definition.FrontOffsetQ8,
+				 int32_t(definition.FrontSpeedQ20)},
+			.FrontBand = {
+				int32_t(definition.FrontStepQ8),
+				definition.FrontDrop,
+				int32_t(definition.FrontGust),
+				int32_t(definition.ColdPoolCells)
 			},
 		};
+		uint32_t saturations = 0;
+		for (uint32_t index = 0; index < definition.LevelCount; ++index) {
+			const auto &level = definition.Levels[index];
+			const uint32_t codes = uint32_t(level.Wind[0] + 127) | uint32_t(level.Wind[1] + 127) << 8 |
+								   uint32_t(level.Wind[2] + 127) << 16 | level.Vapour << 24;
+			uniforms.Levels[index] = {level.Cell, level.DriftQ16[0], level.DriftQ16[1], int32_t(codes)};
+			saturations |= level.Saturation << (8 * index);
+		}
+		uniforms.Sounding.y = int32_t(saturations);
+		return uniforms;
 	}
 
 	uint64_t WeatherSignature(const WeatherGpuUniforms &uniforms) {
@@ -240,6 +272,12 @@ namespace engine::render {
 			  profile.BasePressureHectopascals,
 			  profile.TemperatureLapseCelsiusPerKilometre})
 			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
+		// Only the temperature of a level decodes cells; its wind and vapour are already in them.
+		for (uint32_t index = 0; index < profile.Sounding.Count; ++index)
+			for (float value :
+				 {profile.Sounding.Levels[index].AltitudeMetres,
+				  profile.Sounding.Levels[index].TemperatureCelsius})
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 		return signature;
 	}
 
@@ -287,8 +325,28 @@ namespace engine::render {
 			  controls.GrowthRate,
 			  controls.PrecipitationRate,
 			  controls.GroundVapourFluxKilogramsPerSquareMetreSecond,
-			  controls.RainFallSpeedMetresPerSecond})
+			  controls.RainFallSpeedMetresPerSecond,
+			  controls.CellStrength,
+			  controls.CellSpacingMetres,
+			  controls.CellLifetimeSeconds,
+			  controls.CellUpdraftMetresPerSecond,
+			  controls.FrontDropCelsius,
+			  controls.FrontHeadingDegrees,
+			  controls.FrontOffsetMetres,
+			  controls.FrontSpeedMetresPerSecond,
+			  controls.FrontWidthMetres,
+			  controls.RainEvaporation,
+			  controls.HailIntensity})
 			signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
+		const auto sounding = scene::SoundingOf(controls);
+		for (uint32_t index = 0; index < sounding.Count; ++index)
+			for (float value :
+				 {sounding.Levels[index].AltitudeMetres,
+				  sounding.Levels[index].TemperatureCelsius,
+				  sounding.Levels[index].VapourMixingRatio,
+				  sounding.Levels[index].WindMetresPerSecond.X,
+				  sounding.Levels[index].WindMetresPerSecond.Z})
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 		return signature;
 	}
 

@@ -1175,6 +1175,7 @@ declare namespace Enum {
 		readonly Snow: ParticleChannel;
 		readonly Hail: ParticleChannel;
 		readonly All: ParticleChannel;
+		readonly Debris: ParticleChannel;
 	};
 	const ParticleEmitterShape: {
 		readonly Box: ParticleEmitterShape;
@@ -1452,6 +1453,7 @@ declare namespace Enum {
 		readonly Humidity: VolumeChannel;
 		readonly Condensate: VolumeChannel;
 		readonly Rain: VolumeChannel;
+		readonly Debris: VolumeChannel;
 	};
 	const VolumeShape: {
 		readonly Box: VolumeShape;
@@ -2042,6 +2044,8 @@ declare interface Instance {
 	SetAppliedTorque(torque: Vector3): void;
 	// WeatherCompute only. Missing, disabled or unavailable models return null.
 	Sample(positionMetres: Vector3, groundHeightMetres?: number | null): WeatherSample | null;
+	// WeatherVortex only. Null while it is disabled or outside a WeatherCompute.
+	SampleVortex(positionMetres: Vector3): WeatherVortexSample | null;
 	SetSpawnSamples(samples: ArrayBuffer): boolean;
 	SetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean;
 	Break(): number;
@@ -2685,6 +2689,7 @@ declare interface PhysicalParticleField extends PVInstance {
 	SourceChannel: Enum.ParticleChannel;
 	SourceScale: number;
 	Velocity: Vector3;
+	WindResponse: number;
 }
 
 declare interface ShaderLens extends PVInstance {
@@ -2808,6 +2813,7 @@ declare interface FogEffect extends Instance {
 
 declare interface WeatherCompute extends CloudCompute {
 	readonly AlgorithmVersion: number;
+	AmbientDimming: number;
 	AtmosphereDensityStrength: number;
 	AtmosphereGlareSuppression: number;
 	AtmosphereHazeStrength: number;
@@ -2816,7 +2822,13 @@ declare interface WeatherCompute extends CloudCompute {
 	BaseTemperatureCelsius: number;
 	BoundaryX: Enum.WeatherBoundary;
 	BoundaryZ: Enum.WeatherBoundary;
+	CellLifetimeSeconds: number;
 	CellSizeMetres: number;
+	CellSpacingMetres: number;
+	CellStrength: number;
+	CellUpdraftMetresPerSecond: number;
+	ColdPoolCelsius: number;
+	ColdPoolDepthMetres: number;
 	CondensateScale: number;
 	Coverage: number;
 	readonly DefinitionRevision: number;
@@ -2825,12 +2837,33 @@ declare interface WeatherCompute extends CloudCompute {
 	FeatureCells: number;
 	FogStrength: number;
 	FrontContrast: number;
+	FrontDropCelsius: number;
+	FrontHeadingDegrees: number;
+	FrontOffsetMetres: number;
+	FrontSpeedMetresPerSecond: number;
+	FrontWidthMetres: number;
 	GroundVapourFluxKilogramsPerSquareMetreSecond: number;
 	GrowthRate: number;
 	HailIntensity: number;
 	HorizonDistanceMetres: number;
 	IceFraction: number;
 	LayerName: string;
+	Level1AltitudeMetres: number;
+	Level1TemperatureCelsius: number;
+	Level1VapourMixingRatio: number;
+	Level1WindMetresPerSecond: Vector3;
+	Level2AltitudeMetres: number;
+	Level2TemperatureCelsius: number;
+	Level2VapourMixingRatio: number;
+	Level2WindMetresPerSecond: Vector3;
+	Level3AltitudeMetres: number;
+	Level3TemperatureCelsius: number;
+	Level3VapourMixingRatio: number;
+	Level3WindMetresPerSecond: Vector3;
+	Level4AltitudeMetres: number;
+	Level4TemperatureCelsius: number;
+	Level4VapourMixingRatio: number;
+	Level4WindMetresPerSecond: Vector3;
 	LiftMetresPerSecond: number;
 	LightningRate: number;
 	LodError: number;
@@ -2841,6 +2874,7 @@ declare interface WeatherCompute extends CloudCompute {
 	Paused: boolean;
 	PrecipitationRate: number;
 	PressureVariationHectopascals: number;
+	RainEvaporation: number;
 	RainFallSpeedMetresPerSecond: number;
 	ShadowCascades: number;
 	ShadowDistanceMetres: number;
@@ -2849,6 +2883,7 @@ declare interface WeatherCompute extends CloudCompute {
 	ShadowUpdateSeconds: number;
 	ShadowsEnabled: boolean;
 	ShearMetresPerSecond: number;
+	SoundingLevels: number;
 	StormIntensity: number;
 	TemperatureLapseCelsiusPerKilometre: number;
 	TemperatureVariationCelsius: number;
@@ -3302,6 +3337,31 @@ declare interface MeshDeformer extends Instance {
 	Order: number;
 	OutputAttribute: number;
 	Program: string;
+}
+
+declare interface WeatherVortex extends Instance {
+	CoreRadiusMetres: number;
+	CounterClockwise: boolean;
+	DebrisDensity: number;
+	DowndraftMetresPerSecond: number;
+	Enabled: boolean;
+	Energy: number;
+	GroundFriction: number;
+	Humidity: number;
+	InflowMetresPerSecond: number;
+	InfluenceRadiusMetres: number;
+	LifecycleSeconds: number;
+	OriginMetres: Vector3;
+	OriginSeconds: number;
+	OutflowMetresPerSecond: number;
+	PressureDropHectopascals: number;
+	TangentialMetresPerSecond: number;
+	Tightness: number;
+	TopHeightMetres: number;
+	TranslationMetresPerSecond: Vector3;
+	TurbulenceMetresPerSecond: number;
+	UpdraftMetresPerSecond: number;
+	UpperWindMetresPerSecond: Vector3;
 }
 
 declare interface ShaderScript extends Instance {
@@ -4555,10 +4615,25 @@ declare interface WeatherSample {
 	SnowMillimetresPerHour: number;
 	HailMillimetresPerHour: number;
 	MeltingFraction: number;
+	HailDiameterMetres: number;
+	EvaporatedFraction: number;
 	SpawnSeed: number;
 	FogExtinctionPerMetre: number;
 	ChargeSeparation: number;
 	HailGrowth: number;
+	Debris: number;
+// One tornado's own air at a position, at its layer's presented time. Influence is the share of the
+// air the layer gives up to it there.
+declare interface WeatherVortexSample {
+	ElapsedSeconds: number;
+	CentreMetres: Vector3;
+	Energy: number;
+	WindMetresPerSecond: Vector3;
+	PressureDeficitHectopascals: number;
+	Condensation: number;
+	Debris: number;
+	DamagePotential: number;
+	Influence: number;
 }
 
 declare interface RunService {
@@ -5793,6 +5868,7 @@ declare const Instance: {
 		(className: "WrinkleMesh", parent?: Instance): WrinkleMesh;
 		(className: "SkinContact", parent?: Instance): SkinContact;
 		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
+		(className: "WeatherVortex", parent?: Instance): WeatherVortex;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

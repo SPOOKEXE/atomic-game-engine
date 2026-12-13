@@ -122,10 +122,15 @@ namespace engine::render {
 			(environment.CloudLayer.Enabled ||
 			 (environment.Weather.ShadowsEnabled && environment.Weather.ShadowStrength > 0 &&
 			  environment.Weather.ShadowDistanceMetres > 0));
-		if (!environment.HasWeatherCompute || !environment.Weather.Enabled || !environment.HasClouds ||
-			!visibleMedium)
-			return std::nullopt;
 		const bool stateful = environment.Weather.Mode == scene::WeatherMode::Stateful;
+		// Precipitation falls from the resident solver cells whether or not their cloud is drawn.
+		const bool falls = stateful && Input.Source != nullptr &&
+						   std::ranges::any_of(Input.Source->WeatherParticles, [](const auto &packet) {
+							   return packet.Precipitation.BoundMillimetresPerHour > 0;
+						   });
+		if (!environment.HasWeatherCompute || !environment.Weather.Enabled || !environment.HasClouds ||
+			(!visibleMedium && !falls))
+			return std::nullopt;
 		if (stateful && !State->WeatherEvolutionCompute) return std::nullopt;
 		const auto cached = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		std::optional<weather::CompiledWeather> compiled;
@@ -1738,7 +1743,7 @@ namespace engine::render {
 		if (context.Reads.size() != 6 || context.Writes.size() != 2) return false;
 		const auto inputs = WeatherInputs();
 		if (Live.WeatherFallbackApplied || !State->Caps.HasCompute || !State->WeatherRaysCompute || !inputs ||
-			!Prepared.CurrentLighting.EnvironmentState.CloudLayer.Enabled)
+			!VisibleWeatherMedium(Prepared.CurrentLighting.EnvironmentState))
 			return true;
 		const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		if (generation == nullptr || !WeatherProductsReady(generation, Live.Command)) return true;
@@ -2207,6 +2212,9 @@ namespace engine::render {
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->LocalShadows, sizeof(State->LocalShadows));
+		SDL_PushGPUFragmentUniformData(
+			Live.Command, 3, Prepared.VolumeVortices.data(), sizeof(Prepared.VolumeVortices)
+		);
 		const SDL_GPUViewport viewport{0, 0, float(target.Width), float(target.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(target.Width), int(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);

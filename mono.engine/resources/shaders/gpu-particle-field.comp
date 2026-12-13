@@ -3,6 +3,13 @@
 // Generic device-local particles consume authored initial conditions and the
 // same bounded vector-field sampling contract as ordinary particle emitters.
 //
+// A weather population reads the local precipitation map (see
+// weather-precipitation-map.glsl) where each particle is. The population stands
+// for the heaviest rate the weather may bring, and every particle holds one
+// fixed share of it: it shows as rain, snow or hail while the local rates reach
+// its share and stays hidden otherwise, falling at that phase's speed in the
+// local wind.
+//
 // A weather field's rain also meets the rain exposure map: a drop that falls
 // to or below the first surface along the fall ends there. The particles are
 // a sparse picture of the rain, far fewer than the drops landing, so the
@@ -14,6 +21,10 @@
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D rainExposureImage;
 layout(set = 0, binding = 1, std430) readonly buffer Samples { vec4 rows[]; } samples;
+layout(set = 0, binding = 2, std430) readonly buffer Precipitation { vec4 rows[]; } precipitation;
+#define WEATHER_PRECIPITATION_ROWS precipitation.rows
+#include "weather-precipitation-map.glsl"
+#include "weather-vortex.glsl"
 layout(set = 1, binding = 0, std430) buffer States { vec4 rows[]; } states;
 // A count, then two rows a splash: where and when, then which way is up and its size.
 layout(set = 1, binding = 1, std430) buffer Splashes { uvec4 count; vec4 rows[]; } splashes;
@@ -22,6 +33,8 @@ layout(set = 2, binding = 0) uniform Field {
 	vec4 rotation;
 	vec4 bounds;
 	uvec4 control;
+	// x sample rows, y the population kind: 0 generic, 1 weather that follows its
+	// own samples, 2 weather that follows the precipitation map.
 	uvec4 sampleOptions;
 	vec4 accelerations[3];
 	vec4 fieldCentre;
@@ -37,9 +50,25 @@ layout(set = 2, binding = 0) uniform Field {
 	// x the splash ring's capacity (zero for none), y the radius splashes
 	// spawn in, z the splash clock, w how many to spawn this step.
 	vec4 splash;
+	// The rest serves kind 2.
+	PrecipitationMap map;
+	// x the rate the whole population stands for and y the scale on local rates,
+	// z the rate `splash.w` stands for, all in mm/h but the scale.
+	vec4 rates;
+	// The wind the sample paths were cleared of geometry along.
+	vec4 pathWind;
+	// Samples are sorted by layer: where layers 1 and 2 start. z is 1 when the
+	// samples are authored, so they keep their own velocity and lifetime. w is 1
+	// when stones are drawn at their local size.
+	uvec4 paths;
+	// x how many tornadoes carry the particles, y the scale on their wind, z whose samples the
+	// field has: 0 not a tornado's field, 1 its own, 2 ones made for the tornado.
+	vec4 vortexState;
+	VortexField vortices[4];
 } field;
 
-
+const uint HIDDEN_LAYER = 3u;
+const uint FOLLOWS_MAP = 2u;
 
 uint Mix(uint value) { value ^= value >> 16u; value *= 0x7feb352du; value ^= value >> 15u; value *= 0x846ca68bu; value ^= value >> 16u; return value; }
 vec3 TurnedBy(vec4 turn, vec3 value) { return value + 2.0 * cross(turn.xyz, cross(turn.xyz, value) + turn.w * value); }
@@ -63,6 +92,56 @@ vec3 FieldVelocity(vec3 worldPosition) {
 	vec3 radial = FieldUnit(direction), axis = twoDimensional ? vec3(0.0, 1.0, 0.0) : FieldUnit(field.fieldAxis.xyz);
 	vec3 velocity = field.fieldVector.xyz + radial * field.fieldHalf.w + FieldUnit(cross(axis, radial)) * field.fieldAxis.w;
 	return (localSpace ? TurnedBy(field.fieldRotation, velocity) : velocity) * weight;
+}
+
+// The wind at a world position, given the wind of the air round the tornadoes.
+vec3 WithVortices(vec3 background, vec3 worldMetres) {
+	for (int index = 0; index < int(field.vortexState.x); ++index) {
+		VortexSample air = SampleVortex(field.vortices[index], worldMetres);
+		background = mix(background, air.Wind * field.vortexState.y, air.Influence);
+	}
+	return background;
+}
+
+// The physical wind at a world position, in metres per second. Everything a weather particle is
+// carried by comes through here; weather finer than the map's columns is added to it here too.
+vec3 PhysicalWind(vec3 worldMetres, LocalPrecipitation local) {
+	return WithVortices(local.WindMetresPerSecond, worldMetres);
+}
+
+// The phase a particle holding `share` of the population's rate falls as, or `HIDDEN_LAYER`.
+uint PhaseLayer(float share, vec3 rates) {
+	if (share < rates.x) return 0u;
+	if (share < rates.x + rates.y) return 1u;
+	return share < rates.x + rates.y + rates.z ? 2u : HIDDEN_LAYER;
+}
+
+// First sample row of a layer and how many it has.
+uvec2 LayerPaths(uint layer) {
+	uint first = layer == 0u ? 0u : layer == 1u ? field.paths.x : field.paths.y;
+	uint end = layer == 0u ? field.paths.x : layer == 1u ? field.paths.y : field.sampleOptions.x;
+	return uvec2(first, end - first);
+}
+
+// The sample a particle follows as `layer`. A hidden particle still falls, along any path, so it
+// shows again where the rain is.
+uint PathOf(uint index, uint layer) {
+	uvec2 paths = layer == HIDDEN_LAYER ? uvec2(0u) : LayerPaths(layer);
+	if (paths.y == 0u) paths = uvec2(0u, field.sampleOptions.x);
+	return paths.x + Mix(index + field.control.y) % paths.y;
+}
+
+// A layer without samples is not drawn by this field.
+uint DrawnLayer(uint layer) {
+	return layer != HIDDEN_LAYER && LayerPaths(layer).y > 0u ? layer : HIDDEN_LAYER;
+}
+
+// Velocity relative to the air: the sample's own, or a stone's by its local size.
+vec3 StillAirVelocity(uint path, uint layer, LocalPrecipitation local) {
+	vec3 velocity = TurnedBy(field.rotation, samples.rows[path * 2u + 1u].xyz);
+	if (layer == 2u && field.paths.z == 0u && local.HailDiameterMetres > 0.0)
+		velocity.y = -WeatherHailSpeed(local.HailDiameterMetres);
+	return velocity;
 }
 
 // Ends a falling drop on the first surface under it. True when it landed.
@@ -89,15 +168,89 @@ void Splash(uint index) {
 	float surface = textureLod(rainExposureImage, coordinate.xy, 0.0).r;
 	if (surface >= 0.999) return;
 	vec3 at = above + fall * ((surface - coordinate.z) / max(field.rainState.w, 1e-6));
+	if (field.sampleOptions.y == FOLLOWS_MAP &&
+		float(Mix(seed ^ 0x53504c41u) >> 8u) * (1.0 / 16777216.0) * field.rates.z >= PrecipitationAt(field.map, at).Rates.x)
+		return;
 	uint slot = atomicAdd(splashes.count.x, 1u) % capacity;
 	splashes.rows[slot * 2u] = vec4(at, field.splash.z);
 	splashes.rows[slot * 2u + 1u] = vec4(-fall, 1.0);
+}
+
+bool Escaped(vec3 position, vec3 velocity) {
+	vec3 local = TurnedBy(vec4(-field.rotation.xyz, field.rotation.w), position - field.centreDelta.xyz);
+	return any(greaterThan(abs(local), field.bounds.xyz)) || any(isnan(position)) || any(isinf(position)) ||
+		any(isnan(velocity)) || any(isinf(velocity));
+}
+
+// One step of a particle that follows the precipitation map. The state's last lane holds how far
+// along its cleared path a particle may still go: metres for generated samples, whose speed varies
+// with the weather, and seconds for authored ones.
+void Precipitate(uint index) {
+	float share = float(Mix(index ^ field.control.y ^ 0x53484152u) >> 8u) * (1.0 / 16777216.0) * field.rates.x;
+	float delta = field.centreDelta.w;
+	bool authored = field.paths.z != 0u;
+	bool reset = field.control.z != 0u;
+	vec3 position = vec3(0.0), velocity = vec3(0.0);
+	float remaining = 0.0;
+	uint layer = HIDDEN_LAYER;
+	if (!reset) {
+		position = states.rows[index * 2u].xyz;
+		velocity = states.rows[index * 2u + 1u].xyz;
+		remaining = states.rows[index * 2u + 1u].w;
+		LocalPrecipitation local = PrecipitationAt(field.map, position);
+		layer = DrawnLayer(PhaseLayer(share, local.Rates * field.rates.y));
+		vec3 still = StillAirVelocity(PathOf(index, layer), layer, local);
+		// Drag that balances gravity at the terminal speed brings a body to it at this rate.
+		float response = 1.0 - exp(-delta * 9.81 / max(length(still), 1.0));
+		velocity += (PhysicalWind(position, local) + still - velocity) * response;
+		if ((uint(field.fieldVector.w) & 1u) != 0u)
+			velocity += (FieldVelocity(position) - velocity) * min(delta * field.bounds.w, 1.0);
+		if (layer != HIDDEN_LAYER) velocity += field.accelerations[layer].xyz * delta;
+		position += velocity * delta;
+		remaining -= authored ? delta : length(velocity) * delta;
+		reset = remaining <= 0.0 || Escaped(position, velocity) || Landed(vec4(position, 1.0));
+	}
+	if (reset) {
+		// The phase depends on the place and the place on the phase's samples: look where any path
+		// starts first, then take a path of the phase found there.
+		uint path = PathOf(index, HIDDEN_LAYER);
+		vec3 start = field.centreDelta.xyz + TurnedBy(field.rotation, samples.rows[path * 2u].xyz);
+		layer = DrawnLayer(PhaseLayer(share, PrecipitationAt(field.map, start).Rates * field.rates.y));
+		path = PathOf(index, layer);
+		vec4 sampled = samples.rows[path * 2u];
+		vec3 cleared = samples.rows[path * 2u + 1u].xyz +
+			TurnedBy(vec4(-field.rotation.xyz, field.rotation.w), field.pathWind.xyz);
+		float seconds = sampled.w;
+		for (int axis = 0; axis < 3; ++axis)
+			if (abs(cleared[axis]) > 0.000001)
+				seconds = min(seconds,
+					max(0.0, ((cleared[axis] > 0.0 ? field.bounds[axis] : -field.bounds[axis]) - sampled[axis]) / cleared[axis]));
+		// A whole new population starts spread along its paths.
+		float age = field.control.z != 0u
+			? float(Mix(index ^ field.control.y) >> 8u) * (1.0 / 16777216.0) * seconds : 0.0;
+		position = field.centreDelta.xyz + TurnedBy(field.rotation, sampled.xyz + cleared * age);
+		remaining = (seconds - age) * (authored ? 1.0 : length(cleared));
+		LocalPrecipitation local = PrecipitationAt(field.map, position);
+		velocity = PhysicalWind(position, local) + StillAirVelocity(path, layer, local);
+	}
+	LocalPrecipitation here = PrecipitationAt(field.map, position);
+	layer = DrawnLayer(PhaseLayer(share, here.Rates * field.rates.y));
+	// The fraction of the layer lane is a stone's drawn size over four times its style's, which
+	// stands for 25 mm. Stones are drawn larger than life to stay visible.
+	float size = layer == 2u && field.paths.w != 0u
+		? clamp(here.HailDiameterMetres * 1.8, 0.02, 0.1) / 0.045 * 0.25 : 0.0;
+	states.rows[index * 2u] = vec4(position, float(layer) + size);
+	states.rows[index * 2u + 1u] = vec4(velocity, remaining);
 }
 
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	if (index < uint(field.splash.w)) Splash(index);
 	if (index >= field.control.x || field.sampleOptions.x == 0u) return;
+	if (field.sampleOptions.y == FOLLOWS_MAP) {
+		Precipitate(index);
+		return;
+	}
 	uint sampleIndex = Mix(index + field.control.y) % field.sampleOptions.x;
 	vec4 positionLifetime = samples.rows[sampleIndex * 2u];
 	vec4 velocityLayer = samples.rows[sampleIndex * 2u + 1u];
@@ -108,8 +261,10 @@ void main() {
 	if (!reset) { position = states.rows[index * 2u]; velocity = states.rows[index * 2u + 1u]; }
 	if (!reset) {
 		float delta = field.centreDelta.w;
-		if ((uint(field.fieldVector.w) & 1u) != 0u)
-			velocity.xyz += (FieldVelocity(position.xyz) - velocity.xyz) * min(delta * field.bounds.w, 1.0);
+		if ((uint(field.fieldVector.w) & 1u) != 0u || field.vortexState.x > 0.0) {
+			vec3 wind = WithVortices(FieldVelocity(position.xyz), position.xyz);
+			velocity.xyz += (wind - velocity.xyz) * min(delta * field.bounds.w, 1.0);
+		}
 		velocity.xyz += field.accelerations[layer].xyz * delta;
 		position.xyz += velocity.xyz * delta;
 		velocity.w += delta;
@@ -135,6 +290,16 @@ void main() {
 		float age = field.control.z != 0u ? float(Mix(index ^ field.control.y) >> 8u) * (1.0 / 16777216.0) * maximumAge : 0.0;
 		if (field.sampleOptions.y != 0u) position.xyz += TurnedBy(field.rotation, velocityLayer.xyz) * age;
 		velocity = vec4(TurnedBy(field.rotation, velocityLayer.xyz), age);
+		if (field.vortexState.z > 0.5) {
+			// Many particles share one generated sample: each takes it at its own turn about the axis.
+			if (field.vortexState.z > 1.5) {
+				float turn = float(Mix(index ^ 0x564f5254u) >> 8u) * (6.2831853 / 16777216.0);
+				vec2 offset = position.xz - field.centreDelta.xz;
+				float c = cos(turn), s = sin(turn);
+				position.xz = field.centreDelta.xz + vec2(offset.x * c - offset.y * s, offset.x * s + offset.y * c);
+			}
+			velocity.xyz += WithVortices(FieldVelocity(position.xyz), position.xyz);
+		}
 	}
 	states.rows[index * 2u] = position; states.rows[index * 2u + 1u] = velocity;
 }

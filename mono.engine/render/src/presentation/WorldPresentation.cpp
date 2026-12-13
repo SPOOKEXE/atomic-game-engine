@@ -3,6 +3,7 @@
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
 #include "presentation/PresentationSourceRows.hpp"
+#include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -506,6 +507,16 @@ namespace engine::render {
 				signature = FoldPresentationSpan(
 					signature, std::span<const scene::GpuParticleSpawnSample>(field.SpawnSamples)
 				);
+			const auto &fall = packet.Precipitation;
+			signature = FoldPresentationObject(signature, fall.BoundMillimetresPerHour);
+			signature = FoldPresentationObject(signature, fall.Scale);
+			signature = FoldPresentationObject(signature, fall.PathWindMetresPerSecond);
+			signature = FoldPresentation(signature, fall.AuthoredSamples);
+			signature = FoldPresentation(signature, packet.VortexCount);
+			signature = FoldPresentationObject(signature, packet.VortexScale);
+			for (const auto &vortex : std::span(packet.Vortices).first(packet.VortexCount))
+				signature = FoldPresentationObject(signature, VortexUniformOf(vortex));
+			signature = FoldPresentation(signature, fall.SizedStones);
 			const auto &flow = packet.ForceField;
 			signature = FoldCFrame(signature, flow.Frame);
 			signature = FoldPresentationObject(signature, flow.Vector);
@@ -538,6 +549,10 @@ namespace engine::render {
 			signature = FoldPresentation(signature, volume.ShadowSteps);
 			signature = FoldPresentation(signature, volume.Seed);
 			signature = FoldPresentation(signature, static_cast<uint8_t>(volume.Shape));
+			if (volume.Vortex) {
+				signature = FoldPresentationObject(signature, VortexUniformOf(*volume.Vortex));
+				signature = FoldPresentation(signature, volume.VortexDebris ? 2u : 1u);
+			}
 			return FoldPresentation(signature, volume.Enabled ? 1u : 0u);
 		}
 
@@ -691,8 +706,33 @@ namespace engine::render {
 					 controls.StormIntensity,
 					 controls.HailIntensity,
 					 controls.LightningRate,
+					 controls.CellStrength,
+					 controls.CellSpacingMetres,
+					 controls.CellLifetimeSeconds,
+					 controls.CellUpdraftMetresPerSecond,
+					 controls.ColdPoolCelsius,
+					 controls.ColdPoolDepthMetres,
+					 controls.FrontDropCelsius,
+					 controls.FrontHeadingDegrees,
+					 controls.FrontOffsetMetres,
+					 controls.FrontSpeedMetresPerSecond,
+					 controls.FrontWidthMetres,
+					 controls.RainEvaporation,
 				 })
 				signature = FoldPresentationObject(signature, scalar == 0 ? 0.0f : scalar);
+			const auto sounding = scene::SoundingOf(controls);
+			signature = FoldPresentation(signature, sounding.Count);
+			for (uint32_t level = 0; level < sounding.Count; ++level) {
+				const auto &values = sounding.Levels[level];
+				for (const float scalar :
+					 {values.AltitudeMetres,
+					  values.TemperatureCelsius,
+					  values.VapourMixingRatio,
+					  values.WindMetresPerSecond.X,
+					  values.WindMetresPerSecond.Y,
+					  values.WindMetresPerSecond.Z})
+					signature = FoldPresentationObject(signature, scalar == 0 ? 0.0f : scalar);
+			}
 			signature = FoldPresentation(signature, controls.Seed);
 			signature = FoldPresentation(signature, controls.AlgorithmVersion);
 			signature = FoldPresentation(signature, controls.DefinitionRevision);

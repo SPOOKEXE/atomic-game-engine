@@ -22,6 +22,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 
 #include <glm/mat4x4.hpp>
 
@@ -144,6 +145,34 @@ namespace engine::render {
 		core::Name Owner;
 	};
 
+	// Makes a weather packet follow the precipitation round it. The renderer samples the weather's own
+	// field on the device, so a particle shows only where its phase falls, in the wind that blows there.
+	struct LocalPrecipitation {
+		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
+		// Zero leaves the packet to its spawn samples alone.
+		float BoundMillimetresPerHour = 0;
+		// Multiplies local rates before they are compared with the bound.
+		float Scale = 1;
+		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.
+		core::Vector3 PathWindMetresPerSecond;
+		// Whether the samples are authored, so they keep their velocity and lifetime rather than
+		// falling a cleared distance at the speed the weather gives them.
+		bool AuthoredSamples = false;
+		// Whether hail is drawn at its local size rather than its style's alone, which then stands
+		// for a 25 mm stone.
+		bool SizedStones = false;
+		bool operator==(const LocalPrecipitation &) const = default;
+	};
+
+	// Whether a field belongs to a tornado, which makes its sample velocities relative to the air.
+	enum class VortexParticles : uint8_t {
+		None = 0,
+		// The field's own samples.
+		Authored = 1,
+		// Samples made for the vortex, which any turn about its axis leaves as likely.
+		Generated = 2,
+	};
+
 	// An owned copy of authored initial conditions and the generic force field.
 	// No renderer path retains or dereferences a world row.
 	struct GpuParticleFieldView {
@@ -163,6 +192,18 @@ namespace engine::render {
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 		// The source's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader{};
+		// Weather packets only. With a bound, `Field.SpawnSamples` are sorted by layer.
+		LocalPrecipitation Precipitation;
+		// Tornadoes whose wind carries the particles, in place of the air round them as far as each
+		// one's influence goes.
+		//@{
+		std::array<scene::VortexField, scene::MAX_WEATHER_VORTICES> Vortices{};
+		uint32_t VortexCount = 0;
+		// Multiplies their wind.
+		float VortexScale = 1;
+		//@}
+		// What the vortex a field is sourced from did to its samples.
+		VortexParticles Vortex = VortexParticles::None;
 	};
 
 	// One camera invocation in a graph-owned frame.

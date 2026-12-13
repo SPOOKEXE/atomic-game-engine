@@ -8,6 +8,8 @@
 #include <engine/weather/Consumers.hpp>
 #include <engine/weather/Events.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -121,6 +123,25 @@ namespace engine::weather {
 	// `QueryWeather` at an earlier tick of the provider's clock, clamped into
 	// its current anchor. A stateful layer has no past, so it answers now.
 	[[nodiscard]] std::optional<ConsumerSample> QueryWeatherAt(
+		ecs::Store &store,
+		ecs::Entity provider,
+		core::Vector3 positionMetres,
+		float groundHeightMetres,
+		uint64_t tick
+	);
+	// The wind of one layer round a place at one tick: the layer's own wind there, with its
+	// tornadoes resolved at every position asked for.
+	struct WeatherWind {
+		core::Vector3 Background;
+		std::array<scene::VortexField, scene::MAX_WEATHER_VORTICES> Vortices{};
+		size_t VortexCount = 0;
+
+		[[nodiscard]] core::Vector3 At(core::Vector3 positionMetres) const {
+			return VortexWind(Background, std::span(Vortices).first(VortexCount), positionMetres);
+		}
+	};
+	// Resolves that wind for many samples near `positionMetres`. Nothing when the layer cannot answer.
+	[[nodiscard]] std::optional<WeatherWind> QueryWeatherWind(
 		ecs::Store &store,
 		ecs::Entity provider,
 		core::Vector3 positionMetres,

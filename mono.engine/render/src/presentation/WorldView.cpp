@@ -461,13 +461,23 @@ namespace engine::render {
 		frame.ParticleDelta = advanced ? time.Delta : 0.0f;
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
-		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() + 1;
+		store.Observe<scene::GpuParticleSource>();
+		store.Observe<scene::WeatherVortex>();
+		// Each count only grows, so the sum changes whenever a field, its source or a vortex does.
+		const uint64_t fieldDefinitionRevision = store.ComponentChangeVersion<scene::GpuParticleField>() +
+												 store.ComponentChangeVersion<scene::GpuParticleSource>() +
+												 store.ComponentChangeVersion<scene::WeatherVortex>() + 1;
 		store.Query<const scene::GpuParticleField, const scene::Transform>()
 			.Without<scene::OutsideWorld>()
 			.Each([&](ecs::Entity instance,
 					  const scene::GpuParticleField &field,
 					  const scene::Transform &transform) {
-				if (!fieldCollected && field.Enabled && !field.SpawnSamples.empty() &&
+				const auto *link = store.Get<scene::GpuParticleSource>(instance);
+				const ecs::Entity source = link ? link->Source : ecs::NULL_ENTITY;
+				const bool sourced = store.Alive(source) && store.Has<scene::WeatherVortex>(source);
+				const auto vortex = sourced ? scene::VortexFieldOf(store, source) : std::nullopt;
+				if (sourced && !vortex) return;
+				if (!fieldCollected && field.Enabled && (vortex || !field.SpawnSamples.empty()) &&
 					scene::ValidGpuParticleField(field)) {
 					// Refresh the owned packet in place so its sample capacity survives each tick.
 					if (!frame.GpuParticles) frame.GpuParticles.emplace();
@@ -475,12 +485,23 @@ namespace engine::render {
 					if (newWorld || packet.Source != instance ||
 						packet.DefinitionRevision != fieldDefinitionRevision) {
 						packet.Field = field;
+						packet.Vortex = !vortex						   ? VortexParticles::None
+										: field.SpawnSamples.empty() ? VortexParticles::Generated
+																	 : VortexParticles::Authored;
+						if (packet.Vortex == VortexParticles::Generated)
+							packet.Field.SpawnSamples = scene::VortexParticleSamples(*vortex, field.Seed);
 						core::Metrics::Count(
 							"render.gpu_particle_field.sample_collect_bytes",
 							field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 						);
 					}
 					packet.Frame = transform.Frame;
+					packet.VortexCount = vortex ? 1 : 0;
+					if (vortex) {
+						packet.Vortices[0] = *vortex;
+						packet.VortexScale = std::max(link->Scale, 0.0f);
+						packet.Frame.Position = packet.Frame.Position + vortex->CentreMetres;
+					}
 					packet.ForceField = scene::ResolveVectorField(store, instance);
 					packet.Source = instance;
 					packet.Effect = scene::ContentEffectOf(store, instance);

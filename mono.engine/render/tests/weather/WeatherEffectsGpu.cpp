@@ -9,12 +9,17 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
+#include <engine/weather/StatefulRuntime.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <optional>
+#include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.weather-effects-gpu")
 TEST_DEPENDS("engine.render.fixtures")
@@ -267,9 +272,161 @@ static void CheckLightningBranches(render::test::FixtureDevice &fixture) {
 	fixture.Render.ForgetWorld(view.World, view.WorldName);
 }
 
+// What one weather's precipitation adds to the image of a level camera at `eye`, in pixels, with
+// nothing else of the weather drawn. Waits for the solver of a stateful weather to publish.
+static size_t PrecipitationPixels(
+	render::test::FixtureDevice &fixture,
+	ecs::Store &store,
+	ecs::Entity provider,
+	core::Vector3 eye,
+	std::span<const std::byte> checkpoint = {}
+) {
+	render::SceneTarget target{129, 97};
+	render::View view;
+	view.Target = &target;
+	view.World = store.Identity();
+	view.WorldName = core::Name(store.Name());
+	view.CameraFrame.Position = eye;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1, 1, 1};
+	view.Lighting.FogEnd = 100'000;
+	view.ParticleDelta = 0;
+	auto &environment = view.Lighting.EnvironmentState;
+	environment.HasClouds = true;
+	environment.CloudLayer.Enabled = false;
+	environment.HasWeatherCompute = true;
+	environment.HasWeatherClock = true;
+	environment.CloudProvider = provider;
+	environment.Weather = *scene::WeatherControlsOf(store, provider);
+	environment.Clock = *store.Get<scene::WeatherClock>(provider);
+	if (!checkpoint.empty()) {
+		const auto &state = store.Get<weather::StatefulWeatherState>(provider)->Simulation;
+		view.WeatherCheckpoint = checkpoint;
+		view.WeatherSimulationLayer = core::Name(state.Definition.LayerName);
+		view.WeatherTerrainRevision = state.Definition.TerrainRevision;
+		view.WeatherCheckpointVersion = 1;
+		view.WeatherCheckpointTick = state.Tick;
+		view.WeatherCheckpointEpoch = state.Definition.WorldEpoch;
+		view.WeatherCheckpointRevision = state.Definition.Revision;
+	}
+	render::OverlayImage overlay;
+	const auto capture = [&] {
+		return render::test::CaptureResource(
+			fixture.Render,
+			core::Name("composed-image"),
+			view.Slot,
+			target.Width,
+			target.Height,
+			render::test::ImageFormat::Bgra8Unorm
+		);
+	};
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	const auto empty = capture();
+
+	render::WeatherEffectsFrame frame;
+	effects::RibbonBuffer ribbons;
+	std::vector<render::SceneLight> lights;
+	render::CollectWeatherEffects(store, view, frame, ribbons, lights);
+	REQUIRE(frame.Precipitation);
+	for (auto &style : frame.Precipitation->Field.Styles)
+		style = {{1, 1, 1}, 1, 0.3f, {}};
+	view.WeatherParticles = std::span<const render::GpuParticleFieldView>(&*frame.Precipitation, 1);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	do {
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		SDL_Delay(1);
+	} while (fixture.Render.HasPendingWeatherWork(view.World) && std::chrono::steady_clock::now() < deadline);
+	const auto drawn = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+	REQUIRE(drawn.Submitted);
+	CHECK(drawn.Particles > 0);
+	const auto image = capture();
+	size_t changed = 0;
+	for (uint32_t y = 0; y < image.Height; ++y)
+		for (uint32_t x = 0; x < image.Width; ++x) {
+			const size_t offset = y * image.RowStrideBytes + x * 4;
+			changed += !std::ranges::equal(
+				std::span(image.Bytes).subspan(offset, 3), std::span(empty.Bytes).subspan(offset, 3)
+			);
+		}
+	fixture.Render.ForgetWorld(view.World, view.WorldName);
+	return changed;
+}
+
+// One storm rains under its cell and nowhere else, and a simulated weather rains from the solver's
+// own cells although no cloud of it is drawn.
+static void CheckPrecipitationIsLocal(render::test::FixtureDevice &fixture) {
+	scene::RegisterSceneClasses();
+	scene::RegisterWeatherClockComponents();
+	weather::RegisterWeatherRuntimeComponents();
+	weather::RegisterStatefulWeatherComponents();
+	scene::WeatherCompute controls;
+	controls.CellSizeMetres = 32;
+	controls.BaseHeightMetres = 500;
+	controls.ThicknessMetres = 1500;
+	controls.PrecipitationRate = 60;
+	controls.CellStrength = 1;
+	controls.CellSpacingMetres = 4000;
+	controls.ShadowsEnabled = false;
+	{
+		ecs::Store store("weather.rain.local");
+		const auto provider = store.Create("weather");
+		store.Set(provider, controls);
+		weather::UpdateWeatherClocks(store);
+		const auto compiled = weather::Compile(controls);
+		REQUIRE(compiled);
+		const auto time = weather::WeatherTimeOf(*store.Get<scene::WeatherClock>(provider));
+		REQUIRE(time);
+		const auto code = [&](int32_t x, int32_t z) {
+			return weather::PrecipitationCode(compiled->Definition, *time, x, z);
+		};
+		std::optional<core::Vector3> wet, dry;
+		for (int32_t z = 0; z < 256 && !(wet && dry); z += 4)
+			for (int32_t x = 0; x < 256; x += 4) {
+				uint32_t least = 255, most = 0;
+				for (int32_t side = 0; side < 49; ++side) {
+					const uint32_t here = code(x + side % 7 - 3, z + side / 7 - 3);
+					least = std::min(least, here);
+					most = std::max(most, here);
+				}
+				const core::Vector3 eye{(float(x) + 0.5f) * 32, 20, (float(z) + 0.5f) * 32};
+				if (least > 128) wet = eye;
+				if (most == 0) dry = eye;
+			}
+		REQUIRE(wet);
+		REQUIRE(dry);
+		CHECK(PrecipitationPixels(fixture, store, provider, *wet) > 500);
+		CHECK(PrecipitationPixels(fixture, store, provider, *dry) == 0);
+	}
+	controls = {};
+	controls.Mode = scene::WeatherMode::Stateful;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 256;
+	controls.ExtentMetres = {256, 256, 256};
+	controls.PrecipitationRate = 10;
+	controls.ShadowsEnabled = false;
+	for (const float falling : {0.0005f, 0.0f}) {
+		CAPTURE(falling);
+		ecs::Store store("weather.rain.simulated");
+		const auto provider = store.Create("weather");
+		store.Set(provider, controls);
+		store.AdvanceTick(0);
+		weather::UpdateWeatherClocks(store);
+		weather::UpdateStatefulWeather(store);
+		auto *state = store.GetMutable<weather::StatefulWeatherState>(provider);
+		REQUIRE(state);
+		std::ranges::fill(state->Simulation.FallingCondensateKilogramsPerCubicMetre, falling);
+		state->Simulation.Budget.InitialWaterKilograms = weather::SimulationWaterKilograms(state->Simulation);
+		REQUIRE(weather::PublishStatefulCheckpoint(store, provider));
+		const auto bytes = store.Get<weather::StatefulWeatherCheckpoint>(provider)->Bytes;
+		const size_t pixels = PrecipitationPixels(fixture, store, provider, {0, 20, 0}, bytes);
+		CHECK((falling > 0 ? pixels > 500 : pixels == 0));
+	}
+}
+
 TEST_CASE("weather precipitation and lightning render on the GPU", "[weather][gpu][.]") {
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	CheckPrecipitationComposes(fixture);
+	CheckPrecipitationIsLocal(fixture);
 	CheckLightningBranches(fixture);
 }

@@ -295,6 +295,10 @@ namespace engine::render {
 			cloudCompute.Seed =
 				environment.Weather.Seed ^ WeatherLookOf(environment, environment.Weather).SeedKey;
 		}
+		// Cloud is lit by the sky above it, not by what it lets through to the ground.
+		const glm::vec4 cloudSky = environment.SkyAmbientAboveCloud
+									   ? Colour(*environment.SkyAmbientAboveCloud, OutdoorAmbient.w)
+									   : OutdoorAmbient;
 		auto shaders = EnvironmentShadersOf(environment);
 		if (environment.HasWeatherCompute && modes.Clouds != 0)
 			shaders.Clouds = static_cast<uint32_t>(cloudCompute.Shader);
@@ -336,7 +340,7 @@ namespace engine::render {
 				signature = Fold(signature, environment.Clock.ElapsedFractionQ32);
 				signature = Fold(signature, Sun);
 				signature = Fold(signature, Ambient);
-				signature = Fold(signature, OutdoorAmbient);
+				signature = Fold(signature, cloudSky);
 				signature = Fold(signature, Direct);
 			}
 			if (environment.CloudLayer.WindSpeed > 0.0f) {
@@ -369,7 +373,7 @@ namespace engine::render {
 			const float sunLength = std::sqrt(Sun.x * Sun.x + Sun.y * Sun.y + Sun.z * Sun.z);
 			const float sunlight =
 				sunLength > 0 && std::isfinite(sunLength) ? std::max(0.0f, -Sun.y / sunLength) : 1;
-			cloudColour *= Ambient + OutdoorAmbient * .5f + Direct * sunlight * .35f;
+			cloudColour *= Ambient + cloudSky * .5f + Direct * sunlight * .35f;
 			// The weather's wind carries the field; the cloud's own wind adds
 			// to it, as it drifts the volume's texture.
 			glm::vec2 wind{
@@ -545,6 +549,7 @@ namespace engine::render {
 			  &WeatherBakeCompute,
 			  &WeatherDetailCompute,
 			  &WeatherEvolutionCompute,
+			  &WeatherPrecipitationCompute,
 			  &WeatherTemporalCompute,
 			  &WeatherReconstructCompute,
 			  &WeatherShadowCompute}) {

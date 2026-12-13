@@ -205,7 +205,14 @@ TEST_CASE(
 	const auto visibility = render::ParticleVisibilitySignature(view);
 	packet.Field.Seed++;
 	CHECK(render::ParticleVisibilitySignature(view) != visibility);
-	CHECK(render::ScenePresentationSignaturesOf(view, {}).Particles != weatherParticles.Particles);
+	const auto reseeded = render::ScenePresentationSignaturesOf(view, {}).Particles;
+	CHECK(reseeded != weatherParticles.Particles);
+	// How a packet follows the weather round it is part of its image too.
+	packet.Precipitation.BoundMillimetresPerHour = 8;
+	const auto following = render::ScenePresentationSignaturesOf(view, {}).Particles;
+	CHECK(following != reseeded);
+	packet.Precipitation.PathWindMetresPerSecond.X = 3;
+	CHECK(render::ScenePresentationSignaturesOf(view, {}).Particles != following);
 	view.GpuParticles.emplace();
 	view.GpuParticles->DefinitionRevision = 1;
 	const auto combined = render::ScenePresentationSignaturesOf(view, {}).Particles;

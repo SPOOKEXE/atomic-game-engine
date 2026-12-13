@@ -9,6 +9,7 @@
 
 #include <engine/render/Renderer.hpp>
 #include <engine/weather/Consumers.hpp>
+#include <engine/weather/Overhead.hpp>
 
 #include <optional>
 #include <span>
@@ -18,18 +19,40 @@ namespace engine::ecs {
 }
 
 namespace engine::render {
+	// Sky light reaching one camera through the cloud above it. `Cloud` is kept for
+	// the tick and layer named by the keys; `Share` eases towards what it gives, so
+	// neither a weather tick nor a new checkpoint steps the light.
+	struct SkyShade {
+		std::optional<weather::OverheadCloud> Cloud;
+		// 1 leaves the authored `OutdoorAmbient` as it is.
+		float Share = 1.0f;
+		bool Active = false;
+		// What `Cloud` was read from, and the eye and world seconds of the last frame.
+		//@{
+		ecs::Entity Provider = ecs::NULL_ENTITY;
+		uint32_t Definition = 0;
+		uint64_t World = 0;
+		uint64_t Epoch = 0;
+		uint64_t Tick = 0;
+		core::Vector3 EyeMetres;
+		double Seconds = 0.0;
+		//@}
+	};
+
 	// One reusable camera packet. Cache keys describe derived presentation work.
 	struct WeatherEffectsFrame {
 		// Separate weather population preserves an authored generic particle field.
 		std::optional<GpuParticleFieldView> Precipitation;
 		// Weather response applied to a copy of authored lighting.
 		scene::WorldLighting Lighting;
-		// Whether a selected enabled weather provider supplied this packet.
+		// Whether `Lighting` replaces the view's own lighting.
 		bool HasLighting = false;
 		// Prepared camera response samples, refreshed on bounded maintenance.
 		std::optional<weather::ConsumerSample> Sample;
 		// Ground condensate is one separate participating medium.
 		std::optional<scene::VolumeState> Fog;
+		// Sky light lost to the cloud overhead, already applied to `Lighting`.
+		SkyShade Shade;
 		// Last rebuilt semantic packet and camera/geometry cache keys.
 		//@{
 		uint64_t Signature = 0;
@@ -52,6 +75,9 @@ namespace engine::render {
 	);
 	// Copies near-weather emission and terrain-relative fog; appends current
 	// deterministic discharge ribbons and lights to existing authored geometry.
+	// Dims `OutdoorAmbient` by the cloud above the camera. `Direct` stays whole, since
+	// the cloud shadow pass darkens the sun per pixel, and so does `Ambient`, which is
+	// the light indoors too.
 	void CollectWeatherEffects(
 		ecs::Store &store,
 		const View &view,

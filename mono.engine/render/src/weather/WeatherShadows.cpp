@@ -41,7 +41,7 @@ namespace engine::render {
 			// `WeatherLook::Vertical`: the drawn band and its map to canonical height.
 			glm::vec4 Vertical;
 		};
-		static_assert(sizeof(WeatherShadowMapUniforms) == 384);
+		static_assert(sizeof(WeatherShadowMapUniforms) == 512);
 	}
 
 	WeatherShadowPlan BuildWeatherShadowPlan(

@@ -661,14 +661,15 @@ namespace engine::scene {
 			);
 			ecs::EnumTable::Register(
 				VolumeChannelEnum().Text(),
-				std::array<std::string_view, 4>{"Fog", "Humidity", "Condensate", "Rain"}
+				std::array<std::string_view, 5>{"Fog", "Humidity", "Condensate", "Rain", "Debris"}
 			);
 			ecs::EnumTable::Register(LensShapeEnum().Text(), std::array<std::string_view, 1>{"Sphere"});
 			ecs::EnumTable::Register(
 				ParticleResponseEnum().Text(), std::array<std::string_view, 3>{"Bounce", "Stick", "Die"}
 			);
 			ecs::EnumTable::Register(
-				ParticleChannelEnum().Text(), std::array<std::string_view, 4>{"Rain", "Snow", "Hail", "All"}
+				ParticleChannelEnum().Text(),
+				std::array<std::string_view, 5>{"Rain", "Snow", "Hail", "All", "Debris"}
 			);
 
 			// **The sky, both halves of it under `Lighting`.** Neither is a
@@ -989,6 +990,13 @@ namespace engine::scene {
 			RegisterClothStrandClasses(instance);
 			// Post-skin deformers and `MeshPart.ContactField`. Appended to keep existing class ids.
 			RegisterMeshDeformerClasses(instance);
+			// Tornadoes inside a weather layer. Appended to keep existing class ids.
+			const ecs::ClassId weatherVortex = ecs::Classes::Register(
+				"WeatherVortex", instance, std::array{ecs::Components::Of<WeatherVortex>()}
+			);
+			RegisterWeatherVortexProperties(weatherVortex);
+			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
+			TagProperty(weatherVortex, "Enabled", "Behavior");
 
 			return part;
 		}

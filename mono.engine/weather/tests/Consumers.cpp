@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -92,6 +93,99 @@ TEST_CASE("hail requires cold ice and bounded updrafts while lightning retains s
 	controls.WindMetresPerSecond.Y = 0;
 	CHECK(Query(controls).HailGrowth == 0);
 	CHECK(Query(controls).ChargeSeparation == 0);
+}
+
+TEST_CASE("large hail lands from a warm column that melts out pea hail", "[weather]") {
+	// Freezing aloft keeps every stone; more warmth always leaves less, and never grows stones.
+	const auto pea = weather::MeltHail(0.02f, 0);
+	const auto large = weather::MeltHail(1, 0);
+	CHECK(pea.MassFraction == Approx(1));
+	CHECK(pea.DiameterMetres == Approx(0.0059f).margin(0.0001f));
+	CHECK(large.DiameterMetres == Approx(0.05f).margin(0.0001f));
+	float previousPea = 1, previousLarge = 1;
+	for (float warmth = 5000; warmth <= 80000; warmth += 5000) {
+		const float peaMass = weather::MeltHail(0.02f, warmth).MassFraction;
+		const float largeMass = weather::MeltHail(1, warmth).MassFraction;
+		CHECK(peaMass <= previousPea);
+		CHECK(largeMass < previousLarge);
+		CHECK(largeMass > peaMass);
+		previousPea = peaMass;
+		previousLarge = largeMass;
+	}
+	CHECK(previousPea == 0);
+	CHECK(weather::MeltHail(0.02f, 80000).DiameterMetres == 0);
+	CHECK(previousLarge > 0.8f);
+	CHECK(weather::MeltHail(0, 0).MassFraction == 0);
+	CHECK(weather::HailFallSpeed(0.01f) == Approx(11.45f));
+	CHECK(weather::HailFallSpeed(0.04f) == Approx(2 * weather::HailFallSpeed(0.01f)));
+
+	// A summer storm: about 25 C at the ground and freezing near four kilometres.
+	scene::WeatherCompute controls;
+	controls.BaseHeightMetres = 1000;
+	controls.ThicknessMetres = 9000;
+	controls.BaseTemperatureCelsius = 25;
+	controls.TemperatureVariationCelsius = 0;
+	controls.TurbulenceMetresPerSecond = 0;
+	controls.PrecipitationRate = 40;
+	controls.IceFraction = 1;
+	controls.WindMetresPerSecond.Y = 8;
+	controls.LiftMetresPerSecond = 0;
+	controls.HailIntensity = 0.02f;
+	const auto small = Query(controls).Precipitation;
+	controls.HailIntensity = 0.8f;
+	const auto severe = Query(controls).Precipitation;
+	CHECK(small.HailMillimetresPerHour < 0.02f * 40 * 0.1f);
+	CHECK(severe.HailMillimetresPerHour > 0.8f * 40 * 0.8f);
+	CHECK(severe.HailDiameterMetres > 0.035f);
+	CHECK(severe.SnowMillimetresPerHour < 0.01f);
+	CHECK(
+		severe.LiquidMillimetresPerHour + severe.SnowMillimetresPerHour + severe.HailMillimetresPerHour ==
+		Approx(40)
+	);
+}
+
+TEST_CASE("rain evaporates into dry air and cools it toward the wet bulb", "[weather]") {
+	scene::WeatherCompute controls;
+	controls.BaseTemperatureCelsius = 30;
+	controls.TemperatureVariationCelsius = 0;
+	controls.VapourMixingRatio = 0.006f;
+	controls.FrontContrast = 0;
+	controls.PrecipitationRate = 5;
+	const auto unchanged = Query(controls);
+	CHECK(unchanged.Precipitation.EvaporatedFraction == 0);
+	CHECK(unchanged.Precipitation.LiquidMillimetresPerHour == Approx(5));
+	controls.RainEvaporation = 1;
+	const auto dry = Query(controls);
+	CHECK(dry.Precipitation.EvaporatedFraction > 0.3f);
+	CHECK(
+		dry.Precipitation.LiquidMillimetresPerHour == Approx(5 * (1 - dry.Precipitation.EvaporatedFraction))
+	);
+	// The rain thins on the way down: less has gone higher up.
+	CHECK(
+		Query(controls, {0, 1200, 0}).Precipitation.EvaporatedFraction < dry.Precipitation.EvaporatedFraction
+	);
+	const float cooling = unchanged.Air.TemperatureCelsius - dry.Air.TemperatureCelsius;
+	CHECK(cooling > 3);
+	const auto wetBulb = weather::WetBulbTemperature(
+		unchanged.Air.TemperatureCelsius,
+		unchanged.Air.PressureHectopascals,
+		unchanged.Air.VapourKilogramsPerKilogram
+	);
+	REQUIRE(wetBulb);
+	CHECK(dry.Air.TemperatureCelsius > *wetBulb);
+	// The vapour gained carries exactly the latent heat the air gave up.
+	CHECK(
+		(dry.Air.VapourKilogramsPerKilogram - unchanged.Air.VapourKilogramsPerKilogram) * 2.5e6f ==
+		Approx(1005 * cooling).epsilon(0.001)
+	);
+	controls.PrecipitationRate = 80;
+	CHECK(Query(controls).Precipitation.EvaporatedFraction < dry.Precipitation.EvaporatedFraction);
+	// Saturated air takes no more water.
+	const auto saturated = weather::SaturationMixingRatio(20, 1000);
+	CHECK(*weather::WetBulbTemperature(20, 1000, *saturated) == Approx(20).margin(0.001));
+	// 30 C air at 27 percent humidity has a wet bulb near 17 C.
+	CHECK(*weather::WetBulbTemperature(30, 1000, 0.0072f) == Approx(17.2f).margin(0.4));
+	CHECK_FALSE(weather::WetBulbTemperature(20, 1000, -1));
 }
 
 TEST_CASE(
@@ -218,7 +312,11 @@ TEST_CASE("batched consumer columns preserve scalar physical responses over slop
 			);
 			CHECK(
 				std::bit_cast<uint32_t>(sample->HailGrowth) ==
-				std::bit_cast<uint32_t>(controls.HailIntensity * maximumIce * updraft * (1 - melting))
+				std::bit_cast<uint32_t>(
+					controls.HailIntensity * maximumIce * updraft *
+					weather::MeltHail(controls.HailIntensity * maximumIce * updraft, warmDegreeMetres)
+						.MassFraction
+				)
 			);
 			const auto air = scalar(position.Y);
 			const float suspension = 1 - (position.Y - ground) / 64;
@@ -235,54 +333,75 @@ TEST_CASE("batched consumer columns preserve scalar physical responses over slop
 	}
 }
 
-TEST_CASE("cosmetic precipitation packets preserve rate ratios and stable spawn identity", "[weather]") {
-	weather::ConsumerSample sample;
-	sample.Precipitation.LiquidMillimetresPerHour = 6;
-	sample.Precipitation.SnowMillimetresPerHour = 3;
-	sample.Precipitation.HailMillimetresPerHour = 3;
-	sample.Precipitation.SpawnSeed = 912;
-	sample.Air.WindMetresPerSecond = {4, 0, -2};
-	const auto field = weather::BuildPrecipitationParticles(sample, {32, 64, 32});
+TEST_CASE("a weather's particle population is bounded by its authored rates alone", "[weather]") {
+	scene::WeatherCompute controls;
+	controls.PrecipitationRate = 12;
+	controls.WindMetresPerSecond = {4, 3, -2};
+	auto emission = weather::PrecipitationEmissionOf(controls, 1, 10);
+	CHECK(emission.BoundMillimetresPerHour == 12);
+	CHECK_FALSE(emission.Hail);
+	CHECK(emission.WindMetresPerSecond == core::Vector3{4, 0, -2});
+	CHECK(weather::PrecipitationEmissionOf(controls, 0.5f, 10).BoundMillimetresPerHour == 6);
+	CHECK(weather::PrecipitationEmissionOf(controls, -1, 10).BoundMillimetresPerHour == 0);
+	// Simulated storms outdo their authored rate, up to the legal maximum.
+	controls.Mode = scene::WeatherMode::Stateful;
+	CHECK(weather::PrecipitationEmissionOf(controls, 1, 10).BoundMillimetresPerHour > 12);
+	controls.PrecipitationRate = 1000;
+	CHECK(weather::PrecipitationEmissionOf(controls, 1, 10).BoundMillimetresPerHour == 1000);
+	// A sounding carries the rain with its wind at the height asked for.
+	controls.SoundingLevels = 4;
+	CHECK(weather::PrecipitationEmissionOf(controls, 1, 1500).WindMetresPerSecond == core::Vector3{6, 0, 4});
+
+	// A capped population stands for only the rate its particles can show.
+	CHECK(weather::PopulationMillimetresPerHour(emission, 1048576) == 12);
+	emission.BoundMillimetresPerHour = 1000;
+	CHECK(weather::PopulationMillimetresPerHour(emission, 1048576) == 256);
+	CHECK(weather::PopulationMillimetresPerHour(emission, 0) == 0);
+
+	emission = {.BoundMillimetresPerHour = 12, .SpawnSeed = 912};
+	const auto field = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
 	REQUIRE(field);
 	CHECK(scene::ValidGpuParticleField(*field));
 	CHECK(field->Enabled);
-	CHECK(field->Layers == 7);
-	CHECK(field->SpawnSamples.size() == 96);
+	CHECK(field->Layers == 3);
+	emission.Hail = true;
+	const auto stormy = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
+	REQUIRE(stormy);
+	CHECK(stormy->Layers == 7);
+	CHECK(std::ranges::is_sorted(stormy->SpawnSamples, {}, &scene::GpuParticleSpawnSample::Layer));
 	std::array<uint32_t, 3> counts{};
-	for (const auto &spawn : field->SpawnSamples) {
+	for (const auto &spawn : stormy->SpawnSamples) {
 		++counts[spawn.Layer];
-		CHECK(spawn.Velocity.X == 4);
-		CHECK(spawn.Velocity.Z == -2);
-		CHECK(spawn.Velocity.Y < 0);
+		// The wind is added where the particle is, so paths fall straight through still air.
+		CHECK(spawn.Velocity == core::Vector3{0, -weather::TERMINAL_METRES_PER_SECOND[spawn.Layer], 0});
 	}
-	CHECK(counts == std::array<uint32_t, 3>{48, 24, 24});
-	const auto repeated = weather::BuildPrecipitationParticles(sample, {32, 64, 32});
+	CHECK(counts == std::array<uint32_t, 3>{96, 96, 96});
+	const auto repeated = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
 	REQUIRE(repeated);
-	CHECK(field->SpawnSamples == repeated->SpawnSamples);
-	sample.Precipitation = weather::VisiblePrecipitation(sample.Precipitation, true, 0, 100);
-	const auto indoors = weather::BuildPrecipitationParticles(sample, {32, 64, 32});
-	REQUIRE(indoors);
-	CHECK_FALSE(indoors->Enabled);
-	CHECK(indoors->SpawnSamples.empty());
-	CHECK_FALSE(weather::BuildPrecipitationParticles(sample, {-1, 64, 32}));
-	CHECK_FALSE(weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 100));
+	CHECK(stormy->SpawnSamples == repeated->SpawnSamples);
+
+	emission.BoundMillimetresPerHour = 0;
+	const auto dry = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
+	REQUIRE(dry);
+	CHECK_FALSE(dry->Enabled);
+	CHECK(dry->SpawnSamples.empty());
+	emission.BoundMillimetresPerHour = 12;
+	CHECK_FALSE(weather::BuildPrecipitationParticles(emission, {-1, 64, 32}));
+	CHECK_FALSE(weather::BuildPrecipitationParticles(emission, {32, 64, 32}, 100));
 }
 
 TEST_CASE(
 	"an authored precipitation field applies its layers, seed, bounds, following and samples", "[weather]"
 ) {
-	weather::ConsumerSample sample;
-	sample.Precipitation.LiquidMillimetresPerHour = 6;
-	sample.Precipitation.SnowMillimetresPerHour = 3;
-	sample.Precipitation.HailMillimetresPerHour = 3;
-	sample.Precipitation.SpawnSeed = 912;
-	sample.Air.WindMetresPerSecond = {4, 0, -2};
-	const auto weatherOnly = weather::BuildPrecipitationParticles(sample, {32, 64, 32});
+	const weather::PrecipitationEmission emission{
+		.BoundMillimetresPerHour = 12, .Hail = true, .SpawnSeed = 912
+	};
+	const auto weatherOnly = weather::BuildPrecipitationParticles(emission, {32, 64, 32});
 	REQUIRE(weatherOnly);
 
 	// Defaults count as unset: the weather keeps its own seed, bounds and samples.
 	scene::GpuParticleField authored;
-	const auto defaults = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	const auto defaults = weather::BuildPrecipitationParticles(emission, {32, 64, 32}, 1048576, &authored);
 	REQUIRE(defaults);
 	CHECK(defaults->SpawnSamples == weatherOnly->SpawnSamples);
 	CHECK(defaults->HalfExtent == core::Vector3{32, 64, 32});
@@ -292,7 +411,7 @@ TEST_CASE(
 	authored.Seed = 77;
 	authored.HalfExtent = {8, 16, 8};
 	authored.VelocityResponse = 1;
-	const auto shaped = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	const auto shaped = weather::BuildPrecipitationParticles(emission, {32, 64, 32}, 1048576, &authored);
 	REQUIRE(shaped);
 	CHECK(shaped->Layers == 1);
 	CHECK(shaped->Seed != weatherOnly->Seed);
@@ -305,14 +424,15 @@ TEST_CASE(
 		CHECK(std::abs(spawn.Position.Y) <= 16);
 	}
 
+	// Authored samples come out in layer order and keep their own velocity.
 	authored.Layers = scene::GPU_PARTICLE_ALL_LAYERS;
-	authored.SpawnSamples = {{{1, 2, 3}, 4, {0, -5, 0}, 1}, {{0, 0, 0}, 2, {0, -1, 0}, 2}};
-	const auto sampled = weather::BuildPrecipitationParticles(sample, {32, 64, 32}, 1048576, &authored);
+	authored.SpawnSamples = {{{0, 0, 0}, 2, {0, -1, 0}, 2}, {{1, 2, 3}, 4, {0, -5, 0}, 1}};
+	const auto sampled = weather::BuildPrecipitationParticles(emission, {32, 64, 32}, 1048576, &authored);
 	REQUIRE(sampled);
 	REQUIRE(sampled->SpawnSamples.size() == 2);
 	CHECK(sampled->Layers == 6);
 	CHECK(sampled->SpawnSamples[0].Position == core::Vector3{1, 2, 3});
-	CHECK(sampled->SpawnSamples[0].Velocity == core::Vector3{4, -5, -2});
+	CHECK(sampled->SpawnSamples[0].Velocity == core::Vector3{0, -5, 0});
 	CHECK(sampled->SpawnSamples[1].Lifetime == 2);
 }
 

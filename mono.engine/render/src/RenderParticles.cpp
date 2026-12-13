@@ -12,7 +12,10 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/ParticleWork.hpp"
+#include "weather/GpuParticleFieldUniforms.hpp"
+#include "weather/PrecipitationGpu.hpp"
 #include "weather/RainGpu.hpp"
+#include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -1958,6 +1961,7 @@ namespace engine::render {
 			if (state.States) gpu::ReleaseBuffer(Device, state.States);
 			if (state.Samples) gpu::ReleaseBuffer(Device, state.Samples);
 			if (state.SampleTransfer) gpu::ReleaseTransferBuffer(Device, state.SampleTransfer);
+			if (state.Precipitation) gpu::ReleaseBuffer(Device, state.Precipitation);
 			return true;
 		});
 		GpuParticleFieldPreparation prepared;
@@ -1978,6 +1982,60 @@ namespace engine::render {
 										  ? nullptr
 										  : &GpuParticleFieldWorlds[ActiveGpuParticleFieldIndices.front()];
 		return prepared;
+	}
+
+	bool Renderer::Impl::PrepareLocalPrecipitation(
+		const View &view,
+		const GpuParticleFieldView &source,
+		SDL_GPUCommandBuffer *command,
+		GpuParticleFieldWorld &state,
+		LocalPrecipitationUniforms &uniforms,
+		GpuParticleFieldPreparation &prepared
+	) {
+		const auto &environment = view.Lighting.EnvironmentState;
+		const WeatherPhysicalOwner *physical = nullptr;
+		if (environment.Weather.Mode == scene::WeatherMode::Stateful) {
+			const uint64_t recipe = WeatherPhysicalSignature(
+				environment, view.WeatherSimulationLayer, view.WeatherTerrainRevision
+			);
+			for (const auto &owner : WeatherPhysicalOwners)
+				if (owner->World == view.World && owner->PhysicalRecipeSignature == recipe)
+					physical = owner.get();
+		}
+		const auto plan =
+			PlanPrecipitationMap(environment, physical, source.Frame, source.Field.HalfExtent);
+		if (!plan) return false;
+		if (state.Precipitation == nullptr) {
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+			info.size = PRECIPITATION_MAP_BYTES;
+			state.Precipitation = gpu::CreateBuffer(Device, &info);
+			state.PrecipitationSignature = 0;
+		}
+		if (state.PrecipitationSignature != plan->Signature) {
+			if (!RecordPrecipitationMap(
+					command, WeatherPrecipitationCompute, state.Precipitation, state.Samples, *plan
+				))
+				return false;
+			state.PrecipitationSignature = plan->Signature;
+			state.SubmissionPending = true;
+			++prepared.Dispatches;
+		}
+		const auto &fall = source.Precipitation;
+		uniforms.Map = plan->Uniforms.Map;
+		uniforms.Rates = {fall.BoundMillimetresPerHour, fall.Scale, 0, 0};
+		uniforms.PathWind = {
+			fall.PathWindMetresPerSecond.X, fall.PathWindMetresPerSecond.Y, fall.PathWindMetresPerSecond.Z, 0
+		};
+		const auto firstOf = [&](uint32_t layer) {
+			const auto &samples = state.Field.SpawnSamples;
+			return static_cast<uint32_t>(
+				std::ranges::lower_bound(samples, layer, {}, &scene::GpuParticleSpawnSample::Layer) -
+				samples.begin()
+			);
+		};
+		uniforms.Paths = {firstOf(1), firstOf(2), fall.AuthoredSamples ? 1u : 0u, fall.SizedStones ? 1u : 0u};
+		return true;
 	}
 
 	Renderer::Impl::GpuParticleFieldPreparation Renderer::Impl::PrepareGpuParticleField(
@@ -2021,7 +2079,7 @@ namespace engine::render {
 			state.SamplesDirty || state.Samples == nullptr ||
 			(!definitionCurrent && state.Field.SpawnSamples != source.Field.SpawnSamples);
 		const bool definitionChanged =
-			!state.DefinitionValid || samplesChanged ||
+			!state.DefinitionValid || samplesChanged || state.Fall != source.Precipitation ||
 			(!definitionCurrent &&
 			 (state.Field.Enabled != source.Field.Enabled || state.Field.Layers != source.Field.Layers ||
 			  state.Field.RequestedCount != source.Field.RequestedCount ||
@@ -2105,6 +2163,7 @@ namespace engine::render {
 				source.Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		}
+		state.Fall = source.Precipitation;
 		state.DefinitionSource = source.Source;
 		state.DefinitionRevision = source.DefinitionRevision;
 		state.DefinitionValid = true;
@@ -2115,21 +2174,21 @@ namespace engine::render {
 			weather && (weatherClock.Paused || weatherClock.WorldPaused || weatherClock.TimeScaleQ16 == 0)
 				? 0.0f
 				: std::clamp(view.ParticleDelta, 0.0f, 1.0f);
+		GpuParticleFieldPreparation prepared;
+		LocalPrecipitationUniforms local;
+		const bool followsWeather = weather && source.Precipitation.BoundMillimetresPerHour > 0;
+		// Until the weather's field exists on the device there is nothing to draw of it.
+		if (followsWeather && !PrepareLocalPrecipitation(view, source, command, state, local, prepared)) {
+			ActiveGpuParticleFieldWorld = nullptr;
+			return {};
+		}
 		// Zero time still applies changed bounds, samples and reset requests.
 		// Only an initialized, identical paused population can skip its dispatch.
-		if (!state.ResetPending && !definitionChanged && !poseChanged && deltaSeconds <= 0) {
+		if (!state.ResetPending && !definitionChanged && !poseChanged && deltaSeconds <= 0 &&
+			prepared.Dispatches == 0) {
 			state.PreparedFrame = FrameCounter;
 			return {};
 		}
-		struct FieldUniforms {
-			glm::vec4 CentreDelta, Rotation, Bounds;
-			glm::uvec4 Control, Samples;
-			std::array<glm::vec4, 3> Accelerations;
-			glm::vec4 FieldCentre, FieldRotation, FieldVector, FieldHalf, FieldAxis;
-			// The rain map a weather field's drops land on, and the splash ring.
-			std::array<glm::vec4, 3> RainMap;
-			glm::vec4 RainState, Splash;
-		};
 		const auto turn = source.Frame.Rotation();
 		const auto fieldTurn = source.ForceField.Frame.Rotation();
 		const auto vector = [](core::Vector3 value, float w) {
@@ -2138,12 +2197,17 @@ namespace engine::render {
 		const uint32_t flags = (source.ForceField.Source != ecs::NULL_ENTITY ? 1u : 0u) |
 							   (source.ForceField.LocalSpace ? 2u : 0u) |
 							   (source.ForceField.TwoDimensional ? 4u : 0u);
-		FieldUniforms uniforms{
+		GpuParticleFieldUniforms uniforms{
 			vector(source.Frame.Position, deltaSeconds),
 			{turn.x, turn.y, turn.z, turn.w},
 			vector(source.Field.HalfExtent, source.Field.VelocityResponse),
 			{state.ActiveCount, state.Seed, state.ResetPending ? 1u : 0u, state.Layers},
-			{state.SampleCapacity, weather ? 1u : 0u, 0u, 0u},
+			{state.SampleCapacity,
+			 followsWeather ? PARTICLES_WEATHER_MAP
+			 : weather		? PARTICLES_WEATHER_SAMPLES
+							: PARTICLES_GENERIC,
+			 0u,
+			 0u},
 			{vector(source.Field.Styles[0].Acceleration, 0),
 			 vector(source.Field.Styles[1].Acceleration, 0),
 			 vector(source.Field.Styles[2].Acceleration, 0)},
@@ -2154,8 +2218,14 @@ namespace engine::render {
 			vector(source.ForceField.Axis, source.ForceField.Tangential),
 			{},
 			{},
-			{}
+			{},
+			local
 		};
+		uniforms.VortexState = {
+			float(source.VortexCount), source.VortexScale, float(static_cast<uint8_t>(source.Vortex)), 0
+		};
+		for (uint32_t index = 0; index < source.VortexCount; ++index)
+			uniforms.Vortices[index] = VortexUniformOf(source.Vortices[index]);
 		// Weather rain lands on the world's rain map and splashes there.
 		RainResources &rain = RainState();
 		SDL_GPUBuffer *splashes = rain.EnsureSplashes(command);
@@ -2170,13 +2240,22 @@ namespace engine::render {
 				glm::vec4{0.0f, 0.0f, 1.0f / float(RAIN_MAP_RESOLUTION), rainWorld->DepthUnitsPerMetre};
 			// The rain's splashes this step, at its rate over the disc they land in.
 			const float area = 3.14159265f * RAIN_SPLASH_RADIUS_METRES * RAIN_SPLASH_RADIUS_METRES;
-			const float spawned = view.RainMillimetresPerHour / scene::RAIN_REFERENCE_MILLIMETRES_PER_HOUR *
-								  RAIN_SPLASHES_PER_SQUARE_METRE * area * deltaSeconds;
+			const float perMillimetre = RAIN_SPLASHES_PER_SQUARE_METRE * area * deltaSeconds /
+										scene::RAIN_REFERENCE_MILLIMETRES_PER_HOUR;
+			// Local rain thins splashes spawned for the heaviest rain there may be.
+			const float rate = followsWeather ? source.Precipitation.BoundMillimetresPerHour /
+													std::max(source.Precipitation.Scale, 0.001f)
+											  : view.RainMillimetresPerHour;
+			const float spawned = std::min(
+				std::floor(rate * perMillimetre),
+				float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4))
+			);
+			if (perMillimetre > 0) uniforms.Local.Rates.z = spawned / perMillimetre;
 			uniforms.Splash = glm::vec4{
 				float(RAIN_SPLASH_CAPACITY),
 				RAIN_SPLASH_RADIUS_METRES,
 				float(std::fmod(AnimationSeconds, 1000.0)),
-				std::min(std::floor(spawned), float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4)))
+				spawned
 			};
 		}
 		std::array<SDL_GPUStorageBufferReadWriteBinding, 2> outputs{};
@@ -2195,7 +2274,8 @@ namespace engine::render {
 			Textures.Sampler()
 		};
 		SDL_BindGPUComputeSamplers(pass, 0, &rainMap, 1);
-		SDL_BindGPUComputeStorageBuffers(pass, 0, &state.Samples, 1);
+		const std::array inputs{state.Samples, followsWeather ? state.Precipitation : state.Samples};
+		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (state.ActiveCount + 255u) / 256u, 1, 1);
 		SDL_EndGPUComputePass(pass);
@@ -2207,7 +2287,8 @@ namespace engine::render {
 		state.ResetPending = false;
 		state.SubmissionPending = true;
 		state.PreparedFrame = FrameCounter;
-		return {1};
+		++prepared.Dispatches;
+		return prepared;
 	}
 
 	uint32_t Renderer::Impl::DrawGpuParticleField(
@@ -2334,6 +2415,7 @@ namespace engine::render {
 			if (field.States != nullptr) gpu::ReleaseBuffer(Device, field.States);
 			if (field.Samples != nullptr) gpu::ReleaseBuffer(Device, field.Samples);
 			if (field.SampleTransfer != nullptr) gpu::ReleaseTransferBuffer(Device, field.SampleTransfer);
+			if (field.Precipitation != nullptr) gpu::ReleaseBuffer(Device, field.Precipitation);
 		}
 		GpuParticleFieldWorlds.clear();
 		ActiveGpuParticleFieldIndices.clear();
