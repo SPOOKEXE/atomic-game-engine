@@ -75,7 +75,7 @@ RENDER (docs/hooks.toml, planned cleanup):
 
 ENGINE:
 - [x] `just luau-bump` moves Luau and luau-lsp to one revision and runs `check-pr`; `just luau-bump-status` says when upstream has moved. Pins are at Luau 0.740 and luau-lsp 1.70.1, which closes D00019.
-- [_] Engine hooks (docs/system-plans/engine-hooks.md): one checked registry, family switches with test hooks compiled out of `release`, full render and physics pipeline coverage, benchmarks and tests ported off `src/` headers and `Metrics::Get`.
+- [x] Engine hooks: one registry that `just hooks-check` compares with the code, a switch per family, test hooks compiled out of `release`, and records for every render and physics stage, which the benchmarks and tests now read ([plan and measurements](docs/system-plans/engine-hooks.md)).
 - [x] Localization: labels translate by key or by what they say, with locale number, date and plural formats, a live language switch, `LocalizationService` and `Translator` in both script languages, and a table grid in Studio ([guide](docs/engine/LOCALIZATION.md)). The shipped fonts have no Arabic or Chinese glyphs.
 - [x] Client-requested teleports with a policy the game writes, for one player and for a party, with Roblox's `TeleportService` members and the server telling each client its destination ([session-and-social](docs/system-plans/session-and-social.md)), which closes D00116.
 - [x] Worlds placed on hosts across machines: hosts join a driver with a shared key (`--accept-hosts`, `--join`), and a world whose host dies comes back on another one from its last checkpoint, which closes D00017. The [running guide](RUNNING.md#run-one-game-on-several-machines) has the setup.
