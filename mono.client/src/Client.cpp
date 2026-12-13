@@ -1970,6 +1970,7 @@ namespace client {
 		// headless run also makes.
 		SDL_Quit();
 
+		FinishScreenshots();
 		engine::parallel::Jobs::Stop();
 	}
 

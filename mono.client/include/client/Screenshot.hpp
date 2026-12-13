@@ -57,9 +57,13 @@ namespace client {
 	);
 
 	// Checks a completed capture and writes it to the next free path on a
-	// background thread, so a 1080p deflate does not hitch the frame.
-	// The outcome is logged.
+	// worker, so a 1080p deflate does not hitch the frame. With no workers it
+	// is written before this returns. The outcome is logged.
 	//
 	// @return `false` with `failure` set when the capture did not succeed.
 	bool SaveScreenshot(engine::render::SceneCaptureResult shot, std::string &failure);
+
+	// Waits until every screenshot saved so far is on disk. A program calls it
+	// before it stops the job pool.
+	void FinishScreenshots();
 }

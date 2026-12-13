@@ -1311,6 +1311,7 @@ namespace studio {
 			Sink.reset();
 		}
 
+		client::FinishScreenshots();
 		engine::parallel::Jobs::Stop();
 
 		// Interface before renderer: the imgui backend releases GPU objects the
