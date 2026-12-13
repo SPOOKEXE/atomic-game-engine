@@ -116,6 +116,10 @@ namespace engine::game {
 	// every render node.
 	inline constexpr uint32_t FORMAT_VERSION = 3;
 
+	// The format of a world document whose baked cells were left out. See
+	// `CellBake.hpp`.
+	inline constexpr uint32_t PARTITIONED_FORMAT_VERSION = 4;
+
 	// The extension a whole game takes.
 	inline constexpr std::string_view GAME_EXTENSION = ".agame";
 
@@ -179,6 +183,11 @@ namespace engine::game {
 
 		// Local live DataStore configuration embedded in the export.
 		UniverseDataStore DataStore;
+
+		// A content store's `baked/` folder. When set, each world that streams is
+		// baked, its cell bundles are written here for the publisher, and its
+		// document leaves them out. Empty writes every world whole.
+		std::filesystem::path BakedCells;
 	};
 
 	// What a game file says about itself, and the settings behind it.
@@ -286,6 +295,11 @@ namespace engine::game {
 		core::Name Property;
 		// The target in the source store, to be mapped by the caller.
 		ecs::Entity Target;
+		// The document-local id of the instance holding the reference.
+		uint32_t Item = 0;
+		// The saved script component `Property` is a field of, when it is not a
+		// property of the instance's class.
+		core::Name Component;
 	};
 
 	// Writes one instance without its children. Document-writable external
@@ -369,15 +383,64 @@ namespace engine::game {
 	// @param store The source world.
 	// @param roots The ordered roots to write.
 	// @param identities Optional output for all written instances.
+	// @param externalReferences Optional output for references that leave the forest.
 	// @return The document, or empty when the roots cannot be written.
 	std::string WriteInstanceForestDocument(
 		ecs::Store &store,
 		std::span<const ecs::Entity> roots,
+		std::vector<InstanceDocumentIdentity> *identities = nullptr,
+		std::vector<InstanceDocumentExternalReference> *externalReferences = nullptr
+	);
+
+	// A forest document parsed and checked, and not yet in any world. Holds no
+	// handle into a store, so a worker may build one.
+	struct PreparedInstanceForest {
+		// The parsed document.
+		XmlDocument Document;
+		// The document-local id of each root, in document order.
+		std::vector<uint32_t> Roots;
+		// Every instance in the document.
+		uint32_t Instances = 0;
+	};
+
+	// Parses and checks a forest document without touching a world.
+	//
+	// @param out Written only on success.
+	// @return False with `error` set when the document is not one this build reads.
+	bool PrepareInstanceForest(std::string_view document, PreparedInstanceForest &out, std::string &error);
+
+	// Builds a prepared forest into a world, or nothing at all.
+	//
+	// @param parents One for each root in document order, or one for all.
+	// @param viewerLocal Whether the instances belong to this viewer only, as
+	//                    they have to in a replica.
+	// @param roots The rebuilt roots in document order, cleared on failure.
+	// @param identities Optional output for all rebuilt instances.
+	bool RestoreInstanceForest(
+		ecs::Store &store,
+		const PreparedInstanceForest &forest,
+		std::span<const ecs::Entity> parents,
+		bool viewerLocal,
+		std::string &error,
+		std::vector<ecs::Entity> &roots,
 		std::vector<InstanceDocumentIdentity> *identities = nullptr
 	);
 
-	// Rebuilds a forest and resolves references across all its roots.
-	// A failed read may leave partial instances and source entries in the store.
+	// Points one reference at an instance, as a document that held both would.
+	//
+	// @param component The saved script component `property` is a field of, or an
+	//                  invalid name for a property of the instance's class.
+	bool WriteForestReference(
+		ecs::Store &store,
+		ecs::Entity instance,
+		core::Name property,
+		core::Name component,
+		ecs::Entity target,
+		std::string &error
+	);
+
+	// Rebuilds a forest and resolves references across all its roots. A failed
+	// read leaves no instance behind.
 	// @param store The destination world.
 	// @param document A document produced by WriteInstanceForestDocument.
 	// @param parent Parent for each root, or a null entity.
@@ -406,6 +469,9 @@ namespace engine::game {
 	// @param error    Filled in with why, on failure.
 	// @param identities Optional output for the instances written, cleared on failure.
 	// @param maximumBytes Maximum encoded output bytes.
+	// @param partitioned Leave the contents of baked cells out. The caller has
+	//                    just baked them; a world still missing its cells is
+	//                    written this way whatever is asked.
 	// @return The document, or empty when the world is unknown, remote, or its authored content cannot be
 	// encoded.
 	std::string WriteWorldDocument(
@@ -413,7 +479,8 @@ namespace engine::game {
 		world::WorldId world,
 		std::string &error,
 		std::vector<InstanceDocumentIdentity> *identities = nullptr,
-		size_t maximumBytes = std::numeric_limits<size_t>::max()
+		size_t maximumBytes = std::numeric_limits<size_t>::max(),
+		bool partitioned = false
 	);
 
 	// What makes a world document come back as the scene it was written from.
