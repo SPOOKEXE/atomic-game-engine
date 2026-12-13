@@ -67,7 +67,7 @@ WEATHER (docs/system-plans/weather-system.md):
 - [x] Run the NEON evaluation branch.
 - [_] Run weather on Metal.
 
-RENDER (docs/render-hooks.toml, planned cleanup):
+RENDER (docs/hooks.toml, planned cleanup):
 - [_] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
 - [_] One bounded surface frontier for mirrors and portals, then delete the recursive recorders.
 - [_] Separate each main rendering system into subgraphs, then hook those subgraphs as a `composite` node then connect them together in the main rendering graph. This way users can modify each subsystem.
@@ -76,12 +76,12 @@ RENDER (docs/render-hooks.toml, planned cleanup):
 ENGINE:
 - [x] `just luau-bump` moves Luau and luau-lsp to one revision and runs `check-pr`; `just luau-bump-status` says when upstream has moved. Pins are at Luau 0.740 and luau-lsp 1.70.1, which closes D00019.
 - [_] Engine hooks (docs/system-plans/engine-hooks.md): one checked registry, family switches with test hooks compiled out of `release`, full render and physics pipeline coverage, benchmarks and tests ported off `src/` headers and `Metrics::Get`.
-- [_] localization support
+- [x] Localization: labels translate by key or by what they say, with locale number, date and plural formats, a live language switch, `LocalizationService` and `Translator` in both script languages, and a table grid in Studio ([guide](docs/engine/LOCALIZATION.md)). The shipped fonts have no Arabic or Chinese glyphs.
 - [x] Client-requested teleports with a policy the game writes, for one player and for a party, with Roblox's `TeleportService` members and the server telling each client its destination ([session-and-social](docs/system-plans/session-and-social.md)), which closes D00116.
 - [x] Worlds placed on hosts across machines: hosts join a driver with a shared key (`--accept-hosts`, `--join`), and a world whose host dies comes back on another one from its last checkpoint, which closes D00017. The [running guide](RUNNING.md#run-one-game-on-several-machines) has the setup.
 - [x] Plan a consolidation of services and functions to better-named locations: one home per mesh, math and material function, with ordered steps ([plan](docs/system-plans/api-consolidation.md))
-- [_] Maybe move all the mathematical helper functions (i.e. standalone computations) under one math library like math.raycast.nearest, math.triangles.closestTo, etc. Also make/use particular data types for those functions as well in a expected format, like defining Triangle/Quad/Mesh, using  and expecting a certain layout with a optional validate function (IsBufferCompatible) etc.
-- [_] Rebuild the task system around "resumable tasks" where if its waiting for data we can simply skip it until that data arrives and do other work that is not dependant on that.
+- [x] One math library: `math.raycast`, `math.triangles`, `math.mesh` and the rest in C++ and both script languages, with triangle, quad and mesh types, documented buffer layouts and `isBufferCompatible` ([reference](docs/engine/MATH.md)).
+- [x] Resumable tasks: work waiting for data is put aside and its worker takes other work, and idle workers help a nested `Jobs::For` ([design](docs/system-plans/resumable-tasks.md)).
 - [x] Replication send ordering scales with changed rows: `Authority::Steady` on StressScripts with 3 clients went from 6.4 ms to 3.5-3.9 ms, and 10 changed rows of 10,000 from 391 us to 37 us (`just changed-rows-bench`). Open measurements are in [replication](docs/system-plans/replication.md).
 
 DATA-GEN:
