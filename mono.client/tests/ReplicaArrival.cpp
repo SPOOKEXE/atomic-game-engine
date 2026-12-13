@@ -438,6 +438,8 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// state is each world's own.
 		// A source root is a folder on this machine; Studio hands each Play
 		// client its own rather than sending the authority's.
+		// The translation catalogue is built from tables that cross, and a
+		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
 		const bool excluded =
@@ -461,7 +463,8 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "script.ProceduralPublished" || name == "script.ProceduralSceneRegion" ||
 			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
-			name == "script.CharacterControllerHost";
+			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
+			name == "script.Translator";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
