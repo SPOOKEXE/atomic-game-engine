@@ -10,6 +10,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/LocalizationService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
@@ -276,6 +277,8 @@ namespace engine::script {
 			ecs::Classes::Register("BindableEvent", instance, {});
 
 			RegisterTeleportClasses();
+			RegisterTranslatorClass();
+
 			// --- Studio plugins ----------------------------------------------
 			//
 			// Roblox's plugin object model. Studio's plugin host builds these

@@ -2278,6 +2278,16 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- One row of a LocalizationTable. Key or Source names it; Values holds a
+-- text for each locale.
+export type LocalizationEntry = {
+	Key: string?,
+	Source: string?,
+	Context: string?,
+	Example: string?,
+	Values: { [string]: string }?,
+}
+
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
 -- the authority refused it.
@@ -3852,6 +3862,30 @@ declare task: {
 				out << "\tMessageReceived: ChatMessageSignal\n";
 				out << "\tSendingMessage: ChatMessageSignal\n";
 				out << "\tfunction GetRecentMessages(self): { ChatMessage }\n";
+			}
+			// Translation. See `script/LocalizationService.hpp`.
+			if (name == "LocalizationService") {
+				out << "\tfunction GetTranslatorForLocaleAsync(self, locale: string): Translator\n";
+				out << "\tfunction GetTranslatorForPlayerAsync(self, player: Player): Translator\n";
+				out << "\tfunction GetTableEntries(self, table: LocalizationTable?): { LocalizationEntry }\n";
+			}
+			if (name == "Translator") {
+				out << "\tfunction Translate(self, context: Instance?, text: string): string\n";
+				out << "\tfunction FormatByKey(self, key: string, args: { [string]: string | number } | "
+					   "{ string | number } | nil): string\n";
+			}
+			if (name == "LocalizationTable") {
+				out << "\tfunction GetEntries(self): { LocalizationEntry }\n";
+				out << "\tfunction SetEntries(self, entries: { LocalizationEntry }): ()\n";
+				out << "\tfunction SetEntry(self, entry: LocalizationEntry): ()\n";
+				out << "\tfunction SetEntryValue(self, key: string?, source: string?, context: string?, "
+					   "localeId: string, text: string): ()\n";
+				out << "\tfunction SetEntryKey(self, key: string?, source: string?, context: string?, "
+					   "newKey: string): ()\n";
+				out << "\tfunction RemoveEntry(self, key: string?, source: string?, context: string?): ()\n";
+				out << "\tfunction RemoveEntryValue(self, key: string?, source: string?, context: string?, "
+					   "localeId: string): ()\n";
+				out << "\tfunction RemoveTargetLocale(self, localeId: string): ()\n";
 			}
 			// Steering, the roster and the character factory. See
 			// `script/CharacterMethods.hpp`; every writer is the server's.
@@ -5698,7 +5732,17 @@ declare interface AffordanceService {
 }
 
 )TS"
-		R"TS(// One chat message as a handler receives it. Status is "Success" for a
+		R"TS(// One row of a LocalizationTable. Key or Source names it; Values holds a
+// text for each locale.
+interface LocalizationEntry {
+	Key?: string;
+	Source?: string;
+	Context?: string;
+	Example?: string;
+	Values?: Record<string, string>;
+}
+
+// One chat message as a handler receives it. Status is "Success" for a
 // delivered message, "Sending" for this host's own queued send, or the reason
 // the authority refused it.
 interface ChatMessage {
@@ -6818,6 +6862,30 @@ declare const task: {
 				out << "\treadonly MessageReceived: ChatMessageSignal;\n";
 				out << "\treadonly SendingMessage: ChatMessageSignal;\n";
 				out << "\tGetRecentMessages(): ChatMessage[];\n";
+			}
+			if (name == "LocalizationService") {
+				out << "\tGetTranslatorForLocaleAsync(locale: string): Translator;\n";
+				out << "\tGetTranslatorForPlayerAsync(player: Player): Translator;\n";
+				out << "\tGetTableEntries(table?: LocalizationTable | null): LocalizationEntry[];\n";
+			}
+			if (name == "Translator") {
+				out << "\tTranslate(context: Instance | null, text: string): string;\n";
+				out << "\tFormatByKey(key: string, args?: Record<string, string | number> | "
+					   "(string | number)[]): string;\n";
+			}
+			if (name == "LocalizationTable") {
+				out << "\tGetEntries(): LocalizationEntry[];\n";
+				out << "\tSetEntries(entries: LocalizationEntry[]): void;\n";
+				out << "\tSetEntry(entry: LocalizationEntry): void;\n";
+				out << "\tSetEntryValue(key: string | null, source: string | null, context: string | null, "
+					   "localeId: string, text: string): void;\n";
+				out << "\tSetEntryKey(key: string | null, source: string | null, context: string | null, "
+					   "newKey: string): void;\n";
+				out << "\tRemoveEntry(key: string | null, source?: string | null, context?: string | null): "
+					   "void;\n";
+				out << "\tRemoveEntryValue(key: string | null, source: string | null, context: string | null, "
+					   "localeId: string): void;\n";
+				out << "\tRemoveTargetLocale(localeId: string): void;\n";
 			}
 			// The character surface, matching the Luau half.
 			if (name == "Humanoid") {

@@ -101,6 +101,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/script/GltfCodec.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/LocalizationService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
@@ -3041,6 +3042,8 @@ namespace engine::script {
 			rows.insert(rows.end(), gui.begin(), gui.end());
 			const std::span<const InstanceMethod> chat = ChatInstanceMethods();
 			rows.insert(rows.end(), chat.begin(), chat.end());
+			const std::span<const InstanceMethod> localization = LocalizationInstanceMethods();
+			rows.insert(rows.end(), localization.begin(), localization.end());
 			const std::span<const InstanceMethod> tools = ToolInstanceMethods();
 			rows.insert(rows.end(), tools.begin(), tools.end());
 			const std::span<const InstanceMethod> teleport = TeleportInstanceMethods();

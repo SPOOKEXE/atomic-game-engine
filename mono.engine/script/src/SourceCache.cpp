@@ -10,6 +10,7 @@
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/EventNarratives.hpp>
 #include <engine/script/Instances.hpp>
+#include <engine/script/LocalizationService.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -367,6 +368,9 @@ namespace engine::script {
 		 "Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next "
 		 "monotonic request id. Transient, because an old request must not send after a world is restored.",
 		 true},
+		{"script.Translator",
+		 "The locale a `Translator` answers in. One row for each locale a script asked for. Transient and "
+		 "never replicated, because each run and each client makes its own."},
 		{"script.PortalObservationLog",
 		 "Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's "
 		 "trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and "
@@ -423,6 +427,7 @@ namespace engine::script {
 		RegisterTextChatComponents();
 		RegisterCharacterControllerComponents();
 		RegisterTeleportComponents();
+		RegisterLocalizationServiceComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {
