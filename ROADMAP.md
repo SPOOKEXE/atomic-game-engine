@@ -65,7 +65,7 @@ WEATHER (docs/system-plans/weather-system.md):
 - [x] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
 - [x] Engine dims ambient light from cloud cover automatically (today only scripts do it).
 - [x] Run the NEON evaluation branch.
-- [_] Run weather on Metal.
+- [x] Run weather on Metal.
 
 RENDER (docs/hooks.toml, planned cleanup):
 - [x] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
