@@ -69,6 +69,9 @@ every existing test:
   no float argument precisely so nobody can hand it a frame time, and the clock
   in `Clock.hpp` is fed simulated seconds rather than wall ones for the same
   reason.
+  `StageRecord` times a stage for the hook record and nothing else: no stage
+  reads a record back. A stage's counts go through it too, never straight to
+  `core::Metrics`.
 - **No pointer address in a sort key, an id or a hash.** Addresses differ
   between runs under ASLR.
 - **No thread id anywhere.** `EachParallel` partitions rows and each range
@@ -705,7 +708,8 @@ world's clock owes. The clock and gravity are shared, read-only configuration.
 A frame root's budget takes Workspace's limits each tick and counts its own
 work. The moving-body window and the joint cap apply only to Workspace. A frame
 root that runs out of budget stops stepping and logs why; Workspace goes on.
-Observation records are Workspace's only.
+Every root's stages leave their own observation records, with `Root` 0 for
+Workspace. Only the query record counts every root together.
 
 **Queries.** `RaycastFilter::Root` and the `root` argument of `OverlapBox`,
 `OverlapOrientedBox`, `OverlapSphere` and `ShapeCast` pick the world to ask.

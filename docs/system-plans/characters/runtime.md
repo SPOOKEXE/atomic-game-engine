@@ -548,7 +548,7 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
   and `Constraint` rows, solves the 4,096 lowest entity ids and leaves the rest
   out as if disabled (`scene::JointAdmission`). Older joints keep solving,
   removing joints admits the next ones on the next tick, a warning names the
-  inactive count each time it changes, the `physics.joints.inactive` gauge
+  inactive count each time it changes, the `physics.joints` hook record
   holds it, and the read-only `Active` property on every joint class reports
   it to Luau and JavaScript. Creation is not refused, so a saved place past
   the cap still loads. Studio's Statistics panel shows the joint count
