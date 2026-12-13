@@ -5891,7 +5891,7 @@ declare interface SelectionService {
 
 declare const Selection: SelectionService;
 
-// The universe's rendering profiles, read only. A profile is named by the
+// The universe's rendering profiles. A profile is named by the
 // string a world's `RenderingProfile` setting holds.
 declare interface RenderPipelineService {
 	// Every profile a world can select. A subgraph, which is a profile with an
@@ -5903,23 +5903,32 @@ declare interface RenderPipelineService {
 	// What wiring a `from` output into a `to` input drops, such as
 	// `("RGBA16F", "RGBA8")`, or null when nothing is lost.
 	WhatIsLost(from: string, to: string): string | null;
-	// Every node in the order they run, with composites expanded. Null for an
-	// unknown profile.
+	// Every node in the order they run, with composites expanded. While a
+	// composite waits for an input, the profile's own nodes, composites with the
+	// kind `composite`. Null for an unknown profile.
 	GetNodes(profile: string): RenderPipelineNode[] | null;
-	// Every registered node kind, sorted by `Kind`.
+	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
+	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
 	// the reason when refused. Every world selecting the profile renders it.
 
-	// Adds a node of a registered kind at `(x, y)` with every port unwired.
+	// Adds a node of a registered kind, or a composite when `kind` names a
+	// subgraph, at `(x, y)` with every port unwired.
 	AddNode(profile: string, name: string, kind: string, x?: number, y?: number): void;
 	MoveNode(profile: string, name: string, x: number, y: number): void;
 	SetNodeEnabled(profile: string, name: string, enabled: boolean): void;
+	// Gives a node a parameter of its kind, or the default again when absent. A
+	// node inside a composite is reached by the name `GetNodes` lists.
+	// `precision` sets the width of every output that can take it,
+	// `precision.<port>` of one.
+	SetNodeParameter(profile: string, name: string, parameter: string, value?: string | number | boolean | null): void;
 	// Wires an output into an input of the same resource kind, and returns
 	// the resource they now share. An unwired output gets a new resource named
-	// `<node>.<port>`.
+	// `<node>.<port>`. The node that writes moves in front of the one that reads
+	// when it ran after it.
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
@@ -5955,9 +5964,12 @@ declare interface RenderPipelinePort {
 	Format: string;
 	Required: boolean;
 	Summary: string;
+	// The words a precision parameter may give this output. Empty for an input
+	// and for an output with a fixed format.
+	Precisions: string[];
 }
 
-// One registered node kind and its slots.
+// One node kind or subgraph and its slots.
 declare interface RenderPipelineNodeKind {
 	Kind: string;
 	Label: string;

@@ -72,4 +72,14 @@ TEST_CASE("sections split a set and refuse lines outside one", "[graphcore][docu
 	CHECK(*set.Find(Name("zeta")) == 3);
 	CHECK(set.Remove(Name("alpha")));
 	CHECK(set.Find(Name("alpha")) == nullptr);
+
+	// A copy has the same contents and so the same revision, until either changes.
+	DocumentSet<int> copy = set;
+	CHECK(copy.Revision() == set.Revision());
+	CHECK(copy.Set(Name("zeta"), 5));
+	CHECK(copy.Revision() != set.Revision());
+	const uint64_t before = set.Revision();
+	CHECK(set.Set(Name("zeta"), 6));
+	CHECK(set.Revision() != before);
+	CHECK(set.Revision() != copy.Revision());
 }

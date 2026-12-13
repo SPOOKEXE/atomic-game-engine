@@ -1,7 +1,11 @@
+#include "RenderPipelineDocumentAdapter.hpp"
+#include "RenderPipelinePrecision.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/PipelineProfile.hpp>
+#include <engine/graph/Precision.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/World.hpp>
@@ -599,7 +603,7 @@ TEST_CASE(
 		RenderGraph rebuilt;
 		engine::core::Name offender;
 		CHECK(Build(saved, rebuilt, offender) == PipelineDocumentStatus::UnknownName);
-		CHECK(offender == engine::core::Name("display"));
+		CHECK(offender == engine::core::Name("orphan"));
 	}
 
 	SECTION("signed compositor numbers survive editor save and reload") {
@@ -901,25 +905,27 @@ TEST_CASE(
 		}
 	}
 
-	SECTION("profile numbers become per-pass canvas feedback") {
-		const PipelineDocument basis = FlatDocument(DefaultPbrDocument());
+	SECTION("profile numbers become per-pass canvas feedback, and sums on a composite") {
+		const PipelineDocument basis = DefaultPbrDocument();
 		ang::Graph canvas;
 		std::string error;
 		REQUIRE(studio::LoadRenderPipelineGraph(basis, canvas, error));
 		PipelineDocument saved;
-		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-		RenderGraph built;
-		engine::core::Name offender;
-		REQUIRE(Build(saved, built, offender) == PipelineDocumentStatus::Ok);
-		CompiledGraph compiled;
-		REQUIRE(built.Compile(compiled, offender) == GraphStatus::Ok);
-		PipelineProfile profile = ProfilePipeline(built, compiled, 1920, 1080);
+		studio::RenderPipelineNames names;
+		const studio::RenderPipelineCatalogue &catalogue = studio::BuiltinRenderPipelineCatalogue();
+		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error, catalogue, &names));
+		studio::RenderPipelineTrace trace;
+		REQUIRE(studio::TraceRenderPipeline(saved, {}, saved, canvas, names, catalogue, trace, error));
+		PipelineProfile profile = ProfilePipeline(trace.Graph, trace.Compiled, 1920, 1080);
 		// Only ssao has a measured time: GPU 500 us.
-		size_t ssaoIndex = 0;
-		for (size_t index = 0; index < canvas.Nodes().size(); index++)
-			if (canvas.Nodes()[index].Id == "ssao") ssaoIndex = index;
 		for (ProfilePass &pass : profile.Passes)
-			if (pass.Node == NodeId{static_cast<uint32_t>(ssaoIndex + 1)}) pass.Elapsed = 500.0;
+			if (pass.Name == engine::core::Name("ssao")) pass.Elapsed = 500.0;
+		size_t grouped = 0;
+		for (const studio::RenderPipelinePassGroup &group : studio::GroupRenderPasses(trace, profile)) {
+			grouped += group.Passes.size();
+			CHECK(group.Elapsed == (group.Composite == engine::core::Name("lighting") ? 500.0 : 0.0));
+		}
+		CHECK(grouped == profile.Passes.size());
 
 		ang::Plan plan;
 		ang::RunReport report;
@@ -933,30 +939,112 @@ TEST_CASE(
 			};
 		};
 		// The frame ran bloom twice, once per view, and refused tonemap.
-		const std::vector<engine::render::RenderNodeRecord> nodes{
+		std::vector<engine::render::RenderNodeRecord> records{
 			node("bloom", true, 0.0, 0.25), node("bloom", true, 0.5, 0.25), node("tonemap", false, 1.0, 0.5)
 		};
-		studio::RenderPipelineFeedback(canvas, built, profile, nodes, plan, report, timeline);
+		studio::RenderPipelineFeedback(canvas, trace, profile, records, plan, report, timeline);
 		CHECK(report.Milliseconds == 1.5);
-		REQUIRE(plan.Find("bloom") >= 0);
-		const ang::NodeReport &bloom = report.Nodes[static_cast<size_t>(plan.Find("bloom"))];
-		CHECK(bloom.Status == ang::NodeStatus::Ran);
-		CHECK(bloom.Milliseconds == 0.5);
+		const auto entry = [&](const char *id) -> const ang::NodeReport & {
+			INFO(id);
+			REQUIRE(plan.Find(id) >= 0);
+			return report.Nodes[static_cast<size_t>(plan.Find(id))];
+		};
+		CHECK(entry("post/bloom").Status == ang::NodeStatus::Ran);
+		CHECK(entry("post/bloom").Milliseconds == 0.5);
+		CHECK(entry("post/tonemap").Status == ang::NodeStatus::Failed);
+		CHECK(entry("lighting/ssao").Status == ang::NodeStatus::Ran);
+		CHECK(entry("lighting/ssao").Milliseconds == 0.5);
+		CHECK(entry("lighting/ssao").Bytes > 0);
+		CHECK(entry("geometry/gbuffer").Status == ang::NodeStatus::Idle);
+		CHECK(entry("geometry/gbuffer").Bytes > entry("lighting/ssao").Bytes);
 		REQUIRE(timeline.Latest() != nullptr);
 		CHECK(timeline.Latest()->Samples.size() == 3);
-		REQUIRE(report.Nodes.size() == canvas.Nodes().size());
-		REQUIRE(plan.Find("ssao") == static_cast<int64_t>(ssaoIndex));
-		const ang::NodeReport &ssao = report.Nodes[ssaoIndex];
-		CHECK(ssao.Status == ang::NodeStatus::Ran);
-		CHECK(ssao.Milliseconds == 0.5);
-		CHECK(ssao.Bytes > 0);
-		const int64_t tonemap = plan.Find("tonemap");
-		REQUIRE(tonemap >= 0);
-		CHECK(report.Nodes[static_cast<size_t>(tonemap)].Status == ang::NodeStatus::Failed);
-		const int64_t gbuffer = plan.Find("gbuffer");
-		REQUIRE(gbuffer >= 0);
-		CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Status == ang::NodeStatus::Idle);
-		CHECK(report.Nodes[static_cast<size_t>(gbuffer)].Bytes > ssao.Bytes);
+
+		// Inside a composite the same frame nodes are the canvas's own.
+		const PipelineDocument &inside = *BuiltinSubgraph(engine::core::Name("engine.post"));
+		ang::Graph opened;
+		REQUIRE(studio::LoadRenderPipelineGraph(inside, opened, error));
+		PipelineDocument shown;
+		REQUIRE(studio::SaveRenderPipelineGraph(opened, inside, shown, error, catalogue, &names));
+		const std::array path{engine::core::Name("post")};
+		REQUIRE(studio::TraceRenderPipeline(saved, path, shown, opened, names, catalogue, trace, error));
+		records.push_back(node("ssao", true, 1.5, 0.25));
+		studio::RenderPipelineFeedback(opened, trace, profile, records, plan, report, timeline);
+		CHECK(entry("bloom").Milliseconds == 0.5);
+		CHECK(plan.Find("ssao") < 0);
+		CHECK(timeline.Latest()->Samples.size() == 3);
+	}
+
+	SECTION("effect passes are found again only when the set or the profile changed") {
+		using engine::core::Name;
+		PipelineDocument effects = DefaultPbrDocument();
+		effects.Record(
+			{.Kind = EditKind::AddNode,
+			 .Name = Name("glow"),
+			 .NodeKind = Name("raster"),
+			 .Scope = NodeScope::View}
+		);
+		effects.Record({.Kind = EditKind::Set, .Key = Name("attachment"), .Value = "visual"});
+		PipelineSet profiles;
+		profiles.Set(Name("Effects"), effects);
+		profiles.Set(Name("Plain"), DefaultPbrDocument());
+		studio::render_pipeline::EffectNodeCache cache;
+		const auto names = [&](const char *profile) {
+			return cache.For(profiles, Name(profile)).PostProcess;
+		};
+		CHECK(names("Effects") == std::vector{Name("glow")});
+		const Name *held = cache.For(profiles, Name("Effects")).PostProcess.data();
+		CHECK(cache.For(profiles, Name("Effects")).PostProcess.data() == held);
+		CHECK(names("Plain").empty());
+		effects.Record({.Kind = EditKind::Enable, .Name = Name("glow"), .Enabled = false});
+		CHECK(names("Effects") == std::vector{Name("glow")});
+		profiles.Set(Name("Effects"), effects);
+		CHECK(names("Effects").empty());
+	}
+
+	SECTION("an output offers the widths it can be stored at") {
+		RegisterRenderNodeKinds();
+		const auto every = [](ResourceFormat) { return std::string(); };
+		const auto find = [](const auto &choices, std::string_view word) {
+			const auto found = std::find_if(choices.begin(), choices.end(), [&](const auto &choice) {
+				return choice.Word == word;
+			});
+			REQUIRE(found != choices.end());
+			return *found;
+		};
+		const NodeKindSpec &gbuffer = *NodeCatalogue::Find(engine::core::Name("gbuffer"));
+		for (const PortSpec &output : gbuffer.Outputs) {
+			INFO(output.Name.Text());
+			const auto choices = studio::RenderPrecisionChoices(output, every);
+			std::vector<Precision> usable;
+			for (const auto &choice : choices) {
+				Precision word{};
+				REQUIRE(ParsePrecision(choice.Word, word));
+				if (choice.Refusal.empty()) usable.push_back(word);
+			}
+			if (choices.empty())
+				CHECK(LegalPrecisions(output).size() < 2);
+			else
+				CHECK(usable == LegalPrecisions(output));
+			CHECK(choices.empty() == studio::RenderPrecisionSetting(gbuffer, output).empty());
+		}
+
+		const NodeKindSpec &lighting = *NodeCatalogue::Find(engine::core::Name("deferred-lighting"));
+		const auto choices = studio::RenderPrecisionChoices(lighting.Outputs.front(), every);
+		CHECK(find(choices, "float16").Format == ResourceFormat::RGBA16F);
+		CHECK_FALSE(find(choices, "unorm8").Refusal.empty());
+		// What the device cannot draw into stays in the list with the reason.
+		const auto device = [](ResourceFormat format) {
+			return format == ResourceFormat::RGBA32F ? std::string("no RGBA32F target") : std::string();
+		};
+		CHECK(
+			find(studio::RenderPrecisionChoices(lighting.Outputs.front(), device), "float32").Refusal ==
+			"no RGBA32F target"
+		);
+		CHECK(
+			find(studio::RenderPrecisionChoices(lighting, device), "float32").Refusal == "no RGBA32F target"
+		);
+		CHECK(find(studio::RenderPrecisionChoices(lighting, every), "float16").Refusal.empty());
 	}
 
 	SECTION("the pipeline panels load once per world, not once per frame") {

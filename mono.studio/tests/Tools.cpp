@@ -8,6 +8,7 @@
 // simpler test.
 
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 #include "ImageComposer.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
@@ -416,7 +417,7 @@ namespace studio {
 
 		static std::pair<engine::angview::View *, engine::ang::Graph *> RenderGraph(Editor &editor) {
 			editor.PrepareRenderPipelineCanvas();
-			return {editor.RenderPipelineCanvas.get(), &editor.RenderPipelineGraph};
+			return {editor.RenderPipelineCanvas.get(), &editor.State->RenderPipelines.ViewedCanvas()};
 		}
 
 		static ImageComposerState &ImageComposer(Editor &editor) {
@@ -9316,7 +9317,9 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			HostValue result;
 
 			REQUIRE(call("GetNodeKinds", {}, result));
-			CHECK(result.Items.size() == NodeCatalogue::All().size());
+			CHECK(
+				result.Items.size() == NodeCatalogue::All().size() + engine::graph::BuiltinSubgraphs().size()
+			);
 
 			const bool added = call(
 				"AddNode", {text("Plugin"), text("Source"), text(producerKind), HostValue::Of(10.0)}, result
@@ -9394,6 +9397,80 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		CHECK(nodes().size() == 1);
 		studio::ToolsProbe::RedoEdit(editor);
 		CHECK(nodes().size() == 2);
+	}
+
+	SECTION("plugins place, wire and tune composites") {
+		using engine::script::HostValue;
+		Context context;
+		TemporaryConfig config;
+		engine::scene::RegisterSceneClasses();
+		engine::graph::RegisterRenderNodeKinds();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		studio::ToolsProbe::PrepareCommands(editor);
+		const engine::core::Name frame("Default PBR");
+		editor.RenderingProfiles.Set(frame, engine::graph::DefaultPbrDocument());
+		const auto world = editor.Universe->Worlds().front();
+		studio::LoadedPlugin plugin;
+		editor.Universe->Enter(world, [&](Store &store) {
+			const auto surface = studio::MakePluginSurface(editor, plugin, store);
+			std::string failure;
+			HostValue result;
+			const auto call = [&](std::string_view method, std::vector<std::string_view> words) {
+				std::vector<HostValue> arguments{HostValue::Of(frame.Text())};
+				for (const std::string_view word : words)
+					arguments.push_back(word.empty() ? HostValue{} : HostValue::Of(word));
+				result = {};
+				failure.clear();
+				return surface->Call(
+					"RenderPipelineService." + std::string(method), arguments, result, failure
+				);
+			};
+			const auto done = [&](std::string_view method, std::vector<std::string_view> words) {
+				const bool ok = call(method, std::move(words));
+				INFO(failure);
+				REQUIRE(ok);
+			};
+			const auto text = [&] { return engine::graph::Write(*editor.RenderingProfiles.Find(frame)); };
+			const std::string before = text();
+
+			// A composite is added by its subgraph's name and waits for its wires.
+			done("AddNode", {"second", "engine.lighting"});
+			done("GetNodes", {});
+			for (const char *port : {"albedo", "normal", "material", "emissive", "linear-depth"})
+				done("ConnectPorts", {"geometry", port, "second", port});
+			CHECK(text().find("reads \"linear-depth\" \"linear-depth\"") != std::string::npos);
+			done("GetNodes", {});
+			const auto field = [](const HostValue &record, std::string_view key) -> const HostValue & {
+				static const HostValue nil;
+				for (const auto &[name, value] : record.Entries)
+					if (name == key) return value;
+				return nil;
+			};
+			const auto named = [&](std::string_view wanted) {
+				HostValue found;
+				for (const HostValue &node : result.Items)
+					if (field(node, "Name").AsText() == wanted) found = node;
+				return found;
+			};
+			CHECK(field(named("second/ssao"), "Composite").AsText() == "second");
+
+			// A node inside a composite takes a parameter by the name it runs as.
+			done("SetNodeParameter", {"ssao", "precision", "unorm16"});
+			done("GetNodes", {});
+			CHECK(field(field(named("ssao"), "Parameters"), "precision").AsText() == "unorm16");
+			CHECK(field(field(named("second/ssao"), "Parameters"), "precision").AsText().empty());
+			CHECK_FALSE(call("SetNodeParameter", {"ssao", "precision", "depth16"}));
+			CHECK(failure.find("depth16") != std::string::npos);
+			CHECK_FALSE(call("SetNodeParameter", {"ssao", "no-such-parameter", "1"}));
+			CHECK_FALSE(call("SetNodeParameter", {"lighting", "precision", "unorm16"}));
+			done("SetNodeParameter", {"ssao", "precision", ""});
+			CHECK(text().find("precision") == std::string::npos);
+
+			while (editor.Commands->CanUndo())
+				studio::ToolsProbe::UndoEdit(editor);
+			CHECK(text() == before);
+		});
 	}
 }
 

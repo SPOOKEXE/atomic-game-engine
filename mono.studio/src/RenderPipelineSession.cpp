@@ -1,8 +1,11 @@
+#include "EditorState.hpp"
+
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
 
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineGraph.hpp>
+#include <utility>
 
 namespace studio {
 	bool ValidateRenderPipelineAdmission(
@@ -28,87 +31,117 @@ namespace studio {
 		return false;
 	}
 
+	namespace {
+		// Under this name the renderer holds the profile for one world.
+		engine::core::Name InstalledPipeline(engine::core::Name profile, WorldId world) {
+			return engine::core::Name(std::string(profile.Text()) + "#" + std::to_string(world.Index));
+		}
+
+		RenderPipelineWorkspace::Admission AdmittedBy(const engine::render::Renderer &renderer) {
+			return [&renderer](
+					   const engine::graph::PipelineDocument &document,
+					   const engine::graph::PipelineSet &library,
+					   std::string &error
+				   ) { return ValidateRenderPipelineAdmission(document, library, renderer, error); };
+		}
+	}
+
 	void Editor::LoadRenderPipeline(WorldId world, engine::core::Name wanted) {
 		RenderPipelineTriedWorld = world.Index;
 		PrepareRenderPipelineCanvas();
-		RenderPipelineHistory.Clear();
 		RenderPipelineEditing.clear();
+		RenderPipelineWorkspace &pipelines = State->RenderPipelines;
 		if (Universe == nullptr || !world.IsValid()) {
-			RenderPipelineGraph = {};
+			pipelines = {};
+			State->RenderPipelineGeneration = pipelines.Generation();
 			RenderPipelineCanvas->GraphChanged();
 			RenderPipelineWorld = {};
-			RenderPipelineStatus = "no active world";
+			pipelines.Status = "no active world";
 			return;
 		}
 
+		if (RenderingProfiles.Count() == 0) {
+			RenderingProfiles.Set(engine::core::Name("Default PBR"), engine::graph::DefaultPbrDocument());
+		}
 		engine::core::Name selected = wanted;
 		if (!selected.IsValid()) {
 			selected = Universe->SettingsOf(world).RenderingProfile;
 		}
-		if (RenderingProfiles.Count() == 0) {
-			RenderingProfiles.Set(engine::core::Name("Default PBR"), engine::graph::DefaultPbrDocument());
-		}
-		if (RenderingProfiles.Find(selected) == nullptr) {
+		if (RenderingProfiles.Find(selected) == nullptr &&
+			engine::graph::BuiltinSubgraph(selected) == nullptr) {
 			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(RenderingProfiles);
 			selected = RenderingProfiles.Find(engine::core::Name("Default PBR")) != nullptr || frames.empty()
 						   ? engine::core::Name("Default PBR")
 						   : frames.front();
 		}
-		const engine::graph::PipelineDocument *held = RenderingProfiles.Find(selected);
-		const engine::graph::PipelineDocument authored =
-			held != nullptr ? *held : engine::graph::DefaultPbrDocument();
-		// The canvas draws passes, so it holds the frame its composites stand for.
-		engine::graph::PipelineExpansion expansion;
-		engine::graph::PipelineDocumentError refused;
-		const bool expands =
-			engine::graph::ExpandDocument(authored, &RenderingProfiles, expansion, refused) ==
-			engine::graph::PipelineDocumentStatus::Ok;
-		const engine::graph::PipelineDocument document = engine::graph::FlatDocument(expansion.Flat);
-
 		RenderPipelineWorld = world;
-		RenderPipelineName = selected;
-		RenderPipelineInstalledName =
-			engine::core::Name(std::string(selected.Text()) + "#" + std::to_string(world.Index));
-		RenderPipelineBasis = document;
-		RenderPipelineLoaded = engine::graph::Write(document);
-		RenderPipelineDirty = false;
+		RenderPipelineInstalledName = InstalledPipeline(selected, world);
+		if (pipelines.Open(RenderingProfiles, selected) && pipelines.Trace() != nullptr)
+			pipelines.Status = "loaded " + std::string(selected.Text());
+		State->RenderPipelineShown = {};
+		FollowRenderPipeline();
+	}
 
-		const bool loaded = LoadRenderPipelineGraph(document, RenderPipelineGraph, RenderPipelineStatus);
-		if (!expands) RenderPipelineStatus = std::move(refused.Reason);
+	void Editor::FollowRenderPipeline() {
+		RenderPipelineWorkspace &pipelines = State->RenderPipelines;
+		if (pipelines.Follow(RenderingProfiles)) RenderPipelineEditing.clear();
+		if (State->RenderPipelineGeneration == pipelines.Generation()) return;
+		State->RenderPipelineGeneration = pipelines.Generation();
+		RenderPipelineCanvas->GraphChanged();
+		const std::pair shown{pipelines.Shown(), pipelines.Path().size()};
+		if (shown == State->RenderPipelineShown) return;
+		State->RenderPipelineShown = shown;
 		RenderPipelineCanvas->Select({});
 		RenderPipelineCanvas->ClearRunFeedback();
-		RenderPipelineCanvas->GraphChanged();
-		if (!loaded || !expands) {
-			return;
-		}
-		RenderPipelineStatus = "loaded " + std::string(selected.Text());
+		RenderPipelineEditing.clear();
 		RenderPipelineFrameWanted = true;
+		RenderPipelinePreviewNext = 0.0;
 	}
 
 	bool Editor::SaveRenderPipeline() {
-		engine::graph::PipelineDocument saved;
-		if (!SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, saved, RenderPipelineStatus)) {
+		RenderPipelineWorkspace &pipelines = State->RenderPipelines;
+		if (Universe == nullptr || !RenderPipelineWorld.IsValid()) {
+			pipelines.Status = "no universe to save into";
 			return false;
 		}
-		if (Universe == nullptr || !RenderPipelineWorld.IsValid() || !RenderPipelineName.IsValid()) {
-			RenderPipelineStatus = "no universe to save into";
+		FollowRenderPipeline();
+		switch (pipelines.Save(RenderingProfiles, AdmittedBy(Renderer))) {
+		case RenderPipelineWorkspace::SaveResult::Refused:
 			return false;
+		case RenderPipelineWorkspace::SaveResult::Saved:
+			PipelineSelected.clear();
+			MarkModified();
+			break;
+		case RenderPipelineWorkspace::SaveResult::Unchanged:
+			break;
 		}
-		if (!ValidateRenderPipelineAdmission(saved, RenderingProfiles, Renderer, RenderPipelineStatus)) {
-			return false;
-		}
+		return true;
+	}
 
-		RenderingProfiles.Set(RenderPipelineName, saved);
-		RenderPipelineInstalledName = engine::core::Name(
-			std::string(RenderPipelineName.Text()) + "#" + std::to_string(RenderPipelineWorld.Index)
-		);
-		PipelineSelected.clear();
-		MarkModified();
-
-		RenderPipelineBasis = saved;
-		RenderPipelineLoaded = engine::graph::Write(saved);
-		RenderPipelineDirty = false;
-		RenderPipelineStatus = "saved " + std::string(RenderPipelineName.Text()) + " into the universe";
+	bool Editor::RevertRenderPipeline(engine::core::Name graph) {
+		std::string &status = State->RenderPipelines.Status;
+		const std::string name(graph.Text());
+		if (RenderingProfiles.Find(graph) == nullptr || engine::graph::BuiltinSubgraph(graph) == nullptr) {
+			status = "\"" + name + "\" is not a copy of a built-in subsystem";
+			return false;
+		}
+		// A frame may use a port only the copy has.
+		engine::graph::PipelineSet without = RenderingProfiles;
+		without.Remove(graph);
+		engine::core::Name refused;
+		std::string error;
+		if (!render_pipeline::AdmitsChange(
+				RenderingProfiles, without, AdmittedBy(Renderer), refused, error
+			)) {
+			status = "\"" + std::string(refused.Text()) + "\": " + error;
+			return false;
+		}
+		if (!EditRenderingProfile(graph, nullptr, "Revert " + name, error)) {
+			status = std::move(error);
+			return false;
+		}
+		FollowRenderPipeline();
+		status = "reverted " + name + " to the built-in";
 		return true;
 	}
 
@@ -123,17 +156,14 @@ namespace studio {
 			}
 			RenderingProfiles.Set(profile, std::move(document));
 		}
+		PipelineSelected.clear();
 		MarkModified();
-		// The pipeline editor holds its own copy; reload it so it shows this.
-		if (RenderPipelineName == profile && RenderPipelineWorld.IsValid()) {
-			LoadRenderPipeline(RenderPipelineWorld, profile);
-		}
 		return true;
 	}
 
 	bool Editor::EditRenderingProfile(
 		engine::core::Name profile,
-		const engine::graph::PipelineDocument &after,
+		const engine::graph::PipelineDocument *after,
 		std::string description,
 		std::string &error
 	) {
@@ -148,7 +178,7 @@ namespace studio {
 		}
 		const engine::graph::PipelineDocument *before = RenderingProfiles.Find(profile);
 		std::string beforeText = before != nullptr ? engine::graph::Write(*before) : std::string();
-		std::string afterText = engine::graph::Write(after);
+		std::string afterText = after != nullptr ? engine::graph::Write(*after) : std::string();
 		Commands->SetRenderingProfileApplier([this](engine::core::Name name, const std::string &text) {
 			return ApplyRenderingProfileText(name, text);
 		});

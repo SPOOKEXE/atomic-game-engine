@@ -12,6 +12,7 @@
 #include <engine/core/Name.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -86,12 +87,14 @@ namespace engine::graphcore::text {
 			}
 			if (const size_t found = IndexOf(name); found != Order.size()) {
 				Documents[found] = std::move(document);
+				Changed();
 				return true;
 			}
 			const auto at = std::lower_bound(Order.begin(), Order.end(), name, ByText);
 			const size_t index = static_cast<size_t>(at - Order.begin());
 			Order.insert(at, name);
 			Documents.insert(Documents.begin() + static_cast<ptrdiff_t>(index), std::move(document));
+			Changed();
 			return true;
 		}
 
@@ -107,6 +110,7 @@ namespace engine::graphcore::text {
 			}
 			Order.erase(Order.begin() + static_cast<ptrdiff_t>(found));
 			Documents.erase(Documents.begin() + static_cast<ptrdiff_t>(found));
+			Changed();
 			return true;
 		}
 
@@ -122,9 +126,22 @@ namespace engine::graphcore::text {
 		void Clear() {
 			Order.clear();
 			Documents.clear();
+			Changed();
+		}
+
+		// Two sets with one revision hold the same documents, so a reader can keep
+		// what it worked out until this moves. A copy keeps the number and every
+		// change takes a new one, from all sets in the process.
+		uint64_t Revision() const {
+			return RevisionNumber;
 		}
 
 	  private:
+		void Changed() {
+			static std::atomic<uint64_t> last = 0;
+			RevisionNumber = ++last;
+		}
+
 		// `Name::Text()` takes the registry lock, so small sets compare ids and
 		// large ones binary search by text.
 		static constexpr size_t LINEAR_LOOKUP_LIMIT = 4096;
@@ -144,5 +161,7 @@ namespace engine::graphcore::text {
 		// Parallel vectors so Names can hand back a span.
 		std::vector<core::Name> Order;
 		std::vector<Document> Documents;
+		// Zero is the set nobody has put anything in.
+		uint64_t RevisionNumber = 0;
 	};
 }

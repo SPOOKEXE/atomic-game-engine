@@ -4196,6 +4196,7 @@
 				{"kind":"method","name":"GetProfiles","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"MoveNode","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"SetNodeEnabled","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
+				{"kind":"method","name":"SetNodeParameter","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"parameter","type":"string"},{"name":"value","type":"(boolean | number | string)?"}],"returns":"()"},
 				{"kind":"method","name":"WhatIsLost","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"string?"}
 			],
 			"tags": ["Service"]
@@ -7510,6 +7511,7 @@
 				{"name":"Format","type":"string"},
 				{"name":"Kind","type":"string"},
 				{"name":"Name","type":"string"},
+				{"name":"Precisions","type":"{string}"},
 				{"name":"Required","type":"boolean"},
 				{"name":"Summary","type":"string"}
 			]

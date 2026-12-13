@@ -61,6 +61,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Precision.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/script/Instances.hpp>
@@ -71,6 +72,7 @@
 #include <cfloat>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <imgui.h>
 #include <iterator>
@@ -80,6 +82,7 @@
 #include <string>
 #include <studio/Editor.hpp>
 #include <studio/Plugins.hpp>
+#include <studio/RenderPipelineCatalogue.hpp>
 #include <vector>
 
 namespace studio {
@@ -1503,17 +1506,22 @@ namespace studio {
 			// `GetNodes(profile)`: every node as `{ Name, Kind, Scope, Enabled,
 			// X, Y, Moved, Reads, Writes, Parameters, Composite }`, in the order
 			// they run. Composites are expanded, and `Composite` is the path of the
-			// one a node came out of, nil for a node of the profile's own. `Reads`
-			// and `Writes` are `{ { Port, Resource } }`, with `Resource` nil for an
-			// empty row. Nil for an unknown profile.
+			// one a node came out of, nil for a node of the profile's own. While a
+			// composite waits for an input the profile's own nodes are listed as they
+			// are, composites with the kind `composite`. `Reads` and `Writes` are
+			// `{ { Port, Resource } }`, with `Resource` nil for an empty row. Nil for
+			// an unknown profile.
 			if (method == "GetNodes") {
 				const engine::graph::PipelineDocument *document =
 					profiles.Find(engine::core::Name(At(arguments, 0).AsText()));
 				if (document == nullptr) return true;
 				engine::graph::PipelineExpansion expansion;
 				engine::graph::PipelineDocumentError refused;
-				if (engine::graph::ExpandDocument(*document, &profiles, expansion, refused) !=
-					engine::graph::PipelineDocumentStatus::Ok) {
+				const engine::graph::PipelineDocumentStatus status =
+					engine::graph::ExpandDocument(*document, &profiles, expansion, refused);
+				if (status == engine::graph::PipelineDocumentStatus::UnboundInput) {
+					expansion = {.Flat = *document, .CompositeOf = {}};
+				} else if (status != engine::graph::PipelineDocumentStatus::Ok) {
 					failure = "GetNodes: " + refused.Reason;
 					return false;
 				}
@@ -1559,11 +1567,13 @@ namespace studio {
 				return true;
 			}
 
-			// `GetNodeKinds()`: every registered kind as `{ Kind, Label, Summary,
-			// Category, Source, Repeatable, Inputs, Outputs }`, sorted by kind.
-			// A port is `{ Name, Kind, Format, Required, Summary }`.
+			// `GetNodeKinds()`: what `AddNode` takes, as `{ Kind, Label, Summary,
+			// Category, Source, Repeatable, Inputs, Outputs }`: every registered kind
+			// sorted by kind, then every subgraph, with the category `Subsystem`. A
+			// port is `{ Name, Kind, Format, Required, Summary, Precisions }`, where
+			// `Precisions` lists the words an adjustable output may be given.
 			if (method == "GetNodeKinds") {
-				const auto ports = [](const std::vector<engine::graph::PortSpec> &specs) {
+				const auto ports = [](const std::vector<engine::graph::PortSpec> &specs, bool output) {
 					std::vector<HostValue> items;
 					for (const engine::graph::PortSpec &port : specs) {
 						HostValue item(HostTag::Map);
@@ -1576,6 +1586,13 @@ namespace studio {
 						);
 						item.Entries.emplace_back("Required", HostValue::Of(port.Required));
 						item.Entries.emplace_back("Summary", HostValue::Of(std::string_view(port.Summary)));
+						std::vector<HostValue> words;
+						if (output && engine::graph::LegalPrecisions(port).size() > 1)
+							for (const engine::graph::Precision word : engine::graph::LegalPrecisions(port))
+								words.push_back(
+									HostValue::Of(std::string_view(engine::graph::Describe(word)))
+								);
+						item.Entries.emplace_back("Precisions", HostValue::List(std::move(words)));
 						items.push_back(std::move(item));
 					}
 					return HostValue::List(std::move(items));
@@ -1594,8 +1611,23 @@ namespace studio {
 					);
 					item.Entries.emplace_back("Source", HostValue::Of(spec.Source));
 					item.Entries.emplace_back("Repeatable", HostValue::Of(spec.Repeatable));
-					item.Entries.emplace_back("Inputs", ports(spec.Inputs));
-					item.Entries.emplace_back("Outputs", ports(spec.Outputs));
+					item.Entries.emplace_back("Inputs", ports(spec.Inputs, false));
+					item.Entries.emplace_back("Outputs", ports(spec.Outputs, true));
+					kinds.push_back(std::move(item));
+				}
+				const RenderPipelineCatalogue catalogue(profiles);
+				for (const RenderPipelineSubgraph &graph : catalogue.Subgraphs()) {
+					HostValue item(HostTag::Map);
+					item.Entries.emplace_back("Kind", HostValue::Of(graph.Graph.Text()));
+					item.Entries.emplace_back("Label", HostValue::Of(graph.Graph.Text()));
+					item.Entries.emplace_back("Summary", HostValue::Of(std::string_view()));
+					item.Entries.emplace_back(
+						"Category", HostValue::Of(std::string_view(RENDER_SUBSYSTEM_CATEGORY))
+					);
+					item.Entries.emplace_back("Source", HostValue::Of(false));
+					item.Entries.emplace_back("Repeatable", HostValue::Of(true));
+					item.Entries.emplace_back("Inputs", ports(graph.Inputs, false));
+					item.Entries.emplace_back("Outputs", ports(graph.Outputs, false));
 					kinds.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(kinds));
@@ -1607,7 +1639,8 @@ namespace studio {
 			// plugin's `ChangeHistoryService` recording groups them as it does
 			// instance edits. Every world selecting the profile renders the edit.
 			const bool edit = method == "AddNode" || method == "MoveNode" || method == "SetNodeEnabled" ||
-							  method == "ConnectPorts" || method == "DisconnectPort";
+							  method == "SetNodeParameter" || method == "ConnectPorts" ||
+							  method == "DisconnectPort";
 			if (edit) {
 				const engine::core::Name profile(At(arguments, 0).AsText());
 				const engine::graph::PipelineDocument *found = profiles.Find(profile);
@@ -1645,6 +1678,16 @@ namespace studio {
 					done = render_pipeline::SetNodeEnabled(
 						document, profiles, name(1), At(arguments, 2).AsBoolean(), error
 					);
+				} else if (method == "SetNodeParameter") {
+					// As the document writes it. Nil is the default again.
+					const HostValue value = At(arguments, 3);
+					std::string text(value.AsText());
+					if (value.Tag == engine::script::HostTag::Number)
+						text = std::format("{:g}", value.AsNumber());
+					else if (value.Tag == engine::script::HostTag::Boolean)
+						text = value.AsBoolean() ? "true" : "false";
+					done =
+						render_pipeline::SetNodeParameter(document, profiles, name(1), name(2), text, error);
 				} else if (method == "ConnectPorts") {
 					engine::core::Name resource;
 					done = render_pipeline::ConnectPorts(
@@ -1654,8 +1697,9 @@ namespace studio {
 				} else {
 					done = render_pipeline::DisconnectPort(document, profiles, name(1), name(2), error);
 				}
-				if (!done ||
-					!Owner.EditRenderingProfile(profile, document, "Plugin: " + std::string(method), error)) {
+				if (!done || !Owner.EditRenderingProfile(
+								 profile, &document, "Plugin: " + std::string(method), error
+							 )) {
 					failure = std::string(method) + ": " + error;
 					result = {};
 					return false;

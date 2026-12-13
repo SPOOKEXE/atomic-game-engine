@@ -12,6 +12,8 @@
 // @tier L13 · client
 
 #include "LocalizationPanel.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
+#include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
@@ -137,6 +139,9 @@ namespace studio {
 		uint64_t Pass = 0;
 	};
 
+	// What the name typed in the Render Pipeline panel's dialog is for.
+	enum class RenderPipelineNaming : uint8_t { None, NewProfile, SaveAs, MakeSubsystem };
+
 	struct EditorState {
 		engine::render::Renderer Renderer;
 		// Read by the pipeline panels; see `studio::RenderPipelineFrames`.
@@ -192,5 +197,17 @@ namespace studio {
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
+		// The document the Render Pipeline panel edits. Its canvas is drawn by
+		// `Editor::RenderPipelineCanvas`.
+		RenderPipelineWorkspace RenderPipelines;
+		// The generation of `RenderPipelines` the canvas was last told about, and the
+		// document it showed then.
+		uint64_t RenderPipelineGeneration = 0;
+		std::pair<engine::core::Name, size_t> RenderPipelineShown;
+		RenderPipelineNaming RenderPipelineNamed = RenderPipelineNaming::None;
+		// Whether the open name dialog has a refusal to show.
+		bool RenderPipelineNameRefused = false;
+		// What the Properties panel offers an effect component.
+		render_pipeline::EffectNodeCache RenderEffects;
 	};
 }

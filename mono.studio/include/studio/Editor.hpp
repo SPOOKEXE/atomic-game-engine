@@ -98,7 +98,6 @@
 #include <studio/ContentSources.hpp>
 #include <studio/Diagnostics.hpp>
 #include <studio/Export.hpp>
-#include <studio/GraphHistory.hpp>
 #include <studio/Hierarchy.hpp>
 #include <studio/ImageComposerAssignment.hpp>
 #include <studio/Operators.hpp>
@@ -2296,13 +2295,25 @@ namespace studio {
 		//@{
 		void DrawRenderPipeline();
 		void PrepareRenderPipelineCanvas();
+		// Shows what other writers of the profile set did, and lays the canvas out
+		// again when it shows another document.
+		void FollowRenderPipeline();
 		// Applies an inspector or library edit to the canvas graph as an undo
 		// step; `amend` folds it into the newest step instead.
 		bool ApplyRenderPipelineEdit(const engine::ang::Edit &edit, bool amend = false);
 		void UndoRenderPipeline();
 		void RedoRenderPipeline();
+		void DrawRenderPipelineMenus();
+		// Asks for the name of a new profile, copy or subsystem.
+		void DrawRenderPipelineNaming();
+		// Refreshes the pictures, times and statuses of the canvas nodes.
+		void DrawRenderPipelinePreviews();
 		void DrawRenderPipelineLibrary();
 		void DrawRenderPipelineInspector();
+		// The ports of the subgraph on the canvas.
+		void DrawRenderPipelineBoundary();
+		// One node's outputs, each with its format and what it may be stored as.
+		void DrawRenderPipelineOutputs(const std::string &id);
 		void DrawRenderPipelineSchedule();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();
@@ -2311,20 +2322,24 @@ namespace studio {
 		void
 		DrawProfileImage(engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth);
 		void LoadRenderPipeline(WorldId world, engine::core::Name pipeline);
+		// Puts the canvas into the profile set when the renderer accepts it.
 		bool SaveRenderPipeline();
+		// Removes the set's copy of a built-in subgraph, as one undoable step.
+		bool RevertRenderPipeline(engine::core::Name graph);
 
-		// Replaces one rendering profile with `after` as one undoable step in
-		// `Commands`, which is how plugin edits through `RenderPipelineService`
-		// land. Refuses, filling `error`, when there is no history to record into.
+		// Replaces one rendering profile with `after`, or removes it for null, as one
+		// undoable step in `Commands`, which is how plugin edits through
+		// `RenderPipelineService` land. A profile that cannot run yet is taken: a
+		// plugin adds a node before it wires it. Refuses, filling `error`, when
+		// there is no history to record into.
 		bool EditRenderingProfile(
 			engine::core::Name profile,
-			const engine::graph::PipelineDocument &after,
+			const engine::graph::PipelineDocument *after,
 			std::string description,
 			std::string &error
 		);
 
-		// Sets one profile from its text, or removes it for empty text, and
-		// reloads the pipeline editor when it has that profile open. What undo
+		// Sets one profile from its text, or removes it for empty text. What undo
 		// and redo of a `RenderingProfile` command call.
 		bool ApplyRenderingProfileText(engine::core::Name profile, const std::string &text);
 
@@ -6690,13 +6705,11 @@ namespace studio {
 		engine::core::Name ProfileWatched;
 		//@}
 
-		// The Render Pipeline canvas is an editor view over the active world's
-		// `PipelineSet`. It reloads when the world or selected pipeline changes,
-		// never while a gesture is in progress.
+		// The Render Pipeline canvas draws `EditorState::RenderPipelines`, an editor
+		// over the universe's `PipelineSet`. It loads when the world or the selected
+		// pipeline changes, never while a gesture is in progress.
 		//@{
-		engine::ang::Graph RenderPipelineGraph;
 		std::unique_ptr<engine::angview::View> RenderPipelineCanvas;
-		GraphHistory RenderPipelineHistory;
 		// Inspector field being edited, so one drag or typing run is one undo step.
 		std::string RenderPipelineEditing;
 		// Preview pictures by node id, and the painter handle each one is drawn
@@ -6707,20 +6720,14 @@ namespace studio {
 		// Width over height of each picture, so a resource keeps its shape.
 		std::unordered_map<uint64_t, float> RenderPipelinePreviewAspects;
 		std::unordered_map<uint32_t, size_t> RenderPipelineRenderedSlots;
-		engine::graph::PipelineDocument RenderPipelineBasis;
 		WorldId RenderPipelineWorld;
 		// World index the panels last tried to load, successful or not.
 		std::optional<uint32_t> RenderPipelineTriedWorld;
-		engine::core::Name RenderPipelineName;
 		engine::core::Name RenderPipelineInstalledName;
-		std::string RenderPipelineLoaded;
-		std::string RenderPipelineStatus;
 		char RenderPipelineFilter[64] = {};
 		char RenderPipelineNewName[64] = {};
 		float RenderPipelinePreviewFps = 5.0f;
 		double RenderPipelinePreviewNext = 0.0;
-		bool RenderPipelineDirty = false;
-		bool RenderPipelineSaveAsWanted = false;
 		// Frame the canvas once it next knows its size.
 		bool RenderPipelineFrameWanted = false;
 		//@}

@@ -466,11 +466,28 @@ are engine modules with their own `AGENTS.md` and tests.
 **The libraries own everything that is true of any node graph.** **Studio owns
 host-specific documents, node types and presentation.** Each editor builds its
 own `ang::Registry`, so a palette only offers its own nodes:
-`src/RenderPipelineGraph.cpp` adapts render pipeline documents,
-`src/AssetPipelineGraph.cpp` adapts bake documents and
+`src/RenderPipelineGraph.cpp` and `src/RenderPipelineSave.cpp` adapt render
+pipeline documents, `src/AssetPipelineGraph.cpp` adapts bake documents and
 `src/ImageComposerGraph.cpp` adapts image-composer documents. Node ids are
 durable document ids, params hold values with `ParamDef::Widget` hints, and
 the inspectors draw params from those hints (`src/GraphParams.cpp`).
+
+The Render Pipeline canvas shows one pipeline document as its author wrote it.
+`RenderPipelineWorkspace` (`src/`) holds the open path, the canvas, the undo
+steps and what the renderer refused; it needs no window, so test there.
+
+- A composite is one node (`RenderPipelineCatalogue` makes its type from the
+  subgraph's boundary) and opening it shows the subgraph. Nothing expands a
+  document to draw it, and saving patches the document the canvas was loaded
+  from, so an untouched canvas writes it back byte for byte.
+- An edit inside a built-in subgraph puts a copy under the same name into the
+  profile set. Revert removes the copy.
+- A save takes the edited document and every frame that uses it, or nothing. On a
+  refusal the canvas keeps the edit, the set keeps what runs and the status line
+  gives the reason.
+- The renderer knows flat nodes. `RenderPipelineTrace` maps a canvas node to the
+  nodes and resources it becomes: use it for times, previews and formats, never
+  the position of a node.
 
 The Image Composer applies a result to image slots in two ways: a baked
 `.atex` written straight into the slot (static) or a live graph output behind
@@ -488,7 +505,7 @@ project, and Save republishes it in place. The composer's Graphs list shows
 every saved project in the raw root.
 
 Editor undo stores the `ang::EditRecord`s the graph returns
-(`studio/GraphHistory.hpp`): a canvas gesture is one record from
+(`src/GraphHistory.hpp`): a canvas gesture is one record from
 `View::TakeEdits`, an inspector field edit is one record, and a typing run in
 one field folds into one step. Render pipeline previews are host pictures the
 view lays out at their aspect (`View::NodeImages`); per-pass time and bytes

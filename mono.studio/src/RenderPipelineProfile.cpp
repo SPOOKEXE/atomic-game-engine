@@ -45,28 +45,21 @@ namespace studio {
 			return;
 		}
 
-		engine::graph::PipelineDocument document;
-		std::string error;
-		engine::graph::RenderGraph graph;
-		engine::core::Name offender;
-		engine::graph::CompiledGraph compiled;
-		if (!SaveRenderPipelineGraph(RenderPipelineGraph, RenderPipelineBasis, document, error) ||
-			engine::graph::ReplayDocument(document, graph, offender) !=
-				engine::graph::PipelineDocumentStatus::Ok ||
-			graph.Compile(compiled, offender) != engine::graph::GraphStatus::Ok) {
-			ImGui::TextWrapped(
-				"The edited pipeline does not compile: %s",
-				!error.empty() ? error.c_str() : std::string(offender.Text()).c_str()
-			);
+		PrepareRenderPipelineCanvas();
+		FollowRenderPipeline();
+		const RenderPipelineTrace *trace = State->RenderPipelines.Trace();
+		if (trace == nullptr) {
+			ImGui::TextWrapped("%s", State->RenderPipelines.Status.c_str());
 			DrawProfileWatch();
 			ImGui::End();
 			return;
 		}
+		const engine::graph::RenderGraph &graph = trace->Graph;
 
 		const uint32_t width = WorldTarget.IsValid() ? WorldTarget.Width : 1920;
 		const uint32_t height = WorldTarget.IsValid() ? WorldTarget.Height : 1080;
 		engine::graph::PipelineProfile profile =
-			engine::graph::ProfilePipeline(graph, compiled, width, height);
+			engine::graph::ProfilePipeline(graph, trace->Compiled, width, height);
 		engine::graph::ExecutionSchedule schedule;
 		engine::core::Name scheduleOffender;
 		std::vector<engine::graph::PlannedCommandBuffer> commandBuffers;
@@ -127,21 +120,27 @@ namespace studio {
 			ImGui::TableSetupColumn("GPU ms", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 			ImGui::TableSetupColumn("Wall ms", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 			ImGui::TableHeadersRow();
-			for (const engine::graph::ProfilePass &pass : profile.Passes) {
+			const auto row = [](const std::string &name, double gpu, double wall) {
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
-				ImGui::TextUnformatted(std::string(pass.Name.Text()).c_str());
-				ImGui::TableSetColumnIndex(1);
-				if (pass.Elapsed > 0.0) {
-					ImGui::Text("%.3f", pass.Elapsed / 1000.0);
-				} else {
-					ImGui::TextDisabled("unmeasured");
+				ImGui::TextUnformatted(name.c_str());
+				for (const double microseconds : {gpu, wall}) {
+					ImGui::TableNextColumn();
+					if (microseconds > 0.0) {
+						ImGui::Text("%.3f", microseconds / 1000.0);
+					} else {
+						ImGui::TextDisabled("unmeasured");
+					}
 				}
-				ImGui::TableSetColumnIndex(2);
-				if (pass.Wall > 0.0) {
-					ImGui::Text("%.3f", pass.Wall / 1000.0);
-				} else {
-					ImGui::TextDisabled("unmeasured");
+			};
+			for (const RenderPipelinePassGroup &group : GroupRenderPasses(*trace, profile)) {
+				if (group.Composite.IsValid()) {
+					row(std::string(group.Composite.Text()), group.Elapsed, group.Wall);
+				}
+				for (const size_t index : group.Passes) {
+					const engine::graph::ProfilePass &pass = profile.Passes[index];
+					const std::string indent(group.Composite.IsValid() ? "    " : "");
+					row(indent + std::string(pass.Name.Text()), pass.Elapsed, pass.Wall);
 				}
 			}
 			ImGui::EndTable();

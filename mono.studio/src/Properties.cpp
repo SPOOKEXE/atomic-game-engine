@@ -153,28 +153,6 @@ namespace studio {
 			return RenderEffectStageOf(property.Name);
 		}
 
-		struct RenderEffectChoices {
-			std::vector<Name> Compute;
-			std::vector<Name> PostProcess;
-		};
-
-		// The authored passes of a profile that an effect component can attach to.
-		RenderEffectChoices RenderEffectNodes(const engine::graph::PipelineSet &profiles, Name profile) {
-			RenderEffectChoices choices;
-			const engine::graph::PipelineDocument *document = profiles.Find(profile);
-			if (document == nullptr) return choices;
-			for (const render_pipeline::AuthoredNode &node :
-				 render_pipeline::AuthoredNodes(engine::graph::FlatDocument(*document, &profiles))) {
-				bool visual = false;
-				for (const engine::graph::NodeParameter &setting : node.Parameters)
-					if (setting.Key == Name("attachment")) visual = setting.Value == "visual";
-				if (!node.Name.IsValid() || !node.Enabled || !visual) continue;
-				if (node.Kind == Name("dispatch")) choices.Compute.push_back(node.Name);
-				if (node.Kind == Name("raster")) choices.PostProcess.push_back(node.Name);
-			}
-			return choices;
-		}
-
 		bool DrawRenderEffectNode(Name &value, std::span<const Name> choices, bool mixed = false) {
 			const std::string preview = mixed			  ? "Multiple values"
 										: value.IsValid() ? std::string(value.Text())
@@ -1171,8 +1149,8 @@ namespace studio {
 		for (const Entity instance : Selection)
 			selectionContext = (selectionContext * 1099511628211ULL) ^ instance.Id;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
-		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles, worldSettings.RenderingProfile);
+		const render_pipeline::EffectNodes &effectChoices =
+			State->RenderEffects.For(RenderingProfiles, worldSettings.RenderingProfile);
 		Universe->Enter(SelectionWorld, [&](Store &store) {
 			selectionStoreIdentity = store.Identity();
 			if (!PropertyWidgetContextValid || PropertyWidgetContext != selectionContext ||
@@ -2049,8 +2027,8 @@ namespace studio {
 		std::optional<ComponentId> attachComponent;
 		const bool authoritative = AuthorityOf(SelectionWorld) == EditAuthority::Authoritative;
 		const engine::world::WorldSettings worldSettings = Universe->SettingsOf(SelectionWorld);
-		const RenderEffectChoices effectChoices =
-			RenderEffectNodes(RenderingProfiles, worldSettings.RenderingProfile);
+		const render_pipeline::EffectNodes &effectChoices =
+			State->RenderEffects.For(RenderingProfiles, worldSettings.RenderingProfile);
 		std::optional<PanelProjection> focusedProjection;
 		if (FocusedViewport < Overlays.size() && ViewportWorld(FocusedViewport) == SelectionWorld) {
 			// ProjectionFor may enter a replica world. Finish that work before the
