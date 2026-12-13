@@ -39,6 +39,7 @@
 
 #include "Descent.hpp"
 #include "LinkSearch.hpp"
+#include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
 
 #include <engine/core/math/Segments.hpp>
@@ -599,11 +600,20 @@ namespace engine::deform {
 			});
 			state.Found = Positions;
 			state.Bounds.assign(n, INFINITY);
+			// Nothing below reaches further from a shape than this.
+			const float grow = 3.0f * thickness;
+			Near->Follow(aim, state.Start);
+			auto nearTo = [&](uint32_t c) -> const detail::Near & {
+				const detail::FrameMath begin(state.ShapeStart[c]), end(state.ShapeEnd[c]);
+				return Near->Of(
+					c, colliders[c], {end, state.Shoves[c], begin, state.StartShoves[c]}, grow, {}
+				);
+			};
 			for (uint32_t c = 0; c < colliders.size(); ++c) {
 				const Collider &collider = colliders[c];
-				const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+				const detail::FrameMath begin(state.ShapeStart[c]), end(state.ShapeEnd[c]);
 				const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
-				for (uint32_t i = 0; i < n; ++i) {
+				for (const uint32_t i : nearTo(c).Particles) {
 					if (Weights[i] == 0.0f || !collides(i)) continue;
 					const Vector3 a = begin.PointToObjectSpace(state.Start[i] - state.StartShoves[c]);
 					const Vector3 b = end.PointToObjectSpace(aim[i] - state.Shoves[c]);
@@ -661,13 +671,13 @@ namespace engine::deform {
 					const Collider &collider = colliders[c];
 					if (collider.Shape != ColliderShape::Sphere && collider.Shape != ColliderShape::Capsule)
 						continue;
-					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+					const detail::FrameMath begin(state.ShapeStart[c]), end(state.ShapeEnd[c]);
 					const float reach = collider.Size.X + thickness;
 					const Vector3 top(
 						0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0
 					);
 					const Vector3 bottom = top * -1.0f;
-					for (uint32_t l = 0; l < Links.size(); ++l) {
+					for (const uint32_t l : nearTo(c).Links) {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
@@ -722,7 +732,7 @@ namespace engine::deform {
 				for (uint32_t c = 0; c < colliders.size(); ++c) {
 					const Collider &collider = colliders[c];
 					if (collider.Shape != ColliderShape::Box) continue;
-					const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+					const detail::FrameMath begin(state.ShapeStart[c]), end(state.ShapeEnd[c]);
 					const Vector3 &half = collider.Size;
 					const float widest = std::max({half.X, half.Y, half.Z}) + 3.0f * thickness;
 					auto placed = [&](uint32_t particle) {
@@ -772,7 +782,7 @@ namespace engine::deform {
 						}
 						search.Clear();
 					};
-					for (uint32_t l = 0; l < Links.size(); ++l) {
+					for (const uint32_t l : nearTo(c).Links) {
 						const Link &link = Links[l];
 						if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 						if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
@@ -801,7 +811,9 @@ namespace engine::deform {
 					for (uint32_t c = 0; c < colliders.size(); ++c) {
 						const Collider &collider = colliders[c];
 						if (collider.Shape == ColliderShape::Plane) continue;
-						const CFrame &begin = state.ShapeStart[c], &end = state.ShapeEnd[c];
+						const std::vector<uint32_t> &nearby = nearTo(c).Faces;
+						if (nearby.empty()) continue;
+						const detail::FrameMath begin(state.ShapeStart[c]), end(state.ShapeEnd[c]);
 						std::vector<std::pair<Vector3, float>> points;
 						const Vector3 &size = collider.Size;
 						float bound = 0.0f;
@@ -823,7 +835,7 @@ namespace engine::deform {
 							bound = ParticleLength(size);
 						}
 						const float margin = 2.0f * thickness;
-						for (uint32_t f = 0; f < Faces.size(); ++f) {
+						for (const uint32_t f : nearby) {
 							const auto &face = Faces[f];
 							if (!FaceWhole.empty() && !FaceWhole[f]) continue;
 							if (face[0] >= n || face[1] >= n || face[2] >= n) continue;
@@ -935,6 +947,12 @@ namespace engine::deform {
 					touch.Grip = found->Grip;
 				}
 			}
+			state.ShapeTouches.resize(colliders.size());
+			for (std::vector<uint32_t> &list : state.ShapeTouches)
+				list.clear();
+			for (uint32_t t = 0; t < state.Touches.size(); ++t)
+				if (shoveWeightOf(state.Touches[t]) > 0.0f)
+					state.ShapeTouches[state.Touches[t].Shape].push_back(t);
 			state.TouchStart.assign(n + 1, 0);
 			for (const Touch &touch : state.Touches)
 				for (int k = 0; k < touch.Count; ++k)
@@ -1173,8 +1191,8 @@ namespace engine::deform {
 				hessian.AddOuter(axes[k], inertias[k]);
 				moment = moment + axes[k] * (inertias[k] * left[k]);
 			}
-			for (const Touch &touch : state.Touches) {
-				if (shoveWeightOf(touch) == 0.0f || touch.Shape != c) continue;
+			for (const uint32_t t : state.ShapeTouches[c]) {
+				const Touch &touch = state.Touches[t];
 				const TouchNow now = Measure(touch, Positions, state.Start, state);
 				const float pressure =
 					std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
@@ -1206,8 +1224,8 @@ namespace engine::deform {
 				Symmetric hessian;
 				hessian.AddDiagonal(inertia);
 				Vector3 force = (state.ShoveAims[c] - state.Shoves[c]) * inertia;
-				for (const Touch &touch : state.Touches) {
-					if (shoveWeightOf(touch) == 0.0f || touch.Shape != c) continue;
+				for (const uint32_t t : state.ShapeTouches[c]) {
+					const Touch &touch = state.Touches[t];
 					const TouchNow now = Measure(touch, Positions, state.Start, state);
 					const float pressure =
 						std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
@@ -1271,10 +1289,14 @@ namespace engine::deform {
 		// The backstop: a particle the solve left inside a shape itself (not
 		// only its thickness) goes out the nearest way.
 		for (size_t c = 0; c < colliders.size(); ++c) {
-			const CFrame &end = state.ShapeEnd[c];
+			const detail::FrameMath end(state.ShapeEnd[c]);
 			const Vector3 shove = state.Shoves[c];
+			// Its reach, with room for rounding.
+			const float reach =
+				detail::ShapeReach(colliders[c].Shape, colliders[c].Size, thickness) * 1.01f + 1e-3f;
 			for (uint32_t i = 0; i < n; ++i) {
 				if (Weights[i] == 0.0f || !collides(i)) continue;
+				if (((Positions[i] - shove) - end.Position).MagnitudeSquared() > reach * reach) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
 				ClosestLocal(

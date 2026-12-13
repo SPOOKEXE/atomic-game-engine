@@ -1,8 +1,10 @@
 // Both solvers, XPBD and VBD: links hold their length, anchors pin, colliders
 // push out, volumes hold, tearing happens past its stretch, friction holds on
-// a gentle slope, fast shapes are met, tethers hold, and two runs agree.
+// a gentle slope, fast shapes are met, tethers hold, what lies near a shape is
+// listed whole, and two runs agree.
 
 #include "../src/LinkSearch.hpp"
+#include "../src/NearLists.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/testing/Suite.hpp>
@@ -11,8 +13,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <random>
+#include <vector>
 
 TEST_SUITE_ID("engine.deform.particles")
 TEST_TIER("fast")
@@ -574,4 +578,93 @@ TEST_CASE("links searched together against a box answer as each does alone, to t
 	// The links covered both sides of the reach and the level ones at it.
 	CHECK(reached > 1000);
 	CHECK(level > 1000);
+}
+
+TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
+	std::mt19937 random(11);
+	auto between = [&](float low, float high) {
+		return low + (high - low) * float(random() % 100001) / 100000.0f;
+	};
+	constexpr int SIDE = 24;
+	constexpr float CELL = 0.4f, GROW = 0.15f;
+	ParticleSystem sheet;
+	for (int z = 0; z < SIDE; ++z)
+		for (int x = 0; x < SIDE; ++x)
+			sheet.AddParticle(Vector3(x * CELL, 0, z * CELL), 1.0f);
+	for (int z = 0; z < SIDE; ++z)
+		for (int x = 0; x < SIDE; ++x) {
+			const uint32_t i = uint32_t(z * SIDE + x);
+			if (x + 1 < SIDE) sheet.Connect(i, i + 1, 0.0f, LinkKind::Stretch);
+			if (z + 1 < SIDE) sheet.Connect(i, i + SIDE, 0.0f, LinkKind::Stretch);
+			if (x + 1 == SIDE || z + 1 == SIDE) continue;
+			sheet.Faces.push_back({i, i + 1, i + SIDE});
+			sheet.Faces.push_back({i + 1, i + SIDE + 1, i + SIDE});
+		}
+	std::vector<Collider> shapes(3);
+	shapes[0].Shape = ColliderShape::Box, shapes[0].Size = Vector3(0.6f, 0.2f, 0.3f);
+	shapes[1].Shape = ColliderShape::Sphere, shapes[1].Size = Vector3(0.4f, 0, 0);
+	shapes[2].Shape = ColliderShape::Capsule, shapes[2].Size = Vector3(0.2f, 0.5f, 0);
+	std::vector<Vector3> places(shapes.size()), turns(shapes.size());
+	for (Vector3 &place : places)
+		place = Vector3(between(1, 8), 0, between(1, 8));
+
+	detail::NearLists lists;
+	lists.Reset(sheet, shapes.size());
+	std::vector<Vector3> before = sheet.Positions;
+	size_t missed = 0, met = 0, listed = 0, asked = 0;
+	for (int step = 0; step < 300; ++step) {
+		// Everything drifts a little, and now and then one shape jumps.
+		before = sheet.Positions;
+		for (Vector3 &p : sheet.Positions)
+			p = p + Vector3(between(-1, 1), between(-1, 1), between(-1, 1)) * 0.004f;
+		lists.Follow(sheet.Positions, before);
+		for (uint32_t c = 0; c < shapes.size(); ++c) {
+			const CFrame was = CFrame(places[c]) * CFrame::Angles(turns[c].X, turns[c].Y, turns[c].Z);
+			places[c] = places[c] + Vector3(between(-1, 1), between(-1, 1), between(-1, 1)) * 0.01f;
+			turns[c] = turns[c] + Vector3(between(-1, 1), between(-1, 1), between(-1, 1)) * 0.01f;
+			if (random() % 60 == 0) places[c] = Vector3(between(1, 8), 0, between(1, 8));
+			const CFrame now = CFrame(places[c]) * CFrame::Angles(turns[c].X, turns[c].Y, turns[c].Z);
+			const detail::FrameMath start(was), end(now);
+			const detail::Near &near = lists.Of(c, shapes[c], {end, {}, start, {}}, GROW, {});
+			++asked;
+			listed += near.Faces.size();
+			auto touches = [&](const Vector3 &p) {
+				Vector3 surface, normal;
+				float depth = 0.0f;
+				detail::ClosestLocal(
+					shapes[c].Shape, shapes[c].Size, end.PointToObjectSpace(p), surface, normal, depth
+				);
+				return depth > -GROW;
+			};
+			auto check = [&](const std::vector<uint32_t> &list, uint32_t index, bool touched) {
+				if (!touched) return;
+				++met;
+				missed += std::binary_search(list.begin(), list.end(), index) ? 0 : 1;
+			};
+			const std::vector<Vector3> &p = sheet.Positions;
+			for (uint32_t i = 0; i < p.size(); ++i)
+				check(near.Particles, i, touches(p[i]));
+			for (uint32_t l = 0; l < sheet.Links.size(); ++l) {
+				bool any = false;
+				for (int k = 0; k <= 4; ++k)
+					any = any ||
+						  touches(p[sheet.Links[l].A] * (1.0f - k / 4.0f) + p[sheet.Links[l].B] * (k / 4.0f));
+				check(near.Links, l, any);
+			}
+			for (uint32_t f = 0; f < sheet.Faces.size(); ++f) {
+				const auto &[a, b, d] = sheet.Faces[f];
+				bool any = false;
+				for (int u = 0; u <= 3; ++u)
+					for (int v = 0; u + v <= 3; ++v)
+						any = any ||
+							  touches((p[a] * float(u) + p[b] * float(v) + p[d] * float(3 - u - v)) / 3.0f);
+				check(near.Faces, f, any);
+			}
+		}
+	}
+	CHECK(missed == 0);
+	CHECK(met > 10000);
+	// Lists are short, and kept while little has moved.
+	CHECK(listed < asked * sheet.Faces.size() / 4);
+	CHECK(lists.Builds < asked / 2);
 }

@@ -148,6 +148,8 @@ namespace engine::deform::detail {
 		std::vector<Touch> Kept;
 		std::vector<uint32_t> TouchStart;
 		std::vector<uint32_t> TouchItems;
+		// Those that press each collider with a mass.
+		std::vector<std::vector<uint32_t>> ShapeTouches;
 		std::vector<ContactPlane> Planes;
 		// Where each particle was at the last search, and how far it may move
 		// from there before searching again (offset contact's bound;

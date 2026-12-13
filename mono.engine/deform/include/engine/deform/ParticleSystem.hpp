@@ -55,6 +55,7 @@ namespace engine::deform {
 	namespace detail {
 		struct Descent;
 		struct FrameMath;
+		class NearLists;
 	}
 
 	using core::CFrame;
@@ -450,12 +451,6 @@ namespace engine::deform {
 		uint32_t LocalPass = 0;
 		// Starts a pass over `FaceLocal`, returning its number.
 		uint32_t NextLocalPass();
-		// Each particle's previous position in each shape's frame as the
-		// substep began (shape-major), for the face pass: neither moves within
-		// a substep, so a shape's row is turned once, on the substep's first
-		// face pass, flagged by `FaceStartReady`.
-		std::vector<Vector3> FaceStart;
-		std::vector<uint8_t> FaceStartReady;
 		// Each face as the face pass last measured it in the world: its
 		// middle, how far its corners lie from that and from the origin, the
 		// `FaceMove` it was measured at, and once judged, how far past it a
@@ -466,9 +461,12 @@ namespace engine::deform {
 			float Far = 0.0f;
 			float Growth = 0.0f;
 			uint32_t Move = 0;
+			// The face pass it was measured in, counted by `FacePass`.
+			uint32_t Pass = 0;
 			bool Judged = false;
 		};
 		std::vector<FaceSeen> FacesSeen;
+		uint32_t FacePass = 0;
 		// The face pass's moves of particles, counted, and the last that
 		// moved each particle (0 is none).
 		std::vector<uint32_t> FaceMoved;
@@ -506,6 +504,8 @@ namespace engine::deform {
 		std::vector<uint32_t> Neighbours;
 		std::vector<uint32_t> NeighbourStart;
 		size_t NeighbourLinks = SIZE_MAX;
+		// What lies near each collider; made on the first step.
+		std::unique_ptr<detail::NearLists> Near;
 		// What the VBD solver keeps between substeps; made on its first substep.
 		std::unique_ptr<detail::Descent> Descent;
 	};
