@@ -376,6 +376,8 @@ namespace engine::deform {
 			uint32_t A = 0;
 			uint32_t B = 0;
 			float Most = 0.0f;
+			// How far the passes have drawn its ends together.
+			float Pull = 0.0f;
 		};
 		std::vector<LimitedLink> Limited;
 		// Whether contact moves only pushable shapes, the cloth staying put.

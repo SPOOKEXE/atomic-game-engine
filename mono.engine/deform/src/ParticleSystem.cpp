@@ -465,27 +465,35 @@ namespace engine::deform {
 
 	void ParticleSystem::LimitStretch(float limit) {
 		// Over-relaxed passes in link order, which carry a pull from a dent to
-		// the held edges of a sheet in about as many passes as it has rows. A
-		// link within TOLERANCE of the limit is let be.
+		// the held edges of a sheet in about as many passes as it has rows.
+		// Each link's whole pull is kept and is never a push, so a pass gives
+		// back what an earlier one overdid and the sheet ends moved no more
+		// than the limit needs: an overshoot would stay in it as speed, and a
+		// sheet hanging at its limit would never lie still. Settled is every
+		// pulled link at its longest and no other past it, to TOLERANCE.
 		constexpr int PASSES = 80;
-		constexpr float RELAX = 1.85f, TOLERANCE = 1.002f;
+		constexpr float RELAX = 1.85f, TOLERANCE = 0.002f;
 		Limited.clear();
 		for (const Link &link : Links)
 			if (!link.Torn && link.Kind == LinkKind::Stretch && Weights[link.A] + Weights[link.B] > 0.0f)
-				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit)});
+				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit), 0.0f});
 		for (int pass = 0; pass < PASSES; ++pass) {
-			bool over = false;
-			for (const LimitedLink &link : Limited) {
+			bool settled = true;
+			for (LimitedLink &link : Limited) {
 				const Vector3 d = Positions[link.B] - Positions[link.A];
-				const float squared = d.MagnitudeSquared(), loose = link.Most * TOLERANCE;
-				if (squared <= loose * loose) continue;
-				const float wa = Weights[link.A], wb = Weights[link.B];
-				const Vector3 pull = d * (RELAX * (1.0f - link.Most / std::sqrt(squared)) / (wa + wb));
+				const float squared = d.MagnitudeSquared();
+				if (link.Pull == 0.0f && squared <= link.Most * link.Most) continue;
+				const float length = std::sqrt(squared), wa = Weights[link.A], wb = Weights[link.B];
+				if (length < 1e-9f) continue;
+				const float before = link.Pull;
+				link.Pull = std::max(0.0f, before + RELAX * (length - link.Most));
+				const float change = link.Pull - before;
+				settled = settled && std::abs(change) <= TOLERANCE * link.Most;
+				const Vector3 pull = d * (change / (length * (wa + wb)));
 				Positions[link.A] = Positions[link.A] + pull * wa;
 				Positions[link.B] = Positions[link.B] - pull * wb;
-				over = true;
 			}
-			if (!over) break;
+			if (settled) break;
 		}
 	}
 

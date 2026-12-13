@@ -773,6 +773,18 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		const float speed = float(10 + (k * 53) % 111);
 		place(from, d * (speed / std::sqrt(d.MagnitudeSquared())));
 	};
+	// Left to itself the sheet hangs at its stretch limit, still.
+	for (int tick = 0; tick < 60 * 5; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	const std::span<const core::Vector3> before = deform::ParticlesOf(store, sheet)->Positions;
+	const std::vector<core::Vector3> hung(before.begin(), before.end());
+	scheduler.Tick(store, 1.0f / 60.0f);
+	const std::span<const core::Vector3> after = deform::ParticlesOf(store, sheet)->Positions;
+	float stirring = 0.0f;
+	for (size_t i = 0; i < hung.size(); ++i)
+		stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * 60.0f);
+	CHECK(stirring < 0.05f);
+
 	constexpr int FIRING = 60 * 8, SETTLING = 60 * 3, HEAP = 12;
 	int through = 0;
 	float worst = 0.0f;
