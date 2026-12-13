@@ -422,6 +422,14 @@ TEST_CASE(
 	"procedural threaded cancellation has bounded monotonic progress and joins on owner teardown",
 	"[procedural][host]"
 ) {
+	struct Pool {
+		Pool() {
+			parallel::Jobs::Start(2);
+		}
+		~Pool() {
+			parallel::Jobs::Stop();
+		}
+	} pool;
 	ProceduralFixture fixture;
 	script::ProceduralJobs jobs(fixture.Store);
 	const auto ticket = jobs.Submit(fixture.Store, SCOPES[0], parallel::JobContext::Threaded);

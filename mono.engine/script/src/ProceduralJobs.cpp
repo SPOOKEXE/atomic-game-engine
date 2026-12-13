@@ -10,7 +10,6 @@
 #include <atomic>
 #include <limits>
 #include <new>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -29,7 +28,6 @@ namespace engine::script {
 			procedural::GenerationControl Control{};
 			ProceduralCompletion Completion{};
 			std::atomic_bool Finished{false};
-			std::thread Worker{};
 			bool Observed = false;
 		};
 
@@ -65,13 +63,14 @@ namespace engine::script {
 					job.Completion.Diagnostic = {procedural::Status::Canceled, {}};
 				}
 			} catch (...) {
-				// No worker exception may escape a thread entry point. The completion
-				// remains owned and bounded even if diagnostic allocation also failed.
+				// The completion remains owned and bounded even if diagnostic
+				// allocation also failed.
 				job.Completion.ArtifactBytes.clear();
 				job.Completion.Status = ProceduralJobStatus::Failed;
 				job.Completion.Diagnostic.Code = procedural::Status::AllocationFailed;
 				job.Completion.Diagnostic.Field.clear();
 			}
+			// The last touch of the job, which the owner may then destroy.
 			job.Finished.store(true, std::memory_order_release);
 		}
 	}
@@ -85,8 +84,6 @@ namespace engine::script {
 	ProceduralJobs::~ProceduralJobs() {
 		for (const auto &job : Held->Jobs)
 			job->Control.StopRequested.store(true, std::memory_order_release);
-		for (const auto &job : Held->Jobs)
-			if (job->Worker.joinable()) job->Worker.join();
 	}
 
 	uint64_t
@@ -134,12 +131,14 @@ namespace engine::script {
 			if (context == parallel::JobContext::Serial) {
 				procedural_job_detail::Execute(*job);
 			} else {
-				// Retain the request before starting a thread, so a throwing thread
-				// constructor cannot leave a joinable worker without an owner.
+				// Retain the request before starting its task, so a start that
+				// throws cannot leave a running one without an owner.
 				auto *owned = job.get();
 				Held->Jobs.push_back(std::move(job));
 				try {
-					owned->Worker = std::thread([owned] { procedural_job_detail::Execute(*owned); });
+					(void)Held->Work.Start("procedural.generate", [owned] {
+						procedural_job_detail::Execute(*owned);
+					});
 				} catch (...) {
 					Held->Jobs.pop_back();
 					Refuse(Held->Diagnostic, procedural::Status::AllocationFailed, "request.worker");
@@ -207,6 +206,7 @@ namespace engine::script {
 
 	void ProceduralJobs::Poll() {
 		ENGINE_PROFILE("Procedural::Poll");
+		Held->Work.Poll();
 		for (const auto &job : Held->Jobs) {
 			if (job->Observed) continue;
 			if (!job->Finished.load(std::memory_order_acquire)) break;
@@ -273,8 +273,6 @@ namespace engine::script {
 	}
 
 	void ProceduralJobs::ClearCompletions() {
-		for (const auto &job : Held->Jobs)
-			if (job->Observed && job->Worker.joinable()) job->Worker.join();
 		std::erase_if(Held->Jobs, [](const auto &job) { return job->Observed; });
 		Held->Completed.clear();
 	}
@@ -284,7 +282,6 @@ namespace engine::script {
 			return row->Ticket == ticket;
 		});
 		if (job == Held->Jobs.end() || !(*job)->Observed) return false;
-		if ((*job)->Worker.joinable()) (*job)->Worker.join();
 		Held->Jobs.erase(job);
 		std::erase_if(Held->Completed, [&](const auto &row) { return row.Ticket == ticket; });
 		return true;
