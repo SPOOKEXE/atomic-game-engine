@@ -56,24 +56,28 @@ Decisions the build made that the sections below leave open:
 
 ### Measured
 
-`bench` preset, Linux, 24 threads, all steps at low priority beside other
-builds, median of 7. The whole-world rows are the path every project used
-before cells. Scene: 1,024 cells of 64 m, 1,024 houses, 17,408 instances.
+`bench` preset, Linux, 24 threads, median of 15 at low priority. Other builds
+kept the machine busy, so read the ratios and not the third digit. The
+whole-world rows are the path every project used before cells. Scene: 1,024
+cells of 64 m, 1,024 houses, 17,408 instances.
 
 | Step | Time |
 |---|---|
-| Save, whole world | 168 ms |
-| Load, whole world, 5.7 MB | 141 ms |
-| Load the always-loaded part, 0.55 MB | 12 ms |
-| Load that part and every cell from 1,024 bundles, 5.3 MB | 376 ms |
-| Assign every subtree to its cell | 8 ms |
-| Bake 1,024 bundles | 431 ms |
-| Check and prepare one bundle, off the world's thread | 0.06 ms |
-| `CellStreamer::Tick`, viewer standing | 0.005 ms |
-| `CellStreamer::Tick`, viewer walking a metre a tick | 0.31 ms |
+| Save, whole world | 145 ms |
+| Load, whole world, 5.7 MB | 126 ms |
+| Load the always-loaded part, 0.55 MB | 11 ms |
+| Load that part and every cell from 1,024 bundles, 5.3 MB | 264 ms |
+| Assign every subtree to its cell | 5 ms |
+| Bake 1,024 bundles | 305 ms |
+| Check and prepare one bundle | 0.07 ms |
+| The same for each of 2 or 4 bundles, on lanes | 0.04 ms |
+| `CellStreamer::Tick`, viewer standing | 0.008 ms |
+| `CellStreamer::Tick`, viewer walking a metre a tick | 0.03 to 0.3 ms over two runs |
 
-Putting every cell back before play costs 2.7 times a whole load, which a host
-pays once at start.
+Lanes pay from two bundles, which is where `CellStreamer` starts using them. At
+64 bundles they were no faster than one thread on the busy machine, so that end
+needs a quiet one. Putting every cell back before play costs 2.1 times a whole
+load, which a host pays once at start.
 
 100 clients spread over 25,600 entities, 500 of them changing each tick:
 
@@ -81,7 +85,7 @@ pays once at start.
 |---|---|---|
 | Entities held by one client | 25,600 | 704 |
 | Bytes to one client each tick | 22,400 | 611 |
-| Publish, for each client | 0.113 ms | 0.015 ms |
+| Publish, for each client | 0.034 ms | 0.014 ms |
 
 Choosing the cells of 100 clients out of 1,600 costs 0.3 ms a publish.
 
@@ -93,6 +97,11 @@ Choosing the cells of 100 clients out of 1,600 costs 0.3 ms a publish.
 | Entities held | 12,816 | 450 |
 | Parts drawn | 9,804 | 246 |
 | Instance rows walked over the run | 9.9 million | 2.2 million |
+
+A join snapshot carries the entity directory, where a free id used to cost nine
+bytes. Ids a client never sees are free ids to it, so 36 entities out of 11,500
+were 243,539 bytes. Snapshots now write runs of equal slots, and the same join is
+129,374 bytes, of which 120,693 is script source.
 
 Not measured: a sparse world with a million entities, portals, device memory by
 itself, and a link with real loss. Connection pressure is covered by
