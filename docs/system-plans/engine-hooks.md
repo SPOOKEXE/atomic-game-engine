@@ -63,6 +63,15 @@ These hold for every family. `docs/hooks.toml` states them, and
 | Metrics | A report of the same numbers. Every `physics.*` name a stage reports is a row of `PhysicsFields()` and exists only while the physics family is on; other modules still name counters ad hoc | `Metrics::Count`/`SetGauge`, `physics/src/Observation.cpp` |
 | MCP providers | Transactional provider registration (not engine data hooks) | `control/HookRegistry.hpp` |
 
+## Render pipeline numbers
+
+Measured with `just render-hook-bench` in the `bench` preset, offscreen at 60 fps,
+three runs on a busy machine. The scene is 2,000 boxes in two 1280 by 720 views.
+Nobody recording: below the 1 ns the runner resolves per boundary. Recording: 85
+records and 70 to 170 microseconds more on a 2.5 to 2.8 millisecond `Render` call
+at p50, so 1 to 2 microseconds per record. The p95 values differ by more between
+runs than between off and on.
+
 ## Physics pipeline numbers
 
 Measured with `engine.physics.bench.observation` in the `bench` preset, on a busy
