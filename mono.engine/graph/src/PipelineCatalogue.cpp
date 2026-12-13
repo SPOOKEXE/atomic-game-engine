@@ -529,6 +529,7 @@ namespace engine::graph {
 				{"particles", "colour", A::Unused, R::Positive},
 				{"mirror-overlay", "colour", A::Unused, R::Positive},
 				{"transparent", "colour", A::Unused, R::Positive},
+				{"highlights", "colour", A::Unused, R::Positive},
 				{"wormholes", "colour", A::Unused, R::Positive},
 				{"shader-lenses", "colour", A::Unused, R::Positive},
 				{"shader-lenses", "scratch", A::Unused, R::Positive},
@@ -686,6 +687,7 @@ namespace engine::graph {
 				 "eye-image",
 				 "mirror-overlay",
 				 "transparent",
+				 "highlights",
 				 "exposure-grade",
 				 "hsv",
 				 "mix",
@@ -759,6 +761,7 @@ namespace engine::graph {
 				 "gbuffer",
 				 "depth-peel",
 				 "transparent",
+				 "highlights",
 				 "wormholes"}
 			);
 			if (spec.Kind == core::Name("gbuffer")) {
@@ -1071,6 +1074,18 @@ namespace engine::graph {
 			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
+
+			{"highlights",
+			 "Highlights",
+			 C::Draw,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The finished scene."},
+			  {"depth", K::Depth, D24, true, "What hides an occluded highlight."},
+			  {"entities", K::Entities, F::R8, false, "The instances a highlight may cover."},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Fills and outlines the instances each Highlight covers. Wire the output to the resource it "
+			 "reads. Free while the view has no highlight."},
 
 			{"sky",
 			 "Sky",

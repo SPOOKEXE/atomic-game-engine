@@ -137,7 +137,8 @@ namespace engine::render {
 			Live.Activity.Grid = Input.Source->Grid.Enabled && Input.Source->Grid.Strength != 0.0f;
 			Live.Activity.Particles = Prepared.ParticleCount != 0;
 			Live.Activity.Ribbons = Prepared.RibbonCount != 0;
-			Live.Activity.Highlights = Prepared.HaveInstances && !Input.Source->Highlights.empty() &&
+			Live.Activity.Highlights = GraphEnabled(core::Name("highlights")) && Prepared.HaveInstances &&
+									   !Input.Source->Highlights.empty() &&
 									   !Input.Source->HighlightSources.empty();
 			const bool worldInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
 										Input.GameInterfaceHook->AffectsScene();
@@ -193,13 +194,14 @@ namespace engine::render {
 				Prepared.Damage.Scene ||
 				(context.Node.Value != 0 && context.Node.Value <= Prepared.Pipeline->RetainedNodes.size() &&
 				 Prepared.Pipeline->RetainedNodes[context.Node.Value - 1] != 0);
-			if (enabled && (Live.EmptyGBufferNormals || Live.EmptyHardwareDepth != nullptr ||
-							Live.FarLinearDepth != nullptr || Live.OpaqueSkyTexture != nullptr ||
-							Live.ClearedInterfaceTexture != nullptr || !this->State->Environments.empty())) {
+			const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+			const bool writes = enabled && !(node != nullptr && OverpaintIdle(*node));
+			if (writes && (Live.EmptyGBufferNormals || Live.EmptyHardwareDepth != nullptr ||
+						   Live.FarLinearDepth != nullptr || Live.OpaqueSkyTexture != nullptr ||
+						   Live.ClearedInterfaceTexture != nullptr || !this->State->Environments.empty())) {
 				// Authored handlers can write attachments without calling GraphTexture.
 				for (const auto resource : context.Writes) {
 					const auto target = ResourceTexture(resource, GraphTextureSlot(context), false);
-					const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 					InvalidateBackgroundTexture(target.Texture, node != nullptr ? node->Kind : core::Name{});
 				}
 			}
@@ -289,7 +291,8 @@ namespace engine::render {
 							(context.Node.Value != 0 &&
 							 context.Node.Value <= Prepared.Pipeline->RetainedNodes.size() &&
 							 Prepared.Pipeline->RetainedNodes[context.Node.Value - 1] != 0);
-						if (executed) {
+						// An image drawn on in place still holds what it held.
+						if (executed && !DrawsOverInput(context.Kind)) {
 							const auto kind = context.Kind;
 							if (kind == core::Name("transparent")) snapshotSawTransparent = true;
 							if (kind == core::Name("interface")) {

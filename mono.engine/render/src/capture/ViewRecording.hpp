@@ -334,16 +334,18 @@ namespace engine::render {
 		// Screen-space reflections over the lit image, when the world asks for
 		// them; run by deferred lighting before the passes scripts add.
 		bool RecordScreenSpaceReflections(core::Name name);
-		// The view's highlights over the transparent pass's finished image:
-		// a mask of the covered rows, then their fill and outline composited
-		// into `target`. Run by the transparent node after its last draw; see
-		// `nodes/HighlightNodes.cpp`.
-		//
-		// @param target The transparent node's output.
-		// @param linear Whether it holds linear light. See `WritesLight`.
-		// @param depth  The scene depth the transparent pass tested against.
-		// @return False when a GPU pass could not open.
-		bool RecordHighlights(const Impl::NamedTexture &target, bool linear, SDL_GPUTexture *depth);
+		// The view's highlights over the image it reads: a mask of the covered
+		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
+		bool RecordNodeHighlights(const graph::RunContext &context);
+
+		// What a port of the running node reads, or nothing when it is not wired.
+		Impl::NamedTexture ReadPort(const graph::RunContext &context, core::Name port);
+
+		// Whether a kind draws on the scene image it reads instead of into another.
+		static bool DrawsOverInput(core::Name kind);
+		// Whether a node that draws over the image it reads has nothing to draw on it
+		// this frame, so the image is as its last writer left it.
+		bool OverpaintIdle(const graph::Node &node) const;
 
 		// Whether a pass writes linear light into its first output, and not values
 		// a display shows as they are.

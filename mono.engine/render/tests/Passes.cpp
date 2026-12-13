@@ -610,6 +610,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -672,6 +673,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -719,6 +721,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"fog",
 		"mirror-overlay",
 		"transparent",
+		"highlights",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -741,7 +744,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 39 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 40 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -869,6 +872,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:fog@graphics",
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
+		"serial:highlights@graphics",
 		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
 		"serial:dof@graphics",
@@ -892,9 +896,9 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"graphics:7-13:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
 		"deferred-lighting:sky",
 		"compute:14-15:weather-integrate:weather-reconstruct",
-		"graphics:16-27:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
-		"adornments:present:interface:overlay",
-		"transfer:28-28:output-image",
+		"graphics:16-28:fog:mirror-overlay:transparent:highlights:wormholes:shader-lenses:dof:god-rays:bloom:"
+		"tonemap:adornments:present:interface:overlay",
+		"transfer:29-29:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

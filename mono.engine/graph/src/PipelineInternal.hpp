@@ -35,8 +35,8 @@ namespace engine::graph {
 	std::optional<Edit> DeclaredByPort(core::Name kind, const Edit &write, size_t position);
 
 	// Adds the nodes a document of version 3 or older leaves out because their
-	// passes ran inside the nodes it does name: the shadows of local lights and
-	// the half-resolution step of `ssao`. Each is named, wired and switched on or off after the node that
-	// ran it, and the edits already there keep their order.
+	// passes ran inside the nodes it does name: the shadows of local lights, the
+	// half-resolution step of `ssao` and the highlights. Each is named, wired and switched on or off after
+	// the node that ran it, and the edits already there keep their order.
 	void StateHiddenPasses(PipelineDocument &document);
 }

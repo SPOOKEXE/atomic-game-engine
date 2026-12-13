@@ -67,6 +67,7 @@ namespace engine::render {
 		frameNodes.Set(core::Name("transparent-layer"), &ViewRecording::RecordNodeTransparentLayer);
 
 		frameNodes.Set(core::Name("transparent"), &ViewRecording::RecordNodeTransparent);
+		frameNodes.Set(core::Name("highlights"), &ViewRecording::RecordNodeHighlights);
 	}
 
 	bool ViewRecording::RecordNodeTessellate(const graph::RunContext &context) {
@@ -1334,9 +1335,9 @@ namespace engine::render {
 		State->RefractionGuardTexture = nullptr;
 		// A grid-only view publishes colour and grid together, preserving the
 		// incoming image for branches and captures without an extra scene copy.
-		const bool drawHighlights = Live.Activity.Highlights;
 		const bool gridOnly = Live.Activity.Grid && Prepared.PlainTransparent == 0 && !drawInterface &&
-							  Prepared.ParticleCount == 0 && Prepared.RibbonCount == 0 && !drawHighlights;
+							  Prepared.ParticleCount == 0 && Prepared.RibbonCount == 0 &&
+							  !Live.Activity.Highlights;
 		if (gridOnly && !captureDepth && WritesLight(context.Writes, target) &&
 			ComposeGroundGrid(context.Name, source, target)) {
 			State->RefractionTexture = nullptr;
@@ -1418,7 +1419,7 @@ namespace engine::render {
 		const auto &grid = Input.Source->Grid;
 		const bool drawGrid = grid.Enabled && grid.Strength != 0.0f;
 		if (!drawGrid && Prepared.PlainTransparent == 0 && !drawInterface && Prepared.ParticleCount == 0 &&
-			Prepared.RibbonCount == 0 && !captureDepth && !drawHighlights) {
+			Prepared.RibbonCount == 0 && !captureDepth && !Live.Activity.Highlights) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;
@@ -1663,14 +1664,6 @@ namespace engine::render {
 		}
 
 		SDL_EndGPURenderPass(pass);
-		// Highlights go over everything the pass drew, and before the spatial
-		// capture so it records what the view shows.
-		if (drawHighlights && !RecordHighlights(target, hdr, Live.DepthTarget.texture)) {
-			State->RefractionTexture = nullptr;
-			State->RefractionGuardTexture = nullptr;
-			State->RefractionSampler = nullptr;
-			return false;
-		}
 		if (captureDepth && RecordSpatialDepth(Live.DepthTarget.texture))
 			Live.SnapshotNodeOutput = target.Texture;
 		// The deferred resolve has consumed the opaque G-buffer by this point.

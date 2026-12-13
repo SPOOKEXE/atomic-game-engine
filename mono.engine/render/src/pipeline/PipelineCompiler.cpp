@@ -206,6 +206,7 @@ namespace engine::render {
 				std::string_view("adornments"),
 				std::string_view("deferred-lighting"),
 				std::string_view("forward"),
+				std::string_view("highlights"),
 				std::string_view("interface"),
 				std::string_view("mirror-overlay"),
 				std::string_view("overlay"),
@@ -384,7 +385,7 @@ namespace engine::render {
 						node->Kind == core::Name("surface-capture") || node->Kind == core::Name("gbuffer") ||
 						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
 						node->Kind == core::Name("mirror-overlay") ||
-						node->Kind == core::Name("transparent") ||
+						node->Kind == core::Name("transparent") || node->Kind == core::Name("highlights") ||
 						node->Kind == core::Name("transparent-layer");
 					if (consumesInstanceUploads &&
 						!DependsOnKind(pipeline, scheduled.Node, core::Name("delta-upload"))) {
@@ -696,7 +697,8 @@ namespace engine::render {
 				std::string_view("gbuffer"),
 				std::string_view("depth-peel"),
 				std::string_view("transparent-layer"),
-				std::string_view("transparent")
+				std::string_view("transparent"),
+				std::string_view("highlights")
 			};
 
 			uint16_t families = 0;

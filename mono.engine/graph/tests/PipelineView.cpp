@@ -159,7 +159,8 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "gbuffer", "depth-linearise", "depth"));
 	CHECK(Joined(graph, layout, "fog", "mirror-overlay", "volume-lit"));
 	CHECK(Joined(graph, layout, "mirror-overlay", "transparent", "mirrored"));
-	CHECK(Joined(graph, layout, "transparent", "wormholes", "display"));
+	CHECK(Joined(graph, layout, "transparent", "highlights", "display"));
+	CHECK(Joined(graph, layout, "highlights", "wormholes", "display"));
 	CHECK(Joined(graph, layout, "wormholes", "shader-lenses", "wormholed"));
 	CHECK(Joined(graph, layout, "shader-lenses", "dof", "lens-b"));
 	CHECK(Joined(graph, layout, "dof", "god-rays", "dof"));

@@ -383,6 +383,12 @@ reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
 writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
 node "wormholes" view
 reads "display" "colour"
 reads "linear-depth" "depth"

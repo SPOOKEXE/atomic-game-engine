@@ -1218,6 +1218,24 @@ namespace engine::render {
 		}
 	}
 
+	Renderer::Impl::NamedTexture ViewRecording::ReadPort(const graph::RunContext &context, core::Name port) {
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		if (node == nullptr) return {};
+		const auto found = std::find(node->ReadPorts.begin(), node->ReadPorts.end(), port);
+		return found == node->ReadPorts.end()
+				   ? Impl::NamedTexture{}
+				   : GraphTexture(context.Reads[found - node->ReadPorts.begin()], context, false);
+	}
+
+	bool ViewRecording::DrawsOverInput(core::Name kind) {
+		static const core::Name HIGHLIGHTS("highlights");
+		return kind == HIGHLIGHTS;
+	}
+
+	bool ViewRecording::OverpaintIdle(const graph::Node &node) const {
+		return DrawsOverInput(node.Kind) && !Live.Activity.Highlights;
+	}
+
 	bool ViewRecording::IdentityWriterInactive(core::Name kind) const {
 		// Interned once: `ForwardImage` asks this for every node after each
 		// inactive one, and a name built from text is a registry lookup.
@@ -1306,7 +1324,7 @@ namespace engine::render {
 			}
 			const auto *node = Prepared.Pipeline->Graph.Find(id);
 			if (!node) continue;
-			if (!after) continue;
+			if (!after || OverpaintIdle(*node)) continue;
 			const auto next = std::find_if(
 				Prepared.Pipeline->Identities.begin(),
 				Prepared.Pipeline->Identities.end(),

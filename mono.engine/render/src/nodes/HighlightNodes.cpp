@@ -1,4 +1,4 @@
-// Roblox `Highlight`s, drawn by the transparent node after its last draw.
+// The `highlights` node: Roblox `Highlight`s over the finished scene image.
 //
 // Two steps. The mask pass draws every camera row a highlight covers into an
 // R8 mask, one `DrawSlots` per highlight with `SecondarySlotMask` picking its
@@ -170,13 +170,15 @@ namespace engine::render {
 		}
 	};
 
-	bool
-	ViewRecording::RecordHighlights(const Impl::NamedTexture &target, bool linear, SDL_GPUTexture *depth) {
+	bool ViewRecording::RecordNodeHighlights(const graph::RunContext &context) {
+		if (!Live.Activity.Highlights) return true;
+		const auto target = ReadPort(context, core::Name("colour"));
+		const auto depth = ReadPort(context, core::Name("depth"));
 		const View &view = *Input.Source;
 		const size_t styleCount = std::min(view.Highlights.size(), gui::MAX_HIGHLIGHTS);
 		const uint32_t cameraCount = static_cast<uint32_t>(Prepared.OpaqueCount) + Prepared.TransparentCount;
 		if (styleCount == 0 || view.HighlightSources.empty() || !Prepared.HaveInstances || cameraCount == 0 ||
-			!target.IsValid() || depth == nullptr)
+			!target.IsValid() || !HoldsDepth(depth.Format) || !depth.IsValid())
 			return true;
 		ENGINE_PROFILE_CAT("highlights", core::ProfileCategory::Render);
 		if (!State->Highlights) {
@@ -225,13 +227,15 @@ namespace engine::render {
 		if (std::all_of(rowsPerStyle.begin(), rowsPerStyle.end(), [](uint32_t rows) { return rows == 0; }))
 			return true;
 
+		InvalidateBackgroundTexture(target.Texture, context.Kind);
+		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo mask{};
 		mask.texture = resources.Mask;
 		mask.load_op = SDL_GPU_LOADOP_CLEAR;
 		mask.store_op = SDL_GPU_STOREOP_STORE;
 		mask.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		SDL_GPUDepthStencilTargetInfo sceneDepth{};
-		sceneDepth.texture = depth;
+		sceneDepth.texture = depth.Texture;
 		sceneDepth.load_op = SDL_GPU_LOADOP_LOAD;
 		sceneDepth.store_op = SDL_GPU_STOREOP_STORE;
 		sceneDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -260,7 +264,7 @@ namespace engine::render {
 				pass,
 				resources.Masks[static_cast<size_t>(mode)],
 				Impl::PipelineFamily::Other,
-				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, Live.DepthFormat)
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, depth.Format)
 			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -296,6 +300,7 @@ namespace engine::render {
 		drawStyles(gui::HighlightDepthMode::AlwaysOnTop);
 		SDL_EndGPURenderPass(pass);
 
+		const bool linear = WritesLight(context.Writes, target);
 		HighlightUniforms uniforms;
 		for (size_t style = 0; style < styleCount; ++style) {
 			const gui::HighlightStyle &row = view.Highlights[style];

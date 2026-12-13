@@ -155,6 +155,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "fog@0",
 				   "mirror-overlay@0",
 				   "transparent@0",
+				   "highlights@0",
 				   "wormholes@0",
 				   "shader-lenses@0",
 				   "dof@0",
@@ -168,7 +169,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 43);
+	CHECK(runner.Submitted() == 44);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

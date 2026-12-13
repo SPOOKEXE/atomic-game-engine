@@ -1098,6 +1098,7 @@ TEST_CASE(
 	const std::vector<Name> expectedTail{
 		Name("mirror-overlay"),
 		Name("transparent"),
+		Name("highlights"),
 		Name("wormholes"),
 		Name("shader-lenses"),
 		Name("dof"),

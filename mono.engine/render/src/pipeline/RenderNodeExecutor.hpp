@@ -89,6 +89,7 @@ namespace engine::render {
 			"eye-image",
 			"mirror-overlay",
 			"transparent",
+			"highlights",
 			"exposure-grade",
 			"hsv",
 			"mix",

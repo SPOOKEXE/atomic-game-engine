@@ -199,6 +199,21 @@ namespace engine::graph {
 				upgrade.Bind(reader, Reads(atlas, "local-shadows"));
 		}
 
+		// `transparent` drew the highlights over what it had blended.
+		void SplitHighlights(Upgrade &upgrade) {
+			for (const SavedNode &blended : upgrade.NodesOf("transparent")) {
+				const Edit *colour = upgrade.Port(blended, EditKind::Writes, "colour");
+				const Edit *depth = upgrade.Port(blended, EditKind::Reads, "depth");
+				if (colour == nullptr || depth == nullptr) continue;
+				std::vector<Edit> lines{Reads(colour->Target, "colour"), Reads(depth->Target, "depth")};
+				for (const char *port : {"entities", "instances"})
+					if (const Edit *draws = upgrade.Port(blended, EditKind::Reads, port))
+						lines.push_back(Reads(draws->Target, port));
+				lines.push_back(Writes(colour->Target, "colour"));
+				upgrade.Insert(blended.End, blended, "highlights", "highlights", std::move(lines));
+			}
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -228,6 +243,7 @@ namespace engine::graph {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
 		SplitOcclusion(upgrade);
+		SplitHighlights(upgrade);
 		document = upgrade.Finish();
 	}
 }
