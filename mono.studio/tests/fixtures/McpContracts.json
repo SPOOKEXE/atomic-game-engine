@@ -4402,6 +4402,9 @@
                 "maxLength": 128,
                 "minLength": 1,
                 "type": "string"
+              },
+              "subscribe": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -6331,6 +6334,9 @@
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "subscribe": {
+              "type": "boolean"
             }
           },
           "required": [
