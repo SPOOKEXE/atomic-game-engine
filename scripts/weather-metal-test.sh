@@ -142,6 +142,9 @@ export MONO_RENDER_REVISION
 export MONO_WEATHER_PROFILE_PREVIEW="$output/captures"
 # MoltenVK prints the Metal device it opened at the info level.
 export MVK_CONFIG_LOG_LEVEL=3
+# In nanoseconds. MoltenVK otherwise waits for Metal's compiler without end; this
+# way the engine names the pipeline that failed and goes on to the next.
+export MVK_CONFIG_METAL_COMPILE_TIMEOUT=60000000000
 run_each_case gpu-weather test_render "$gpu_cases"
 if [ -d "$build/tests/render-failures" ]; then
 	cp -R "$build/tests/render-failures" "$output/captures/"

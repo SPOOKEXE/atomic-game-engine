@@ -54,4 +54,17 @@ int FindPage(ivec3 coordinate, uint lod) {
 		(uint(WEATHER_FIELD_PAGES[low].w) & 31u) == lod ? int(low) : -1;
 }
 
+// Corner offsets of a trilinear cell, x fastest. Readers visit the corners in a
+// loop: every call is inlined, so eight written out calls would compile the whole
+// canonical evaluator eight times, which Metal's compiler does not finish.
+ivec3 TrilinearCorner(uint corner) {
+	return ivec3(corner & 1u, (corner >> 1u) & 1u, corner >> 2u);
+}
+
+float TrilinearMix(float corners[8], vec3 weight) {
+	float low = mix(mix(corners[0], corners[1], weight.x), mix(corners[2], corners[3], weight.x), weight.y);
+	float high = mix(mix(corners[4], corners[5], weight.x), mix(corners[6], corners[7], weight.x), weight.y);
+	return mix(low, high, weight.z);
+}
+
 #endif

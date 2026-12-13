@@ -134,12 +134,6 @@ bool Interval(vec3 origin, vec3 direction, float maximum, out float enter, out f
 const uint RECONSTRUCTION_BUDGET = 1024u;
 uint reconstructions = 0u;
 
-float ReconstructedCode(ivec3 coordinate) {
-	if (reconstructions >= RECONSTRUCTION_BUDGET) return 0.0;
-	++reconstructions;
-	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
-}
-
 float DensityCode(ivec3 point) {
 	point = clamp(point, ivec3(0), ivec3(effectiveField.Grid.xyz) - 1);
 	return float(WeatherChannelCode(inputField.cells[WeatherCellIndex(uvec3(point), effectiveField.Grid.xyz)], WEATHER_CHANNEL_DENSITY)) / 255.0;
@@ -176,6 +170,7 @@ int PageAt(vec3 canonical) {
 }
 
 float SparseCode(ivec3 coordinate, uint lod) {
+	bool budgeted = true;
 	int index = FindPage(coordinate, lod);
 	if (index >= 0) {
 		ivec4 page = pageTable.keys[index];
@@ -191,16 +186,21 @@ float SparseCode(ivec3 coordinate, uint lod) {
 		if (kind == 1u) {
 			uvec2 address = WeatherAssemblyAddress(point);
 			uvec2 scalarWords = inputField.cells[baseWord / 2u + address.x * 4u];
-			if (WeatherAssemblyUnsafe(scalarWords))
-				return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
-			sampledCompact = true;
-			return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			if (!WeatherAssemblyUnsafe(scalarWords)) {
+				sampledCompact = true;
+				return float(WeatherAssemblyDensityCode(scalarWords, address.y)) / 255.0;
+			}
+			budgeted = false;
 		}
 	}
 	// Border and missing pages reconstruct canonical samples, so allocation
 	// refusal cannot make a hole nearby; only a ray past its reconstruction
 	// budget stops short.
-	return ReconstructedCode(coordinate);
+	if (budgeted) {
+		if (reconstructions >= RECONSTRUCTION_BUDGET) return 0.0;
+		++reconstructions;
+	}
+	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
 }
 
 bool SparseEmpty(vec3 canonical, int selected) {
@@ -225,52 +225,47 @@ float SparseDensityAtLod(vec3 canonical, uint lod) {
 	int stride = 1 << lod;
 	vec3 point = canonical / float(stride);
 	ivec3 cell = ivec3(floor(point)) * stride;
-	vec3 weight = fract(point);
-	float low = mix(mix(SparseCode(cell, lod), SparseCode(cell + ivec3(stride, 0, 0), lod), weight.x),
-		mix(SparseCode(cell + ivec3(0, stride, 0), lod), SparseCode(cell + ivec3(stride, stride, 0), lod), weight.x), weight.y);
-	float high = mix(mix(SparseCode(cell + ivec3(0, 0, stride), lod), SparseCode(cell + ivec3(stride, 0, stride), lod), weight.x),
-		mix(SparseCode(cell + ivec3(0, stride, stride), lod), SparseCode(cell + ivec3(stride), lod), weight.x), weight.y);
-	return mix(low, high, weight.z);
-}
-
-float CanonicalCode(ivec3 coordinate) {
-	return float(WeatherDensityCode(effectiveField, coordinate)) / 255.0;
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = SparseCode(cell + TrilinearCorner(corner) * stride, lod);
+	return TrilinearMix(corners, fract(point));
 }
 
 float CanonicalDensityAtLod(vec3 canonical, uint lod) {
 	int stride = 1 << lod;
 	vec3 point = canonical / float(stride);
 	ivec3 cell = ivec3(floor(point)) * stride;
-	vec3 weight = fract(point);
-	float low = mix(mix(CanonicalCode(cell), CanonicalCode(cell + ivec3(stride, 0, 0)), weight.x),
-		mix(CanonicalCode(cell + ivec3(0, stride, 0)), CanonicalCode(cell + ivec3(stride, stride, 0)), weight.x), weight.y);
-	float high = mix(mix(CanonicalCode(cell + ivec3(0, 0, stride)), CanonicalCode(cell + ivec3(stride, 0, stride)), weight.x),
-		mix(CanonicalCode(cell + ivec3(0, stride, stride)), CanonicalCode(cell + ivec3(stride)), weight.x), weight.y);
-	return mix(low, high, weight.z);
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = float(WeatherDensityCode(effectiveField, cell + TrilinearCorner(corner) * stride)) / 255.0;
+	return TrilinearMix(corners, fract(point));
 }
 
 float SparseCurrentDensity(vec3 canonical, int selected, out bool approximated) {
 	uint lod = selected >= 0 ? uint(pageTable.keys[selected].w) & 31u : 0u;
+	uint parentLod = lod + 1u;
+	float edgeDistance = 1.5;
+	if (selected >= 0) {
+		float stride = float(1 << lod);
+		vec3 local = canonical - vec3(pageTable.keys[selected].xyz);
+		vec3 edge = min(local, vec3(8.0 * stride) - local);
+		edgeDistance = min(min(edge.x, edge.y), edge.z) / stride;
+	}
+	// Near its edge a page blends into the nearest coarser page that holds the point.
+	bool blended = edgeDistance < 1.5;
+	if (blended) {
+		while (parentLod <= effectiveField.Phase.w && FindPage(ivec3(floor(canonical)), parentLod) < 0) ++parentLod;
+		blended = parentLod <= effectiveField.Phase.w;
+	}
 	// Compact means need the same optical error check as coarse samples.
 	// Comparing them with their own decoded means would not bound that error.
 	sampledCompact = false;
-	float density = SparseDensityAtLod(canonical, lod);
-	approximated = lod > 0u || sampledCompact;
-	if (selected < 0) return density;
-	ivec4 page = pageTable.keys[selected];
-	float stride = float(1 << lod);
-	vec3 local = canonical - vec3(page.xyz);
-	vec3 edge = min(local, vec3(8.0 * stride) - local);
-	float edgeDistance = min(min(edge.x, edge.y), edge.z) / stride;
-	if (edgeDistance >= 1.5) return density;
-	for (uint parentLod = lod + 1u; parentLod <= effectiveField.Phase.w; ++parentLod) {
-		if (FindPage(ivec3(floor(canonical)), parentLod) < 0) continue;
-		float parent = SparseDensityAtLod(canonical, parentLod);
-		// Blend one density before integrating; overlap never doubles optical depth.
-		approximated = true;
-		return mix(parent, density, smoothstep(0.5, 1.5, edgeDistance));
-	}
-	return density;
+	float densities[2];
+	for (uint level = 0u; level < (blended ? 2u : 1u); ++level)
+		densities[level] = SparseDensityAtLod(canonical, level == 0u ? lod : parentLod);
+	approximated = blended || lod > 0u || sampledCompact;
+	// Blend one density before integrating; overlap never doubles optical depth.
+	return blended ? mix(densities[1], densities[0], smoothstep(0.5, 1.5, edgeDistance)) : densities[0];
 }
 
 float SparseDensity(vec3 canonical, int selected) {
@@ -295,12 +290,10 @@ float DensityAt(vec3 world, int selected) {
 	if (effectiveField.Origin.w == 0) return SparseDensity(lattice, selected);
 	vec3 point = (lattice - vec3(effectiveField.Origin.xyz)) / float(effectiveField.Origin.w);
 	ivec3 cell = ivec3(floor(point));
-	vec3 weight = fract(point);
-	float low = mix(mix(DensityCode(cell), DensityCode(cell + ivec3(1, 0, 0)), weight.x),
-		mix(DensityCode(cell + ivec3(0, 1, 0)), DensityCode(cell + ivec3(1, 1, 0)), weight.x), weight.y);
-	float high = mix(mix(DensityCode(cell + ivec3(0, 0, 1)), DensityCode(cell + ivec3(1, 0, 1)), weight.x),
-		mix(DensityCode(cell + ivec3(0, 1, 1)), DensityCode(cell + ivec3(1, 1, 1)), weight.x), weight.y);
-	return mix(low, high, weight.z);
+	float corners[8];
+	for (uint corner = 0u; corner < 8u; ++corner)
+		corners[corner] = DensityCode(cell + TrilinearCorner(corner));
+	return TrilinearMix(corners, fract(point));
 }
 
 bool EmptyNeighborhood(vec3 world, out int selected) {
