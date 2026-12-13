@@ -145,8 +145,7 @@ needs to read pipeline state:
 - Record copies after the work: names, counts, timings, an availability mask.
   No pointers, no callbacks on the solver or render thread, and nothing reads
   a record to decide what the engine does.
-- List it in the registry and run its check (`just render-hooks-check` today,
-  see the plan for the shared `docs/hooks.toml`).
+- List it in the registry, `docs/hooks.toml`, and run `just hooks-check`.
 - Cover it in the module's suite and read it from the benchmark that needed it.
 
 A benchmark or test that includes a module's `src/` header or calls
