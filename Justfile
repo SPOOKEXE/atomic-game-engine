@@ -2231,6 +2231,20 @@ gpu-particle-field-bench samples="1":
         exit 1
     fi
 
+# Trees over real geometry on the CPU, then 65,536-ray batches and the reference
+# path tracer on a headless device.
+[group('bench-render')]
+[doc("Measure geometry rays and the reference path tracer.")]
+ray-trace-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.ray-trace --samples {{samples}}; then
+        echo "ray-trace-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
