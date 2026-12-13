@@ -17,6 +17,8 @@
 //
 // @tier L9 · shared
 
+#include "ParticleGeometry.hpp"
+
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <array>
@@ -151,8 +153,8 @@ namespace engine::deform::detail {
 		std::vector<Vector3> AnchorTargets;
 		std::vector<float> AnchorStiffness;
 		// Each collider's frame at the substep's start and end.
-		std::vector<CFrame> ShapeStart;
-		std::vector<CFrame> ShapeEnd;
+		std::vector<FrameMath> ShapeStart;
+		std::vector<FrameMath> ShapeEnd;
 		// How far contacts have moved each collider with a mass this step, as
 		// the substep began and as it stands (`ColliderShoves`): a shape is
 		// met at its frame moved by these.
@@ -180,6 +182,9 @@ namespace engine::deform::detail {
 		// from there before searching again (offset contact's bound;
 		// infinite without self contact).
 		std::vector<Vector3> Found;
+		// Each particle near the collider being searched, in its frame: where
+		// it is headed and where it began.
+		std::vector<std::array<Vector3, 2>> Local;
 		std::vector<float> Bounds;
 		std::vector<uint8_t> Clamped;
 		// One colour's results before they are committed.
