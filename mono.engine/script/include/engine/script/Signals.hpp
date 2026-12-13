@@ -487,7 +487,6 @@ namespace engine::script {
 		// subject is the tool, and the handler is called with nothing.
 		ToolDeactivated,
 
-
 		// `player.OnTeleport` - one step of that player's teleport, as the state,
 		// the place and the spawn name. Fired on the server and on that player's
 		// own client.

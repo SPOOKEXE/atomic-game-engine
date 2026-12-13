@@ -63,7 +63,6 @@ using engine::scene::RigidBody;
 using engine::scene::ShapeKind;
 using engine::scene::Simulated;
 using engine::scene::Transform;
-using engine::spatial::LayerMask;
 
 namespace {
 	constexpr float QUARTER_TURN = std::numbers::pi_v<float> * 0.5f;
@@ -288,7 +287,6 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 
 	SECTION("overlaps and casts") {
 		std::array<Entity, 4> found{};
-		const auto all = LayerMask::All();
 		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.6f, {}, found).Written == 0);
 		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.8f, {}, found).Written == 1);
 		CHECK(found[0] == ring);
@@ -329,6 +327,86 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		);
 		REQUIRE(off.Hit);
 		CHECK_THAT(off.Fraction * 4.0f, WithinAbs(2.0f - TUBE, FIT));
+	}
+
+	SECTION("first hits, nearest points and batches") {
+		// Balls dropped in a row across the ring: the ones over the tube stop on
+		// it, the ones over the hole and past the rim fall through.
+		constexpr float BALL = 0.2f;
+		std::vector<engine::physics::ShapeCastRequest> casts;
+		std::vector<engine::physics::RaycastRequest> rays;
+		std::vector<engine::physics::OverlapRequest> volumes;
+		Collider ball;
+		ball.Shape = ShapeKind::Sphere;
+		ball.Extent = Vector3{BALL, BALL, BALL};
+		for (int step = -20; step <= 20; step++) {
+			const float out = float(step) * 0.1f;
+			casts.push_back({ball, CFrame{at(out, 3.0f, 0.0f)}, down * 6.0f});
+			rays.push_back({Ray{at(out, 3.0f, 0.0f), down}, 6.0f});
+			volumes.push_back({ball, CFrame{at(out, 0.0f, 0.0f)}});
+		}
+		std::vector<std::optional<engine::physics::ColliderHit>> dropped(casts.size()), traced(rays.size());
+		std::vector<Entity> inside(volumes.size() * 2);
+		std::vector<engine::physics::QueryRange> ranges(volumes.size());
+		engine::physics::ShapeCastBatch(store, casts, {}, dropped);
+		engine::physics::RaycastBatch(store, rays, {}, traced);
+		engine::physics::OverlapBatch(store, volumes, {}, inside, ranges);
+		for (size_t index = 0; index < casts.size(); index++) {
+			const float out = std::abs(float(int(index) - 20) * 0.1f);
+			CAPTURE(out);
+			const float gap = std::abs(out - RING);
+			const auto one = engine::physics::ShapeCast(store, ball, casts[index].From, casts[index].Motion);
+			REQUIRE(one.has_value() == dropped[index].has_value());
+			CHECK(Raycast(store, rays[index].Ray, 6.0f).has_value() == traced[index].has_value());
+			CHECK(ranges[index].Count == size_t(ranges[index].Count != 0));
+			if (gap < TUBE + BALL - 0.15f) {
+				REQUIRE(one.has_value());
+				CHECK(one->Owner == ring);
+				CHECK(one->Distance == dropped[index]->Distance);
+				CHECK(one->Position == dropped[index]->Position);
+				const float rest = std::sqrt((TUBE + BALL) * (TUBE + BALL) - gap * gap);
+				CHECK_THAT(one->Distance, WithinAbs(3.0f - rest, 2.0f * FIT));
+				CHECK(one->Normal.Dot(down) < -0.4f);
+				CHECK(ranges[index].Count == 1);
+				CHECK(inside[ranges[index].Begin] == ring);
+			} else if (gap > TUBE + BALL + FIT) {
+				CHECK_FALSE(one.has_value());
+				CHECK(ranges[index].Count == 0);
+			}
+		}
+
+		// The nearest surface from the middle of the hole is the inner wall, and
+		// a point in the tube is inside.
+		const auto middle = engine::physics::ClosestSurface(store, at(0.1f, 0.0f, 0.0f), 3.0f);
+		REQUIRE(middle.has_value());
+		CHECK(middle->Owner == ring);
+		CHECK_THAT(middle->SignedDistance, WithinAbs(RING - TUBE - 0.1f, FIT));
+		const auto within = engine::physics::ClosestSurface(store, at(RING, 0.0f, 0.0f), 3.0f);
+		REQUIRE(within.has_value());
+		// The depth there is the least it can be, since the surface found may be a
+		// seam between two hulls.
+		CHECK(within->SignedDistance < 0.0f);
+		CHECK(within->SignedDistance > -TUBE - FIT);
+		CHECK_FALSE(within->Exact);
+
+		// A ring cast as the moving shape, over a ball that fits its hole and one
+		// that stands under its tube.
+		const Collider hoop = *store.Get<Collider>(ring);
+		World balls;
+		(void)balls.Prop("ring", CFrame{Vector3{50.0f, 0.0f, 0.0f}}, true);
+		const Entity middleBall = balls.Ball(0.3f, Vector3{0.0f, 0.0f, 0.0f});
+		const Entity rimBall = balls.Ball(0.3f, Vector3{RING, -2.0f, 0.0f});
+		balls.Sync();
+		const CFrame start{Vector3{0.0f, 3.0f, 0.0f}};
+		const auto landed = engine::physics::ShapeCast(balls.Rows, hoop, start, Vector3{0.0f, -6.0f, 0.0f});
+		REQUIRE(landed.has_value());
+		CHECK(landed->Owner == rimBall);
+		CHECK_THAT(landed->Distance, WithinAbs(5.0f - TUBE - 0.3f, FIT));
+		std::array<Entity, 4> found{};
+		CHECK(engine::physics::OverlapShape(balls.Rows, hoop, CFrame{}, {}, found).Written == 0);
+		const CFrame aside{Vector3{RING, 0.0f, 0.0f}};
+		REQUIRE(engine::physics::OverlapShape(balls.Rows, hoop, aside, {}, found).Written == 1);
+		CHECK(found[0] == middleBall);
 	}
 }
 

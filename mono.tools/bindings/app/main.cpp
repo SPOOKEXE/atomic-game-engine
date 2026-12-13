@@ -2796,7 +2796,8 @@ export type ContactRule = {
 	Restitution: number?,
 	-- False lets the two pass through each other. True unless set.
 	Enabled: boolean?,
-	-- `First` is a platform `Second` passes from below and lands on from above.
+	-- `Second` is a platform that `First` passes from below and lands on from
+	-- above, seen along the platform's own up axis.
 	OneWay: boolean?,
 }
 
@@ -4896,7 +4897,8 @@ declare interface ContactRule {
 	Restitution?: number;
 	// False lets the two pass through each other. True unless set.
 	Enabled?: boolean;
-	// `First` is a platform `Second` passes from below and lands on from above.
+	// `Second` is a platform that `First` passes from below and lands on from
+	// above, seen along the platform's own up axis.
 	OneWay?: boolean;
 }
 

@@ -2905,6 +2905,15 @@ physics-rigid-quality only="" large="0" ticks="60" replay="240":
     cmake --build --preset bench --target bench_physics
     MONO_RIGID_QUALITY=1 MONO_RIGID_QUALITY_ONLY="{{only}}" MONO_RIGID_QUALITY_LARGE={{large}} MONO_RIGID_QUALITY_TICKS={{ticks}} MONO_RIGID_QUALITY_REPLAY={{replay}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.rigid-quality --samples 1 --warmup-samples 0
 
+# Rays, ball and box casts and overlaps asked one at a time and as one batch over
+# the same 8,000-body world. The batch rows fail when an answer differs.
+[group('bench-physics')]
+[doc("Compare batched world queries against single calls.")]
+batch-query-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.batch-queries --samples {{samples}}
+
 # Separated closing pairs through speculative generation, with and without the
 # broad-phase sync and query. Output remains on the terminal.
 [group('bench-physics')]

@@ -205,7 +205,8 @@ namespace engine::physics {
 				   was.Trigger == now.Trigger && was.Shape.Frame.Position == now.Shape.Frame.Position &&
 				   was.Shape.Frame.Rotation() == now.Shape.Frame.Rotation() &&
 				   was.Shape.Extent == now.Shape.Extent && was.Shape.Shape == now.Shape.Shape &&
-				   was.Shape.Hull == now.Shape.Hull && was.Shape.Mesh == now.Shape.Mesh;
+				   was.Shape.Hull == now.Shape.Hull && was.Shape.Mesh == now.Shape.Mesh &&
+				   was.Shape.Compound == now.Shape.Compound;
 		}
 
 		// The old entries of the colliders a rebuild has to compare: the sleepers,
