@@ -104,6 +104,7 @@ namespace engine::render {
 		// On `Frame` records.
 		PipelineDeferredCreates,
 		PipelineDeferredFailures,
+		PipelineTargetCreates,
 		SceneFrameRetentionSkipped,
 		AuthoredPasses,
 		InstancesFullUploadBytes,
@@ -252,7 +253,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 129;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 130;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
 
 	// The `core::Metrics` name a counter reports under.

@@ -476,21 +476,21 @@ namespace engine::render {
 			slot.Image.CaptureHeight = captureSource.Height;
 			slot.Image.Resource = resource;
 			const bool builtInOcclusion = resource == core::Name("occlusion") && viewSlot < PbrSlots.size() &&
-										  source.Texture == PbrSlots[viewSlot].Occlusion;
+										  source.Texture == PbrSlots[viewSlot].Occlusion.Texture;
 			slot.Image.AmbientOcclusion = CapturedAmbientOcclusion(
 				sourceCaptureFormat,
 				builtInOcclusion,
 				builtInOcclusion ? PbrSlots[viewSlot].OcclusionProvenance : AmbientOcclusionProvenance{}
 			);
 			slot.Image.DepthResource = depthResource;
-			const bool builtInSecondSurface = resource == core::Name("second-surface-validity") &&
-											  depthResource == core::Name("second-surface-depth") &&
-											  viewSlot < PbrSlots.size() &&
-											  source.Texture == PbrSlots[viewSlot].SecondSurfaceValidity &&
-											  depth.Texture == PbrSlots[viewSlot].SecondSurfaceDepth;
+			const bool builtInSecondSurface =
+				resource == core::Name("second-surface-validity") &&
+				depthResource == core::Name("second-surface-depth") && viewSlot < PbrSlots.size() &&
+				source.Texture == PbrSlots[viewSlot].SecondSurfaceValidity.Texture &&
+				depth.Texture == PbrSlots[viewSlot].SecondSurfaceDepth.Texture;
 			const bool builtInCameraMotion = resource == core::Name("camera-motion-vectors") &&
 											 viewSlot < PbrSlots.size() &&
-											 source.Texture == PbrSlots[viewSlot].CameraMotionVectors;
+											 source.Texture == PbrSlots[viewSlot].CameraMotionVectors.Texture;
 			slot.Image.Provenance = builtInSecondSurface ? SecondSurfaceProvenance(DepthFormat) : "";
 			if (builtInCameraMotion && !PbrSlots[viewSlot].CameraMotionProduced) {
 				slot.Image.Status = ResourceImageStatus::Unsupported;

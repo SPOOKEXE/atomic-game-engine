@@ -69,7 +69,7 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		const AtlasQuadrant *region,
 		bool clear,
-		SDL_GPUGraphicsPipeline *pipeline
+		const TargetPipeline &pipeline
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -95,9 +95,8 @@ namespace engine::render {
 		}
 		// With no casters the pass is only a clear, and there may be no instance buffers.
 		if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
-			State->BindPipeline(
-				pass, pipeline != nullptr ? pipeline : State->ShadowPipeline, Impl::PipelineFamily::Shadow
-			);
+			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
+			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, caster.Formats);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -172,7 +171,12 @@ namespace engine::render {
 				Count(RenderCounter::ShadowClears, 1);
 				// Empty source captures need a clear without nonexistent instance buffers.
 				if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
-					State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);
+					State->BindPipeline(
+						pass,
+						State->ShadowPipeline,
+						Impl::PipelineFamily::Shadow,
+						State->ShadowPipeline.Formats
+					);
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);

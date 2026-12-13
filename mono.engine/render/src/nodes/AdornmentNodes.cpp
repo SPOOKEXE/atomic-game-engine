@@ -61,8 +61,8 @@ namespace engine::render {
 		std::vector<Slot> Slots;
 		SDL_GPUTransferBuffer *Transfer = nullptr;
 		uint32_t TransferCapacity = 0;
-		// One pipeline per target format the node has drawn onto.
-		std::vector<std::pair<SDL_GPUTextureFormat, SDL_GPUGraphicsPipeline *>> Pipelines;
+		TargetPipeline Pipeline;
+		bool PipelineTried = false;
 		std::vector<AdornmentRecord> Records;
 
 		AdornmentResources() = default;
@@ -73,19 +73,16 @@ namespace engine::render {
 			for (Slot &slot : Slots)
 				if (slot.Buffer != nullptr) gpu::ReleaseBuffer(Device, slot.Buffer);
 			if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
-			for (auto &[format, pipeline] : Pipelines)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
 		}
 
-		SDL_GPUGraphicsPipeline *PipelineFor(RendererAccess::Impl &state, SDL_GPUTextureFormat format) {
-			for (const auto &[known, pipeline] : Pipelines)
-				if (known == format) return pipeline;
-			SDL_GPUGraphicsPipeline *pipeline = nullptr;
+		bool EnsurePipeline(RendererAccess::Impl &state) {
+			if (PipelineTried) return Pipeline != nullptr;
+			PipelineTried = true;
 			SDL_GPUShader *vertex = state.LoadShader("adornment.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment = state.LoadShader("adornment.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
-				target.format = format;
+				target.format = state.ColourFormat();
 				target.blend_state.enable_blend = true;
 				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
 				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -102,13 +99,12 @@ namespace engine::render {
 				info.rasterizer_state.enable_depth_clip = true;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
-				pipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
-				if (pipeline == nullptr) ENGINE_ERROR("adornment pipeline: {}", SDL_GetError());
+				Pipeline = state.Graphics.Create(info);
+				if (Pipeline == nullptr) ENGINE_ERROR("adornment pipeline: {}", SDL_GetError());
 			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
-			Pipelines.emplace_back(format, pipeline);
-			return pipeline;
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
+			return Pipeline != nullptr;
 		}
 
 		// Makes one slot's buffer hold `geometry`, uploading only when its
@@ -176,9 +172,9 @@ namespace engine::render {
 			State->Adornments->Device = State->Device;
 		}
 		AdornmentResources &resources = *State->Adornments;
-		SDL_GPUGraphicsPipeline *const pipeline = resources.PipelineFor(*State, target.Format);
-		SDL_GPUSampler *const sampler = State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler;
-		if (pipeline == nullptr || sampler == nullptr) return true;
+		SDL_GPUSampler *const sampler =
+			State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler;
+		if (!resources.EnsurePipeline(*State) || sampler == nullptr) return true;
 		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
 		AdornmentResources::Slot &slot = resources.Slots[Input.TargetSlot];
 
@@ -217,7 +213,7 @@ namespace engine::render {
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(opened, &viewport);
 		SDL_SetGPUScissor(opened, &scissor);
-		SDL_BindGPUGraphicsPipeline(opened, pipeline);
+		State->Graphics.Bind(opened, resources.Pipeline, PackTargetFormats(target.Format));
 		SDL_BindGPUVertexStorageBuffers(opened, 0, &slot.Buffer, 1);
 		const SDL_GPUTextureSamplerBinding binding{
 			depth.IsValid() ? depth.Texture : State->FallbackTexture, sampler

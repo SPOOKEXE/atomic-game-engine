@@ -345,12 +345,14 @@ namespace engine::render {
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &parameters, sizeof(parameters));
 		}
-		SDL_BindGPUGraphicsPipeline(
+		State->Graphics.Bind(
 			pass,
 			response	  ? State->AmbientResponsePipeline
 			: merge		  ? State->AmbientMergePipeline
 			: directional ? State->DirectionalCorrectPipeline
-						  : State->AmbientCorrectPipeline
+						  : State->AmbientCorrectPipeline,
+			merge ? PackTargetFormats(std::array{first.Format, second.Format})
+				  : PackTargetFormats(first.Format)
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(inputCount));
 		const SDL_GPUViewport viewport{0, 0, float(first.Width), float(first.Height), 0, 1};
@@ -391,7 +393,7 @@ namespace engine::render {
 		const SDL_GPUTextureSamplerBinding bindings[2]{
 			{inputs[0].Texture, State->OverlaySampler}, {inputs[1].Texture, State->OverlaySampler}
 		};
-		SDL_BindGPUGraphicsPipeline(pass, State->ColourComposePipeline);
+		State->Graphics.Bind(pass, State->ColourComposePipeline, PackTargetFormats(output.Format));
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
 		const SDL_GPUViewport viewport{0, 0, float(output.Width), float(output.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(output.Width), int(output.Height)};
@@ -455,7 +457,9 @@ namespace engine::render {
 										: mode && *mode == "premultiplied" ? 2
 																		   : 0;
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &foregroundMode, sizeof(foregroundMode));
-		SDL_BindGPUGraphicsPipeline(pass, State->DepthComposePipeline);
+		State->Graphics.Bind(
+			pass, State->DepthComposePipeline, PackTargetFormats(std::array{colour.Format, depth.Format})
+		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), bindings.size());
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(colour.Width), int(colour.Height)};
@@ -508,9 +512,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->PackChannelsPipeline,
-			output.Texture,
-			output.Width,
-			output.Height,
+			output,
 			bindings,
 			nullptr,
 			nullptr,
@@ -573,9 +575,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->DepthLinearPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			Prepared.DepthBindings,
 			&uniforms,
 			nullptr,
@@ -602,9 +602,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->DepthValidityPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			Prepared.DepthBindings,
 			&uniforms,
 			nullptr,
@@ -645,9 +643,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->CameraMotionPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			std::span(&binding, 1),
 			nullptr,
 			nullptr,
@@ -700,10 +696,8 @@ namespace engine::render {
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		const auto fullscreen = [this](
 									core::Name name,
-									SDL_GPUGraphicsPipeline *pipeline,
-									SDL_GPUTexture *target,
-									uint32_t passWidth,
-									uint32_t passHeight,
+									const TargetPipeline &pipeline,
+									const Impl::NamedTexture &target,
 									std::span<const SDL_GPUTextureSamplerBinding> bindings,
 									const PbrUniforms *passUniforms,
 									const LightUniforms *passLights,
@@ -711,18 +705,7 @@ namespace engine::render {
 									const BeamUniforms *passBeams = nullptr
 								) {
 			Fullscreen(
-				name,
-				pipeline,
-				target,
-				passWidth,
-				passHeight,
-				bindings,
-				passUniforms,
-				passLights,
-				clear,
-				nullptr,
-				0,
-				passBeams
+				name, pipeline, target, bindings, passUniforms, passLights, clear, nullptr, 0, passBeams
 			);
 		};
 
@@ -739,7 +722,7 @@ namespace engine::render {
 		};
 		const auto depth = read("depth"), normal = read("normal");
 		if (!depth.IsValid() || !normal.IsValid()) return false;
-		if (Live.EmptyGBufferNormals && normal.Texture == pbr.Normal) {
+		if (Live.EmptyGBufferNormals && normal.Texture == pbr.Normal.Texture) {
 			EnterNamedPass(context.Name);
 			ClearOcclusion(AmbientOcclusionSourceState::ClearedNoPass, true);
 			return true;
@@ -749,7 +732,7 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{normal.Texture, sampler},
 		};
 		auto aoUniforms = Prepared.Uniforms;
-		if (normal.Texture != pbr.Normal) {
+		if (normal.Texture != pbr.Normal.Texture) {
 			aoUniforms.Target.z = 1;
 			aoUniforms.Target.w = 1;
 		}
@@ -757,7 +740,7 @@ namespace engine::render {
 		// `Lighting.AmbientOcclusionQuality = Half` traces a quarter of the
 		// pixels into the half-size target and upsamples by depth into the
 		// full-size plane every consumer reads, so nothing downstream changes.
-		const bool half = Prepared.PbrDimensions.HalfOcclusion && pbr.HalfOcclusion != nullptr &&
+		const bool half = Prepared.PbrDimensions.HalfOcclusion && pbr.HalfOcclusion.Texture != nullptr &&
 						  State->SsaoUpsamplePipeline != nullptr;
 		if (half) {
 			ENGINE_PROFILE_CAT("ssao half resolution", core::ProfileCategory::Render);
@@ -765,23 +748,19 @@ namespace engine::render {
 				context.Name,
 				State->SsaoPipeline,
 				pbr.HalfOcclusion,
-				(Prepared.PbrDimensions.OcclusionWidth + 1) / 2,
-				(Prepared.PbrDimensions.OcclusionHeight + 1) / 2,
 				aoBindings,
 				&aoUniforms,
 				nullptr,
 				SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
 			);
 			const std::array upsampleBindings = {
-				SDL_GPUTextureSamplerBinding{pbr.HalfOcclusion, sampler},
+				SDL_GPUTextureSamplerBinding{pbr.HalfOcclusion.Texture, sampler},
 				SDL_GPUTextureSamplerBinding{depth.Texture, sampler},
 			};
 			fullscreen(
 				context.Name,
 				State->SsaoUpsamplePipeline,
 				pbr.Occlusion,
-				Prepared.PbrDimensions.OcclusionWidth,
-				Prepared.PbrDimensions.OcclusionHeight,
 				upsampleBindings,
 				&aoUniforms,
 				nullptr,
@@ -792,8 +771,6 @@ namespace engine::render {
 				context.Name,
 				State->SsaoPipeline,
 				pbr.Occlusion,
-				Prepared.PbrDimensions.OcclusionWidth,
-				Prepared.PbrDimensions.OcclusionHeight,
 				aoBindings,
 				&aoUniforms,
 				nullptr,
@@ -834,10 +811,8 @@ namespace engine::render {
 		};
 		const auto fullscreen = [this, &weatherShadowLighting](
 									core::Name name,
-									SDL_GPUGraphicsPipeline *pipeline,
-									SDL_GPUTexture *target,
-									uint32_t passWidth,
-									uint32_t passHeight,
+									const TargetPipeline &pipeline,
+									const Impl::NamedTexture &target,
 									std::span<const SDL_GPUTextureSamplerBinding> bindings,
 									const PbrUniforms *passUniforms,
 									const LightUniforms *passLights,
@@ -848,8 +823,6 @@ namespace engine::render {
 				name,
 				pipeline,
 				target,
-				passWidth,
-				passHeight,
 				bindings,
 				passUniforms,
 				passLights,
@@ -923,7 +896,8 @@ namespace engine::render {
 				return false;
 			const graph::ResourceId lit = context.Writes[colourPort - node->WritePorts.begin()];
 			const auto *litDesc = Prepared.Pipeline->Graph.FindResourceDesc(lit);
-			if (litDesc == nullptr || FixedTexture(litDesc->Name, Input.TargetSlot).Texture != pbr.Lit)
+			if (litDesc == nullptr ||
+				FixedTexture(litDesc->Name, Input.TargetSlot).Texture != pbr.Lit.Texture)
 				return false;
 			auto next = std::find(
 				Prepared.Pipeline->Compiled.PerView.begin(),
@@ -950,7 +924,8 @@ namespace engine::render {
 				return std::any_of(later->Reads.begin(), later->Reads.end(), [&](graph::ResourceId read) {
 					const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(read);
 					return read == lit ||
-						   (desc != nullptr && FixedTexture(desc->Name, Input.TargetSlot).Texture == pbr.Lit);
+						   (desc != nullptr &&
+							FixedTexture(desc->Name, Input.TargetSlot).Texture == pbr.Lit.Texture);
 				});
 			};
 			for (++next; next != Prepared.Pipeline->Compiled.PerView.end(); ++next) {
@@ -961,7 +936,7 @@ namespace engine::render {
 					std::any_of(later->Writes.begin(), later->Writes.end(), [&](graph::ResourceId write) {
 						const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(write);
 						return desc != nullptr &&
-							   FixedTexture(desc->Name, Input.TargetSlot).Texture == pbr.Lit;
+							   FixedTexture(desc->Name, Input.TargetSlot).Texture == pbr.Lit.Texture;
 					});
 				if (republishesLit) return true;
 			}
@@ -1013,12 +988,14 @@ namespace engine::render {
 					spillBindings[6] =
 						SDL_GPUTextureSamplerBinding{State->ShadowTexture, State->ShadowSampler};
 					SDL_GPUColorTargetInfo target{};
-					target.texture = pbr.Lit;
+					target.texture = pbr.Lit.Texture;
 					target.load_op = SDL_GPU_LOADOP_LOAD;
 					target.store_op = SDL_GPU_STOREOP_STORE;
 					auto *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
 					if (!pass) return false;
-					SDL_BindGPUGraphicsPipeline(pass, State->DeferredLocalLightAccumulationPipeline);
+					State->Graphics.Bind(
+						pass, State->DeferredLocalLightAccumulationPipeline, PackTargetFormats(pbr.Lit.Format)
+					);
 					SDL_BindGPUFragmentSamplers(
 						pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 					);
@@ -1035,13 +1012,8 @@ namespace engine::render {
 			return true;
 		}; // Passes scripts added, over the lit image.
 		const auto applyPasses = [&]() {
-			return RecordScreenSpaceReflections(context.Name) && RunAuthoredPasses(
-																	 scene::PassStage::Lighting,
-																	 pbr.Lit,
-																	 Prepared.PbrDimensions.LitWidth,
-																	 Prepared.PbrDimensions.LitHeight,
-																	 context.Name
-																 );
+			return RecordScreenSpaceReflections(context.Name) &&
+				   RunAuthoredPasses(scene::PassStage::Lighting, pbr.Lit, context.Name);
 		};
 
 		if (baselinePort != node->WritePorts.end()) {
@@ -1079,9 +1051,9 @@ namespace engine::render {
 				);
 				return false;
 			}
-			SDL_GPUTexture *directionalTexture = nullptr;
+			Impl::NamedTexture directional;
 			if (directionalRequested) {
-				const auto directional =
+				directional =
 					GraphTexture(context.Writes[directionalPort - node->WritePorts.begin()], context, true);
 				if (!directional.IsValid()) {
 					ENGINE_ERROR(
@@ -1109,13 +1081,12 @@ namespace engine::render {
 					);
 					return false;
 				}
-				directionalTexture = directional.Texture;
 			}
 			EnterNamedPass(context.Name);
 			SDL_GPUColorTargetInfo targets[3]{};
-			targets[0].texture = pbr.Lit;
+			targets[0].texture = pbr.Lit.Texture;
 			targets[1].texture = baseline.Texture;
-			targets[2].texture = directionalTexture;
+			targets[2].texture = directional.Texture;
 			for (auto &target : targets) {
 				target.load_op = SDL_GPU_LOADOP_CLEAR;
 				target.store_op = SDL_GPU_STOREOP_STORE;
@@ -1145,10 +1116,12 @@ namespace engine::render {
 					uint64_t(baseline.Width) * baseline.Height * (directionalRequested ? 40 : 24)
 				);
 			} else {
-				SDL_BindGPUGraphicsPipeline(
+				const std::array formats{pbr.Lit.Format, baseline.Format, directional.Format};
+				State->Graphics.Bind(
 					pass,
 					directionalRequested ? State->DeferredLightingDirectionalPipeline
-										 : State->DeferredLightingBaselinePipeline
+										 : State->DeferredLightingBaselinePipeline,
+					PackTargetFormats(formats)
 				);
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
@@ -1270,7 +1243,11 @@ namespace engine::render {
 					}
 					auto *localPass = SDL_BeginGPURenderPass(Live.Command, targetInfos, 2, nullptr);
 					if (!localPass) return false;
-					SDL_BindGPUGraphicsPipeline(localPass, State->DeferredLocalLightPipeline);
+					State->Graphics.Bind(
+						localPass,
+						State->DeferredLocalLightPipeline,
+						PackTargetFormats(std::array{target.Format, visibilityTarget.Format})
+					);
 					SDL_BindGPUFragmentSamplers(
 						localPass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 					);
@@ -1285,17 +1262,14 @@ namespace engine::render {
 			}
 			if (!emptyLighting && !applyLocalShadowCorrections()) return false;
 			if (!emptyLighting && !applyPasses()) return false;
-			if (emptyLighting && blackSkyLit) Live.BlackSkyLit = pbr.Lit;
+			if (emptyLighting && blackSkyLit) Live.BlackSkyLit = pbr.Lit.Texture;
 			return true;
 		}
 
 		if (emptyLighting) {
 			if (!ClearImage(
 					context.Name,
-					{pbr.Lit,
-					 Prepared.PbrDimensions.LitWidth,
-					 Prepared.PbrDimensions.LitHeight,
-					 SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+					pbr.Lit,
 					blackSkyLit ? SDL_FColor{0.f, 0.f, 0.f, 1.f}
 								: SDL_FColor{
 									  Prepared.Uniforms.FogColour.r,
@@ -1306,7 +1280,7 @@ namespace engine::render {
 				))
 				return false;
 			Count(RenderCounter::EmptyLightingClears, 1);
-			if (blackSkyLit) Live.BlackSkyLit = pbr.Lit;
+			if (blackSkyLit) Live.BlackSkyLit = pbr.Lit.Texture;
 			return true;
 		}
 
@@ -1314,8 +1288,6 @@ namespace engine::render {
 			context.Name,
 			State->DeferredLightingPipeline,
 			pbr.Lit,
-			Prepared.PbrDimensions.LitWidth,
-			Prepared.PbrDimensions.LitHeight,
 			spillBindings,
 			&Prepared.Uniforms,
 			&Prepared.SceneLights,
@@ -2167,9 +2139,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->SkyPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			bindings,
 			nullptr,
 			nullptr,
@@ -2206,7 +2176,7 @@ namespace engine::render {
 		colour.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
-		SDL_BindGPUGraphicsPipeline(pass, State->VolumePipeline);
+		State->Graphics.Bind(pass, State->VolumePipeline, PackTargetFormats(target.Format));
 		SDL_GPUBuffer *cloud = State->CloudDensityBuffer;
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, &cloud, 1);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
@@ -2242,7 +2212,7 @@ namespace engine::render {
 		const auto depth = resolve(false, core::Name("depth"));
 		struct LensPass {
 			const PreparedView::LensGroup *Group = nullptr;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 		};
 		std::array<LensPass, PreparedView::MAX_LENS_SHADER_RUNS> passes{};
 		if (Prepared.LensGroupCount > passes.size()) return false;
@@ -2250,7 +2220,7 @@ namespace engine::render {
 
 		for (size_t index = 0; index < Prepared.LensGroupCount; index++) {
 			const PreparedView::LensGroup &group = Prepared.LensGroups[index];
-			SDL_GPUGraphicsPipeline *pipeline = nullptr;
+			TargetPipeline pipeline;
 			const auto &view = *Input.Source;
 			if (view.LensPrograms != 0) {
 				const auto programs = std::find_if(
@@ -2294,7 +2264,7 @@ namespace engine::render {
 		SDL_GPUTexture *source = input.Texture;
 		// Select the first target so the last effective pass always publishes
 		// directly to output.
-		SDL_GPUTexture *target = passCount % 2 == 0 ? scratch.Texture : output.Texture;
+		Impl::NamedTexture target = passCount % 2 == 0 ? scratch : output;
 		for (size_t index = 0; index < passCount; ++index) {
 			const LensPass &pass = passes[index];
 			const PreparedView::LensGroup &group = *pass.Group;
@@ -2309,8 +2279,6 @@ namespace engine::render {
 				context.Name,
 				pass.Pipeline,
 				target,
-				output.Width,
-				output.Height,
 				bindings,
 				nullptr,
 				nullptr,
@@ -2318,8 +2286,8 @@ namespace engine::render {
 				&uniforms,
 				sizeof(uniforms)
 			);
-			source = target;
-			target = target == scratch.Texture ? output.Texture : scratch.Texture;
+			source = target.Texture;
+			target = target.Texture == scratch.Texture ? output : scratch;
 		}
 
 		auto history = context;
@@ -2355,9 +2323,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->BloomPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			bindings,
 			nullptr,
 			nullptr,
@@ -2406,9 +2372,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->DepthOfFieldPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			bindings,
 			nullptr,
 			nullptr,
@@ -2463,9 +2427,7 @@ namespace engine::render {
 		Fullscreen(
 			context.Name,
 			State->GodRaysPipeline,
-			target.Texture,
-			target.Width,
-			target.Height,
+			target,
 			bindings,
 			nullptr,
 			nullptr,
@@ -2498,9 +2460,7 @@ namespace engine::render {
 			Fullscreen(
 				context.Name,
 				postprocess->second.Pipeline,
-				target.Texture,
-				target.Width,
-				target.Height,
+				target,
 				bindings,
 				nullptr,
 				nullptr,
@@ -2534,9 +2494,7 @@ namespace engine::render {
 			Fullscreen(
 				context.Name,
 				State->TonemapPipeline,
-				target.Texture,
-				target.Width,
-				target.Height,
+				target,
 				bindings,
 				nullptr,
 				nullptr,
@@ -2563,14 +2521,15 @@ namespace engine::render {
 		return true;
 	}
 	bool ViewRecording::RunAuthoredPasses(
-		scene::PassStage stage, SDL_GPUTexture *colourImage, uint32_t width, uint32_t height, core::Name node
+		scene::PassStage stage, const Impl::NamedTexture &image, core::Name node
 	) {
-		if (Prepared.Pbr == nullptr || colourImage == nullptr || width == 0 || height == 0) return true;
+		if (Prepared.Pbr == nullptr || !image.IsValid()) return true;
+		const uint32_t width = image.Width, height = image.Height;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		const size_t count =
 			std::min(Prepared.CurrentLighting.PassCount, Prepared.CurrentLighting.Passes.size());
-		if (count == 0 || pbr.LinearDepth == nullptr) return true;
+		if (count == 0 || pbr.LinearDepth.Texture == nullptr) return true;
 		// Named images belong to the frame: the first stage starts them over.
 		if (stage == scene::PassStage::Lighting)
 			for (auto &[name, image] : pbr.PassImages)
@@ -2646,7 +2605,7 @@ namespace engine::render {
 		for (const Run &run : runs) {
 			if (!colourCurrent) {
 				SDL_GPUBlitInfo copy{};
-				copy.source.texture = colourImage;
+				copy.source.texture = image.Texture;
 				copy.source.w = width;
 				copy.source.h = height;
 				copy.destination.texture = pbr.PassColour;
@@ -2696,16 +2655,16 @@ namespace engine::render {
 					if (images[index] == output->Texture) images[index] = State->FallbackTexture;
 			}
 			const size_t next = havePrevious ? 1 - previous : 0;
-			SDL_GPUTexture *const target = composite		   ? colourImage
+			SDL_GPUTexture *const target = composite		   ? image.Texture
 										   : output != nullptr ? output->Texture
 															   : pbr.PassScratch[next];
 			const SDL_GPUTextureSamplerBinding bindings[]{
 				{pbr.PassColour, sampler},
 				{havePrevious ? pbr.PassScratch[previous] : State->FallbackTexture, sampler},
-				{pbr.LinearDepth, sampler},
-				{pbr.Normal, sampler},
-				{pbr.Albedo, sampler},
-				{pbr.Emissive, sampler},
+				{pbr.LinearDepth.Texture, sampler},
+				{pbr.Normal.Texture, sampler},
+				{pbr.Albedo.Texture, sampler},
+				{pbr.Emissive.Texture, sampler},
 				{images[0], sampler},
 				{images[1], sampler},
 				{images[2], sampler},
@@ -2739,7 +2698,10 @@ namespace engine::render {
 				SDL_DispatchGPUCompute(dispatch, (drawWidth + 7) / 8, (drawHeight + 7) / 8, 1);
 				SDL_EndGPUComputePass(dispatch);
 			} else {
-				SDL_BindGPUGraphicsPipeline(draw, composite ? run.Variant->Composite : run.Variant->Scratch);
+				const TargetPipeline &pipeline = composite ? run.Variant->Composite : run.Variant->Scratch;
+				State->Graphics.Bind(
+					draw, pipeline, composite ? PackTargetFormats(image.Format) : pipeline.Formats
+				);
 				SDL_BindGPUFragmentSamplers(draw, 0, bindings, std::size(bindings));
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &values, sizeof(values));
 				const SDL_GPUViewport viewport{0.0f, 0.0f, float(drawWidth), float(drawHeight), 0.0f, 1.0f};

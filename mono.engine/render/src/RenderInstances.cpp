@@ -136,9 +136,9 @@ namespace engine::render {
 		// `DrawSlots` in one pass and every one of them assumes the pass's own
 		// pipeline is bound. A run that ended on a variant would hand the next
 		// call somebody else's fragment shader.
-		SDL_GPUGraphicsPipeline *const base = ActivePipeline;
+		const TargetPipeline base = ActivePipeline;
 		const bool hold = HoldDrawPipelines && DrawPacketCapture == nullptr;
-		SDL_GPUGraphicsPipeline *bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
+		TargetPipeline bound = hold && HeldDrawPipeline != nullptr ? HeldDrawPipeline : base;
 		const WeatherGpuGeneration *cloudGeneration =
 			ActiveInstanceWorld ? WeatherFieldOf(ActiveInstanceWorld->Id, weatherPipeline) : nullptr;
 		const auto *cloudLighting =
@@ -167,7 +167,7 @@ namespace engine::render {
 		SDL_GPUTexture *const rainMap =
 			rain != nullptr && rain->Valid && rain->Depth != nullptr ? rain->Depth : FallbackTexture;
 		SDL_GPUSampler *const rainSampler = ShadowSampler != nullptr ? ShadowSampler : OverlaySampler;
-		const auto packedPipeline = [&](SDL_GPUGraphicsPipeline *native) {
+		const auto packedPipeline = [&](const TargetPipeline &native) {
 			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
 			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
 			if (native == TransparentPipeline) return EnsureDeferredPipeline(PackedTransparentPipeline);
@@ -194,7 +194,7 @@ namespace engine::render {
 			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
 				if (native != nullptr && native == HighlightMaskPipelines[mode])
 					return PackedHighlightMaskPipelines[mode];
-			return static_cast<SDL_GPUGraphicsPipeline *>(nullptr);
+			return TargetPipeline{};
 		};
 		struct PackedDescriptor {
 			std::array<uint32_t, 4> Position;
@@ -212,21 +212,22 @@ namespace engine::render {
 		// Which authored texture slots the bound shader reads as arrays.
 		uint8_t arraySlots = 0;
 		const auto bindMesh = [&](const MeshEntry &mesh,
-								  SDL_GPUGraphicsPipeline *native,
+								  const TargetPipeline &native,
 								  const core::Name &shader,
 								  core::Name owner,
 								  uint32_t &materialSamplerCount,
 								  bool twoSided) {
-			SDL_GPUGraphicsPipeline *want = native;
+			TargetPipeline want = native;
 			bool authoredMaterial = native != base;
 			if (mesh.Packed) {
-				SDL_GPUGraphicsPipeline *variant = WireframeMode ? nullptr : PackedVariantFor(shader, owner);
+				const TargetPipeline variant =
+					WireframeMode ? TargetPipeline{} : PackedVariantFor(shader, owner);
 				want = variant != nullptr ? variant : packedPipeline(base);
 				authoredMaterial = variant != nullptr;
 			}
 			if (want == nullptr) return false;
 			if (twoSided)
-				if (auto *twin = TwoSidedFor(want)) want = twin;
+				if (const TargetPipeline twin = TwoSidedFor(want)) want = twin;
 			// The binding count comes from the pipeline that was actually selected.
 			// A valid authored name can still fall back for packed meshes, LODs, or
 			// a pass family without a matching variant. Those pipelines are engine
@@ -250,7 +251,7 @@ namespace engine::render {
 				if (found != ShaderVariants.end()) arraySlots = found->second.ArraySlots;
 			}
 			if (want != bound) {
-				encoder.Pipeline(want);
+				encoder.Pipeline(Graphics.For(want, ActiveFormats));
 				bound = want;
 			}
 			// Slot 4 is the shader channel table for the full vertex format and the
@@ -851,9 +852,9 @@ namespace engine::render {
 					continue;
 				}
 
-				SDL_GPUGraphicsPipeline *const wanted =
-					WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
-				SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
+				const TargetPipeline wanted =
+					WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
+				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
 				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
 				const LodDraw &draw = LodFrame.Draws[lodIndex];
@@ -971,9 +972,9 @@ namespace engine::render {
 			// **Bound per run and only where it changes.** A scene with no
 			// custom shaders never enters this branch, and one where every part
 			// wears the same one binds twice: once here and once on the way out.
-			SDL_GPUGraphicsPipeline *const wanted =
-				WireframeMode ? nullptr : VariantFor(shader, SlotShaderOwner[slot]);
-			SDL_GPUGraphicsPipeline *const native = wanted != nullptr ? wanted : base;
+			const TargetPipeline wanted =
+				WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
+			const TargetPipeline native = wanted != nullptr ? wanted : base;
 			uint32_t materialSamplerCount = 11;
 			if (!bindMesh(
 					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
@@ -1027,7 +1028,7 @@ namespace engine::render {
 		if (hold) {
 			HeldDrawPipeline = bound;
 		} else if (bound != base && base != nullptr) {
-			encoder.Pipeline(base);
+			encoder.Pipeline(Graphics.For(base, ActiveFormats));
 		}
 
 		return calls;

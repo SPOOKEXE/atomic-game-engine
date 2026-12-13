@@ -1,4 +1,5 @@
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -162,6 +163,9 @@ namespace engine::render {
 			return false;
 		}
 
+		Graphics = std::make_shared<TargetPipelines>();
+		Graphics->Open(gpu);
+
 		// **The atlas first, because a pipeline with nothing to sample is a
 		// pipeline that draws nothing.** A failure here is not fatal: the
 		// interface still draws its rectangles and images, and the missing text
@@ -173,15 +177,8 @@ namespace engine::render {
 		SDL_GPUShader *spatialVertex = Load(gpu, "interface_spatial.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		SDL_GPUShader *fragment = Load(gpu, "interface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		if (vertex == nullptr || spatialVertex == nullptr || fragment == nullptr) {
-			if (vertex != nullptr) {
-				SDL_ReleaseGPUShader(gpu, vertex);
-			}
-			if (fragment != nullptr) {
-				SDL_ReleaseGPUShader(gpu, fragment);
-			}
-			if (spatialVertex != nullptr) {
-				SDL_ReleaseGPUShader(gpu, spatialVertex);
-			}
+			for (SDL_GPUShader *shader : {vertex, spatialVertex, fragment})
+				if (shader != nullptr) SDL_ReleaseGPUShader(gpu, shader);
 			return false;
 		}
 
@@ -248,7 +245,7 @@ namespace engine::render {
 		info.target_info.has_depth_stencil_target = false;
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 
-		Pipeline = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+		Pipeline = Graphics->Create(info).Handle;
 
 		SDL_GPUGraphicsPipelineCreateInfo spatialInfo = info;
 		spatialInfo.vertex_shader = spatialVertex;
@@ -265,10 +262,10 @@ namespace engine::render {
 		spatialInfo.depth_stencil_state.enable_depth_test = true;
 		spatialInfo.depth_stencil_state.enable_depth_write = false;
 		spatialInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-		SpatialPipeline = SDL_CreateGPUGraphicsPipeline(gpu, &spatialInfo);
+		SpatialPipeline = Graphics->Create(spatialInfo).Handle;
 
 		spatialInfo.depth_stencil_state.enable_depth_test = false;
-		SpatialTopPipeline = SDL_CreateGPUGraphicsPipeline(gpu, &spatialInfo);
+		SpatialTopPipeline = Graphics->Create(spatialInfo).Handle;
 		const bool hdrSupported = SDL_GPUTextureSupportsFormat(
 			gpu,
 			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
@@ -279,16 +276,16 @@ namespace engine::render {
 			SDL_GPUColorTargetDescription hdrTarget = target;
 			hdrTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			spatialInfo.target_info.color_target_descriptions = &hdrTarget;
-			HdrSpatialTopPipeline = SDL_CreateGPUGraphicsPipeline(gpu, &spatialInfo);
+			HdrSpatialTopPipeline = Graphics->Create(spatialInfo).Handle;
 			spatialInfo.depth_stencil_state.enable_depth_test = true;
-			HdrSpatialPipeline = SDL_CreateGPUGraphicsPipeline(gpu, &spatialInfo);
+			HdrSpatialPipeline = Graphics->Create(spatialInfo).Handle;
 			spatialInfo.depth_stencil_state.enable_depth_write = true;
-			HdrCapturePipeline = SDL_CreateGPUGraphicsPipeline(gpu, &spatialInfo);
+			HdrCapturePipeline = Graphics->Create(spatialInfo).Handle;
 		}
 
-		SDL_ReleaseGPUShader(gpu, vertex);
-		SDL_ReleaseGPUShader(gpu, spatialVertex);
-		SDL_ReleaseGPUShader(gpu, fragment);
+		Graphics->ReleaseShader(vertex);
+		Graphics->ReleaseShader(spatialVertex);
+		Graphics->ReleaseShader(fragment);
 
 		if (Pipeline == nullptr || SpatialPipeline == nullptr || SpatialTopPipeline == nullptr ||
 			(hdrSupported && (HdrSpatialPipeline == nullptr || HdrSpatialTopPipeline == nullptr ||
@@ -431,27 +428,8 @@ namespace engine::render {
 		if (Sampler != nullptr) {
 			SDL_ReleaseGPUSampler(gpu, static_cast<SDL_GPUSampler *>(Sampler));
 		}
-		if (Pipeline != nullptr) {
-			SDL_ReleaseGPUGraphicsPipeline(gpu, static_cast<SDL_GPUGraphicsPipeline *>(Pipeline));
-		}
-		if (SpatialPipeline != nullptr) {
-			SDL_ReleaseGPUGraphicsPipeline(gpu, static_cast<SDL_GPUGraphicsPipeline *>(SpatialPipeline));
-		}
-		if (SpatialTopPipeline != nullptr) {
-			SDL_ReleaseGPUGraphicsPipeline(gpu, static_cast<SDL_GPUGraphicsPipeline *>(SpatialTopPipeline));
-		}
-		if (HdrSpatialPipeline != nullptr) {
-			SDL_ReleaseGPUGraphicsPipeline(gpu, static_cast<SDL_GPUGraphicsPipeline *>(HdrSpatialPipeline));
-		}
-		if (HdrSpatialTopPipeline != nullptr) {
-			SDL_ReleaseGPUGraphicsPipeline(
-				gpu, static_cast<SDL_GPUGraphicsPipeline *>(HdrSpatialTopPipeline)
-			);
-		}
-		for (const auto &[id, variant] : ShaderVariants) {
-			(void)id;
-			ReleaseShaderVariant(variant);
-		}
+		if (Graphics) Graphics->Close();
+		Graphics.reset();
 		ShaderVariants.clear();
 		ContentOwner = {};
 
@@ -474,8 +452,6 @@ namespace engine::render {
 		SpatialPipeline = nullptr;
 		SpatialTopPipeline = nullptr;
 		HdrSpatialPipeline = nullptr;
-		if (HdrCapturePipeline)
-			SDL_ReleaseGPUGraphicsPipeline(gpu, static_cast<SDL_GPUGraphicsPipeline *>(HdrCapturePipeline));
 		HdrCapturePipeline = nullptr;
 		HdrSpatialTopPipeline = nullptr;
 		Device = nullptr;
@@ -654,7 +630,7 @@ namespace engine::render {
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 
 		ShaderVariant variant;
-		variant.Screen = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+		variant.Screen = Graphics->Create(info).Handle;
 		SDL_GPUShader *spatialVertex = Load(gpu, "interface_spatial.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		if (spatialVertex != nullptr) {
 			info.vertex_shader = spatialVertex;
@@ -664,21 +640,21 @@ namespace engine::render {
 			info.depth_stencil_state.enable_depth_test = true;
 			info.depth_stencil_state.enable_depth_write = false;
 			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-			variant.Spatial = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+			variant.Spatial = Graphics->Create(info).Handle;
 			info.depth_stencil_state.enable_depth_test = false;
-			variant.SpatialTop = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+			variant.SpatialTop = Graphics->Create(info).Handle;
 			if (HdrSpatialPipeline != nullptr) {
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				variant.HdrSpatialTop = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+				variant.HdrSpatialTop = Graphics->Create(info).Handle;
 				info.depth_stencil_state.enable_depth_test = true;
-				variant.HdrSpatial = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+				variant.HdrSpatial = Graphics->Create(info).Handle;
 				info.depth_stencil_state.enable_depth_write = true;
-				variant.HdrCapture = SDL_CreateGPUGraphicsPipeline(gpu, &info);
+				variant.HdrCapture = Graphics->Create(info).Handle;
 			}
-			SDL_ReleaseGPUShader(gpu, spatialVertex);
+			Graphics->ReleaseShader(spatialVertex);
 		}
-		SDL_ReleaseGPUShader(gpu, vertex);
-		SDL_ReleaseGPUShader(gpu, fragment);
+		Graphics->ReleaseShader(vertex);
+		Graphics->ReleaseShader(fragment);
 		if (variant.Screen == nullptr || variant.Spatial == nullptr || variant.SpatialTop == nullptr ||
 			(HdrSpatialPipeline != nullptr &&
 			 (variant.HdrSpatial == nullptr || variant.HdrSpatialTop == nullptr ||
@@ -703,10 +679,8 @@ namespace engine::render {
 			  variant.HdrSpatial,
 			  variant.HdrSpatialTop,
 			  variant.HdrCapture}) {
-			if (pipeline != nullptr)
-				SDL_ReleaseGPUGraphicsPipeline(
-					static_cast<SDL_GPUDevice *>(Device), static_cast<SDL_GPUGraphicsPipeline *>(pipeline)
-				);
+			TargetPipeline owned{static_cast<SDL_GPUGraphicsPipeline *>(pipeline)};
+			Graphics->Release(owned);
 		}
 	}
 
@@ -1881,6 +1855,12 @@ namespace engine::render {
 		void *spatialPipeline = target == WorldColourTarget::Hdr ? HdrSpatialPipeline : SpatialPipeline;
 		void *spatialTopPipeline =
 			target == WorldColourTarget::Hdr ? HdrSpatialTopPipeline : SpatialTopPipeline;
+		const TargetFormats builtFormats = PackTargetFormats(
+			target == WorldColourTarget::Hdr ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+											 : static_cast<SDL_GPUTextureFormat>(SwapchainFormat),
+			SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+		);
+		const TargetFormats formats = capture.Formats != 0 ? capture.Formats : builtFormats;
 		if (SpatialCollectors.empty() || Mesh.Batches().empty()) return 0;
 		if (command == nullptr || pass == nullptr || spatialPipeline == nullptr ||
 			spatialTopPipeline == nullptr || VertexBuffer == nullptr || IndexBuffer == nullptr) {
@@ -1996,10 +1976,9 @@ namespace engine::render {
 				continue;
 			}
 			if (boundPipeline != wantedPipeline) {
-				SDL_BindGPUGraphicsPipeline(
-					pass, static_cast<SDL_GPUGraphicsPipeline *>(const_cast<void *>(wantedPipeline))
-				);
-				boundPipeline = const_cast<void *>(wantedPipeline);
+				auto *handle = static_cast<SDL_GPUGraphicsPipeline *>(const_cast<void *>(wantedPipeline));
+				Graphics->Bind(pass, {handle, builtFormats}, formats);
+				boundPipeline = handle;
 			}
 
 			const core::Vector3 light =

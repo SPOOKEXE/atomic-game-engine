@@ -491,34 +491,15 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleasePbr(PbrSlot &slot) {
+		for (NamedTexture *image : slot.Images())
+			if (image->Texture != nullptr) gpu::ReleaseTexture(Device, image->Texture);
 		for (SDL_GPUTexture *texture :
-			 {slot.Albedo,
-			  slot.Normal,
-			  slot.Material,
-			  slot.Emissive,
-			  slot.MeshUv,
-			  slot.ObjectIds,
-			  slot.SemanticIds,
-			  slot.PartIds,
-			  slot.PassColour,
+			 {slot.PassColour,
 			  slot.PassScratch[0],
 			  slot.PassScratch[1],
-			  slot.LinearDepth,
-			  slot.FirstSurfaceValidity,
-			  slot.CameraMotionVectors,
-			  slot.SecondSurfaceZ,
-			  slot.SecondSurfaceDepth,
-			  slot.SecondSurfaceValidity,
-			  slot.Occlusion,
-			  slot.HalfOcclusion,
-			  slot.Lit,
-			  slot.SkyLit,
 			  slot.RefractionGuard,
-			  slot.RefractionGuardDepth}) {
-			if (texture != nullptr) {
-				gpu::ReleaseTexture(Device, texture);
-			}
-		}
+			  slot.RefractionGuardDepth})
+			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		// A resized or released target must not lend its old producer frame to
@@ -563,7 +544,7 @@ namespace engine::render {
 
 	bool Renderer::Impl::EnsurePbr(size_t index, const PbrDimensions &dimensions) {
 		PbrSlot &slot = PbrAt(index);
-		if (slot.Albedo != nullptr && slot.Dimensions == dimensions) {
+		if (slot.Albedo.IsValid() && slot.Dimensions == dimensions) {
 			return true;
 		}
 		if (dimensions.TargetWidth == 0 || dimensions.TargetHeight == 0 || dimensions.ViewWidth == 0 ||
@@ -575,96 +556,65 @@ namespace engine::render {
 
 		PbrSlot made;
 		made.Dimensions = dimensions;
-		const auto texture = [&](SDL_GPUTextureFormat format, uint32_t textureWidth, uint32_t textureHeight) {
+		bool complete = true;
+		const auto make = [&](NamedTexture &image,
+							  SDL_GPUTextureFormat format,
+							  uint32_t width,
+							  uint32_t height,
+							  SDL_GPUTextureUsageFlags usage =
+								  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER) {
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
 			info.format = format;
-			info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-			info.width = textureWidth;
-			info.height = textureHeight;
+			info.usage = usage;
+			info.width = width;
+			info.height = height;
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			return gpu::CreateTexture(Device, &info);
-		};
-		const auto depth = [&] {
-			SDL_GPUTextureCreateInfo info{};
-			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = DepthFormat;
-			info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-			info.width = dimensions.ViewWidth;
-			info.height = dimensions.ViewHeight;
-			info.layer_count_or_depth = 1;
-			info.num_levels = 1;
-			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			return gpu::CreateTexture(Device, &info);
+			image = {gpu::CreateTexture(Device, &info), width, height, format};
+			complete = complete && image.Texture != nullptr;
 		};
 
-		made.Albedo = texture(
-			SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, dimensions.TargetWidth, dimensions.TargetHeight
-		);
-		made.Normal =
-			texture(SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.Material =
-			texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.Emissive = texture(
-			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.TargetWidth, dimensions.TargetHeight
-		);
-		made.MeshUv =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.ObjectIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.SemanticIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.PartIds =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, dimensions.TargetWidth, dimensions.TargetHeight);
-		made.LinearDepth =
-			texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dimensions.LinearWidth, dimensions.LinearHeight);
-		if (dimensions.FirstSurfaceValidity) {
-			made.FirstSurfaceValidity =
-				texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.ViewWidth, dimensions.ViewHeight);
-		}
+		const PbrFormats &formats = dimensions.Formats;
+		const uint32_t targetWidth = dimensions.TargetWidth, targetHeight = dimensions.TargetHeight;
+		const uint32_t viewWidth = dimensions.ViewWidth, viewHeight = dimensions.ViewHeight;
+		const uint32_t occlusionWidth = dimensions.OcclusionWidth;
+		const uint32_t occlusionHeight = dimensions.OcclusionHeight;
+		make(made.Albedo, formats.Albedo, targetWidth, targetHeight);
+		make(made.Normal, formats.Normal, targetWidth, targetHeight);
+		make(made.Material, formats.Material, targetWidth, targetHeight);
+		make(made.Emissive, formats.Emissive, targetWidth, targetHeight);
+		make(made.MeshUv, formats.MeshUv, targetWidth, targetHeight);
+		make(made.ObjectIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
+		make(made.SemanticIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
+		make(made.PartIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
+		make(made.LinearDepth, formats.LinearDepth, dimensions.LinearWidth, dimensions.LinearHeight);
+		if (dimensions.FirstSurfaceValidity)
+			make(made.FirstSurfaceValidity, formats.FirstSurfaceValidity, viewWidth, viewHeight);
 		if (dimensions.CameraMotion)
-			made.CameraMotionVectors =
-				texture(SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT, dimensions.ViewWidth, dimensions.ViewHeight);
+			make(made.CameraMotionVectors, formats.CameraMotion, viewWidth, viewHeight);
 		if (dimensions.SecondSurface) {
-			made.SecondSurfaceZ = depth();
-			made.SecondSurfaceDepth =
-				texture(SDL_GPU_TEXTUREFORMAT_R32_FLOAT, dimensions.ViewWidth, dimensions.ViewHeight);
-			made.SecondSurfaceValidity =
-				texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.ViewWidth, dimensions.ViewHeight);
+			make(
+				made.SecondSurfaceZ,
+				DepthFormat,
+				viewWidth,
+				viewHeight,
+				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
+			);
+			make(made.SecondSurfaceDepth, formats.SecondSurfaceDepth, viewWidth, viewHeight);
+			make(made.SecondSurfaceValidity, formats.SecondSurfaceValidity, viewWidth, viewHeight);
 		}
-		made.Occlusion =
-			texture(SDL_GPU_TEXTUREFORMAT_R8_UNORM, dimensions.OcclusionWidth, dimensions.OcclusionHeight);
+		make(made.Occlusion, formats.Occlusion, occlusionWidth, occlusionHeight);
 		if (dimensions.HalfOcclusion)
-			made.HalfOcclusion = texture(
-				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-				(dimensions.OcclusionWidth + 1) / 2,
-				(dimensions.OcclusionHeight + 1) / 2
-			);
-		made.Lit =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.LitWidth, dimensions.LitHeight);
-		made.SkyLit =
-			texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, dimensions.LitWidth, dimensions.LitHeight);
+			make(made.HalfOcclusion, formats.Occlusion, (occlusionWidth + 1) / 2, (occlusionHeight + 1) / 2);
+		make(made.Lit, formats.Lit, dimensions.LitWidth, dimensions.LitHeight);
+		make(made.SkyLit, formats.SkyLit, dimensions.LitWidth, dimensions.LitHeight);
 
-		if (made.Albedo == nullptr || made.Normal == nullptr || made.Material == nullptr ||
-			made.Emissive == nullptr || made.MeshUv == nullptr || made.ObjectIds == nullptr ||
-			made.SemanticIds == nullptr || made.PartIds == nullptr || made.LinearDepth == nullptr ||
-			(dimensions.FirstSurfaceValidity && made.FirstSurfaceValidity == nullptr) ||
-			(dimensions.CameraMotion && made.CameraMotionVectors == nullptr) ||
-			(dimensions.SecondSurface &&
-			 (made.SecondSurfaceZ == nullptr || made.SecondSurfaceDepth == nullptr ||
-			  made.SecondSurfaceValidity == nullptr)) ||
-			made.Occlusion == nullptr || (dimensions.HalfOcclusion && made.HalfOcclusion == nullptr) ||
-			made.Lit == nullptr || made.SkyLit == nullptr) {
-			ENGINE_ERROR(
-				"render graph targets for {}x{} view: {}",
-				dimensions.ViewWidth,
-				dimensions.ViewHeight,
-				SDL_GetError()
-			);
+		if (!complete) {
+			ENGINE_ERROR("render graph targets for {}x{} view: {}", viewWidth, viewHeight, SDL_GetError());
 			ReleasePbr(made);
-			return slot.Albedo != nullptr;
+			return slot.Albedo.IsValid();
 		}
 
 		ReleasePbr(slot);
@@ -1478,17 +1428,13 @@ namespace engine::render {
 			info.target_info.num_color_targets = 1;
 			info.target_info.depth_stencil_format = DepthFormat;
 			info.target_info.has_depth_stencil_target = true;
-			CaptureClearPipeline = SDL_CreateGPUGraphicsPipeline(Device, &info);
+			CaptureClearPipeline = Graphics.Create(info);
 			if (CaptureClearPipeline == nullptr) {
 				ENGINE_ERROR("capture clear pipeline: {}", SDL_GetError());
 			}
 		}
-		if (vertex != nullptr) {
-			SDL_ReleaseGPUShader(Device, vertex);
-		}
-		if (fragment != nullptr) {
-			SDL_ReleaseGPUShader(Device, fragment);
-		}
+		Graphics.ReleaseShader(vertex);
+		Graphics.ReleaseShader(fragment);
 		return CaptureClearPipeline != nullptr;
 	}
 

@@ -16,6 +16,7 @@ namespace engine::render {
 		constexpr std::array<CounterRow, RENDER_COUNTER_COUNT> COUNTERS{{
 			{RenderBoundary::Frame, "render.pipeline.deferred.creates"},
 			{RenderBoundary::Frame, "render.pipeline.deferred.failures"},
+			{RenderBoundary::Frame, "render.pipeline.target.creates"},
 			{RenderBoundary::Frame, "render.scene_frame.retention_skipped"},
 			{RenderBoundary::Frame, "render.authored_passes"},
 			{RenderBoundary::Frame, "render.instances.full_upload_bytes"},

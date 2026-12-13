@@ -730,10 +730,14 @@ namespace engine::render {
 		// there are none, because a stale block from a previous frame would
 		// shadow through a hole that is no longer there.
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
+		// Captures are drawn in the formats their pipelines were built for.
+		const bool hdr = target == WorldColourTarget::Hdr;
+		const TargetPipeline &pipeline = hdr ? State->HdrOpaquePipeline : State->OpaquePipeline;
 		State->BindPipeline(
 			pass,
-			target == WorldColourTarget::Hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
-			target == WorldColourTarget::Hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque
+			pipeline,
+			hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque,
+			pipeline.Formats
 		);
 
 		State->BindInstanceBuffers(pass);
@@ -753,7 +757,7 @@ namespace engine::render {
 		// Normalized attachments clamp source colour and blend factors before
 		// blending. Keep their hardware path for authored values outside 0..1.
 		if (target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) return false;
-		auto *pipeline = State->HdrGridCompositePipeline;
+		const TargetPipeline &pipeline = State->HdrGridCompositePipeline;
 		if (pipeline == nullptr || !State->EnsureSurfaceSampler()) return false;
 		const auto &grid = Input.Source->Grid;
 		if (!grid.Enabled || grid.Strength == 0.0f) return false;
@@ -778,7 +782,7 @@ namespace engine::render {
 		attachment.cycle = true;
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
-		SDL_BindGPUGraphicsPipeline(pass, pipeline);
+		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		const SDL_GPUViewport viewport{
@@ -790,7 +794,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		State->ActivePipeline = nullptr;
+		State->ActivePipeline = {};
 		Count(RenderCounter::GridCompositeCommands, 1);
 		Count(RenderCounter::TransparentRasterPasses, 1);
 		Count(RenderCounter::GridCompositePixels, uint64_t(target.Width) * target.Height);
@@ -806,11 +810,13 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
 		const core::CFrame &cameraFrame,
-		WorldColourTarget target
+		WorldColourTarget target,
+		TargetFormats formats
 	) {
 		const auto &grid = Input.Source->Grid;
 		if (!grid.Enabled || grid.Strength == 0.0f) return;
-		auto *pipeline = target == WorldColourTarget::Hdr ? State->HdrGridPipeline : State->GridPipeline;
+		const TargetPipeline &pipeline =
+			target == WorldColourTarget::Hdr ? State->HdrGridPipeline : State->GridPipeline;
 		if (pipeline == nullptr) return;
 		ENGINE_PROFILE_CAT("ground grid", core::ProfileCategory::Render);
 		GridUniforms uniforms;
@@ -822,12 +828,12 @@ namespace engine::render {
 		uniforms.Colour = {grid.Colour.R, grid.Colour.G, grid.Colour.B, grid.Alpha};
 		uniforms.AxisX = {grid.AxisX.R, grid.AxisX.G, grid.AxisX.B, grid.AxisAlpha};
 		uniforms.AxisZ = {grid.AxisZ.R, grid.AxisZ.G, grid.AxisZ.B, grid.AxisAlpha};
-		SDL_BindGPUGraphicsPipeline(pass, pipeline);
+		State->Graphics.Bind(pass, pipeline, formats);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		++Result.DrawCalls;
 		// Fullscreen state must not become the pipeline DrawSlots restores after a material variant.
-		State->ActivePipeline = nullptr;
+		State->ActivePipeline = {};
 	}
 
 	void ViewRecording::DrawWorldInto(
@@ -858,10 +864,8 @@ namespace engine::render {
 
 	void ViewRecording::Fullscreen(
 		core::Name name,
-		SDL_GPUGraphicsPipeline *pipeline,
-		SDL_GPUTexture *target,
-		uint32_t passWidth,
-		uint32_t passHeight,
+		const TargetPipeline &pipeline,
+		const Impl::NamedTexture &target,
 		std::span<const SDL_GPUTextureSamplerBinding> bindings,
 		const PbrUniforms *passUniforms,
 		const LightUniforms *passLights,
@@ -875,13 +879,13 @@ namespace engine::render {
 
 		EnterNamedPass(name);
 		SDL_GPUColorTargetInfo colour{};
-		colour.texture = target;
+		colour.texture = target.Texture;
 		colour.clear_color = clear;
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
 		colour.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
-		SDL_BindGPUGraphicsPipeline(pass, pipeline);
+		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
 		if (fragmentStorage != nullptr) SDL_BindGPUFragmentStorageBuffers(pass, 0, &fragmentStorage, 1);
 		if (!bindings.empty()) {
 			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
@@ -903,9 +907,9 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, weatherShadows, sizeof(*weatherShadows));
 		}
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(passWidth), static_cast<float>(passHeight), 0.0f, 1.0f
+			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), 0.0f, 1.0f
 		};
-		const SDL_Rect scissor{0, 0, static_cast<int>(passWidth), static_cast<int>(passHeight)};
+		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -962,7 +966,7 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Depth) {
 			if (slot == Input.TargetSlot) {
 				return Impl::NamedTexture{
-					Live.DepthTarget.texture, Prepared.SceneWidth, Prepared.SceneHeight, State->DepthFormat
+					Live.DepthTarget.texture, Prepared.SceneWidth, Prepared.SceneHeight, Live.DepthFormat
 				};
 			}
 			if (slot < State->SceneSlots.size()) {
@@ -994,150 +998,7 @@ namespace engine::render {
 			return texture;
 		}
 		const Impl::PbrSlot &slotPbr = State->PbrSlots[slot];
-		if (role == Impl::ResourceRole::Albedo) {
-			return Impl::NamedTexture{
-				slotPbr.Albedo,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
-			};
-		}
-		if (role == Impl::ResourceRole::Normal) {
-			return Impl::NamedTexture{
-				slotPbr.Normal,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM,
-			};
-		}
-		if (role == Impl::ResourceRole::Material) {
-			return Impl::NamedTexture{
-				slotPbr.Material,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-			};
-		}
-		if (role == Impl::ResourceRole::Emissive) {
-			return Impl::NamedTexture{
-				slotPbr.Emissive,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::MeshUv) {
-			return Impl::NamedTexture{
-				slotPbr.MeshUv,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::ObjectIds) {
-			return Impl::NamedTexture{
-				slotPbr.ObjectIds,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R32_UINT,
-			};
-		}
-		if (role == Impl::ResourceRole::SemanticIds) {
-			return Impl::NamedTexture{
-				slotPbr.SemanticIds,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R32_UINT,
-			};
-		}
-		if (role == Impl::ResourceRole::PartIds) {
-			return Impl::NamedTexture{
-				slotPbr.PartIds,
-				slotPbr.Dimensions.TargetWidth,
-				slotPbr.Dimensions.TargetHeight,
-				SDL_GPU_TEXTUREFORMAT_R32_UINT,
-			};
-		}
-		if (role == Impl::ResourceRole::LinearDepth) {
-			return Impl::NamedTexture{
-				slotPbr.LinearDepth,
-				slotPbr.Dimensions.LinearWidth,
-				slotPbr.Dimensions.LinearHeight,
-				SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::FirstSurfaceValidity) {
-			return Impl::NamedTexture{
-				slotPbr.FirstSurfaceValidity,
-				slotPbr.Dimensions.ViewWidth,
-				slotPbr.Dimensions.ViewHeight,
-				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-			};
-		}
-		if (role == Impl::ResourceRole::CameraMotionVectors) {
-			return Impl::NamedTexture{
-				slotPbr.CameraMotionVectors,
-				slotPbr.Dimensions.ViewWidth,
-				slotPbr.Dimensions.ViewHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceZ) {
-			return Impl::NamedTexture{
-				slotPbr.SecondSurfaceZ,
-				slotPbr.Dimensions.ViewWidth,
-				slotPbr.Dimensions.ViewHeight,
-				State->DepthFormat,
-			};
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceDepth) {
-			return Impl::NamedTexture{
-				slotPbr.SecondSurfaceDepth,
-				slotPbr.Dimensions.ViewWidth,
-				slotPbr.Dimensions.ViewHeight,
-				SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceValidity) {
-			return Impl::NamedTexture{
-				slotPbr.SecondSurfaceValidity,
-				slotPbr.Dimensions.ViewWidth,
-				slotPbr.Dimensions.ViewHeight,
-				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-			};
-		}
-		if (role == Impl::ResourceRole::Occlusion) {
-			return Impl::NamedTexture{
-				slotPbr.Occlusion,
-				slotPbr.Dimensions.OcclusionWidth,
-				slotPbr.Dimensions.OcclusionHeight,
-				SDL_GPU_TEXTUREFORMAT_R8_UNORM,
-			};
-		}
-		if (role == Impl::ResourceRole::Lit) {
-			return Impl::NamedTexture{
-				slotPbr.Lit,
-				slotPbr.Dimensions.LitWidth,
-				slotPbr.Dimensions.LitHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::SkyLit) {
-			return Impl::NamedTexture{
-				slotPbr.SkyLit,
-				slotPbr.Dimensions.LitWidth,
-				slotPbr.Dimensions.LitHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-			};
-		}
-		if (role == Impl::ResourceRole::VolumeLit) {
-			return Impl::NamedTexture{
-				slotPbr.Lit,
-				slotPbr.Dimensions.LitWidth,
-				slotPbr.Dimensions.LitHeight,
-				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-			};
-		}
+		if (const Impl::NamedTexture *image = slotPbr.Image(role)) return *image;
 		return texture;
 	}
 
@@ -1242,7 +1103,8 @@ namespace engine::render {
 
 	void ViewRecording::InvalidateBackgroundTexture(SDL_GPUTexture *texture, core::Name writerKind) {
 		if (texture == nullptr) return;
-		if (Prepared.Pbr != nullptr && texture == Prepared.Pbr->Normal) Live.EmptyGBufferNormals = false;
+		if (Prepared.Pbr != nullptr && texture == Prepared.Pbr->Normal.Texture)
+			Live.EmptyGBufferNormals = false;
 		if (texture == Live.EmptyHardwareDepth) Live.EmptyHardwareDepth = nullptr;
 		if (texture == Live.FarLinearDepth) Live.FarLinearDepth = nullptr;
 		if (texture == Live.OpaqueSkyTexture) Live.OpaqueSkyTexture = nullptr;
@@ -1586,7 +1448,9 @@ namespace engine::render {
 		colour.cycle = load == SDL_GPU_LOADOP_CLEAR;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
-		State->BindPipeline(pass, State->ImagePipeline, Impl::PipelineFamily::Other);
+		State->BindPipeline(
+			pass, State->ImagePipeline, Impl::PipelineFamily::Other, PackTargetFormats(target.Format)
+		);
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source.Texture, State->SurfaceSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
@@ -1610,7 +1474,9 @@ namespace engine::render {
 		colour.load_op = load;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
-		State->BindPipeline(pass, State->OverlayPipeline, Impl::PipelineFamily::Other);
+		State->BindPipeline(
+			pass, State->OverlayPipeline, Impl::PipelineFamily::Other, PackTargetFormats(target.Format)
+		);
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source, State->OverlaySampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
@@ -1624,7 +1490,7 @@ namespace engine::render {
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 
 		SDL_GPUColorTargetInfo clearAo{};
-		clearAo.texture = pbr.Occlusion;
+		clearAo.texture = pbr.Occlusion.Texture;
 		clearAo.clear_color = SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f};
 		clearAo.load_op = SDL_GPU_LOADOP_CLEAR;
 		clearAo.store_op = SDL_GPU_STOREOP_STORE;

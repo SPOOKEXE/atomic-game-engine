@@ -23,10 +23,10 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/gui/Video.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/gui/Video.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/BakeShader.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -196,7 +196,7 @@ namespace engine::render {
 				continue;
 			}
 			if (!shaders) (void)WaitForFrame();
-			SDL_ReleaseGPUGraphicsPipeline(State->Device, entry->second.Pipeline);
+			State->Graphics.Release(entry->second.Pipeline);
 			entry = State->LensPipelines.erase(entry);
 			shaders = true;
 		}
@@ -213,7 +213,7 @@ namespace engine::render {
 		if (const auto found = State->PostProcessPipelines.find(owner.Id());
 			found != State->PostProcessPipelines.end()) {
 			if (!shaders) (void)WaitForFrame();
-			SDL_ReleaseGPUGraphicsPipeline(State->Device, found->second.Pipeline);
+			State->Graphics.Release(found->second.Pipeline);
 			State->PostProcessPipelines.erase(found);
 			shaders = true;
 		}
@@ -829,8 +829,8 @@ namespace engine::render {
 				});
 			binding.Pipeline = State->CreateLensPipeline(binding.Shader, program->SpirV);
 			if (!binding.Pipeline) {
-				for (const auto &installed : bindings)
-					if (installed.Pipeline) SDL_ReleaseGPUGraphicsPipeline(State->Device, installed.Pipeline);
+				for (auto &installed : bindings)
+					State->Graphics.Release(installed.Pipeline);
 				return 0;
 			}
 		}
@@ -847,16 +847,15 @@ namespace engine::render {
 			if (group.Token != token) continue;
 			if (--group.References != 0) return;
 			(void)renderer.WaitForFrame();
-			for (const auto &binding : group.Bindings)
-				SDL_ReleaseGPUGraphicsPipeline(State->Device, binding.Pipeline);
+			for (auto &binding : group.Bindings)
+				State->Graphics.Release(binding.Pipeline);
 			group = {};
 			++State->ResourceEpoch;
 			return;
 		}
 	}
 
-	SDL_GPUGraphicsPipeline *
-	Renderer::Impl::CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv) {
+	TargetPipeline Renderer::Impl::CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv) {
 		ENGINE_PROFILE_CAT("lens pipeline create", core::ProfileCategory::Render);
 		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;
@@ -864,7 +863,7 @@ namespace engine::render {
 			msl::Translation result = msl::Translate(spirv);
 			if (result.Failed) {
 				ENGINE_ERROR("lens shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error);
-				return nullptr;
+				return {};
 			}
 			translated = std::move(result.Source);
 		}
@@ -882,12 +881,12 @@ namespace engine::render {
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(Device, &fragmentInfo);
 		if (fragment == nullptr) {
 			ENGINE_ERROR("lens shader '{}': {}", name.Text(), SDL_GetError());
-			return nullptr;
+			return {};
 		}
 		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		if (vertex == nullptr) {
-			SDL_ReleaseGPUShader(Device, fragment);
-			return nullptr;
+			Graphics.ReleaseShader(fragment);
+			return {};
 		}
 
 		SDL_GPUColorTargetDescription target{};
@@ -900,14 +899,12 @@ namespace engine::render {
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
-		SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(Device, &info);
-		SDL_ReleaseGPUShader(Device, vertex);
-		SDL_ReleaseGPUShader(Device, fragment);
+		const TargetPipeline pipeline = Graphics.Create(info);
+		Graphics.ReleaseShader(vertex);
+		Graphics.ReleaseShader(fragment);
 		if (pipeline == nullptr) {
 			ENGINE_ERROR("lens shader '{}' pipeline: {}", name.Text(), SDL_GetError());
-			return nullptr;
 		}
-
 		return pipeline;
 	}
 
@@ -920,13 +917,13 @@ namespace engine::render {
 		const auto held = State->LensPipelines.find(Impl::ShaderVariantKey(name, owner));
 		if (held != State->LensPipelines.end() && held->second.CodeHash == hash) return true;
 
-		SDL_GPUGraphicsPipeline *pipeline = State->CreateLensPipeline(name, spirv);
+		const TargetPipeline pipeline = State->CreateLensPipeline(name, spirv);
 		if (!pipeline) return false;
 
 		const auto previous = State->LensPipelines.find(Impl::ShaderVariantKey(name, owner));
 		if (previous != State->LensPipelines.end()) {
 			(void)WaitForFrame();
-			SDL_ReleaseGPUGraphicsPipeline(State->Device, previous->second.Pipeline);
+			State->Graphics.Release(previous->second.Pipeline);
 			previous->second = {hash, pipeline};
 		} else {
 			State->LensPipelines.emplace(
@@ -1014,16 +1011,15 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleaseContentVariant(ContentVariant &variant) {
-		for (auto *pipeline : variant.Particle)
-			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-		for (auto *pipeline : variant.Field)
-			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
+		for (auto &pipeline : variant.Particle)
+			Graphics.Release(pipeline);
+		for (auto &pipeline : variant.Field)
+			Graphics.Release(pipeline);
+		for (auto &pipeline : variant.Layer)
+			Graphics.Release(pipeline);
+		Graphics.Release(variant.WeatherFallback);
 		if (variant.Clouds != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Clouds);
 		if (variant.WeatherClouds != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.WeatherClouds);
-		for (auto *pipeline : variant.Layer)
-			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-		if (variant.WeatherFallback != nullptr)
-			SDL_ReleaseGPUGraphicsPipeline(Device, variant.WeatherFallback);
 		variant = {};
 	}
 
@@ -1045,7 +1041,7 @@ namespace engine::render {
 			SDL_GPUShader *fragment = ContentFragment(Device, Binary, shader, variant.LayerSpirV, 4, 4);
 			if (fragment != nullptr) {
 				variant.Layer = ParticleLayerPipelines(ParticleVertexShader, fragment);
-				SDL_ReleaseGPUShader(Device, fragment);
+				Graphics.ReleaseShader(fragment);
 			}
 			// Tried once: a failed build keeps drawing the engine's program.
 			variant.LayerSpirV.clear();
@@ -1082,7 +1078,7 @@ namespace engine::render {
 				info.vertex_shader = State->ParticleVertexShader;
 				info.fragment_shader = particle;
 				info.target_info.color_target_descriptions = &target;
-				variant.Particle[index] = SDL_CreateGPUGraphicsPipeline(State->Device, &info);
+				variant.Particle[index] = State->Graphics.Create(info);
 			}
 			for (size_t index = 0; index < variant.Field.size(); ++index) {
 				SDL_GPUColorTargetDescription target = State->ContentFieldTarget;
@@ -1091,11 +1087,11 @@ namespace engine::render {
 				info.vertex_shader = State->FieldVertexShader;
 				info.fragment_shader = field;
 				info.target_info.color_target_descriptions = &target;
-				variant.Field[index] = SDL_CreateGPUGraphicsPipeline(State->Device, &info);
+				variant.Field[index] = State->Graphics.Create(info);
 			}
 		}
-		if (particle != nullptr) SDL_ReleaseGPUShader(State->Device, particle);
-		if (field != nullptr) SDL_ReleaseGPUShader(State->Device, field);
+		State->Graphics.ReleaseShader(particle);
+		State->Graphics.ReleaseShader(field);
 		// The same binding shapes `environment-clouds.comp` and
 		// `weather-reconstruct.comp` are loaded with.
 		variant.Clouds = ContentCompute(State->Device, State->Binary, name, spirv[2], 1);
@@ -1114,13 +1110,13 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
-				variant.WeatherFallback = SDL_CreateGPUGraphicsPipeline(State->Device, &info);
-				SDL_ReleaseGPUShader(State->Device, vertex);
+				variant.WeatherFallback = State->Graphics.Create(info);
+				State->Graphics.ReleaseShader(vertex);
 			}
-			SDL_ReleaseGPUShader(State->Device, fallback);
+			State->Graphics.ReleaseShader(fallback);
 		}
-		const bool built = std::ranges::all_of(variant.Particle, [](auto *pipeline) { return pipeline; }) &&
-						   std::ranges::all_of(variant.Field, [](auto *pipeline) { return pipeline; });
+		const bool built = std::ranges::all_of(variant.Particle, &TargetPipeline::Handle) &&
+						   std::ranges::all_of(variant.Field, &TargetPipeline::Handle);
 		if (!built) {
 			ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
 			State->ReleaseContentVariant(variant);
@@ -1162,7 +1158,7 @@ namespace engine::render {
 			return false;
 		}
 		(void)WaitForFrame();
-		SDL_ReleaseGPUGraphicsPipeline(State->Device, found->second.Pipeline);
+		State->Graphics.Release(found->second.Pipeline);
 		State->LensPipelines.erase(found);
 		++State->ResourceEpoch;
 		return true;
@@ -1305,8 +1301,8 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleasePass(PassVariant &variant) {
-		if (variant.Scratch != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, variant.Scratch);
-		if (variant.Composite != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, variant.Composite);
+		Graphics.Release(variant.Scratch);
+		Graphics.Release(variant.Composite);
 		if (variant.Compute != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Compute);
 		variant = {};
 	}
@@ -1393,7 +1389,7 @@ namespace engine::render {
 			pipeline.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			pipeline.target_info.color_target_descriptions = &target;
 			pipeline.target_info.num_color_targets = 1;
-			variant.Scratch = SDL_CreateGPUGraphicsPipeline(State->Device, &pipeline);
+			variant.Scratch = State->Graphics.Create(pipeline);
 			// Over lit by the returned alpha, leaving lit's own alpha.
 			target.blend_state.enable_blend = true;
 			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -1402,10 +1398,10 @@ namespace engine::render {
 			target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
 			target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
 			target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			variant.Composite = SDL_CreateGPUGraphicsPipeline(State->Device, &pipeline);
+			variant.Composite = State->Graphics.Create(pipeline);
 		}
-		if (fragment != nullptr) SDL_ReleaseGPUShader(State->Device, fragment);
-		if (vertex != nullptr) SDL_ReleaseGPUShader(State->Device, vertex);
+		State->Graphics.ReleaseShader(fragment);
+		State->Graphics.ReleaseShader(vertex);
 		if (variant.Scratch == nullptr || variant.Composite == nullptr) {
 			ENGINE_ERROR("pass '{}': {}", name.Text(), SDL_GetError());
 			State->ReleasePass(variant);
@@ -1472,7 +1468,7 @@ namespace engine::render {
 		// AddShaderVariant`'s own reason.
 		SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		if (vertex == nullptr) {
-			SDL_ReleaseGPUShader(State->Device, fragment);
+			State->Graphics.ReleaseShader(fragment);
 			return false;
 		}
 
@@ -1488,10 +1484,10 @@ namespace engine::render {
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
 
-		SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(State->Device, &info);
+		const TargetPipeline pipeline = State->Graphics.Create(info);
 
-		SDL_ReleaseGPUShader(State->Device, vertex);
-		SDL_ReleaseGPUShader(State->Device, fragment);
+		State->Graphics.ReleaseShader(vertex);
+		State->Graphics.ReleaseShader(fragment);
 
 		if (pipeline == nullptr) {
 			ENGINE_ERROR("postprocess shader '{}' pipeline: {}", name.Text(), SDL_GetError());
@@ -1504,7 +1500,7 @@ namespace engine::render {
 		const auto previous = State->PostProcessPipelines.find(owner.Id());
 		if (previous != State->PostProcessPipelines.end()) {
 			(void)WaitForFrame();
-			SDL_ReleaseGPUGraphicsPipeline(State->Device, previous->second.Pipeline);
+			State->Graphics.Release(previous->second.Pipeline);
 			previous->second = {name, hash, pipeline};
 		} else {
 			State->PostProcessPipelines.emplace(owner.Id(), Impl::PostProcessVariant{name, hash, pipeline});
@@ -1519,7 +1515,7 @@ namespace engine::render {
 		if (found == State->PostProcessPipelines.end()) return;
 		if (State->Device != nullptr) {
 			(void)WaitForFrame();
-			SDL_ReleaseGPUGraphicsPipeline(State->Device, found->second.Pipeline);
+			State->Graphics.Release(found->second.Pipeline);
 		}
 		State->PostProcessPipelines.erase(found);
 		++State->ResourceEpoch;

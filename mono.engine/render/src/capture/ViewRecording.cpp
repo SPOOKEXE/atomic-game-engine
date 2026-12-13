@@ -1320,6 +1320,7 @@ namespace engine::render {
 		// swapchain. See `SceneSlot::Depth`.
 		Live.DepthTarget.texture =
 			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->DepthTexture;
+		Live.DepthFormat = State->DepthFormat;
 		Live.DepthTarget.clear_depth = 1.0f;
 		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.
@@ -1490,8 +1491,7 @@ namespace engine::render {
 				x.Z,
 				volume.Shape == scene::VolumeShape::Ellipsoid ? 1.0f : 0.0f,
 			};
-			out.AxisY =
-				glm::vec4{y.X, y.Y, y.Z, !volume.Vortex ? 0.0f : volume.VortexDebris ? 2.0f : 1.0f};
+			out.AxisY = glm::vec4{y.X, y.Y, y.Z, !volume.Vortex ? 0.0f : volume.VortexDebris ? 2.0f : 1.0f};
 			if (volume.Vortex) Prepared.VolumeVortices[index] = VortexUniformOf(*volume.Vortex);
 			out.AxisZ = glm::vec4{z.X, z.Y, z.Z, volume.HalfExtent.Z};
 			out.ColourDensity = glm::vec4{volume.Colour.R, volume.Colour.G, volume.Colour.B, volume.Density};
@@ -1571,12 +1571,12 @@ namespace engine::render {
 
 		const Impl::PbrSlot &pbr = *Prepared.Pbr;
 		Prepared.LightingBindings = {
-			SDL_GPUTextureSamplerBinding{pbr.Albedo, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Normal, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Material, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Emissive, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{pbr.LinearDepth, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{pbr.Occlusion, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Albedo.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Normal.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Material.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Emissive.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.LinearDepth.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{pbr.Occlusion.Texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{
 				State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture,
 				State->ShadowSampler != nullptr ? State->ShadowSampler : Live.Sampler,

@@ -696,6 +696,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		State->Graphics.Open(State->Device);
 		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 
 		if (window != nullptr && !SDL_ClaimWindowForGPUDevice(State->Device, window)) {
@@ -955,127 +956,16 @@ namespace engine::render {
 		State->ReleaseParticlePool();
 		State->ReleaseEnvironments();
 
-		if (State->OpaquePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->OpaquePipeline);
-		}
-		for (const auto &pending : State->DeferredPipelines)
-			if (pending.TwoSided && pending.Pipeline)
-				SDL_ReleaseGPUGraphicsPipeline(device, pending.Pipeline);
-		State->DeferredPipelines.clear();
-		if (State->ForwardPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ForwardPipeline);
-		}
-		if (State->WireframeOpaquePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeOpaquePipeline);
-		}
-		if (State->WireframeTransparentPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeTransparentPipeline);
-		}
-		if (State->WireframeGBufferPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->WireframeGBufferPipeline);
-		}
-		for (SDL_GPUGraphicsPipeline *pipeline :
-			 {State->PackedOpaquePipeline,
-			  State->PackedForwardPipeline,
-			  State->PackedTransparentPipeline,
-			  State->PackedWireframeOpaquePipeline,
-			  State->PackedWireframeTransparentPipeline,
-			  State->PackedHdrOpaquePipeline,
-			  State->PackedHdrTransparentPipeline,
-			  State->PackedHdrWireframeOpaquePipeline,
-			  State->PackedHdrWireframeTransparentPipeline,
-			  State->PackedGBufferPipeline,
-			  State->PackedGBufferTransparentPipeline,
-			  State->PackedWireframeGBufferPipeline,
-			  State->PackedDepthPeelPipeline,
-			  State->PackedMeshShadowPipeline,
-			  State->PackedTransparentLayerPipeline,
-			  State->PackedTransparentLayerColourPipeline,
-			  State->ParticleLayerPipeline,
-			  State->ParticleLayerColourPipeline,
-			  State->AdditiveParticleLayerColourPipeline,
-			  State->RibbonLayerPipeline,
-			  State->RibbonLayerColourPipeline,
-			  State->AdditiveRibbonLayerColourPipeline,
-			  State->ParticlePipeline,
-			  State->AdditiveParticlePipeline,
-			  State->RibbonPipeline,
-			  State->AdditiveRibbonPipeline,
-			  State->HdrParticlePipeline,
-			  State->HdrAdditiveParticlePipeline,
-			  State->HdrRibbonPipeline,
-			  State->HdrAdditiveRibbonPipeline,
-			  State->HdrOpaquePipeline,
-			  State->HdrTransparentPipeline,
-			  State->GridPipeline,
-			  State->HdrGridPipeline,
-			  State->HdrGridCompositePipeline,
-			  State->HdrWireframeOpaquePipeline,
-			  State->HdrWireframeTransparentPipeline,
-			  State->GBufferPipeline,
-			  State->GBufferTransparentPipeline,
-			  State->DepthPeelPipeline,
-			  State->DepthLinearPipeline,
-			  State->DepthValidityPipeline,
-			  State->CameraMotionPipeline,
-			  State->DepthComposePipeline,
-			  State->ColourComposePipeline,
-			  State->AmbientResponsePipeline,
-			  State->DeferredLightingBaselinePipeline,
-			  State->DeferredLightingDirectionalPipeline,
-			  State->DeferredLocalLightAccumulationPipeline,
-			  State->AmbientMergePipeline,
-			  State->AmbientCorrectPipeline,
-			  State->DirectionalCorrectPipeline,
-			  State->TransparentLayerPipeline,
-			  State->TransparentLayerColourPipeline,
-			  State->InterfaceLayerPipeline,
-			  State->InterfaceLayerColourPipeline,
-			  State->SsaoPipeline,
-			  State->SsaoUpsamplePipeline,
-			  State->PackChannelsPipeline,
-			  State->DeferredLightingPipeline,
-			  State->SkyPipeline,
-			  State->WeatherFallbackPipeline,
-			  State->VolumePipeline,
-			  State->WormholePipeline,
-			  State->WormholeAmbientPipeline,
-			  State->BloomPipeline,
-			  State->DepthOfFieldPipeline,
-			  State->GodRaysPipeline,
-			  State->TonemapPipeline}) {
-			if (pipeline != nullptr) {
-				SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
-			}
-		}
-		State->ParticlePipeline = nullptr;
-		State->AdditiveParticlePipeline = nullptr;
-		State->RibbonPipeline = nullptr;
-		State->AdditiveRibbonPipeline = nullptr;
-		for (const auto &[owner, variant] : State->PostProcessPipelines) {
-			(void)owner;
-			SDL_ReleaseGPUGraphicsPipeline(device, variant.Pipeline);
-		}
-		State->PostProcessPipelines.clear();
 		for (auto &[key, variant] : State->PassPipelines)
 			State->ReleasePass(variant);
 		State->PassPipelines.clear();
-		for (const auto &[name, variant] : State->LensPipelines) {
-			(void)name;
-			if (variant.Pipeline != nullptr) {
-				SDL_ReleaseGPUGraphicsPipeline(device, variant.Pipeline);
-			}
-		}
+		State->DeferredPipelines.clear();
+		State->PostProcessPipelines.clear();
 		State->LensPipelines.clear();
-		for (const auto &group : State->PortalLensPrograms)
-			for (const auto &binding : group.Bindings)
-				SDL_ReleaseGPUGraphicsPipeline(State->Device, binding.Pipeline);
 		State->PortalLensPrograms = {};
+		State->Graphics.Close();
 		for (auto &refusals : State->ShaderRefusals)
 			refusals.clear();
-		if (State->TransparentPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->TransparentPipeline);
-		}
 		if (State->EnvironmentSkyCompute != nullptr) {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentSkyCompute);
 			State->EnvironmentSkyCompute = nullptr;
@@ -1083,12 +973,6 @@ namespace engine::render {
 		if (State->EnvironmentCloudCompute != nullptr) {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
-		}
-		if (State->ShadowPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ShadowPipeline);
-		}
-		if (State->RainCasterPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->RainCasterPipeline);
 		}
 		if (State->ShadowTexture) {
 			gpu::ReleaseTexture(device, State->ShadowTexture);
@@ -1137,10 +1021,6 @@ namespace engine::render {
 			}
 		}
 		State->SurfaceBanks.clear();
-		if (State->CaptureClearPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->CaptureClearPipeline);
-			State->CaptureClearPipeline = nullptr;
-		}
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
@@ -1230,12 +1110,6 @@ namespace engine::render {
 		// this to `DrainRetiredScenes` would leak a texture per resize on exit.
 		State->DrainRetiredScenes();
 
-		if (State->ImagePipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->ImagePipeline);
-		}
-		if (State->OverlayPipeline) {
-			SDL_ReleaseGPUGraphicsPipeline(device, State->OverlayPipeline);
-		}
 		State->Meshes.Shutdown();
 		State->Textures.Shutdown();
 		if (State->DepthTexture) {

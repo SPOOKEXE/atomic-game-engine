@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -55,6 +56,7 @@ namespace engine::render {
 
 	struct WorldCameraFrame;
 	class ShaderLibrary;
+	class TargetPipelines;
 
 	// One interface image resolved for the current frame.
 	//
@@ -422,6 +424,9 @@ namespace engine::render {
 		OverlayRecordStatus LastPreparation = OverlayRecordStatus::Unknown;
 		bool EmptyPrepared = false;
 		void *Device = nullptr;
+		// Owns the pipelines below, the shader variants' and their twins for other
+		// target formats.
+		std::shared_ptr<TargetPipelines> Graphics;
 		void *Pipeline = nullptr;
 		void *SpatialPipeline = nullptr;
 		void *SpatialTopPipeline = nullptr;

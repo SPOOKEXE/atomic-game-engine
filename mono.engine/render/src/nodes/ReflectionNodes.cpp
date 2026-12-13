@@ -64,7 +64,7 @@ namespace engine::render {
 		SDL_GPUComputePipeline *Seed = nullptr;
 		SDL_GPUComputePipeline *Reduce = nullptr;
 		SDL_GPUComputePipeline *Trace = nullptr;
-		SDL_GPUGraphicsPipeline *Composite = nullptr;
+		TargetPipeline Composite;
 		bool PipelinesTried = false;
 
 		ReflectionResources() = default;
@@ -76,7 +76,6 @@ namespace engine::render {
 			if (Seed != nullptr) SDL_ReleaseGPUComputePipeline(Device, Seed);
 			if (Reduce != nullptr) SDL_ReleaseGPUComputePipeline(Device, Reduce);
 			if (Trace != nullptr) SDL_ReleaseGPUComputePipeline(Device, Trace);
-			if (Composite != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, Composite);
 		}
 
 		void ReleaseTargets() {
@@ -117,11 +116,11 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
-				Composite = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+				Composite = state.Graphics.Create(info);
 				if (Composite == nullptr) ENGINE_ERROR("reflection composite pipeline: {}", SDL_GetError());
 			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
 			return Seed && Reduce && Trace && Composite;
 		}
 
@@ -181,7 +180,8 @@ namespace engine::render {
 	bool ViewRecording::RecordScreenSpaceReflections(core::Name name) {
 		const scene::ScreenSpaceReflectionsQuality quality = State->ScreenSpaceReflections;
 		if (quality == scene::ScreenSpaceReflectionsQuality::Off || !State->Caps.HasCompute ||
-			Prepared.Pbr == nullptr || Prepared.Pbr->LinearDepth == nullptr || Prepared.Pbr->Lit == nullptr)
+			Prepared.Pbr == nullptr || Prepared.Pbr->LinearDepth.Texture == nullptr ||
+			Prepared.Pbr->Lit.Texture == nullptr)
 			return true;
 		ENGINE_PROFILE_CAT("screen-space reflections", core::ProfileCategory::Render);
 		if (!State->Reflections) {
@@ -217,7 +217,7 @@ namespace engine::render {
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, level == 0 ? reflections.Seed : reflections.Reduce);
 			const SDL_GPUTextureSamplerBinding source{
-				level == 0 ? Prepared.Pbr->LinearDepth : reflections.Levels[level - 1], nearest
+				level == 0 ? Prepared.Pbr->LinearDepth.Texture : reflections.Levels[level - 1], nearest
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 			const int32_t sizes[8] = {
@@ -293,10 +293,10 @@ namespace engine::render {
 			SDL_BindGPUComputePipeline(pass, reflections.Trace);
 			SDL_GPUSampler *const linear = State->Textures.Sampler();
 			const std::array<SDL_GPUTextureSamplerBinding, 6> samplers{
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Lit, linear},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Lit.Texture, linear},
 				SDL_GPUTextureSamplerBinding{reflections.Pyramid, nearest},
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal, nearest},
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material, nearest},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{
 					environment.IsValid() ? environment.Texture : State->FallbackTexture, linear
 				},
@@ -316,19 +316,19 @@ namespace engine::render {
 		composite.Eye = trace.Eye;
 		composite.Geometry = trace.Geometry;
 		SDL_GPUColorTargetInfo target{};
-		target.texture = Prepared.Pbr->Lit;
+		target.texture = Prepared.Pbr->Lit.Texture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
 		if (pass == nullptr) return false;
-		SDL_BindGPUGraphicsPipeline(pass, reflections.Composite);
+		State->Graphics.Bind(pass, reflections.Composite, PackTargetFormats(Prepared.Pbr->Lit.Format));
 		SDL_GPUSampler *const linear = State->Textures.Sampler();
 		const std::array<SDL_GPUTextureSamplerBinding, 5> samplers{
 			SDL_GPUTextureSamplerBinding{reflections.Reflection, linear},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Albedo, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->LinearDepth, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Albedo.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{Prepared.Pbr->LinearDepth.Texture, nearest},
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &composite, sizeof(composite));

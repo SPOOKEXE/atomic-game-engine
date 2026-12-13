@@ -274,7 +274,8 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &cameraFrame,
-			WorldColourTarget target
+			WorldColourTarget target,
+			TargetFormats formats
 		);
 
 		// Composes a grid-only tail while preserving opaque colour and depth.
@@ -303,10 +304,8 @@ namespace engine::render {
 		// @param clear        The clear colour.
 		void Fullscreen(
 			core::Name name,
-			SDL_GPUGraphicsPipeline *pipeline,
-			SDL_GPUTexture *target,
-			uint32_t passWidth,
-			uint32_t passHeight,
+			const TargetPipeline &pipeline,
+			const Impl::NamedTexture &target,
 			std::span<const SDL_GPUTextureSamplerBinding> bindings,
 			const PbrUniforms *passUniforms,
 			const LightUniforms *passLights,
@@ -453,7 +452,7 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			const AtlasQuadrant *region = nullptr,
 			bool clear = true,
-			SDL_GPUGraphicsPipeline *pipeline = nullptr
+			const TargetPipeline &pipeline = {}
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow
@@ -511,15 +510,8 @@ namespace engine::render {
 		// The transparent node's draws, before any authored passes.
 		bool RecordTransparentDraws(const graph::RunContext &context);
 
-		// Draws the world's `RenderPass`es of `stage` over `colourImage`, a colour
-		// image of `width` by `height`.
-		bool RunAuthoredPasses(
-			scene::PassStage stage,
-			SDL_GPUTexture *colourImage,
-			uint32_t width,
-			uint32_t height,
-			core::Name node
-		);
+		// Draws the world's `RenderPass`es of `stage` over a colour image.
+		bool RunAuthoredPasses(scene::PassStage stage, const Impl::NamedTexture &image, core::Name node);
 		bool RecordNodeMirrorOverlay(const graph::RunContext &context);
 		bool RecordNodeSpatialOverlay(const graph::RunContext &context);
 		bool RecordNodeEyeImage(const graph::RunContext &context);

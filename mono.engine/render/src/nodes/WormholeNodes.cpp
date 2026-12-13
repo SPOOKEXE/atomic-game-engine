@@ -484,7 +484,8 @@ namespace engine::render {
 		// stands in this world, not in the one its faces show.
 		bool LightCube(
 			SDL_GPUCommandBuffer *command,
-			SDL_GPUGraphicsPipeline *pipeline,
+			TargetPipelines &pipelines,
+			const TargetPipeline &pipeline,
 			WormholeResources &resources,
 			SDL_GPUSampler *linear,
 			const WormholeCube &cube,
@@ -513,7 +514,7 @@ namespace engine::render {
 			target.store_op = SDL_GPU_STOREOP_STORE;
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
 			if (!pass) return false;
-			SDL_BindGPUGraphicsPipeline(pass, pipeline);
+			pipelines.Bind(pass, pipeline, pipeline.Formats);
 			const core::Vector3 &eye = cube.Frame.Position;
 			const glm::mat3 axes = glm::mat3_cast(cube.Frame.Rotation());
 			WormholeUniforms uniforms;
@@ -894,7 +895,10 @@ namespace engine::render {
 					State->SecondarySlotMask = {};
 					if (blendOrder.empty()) continue;
 					State->BindPipeline(
-						pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent
+						pass,
+						State->HdrTransparentPipeline,
+						Impl::PipelineFamily::HdrTransparent,
+						State->ActiveFormats
 					);
 					for (size_t order = 0; order < blendOrder.size();) {
 						uint32_t count = 1;
@@ -922,10 +926,10 @@ namespace engine::render {
 						order += count;
 					}
 					// The next face's opaque draws bind their own pipelines.
-					State->ActivePipeline = nullptr;
+					State->ActivePipeline = {};
 				}
 				SDL_EndGPURenderPass(pass);
-				State->ActivePipeline = nullptr;
+				State->ActivePipeline = {};
 				SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
 				cube->Captured = true;
 				cube->HasDepth = true;
@@ -961,6 +965,7 @@ namespace engine::render {
 			for (size_t index = 0; index < capturedCount; ++index)
 				if (!LightCube(
 						Live.Command,
+						State->Graphics,
 						State->WormholeAmbientPipeline,
 						resources,
 						State->SurfaceSampler,
@@ -1060,7 +1065,10 @@ namespace engine::render {
 			if (!blendOrder.empty()) {
 				const auto shadow = ShadowBindings();
 				State->BindPipeline(
-					pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent
+					pass,
+					State->HdrTransparentPipeline,
+					Impl::PipelineFamily::HdrTransparent,
+					State->ActiveFormats
 				);
 				for (size_t order = 0; order < blendOrder.size();) {
 					uint32_t count = 1;
@@ -1089,7 +1097,7 @@ namespace engine::render {
 				}
 			}
 			SDL_EndGPURenderPass(pass);
-			State->ActivePipeline = nullptr;
+			State->ActivePipeline = {};
 			bodyLayers[index] = layer.Colour;
 		}
 
@@ -1119,7 +1127,7 @@ namespace engine::render {
 		colour.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (!pass) return false;
-		SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+		State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 		const SDL_GPUViewport viewportRect{0, 0, float(output.Width), float(output.Height), 0, 1};
 		SDL_SetGPUViewport(pass, &viewportRect);
 		const SDL_Rect whole{0, 0, int(output.Width), int(output.Height)};
@@ -1162,7 +1170,7 @@ namespace engine::render {
 				exitTarget.store_op = SDL_GPU_STOREOP_STORE;
 				pass = SDL_BeginGPURenderPass(Live.Command, &exitTarget, 1, nullptr);
 				if (!pass) return false;
-				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+				State->Graphics.Bind(pass, State->WormholePipeline, State->WormholePipeline.Formats);
 				const SDL_GPUViewport half{
 					0, 0, float(resources.ExitWidth), float(resources.ExitHeight), 0, 1
 				};
@@ -1186,7 +1194,7 @@ namespace engine::render {
 				colour.cycle = false;
 				pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 				if (!pass) return false;
-				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+				State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 				SDL_SetGPUViewport(pass, &viewportRect);
 				uniforms.Table.z = 1.0f;
 				bindings[4].texture = exits;
@@ -1289,14 +1297,14 @@ namespace engine::render {
 				// The ambient draw reads the unlensed scene, so it leaves the
 				// pixels the mouths drawn before it may have lensed.
 				setCovers(0, index, true);
-				SDL_BindGPUGraphicsPipeline(pass, State->WormholeAmbientPipeline);
+				State->Graphics.Bind(pass, State->WormholeAmbientPipeline, PackTargetFormats(output.Format));
 				SDL_SetGPUScissor(pass, &scissor);
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, ambientBindings.data(), uint32_t(ambientBindings.size())
 				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-				SDL_BindGPUGraphicsPipeline(pass, State->WormholePipeline);
+				State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 			}
 			// The sphere mouths drawn after this one replace what their lenses cover.
 			setCovers(index + 1, drawCount, false);

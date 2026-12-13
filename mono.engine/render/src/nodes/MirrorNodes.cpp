@@ -49,6 +49,7 @@ namespace engine::render {
 			return true;
 
 		const bool hdr = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const TargetFormats formats = PackTargetFormats(target.Format, Live.DepthFormat);
 		Live.ColourTarget.texture = target.Texture;
 		Live.ColourTarget.load_op = SDL_GPU_LOADOP_LOAD;
 		Live.ColourTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -84,7 +85,8 @@ namespace engine::render {
 			State->BindPipeline(
 				pass,
 				hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
-				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque
+				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque,
+				formats
 			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -201,7 +203,8 @@ namespace engine::render {
 				State->BindPipeline(
 					pass,
 					hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
-					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent
+					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent,
+					formats
 				);
 				State->HoldDrawPipelines = true;
 				drawMirrors(true);

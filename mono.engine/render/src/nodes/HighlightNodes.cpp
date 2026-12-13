@@ -67,11 +67,10 @@ namespace engine::render {
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		// By `gui::HighlightDepthMode`: Occluded tests depth, AlwaysOnTop does not.
-		std::array<SDL_GPUGraphicsPipeline *, 2> Masks{};
-		std::array<SDL_GPUGraphicsPipeline *, 2> PackedMasks{};
-		bool MasksTried = false;
-		// One composite per target format the transparent node has written.
-		std::vector<std::pair<SDL_GPUTextureFormat, SDL_GPUGraphicsPipeline *>> Composites;
+		std::array<TargetPipeline, 2> Masks{};
+		std::array<TargetPipeline, 2> PackedMasks{};
+		TargetPipeline Composite;
+		bool PipelinesTried = false;
 		// Per slot, whether the highlight being drawn covers it.
 		std::vector<uint8_t> Selected;
 
@@ -81,21 +80,18 @@ namespace engine::render {
 		~HighlightResources() {
 			if (Device == nullptr) return;
 			if (Mask != nullptr) gpu::ReleaseTexture(Device, Mask);
-			for (SDL_GPUGraphicsPipeline *pipeline : Masks)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-			for (SDL_GPUGraphicsPipeline *pipeline : PackedMasks)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
-			for (auto &[format, pipeline] : Composites)
-				if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
 		}
 
 		// The mask pipelines, from the opaque pipeline's vertex layout and depth
 		// format with the shadow vertex stages and an R8 target. Both faces are
 		// drawn and the depth is pulled toward the eye a touch, so a surface
 		// passes the test against the depth the opaque pass wrote for it.
-		bool EnsureMasks(RendererAccess::Impl &state) {
-			if (MasksTried) return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1];
-			MasksTried = true;
+		bool EnsurePipelines(RendererAccess::Impl &state) {
+			const auto ready = [&] {
+				return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1] && Composite;
+			};
+			if (PipelinesTried) return ready();
+			PipelinesTried = true;
 			SDL_GPUShader *vertex = state.LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 			SDL_GPUShader *packedVertex =
 				state.LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
@@ -121,32 +117,29 @@ namespace engine::render {
 						mode == static_cast<size_t>(gui::HighlightDepthMode::Occluded);
 					info.vertex_shader = vertex;
 					info.vertex_input_state = state.VariantOpaqueInfo.vertex_input_state;
-					Masks[mode] = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+					Masks[mode] = state.Graphics.Create(info);
 					info.vertex_shader = packedVertex;
 					info.vertex_input_state = SDL_GPUVertexInputState{};
-					PackedMasks[mode] = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+					PackedMasks[mode] = state.Graphics.Create(info);
 					if (Masks[mode] == nullptr || PackedMasks[mode] == nullptr)
 						ENGINE_ERROR("highlight mask pipeline: {}", SDL_GetError());
 				}
 			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (packedVertex != nullptr) SDL_ReleaseGPUShader(state.Device, packedVertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(packedVertex);
+			state.Graphics.ReleaseShader(fragment);
 			state.HighlightMaskPipelines = Masks;
 			state.PackedHighlightMaskPipelines = PackedMasks;
-			return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1];
+			EnsureComposite(state);
+			return ready();
 		}
 
-		// The composite for one target format, built the first time it is asked for.
-		SDL_GPUGraphicsPipeline *CompositeFor(RendererAccess::Impl &state, SDL_GPUTextureFormat format) {
-			for (const auto &[known, pipeline] : Composites)
-				if (known == format) return pipeline;
-			SDL_GPUGraphicsPipeline *pipeline = nullptr;
+		void EnsureComposite(RendererAccess::Impl &state) {
 			SDL_GPUShader *vertex = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 			SDL_GPUShader *fragment = state.LoadShader("highlight.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
-				target.format = format;
+				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 				target.blend_state.enable_blend = true;
 				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
 				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -162,13 +155,11 @@ namespace engine::render {
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
-				pipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
-				if (pipeline == nullptr) ENGINE_ERROR("highlight composite pipeline: {}", SDL_GetError());
+				Composite = state.Graphics.Create(info);
+				if (Composite == nullptr) ENGINE_ERROR("highlight composite pipeline: {}", SDL_GetError());
 			}
-			if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
-			Composites.emplace_back(format, pipeline);
-			return pipeline;
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
 		}
 
 		bool EnsureMask(uint32_t width, uint32_t height) {
@@ -202,8 +193,7 @@ namespace engine::render {
 			State->Highlights->Device = State->Device;
 		}
 		HighlightResources &resources = *State->Highlights;
-		SDL_GPUGraphicsPipeline *const composite = resources.CompositeFor(*State, target.Format);
-		if (!resources.EnsureMasks(*State) || composite == nullptr) return true;
+		if (!resources.EnsurePipelines(*State)) return true;
 		if (!resources.EnsureMask(target.Width, target.Height)) {
 			ENGINE_ERROR("highlights: could not allocate a {}x{} mask", target.Width, target.Height);
 			return true;
@@ -276,7 +266,10 @@ namespace engine::render {
 		std::vector<uint8_t> selected(styleOfSlot.size(), 0);
 		const auto drawStyles = [&](gui::HighlightDepthMode mode) {
 			State->BindPipeline(
-				pass, resources.Masks[static_cast<size_t>(mode)], Impl::PipelineFamily::Other
+				pass,
+				resources.Masks[static_cast<size_t>(mode)],
+				Impl::PipelineFamily::Other,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, Live.DepthFormat)
 			);
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -333,7 +326,7 @@ namespace engine::render {
 		if (pass == nullptr) return false;
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		SDL_BindGPUGraphicsPipeline(pass, composite);
+		State->Graphics.Bind(pass, resources.Composite, PackTargetFormats(target.Format));
 		const SDL_GPUTextureSamplerBinding binding{
 			resources.Mask, State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler
 		};

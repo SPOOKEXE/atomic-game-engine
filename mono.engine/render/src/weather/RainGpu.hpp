@@ -19,6 +19,8 @@
 //
 // @tier L12 · client
 
+#include "../pipeline/TargetPipelines.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -155,7 +157,7 @@ namespace engine::render {
 		// The splash ring weather particles write where rain lands, and the
 		// pipelines that draw it into a display and an HDR target.
 		SDL_GPUBuffer *Splashes = nullptr;
-		std::array<SDL_GPUGraphicsPipeline *, 2> Splash{};
+		std::array<TargetPipeline, 2> Splash{};
 		std::array<bool, 2> SplashTried{};
 
 		RainResources() = default;
@@ -188,8 +190,8 @@ namespace engine::render {
 	// The splash pipeline over `rain-splash.vert` and `rain-splash.frag`:
 	// premultiplied over a colour target of `format`, depth tested against
 	// the scene and never written. The caller keeps the shaders.
-	SDL_GPUGraphicsPipeline *MakeSplashPipeline(
-		SDL_GPUDevice *device,
+	TargetPipeline MakeSplashPipeline(
+		TargetPipelines &pipelines,
 		SDL_GPUShader *vertex,
 		SDL_GPUShader *fragment,
 		SDL_GPUTextureFormat format,

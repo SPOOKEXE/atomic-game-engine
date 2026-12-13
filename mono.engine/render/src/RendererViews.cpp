@@ -375,56 +375,8 @@ namespace engine::render {
 			return nullptr;
 		}
 
-		const Impl::PbrSlot &pbr = State->PbrSlots[slot];
-		if (role == Impl::ResourceRole::Albedo) {
-			return pbr.Albedo;
-		}
-		if (role == Impl::ResourceRole::Normal) {
-			return pbr.Normal;
-		}
-		if (role == Impl::ResourceRole::Material) {
-			return pbr.Material;
-		}
-		if (role == Impl::ResourceRole::Emissive) {
-			return pbr.Emissive;
-		}
-		if (role == Impl::ResourceRole::MeshUv) {
-			return pbr.MeshUv;
-		}
-		if (role == Impl::ResourceRole::ObjectIds) return pbr.ObjectIds;
-		if (role == Impl::ResourceRole::SemanticIds) return pbr.SemanticIds;
-		if (role == Impl::ResourceRole::PartIds) return pbr.PartIds;
-		if (role == Impl::ResourceRole::LinearDepth) {
-			return pbr.LinearDepth;
-		}
-		if (role == Impl::ResourceRole::FirstSurfaceValidity) {
-			return pbr.FirstSurfaceValidity;
-		}
-		if (role == Impl::ResourceRole::CameraMotionVectors) {
-			return pbr.CameraMotionVectors;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceZ) {
-			return pbr.SecondSurfaceZ;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceDepth) {
-			return pbr.SecondSurfaceDepth;
-		}
-		if (role == Impl::ResourceRole::SecondSurfaceValidity) {
-			return pbr.SecondSurfaceValidity;
-		}
-		if (role == Impl::ResourceRole::Occlusion) {
-			return pbr.Occlusion;
-		}
-		if (role == Impl::ResourceRole::Lit) {
-			return pbr.Lit;
-		}
-		if (role == Impl::ResourceRole::SkyLit) {
-			return pbr.SkyLit;
-		}
-		if (role == Impl::ResourceRole::VolumeLit) {
-			return pbr.Lit;
-		}
-		return nullptr;
+		const Impl::NamedTexture *const image = State->PbrSlots[slot].Image(role);
+		return image != nullptr ? image->Texture : nullptr;
 	}
 
 	void RefreshResourcePreview(

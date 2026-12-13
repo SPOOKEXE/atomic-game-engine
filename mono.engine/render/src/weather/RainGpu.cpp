@@ -50,8 +50,6 @@ namespace engine::render {
 		for (auto &[size, texture] : Scratch)
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		if (Unwrap != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, Unwrap);
-		for (SDL_GPUGraphicsPipeline *pipeline : Splash)
-			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);
 		if (Splashes != nullptr) gpu::ReleaseBuffer(Device, Splashes);
 		if (Update != nullptr) SDL_ReleaseGPUComputePipeline(Device, Update);
 		if (Resolve != nullptr) SDL_ReleaseGPUComputePipeline(Device, Resolve);
@@ -94,14 +92,14 @@ namespace engine::render {
 		return Splashes;
 	}
 
-	SDL_GPUGraphicsPipeline *MakeSplashPipeline(
-		SDL_GPUDevice *device,
+	TargetPipeline MakeSplashPipeline(
+		TargetPipelines &pipelines,
 		SDL_GPUShader *vertex,
 		SDL_GPUShader *fragment,
 		SDL_GPUTextureFormat format,
 		SDL_GPUTextureFormat depthFormat
 	) {
-		if (device == nullptr || vertex == nullptr || fragment == nullptr) return nullptr;
+		if (vertex == nullptr || fragment == nullptr) return {};
 		SDL_GPUColorTargetDescription colour{};
 		colour.format = format;
 		colour.blend_state.enable_blend = true;
@@ -124,7 +122,7 @@ namespace engine::render {
 		info.target_info.num_color_targets = 1;
 		info.target_info.depth_stencil_format = depthFormat;
 		info.target_info.has_depth_stencil_target = true;
-		return SDL_CreateGPUGraphicsPipeline(device, &info);
+		return pipelines.Create(info);
 	}
 
 	void RainResources::Release(WetnessEntry &entry) {

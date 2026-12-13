@@ -80,6 +80,9 @@ namespace engine::render {
 		// are set inside it.
 		uint32_t OriginX = 0;
 		uint32_t OriginY = 0;
+		// The attachments' formats as the renderer packs them, or zero when they are
+		// the ones `WorldColourTarget` states over D32F.
+		uint64_t Formats = 0;
 	};
 
 	// Whether an overlay can attest to a complete recorded layer.

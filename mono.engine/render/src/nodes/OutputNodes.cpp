@@ -82,7 +82,10 @@ namespace engine::render {
 					{lighting.Ambient.x, lighting.Ambient.y, lighting.Ambient.z},
 					{lighting.Direction.x, lighting.Direction.y, lighting.Direction.z},
 					colour.Width,
-					colour.Height
+					colour.Height,
+					0,
+					0,
+					PackTargetFormats(colour.Format, depth.Format)
 				},
 				true,
 				WorldColourTarget::Hdr
@@ -482,14 +485,14 @@ namespace engine::render {
 							image.Width < captureSource.Width || image.Height < captureSource.Height)
 							return;
 						for (SDL_GPUTexture *native :
-							 {pbr.Albedo,
-							  pbr.Normal,
-							  pbr.Material,
-							  pbr.Emissive,
-							  pbr.MeshUv,
-							  pbr.ObjectIds,
-							  pbr.SemanticIds,
-							  pbr.PartIds}) {
+							 {pbr.Albedo.Texture,
+							  pbr.Normal.Texture,
+							  pbr.Material.Texture,
+							  pbr.Emissive.Texture,
+							  pbr.MeshUv.Texture,
+							  pbr.ObjectIds.Texture,
+							  pbr.SemanticIds.Texture,
+							  pbr.PartIds.Texture}) {
 							if (image.Texture != native) continue;
 							// These targets are block-padded, but the image outside the
 							// viewport was never rasterized by the camera.

@@ -25,6 +25,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "pipeline/PipelineRecorder.hpp"
+#include "pipeline/TargetPipelines.hpp"
 #include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
@@ -579,18 +580,21 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
-		SDL_GPUGraphicsPipeline *OpaquePipeline = nullptr;
+		// Owns every pipeline drawn into a graph's targets, and the twins that
+		// other target formats need.
+		TargetPipelines Graphics;
+		TargetPipeline OpaquePipeline;
 		// Optional built-in states compile on first use. Arrays outlive startup's
 		// stack descriptors; their pointers are rebound after records have moved.
 		struct DeferredPipeline {
-			SDL_GPUGraphicsPipeline **Slot = nullptr;
+			TargetPipeline *Slot = nullptr;
 			SDL_GPUGraphicsPipelineCreateInfo Info{};
 			std::vector<SDL_GPUVertexBufferDescription> Buffers;
 			std::vector<SDL_GPUVertexAttribute> Attributes;
 			std::vector<SDL_GPUColorTargetDescription> Targets;
 			std::string Name;
 			// Direct slots own their handle; a two-sided record owns its twin.
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 			bool TwoSided = false;
 			bool Optional = false;
 			bool Attempted = false;
@@ -599,40 +603,40 @@ namespace engine::render {
 		// Shared by deferred states and authored material vertex stages.
 		std::vector<SDL_GPUShader *> PipelineShaders;
 		bool DeferPipeline(
-			SDL_GPUGraphicsPipeline *&slot,
+			TargetPipeline &slot,
 			const SDL_GPUGraphicsPipelineCreateInfo &info,
 			std::string_view name,
 			bool twoSided = false,
 			bool optional = false
 		);
-		bool DeferredPipelineReady(SDL_GPUGraphicsPipeline *const &slot) const;
-		SDL_GPUGraphicsPipeline *CreateDeferredPipeline(DeferredPipeline &pipeline);
-		SDL_GPUGraphicsPipeline *EnsureDeferredPipeline(SDL_GPUGraphicsPipeline *&slot);
-		SDL_GPUGraphicsPipeline *TwoSidedFor(SDL_GPUGraphicsPipeline *culled);
-		SDL_GPUGraphicsPipeline *HdrOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrWireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *ForwardPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedForwardPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedGBufferTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedDepthPeelPipeline = nullptr;
+		bool DeferredPipelineReady(const TargetPipeline &slot) const;
+		TargetPipeline CreateDeferredPipeline(DeferredPipeline &pipeline);
+		TargetPipeline EnsureDeferredPipeline(TargetPipeline &slot);
+		TargetPipeline TwoSidedFor(const TargetPipeline &culled);
+		TargetPipeline HdrOpaquePipeline;
+		TargetPipeline HdrTransparentPipeline;
+		TargetPipeline HdrWireframeOpaquePipeline;
+		TargetPipeline HdrWireframeTransparentPipeline;
+		TargetPipeline ForwardPipeline;
+		TargetPipeline PackedOpaquePipeline;
+		TargetPipeline PackedHdrOpaquePipeline;
+		TargetPipeline PackedHdrTransparentPipeline;
+		TargetPipeline PackedTransparentPipeline;
+		TargetPipeline PackedForwardPipeline;
+		TargetPipeline PackedGBufferPipeline;
+		TargetPipeline PackedGBufferTransparentPipeline;
+		TargetPipeline PackedWireframeGBufferPipeline;
+		TargetPipeline PackedDepthPeelPipeline;
 
 		// The forward and deferred geometry families, redrawn as lines. See where
 		// they are created for why these are objects and not bindable state.
-		SDL_GPUGraphicsPipeline *WireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WireframeGBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedWireframeTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrWireframeOpaquePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedHdrWireframeTransparentPipeline = nullptr;
+		TargetPipeline WireframeOpaquePipeline;
+		TargetPipeline WireframeTransparentPipeline;
+		TargetPipeline WireframeGBufferPipeline;
+		TargetPipeline PackedWireframeOpaquePipeline;
+		TargetPipeline PackedWireframeTransparentPipeline;
+		TargetPipeline PackedHdrWireframeOpaquePipeline;
+		TargetPipeline PackedHdrWireframeTransparentPipeline;
 
 		// Whether `BindPipeline` should hand out the pair above instead of the
 		// ordinary two. Off unless a caller has asked - `Renderer::
@@ -648,52 +652,51 @@ namespace engine::render {
 		// then screen-sized passes consume those textures. Portal panes and the
 		// blended tail stay on the forward family below because their projected
 		// images and ordering are not representable by one G-buffer pixel.
-		SDL_GPUGraphicsPipeline *GBufferPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *GBufferTransparentPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthPeelPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthLinearPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthValidityPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *CameraMotionPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthComposePipeline = nullptr;
+		TargetPipeline GBufferPipeline;
+		TargetPipeline GBufferTransparentPipeline;
+		TargetPipeline DepthPeelPipeline;
+		TargetPipeline DepthLinearPipeline;
+		TargetPipeline DepthValidityPipeline;
+		TargetPipeline CameraMotionPipeline;
+		TargetPipeline DepthComposePipeline;
 		bool EnsureDepthCompose();
-		SDL_GPUGraphicsPipeline *ColourComposePipeline = nullptr;
+		TargetPipeline ColourComposePipeline;
 		bool EnsureColourCompose();
-		SDL_GPUGraphicsPipeline *TransparentLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *TransparentLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedTransparentLayerColourPipeline = nullptr;
+		TargetPipeline TransparentLayerPipeline;
+		TargetPipeline TransparentLayerColourPipeline;
+		TargetPipeline PackedTransparentLayerPipeline;
+		TargetPipeline PackedTransparentLayerColourPipeline;
 		// Effect variants share the mesh peeler's D32 choice, then replay colour
 		// with each effect's ordinary alpha or additive blend rule.
-		SDL_GPUGraphicsPipeline *ParticleLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *ParticleLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveParticleLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *RibbonLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *RibbonLayerColourPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveRibbonLayerColourPipeline = nullptr;
+		TargetPipeline ParticleLayerPipeline;
+		TargetPipeline ParticleLayerColourPipeline;
+		TargetPipeline AdditiveParticleLayerColourPipeline;
+		TargetPipeline RibbonLayerPipeline;
+		TargetPipeline RibbonLayerColourPipeline;
+		TargetPipeline AdditiveRibbonLayerColourPipeline;
 		bool EnsureTransparentLayer();
-		SDL_GPUGraphicsPipeline *InterfaceLayerPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *InterfaceLayerColourPipeline = nullptr;
+		TargetPipeline InterfaceLayerPipeline;
+		TargetPipeline InterfaceLayerColourPipeline;
 		bool EnsureInterfaceLayer();
-		SDL_GPUGraphicsPipeline *SsaoPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *SsaoUpsamplePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackChannelsPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *SkyPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *WeatherFallbackPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *VolumePipeline = nullptr;
+		TargetPipeline SsaoPipeline;
+		TargetPipeline SsaoUpsamplePipeline;
+		TargetPipeline PackChannelsPipeline;
+		TargetPipeline DeferredLightingPipeline;
+		TargetPipeline SkyPipeline;
+		TargetPipeline WeatherFallbackPipeline;
+		TargetPipeline VolumePipeline;
 		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
-		SDL_GPUGraphicsPipeline *WormholePipeline = nullptr;
+		TargetPipeline WormholePipeline;
 		// wormhole-ambient.frag: each mouth's light on the scene around it.
-		SDL_GPUGraphicsPipeline *WormholeAmbientPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *BloomPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DepthOfFieldPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *GodRaysPipeline = nullptr;
+		TargetPipeline WormholeAmbientPipeline;
+		TargetPipeline BloomPipeline;
+		TargetPipeline DepthOfFieldPipeline;
+		TargetPipeline GodRaysPipeline;
 		// Disabled effects still publish their declared images without compiling shaders.
-		bool EnsureLightingEffectPipeline(
-			SDL_GPUGraphicsPipeline *&pipeline, std::string_view shader, uint32_t samplers
-		);
-		SDL_GPUGraphicsPipeline *TonemapPipeline = nullptr;
+		bool
+		EnsureLightingEffectPipeline(TargetPipeline &pipeline, std::string_view shader, uint32_t samplers);
+		TargetPipeline TonemapPipeline;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
@@ -763,14 +766,14 @@ namespace engine::render {
 		struct PostProcessVariant {
 			core::Name Shader;
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 		};
 		// An authored pass: one pipeline that fills scratch and one that blends
 		// over the lit image by alpha.
 		struct PassVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Scratch = nullptr;
-			SDL_GPUGraphicsPipeline *Composite = nullptr;
+			TargetPipeline Scratch;
+			TargetPipeline Composite;
 			// Set instead of the two above for a compute pass.
 			SDL_GPUComputePipeline *Compute = nullptr;
 			// The named images the pass reads, bound after the G-buffer.
@@ -783,6 +786,38 @@ namespace engine::render {
 		size_t PassCount = 0;
 		std::unordered_map<uint32_t, PostProcessVariant> PostProcessPipelines;
 
+		struct NamedTexture {
+			SDL_GPUTexture *Texture = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+
+			bool IsValid() const {
+				return Texture != nullptr && Width > 0 && Height > 0;
+			}
+		};
+
+		// What the renderer-owned images hold. These are what the engine's own
+		// documents resolve to; a graph's precision words replace them.
+		struct PbrFormats {
+			SDL_GPUTextureFormat Albedo = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+			SDL_GPUTextureFormat Normal = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+			SDL_GPUTextureFormat Material = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+			SDL_GPUTextureFormat Emissive = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUTextureFormat MeshUv = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+			SDL_GPUTextureFormat LinearDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+			SDL_GPUTextureFormat FirstSurfaceValidity = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+			SDL_GPUTextureFormat CameraMotion = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+			SDL_GPUTextureFormat SecondSurfaceDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+			SDL_GPUTextureFormat SecondSurfaceValidity = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+			SDL_GPUTextureFormat Occlusion = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+			SDL_GPUTextureFormat Lit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUTextureFormat SkyLit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+			bool operator==(const PbrFormats &) const = default;
+		};
+
+		// The size and format of every renderer-owned image. A change remakes them.
 		struct PbrDimensions {
 			uint32_t TargetWidth = 0;
 			uint32_t TargetHeight = 0;
@@ -799,19 +834,20 @@ namespace engine::render {
 			bool CameraMotion = false;
 			// Whether ambient occlusion traces into a half-resolution target first.
 			bool HalfOcclusion = false;
+			PbrFormats Formats;
 
 			bool operator==(const PbrDimensions &) const = default;
 		};
 
 		struct PbrSlot {
-			SDL_GPUTexture *Albedo = nullptr;
-			SDL_GPUTexture *Normal = nullptr;
-			SDL_GPUTexture *Material = nullptr;
-			SDL_GPUTexture *Emissive = nullptr;
-			SDL_GPUTexture *MeshUv = nullptr;
-			SDL_GPUTexture *ObjectIds = nullptr;
-			SDL_GPUTexture *SemanticIds = nullptr;
-			SDL_GPUTexture *PartIds = nullptr;
+			NamedTexture Albedo;
+			NamedTexture Normal;
+			NamedTexture Material;
+			NamedTexture Emissive;
+			NamedTexture MeshUv;
+			NamedTexture ObjectIds;
+			NamedTexture SemanticIds;
+			NamedTexture PartIds;
 			// Authored passes: the lit image they read and what each leaves for the
 			// next, at Lit size, made on the first frame that runs one.
 			SDL_GPUTexture *PassColour = nullptr;
@@ -822,9 +858,9 @@ namespace engine::render {
 				glm::vec2 Scale{1.0f};
 			};
 			std::unordered_map<uint32_t, PassImage> PassImages;
-			SDL_GPUTexture *LinearDepth = nullptr;
-			SDL_GPUTexture *FirstSurfaceValidity = nullptr;
-			SDL_GPUTexture *CameraMotionVectors = nullptr;
+			NamedTexture LinearDepth;
+			NamedTexture FirstSurfaceValidity;
+			NamedTexture CameraMotionVectors;
 			glm::mat4 PreviousCameraMotionViewProjection{1.0f};
 			uint64_t PreviousCameraMotionFrame = 0;
 			uint64_t CameraMotionSourceFrame = 0;
@@ -834,22 +870,89 @@ namespace engine::render {
 			uint64_t PreviousCameraTemporalSequence = 0;
 			bool CameraMotionHistory = false;
 			bool CameraMotionProduced = false;
-			SDL_GPUTexture *SecondSurfaceZ = nullptr;
-			SDL_GPUTexture *SecondSurfaceDepth = nullptr;
-			SDL_GPUTexture *SecondSurfaceValidity = nullptr;
-			SDL_GPUTexture *Occlusion = nullptr;
+			NamedTexture SecondSurfaceZ;
+			NamedTexture SecondSurfaceDepth;
+			NamedTexture SecondSurfaceValidity;
+			NamedTexture Occlusion;
 			// Half-resolution trace target, present only for `HalfOcclusion`.
-			SDL_GPUTexture *HalfOcclusion = nullptr;
+			NamedTexture HalfOcclusion;
 			// Kept with the allocation so a graph cache hit retains the frame that
 			// actually produced this occlusion image.
 			AmbientOcclusionProvenance OcclusionProvenance;
-			SDL_GPUTexture *Lit = nullptr;
-			SDL_GPUTexture *SkyLit = nullptr;
+			NamedTexture Lit;
+			NamedTexture SkyLit;
 			SDL_GPUTexture *RefractionGuard = nullptr;
 			SDL_GPUTexture *RefractionGuardDepth = nullptr;
 			uint32_t RefractionGuardWidth = 0;
 			uint32_t RefractionGuardHeight = 0;
 			PbrDimensions Dimensions;
+
+			// Every image a graph resource may name, and the half-size occlusion.
+			std::array<NamedTexture *, 18> Images() {
+				return {
+					&Albedo,
+					&Normal,
+					&Material,
+					&Emissive,
+					&MeshUv,
+					&ObjectIds,
+					&SemanticIds,
+					&PartIds,
+					&LinearDepth,
+					&FirstSurfaceValidity,
+					&CameraMotionVectors,
+					&SecondSurfaceZ,
+					&SecondSurfaceDepth,
+					&SecondSurfaceValidity,
+					&Occlusion,
+					&HalfOcclusion,
+					&Lit,
+					&SkyLit
+				};
+			}
+
+			// The image a graph role names, or null for a role held elsewhere.
+			const NamedTexture *Image(ResourceRole role) const {
+				switch (role) {
+				case ResourceRole::Albedo:
+					return &Albedo;
+				case ResourceRole::Normal:
+					return &Normal;
+				case ResourceRole::Material:
+					return &Material;
+				case ResourceRole::Emissive:
+					return &Emissive;
+				case ResourceRole::MeshUv:
+					return &MeshUv;
+				case ResourceRole::ObjectIds:
+					return &ObjectIds;
+				case ResourceRole::SemanticIds:
+					return &SemanticIds;
+				case ResourceRole::PartIds:
+					return &PartIds;
+				case ResourceRole::LinearDepth:
+					return &LinearDepth;
+				case ResourceRole::FirstSurfaceValidity:
+					return &FirstSurfaceValidity;
+				case ResourceRole::CameraMotionVectors:
+					return &CameraMotionVectors;
+				case ResourceRole::SecondSurfaceZ:
+					return &SecondSurfaceZ;
+				case ResourceRole::SecondSurfaceDepth:
+					return &SecondSurfaceDepth;
+				case ResourceRole::SecondSurfaceValidity:
+					return &SecondSurfaceValidity;
+				case ResourceRole::Occlusion:
+					return &Occlusion;
+				case ResourceRole::Lit:
+				case ResourceRole::VolumeLit:
+					return &Lit;
+				case ResourceRole::SkyLit:
+					return &SkyLit;
+				default:
+					return nullptr;
+				}
+			}
 		};
 
 		std::vector<PbrSlot> PbrSlots;
@@ -907,17 +1010,6 @@ namespace engine::render {
 		void ForgetEnvironmentTexture(SDL_GPUTexture *texture);
 		void CommitEnvironmentWrites(SDL_GPUCommandBuffer *command);
 		void DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command = nullptr);
-
-		struct NamedTexture {
-			SDL_GPUTexture *Texture = nullptr;
-			uint32_t Width = 0;
-			uint32_t Height = 0;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
-
-			bool IsValid() const {
-				return Texture != nullptr && Width > 0 && Height > 0;
-			}
-		};
 
 		// Owns every graph-declared resource and its deferred retirement state.
 		// A resource moves from allocation, through a submitted command, to either
@@ -1151,7 +1243,7 @@ namespace engine::render {
 			core::Name Node;
 			std::vector<SDL_GPUTextureFormat> Formats;
 			uint32_t Samplers = 0;
-			SDL_GPUGraphicsPipeline *Handle = nullptr;
+			TargetPipeline Handle;
 		};
 
 		struct GraphComputePipeline {
@@ -1218,7 +1310,7 @@ namespace engine::render {
 		// blending on and depth writes off. Two pipelines rather than one with
 		// a uniform, because blend state is baked into a pipeline on every
 		// modern API and cannot be changed by a draw call.
-		SDL_GPUGraphicsPipeline *TransparentPipeline = nullptr;
+		TargetPipeline TransparentPipeline;
 
 		// The transparent node copies its completed opaque input before drawing
 		// this tail. Transmission samples that immutable copy, never the target it
@@ -1231,10 +1323,10 @@ namespace engine::render {
 		// fullscreen triangle that finds the ground plane per pixel and draws
 		// over opaque parts with no depth test. Null when the shader failed to
 		// build, which disables the grid and nothing else.
-		SDL_GPUGraphicsPipeline *GridPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrGridPipeline = nullptr;
+		TargetPipeline GridPipeline;
+		TargetPipeline HdrGridPipeline;
 		// Grid-only composition reads the immutable colour in one draw.
-		SDL_GPUGraphicsPipeline *HdrGridCompositePipeline = nullptr;
+		TargetPipeline HdrGridCompositePipeline;
 
 		// --- shader variants --------------------------------------------------
 		//
@@ -1259,24 +1351,24 @@ namespace engine::render {
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
 			SDL_GPUShader *Fragment = nullptr;
-			SDL_GPUGraphicsPipeline *Opaque = nullptr;
-			SDL_GPUGraphicsPipeline *Transparent = nullptr;
-			SDL_GPUGraphicsPipeline *HdrOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *HdrTransparent = nullptr;
-			SDL_GPUGraphicsPipeline *PackedOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *PackedTransparent = nullptr;
-			SDL_GPUGraphicsPipeline *PackedHdrOpaque = nullptr;
-			SDL_GPUGraphicsPipeline *PackedHdrTransparent = nullptr;
+			TargetPipeline Opaque;
+			TargetPipeline Transparent;
+			TargetPipeline HdrOpaque;
+			TargetPipeline HdrTransparent;
+			TargetPipeline PackedOpaque;
+			TargetPipeline PackedTransparent;
+			TargetPipeline PackedHdrOpaque;
+			TargetPipeline PackedHdrTransparent;
 			// A surface's own G-buffer draw; null for a whole program, which is
 			// drawn lit ahead of the pass.
 			SDL_GPUShader *GBufferFragment = nullptr;
-			SDL_GPUGraphicsPipeline *GBuffer = nullptr;
-			SDL_GPUGraphicsPipeline *PackedGBuffer = nullptr;
+			TargetPipeline GBuffer;
+			TargetPipeline PackedGBuffer;
 			// A surface with a `Vertex` hook: its own vertex stages, in
 			// `VertexStage` order, and shadow pipelines that move with it.
 			std::array<SDL_GPUShader *, 4> Vertex{};
-			SDL_GPUGraphicsPipeline *Shadow = nullptr;
-			SDL_GPUGraphicsPipeline *PackedShadow = nullptr;
+			TargetPipeline Shadow;
+			TargetPipeline PackedShadow;
 			bool Deformed() const {
 				return Vertex[0] != nullptr;
 			}
@@ -1285,6 +1377,23 @@ namespace engine::render {
 			// Drawn ahead of the G-buffer rather than in it.
 			bool DrawnAhead() const {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
+			}
+			// Every pipeline the variant may hold, some of them null.
+			std::array<TargetPipeline *, 12> Pipelines() {
+				return {
+					&Opaque,
+					&Transparent,
+					&HdrOpaque,
+					&HdrTransparent,
+					&PackedOpaque,
+					&PackedTransparent,
+					&PackedHdrOpaque,
+					&PackedHdrTransparent,
+					&GBuffer,
+					&PackedGBuffer,
+					&Shadow,
+					&PackedShadow
+				};
 			}
 		};
 
@@ -1298,13 +1407,13 @@ namespace engine::render {
 		// fragment interface samples scene images rather than material textures.
 		struct LensVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 		};
 		std::unordered_map<uint64_t, LensVariant> LensPipelines;
 		struct PortalLensProgramBinding {
 			core::Name Shader;
 			assets::ContentHash Hash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 			bool operator==(const PortalLensProgramBinding &other) const {
 				return Shader == other.Shader && Hash == other.Hash;
 			}
@@ -1316,7 +1425,7 @@ namespace engine::render {
 		};
 		// Captured programs have independent residency from authored world namespaces.
 		std::array<PortalLensProgramGroup, 256> PortalLensPrograms;
-		SDL_GPUGraphicsPipeline *CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
+		TargetPipeline CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
 
 		// Failed material, lens and grade attempts are bounded by current owner demand.
 		std::array<std::unordered_map<uint64_t, assets::ContentHash>, 3> ShaderRefusals;
@@ -1353,16 +1462,16 @@ namespace engine::render {
 		// fields SDR then HDR.
 		struct ContentVariant {
 			assets::ContentHash CodeHash;
-			std::array<SDL_GPUGraphicsPipeline *, 4> Particle{};
-			std::array<SDL_GPUGraphicsPipeline *, 2> Field{};
+			std::array<TargetPipeline, 4> Particle{};
+			std::array<TargetPipeline, 2> Field{};
 			SDL_GPUComputePipeline *Clouds = nullptr;
 			SDL_GPUComputePipeline *WeatherClouds = nullptr;
 			// Transparent-layer particles: nearest, blended, additive. Built from
 			// `LayerSpirV` on first use.
-			std::array<SDL_GPUGraphicsPipeline *, 3> Layer{};
+			std::array<TargetPipeline, 3> Layer{};
 			std::vector<uint32_t> LayerSpirV{};
 			// The weather fallback's full-screen pass.
-			SDL_GPUGraphicsPipeline *WeatherFallback = nullptr;
+			TargetPipeline WeatherFallback;
 		};
 		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
 		// The hook variant for `shader` in `owner`'s namespace, or null.
@@ -1370,8 +1479,7 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
-		std::array<SDL_GPUGraphicsPipeline *, 3>
-		ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) const;
+		std::array<TargetPipeline, 3> ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment);
 		// The transparent-layer particle pipelines of hook `shader`, built on
 		// first use since the layer itself is; null when it has none.
 		const ContentVariant *ContentLayerFor(core::Name shader);
@@ -1414,7 +1522,9 @@ namespace engine::render {
 		};
 
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
-		SDL_GPUGraphicsPipeline *ActivePipeline = nullptr;
+		TargetPipeline ActivePipeline;
+		// The formats of the pass `ActivePipeline` was bound in.
+		TargetFormats ActiveFormats = 0;
 
 		// While `HoldDrawPipelines` is set, `DrawSlots` leaves the last
 		// pipeline it chose bound in `HeldDrawPipeline` rather than binding
@@ -1423,14 +1533,14 @@ namespace engine::render {
 		// that issues nothing but `DrawSlots`, uniform pushes and queries in
 		// between; `ReleaseDrawPipelines` puts the pass's own pipeline back.
 		bool HoldDrawPipelines = false;
-		SDL_GPUGraphicsPipeline *HeldDrawPipeline = nullptr;
+		TargetPipeline HeldDrawPipeline;
 		void ReleaseDrawPipelines(SDL_GPURenderPass *pass) {
 			if (HeldDrawPipeline != nullptr && HeldDrawPipeline != ActivePipeline &&
 				ActivePipeline != nullptr) {
-				SDL_BindGPUGraphicsPipeline(pass, ActivePipeline);
+				Graphics.Bind(pass, ActivePipeline, ActiveFormats);
 			}
 			HoldDrawPipelines = false;
-			HeldDrawPipeline = nullptr;
+			HeldDrawPipeline = {};
 		}
 
 		// The submission order, rebuilt each frame and kept so it is not
@@ -1480,8 +1590,8 @@ namespace engine::render {
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();
-		SDL_GPUGraphicsPipeline *ImagePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *OverlayPipeline = nullptr;
+		TargetPipeline ImagePipeline;
+		TargetPipeline OverlayPipeline;
 
 		// Every mesh and texture available to the renderer.
 		MeshTable Meshes;
@@ -1610,8 +1720,8 @@ namespace engine::render {
 		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
 		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
 		// by `Highlights`; null until the first highlight draws.
-		std::array<SDL_GPUGraphicsPipeline *, 2> HighlightMaskPipelines{};
-		std::array<SDL_GPUGraphicsPipeline *, 2> PackedHighlightMaskPipelines{};
+		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;
@@ -1943,10 +2053,10 @@ namespace engine::render {
 		// **Additive is not a cosmetic variant.** Adding is commutative, so an
 		// additive emitter's particles need no back-to-front sort at all; at half a
 		// million particles that is the difference between sorting and not.
-		SDL_GPUGraphicsPipeline *ParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveParticlePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrAdditiveParticlePipeline = nullptr;
+		TargetPipeline ParticlePipeline;
+		TargetPipeline HdrParticlePipeline;
+		TargetPipeline AdditiveParticlePipeline;
+		TargetPipeline HdrAdditiveParticlePipeline;
 
 		// Shared programs for every world's particle pool. The state and output
 		// buffers are world-owned below; the shaders carry no world state.
@@ -1958,8 +2068,8 @@ namespace engine::render {
 		// cohort crosses the raster pipeline; the full requested population stays
 		// resident and is stepped on the device.
 		SDL_GPUComputePipeline *GpuParticleFieldStep = nullptr;
-		SDL_GPUGraphicsPipeline *GpuParticleFieldPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrGpuParticleFieldPipeline = nullptr;
+		TargetPipeline GpuParticleFieldPipeline;
+		TargetPipeline HdrGpuParticleFieldPipeline;
 		struct GpuParticleFieldWorld {
 			uint64_t Id = 0;
 			core::Name Name;
@@ -2136,10 +2246,10 @@ namespace engine::render {
 		// index; a ribbon is a real vertex stream, because its geometry is a
 		// function of where its endpoints are and that is resolved on the CPU
 		// where a test can reach it - `ribbon.vert` carries the argument.
-		SDL_GPUGraphicsPipeline *RibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrRibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AdditiveRibbonPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *HdrAdditiveRibbonPipeline = nullptr;
+		TargetPipeline RibbonPipeline;
+		TargetPipeline HdrRibbonPipeline;
+		TargetPipeline AdditiveRibbonPipeline;
+		TargetPipeline HdrAdditiveRibbonPipeline;
 
 		SDL_GPUBuffer *RibbonBuffer = nullptr;
 		SDL_GPUTransferBuffer *RibbonTransfer = nullptr;
@@ -3027,10 +3137,10 @@ namespace engine::render {
 		// A depth texture and the pipeline that fills it. The **same instance
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
-		SDL_GPUGraphicsPipeline *ShadowPipeline = nullptr;
+		TargetPipeline ShadowPipeline;
 		// The shadow pipeline with neither face culled, for the rain map.
-		SDL_GPUGraphicsPipeline *RainCasterPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *PackedMeshShadowPipeline = nullptr;
+		TargetPipeline RainCasterPipeline;
+		TargetPipeline PackedMeshShadowPipeline;
 		SDL_GPUTexture *ShadowTexture = nullptr;
 
 		// Depth tiles for every shadow-casting local light, kept for the frame
@@ -3267,14 +3377,14 @@ namespace engine::render {
 		bool EnsureDeferredLightingDirectional();
 		bool EnsureDeferredLocalLight();
 		bool EnsureDeferredLocalLightAccumulation();
-		SDL_GPUGraphicsPipeline *AmbientResponsePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingBaselinePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLightingDirectionalPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLocalLightPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DeferredLocalLightAccumulationPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AmbientMergePipeline = nullptr;
-		SDL_GPUGraphicsPipeline *AmbientCorrectPipeline = nullptr;
-		SDL_GPUGraphicsPipeline *DirectionalCorrectPipeline = nullptr;
+		TargetPipeline AmbientResponsePipeline;
+		TargetPipeline DeferredLightingBaselinePipeline;
+		TargetPipeline DeferredLightingDirectionalPipeline;
+		TargetPipeline DeferredLocalLightPipeline;
+		TargetPipeline DeferredLocalLightAccumulationPipeline;
+		TargetPipeline AmbientMergePipeline;
+		TargetPipeline AmbientCorrectPipeline;
+		TargetPipeline DirectionalCorrectPipeline;
 
 		// The beam atlas, made on the frame a hole first transports a shadow.
 		//
@@ -3334,7 +3444,7 @@ namespace engine::render {
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
 		// first use, for `CAPTURE_FORMAT` targets.
-		SDL_GPUGraphicsPipeline *CaptureClearPipeline = nullptr;
+		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
@@ -3462,7 +3572,14 @@ namespace engine::render {
 		// would leave the record saying something false, and the next run would
 		// restore the wrong pipeline - a draw with somebody else's blend state,
 		// which reads as a sorting bug.
-		void BindPipeline(SDL_GPURenderPass *pass, SDL_GPUGraphicsPipeline *pipeline, PipelineFamily family);
+		//
+		// @param formats The formats of the pass, which pick the twin to bind.
+		void BindPipeline(
+			SDL_GPURenderPass *pass,
+			const TargetPipeline &pipeline,
+			PipelineFamily family,
+			TargetFormats formats
+		);
 
 		// Builds the display and HDR pipelines a named fragment shader draws through.
 		//
@@ -3473,7 +3590,7 @@ namespace engine::render {
 		//              `opaque.frag` does - see `Renderer::AddShader`.
 		// @return `false` when the shader or either pipeline could not be built.
 		// Frees a variant's own vertex stages and shadow pipelines.
-		void ReleaseVariantVertex(ShaderVariant &variant);
+		void ReleaseVariant(ShaderVariant &variant);
 
 		bool AddShaderVariant(
 			const core::Name &name,
@@ -3493,8 +3610,8 @@ namespace engine::render {
 		//
 		// @return The pipeline, or null for no shader, an unknown one, or a
 		//         family with no variants.
-		SDL_GPUGraphicsPipeline *VariantFor(const core::Name &shader, core::Name owner) const;
-		SDL_GPUGraphicsPipeline *PackedVariantFor(const core::Name &shader, core::Name owner) const;
+		TargetPipeline VariantFor(const core::Name &shader, core::Name owner) const;
+		TargetPipeline PackedVariantFor(const core::Name &shader, core::Name owner) const;
 
 		enum class SlotSelection : uint8_t {
 			All,

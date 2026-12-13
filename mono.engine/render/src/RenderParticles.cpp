@@ -1646,8 +1646,9 @@ namespace engine::render {
 		TransparentLayerPhase layer,
 		float captureCorner
 	) {
-		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
-		auto *selectedAdditive =
+		TargetPipeline selectedPipeline =
+			target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
+		TargetPipeline selectedAdditive =
 			target == WorldColourTarget::Hdr ? HdrAdditiveParticlePipeline : AdditiveParticlePipeline;
 		if (layer == TransparentLayerPhase::Nearest) {
 			selectedPipeline = selectedAdditive = ParticleLayerPipeline;
@@ -1700,7 +1701,7 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertexBinding, 1);
 
 		uint32_t draws = 0;
-		SDL_GPUGraphicsPipeline *boundParticlePipeline = nullptr;
+		TargetPipeline boundParticlePipeline;
 		ParticleWorld &particleWorld = *ActiveParticleWorld;
 		if (particleWorld.DrawGroups.size() != ParticleGroups.size() ||
 			!particleWorld.DrawPlanStamp.Reusable(
@@ -1794,7 +1795,7 @@ namespace engine::render {
 			// A group with a `Content` hook draws through that shader's own
 			// pipeline, in the transparent layer passes too. Groups sort by
 			// shader, so a rebind happens only where the shader or blend changes.
-			SDL_GPUGraphicsPipeline *wanted = state.Additive ? selectedAdditive : selectedPipeline;
+			TargetPipeline wanted = state.Additive ? selectedAdditive : selectedPipeline;
 			if (layer == TransparentLayerPhase::None) {
 				if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner)) {
 					wanted =
@@ -1802,17 +1803,17 @@ namespace engine::render {
 							->Particle[(target == WorldColourTarget::Hdr ? 2 : 0) + (state.Additive ? 1 : 0)];
 				}
 			} else if (const ContentVariant *content = ContentLayerFor(state.Shader)) {
-				SDL_GPUGraphicsPipeline *const layered = content->Layer
-															 [layer == TransparentLayerPhase::Nearest ? 0
-															  : state.Additive						  ? 2
-																									  : 1];
+				const TargetPipeline &layered = content->Layer
+													[layer == TransparentLayerPhase::Nearest ? 0
+													 : state.Additive						 ? 2
+																							 : 1];
 				if (layered != nullptr) wanted = layered;
 			}
 			if (wanted == nullptr) {
 				continue;
 			}
 			if (wanted != boundParticlePipeline) {
-				BindPipeline(pass, wanted, PipelineFamily::Other);
+				BindPipeline(pass, wanted, PipelineFamily::Other, ActiveFormats);
 				boundParticlePipeline = wanted;
 			}
 
@@ -2001,8 +2002,7 @@ namespace engine::render {
 				if (owner->World == view.World && owner->PhysicalRecipeSignature == recipe)
 					physical = owner.get();
 		}
-		const auto plan =
-			PlanPrecipitationMap(environment, physical, source.Frame, source.Field.HalfExtent);
+		const auto plan = PlanPrecipitationMap(environment, physical, source.Frame, source.Field.HalfExtent);
 		if (!plan) return false;
 		if (state.Precipitation == nullptr) {
 			SDL_GPUBufferCreateInfo info{};
@@ -2246,8 +2246,7 @@ namespace engine::render {
 													std::max(source.Precipitation.Scale, 0.001f)
 											  : view.RainMillimetresPerHour;
 			const float spawned = std::min(
-				std::floor(rate * perMillimetre),
-				float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4))
+				std::floor(rate * perMillimetre), float(std::min(state.ActiveCount, RAIN_SPLASH_CAPACITY / 4))
 			);
 			if (perMillimetre > 0) uniforms.Local.Rates.z = spawned / perMillimetre;
 			uniforms.Splash = glm::vec4{
@@ -2330,13 +2329,13 @@ namespace engine::render {
 			pass == nullptr)
 			return 0;
 		auto &state = *ActiveGpuParticleFieldWorld;
-		auto *pipeline =
+		TargetPipeline pipeline =
 			target == WorldColourTarget::Hdr ? HdrGpuParticleFieldPipeline : GpuParticleFieldPipeline;
 		// A field with a `Content` hook draws through that shader's program.
 		if (const ContentVariant *content = ContentVariantFor(state.Shader, ActiveShaderOwner))
 			pipeline = content->Field[target == WorldColourTarget::Hdr ? 1 : 0];
 		if (pipeline == nullptr) return 0;
-		BindPipeline(pass, pipeline, PipelineFamily::Other);
+		BindPipeline(pass, pipeline, PipelineFamily::Other, ActiveFormats);
 		const SDL_GPUBufferBinding states{state.States, 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &states, 1);
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0}),
@@ -2420,13 +2419,9 @@ namespace engine::render {
 		ActiveGpuParticleFieldIndices.clear();
 		ActiveGpuParticleFieldWorld = nullptr;
 		if (GpuParticleFieldStep != nullptr) SDL_ReleaseGPUComputePipeline(Device, GpuParticleFieldStep);
-		if (GpuParticleFieldPipeline != nullptr)
-			SDL_ReleaseGPUGraphicsPipeline(Device, GpuParticleFieldPipeline);
-		if (HdrGpuParticleFieldPipeline != nullptr)
-			SDL_ReleaseGPUGraphicsPipeline(Device, HdrGpuParticleFieldPipeline);
 		GpuParticleFieldStep = nullptr;
-		GpuParticleFieldPipeline = nullptr;
-		HdrGpuParticleFieldPipeline = nullptr;
+		Graphics.Release(GpuParticleFieldPipeline);
+		Graphics.Release(HdrGpuParticleFieldPipeline);
 	}
 
 	bool Renderer::Impl::ReserveRibbons(uint32_t count) {
@@ -2518,8 +2513,9 @@ namespace engine::render {
 		uint32_t firstVertex,
 		float captureCorner
 	) {
-		auto *selectedPipeline = target == WorldColourTarget::Hdr ? HdrRibbonPipeline : RibbonPipeline;
-		auto *selectedAdditive =
+		TargetPipeline selectedPipeline =
+			target == WorldColourTarget::Hdr ? HdrRibbonPipeline : RibbonPipeline;
+		TargetPipeline selectedAdditive =
 			target == WorldColourTarget::Hdr ? HdrAdditiveRibbonPipeline : AdditiveRibbonPipeline;
 		if (layer == TransparentLayerPhase::Nearest) {
 			selectedPipeline = selectedAdditive = RibbonLayerPipeline;
@@ -2561,11 +2557,11 @@ namespace engine::render {
 						continue;
 					}
 					if (!additiveBound) {
-						BindPipeline(pass, selectedAdditive, PipelineFamily::Other);
+						BindPipeline(pass, selectedAdditive, PipelineFamily::Other, ActiveFormats);
 						additiveBound = true;
 					}
 				} else if (!blendedBound) {
-					BindPipeline(pass, selectedPipeline, PipelineFamily::Other);
+					BindPipeline(pass, selectedPipeline, PipelineFamily::Other, ActiveFormats);
 					blendedBound = true;
 				}
 
@@ -2627,19 +2623,19 @@ namespace engine::render {
 			SDL_GPUShader *vertex = LoadShader("rain-splash.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment = LoadShader("rain-splash.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 			rain.Splash[slot] = MakeSplashPipeline(
-				Device,
+				Graphics,
 				vertex,
 				fragment,
 				slot == 1 ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : ColourFormat(),
 				DepthFormat
 			);
 			if (rain.Splash[slot] == nullptr) ENGINE_ERROR("rain splash pipeline: {}", SDL_GetError());
-			if (vertex != nullptr) SDL_ReleaseGPUShader(Device, vertex);
-			if (fragment != nullptr) SDL_ReleaseGPUShader(Device, fragment);
+			Graphics.ReleaseShader(vertex);
+			Graphics.ReleaseShader(fragment);
 		}
-		SDL_GPUGraphicsPipeline *pipeline = rain.Splash[slot];
+		const TargetPipeline &pipeline = rain.Splash[slot];
 		if (pipeline == nullptr) return 0;
-		BindPipeline(pass, pipeline, PipelineFamily::Other);
+		BindPipeline(pass, pipeline, PipelineFamily::Other, ActiveFormats);
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
 		struct SplashFrame {

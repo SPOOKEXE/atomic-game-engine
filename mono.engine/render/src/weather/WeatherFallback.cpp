@@ -190,10 +190,11 @@ namespace engine::render {
 		// A cloud with a `Content` hook draws its fallback through that shader.
 		const auto *content =
 			State->ContentVariantFor(lighting.EnvironmentState.CloudShader, State->ActiveShaderOwner);
-		SDL_BindGPUGraphicsPipeline(
+		State->Graphics.Bind(
 			pass,
 			content != nullptr && content->WeatherFallback != nullptr ? content->WeatherFallback
-																	  : State->WeatherFallbackPipeline
+																	  : State->WeatherFallbackPipeline,
+			PackTargetFormats(target.Format)
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		const auto &passUniforms = captureUniforms ? *captureUniforms : Prepared.Uniforms;

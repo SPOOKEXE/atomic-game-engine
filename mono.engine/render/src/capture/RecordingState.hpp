@@ -64,6 +64,7 @@ namespace engine::render {
 		SDL_GPUColorTargetInfo ColourTarget{};
 		SDL_GPUColorTargetInfo WindowTarget{};
 		SDL_GPUDepthStencilTargetInfo DepthTarget{};
+		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 		// The shared linear sampler, created by whichever pass first needs it.
 		SDL_GPUSampler *Sampler = nullptr;
 

@@ -410,7 +410,9 @@ namespace engine::render {
 				}
 			}
 			// Each recursive capture owns its reflected eye and oblique pane clip.
-			DrawGroundGrid(pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr);
+			DrawGroundGrid(
+				pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr, State->ActiveFormats
+			);
 			const auto drawInterface = [&](bool onTop) {
 				if (Prepared.DrawInterface) {
 					Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
@@ -424,7 +426,8 @@ namespace engine::render {
 							entry.Width,
 							entry.Height,
 							cornerX,
-							cornerY
+							cornerY,
+							State->ActiveFormats
 						},
 						onTop,
 						WorldColourTarget::Hdr
@@ -434,7 +437,10 @@ namespace engine::render {
 			drawInterface(false);
 			if (!bank.CaptureBlendOrder.empty()) {
 				State->BindPipeline(
-					pass, State->HdrTransparentPipeline, Impl::PipelineFamily::HdrTransparent
+					pass,
+					State->HdrTransparentPipeline,
+					Impl::PipelineFamily::HdrTransparent,
+					State->ActiveFormats
 				);
 			}
 			for (size_t order = 0; order < bank.CaptureBlendOrder.size();) {
@@ -551,7 +557,9 @@ namespace engine::render {
 			if (pass == nullptr) {
 				return pass;
 			}
-			State->BindPipeline(pass, State->CaptureClearPipeline, Impl::PipelineFamily::Other);
+			State->BindPipeline(
+				pass, State->CaptureClearPipeline, Impl::PipelineFamily::Other, State->ActiveFormats
+			);
 			const glm::vec4 fog{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f};
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &fog, sizeof(fog));
 			for (const SDL_Rect &cell : cleared) {
