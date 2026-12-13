@@ -119,6 +119,9 @@ namespace engine::game {
 		// @since v0.26
 		TextChatMessage = 14,
 
+		// Client to host: the locale its player reads in. `game/ViewerLocale.hpp`.
+		ViewerLocale = 17,
+
 		// Client to host: my character used or stopped using the tool it holds.
 		// `game/ToolActivation.hpp`.
 		ToolActivation = 15,

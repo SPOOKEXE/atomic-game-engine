@@ -797,6 +797,7 @@ namespace client {
 
 		ConnectedServer = {};
 		ReportedJoin = false;
+		SentLocale.clear();
 		ReportedAdmission = false;
 		FreshAdmissionSent = false;
 		AdmissionRefused = false;
@@ -1406,6 +1407,7 @@ namespace client {
 			game::UnpackTeleportLuggage(store, settings);
 		});
 		ReportedJoin = true;
+		SentLocale.clear();
 		ReportedAdmission = true;
 		FreshAdmissionSent = true;
 		InputLocalEpoch = localInputEpoch;

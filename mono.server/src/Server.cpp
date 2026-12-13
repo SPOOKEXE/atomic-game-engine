@@ -34,6 +34,7 @@
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/game/ToolActivation.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
@@ -53,6 +54,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -2335,6 +2337,16 @@ namespace server {
 						refusal.Diagnostic = "portal session request is not available";
 						ReplyToAdmission(client, engine::game::EncodePortalSession(refusal));
 					}
+					return;
+				}
+				if (std::string locale; engine::game::DecodeViewerLocale(payload, locale)) {
+					const auto assigned = Players.find(client.Index);
+					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+					Worlds().Enter(
+						PrimaryWorld, [player = assigned->second.Instance, &locale](engine::ecs::Store &store) {
+							(void)engine::scene::SetPlayerLocale(store, player, locale);
+						}
+					);
 					return;
 				}
 				engine::script::TextChatSendRequest chat;

@@ -62,6 +62,7 @@
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -317,6 +318,8 @@ namespace client {
 			case SDL_EVENT_DROP_FILE:
 			case SDL_EVENT_DROP_TEXT:
 				return "drop";
+			case SDL_EVENT_LOCALE_CHANGED:
+				return "locale";
 			case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 			case SDL_EVENT_GAMEPAD_BUTTON_UP:
 			case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -481,6 +484,8 @@ namespace client {
 			ENGINE_ERROR("SDL_Init: {}", SDL_GetError());
 			return false;
 		}
+		// A data factory's output may not depend on the machine it ran on.
+		SystemLocale = Settings.DataFactory ? std::string(engine::scene::DEFAULT_LOCALE) : PlatformLocale();
 
 		// A touch screen makes `UserInputService.TouchEnabled` true before the
 		// first finger lands, so the default controls can draw their stick.
@@ -3031,6 +3036,8 @@ namespace client {
 
 			SDL_Event event;
 			while (SDL_PollEvent(&event)) {
+				if (event.type == SDL_EVENT_LOCALE_CHANGED && !Settings.DataFactory)
+					SystemLocale = PlatformLocale();
 				if (event.type == SDL_EVENT_JOYSTICK_ADDED) {
 					if (SDL_IsGamepad(event.jdevice.which)) {
 						if (SDL_Gamepad *gamepad = SDL_OpenGamepad(event.jdevice.which); gamepad != nullptr) {
@@ -3243,6 +3250,8 @@ namespace client {
 			Universe_->Enter(menuWorld, [this](engine::ecs::Store &store) {
 				const auto actions = engine::gui::SettingsMenuActionsOf(store);
 				MenuActions.assign(actions.begin(), actions.end());
+				const auto locales = engine::gui::WorldLocalization(store).Locales();
+				Menu.SetLocales({locales.begin(), locales.end()}, SystemLocale);
 			});
 		}
 
@@ -3265,6 +3274,8 @@ namespace client {
 			}
 			PresentationInvalidated = true;
 		}
+
+		SyncLocale(engine::core::Clock::Seconds());
 
 		// Scripts see the menu through `GuiService.MenuIsOpen`. Written when the
 		// menu or the interface world changes, so each open and close is one
@@ -4759,7 +4770,7 @@ namespace client {
 				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
 				request.Fonts = Interface.FontPackageForCompile();
 				request.Catalogue = &engine::gui::WorldLocalization(store);
-				request.Locale = Settings.Locale;
+				request.Locale = engine::scene::ViewerLocale(store);
 				// **Before the layout, and that order is the whole of it.** A
 				// `SurfaceGui` sized in pixels-per-stud and a `BillboardGui`
 				// sized in studs both need numbers `gui` cannot reach - the

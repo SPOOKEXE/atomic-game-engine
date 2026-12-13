@@ -8,6 +8,7 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
@@ -216,7 +217,9 @@ int main(int argc, char **argv) {
 		"TEXT",
 		"Type this into the focused TextBox once, mid-run. Pairs with --click; see Options::TypedText"
 	);
-	arguments.Value("locale", "TAG", "Use this localization tag for the interface, for example fr-CA");
+	arguments.Value(
+		"locale", "TAG", "Show the interface in this locale, for example fr-CA. Follows the system without it"
+	);
 	arguments.Value(
 		"capture",
 		"PATH",
@@ -300,15 +303,11 @@ int main(int argc, char **argv) {
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
 	if (auto locale = arguments.Get("locale")) {
-		if (locale->empty() || locale->size() > engine::gui::LocalizationCatalogue::MAXIMUM_LOCALE_BYTES) {
-			std::fprintf(
-				stderr,
-				"--locale must contain 1 to %zu bytes.\n",
-				engine::gui::LocalizationCatalogue::MAXIMUM_LOCALE_BYTES
-			);
+		options.Locale = engine::core::NormalizeLocale(*locale);
+		if (options.Locale.empty()) {
+			std::fprintf(stderr, "--locale must be a locale tag such as fr or pt-BR.\n");
 			return 2;
 		}
-		options.Locale = *locale;
 	}
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {

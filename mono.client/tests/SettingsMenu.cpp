@@ -35,6 +35,34 @@ TEST_CASE("the settings menu toggles live presentation features", "[client][sett
 	CHECK_FALSE(settings.EnablePostProcessing);
 }
 
+TEST_CASE(
+	"the language row cycles the system and every locale a table has", "[client][settings][localization]"
+) {
+	Options settings;
+	SettingsMenu menu;
+	menu.Toggle();
+	menu.Move(1);
+	menu.Move(1);
+	menu.Move(1);
+	menu.Move(1);
+
+	// With no table there is nothing to choose.
+	REQUIRE(menu.Activate(settings).Result == SettingsMenuResult::Changed);
+	CHECK(settings.Locale.empty());
+
+	menu.SetLocales({"en", "fr"}, "de-AT");
+	CHECK(menu.LanguageRow(settings) == "LANGUAGE: SYSTEM (de-AT)");
+	for (const char *expected : {"en", "fr", "", "en"}) {
+		REQUIRE(menu.Activate(settings).Result == SettingsMenuResult::Changed);
+		CHECK(settings.Locale == expected);
+	}
+	CHECK(menu.LanguageRow(settings) == "LANGUAGE: en");
+
+	settings.Locale = "ja";
+	(void)menu.Activate(settings);
+	CHECK(settings.Locale.empty());
+}
+
 TEST_CASE("settings navigation wraps and resume closes the menu", "[client][settings]") {
 	Options settings;
 	SettingsMenu menu;
@@ -59,7 +87,7 @@ TEST_CASE("script actions participate in settings navigation", "[client][setting
 	};
 	menu.Toggle();
 
-	for (size_t index = 0; index < SettingsMenu::BUILTIN_TOGGLES; index++) {
+	for (size_t index = 0; index < SettingsMenu::BUILTIN_ROWS; index++) {
 		menu.Move(1, actions.size());
 	}
 	const client::SettingsMenuActivation activated = menu.Activate(settings, actions);

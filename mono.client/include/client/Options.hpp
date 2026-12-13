@@ -68,8 +68,9 @@ namespace client {
 		float InterfaceScale = 1.0f;
 		float TextScale = 1.0f; // Viewer text accessibility scale.
 
-		// The viewer's requested localization tag. It affects only presentation.
-		std::string Locale = "en";
+		// The locale the interface is shown in, as a canonical tag, or empty to
+		// follow the operating system.
+		std::string Locale;
 
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;

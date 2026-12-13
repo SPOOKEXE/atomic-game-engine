@@ -62,6 +62,7 @@
 
 #include <client/Accessibility.hpp>
 #include <client/Actions.hpp>
+#include <client/ClientLocale.hpp>
 #include <client/ActiveScenes.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
@@ -227,6 +228,9 @@ namespace client {
 		void SubmitTeleportRequests(double nowSeconds);
 		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
 		void SubmitTextChat(double nowSeconds);
+		// Shows the interface world in the player's locale, takes a change a script
+		// made, and tells the server when either moved it.
+		void SyncLocale(double nowSeconds);
 		// Sends the replica's queued uses of its player's held tool to the server.
 		void SubmitToolActivations(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
@@ -1240,6 +1244,12 @@ namespace client {
 		// replicated world has a view channel yet. A client logs "joined" once,
 		// not every frame at six hundred a second.
 		bool ReportedJoin = false;
+
+		// The operating system's locale, the interface world's, and the one this
+		// server was last told, which is empty until it has been.
+		std::string SystemLocale;
+		LocaleFollower Locales;
+		std::string SentLocale;
 
 		// The automatic redial after a lost session. `ReconnectAt` is zero when
 		// none is pending; `ReconnectsLeft` refills on every successful join.
