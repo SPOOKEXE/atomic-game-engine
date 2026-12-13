@@ -19,6 +19,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Rings`, `Playground`, `Slide`, `Workshop` | First scenes: scripted parts, a character world, a physics park, meshes and images made in Luau. |
 | `Materials`, `Environment`, `Particles`, `Planet`, `Terrain`, `Magic` | Authored materials, sky and fog, emitters, procedural planets, endless terrain, spells that dig into it. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
+| `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `BlackHoleSimulator` | A gravitational lens and its light emission as two separate instances. |
 | `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour. |
 | `SoftBodies`, `SkinBench`, `RainYard` | Soft bodies and spring bones; skin deformation; water on surfaces. |

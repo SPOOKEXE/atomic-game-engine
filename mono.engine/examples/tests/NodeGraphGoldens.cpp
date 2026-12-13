@@ -84,6 +84,7 @@ namespace {
 		{"CompositorDemo.pipeline", 133, 0xa90814b15b4f5e6ull, 190, 0x451b2711604884b7ull},
 		{"RaytraceDemo.pipeline", 55, 0x9067e99ef677e17dull, 38, 0x54c3e80dfeb4c0f1ull},
 		{"PathtraceDemo.pipeline", 64, 0x7c4e430c7703465aull, 44, 0x3e952f8e03315ea9ull},
+		{"PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
 	};
 }
 
