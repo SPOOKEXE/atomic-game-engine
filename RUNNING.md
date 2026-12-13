@@ -237,6 +237,62 @@ tagged cases took 2,067 of the 2,519 case-seconds in the full run.
 Examples: `just run --stats`, `just host --ticks 300`,
 `just serve --root ./content`, and `just mcp 8738 --width 1600`.
 
+### Run one game on several machines
+
+One machine is the driver. It runs the main world and gives the worlds named by
+`--remote-world` to hosts that join it. Players connect to the driver and are sent
+on when they teleport.
+
+Make a key once and put it in `server.ini` on every machine, readable only by the
+account that runs the server. `--host-key` works too, but a command line is visible
+to other users of the machine.
+
+```sh
+printf '[server]\nhost-key = %s\n' "$(openssl rand -hex 32)" > server.ini
+```
+
+```sh
+# The driver, at 10.0.0.1.
+server --config server.ini --game game.agame --listen 7000 \
+  --accept-hosts 7100 --remote-world Arena --checkpoint-seconds 10
+
+# Each other machine, with its own name.
+server --config server.ini --game game.agame --listen 7000 \
+  --join 10.0.0.1:7100 --host alpha
+```
+
+| Flag | Where | Purpose |
+|---|---|---|
+| `--accept-hosts PORT` | driver | TCP port the hosts join on. |
+| `--remote-world NAME` | driver | A world to place on a host. Repeat it for more. |
+| `--checkpoint-seconds N` | driver | Keep a copy of each hosted world this often. Without it, a world whose host dies starts again from the game. |
+| `--gather-hosts N` | driver | Wait for this many hosts before the first world is placed. Default: `1`. |
+| `--spawn-hosts-after N` | driver | Start a host on the driver's machine for a world nobody took in this many seconds. Default: never. |
+| `--join HOST:PORT` | host | The driver to join. |
+| `--host NAME` | host | What this host is called. It must be unique. |
+| `--host-address IP` | host | Where players reach this host, when that is not the address the driver sees. |
+
+- When the driver accepts players, each host holds one world. Run one more host
+  than there are worlds to have a spare. Hosts that do not listen hold
+  `--worlds-per-host` worlds each.
+- When a host dies, its worlds start on another host from their last copy. Players
+  who were on it go back to the driver, which takes the client about 30 seconds to
+  decide when the machine vanished without closing the connection.
+- A world that loses three hosts in a row within a minute of starting is held down,
+  and the driver's log says so.
+- Every machine needs the same engine version, the same game and the same content
+  store. The first two are checked when a host joins.
+- Keep the machines on one local network. The driver and its hosts exchange
+  messages several times a tick, and a slow link slows every world.
+- A host exits when its driver goes away. Run it under a service manager that
+  starts it again. It looks for the driver for 30 seconds before it gives up.
+- The driver itself is not replaced. When it dies, the game is down until it is
+  started again.
+- `engine_info` on the driver's MCP port lists the hosts and where each world is.
+
+Scripts start from their first line when a world comes back, so a script that builds
+the world must look for what is already there.
+
 ## Documentation and schemas
 
 | Recipe | Purpose |

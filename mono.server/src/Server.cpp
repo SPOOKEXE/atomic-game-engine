@@ -1,4 +1,5 @@
 #include "ObservationSink.hpp"
+#include "ProjectWorlds.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
@@ -37,6 +38,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -437,6 +439,35 @@ namespace server {
 		engine::gui::InstallGuiServices(store);
 	}
 
+	bool Server::PrepareLateWorlds() {
+		// Later worlds and package VMs must not register types after Seal. The
+		// bootstrap runs no source and releases its VM before its store.
+		engine::scene::RegisterSceneClasses();
+		engine::effects::RegisterEffectClasses();
+		(void)engine::script::ScriptClass();
+		engine::world::WorldSettings bootstrap;
+		bootstrap.Name = engine::core::Name("server.bootstrap");
+		bootstrap.TickRate = Settings.TickRate;
+		const engine::world::WorldId world = Worlds().Create(bootstrap);
+		bool ready = false;
+		if (!world.IsValid() ||
+			Worlds().Enter(
+				world,
+				[&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+					PrepareFactoryWorld(store, systems);
+					engine::script::RuntimeLimits limits;
+					limits.Role = engine::script::HostRole::OfServer();
+					ready =
+						engine::script::MakeRuntime(store, engine::script::Language::Luau, limits) != nullptr;
+				}
+			) != engine::world::WorldStatus::Ok ||
+			!ready || Worlds().Destroy(world) != engine::world::WorldStatus::Ok) {
+			ENGINE_ERROR("server could not prepare storage for the worlds made after it starts");
+			return false;
+		}
+		return true;
+	}
+
 	bool Server::BeginServingContent() {
 		if (Settings.ContentStore.empty()) {
 			return true;
@@ -825,6 +856,7 @@ namespace server {
 			return false;
 		}
 		if (Settings.HostTickExchange && !IsHost()) return false;
+		if (!CheckHostOptions()) return false;
 		LocalWorlds = 1;
 		RemoteHosts = 0;
 		AutomaticWorldPlacement = false;
@@ -889,6 +921,11 @@ namespace server {
 		RegisterServerComponents();
 		engine::script::RegisterPortalTransferComponents();
 
+		// Before the universe, whose clock and rates are the driver's to set.
+		if (!Settings.JoinAddress.empty() && !JoinAsHost()) {
+			return false;
+		}
+
 		engine::world::UniverseSettings universe;
 
 		// Federated hosts do not own shared bus state.
@@ -906,6 +943,14 @@ namespace server {
 		driver.Hosts.SharedHosts = RemoteHosts;
 		driver.Hosts.PinToPhysicalCores = AutomaticWorldPlacement && RemoteHosts > 0;
 		driver.Hosts.FirstPhysicalCore = 1;
+		driver.Placement.OnJoin = Settings.AcceptHostsPort >= 0;
+		driver.Placement.GatherHosts = Settings.GatherHosts;
+		driver.Placement.SpawnAfterSeconds = Settings.SpawnHostsAfterSeconds;
+		if (Settings.SpawnHostsAfterSeconds >= 0.0) {
+			// A world that may start here by then is not also held for a crowd.
+			driver.Placement.GatherSeconds =
+				std::min(driver.Placement.GatherSeconds, Settings.SpawnHostsAfterSeconds);
+		}
 
 		driver.Hosts.Program = Settings.HostProgram.empty() ? ThisProgram() : Settings.HostProgram;
 
@@ -928,6 +973,10 @@ namespace server {
 			"--processes",
 			std::to_string(1u + PlannedHosts()),
 		};
+		if (Settings.CheckpointSeconds > 0.0) {
+			driver.Hosts.Arguments.emplace_back("--checkpoint-seconds");
+			driver.Hosts.Arguments.emplace_back(std::to_string(Settings.CheckpointSeconds));
+		}
 		if (Settings.WallClock >= 0.0) {
 			// Every process pins the same instant, or a federated world would
 			// date its scripts differently from the driver's.
@@ -1054,32 +1103,7 @@ namespace server {
 			const auto prepareFactoryWorld = [this](
 												 engine::ecs::Store &store, engine::ecs::Scheduler &systems
 											 ) { PrepareFactoryWorld(store, systems); };
-			// Later MCP worlds and package VMs must not register types after Seal.
-			// The bootstrap runs no source and releases its VM before its store.
-			engine::scene::RegisterSceneClasses();
-			engine::effects::RegisterEffectClasses();
-			(void)engine::script::ScriptClass();
-			engine::world::WorldSettings bootstrap;
-			bootstrap.Name = engine::core::Name("server.data-factory.bootstrap");
-			bootstrap.TickRate = Settings.TickRate;
-			const engine::world::WorldId bootstrapWorld = Worlds().Create(bootstrap);
-			bool bootstrapReady = false;
-			if (!bootstrapWorld.IsValid() ||
-				Worlds().Enter(
-					bootstrapWorld,
-					[&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-						prepareFactoryWorld(store, systems);
-						engine::script::RuntimeLimits limits;
-						limits.Role = engine::script::HostRole::OfServer();
-						const auto runtime =
-							engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
-						bootstrapReady = runtime != nullptr;
-					}
-				) != engine::world::WorldStatus::Ok ||
-				!bootstrapReady || Worlds().Destroy(bootstrapWorld) != engine::world::WorldStatus::Ok) {
-				ENGINE_ERROR("server could not prepare isolated data-factory world storage");
-				return false;
-			}
+			if (!PrepareLateWorlds()) return false;
 			DataFactory = std::make_unique<engine::world::DataFactorySession>(Worlds());
 			DataFactory->SetRetainUnaffectedWorlds(true);
 			DataFactory->SetPauseParticipant([this](
@@ -1549,34 +1573,19 @@ namespace server {
 	}
 
 	bool Server::HostProject() {
-		engine::game::ProjectValidationReport projectReport;
-		auto opened = engine::game::OpenProject(Settings.GamePath, {}, projectReport);
-		if (!opened) {
-			const std::string reason = projectReport.Findings.empty()
-										   ? "project could not be opened"
-										   : projectReport.Findings.front().Explanation;
-			ENGINE_ERROR("--game '{}' failed: {}", Settings.GamePath, reason);
-			return false;
-		}
 		engine::game::GameInfo info;
 		std::string error;
-
-		const engine::game::ProjectKind kind = engine::game::ClassifyProject(opened->Entrypoint());
-		if (kind == engine::game::ProjectKind::WorldFile) {
-			const engine::world::WorldId imported =
-				engine::game::ImportWorld(Worlds(), opened->Entrypoint(), engine::core::Name{}, error);
-			if (!imported.IsValid()) {
-				ENGINE_ERROR("--game '{}' failed: {}", Settings.GamePath, error);
-				return false;
-			}
-			info.Name = Worlds().NameOf(imported);
-		} else if (!engine::game::LoadGame(Worlds(), opened->Entrypoint(), info, error)) {
-			ENGINE_ERROR("--game '{}' failed: {}", Settings.GamePath, error);
+		auto opened = LoadProjectWorlds(Worlds(), Settings.GamePath, info);
+		if (!opened) {
 			return false;
 		}
-		if (Worlds().Worlds().empty()) {
-			ENGINE_ERROR("--game '{}' failed: {}", Settings.GamePath, error);
-			return false;
+		if (Settings.AcceptHostsPort >= 0 || (Settings.AwaitGrants && GrantDocuments.empty())) {
+			auto documents = WorldDocuments(Worlds());
+			if (!documents) {
+				return false;
+			}
+			if (Settings.AcceptHostsPort >= 0) ContentIdentity = IdentityOf(*documents);
+			if (Settings.AwaitGrants) GrantDocuments = std::move(*documents);
 		}
 		ProjectPlaces.clear();
 		for (const auto id : Worlds().Worlds())
@@ -1759,95 +1768,106 @@ namespace server {
 
 		// A supervised host runs only its granted worlds and streams its first grant.
 		// An unsupervised project runs every local world and streams the first one.
-		PrimaryWorld =
-			IsHost() ? Worlds().Find(engine::core::Name(Settings.HostWorlds.front())) : worlds.front();
+		// A host that waits for grants has none until the first one.
+		if (!IsHost()) {
+			PrimaryWorld = worlds.front();
+		} else if (!Settings.HostWorlds.empty()) {
+			PrimaryWorld = Worlds().Find(engine::core::Name(Settings.HostWorlds.front()));
+		}
 
 		for (const engine::world::WorldId id : worlds) {
 			if (Worlds().IsRemote(id)) {
 				continue;
 			}
-
-			// Read before the borrow, so the settings lookup is not made from
-			// inside the world it is asking about.
-			const double physicsTickRate = Worlds().SettingsOf(id).PhysicsTickRate;
-
-			Worlds().Enter(
-				id, [this, id, physicsTickRate](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-					// A standalone world may intentionally omit the standard
-					// service roots. Furnish them before scripts ask for
-					// Workspace or any server-side service. Both calls are
-					// idempotent for saved projects that already carry them.
-					(void)engine::scene::InstallServices(store);
-					(void)engine::gui::InstallGuiServices(store);
-					(void)engine::script::InstallDefaultPlayerScripts(store);
-
-					// **Before the scripts, because a script may create a
-					// part.** `PreparePhysicsWorld` calls `Store::Observe`,
-					// which moves every row already carrying the component
-					// into an archetype with somewhere to put the change
-					// bits - a structural change, and one that is free on an
-					// empty world and a re-shuffle on a populated one.
-					PrepareSimulation(store, systems, physicsTickRate);
-
-					// **Beside the physics, because it is what the physics
-					// resolves a mesh collider through.** See `ContentShapes`.
-					InstallCollisionShapes(store);
-
-					if (id == PrimaryWorld && Settings.Chatter) {
-						store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
-					}
-				}
-			);
+			PrepareProjectWorld(id);
 		}
 
 		ENGINE_INFO(
 			"hosting '{}' - {} world(s), serving '{}'",
 			info.Name.IsValid() ? info.Name.Text() : "game",
 			worlds.size(),
-			Worlds().NameOf(PrimaryWorld).Text()
+			PrimaryWorld.IsValid() ? Worlds().NameOf(PrimaryWorld).Text() : "none yet"
 		);
 		return true;
 	}
 
+	void Server::PrepareProjectWorld(engine::world::WorldId world) {
+		// Read before the borrow, so the settings lookup is not made from
+		// inside the world it is asking about.
+		const double physicsTickRate = Worlds().SettingsOf(world).PhysicsTickRate;
+		const bool chatter = Settings.Chatter && (world == PrimaryWorld || !PrimaryWorld.IsValid());
+
+		Worlds().Enter(
+			world,
+			[this, chatter, physicsTickRate](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+				// A standalone world may intentionally omit the standard
+				// service roots. Furnish them before scripts ask for
+				// Workspace or any server-side service. Both calls are
+				// idempotent for saved projects that already carry them.
+				(void)engine::scene::InstallServices(store);
+				(void)engine::gui::InstallGuiServices(store);
+				(void)engine::script::InstallDefaultPlayerScripts(store);
+
+				// **Before the scripts, because a script may create a
+				// part.** `PreparePhysicsWorld` calls `Store::Observe`,
+				// which moves every row already carrying the component
+				// into an archetype with somewhere to put the change
+				// bits - a structural change, and one that is free on an
+				// empty world and a re-shuffle on a populated one.
+				PrepareSimulation(store, systems, physicsTickRate);
+
+				// **Beside the physics, because it is what the physics
+				// resolves a mesh collider through.** See `ContentShapes`.
+				InstallCollisionShapes(store);
+
+				if (chatter) {
+					store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
+				}
+			}
+		);
+	}
+
 	bool Server::StartScripts() {
+		for (const engine::world::WorldId id : Worlds().Worlds()) {
+			if (!Worlds().IsRemote(id) && !StartScriptsOf(id)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool Server::StartScriptsOf(engine::world::WorldId id) {
 		// A scene is one script, so its failure leaves nothing to serve. In a
 		// project one broken script leaves the healthy ones running.
 		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfServer();
 
-		for (const engine::world::WorldId id : Worlds().Worlds()) {
-			if (Worlds().IsRemote(id)) {
-				continue;
-			}
+		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
+		std::string failure;
+		bool started = false;
+		Worlds().Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
+			// The same call the studio's Play makes. A replayed snapshot keeps
+			// its script cadence; a fresh world has none and gets its rate.
+			auto runtime = engine::game::StartWorldScripts(
+				store,
+				systems,
+				limits,
+				failure,
+				nullptr,
+				scriptTickRate,
+				engine::game::ScriptClockStart::Preserve
+			);
+			if (!runtime) return;
+			started = true;
+			Runtimes.emplace_back(id, std::move(runtime));
+		});
 
-			const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
-			std::string failure;
-			bool started = false;
-			Worlds().Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
-				// The same call the studio's Play makes. A replayed snapshot keeps
-				// its script cadence; a fresh world has none and gets its rate.
-				auto runtime = engine::game::StartWorldScripts(
-					store,
-					systems,
-					limits,
-					failure,
-					nullptr,
-					scriptTickRate,
-					engine::game::ScriptClockStart::Preserve
-				);
-				if (!runtime) return;
-				started = true;
-				Runtimes.emplace_back(id, std::move(runtime));
-			});
-
-			if (!failure.empty()) {
-				ENGINE_ERROR("world '{}': {}", Worlds().NameOf(id).Text(), failure);
-			}
-			// A rejected world language has no runtime and refuses hosting.
-			if (!started || (scene && !failure.empty())) return false;
+		if (!failure.empty()) {
+			ENGINE_ERROR("world '{}': {}", Worlds().NameOf(id).Text(), failure);
 		}
-		return true;
+		// A rejected world language has no runtime and refuses hosting.
+		return started && (!scene || failure.empty());
 	}
 
 	bool Server::BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
@@ -4042,7 +4062,8 @@ namespace server {
 	}
 
 	size_t Server::PlannedHosts() const {
-		if (Settings.RemoteWorlds.empty()) {
+		// Hosts that join run on machines of their own.
+		if (Settings.RemoteWorlds.empty() || Settings.AcceptHostsPort >= 0) {
 			return 0;
 		}
 
@@ -4104,7 +4125,13 @@ namespace server {
 		for (const std::string &name : Settings.RemoteWorlds)
 			remote.push_back(HostedWorldSettings(engine::core::Name(name)));
 
+		if (!OpenHostGate()) {
+			return false;
+		}
 		const size_t started = Driver_->Start(remote);
+		if (Gate != nullptr) {
+			return true;
+		}
 		if (started == 0) {
 			ENGINE_ERROR("no host could be started for {} world(s)", remote.size());
 			return false;
@@ -4115,13 +4142,17 @@ namespace server {
 	}
 
 	bool Server::InitialiseHost() {
-		auto channel = engine::parallel::AdoptInheritedChannel();
+		auto channel =
+			JoinedChannel != nullptr ? std::move(JoinedChannel) : engine::parallel::AdoptInheritedChannel();
 		if (channel == nullptr) {
 			// A host with no driver is a process that would tick worlds nobody
 			// asked for and answer to nobody. Refusing is the honest outcome,
 			// and it is also what stops `--host` from looking like a way to run
 			// the server with a nicer name.
-			ENGINE_ERROR("--host was given but this process was not started with a channel to a driver");
+			ENGINE_ERROR(
+				"--host was given but this process was not started with a channel to a driver, and --join "
+				"names none to dial"
+			);
 			return false;
 		}
 
@@ -4129,17 +4160,14 @@ namespace server {
 			std::move(channel), engine::core::Name(Settings.HostName)
 		);
 
-		if (Settings.HostWorlds.empty()) {
+		if (Settings.HostWorlds.empty() && !Settings.AwaitGrants) {
 			ENGINE_ERROR("host '{}' was granted no worlds", Settings.HostName);
 			return false;
 		}
 
-		const auto projectKind = engine::game::ClassifyProject(Settings.GamePath);
-		const bool project = projectKind == engine::game::ProjectKind::WorldFile ||
-							 projectKind == engine::game::ProjectKind::GameFile ||
-							 projectKind == engine::game::ProjectKind::UniverseFolder ||
-							 projectKind == engine::game::ProjectKind::ProjectZip;
+		const bool project = IsProject(Settings.GamePath);
 		if (project && !HostProject()) return false;
+		if (Settings.AwaitGrants && !PrepareLateWorlds()) return false;
 		if (!project)
 			for (const std::string &name : Settings.HostWorlds) {
 				ProjectPlaces.emplace_back(engine::script::SplitInstanceName(name).Place);
@@ -4175,7 +4203,8 @@ namespace server {
 			return false;
 		}
 
-		if (!BeginListening()) {
+		// With no world there is nothing to serve. The first grant opens the port.
+		if (PrimaryWorld.IsValid() && !BeginListening()) {
 			return false;
 		}
 
@@ -4317,8 +4346,19 @@ namespace server {
 				break;
 			}
 
+			case engine::world::HostSignal::Checkpoint:
+				// Whole or not is settled when the grant it goes with arrives.
+				(void)Arriving.Add(frame.Piece);
+				break;
+
+			case engine::world::HostSignal::Grant:
+				if (!TakeGrant(frame.World, frame.Tick)) asked = true;
+				break;
+
 			case engine::world::HostSignal::PresentationDirectory:
 			case engine::world::HostSignal::TickExchangeResult:
+			case engine::world::HostSignal::Granted:
+			case engine::world::HostSignal::GrantRefused:
 			case engine::world::HostSignal::Traffic:
 			case engine::world::HostSignal::Ready:
 			case engine::world::HostSignal::Heartbeat:
@@ -4423,6 +4463,8 @@ namespace server {
 		}
 
 		HostExchange.reset();
+		Gate.reset();
+		JoinedChannel.reset();
 		if (Link != nullptr) {
 			Link->Close();
 			Link.reset();
@@ -4516,7 +4558,7 @@ namespace server {
 		uint64_t hostTrafficAcceptedWindow = 0;
 		uint64_t hostDeliveriesSentWindow = 0;
 		uint64_t hostDeliveriesDroppedWindow = 0;
-		std::vector<engine::core::Name> reportedReadyHosts;
+		std::vector<std::pair<engine::core::Name, uint16_t>> reportedReadyHosts;
 		reportedReadyHosts.reserve(Settings.RemoteWorlds.size());
 		const auto ticksSoFar = [this, &lastObservedTick, &cumulativeObservedTicks] {
 			const uint64_t observed = !Worlds().IsRemote(PrimaryWorld)
@@ -4674,6 +4716,25 @@ namespace server {
 				continue;
 			}
 
+			// A host without a world has nothing to tick. It answers its driver and
+			// waits to be given one.
+			if (IsHost() && !PrimaryWorld.IsValid()) {
+				const double nowSeconds = static_cast<double>(tickStarted) / 1e9;
+				if (nowSeconds - IdleBeatAt >= 1.0) {
+					IdleBeatAt = nowSeconds;
+					Link->Heartbeat(0);
+				}
+				const bool linked = ServiceLink();
+				engine::core::FrameGraph::EndFrame();
+				if (!linked ||
+					(Settings.Seconds > 0.0 &&
+					 static_cast<double>(tickStarted - started) / 1e9 >= Settings.Seconds)) {
+					break;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				continue;
+			}
+
 			if (Replayer_) {
 				// The recording decides the frame time as well as the traffic:
 				// replaying with a different one would run a different number
@@ -4723,8 +4784,11 @@ namespace server {
 				// machine-dependent.
 				// A phase-controlled host has already completed the driver's frame.
 				// Other deployments start their fixed frame through Driver here.
-				if (!HostExchange)
-					Driver_->Tick(delta, static_cast<double>(engine::core::Clock::Nanoseconds()) / 1e9);
+				if (!HostExchange) {
+					const double nowSeconds = static_cast<double>(engine::core::Clock::Nanoseconds()) / 1e9;
+					PumpHostGate(nowSeconds);
+					Driver_->Tick(delta, nowSeconds);
+				}
 				if (Observations) Observations->Collect(Worlds());
 
 				if (Link == nullptr && !Settings.RemoteWorlds.empty()) {
@@ -4735,9 +4799,11 @@ namespace server {
 					const uint64_t hostNow = engine::core::Clock::Nanoseconds();
 					for (const engine::world::HostStatus &host : Driver_->Hosts().Hosts()) {
 						if (!host.Ready || host.Port == 0 || host.Worlds.size() != 1) continue;
-						if (std::find(reportedReadyHosts.begin(), reportedReadyHosts.end(), host.Name) ==
+						// By port as well, because a host that came back has another.
+						const std::pair reached(host.Name, host.Port);
+						if (std::find(reportedReadyHosts.begin(), reportedReadyHosts.end(), reached) ==
 							reportedReadyHosts.end()) {
-							reportedReadyHosts.push_back(host.Name);
+							reportedReadyHosts.push_back(reached);
 							ENGINE_INFO(
 								"host-ready host={} world={} port={}",
 								host.Name.Text(),
@@ -4836,6 +4902,7 @@ namespace server {
 				// recording reproduces a run, and suspending against wall time
 				// would make it depend on how long the replay took.
 				UpdateWorldLifecycle(static_cast<double>(tickStarted) / 1e9);
+				SendCheckpoints(static_cast<double>(tickStarted) / 1e9);
 			}
 
 			engine::core::FrameGraph::EndFrame();

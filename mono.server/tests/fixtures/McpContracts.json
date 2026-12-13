@@ -2840,6 +2840,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -3310,7 +3316,7 @@
         "name": "engine_components"
       },
       "engine_info": {
-        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
+        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, which hosts hold its worlds, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
         "inputSchema": {
           "type": "object"
         },
@@ -6411,6 +6417,12 @@
         "name": "AGENTS.md (engine/net)",
         "uri": "atomic://agents/engine/net"
       },
+      "atomic://agents/engine/orchestration": {
+        "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/orchestration)",
+        "uri": "atomic://agents/engine/orchestration"
+      },
       "atomic://agents/engine/parallel": {
         "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6788,7 +6800,7 @@
         "name": "engine_components"
       },
       "engine_info": {
-        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
+        "description": "This server's own state: how many scenes it holds, whether the game socket is bound and where, how many clients are on it, which hosts hold its worlds, and what it is set to do. Call it first. Use host_link for the admission counters and host_players for who is here.",
         "inputSchema": {
           "type": "object"
         },

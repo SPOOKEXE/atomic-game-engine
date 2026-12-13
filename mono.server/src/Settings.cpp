@@ -182,6 +182,39 @@ namespace server {
 				);
 				built.Text("server.host-program", defaults.HostProgram.string(), "The program a host runs");
 				built.Integer(
+					"server.accept-hosts",
+					defaults.AcceptHostsPort,
+					"TCP port hosts on other machines join on, or -1 to accept none"
+				);
+				built.Text(
+					"server.join", defaults.JoinAddress, "host:port of the driver to join as a host"
+				);
+				built.Text(
+					"server.host-key",
+					defaults.HostKey,
+					"64 hex characters of random bytes that a driver and its joining hosts share"
+				);
+				built.Text(
+					"server.host-address",
+					defaults.HostAddress,
+					"Numeric address clients reach this host at, if not where the driver sees it"
+				);
+				built.Integer(
+					"server.gather-hosts",
+					defaults.GatherHosts,
+					"Hosts to wait for before the first world is placed"
+				);
+				built.Number(
+					"server.spawn-hosts-after",
+					defaults.SpawnHostsAfterSeconds,
+					"Seconds a world waits for a joined host before one is started here, or -1 for never"
+				);
+				built.Number(
+					"server.checkpoint-seconds",
+					defaults.CheckpointSeconds,
+					"Seconds between the copies kept of each hosted world, or 0 for none"
+				);
+				built.Integer(
 					"server.processes",
 					defaults.Processes,
 					"How many processes share this machine, or 0 to work it out"
@@ -337,6 +370,13 @@ namespace server {
 		options.Worlds = static_cast<uint32_t>(Flag("server.worlds").Integer());
 		options.WorldsPerHost = static_cast<uint32_t>(Flag("server.worlds-per-host").Integer());
 		options.HostProgram = std::filesystem::path(Flag("server.host-program").Text());
+		options.AcceptHostsPort = static_cast<int>(Flag("server.accept-hosts").Integer());
+		options.JoinAddress = std::string(Flag("server.join").Text());
+		options.HostKey = std::string(Flag("server.host-key").Text());
+		options.HostAddress = std::string(Flag("server.host-address").Text());
+		options.GatherHosts = static_cast<uint32_t>(std::max<int64_t>(1, Flag("server.gather-hosts").Integer()));
+		options.SpawnHostsAfterSeconds = Flag("server.spawn-hosts-after").Number();
+		options.CheckpointSeconds = Flag("server.checkpoint-seconds").Number();
 		options.Processes = static_cast<uint32_t>(Flag("server.processes").Integer());
 		options.AssetsDirectory = std::filesystem::path(Flag("server.assets-directory").Text());
 		const Flag dataStoreProvider("server.datastore-provider");

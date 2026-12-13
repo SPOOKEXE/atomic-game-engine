@@ -322,13 +322,53 @@ This example uses the current `Workspace` state for the raycast. The engine does
 not rewind the scene to an input tick for this shot, so there is no built-in lag
 compensation in this path.
 
-## A host never listens, and a listening driver holds exactly one world
+## A listening process serves one world
 
 `--host` and `--remote-world` together is refused in `main`. A listening server
 sets `WorldsPerHost` to `1` whatever `--worlds-per-host` said, so one replication
 authority owns one UDP endpoint and one failure boundary. Children are spawned
 with `--listen 0` so each asks the operating system for its own port rather than
-inheriting a number that is already taken.
+inheriting a number that is already taken. A host opens its port only once it
+holds a world, and reports it in the `host-ready` line.
+
+## Hosts on other machines join the driver
+
+`ServerHosts.cpp` holds both ends. The driver runs `--accept-hosts PORT` and the
+other machine runs `--join HOST:PORT --host NAME`, both with the same
+`--host-key` and the same `--game`. A joined host is an ordinary host from then
+on: same `HostLink`, same tick exchange, same grants.
+
+- **No key, no port.** `CheckHostOptions` refuses `--accept-hosts` or `--join`
+  without one. `orchestration/AGENTS.md` has the proof and the sealing; nothing
+  in this program reads a host's bytes before them.
+- **Same build, same game.** The version and `ContentIdentity` are compared
+  before a host is admitted. What is in each machine's content store is not
+  compared; an asset that is missing there is missing in the world.
+- **The driver's terms win.** Tick rates, the wall clock and the checkpoint
+  interval come from the driver, whatever the host was started with.
+- **Names starting `host.` are the driver's**, for the hosts it starts itself.
+- **A host exits when its driver goes.** It has no bus and no placement without
+  one. A service manager starts it again and `JoinAsHost` retries.
+- **`--spawn-hosts-after` is the fallback.** A driver given it starts a local
+  host for a world nobody took in that time. Without it the world waits.
+
+When a host dies its worlds come back on another one from the last checkpoint
+(`--checkpoint-seconds`), and `world/AGENTS.md` has the placement rules. Three
+consequences are the game's to know:
+
+- Scripts run from their first line on a restored world, so a script that builds
+  the world must look for what is already there.
+- Everything since the last checkpoint is gone. A body that left through a portal
+  in that window exists in both worlds.
+- The portal transfer journal is under the host's own `--datastore-root`. A
+  transfer that was open on the dead host is ended, not resumed.
+
+A client on the dead host redials it, then goes back to the server it first
+joined. That server sends it on like any new arrival, so the game decides where a
+returning player goes.
+
+A coordinated tick costs about five round trips between driver and host, so a
+host across the internet cannot keep 60 Hz. Keep a fleet on one local network.
 
 ## Two limits can turn a player away, and they are not the same limit
 
@@ -347,9 +387,9 @@ public header.
 
 ## Not here yet
 
-`orchestration` at L12 - sessions, matchmaking, sharding, drain - is a `server`
-module and does not exist. Neither does `ledger`. Durable DataStore providers
-are `Engine::datastore`.
+`orchestration` at L12 has the host gate. Sessions, matchmaking, sharding and
+drain belong there too and do not exist. Neither does `ledger`. Durable DataStore
+providers are `Engine::datastore`.
 
 Two things this section used to list have since arrived, and neither grew inside
 `mono.server`, which is the point:

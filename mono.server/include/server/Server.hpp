@@ -21,6 +21,7 @@
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/Checkpoint.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Driver.hpp>
@@ -37,6 +38,7 @@
 #include <discord/Link.hpp>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <network/Advert.hpp>
 #include <network/Presence.hpp>
@@ -66,6 +68,10 @@ namespace engine::scene {
 
 namespace engine::game {
 	class OpenedProject;
+}
+
+namespace engine::orchestration {
+	class HostGate;
 }
 
 namespace server {
@@ -170,10 +176,9 @@ namespace server {
 		// Whether to manage world lifetime at all.
 		//
 		// **Off by default, and that is the whole reason this is a setting.**
-		// `docs/DEFERRED.md` D00017 hoisted the idle policy into
-		// `world::DecideLifecycle` so an editor and a server could not disagree
-		// about when a world closes, and then deliberately left this program
-		// without a caller: suspension is a behaviour change to the one program
+		// `world::DecideLifecycle` holds the idle policy, so an editor and a
+		// server cannot disagree about when a world closes. But suspension is a
+		// behaviour change to the one program
 		// whose output `just determinism` and `just replay-check` compare byte
 		// for byte. Off by default makes those comparisons unaffected by
 		// construction rather than by the runs happening to be short.
@@ -360,9 +365,9 @@ namespace server {
 		// The worlds this host was granted, by name.
 		//
 		// Names rather than ids: an id is an index into one process's registry
-		// and means something else here. Empty with `HostName` set is a host
-		// that was given nothing, which is an error rather than an idle
-		// process - a supervisor that granted nothing has a bug in its plan.
+		// and means something else here. Empty with `HostName` set is an error
+		// unless `AwaitGrants` says the worlds come later: a supervisor that
+		// granted nothing has a bug in its plan.
 		std::vector<std::string> HostWorlds;
 
 		// Worlds to place into supervised host processes rather than hold here.
@@ -379,6 +384,51 @@ namespace server {
 		uint32_t ReservedServers = 0;
 		double ReservedServerIdleSeconds = 60.0;
 
+		// The TCP port hosts on other machines join on, zero for any free one, or
+		// -1 to accept none.
+		//
+		// With it set, `RemoteWorlds` are given to the hosts that join rather than
+		// to processes started here. A host that dies loses its worlds to another
+		// one. `HostKey` is required, because whoever joins runs the game.
+		int AcceptHostsPort = -1;
+
+		// What a driver and the hosts that join it both have to hold, as 64 hex
+		// characters of random bytes. Neither end says anything to a peer that
+		// does not prove it.
+		std::string HostKey;
+
+		// How many hosts to wait for before the first world is placed, so the
+		// first to join does not take them all. After half a minute the worlds
+		// go to whoever came.
+		uint32_t GatherHosts = 1;
+
+		// How long a world waits for a joined host before one is started on this
+		// machine. Negative never starts one.
+		double SpawnHostsAfterSeconds = -1.0;
+
+		// Seconds between the copies of each hosted world its driver keeps. Zero
+		// keeps none.
+		//
+		// A world that loses its host then starts again from its last copy rather
+		// than from the game. Its scripts start from their first line either way,
+		// so a script that builds part of the world has to look for what is
+		// already there.
+		double CheckpointSeconds = 0.0;
+
+		// The driver to join as a host, as `host:port`. The driver decides the
+		// rates and which worlds this process gets.
+		std::string JoinAddress;
+
+		// The numeric address clients reach this host at, when it is not the one
+		// the driver sees it under.
+		std::string HostAddress;
+
+		// Starts this host without worlds and waits to be given them. Set by a
+		// driver for the hosts it starts, and always on for one that joins.
+		bool AwaitGrants = false;
+
+		// How many `Shared` worlds may sit in one host. For a host that joins a
+		// driver, how many it offers to hold. A listening host holds one.
 		uint32_t WorldsPerHost = 8;
 
 		// The program a host runs. Empty means this executable.
@@ -404,10 +454,9 @@ namespace server {
 		// behaviour change in the determinism run, and a port bound by accident
 		// is a port somebody else cannot bind.
 		//
-		// **A host never listens.** A host holds worlds for a driver and the
-		// driver is the authority for all of them; two processes each streaming
-		// the same world to the same client is the split brain the federated
-		// universe exists to prevent.
+		// **A host that listens holds one world and is the only process that
+		// serves it.** Two processes each streaming the same world is the split
+		// brain the federated universe exists to prevent.
 		bool Listening = false;
 
 		// The UDP port to serve on. Only read when `Listening`.
@@ -853,6 +902,10 @@ namespace server {
 		// @return The endpoint, or an invalid one when not listening.
 		engine::net::Endpoint ListeningOn() const;
 
+		// The TCP port hosts join on, or zero when none are accepted. Worth
+		// asking for the reason `ListeningOn` is.
+		uint16_t AcceptingHostsOn() const;
+
 		// How many reserved servers are running or starting. Always zero on a
 		// host, which starts none.
 		size_t RunningReservedServers() const;
@@ -880,6 +933,14 @@ namespace server {
 		// @return `false` when a world has no runtime, or a scene script failed.
 		bool StartScripts();
 
+		// Starts one world's scripts. `StartScripts` is this for every local one.
+		bool StartScriptsOf(engine::world::WorldId world);
+
+		// Registers every component type a world could need, by building one
+		// without source and destroying it. For a process that makes worlds after
+		// the component table is sealed.
+		bool PrepareLateWorlds();
+
 		// Expands `Worlds` into one balanced local partition and supervised
 		// remote partitions before the job pool or any world exists.
 		bool ConfigureWorldPlacement();
@@ -888,6 +949,39 @@ namespace server {
 		//
 		// @return `false` when the file would not load or holds no worlds.
 		bool HostProject();
+
+		// Furnishes one world read from a project: its services, physics and
+		// collision shapes.
+		void PrepareProjectWorld(engine::world::WorldId world);
+
+		// Refuses host options that contradict each other or miss the key.
+		bool CheckHostOptions();
+
+		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
+		// answers with. Waits up to half a minute for a driver that is not up.
+		//
+		// @return `false` when no driver accepted this host.
+		bool JoinAsHost();
+
+		// Opens the port hosts join on, once the worlds they will run are read.
+		bool OpenHostGate();
+
+		// Answers the hosts that arrived, and hands the good ones to the driver.
+		void PumpHostGate(double nowSeconds);
+
+		// Builds a world the driver gave this host and answers for it.
+		//
+		// @param world The world.
+		// @param tick  The checkpoint that was sent ahead, or zero to build it
+		//              from the game.
+		// @return `false` when this host can serve nothing and should end.
+		bool TakeGrant(engine::core::Name world, uint64_t tick);
+		bool BuildGrantedWorld(engine::core::Name world);
+		bool RestoreGrantedWorld(const engine::world::Checkpoint &saved);
+
+		// Sends the driver a copy of each world every `CheckpointSeconds`, a
+		// piece a call, so a large one never holds up the traffic behind it.
+		void SendCheckpoints(double nowSeconds);
 
 		// Loads the configured driver-owned DataStore before any world ticks.
 		bool LoadDataStore();
@@ -1038,8 +1132,8 @@ namespace server {
 		//
 		// **The decision is `world::DecideLifecycle` and none of it is repeated
 		// here.** This gathers what only a server can know and applies what came
-		// back - D00017's whole argument is that a host growing its own idle
-		// policy makes a world that closes in the editor and not on the server,
+		// back: a host growing its own idle policy makes a world that closes in
+		// the editor and not on the server,
 		// with nothing reporting the difference.
 		//
 		// What a server supplies that an editor does not: occupancy is a player
@@ -1054,8 +1148,7 @@ namespace server {
 
 		// When each active world was last occupied.
 		//
-		// **Only active worlds have an entry, and that is the ordering bug
-		// D00017 records from the studio's own move.** Looking the clock up for a
+		// **Only active worlds have an entry.** Looking the clock up for a
 		// suspended world creates an entry it has no use for and delays waking it
 		// by a frame - so the lookup happens inside the `Active` branch.
 		struct WorldLife {
@@ -1424,6 +1517,38 @@ namespace server {
 			double Deadline = 0;
 		};
 		std::unordered_map<std::string, TeleportReservation> TeleportReservations;
+
+		// Admits hosts on other machines. Null unless `AcceptHostsPort` is set.
+		std::unique_ptr<engine::orchestration::HostGate> Gate;
+		uint16_t GatePort = 0;
+
+		// Identifies the worlds this process would build, so a driver and a host
+		// that loaded different games refuse each other.
+		std::string ContentIdentity;
+
+		// The channel to the driver this process joined, until `Link` takes it.
+		std::unique_ptr<engine::parallel::Channel> JoinedChannel;
+
+		// The project's worlds by name, for a host that is given them later.
+		std::map<std::string, std::string> GrantDocuments;
+
+		// Saved state arriving ahead of a grant.
+		engine::world::CheckpointAssembly Arriving;
+
+		// The copy being sent to the driver, and how much of it has gone.
+		engine::world::Checkpoint Departing;
+		uint64_t DepartingOffset = 0;
+
+		// When a hosted world was last copied.
+		struct CheckpointClock {
+			engine::world::WorldId World;
+			double TakenAt = 0.0;
+			uint64_t Tick = 0;
+		};
+		std::vector<CheckpointClock> CheckpointClocks;
+
+		// When a host without worlds last said it was alive.
+		double IdleBeatAt = 0.0;
 
 		// This process's own address as clients should dial it. Empty on the
 		// driver's machine. Stamped on every route this process answers with.

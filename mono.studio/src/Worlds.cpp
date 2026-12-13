@@ -476,7 +476,7 @@ namespace studio {
 
 			// **What this host knows, handed to the policy that both hosts
 			// share.** The decision itself is `world::DecideLifecycle` - see
-			// `Lifecycle.hpp` and `DEFERRED.md` D00017: an editor that closes a
+			// `Lifecycle.hpp`: an editor that closes a
 			// world and a server that does not would be one policy written
 			// twice, and the copy nobody compares is the one that drifts.
 			engine::world::LifecycleInputs inputs;

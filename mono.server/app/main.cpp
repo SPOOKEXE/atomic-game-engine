@@ -123,6 +123,28 @@ int main(int argc, char **argv) {
 		"reserved-server-idle", "SECONDS", "How long a reserved server stays up empty (default 60)"
 	);
 	arguments.Value("worlds-per-host", "N", "Shared worlds per host process (default 8)");
+	arguments.Value(
+		"accept-hosts", "PORT", "Give the --remote-world worlds to hosts that join on this TCP port"
+	);
+	arguments.Value("join", "HOST:PORT", "Run as a host of the driver there, under the --host name");
+	arguments.Value(
+		"host-key",
+		"HEX",
+		"64 hex characters of random bytes that a driver and the hosts joining it share (or server.host-key)"
+	);
+	arguments.Value("host-address", "IP", "Where clients reach this host, if not where the driver sees it");
+	arguments.Value("gather-hosts", "N", "Hosts to wait for before the first world is placed (default 1)");
+	arguments.Value(
+		"spawn-hosts-after",
+		"SECONDS",
+		"Start a host here for a world that has waited this long for one to join (default: never)"
+	);
+	arguments.Value(
+		"checkpoint-seconds",
+		"SECONDS",
+		"Keep a copy of every hosted world this often, to start it from if its host dies (default 0: none)"
+	);
+	arguments.Flag("await-grants", "Start a supervised host without worlds; a driver passes this");
 	arguments.Value("host-program", "PATH", "The program a host runs (default: this one)");
 	arguments.Value(
 		"presentation-program",
@@ -392,6 +414,17 @@ int main(int argc, char **argv) {
 	}
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
+	options.AcceptHostsPort =
+		static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
+	if (auto driver = arguments.Get("join")) options.JoinAddress = std::string(*driver);
+	if (auto key = arguments.Get("host-key")) options.HostKey = std::string(*key);
+	if (auto address = arguments.Get("host-address")) options.HostAddress = std::string(*address);
+	options.GatherHosts =
+		static_cast<uint32_t>(std::max<int64_t>(1, arguments.GetInteger("gather-hosts", options.GatherHosts)));
+	options.SpawnHostsAfterSeconds =
+		arguments.GetNumber("spawn-hosts-after", options.SpawnHostsAfterSeconds);
+	options.CheckpointSeconds = arguments.GetNumber("checkpoint-seconds", options.CheckpointSeconds);
+	options.AwaitGrants = arguments.Has("await-grants");
 	options.ReservedServers = static_cast<uint32_t>(
 		std::max<int64_t>(0, arguments.GetInteger("reserved-servers", options.ReservedServers))
 	);

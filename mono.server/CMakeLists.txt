@@ -73,6 +73,10 @@ mono_add_library(server
 		Engine::net
 		Engine::replication
 
+		# L12, `server`. `--accept-hosts` lets server processes on other machines
+		# hold this one's worlds, and `--join` is the other end of it.
+		Engine::orchestration
+
 		# `shared`. Being findable: `--advertise` announces this server on the
 		# subnet and `--rendezvous` registers it with a point, so a person can
 		# join without being told an address. Both are off by default, so a

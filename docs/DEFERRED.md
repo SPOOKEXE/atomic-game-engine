@@ -77,15 +77,6 @@ submission time as GPU cost.
 Reopen this with Metal and Direct3D 12 test machines, or an SDL GPU timestamp
 API that removes the backend bridges.
 
-### [PARTIAL] D00017
-
-World lifetime is implemented in `world::DecideLifecycle` and shared by Studio
-and the server. Placement remains open: deciding which host runs a world, and
-what happens when that host dies, needs a deployment with more than one real
-host. The `--worlds` harness and Studio's single-process host do not provide
-that caller.
-Completed lifetime work is archived as D00135.
-
 ### [_] D00001
 
 The remaining macOS work requires a Mac. The renderer opens SDL's Vulkan backend
