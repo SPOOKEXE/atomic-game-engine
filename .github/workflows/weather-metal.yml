@@ -6,9 +6,9 @@
 # on any Mac. This file only prepares the runner. The script fails when the
 # runner offers no Metal device rather than passing with nothing run.
 #
-# A cold build is long, so this starts only for a pull request that changes
-# weather or what carries it to Metal, for a push that changes this job itself,
-# and by hand. `workflow_dispatch` works once this file is on the default branch.
+# A cold build is long, so this starts only for a push or a pull request that
+# changes weather or what carries it to Metal, and by hand. `workflow_dispatch`
+# works once this file is on the default branch.
 
 name: weather metal
 
@@ -16,11 +16,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['**']
-    paths:
-      - '.github/workflows/weather-metal.yml'
-      - 'scripts/weather-metal-test.sh'
-  pull_request:
-    paths:
+    paths: &weather
       - '.github/workflows/weather-metal.yml'
       - 'scripts/weather-metal-test.sh'
       - 'scripts/fetch-moltenvk.sh'
@@ -31,8 +27,11 @@ on:
       - 'mono.engine/resources/shaders/weather*'
       - 'mono.engine/resources/shaders/environment-clouds*'
       - 'mono.engine/resources/shaders/gpu-particle-field*'
+      - 'mono.engine/resources/shaders/volume*'
       - 'mono.engine/resources/shaders/wetness*'
       - 'mono.engine/resources/shaders/rain*'
+  pull_request:
+    paths: *weather
 
 concurrency:
   group: weather-metal-${{ github.ref }}
