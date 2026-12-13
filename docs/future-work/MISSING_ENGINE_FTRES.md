@@ -520,8 +520,8 @@ same arrays and find the same hit.
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.
 
-`just ray-trace-bench`, Ryzen 9 9900X and RTX 4090, medians on a machine busy with
-other builds:
+`just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
+each of two runs on a machine busy with other builds:
 
 | Work | Time |
 |---|---|
