@@ -29,6 +29,37 @@ namespace studio {
 					}
 			return drew;
 		}
+
+		// Whether the node that previews this resource shows its spectrum reversed.
+		bool ReversedSpectrum(const RenderPipelineWorkspace &pipelines, engine::core::Name resource) {
+			const RenderPipelineTrace *trace = pipelines.Trace();
+			if (trace == nullptr) return false;
+			for (const engine::ang::NodeInstance &node : pipelines.Canvas().Nodes()) {
+				const engine::graph::ResourceDesc *shown = trace->Output(
+					node.Id, RenderPipelinePreviewPort(pipelines.Catalogue().TypeOf(node).Outputs)
+				);
+				if (shown == nullptr || shown->Name != resource) continue;
+				const engine::ang::Value reverse = RenderPipelineParam(node, "preview.reverse-spectrum");
+				return reverse.Get<bool>() != nullptr && *reverse.Get<bool>();
+			}
+			return false;
+		}
+
+		// A copy of a frame's image that stays alive while the interface draws it. The
+		// image itself is freed in the frame that changes its format or its size, after
+		// the interface has recorded its draws.
+		void *ProfilePicture(
+			engine::render::Renderer &renderer,
+			const RenderPipelineWorkspace &pipelines,
+			engine::core::Name pipeline,
+			engine::core::Name resource,
+			size_t slot
+		) {
+			engine::render::RefreshResourcePreview(
+				renderer, pipeline, resource, slot, ReversedSpectrum(pipelines, resource)
+			);
+			return renderer.ResourcePreviewTexture(pipeline, resource, slot);
+		}
 	}
 	void Editor::DrawPipelineProfile() {
 		if (!ShowPipelineProfile) {
@@ -235,7 +266,14 @@ namespace studio {
 		engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth
 	) {
 		const std::string name(resource.Text());
-		void *texture = Renderer.ResourceTexture(resource, 0);
+		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
+		void *texture = ProfilePicture(
+			Renderer,
+			State->RenderPipelines,
+			RenderPipelineInstalledName,
+			resource,
+			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
+		);
 		ImGui::TextUnformatted(name.c_str());
 		if (texture == nullptr || width == 0 || height == 0) {
 			ImGui::TextDisabled("No image is allocated for the current viewport.");
@@ -245,14 +283,7 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, maximumWidth);
 		const float aspect = static_cast<float>(width) / static_cast<float>(height);
-		const engine::render::SceneExtent extent =
-			engine::render::ResourceTextureExtent(Renderer, resource, 0);
-		ImGui::Image(
-			reinterpret_cast<ImTextureID>(texture),
-			ImVec2{shown, shown / std::max(aspect, 0.01f)},
-			ImVec2{0.0f, 0.0f},
-			ImVec2{extent.U, extent.V}
-		);
+		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
 		if (ImGui::IsItemClicked()) {
 			ProfileWatched = resource;
 			ShowPipelineProfile = true;
@@ -271,7 +302,14 @@ namespace studio {
 
 		ImGui::Separator();
 		const std::string name(ProfileWatched.Text());
-		void *texture = Renderer.ResourceTexture(ProfileWatched, 0);
+		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
+		void *texture = ProfilePicture(
+			Renderer,
+			State->RenderPipelines,
+			RenderPipelineInstalledName,
+			ProfileWatched,
+			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
+		);
 		if (texture == nullptr || !WorldTarget.IsValid()) {
 			ImGui::TextDisabled("%s has no allocated image in the current viewport.", name.c_str());
 			return;
@@ -298,14 +336,7 @@ namespace studio {
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, 420.0f);
 		const float aspect = static_cast<float>(WorldTarget.Width) / static_cast<float>(WorldTarget.Height);
-		const engine::render::SceneExtent extent =
-			engine::render::ResourceTextureExtent(Renderer, ProfileWatched, 0);
-		ImGui::Image(
-			reinterpret_cast<ImTextureID>(texture),
-			ImVec2{shown, shown / std::max(aspect, 0.01f)},
-			ImVec2{0.0f, 0.0f},
-			ImVec2{extent.U, extent.V}
-		);
+		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
 
 		if (!matching) {
 			return;
