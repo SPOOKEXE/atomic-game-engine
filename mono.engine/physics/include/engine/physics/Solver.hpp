@@ -146,11 +146,21 @@ namespace engine::physics {
 	//
 	// **A property of the scene, never of the machine**: both paths do the same
 	// arithmetic in the same order, so this is only a matter of cost.
-	inline constexpr size_t SOLVER_WIDE_ISLAND = 256;
+	//
+	// One block of touching boxes four high, `bench`, 23 workers on a loaded
+	// 24 thread machine, fastest solves: 1,078 contacts take 2.1 ms whole and
+	// 2.9 ms by waves, 2,356 take 4.6 and 4.2, and 4,972 take 10.1 and 5.1. A wave
+	// of a small island is a few bodies, which cost less than handing them out.
+	inline constexpr size_t SOLVER_WIDE_ISLAND = 2048;
 
 	// The constraints that make one task of small islands. A solve with less than
 	// two tasks' worth stays on the calling thread.
-	inline constexpr size_t SOLVER_ISLAND_TASK = 128;
+	//
+	// Stacks of four boxes measured the same way: 64 contacts take 157 us on one
+	// thread and 97 in tasks of 32, 256 take 629 and 191, and 1,024 take 2.5 ms and
+	// 0.52. Tasks of 128 took twice as long up to 256 contacts, and tasks of 16
+	// gain under 50 us at any size.
+	inline constexpr size_t SOLVER_ISLAND_TASK = 32;
 
 	// Bodies of a wave, and constraints of a multiplier update, one worker claims
 	// at a time.

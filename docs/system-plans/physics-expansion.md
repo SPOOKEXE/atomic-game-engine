@@ -26,14 +26,14 @@ paths. Expansion starts by wiring and generalizing them.
 |---|---|---|
 | `scene::RigidBody` and `scene::Simulated` | Authored body properties and participation | Add explicit lifecycle operations and derived assembly mass data without storing solver state in scene components |
 | `scene::Collider` | Exact shape, layer, mask, geometry, and trigger flag | Resolve named collision groups into its existing hot masks and add compound ownership rules |
-| `scene::PhysicsProperties`, `scene::Surface`, and `SurfaceTable` | Density, friction, and elasticity | Add explicit pair-combine rules and contact overrides without duplicating material data |
+| `scene::PhysicsProperties`, `scene::Surface`, and `SurfaceTable` | Density, friction, and elasticity | Done: combine modes, static friction, rolling resistance, conveyors and contact rules live in `SurfaceTable` |
 | `physics::PhysicsWorld` | Per-world broadphase, manifolds, solver rows, sleeping, CCD counters, and rigid assemblies | Own transient joint rows, islands, break reports, query snapshots, and diagnostic counters |
 | `IntegrateMotion`, `BroadPhase`, `NarrowPhase`, `Solve`, and `Publish` | Fixed-tick contact pipeline | Fold general constraints and lifecycle events into the same ordered step |
 | `SweepFastBodies` | Conservative fast-body sweep before broadphase sync | Grow into configurable CCD modes with an exact time-of-impact path where needed |
 | `scene::Constraint` | Authored generic six-axis joint | Solve it with the contacts and preserve its one-component, many-class model |
 | `scene::JointInstance` and `scene::WeldConstraint` | Legacy welds and rigid assembly projection | Migrate their runtime work into the common constraint and assembly preparation path |
-| `physics::Raycast`, overlap queries, and `ShapeCast` | Allocation-free exact queries over current indexes | Add reusable filter objects, complete hit data, query batches, and exact casts |
-| Contact events | Deterministic began, persisted, and ended transitions | Expose bounded trigger and contact event surfaces with stable ordering |
+| `physics::Raycast`, overlap queries, and `ShapeCast` | Allocation-free exact queries over current indexes | Done: `PhysicsQueryParams`, exact casts, all-hit and nearest-point queries, batches |
+| Contact events | Deterministic began, persisted, and ended transitions | Done: `PhysicsWorld::Reports` and the script signals, see [Triggers and contact events](#triggers-and-contact-events) |
 | `scene::NetworkOwner` | Expresses client simulation ownership | Make authority meaningful only after validation, correction, and revocation exist |
 
 Before this plan, physics solved generic `Constraint` rows in a pass of their own
@@ -65,25 +65,44 @@ How this version differs from the paper, each for a measured reason:
 - Overlap that was there before the step is taken up by a settling sweep after
   the velocities are kept, so it moves bodies and adds no speed.
 
-`rigid-quality` scenes, `bench` preset, 24 threads, 300 tick replay. Both solvers
-ran from one binary. `gained` is mechanical energy that appeared from nothing.
+`rigid-quality` scenes, `bench` preset, 24 threads, 300 tick replay. The two
+builds took turns on a busy machine (load about 30), and each time is the best of
+four runs. `gained` is mechanical energy that appeared from nothing. The old build
+does not report it. When both solvers last ran from one binary it gained 3.1 J in
+the 16 high stacks and 48,300 J under the 1000 kg box.
 
-| Scene | Solver | p50 ms | deepest overlap | drift | late mean speed | asleep | gained J |
-|---|---|---|---|---|---|---|---|
-| 256 boxes in 16 high stacks | impulses, 16 | 0.18 | 8.6 mm | 39 mm | 0 | 100% | 3.1 |
-| | AVBD, 15 | 0.01 | 0.8 mm | 0 | 0 | 100% | 4.0 |
-| 1000 kg box on 1 kg stacks | impulses, 16 | 0.82 | 111 mm | 304 mm | 0.055 m/s | 66% | 48,300 |
-| | AVBD, 15 | 0.01 | 2.9 mm | 0 | 0 | 100% | 2,150 |
-| Stacks thrown at a wall | impulses, 16 | 0.90 | 17 mm | | 0.79 m/s | 10% | 0 |
-| | AVBD, 15 | 0.59 | 24 mm | | 0.70 m/s | 60% | 8 |
-| 8,192 boxes, 8 high | impulses, 16 | 0.70 | 3.4 mm | 11 mm | 0 | 100% | |
-| | AVBD, 15 | 0.43 | 0.5 mm | 0 | 0 | 100% | |
-| 20,000 boxes, 8 high | impulses, 16 | 1.10 | 3.4 mm | 11 mm | 0 | 100% | |
-| | AVBD, 15 | 1.07 | 0.5 mm | 0 | 0 | 100% | |
+| Scene | Solver | p50 ms | p95 ms | deepest overlap | drift | late mean speed | asleep | gained J |
+|---|---|---|---|---|---|---|---|---|
+| 256 boxes in 16 high stacks | impulses, 16 | 0.250 | 0.615 | 8.6 mm | 75 mm | 0 | 97% | |
+| | AVBD, 15 | 0.031 | 0.781 | 0.7 mm | 0 | 0 | 100% | 9.4 |
+| 1000 kg box on 1 kg stacks | impulses, 16 | 0.99 | 3.17 | 15 mm | 444 mm | 0.085 m/s | 62% | |
+| | AVBD, 15 | 0.032 | 1.43 | 1.6 mm | 0 | 0 | 100% | 2,847 |
+| Stacks thrown at a wall | impulses, 16 | 1.19 | 3.03 | 10 mm | | 1.25 m/s | 2% | |
+| | AVBD, 15 | 0.95 | 4.50 | 5.6 mm | | 0.031 m/s | 24% | 26 |
+| 2,000 boxes, 8 high | impulses, 16 | 0.154 | 0.186 | 2.2 mm | 10 mm | 0 | 100% | |
+| | AVBD, 15 | 0.229 | 0.397 | 0.5 mm | 0 | 0 | 100% | |
+| 8,192 boxes, 8 high | impulses, 16 | 0.70 | 3.98 | 2.7 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 0.96 | 1.97 | 0.5 mm | 0 | 0 | 100% | |
+| 20,000 boxes, 8 high | impulses, 16 | 1.63 | 8.30 | 2.7 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 2.53 | 3.26 | 0.5 mm | 0 | 0 | 100% | |
 
-The stacks settle and sleep sooner, which is most of their lower median. The p95
-of the same rows, which is the awake cost, is 0.49 and 0.51 ms for the 16 high
-stacks and 3.98 and 0.69 ms for 8,192 boxes.
+A median with everything asleep is not solver time. With 20,000 boxes at rest the
+solve stage takes about 0.07 ms in both builds, and nearly all the rest is the
+contact event merge in `Publish`, which grew when reports gained points and
+materials. The p95 is the awake cost. It is about half of the old one or less for
+large piles and the heavy load, and higher for small piles and the wall impact.
+
+The same two solvers in whole `release` servers, interleaved, best of four runs.
+The old server is the build from before this work, so the difference also holds
+every other change made since. Single runs on this machine differed by a factor of
+two or more, so read these rows as "no slower by much", not as percentages.
+
+| Scene | Ticks | Solver | p50 ms | p95 ms |
+|---|---|---|---|---|
+| `JointChainStress` | 300 | impulses | 8.56 | 15.8 |
+| | | AVBD | 9.68 | 17.1 |
+| `StressPhysics` | 200 | impulses | 62.8 | 97.0 |
+| | | AVBD | 52.8 | 80.0 |
 
 ## Physics roots
 
@@ -145,8 +164,9 @@ clock, the work limits, and `scene::CollisionShapes`.
 Keep the current dynamic, kinematic, and static distinction.
 
 - A dynamic body integrates forces and responds to contacts and constraints.
-- A kinematic body follows an authority-authored target and contributes velocity
-  at contacts. It has infinite effective mass in the solver.
+- A kinematic body follows an authority-authored target
+  (`physics::SetKinematicTarget`, reached by the end of the next step) and
+  contributes velocity at contacts. It has infinite effective mass in the solver.
 - A static body has no per-tick motion row and changes only through an authored
   structural edit.
 
@@ -166,21 +186,21 @@ solver loop.
 A rigid assembly has one canonical root, one integrated linear and angular
 state, and any number of collider-bearing child parts. Its mass, centre of mass,
 and inertia tensor are derived from all active child colliders in root-local
-space. The derivation is cached by an assembly revision and rebuilt only when a
-part, collider, mass property, or rigid edge changes.
+space, at the start of every step. Nothing is cached, so nothing can go stale
+when a part, collider, mass property or rigid edge changes.
 
-The canonical root is selected deterministically. Prefer an explicitly authored
-assembly root when valid, otherwise use the lowest entity id in the connected
-component. A root selection is process-local derived state and is never saved.
+The canonical root is selected deterministically: a part nothing may move first
+(anchored, kinematic or a character's root), then the lowest entity id in the
+connected component. A root selection is process-local derived state and is never
+saved.
 
 Rigid links still preserve authored part transforms. The runtime must not
 project every child independently before and after contact solving. Contacts on
 any child resolve against the assembly body, then one publish pass derives all
-child transforms from the solved root pose. This removes the current split
-between rigid assembly projection and contact response.
+child transforms from the solved root pose.
 
 Cycles in rigid links are accepted only if their authored relative transforms
-agree within a documented tolerance. Invalid cycles are disabled as a complete
+agree to 5 mm and 0.01 rad. Invalid cycles are disabled as a complete
 set and produce one bounded diagnostic. Silently choosing one contradictory
 edge would make the result depend on traversal order.
 
@@ -188,22 +208,25 @@ edge would make the result depend on traversal order.
 
 Physics exposes explicit owning-thread operations for:
 
-- wake one body or its full constraint island
-- apply force, torque, impulse, and impulse at position
+- wake one body, and with it everything it slept with (`SetSleeping`)
+- apply force, torque, impulse, angular impulse, and impulse at position
 - set linear and angular velocity
 - set a kinematic target
-- teleport a body or assembly
-- rebuild mass properties
+- teleport a body or assembly (`Teleport`)
+- have a changed mass felt at once (`RebuildMass`)
 
-Every operation states whether it wakes the target. A teleport invalidates
-contacts and CCD history. A velocity or impulse wakes the connected island. A
-read-only query never wakes anything.
+They are in `physics/BodyMotion.hpp`, and each states whether it wakes the
+target. A body woken by one wakes its whole island when the next step begins. A
+teleport forgets the contacts and their impulses and wakes what slept against the
+part; the sweep reads only the motion of the step under way, so there is no CCD
+history to clear. A read-only query never wakes anything.
 
 Sleeping remains solver-owned. An authored `Sleeping` component would duplicate
 the fact and force sleeping bodies back into ordinary ECS scans. The solver
 tracks rest time, speed thresholds, force changes, and connected-island state.
-An island sleeps as a unit and wakes as a unit so a resting chain cannot leave
-one link frozen while another moves.
+An island sleeps as a unit, with the contacts and impulses it held itself up
+with, and wakes as a unit in the step that disturbs it. A woken stack is therefore
+solved at once as if it had never slept (`src/Islands.hpp`).
 
 Static and sleeping bodies perform no integration. They remain queryable and
 may still generate a wake when an awake body, moving kinematic body, changed
@@ -245,32 +268,90 @@ Resolve attachments, their owning assembly bodies, and local frames once. Reject
 missing, destroyed, cross-world, or self-referential endpoints before row
 generation. A null second endpoint means the fixed world frame.
 
-Each active axis produces a standard sequential-impulse row:
+Each active axis produces one row of the shared descent:
 
-- locked rows correct positional and velocity error
-- limit rows activate only outside their permitted interval
-- motor rows target velocity with a finite impulse cap
-- servo rows target position through stiffness and damping
-- friction rows resist motion up to their configured cap
+- a locked row holds the error where the step began and takes the rest up in the
+  settling sweeps
+- a limit row exists only near its stop, on that stop's side
+- a motor row asks for a velocity, a servo row for a position no faster than
+  that, both with a finite impulse cap, and neither asks for anything past a stop
+- a spring row is stiffness and damping, implicit once it is stiff for the step
+
+A motor at speed zero is friction: it resists motion up to its cap.
 
 Angular error uses a representation with a documented shortest-arc rule.
 Singular configurations must choose a stable fallback axis from attachment
 space rather than from floating-point noise.
 
 Warm-start impulses live in a sorted cache keyed by constraint entity and axis.
-They are invalidated when endpoints, modes, limits, target, or solver rate
-change. The cache never reaches snapshots or replication.
+They are dropped when endpoints, modes, limits, target or actuator change, and
+scaled when the step length does. The cache never reaches snapshots or
+replication.
+
+### Joints solved whole
+
+Solving one body at a time does not carry a load down a long chain in any number
+of sweeps a step has. The bodies joints connect are therefore one system, solved
+exactly in every iteration by block elimination in double precision
+(`src/JointClusters.hpp`). The order couples the fewest pairs first: a chain or a
+ragdoll adds none beyond its joints, a ladder or a net a few. A set that would
+couple one body to more than `SOLVER_CLUSTER_FRONT` (16) others is swept like
+everything else. An island only such joints hold needs five iterations instead of
+fifteen, which only follow the bodies as they turn. Contacts on a jointed body
+stay rows of the sweep, and one with another body of its own set is counted twice
+as stiff, because both answer it at once.
+
+A joint found open, because a script moved a part or a blow tore it, holds the gap
+still and closes it at the correction speed. The gap is no part of the lever its
+rows push through, and a hinge bent out of line is read from where it stands.
+Counted in, a chain torn one metre open gained 4,000 J in a step. The continuous
+sweep stops a jointed set whole, at the first impact any of it has, and leaves two
+bodies of one set to the narrow phase. Stopped alone, a link of a whipping chain
+tore its joints open by a whole step's motion.
+
+The scenes of `tests/fixtures/JointQuality.hpp` (`just physics-rigid-quality
+only=chain`), `bench` preset, one thread, ten simulated seconds at 60 Hz unless the
+row says otherwise, fastest of five runs taken in turn on one machine. `gap` is how
+far a joint opened. The impulse solver ran its joints in a pass after the contacts.
+
+| Links of 1 kg | Solver | worst gap | mean gap | energy gained | ms per step |
+|---|---|---|---|---|---|
+| Chain of 8 | impulses | 0.21 m | 8.3 mm | 40 J | 0.04 |
+| | AVBD | 0 | 0 | 0 | 0.06 |
+| Chain of 32 | impulses | 2.5 m | 42 mm | 3,431 J | 0.10 |
+| | AVBD | 0 | 0 | 0 | 0.16 |
+| Chain of 128 | impulses | 11 m | 0.43 m | 278 kJ | 0.38 |
+| | AVBD | 0 | 0 | 0 | 0.63 |
+| 32, the last 100 kg | impulses | 7.0 m | 0.54 m | 231 kJ | 0.10 |
+| | AVBD | 0 | 0 | 10 J | 0.15 |
+| 16, the last 1,000 kg, 30 Hz | impulses | 301 m | 11 m | 1.3 MJ | 0.05 |
+| | AVBD | 2.2 mm | 0.75 mm | 0 | 0.08 |
+| 16, the last 1,000 kg | impulses | 327 m | 12 m | 5.8 MJ | 0.06 |
+| | AVBD | 0.4 mm | 0.13 mm | 36 J | 0.08 |
+| 16, the last 1,000 kg, 120 Hz | impulses | 6.2 m | 0.89 m | 2.0 MJ | 0.05 |
+| | AVBD | 0.1 mm | 0.02 mm | 1,508 J | 0.08 |
+| Net of 4 by 4, 50 kg in it | impulses | 0.39 m | 52 mm | | 0.07 |
+| | AVBD | 0.4 mm | 0.01 mm | | 0.18 |
+| Net of 8 by 8, 50 kg in it | impulses | 1.0 m | 44 mm | | 0.25 |
+| | AVBD | 0.5 mm | 0.01 mm | | 0.97 |
+| Net of 12 by 12, 50 kg in it | impulses | 2.7 m | 60 mm | | 0.65 |
+| | AVBD | 6.7 mm | 0.03 mm | | 3.8 |
+
+A gap of 0 is under 0.05 mm. The last chain began with 153 kJ, so what it gained is
+one percent of that. A chain costs about 1.6 times what it did and a large net up to
+six times, for joints that hold.
 
 ### Motors, servos, and limits
 
-Extend the authored constraint data with per-axis drive mode and target velocity
-only if the existing target, stiffness, and damping cannot state the required
-behaviour cleanly. Do not add a second motor component.
+`Constraint::LinearActuator` and `AngularActuator` choose a motor or a servo for
+the joint's own axis, beside the target velocity each runs at. They take the place
+of the spring there. There is no second motor component.
 
 All motors and servos have finite force or torque caps. Limits define lower and
-upper bounds in attachment-local units. Setters reject a lower bound greater
-than its upper bound. A limit may expose restitution and contact distance, but
-only after tests prove a single global slop is insufficient.
+upper bounds in attachment-local units. A joint whose lower bound is above its
+upper one is held midway between them, so a script may set the two in either
+order. A limit may expose restitution and contact distance, but only after tests
+prove a single global slop is insufficient.
 
 Drive targets are inputs to the fixed tick. A Studio preview may scrub them,
 but runtime script writes take effect at the next mutation barrier. This keeps a
@@ -278,15 +359,19 @@ drive from changing halfway through island solving.
 
 ### Breakage
 
-Constraints may opt into finite break force and break torque. The solver records
-the largest accumulated linear and angular impulse for the step, converts each
-with the actual step length, and compares after all iterations. A break decision
-therefore cannot remove rows midway through a solve.
+Constraints may opt into finite break force and break torque. The solver adds up
+each joint's linear and angular impulse over the step, divides by the step length,
+and compares after all iterations. A break decision therefore cannot remove rows
+midway through a solve.
 
-Broken constraints become disabled through a deferred owning-thread mutation.
+Broken constraints become disabled through a deferred owning-thread mutation, in
+the same step: `Enabled` goes off and `Broken` on.
 Physics emits one ordered break report containing the constraint entity, both
-endpoints, measured force and torque, tick, and reason. The authored instance is
-not destroyed automatically. Scripts may repair or destroy it later.
+endpoints, measured force and torque, the tick and the physics step in it, and
+which of the two loads broke it. The authored instance is
+not destroyed automatically. Scripts may repair it, by setting `Enabled`, or
+destroy it later. `physics::JointBreaks` reads the tick's reports and
+`physics::JointLoadOf` what a joint is carrying now (`physics/Joints.hpp`).
 
 Break thresholds are authoritative and server validated. Clients may predict a
 visual break, but the replicated `Enabled` state and event sequence settle the
@@ -312,10 +397,11 @@ and row ranges. The owning thread joins all work before publish. No atomic
 floating-point accumulation and no shared work-stealing order may affect the
 answer.
 
-Small islands stay inline. The dispatch threshold must be measured in release
-and recorded beside the constant. Oversized islands remain serial initially.
-Splitting one island into parallel colour or spatial batches belongs to the
-optimization plan and requires a parity gate before adoption.
+Small islands are grouped into whole tasks, and an island of at least
+`SOLVER_WIDE_ISLAND` constraints is solved by colour waves across the workers.
+Both walk one list of steps, so the route changes no number, and the measurements
+are beside the constants in `physics/Solver.hpp`. One cluster of joints is never
+split, so a single chain of thousands of links is serial.
 
 Expose counters for island count, largest island bodies, contact rows, joint
 rows, serial rows, worker time, join time, and sleeping islands. These counters
@@ -337,9 +423,7 @@ recordings stay byte-identical (checked on Cube and StressPhysics).
 - Publish: the correction write, and each manifold's `CanTouch` flags before the
   serial event merge.
 
-The solver already solves far-apart bodies in parallel: colour waves of groups
-disjoint in movable bodies (`SolverGroup`), so no separate frontier walk is
-needed. The time-of-impact event heap stays serial because each event depends
+The time-of-impact event heap stays serial because each event depends
 on the ones before it.
 
 StressPhysics, release, minimum of three runs over ticks 100 to 300, before and
@@ -349,33 +433,35 @@ after: `physics.continuous` 51.4 to 9.7 ms, `physics.index-dynamic` 7.7 to
 
 ## Collision groups and filtering
 
+Done. `tests/PairFilter.cpp` holds the order and `scene/tests/CollisionGroups.cpp`
+the lifecycle.
+
 ### Named authoring, dense runtime masks
 
-Add one `PhysicsService` collision-group registry per world or universe as the
-save format requires. Authors and scripts use stable group names. The registry
-resolves them to dense local bits used by the existing `Collider::Layer` and
-`Collider::Mask` checks.
+Each world holds one `scene::CollisionGroups` resource. Authors and scripts use
+stable group names. The registry resolves them to dense local bits used by the
+existing `Collider::Layer` and `Collider::Mask` checks.
 
 The registry stores a symmetric collision matrix. Setting whether `Characters`
-and `Projectiles` collide changes one authoritative relation, advances the
-registry revision, invalidates affected contact pairs, and wakes affected
-dynamic bodies. Pair filtering never performs a string lookup in the broadphase.
+and `Projectiles` collide changes one authoritative relation, invalidates
+affected contact pairs, and wakes affected dynamic bodies. Pair filtering never
+performs a string lookup in the broadphase.
 
-Unknown names fail clearly on authoring calls. Loading an absent group may map
-to `Default` only when the serialized format explicitly requests that fallback.
-Deleting a group migrates assigned colliders to `Default` in one deterministic
-transaction.
+Unknown names fail clearly on authoring calls. Deleting a group moves its
+colliders to `Default` in one deterministic transaction. The matrix is part of
+the world document and replicates, both by name.
 
-The initial group count is bounded by the width of `spatial::LayerMask`.
-Increasing that limit is a save and hot-layout change, not a UI-only edit.
+There are at most 32 groups, the width of `spatial::LayerMask`. Increasing that
+limit is a save and hot-layout change, not a UI-only edit.
 
 ### Pair exclusions
 
-Assembly self-collision is disabled by default and can be enabled only through
-one explicit assembly policy. Direct pair exclusions, if later required, live
-in a bounded sorted physics resource keyed by ordered entity pair. They do not
-become a `NoCollisionConstraint`, because collision filtering is not a solver
-joint.
+Two parts of one assembly never collide. Direct pair exclusions live in a sorted
+resource keyed by ordered entity pair, at most 16,384 of them
+(`physics::SetPairExcluded`, `PhysicsService:SetPartsCollidable`). They are not a
+`NoCollisionConstraint`, because collision filtering is not a solver joint. An
+exclusion leaves when either part is destroyed. A snapshot holds it and a world
+document does not.
 
 Constraints may request endpoint collision through one authored flag. The
 filter resolves this before narrowphase and invalidates the pair when the flag
@@ -383,6 +469,8 @@ changes.
 
 Filtering order is fixed: lifecycle validity, same assembly, direct exclusion,
 group matrix, mutual layer masks, then trigger or solid narrowphase.
+`physics::DiagnosePair` and `PhysicsService:GetPairFilter` name the filter that
+decided.
 
 ## Continuous collision detection
 
@@ -480,75 +568,94 @@ client bindings. Physics reports the bodies and character state only.
 
 ## Triggers and contact events
 
+Done. `physics/tests/ContactReports.cpp` and
+`scripthost/tests/PhysicsQueries.cpp` hold it.
+
 Triggers use the same broadphase and exact narrowphase as solids but generate no
 solver rows. They still participate in began, persisted, and ended tracking.
 
-Expose two bounded event streams:
+`PhysicsWorld::Reports` is one bounded stream. Each report names the two parts in
+id order, their materials, whether one is a trigger (`Overlap`), and for a
+contact that still exists the point, normal, relative velocity, and normal and
+tangent impulse. There are four kinds: began, ended, persisted, and impact.
 
-- contact events for solid pairs, including point, normal, relative velocity,
-  normal impulse, tangent impulse, and material names
-- overlap events for trigger pairs, including ordered endpoints and tick
+Event order is pair id, then event kind. Destruction, disablement, group edits,
+streaming removal, and teleport all give the one ended event that a delivered
+beginning is owed.
 
-Event order is pair id, event kind, then contact feature id. Destruction,
-disablement, group edits, streaming removal, and teleport all synthesize the
-required ended event exactly once.
+`scene::ContactReporting` is the mask of one part. Began and ended are on by
+default, and either part of a pair can silence them. Persisted reports and an
+impulse threshold are off by default, and either part can ask for them. A tick
+holds at most 16,384 reports besides the endings it owes. What did not fit is
+counted in `PhysicsWorld::DroppedReports` and in the physics observation records.
 
-High-frequency persisted events are opt-in per collider or listener. Began and
-ended remain available by default. Event queues have configured limits and
-report overflow. They never allocate without bound because a malicious client
-created many overlapping triggers.
-
-Callbacks run after physics publish. A callback may queue mutations for the next
-barrier but cannot change the manifold currently being dispatched.
+Scripts hear `PhysicsService.ContactBegan`, `ContactEnded`, `ContactPersisted` and
+`ContactImpact`, and a part's own `Touched` and `TouchEnded`, all from the same
+reports. Callbacks run after physics publish. A callback may queue mutations for
+the next barrier but cannot change the manifold currently being dispatched.
 
 ## Query expansion
 
-Keep the caller-owned output convention and thread-safe immutable indexes.
-Extend the query surface with:
+Done, apart from the GPU tier. `physics/tests/{Query,QueryRaycast,ShapeQuery}.cpp`
+hold it and `just batch-query-bench` measures it.
 
-- exact block, sphere, capsule, and convex hull casts that return first hit data
-- overlap capsule and overlap convex queries
-- raycast all with stable distance and entity ordering
-- closest point and signed distance for supported shapes
-- point material and surface lookup
-- batched ray and shape queries with caller-owned result ranges
+`engine/physics/Query.hpp` keeps the caller-owned output convention and
+thread-safe immutable indexes. It has:
 
-A `PhysicsQueryParams` value contains a collision-group name, resolved mask,
-trigger policy, maximum results, and a bounded include or exclude set. The hot
-query receives resolved dense data. Script adapters perform stable-name and
-instance validation once before calling physics.
+- exact block, sphere, cylinder, capsule, convex hull and compound casts, first
+  hit (`ShapeCast`) or all (`ShapeCastAll`)
+- overlaps of the same shapes (`OverlapShape`)
+- every collider on a ray, by distance and then entity id (`RaycastAll`)
+- the nearest surface and its signed distance (`ClosestSurface`)
+- what a point is inside, and its surface name (`SurfaceAt`)
+- batches of rays, casts and overlaps with caller-owned result ranges, split over
+  the job pool and equal to the single queries bit for bit
+
+`PhysicsQueryParams` holds the collision group, mask, trigger policy, purpose,
+maximum results, and a bounded include or exclude set. A camera or an aim query
+passes through parts marked with `scene::QueryPassThrough`, and a movement query
+through the open side of a one-way surface. `ResolveQueryParams` turns names into
+masks once, before the query. Scripts fill in the same record through
+`RaycastParams`.
 
 Every query reports truncation explicitly. A capped result cannot look like a
-complete result. First-hit queries break equal-distance ties by entity id and
-feature id. Querying through portals remains a higher-level composition over
-single-world queries, with copied hits at world boundaries.
+complete result. First-hit queries break equal-distance ties by entity id.
+Querying through portals remains a higher-level composition over single-world
+queries, with copied hits at world boundaries.
 
 Queries during a physics step read the last synchronized index. No public query
 may race structural mutation. Studio edit queries either synchronize first or
 state that they read the last committed snapshot.
 
+Still to do: the batches as a compute dispatch, see
+[extreme physics](extreme-physics-streaming-spatial.md), row X5.
+
 ## Materials and contact rules
 
-`Surface` continues to name one shared `SurfaceTable` entry. Per-part
-`PhysicsProperties` remains the explicit override. Extend a surface definition
-only with contact facts used by physics, such as static friction, dynamic
-friction, restitution, rolling resistance, and optional density.
+Done. `scene/tests/content/SurfaceTable.cpp` and
+`physics/tests/ContactResponse.cpp` hold it.
 
-Every coefficient pair has an explicit combine mode: average, minimum, maximum,
-or multiply. Pair resolution uses a deterministic precedence rule. A proposed
-default is highest-priority authored mode, followed by the mode attached to the
-lower stable material name when priorities tie. The exact rule must be frozen in
-tests before content depends on it.
+A part names one `SurfaceTable` row through `Material` or `SurfaceName`. Per-part
+`PhysicsProperties` remains the explicit override. A row holds static and dynamic
+friction, restitution, rolling resistance, and the velocity of a conveyor. It has
+no density, which stays a property of the part.
+
+Every coefficient has its own combine mode: average, minimum, maximum, multiply,
+or the geometric mean, which is the default for friction. Restitution and rolling
+resistance default to maximum. The mode with the higher authored priority wins,
+and at equal priority the mode of the surface whose name sorts first as text. A
+surface that is not in the table claims no mode.
 
 Contact modification is a bounded data rule, not an arbitrary callback inside
-the solver. A `ContactRule` may match two stable material names or collision
-groups and override friction, restitution, one-way response, or enabled state.
-Rules compile into a sorted local table outside the hot loop.
+the solver. A `ContactRule` matches two material names or two collision groups, or
+one name against everything, and overrides friction, restitution, one-way
+response, or enabled state. Rules compile into a sorted local table outside the
+hot loop. A world holds at most 1,024 surfaces and 1,024 rules.
 
-One-way platforms use relative approach direction and a stable surface normal.
-They must define behaviour for bodies that start overlapped, teleports, moving
-platforms, and CCD. Conveyor surfaces add a target tangent velocity through the
-ordinary friction row.
+One-way platforms compare the relative approach direction with the platform's
+up axis. The decision is made when the pair meets and holds until it separates, so
+a body that starts inside falls out instead of being thrown. Conveyor surfaces add
+a target tangent velocity through the ordinary friction row.
 
 Material names, combine modes, and contact rules save and replicate. Resolved
 coefficients and contact impulses do not.
@@ -645,9 +752,10 @@ requires it.
 
 Expose simple operations through `PhysicsService` and existing instances:
 
-- create, remove, and configure named collision groups
-- set whether two groups collide
-- raycast, shape cast, overlap, and closest-point queries
+- done: create, remove, rename and configure named collision groups
+- done: surfaces, contact rules, pair exclusions and each part's contact events
+- done: raycast, shape cast, overlap and closest-point queries, and their batches
+  (at most 4,096 queries and 65,536 parts a call)
 - apply force, torque, impulse, and impulse at position
 - wake a body and query whether it sleeps
 - set kinematic targets and network ownership through validated adapters
@@ -724,22 +832,17 @@ referential integrity before creating ECS rows.
 
 Migration keeps the engine runnable after every phase.
 
-1. Add joint-row and diagnostic storage to `PhysicsWorld` without changing
-   behaviour.
-2. Solve generic locked constraints beside existing weld projection and compare
-   their results in focused tests.
-3. Route `Weld` and `WeldConstraint` through prepared rigid assemblies, then
-   delete the redundant projection writes.
-4. Add limited and driven axes, warm starting, break reports, and island wake.
-5. Add the named collision-group registry while preserving current layer and
-   mask behaviour as the resolved runtime form.
-6. Move all public filters through the registry and delete any direct
-   author-facing numeric layer path that has become redundant.
-7. Add exact query results and CCD modes while keeping conservative sweep as the
-   fallback.
-8. Build vehicles and ragdolls only after constraints, islands, and ownership
+1. Done: constraints are rows of the contact solve.
+2. Done: `Weld` and `WeldConstraint` make rigid assemblies, and the projection
+   passes are gone.
+3. Done: limited and driven axes, warm starting, break reports and island wake.
+4. Done: named collision groups, with the layer and mask as their resolved
+   runtime form, and every public filter goes through them.
+5. Done: exact query results.
+6. Add CCD modes while keeping conservative sweep as the fallback.
+7. Build vehicles and ragdolls only after constraints, islands, and ownership
    are stable.
-9. Add destruction reports last. They consume physics facts and do not alter the
+8. Add destruction reports last. They consume physics facts and do not alter the
    solver design.
 
 Temporary comparison code is test-only or compiled out of release. No shipped
@@ -753,6 +856,9 @@ versioned and rejected clearly rather than guessed.
 
 ### Phase 1: general constraints
 
+Done. `tests/{Joints,JointClusters,Assemblies,Actuators}.cpp` cover it at 30, 60
+and 120 Hz.
+
 - prepare attachment and assembly endpoints
 - solve locked, free, and limited axes
 - warm start joint rows
@@ -763,6 +869,9 @@ Acceptance requires stable hinge, rope, slider, ball socket, and weld scenes at
 multiple supported physics rates.
 
 ### Phase 2: drives, breakage, and islands
+
+Done. `tests/{Actuators,JointClusters,Sleep,BodyMotion}.cpp` cover it, the same
+break and the same poses for any worker count among them.
 
 - add motors and servos with finite caps
 - add break force and torque reports
@@ -775,11 +884,15 @@ lag in wake or break state.
 
 ### Phase 3: collision policy and queries
 
-- add stable named collision groups and their Studio matrix
-- add constraint endpoint collision policy
-- complete exact cast and overlap families
-- expose bounded script filters and all-hit ordering
-- add material combine and compiled contact rules
+Done except the Studio matrix. The `ContactRules` example world shows it, and
+`examples/tests/e2e/ContactRules.cpp` drives that world.
+
+- done: stable named collision groups
+- add the Studio matrix over `scene::CollisionGroups`
+- done: constraint endpoint collision policy (`Constraint::DisableCollisions`)
+- done: exact cast and overlap families
+- done: bounded script filters and all-hit ordering
+- done: material combine and compiled contact rules
 
 Acceptance requires save, wire, script, and Studio round trips for every authored
 field.
@@ -943,9 +1056,9 @@ working path. Broadphase structures stay private to physics or spatial.
 - **Cooked mesh midphase.** A private deterministic triangle index built at
   bake or load time for immutable mesh colliders, keeping stable triangle
   feature identities for warm starts.
-- **Split one oversized island.** Only when a release scene shows one island
-  as the limiting span: conflict-free batches plus a serial straddler set, in
-  deterministic order.
+- **Split one cluster of joints.** Only when a release scene shows one chain or
+  net as the limiting span: eliminate its independent branches on workers and
+  join them at the trunk, in the same order.
 - **Substeps.** Only for a named failing stack, vehicle or fast-contact case;
   needs local-space contact anchors and rescaled cached impulses.
 - **Wide traversal.** Packed SIMD box tests and ray-ordered traversal only once

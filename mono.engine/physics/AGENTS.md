@@ -422,6 +422,12 @@ What a reviewer should hold a change to:
   it: a limit, a rope or a capped actuator has a bound, and the sweep finds it.
   A contact on such a body never pushes harder than its own mass asks while it
   recovers depth, or a link wedged into its support would gain energy from it.
+- **A joint's standing gap is no part of its geometry.** The rows of a joint found
+  open hold the gap still and the settling sweeps close it (`JointShape::Gap`, and
+  the turn `BuildJoint` takes out of a hinge). Rows that reach across the gap do
+  work at every turn, and one torn joint then throws the whole chain.
+- **What joints connect stops together** (`RigidSolverState::Jointed`). Refuse a
+  sweep that stops or moves one body of such a set alone.
 
 ## `Store::Get` does not scale, and the narrow phase is what proved it
 
@@ -747,8 +753,8 @@ Refuse:
 - **A walk that keeps `Without<OutsideWorld>` alone.** Workspace's filter is
   `Without<OutsideWorld, PhysicsRootMember>`, so that a physics-enabled frame
   inside Workspace keeps its bodies out of Workspace's world.
-- **A joint or weld that joins two roots.** `SolveRigidJoints` and
-  `SolveConstraintJoints` refuse it and report it once per joint
+- **A joint or weld that joins two roots.** `BeginAssemblies` and
+  `GatherJoints` refuse it and report it once per joint
   (`ReportCrossRootJoint`). A row joining a simulated part to an inert one is
   refused without a report, as a part in storage always was.
 

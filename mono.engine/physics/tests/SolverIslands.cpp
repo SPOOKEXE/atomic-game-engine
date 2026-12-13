@@ -214,6 +214,8 @@ TEST_CASE("the solve gives the same answer for any worker count", "[physics][sol
 		std::vector<float> state;
 		for (int tick = 0; tick < 4; tick++)
 			StepOnce(*store);
+		if (sheet)
+			REQUIRE(store->Resource<PhysicsWorld>()->Manifolds().size() >= physics::SOLVER_WIDE_ISLAND);
 		for (const physics::SolverBody &body : store->Resource<PhysicsWorld>()->Bodies()) {
 			for (const Vector3 &value :
 				 {body.LinearVelocity, body.AngularVelocity, body.CorrectionLinear, body.CorrectionAngular}) {
