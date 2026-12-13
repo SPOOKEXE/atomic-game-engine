@@ -230,6 +230,8 @@ namespace client {
 		content.Issued.clear();
 		content.Asked.clear();
 		content.ScannedAtRevision.clear();
+		for (auto &[world, view] : content.Cells)
+			view->Streamer.ForgetFetches();
 
 		ENGINE_INFO(
 			"content: {} source(s), first is '{}'", settings.Usable().size(), settings.Usable().front().Name
@@ -333,6 +335,7 @@ namespace client {
 					keepPending(id);
 			}
 		}
+		StreamCells(content, worlds);
 		if (!content.Client) {
 			// No origin to fetch from, but script-authored graphs still need the image
 			// slots that name them; the scan records only graph references here.
@@ -836,13 +839,14 @@ namespace client {
 		ENGINE_INFO("content: {} published mesh(es) offered to the world", meshes.size());
 	}
 
-	void Client::ScanWantedContent(ContentSession &content, engine::world::WorldId world) {
+	bool Client::ScanWantedContent(ContentSession &content, engine::world::WorldId world) {
 		if (!world.IsValid()) {
-			return;
+			return false;
 		}
 
 		const auto owner = Universe_->NameOf(world);
-		Universe_->Enter(world, [&content, world, owner](engine::ecs::Store &store) {
+		bool changed = false;
+		Universe_->Enter(world, [&content, &changed, world, owner](engine::ecs::Store &store) {
 			// **The gate, and it is a small fixed set of integer compares.**
 			// `CollectWantedContent`
 			// is several walks of the store, and this used to run all of them on
@@ -860,9 +864,11 @@ namespace client {
 			}
 			content.ScannedAtRevision[world.Index] = revision;
 
+			changed = true;
 			CollectWantedContent(store, content.Wanted);
 			content.GraphReferences[owner.Id()].clear();
 		});
+		return changed;
 	}
 
 	void
@@ -899,7 +905,7 @@ namespace client {
 
 		for (const engine::world::WorldId id : worlds) {
 			content.Wanted.clear();
-			ScanWantedContent(content, id);
+			HoldCellContent(content, id, ScanWantedContent(content, id));
 			for (const engine::core::Name &name : content.Wanted) {
 				RequestAsset(content, name, Universe_->NameOf(id));
 			}
@@ -979,4 +985,33 @@ namespace client {
 			Renderer.ExpectTexture(texture, owner);
 	}
 
+	void Client::ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner) {
+		if (engine::imagegraph::IsReference(name.Text())) return;
+		// Shipped with the program and uploaded once, so nothing would bring it
+		// back.
+		if (std::any_of(
+				content.PackagedTextures.begin(), content.PackagedTextures.end(), [&](const auto &held) {
+					return held.Name == name;
+				}
+			))
+			return;
+		content.Asked.erase(ContentRequestKey(owner, name));
+		Renderer.StopExpectingTexture(name, owner);
+		const bool dropped = Renderer.DropMesh(name, owner) | Renderer.DropTexture(name, owner) |
+							 Renderer.DropContentShader(name, owner);
+		VisualResourcesChanged = dropped || VisualResourcesChanged;
+		if (std::any_of(content.Owners.begin(), content.Owners.end(), [&](engine::core::Name other) {
+				return content.Asked.contains(ContentRequestKey(other, name));
+			}))
+			return;
+		(void)Audible.Remove(name);
+		if (!content.Client) return;
+		const auto abandon = [&](std::vector<engine::delivery::RequestId> &requests) {
+			std::erase_if(requests, [&](engine::delivery::RequestId id) {
+				return content.Client->NameOf(id) == name.Text() && content.Client->Cancel(id);
+			});
+		};
+		abandon(content.Pending);
+		abandon(content.Issued);
+	}
 }

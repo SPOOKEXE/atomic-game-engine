@@ -91,6 +91,18 @@ TEST_CASE("a decoder is picked from the bytes and a catalogue holds only keyed s
 	// error - which is what lets a script set `Playing` before the asset has
 	// arrived and still have it start when it does.
 	CHECK(catalogue.Find(Name("audio/other.mp3")) == nullptr);
+
+	// A forgotten sound is gone from the names at once and is freed by the
+	// catalogue, never by the voice that played it last.
+	auto playing = catalogue.Find(Name("audio/track.mp3"));
+	const std::weak_ptr<const SampleBuffer> samples = playing;
+	CHECK(catalogue.Remove(Name("audio/track.mp3")));
+	CHECK_FALSE(catalogue.Remove(Name("audio/track.mp3")));
+	CHECK(catalogue.Find(Name("audio/track.mp3")) == nullptr);
+	playing.reset();
+	CHECK_FALSE(samples.expired());
+	CHECK_FALSE(catalogue.Remove(Name("audio/other.mp3")));
+	CHECK(samples.expired());
 }
 
 TEST_CASE("a sound's voice follows its row from arrival to destruction", "[client][sounds]") {

@@ -85,6 +85,13 @@ namespace client {
 		// @return False for an invalid name or null samples.
 		bool Add(engine::core::Name name, std::shared_ptr<const engine::audio::SampleBuffer> samples);
 
+		// Forgets a sound. A voice already playing it finishes, and the samples
+		// are kept here until it has, because the device callback may not be the
+		// one to free them.
+		//
+		// @return False for a name nothing was registered under.
+		bool Remove(engine::core::Name name);
+
 		// What a `SoundId` resolves to.
 		//
 		// @param name The name a script wrote.
@@ -100,6 +107,8 @@ namespace client {
 
 	  private:
 		std::unordered_map<uint32_t, std::shared_ptr<const engine::audio::SampleBuffer>> ByName;
+		// Forgotten sounds a voice may still hold.
+		std::vector<std::shared_ptr<const engine::audio::SampleBuffer>> Retired;
 	};
 
 	// What one `scene::Sound` row is currently sounding as.

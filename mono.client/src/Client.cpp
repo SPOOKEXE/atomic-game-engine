@@ -1200,6 +1200,7 @@ namespace client {
 			}
 			worlds = {selected};
 		}
+		if (!OpenStreamedWorlds(worlds)) return false;
 
 		// **Both halves, in one process.** A single-player run is a server and
 		// a client at once - `HostRole::OfBoth` says so and `RunService.hpp`

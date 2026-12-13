@@ -65,6 +65,7 @@
 #include <client/Actions.hpp>
 #include <client/ClientLocale.hpp>
 #include <client/ActiveScenes.hpp>
+#include <client/CellView.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
 #include <client/DataAudioObservation.hpp>
@@ -370,7 +371,25 @@ namespace client {
 		// Collects one world's demand when content references change.
 		//
 		// @param world The world to scan. A world with no valid id is skipped.
-		void ScanWantedContent(ContentSession &content, engine::world::WorldId world);
+		// @return Whether `content.Wanted` holds a new answer.
+		bool ScanWantedContent(ContentSession &content, engine::world::WorldId world);
+
+		// Puts back what streamed local worlds left in cell bundles. The world
+		// shown is the world simulated here, so its scenery stays in it.
+		bool OpenStreamedWorlds(std::span<const engine::world::WorldId> worlds);
+
+		// Moves the streaming cells of the session's worlds one tick along. Worlds
+		// that do not stream have none.
+		void StreamCells(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+
+		// Adds what a streamed world's cells lease to `content.Wanted`, and lets go
+		// of what nothing in it has named for its grace period.
+		//
+		// @param scanned Whether `content.Wanted` is this world's new demand.
+		void HoldCellContent(ContentSession &content, engine::world::WorldId world, bool scanned);
+
+		// Lets one world's copy of an asset go. Naming it again fetches it again.
+		void ReleaseAsset(ContentSession &content, engine::core::Name name, engine::core::Name owner);
 
 		// Records which image slots name image graphs before the catalogue is
 		// ready. A script-authored graph needs no catalogue, so it should draw
@@ -1138,6 +1157,8 @@ namespace client {
 			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
+			// The streaming cells of each world that has them, by world index.
+			std::unordered_map<uint32_t, std::unique_ptr<CellView>> Cells;
 			std::vector<PackagedTexture> PackagedTextures;
 			std::unordered_set<uint32_t> PackagedOwners;
 			bool PackagedExamplesLoaded = false;

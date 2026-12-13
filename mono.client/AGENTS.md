@@ -405,6 +405,12 @@ Four steps, in this order and for reasons that are each a failure somebody had:
   a second. A deferred arrival is *held*, never dropped, so the budget is a
   delay and not a loss.
 
+In a world that streams there is a fifth: **let go of what nothing near names.**
+`ContentResidency` keeps a name while the demand walk or a live cell names it and
+for `GraceSeconds` after, then `ReleaseAsset` drops it from the renderer and the
+sound catalogue and clears its request memo, so naming it again fetches it again.
+A world that does not stream never releases anything.
+
 **Two things are asked for at the moment they become readable rather than by
 the walk**, and both would otherwise never be fetched at all: a mesh's own
 sheets, whose names live inside the mesh file and are read on arrival, and a

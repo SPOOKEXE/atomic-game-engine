@@ -78,6 +78,15 @@ namespace client {
 		return true;
 	}
 
+	bool SoundCatalogue::Remove(engine::core::Name name) {
+		std::erase_if(Retired, [](const auto &samples) { return samples.use_count() == 1; });
+		const auto found = ByName.find(name.Id());
+		if (found == ByName.end()) return false;
+		if (found->second.use_count() > 1) Retired.push_back(std::move(found->second));
+		ByName.erase(found);
+		return true;
+	}
+
 	std::shared_ptr<const engine::audio::SampleBuffer> SoundCatalogue::Find(engine::core::Name name) const {
 		const auto found = ByName.find(name.Id());
 		return found == ByName.end() ? nullptr : found->second;
