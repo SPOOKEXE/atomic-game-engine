@@ -428,6 +428,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// samples, and resolved styles are derived from one viewer's input, source
 		// revisions, timeline, or display. Their authored inputs cross separately.
 		// Where a viewer is in a video, and what its player reported, are that viewer's.
+		// So are what its pointer is over and which images its textures hold.
 		// NPC decisions and perception are authority-side combat state; pending
 		// admissions are bound to one runtime and tick. Procedural authority and
 		// published artifacts stay with that world, while scene regions are derived
