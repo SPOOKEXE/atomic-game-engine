@@ -59,6 +59,7 @@
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "ToolMethods.hpp"
+#include "ToolMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
@@ -2985,10 +2986,25 @@ namespace engine::script {
 			rows.insert(rows.end(), gui.begin(), gui.end());
 			const std::span<const InstanceMethod> chat = ChatInstanceMethods();
 			rows.insert(rows.end(), chat.begin(), chat.end());
+			const std::span<const InstanceMethod> tools = ToolInstanceMethods();
+			rows.insert(rows.end(), tools.begin(), tools.end());
 			const std::span<const InstanceMethod> teleport = TeleportInstanceMethods();
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			return rows;
 		}();
 		return ALL;
+	}
+
+	bool IsOtherClassMethod(const ecs::Store &store, ecs::Entity instance, std::string_view name) {
+		// Only the rows with a class, because this runs on every method lookup.
+		static const std::vector<InstanceMethod> OWNED = [] {
+			std::vector<InstanceMethod> rows;
+			for (const InstanceMethod &method : NeutralInstanceMethods())
+				if (method.Class != nullptr) rows.push_back(method);
+			return rows;
+		}();
+		for (const InstanceMethod &method : OWNED)
+			if (name == method.Name) return !store.IsA(instance, ecs::Classes::Find(Name(method.Class)));
+		return false;
 	}
 }

@@ -2593,6 +2593,10 @@ declare extern type Tool extends Model with
 	Enabled: boolean
 	Grip: CFrame
 	ManualActivationOnly: boolean
+	Activated: GuiSignal
+	Deactivated: GuiSignal
+	function Activate(self): ()
+	function Deactivate(self): ()
 end
 
 declare extern type Accessory extends Model with

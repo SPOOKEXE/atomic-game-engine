@@ -221,6 +221,7 @@ namespace engine::script {
 			{"CharacterRosterChanged", SignalKind::CharacterRosterChanged},
 			{"ChildAdded", SignalKind::ChildAdded},
 			{"ChildRemoved", SignalKind::ChildRemoved},
+			{"Deactivated", SignalKind::ToolDeactivated},
 			{"DescendantAdded", SignalKind::DescendantAdded},
 			{"DescendantRemoving", SignalKind::DescendantRemoving},
 			{"DidLoop", SignalKind::AnimationDidLoop},
@@ -375,7 +376,9 @@ namespace engine::script {
 				return 1;
 			}
 
-			// A method next.
+			// A method next. One that belongs to another class gives way to a
+			// host member of this one, such as `Plugin:Activate`.
+			if (IsOtherClassMethod(store, instance, name) && PushHostMember(state, instance, name)) return 1;
 			PushMethods(state);
 			lua_getfield(state, -1, field);
 			if (!lua_isnil(state, -1)) {

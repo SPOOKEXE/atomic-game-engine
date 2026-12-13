@@ -2367,6 +2367,10 @@ declare interface Tool extends Model {
 	Enabled: boolean;
 	Grip: CFrame;
 	ManualActivationOnly: boolean;
+	readonly Activated: GuiSignal;
+	readonly Deactivated: GuiSignal;
+	Activate(): void;
+	Deactivate(): void;
 }
 
 declare interface Accessory extends Model {

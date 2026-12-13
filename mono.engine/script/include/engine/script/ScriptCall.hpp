@@ -851,6 +851,11 @@ namespace engine::script {
 		// The body. Reads its instance through `ScriptCall::Subject`, which is
 		// what a service method may not do and why the two rows are two types.
 		ScriptMethod Function;
+
+		// The class the method belongs to, or null when every instance has it.
+		// On another class a host member of the same name is used instead, so
+		// `Tool:Activate` and Studio's `Plugin:Activate` are both reachable.
+		const char *Class = nullptr;
 	};
 
 	// One method on a service, written once.
@@ -920,6 +925,13 @@ namespace engine::script {
 	//
 	// @return The table, valid for the life of the program.
 	std::span<const InstanceMethod> NeutralInstanceMethods();
+
+	// True when `name` is a row of `NeutralInstanceMethods` that belongs to a
+	// class `instance` is not. The Luau member lookup then asks the host first;
+	// JavaScript needs no check, because host members sit on the class
+	// prototype, in front of the shared methods.
+	[[nodiscard]] bool
+	IsOtherClassMethod(const ecs::Store &store, ecs::Entity instance, std::string_view name);
 
 	// The rows `GuiMethods.cpp` contributes to that table.
 	//

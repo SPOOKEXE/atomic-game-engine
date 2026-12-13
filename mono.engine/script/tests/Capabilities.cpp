@@ -2,6 +2,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Tools.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -44,6 +45,11 @@ TEST_CASE("only a server Script is warned for GUI input on game UI", "[script][c
 	CHECK(
 		script::SignalCapabilityWarning(store, server, script::SignalKind::GuiActivated, toolButton).empty()
 	);
+
+	// A tool's use reaches the server, so listening there is right.
+	const auto sword = store.CreateInstance(scene::ToolClass(), "Sword");
+	CHECK(script::SignalCapabilityWarning(store, server, script::SignalKind::GuiActivated, sword).empty());
+	CHECK(script::SignalCapabilityWarning(store, server, script::SignalKind::ToolDeactivated, sword).empty());
 
 	// Signals that are not player input are untouched.
 	CHECK(script::SignalCapabilityWarning(store, server, script::SignalKind::Changed, button).empty());

@@ -414,6 +414,10 @@
 			"superclass": "Model",
 			"tags": [],
 			"members": [
+				{"kind":"method","name":"Activate","parameters":[],"returns":"()"},
+				{"kind":"event","name":"Activated","type":"GuiSignal","parameters":[]},
+				{"kind":"method","name":"Deactivate","parameters":[],"returns":"()"},
+				{"kind":"event","name":"Deactivated","type":"GuiSignal","parameters":[]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Grip","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
 				{"kind":"property","name":"ManualActivationOnly","type":"boolean","writable":true,"valueType":"bool","storage":"field"}

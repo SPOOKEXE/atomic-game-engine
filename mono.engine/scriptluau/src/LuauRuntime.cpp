@@ -9,6 +9,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -1814,6 +1815,14 @@ namespace engine::script {
 					lua_setfield(State, -2, "Character");
 				}
 				note(FireSignal(State, SignalKind::AffordanceInteracted, interaction.Part, 1));
+			}
+		}
+		{
+			// Uses of held tools since the last barrier, in the order they began and ended.
+			ENGINE_PROFILE_CAT("script tool uses", core::ProfileCategory::Script);
+			for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
+				const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
+				note(FireSignal(State, kind, use.Tool, 0));
 			}
 		}
 		{

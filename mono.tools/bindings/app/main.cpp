@@ -4066,6 +4066,13 @@ declare task: {
 					   "number, "
 					   "Reduced: number, Coarse: number, Dormant: number }\n";
 			}
+			// Using a held tool. See `scene/characters/ToolActivation.hpp`.
+			if (name == "Tool") {
+				out << "\tActivated: GuiSignal\n";
+				out << "\tDeactivated: GuiSignal\n";
+				out << "\tfunction Activate(self): ()\n";
+				out << "\tfunction Deactivate(self): ()\n";
+			}
 			if (name == "ChatChannel") {
 				out << "\tfunction SendAsync(self, text: string): string\n";
 				out << "\tfunction DisplaySystemMessage(self, text: string): string\n";
@@ -7257,6 +7264,13 @@ declare const task: {
 				out << "\tGetStatistics(): { Stepped: number; StepMicroseconds: number; Full: number; "
 					   "Reduced: number; "
 					   "Coarse: number; Dormant: number };\n";
+			}
+			// Using a held tool, matching the Luau half.
+			if (name == "Tool") {
+				out << "\treadonly Activated: GuiSignal;\n";
+				out << "\treadonly Deactivated: GuiSignal;\n";
+				out << "\tActivate(): void;\n";
+				out << "\tDeactivate(): void;\n";
 			}
 			if (name == "ChatChannel") {
 				out << "\tSendAsync(text: string): string;\n";

@@ -3116,6 +3116,7 @@ TEST_CASE("plugin is a Plugin instance with Roblox's members", "[studio][plugins
 		"plugin.Deactivation:Connect(function() deactivated = true end)\n"
 		"plugin:Activate(true)\n"
 		"assert(plugin:IsActivated() and plugin:IsActivatedWithExclusiveMouse())\n"
+		"plugin:Deactivate()\n"
 		"assert(plugin:GetMouse():IsA('PluginMouse'))\n"
 		"assert(type(plugin:GetSelectedRibbonTool()) == 'string')\n"
 	);
@@ -3323,6 +3324,9 @@ TEST_CASE("a JavaScript plugin gets the Plugin object and relative require", "[s
 		"const toolbar = plugin.CreateToolbar('JS Tools');\n"
 		"const button = toolbar.CreateButton('js-make', 'Make one', '', 'Make');\n"
 		"plugin.CreateLabel(toolbar, 'Ready');\n"
+		"plugin.Activate(true);\n"
+		"if (!plugin.IsActivated()) throw new Error('Plugin.Activate');\n"
+		"plugin.Deactivate();\n"
 		"button.Click.Connect(() => plugin.SetSetting('clicks', 1));\n"
 		"plugin.Unloading.Connect(() => plugin.SetSetting('unloaded', true));\n"
 	);

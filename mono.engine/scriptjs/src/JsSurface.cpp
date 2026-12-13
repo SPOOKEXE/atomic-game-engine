@@ -1911,6 +1911,8 @@ namespace engine::script {
 			// differs is only who records it, and that is the pump's business
 			// rather than this getter's.
 			JS_CGETSET_DEF("Activated", InstanceTreeSignal<SignalKind::GuiActivated>, nullptr),
+			// A `Tool`'s other half; its `Activated` is the line above.
+			JS_CGETSET_DEF("Deactivated", InstanceTreeSignal<SignalKind::ToolDeactivated>, nullptr),
 
 			// **Roblox's second name for the same event, and one kind under
 			// both.** The primary router and `VirtualLeftClick` both produce one

@@ -8,6 +8,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -1000,6 +1001,12 @@ namespace engine::script {
 				);
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
 			JS_FreeValue(Context, payload);
+		}
+
+		// Uses of held tools, beside the interactions.
+		for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
+			const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
+			note(FireJsSignal(Context, kind, use.Tool, 0, nullptr));
 		}
 
 		// Chat entries, beside the interactions, as the Luau side delivers them.

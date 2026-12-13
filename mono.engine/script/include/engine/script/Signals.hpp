@@ -165,6 +165,10 @@ namespace engine::script {
 
 		// `guiObject.Activated` - pressed and released on the same element.
 		// The one nearly every script connects to.
+		//
+		// `tool.Activated` is this kind too, because a member name means one
+		// kind on every instance. Its subject is the tool, and it comes from
+		// `scene::TakeToolActivations` rather than from the router.
 		GuiActivated,
 
 		// `guiObject.InputBegan` - the button went down over it.
@@ -459,6 +463,10 @@ namespace engine::script {
 		//
 		// @since v0.26
 		CollectionTagRemoved,
+
+		// `tool.Deactivated` - the use that `tool.Activated` began ended. The
+		// subject is the tool, and the handler is called with nothing.
+		ToolDeactivated,
 
 
 		// `player.OnTeleport` - one step of that player's teleport, as the state,

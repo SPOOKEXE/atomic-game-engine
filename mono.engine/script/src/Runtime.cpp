@@ -8,6 +8,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
@@ -57,8 +58,8 @@ namespace engine::script {
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
-		  TextChatCursor(FirstTextChatRecord(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)) {}
+		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
+		  VideoEventCursor(gui::FirstVideoEvent(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
