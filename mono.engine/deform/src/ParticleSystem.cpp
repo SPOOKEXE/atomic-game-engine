@@ -928,6 +928,9 @@ namespace engine::deform {
 			}
 			return FaceLocal[p];
 		};
+		// How far the box reaches round its centre. A pushed box turns every end
+		// again after each move, so a link far from it is passed over untouched.
+		const float round = ShapeReach(collider.Shape, h, reach);
 		bool moved = false;
 		// Links that need the search are taken a batch at a time and then acted
 		// on in order. Where one moves anything, the links after it start
@@ -943,6 +946,12 @@ namespace engine::deform {
 				const Link &link = Links[next];
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 				if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
+				if (shoveWeight > 0.0f && TurnedSegmentBeyond(
+											  (Positions[link.A] - shove) - end.Position,
+											  (Positions[link.B] - shove) - end.Position,
+											  round
+										  ))
+					continue;
 				const Vector3 a = local(link.A, shove);
 				const Vector3 b = local(link.B, shove);
 				// The two tests that follow the search are tried on the floor
