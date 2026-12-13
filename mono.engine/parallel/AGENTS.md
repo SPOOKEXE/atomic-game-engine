@@ -9,6 +9,7 @@ twenty-six modules link it.
 | Area | Holds | Where it lives | Since |
 |---|---|---|---|
 | jobs | engine-internal dispatch over one process-wide pool | `Jobs.hpp`, `src/Jobs.cpp` | v0.2 |
+| tasks | work that can wait without holding a worker, on the same pool | `Tasks.hpp`, `src/Tasks.cpp`, `src/WorkerPool.hpp` | v0.27 |
 | processes | spawning, supervising, crash isolation, output capture | `Process.hpp`, `Capture.hpp` | v0.2, v0.18 |
 | ipc | what crosses a process boundary | `Channel.hpp`, `ProcessChannel.hpp`, `src/SocketChannel.*` | v0.2 |
 | settings | the two flags this module owns | `Settings.hpp` | v0.15 |
@@ -25,30 +26,48 @@ Do not put userland thread semantics into `Jobs`. They are different contracts:
 `Jobs` is fork-join with no handles, and the userland one has to survive a
 script yielding.
 
-## `Jobs::For` blocks, and that is the design
+## `Jobs::For` blocks, and a task waits
 
-A job system that hands back a handle and lets work outlive the frame needs a
-lifetime story for everything the job captured. Nothing needs that yet, and
-fork-join is the shape that cannot leak a dangling capture. Root `AGENTS.md`
-rule 5 rests on it: a tick stays one thing that starts and finishes, so a
-recorded run still replays.
+`Jobs::For` is fork-join with no handle: every range finishes before it returns,
+so nothing a body captured can dangle. Root `AGENTS.md` rule 5 rests on it: a
+tick stays one thing that starts and finishes, so a recorded run still replays.
 
-If you find yourself wanting `Jobs::Async`, the question to answer first is what
-happens when the world it was launched from is destroyed mid-flight.
+Work that has to wait for something, or that takes many frames, is a task in a
+`TaskScope`. The scope is the lifetime story: its destructor cancels and drains,
+so a scope declared after the data its tasks use is enough. There is no way to
+start a task without one, and do not add one. Do not start a thread for work
+that fits either; `docs/system-plans/resumable-tasks.md` lists the threads that
+remain and the reason for each.
 
-## One batch in flight, and a second dispatch is not refused
+- **A frame scope is joined inside the tick that started it.** A background
+  scope is polled, and its results are published at one point on the owner's
+  thread, in the order they were asked for. Nothing checks either.
+- **Never `Join` inside a task.** It holds the worker; `co_await` the arrival.
+- **Hold no lock, profile scope or thread-local reference across `co_await`.**
+  The task may continue on another thread.
+- **Background tasks run on a third of the pool, taken from its end.** The front
+  is the pinned prefix that narrow batches and every `ForWorkers` lane use.
+- **A joiner runs its own scope's tasks and no other.** A tick waiting for its
+  last task must not pick up somebody's mesh bake.
+- **With no workers, or under forced serial compute, the owner runs the tasks**
+  in `Join` and `Poll`, so an owner that never polls never finishes there.
 
-`For` inside `For` would deadlock a fixed pool. The pool admits one batch at a
-time and **a call that finds it occupied runs its whole span inline on the
-calling thread** rather than waiting or failing: `Pool::Claimed` is an
-`exchange`, and losing it takes the inline path. That covers a nested `For` from
-inside a body and two threads dispatching at once, and neither deadlocks.
+## One named batch, and idle workers help the others
 
-Inline and pooled execution are observationally identical, which is what makes a
-world tick safe to run as a range inside a larger batch: the world's own
-parallel loops degrade to serial instead of corrupting the batch that dispatched
-them. If nested parallelism ever has to be real, that is a work-stealing deque
-and a rewrite, not a flag.
+`For` inside `For` would deadlock a fixed pool if the inner one waited for a
+worker, so it never does. The first dispatch takes the pool (`Pool::Claimed` is
+an `exchange`) and names the workers it wants. One that finds the pool taken
+opens its batch to whichever workers are idle and drains it itself; with none
+idle it runs whole on the calling thread, which costs two loads. That covers a
+nested `For` and two threads dispatching at once.
+
+A worker inside a task carries `BUSY` in its wake word. A dispatch skips it
+rather than waiting for it: `For` names another worker and lets late ones in
+through the open list, and `ForWorkers` does that worker's lane on the calling
+thread after 5 us.
+
+Inline, helped and pooled execution are observationally identical, which is what
+makes a world tick safe to run as a range inside a larger batch.
 
 ## `ForWorkers` is bounded by physical cores, not by the pool
 
@@ -61,8 +80,9 @@ neighbour has to fall back when that count is zero.
 
 Two asymmetries against `For`, both deliberate and both easy to trip over:
 
-- **The calling thread never takes a task.** `For` drains alongside the pool;
-  `ForWorkers` does not, because a task's placement is the point.
+- **The calling thread takes a task only when its worker is inside side work.**
+  `For` drains alongside the pool; `ForWorkers` otherwise does not, because a
+  task's placement is the point.
 - **`For` survives losing the pool and `ForWorkers` cannot.** Every range of a
   `For` can be claimed by the caller, so the join completes whatever the workers
   do. A `ForWorkers` task is bound to a worker index, so if that worker is not
@@ -70,7 +90,7 @@ Two asymmetries against `For`, both deliberate and both easy to trip over:
   dispatch, and the rule is a convention rather than a check.
 
 `ForWorkers` signals only the distinct workers named by its mapping, and
-generic `For` signals a bounded prefix. A worker is counted into `Pool::Inside`
+generic `For` signals the first idle workers. A worker is counted into `Pool::Inside`
 by the dispatcher before it is signaled, so only a worker the batch selected can
 read `Current`. Shutdown signals every worker before joining.
 
@@ -134,8 +154,8 @@ builds were loading:
 | 1024 | 23 | 36-215 us |
 
 The handshake takes no lock. Each worker owns a `WorkerSlot` holding its wake
-word, the dispatcher stores the batch generation into the slots of exactly the
-workers it wants, and the join waits on `Batch::Outstanding` and `Pool::Inside`
+word, the dispatcher swaps the batch generation into the slots of exactly the
+idle workers it wants, and the join waits on `Batch::Outstanding` and `Pool::Inside`
 as atomics. `Inside` is set by the dispatcher to the number it woke, before the
 first wake, so the next dispatch cannot rewrite the slot while a woken worker
 still reads it and no worker has to count itself in under a mutex.
@@ -173,7 +193,9 @@ logical and twelve physical processors, at `-O3`:
 | 23 workers, grain 256 | 279 us |
 | 23 workers, grain 65536 | 368 us |
 | 23 workers, one row in a thousand a hundred times dearer | 1.13 ms |
-| nested, so the inner dispatch runs inline | 315 us |
+| nested, 16 outer blocks whose loops idle workers help | 349 us |
+| two pinned lanes, one with seven eighths of the rows, loops on the lane alone | 2.89 ms |
+| the same two lanes, loops helped by idle workers | 410 us |
 | the same million rows as 64 dispatches of 16k | 2.95 ms |
 | `ForWorkers`, the same rows as 64 tasks over the pinned prefix | 536 us |
 
@@ -263,8 +285,8 @@ dispatch, and this is **a convention rather than something the build enforces**:
 - `Stop` during a `ForWorkers` hangs the join, for the reason in the
   `ForWorkers` section.
 
-`Stop` sets `Stopping`, moves every worker's wake word and rings every band, so
-a sleeping or spinning worker returns. It joins outside `Pool::Guard`, which
+`Stop` sets `Stopping` and rings every band, so a sleeping or spinning worker
+returns; one inside a task finishes that step first. It joins outside `Pool::Guard`, which
 `Start` and the count queries still take.
 
 ## Processes are for crash isolation, not for speed
@@ -365,6 +387,7 @@ Root rule 6, listed rather than left in somebody's memory:
   it is what makes inline and pooled execution identical.
 - `ForWorkers` mappings must name workers below `PinnedWorkerCount()`. This one
   *is* checked, at runtime: a bad mapping falls back to running inline.
+- The task rules under "`Jobs::For` blocks, and a task waits".
 - A grain passed by a caller should carry the measurement it came from in a
   comment beside it. Nothing enforces it; `physics::INTEGRATE_GRAIN` is what it
   looks like when it is done.
