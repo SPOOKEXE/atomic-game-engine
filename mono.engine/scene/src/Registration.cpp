@@ -3830,9 +3830,6 @@ namespace engine::scene {
 		);
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
-
-		ecs::Components::Register<ContactReporting>("scene.ContactReporting");
-		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
 	}
 
 	void RegisterSceneClasses() {

@@ -5,10 +5,10 @@
 #include "weather/WeatherAssembly.hpp"
 #include "weather/WeatherVortexGpu.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/msl/Translate.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
@@ -733,26 +733,29 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	view.Camera.FarPlane = 64;
 	view.CameraFrame = core::CFrame::LookAt({0, -14, 10}, {0, 0, -6});
 	OverlayImage overlay;
-	RenderCounterReader work(fixture.Render);
+	const auto counter = [](std::string_view name) {
+		const auto value = core::Metrics::Get(name);
+		return value ? value->Value : 0.0;
+	};
 	const auto render = [&] {
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	};
 	// Build the map and let it become ready.
 	for (int frame = 0; frame < 4; ++frame)
 		render();
-	const uint64_t rebuilds = work[RenderCounter::WeatherShadowRebuilds];
-	const uint64_t staggered = work[RenderCounter::WeatherShadowStaggered];
+	const double rebuilds = counter("render.weather.shadow_rebuilds");
+	const double staggered = counter("render.weather.shadow_staggered");
 
 	// The clouds change: the frame that made the map stale keeps the ready one.
 	environment.CloudLayer.Density = .45f;
 	render();
-	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
-	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds);
+	CHECK(counter("render.weather.shadow_staggered") == staggered + 1);
+	CHECK(counter("render.weather.shadow_rebuilds") == rebuilds);
 
 	// The next frame rebuilds, even though nothing new went stale.
 	render();
-	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
-	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+	CHECK(counter("render.weather.shadow_rebuilds") == rebuilds + 1);
+	CHECK(counter("render.weather.shadow_staggered") == staggered + 1);
 }
 
 // Each cloud preset draws its own body profile.
@@ -1079,18 +1082,21 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	CHECK(test::CompareImages(inside.View(), greenSun.View()).MismatchedPixels > 0);
 	view.Lighting.Ambient = {.1f, .1f, .1f};
 	view.Lighting.Direct = {1, 1, 1};
-	RenderCounterReader work(fixture.Render);
-	const uint64_t generatedBeforeWarm = work[RenderCounter::WeatherFieldDispatches];
+	const auto counter = [](std::string_view name) {
+		const auto value = core::Metrics::Get(name);
+		return value ? value->Value : 0.0;
+	};
+	const double generatedBeforeWarm = counter("render.weather.field_dispatches");
 	const auto warmFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(warmFrame.Submitted);
 	CHECK(warmFrame.ComputeDispatches <= insideFrame.ComputeDispatches);
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == generatedBeforeWarm);
+	CHECK(counter("render.weather.field_dispatches") == generatedBeforeWarm);
 	environment.HasWeatherClock = true;
 	environment.Clock.Tick = 1;
 	environment.Clock.WindQ20 = {};
 	const auto changedTickFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(changedTickFrame.Submitted);
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == generatedBeforeWarm + 1);
+	CHECK(counter("render.weather.field_dispatches") == generatedBeforeWarm + 1);
 	environment.Clock.Tick = 0;
 	environment.Weather.Enabled = false;
 	const auto disabledFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -1107,7 +1113,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	CHECK(test::CompareImages(inside.View(), restored.View()).Passed());
 
 	// Both images start with empty renderer-owned weather history.
-	const uint64_t beforeDeviceRecreation = work[RenderCounter::WeatherFieldDispatches];
+	const double beforeDeviceRecreation = counter("render.weather.field_dispatches");
 	fixture.Render.Shutdown();
 	REQUIRE(fixture.Render.Initialise(nullptr));
 	REQUIRE(fixture.Render.IsHeadless());
@@ -1115,7 +1121,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 	const auto recreatedFrame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 	REQUIRE(recreatedFrame.Submitted);
 	CHECK(recreatedFrame.Ran(core::Name("weather-integrate")));
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeDeviceRecreation + 1);
+	CHECK(counter("render.weather.field_dispatches") == beforeDeviceRecreation + 1);
 	const auto recreated = test::CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
 	);
@@ -1183,7 +1189,7 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 		);
 	}
 	environment.Weather.Enabled = false;
-	const uint64_t beforeDisabled = work[RenderCounter::WeatherFieldDispatches];
+	const double beforeDisabled = counter("render.weather.field_dispatches");
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto opaqueClear = test::CaptureResource(
 		fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, test::ImageFormat::Rgba8Unorm
@@ -1199,20 +1205,20 @@ static void CheckWorldRaysClip(test::FixtureDevice &fixture, bool captureDiagnos
 		opaqueClear.View(),
 		opaqueWeather.View()
 	);
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeDisabled);
+	CHECK(counter("render.weather.field_dispatches") == beforeDisabled);
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(view.World));
 	view.Instances = {};
 	view.CameraFrame.Position = {};
 	environment.Weather.Coverage = 0;
 	environment.Weather.Enabled = true;
-	const uint64_t beforeEmpty = work[RenderCounter::WeatherFieldDispatches];
-	const uint64_t beforeEmptyCopies = work[RenderCounter::WeatherEmptyBindingInitializedBytes];
+	const double beforeEmpty = counter("render.weather.field_dispatches");
+	const double beforeEmptyCopies = counter("render.weather.empty_binding_initialized_bytes");
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeEmpty);
-	CHECK(work[RenderCounter::WeatherEmptyBindingInitializedBytes] == beforeEmptyCopies + 8);
+	CHECK(counter("render.weather.field_dispatches") == beforeEmpty);
+	CHECK(counter("render.weather.empty_binding_initialized_bytes") == beforeEmptyCopies + 8);
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	CHECK(work[RenderCounter::WeatherFieldDispatches] == beforeEmpty);
-	CHECK(work[RenderCounter::WeatherEmptyBindingInitializedBytes] == beforeEmptyCopies + 8);
+	CHECK(counter("render.weather.field_dispatches") == beforeEmpty);
+	CHECK(counter("render.weather.empty_binding_initialized_bytes") == beforeEmptyCopies + 8);
 }
 
 // Stateful GPU shares one physical owner across two graph pipelines.
@@ -1277,9 +1283,12 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		view.WeatherCheckpointEpoch = definition->WorldEpoch;
 		view.WeatherCheckpointRevision = definition->Revision;
 	}
-	RenderCounterReader work(fixture.Render);
-	const uint64_t beforeQueues = work[RenderCounter::WeatherStatefulQueueSubmissions];
-	const uint64_t beforeAllocations = work[RenderCounter::WeatherStatefulAllocatedBytes];
+	const auto counter = [](std::string_view name) {
+		const auto value = core::Metrics::Get(name);
+		return value ? value->Value : 0.0;
+	};
+	const double beforeQueues = counter("render.weather.stateful.queue_submissions");
+	const double beforeAllocations = counter("render.weather.stateful.allocated_bytes");
 	OverlayImage overlay;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	const auto settle = [&] {
@@ -1294,16 +1303,18 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	settle();
 	// Per-cell buffers, one diagnostic block, and the 16 byte hail and storm placeholders of a calm
 	// definition.
-	const uint64_t residentBytes = 260 * 64 + 32 + 3 * 16 + 16;
-	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 1);
-	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == beforeAllocations + residentBytes);
-	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
+	const double residentBytes = 260 * 64 + 32 + 3 * 16 + 16;
+	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 1);
+	CHECK(counter("render.weather.stateful.allocated_bytes") == beforeAllocations + residentBytes);
+	const auto firstPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
+	REQUIRE(firstPhysicalOwners);
+	CHECK(firstPhysicalOwners->Value == 1);
 	for (auto &view : views)
 		view.Lighting.EnvironmentState.Clock.Tick = 1;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	settle();
-	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
-	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == beforeAllocations + residentBytes);
+	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
+	CHECK(counter("render.weather.stateful.allocated_bytes") == beforeAllocations + residentBytes);
 	for (auto &view : views) {
 		view.Lighting.EnvironmentState.Clock.Paused = true;
 		view.Lighting.EnvironmentState.Clock.AnchorTick = 1;
@@ -1312,9 +1323,9 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		view.Lighting.EnvironmentState.Weather.TimeScale = .5f;
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
-	const uint64_t residentAllocations = work[RenderCounter::WeatherStatefulAllocatedBytes];
-	const uint64_t residentCopies = work[RenderCounter::WeatherStatefulPackedCopyBytes];
+	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
+	const double residentAllocations = counter("render.weather.stateful.allocated_bytes");
+	const double residentCopies = counter("render.weather.stateful.packed_copy_bytes");
 	for (auto &view : views) {
 		auto &environment = view.Lighting.EnvironmentState;
 		environment.Weather.DefinitionRevision++;
@@ -1325,10 +1336,12 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 		environment.CloudLayer.Density *= .5f;
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
-	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == residentAllocations);
-	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 2);
-	CHECK(work[RenderCounter::WeatherStatefulPackedCopyBytes] == residentCopies);
+	const auto sharedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
+	REQUIRE(sharedPhysicalOwners);
+	CHECK(sharedPhysicalOwners->Value == 1);
+	CHECK(counter("render.weather.stateful.allocated_bytes") == residentAllocations);
+	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 2);
+	CHECK(counter("render.weather.stateful.packed_copy_bytes") == residentCopies);
 	auto updated = *simulation;
 	REQUIRE(weather::StepSimulation(updated) == weather::SimulationStatus::Success);
 	updated.Definition.Revision = views[0].Lighting.EnvironmentState.Weather.DefinitionRevision;
@@ -1349,13 +1362,17 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	}
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
 	settle();
-	CHECK(work[RenderCounter::WeatherStatefulQueueSubmissions] == beforeQueues + 3);
-	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 1);
-	CHECK(work[RenderCounter::WeatherStatefulAllocatedBytes] == residentAllocations);
+	CHECK(counter("render.weather.stateful.queue_submissions") == beforeQueues + 3);
+	const auto resumedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
+	REQUIRE(resumedPhysicalOwners);
+	CHECK(resumedPhysicalOwners->Value == 1);
+	CHECK(counter("render.weather.stateful.allocated_bytes") == residentAllocations);
 	for (auto &view : views)
 		view.Lighting.EnvironmentState.Weather.Enabled = false;
 	REQUIRE(fixture.Render.Render(views, overlay, nullptr, false).Submitted);
-	CHECK(work[RenderCounter::WeatherStatefulPhysicalOwners] == 0);
+	const auto releasedPhysicalOwners = core::Metrics::GetGauge("render.weather.stateful.physical_owners");
+	REQUIRE(releasedPhysicalOwners);
+	CHECK(releasedPhysicalOwners->Value == 0);
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 }
 
