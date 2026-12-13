@@ -573,6 +573,12 @@
       "name": "AGENTS.md (engine/net)",
       "uri": "atomic://agents/engine/net"
     },
+    "atomic://agents/engine/orchestration": {
+      "description": "The invariants specific to engine/orchestration. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/orchestration)",
+      "uri": "atomic://agents/engine/orchestration"
+    },
     "atomic://agents/engine/parallel": {
       "description": "The invariants specific to engine/parallel. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
