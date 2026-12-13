@@ -29,6 +29,18 @@
       },
       "hooks": [
         {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
+          ]
+        },
+        {
           "id": "builtin.universe",
           "limits": {},
           "revision": "v1",
@@ -222,6 +234,40 @@
         "supported": false
       },
       "operations": [
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
         {
           "input_schema": {
             "type": "object"
@@ -2042,6 +2088,42 @@
         },
         "name": "profile_frame"
       },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
+      },
       "run_palette_command": {
         "description": "Runs one Studio command-palette entry by the stable id returned by list_command_palette. The same live availability poll used by menus and the palette can refuse it.",
         "inputSchema": {
@@ -2287,6 +2369,18 @@
         "supported": false
       },
       "hooks": [
+        {
+          "id": "client.render-observation",
+          "limits": {
+            "records": 2048
+          },
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "render_observation_hooks",
+            "render_observation_records"
+          ]
+        },
         {
           "id": "builtin.architecture",
           "limits": {},
@@ -6373,6 +6467,42 @@
           "type": "object"
         },
         "name": "release_scene_snapshot"
+      },
+      "render_observation_hooks": {
+        "description": "Lists the stable render pipeline hook names and the counters each one's records carry.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "type": "object"
+        },
+        "name": "render_observation_hooks"
+      },
+      "render_observation_records": {
+        "description": "Returns completed frame, view, node, pass and stage records of this program's renderer, oldest first. The renderer records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what frames since then produced. Pass `next_after` back as `after` to continue, and `subscribe: false` to turn recording off; disconnecting does the same. Unavailable fields are null. Device times arrive later than the frame they time, as `render.pass-gpu` records, and only while full profiling is on.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hook": {
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 2048,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "subscribe": {
+              "type": "boolean"
+            },
+            "world": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_observation_records"
       },
       "restore": {
         "description": "Restores a compatible checkpoint through a scratch universe and starts a fresh epoch.",

@@ -14,6 +14,7 @@
 #include <SDL3/SDL_timer.h>
 
 #include <array>
+#include <client/RenderObservation.hpp>
 #include <functional>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -143,6 +144,11 @@ namespace studio {
 				PermanentControlHooks.push_back(std::move(lease));
 			}
 		};
+		std::string renderFailure;
+		auto renderObservation =
+			client::ActivateRenderObservationHook(ControlSurface.Hooks(), Renderer, renderFailure);
+		if (!renderObservation.IsValid()) throw std::runtime_error(renderFailure);
+		PermanentControlHooks.push_back(std::move(renderObservation));
 		if (FactoryHost != nullptr) {
 			// A factory session owns world state and lifecycle. Ordinary Studio
 			// universe tools would mutate the same world outside that session.

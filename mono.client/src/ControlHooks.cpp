@@ -77,6 +77,7 @@
 #include <bit>
 #include <chrono>
 #include <client/Client.hpp>
+#include <client/RenderObservation.hpp>
 #include <client/Replicated.hpp>
 #include <cmath>
 #include <cstddef>
@@ -624,6 +625,13 @@ namespace client {
 				RigExportHook.reset();
 			}
 		}
+		std::string renderObservationFailure;
+		auto renderObservation =
+			ActivateRenderObservationHook(ControlSurface.Hooks(), Renderer, renderObservationFailure);
+		if (renderObservation.IsValid())
+			PermanentControlHooks.push_back(std::move(renderObservation));
+		else
+			ENGINE_ERROR("control: render observation hook did not activate: {}", renderObservationFailure);
 		std::string visibilityFailure;
 		VisibilityObservationHook.emplace(ActivateVisibilityObservationHook(
 			{.Hooks = ControlSurface.Hooks(),
