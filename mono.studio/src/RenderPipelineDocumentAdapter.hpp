@@ -106,7 +106,8 @@ namespace studio::render_pipeline {
 		std::string &error
 	);
 
-	// Unbinds one port of a node, leaving its row empty.
+	// Unbinds one port of a node, leaving its row empty. A pass that draws over its
+	// image has an input and an output of one name: the input goes first.
 	bool DisconnectPort(
 		engine::graph::PipelineDocument &document,
 		const engine::graph::PipelineSet &library,

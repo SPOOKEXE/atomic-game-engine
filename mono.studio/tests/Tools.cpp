@@ -9380,6 +9380,11 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			);
 
 			REQUIRE(call("DisconnectPort", {text("Plugin"), text("Sink"), text(input)}, result));
+			const auto cut = studio::render_pipeline::AuthoredNodes(
+				*editor.RenderingProfiles.Find(engine::core::Name("Plugin"))
+			);
+			for (const auto &read : cut[1].Reads)
+				CHECK((read.Port != input || !read.Resource.IsValid()));
 		});
 
 		// Each edit is its own step: undo walks them back, redo replays one.

@@ -477,10 +477,14 @@ namespace studio::render_pipeline {
 		const std::vector<AuthoredNode> nodes = AuthoredNodes(document);
 		NodePorts ports;
 		if (!FindPorts(nodes, library, node, ports, error)) return false;
-		EditKind kind = EditKind::Reads;
-		if (FindPort(ports.Outputs, port) != nullptr) {
-			kind = EditKind::Writes;
-		} else if (FindPort(ports.Inputs, port) == nullptr) {
+		const bool input = FindPort(ports.Inputs, port) != nullptr;
+		const bool output = FindPort(ports.Outputs, port) != nullptr;
+		const bool wired =
+			std::any_of(ports.Node->Reads.begin(), ports.Node->Reads.end(), [&](const Binding &binding) {
+				return binding.Port == port.Text() && binding.Resource.IsValid();
+			});
+		const EditKind kind = input && (wired || !output) ? EditKind::Reads : EditKind::Writes;
+		if (!input && !output) {
 			error = "'" + std::string(node.Text()) + "' has no port '" + std::string(port.Text()) + "'";
 			return false;
 		}
