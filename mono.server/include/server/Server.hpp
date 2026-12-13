@@ -344,17 +344,6 @@ namespace server {
 		// Optional Client executable. Each listening host launches one live image producer.
 		std::filesystem::path PresentationProgram;
 
-		// Test-only fault injection: terminate this world's image producer when it
-		// first receives a portal lease request. An empty name leaves it off.
-		std::string TestRestartPresentationWorld;
-
-		// Test-only fault injection: ignore the first LeaseAdopted after this authority
-		// reports a portal crossing, exercising the retry path.
-		bool TestDropNextPortalCrossedAcknowledgement = false;
-
-		// Test-only append-only report for deterministic fault evidence. Empty leaves it off.
-		std::filesystem::path TestPortalFaultReport;
-
 		// Directory for physics and portal observation records, one JSONL file per
 		// process. Hosts inherit it. Empty leaves observation files off.
 		std::filesystem::path ObserveDirectory;
@@ -1355,8 +1344,6 @@ namespace server {
 		// `--listen` was given, which is what keeps a headless determinism run
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
-		bool TestPortalCrossedAcknowledgementDropped = false;
-		bool TestPresentationRestarted = false;
 		std::unique_ptr<engine::replication::Listener> Replication;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;
 		std::unique_ptr<ObservationSink> Observations;

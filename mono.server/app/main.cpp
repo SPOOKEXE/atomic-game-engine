@@ -7,6 +7,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -19,6 +20,7 @@
 #include <discord/Settings.hpp>
 #include <server/Server.hpp>
 #include <server/Settings.hpp>
+#include <server/TestHooks.hpp>
 
 namespace {
 	server::Server *Running = nullptr;
@@ -67,9 +69,6 @@ int main(int argc, char **argv) {
 	arguments.Flag(
 		"force-serial-compute",
 		"Run every parallel dispatch on one thread, so the frame graph keeps every span"
-	);
-	arguments.Value(
-		"test-portal-fault-report", "PATH", "Test only: append fired portal fault markers to PATH"
 	);
 	arguments.Value(
 		"observe-dir", "DIR", "Write physics and portal observation records to DIR/<process>.jsonl"
@@ -151,15 +150,16 @@ int main(int argc, char **argv) {
 		"PATH",
 		"Client executable to launch for live portal images on each listening host"
 	);
+#if ENGINE_TEST_HOOKS
 	arguments.Value(
-		"test-restart-presentation-world",
+		"test-portal-producer-restart",
 		"NAME",
 		"Test only: restart this world's portal image producer on its first portal lease"
 	);
 	arguments.Flag(
-		"test-drop-next-portal-crossed-acknowledgement",
-		"Test only: lose the next inbound portal-crossing acknowledgement"
+		"test-portal-acknowledgement-loss", "Test hook: lose the next inbound portal lease acknowledgement"
 	);
+#endif
 	arguments.Value("processes", "N", "How many processes share this machine (default: worked out)");
 	arguments.Value("physical-core", "N", "Physical-core slot assigned by a supervising driver");
 	arguments.Value("process-index", "N", "Stable child index assigned by a supervising driver");
@@ -436,12 +436,12 @@ int main(int argc, char **argv) {
 	if (auto program = arguments.Get("presentation-program")) {
 		options.PresentationProgram = std::filesystem::absolute(std::filesystem::path(*program));
 	}
-	if (auto world = arguments.Get("test-restart-presentation-world")) {
-		options.TestRestartPresentationWorld = std::string(*world);
-	}
-	options.TestDropNextPortalCrossedAcknowledgement =
-		arguments.Has("test-drop-next-portal-crossed-acknowledgement");
-	if (auto report = arguments.Get("test-portal-fault-report")) options.TestPortalFaultReport = *report;
+#if ENGINE_TEST_HOOKS
+	if (auto world = arguments.Get("test-portal-producer-restart"))
+		server::test_support::PortalProducerRestart.Arm(engine::core::Name(*world).Id());
+	if (arguments.Has("test-portal-acknowledgement-loss"))
+		server::test_support::PortalAcknowledgementLoss.Arm();
+#endif
 	if (auto directory = arguments.Get("observe-dir")) options.ObserveDirectory = *directory;
 	options.ObserveTrace =
 		static_cast<uint64_t>(std::max<int64_t>(0, arguments.GetInteger("observe-trace", 0)));
