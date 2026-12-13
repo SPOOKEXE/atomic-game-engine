@@ -974,6 +974,37 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 		 0,
 		 [](Store &store) { engine::physics::PreparePhysicsWorld(store); }},
 
+		{"a push off centre turns a body, and a joint says what it carries",
+		 [](Language language) {
+			 return APart(language) + Let(language, "hinge", "Instance.new('HingeConstraint')") +
+					"part.Anchored = false\n"
+					"part.Parent = workspace\n"
+					"hinge.Parent = part\n"
+					"hinge.AngularActuator = Enum.ActuatorType.Motor\n"
+					"hinge.AngularVelocity = 3\n" +
+					Send(language,
+						 "part",
+						 "ApplyImpulseAtPosition(Vector3.new(0, 0, 2), Vector3.new(1, 0, 0))") +
+					Let(language, "pushed", Call(language, "part", "GetAngularVelocity()") + ".Y") +
+					Send(language, "part", "ApplyAngularImpulse(Vector3.new(0, 2, 0))") +
+					Say(language,
+						Cat(language,
+							{Text(language, "pushed < 0"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetLinearVelocity()") + ".Z > 0"),
+							 "'/'",
+							 Text(language, Call(language, "part", "GetAngularVelocity()") + ".Y == 0"),
+							 "'/'",
+							 Text(language, "hinge.AngularVelocity"),
+							 "'/'",
+							 Text(language, Call(language, "hinge", "GetConstraintForce()")),
+							 "'/'",
+							 Text(language, Call(language, "hinge", "GetConstraintTorque()"))}));
+		 },
+		 "true/true/true/3/0/0",
+		 0,
+		 [](Store &store) { engine::physics::PreparePhysicsWorld(store); }},
+
 		{"a break group reports newly released pieces and leaves them dynamic",
 		 [](Language language) {
 			 return Let(language, "group", "Instance.new('BreakGroup')") +

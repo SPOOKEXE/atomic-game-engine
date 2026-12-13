@@ -2063,6 +2063,11 @@ declare interface Instance {
 	SetLinearVelocity(velocity: Vector3): void;
 	SetAngularVelocity(velocity: Vector3): void;
 	ApplyImpulse(impulse: Vector3): void;
+	ApplyImpulseAtPosition(impulse: Vector3, position: Vector3): void;
+	ApplyAngularImpulse(impulse: Vector3): void;
+	// A constraint's load over the last physics step, newtons and newton metres.
+	GetConstraintForce(): number;
+	GetConstraintTorque(): number;
 	SetAppliedForce(force: Vector3): void;
 	SetAppliedTorque(torque: Vector3): void;
 	// WeatherCompute only. Missing, disabled or unavailable models return null.

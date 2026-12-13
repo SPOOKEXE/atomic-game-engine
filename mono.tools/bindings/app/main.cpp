@@ -3448,6 +3448,11 @@ declare task: {
 				out << "\tfunction SetLinearVelocity(self, velocity: Vector3): ()\n";
 				out << "\tfunction SetAngularVelocity(self, velocity: Vector3): ()\n";
 				out << "\tfunction ApplyImpulse(self, impulse: Vector3): ()\n";
+				out << "\tfunction ApplyImpulseAtPosition(self, impulse: Vector3, position: Vector3): ()\n";
+				out << "\tfunction ApplyAngularImpulse(self, impulse: Vector3): ()\n";
+				out << "\t-- A constraint's load over the last physics step, newtons and newton metres.\n";
+				out << "\tfunction GetConstraintForce(self): number\n";
+				out << "\tfunction GetConstraintTorque(self): number\n";
 				out << "\tfunction SetAppliedForce(self, force: Vector3): ()\n";
 				out << "\tfunction SetAppliedTorque(self, torque: Vector3): ()\n";
 				out << "\t-- WeatherCompute only. Missing, disabled or unavailable models return nil.\n";
@@ -6556,6 +6561,11 @@ declare const task: {
 				out << "\tSetLinearVelocity(velocity: Vector3): void;\n";
 				out << "\tSetAngularVelocity(velocity: Vector3): void;\n";
 				out << "\tApplyImpulse(impulse: Vector3): void;\n";
+				out << "\tApplyImpulseAtPosition(impulse: Vector3, position: Vector3): void;\n";
+				out << "\tApplyAngularImpulse(impulse: Vector3): void;\n";
+				out << "\t// A constraint's load over the last physics step, newtons and newton metres.\n";
+				out << "\tGetConstraintForce(): number;\n";
+				out << "\tGetConstraintTorque(): number;\n";
 				out << "\tSetAppliedForce(force: Vector3): void;\n";
 				out << "\tSetAppliedTorque(torque: Vector3): void;\n";
 				out << "\t// WeatherCompute only. Missing, disabled or unavailable models return null.\n";

@@ -4,6 +4,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
@@ -450,6 +451,18 @@ namespace engine::script {
 				return "limited";
 			case scene::ConstraintMotion::Free:
 				return "free";
+			}
+			return "unknown";
+		}
+
+		const char *ConstraintActuatorName(scene::ConstraintActuator actuator) {
+			switch (actuator) {
+			case scene::ConstraintActuator::None:
+				return "none";
+			case scene::ConstraintActuator::Motor:
+				return "motor";
+			case scene::ConstraintActuator::Servo:
+				return "servo";
 			}
 			return "unknown";
 		}
@@ -2040,6 +2053,7 @@ namespace engine::script {
 					const auto found = ids.find(target.Id);
 					return String(found == ids.end() ? "" : found->second);
 				};
+				const physics::JointLoad load = physics::JointLoadOf(store, entity);
 				std::vector<ScriptValue> linearMotion;
 				std::vector<ScriptValue> angularMotion;
 				std::vector<ScriptValue> linearLower;
@@ -2061,7 +2075,7 @@ namespace engine::script {
 					{"attachment0_has_stable_id", Boolean(ids.contains(constraint->Attachment0.Id))},
 					{"attachment1_has_stable_id", Boolean(ids.contains(constraint->Attachment1.Id))},
 					{"enabled", Boolean(constraint->Enabled)},
-					{"physics_support", String("authored_only")},
+					{"physics_support", String("solved")},
 					{"target", Frame(constraint->Target)},
 					{"linear_motion", Array(std::move(linearMotion))},
 					{"angular_motion", Array(std::move(angularMotion))},
@@ -2073,6 +2087,17 @@ namespace engine::script {
 					{"damping_newton_seconds_per_metre", Number(constraint->Damping)},
 					{"max_force_n", Number(constraint->MaxForce)},
 					{"max_torque_nm", Number(constraint->MaxTorque)},
+					{"linear_actuator", String(ConstraintActuatorName(constraint->LinearActuator))},
+					{"angular_actuator", String(ConstraintActuatorName(constraint->AngularActuator))},
+					{"linear_velocity_mps", Number(constraint->LinearVelocity)},
+					{"angular_velocity_radps", Number(constraint->AngularVelocity)},
+					{"disable_collisions", Boolean(constraint->DisableCollisions)},
+					{"break_force_n", Number(constraint->BreakForce)},
+					{"break_torque_nm", Number(constraint->BreakTorque)},
+					{"broken", Boolean(constraint->Broken)},
+					{"solved", Boolean(load.Active)},
+					{"current_force_n", Number(load.Force)},
+					{"current_torque_nm", Number(load.Torque)},
 					{"units",
 					 Map({
 						 {"linear", String("m")},

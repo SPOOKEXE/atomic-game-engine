@@ -2284,6 +2284,11 @@ declare extern type Instance with
 	function SetLinearVelocity(self, velocity: Vector3): ()
 	function SetAngularVelocity(self, velocity: Vector3): ()
 	function ApplyImpulse(self, impulse: Vector3): ()
+	function ApplyImpulseAtPosition(self, impulse: Vector3, position: Vector3): ()
+	function ApplyAngularImpulse(self, impulse: Vector3): ()
+	-- A constraint's load over the last physics step, newtons and newton metres.
+	function GetConstraintForce(self): number
+	function GetConstraintTorque(self): number
 	function SetAppliedForce(self, force: Vector3): ()
 	function SetAppliedTorque(self, torque: Vector3): ()
 	-- WeatherCompute only. Missing, disabled or unavailable models return nil.

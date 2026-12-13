@@ -77,6 +77,7 @@
 #include <engine/imagecodec/Image.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/Joints.hpp>
 #include <engine/scene/Awake.hpp>
 #include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -2764,6 +2765,37 @@ namespace engine::script {
 			}
 		}
 
+		void ApplyImpulseAtPosition(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (!physics::ApplyImpulseAtPosition(
+					call.World(),
+					call.Subject(),
+					AsVector3(call, 0, "ApplyImpulseAtPosition"),
+					AsVector3(call, 1, "ApplyImpulseAtPosition")
+				)) {
+				call.Raise("ApplyImpulseAtPosition needs a simulated dynamic BasePart and a physics world");
+			}
+		}
+
+		void ApplyAngularImpulse(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (!physics::ApplyAngularImpulse(
+					call.World(), call.Subject(), AsVector3(call, 0, "ApplyAngularImpulse")
+				)) {
+				call.Raise("ApplyAngularImpulse needs a simulated dynamic BasePart and a physics world");
+			}
+		}
+
+		// What a constraint held its parts with over the last physics step, in
+		// newtons and newton metres. Zero while nothing solves it.
+		void GetConstraintForce(ScriptCall &call) {
+			call.ReturnNumber(static_cast<double>(physics::JointLoadOf(call.World(), call.Subject()).Force));
+		}
+
+		void GetConstraintTorque(ScriptCall &call) {
+			call.ReturnNumber(static_cast<double>(physics::JointLoadOf(call.World(), call.Subject()).Torque));
+		}
+
 		void SetAppliedForce(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			if (!physics::SetAppliedForce(
@@ -2831,7 +2863,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 185> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 189> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -2907,6 +2939,10 @@ namespace engine::script {
 			{"SetLinearVelocity", SetLinearVelocity},
 			{"SetAngularVelocity", SetAngularVelocity},
 			{"ApplyImpulse", ApplyImpulse},
+			{"ApplyImpulseAtPosition", ApplyImpulseAtPosition},
+			{"ApplyAngularImpulse", ApplyAngularImpulse},
+			{"GetConstraintForce", GetConstraintForce},
+			{"GetConstraintTorque", GetConstraintTorque},
 			{"SetAppliedForce", SetAppliedForce},
 			{"SetAppliedTorque", SetAppliedTorque},
 			{"Break", Break},
