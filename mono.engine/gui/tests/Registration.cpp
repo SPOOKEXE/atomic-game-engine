@@ -433,14 +433,8 @@ TEST_CASE("the property surface exposes no controls without consumers", "[gui][r
 	CHECK(has("ScrollingFrame", "ScrollingEnabled"));
 	CHECK(has("ScrollingFrame", "AutomaticCanvasSize"));
 
-	// **The three `SelectionBox` members left this list at v0.17**, and what
-	// unblocked them is worth recording because it was not what the entry that
-	// held them back predicted. `docs/DEFERRED.md` said they needed "a triangle
-	// path for adornments"; what was actually missing was any path at all -
-	// `render::AdornmentGeometry` had no caller anywhere and no pass in the
-	// engine drew a world-space line, so a `SelectionBox` drew nothing whatever
-	// its properties said. `Editor::DrawAdornments` is the consumer, and the
-	// surface arrived with it rather than after it.
+	// Each `SelectionBox` member has a consumer: `render::AdornmentGeometry` makes
+	// the edges and the faces, and the `adornments` pass draws them in the world.
 	CHECK(has("SelectionBox", "LineThickness"));
 	CHECK(has("SelectionBox", "SurfaceColor3"));
 	CHECK(has("SelectionBox", "SurfaceTransparency"));
