@@ -2816,7 +2816,16 @@ declare extern type StringValue extends ValueBase with
 end
 
 declare extern type LocalizationTable extends ValueBase with
+	SourceLocaleId: string
 	Value: string
+	function GetEntries(self): { LocalizationEntry }
+	function SetEntries(self, entries: { LocalizationEntry }): ()
+	function SetEntry(self, entry: LocalizationEntry): ()
+	function SetEntryValue(self, key: string?, source: string?, context: string?, localeId: string, text: string): ()
+	function SetEntryKey(self, key: string?, source: string?, context: string?, newKey: string): ()
+	function RemoveEntry(self, key: string?, source: string?, context: string?): ()
+	function RemoveEntryValue(self, key: string?, source: string?, context: string?, localeId: string): ()
+	function RemoveTargetLocale(self, localeId: string): ()
 end
 
 declare extern type BoolValue extends ValueBase with
@@ -3809,6 +3818,10 @@ declare extern type TeleportOptions extends Instance with
 	function GetTeleportData(self): any
 end
 
+declare extern type Translator extends Instance with
+	read LocaleId: string
+	function Translate(self, context: Instance?, text: string): string
+	function FormatByKey(self, key: string, args: { [string]: string | number } | { string | number } | nil): string
 end
 
 declare extern type PluginGuiService extends Instance with
@@ -4083,6 +4096,8 @@ declare extern type GuiBase2d extends GuiBase with
 	read AbsolutePosition: Vector2
 	read AbsoluteRotation: number
 	read AbsoluteSize: Vector2
+	AutoLocalize: boolean
+	RootLocalizationTable: LocalizationTable?
 end
 
 declare extern type GuiObject extends GuiBase2d with
@@ -4816,6 +4831,29 @@ declare extern type CharacterService extends Service with
 	function GetStatistics(self): { Stepped: number, StepMicroseconds: number, Full: number, Reduced: number, Coarse: number, Dormant: number }
 end
 
+declare extern type LocalizationService extends Service with
+	LocaleId: string
+	read SystemLocaleId: string
+	function GetTranslatorForLocaleAsync(self, locale: string): Translator
+	function GetTranslatorForPlayerAsync(self, player: Player): Translator
+	function GetTableEntries(self, table: LocalizationTable?): { LocalizationEntry }
+end
+
+declare extern type WorldStreamingService extends Service with
+	ActivationsPerTick: number
+	AudioRange: number
+	CellSize: Vector3
+	Enabled: boolean
+	GraceSeconds: number
+	LeaveRange: number
+	LookaheadSeconds: number
+	MaxActiveCells: number
+	MemoryBudget: number
+	NearRange: number
+	StagingBudget: number
+	StreamingRange: number
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
 -- this one: the first destroys the possessed body and spawns a new one
@@ -4836,6 +4874,7 @@ declare extern type Player extends Instance with
 	read DisplayName: string
 	write DisplayName: string?
 	LocalSimulatedNetworkLatency: number
+	read LocaleId: string
 	read PlayerGui: Instance
 	read PlayerScripts: Instance
 	RespawnTime: number
@@ -5515,6 +5554,16 @@ declare extern type AffordanceService with
 	function Interact(self, character: Instance, id: string): AffordanceInteractionResult
 	function GetClimbing(self, character: Instance): string?
 end
+
+-- One row of a LocalizationTable. Key or Source names it; Values holds a
+-- text for each locale.
+export type LocalizationEntry = {
+	Key: string?,
+	Source: string?,
+	Context: string?,
+	Example: string?,
+	Values: { [string]: string }?,
+}
 
 -- One chat message as a handler receives it. Status is "Success" for a
 -- delivered message, "Sending" for this host's own queued send, or the reason
@@ -6295,6 +6344,8 @@ type Services = {
 	Teams: Teams,
 	ChatService: ChatService,
 	CharacterService: CharacterService,
+	LocalizationService: LocalizationService,
+	WorldStreamingService: WorldStreamingService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,

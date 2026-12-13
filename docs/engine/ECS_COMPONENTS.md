@@ -103,6 +103,8 @@ state until v0.19.
 | `gui.LineHandleShape` | 8 | 4 | yes | yes | . | . | . | The length and overlay thickness of a `LineHandleAdornment`. |
 | `gui.ListLayout` | 16 | 4 | yes | yes | . | . | . | `UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, flex behaviour and wrapping. |
 | `gui.LoadedImages` | 80 | 8 | yes | . | . | . | . | Which images named by this world's interface this machine can draw. |
+| `gui.LocalizationCache` | 32 | 8 | yes | . | . | . | yes | Resource: the message catalogue built from the world's `LocalizationTable`s, and the versions it was built from. |
+| `gui.LocalizationScope` | 16 | 8 | yes | yes | . | . | . | `AutoLocalize` and `RootLocalizationTable`, present only where one of them was changed from its default. |
 | `gui.Mask` | 12 | 4 | yes | yes | . | . | . | `UIMask`: enables a rounded rectangle clip around a `GuiObject` and its subtree, with a radius resolved from the element's extent. |
 | `gui.ModalScope` | 1 | 1 | yes | yes | . | . | . | `UIModalScope`: marks the parent subtree as the active input scope while enabled. |
 | `gui.NodeCanvas` | 28 | 4 | yes | yes | . | . | . | The view state of a typed graph editor: its pan, zoom and background grid policy, while graph nodes and links remain ordinary instances beneath it. |
@@ -292,6 +294,8 @@ state until v0.19.
 | `scene.LocalMoveIntent` | 60 | 4 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
+| `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
+| `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |
 | `scene.MaterialCatalogue` | 104 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
 | `scene.MaterialLayer` | 20 | 4 | yes | . | . | . | . | On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it reads, and how it blends over the layers below it. |
 | `scene.MaterialRef` | 88 | 4 | yes | . | yes | . | . | On a `Material` instance: which material asset it names and which shader draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
@@ -317,6 +321,7 @@ state until v0.19.
 | `scene.PlayerCameraSettings` | 12 | 4 | yes | yes | . | . | . | On `StarterPlayer` and every `Player` (copied on join): camera zoom limits, `CameraMode` and whether shift lock is allowed. Stored only; the default camera script reads them. |
 | `scene.PlayerCharacters` | 80 | 8 | yes | yes | . | . | . | On a `Player`: the bounded roster of character models it keeps, the active one it possesses and the possession revision moves are stamped with. It backs `Player.Character` and the roster methods. |
 | `scene.PlayerIdentity` | 16 | 8 | yes | . | . | . | . | On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead of the instance name, and this player's own respawn delay. |
+| `scene.PlayerLocale` | 32 | 8 | yes | . | . | . | . | On a `Player`: the locale that person's client reported, checked by the server. Other clients are not told. |
 | `scene.PlayerNetworkComponent` | 4 | 4 | yes | yes | . | . | . | On a `Player`: extra artificial one-way latency in milliseconds, so a host can test under a worse connection than the one it actually has. |
 | `scene.PlayerRespawn` | 8 | 8 | yes | yes | . | . | yes | Present only between losing a character and gaining the next, and holds the tick `UpdateRespawns` will spawn the replacement on. |
 | `scene.PlayerTeam` | 8 | 8 | yes | yes | . | . | . | On a `Player`: which `Team` instance it belongs to. A player on no team simply has no row. |
@@ -453,6 +458,7 @@ state until v0.19.
 | `script.TeleportRequestHandler` | 8 | 8 | yes | . | . | . | yes | Per-world singleton holding the `TeleportService.TeleportRequested` callback that decides whether the server processes a requested teleport. Transient, because a restored world must not revive a host callback. |
 | `script.TeleportRequestOutbox` | 56 | 8 | yes | . | . | . | yes | Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next monotonic request id. Transient, because an old request must not send after a world is restored. |
 | `script.TextChatState` | 168 | 8 | yes | . | . | . | yes | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none. |
+| `script.Translator` | 32 | 8 | yes | . | . | . | . | The locale a `Translator` answers in. One row for each locale a script asked for. Transient and never replicated, because each run and each client makes its own. |
 
 ## `weather`
 

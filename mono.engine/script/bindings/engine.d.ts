@@ -2556,7 +2556,16 @@ declare interface StringValue extends ValueBase {
 }
 
 declare interface LocalizationTable extends ValueBase {
+	SourceLocaleId: string;
 	Value: string;
+	GetEntries(): LocalizationEntry[];
+	SetEntries(entries: LocalizationEntry[]): void;
+	SetEntry(entry: LocalizationEntry): void;
+	SetEntryValue(key: string | null, source: string | null, context: string | null, localeId: string, text: string): void;
+	SetEntryKey(key: string | null, source: string | null, context: string | null, newKey: string): void;
+	RemoveEntry(key: string | null, source?: string | null, context?: string | null): void;
+	RemoveEntryValue(key: string | null, source: string | null, context: string | null, localeId: string): void;
+	RemoveTargetLocale(localeId: string): void;
 }
 
 declare interface BoolValue extends ValueBase {
@@ -3504,6 +3513,10 @@ declare interface TeleportOptions extends Instance {
 	GetTeleportData(): unknown;
 }
 
+declare interface Translator extends Instance {
+	readonly LocaleId: string;
+	Translate(context: Instance | null, text: string): string;
+	FormatByKey(key: string, args?: Record<string, string | number> | (string | number)[]): string;
 }
 
 declare interface PluginGuiService extends Instance {
@@ -3772,6 +3785,8 @@ declare interface GuiBase2d extends GuiBase {
 	readonly AbsolutePosition: Vector2;
 	readonly AbsoluteRotation: number;
 	readonly AbsoluteSize: Vector2;
+	AutoLocalize: boolean;
+	RootLocalizationTable: LocalizationTable | null;
 }
 
 declare interface GuiObject extends GuiBase2d {
@@ -4448,6 +4463,29 @@ declare interface CharacterService extends Service {
 	GetStatistics(): { Stepped: number; StepMicroseconds: number; Full: number; Reduced: number; Coarse: number; Dormant: number };
 }
 
+declare interface LocalizationService extends Service {
+	LocaleId: string;
+	readonly SystemLocaleId: string;
+	GetTranslatorForLocaleAsync(locale: string): Translator;
+	GetTranslatorForPlayerAsync(player: Player): Translator;
+	GetTableEntries(table?: LocalizationTable | null): LocalizationEntry[];
+}
+
+declare interface WorldStreamingService extends Service {
+	ActivationsPerTick: number;
+	AudioRange: number;
+	CellSize: Vector3;
+	Enabled: boolean;
+	GraceSeconds: number;
+	LeaveRange: number;
+	LookaheadSeconds: number;
+	MaxActiveCells: number;
+	MemoryBudget: number;
+	NearRange: number;
+	StagingBudget: number;
+	StreamingRange: number;
+}
+
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
 	CameraMaxZoomDistance: number;
@@ -4459,6 +4497,7 @@ declare interface Player extends Instance {
 	DevTouchMovementMode: Enum.DevTouchMovementMode;
 	DisplayName: string;
 	LocalSimulatedNetworkLatency: number;
+	readonly LocaleId: string;
 	readonly PlayerGui: Instance;
 	readonly PlayerScripts: Instance;
 	RespawnTime: number;
@@ -5120,6 +5159,16 @@ declare interface AffordanceService {
 	GetNearestInteractable(character: Instance): AffordancePoint | null;
 	Interact(character: Instance, id: string): AffordanceInteractionResult;
 	GetClimbing(character: Instance): string | null;
+}
+
+// One row of a LocalizationTable. Key or Source names it; Values holds a
+// text for each locale.
+interface LocalizationEntry {
+	Key?: string;
+	Source?: string;
+	Context?: string;
+	Example?: string;
+	Values?: Record<string, string>;
 }
 
 // One chat message as a handler receives it. Status is "Success" for a
@@ -5787,6 +5836,8 @@ declare const game: {
 		(service: "Teams"): Teams;
 		(service: "ChatService"): ChatService;
 		(service: "CharacterService"): CharacterService;
+		(service: "LocalizationService"): LocalizationService;
+		(service: "WorldStreamingService"): WorldStreamingService;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;

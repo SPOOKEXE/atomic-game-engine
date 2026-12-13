@@ -666,6 +666,15 @@
 			"superclass": "ValueBase",
 			"tags": [],
 			"members": [
+				{"kind":"method","name":"GetEntries","parameters":[],"returns":"{LocalizationEntry}"},
+				{"kind":"method","name":"RemoveEntry","parameters":[{"name":"key","type":"string?"},{"name":"source","type":"string?"},{"name":"context","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"RemoveEntryValue","parameters":[{"name":"key","type":"string?"},{"name":"source","type":"string?"},{"name":"context","type":"string?"},{"name":"localeId","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"RemoveTargetLocale","parameters":[{"name":"localeId","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetEntries","parameters":[{"name":"entries","type":"{LocalizationEntry}"}],"returns":"()"},
+				{"kind":"method","name":"SetEntry","parameters":[{"name":"entry","type":"LocalizationEntry"}],"returns":"()"},
+				{"kind":"method","name":"SetEntryKey","parameters":[{"name":"key","type":"string?"},{"name":"source","type":"string?"},{"name":"context","type":"string?"},{"name":"newKey","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetEntryValue","parameters":[{"name":"key","type":"string?"},{"name":"source","type":"string?"},{"name":"context","type":"string?"},{"name":"localeId","type":"string"},{"name":"text","type":"string"}],"returns":"()"},
+				{"kind":"property","name":"SourceLocaleId","type":"string","writable":true,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Value","type":"string","writable":true,"valueType":"String","storage":"field"}
 			]
 		},
@@ -1937,6 +1946,16 @@
 			]
 		},
 		{
+			"name": "Translator",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": [
+				{"kind":"method","name":"FormatByKey","parameters":[{"name":"key","type":"string"},{"name":"args","type":"({ [string]: number | string } | {number | string})?"}],"returns":"string"},
+				{"kind":"property","name":"LocaleId","type":"string","writable":false,"valueType":"String","storage":"computed"},
+				{"kind":"method","name":"Translate","parameters":[{"name":"context","type":"Instance?"},{"name":"text","type":"string"}],"returns":"string"}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","PluginSecurity"],
@@ -2313,7 +2332,9 @@
 			"members": [
 				{"kind":"property","name":"AbsolutePosition","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"AbsoluteRotation","type":"number","writable":false,"valueType":"float","storage":"computed"},
-				{"kind":"property","name":"AbsoluteSize","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"}
+				{"kind":"property","name":"AbsoluteSize","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
+				{"kind":"property","name":"AutoLocalize","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"RootLocalizationTable","type":"LocalizationTable?","writable":true,"valueType":"LocalizationTable","storage":"computed"}
 			]
 		},
 		{
@@ -3245,6 +3266,37 @@
 			]
 		},
 		{
+			"name": "LocalizationService",
+			"superclass": "Service",
+			"tags": ["NotCreatable","Service"],
+			"members": [
+				{"kind":"method","name":"GetTableEntries","parameters":[{"name":"table","type":"LocalizationTable?"}],"returns":"{LocalizationEntry}"},
+				{"kind":"method","name":"GetTranslatorForLocaleAsync","parameters":[{"name":"locale","type":"string"}],"returns":"Translator"},
+				{"kind":"method","name":"GetTranslatorForPlayerAsync","parameters":[{"name":"player","type":"Player"}],"returns":"Translator"},
+				{"kind":"property","name":"LocaleId","type":"string","writable":true,"valueType":"String","storage":"computed"},
+				{"kind":"property","name":"SystemLocaleId","type":"string","writable":false,"valueType":"String","storage":"computed"}
+			]
+		},
+		{
+			"name": "WorldStreamingService",
+			"superclass": "Service",
+			"tags": ["NotCreatable","Service"],
+			"members": [
+				{"kind":"property","name":"ActivationsPerTick","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"AudioRange","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CellSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"GraceSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LeaveRange","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LookaheadSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaxActiveCells","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"MemoryBudget","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"NearRange","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"StagingBudget","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"StreamingRange","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
 			"name": "Player",
 			"superclass": "Instance",
 			"tags": [],
@@ -3263,6 +3315,7 @@
 				{"kind":"method","name":"GetCharacters","parameters":[],"returns":"{Model}"},
 				{"kind":"method","name":"GetJoinData","parameters":[],"returns":"{ Members: {number}?, SourceJobId: string?, SourcePlaceId: string?, TeleportData: any }"},
 				{"kind":"property","name":"LocalSimulatedNetworkLatency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LocaleId","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
 				{"kind":"event","name":"OnTeleport","type":"PlayerTeleportSignal","parameters":[{"name":"state","type":"Enum.TeleportState"},{"name":"place","type":"string"},{"name":"spawnName","type":"string"}]},
 				{"kind":"property","name":"PlayerGui","type":"Instance","writable":false,"valueType":"Instance","storage":"computed"},
@@ -5798,8 +5851,8 @@
 			"languages": ["luau","javascript"]
 		},
 		{
-			"name": "Lighting",
-			"type": "Lighting",
+			"name": "LocalizationService",
+			"type": "LocalizationService",
 			"capabilities": [],
 			"availability": "always",
 			"languages": ["luau","javascript"]
@@ -6143,7 +6196,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RemoteEvent\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -6783,7 +6836,7 @@
 		{
 			"name": "DataModel",
 			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"GeometryService\" | \"GltfService\" | \"HttpService\" | \"KinematicsService\" | \"Lighting\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\") & T) -> index<Services, T>"},
+				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"},
 				{"name":"JobId","type":"string"},
 				{"name":"PlaceId","type":"string"},
 				{"name":"PrivateServerId","type":"string"},
@@ -6872,7 +6925,39 @@
 			]
 		},
 		{
-			"name": "GeometryMesh",
+			"name": "LocalizationEntry",
+			"fields": [
+				{"name":"Context","type":"string?"},
+				{"name":"Example","type":"string?"},
+				{"name":"Key","type":"string?"},
+				{"name":"Source","type":"string?"},
+				{"name":"Values","type":"{ [string]: string }?"}
+			]
+		},
+		{
+			"name": "MathBufferMesh",
+			"fields": [
+				{"name":"IndexCount","type":"number?"},
+				{"name":"IndexOffset","type":"number?"},
+				{"name":"IndexType","type":"(\"u16\" | \"u32\")?"},
+				{"name":"Indices","type":"buffer"},
+				{"name":"PositionOffset","type":"number?"},
+				{"name":"PositionStride","type":"number?"},
+				{"name":"PositionType","type":"(\"f32\" | \"f64\")?"},
+				{"name":"Positions","type":"buffer"},
+				{"name":"VertexCount","type":"number?"}
+			]
+		},
+		{
+			"name": "MathField",
+			"fields": [
+				{"name":"Offset","type":"number"},
+				{"name":"Stride","type":"number"},
+				{"name":"Type","type":"\"f32\" | \"u16\" | \"u32\" | \"u8\""}
+			]
+		},
+		{
+			"name": "MathMesh",
 			"fields": [
 				{"name":"Indices","type":"{number}"},
 				{"name":"Positions","type":"{Vector3}"}
@@ -7336,6 +7421,7 @@
 				{"name":"HttpService","type":"HttpService"},
 				{"name":"KinematicsService","type":"KinematicsService"},
 				{"name":"Lighting","type":"Lighting"},
+				{"name":"LocalizationService","type":"LocalizationService"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},
 				{"name":"MessagingService","type":"MessagingService"},
 				{"name":"NodeGraphService","type":"NodeGraphService"},
