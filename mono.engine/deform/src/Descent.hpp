@@ -95,6 +95,29 @@ namespace engine::deform::detail {
 		float Penalty = 0.0f;
 		Vector3 Lambda;
 		Vector3 Error;
+		// This substep's, for every sweep to read: the link's mass over h^2
+		// and the compliance it is held with (none for one held hard).
+		float Unit = 0.0f;
+		float Compliance = 0.0f;
+		// How much of its penalty that compliance leaves it, as a share and as
+		// a stiffness, kept with `Penalty` by Soften.
+		float Soft = 1.0f;
+		float Stiffness = 0.0f;
+
+		void Soften() {
+			Soft = 1.0f / (1.0f + Penalty * Compliance);
+			Stiffness = Penalty * Soft;
+		}
+	};
+
+	// One end of a link, in its particle's list.
+	struct LinkEnd {
+		uint32_t Other = 0;
+		uint32_t Link = 0;
+		float Rest = 0.0f;
+		// A whole link that pushes and pulls toward a length, which is what
+		// four at once are solved as.
+		bool Plain = false;
 	};
 
 	// The VBD solver's state for one ParticleSystem.
@@ -108,6 +131,8 @@ namespace engine::deform::detail {
 		// Each particle's links and tethers, in the same layout.
 		std::vector<uint32_t> LinkStart;
 		std::vector<uint32_t> LinkItems;
+		// `LinkItems` with what this substep's sweeps read of each link.
+		std::vector<LinkEnd> LinkEnds;
 		std::vector<uint32_t> TetherStart;
 		std::vector<uint32_t> TetherItems;
 		std::vector<Dual> LinkDuals;

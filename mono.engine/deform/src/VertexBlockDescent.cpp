@@ -38,6 +38,7 @@
 // found in index order; the job system changes when, never what.
 
 #include "Descent.hpp"
+#include "Four.hpp"
 #include "LinkSearch.hpp"
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
@@ -59,6 +60,8 @@ namespace engine::deform {
 		using detail::Descent;
 		using detail::Dual;
 		using detail::Enter;
+		using detail::Four;
+		using detail::LinkEnd;
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
 		using detail::Touch;
@@ -143,6 +146,11 @@ namespace engine::deform {
 				AddOuter(n, -s);
 			}
 		};
+
+		// A link solved as a pull or push toward a length of its own.
+		bool IsPlain(const Link &link) {
+			return !link.Torn && link.Kind != LinkKind::Tether && link.Rest >= 1e-6f;
+		}
 
 		// H x = f for a symmetric positive definite H, by LDL^T; no move when
 		// H is singular.
@@ -557,28 +565,39 @@ namespace engine::deform {
 		};
 		auto warm = [&](const Link &link, Dual &dual, bool tether) {
 			const float least = PENALTY_START * massOf(link.A, link.B) / h2;
+			dual.Unit = massOf(link.A, link.B) / h2;
+			dual.Compliance = complianceOf(link);
 			if (link.Torn) {
-				dual = Dual{least, Vector3(), Vector3()};
+				dual = Dual{least};
 				return;
 			}
 			dual.Lambda = dual.Lambda * MULTIPLIER_KEPT;
 			dual.Penalty =
 				std::clamp(dual.Penalty * PENALTY_KEPT, least, PENALTY_MOST * massOf(link.A, link.B) / h2);
+			dual.Soften();
 			// What the link was already off by, less what its compliance
 			// allows for the force it starts with.
 			const Vector3 d = state.Start[link.B] - state.Start[link.A];
 			if (link.Rest < 1e-6f) {
-				dual.Error = d - dual.Lambda * complianceOf(link);
+				dual.Error = d - dual.Lambda * dual.Compliance;
 			} else if (tether) {
 				dual.Error.X = std::max(0.0f, ParticleLength(d) - link.Rest);
 			} else {
-				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link);
+				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * dual.Compliance;
 			}
 		};
 		for (size_t l = 0; l < Links.size(); ++l)
 			warm(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
 		for (size_t l = 0; l < Tethers.size(); ++l)
 			warm(Tethers[l], state.TetherDuals[l], true);
+		state.LinkEnds.resize(state.LinkItems.size());
+		for (uint32_t i = 0; i < n; ++i)
+			for (uint32_t k = state.LinkStart[i]; k < state.LinkStart[i + 1]; ++k) {
+				const Link &link = Links[state.LinkItems[k]];
+				state.LinkEnds[k] = {
+					link.A == i ? link.B : link.A, state.LinkItems[k], link.Rest, IsPlain(link)
+				};
+			}
 		for (Touch &touch : state.Touches) {
 			touch.Lambda *= MULTIPLIER_KEPT;
 			touch.Pressed = touch.Lambda;
@@ -1006,8 +1025,8 @@ namespace engine::deform {
 		};
 		auto linkForce = [&](const Link &link, const Dual &dual, bool tether, float hold, const Vector3 &d) {
 			LinkForce out;
-			const float soft = 1.0f / (1.0f + dual.Penalty * complianceOf(link));
-			out.Stiffness = dual.Penalty * soft;
+			const float soft = dual.Soft;
+			out.Stiffness = dual.Stiffness;
 			if (link.Rest < 1e-6f) {
 				out.Force = ((d - dual.Error * hold) * dual.Penalty + dual.Lambda) * soft;
 				return out;
@@ -1055,9 +1074,87 @@ namespace engine::deform {
 				hessian.AddOuter(along, pulled.Stiffness * (1.0f + damping));
 				if (tension > 0.0f) hessian.AddAcross(along, tension / length);
 			};
-			for (uint32_t k = state.LinkStart[i]; k < state.LinkStart[i + 1]; ++k) {
-				const uint32_t l = state.LinkItems[k];
-				if (!Links[l].Torn) pull(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+			// `pull` for four plain links at once, added in their order so the
+			// sums come out as they would one at a time. Returns whether it
+			// could: not when a link has no length to speak of.
+			auto pullFour = [&](const LinkEnd *ends) {
+				auto each = [&](auto &&value) {
+					return Four::From(value(ends[0]), value(ends[1]), value(ends[2]), value(ends[3]));
+				};
+				auto dual = [&](const LinkEnd &end) -> const Dual & { return state.LinkDuals[end.Link]; };
+				const Four px = each([&](const LinkEnd &end) { return Positions[end.Other].X; });
+				const Four py = each([&](const LinkEnd &end) { return Positions[end.Other].Y; });
+				const Four pz = each([&](const LinkEnd &end) { return Positions[end.Other].Z; });
+				const Four dx = px - Four::Of(x.X), dy = py - Four::Of(x.Y), dz = pz - Four::Of(x.Z);
+				const Four length = Four::Sqrt(dx * dx + dy * dy + dz * dz);
+				const Four stiffness = each([&](const LinkEnd &end) { return dual(end).Stiffness; });
+				float lengths[4], stiffnesses[4];
+				length.Store(lengths);
+				stiffness.Store(stiffnesses);
+				for (int k = 0; k < 4; ++k)
+					if (!(lengths[k] >= 1e-9f) || !(stiffnesses[k] > 0.0f)) return false;
+
+				const Four rest = each([&](const LinkEnd &end) { return end.Rest; });
+				const Four error = each([&](const LinkEnd &end) { return dual(end).Error.X; });
+				const Four penalty = each([&](const LinkEnd &end) { return dual(end).Penalty; });
+				const Four lambda = each([&](const LinkEnd &end) { return dual(end).Lambda.X; });
+				const Four soft = each([&](const LinkEnd &end) { return dual(end).Soft; });
+				const Four tension = (penalty * (length - rest - error * Four::Of(hold)) + lambda) * soft;
+
+				// Toward the other end, and how fast it is going that way.
+				const Four inverse = Four::Of(1.0f) / length;
+				const Four nx = dx * inverse, ny = dy * inverse, nz = dz * inverse;
+				const Four rx = px - each([&](const LinkEnd &end) { return state.Start[end.Other].X; }) -
+								Four::Of(movedHere.X);
+				const Four ry = py - each([&](const LinkEnd &end) { return state.Start[end.Other].Y; }) -
+								Four::Of(movedHere.Y);
+				const Four rz = pz - each([&](const LinkEnd &end) { return state.Start[end.Other].Z; }) -
+								Four::Of(movedHere.Z);
+				const Four along = tension + Four::Of(damping) * stiffness * (nx * rx + ny * ry + nz * rz);
+
+				// Each link's force, then what AddOuter and AddAcross add to
+				// the diagonal and to the rest of the Hessian.
+				const Four none = Four::Of(0.0f);
+				const Four outer = stiffness * Four::Of(1.0f + damping);
+				const Four across = Four::Max(tension, none) / length;
+				const Four inward = none - across;
+				Four pulls[4] = {nx * along, ny * along, nz * along, across};
+				Four sides[4] = {outer * nx * nx, outer * ny * ny, outer * nz * nz, none};
+				Four corners[4] = {outer * nx * ny, outer * nx * nz, outer * ny * nz, none};
+				Four lessSides[4] = {inward * nx * nx, inward * ny * ny, inward * nz * nz, none};
+				Four lessCorners[4] = {inward * nx * ny, inward * nx * nz, inward * ny * nz, none};
+				for (Four *block : {pulls, sides, corners, lessSides, lessCorners})
+					Four::Transpose(block[0], block[1], block[2], block[3]);
+				float acrosses[4];
+				across.Store(acrosses);
+				Four sum = Four::From(force.X, force.Y, force.Z, 0.0f);
+				Four side = Four::From(hessian.XX, hessian.YY, hessian.ZZ, 0.0f);
+				Four corner = Four::From(hessian.XY, hessian.XZ, hessian.YZ, 0.0f);
+				for (int k = 0; k < 4; ++k) {
+					sum = sum + pulls[k];
+					side = side + sides[k] + Four::Of(acrosses[k]) + lessSides[k];
+					corner = corner + corners[k] + lessCorners[k];
+				}
+				float out[4];
+				sum.Store(out);
+				force = Vector3(out[0], out[1], out[2]);
+				side.Store(out);
+				hessian.XX = out[0], hessian.YY = out[1], hessian.ZZ = out[2];
+				corner.Store(out);
+				hessian.XY = out[0], hessian.XZ = out[1], hessian.YZ = out[2];
+				return true;
+			};
+			const LinkEnd *end = state.LinkEnds.data() + state.LinkStart[i];
+			const LinkEnd *const last = state.LinkEnds.data() + state.LinkStart[i + 1];
+			while (end < last) {
+				if (last - end >= 4 && end[0].Plain && end[1].Plain && end[2].Plain && end[3].Plain &&
+					pullFour(end)) {
+					end += 4;
+					continue;
+				}
+				const Link &link = Links[end->Link];
+				if (!link.Torn) pull(link, state.LinkDuals[end->Link], link.Kind == LinkKind::Tether);
+				++end;
 			}
 			for (uint32_t k = state.TetherStart[i]; k < state.TetherStart[i + 1]; ++k) {
 				const uint32_t l = state.TetherItems[k];
@@ -1098,24 +1195,70 @@ namespace engine::deform {
 		// contact, and each one's penalty grown by the error it has left.
 		auto update = [&]() {
 			auto step = [&](const Link &link, Dual &dual, bool tether) {
-				const float unit = massOf(link.A, link.B) / h2;
+				const float unit = dual.Unit;
 				const Vector3 d = Positions[link.B] - Positions[link.A];
 				const LinkForce pulled = linkForce(link, dual, tether, STABILISATION, d);
 				dual.Lambda = pulled.Force;
 				float error = 0.0f;
 				if (link.Rest < 1e-6f) {
-					error = ParticleLength(d - dual.Lambda * complianceOf(link)) /
+					error = ParticleLength(d - dual.Lambda * dual.Compliance) /
 							std::max(ParticleLength(RestPositions[link.B] - RestPositions[link.A]), 1e-3f);
 				} else {
 					if (tether && pulled.Force.X <= 0.0f) return;
 					// Off from where its compliance would have it for this force.
-					error = std::abs(ParticleLength(d) - link.Rest - dual.Lambda.X * complianceOf(link)) /
-							link.Rest;
+					error =
+						std::abs(ParticleLength(d) - link.Rest - dual.Lambda.X * dual.Compliance) / link.Rest;
 				}
 				dual.Penalty = std::min(dual.Penalty + PENALTY_GROWTH * unit * error, PENALTY_MOST * unit);
+				dual.Soften();
 			};
-			for (size_t l = 0; l < Links.size(); ++l)
+			// `step` for the four plain links from `l`.
+			auto stepFour = [&](size_t l) {
+				const Link *links = &Links[l];
+				Dual *duals = &state.LinkDuals[l];
+				auto each = [&](auto &&value) { return Four::From(value(0), value(1), value(2), value(3)); };
+				auto apart = [&](int k) { return Positions[links[k].B] - Positions[links[k].A]; };
+				const Vector3 d[4] = {apart(0), apart(1), apart(2), apart(3)};
+				const Four dx = each([&](int k) { return d[k].X; });
+				const Four dy = each([&](int k) { return d[k].Y; });
+				const Four dz = each([&](int k) { return d[k].Z; });
+				const Four rest = each([&](int k) { return links[k].Rest; });
+				const Four compliance = each([&](int k) { return duals[k].Compliance; });
+				const Four unit = each([&](int k) { return duals[k].Unit; });
+				const Four penalty = each([&](int k) { return duals[k].Penalty; });
+				const Four past = Four::Sqrt(dx * dx + dy * dy + dz * dz) - rest;
+				const Four held = each([&](int k) { return duals[k].Error.X; }) * Four::Of(STABILISATION);
+				const Four lambda =
+					(penalty * (past - held) + each([&](int k) { return duals[k].Lambda.X; })) *
+					each([&](int k) { return duals[k].Soft; });
+				const Four error = Four::Abs(past - lambda * compliance) / rest;
+				const Four grown = Four::Min(
+					penalty + Four::Of(PENALTY_GROWTH) * unit * error, Four::Of(PENALTY_MOST) * unit
+				);
+				const Four one = Four::Of(1.0f);
+				const Four soft = one / (one + grown * compliance);
+				float lambdas[4], penalties[4], softs[4], stiffnesses[4];
+				lambda.Store(lambdas);
+				grown.Store(penalties);
+				soft.Store(softs);
+				(grown * soft).Store(stiffnesses);
+				for (int k = 0; k < 4; ++k) {
+					duals[k].Lambda = Vector3(lambdas[k], 0.0f, 0.0f);
+					duals[k].Penalty = penalties[k];
+					duals[k].Soft = softs[k];
+					duals[k].Stiffness = stiffnesses[k];
+				}
+			};
+			for (size_t l = 0; l < Links.size();) {
+				if (l + 4 <= Links.size() && IsPlain(Links[l]) && IsPlain(Links[l + 1]) &&
+					IsPlain(Links[l + 2]) && IsPlain(Links[l + 3])) {
+					stepFour(l);
+					l += 4;
+					continue;
+				}
 				if (!Links[l].Torn) step(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+				++l;
+			}
 			for (size_t l = 0; l < Tethers.size(); ++l)
 				step(Tethers[l], state.TetherDuals[l], true);
 			for (Touch &touch : state.Touches) {

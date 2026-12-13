@@ -2,7 +2,7 @@
 
 #include "NearLists.hpp"
 
-#include "LinkSearch.hpp"
+#include "Four.hpp"
 
 #include <algorithm>
 #include <cmath>
