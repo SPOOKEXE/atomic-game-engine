@@ -296,40 +296,38 @@ adding a vehicle solver and a ragdoll solver.
 
 ### P02. Contact policies and complete physical events
 
-P1/P2 by game. Extension and planned in the physics plan. Layers, material
-properties, triggers, and internal contact transitions already exist. Named
-collision groups, the C++ pairwise collision matrix, and the
-`BasePart.CollisionGroup` property are also present. Script or project
-configuration of matrix pairs is still a gap; `PhysicsService`-style matrix
-editing was not found. Friction and restitution already use fixed combine
-rules, so the proposed work is author-selectable combine/contact overrides.
+Done, except a Studio editor for the matrix. A world's collision groups and their
+matrix, its surfaces with a combine mode per coefficient, and its contact rules
+are set from scripts through `PhysicsService` or read from the world document, and
+they save and replicate by name. Pair exclusions let a projectile ignore its
+owner. Each part chooses which contact news it makes, and the reports carry the
+point, normal, relative velocity, impulses and material names through one bounded
+queue to `Touched`, `TouchEnded` and the four `PhysicsService` signals. A group
+edit, a destroyed body, a disabled collider, a streamed-out part and a teleport
+each end a contact exactly once. Queries use the same groups as the solver and
+can ask for a camera, an aim or a movement.
 
-Add script/project configuration for the existing collision matrix, explicit
-material-combine overrides, bounded contact/trigger event delivery, and
-complete hit information. Define collision-group lifecycle and keep query
-filtering consistent with solver filtering while allowing a query to ask for a
-different purpose, such as aim selection or camera blocking.
-
-First useful slice: configure the existing matrix through a project or script
-surface, then verify projectiles ignore their owner and entering a hazard
-produces one ordered enter/exit pair. Changing a group, destroying an
-overlapping body, and disabling a collider must have defined event behaviour.
+See "Collision groups and filtering", "Triggers and contact events" and
+"Materials and contact rules" in the
+[physics plan](../system-plans/physics-expansion.md), and the `ContactRules`
+example world.
 
 ### P03. Complete fast-body collision and batched world queries
 
-P2. Extension and planned in the physics plan. Sweeps, CCD-related counters,
-shape casts, and batched occupancy/signed-distance queries already exist in
-`mono.engine/physics/include/engine/physics/Query.hpp`.
+P2. The query half is done: exact first-hit and all-hit casts for every convex
+shape and compounds, overlaps, nearest points, one filter for C++ and scripts,
+explicit truncation, and batches of rays, casts and overlaps that answer exactly
+what the single calls answer. `just batch-query-bench` compares the two.
 
-Add exact time-of-impact cases where the current conservative path is
-insufficient, configurable body modes, batched raycasts/shape casts, richer
-query filters, and consistent overflow/results. Choose cases from a failing
-projectile or vehicle scene. Do not replace the collision system on an
-unmeasured suspicion.
+What is left is fast bodies, planned in the physics plan under "Continuous
+collision detection". Sweeps and CCD counters already exist. Add exact
+time-of-impact cases where the current conservative path is insufficient, and
+configurable body modes. Choose cases from a failing projectile or vehicle scene.
+Do not replace the collision system on an unmeasured suspicion.
 
-Prove a small fast projectile crossing a thin moving blocker, a rotating body,
-and a burst of gameplay queries. Record missed contacts, solver cost, candidate
-counts, and query latency. Keep authoritative results within the tick contract.
+Prove a small fast projectile crossing a thin moving blocker and a rotating body.
+Record missed contacts, solver cost and candidate counts. Keep authoritative
+results within the tick contract.
 
 ### P04. Vehicles and physical character rigs
 
