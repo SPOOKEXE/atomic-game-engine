@@ -92,6 +92,10 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("deferred-lighting"), &ViewRecording::RecordNodeDeferredLighting);
 
+		frameNodes.Set(
+			core::Name("screen-space-reflections"), &ViewRecording::RecordNodeScreenSpaceReflections
+		);
+
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
 
 		frameNodes.Set(core::Name("weather-field"), &ViewRecording::RecordNodeWeatherField);
@@ -925,10 +929,14 @@ namespace engine::render {
 				Prepared.Pipeline->Compiled.PerView.end(),
 				context.Node
 			);
-			if (next == Prepared.Pipeline->Compiled.PerView.end() ||
-				++next == Prepared.Pipeline->Compiled.PerView.end())
-				return false;
-			const auto *sky = Prepared.Pipeline->Graph.Find(*next);
+			const graph::Node *sky = nullptr;
+			// What draws over the lit image draws nothing over an empty scene.
+			do {
+				if (next == Prepared.Pipeline->Compiled.PerView.end() ||
+					++next == Prepared.Pipeline->Compiled.PerView.end())
+					return false;
+				sky = Prepared.Pipeline->Graph.Find(*next);
+			} while (sky != nullptr && OverpaintIdle(*sky));
 			if (sky == nullptr || !sky->Enabled || sky->Kind != core::Name("sky") || sky->Reads.size() != 3 ||
 				sky->Reads[0] != lit || sky->Writes.size() != 1)
 				return false;
@@ -1044,8 +1052,7 @@ namespace engine::render {
 			return true;
 		}; // Passes scripts added, over the lit image.
 		const auto applyPasses = [&]() {
-			return RecordScreenSpaceReflections(context.Name) &&
-				   RunAuthoredPasses(scene::PassStage::Lighting, pbr.Lit, context.Name);
+			return RunAuthoredPasses(scene::PassStage::Lighting, pbr.Lit, context.Name);
 		};
 
 		if (baselinePort != node->WritePorts.end()) {

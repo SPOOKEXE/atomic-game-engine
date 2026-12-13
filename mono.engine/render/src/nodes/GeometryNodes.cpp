@@ -1419,7 +1419,7 @@ namespace engine::render {
 		const auto &grid = Input.Source->Grid;
 		const bool drawGrid = grid.Enabled && grid.Strength != 0.0f;
 		if (!drawGrid && Prepared.PlainTransparent == 0 && !drawInterface && Prepared.ParticleCount == 0 &&
-			Prepared.RibbonCount == 0 && !captureDepth && !Live.Activity.Highlights) {
+			Prepared.RibbonCount == 0 && !captureDepth) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			State->RefractionGuardTexture = nullptr;

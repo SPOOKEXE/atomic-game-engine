@@ -1229,11 +1229,24 @@ namespace engine::render {
 
 	bool ViewRecording::DrawsOverInput(core::Name kind) {
 		static const core::Name HIGHLIGHTS("highlights");
-		return kind == HIGHLIGHTS;
+		static const core::Name REFLECTIONS("screen-space-reflections");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS;
 	}
 
-	bool ViewRecording::OverpaintIdle(const graph::Node &node) const {
-		return DrawsOverInput(node.Kind) && !Live.Activity.Highlights;
+	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
+		static const core::Name REFLECTIONS("screen-space-reflections");
+		if (!DrawsOverInput(node.Kind)) return false;
+		if (node.Kind == REFLECTIONS)
+			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
+				   !State->Caps.HasCompute || OverEmptyScene(node);
+		return !Live.Activity.Highlights;
+	}
+
+	bool ViewRecording::OverEmptyScene(const graph::Node &node) {
+		const auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
+		return Live.FarLinearDepth != nullptr && depth != node.ReadPorts.end() &&
+			   ResourceTexture(node.Reads[depth - node.ReadPorts.begin()], Input.TargetSlot, false).Texture ==
+				   Live.FarLinearDepth;
 	}
 
 	bool ViewRecording::IdentityWriterInactive(core::Name kind) const {

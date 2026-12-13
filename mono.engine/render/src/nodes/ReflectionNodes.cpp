@@ -1,8 +1,7 @@
-// Screen-space reflections, the last stage of deferred lighting before the
-// passes scripts add: a nearest-depth pyramid over linear depth (the culling
-// pyramid's `hzb-reduce.comp` in nearest mode), a hierarchical trace
-// (`ssr-trace.comp`) and an additive composite through Fresnel
-// (`ssr-composite.frag`). `Lighting.ScreenSpaceReflections` picks off, half
+// The `screen-space-reflections` node: a nearest-depth pyramid over linear
+// depth (the culling pyramid's `hzb-reduce.comp` in nearest mode), a
+// hierarchical trace (`ssr-trace.comp`) and an additive composite through
+// Fresnel (`ssr-composite.frag`). `Lighting.ScreenSpaceReflections` picks off, half
 // or full resolution for the trace.
 
 #include "RenderTypes.hpp"
@@ -169,11 +168,17 @@ namespace engine::render {
 		}
 	};
 
-	bool ViewRecording::RecordScreenSpaceReflections(core::Name name) {
+	bool ViewRecording::RecordNodeScreenSpaceReflections(const graph::RunContext &context) {
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		if (node == nullptr || OverpaintIdle(*node)) return true;
 		const scene::ScreenSpaceReflectionsQuality quality = State->ScreenSpaceReflections;
-		if (quality == scene::ScreenSpaceReflectionsQuality::Off || !State->Caps.HasCompute ||
-			Prepared.Pbr == nullptr || Prepared.Pbr->LinearDepth.Texture == nullptr ||
-			Prepared.Pbr->Lit.Texture == nullptr)
+		const Impl::NamedTexture lit = ReadPort(context, core::Name("colour"));
+		const Impl::NamedTexture depth = ReadPort(context, core::Name("depth"));
+		const Impl::NamedTexture normal = ReadPort(context, core::Name("normal"));
+		const Impl::NamedTexture material = ReadPort(context, core::Name("material"));
+		const Impl::NamedTexture albedo = ReadPort(context, core::Name("albedo"));
+		if (!lit.IsValid() || !depth.IsValid() || !normal.IsValid() || !material.IsValid() ||
+			!albedo.IsValid())
 			return true;
 		ENGINE_PROFILE_CAT("screen-space reflections", core::ProfileCategory::Render);
 		if (!State->Reflections) {
@@ -181,12 +186,9 @@ namespace engine::render {
 			State->Reflections->Device = State->Device;
 		}
 		ReflectionResources &reflections = *State->Reflections;
-		if (!reflections.EnsurePipelines(*State, Prepared.Pbr->Lit.Format)) return true;
-		const uint32_t width = Prepared.PbrDimensions.LinearWidth,
-					   height = Prepared.PbrDimensions.LinearHeight;
-		const uint32_t litWidth = Prepared.PbrDimensions.LitWidth,
-					   litHeight = Prepared.PbrDimensions.LitHeight;
-		if (width == 0 || height == 0 || litWidth == 0 || litHeight == 0) return true;
+		if (!reflections.EnsurePipelines(*State, lit.Format)) return true;
+		const uint32_t width = depth.Width, height = depth.Height;
+		const uint32_t litWidth = lit.Width, litHeight = lit.Height;
 		const uint32_t divisor = quality == scene::ScreenSpaceReflectionsQuality::Half ? 2u : 1u;
 		const uint32_t traceWidth = std::max(litWidth / divisor, 1u),
 					   traceHeight = std::max(litHeight / divisor, 1u);
@@ -194,7 +196,8 @@ namespace engine::render {
 			ENGINE_ERROR("screen-space reflections: could not allocate {}x{} targets", width, height);
 			return true;
 		}
-		EnterNamedPass(name);
+		InvalidateBackgroundTexture(lit.Texture, context.Kind);
+		EnterNamedPass(context.Name);
 
 		// The nearest-depth pyramid: separate levels, then one mipped image.
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
@@ -209,7 +212,7 @@ namespace engine::render {
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, level == 0 ? reflections.Seed : reflections.Reduce);
 			const SDL_GPUTextureSamplerBinding source{
-				level == 0 ? Prepared.Pbr->LinearDepth.Texture : reflections.Levels[level - 1], nearest
+				level == 0 ? depth.Texture : reflections.Levels[level - 1], nearest
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 			const int32_t sizes[8] = {
@@ -242,10 +245,11 @@ namespace engine::render {
 		}
 
 		// The trace.
-		const Impl::NamedTexture environment = State->FindGraphTarget(
-			*Prepared.Pipeline, core::Name("environment-clouds"), graph::NodeScope::World, Input.World
-		);
-		const RainWorld *rain = State->ActiveRain;
+		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
+		const bool rainWired =
+			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("rain")) !=
+			node->ReadPorts.end();
+		const RainWorld *rain = rainWired ? State->ActiveRain : nullptr;
 		const bool rainMap = rain != nullptr && rain->Valid && rain->Depth != nullptr;
 		TraceUniforms trace;
 		trace.ViewProjection = Prepared.Matrices.ViewProjection;
@@ -260,9 +264,11 @@ namespace engine::render {
 		trace.Target = glm::vec4{
 			float(traceWidth), float(traceHeight), 1.0f / float(traceWidth), 1.0f / float(traceHeight)
 		};
+		// The view fills part of its own G-buffer and the whole of any other image.
+		const bool own = Prepared.Pbr != nullptr && normal.Texture == Prepared.Pbr->Normal.Texture;
 		trace.Geometry = glm::vec4{
-			Prepared.Uniforms.Target.z,
-			Prepared.Uniforms.Target.w,
+			own ? Prepared.Uniforms.Target.z : 1.0f,
+			own ? Prepared.Uniforms.Target.w : 1.0f,
 			float(reflections.LevelCount),
 			REFLECTION_STEPS
 		};
@@ -285,10 +291,10 @@ namespace engine::render {
 			SDL_BindGPUComputePipeline(pass, reflections.Trace);
 			SDL_GPUSampler *const linear = State->Textures.Sampler();
 			const std::array<SDL_GPUTextureSamplerBinding, 6> samplers{
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Lit.Texture, linear},
+				SDL_GPUTextureSamplerBinding{lit.Texture, linear},
 				SDL_GPUTextureSamplerBinding{reflections.Pyramid, nearest},
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal.Texture, nearest},
-				SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{normal.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{material.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{
 					environment.IsValid() ? environment.Texture : State->FallbackTexture, linear
 				},
@@ -308,19 +314,19 @@ namespace engine::render {
 		composite.Eye = trace.Eye;
 		composite.Geometry = trace.Geometry;
 		SDL_GPUColorTargetInfo target{};
-		target.texture = Prepared.Pbr->Lit.Texture;
+		target.texture = lit.Texture;
 		target.load_op = SDL_GPU_LOADOP_LOAD;
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
 		if (pass == nullptr) return false;
-		State->Graphics.Bind(pass, reflections.Composite, PackTargetFormats(Prepared.Pbr->Lit.Format));
+		State->Graphics.Bind(pass, reflections.Composite, PackTargetFormats(lit.Format));
 		SDL_GPUSampler *const linear = State->Textures.Sampler();
 		const std::array<SDL_GPUTextureSamplerBinding, 5> samplers{
 			SDL_GPUTextureSamplerBinding{reflections.Reflection, linear},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Normal.Texture, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Material.Texture, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->Albedo.Texture, nearest},
-			SDL_GPUTextureSamplerBinding{Prepared.Pbr->LinearDepth.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{normal.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{material.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{albedo.Texture, nearest},
+			SDL_GPUTextureSamplerBinding{depth.Texture, nearest},
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &composite, sizeof(composite));

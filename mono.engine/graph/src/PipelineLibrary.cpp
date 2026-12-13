@@ -149,6 +149,8 @@ resource "emissive" colour RGBA16F
 resource "linear-depth" colour R32F
 resource "shadow" depth D32F
 resource "weather-shadow" texture RGBA16F
+resource "environment-clouds" texture RGBA16F
+resource "rain-exposure" buffer R8
 input "albedo"
 input "normal"
 input "material"
@@ -156,6 +158,8 @@ input "emissive"
 input "linear-depth"
 input "shadow" optional
 input "weather-shadow" optional
+input "environment-clouds" optional
+input "rain-exposure" optional
 output "lit"
 output "occlusion"
 resource "occlusion-trace" colour R8 divisor=2 external=yes
@@ -178,6 +182,15 @@ reads "occlusion" "occlusion"
 reads "shadow" "shadow"
 reads "weather-shadow" "weather-shadow"
 writes "lit" "colour"
+node "screen-space-reflections" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "environment-clouds" "environment"
+reads "rain-exposure" "rain"
+writes "lit" "colour"
 )"},
 
 			// The same pass with the planes a data capture reads back. Directional
@@ -191,6 +204,8 @@ resource "emissive" colour RGBA16F
 resource "linear-depth" colour R32F
 resource "shadow" depth D32F
 resource "weather-shadow" texture RGBA16F
+resource "environment-clouds" texture RGBA16F
+resource "rain-exposure" buffer R8
 input "albedo"
 input "normal"
 input "material"
@@ -198,6 +213,8 @@ input "emissive"
 input "linear-depth"
 input "shadow" optional
 input "weather-shadow" optional
+input "environment-clouds" optional
+input "rain-exposure" optional
 output "lit"
 output "occlusion"
 output "lighting-baseline"
@@ -248,6 +265,15 @@ writes "local-light-response-2" "local-light-response-2"
 writes "local-light-shadow-visibility-2" "local-light-shadow-visibility-2"
 writes "local-light-response-3" "local-light-response-3"
 writes "local-light-shadow-visibility-3" "local-light-shadow-visibility-3"
+node "screen-space-reflections" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "environment-clouds" "environment"
+reads "rain-exposure" "rain"
+writes "lit" "colour"
 )"},
 
 			{"engine.output", R"(renderpipeline 4
@@ -579,6 +605,8 @@ reads "emissive"
 reads "linear-depth"
 reads "shadow"
 reads "weather-shadow"
+reads "environment-clouds"
+reads "rain-exposure"
 writes "lit"
 writes "occlusion"
 )";
@@ -667,6 +695,8 @@ reads "emissive"
 reads "linear-depth"
 reads "shadow"
 reads "weather-shadow"
+reads "environment-clouds"
+reads "rain-exposure"
 writes "lit"
 writes "occlusion"
 writes "lighting-baseline"
@@ -820,6 +850,15 @@ reads "linear-depth" "depth"
 reads "occlusion" "occlusion"
 reads "shadow" "shadow"
 reads "weather-shadow" "weather-shadow"
+writes "lit" "colour"
+node "screen-space-reflections" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "environment-clouds" "environment"
+reads "rain-exposure" "rain"
 writes "lit" "colour"
 node "ambient-correct" view
 reads "room-lighting-baseline" "lighting-baseline"

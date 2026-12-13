@@ -524,6 +524,7 @@ namespace engine::graph {
 				// The opaque scene in HDR. Every pass carries the alpha along and none
 				// reads it: the blended passes use their own source alpha.
 				{"deferred-lighting", "colour", A::Unused, R::Positive},
+				{"screen-space-reflections", "colour", A::Unused, R::Positive},
 				{"sky", "colour", A::Unused, R::Positive},
 				{"fog", "colour", A::Unused, R::Positive},
 				{"particles", "colour", A::Unused, R::Positive},
@@ -675,6 +676,7 @@ namespace engine::graph {
 				 "ssao",
 				 "ssao-upsample",
 				 "deferred-lighting",
+				 "screen-space-reflections",
 				 "sky",
 				 "fog",
 				 "wormholes",
@@ -744,8 +746,11 @@ namespace engine::graph {
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
-			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute;
+			// The reflections draw over their image after the dispatches that trace them.
+			const bool traces = spec.Kind == core::Name("screen-space-reflections");
+			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
+				traces ||
 				std::any_of(
 					spec.Outputs.begin(),
 					spec.Outputs.end(),
@@ -1776,6 +1781,23 @@ namespace engine::graph {
 			 "once.",
 			 false,
 			 "tonemap.frag"},
+
+			{"screen-space-reflections",
+			 "Screen-space reflections",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The lit frame, which rays also sample."},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour, which tints a metal's reflection."},
+			  {"environment", K::Texture, RGBA16, false, "The sky a ray that hits nothing sees."},
+			  {"rain", K::Buffer, F::R8, false, "Where rain reaches, so a puddle ripples."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Marches a depth pyramid from every smooth pixel and adds what it hits. Wire the output to "
+			 "the resource it reads. Free while `Lighting` asks for no reflections.",
+			 false,
+			 "ssr-composite.frag"},
 
 			{"adornments",
 			 "Adornments",

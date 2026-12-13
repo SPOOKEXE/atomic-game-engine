@@ -148,6 +148,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "ssao@0",
 				   "ssao-upsample@0",
 				   "deferred-lighting@0",
+				   "screen-space-reflections@0",
 				   "sky@0",
 				   "weather-integrate@0",
 				   "weather-history@0",
@@ -169,7 +170,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 44);
+	CHECK(runner.Submitted() == 45);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

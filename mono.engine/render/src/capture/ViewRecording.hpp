@@ -332,8 +332,8 @@ namespace engine::render {
 		bool RecordNodeRainExposure(const graph::RunContext &context);
 		bool RecordNodeSurfaceWetness(const graph::RunContext &context);
 		// Screen-space reflections over the lit image, when the world asks for
-		// them; run by deferred lighting before the passes scripts add.
-		bool RecordScreenSpaceReflections(core::Name name);
+		// them. See `nodes/ReflectionNodes.cpp`.
+		bool RecordNodeScreenSpaceReflections(const graph::RunContext &context);
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
@@ -345,7 +345,9 @@ namespace engine::render {
 		static bool DrawsOverInput(core::Name kind);
 		// Whether a node that draws over the image it reads has nothing to draw on it
 		// this frame, so the image is as its last writer left it.
-		bool OverpaintIdle(const graph::Node &node) const;
+		bool OverpaintIdle(const graph::Node &node);
+		// Whether the linear depth a node reads holds no surface at all.
+		bool OverEmptyScene(const graph::Node &node);
 
 		// Whether a pass writes linear light into its first output, and not values
 		// a display shows as they are.

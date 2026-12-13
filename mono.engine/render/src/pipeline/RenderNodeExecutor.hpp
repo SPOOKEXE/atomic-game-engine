@@ -77,6 +77,7 @@ namespace engine::render {
 			"ssao",
 			"ssao-upsample",
 			"deferred-lighting",
+			"screen-space-reflections",
 			"sky",
 			"fog",
 			"wormholes",

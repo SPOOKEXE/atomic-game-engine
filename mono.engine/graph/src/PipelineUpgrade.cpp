@@ -214,6 +214,33 @@ namespace engine::graph {
 			}
 		}
 
+		// `deferred-lighting` added the reflections to what it had lit.
+		void SplitReflections(Upgrade &upgrade) {
+			for (const SavedNode &lighting : upgrade.NodesOf("deferred-lighting")) {
+				const Edit *colour = upgrade.Port(lighting, EditKind::Writes, "colour");
+				if (colour == nullptr) continue;
+				std::vector<Edit> lines{Reads(colour->Target, "colour")};
+				for (const char *port : {"depth", "normal", "material", "albedo"})
+					if (const Edit *surface = upgrade.Port(lighting, EditKind::Reads, port))
+						lines.push_back(Reads(surface->Target, port));
+				const auto world = [&](const char *kind, const char *output, const char *port) {
+					for (const SavedNode &node : upgrade.NodesOf(kind))
+						if (const Edit *made = upgrade.Port(node, EditKind::Writes, output))
+							lines.push_back(Reads(made->Target, port));
+				};
+				world("clouds-compute", "clouds", "environment");
+				world("rain-exposure", "rain", "rain");
+				lines.push_back(Writes(colour->Target, "colour"));
+				upgrade.Insert(
+					lighting.End,
+					lighting,
+					"screen-space-reflections",
+					"screen-space-reflections",
+					std::move(lines)
+				);
+			}
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -243,6 +270,7 @@ namespace engine::graph {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
 		SplitOcclusion(upgrade);
+		SplitReflections(upgrade);
 		SplitHighlights(upgrade);
 		document = upgrade.Finish();
 	}
