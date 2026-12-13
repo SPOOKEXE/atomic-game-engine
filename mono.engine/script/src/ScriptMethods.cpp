@@ -59,7 +59,6 @@
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "ToolMethods.hpp"
-#include "ToolMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
