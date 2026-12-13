@@ -45,12 +45,23 @@ name = "render"
 prefixes = ["render."]
 shipped = true
 switch = "`HookSwitch::Ask` on the renderer"
-sites = []
-readers = ["mono.studio/src/RenderPipeline.cpp"]
-tests = []
+sites = ["mono.engine/render/include/engine/render/pipeline/PipelineRecords.hpp"]
+readers = [
+	"mono.engine/render/include/engine/render/pipeline/PipelineReaders.hpp",
+	"mono.client/src/RenderObservation.cpp",
+	"mono.studio/src/RenderPipelineFrames.cpp",
+]
+tests = [
+	"mono.engine/render/tests/pipeline/PipelineRecords.cpp",
+	"mono.engine/render/tests/pipeline/PipelineReaders.cpp",
+	"mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp",
+]
+bench = "just render-hook-bench"
 summary = """
-Per-frame, per-view, per-node and per-pass records. `PipelineObserver.hpp` times
-one observed pipeline for Studio and registers no named hook yet.
+What each `Renderer::Render` call did: records per world, view, graph node and
+pass, and one record per stage that did work, with its draws, dispatches, moved
+bytes and counters. Device time arrives on later `render.pass-gpu` records. The
+switch belongs to the renderer, because one frame draws several worlds.
 """
 
 [[family]]
@@ -175,6 +186,91 @@ restores the original view; only a successful submission reports `applied`.
 """
 
 [[hook]]
+family = "render"
+name = "render.frame"
+boundary = "After `Render` returned: outcome, CPU time, work, memory and frames in flight, once per world"
+
+[[hook]]
+family = "render"
+name = "render.view"
+boundary = "After one view recorded its commands: CPU time, work, visible and culled instances"
+
+[[hook]]
+family = "render"
+name = "render.node"
+boundary = "After one graph node ran: its CPU time, its work and whether its handler accepted it"
+
+[[hook]]
+family = "render"
+name = "render.pass"
+boundary = "After one named pass was recorded: its CPU time and its work"
+
+[[hook]]
+family = "render"
+name = "render.pass-gpu"
+boundary = "When the timestamps of one earlier pass completed: its device time, each reported once"
+
+[[hook]]
+family = "render"
+name = "render.scene-plan"
+boundary = "After a view chose what to draw, before its first command"
+
+[[hook]]
+family = "render"
+name = "render.shadow"
+boundary = "The shadow maps a frame drew or cleared"
+
+[[hook]]
+family = "render"
+name = "render.surface-capture"
+boundary = "The mirror and portal views a frame captured and the panes it looked up"
+
+[[hook]]
+family = "render"
+name = "render.wormholes"
+boundary = "The lens pass: mouths, pixels, cube texels and table uploads"
+
+[[hook]]
+family = "render"
+name = "render.weather"
+boundary = "Weather fields, rays, history, wetness and rain maps"
+
+[[hook]]
+family = "render"
+name = "render.weather-shadow"
+boundary = "The cloud shadow map: dispatches, rebuilds and refusals"
+
+[[hook]]
+family = "render"
+name = "render.weather-simulation"
+boundary = "The stateful weather cells stepped on the device"
+
+[[hook]]
+family = "render"
+name = "render.particles"
+boundary = "Particle emission and integration, and the bytes they uploaded"
+
+[[hook]]
+family = "render"
+name = "render.composite"
+boundary = "Clears, copies, transparency, overlays and the other full-screen work"
+
+[[hook]]
+family = "render"
+name = "render.capture"
+boundary = "Scene and data capture readbacks"
+
+[[hook]]
+family = "render"
+name = "render.image-release"
+boundary = "A resource, portal or capture tree image was asked to leave, frame or not"
+
+[[hook]]
+family = "physics"
+name = "physics.assemblies"
+boundary = "After the welded assemblies were found, before anything moved: how many, their parts, the changed ones"
+
+[[hook]]
 family = "physics"
 name = "physics.post-integration"
 boundary = "After the awake bodies moved: how many"
@@ -197,17 +293,17 @@ boundary = "After the candidate pairs were written"
 [[hook]]
 family = "physics"
 name = "physics.pre-solve"
-boundary = "After narrow phase, before Solve: manifolds, the contact cache, speculative contacts"
+boundary = "After narrow phase, before Solve: manifolds, the contact cache, speculative contacts, what a contact rule let pass"
 
 [[hook]]
 family = "physics"
 name = "physics.completed-solver"
-boundary = "After Solve, before Publish changes a row: bodies, rows, islands, worker time"
+boundary = "After Solve, before Publish changes a row: bodies, rows, islands solved and asleep, sleepers roused, worker time"
 
 [[hook]]
 family = "physics"
 name = "physics.joints"
-boundary = "The joints the same solve held, and how many sit past the cap"
+boundary = "The joints the same solve held: solved, driving, broken by their load, and left out past the cap"
 
 [[hook]]
 family = "physics"
@@ -217,7 +313,7 @@ boundary = "After the answer was written back: bodies written, woken, slept"
 [[hook]]
 family = "physics"
 name = "physics.contact-events"
-boundary = "The touches Publish reported: began, persisted, ended"
+boundary = "The touches Publish reported: began, persisted, ended, and the contact reports made and dropped"
 
 [[hook]]
 family = "physics"
@@ -283,6 +379,91 @@ boundary = "One player input was applied, scheduled or skipped around a transfer
 family = "replication"
 name = "portal.handoff"
 boundary = "One side of a transfer changed handoff stage"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-group-failure"
+boundary = "Before the view group the hook's value names is recorded"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-acquisition-failure"
+boundary = "Before the next batch acquires its swapchain image"
+
+[[hook]]
+family = "test"
+name = "test.frame-batch-submit-failure"
+boundary = "Before the next batch command is submitted"
+
+[[hook]]
+family = "test"
+name = "test.queue-submission-failure"
+boundary = "Before a queue batch submits the packet the hook's value counts to"
+
+[[hook]]
+family = "test"
+name = "test.queue-handoff-result-loss"
+boundary = "After the next queue packet was submitted, before its result is read"
+
+[[hook]]
+family = "test"
+name = "test.queue-cancellation-result-loss"
+boundary = "After a failed batch cancelled its commands, before the results are read"
+
+[[hook]]
+family = "test"
+name = "test.queue-drain-failure"
+boundary = "Before a partly submitted batch waits for the device"
+
+[[hook]]
+family = "test"
+name = "test.gbuffer-pipeline-failure"
+boundary = "Before `Initialise` creates the eight-target G-buffer pipeline"
+
+[[hook]]
+family = "test"
+name = "test.deferred-pipeline-failure"
+boundary = "Before a pipeline variant is created on first use"
+
+[[hook]]
+family = "test"
+name = "test.particle-field-allocation-failure"
+boundary = "Before the next device particle field buffer is created"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-exit-output"
+boundary = "The lens pass writes each pixel's encoded exit instead of colour"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-step-output"
+boundary = "The lens pass writes each pixel's march step count instead of colour"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-synchronous-bake"
+boundary = "A missing lens table is baked on the recording thread"
+
+[[hook]]
+family = "test"
+name = "test.wormhole-parallax-off"
+boundary = "The lens pass samples its cubes without parallax correction"
+
+[[hook]]
+family = "test"
+name = "test.weather-presentation-clock"
+boundary = "Weather presents at the hook's value in nanoseconds, not the live clock"
+
+[[hook]]
+family = "test"
+name = "test.portal-producer-restart"
+boundary = "A destination server stops its portal image producer at a lease request"
+
+[[hook]]
+family = "test"
+name = "test.portal-acknowledgement-loss"
+boundary = "A source server loses the next portal lease acknowledgement"
 
 [[rule]]
 title = "Stable string names"

@@ -7,10 +7,10 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | Family | Hooks | In a shipped build | Turned on by |
 |---|---|---|---|
 | data-factory | 23 | yes | A live hook connection of a data factory session |
-| render | 0 | yes | `HookSwitch::Ask` on the renderer |
-| physics | 11 | yes | `Store::AskHooks` on the world |
+| render | 16 | yes | `HookSwitch::Ask` on the renderer |
+| physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
-| test | 0 | no | `TestHook::Arm` in a test or benchmark |
+| test | 17 | no | `TestHook::Arm` in a test or benchmark |
 
 ## Rules
 
@@ -106,9 +106,31 @@ One-shot owned patch for one exact world, snapshot, pipeline revision and view s
 
 ## render
 
-Per-frame, per-view, per-node and per-pass records. `PipelineObserver.hpp` times one observed pipeline for Studio and registers no named hook yet.
+What each `Renderer::Render` call did: records per world, view, graph node and pass, and one record per stage that did work, with its draws, dispatches, moved bytes and counters. Device time arrives on later `render.pass-gpu` records. The switch belongs to the renderer, because one frame draws several worlds.
 
-- Read by: `mono.studio/src/RenderPipeline.cpp`
+- Registered in: `mono.engine/render/include/engine/render/pipeline/PipelineRecords.hpp`
+- Read by: `mono.engine/render/include/engine/render/pipeline/PipelineReaders.hpp`, `mono.client/src/RenderObservation.cpp`, `mono.studio/src/RenderPipelineFrames.cpp`
+- Tests: `mono.engine/render/tests/pipeline/PipelineRecords.cpp`, `mono.engine/render/tests/pipeline/PipelineReaders.cpp`, `mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp`
+- Benchmark: `just render-hook-bench`
+
+| Hook | Boundary |
+|---|---|
+| `render.frame` | After `Render` returned: outcome, CPU time, work, memory and frames in flight, once per world |
+| `render.view` | After one view recorded its commands: CPU time, work, visible and culled instances |
+| `render.node` | After one graph node ran: its CPU time, its work and whether its handler accepted it |
+| `render.pass` | After one named pass was recorded: its CPU time and its work |
+| `render.pass-gpu` | When the timestamps of one earlier pass completed: its device time, each reported once |
+| `render.scene-plan` | After a view chose what to draw, before its first command |
+| `render.shadow` | The shadow maps a frame drew or cleared |
+| `render.surface-capture` | The mirror and portal views a frame captured and the panes it looked up |
+| `render.wormholes` | The lens pass: mouths, pixels, cube texels and table uploads |
+| `render.weather` | Weather fields, rays, history, wetness and rain maps |
+| `render.weather-shadow` | The cloud shadow map: dispatches, rebuilds and refusals |
+| `render.weather-simulation` | The stateful weather cells stepped on the device |
+| `render.particles` | Particle emission and integration, and the bytes they uploaded |
+| `render.composite` | Clears, copies, transparency, overlays and the other full-screen work |
+| `render.capture` | Scene and data capture readbacks |
+| `render.image-release` | A resource, portal or capture tree image was asked to leave, frame or not |
 
 ## physics
 
@@ -120,15 +142,16 @@ One record per stage, physics root and step: counts, and the stage's time on the
 
 | Hook | Boundary |
 |---|---|
+| `physics.assemblies` | After the welded assemblies were found, before anything moved: how many, their parts, the changed ones |
 | `physics.post-integration` | After the awake bodies moved: how many |
 | `physics.continuous` | After fast bodies were swept: bodies stopped at an impact, resweeps, conservative fallbacks |
 | `physics.broad-phase-index` | After the collider indexes were updated: grid or tree, refits, reinserts, rebuilds, cell sizes |
 | `physics.broad-phase` | After the candidate pairs were written |
-| `physics.pre-solve` | After narrow phase, before Solve: manifolds, the contact cache, speculative contacts |
-| `physics.completed-solver` | After Solve, before Publish changes a row: bodies, rows, islands, worker time |
-| `physics.joints` | The joints the same solve held, and how many sit past the cap |
+| `physics.pre-solve` | After narrow phase, before Solve: manifolds, the contact cache, speculative contacts, what a contact rule let pass |
+| `physics.completed-solver` | After Solve, before Publish changes a row: bodies, rows, islands solved and asleep, sleepers roused, worker time |
+| `physics.joints` | The joints the same solve held: solved, driving, broken by their load, and left out past the cap |
 | `physics.publish` | After the answer was written back: bodies written, woken, slept |
-| `physics.contact-events` | The touches Publish reported: began, persisted, ended |
+| `physics.contact-events` | The touches Publish reported: began, persisted, ended, and the contact reports made and dropped |
 | `physics.memory` | What the root's storage holds after Publish |
 | `physics.queries` | Once per tick: the world's queries, their hits and the colliders they tested |
 
@@ -160,3 +183,23 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 
 - Read by: `tests and benchmarks of the module that declares the hook`
 - Tests: `mono.engine/core/tests/TestHook.cpp`
+
+| Hook | Boundary |
+|---|---|
+| `test.frame-batch-group-failure` | Before the view group the hook's value names is recorded |
+| `test.frame-batch-acquisition-failure` | Before the next batch acquires its swapchain image |
+| `test.frame-batch-submit-failure` | Before the next batch command is submitted |
+| `test.queue-submission-failure` | Before a queue batch submits the packet the hook's value counts to |
+| `test.queue-handoff-result-loss` | After the next queue packet was submitted, before its result is read |
+| `test.queue-cancellation-result-loss` | After a failed batch cancelled its commands, before the results are read |
+| `test.queue-drain-failure` | Before a partly submitted batch waits for the device |
+| `test.gbuffer-pipeline-failure` | Before `Initialise` creates the eight-target G-buffer pipeline |
+| `test.deferred-pipeline-failure` | Before a pipeline variant is created on first use |
+| `test.particle-field-allocation-failure` | Before the next device particle field buffer is created |
+| `test.wormhole-exit-output` | The lens pass writes each pixel's encoded exit instead of colour |
+| `test.wormhole-step-output` | The lens pass writes each pixel's march step count instead of colour |
+| `test.wormhole-synchronous-bake` | A missing lens table is baked on the recording thread |
+| `test.wormhole-parallax-off` | The lens pass samples its cubes without parallax correction |
+| `test.weather-presentation-clock` | Weather presents at the hook's value in nanoseconds, not the live clock |
+| `test.portal-producer-restart` | A destination server stops its portal image producer at a lease request |
+| `test.portal-acknowledgement-loss` | A source server loses the next portal lease acknowledgement |
