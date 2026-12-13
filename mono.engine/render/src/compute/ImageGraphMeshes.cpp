@@ -191,7 +191,7 @@ namespace engine::render {
 			Uploads.push_back({job.Owner, job.Texture, bytes});
 		else if (renderer.TextureHandle(job.Texture, job.Owner) == nullptr)
 			diagnostic = {std::string(job.Texture.Text()), "mesh attribute tile upload refused"};
-		Disposal = std::async(std::launch::async, [pixels = std::move(job.Result)] {});
+		(void)Work.Start("render.mesh-tile.free", [pixels = std::move(job.Result)] {});
 		Uploading.reset();
 		return diagnostic.Message.empty();
 	}
@@ -203,13 +203,14 @@ namespace engine::render {
 		core::Name tile,
 		imagegraph::Diagnostic &diagnostic
 	) {
+		Work.Poll();
 		if (renderer.TextureHandle(tile, owner) != nullptr) return true;
 		diagnostic = {};
 		// Whoever asked for it, so graphs taking turns never discard each other's work.
 		if (Uploading) return Advance(renderer, diagnostic);
 		if (Running) {
-			if (Running->Result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return true;
-			Uploading.emplace(Finished{Running->Owner, Running->Texture, Running->Result.get()});
+			if (!Running->Result.Ready()) return true;
+			Uploading.emplace(Finished{Running->Owner, Running->Texture, Running->Result.Take()});
 			Running.reset();
 			return Advance(renderer, diagnostic);
 		}
@@ -240,7 +241,7 @@ namespace engine::render {
 			Uploading.emplace(Finished{owner, tile, rasterise()});
 			return Advance(renderer, diagnostic);
 		}
-		Running.emplace(Raster{owner, tile, std::async(std::launch::async, std::move(rasterise))});
+		Running.emplace(Raster{owner, tile, Work.Start("render.mesh-tile.raster", std::move(rasterise))});
 		diagnostic = {};
 		return true;
 	}

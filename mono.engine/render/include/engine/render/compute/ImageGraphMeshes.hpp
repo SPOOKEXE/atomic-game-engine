@@ -13,10 +13,10 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/ImageGraphBinding.hpp>
 
 #include <cstdint>
-#include <future>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -86,7 +86,7 @@ namespace engine::render {
 		struct Raster {
 			core::Name Owner;
 			core::Name Texture;
-			std::future<RasterResult> Result;
+			parallel::Arrival<RasterResult> Result;
 		};
 		struct Finished {
 			core::Name Owner;
@@ -99,10 +99,12 @@ namespace engine::render {
 		std::vector<Upload> Uploads;
 		std::optional<Raster> Running;
 		std::optional<Finished> Uploading;
-		// Frees an uploaded raster's pixels off the calling thread.
-		std::future<void> Disposal;
 		// The node each name Lower produced rasterizes.
 		std::unordered_map<uint64_t, Tile> Named;
+		// Rasterizes, and frees the pixels of an uploaded tile, off the calling thread.
+		parallel::TaskScope Work{
+			"render.mesh-tile", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	// Whether any node of a document reads a host mesh (mesh attribute or mesh capsules).
