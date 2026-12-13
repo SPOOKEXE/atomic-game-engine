@@ -14,6 +14,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Invariants.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -384,6 +385,40 @@ TEST_CASE("an unchanged getter does not hide reverted unmarked backing mutations
 	REQUIRE(Mentions(PropertyRulesFor("HiddenMutation"), "marks none of the components"));
 }
 
+namespace invariants_test {
+	// Two components that hold a name, told apart by how they are saved.
+	struct RawLabel {
+		engine::core::Name Text;
+	};
+	struct WrittenLabel {
+		engine::core::Name Text;
+	};
+
+	void WriteLabels(ByteWriter &writer, const void *source, size_t count) {
+		const auto *values = static_cast<const WrittenLabel *>(source);
+		for (size_t index = 0; index < count; index++)
+			writer.WriteName(values[index].Text);
+	}
+	void ReadLabels(ByteReader &reader, void *destination, size_t count) {
+		auto *values = static_cast<WrittenLabel *>(destination);
+		for (size_t index = 0; index < count; index++)
+			values[index].Text = reader.ReadName();
+	}
+}
+
+TEST_CASE("a name saved as its process-local id is named", "[ecs][invariants]") {
+	const ComponentId ids[] = {
+		Components::Register<RawLabel>("test.RawLabel"),
+		Components::Register<WrittenLabel>("test.WrittenLabel", WriteLabels, ReadLabels),
+	};
+	const ClassId labelled = Classes::Register("TestWidget.Labelled", ids);
+	Classes::Property<&RawLabel::Text>(labelled, "RawText");
+	Classes::Property<&WrittenLabel::Text>(labelled, "WrittenText");
+
+	CHECK(Mentions(PropertyRulesFor("RawText"), "an id only this process knows"));
+	CHECK(PropertyRulesFor("WrittenText").empty());
+}
+
 TEST_CASE("a read-only property whose setter writes is named", "[ecs][invariants]") {
 	PropertyDescriptor property = DialProperty("Frozen");
 	property.Writable = false;
@@ -431,12 +466,12 @@ TEST_CASE("a getter that declines on an ordinary instance is named", "[ecs][inva
 }
 
 TEST_CASE("every property this module declares obeys every rule", "[ecs][invariants]") {
-	// `TestWidget` is the class the cases above hang their broken properties
-	// on, so it is the one thing excluded. Everything else in this binary's
+	// `TestWidget` classes are what the cases above hang their broken properties
+	// on, so they are the one thing excluded. Everything else in this binary's
 	// class table is `ecs`'s own.
 	std::vector<PropertyComplaint> real;
 	for (const PropertyComplaint &complaint : engine::ecs::AuditProperties()) {
-		if (complaint.Class.Text() != "TestWidget") {
+		if (!complaint.Class.Text().starts_with("TestWidget")) {
 			real.push_back(complaint);
 		}
 	}

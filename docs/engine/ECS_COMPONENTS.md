@@ -131,7 +131,7 @@ state until v0.19.
 | `gui.Scale` | 4 | 4 | yes | yes | . | . | . | `UIScale`: a factor multiplied into the parent's resolved size and text size after layout, so scaling a container does not re-flow its contents. |
 | `gui.ScrollMotion` | 48 | 8 | yes | . | . | . | yes | Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, and the spring returning it after release. |
 | `gui.ScrollState` | 48 | 4 | yes | . | . | . | yes | What the layout worked out about a `ScrollingFrame`: the pixel canvas extent, the visible window after any bar inset, and the two thumb rectangles. |
-| `gui.Scrolling` | 64 | 4 | yes | yes | . | . | . | What a `ScrollingFrame` authors: the canvas size and position, which axes scroll, and the bars' thickness, colour, images and inset. |
+| `gui.Scrolling` | 64 | 4 | yes | . | . | . | . | What a `ScrollingFrame` authors: the canvas size and position, which axes scroll, and the bars' thickness, colour, images and inset. |
 | `gui.Selection` | 48 | 8 | yes | yes | . | . | . | Where a gamepad's selection goes from a `GuiObject` in each direction, which object is drawn over it while selected, and its seeding order. |
 | `gui.SelectionOutline` | 20 | 4 | yes | yes | . | . | . | The box a `SelectionBox` or `SelectionSphere` draws: the line thickness, and the filled face's colour and transparency. |
 | `gui.SettingsMenuExtensions` | 24 | 8 | yes | . | . | . | yes | Resource: script-authored actions appended to the local escape menu, with stable ids, labels and the callback token dispatched when a player activates one. |
@@ -209,7 +209,7 @@ state until v0.19.
 | `scene.Attachment` | 56 | 4 | yes | yes | . | . | . | A named point on a part: the authored local `Frame` plus the `WorldFrame` every host recomposes each tick. The cache puts an emitter and a lamp where their part is, and its reported write is what signals a change. |
 | `scene.AudioState` | 16 | 8 | yes | yes | . | . | yes | Resource: the world's one ear and master gain - listener mode, listener instance and volume, set through `SoundService` and consumed by the client mixer. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
-| `scene.AwakeWorld` | 4 | 4 | yes | yes | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
+| `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
 | `scene.BodyIdentity` | 24 | 8 | yes | . | . | . | yes | Globally unique persistent body key and lifetime generation, preserved by rename and reparent and refused when a live key collides. |
 | `scene.BodyIdentityAuthority` | 16 | 8 | yes | yes | . | . | yes | Per-world authority holding the stable namespace and next sequence used to mint persistent body identities. |
@@ -249,7 +249,7 @@ state until v0.19.
 | `scene.CloudShadows` | 24 | 4 | yes | . | . | . | . | Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow settings; disabled, clouds cast no shadow. |
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
-| `scene.Collider` | 28 | 4 | yes | yes | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
+| `scene.Collider` | 28 | 4 | yes | . | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
 | `scene.CollisionShapes` | 48 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.CollisionGroups` | 256 | 4 | yes | . | . | . | yes | Resource: the world's collision groups, at most thirty-two, and the matrix of which pairs meet. The index is the bit `Collider::Layer` holds. |
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | . | The colour stored by a `Color3Value` instance. |
@@ -260,8 +260,8 @@ state until v0.19.
 | `scene.ContactReporting` | 8 | 4 | yes | yes | . | . | . | Which contact news a part asks for: beginnings and endings, every step between, and pushes over a threshold. Read when a step publishes its contacts. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | yes | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
-| `scene.DeformCollider` | 56 | 4 | yes | yes | . | . | . | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of. |
-| `scene.DeformColliderGroup` | 4 | 4 | yes | yes | . | . | . | The ColliderGroup of a deformable: which DeformColliders it meets beside parts. |
+| `scene.DeformCollider` | 56 | 4 | yes | . | . | . | . | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of. |
+| `scene.DeformColliderGroup` | 4 | 4 | yes | . | . | . | . | The ColliderGroup of a deformable: which DeformColliders it meets beside parts. |
 | `scene.DeformInertia` | 36 | 4 | yes | yes | . | . | . | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling. |
 | `scene.DeformReadback` | 64 | 8 | . | . | . | . | yes | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |

@@ -671,6 +671,50 @@ namespace engine::gui {
 			}
 		}
 
+		void WriteScrollings(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const Scrolling *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const Scrolling &row = rows[index];
+				writer.WriteRaw(&row.CanvasSize, sizeof(row.CanvasSize));
+				writer.WriteRaw(&row.CanvasPosition, sizeof(row.CanvasPosition));
+				writer.WriteRaw(&row.BarColor, sizeof(row.BarColor));
+				writer.WriteName(row.TopImage);
+				writer.WriteName(row.MidImage);
+				writer.WriteName(row.BottomImage);
+				writer.WriteInt32(row.BarThickness);
+				writer.WriteFloat(row.BarTransparency);
+				writer.WriteBool(row.Enabled);
+				writer.WriteUInt8(static_cast<uint8_t>(row.Direction));
+				writer.WriteUInt8(static_cast<uint8_t>(row.AutomaticCanvas));
+				writer.WriteUInt8(static_cast<uint8_t>(row.Elastic));
+				writer.WriteUInt8(static_cast<uint8_t>(row.HorizontalInset));
+				writer.WriteUInt8(static_cast<uint8_t>(row.VerticalInset));
+				writer.WriteUInt8(static_cast<uint8_t>(row.VerticalBar));
+			}
+		}
+
+		void ReadScrollings(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<Scrolling *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Scrolling &row = rows[index];
+				reader.ReadRaw(&row.CanvasSize, sizeof(row.CanvasSize));
+				reader.ReadRaw(&row.CanvasPosition, sizeof(row.CanvasPosition));
+				reader.ReadRaw(&row.BarColor, sizeof(row.BarColor));
+				row.TopImage = reader.ReadName();
+				row.MidImage = reader.ReadName();
+				row.BottomImage = reader.ReadName();
+				row.BarThickness = reader.ReadInt32();
+				row.BarTransparency = reader.ReadFloat();
+				row.Enabled = reader.ReadBool();
+				row.Direction = static_cast<ScrollingDirection>(reader.ReadUInt8());
+				row.AutomaticCanvas = static_cast<AutomaticSize>(reader.ReadUInt8());
+				row.Elastic = static_cast<ElasticBehavior>(reader.ReadUInt8());
+				row.HorizontalInset = static_cast<ScrollBarInset>(reader.ReadUInt8());
+				row.VerticalInset = static_cast<ScrollBarInset>(reader.ReadUInt8());
+				row.VerticalBar = static_cast<BarPosition>(reader.ReadUInt8());
+			}
+		}
+
 		void WriteNodeCanvasNodes(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *nodes = static_cast<const NodeCanvasNode *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -1227,7 +1271,7 @@ namespace engine::gui {
 		);
 		ecs::Components::Register<Picture>("gui.Picture", WritePictures, ReadPictures);
 		ecs::Components::Register<Button>("gui.Button");
-		ecs::Components::Register<Scrolling>("gui.Scrolling");
+		ecs::Components::Register<Scrolling>("gui.Scrolling", WriteScrollings, ReadScrollings);
 		ecs::Components::Register<Entry>("gui.Entry", WriteEntries, ReadEntries);
 		ecs::Components::Register<Layer>("gui.Layer");
 		ecs::Components::Register<Canvas>(

@@ -1999,6 +1999,54 @@ namespace engine::scene {
 			}
 		}
 
+		void WriteColliders(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *colliders = static_cast<const Collider *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const Collider &collider = colliders[index];
+				writer.WriteFloat(collider.Extent.X);
+				writer.WriteFloat(collider.Extent.Y);
+				writer.WriteFloat(collider.Extent.Z);
+				writer.WriteUInt32(collider.Layer.Bits);
+				writer.WriteUInt32(collider.Mask.Bits);
+				writer.WriteName(collider.Geometry);
+				writer.WriteUInt8(static_cast<uint8_t>(collider.Shape));
+				writer.WriteBool(collider.Trigger);
+				writer.WriteBool(collider.CanQuery);
+				writer.WriteBool(collider.TouchDisabled);
+			}
+		}
+
+		void ReadColliders(core::ByteReader &reader, void *destination, size_t count) {
+			auto *colliders = static_cast<Collider *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Collider &collider = colliders[index];
+				collider.Extent.X = reader.ReadFloat();
+				collider.Extent.Y = reader.ReadFloat();
+				collider.Extent.Z = reader.ReadFloat();
+				collider.Layer.Bits = reader.ReadUInt32();
+				collider.Mask.Bits = reader.ReadUInt32();
+				collider.Geometry = reader.ReadName();
+				collider.Shape = static_cast<ShapeKind>(reader.ReadUInt8());
+				collider.Trigger = reader.ReadBool();
+				collider.CanQuery = reader.ReadBool();
+				collider.TouchDisabled = reader.ReadBool();
+			}
+		}
+
+		void WriteAwakeWorlds(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const AwakeWorld *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(rows[index].Reason);
+			}
+		}
+
+		void ReadAwakeWorlds(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<AwakeWorld *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				rows[index].Reason = reader.ReadName();
+			}
+		}
+
 		void ReadSurfaceAppearances(core::ByteReader &reader, void *destination, size_t count) {
 			auto *appearances = static_cast<SurfaceAppearance *>(destination);
 			for (size_t index = 0; index < count; index++) {
@@ -3151,7 +3199,7 @@ namespace engine::scene {
 		// migrates it, because the format is pre-release and `docs/RELEASING.md`
 		// says what that means.
 		ecs::Components::Register<Simulated>("scene.Simulated");
-		ecs::Components::Register<Collider>("scene.Collider");
+		ecs::Components::Register<Collider>("scene.Collider", WriteColliders, ReadColliders);
 		ecs::Components::Register<Surface>("scene.Surface", WriteSurfaces, ReadSurfaces);
 
 		// **After `Surface`, because it overrides what `Surface` resolves to**,
@@ -3474,7 +3522,7 @@ namespace engine::scene {
 
 		// Appended, like every addition here: a component id is registration
 		// order and it decides column order in a snapshot.
-		ecs::Components::Register<AwakeWorld>("scene.AwakeWorld");
+		ecs::Components::Register<AwakeWorld>("scene.AwakeWorld", WriteAwakeWorlds, ReadAwakeWorlds);
 
 		// **Derived data, so it does not.** A surface camera's frustum is fitted
 		// to its pane *as seen from the local eye*, so the authority's answer is

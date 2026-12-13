@@ -3,6 +3,7 @@
 #include "../PropertyTags.hpp"
 #include "EnumField.hpp"
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -127,11 +128,59 @@ namespace engine::scene {
 		return depth;
 	}
 
+	namespace {
+		// Both rows hold a group name, whose id is this process's own, so each
+		// is written field by field with the name as text.
+		void WriteDeformColliders(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const DeformCollider *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const DeformCollider &row = rows[index];
+				writer.WriteRaw(&row.Offset, sizeof(row.Offset));
+				writer.WriteRaw(&row.Size, sizeof(row.Size));
+				writer.WriteFloat(row.Radius);
+				writer.WriteFloat(row.Length);
+				writer.WriteName(row.Group);
+				writer.WriteUInt8(static_cast<uint8_t>(row.Shape));
+				writer.WriteBool(row.Enabled);
+			}
+		}
+
+		void ReadDeformColliders(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<DeformCollider *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				DeformCollider &row = rows[index];
+				reader.ReadRaw(&row.Offset, sizeof(row.Offset));
+				reader.ReadRaw(&row.Size, sizeof(row.Size));
+				row.Radius = reader.ReadFloat();
+				row.Length = reader.ReadFloat();
+				row.Group = reader.ReadName();
+				row.Shape = static_cast<DeformColliderShape>(reader.ReadUInt8());
+				row.Enabled = reader.ReadBool();
+			}
+		}
+
+		void WriteDeformColliderGroups(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const DeformColliderGroup *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteName(rows[index].Group);
+			}
+		}
+
+		void ReadDeformColliderGroups(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<DeformColliderGroup *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				rows[index].Group = reader.ReadName();
+			}
+		}
+	}
+
 	void RegisterDeformColliderComponents() {
-		// Values and a name id, each struct padding itself, so the object
-		// representation is the format.
-		ecs::Components::Register<DeformCollider>("scene.DeformCollider");
-		ecs::Components::Register<DeformColliderGroup>("scene.DeformColliderGroup");
+		ecs::Components::Register<DeformCollider>(
+			"scene.DeformCollider", WriteDeformColliders, ReadDeformColliders
+		);
+		ecs::Components::Register<DeformColliderGroup>(
+			"scene.DeformColliderGroup", WriteDeformColliderGroups, ReadDeformColliderGroups
+		);
 		ecs::Components::Register<DeformInertia>("scene.DeformInertia");
 		ecs::Components::Register<ClothLimits>("scene.ClothLimits");
 		// The enums here are read by classes registered before this file's own.
