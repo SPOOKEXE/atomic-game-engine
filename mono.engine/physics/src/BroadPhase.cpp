@@ -1,3 +1,4 @@
+#include "ObservationInternal.hpp"
 #include "PairSort.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
@@ -6,7 +7,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -191,6 +191,7 @@ namespace engine::physics {
 	void BroadPhase(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Broadphase, 0);
 		ENGINE_PROFILE_CAT("physics.broadphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::BroadPhase);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -427,7 +428,6 @@ namespace engine::physics {
 				pairs.push_back(row.Pair);
 				sources.push_back(row.Source);
 			}
-			core::Metrics::SetGauge("physics.broadphase.pairs", static_cast<double>(pairs.size()));
 		}
 	}
 }

@@ -179,12 +179,12 @@ TEST_CASE("the systems land in the phases the plan names", "[physics][pipeline]"
 
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
-	REQUIRE(scheduler.SystemCount() == 5);
+	REQUIRE(scheduler.SystemCount() == 6);
 
 	scheduler.Tick(store, TICK);
 
 	const auto &timings = scheduler.Timings();
-	REQUIRE(timings.size() == 5);
+	REQUIRE(timings.size() == 6);
 
 	// **World membership before anything reads it**, so storage is skipped
 	// from the first walk - see `scene/WorldMembership.hpp`.
@@ -204,6 +204,8 @@ TEST_CASE("the systems land in the phases the plan names", "[physics][pipeline]"
 	// change records rather than paid for with a full walk next tick.
 	CHECK(timings[4].Name == "scene.world-membership.late");
 	CHECK(timings[4].RunPhase == Phase::Replication);
+	CHECK(timings[5].Name == "physics.query-record");
+	CHECK(timings[5].RunPhase == Phase::Replication);
 }
 
 TEST_CASE("a scheduled tick integrates before it indexes", "[physics][pipeline]") {

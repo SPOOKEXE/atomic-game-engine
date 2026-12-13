@@ -213,7 +213,7 @@ surface cameras, presented membership) are left out.
 | `character-control` | yes | no | The host submits the move and predicts it (`PredictLocalPlayerMove`). |
 | `character.link` | yes | no | `scene.Character` arrives linked; reclaiming an orphan destroys an authority row. |
 | `move-camera` | fallback eye only | no | The replica has no fallback eye. |
-| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
+| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `physics.query-record`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
 | `wormhole.ride` | yes | no | Steps simulated bodies. The local character's prediction rides a throat in its own steps instead (below). |
 | `wormhole.frames`, `scene.terrain` | yes | no | Frame boxes and terrain chunks are authority rows that arrive. |
 | `scene.ownership` | yes | no | Ownership is the host's answer (`scene/Ownership.hpp`). |

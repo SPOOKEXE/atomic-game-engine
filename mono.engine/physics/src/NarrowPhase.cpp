@@ -1,5 +1,6 @@
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "ShapeSupport.hpp"
@@ -8,7 +9,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
@@ -190,52 +190,6 @@ namespace engine::physics {
 			}
 			return true;
 		}
-
-		void ReportPersistentStats(
-			size_t reused,
-			size_t rebuilt,
-			size_t rejected,
-			size_t cached,
-			size_t pending,
-			size_t retainedBytes
-		) {
-			core::Metrics::SetGauge("physics.narrowphase.pcm.reused", static_cast<double>(reused));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.rebuilt", static_cast<double>(rebuilt));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.rejected", static_cast<double>(rejected));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.cached", static_cast<double>(cached));
-			core::Metrics::SetGauge("physics.narrowphase.pcm.pending", static_cast<double>(pending));
-			core::Metrics::SetGauge(
-				"physics.narrowphase.pcm.reuse-ratio",
-				reused + rebuilt == 0 ? 0.0
-									  : static_cast<double>(reused) / static_cast<double>(reused + rebuilt)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.pcm.retained-bytes", static_cast<double>(retainedBytes)
-			);
-		}
-
-		size_t PersistentRetainedBytes(PhysicsWorld &world) {
-			size_t bytes =
-				PipelineInternals::PersistentManifolds(world).capacity() * sizeof(PersistentContactManifold) +
-				PipelineInternals::PersistentNext(world).capacity() * sizeof(PersistentContactManifold);
-			const auto &batches = PipelineInternals::PersistentManifoldBatches(world);
-			bytes += batches.capacity() * sizeof(std::vector<PersistentContactManifold>);
-			for (const auto &batch : batches) {
-				bytes += batch.capacity() * sizeof(PersistentContactManifold);
-			}
-			bytes += PipelineInternals::PersistentCandidates(world).capacity() *
-						 sizeof(PersistentContactCandidate) +
-					 PipelineInternals::PersistentCandidateNext(world).capacity() *
-						 sizeof(PersistentContactCandidate);
-			const auto &candidateBatches = PipelineInternals::PersistentCandidateBatches(world);
-			bytes += candidateBatches.capacity() * sizeof(std::vector<PersistentContactCandidate>);
-			for (const auto &batch : candidateBatches) {
-				bytes += batch.capacity() * sizeof(PersistentContactCandidate);
-			}
-			bytes += PipelineInternals::PersistentManifoldBatchStatsOf(world).capacity() *
-					 sizeof(PersistentContactBatchStats);
-			return bytes;
-		}
 	}
 
 	void NarrowPhase(ecs::Store &store) {
@@ -245,6 +199,7 @@ namespace engine::physics {
 	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, 0);
 		ENGINE_PROFILE_CAT("physics.narrowphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::PreSolve);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -317,10 +272,6 @@ namespace engine::physics {
 			PipelineInternals::PersistentCandidateNext(*world).clear();
 			PipelineInternals::SpeculativeManifolds(*world).clear();
 			PipelineInternals::SolverManifoldOrder(*world).clear();
-			ReportPersistentStats(0, 0, 0, 0, 0, PersistentRetainedBytes(*world));
-			core::Metrics::SetGauge("physics.narrowphase.speculative.generated", 0.0);
-			core::Metrics::SetGauge("physics.narrowphase.speculative.tested", 0.0);
-			core::Metrics::SetGauge("physics.narrowphase.speculative.within-skin", 0.0);
 			return;
 		}
 		const float deltaSeconds = PhysicsStepSeconds(store);
@@ -646,23 +597,11 @@ namespace engine::physics {
 			}
 			PipelineInternals::PersistentManifolds(*world).swap(next);
 			PipelineInternals::PersistentCandidates(*world).swap(candidateNext);
-			ReportPersistentStats(
-				reused,
-				rebuilt,
-				rejected,
-				PipelineInternals::PersistentManifolds(*world).size(),
-				PipelineInternals::PersistentCandidates(*world).size(),
-				PersistentRetainedBytes(*world)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.generated", static_cast<double>(speculative.size())
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.tested", static_cast<double>(speculativeTested)
-			);
-			core::Metrics::SetGauge(
-				"physics.narrowphase.speculative.within-skin", static_cast<double>(speculativeWithinSkin)
-			);
+			observed.Set(PhysicsField::ReusedManifolds, reused);
+			observed.Set(PhysicsField::RebuiltManifolds, rebuilt);
+			observed.Set(PhysicsField::RejectedManifolds, rejected);
+			observed.Set(PhysicsField::SpeculativeTested, speculativeTested);
+			observed.Set(PhysicsField::SpeculativeWithinSkin, speculativeWithinSkin);
 		}
 	}
 }

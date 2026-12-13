@@ -65,7 +65,9 @@ readers = [
 ]
 tests = ["mono.engine/physics/tests/Observation.cpp"]
 summary = """
-Per-step boundary records of one world's physics pipeline.
+One record per stage, physics root and step: counts, and the stage's time on the
+calling thread. Workspace is root 0, and each ViewportFrame with physics records
+under its own id. `core::Metrics` mirrors the numbers while the family is on.
 """
 
 [[family]]
@@ -175,17 +177,57 @@ restores the original view; only a successful submission reports `applied`.
 [[hook]]
 family = "physics"
 name = "physics.post-integration"
-boundary = "After `IntegrateMotion`, before the broad phase index is rebuilt"
+boundary = "After the awake bodies moved: how many"
+
+[[hook]]
+family = "physics"
+name = "physics.continuous"
+boundary = "After fast bodies were swept: bodies stopped at an impact, resweeps, conservative fallbacks"
+
+[[hook]]
+family = "physics"
+name = "physics.broad-phase-index"
+boundary = "After the collider indexes were updated: grid or tree, refits, reinserts, rebuilds, cell sizes"
+
+[[hook]]
+family = "physics"
+name = "physics.broad-phase"
+boundary = "After the candidate pairs were written"
 
 [[hook]]
 family = "physics"
 name = "physics.pre-solve"
-boundary = "After `NarrowPhase`, before `Solve`"
+boundary = "After narrow phase, before Solve: manifolds, the contact cache, speculative contacts"
 
 [[hook]]
 family = "physics"
 name = "physics.completed-solver"
-boundary = "After `Solve`, before `Publish` writes ECS rows"
+boundary = "After Solve, before Publish changes a row: bodies, rows, islands, worker time"
+
+[[hook]]
+family = "physics"
+name = "physics.joints"
+boundary = "The joints the same solve held, and how many sit past the cap"
+
+[[hook]]
+family = "physics"
+name = "physics.publish"
+boundary = "After the answer was written back: bodies written, woken, slept"
+
+[[hook]]
+family = "physics"
+name = "physics.contact-events"
+boundary = "The touches Publish reported: began, persisted, ended"
+
+[[hook]]
+family = "physics"
+name = "physics.memory"
+boundary = "What the root's storage holds after Publish"
+
+[[hook]]
+family = "physics"
+name = "physics.queries"
+boundary = "Once per tick: the world's queries, their hits and the colliders they tested"
 
 [[hook]]
 family = "replication"

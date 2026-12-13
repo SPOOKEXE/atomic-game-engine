@@ -1,12 +1,12 @@
 #include "ImpulseCacheCursor.hpp"
 #include "Inertia.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -302,22 +302,6 @@ namespace engine::physics {
 				c.DynamicFriction = 0.0f;
 			}
 		}
-
-		void Report(const SolverCounters &counters, const PhysicsWorld &world) {
-			core::Metrics::SetGauge("physics.solve.islands", static_cast<double>(counters.Islands));
-			core::Metrics::SetGauge(
-				"physics.solve.island-bodies.max", static_cast<double>(counters.LargestIslandBodies)
-			);
-			core::Metrics::SetGauge("physics.solve.contact-rows", static_cast<double>(counters.ContactRows));
-			core::Metrics::SetGauge("physics.solve.joint-rows", static_cast<double>(counters.JointRows));
-			core::Metrics::SetGauge(
-				"physics.solve.serial-constraints", static_cast<double>(counters.SerialConstraints)
-			);
-			core::Metrics::SetGauge("physics.solve.waves", static_cast<double>(counters.Waves));
-			core::Metrics::SetGauge("physics.solve.worker-seconds", counters.WorkerSeconds);
-			core::Metrics::SetGauge("physics.solve.join-seconds", counters.JoinSeconds);
-			core::Metrics::SetGauge("physics.solve.sleeping", static_cast<double>(world.SleepingBodies()));
-		}
 	}
 
 	void Solve(ecs::Store &store) {
@@ -327,6 +311,7 @@ namespace engine::physics {
 	void Solve(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, 0);
 		ENGINE_PROFILE_CAT("physics.solve", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::CompletedSolver);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -937,6 +922,5 @@ namespace engine::physics {
 
 			std::swap(resting, restingNext);
 		}
-		Report(world->Counters(), *world);
 	}
 }

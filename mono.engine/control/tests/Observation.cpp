@@ -104,6 +104,7 @@ TEST_CASE(
 	const json physicsHooks = Call(surface, "physics_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
 	CHECK(physicsHooks.at("hooks").at(0) == "physics.post-integration");
+	CHECK(physicsHooks.at("fields").at("physics.broad-phase").at(0) == "pairs");
 	const json replicationHooks = Call(surface, "replication_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
 	CHECK(replicationHooks.at("hooks").at(0) == "replication.authority.published");
@@ -119,7 +120,7 @@ TEST_CASE(
 	REQUIRE_FALSE(failed);
 	CHECK(physics.at("available") == false);
 	CHECK(physics.at("was_recording") == false);
-	CHECK(physics.at("hooks").size() == 3);
+	CHECK(physics.at("hooks").size() == engine::physics::PHYSICS_OBSERVATION_BOUNDARY_COUNT);
 	CHECK(physics.at("records").empty());
 
 	json foreign = revision;

@@ -1,5 +1,6 @@
 #include "ContactPairs.hpp"
 #include "ConvexQuery.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "ShapeRay.hpp"
@@ -55,7 +56,14 @@ namespace engine::physics {
 			bool TreeActive = false;
 			const std::vector<ColliderRecord> *Records = nullptr;
 			const PhysicsWorld *Statics = nullptr;
+			// Where the query's work is counted, or null while nobody reads it.
+			const PhysicsQueryTally *Tally = nullptr;
 		};
+
+		// Counts one answered row.
+		void CountHit(const Index &index) {
+			if (index.Tally != nullptr) index.Tally->Hits.fetch_add(1, std::memory_order_relaxed);
+		}
 
 		spatial::QueryResult QueryOverlap(
 			const Index &index, const core::AABB &box, spatial::LayerMask mask, std::span<uint64_t> candidates
@@ -156,6 +164,7 @@ namespace engine::physics {
 		QueryCandidate ResolveCandidate(
 			const ecs::Store &store, const Index &index, uint64_t id, bool requireQueryable = true
 		) {
+			if (index.Tally != nullptr) index.Tally->Tested.fetch_add(1, std::memory_order_relaxed);
 			const std::vector<ColliderRecord> &records = *index.Records;
 			const auto at = static_cast<size_t>(id);
 			if (at >= records.size()) {
@@ -390,20 +399,25 @@ namespace engine::physics {
 			if (world == nullptr) {
 				return Indexes{};
 			}
+			const PhysicsQueryTally *tally = QueryTallyOf(store);
+			if (tally != nullptr) tally->Queries.fetch_add(1, std::memory_order_relaxed);
 			return Indexes{
 				{
 					Index{
 						&PipelineInternals::DynamicIndex(*world),
 						&PipelineInternals::DynamicTree(*world),
 						PipelineInternals::DynamicTreeActive(*world),
-						&PipelineInternals::DynamicRecords(*world)
+						&PipelineInternals::DynamicRecords(*world),
+						nullptr,
+						tally
 					},
 					Index{
 						&PipelineInternals::StaticIndex(*world),
 						nullptr,
 						false,
 						&PipelineInternals::StaticRecords(*world),
-						world
+						world,
+						tally
 					},
 				},
 				true,
@@ -450,6 +464,7 @@ namespace engine::physics {
 					if (!Append(found, candidate.Owner, result)) {
 						return result;
 					}
+					CountHit(index);
 				}
 			}
 			return result;
@@ -500,6 +515,7 @@ namespace engine::physics {
 			);
 			if (nearest) reach = nearest->Distance;
 		}
+		if (nearest) CountHit(indexes.Entry[0]);
 		return nearest;
 	}
 
@@ -601,6 +617,7 @@ namespace engine::physics {
 						continue;
 					}
 					if (!ContactBetween(volume, candidate.Shape).Touching) continue;
+					CountHit(index);
 					answer.OverlapFound = true;
 					if (!answer.WitnessAvailable) {
 						answer.WitnessAvailable = true;
@@ -670,6 +687,7 @@ namespace engine::physics {
 					// A complete analytic containment proof cannot be invalidated by a
 					// second collider. The query asks whether the cell is filled, not
 					// which collider owns every point in it.
+					CountHit(index);
 					positiveProof = true;
 					answer.WitnessAvailable = true;
 					answer.Witness = candidate.Owner;
@@ -753,6 +771,7 @@ namespace engine::physics {
 				continue;
 			}
 			answer.Available = true;
+			CountHit(indexes.Entry[0]);
 			answer.DistanceMetres = distance;
 			answer.WitnessAvailable = true;
 			answer.Witness = candidate.Owner;
@@ -891,6 +910,7 @@ namespace engine::physics {
 				if (!Append(found, candidate.Owner, result)) {
 					return result;
 				}
+				CountHit(index);
 			}
 		}
 		return result;
@@ -963,6 +983,7 @@ namespace engine::physics {
 				answer.ConservativeFallback = hit.ConservativeFallback;
 			}
 		}
+		if (answer.Hit) CountHit(indexes.Entry[0]);
 		return answer;
 	}
 
@@ -990,6 +1011,7 @@ namespace engine::physics {
 					gathered.Complete = false;
 					break;
 				}
+				CountHit(index);
 				out[gathered.Count++] = SolidShape{candidate.Owner, candidate.Shape};
 			}
 		}

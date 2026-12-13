@@ -7,6 +7,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
@@ -289,6 +290,35 @@ TEST_CASE("two physics roots step without touching each other's state", "[game][
 		CHECK(alone[tick] == beside[tick]);
 	}
 	CHECK(alone.back().Y == Catch::Approx(1.0f).margin(0.1f));
+}
+
+TEST_CASE("every physics root records its own stages", "[game][physics-roots]") {
+	Simulation world;
+	const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+	world.Part(frame, {0, -0.5f, 0}, {20, 1, 20}, false);
+	world.Part(frame, {0, 5, 0}, {2, 2, 2}, true);
+	world.Part(world.Workspace, {0, -0.5f, 0}, {20, 1, 20}, false);
+	for (int crate = 0; crate < 3; crate++)
+		world.Part(world.Workspace, {static_cast<float>(crate) * 4.0f, 5, 0}, {2, 2, 2}, true);
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	world.Store.AskHooks(core::HookConsumer::Host, core::HookFamily::Physics);
+	world.Run(2);
+
+	std::array<size_t, physics::PHYSICS_OBSERVATION_BOUNDARY_COUNT> workspace{};
+	std::array<size_t, physics::PHYSICS_OBSERVATION_BOUNDARY_COUNT> own{};
+	for (const auto &record : physics::CopyPhysicsObservationRecords(world.Store)) {
+		REQUIRE((record.Root == 0 || record.Root == frame.Id));
+		(record.Root == 0 ? workspace : own)[static_cast<size_t>(record.Boundary)]++;
+	}
+	for (size_t at = 0; at < workspace.size(); at++) {
+		CAPTURE(physics::PhysicsObservationHooks()[at]);
+		CHECK(workspace[at] == 2);
+		// Queries of every root count together, in Workspace's record.
+		CHECK(own[at] == (at == static_cast<size_t>(physics::PhysicsObservationBoundary::Queries) ? 0 : 2));
+	}
+	CHECK(physics::LastPhysicsValue(world.Store, physics::PhysicsField::MovingBodies) == 3);
+	CHECK(physics::LastPhysicsValue(world.Store, physics::PhysicsField::MovingBodies, frame.Id) == 1);
+	CHECK(physics::LastPhysicsValue(world.Store, physics::PhysicsField::StaticProxies, frame.Id) == 1);
 }
 
 TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physics-roots]") {

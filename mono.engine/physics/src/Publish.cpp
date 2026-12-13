@@ -1,3 +1,4 @@
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -5,7 +6,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
@@ -28,41 +28,6 @@
 namespace engine::physics {
 
 	namespace {
-		void ReportMemory(const PhysicsWorld &world) {
-			const PhysicsMemoryStats stats = world.MemoryStats();
-			const PhysicsMemoryBytes broadphase = stats.Broadphase();
-			const PhysicsMemoryBytes total = stats.Total();
-			const auto report = [](const char *liveName, const char *retainedName, PhysicsMemoryBytes bytes) {
-				core::Metrics::SetGauge(liveName, static_cast<double>(bytes.LiveBytes));
-				core::Metrics::SetGauge(retainedName, static_cast<double>(bytes.RetainedBytes));
-			};
-			report(
-				"physics.memory.broadphase.live-bytes", "physics.memory.broadphase.retained-bytes", broadphase
-			);
-			report(
-				"physics.memory.dynamic-grid.live-bytes",
-				"physics.memory.dynamic-grid.retained-bytes",
-				stats.DynamicGrid
-			);
-			report(
-				"physics.memory.static-grid.live-bytes",
-				"physics.memory.static-grid.retained-bytes",
-				stats.StaticGrid
-			);
-			report(
-				"physics.memory.dynamic-tree.live-bytes",
-				"physics.memory.dynamic-tree.retained-bytes",
-				stats.DynamicTree
-			);
-			report("physics.memory.solver.live-bytes", "physics.memory.solver.retained-bytes", stats.Solver);
-			report(
-				"physics.memory.persistent.live-bytes",
-				"physics.memory.persistent.retained-bytes",
-				stats.Persistent
-			);
-			report("physics.memory.total.live-bytes", "physics.memory.total.retained-bytes", total);
-		}
-
 		// Whether a pair that has left the manifold list is still really
 		// touching.
 		//
@@ -113,6 +78,7 @@ namespace engine::physics {
 	void Publish(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, 0);
 		ENGINE_PROFILE_CAT("physics.publish", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::Publish);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -386,9 +352,5 @@ namespace engine::physics {
 
 			std::swap(last, now);
 		}
-
-		// Publishing is the end of the full pipeline: pairs, manifolds, rows,
-		// persistent contact state, and both indexes now describe one tick.
-		ReportMemory(*world);
 	}
 }

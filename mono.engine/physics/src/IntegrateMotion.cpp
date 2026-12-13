@@ -1,4 +1,5 @@
 #include "Integration.hpp"
+#include "ObservationInternal.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 
@@ -29,6 +30,7 @@ namespace engine::physics {
 			scope, PhysicsWorkStage::Integration, windowed ? budget->Active.size() : movingCount
 		);
 		ENGINE_PROFILE_CAT("physics.integrate", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::PostIntegration);
 
 		// The fixed step delta, read from the world. A system takes no float
 		// argument precisely so that nobody can hand it a frame time. This is

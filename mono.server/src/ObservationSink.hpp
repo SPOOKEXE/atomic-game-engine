@@ -35,9 +35,7 @@ namespace server {
 	  private:
 		struct Cursor {
 			uint64_t Portal = 0;
-			uint64_t PhysicsTick = 0;
-			uint64_t PhysicsStep = 0;
-			int PhysicsBoundary = -1;
+			uint64_t Physics = 0;
 		};
 
 		std::ofstream Out;

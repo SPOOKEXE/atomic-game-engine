@@ -8,7 +8,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 |---|---|---|---|
 | data-factory | 23 | yes | A live hook connection of a data factory session |
 | render | 0 | yes | `HookSwitch::Ask` on the renderer |
-| physics | 3 | yes | `Store::AskHooks` on the world |
+| physics | 11 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
 | test | 0 | no | `TestHook::Arm` in a test or benchmark |
 
@@ -112,7 +112,7 @@ Per-frame, per-view, per-node and per-pass records. `PipelineObserver.hpp` times
 
 ## physics
 
-Per-step boundary records of one world's physics pipeline.
+One record per stage, physics root and step: counts, and the stage's time on the calling thread. Workspace is root 0, and each ViewportFrame with physics records under its own id. `core::Metrics` mirrors the numbers while the family is on.
 
 - Registered in: `mono.engine/physics/include/engine/physics/Observation.hpp`
 - Read by: `mono.engine/control/include/engine/control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp`
@@ -120,9 +120,17 @@ Per-step boundary records of one world's physics pipeline.
 
 | Hook | Boundary |
 |---|---|
-| `physics.post-integration` | After `IntegrateMotion`, before the broad phase index is rebuilt |
-| `physics.pre-solve` | After `NarrowPhase`, before `Solve` |
-| `physics.completed-solver` | After `Solve`, before `Publish` writes ECS rows |
+| `physics.post-integration` | After the awake bodies moved: how many |
+| `physics.continuous` | After fast bodies were swept: bodies stopped at an impact, resweeps, conservative fallbacks |
+| `physics.broad-phase-index` | After the collider indexes were updated: grid or tree, refits, reinserts, rebuilds, cell sizes |
+| `physics.broad-phase` | After the candidate pairs were written |
+| `physics.pre-solve` | After narrow phase, before Solve: manifolds, the contact cache, speculative contacts |
+| `physics.completed-solver` | After Solve, before Publish changes a row: bodies, rows, islands, worker time |
+| `physics.joints` | The joints the same solve held, and how many sit past the cap |
+| `physics.publish` | After the answer was written back: bodies written, woken, slept |
+| `physics.contact-events` | The touches Publish reported: began, persisted, ended |
+| `physics.memory` | What the root's storage holds after Publish |
+| `physics.queries` | Once per tick: the world's queries, their hits and the colliders they tested |
 
 ## replication
 
@@ -152,6 +160,3 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 
 - Read by: `tests and benchmarks of the module that declares the hook`
 - Tests: `mono.engine/core/tests/TestHook.cpp`
-
-| Hook | Boundary |
-|---|---|

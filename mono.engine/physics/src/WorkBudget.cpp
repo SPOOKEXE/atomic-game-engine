@@ -3,7 +3,6 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -425,7 +424,6 @@ namespace engine::physics {
 				else
 					ENGINE_INFO("joint cap: all {} joints active again", admission.Joints);
 			}
-			core::Metrics::SetGauge("physics.joints.inactive", static_cast<double>(admission.Inactive));
 			store.SetResource(admission);
 		}
 	}

@@ -162,7 +162,7 @@
         {
           "id": "client.data-factory.physics-observation",
           "limits": {
-            "records": 96
+            "records": 384
           },
           "revision": "v1",
           "state": "active",
@@ -5744,7 +5744,7 @@
         "name": "get_collider_occupancy"
       },
       "physics_observation_hooks": {
-        "description": "Lists the stable fixed-step physics observation hook names and the completed-record capacity.",
+        "description": "Lists the stable physics stage hook names, the fields each one's records carry, and how many completed records a world keeps.",
         "inputSchema": {
           "additionalProperties": false,
           "type": "object"
@@ -5752,7 +5752,7 @@
         "name": "physics_observation_hooks"
       },
       "physics_observation_records": {
-        "description": "Returns up to 96 completed fixed-step physics records for one factory-owned world. The hook name declares post-integration, pre-solve, or completed-solver state. Values retain exact tick, physics step, step seconds and availability; unavailable fields are null. The read cannot change physics state.",
+        "description": "Returns the newest completed physics stage records for one factory-owned world, for Workspace (root 0) and every ViewportFrame with physics. A world records only while somebody reads it: the first call turns recording on and returns `was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: false` to turn it off; disconnecting does the same. Unavailable fields are null. The read cannot change physics state.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

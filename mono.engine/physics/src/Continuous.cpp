@@ -1,10 +1,10 @@
 #include "ConvexQuery.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
@@ -101,6 +101,7 @@ namespace engine::physics {
 	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, 0);
 		ENGINE_PROFILE_CAT("physics.continuous", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::Continuous);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) {
@@ -941,10 +942,10 @@ namespace engine::physics {
 		std::sort(stopped.begin(), stopped.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 
 		PipelineInternals::SweptBodyCount(*world) += swept;
-		core::Metrics::Count("physics.continuous.advance-fallback", static_cast<double>(advanceFallbacks));
-		core::Metrics::Count("physics.continuous.dynamic-candidates", static_cast<double>(dynamicCandidates));
-		core::Metrics::Count("physics.continuous.initial-events", static_cast<double>(initialEvents));
-		core::Metrics::Count("physics.continuous.resweeps", static_cast<double>(resweeps));
-		core::Metrics::Count("physics.continuous.swept-bodies", static_cast<double>(swept));
+		observed.Set(PhysicsField::AdvanceFallbacks, advanceFallbacks);
+		observed.Set(PhysicsField::DynamicCandidates, dynamicCandidates);
+		observed.Set(PhysicsField::InitialEvents, initialEvents);
+		observed.Set(PhysicsField::Resweeps, resweeps);
+		observed.Set(PhysicsField::SweptBodies, swept);
 	}
 }

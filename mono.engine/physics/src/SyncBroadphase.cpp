@@ -1,3 +1,4 @@
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "ShapeSupport.hpp"
@@ -6,7 +7,6 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -309,6 +309,7 @@ namespace engine::physics {
 	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 0);
 		ENGINE_PROFILE_CAT("physics.sync-broadphase", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::BroadPhaseIndex);
 
 		PhysicsWorld *world = scope.World;
 		if (world == nullptr) return;
@@ -629,36 +630,13 @@ namespace engine::physics {
 			if (compareRecovery) {
 				previous = dynamicBounds;
 			}
-			if (treeWasActive != useTree) {
-				core::Metrics::SetGauge("physics.dynamic_index.mode", useTree ? 1.0 : 0.0);
-			}
-			if (treeWasActive || recoveryProbe || useTree) {
+			if (observed && preflightSampled) {
 				const spatial::DynamicBvhStats treeStats = tree.Stats();
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.preflight_escaped", static_cast<double>(preflight.EscapedLeaves)
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.preflight_sampled", preflightSampled ? 1.0 : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.refitted",
-					preflightSampled && useTree ? static_cast<double>(treeStats.RefittedLeaves) : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.reinserted",
-					preflightSampled && useTree ? static_cast<double>(treeStats.ReinsertedLeaves) : 0.0
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.full_rebuilds", static_cast<double>(treeStats.Rebuilds)
-				);
-				core::Metrics::SetGauge(
-					"physics.dynamic_bvh.support_retained_bytes",
-					static_cast<double>(
-						treeStats.RetainedBytes + dynamicProxies.capacity() * sizeof(spatial::Proxy) +
-						previous.capacity() * sizeof(core::AABB) +
-						previousOwners.capacity() * sizeof(ecs::Entity)
-					)
-				);
+				observed.Set(PhysicsField::EscapedLeaves, preflight.EscapedLeaves);
+				if (useTree) {
+					observed.Set(PhysicsField::RefittedLeaves, treeStats.RefittedLeaves);
+					observed.Set(PhysicsField::ReinsertedLeaves, treeStats.ReinsertedLeaves);
+				}
 			}
 		}
 		PipelineInternals::DynamicRebuildCount(*world)++;

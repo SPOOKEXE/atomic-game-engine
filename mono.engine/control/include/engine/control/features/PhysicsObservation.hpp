@@ -20,28 +20,25 @@ namespace engine::control {
 	using nlohmann::json;
 
 	namespace physics_observation_detail {
-		// Encodes one physics observation for a control response.
+		// Encodes one physics record for a control response: its identity, then every
+		// field its boundary has, null where it was not measured.
 		inline json Record(const physics::PhysicsObservationRecord &record) {
-			using Available = physics::PhysicsObservationAvailability;
-			const auto value = [&](Available field, auto number) -> json {
-				return physics::HasObservationValue(record.Available, field) ? json(number) : json(nullptr);
-			};
-			return json{
+			json row{
 				{"hook", record.Hook()},
-				{"world",
-				 physics::HasObservationValue(record.Available, Available::World) ? json(record.WorldName())
-																				  : json(nullptr)},
-				{"tick", value(Available::Tick, record.Tick)},
-				{"physics_step", value(Available::PhysicsStep, record.PhysicsStep)},
-				{"step_in_tick", value(Available::StepInTick, record.StepInTick)},
-				{"step_seconds", value(Available::StepSeconds, record.StepSeconds)},
-				{"time_unit", "seconds"},
-				{"moving_bodies", value(Available::MovingBodies, record.MovingBodies)},
-				{"candidate_pairs", value(Available::CandidatePairs, record.CandidatePairs)},
-				{"manifolds", value(Available::Manifolds, record.Manifolds)},
-				{"solver_bodies", value(Available::SolverBodies, record.SolverBodies)},
-				{"solver_rows", value(Available::SolverRows, record.SolverRows)}
+				{"world", record.World.Text()},
+				{"root", record.Root},
+				{"sequence", record.Sequence},
+				{"tick", record.Tick},
+				{"physics_step", record.Stepped ? json(record.PhysicsStep) : json(nullptr)},
+				{"step_in_tick", record.Stepped ? json(record.StepInTick) : json(nullptr)},
+				{"step_seconds", record.StepSeconds},
+				{"stage_nanoseconds", record.Timed() ? json(record.StageNanoseconds) : json(nullptr)},
 			};
+			for (const physics::PhysicsFieldInfo &field : physics::PhysicsFieldsOf(record.Boundary)) {
+				const auto value = record.Value(field.Field);
+				row[std::string(field.Name)] = value ? json(*value) : json(nullptr);
+			}
+			return row;
 		}
 	}
 
@@ -50,8 +47,8 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"physics_observation_hooks",
-				"Lists the stable fixed-step physics observation hook names and the completed-record "
-				"capacity.",
+				"Lists the stable physics stage hook names, the fields each one's records carry, and how many "
+				"completed records a world keeps.",
 				[] { return json{{"type", "object"}, {"additionalProperties", false}}; },
 				[](const json &arguments, std::string &failure) -> json {
 					if (!arguments.is_object() || !arguments.empty()) {
@@ -61,8 +58,13 @@ namespace engine::control {
 					json hooks = json::array();
 					for (const std::string_view hook : physics::PhysicsObservationHooks())
 						hooks.push_back(hook);
+					json fields = json::object();
+					for (const physics::PhysicsFieldInfo &field : physics::PhysicsFields())
+						fields[std::string(physics::PhysicsHookOf(field.Boundary))].push_back(field.Name);
 					return json{
-						{"hooks", std::move(hooks)}, {"capacity", physics::PhysicsObservationLog::CAPACITY}
+						{"hooks", std::move(hooks)},
+						{"fields", std::move(fields)},
+						{"capacity", physics::PhysicsObservationLog::CAPACITY}
 					};
 				}
 			}
@@ -70,7 +72,8 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"physics_observation_records",
-				"Returns the newest completed fixed-step physics records for one factory-owned world. A world "
+				"Returns the newest completed physics stage records for one factory-owned world, for Workspace "
+				"(root 0) and every ViewportFrame with physics. A world "
 				"records only while somebody reads it: the first call turns recording on and returns "
 				"`was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: "
 				"false` to turn it off; disconnecting does the same. Unavailable fields are null. "

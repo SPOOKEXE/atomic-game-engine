@@ -217,8 +217,8 @@ namespace engine::physics {
 		 "arrays that one physics step builds and walks.",
 		 true},
 		{"physics.observation-log",
-		 "Per-world bounded log of completed physics-step summaries at the post-integration, pre-solve, and "
-		 "completed-solver boundaries.",
+		 "Per-world bounded log of what each physics stage did, one record per stage, root and step. Empty "
+		 "until a host turns the physics hook family on.",
 		 true},
 	};
 
@@ -291,6 +291,10 @@ namespace engine::physics {
 			(void)scene::SyncWorldMembership(store);
 		});
 
+		// Late in the tick, so one record covers the queries every system and
+		// script of the tick asked.
+		scheduler.Add("physics.query-record", ecs::Phase::Replication, RecordPhysicsQueries);
+
 		// **A mesh a script built this tick has no collision shape until
 		// something bakes one**, and this is where that happens for every host
 		// that solves. `engine::render::EditableMeshUploader` hands a run-time mesh to
@@ -348,7 +352,6 @@ namespace engine::physics {
 
 			ApplyPersistentLoads(store);
 			IntegrateMotion(store);
-			RecordPostIntegration(store);
 			SolveRigidJoints(store);
 
 			// **Between the two, and the order is the whole of why it works.**
@@ -400,15 +403,12 @@ namespace engine::physics {
 
 			BroadPhase(store);
 			NarrowPhase(store);
-			RecordPreSolve(store);
 			Solve(store);
-			RecordCompletedSolver(store);
 			Publish(store);
 			SolveConstraintJoints(store);
 			SolveRigidJoints(store);
 
-			// The roots `physics.simulation` opened this tick; their
-			// observations are not recorded, which stay Workspace's.
+			// The roots `physics.simulation` opened this tick.
 			PhysicsRootWorlds *roots =
 				PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
 					? store.ResourceMutable<PhysicsRootWorlds>()
@@ -419,15 +419,12 @@ namespace engine::physics {
 			while (BeginPhysicsStep(store)) {
 				ApplyPersistentLoads(store);
 				IntegrateMotion(store);
-				RecordPostIntegration(store);
 				SolveRigidJoints(store);
 				SweepFastBodies(store);
 				SyncBroadphase(store);
 				BroadPhase(store);
 				NarrowPhase(store);
-				RecordPreSolve(store);
 				Solve(store);
-				RecordCompletedSolver(store);
 				Publish(store);
 				SolveConstraintJoints(store);
 				SolveRigidJoints(store);
