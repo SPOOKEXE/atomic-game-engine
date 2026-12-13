@@ -6,7 +6,7 @@
 
 #include "JsBindings.hpp"
 
-#include <engine/script/GeometryKernels.hpp>
+#include <engine/core/math/MeshBuffers.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -15,7 +15,7 @@
 namespace engine::script {
 
 	namespace {
-		namespace gk = geometry_kernels;
+		namespace gk = core::math::mesh;
 
 		// Reads arguments in order; the first bad one leaves an exception pending.
 		struct Reader {
@@ -29,7 +29,7 @@ namespace engine::script {
 				return At < Argc ? Argv[At++] : (At++, JS_UNDEFINED);
 			}
 
-			gk::Bytes Bytes() {
+			core::math::Bytes Bytes() {
 				if (Failed) return {};
 				const JSValueConst value = Next();
 				size_t length = 0;
@@ -91,7 +91,7 @@ namespace engine::script {
 			auto out = r.Bytes();
 			auto rings = r.Count(), sides = r.Count();
 			auto closed = r.Flag();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Bands(out, rings, sides, closed));
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::BandsInto(out, rings, sides, closed));
 		}
 		JSValue Tube(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -102,7 +102,7 @@ namespace engine::script {
 			auto sides = r.Count();
 			auto closed = r.Flag();
 			return r.Failed ? JS_EXCEPTION
-							: r.Answer(gk::Tube(out, points, count, radius, taper, sides, closed));
+							: r.Answer(gk::TubeInto(out, points, count, radius, taper, sides, closed));
 		}
 		JSValue Lathe(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -110,7 +110,7 @@ namespace engine::script {
 			auto profile = r.Bytes();
 			auto rows = r.Count(), sides = r.Count();
 			auto ox = r.Number(), oy = r.Number(), oz = r.Number();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Lathe(out, profile, rows, sides, ox, oy, oz));
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::LatheInto(out, profile, rows, sides, ox, oy, oz));
 		}
 		JSValue Cap(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -122,7 +122,7 @@ namespace engine::script {
 			auto rings = r.Count();
 			auto flip = r.Flag();
 			return r.Failed ? JS_EXCEPTION
-							: r.Answer(gk::Cap(out, indices, points, count, height, rings, flip));
+							: r.Answer(gk::CapInto(out, indices, points, count, height, rings, flip));
 		}
 		JSValue Stitch(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -131,7 +131,7 @@ namespace engine::script {
 			auto an = r.Count();
 			auto b = r.Bytes();
 			auto bn = r.Count(), count = r.Count();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Stitch(out, a, an, b, bn, count));
+			return r.Failed ? JS_EXCEPTION : r.Answer(gk::StitchInto(out, a, an, b, bn, count));
 		}
 		JSValue Mirror(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -142,7 +142,7 @@ namespace engine::script {
 			auto sourceIndices = r.Bytes();
 			auto count = r.Count();
 			return r.Failed ? JS_EXCEPTION
-							: r.Answer(gk::Mirror(out, indices, source, vertices, sourceIndices, count));
+							: r.Answer(gk::MirrorInto(out, indices, source, vertices, sourceIndices, count));
 		}
 		JSValue Subdivide(JSContext *c, JSValueConst, int n, JSValueConst *v) {
 			Reader r{c, n, v};
@@ -153,7 +153,7 @@ namespace engine::script {
 			auto sourceIndices = r.Bytes();
 			auto count = r.Count();
 			if (r.Failed) return JS_EXCEPTION;
-			const int64_t written = gk::Subdivide(out, indices, source, vertices, sourceIndices, count);
+			const int64_t written = gk::SubdivideInto(out, indices, source, vertices, sourceIndices, count);
 			return written < 0 ? JS_FALSE : JS_NewFloat64(c, double(written));
 		}
 		// [x, y, z, value], or null.
@@ -167,7 +167,7 @@ namespace engine::script {
 			auto z = r.Number();
 			auto reach = r.Number();
 			if (r.Failed) return JS_EXCEPTION;
-			const auto found = gk::NearestOnTriangles(triangles, count, stride, x, y, z, reach);
+			const auto found = core::math::triangles::NearestInRows(triangles, count, stride, x, y, z, reach);
 			if (!found) return JS_NULL;
 			JSValue out = JS_NewArray(c);
 			for (uint32_t k = 0; k < 4; ++k)
@@ -182,7 +182,7 @@ namespace engine::script {
 			if (r.Failed) return JS_EXCEPTION;
 			if (!JS_IsObject(table))
 				return JS_ThrowTypeError(c, "expected { positions, triangles, triangleCount, groups }");
-			gk::GroupedMesh streams;
+			core::math::triangles::GroupedMesh streams;
 			const std::pair<const char *, uint32_t *> fields[] = {
 				{"positions", &streams.Positions},
 				{"triangles", &streams.Triangles},
@@ -206,7 +206,8 @@ namespace engine::script {
 			auto oz = rest.Number();
 			auto threshold = rest.Number();
 			if (rest.Failed) return JS_EXCEPTION;
-			const auto kept = gk::FacingTriangles(mesh, streams, selected, values, ox, oy, oz, threshold);
+			const auto kept =
+				core::math::triangles::Facing(mesh, streams, selected, values, ox, oy, oz, threshold);
 			if (!kept) return JS_NULL;
 			return JS_NewArrayBufferCopy(
 				c, reinterpret_cast<const uint8_t *>(kept->data()), kept->size() * 8
@@ -225,7 +226,8 @@ namespace engine::script {
 			auto bv = r.Count();
 			auto bi = r.Bytes();
 			auto bt = r.Count();
-			return r.Failed ? JS_EXCEPTION : r.Answer(gk::Merge(out, indices, a, av, ai, at, b, bv, bi, bt));
+			return r.Failed ? JS_EXCEPTION
+							: r.Answer(gk::MergeInto(out, indices, a, av, ai, at, b, bv, bi, bt));
 		}
 
 		const JSCFunctionListEntry KERNELS[] = {

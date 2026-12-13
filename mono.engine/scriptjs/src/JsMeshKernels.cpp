@@ -9,7 +9,8 @@
 
 #include "JsBindings.hpp"
 
-#include <engine/script/MeshKernels.hpp>
+#include <engine/core/math/MeshBuffers.hpp>
+#include <engine/core/math/Streams.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -19,15 +20,16 @@
 namespace engine::script {
 
 	namespace {
-		namespace mk = mesh_kernels;
+		namespace mk = core::math::streams;
+		namespace mb = core::math::mesh;
 
 		// The bytes `value` covers, or `nullopt` with an exception pending.
-		std::optional<mk::Bytes> Stream(JSContext *context, JSValueConst value) {
+		std::optional<core::math::Bytes> Stream(JSContext *context, JSValueConst value) {
 			size_t length = 0;
 			if (JS_IsArrayBuffer(value)) {
 				uint8_t *data = JS_GetArrayBuffer(context, &length, value);
 				if (data == nullptr && length != 0) return std::nullopt;
-				return mk::Bytes(reinterpret_cast<std::byte *>(data), length);
+				return core::math::Bytes(reinterpret_cast<std::byte *>(data), length);
 			}
 			size_t offset = 0;
 			size_t element = 0;
@@ -44,7 +46,7 @@ namespace engine::script {
 				JS_ThrowTypeError(context, "expected an ArrayBuffer or a typed array");
 				return std::nullopt;
 			}
-			return mk::Bytes(reinterpret_cast<std::byte *>(base + offset), length);
+			return core::math::Bytes(reinterpret_cast<std::byte *>(base + offset), length);
 		}
 
 		// Argument `index`, which may be past `argc`.
@@ -75,12 +77,12 @@ namespace engine::script {
 
 		// Reads every listed stream, or answers with the pending exception.
 #define STREAM(name, index)                                                                                  \
-	const std::optional<mk::Bytes> name = Stream(context, Arg(argc, argv, index));                           \
+	const std::optional<core::math::Bytes> name = Stream(context, Arg(argc, argv, index));                   \
 	if (!name) return JS_EXCEPTION
 #define OPTIONAL_STREAM(name, index)                                                                         \
-	std::optional<mk::ConstBytes> name;                                                                      \
+	std::optional<core::math::ConstBytes> name;                                                              \
 	if (!JS_IsUndefined(Arg(argc, argv, index)) && !JS_IsNull(Arg(argc, argv, index))) {                     \
-		const std::optional<mk::Bytes> name##Bytes = Stream(context, Arg(argc, argv, index));                \
+		const std::optional<core::math::Bytes> name##Bytes = Stream(context, Arg(argc, argv, index));        \
 		if (!name##Bytes) return JS_EXCEPTION;                                                               \
 		name = *name##Bytes;                                                                                 \
 	}
@@ -115,7 +117,7 @@ namespace engine::script {
 			STREAM(indices, 3);
 			STREAM(weights, 4);
 			COUNT(count, 5);
-			return JS_NewBool(context, mk::Transform(*out, *input, *matrices, *indices, *weights, count));
+			return JS_NewBool(context, mb::Skin(*out, *input, *matrices, *indices, *weights, count));
 		}
 
 		JSValue Normals(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -124,7 +126,7 @@ namespace engine::script {
 			STREAM(triangles, 2);
 			OPTIONAL_STREAM(weld, 3);
 			COUNT(count, 4);
-			return JS_NewBool(context, mk::Normals(*out, *positions, *triangles, weld, count));
+			return JS_NewBool(context, mb::Normals(*out, *positions, *triangles, weld, count));
 		}
 
 		// `adjacency` is `[offsets, neighbours]` or `{offsets, neighbours}`.
@@ -139,8 +141,8 @@ namespace engine::script {
 			JSValue neighboursValue = array ? JS_GetPropertyUint32(context, adjacency, 1)
 											: JS_GetPropertyStr(context, adjacency, "neighbours");
 			// Both stay owned by `adjacency`, so the spans outlive these values.
-			const std::optional<mk::Bytes> offsets = Stream(context, offsetsValue);
-			const std::optional<mk::Bytes> neighbours =
+			const std::optional<core::math::Bytes> offsets = Stream(context, offsetsValue);
+			const std::optional<core::math::Bytes> neighbours =
 				offsets ? Stream(context, neighboursValue) : std::nullopt;
 			JS_FreeValue(context, offsetsValue);
 			JS_FreeValue(context, neighboursValue);
@@ -149,7 +151,7 @@ namespace engine::script {
 			COUNT(iterations, 4);
 			NUMBER(amount, 5);
 			return JS_NewBool(
-				context, mk::Laplacian(*out, *positions, *offsets, *neighbours, mask, iterations, amount)
+				context, mb::Smooth(*out, *positions, *offsets, *neighbours, mask, iterations, amount)
 			);
 		}
 
@@ -250,7 +252,7 @@ namespace engine::script {
 			}
 			return JS_NewBool(
 				context,
-				mk::InnerDepth(
+				mb::Depth(
 					*out,
 					*positions,
 					*normals,

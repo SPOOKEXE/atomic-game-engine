@@ -5,7 +5,7 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/script/RasterKernels.hpp>
+#include <engine/core/math/Raster.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -15,9 +15,9 @@
 namespace engine::script {
 
 	namespace {
-		namespace rk = raster_kernels;
+		namespace rk = core::math::raster;
 
-		rk::Bytes RasterStream(lua_State *state, int index) {
+		core::math::Bytes RasterStream(lua_State *state, int index) {
 			size_t length = 0;
 			void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<std::byte *>(data), length};
@@ -53,14 +53,14 @@ namespace engine::script {
 		}
 
 		int Capsules(lua_State *state) {
-			const rk::Bytes pixels = RasterStream(state, 1);
+			const core::math::Bytes pixels = RasterStream(state, 1);
 			const uint32_t width = RasterCount(state, 2), height = RasterCount(state, 3),
 						   tile = RasterCount(state, 4);
-			const rk::Bytes mesh = RasterStream(state, 5);
+			const core::math::Bytes mesh = RasterStream(state, 5);
 			const rk::SurfaceStreams streams = Streams(state, 6);
-			const rk::Bytes values = RasterStream(state, 7), capsules = RasterStream(state, 8);
+			const core::math::Bytes values = RasterStream(state, 7), capsules = RasterStream(state, 8);
 			const uint32_t count = RasterCount(state, 9);
-			const rk::Bytes kinds = RasterStream(state, 10);
+			const core::math::Bytes kinds = RasterStream(state, 10);
 			const double cell = luaL_checknumber(state, 11);
 			const bool channels = lua_toboolean(state, 12) != 0;
 			const std::optional<bool> touched = rk::Capsules(

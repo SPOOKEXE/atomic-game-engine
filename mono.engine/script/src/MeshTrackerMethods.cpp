@@ -2,7 +2,7 @@
 
 #include "MeshTrackerMethods.hpp"
 
-#include <engine/core/MeshOps.hpp>
+#include <engine/core/math/Mesh.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -104,10 +104,10 @@ namespace engine::script {
 		scene::MeshTopology topology;
 		if (!scene::TopologyOf(call.World(), mesh, topology))
 			call.Raise("TrackSurface: the mesh has no geometry here");
-		const core::mesh_ops::Mesh shape{topology.Positions, topology.Indices};
+		const core::math::mesh::Mesh shape{topology.Positions, topology.Indices};
 		std::vector<ecs::Entity> made;
-		for (const core::mesh_ops::SurfacePoint &point :
-			 core::mesh_ops::Scatter(shape, uint32_t(count), seed)) {
+		for (const core::math::mesh::SurfacePoint &point :
+			 core::math::mesh::Scatter(shape, uint32_t(count), seed)) {
 			const ecs::Entity tracked = Child(call, "TrackedTriangle");
 			auto *row = call.World().GetMutable<scene::TrackedTriangle>(tracked);
 			row->Triangle = int32_t(point.Triangle);

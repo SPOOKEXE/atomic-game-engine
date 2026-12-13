@@ -8,6 +8,8 @@
 
 #include "../PropertyTags.hpp"
 
+#include <engine/core/math/TriangleTree.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -365,7 +367,7 @@ namespace engine::scene {
 				alpha += r.Mesh.Alpha(v) * w[k];
 			}
 			// The face normal, so a point lifted off the surface lifts straight.
-			Vector3 normal = core::geometry::Normal(corners[0], corners[1], corners[2]);
+			Vector3 normal = core::math::triangles::Normal({corners[0], corners[1], corners[2]});
 			if (normal.MagnitudeSquared() < 0.5f) normal = cornerNormals[0];
 			point.Normal = normal;
 			point.Position = corners[0] * w[0] + corners[1] * w[1] + corners[2] * w[2] + normal * offset;
@@ -467,7 +469,7 @@ namespace engine::scene {
 				const auto found = Trees().find(key);
 				if (found != Trees().end() && found->second.Hash == hash) return found->second.Tree;
 			}
-			auto built = core::geometry::BuildTree(
+			auto built = core::math::tree::Build(
 				std::as_bytes(std::span(posed)),
 				std::as_bytes(std::span(triangles)),
 				uint32_t(triangles.size() / 3)
@@ -492,7 +494,7 @@ namespace engine::scene {
 		const std::vector<Vector3> posed = Posed(store, *r);
 		std::optional<MeshHit> best;
 		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
-		if (const auto hit = core::geometry::CastTree(tree, origin, direction, limit, true))
+		if (const auto hit = core::math::tree::Cast(tree, origin, direction, limit, true))
 			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
 			const auto point = AtTriangle(
@@ -515,7 +517,7 @@ namespace engine::scene {
 		const std::vector<Vector3> posed = Posed(store, *r);
 		std::optional<MeshHit> best;
 		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
-		if (const auto hit = core::geometry::NearestInTree(tree, point, INFINITY))
+		if (const auto hit = core::math::tree::Closest(tree, point, INFINITY))
 			best = MeshHit{hit->Triangle, hit->Weights, hit->Distance, {}};
 		if (best) {
 			const auto at = AtTriangle(
@@ -542,14 +544,14 @@ namespace engine::scene {
 		std::vector<std::optional<SurfaceContact>> out(points.size());
 		if (tree.empty()) return out;
 		for (size_t i = 0; i < points.size(); ++i) {
-			const auto hit = core::geometry::NearestInTree(tree, points[i], limit);
+			const auto hit = core::math::tree::Closest(tree, points[i], limit);
 			if (!hit) continue;
 			const size_t t = size_t(hit->Triangle) * 3;
 			const uint32_t a = r->Mesh.Index(t), b = r->Mesh.Index(t + 1), c = r->Mesh.Index(t + 2);
 			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
 			// The face normal, turned to agree with the mesh's own normal at a
 			// corner, so it points out whichever way the triangle is wound.
-			Vector3 normal = core::geometry::Normal(posed[a], posed[b], posed[c]);
+			Vector3 normal = core::math::triangles::Normal({posed[a], posed[b], posed[c]});
 			Vector3 corner, cornerNormal;
 			Place(store, *r, a, true, corner, cornerNormal);
 			if (normal.Dot(cornerNormal) < 0.0f) normal = normal * -1.0f;

@@ -470,7 +470,7 @@ namespace engine::imagegraph {
 		uint32_t Padding = 2;
 	};
 	// Rasterizes capsules (a segment and a radius) placed on a host mesh's surface into one
-	// UDIM tile, as `core::raster::Capsules` does, so the bytes match the `RasterKernels`
+	// UDIM tile, as `core::math::raster::Capsules` does, so the bytes match the `RasterKernels`
 	// script kernel. Plain mode starts from the neutral fill (128, 0, 128, 0) and writes
 	// height, pigment and tint from the kind table into red, green and blue, with the
 	// interpolated value channel in alpha. Channel mode starts from zero and raises the

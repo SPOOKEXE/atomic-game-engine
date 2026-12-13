@@ -6,7 +6,7 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/script/GeometryKernels.hpp>
+#include <engine/core/math/MeshBuffers.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -17,9 +17,9 @@
 namespace engine::script {
 
 	namespace {
-		namespace gk = geometry_kernels;
+		namespace gk = core::math::mesh;
 
-		gk::Bytes B(lua_State *state, int index) {
+		core::math::Bytes B(lua_State *state, int index) {
 			size_t length = 0;
 			void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<std::byte *>(data), length};
@@ -46,28 +46,29 @@ namespace engine::script {
 		}
 
 		int Bands(lua_State *s) {
-			return Answer(s, gk::Bands(B(s, 1), U(s, 2), U(s, 3), F(s, 4)));
+			return Answer(s, gk::BandsInto(B(s, 1), U(s, 2), U(s, 3), F(s, 4)));
 		}
 		int Tube(lua_State *s) {
-			return Answer(s, gk::Tube(B(s, 1), B(s, 2), U(s, 3), N(s, 4), N(s, 5), U(s, 6), F(s, 7)));
+			return Answer(s, gk::TubeInto(B(s, 1), B(s, 2), U(s, 3), N(s, 4), N(s, 5), U(s, 6), F(s, 7)));
 		}
 		int Lathe(lua_State *s) {
-			return Answer(s, gk::Lathe(B(s, 1), B(s, 2), U(s, 3), U(s, 4), N(s, 5), N(s, 6), N(s, 7)));
+			return Answer(s, gk::LatheInto(B(s, 1), B(s, 2), U(s, 3), U(s, 4), N(s, 5), N(s, 6), N(s, 7)));
 		}
 		int Cap(lua_State *s) {
-			return Answer(s, gk::Cap(B(s, 1), B(s, 2), B(s, 3), U(s, 4), N(s, 5), U(s, 6), F(s, 7)));
+			return Answer(s, gk::CapInto(B(s, 1), B(s, 2), B(s, 3), U(s, 4), N(s, 5), U(s, 6), F(s, 7)));
 		}
 		int Stitch(lua_State *s) {
-			return Answer(s, gk::Stitch(B(s, 1), B(s, 2), U(s, 3), B(s, 4), U(s, 5), U(s, 6)));
+			return Answer(s, gk::StitchInto(B(s, 1), B(s, 2), U(s, 3), B(s, 4), U(s, 5), U(s, 6)));
 		}
 		int Mirror(lua_State *s) {
-			return Answer(s, gk::Mirror(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6)));
+			return Answer(s, gk::MirrorInto(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6)));
 		}
 		// The vertex count, or false.
 		// x, y, z and the value, or nil.
 		int NearestOnTriangles(lua_State *s) {
-			const auto found =
-				gk::NearestOnTriangles(B(s, 1), U(s, 2), U(s, 3), N(s, 4), N(s, 5), N(s, 6), N(s, 7));
+			const auto found = core::math::triangles::NearestInRows(
+				B(s, 1), U(s, 2), U(s, 3), N(s, 4), N(s, 5), N(s, 6), N(s, 7)
+			);
 			if (!found) {
 				lua_pushnil(s);
 				return 1;
@@ -80,7 +81,7 @@ namespace engine::script {
 		// A new buffer of 11 f64 per kept triangle, or nil.
 		int FacingTriangles(lua_State *s) {
 			luaL_checktype(s, 2, LUA_TTABLE);
-			gk::GroupedMesh streams;
+			core::math::triangles::GroupedMesh streams;
 			const std::pair<const char *, uint32_t *> fields[] = {
 				{"positions", &streams.Positions},
 				{"triangles", &streams.Triangles},
@@ -92,8 +93,9 @@ namespace engine::script {
 				*out = U(s, -1);
 				lua_pop(s, 1);
 			}
-			const auto kept =
-				gk::FacingTriangles(B(s, 1), streams, B(s, 3), B(s, 4), N(s, 5), N(s, 6), N(s, 7), N(s, 8));
+			const auto kept = core::math::triangles::Facing(
+				B(s, 1), streams, B(s, 3), B(s, 4), N(s, 5), N(s, 6), N(s, 7), N(s, 8)
+			);
 			if (!kept) {
 				lua_pushnil(s);
 				return 1;
@@ -104,7 +106,7 @@ namespace engine::script {
 		}
 
 		int Subdivide(lua_State *s) {
-			const int64_t count = gk::Subdivide(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6));
+			const int64_t count = gk::SubdivideInto(B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6));
 			if (count < 0) return Answer(s, false);
 			lua_pushnumber(s, double(count));
 			return 1;
@@ -112,7 +114,7 @@ namespace engine::script {
 		int Merge(lua_State *s) {
 			return Answer(
 				s,
-				gk::Merge(
+				gk::MergeInto(
 					B(s, 1), B(s, 2), B(s, 3), U(s, 4), B(s, 5), U(s, 6), B(s, 7), U(s, 8), B(s, 9), U(s, 10)
 				)
 			);

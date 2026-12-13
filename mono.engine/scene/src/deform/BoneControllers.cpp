@@ -7,7 +7,7 @@
 #include "../PropertyTags.hpp"
 #include "EnumField.hpp"
 
-#include <engine/core/Kinematics.hpp>
+#include <engine/core/math/Kinematics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -34,7 +34,7 @@
 namespace engine::scene {
 
 	namespace {
-		namespace kin = core::kinematics;
+		namespace kin = core::math::kinematics;
 		using core::CFrame;
 		using core::Vector3;
 

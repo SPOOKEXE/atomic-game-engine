@@ -58,11 +58,13 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "ToolMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/math/Streams.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -98,7 +100,6 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/script/GltfCodec.hpp>
 #include <engine/script/InstanceShim.hpp>
-#include <engine/script/MeshKernels.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
@@ -2129,14 +2130,14 @@ namespace engine::script {
 			auto typeOf = [&](const ScriptValue &v, const char *what) {
 				const std::string_view t =
 					v.Tag == ValueTag::String ? std::string_view(v.Text) : std::string_view();
-				if (t == "u8") return mesh_kernels::FieldType::U8;
-				if (t == "u16") return mesh_kernels::FieldType::U16;
-				if (t == "u32") return mesh_kernels::FieldType::U32;
-				if (t == "f32") return mesh_kernels::FieldType::F32;
+				if (t == "u8") return core::math::streams::FieldType::U8;
+				if (t == "u16") return core::math::streams::FieldType::U16;
+				if (t == "u32") return core::math::streams::FieldType::U32;
+				if (t == "f32") return core::math::streams::FieldType::F32;
 				call.Raise((std::string("SetGeometryFromFields: ") + what +
 							" must be \"u8\", \"u16\", \"u32\" or \"f32\"")
 							   .c_str());
-				return mesh_kernels::FieldType::F32;
+				return core::math::streams::FieldType::F32;
 			};
 			for (const ScriptValue &field : fieldsValue.Items) {
 				if (field.Tag != ValueTag::Map)
@@ -2182,20 +2183,22 @@ namespace engine::script {
 				const size_t which = size_t(whole(source, 0, "source"));
 				if (which < 1 || which > sources.size())
 					call.Raise("SetGeometryFromFields: source names no trailing buffer");
-				std::optional<mesh_kernels::ConstBytes> rowBytes;
+				std::optional<core::math::ConstBytes> rowBytes;
 				if (rows != nullptr) {
 					const size_t r = size_t(whole(rows, 0, "rows"));
 					if (r < 1 || r > sources.size())
 						call.Raise("SetGeometryFromFields: rows names no trailing buffer");
-					rowBytes = mesh_kernels::ConstBytes(sources[r - 1]);
+					rowBytes = core::math::ConstBytes(sources[r - 1]);
 				}
-				const mesh_kernels::Field to{uint64_t(whole(at, 0, "at")), stride, typeOf(*type, "type")};
-				const mesh_kernels::Field read{
+				const core::math::streams::Field to{
+					uint64_t(whole(at, 0, "at")), stride, typeOf(*type, "type")
+				};
+				const core::math::streams::Field read{
 					uint64_t(whole(offset, 0, "offset")),
 					uint64_t(whole(sourceStride, 0, "stride")),
 					typeOf(*from, "from")
 				};
-				if (!mesh_kernels::Interleave(
+				if (!core::math::streams::Interleave(
 						vertices,
 						to,
 						sources[which - 1],

@@ -5,7 +5,7 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/script/DeformKernels.hpp>
+#include <engine/core/math/Deform.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -15,9 +15,9 @@
 namespace engine::script {
 
 	namespace {
-		namespace dk = deform_kernels;
+		namespace dk = core::math::deform;
 
-		dk::Bytes Stream(lua_State *state, int index) {
+		core::math::Bytes Stream(lua_State *state, int index) {
 			size_t length = 0;
 			void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<std::byte *>(data), length};

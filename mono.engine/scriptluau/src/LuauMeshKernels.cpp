@@ -9,7 +9,8 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/script/MeshKernels.hpp>
+#include <engine/core/math/MeshBuffers.hpp>
+#include <engine/core/math/Streams.hpp>
 
 #include <cmath>
 #include <lua.h>
@@ -19,16 +20,17 @@
 namespace engine::script {
 
 	namespace {
-		namespace mk = mesh_kernels;
+		namespace mk = core::math::streams;
+		namespace mb = core::math::mesh;
 
-		mk::Bytes Stream(lua_State *state, int index) {
+		core::math::Bytes Stream(lua_State *state, int index) {
 			size_t length = 0;
 			void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<std::byte *>(data), length};
 		}
 
 		// An absent or nil stream is `nullopt`; anything else must be a buffer.
-		std::optional<mk::ConstBytes> OptionalStream(lua_State *state, int index) {
+		std::optional<core::math::ConstBytes> OptionalStream(lua_State *state, int index) {
 			if (lua_isnoneornil(state, index)) return std::nullopt;
 			return Stream(state, index);
 		}
@@ -68,7 +70,7 @@ namespace engine::script {
 		int Transform(lua_State *state) {
 			return Answer(
 				state,
-				mk::Transform(
+				mb::Skin(
 					Stream(state, 1),
 					Stream(state, 2),
 					Stream(state, 3),
@@ -82,7 +84,7 @@ namespace engine::script {
 		int Normals(lua_State *state) {
 			return Answer(
 				state,
-				mk::Normals(
+				mb::Normals(
 					Stream(state, 1),
 					Stream(state, 2),
 					Stream(state, 3),
@@ -94,8 +96,8 @@ namespace engine::script {
 
 		// `adjacency` is `{offsets, neighbours}`, or the same two named.
 		int Laplacian(lua_State *state) {
-			const mk::Bytes out = Stream(state, 1);
-			const mk::Bytes positions = Stream(state, 2);
+			const core::math::Bytes out = Stream(state, 1);
+			const core::math::Bytes positions = Stream(state, 2);
 			luaL_checktype(state, 3, LUA_TTABLE);
 			lua_rawgeti(state, 3, 1);
 			if (lua_isnil(state, -1)) {
@@ -110,14 +112,12 @@ namespace engine::script {
 			if (!lua_isbuffer(state, -2) || !lua_isbuffer(state, -1)) {
 				luaL_argerrorL(state, 3, "expected {offsets: buffer, neighbours: buffer}");
 			}
-			const mk::Bytes offsets = Stream(state, -2);
-			const mk::Bytes neighbours = Stream(state, -1);
-			const std::optional<mk::ConstBytes> mask = OptionalStream(state, 4);
+			const core::math::Bytes offsets = Stream(state, -2);
+			const core::math::Bytes neighbours = Stream(state, -1);
+			const std::optional<core::math::ConstBytes> mask = OptionalStream(state, 4);
 			const uint32_t iterations = Count(state, 5);
 			const float amount = float(luaL_checknumber(state, 6));
-			return Answer(
-				state, mk::Laplacian(out, positions, offsets, neighbours, mask, iterations, amount)
-			);
+			return Answer(state, mb::Smooth(out, positions, offsets, neighbours, mask, iterations, amount));
 		}
 
 		int Gather(lua_State *state) {
@@ -157,12 +157,12 @@ namespace engine::script {
 		}
 
 		int Interleave(lua_State *state) {
-			const mk::Bytes out = Stream(state, 1);
+			const core::math::Bytes out = Stream(state, 1);
 			const mk::Field to = FieldArgument(state, 2);
-			const mk::Bytes input = Stream(state, 3);
+			const core::math::Bytes input = Stream(state, 3);
 			const mk::Field from = FieldArgument(state, 4);
 			const uint32_t components = Count(state, 5), count = Count(state, 6);
-			const std::optional<mk::ConstBytes> indices = OptionalStream(state, 7);
+			const std::optional<core::math::ConstBytes> indices = OptionalStream(state, 7);
 			const uint32_t indexOffset = lua_isnoneornil(state, 8) ? 0 : Count(state, 8);
 			const double multiply = luaL_optnumber(state, 9, 1.0), divide = luaL_optnumber(state, 10, 1.0);
 			return Answer(
@@ -176,7 +176,7 @@ namespace engine::script {
 		int InnerDepth(lua_State *state) {
 			return Answer(
 				state,
-				mk::InnerDepth(
+				mb::Depth(
 					Stream(state, 1),
 					Stream(state, 2),
 					Stream(state, 3),

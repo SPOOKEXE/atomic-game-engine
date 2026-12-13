@@ -6,7 +6,7 @@
 
 #include "JsBindings.hpp"
 
-#include <engine/script/DeformKernels.hpp>
+#include <engine/core/math/Deform.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -15,18 +15,18 @@
 namespace engine::script {
 
 	namespace {
-		namespace dk = deform_kernels;
+		namespace dk = core::math::deform;
 
 		JSValueConst Arg(int argc, JSValueConst *argv, int index) {
 			return index < argc ? argv[index] : JS_UNDEFINED;
 		}
 
-		std::optional<dk::Bytes> Stream(JSContext *context, JSValueConst value) {
+		std::optional<core::math::Bytes> Stream(JSContext *context, JSValueConst value) {
 			size_t length = 0;
 			if (JS_IsArrayBuffer(value)) {
 				uint8_t *data = JS_GetArrayBuffer(context, &length, value);
 				if (data == nullptr && length != 0) return std::nullopt;
-				return dk::Bytes(reinterpret_cast<std::byte *>(data), length);
+				return core::math::Bytes(reinterpret_cast<std::byte *>(data), length);
 			}
 			size_t offset = 0, element = 0;
 			JSValue backing = JS_GetTypedArrayBuffer(context, value, &offset, &length, &element);
@@ -42,7 +42,7 @@ namespace engine::script {
 				JS_ThrowTypeError(context, "expected an ArrayBuffer or a typed array");
 				return std::nullopt;
 			}
-			return dk::Bytes(reinterpret_cast<std::byte *>(base + offset), length);
+			return core::math::Bytes(reinterpret_cast<std::byte *>(base + offset), length);
 		}
 
 		bool Number(JSContext *context, JSValueConst value, double &out) {
@@ -65,7 +65,7 @@ namespace engine::script {
 		}
 
 #define STREAM(name, index)                                                                                  \
-	const std::optional<dk::Bytes> name = Stream(context, Arg(argc, argv, index));                           \
+	const std::optional<core::math::Bytes> name = Stream(context, Arg(argc, argv, index));                   \
 	if (!name) return JS_EXCEPTION
 #define COUNT(name, index)                                                                                   \
 	uint32_t name = 0;                                                                                       \

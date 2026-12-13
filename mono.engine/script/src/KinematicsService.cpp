@@ -11,7 +11,7 @@
 //
 // options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
 
-#include <engine/script/Kinematics.hpp>
+#include <engine/core/math/Kinematics.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
@@ -24,7 +24,7 @@
 namespace engine::script {
 
 	namespace {
-		namespace kin = kinematics;
+		namespace kin = core::math::kinematics;
 		using core::CFrame;
 		using core::Vector3;
 

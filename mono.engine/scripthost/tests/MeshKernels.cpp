@@ -1,6 +1,6 @@
 // `MeshKernels` from both languages.
 //
-// The arithmetic is asserted in `engine.script.meshkernels`; this suite asks
+// The arithmetic is asserted in `engine.core.math.meshbuffers`; this suite asks
 // whether the two bindings hand it the same bytes and answer the same way: a
 // Luau `buffer` and a JavaScript `Float32Array` over one kernel, a refusal that
 // leaves `out` alone, and a wrong argument type that raises in both.
@@ -20,7 +20,7 @@
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.meshkernels")
-TEST_DEPENDS("engine.script.meshkernels")
+TEST_DEPENDS("engine.core.math.meshbuffers")
 
 using engine::ecs::Store;
 using engine::script::Language;

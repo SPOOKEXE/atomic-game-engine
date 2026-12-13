@@ -2,7 +2,8 @@
 // compute shader twin in `resources/shaders/deform-*.comp`; a change to one is
 // a change to both.
 
-#include <engine/core/Geometry.hpp>
+#include <engine/core/math/TriangleTree.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/scene/deform/MeshDeformKernels.hpp>
 
 #include <glm/geometric.hpp>
@@ -620,7 +621,7 @@ namespace engine::scene::meshdeform {
 		std::vector<std::byte> triangleBytes(solid.size() * sizeof(uint32_t));
 		std::memcpy(triangleBytes.data(), solid.data(), triangleBytes.size());
 		const auto tree =
-			core::geometry::BuildTree(positionBytes, triangleBytes, static_cast<uint32_t>(solidCount));
+			core::math::tree::Build(positionBytes, triangleBytes, static_cast<uint32_t>(solidCount));
 		if (!tree) return {};
 
 		const size_t cells = size_t(n) * n * n;
@@ -636,7 +637,7 @@ namespace engine::scene::meshdeform {
 				for (int x = 0; x < n; ++x) {
 					const glm::vec3 p = brick.Minimum + glm::vec3(x, y, z) * brick.Cell;
 					const auto hit =
-						core::geometry::NearestInTree(*tree, core::Vector3(p.x, p.y, p.z), brick.Band);
+						core::math::tree::Closest(*tree, core::Vector3(p.x, p.y, p.z), brick.Band);
 					if (!hit) continue;
 					const uint32_t *c = &solid[size_t(hit->Triangle) * 3];
 					const float w[3]{hit->Weights.A, hit->Weights.B, hit->Weights.C};
@@ -837,12 +838,13 @@ namespace engine::scene::meshdeform {
 				if (regions && inputs.Region[c[0]] == inputs.Region[vertex]) continue;
 				const glm::vec3 p0 = inputs.Positions[c[0]], p1 = inputs.Positions[c[1]],
 								p2 = inputs.Positions[c[2]];
-				const auto weights = core::geometry::ClosestBarycentric(
-					core::Vector3(x.x, x.y, x.z),
-					core::Vector3(p0.x, p0.y, p0.z),
-					core::Vector3(p1.x, p1.y, p1.z),
-					core::Vector3(p2.x, p2.y, p2.z)
-				);
+				const auto weights = core::math::triangles::Closest(
+										 core::Vector3(x.x, x.y, x.z),
+										 {core::Vector3(p0.x, p0.y, p0.z),
+										  core::Vector3(p1.x, p1.y, p1.z),
+										  core::Vector3(p2.x, p2.y, p2.z)}
+				)
+										 .Weights;
 				const glm::vec3 point = p0 * weights.A + p1 * weights.B + p2 * weights.C;
 				const float distance = Length(point - x);
 				if (distance >= best) continue;

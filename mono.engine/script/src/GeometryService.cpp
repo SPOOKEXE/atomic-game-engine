@@ -11,7 +11,8 @@
 //
 // A mesh whose indices name no vertex raises.
 
-#include <engine/core/MeshOps.hpp>
+#include <engine/core/math/Mesh.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -25,7 +26,7 @@
 namespace engine::script {
 
 	namespace {
-		namespace ops = core::mesh_ops;
+		namespace ops = core::math::mesh;
 		using core::Vector3;
 
 		constexpr size_t MAXIMUM_VERTICES = 1u << 20;
@@ -72,7 +73,8 @@ namespace engine::script {
 					mesh.Indices.push_back(uint32_t(item.Number));
 				}
 			}
-			if (!ops::Valid(mesh)) call.Raise("Indices must be whole triangles naming vertices that exist");
+			if (core::math::Validate(mesh.View()) != core::math::MeshFault::None)
+				call.Raise("Indices must be whole triangles naming vertices that exist");
 			return mesh;
 		}
 
@@ -159,10 +161,10 @@ namespace engine::script {
 			const uint32_t seed = call.IsNil(2) ? 0u : uint32_t(call.AsNumber(2));
 			ScriptValue out(ValueTag::Array);
 			for (const ops::SurfacePoint &p : ops::Scatter(mesh, uint32_t(count), seed)) {
-				const Vector3 position = core::geometry::Evaluate(
-					mesh.Positions[mesh.Indices[p.Triangle * 3]],
-					mesh.Positions[mesh.Indices[p.Triangle * 3 + 1]],
-					mesh.Positions[mesh.Indices[p.Triangle * 3 + 2]],
+				const Vector3 position = core::math::triangles::Evaluate(
+					{mesh.Positions[mesh.Indices[p.Triangle * 3]],
+					 mesh.Positions[mesh.Indices[p.Triangle * 3 + 1]],
+					 mesh.Positions[mesh.Indices[p.Triangle * 3 + 2]]},
 					p.Weights
 				);
 				ScriptValue row(ValueTag::Map), at(ValueTag::Vector3);

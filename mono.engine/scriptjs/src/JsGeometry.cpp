@@ -9,7 +9,9 @@
 
 #include "JsBindings.hpp"
 
-#include <engine/script/Geometry.hpp>
+#include <engine/core/math/Raycast.hpp>
+#include <engine/core/math/TriangleTree.hpp>
+#include <engine/core/math/Triangles.hpp>
 
 #include <cmath>
 #include <iterator>
@@ -18,7 +20,7 @@
 namespace engine::script {
 
 	namespace {
-		namespace geo = geometry;
+		namespace geo = core::math::tree;
 		using core::Vector3;
 
 		JSValueConst Arg(int argc, JSValueConst *argv, int index) {
@@ -26,12 +28,12 @@ namespace engine::script {
 		}
 
 		// The bytes `value` covers, or `nullopt` with an exception pending.
-		std::optional<geo::ConstBytes> Stream(JSContext *context, JSValueConst value) {
+		std::optional<core::math::ConstBytes> Stream(JSContext *context, JSValueConst value) {
 			size_t length = 0;
 			if (JS_IsArrayBuffer(value)) {
 				uint8_t *data = JS_GetArrayBuffer(context, &length, value);
 				if (data == nullptr && length != 0) return std::nullopt;
-				return geo::ConstBytes(reinterpret_cast<const std::byte *>(data), length);
+				return core::math::ConstBytes(reinterpret_cast<const std::byte *>(data), length);
 			}
 			size_t offset = 0, element = 0;
 			JSValue backing = JS_GetTypedArrayBuffer(context, value, &offset, &length, &element);
@@ -47,10 +49,10 @@ namespace engine::script {
 				JS_ThrowTypeError(context, "expected an ArrayBuffer or a typed array");
 				return std::nullopt;
 			}
-			return geo::ConstBytes(reinterpret_cast<const std::byte *>(base + offset), length);
+			return core::math::ConstBytes(reinterpret_cast<const std::byte *>(base + offset), length);
 		}
 
-		std::optional<geo::ConstBytes> Tree(JSContext *context, JSValueConst value) {
+		std::optional<core::math::ConstBytes> Tree(JSContext *context, JSValueConst value) {
 			const auto tree = Stream(context, value);
 			if (tree && !geo::IsTree(*tree)) {
 				JS_ThrowTypeError(context, "expected a tree from Triangle.BuildTree");
@@ -78,7 +80,7 @@ namespace engine::script {
 			return JS_IsBool(value) ? JS_VALUE_GET_BOOL(value) : fallback;
 		}
 
-		JSValue Hit(JSContext *context, const geo::TreeHit &hit) {
+		JSValue Hit(JSContext *context, const geo::Hit &hit) {
 			JSValue out = JS_NewObject(context);
 			JS_SetPropertyStr(context, out, "Triangle", JS_NewUint32(context, hit.Triangle));
 			JS_SetPropertyStr(context, out, "Distance", JS_NewFloat64(context, hit.Distance));
@@ -97,7 +99,7 @@ namespace engine::script {
 	float name = 0;                                                                                          \
 	if (!Number(context, Arg(argc, argv, index), fallback, name)) return JS_EXCEPTION
 #define TREE(name, index)                                                                                    \
-	const std::optional<geo::ConstBytes> name = Tree(context, Arg(argc, argv, index));                       \
+	const std::optional<core::math::ConstBytes> name = Tree(context, Arg(argc, argv, index));                \
 	if (!name) return JS_EXCEPTION
 
 		constexpr float HUGE_LIMIT = INFINITY;
@@ -107,7 +109,7 @@ namespace engine::script {
 			VEC(a, 1);
 			VEC(b, 2);
 			VEC(c, 3);
-			const geo::Barycentric w = geo::ClosestBarycentric(p, a, b, c);
+			const core::math::Barycentric w = core::math::triangles::Closest(p, {a, b, c}).Weights;
 			JSValue out = JS_NewArray(context);
 			JS_SetPropertyUint32(context, out, 0, JS_NewFloat64(context, w.A));
 			JS_SetPropertyUint32(context, out, 1, JS_NewFloat64(context, w.B));
@@ -120,8 +122,8 @@ namespace engine::script {
 			VEC(a, 1);
 			VEC(b, 2);
 			VEC(c, 3);
-			const geo::Barycentric w = geo::ClosestBarycentric(p, a, b, c);
-			const Vector3 q = geo::Evaluate(a, b, c, w);
+			const core::math::Barycentric w = core::math::triangles::Closest(p, {a, b, c}).Weights;
+			const Vector3 q = core::math::triangles::Evaluate({a, b, c}, w);
 			JSValue out = JS_NewObject(context);
 			JS_SetPropertyStr(context, out, "Position", MakeVector3(context, q));
 			JS_SetPropertyStr(context, out, "A", JS_NewFloat64(context, w.A));
@@ -140,21 +142,21 @@ namespace engine::script {
 			NUMBER(wa, 3, 0);
 			NUMBER(wb, 4, 0);
 			NUMBER(wc, 5, 0);
-			return MakeVector3(context, geo::Evaluate(a, b, c, {wa, wb, wc}));
+			return MakeVector3(context, core::math::triangles::Evaluate({a, b, c}, {wa, wb, wc}));
 		}
 
 		JSValue Normal(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			VEC(a, 0);
 			VEC(b, 1);
 			VEC(c, 2);
-			return MakeVector3(context, geo::Normal(a, b, c));
+			return MakeVector3(context, core::math::triangles::Normal({a, b, c}));
 		}
 
 		JSValue Area(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			VEC(a, 0);
 			VEC(b, 1);
 			VEC(c, 2);
-			return JS_NewFloat64(context, geo::Area(a, b, c));
+			return JS_NewFloat64(context, core::math::triangles::Area({a, b, c}));
 		}
 
 		JSValue Raycast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -164,7 +166,9 @@ namespace engine::script {
 			VEC(b, 3);
 			VEC(c, 4);
 			NUMBER(limit, 5, HUGE_LIMIT);
-			const auto hit = geo::Raycast(origin, direction, a, b, c, limit, Flag(Arg(argc, argv, 6), true));
+			const auto hit = core::math::raycast::Triangle(
+				{origin, direction}, {a, b, c}, limit, Flag(Arg(argc, argv, 6), true)
+			);
 			if (!hit) return JS_NULL;
 			JSValue out = JS_NewObject(context);
 			JS_SetPropertyStr(context, out, "Distance", JS_NewFloat64(context, hit->Distance));
@@ -185,7 +189,7 @@ namespace engine::script {
 				!(count >= 0.0) || count > 4294967295.0 || std::floor(count) != count) {
 				return JS_ThrowTypeError(context, "expected a whole number from 0 to 2^32 - 1");
 			}
-			const auto tree = geo::BuildTree(*positions, *triangles, uint32_t(count));
+			const auto tree = geo::Build(*positions, *triangles, uint32_t(count));
 			if (!tree) return JS_NULL;
 			return JS_NewArrayBufferCopy(
 				context, reinterpret_cast<const uint8_t *>(tree->data()), tree->size()
@@ -194,7 +198,7 @@ namespace engine::script {
 
 		JSValue TreeTriangleCount(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			TREE(tree, 0);
-			return JS_NewUint32(context, geo::TreeTriangleCount(*tree));
+			return JS_NewUint32(context, geo::TriangleCount(*tree));
 		}
 
 		JSValue CastTree(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -202,7 +206,7 @@ namespace engine::script {
 			VEC(origin, 1);
 			VEC(direction, 2);
 			NUMBER(limit, 3, HUGE_LIMIT);
-			const auto hit = geo::CastTree(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
+			const auto hit = geo::Cast(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
 			return hit ? Hit(context, *hit) : JS_NULL;
 		}
 
@@ -211,8 +215,7 @@ namespace engine::script {
 			VEC(origin, 1);
 			VEC(direction, 2);
 			NUMBER(limit, 3, HUGE_LIMIT);
-			const auto hits =
-				geo::CastTreeAll(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
+			const auto hits = geo::CastAll(*tree, origin, direction, limit, Flag(Arg(argc, argv, 4), true));
 			JSValue out = JS_NewArray(context);
 			for (size_t i = 0; i < hits.size(); ++i)
 				JS_SetPropertyUint32(context, out, uint32_t(i), Hit(context, hits[i]));
@@ -223,7 +226,7 @@ namespace engine::script {
 			TREE(tree, 0);
 			VEC(point, 1);
 			NUMBER(limit, 2, HUGE_LIMIT);
-			const auto hit = geo::NearestInTree(*tree, point, limit);
+			const auto hit = geo::Closest(*tree, point, limit);
 			return hit ? Hit(context, *hit) : JS_NULL;
 		}
 

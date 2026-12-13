@@ -23,7 +23,7 @@
 //
 // @tier L7 · shared
 
-#include <engine/core/Geometry.hpp>
+#include <engine/core/math/Shapes.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector2.hpp>
@@ -79,7 +79,7 @@ namespace engine::scene {
 	// Where a RaycastMesh or nearest-point query met the mesh, and the point there.
 	struct MeshHit {
 		uint32_t Triangle = 0;
-		core::geometry::Barycentric Weights;
+		core::math::Barycentric Weights;
 		float Distance = 0.0f;
 		MeshPoint Point;
 	};

@@ -9,7 +9,9 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/script/Geometry.hpp>
+#include <engine/core/math/Raycast.hpp>
+#include <engine/core/math/TriangleTree.hpp>
+#include <engine/core/math/Triangles.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -20,17 +22,17 @@
 namespace engine::script {
 
 	namespace {
-		namespace geo = geometry;
+		namespace geo = core::math::tree;
 		using core::Vector3;
 
-		geo::ConstBytes Stream(lua_State *state, int index) {
+		core::math::ConstBytes Stream(lua_State *state, int index) {
 			size_t length = 0;
 			const void *data = luaL_checkbuffer(state, index, &length);
 			return {static_cast<const std::byte *>(data), length};
 		}
 
-		geo::ConstBytes Tree(lua_State *state, int index) {
-			const geo::ConstBytes tree = Stream(state, index);
+		core::math::ConstBytes Tree(lua_State *state, int index) {
+			const core::math::ConstBytes tree = Stream(state, index);
 			if (!geo::IsTree(tree)) luaL_argerrorL(state, index, "expected a tree from Triangle.BuildTree");
 			return tree;
 		}
@@ -49,7 +51,7 @@ namespace engine::script {
 
 		// { Triangle, Distance, Position, A, B, C }; Triangle counts from 0,
 		// like the index stream.
-		void PushHit(lua_State *state, const geo::TreeHit &hit) {
+		void PushHit(lua_State *state, const geo::Hit &hit) {
 			lua_createtable(state, 0, 6);
 			lua_pushnumber(state, hit.Triangle);
 			lua_setfield(state, -2, "Triangle");
@@ -66,8 +68,9 @@ namespace engine::script {
 		}
 
 		int ClosestBarycentric(lua_State *state) {
-			const geo::Barycentric w =
-				geo::ClosestBarycentric(Vec(state, 1), Vec(state, 2), Vec(state, 3), Vec(state, 4));
+			const core::math::Barycentric w =
+				core::math::triangles::Closest(Vec(state, 1), {Vec(state, 2), Vec(state, 3), Vec(state, 4)})
+					.Weights;
 			lua_pushnumber(state, w.A);
 			lua_pushnumber(state, w.B);
 			lua_pushnumber(state, w.C);
@@ -76,8 +79,8 @@ namespace engine::script {
 
 		int Closest(lua_State *state) {
 			const Vector3 p = Vec(state, 1), a = Vec(state, 2), b = Vec(state, 3), c = Vec(state, 4);
-			const geo::Barycentric w = geo::ClosestBarycentric(p, a, b, c);
-			const Vector3 q = geo::Evaluate(a, b, c, w);
+			const core::math::Barycentric w = core::math::triangles::Closest(p, {a, b, c}).Weights;
+			const Vector3 q = core::math::triangles::Evaluate({a, b, c}, w);
 			PushVector(state, q);
 			lua_pushnumber(state, w.A);
 			lua_pushnumber(state, w.B);
@@ -87,32 +90,31 @@ namespace engine::script {
 		}
 
 		int Evaluate(lua_State *state) {
-			const geo::Barycentric w{
+			const core::math::Barycentric w{
 				float(luaL_checknumber(state, 4)),
 				float(luaL_checknumber(state, 5)),
 				float(luaL_checknumber(state, 6))
 			};
-			PushVector(state, geo::Evaluate(Vec(state, 1), Vec(state, 2), Vec(state, 3), w));
+			PushVector(
+				state, core::math::triangles::Evaluate({Vec(state, 1), Vec(state, 2), Vec(state, 3)}, w)
+			);
 			return 1;
 		}
 
 		int Normal(lua_State *state) {
-			PushVector(state, geo::Normal(Vec(state, 1), Vec(state, 2), Vec(state, 3)));
+			PushVector(state, core::math::triangles::Normal({Vec(state, 1), Vec(state, 2), Vec(state, 3)}));
 			return 1;
 		}
 
 		int Area(lua_State *state) {
-			lua_pushnumber(state, geo::Area(Vec(state, 1), Vec(state, 2), Vec(state, 3)));
+			lua_pushnumber(state, core::math::triangles::Area({Vec(state, 1), Vec(state, 2), Vec(state, 3)}));
 			return 1;
 		}
 
 		int Raycast(lua_State *state) {
-			const auto hit = geo::Raycast(
-				Vec(state, 1),
-				Vec(state, 2),
-				Vec(state, 3),
-				Vec(state, 4),
-				Vec(state, 5),
+			const auto hit = core::math::raycast::Triangle(
+				{Vec(state, 1), Vec(state, 2)},
+				{Vec(state, 3), Vec(state, 4), Vec(state, 5)},
 				Limit(state, 6),
 				luaL_optboolean(state, 7, true)
 			);
@@ -128,7 +130,7 @@ namespace engine::script {
 			const double count = luaL_checknumber(state, 3);
 			if (!(count >= 0.0) || count > 4294967295.0 || std::floor(count) != count)
 				luaL_argerrorL(state, 3, "expected a whole number from 0 to 2^32 - 1");
-			const auto tree = geo::BuildTree(Stream(state, 1), Stream(state, 2), uint32_t(count));
+			const auto tree = geo::Build(Stream(state, 1), Stream(state, 2), uint32_t(count));
 			if (!tree) return 0;
 			void *out = lua_newbuffer(state, tree->size());
 			std::memcpy(out, tree->data(), tree->size());
@@ -136,12 +138,12 @@ namespace engine::script {
 		}
 
 		int TreeTriangleCount(lua_State *state) {
-			lua_pushnumber(state, geo::TreeTriangleCount(Tree(state, 1)));
+			lua_pushnumber(state, geo::TriangleCount(Tree(state, 1)));
 			return 1;
 		}
 
 		int CastTree(lua_State *state) {
-			const auto hit = geo::CastTree(
+			const auto hit = geo::Cast(
 				Tree(state, 1), Vec(state, 2), Vec(state, 3), Limit(state, 4), luaL_optboolean(state, 5, true)
 			);
 			if (!hit) return 0;
@@ -150,7 +152,7 @@ namespace engine::script {
 		}
 
 		int CastTreeAll(lua_State *state) {
-			const auto hits = geo::CastTreeAll(
+			const auto hits = geo::CastAll(
 				Tree(state, 1), Vec(state, 2), Vec(state, 3), Limit(state, 4), luaL_optboolean(state, 5, true)
 			);
 			lua_createtable(state, int(hits.size()), 0);
@@ -162,7 +164,7 @@ namespace engine::script {
 		}
 
 		int NearestInTree(lua_State *state) {
-			const auto hit = geo::NearestInTree(Tree(state, 1), Vec(state, 2), Limit(state, 3));
+			const auto hit = geo::Closest(Tree(state, 1), Vec(state, 2), Limit(state, 3));
 			if (!hit) return 0;
 			PushHit(state, *hit);
 			return 1;

@@ -64,9 +64,16 @@ mono_add_library(core
 		GLM_FORCE_DEPTH_ZERO_TO_ONE   # Vulkan clip space, not OpenGL's -1..1
 		GLM_ENABLE_EXPERIMENTAL       # gtx/quaternion: quatLookAt, toMat4, slerp
 
-	# Its own translation unit so the contraction flag below reaches only it.
+	# Their own translation units so the contraction flag below reaches only them.
 	NO_UNITY
-		src/Raster.cpp
+		src/math/Deform.cpp
+		src/math/Kinematics.cpp
+		src/math/Mesh.cpp
+		src/math/MeshBuffers.cpp
+		src/math/MeshView.cpp
+		src/math/Raster.cpp
+		src/math/Streams.cpp
+		src/math/TriangleTree.cpp
 )
 
 if(UNIX AND NOT APPLE)
@@ -83,11 +90,13 @@ endif()
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.cpp"
 	PROPERTIES COMPILE_DEFINITIONS "MONO_VERSION=\"${PROJECT_VERSION}\"")
 
-# `Raster.cpp` promises the same bytes as the Luau loops its callers stand in
-# for, and GCC fuses `a * x + y` into an FMA by default on targets that have
-# one, so contraction is off for it.
+# `math/` promises the same bytes on every platform, and where a script keeps a
+# Luau fallback the same bytes as its loops. GCC fuses `a * x + y` into an FMA by
+# default on targets that have one, so contraction is off for the whole folder.
+set(math_sources Deform Kinematics Mesh MeshBuffers MeshView Raster Streams TriangleTree)
+list(TRANSFORM math_sources REPLACE "(.+)" "${CMAKE_CURRENT_SOURCE_DIR}/src/math/\\1.cpp")
 if(MSVC)
-	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Raster.cpp" PROPERTIES COMPILE_OPTIONS "/fp:precise")
+	set_source_files_properties(${math_sources} PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()
-	set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Raster.cpp" PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+	set_source_files_properties(${math_sources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
