@@ -8,8 +8,9 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 0, binding = 0, std430) readonly buffer Sums { vec4 Data[]; } sums;
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D radiance;
-// The pixels' errors in 64ths, summed, and how many pixels there are.
-layout(set = 1, binding = 1, std430) buffer Noise { uint Error; uint Pixels; } noise;
+// The pixels' errors in 64ths, summed, and how many pixels there are. Metal has a
+// function named `noise`, so the block cannot be called that.
+layout(set = 1, binding = 1, std430) buffer Noise { uint Error; uint Pixels; } tally;
 layout(set = 2, binding = 0) uniform ResolveValues {
 	uvec4 Size;	  // width, height, samples, 1 to measure
 	vec4 Values;  // brightness under which a pixel counts as this bright
@@ -41,6 +42,6 @@ void main() {
 	for (uint index = 0u; index < 64u; ++index)
 		total += errors[index];
 	uvec2 covered = min(resolve.Size.xy - gl_WorkGroupID.xy * 8u, uvec2(8u));
-	atomicAdd(noise.Error, uint(total * 64.0 + 0.5));
-	atomicAdd(noise.Pixels, covered.x * covered.y);
+	atomicAdd(tally.Error, uint(total * 64.0 + 0.5));
+	atomicAdd(tally.Pixels, covered.x * covered.y);
 }

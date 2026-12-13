@@ -1,9 +1,9 @@
+#include <engine/core/Chars.hpp>
 #include <engine/core/Locale.hpp>
 #include <engine/gui/Localization.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -153,7 +153,7 @@ namespace engine::gui {
 			static bool MatchesExactly(std::string_view key, double value) {
 				if (!key.starts_with('=')) return false;
 				double wanted = 0.0;
-				const auto read = std::from_chars(key.data() + 1, key.data() + key.size(), wanted);
+				const auto read = core::FromChars(key.data() + 1, key.data() + key.size(), wanted);
 				return read.ec == std::errc{} && read.ptr == key.data() + key.size() && wanted == value;
 			}
 

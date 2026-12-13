@@ -85,7 +85,9 @@ namespace engine::physics {
 	);
 	// The units `ChargePhysicsPairWork` would charge, saturating, without touching a
 	// store. Worker threads total this and the owner charges the sum.
-	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second);
+	//
+	// @param reach How far the two may move towards each other, in metres.
+	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach = 0.0f);
 	// Keep unlimited direct calls on their original overload. Scheduled builds
 	// charge the actual spatial traversal and admit generated entries in spatial.
 	template <class... Arguments>

@@ -693,7 +693,9 @@ namespace engine::physics {
 		}
 	}
 
-	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second) {
+	uint64_t PhysicsPairWork(
+		const ShapeInstance &first, const ShapeInstance &second, [[maybe_unused]] float reach
+	) {
 		constexpr uint64_t MAXIMUM = std::numeric_limits<uint64_t>::max();
 		const auto add = [](uint64_t total, uint64_t units) {
 			return units > MAXIMUM - total ? MAXIMUM : total + units;
