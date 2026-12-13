@@ -241,6 +241,17 @@ TEST_CASE(
 		CHECK(NodeCatalogue::Find(Name(name))->Needs.StorageTextures);
 	}
 
+	// The reference tracer needs no shader of the author's and may look at any sky.
+	const NodeKindSpec *reference = NodeCatalogue::Find(Name("reference-trace"));
+	REQUIRE(reference != nullptr);
+	CHECK(reference->Queue == engine::graph::ExecutionQueue::Compute);
+	CHECK(reference->BuiltInBackend);
+	CHECK(reference->Repeatable);
+	CHECK(reference->Needs.StorageTextures);
+	CHECK(reference->DefaultShader.empty());
+	REQUIRE(reference->Inputs.size() == 2);
+	CHECK_FALSE(reference->Inputs.back().Required);
+
 	const NodeKindSpec *raytrace = NodeCatalogue::Find(Name("raytrace"));
 	REQUIRE(raytrace != nullptr);
 	const auto input = [raytrace](std::string_view name) -> const PortSpec * {

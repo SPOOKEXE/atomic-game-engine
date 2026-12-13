@@ -53,7 +53,8 @@ namespace {
 	using Pipeline = std::unique_ptr<SDL_GPUGraphicsPipeline, std::function<void(SDL_GPUGraphicsPipeline *)>>;
 
 	struct SDLFixture {
-		// Off by default; see vulkan-defrag-off.patch.
+		// Off by default, and off again for the suites that follow in this process; see
+		// vulkan-defrag-off.patch.
 		bool Defragments = SDL_SetHint("SDL_GPU_VULKAN_DEFRAGMENT", "1");
 		bool VideoReady = SDL_Init(SDL_INIT_VIDEO);
 		SDL_GPUDevice *Device = nullptr;
@@ -64,6 +65,7 @@ namespace {
 				SDL_DestroyGPUDevice(Device);
 			}
 			if (VideoReady) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+			SDL_ResetHint("SDL_GPU_VULKAN_DEFRAGMENT");
 		}
 
 		void Initialise() {

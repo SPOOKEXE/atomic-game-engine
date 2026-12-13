@@ -2739,6 +2739,7 @@ namespace engine::render {
 				if (!submitted) world.PrecipitationSignature = 0;
 				world.SubmissionPending = false;
 			}
+			if (!submitted) LoseRays();
 		}
 
 		// Frees what the previous frame retired. Called once at the top of a
@@ -3408,6 +3409,8 @@ namespace engine::render {
 		// What geometry rays trace against and the pictures traced with them, made on
 		// first use; see raytrace/RayScene.hpp.
 		std::shared_ptr<RayTraceState> Rays;
+		// Starts them again after a command buffer they recorded into was dropped.
+		void LoseRays();
 
 		// Asks the texture table for the detail `view`'s drawn textures need.
 		void RequestTextureDetail(const View &view);

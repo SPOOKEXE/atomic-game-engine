@@ -29,7 +29,7 @@ namespace engine::render {
 	// The capability list is deliberately independent from NodeCatalogue. A
 	// catalogue entry remains authorable until this list gains its executor.
 	inline const auto &BuiltInBackendKinds() {
-		static constexpr std::array<std::string_view, 77> kinds{
+		static constexpr std::array<std::string_view, 78> kinds{
 			"world",
 			"shadow",
 			"rain-exposure",
@@ -107,6 +107,7 @@ namespace engine::render {
 			"global-illumination",
 			"raytrace",
 			"pathtrace",
+			"reference-trace",
 		};
 		return kinds;
 	}

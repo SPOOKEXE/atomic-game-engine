@@ -500,6 +500,7 @@ namespace engine::render {
 		bool RunNode(const graph::RunContext &context);
 		bool RecordAuthoredRaster(const graph::RunContext &context);
 		bool RecordAuthoredDispatch(const graph::RunContext &context);
+		bool RecordReferenceTrace(const graph::RunContext &context);
 		bool RecordNodeTessellate(const graph::RunContext &context);
 		bool RecordNodeTessellatedDraw(const graph::RunContext &context);
 		bool RecordNodeForward(const graph::RunContext &context);

@@ -45,8 +45,9 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *Command = nullptr;
 		// The sky or cloud image, or null for the world's even ambient light.
 		SDL_GPUTexture *Environment = nullptr;
-		// Takes the picture so far, `rgba16f` and the size of the view's target.
+		// Takes the picture so far, as `rgba16f` of this size.
 		SDL_GPUTexture *Output = nullptr;
+		uint32_t Width = 0, Height = 0;
 		core::Name Node;
 	};
 

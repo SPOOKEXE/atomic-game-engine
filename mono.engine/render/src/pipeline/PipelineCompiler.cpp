@@ -530,7 +530,8 @@ namespace engine::render {
 				std::string_view("tessellate"),
 				std::string_view("global-illumination"),
 				std::string_view("raytrace"),
-				std::string_view("pathtrace")
+				std::string_view("pathtrace"),
+				std::string_view("reference-trace")
 			};
 			static constexpr std::array shadingKinds{
 				std::string_view("ambient-response"),
@@ -607,7 +608,8 @@ namespace engine::render {
 						std::find(customKinds.begin(), customKinds.end(), node->Kind) != customKinds.end();
 					// Path tracing advances its accumulation even when the scene is unchanged.
 					// Other history resources are caches and do not make their writers temporal.
-					const bool temporal = node->Kind == core::Name("pathtrace");
+					const bool temporal = node->Kind == core::Name("pathtrace") ||
+										  node->Kind == core::Name("reference-trace");
 					const bool consumesLive =
 						std::any_of(node->Reads.begin(), node->Reads.end(), [&](graph::ResourceId resource) {
 							return resource.Value < liveResources.size() &&

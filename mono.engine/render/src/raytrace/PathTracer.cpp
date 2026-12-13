@@ -73,12 +73,11 @@ namespace engine::render {
 
 		// The camera rays and the light every surface gets. False for a camera
 		// that is not a perspective one, or a picture past any sensible size.
-		bool Describe(const View &view, TraceUniforms &out) {
-			if (uint64_t(view.Target->Width) * view.Target->Height > MOST_PIXELS) return false;
+		bool Describe(const View &view, uint32_t width, uint32_t height, TraceUniforms &out) {
+			if (width == 0 || height == 0 || uint64_t(width) * height > MOST_PIXELS) return false;
 			const glm::vec3 right = Vector(view.CameraFrame.RightVector());
 			const glm::vec3 up = Vector(view.CameraFrame.UpVector());
 			const glm::vec3 look = Vector(view.CameraFrame.LookVector());
-			const uint32_t width = view.Target->Width, height = view.Target->Height;
 			const float tall = std::tan(view.Camera.FieldOfViewRadians * 0.5f);
 			glm::vec2 half(tall * float(width) / float(height), tall), middle(0.0f);
 			if (view.Projection) {
@@ -213,7 +212,7 @@ namespace engine::render {
 			signature = Mix(Mix(signature, scene.Serial), scene.Revision());
 			signature = Mix(Mix(signature, settings.Bounces), settings.Seed) | 1;
 			if (signature == picture.Signature) return;
-			if (picture.Signature != 0) ++picture.Progress.Restarts;
+			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;
 			picture.Signature = signature;
 			picture.Progress.Samples = picture.Progress.NoiseSamples = 0;
 			picture.Progress.Noise = 1.0f;
@@ -338,7 +337,8 @@ namespace engine::render {
 		ReferencePicture &picture = PictureFor(state, view.Slot, frame.Node);
 		picture.Progress.Phase = ReferencePhase::Unavailable;
 		TraceUniforms uniforms;
-		if (frame.Output == nullptr || !Describe(view, uniforms) || !LoadPipelines(state, rays) ||
+		if (frame.Output == nullptr || !Describe(view, frame.Width, frame.Height, uniforms) ||
+			!LoadPipelines(state, rays) ||
 			!SizePicture(state.Device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
 		RayScene &scene = RaySceneFor(state, view);
@@ -421,9 +421,7 @@ namespace engine::render {
 	) {
 		RendererAccess::RequireOwningThread(renderer, "TraceReference");
 		auto &State = RendererAccess::State(renderer);
-		if (State == nullptr || State->Device == nullptr || view.Target == nullptr ||
-			view.Target->Width == 0 || view.Target->Height == 0)
-			return false;
+		if (State == nullptr || State->Device == nullptr || view.Target == nullptr) return false;
 		ENGINE_PROFILE_CAT("reference path trace", core::ProfileCategory::Render);
 		const ReferenceSettings settings = Bounded(asked);
 		SDL_GPUDevice *const device = State->Device;
@@ -433,8 +431,8 @@ namespace engine::render {
 		ReferenceState &progress = picture.Progress;
 		progress.Phase = ReferencePhase::Unavailable;
 		TraceUniforms uniforms;
-		if (!Describe(view, uniforms) || !LoadPipelines(*State, rays) ||
-			!SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
+		if (!Describe(view, view.Target->Width, view.Target->Height, uniforms) ||
+			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
 		RayScene &scene = RaySceneFor(*State, view);
 		scene.Settle(*State, view);

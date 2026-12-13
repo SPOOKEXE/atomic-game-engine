@@ -965,6 +965,14 @@ namespace engine::render {
 		});
 	}
 
+	void RendererAccess::Impl::LoseRays() {
+		if (Rays == nullptr) return;
+		for (RayTraceState::World &world : Rays->Worlds)
+			world.Scene->Lost = true;
+		for (auto &[key, picture] : Rays->Pictures)
+			picture->Signature = 0;
+	}
+
 	void ReleaseRays(RendererAccess::Impl &state) {
 		if (state.Rays == nullptr) return;
 		RayTraceState &rays = *state.Rays;

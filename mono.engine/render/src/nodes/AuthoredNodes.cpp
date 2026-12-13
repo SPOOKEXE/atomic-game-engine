@@ -128,6 +128,7 @@ namespace engine::render {
 		for (const char *kind : {"tessellate", "global-illumination", "raytrace", "pathtrace"}) {
 			frameNodes.Set(core::Name(kind), dispatchHandler);
 		}
+		frameNodes.Set(core::Name("reference-trace"), &ViewRecording::RecordReferenceTrace);
 	}
 
 	bool ViewRecording::RecordAuthoredRaster(const graph::RunContext &context) {

@@ -322,6 +322,7 @@ namespace engine::graph {
 					 "global-illumination",
 					 "raytrace",
 					 "pathtrace",
+					 "reference-trace",
 					 "dispatch"}
 				)) {
 				return ExecutionQueue::Compute;
@@ -359,6 +360,16 @@ namespace engine::graph {
 					NumberParam("samples-per-frame", "Samples per frame", "1", 1.0, 4096.0)
 				);
 				spec.Params.push_back(NumberParam("max-bounces", "Max bounces", "3", 1.0, 64.0));
+			}
+			if (spec.Kind == core::Name("reference-trace")) {
+				// The ranges and defaults of `render::ReferenceSettings`.
+				spec.Params.push_back(NumberParam("samples-per-frame", "Samples per frame", "1", 1.0, 64.0));
+				spec.Params.push_back(NumberParam("max-bounces", "Max bounces", "8", 0.0, 32.0));
+				spec.Params.push_back(NumberParam("seed", "Seed", "0", 0.0, 4'294'967'295.0));
+				spec.Params.push_back(NumberParam("noise-target", "Noise target", "0.02", 0.0, 1.0));
+				spec.Params.push_back(
+					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
+				);
 			}
 			if (spec.Kind == core::Name("exposure-grade")) {
 				spec.Params.push_back(NumberParam("exposure", "Exposure stops", "0", -16.0, 16.0));
@@ -691,7 +702,8 @@ namespace engine::graph {
 				 "tessellated-draw",
 				 "global-illumination",
 				 "raytrace",
-				 "pathtrace"}
+				 "pathtrace",
+				 "reference-trace"}
 			);
 			spec.Repeatable = Named(
 				spec.Kind,
@@ -722,7 +734,8 @@ namespace engine::graph {
 				 "raster",
 				 "dispatch",
 				 "viewer",
-				 "capture"}
+				 "capture",
+				 "reference-trace"}
 			);
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
@@ -1388,6 +1401,22 @@ namespace engine::graph {
 			 "It has no acceleration structure or off-screen hits.",
 			 false,
 			 "pathtrace.comp"},
+
+			{"reference-trace",
+			 "Reference path trace",
+			 C::Composite,
+			 S::View,
+			 {{"camera", K::Camera, F::R8, true, "The camera the picture is seen from."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."}},
+			 {{"radiance", K::Storage, RGBA16, true, "The picture so far, in the scene's own units."}},
+			 "Follows light through the world's real geometry, on screen or not, and adds samples until "
+			 "its noise or sample target is met. It starts again when anything changes. For checking "
+			 "the other passes against, as a frame of it is far from finished.",
+			 false},
 
 			{"fog",
 			 "Volumetric fog",
