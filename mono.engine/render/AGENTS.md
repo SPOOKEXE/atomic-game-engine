@@ -267,6 +267,19 @@ precise breakdown, a frame writes one `gpu frame` range instead. The renderer
 writes no timestamps below `ProfilingTier::Full`, and Studio and the client set
 that tier only while something reads device time.
 
+## A frame reports through the `render` hooks, and a test reads them there
+
+Pass code counts its work with `Count(RenderCounter::X, amount)`
+(`pipeline/RenderCounters.hpp`), never `core::Metrics::Count` with a new name.
+The counter reaches `Metrics` under its listed name and, while somebody reads the
+`render` family, the record of the stage that did the work. A worker thread has no
+open frame, so it returns its count and the owner thread reports it.
+
+A test or benchmark reads pipeline state with `RenderCounterReader`,
+`RenderPassTimes` or the records themselves, and prints the hook names it read. A
+fault or an output override is an `ENGINE_TEST_HOOK` in `RendererTestHooks.hpp`,
+listed in `docs/hooks.toml`. There is no setter or public member for tests.
+
 ## The pass list is gone. A pipeline is a graph, and this module runs its nodes
 
 **Until v0.15 `Renderer::Render` submitted six passes by name** - shadow,

@@ -1114,24 +1114,22 @@ TEST_CASE(
 	for (size_t frame = 0; frame < 8; frame++)
 		REQUIRE(render().Submitted);
 
-#if ENGINE_ASSERTS_ENABLED
 	struct ResetFailure {
 		~ResetFailure() {
-			render::test_support::SetFrameBatchSubmissionFailureForTests(false);
+			render::test_support::FrameBatchSubmitFailure.Disarm();
 		}
 	} reset;
 	move();
-	render::test_support::SetFrameBatchSubmissionFailureForTests(true);
+	render::test_support::FrameBatchSubmitFailure.Arm();
 	const auto cancelled = render();
 	CHECK_FALSE(cancelled.Submitted);
 	CHECK(cancelled.ComputeDispatches == 1);
-	render::test_support::SetFrameBatchSubmissionFailureForTests(false);
+	render::test_support::FrameBatchSubmitFailure.Disarm();
 	const auto recovered = render();
 	REQUIRE(recovered.Submitted);
 	CHECK(recovered.ComputeDispatches == 0);
 	CHECK(recovered.UploadedBytes >= 512 * 80 * 2);
 	samePixels();
-#endif
 	move();
 	const auto resumed = render();
 	REQUIRE(resumed.Submitted);

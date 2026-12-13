@@ -4,11 +4,11 @@
 #include "DisplayColour.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
@@ -457,12 +457,14 @@ namespace engine::render {
 				}
 			}
 		);
-		graph::NodeRunner &runner = (State->StageProbe.Enabled(State->FrameCounter, Input.TargetSlot) ||
-									 Input.Source->SpatialSnapshotSequence != 0)
-										? static_cast<graph::NodeRunner &>(probed)
-										: retained;
+		graph::NodeRunner &unrecorded = (State->StageProbe.Enabled(State->FrameCounter, Input.TargetSlot) ||
+										 Input.Source->SpatialSnapshotSequence != 0)
+											? static_cast<graph::NodeRunner &>(probed)
+											: retained;
+		RecordingNodeRunner recorded(unrecorded, State->Recorder);
+		graph::NodeRunner &runner =
+			State->Recorder.Recording() ? static_cast<graph::NodeRunner &>(recorded) : unrecorded;
 		bool dispatched = false;
-		graph::EngineObserver *const observer = State->ObserverFor(Prepared.Pipeline->Name);
 		if (State->BatchActive) {
 			const bool frameSetup =
 				Prepared.Damage.Scene && State->PreparedScopes.NeedsFrame(Prepared.Pipeline);
@@ -476,8 +478,7 @@ namespace engine::render {
 				State->BatchViewIndex,
 				State->BatchWorldIndex,
 				worldSetup,
-				frameSetup,
-				observer
+				frameSetup
 			);
 			State->PreparedScopes.Complete(
 				Prepared.Pipeline, Input.World, dispatched && Prepared.Damage.Scene
@@ -490,13 +491,13 @@ namespace engine::render {
 				}
 				if (dispatched)
 					dispatched = graph::ExecuteRenderFinal(
-						Prepared.Pipeline->Graph, Prepared.Pipeline->Projection, runner, observer
+						Prepared.Pipeline->Graph, Prepared.Pipeline->Projection, runner
 					);
 			}
 		} else {
 			const uint64_t worlds[] = {Input.World};
 			dispatched = graph::ExecuteRenderStage(
-				Prepared.Pipeline->Graph, Prepared.Pipeline->Projection, runner, worlds, observer
+				Prepared.Pipeline->Graph, Prepared.Pipeline->Projection, runner, worlds
 			);
 		}
 		State->DroppedProfileMarks += frameRunner.DroppedProfileMarks();
@@ -644,8 +645,8 @@ namespace engine::render {
 			destination.rows_per_layer = Prepared.SceneHeight;
 			gpu::DownloadTexture(copy, &source, &destination, bytes, "scene capture readback");
 			SDL_EndGPUCopyPass(copy);
-			core::Metrics::Count("render.scene_capture.download_bytes", bytes);
-			core::Metrics::Count("render.scene_capture.downloads", 1);
+			Count(RenderCounter::SceneCaptureDownloadBytes, bytes);
+			Count(RenderCounter::SceneCaptureDownloads, 1);
 			owned.Complete = false;
 			if (fileCapture == nullptr) fileCapture = &owned;
 		}
@@ -726,8 +727,8 @@ namespace engine::render {
 					"screenshot readback"
 				);
 				SDL_EndGPUCopyPass(copy);
-				core::Metrics::Count("render.scene_capture.download_bytes", captureBytes);
-				core::Metrics::Count("render.scene_capture.downloads", 1);
+				Count(RenderCounter::SceneCaptureDownloadBytes, captureBytes);
+				Count(RenderCounter::SceneCaptureDownloads, 1);
 			}
 		}
 
@@ -822,7 +823,7 @@ namespace engine::render {
 			const uint32_t closed = State->Timestamps.Mark(Live.Command);
 			if (closed < VulkanTimestamps::MARKS) {
 				State->PendingMarks[Live.TimingSlot].push_back(
-					{core::Name("frame"), State->FrameOpenedMark, closed}
+					{core::Name("frame"), State->FrameOpenedMark, closed, State->Recorder.Source()}
 				);
 			}
 			State->FrameOpenedMark = VulkanTimestamps::MARKS;
@@ -972,11 +973,6 @@ namespace engine::render {
 		}
 		if (Live.TimingSlot < VulkanTimestamps::SLOTS) {
 			State->Timestamps.Submitted(Live.TimingSlot);
-			if (!State->PendingMarks[Live.TimingSlot].empty()) {
-				State->TimingSequence[Live.TimingSlot] = State->NextTimingSequence++;
-			} else {
-				State->TimingSequence[Live.TimingSlot] = 0;
-			}
 		}
 
 		// **Not presented, because there is nowhere to present to.** A caller

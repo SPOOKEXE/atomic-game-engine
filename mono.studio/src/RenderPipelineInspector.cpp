@@ -1,6 +1,6 @@
+#include "EditorState.hpp"
 #include "GraphParams.hpp"
 
-#include <engine/core/FrameGraph.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -15,25 +15,6 @@
 namespace studio {
 
 	namespace {
-		template <typename Timings>
-		double PassTiming(const Timings &timings, const engine::graph::ProfilePass &pass) {
-			if (const auto named = timings.find(pass.Name.Id()); named != timings.end()) {
-				return named->second;
-			}
-			if (const auto kind = timings.find(pass.Kind.Id()); kind != timings.end()) {
-				return kind->second;
-			}
-			return 0.0;
-		}
-
-		inline double FrameGraphWallTime(const engine::graph::ProfilePass &pass) {
-			double microseconds = 0.0;
-			for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans())
-				if (span.Name == pass.Name.Text() || span.Name == pass.Kind.Text())
-					microseconds += static_cast<double>(span.Milliseconds) * 1000.0;
-			return microseconds;
-		}
-
 		// Text input over a fixed buffer; true when the text changed this frame.
 		bool EditText(const char *label, std::string &text, bool multiline) {
 			std::array<char, 8192> buffer{};
@@ -158,18 +139,16 @@ namespace studio {
 			const engine::graph::Node *renderNode = graph.Find(engine::graph::NodeId{offset + 1});
 			if (renderNode != nullptr) {
 				ImGui::SeparatorText("Profile");
-				const engine::graph::ProfilePass pass{
+				engine::graph::ProfilePass pass{
 					engine::graph::NodeId{offset + 1}, renderNode->Name, renderNode->Kind
 				};
-				const double gpu = PassTiming(Renderer.PassTimings(), pass);
-				double wall = PassTiming(Renderer.PassWallTimes(), pass);
-				if (wall <= 0.0) wall = FrameGraphWallTime(pass);
-				if (gpu > 0.0)
-					ImGui::Text("GPU %.3f ms, wall %.3f ms", gpu / 1000.0, wall / 1000.0);
+				State->RenderPipelineFrames.Time(pass);
+				if (pass.Elapsed > 0.0)
+					ImGui::Text("GPU %.3f ms, wall %.3f ms", pass.Elapsed / 1000.0, pass.Wall / 1000.0);
 				else
 					ImGui::TextDisabled(
 						Renderer.Timed() ? "GPU pending, wall %.3f ms" : "GPU unavailable, wall %.3f ms",
-						wall / 1000.0
+						pass.Wall / 1000.0
 					);
 				const uint32_t width = WorldTarget.IsValid() ? WorldTarget.Width : 1920;
 				const uint32_t height = WorldTarget.IsValid() ? WorldTarget.Height : 1080;

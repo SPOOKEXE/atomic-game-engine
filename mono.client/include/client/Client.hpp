@@ -40,6 +40,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/interface/SpatialInputQueue.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -903,7 +904,8 @@ namespace client {
 		// Settings.FrameTimings output and the state its rows are measured from.
 		std::ofstream FrameTimingFile;
 		std::optional<engine::render::PresentationSchedule::TimePoint> LastTimedFrame;
-		uint64_t LastGpuTimingSequence = 0;
+		// Holds the device time of each pass while Settings.FrameTimings is set.
+		std::optional<engine::render::RenderPassTimes> FramePassTimes;
 		void RecordFrameTiming(engine::render::PresentationSchedule::TimePoint stepStarted);
 
 		// The socket and the connection to a server. Both null unless

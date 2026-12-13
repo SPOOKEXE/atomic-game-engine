@@ -90,11 +90,11 @@ namespace engine::render {
 		core::Name TimedName;
 		uint32_t OpenedMark = 0;
 		SDL_GPUCommandBuffer *TimedCommand = nullptr;
-		std::chrono::steady_clock::time_point OpenedWall;
 		bool MainGpuWorkRecorded = false;
 		bool DedicatedComputeSubmitted = false;
 		bool NodeProfileActive = false;
 		size_t DroppedNodeMarks = 0;
+		// Microseconds each CPU node took before the graph ran, while recording.
 		std::unordered_map<uint32_t, double> CpuNodeWall;
 
 		// Whether the frame's uploads and the local shadow atlas, which each run

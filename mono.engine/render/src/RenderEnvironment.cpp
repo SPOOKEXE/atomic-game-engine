@@ -1,5 +1,6 @@
 #include "EnvironmentModes.hpp"
 #include "RendererState.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherLook.hpp"
@@ -159,10 +160,10 @@ namespace engine::render {
 			if (pass == nullptr) return false;
 			SDL_EndGPURenderPass(pass);
 			cache->Sky.Stage(signature, command);
-			core::Metrics::Count("render.empty_environment.clears", 1);
-			core::Metrics::Count("render.colour_clear.commands", 1);
-			core::Metrics::Count(
-				"render.colour_clear.bytes",
+			Count(RenderCounter::EmptyEnvironmentClears, 1);
+			Count(RenderCounter::ColourClearCommands, 1);
+			Count(
+				RenderCounter::ColourClearBytes,
 				SDL_CalculateGPUTextureFormatSize(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, width, height, 1)
 			);
 			return true;
@@ -359,9 +360,9 @@ namespace engine::render {
 			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, true);
 			SDL_EndGPUCopyPass(copy);
 			cache->Cloud.Stage(signature, command);
-			core::Metrics::Count("render.identity_environment_copy.commands", 1);
-			core::Metrics::Count(
-				"render.identity_environment_copy.bytes",
+			Count(RenderCounter::IdentityEnvironmentCopyCommands, 1);
+			Count(
+				RenderCounter::IdentityEnvironmentCopyBytes,
 				SDL_CalculateGPUTextureFormatSize(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, width, height, 1)
 			);
 			return true;

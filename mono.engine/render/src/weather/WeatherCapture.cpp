@@ -1,10 +1,10 @@
 #include "weather/WeatherCapture.hpp"
 
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherFallback.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <algorithm>
@@ -46,7 +46,7 @@ namespace engine::render {
 			image.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			const auto makeImage = [&] {
 				auto *texture = gpu::CreateTexture(device, &image);
-				if (texture) core::Metrics::Count("render.weather.capture_scratch_image_creations", 1);
+				if (texture) Count(RenderCounter::WeatherCaptureScratchImageCreations, 1);
 				return texture;
 			};
 			if (compute) {
@@ -151,7 +151,7 @@ namespace engine::render {
 				// placeholder anyway so speculative device reads never see unwritten bytes.
 				const std::array<glm::ivec4, 2> empty{};
 				if (!RecordWeatherPages(State->Device, Live.Command, scratch.Bindings, empty)) return false;
-				core::Metrics::Count("render.weather.capture_canonical_fallbacks", 1);
+				Count(RenderCounter::WeatherCaptureCanonicalFallbacks, 1);
 			}
 			const auto &controls = environment.Weather;
 			const auto &appearance = environment.CloudLayer;
@@ -296,7 +296,7 @@ namespace engine::render {
 		const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
 		SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
 		SDL_EndGPUCopyPass(copy);
-		core::Metrics::Count("render.weather.capture_views", 1);
+		Count(RenderCounter::WeatherCaptureViews, 1);
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

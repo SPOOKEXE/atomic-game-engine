@@ -7,7 +7,6 @@
 #include "RendererState.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"

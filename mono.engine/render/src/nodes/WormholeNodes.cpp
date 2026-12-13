@@ -59,6 +59,7 @@
 #include "../RendererTestHooks.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -66,7 +67,6 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -74,7 +74,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cstring>
 #include <optional>
@@ -102,32 +101,12 @@ namespace engine::render {
 		// Cube near plane, in studs. Nothing is drawn inside the mouth itself.
 		constexpr float CUBE_NEAR = 0.05f;
 
-		std::atomic_bool WormholeExitOutputForTests = false;
-		std::atomic_bool WormholeSynchronousBakeForTests = false;
-		std::atomic_bool WormholeParallaxDisabledForTests = false;
-		std::atomic_bool WormholeStepOutputForTests = false;
 		// Cube captures are timed apart from the lens pass, under this name.
 		const core::Name CUBE_PASS("wormholes.cubes");
 
 		WormholeLensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
 			return {shape.Size.X, shape.Depth, shape.Squash, shape.Softness, lens};
 		}
-	}
-
-	void test_support::SetWormholeExitOutputForTests(bool enabled) {
-		WormholeExitOutputForTests.store(enabled, std::memory_order_relaxed);
-	}
-
-	void test_support::SetWormholeStepOutputForTests(bool enabled) {
-		WormholeStepOutputForTests.store(enabled, std::memory_order_relaxed);
-	}
-
-	void test_support::SetWormholeParallaxDisabledForTests(bool disabled) {
-		WormholeParallaxDisabledForTests.store(disabled, std::memory_order_relaxed);
-	}
-
-	void test_support::SetWormholeSynchronousBakeForTests(bool enabled) {
-		WormholeSynchronousBakeForTests.store(enabled, std::memory_order_relaxed);
 	}
 
 	// One mouth's cube strip for one viewport.
@@ -369,7 +348,7 @@ namespace engine::render {
 						shape, lens, WORMHOLE_LENS_SAMPLES, WORMHOLE_LENS_SAMPLES, cancel
 					);
 				};
-				if (WormholeSynchronousBakeForTests.load(std::memory_order_relaxed)) {
+				if (test_support::WormholeSynchronousBake.Armed()) {
 					table.Table = bake();
 					table.Failed = !table.Table;
 				} else {
@@ -442,7 +421,7 @@ namespace engine::render {
 			SDL_EndGPUCopyPass(copy);
 			// Released after the submission that reads it, which SDL defers.
 			gpu::ReleaseTransferBuffer(resources.Device, transfer);
-			core::Metrics::Count("render.wormhole.table_upload_bytes", bytes);
+			Count(RenderCounter::WormholeTableUploadBytes, bytes);
 			return true;
 		}
 
@@ -844,7 +823,7 @@ namespace engine::render {
 						capturedFaces[capturedCount] = distances;
 						captured[capturedCount++] = cube;
 					}
-					core::Metrics::Count("render.wormhole.far_faces", landed);
+					Count(RenderCounter::WormholeFarFaces, landed);
 					continue;
 				}
 				const bool moved = std::memcmp(&cube->Frame, &mouthFrame, sizeof(core::CFrame)) != 0;
@@ -958,7 +937,7 @@ namespace engine::render {
 				resources.Find(Input.TargetSlot, pair.EntityA), resources.Find(Input.TargetSlot, pair.EntityB)
 			};
 		}
-		core::Metrics::Count("render.wormhole.cube_texels", capturedTexels);
+		Count(RenderCounter::WormholeCubeTexels, capturedTexels);
 
 		// Mouth light on the cubes captured this frame, once every cube is in.
 		if (capturedCount != 0 && State->WormholeAmbientPipeline) {
@@ -1114,12 +1093,12 @@ namespace engine::render {
 			bodyLayers[index] = layer.Colour;
 		}
 
-		const bool exitOutput = WormholeExitOutputForTests.load(std::memory_order_relaxed);
+		const bool exitOutput = test_support::WormholeExitOutput.Armed();
 		WormholeUniforms uniforms;
 		uniforms.InverseViewProjection = Prepared.LensPassData.InverseViewProjection;
 		uniforms.Eye = Prepared.LensPassData.Eye;
 		uniforms.CameraDepth = Prepared.LensPassData.CameraDepth;
-		const bool stepOutput = WormholeStepOutputForTests.load(std::memory_order_relaxed);
+		const bool stepOutput = test_support::WormholeStepOutput.Armed();
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
 		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);
@@ -1161,7 +1140,7 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
 		};
 		uniforms.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
-		const bool parallax = !WormholeParallaxDisabledForTests.load(std::memory_order_relaxed);
+		const bool parallax = !test_support::WormholeParallaxOff.Armed();
 		uniforms.Ambient = glm::vec4(
 			WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f
 		);
@@ -1384,8 +1363,8 @@ namespace engine::render {
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls += 1 + drawCount;
 
-		core::Metrics::Count("render.wormhole.mouths", drawCount);
-		core::Metrics::Count("render.wormhole.lens_pixels", lensPixels);
+		Count(RenderCounter::WormholeMouths, drawCount);
+		Count(RenderCounter::WormholeLensPixels, lensPixels);
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

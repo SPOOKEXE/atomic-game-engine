@@ -103,7 +103,7 @@ TEST_CASE(
 	bool failed = false;
 	const json physicsHooks = Call(surface, "physics_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
-	CHECK(physicsHooks.at("hooks").at(0) == "physics.post-integration");
+	CHECK(physicsHooks.at("hooks").at(0) == "physics.assemblies");
 	CHECK(physicsHooks.at("fields").at("physics.broad-phase").at(0) == "pairs");
 	const json replicationHooks = Call(surface, "replication_observation_hooks", json::object(), failed);
 	REQUIRE_FALSE(failed);
@@ -187,8 +187,9 @@ TEST_CASE(
 	CHECK(failed);
 
 	engine::control::HookClient client;
-	client.Follow(true, universe);
+	CHECK_FALSE(client.Follow(true, universe));
 	CHECK(enabled(engine::core::HookFamily::Replication));
-	client.Follow(false, universe);
+	CHECK(client.Follow(false, universe));
+	CHECK_FALSE(client.Follow(false, universe));
 	CHECK_FALSE(enabled(engine::core::HookFamily::Replication));
 }

@@ -1,9 +1,9 @@
 #include "weather/WeatherGpu.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -380,8 +380,8 @@ namespace engine::render {
 		gpu::UploadBuffer(pass, &source, &destination, true, "weather pages");
 		SDL_EndGPUCopyPass(pass);
 		gpu::ReleaseTransferBuffer(device, transfer);
-		core::Metrics::Count("render.weather.page_upload_bytes", info.size);
-		core::Metrics::Count("render.weather.page_uploads", 1);
+		Count(RenderCounter::WeatherPageUploadBytes, info.size);
+		Count(RenderCounter::WeatherPageUploads, 1);
 		return true;
 	}
 
@@ -411,7 +411,7 @@ namespace engine::render {
 		gpu::UploadBuffer(copy, &source, &destination, true, "weather cells");
 		SDL_EndGPUCopyPass(copy);
 		gpu::ReleaseTransferBuffer(device, transfer);
-		core::Metrics::Count("render.weather.empty_binding_initialized_bytes", 8);
+		Count(RenderCounter::WeatherEmptyBindingInitializedBytes, 8);
 		return true;
 	}
 
@@ -442,12 +442,12 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &resolved, sizeof(resolved));
 		SDL_DispatchGPUCompute(pass, (uniforms.Grid.w + 63) / 64, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.generated_cells", uniforms.Grid.w);
-		core::Metrics::Count(
-			"render.weather.generated_bytes",
+		Count(RenderCounter::WeatherGeneratedCells, uniforms.Grid.w);
+		Count(
+			RenderCounter::WeatherGeneratedBytes,
 			physicalBytes ? physicalBytes : uint64_t(uniforms.Grid.w) * weather::ENCODED_CELL_BYTES
 		);
-		core::Metrics::Count("render.weather.field_dispatches", 1);
+		Count(RenderCounter::WeatherFieldDispatches, 1);
 		return true;
 	}
 
@@ -479,8 +479,8 @@ namespace engine::render {
 		// One 64-lane workgroup reduces each complete or partial page in weather-summary.comp.
 		SDL_DispatchGPUCompute(pass, uniforms.Bricks.w, 1, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.summary_dispatches", 1);
-		core::Metrics::Count("render.weather.resident_bricks", uniforms.Bricks.w);
+		Count(RenderCounter::WeatherSummaryDispatches, 1);
+		Count(RenderCounter::WeatherResidentBricks, uniforms.Bricks.w);
 		return true;
 	}
 
@@ -541,8 +541,8 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &resolved, sizeof(resolved));
 		SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.ray_dispatches", 1);
-		core::Metrics::Count("render.weather.ray_pixels", uint64_t(width) * height);
+		Count(RenderCounter::WeatherRayDispatches, 1);
+		Count(RenderCounter::WeatherRayPixels, uint64_t(width) * height);
 		return true;
 	}
 
@@ -681,7 +681,7 @@ namespace engine::render {
 		const auto voxels = glm::uvec3(uniforms.DetailVoxels[level]);
 		SDL_DispatchGPUCompute(pass, (voxels.x + 7) / 8, (voxels.z + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.detail_dispatches", 1);
+		Count(RenderCounter::WeatherDetailDispatches, 1);
 		return true;
 	}
 
@@ -736,7 +736,7 @@ namespace engine::render {
 		const auto voxels = glm::uvec3(uniforms.BakeVoxels);
 		SDL_DispatchGPUCompute(pass, (voxels.x + 7) / 8, (voxels.z + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.bake_dispatches", 1);
+		Count(RenderCounter::WeatherBakeDispatches, 1);
 		return true;
 	}
 }

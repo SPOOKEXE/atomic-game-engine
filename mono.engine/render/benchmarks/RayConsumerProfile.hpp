@@ -1,13 +1,13 @@
 #pragma once
 
 #include "BenchGpuPacing.hpp"
+#include "RenderHookNames.hpp"
 
 // Benchmark-only recording, completed device timing and pixel readback. Device
 // waits and readbacks never enter the CPU recording interval.
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/HeapProfile.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/render/Renderer.hpp>
 
 #include <SDL3/SDL.h>
@@ -112,16 +112,15 @@ namespace ray_consumer_bench {
 			<< "_ns_p95=" << Percentile(samples, 95) << ' ' << name << "_ns_p99=" << Percentile(samples, 99)
 			<< ' ' << name << "_ns_max=" << *std::max_element(samples.begin(), samples.end());
 	}
-	inline double Counter(std::string_view name) {
-		const auto metric = core::Metrics::Get(std::string(name));
-		return metric ? metric->Value : 0;
-	}
 	struct Device {
 		testing::BenchGpuPacing Budget;
 		bool SetupPending = true;
 		bool Video = false;
 		render::Renderer Renderer;
 		SDL_GPUDevice *Handle = nullptr;
+		// Stage work of every submission on this device, and the newest pass times.
+		std::optional<render::RenderCounterReader> Work;
+		std::optional<render::RenderPassTimes> Times;
 		Device() {
 			Budget.Begin();
 			Video = SDL_Init(SDL_INIT_VIDEO);
@@ -131,6 +130,8 @@ namespace ray_consumer_bench {
 			Require(Handle != nullptr, "renderer has no GPU device");
 			Renderer.SetProfiling(render::ProfilingTier::Full);
 			Renderer.SetAnimationTime(0);
+			Work.emplace(Renderer);
+			Times.emplace(Renderer);
 		}
 		~Device() {
 			Renderer.Shutdown();
@@ -145,6 +146,7 @@ namespace ray_consumer_bench {
 			Budget.Begin();
 		}
 		void FinishWork() {
+			Work->Update();
 			Budget.Complete();
 			Budget.Wait();
 		}
@@ -315,7 +317,6 @@ namespace ray_consumer_bench {
 			device.Wait();
 			device.FinishWork();
 		}
-		uint64_t sequence = device.Renderer.PassTimingSequence();
 		report.Before = device.Renderer.MemoryStatistics();
 		report.HeapBefore = core::HeapProfile::Totals();
 		if (report.MemoryStages) (*report.MemoryStages)[2] = {report.HeapBefore, report.Before};
@@ -331,21 +332,15 @@ namespace ray_consumer_bench {
 			const auto result = device.Renderer.Render(views, overlay, nullptr, false);
 			const uint64_t recording = Elapsed(started);
 			Require(result.Submitted, "ray profile did not submit");
-			if (frame == 0) sequence = device.Renderer.PassTimingSequence();
-			if (frame > 0) {
-				const uint64_t completed = device.Renderer.PassTimingSequence();
-				if (completed == sequence)
-					++report.MissingQueries;
-				else {
-					sequence = completed;
-					for (size_t index = 0; index < report.Passes.size(); ++index) {
-						const auto found =
-							device.Renderer.PassTimings().find(core::Name(report.Passes[index]).Id());
-						if (found != device.Renderer.PassTimings().end())
-							report.Gpu[index].push_back(uint64_t(found->second * 1000));
-					}
+			const bool timed = device.Times->Update();
+			if (frame > 0 && !timed) ++report.MissingQueries;
+			if (frame > 0 && timed)
+				for (size_t index = 0; index < report.Passes.size(); ++index) {
+					const auto &completed = device.Times->Gpu();
+					const auto found = completed.find(core::Name(report.Passes[index]).Id());
+					if (found != completed.end())
+						report.Gpu[index].push_back(uint64_t(found->second * 1.0e6));
 				}
-			}
 			device.Wait();
 			if (frame == frames) {
 				if (report.MemoryStages) (*report.MemoryStages)[4] = MemoryAt(device);
@@ -459,7 +454,8 @@ namespace ray_consumer_bench {
 		out << " gpu_timing=" << (complete ? "completed_sampled_sequences" : "unavailable_or_incomplete")
 			<< " dropped_marks=" << report.DroppedMarks
 			<< " frames_without_new_query=" << report.MissingQueries
-			<< " gpu_sampling=renderer_schedule_actual_counts";
+			<< " gpu_sampling=renderer_schedule_actual_counts"
+			<< render::bench::HookNames({render::RenderBoundary::PassGpu});
 		for (size_t index = 0; index < report.Passes.size(); ++index)
 			PrintTails(report.Passes[index], complete ? report.Gpu[index] : std::vector<uint64_t>{}, out);
 		out << " live_bytes=" << report.After.LiveBytes << " peak_bytes=" << report.After.PeakBytes

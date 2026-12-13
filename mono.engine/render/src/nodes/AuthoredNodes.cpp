@@ -368,7 +368,6 @@ namespace engine::render {
 			if (laterReset < VulkanTimestamps::SLOTS) {
 				State->PendingMarks[laterReset].clear();
 				State->AbandonCaptureTimings(laterReset);
-				State->TimingSequence[laterReset] = 0;
 			}
 			Live.TimingSlot = State->Timestamps.Begin(dispatchCommand, laterReset);
 			if (State->BatchActive) {

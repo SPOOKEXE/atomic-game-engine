@@ -3,8 +3,8 @@
 #include "../RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
@@ -250,7 +250,7 @@ TEST_CASE(
 		// The allocation path must retain the working 262k field when the largest
 		// optional preset cannot be admitted. This is the safe P50M fallback rather
 		// than a partial replacement of the active field.
-		render::test_support::SetForceGpuParticleFieldAllocationFailure(true);
+		render::test_support::ParticleFieldAllocationFailure.Arm();
 		auto refused = FieldView(target, 50'000'000, 19);
 		const render::FrameResult refusedFrame =
 			fixture.Render.Render(std::span(&refused, 1), overlay, nullptr, false);
@@ -433,12 +433,9 @@ TEST_CASE(
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 		const auto expected = capture();
 		view.ParticleDelta = 0;
-		const auto counter = [](std::string_view name) {
-			const auto value = core::Metrics::Get(name);
-			return value ? static_cast<uint64_t>(value->Value) : 0;
-		};
-		const auto prepared = counter("render.gpu_particle_field.sample_prepare_bytes");
-		const auto uploaded = counter("render.gpu_particle_field.sample_upload_bytes");
+		render::RenderCounterReader work(fixture.Render);
+		const auto prepared = work[render::RenderCounter::GpuParticleFieldSamplePrepareBytes];
+		const auto uploaded = work[render::RenderCounter::GpuParticleFieldSampleUploadBytes];
 		for (uint32_t frame = 0; frame < 3; ++frame) {
 			const auto paused = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 			REQUIRE(paused.Submitted);
@@ -446,8 +443,8 @@ TEST_CASE(
 			CHECK(paused.ParticlesDrawn > 0);
 			CHECK(ChangedBytes(expected, capture()) == 0);
 		}
-		CHECK(counter("render.gpu_particle_field.sample_prepare_bytes") == prepared);
-		CHECK(counter("render.gpu_particle_field.sample_upload_bytes") == uploaded);
+		CHECK(work[render::RenderCounter::GpuParticleFieldSamplePrepareBytes] == prepared);
+		CHECK(work[render::RenderCounter::GpuParticleFieldSampleUploadBytes] == uploaded);
 		// Authored updates remain live at zero delta; only the unchanged case skips.
 		view.GpuParticles->Field.Styles[0].Colour = {1, 0, 0};
 		const auto changed = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);

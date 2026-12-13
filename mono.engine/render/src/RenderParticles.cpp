@@ -11,6 +11,7 @@
 #include "RendererTestHooks.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/PrecipitationGpu.hpp"
@@ -19,7 +20,6 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/graph/Frustum.hpp>
@@ -30,7 +30,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -40,8 +39,6 @@
 
 namespace engine::render {
 	namespace {
-		std::atomic_bool ForceGpuParticleFieldAllocationFailureForTests = false;
-
 		uint32_t GpuParticleFieldDrawBudget(uint32_t activeCount) {
 			if (activeCount <= 1'000'000) return 18'000;
 			if (activeCount <= 2'000'000) return 36'000;
@@ -904,15 +901,15 @@ namespace engine::render {
 								  uint32_t offset,
 								  uint32_t bytes,
 								  bool cycle,
-								  std::string_view metric
+								  RenderCounter counter
 							  ) {
 				if (bytes == 0) {
 					return;
 				}
 				const SDL_GPUTransferBufferLocation source{from, offset};
 				const SDL_GPUBufferRegion destination{to, offset, bytes};
-				gpu::UploadBuffer(copy, &source, &destination, cycle, metric);
-				core::Metrics::Count(metric, bytes);
+				gpu::UploadBuffer(copy, &source, &destination, cycle, Describe(counter));
+				Count(counter, bytes);
 			};
 
 			send(
@@ -921,7 +918,7 @@ namespace engine::render {
 				0,
 				Particles.WorkUpdates * PARTICLE_WORK_WORDS * word,
 				true,
-				"render.particles.work_upload_bytes"
+				RenderCounter::ParticlesWorkUploadBytes
 			);
 			send(
 				Particles.EmitWorkStaging,
@@ -929,7 +926,7 @@ namespace engine::render {
 				0,
 				Particles.EmitWorkUpdates * PARTICLE_WORK_WORDS * word,
 				true,
-				"render.particles.emit_work_upload_bytes"
+				RenderCounter::ParticlesEmitWorkUploadBytes
 			);
 
 			// Each destination is touched once before its scatter pass, so cycling
@@ -940,7 +937,7 @@ namespace engine::render {
 				0,
 				Particles.ParamUpdates * (PARTICLE_PARAM_WORDS + 1) * word,
 				true,
-				"render.particles.parameter_upload_bytes"
+				RenderCounter::ParticlesParameterUploadBytes
 			);
 			send(
 				Particles.CurveStaging,
@@ -948,7 +945,7 @@ namespace engine::render {
 				0,
 				Particles.CurveUpdates * (PARTICLE_CURVE_WORDS + 1) * word,
 				true,
-				"render.particles.curve_upload_bytes"
+				RenderCounter::ParticlesCurveUploadBytes
 			);
 			SDL_EndGPUCopyPass(copy);
 		}
@@ -1035,7 +1032,7 @@ namespace engine::render {
 			SDL_PushGPUComputeUniformData(command, 0, emission, sizeof(emission));
 			const uint32_t groups = ParticleWorkgroups(Particles.EmitWorkItems);
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
-			core::Metrics::Count("render.particles.emission_dispatch_lanes", groups * 64);
+			Count(RenderCounter::ParticlesEmissionDispatchLanes, groups * 64);
 			SDL_EndGPUComputePass(pass);
 			dispatches++;
 		}
@@ -1068,8 +1065,8 @@ namespace engine::render {
 			// The resident work list lets lanes continue into the next emitter
 			// instead of wasting most of a 64-wide group on small blocks.
 			SDL_DispatchGPUCompute(pass, ParticleWorkgroups(Particles.WorkItems), 1, 1);
-			core::Metrics::Count(
-				"render.particles.integration_dispatch_lanes", ParticleWorkgroups(Particles.WorkItems) * 64
+			Count(
+				RenderCounter::ParticlesIntegrationDispatchLanes, ParticleWorkgroups(Particles.WorkItems) * 64
 			);
 			SDL_EndGPUComputePass(pass);
 			dispatches++;
@@ -1078,7 +1075,9 @@ namespace engine::render {
 		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closedMark = Timestamps.Mark(command);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
-				PendingMarks[timingSlot].push_back({PARTICLE_STEP_NAME, openedMark, closedMark});
+				PendingMarks[timingSlot].push_back(
+					{PARTICLE_STEP_NAME, openedMark, closedMark, Recorder.Source()}
+				);
 			}
 		}
 		ActiveParticleWorld->PendingDelta = Particles.Delta;
@@ -1911,7 +1910,7 @@ namespace engine::render {
 	bool Renderer::Impl::ReserveGpuParticleField(uint32_t count) {
 		GpuParticleFieldWorld &field = *ActiveGpuParticleFieldWorld;
 		if (count == field.Capacity && field.States != nullptr) return true;
-		if (ForceGpuParticleFieldAllocationFailureForTests.exchange(false, std::memory_order_relaxed)) {
+		if (test_support::ParticleFieldAllocationFailure.Consume()) {
 			ENGINE_WARN("GPU particle field test fault rejected {} rows", count);
 			return false;
 		}
@@ -2141,7 +2140,7 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation input{staging, 0};
 			const SDL_GPUBufferRegion output{replacement, 0, bytes};
 			gpu::UploadBuffer(copy, &input, &output, false, "particle spawn samples");
-			core::Metrics::Count("render.gpu_particle_field.sample_upload_bytes", bytes);
+			Count(RenderCounter::GpuParticleFieldSampleUploadBytes, bytes);
 			SDL_EndGPUCopyPass(copy);
 			if (state.Samples) gpu::ReleaseBuffer(Device, state.Samples);
 			if (state.SampleTransfer) gpu::ReleaseTransferBuffer(Device, state.SampleTransfer);
@@ -2158,8 +2157,8 @@ namespace engine::render {
 		state.Layers = source.Field.Layers;
 		if (definitionChanged) {
 			state.Field = source.Field;
-			core::Metrics::Count(
-				"render.gpu_particle_field.sample_prepare_bytes",
+			Count(
+				RenderCounter::GpuParticleFieldSamplePrepareBytes,
 				source.Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		}
@@ -2282,7 +2281,7 @@ namespace engine::render {
 		if (timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()) {
 			const uint32_t closed = Timestamps.Mark(command);
 			if (opened < VulkanTimestamps::MARKS && closed < VulkanTimestamps::MARKS)
-				PendingMarks[timingSlot].push_back({name, opened, closed});
+				PendingMarks[timingSlot].push_back({name, opened, closed, Recorder.Source()});
 		}
 		state.ResetPending = false;
 		state.SubmissionPending = true;
@@ -2428,10 +2427,6 @@ namespace engine::render {
 		GpuParticleFieldStep = nullptr;
 		GpuParticleFieldPipeline = nullptr;
 		HdrGpuParticleFieldPipeline = nullptr;
-	}
-
-	void test_support::SetForceGpuParticleFieldAllocationFailure(bool enabled) {
-		ForceGpuParticleFieldAllocationFailureForTests.store(enabled, std::memory_order_relaxed);
 	}
 
 	bool Renderer::Impl::ReserveRibbons(uint32_t count) {

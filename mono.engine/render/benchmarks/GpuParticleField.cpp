@@ -1,7 +1,8 @@
 // Device residency and real world-to-camera staging for generic GPU fields.
 
+#include "RenderHookNames.hpp"
+
 #include <engine/core/HeapProfile.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
@@ -74,16 +75,6 @@ namespace {
 			std::chrono::duration_cast<std::chrono::nanoseconds>(FieldClock::now() - started).count()
 		);
 	}
-	uint64_t Counter(std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	}
-	struct SampleTraffic {
-		uint64_t Collect = Counter("render.gpu_particle_field.sample_collect_bytes");
-		uint64_t Bind = Counter("render.gpu_particle_field.sample_bind_bytes");
-		uint64_t Prepare = Counter("render.gpu_particle_field.sample_prepare_bytes");
-		uint64_t Upload = Counter("render.gpu_particle_field.sample_upload_bytes");
-	};
 
 	void PrintReports() {
 		for (const auto &stored : StagingReports) {
@@ -132,7 +123,11 @@ namespace {
 					  << " transfer_live_bytes="
 					  << Delta(report.Resident.TransferBufferBytes, report.Before.TransferBufferBytes)
 					  << " buffer_allocations="
-					  << Delta(report.Resident.BufferAllocations, report.Before.BufferAllocations) << '\n';
+					  << Delta(report.Resident.BufferAllocations, report.Before.BufferAllocations)
+					  << render::bench::HookNames(
+							 {render::RenderBoundary::PassGpu, render::RenderBoundary::Particles}
+						 )
+					  << '\n';
 		}
 	}
 	void ArrangeReport() {
@@ -150,6 +145,8 @@ namespace {
 		render::WorldCameraFrame Camera;
 		render::WorldViewBinding Binding;
 		std::array<render::View, 8> Views;
+		// Sample bytes `BindWorldView` copied into the views.
+		uint64_t BoundBytes = 0;
 
 		FieldFixture(uint32_t count, uint32_t samples) {
 			scene::RegisterSceneClasses();
@@ -195,6 +192,8 @@ namespace {
 			for (uint32_t camera = 0; camera < cameras; ++camera) {
 				if (!render::BindWorldView(Frame, Camera, Binding, Views[camera]))
 					throw std::runtime_error("GPU field fixture binding refused");
+				BoundBytes += Views[camera].GpuParticles->Field.SpawnSamples.size() *
+							  sizeof(scene::GpuParticleSpawnSample);
 			}
 		}
 	};
@@ -204,7 +203,8 @@ namespace {
 		FieldFixture fixture(1'048'576, samples);
 		fixture.Collect();
 		fixture.Bind(cameras);
-		const SampleTraffic before;
+		const uint64_t collected = fixture.Frame.CopiedParticleSampleBytes;
+		const uint64_t bound = fixture.BoundBytes;
 		const auto heapBefore = core::HeapProfile::Totals();
 		StagingReport report;
 		report.Samples = samples;
@@ -219,11 +219,10 @@ namespace {
 			testing::Consume(fixture.Views[cameras - 1].GpuParticles->Field.SpawnSamples.back());
 		}
 		const auto heapAfter = core::HeapProfile::Totals();
-		const SampleTraffic after;
 		report.AllocatedBytes = Delta(heapAfter.TotalBytes, heapBefore.TotalBytes);
 		report.AllocatedBlocks = Delta(heapAfter.TotalBlocks, heapBefore.TotalBlocks);
-		report.CollectBytes = Delta(after.Collect, before.Collect);
-		report.BindBytes = Delta(after.Bind, before.Bind);
+		report.CollectBytes = fixture.Frame.CopiedParticleSampleBytes - collected;
+		report.BindBytes = fixture.BoundBytes - bound;
 		StagingReports[index] = report;
 	}
 
@@ -251,7 +250,8 @@ namespace {
 		render::OverlayImage overlay;
 		FieldFixture fixture(count, static_cast<uint32_t>(scene::MAX_GPU_PARTICLE_SPAWN_SAMPLES));
 		fixture.Views[0].Target = &target;
-		const SampleTraffic before;
+		render::RenderCounterReader work(renderer);
+		render::RenderPassTimes times(renderer);
 		const auto stage = [&] {
 			const auto collect = FieldClock::now();
 			fixture.Collect();
@@ -272,7 +272,7 @@ namespace {
 		// field population, whereas ParticlesDrawn counts only the raster cohort.
 		report.Admitted = first.Submitted && first.Particles == scene::NormalizeGpuParticleCount(count) &&
 						  first.ComputeDispatches != 0;
-		const uint64_t uploaded = Counter("render.gpu_particle_field.sample_upload_bytes");
+		const uint64_t uploaded = work[render::RenderCounter::GpuParticleFieldSampleUploadBytes];
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
 		static const core::Name GPU_PARTICLE_FIELD_NAME("gpu-particle-field");
 		if (report.Admitted && device != nullptr) {
@@ -285,19 +285,18 @@ namespace {
 				renderer.Render(std::span(fixture.Views.data(), 1), overlay, nullptr, false);
 				report.CpuWarmRecordingNanoseconds += NanosecondsSince(warm);
 				++report.WarmFrames;
-				const auto found = renderer.PassTimings().find(GPU_PARTICLE_FIELD_NAME.Id());
-				if (found != renderer.PassTimings().end() && found->second > 0) {
+				times.Update();
+				if (const double milliseconds = times.Gpu(GPU_PARTICLE_FIELD_NAME); milliseconds > 0) {
 					report.TimestampAvailable = true;
-					report.GpuMicroseconds = found->second;
+					report.GpuMicroseconds = milliseconds * 1000.0;
 				}
 			}
 		}
-		const SampleTraffic after;
-		report.CollectBytes = Delta(after.Collect, before.Collect);
-		report.BindBytes = Delta(after.Bind, before.Bind);
-		report.PrepareBytes = Delta(after.Prepare, before.Prepare);
-		report.UploadBytes = Delta(after.Upload, before.Upload);
-		report.WarmUploadBytes = Delta(after.Upload, uploaded);
+		report.CollectBytes = fixture.Frame.CopiedParticleSampleBytes;
+		report.BindBytes = fixture.BoundBytes;
+		report.PrepareBytes = work[render::RenderCounter::GpuParticleFieldSamplePrepareBytes];
+		report.UploadBytes = work[render::RenderCounter::GpuParticleFieldSampleUploadBytes];
+		report.WarmUploadBytes = report.UploadBytes - uploaded;
 		renderer.Shutdown();
 		return report;
 	}

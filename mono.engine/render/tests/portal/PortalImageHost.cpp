@@ -434,9 +434,8 @@ TEST_CASE("portal host keeps a producer through world store replacement", "[rend
 }
 
 #include "../RenderFixture.hpp"
-#include "PortalRendererTerminalTrace.hpp"
-#include "PortalTerminalTrace.hpp"
 
+#include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>

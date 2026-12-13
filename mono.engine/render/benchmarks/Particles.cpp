@@ -1,6 +1,7 @@
 // Real ordinary-emitter recording cost, with GPU waits outside the CPU spans.
+#include "RenderHookNames.hpp"
+
 #include <engine/core/FrameGraph.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -85,19 +86,6 @@ namespace {
 		}
 	};
 
-	uint64_t Counter(std::string_view name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? static_cast<uint64_t>(value->Value) : 0;
-	}
-	struct Traffic {
-		uint64_t Work = Counter("render.particles.work_upload_bytes");
-		uint64_t EmitWork = Counter("render.particles.emit_work_upload_bytes");
-		uint64_t EmissionLanes = Counter("render.particles.emission_dispatch_lanes");
-		uint64_t IntegrationLanes = Counter("render.particles.integration_dispatch_lanes");
-		uint64_t Params = Counter("render.particles.parameter_upload_bytes");
-		uint64_t Curves = Counter("render.particles.curve_upload_bytes");
-		uint64_t Metadata = Counter("render.particles.metadata_copy_bytes");
-	};
 	struct CpuSpanTotal {
 		std::string_view Name;
 		std::string_view Prefix;
@@ -144,6 +132,8 @@ namespace {
 			const auto result = renderer.Render(std::span(&fixture.View, 1), overlay, nullptr, false);
 			if (!result.Submitted) throw std::runtime_error("particle warm-up submission failed");
 		}
+		static const core::Name STEP_PASS("particle-step");
+		static const core::Name TRANSPARENT_PASS("transparent");
 		uint64_t recording = 0;
 		double gpuStep = 0, gpuTransparent = 0;
 		std::array cpuSpans{
@@ -158,7 +148,8 @@ namespace {
 		size_t droppedProfileSpans = 0;
 		uint32_t timestamps = 0, particles = 0, drawn = 0, dispatches = 0;
 		const auto heapBefore = renderer.MemoryStatistics();
-		const Traffic before;
+		render::RenderCounterReader work(renderer);
+		render::RenderPassTimes times(renderer);
 		for (uint32_t tick = 0; tick < FRAMES; ++tick) {
 			fixture.Advance(changed, tick);
 			if (!SDL_WaitForGPUIdle(device)) throw std::runtime_error(SDL_GetError());
@@ -184,17 +175,15 @@ namespace {
 					break;
 				}
 			}
-			const auto &timings = renderer.PassTimings();
-			const auto step = timings.find(core::Name("particle-step").Id());
-			const auto transparent = timings.find(core::Name("transparent").Id());
-			if (step != timings.end() && transparent != timings.end()) {
-				gpuStep += step->second;
-				gpuTransparent += transparent->second;
+			work.Update();
+			const double step = times.Update() ? times.Gpu(STEP_PASS) : 0.0;
+			if (const double transparent = times.Gpu(TRANSPARENT_PASS); step > 0 && transparent > 0) {
+				gpuStep += step * 1000.0;
+				gpuTransparent += transparent * 1000.0;
 				++timestamps;
 			}
 		}
 		const auto heapAfter = renderer.MemoryStatistics();
-		const Traffic after;
 		if (std::getenv("MONO_ORDINARY_PARTICLE_REPORT") != nullptr) {
 			std::cout << "ordinary-particle-report emitters=" << count << " changed=" << changed
 					  << " rate=" << rate << " lifetime=" << lifetime << " warm_frames=" << warmFrames
@@ -210,19 +199,24 @@ namespace {
 					std::cout << ' ' << total.Prefix << "_self_us=" << total.SelfMilliseconds * 1000 / FRAMES;
 				std::cout << ' ' << total.Prefix << "_spans=" << total.Occurrences;
 			}
-			std::cout << " cpu_profile_dropped_spans=" << droppedProfileSpans
-					  << " gpu_timing_reads=" << timestamps
-					  << " gpu_step_us=" << (timestamps == 0 ? 0 : gpuStep / timestamps)
-					  << " gpu_transparent_us=" << (timestamps == 0 ? 0 : gpuTransparent / timestamps)
-					  << " dispatches=" << dispatches << " work_upload_bytes=" << after.Work - before.Work
-					  << " emit_work_upload_bytes=" << after.EmitWork - before.EmitWork
-					  << " emission_dispatch_lanes=" << after.EmissionLanes - before.EmissionLanes
-					  << " integration_dispatch_lanes=" << after.IntegrationLanes - before.IntegrationLanes
-					  << " parameter_upload_bytes=" << after.Params - before.Params
-					  << " curve_upload_bytes=" << after.Curves - before.Curves
-					  << " metadata_copy_bytes=" << after.Metadata - before.Metadata
-					  << " gpu_allocated_bytes=" << heapAfter.AllocatedBytes - heapBefore.AllocatedBytes
-					  << " gpu_live_bytes=" << heapAfter.LiveBytes << '\n';
+			std::cout
+				<< " cpu_profile_dropped_spans=" << droppedProfileSpans << " gpu_timing_reads=" << timestamps
+				<< " gpu_step_us=" << (timestamps == 0 ? 0 : gpuStep / timestamps)
+				<< " gpu_transparent_us=" << (timestamps == 0 ? 0 : gpuTransparent / timestamps)
+				<< " dispatches=" << dispatches
+				<< " work_upload_bytes=" << work[render::RenderCounter::ParticlesWorkUploadBytes]
+				<< " emit_work_upload_bytes=" << work[render::RenderCounter::ParticlesEmitWorkUploadBytes]
+				<< " emission_dispatch_lanes=" << work[render::RenderCounter::ParticlesEmissionDispatchLanes]
+				<< " integration_dispatch_lanes="
+				<< work[render::RenderCounter::ParticlesIntegrationDispatchLanes]
+				<< " parameter_upload_bytes=" << work[render::RenderCounter::ParticlesParameterUploadBytes]
+				<< " curve_upload_bytes=" << work[render::RenderCounter::ParticlesCurveUploadBytes]
+				<< " gpu_allocated_bytes=" << heapAfter.AllocatedBytes - heapBefore.AllocatedBytes
+				<< " gpu_live_bytes=" << heapAfter.LiveBytes
+				<< render::bench::HookNames(
+					   {render::RenderBoundary::PassGpu, render::RenderBoundary::Particles}
+				   )
+				<< '\n';
 		}
 		testing::Consume(particles);
 		renderer.Shutdown();

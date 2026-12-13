@@ -351,7 +351,7 @@ namespace engine::render::test {
 
 		CarriedFlight(WormholeDevice &device, const ShapeCase &shape, uint64_t world)
 			: Device(device), Gpu(device.Fixture.Render) {
-			test_support::SetWormholeSynchronousBakeForTests(true);
+			test_support::WormholeSynchronousBake.Arm();
 			const core::Name card = device.Card;
 			// A closed room of cards 24 m across around each mouth, every face
 			// turned inward, so every ray (lensed or not) ends on a card and a
@@ -415,7 +415,7 @@ namespace engine::render::test {
 		}
 
 		~CarriedFlight() {
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 
 		ecs::Entity Mouth(core::Vector3 at, const ShapeCase &shape) {

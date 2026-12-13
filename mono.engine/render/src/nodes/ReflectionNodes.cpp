@@ -8,11 +8,11 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -337,7 +337,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		core::Metrics::Count("render.reflections.traces", 1);
+		Count(RenderCounter::ReflectionsTraces, 1);
 		return true;
 	}
 }

@@ -1,5 +1,4 @@
 #include <engine/core/Bytes.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
@@ -40,12 +39,6 @@ TEST_TIER("fast")
 using namespace engine;
 
 namespace {
-	double WeatherCheckpointCopyBytes() {
-		for (const auto &counter : core::Metrics::Snapshot().Counters)
-			if (counter.Name == core::Name("render.weather.checkpoint_collect_bytes")) return counter.Value;
-		return 0.0;
-	}
-
 	ecs::Entity AddStatefulWeather(ecs::Store &store, const weather::StatefulWeatherCheckpoint &checkpoint) {
 		scene::InstallServices(store);
 		const auto lighting = scene::ServiceOf(store, ecs::Classes::Find(core::Name("Lighting")));
@@ -61,13 +54,6 @@ namespace {
 		store.Set(provider, clock);
 		store.Set(provider, checkpoint);
 		return provider;
-	}
-
-	double GpuParticleSampleCopyBytes() {
-		for (const auto &counter : core::Metrics::Snapshot().Counters)
-			if (counter.Name == core::Name("render.gpu_particle_field.sample_collect_bytes"))
-				return counter.Value;
-		return 0.0;
 	}
 
 	void RegisterViewClasses() {
@@ -185,18 +171,18 @@ TEST_CASE(
 	view.GpuParticles = frame.GpuParticles;
 	const auto signature = [&] { return render::ScenePresentationSignaturesOf(view, {}).Particles; };
 	const auto original = signature();
-	const double unchangedBytes = GpuParticleSampleCopyBytes();
+	const uint64_t unchangedBytes = frame.CopiedParticleSampleBytes;
 	render::CollectWorldView(store, core::Name("generic-field"), frame);
 	view.GpuParticles = frame.GpuParticles;
 	CHECK(signature() == original);
-	CHECK(GpuParticleSampleCopyBytes() == unchangedBytes);
+	CHECK(frame.CopiedParticleSampleBytes == unchangedBytes);
 	authored.SpawnSamples[0].Position.X = 99;
 	store.Set(field, authored);
 	CHECK(frame.GpuParticles->Field.SpawnSamples[0].Position.X == 1);
-	const double beforeSampleEdit = GpuParticleSampleCopyBytes();
+	const uint64_t beforeSampleEdit = frame.CopiedParticleSampleBytes;
 	render::CollectWorldView(store, core::Name("generic-field"), frame);
 	CHECK(
-		GpuParticleSampleCopyBytes() ==
+		frame.CopiedParticleSampleBytes ==
 		beforeSampleEdit + authored.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 	);
 	CHECK(frame.GpuParticles->Field.SpawnSamples[0].Position.X == 99);
@@ -207,10 +193,10 @@ TEST_CASE(
 	auto style = authored.Styles[0];
 	style.Size = 5;
 	REQUIRE(scene::SetGpuParticleStyle(store, field, 0, style));
-	const double beforeStyleEdit = GpuParticleSampleCopyBytes();
+	const uint64_t beforeStyleEdit = frame.CopiedParticleSampleBytes;
 	render::CollectWorldView(store, core::Name("generic-field"), frame);
 	CHECK(
-		GpuParticleSampleCopyBytes() ==
+		frame.CopiedParticleSampleBytes ==
 		beforeStyleEdit + authored.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 	);
 	view.GpuParticles = frame.GpuParticles;
@@ -293,13 +279,13 @@ TEST_CASE(
 	second.Set(secondField, secondDefinition);
 	second.Set(secondField, scene::Transform{});
 	CHECK(secondField == firstSource);
-	const double beforeWorldSwitch = GpuParticleSampleCopyBytes();
+	const uint64_t beforeWorldSwitch = frame.CopiedParticleSampleBytes;
 	render::CollectWorldView(second, core::Name("same-owner"), frame);
 	REQUIRE(frame.GpuParticles);
 	CHECK(frame.GpuParticles->Source == secondField);
 	CHECK(frame.GpuParticles->Field.SpawnSamples == secondDefinition.SpawnSamples);
 	CHECK(
-		GpuParticleSampleCopyBytes() ==
+		frame.CopiedParticleSampleBytes ==
 		beforeWorldSwitch + secondDefinition.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 	);
 }
@@ -926,22 +912,22 @@ TEST_CASE(
 	const auto provider = AddStatefulWeather(store, original);
 	render::WorldViewFrame frame;
 	const core::Name owner("checkpoint-packet");
-	const auto beforeCopy = WeatherCheckpointCopyBytes();
+	const uint64_t beforeCopy = frame.CopiedCheckpointBytes;
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpoint == original.Bytes);
-	CHECK(WeatherCheckpointCopyBytes() == beforeCopy + original.Bytes.size());
+	CHECK(frame.CopiedCheckpointBytes == beforeCopy + original.Bytes.size());
 	CHECK(frame.WeatherCheckpointTick == original.Tick);
 	CHECK(frame.WeatherCheckpointEpoch == original.Epoch);
 	CHECK(frame.WeatherCheckpointRevision == original.Revision);
 	CHECK(frame.WeatherCheckpointSource == provider);
 	const auto version = frame.WeatherCheckpointVersion;
 	const auto *retained = frame.WeatherCheckpoint.data();
-	const auto copied = WeatherCheckpointCopyBytes();
+	const uint64_t copied = frame.CopiedCheckpointBytes;
 	store.AdvanceTick(1.0f / 60.0f);
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpoint.data() == retained);
 	CHECK(frame.WeatherCheckpointVersion == version);
-	CHECK(WeatherCheckpointCopyBytes() == copied);
+	CHECK(frame.CopiedCheckpointBytes == copied);
 
 	render::WorldCameraFrame camera;
 	render::WorldViewBinding binding{};
@@ -964,7 +950,7 @@ TEST_CASE(
 	store.Set(other, changed);
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpointVersion == version);
-	CHECK(WeatherCheckpointCopyBytes() == copied);
+	CHECK(frame.CopiedCheckpointBytes == copied);
 	CHECK(frame.WeatherCheckpoint == original.Bytes);
 
 	store.Set(provider, changed);
@@ -972,7 +958,7 @@ TEST_CASE(
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpoint == changed.Bytes);
 	CHECK(frame.WeatherCheckpointVersion != version);
-	CHECK(WeatherCheckpointCopyBytes() == copied + changed.Bytes.size());
+	CHECK(frame.CopiedCheckpointBytes == copied + changed.Bytes.size());
 	REQUIRE(render::BindWorldView(frame, camera, binding, view));
 	CHECK(render::ScenePresentationSignaturesOf(view, {}).Environment != beforeSignature);
 
@@ -1065,10 +1051,10 @@ TEST_CASE(
 	REQUIRE(frame.WeatherCheckpoint == checkpoint.Bytes);
 	CHECK(frame.WeatherCheckpointSource == provider);
 	const auto version = frame.WeatherCheckpointVersion;
-	const auto copied = WeatherCheckpointCopyBytes();
+	const uint64_t copied = frame.CopiedCheckpointBytes;
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpointVersion == version);
-	CHECK(WeatherCheckpointCopyBytes() == copied);
+	CHECK(frame.CopiedCheckpointBytes == copied);
 	store.GetMutable<scene::WeatherCompute>(provider)->ShadowsEnabled = false;
 	render::CollectWorldView(store, owner, frame);
 	CHECK(frame.WeatherCheckpoint.empty());

@@ -8,7 +8,6 @@
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
@@ -681,10 +680,7 @@ namespace engine::render {
 		for (const View &view : views)
 			State->RequestTextureDetail(view);
 		State->Textures.UpdateStreaming();
-		const FrameResult result =
-			FrameBatch(*this).Run(views, overlay, gameInterfaceHook, present, hostOverlayHook).Frame;
-		if (State->Headless() && result.Submitted) State->ThrottleHeadlessFrames();
-		return result;
+		return FrameBatch(*this).Run(views, overlay, gameInterfaceHook, present, hostOverlayHook).Frame;
 	}
 
 	void Renderer::Impl::ThrottleHeadlessFrames() {
@@ -735,6 +731,14 @@ namespace engine::render {
 		RequireOwningThread("RenderView");
 
 		FrameResult result;
+		struct CloseViewRecord {
+			PipelineRecorder &Recorder;
+			~CloseViewRecord() {
+				Recorder.EndView();
+			}
+		} closeViewRecord{State->Recorder};
+		const Impl::InstalledPipeline *const recorded = State->PipelineFor(pipeline);
+		State->Recorder.BeginView(source, recorded != nullptr ? recorded->Name : pipeline, result);
 
 		// Named rather than positional, so two neighbouring arguments of one type
 		// cannot trade places unnoticed.

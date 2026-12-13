@@ -14,22 +14,6 @@
 #include <utility>
 
 namespace engine::render {
-#if ENGINE_ASSERTS_ENABLED
-	namespace test_support {
-		enum class PortalTerminalKind { ReleaseImage };
-		struct PortalTerminalCall {
-			const Renderer *Owner = nullptr;
-			PortalTerminalKind Kind = PortalTerminalKind::ReleaseImage;
-			uint64_t Token = 0;
-			bool Released = false;
-		};
-		struct PortalTerminalObserver {
-			void *Context = nullptr;
-			void (*Record)(void *, PortalTerminalCall) = nullptr;
-		};
-		inline thread_local PortalTerminalObserver PortalTerminalObserverForTests;
-	}
-#endif
 	// The portal coordinator only needs this bounded set of renderer operations.
 	// Keeping it here stops transport and retirement state from depending on the
 	// renderer's general frame and resource APIs.
@@ -183,17 +167,7 @@ namespace engine::render {
 			return render::FindPortalCaptureTree(Render, token);
 		}
 		void ReleaseImage(uint64_t image) {
-#if ENGINE_ASSERTS_ENABLED
-			const bool released = render::DropPortalImage(Render, image);
-			const auto observer = test_support::PortalTerminalObserverForTests;
-			if (observer.Record)
-				observer.Record(
-					observer.Context,
-					{&Render, test_support::PortalTerminalKind::ReleaseImage, image, released}
-				);
-#else
 			render::DropPortalImage(Render, image);
-#endif
 		}
 
 	  private:

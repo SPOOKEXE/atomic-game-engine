@@ -16,11 +16,11 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/GraphHistory.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -150,18 +150,17 @@ namespace engine::render {
 		const uint32_t timingSlot = Live.TimingSlot;
 		SDL_GPUCommandBuffer *const timedCommand = Live.TimedCommand;
 		const uint32_t openedMark = Live.OpenedMark;
-		const auto openedWall = Live.OpenedWall;
 
+		State->Recorder.EndPass();
 		if (!Live.TimedName.IsValid()) {
 			return;
 		}
-		const auto now = std::chrono::steady_clock::now();
-		State->WallTimings[Live.TimedName.Id()] +=
-			std::chrono::duration<double, std::micro>(now - openedWall).count();
 		if (State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS) {
 			const uint32_t closedMark = State->Timestamps.Mark(timedCommand);
 			if (openedMark < VulkanTimestamps::MARKS && closedMark < VulkanTimestamps::MARKS) {
-				State->PendingMarks[timingSlot].push_back({Live.TimedName, openedMark, closedMark});
+				State->PendingMarks[timingSlot].push_back(
+					{Live.TimedName, openedMark, closedMark, State->Recorder.Source()}
+				);
 			}
 			if (closedMark >= VulkanTimestamps::MARKS) {
 				Live.DroppedNodeMarks++;
@@ -198,12 +197,12 @@ namespace engine::render {
 		if (std::find(Result.Nodes.begin(), Result.Nodes.end(), name) == Result.Nodes.end()) {
 			Result.Nodes.push_back(name);
 		}
+		State->Recorder.BeginPass(name);
 		if (!Live.NodeProfileActive) {
 			return;
 		}
 		Live.TimedName = name;
 		Live.TimedCommand = recordedCommand != nullptr ? recordedCommand : Live.Command;
-		Live.OpenedWall = std::chrono::steady_clock::now();
 		Live.OpenedMark = State->PassMarksWanted() && timingSlot < VulkanTimestamps::SLOTS
 							  ? State->Timestamps.Mark(Live.TimedCommand)
 							  : VulkanTimestamps::MARKS;
@@ -219,12 +218,8 @@ namespace engine::render {
 		if (std::find(Result.Nodes.begin(), Result.Nodes.end(), context.Name) == Result.Nodes.end()) {
 			Result.Nodes.push_back(context.Name);
 		}
-		if (State->ProfileTier != ProfilingTier::Off && ProfileEnabled(context)) {
-			const auto found = Live.CpuNodeWall.find(context.Name.Id());
-			if (found != Live.CpuNodeWall.end()) {
-				State->WallTimings[context.Name.Id()] += found->second;
-			}
-		}
+		if (const auto found = Live.CpuNodeWall.find(context.Name.Id()); found != Live.CpuNodeWall.end())
+			State->Recorder.AddNodeTime(found->second / 1000.0);
 		return true;
 	}
 
@@ -296,8 +291,8 @@ namespace engine::render {
 				const SDL_GPUBufferRegion destination{State->InstancePrefixBuffer, 0, prefixBytes};
 				gpu::UploadBuffer(copy, &source, &destination, true, "instance prefixes");
 				uploadedBytes += prefixBytes;
-				core::Metrics::Count("render.instances.prefix_upload_bytes", prefixBytes);
-				core::Metrics::Count("render.instances.row_upload_operations", 1);
+				Count(RenderCounter::InstancesPrefixUploadBytes, prefixBytes);
+				Count(RenderCounter::InstancesRowUploadOperations, 1);
 			} else {
 				for (const InstanceUploadRange &range : world->Instances.DirtyRanges()) {
 					const uint32_t offset = range.First * static_cast<uint32_t>(sizeof(GpuInstance));
@@ -311,8 +306,8 @@ namespace engine::render {
 					// select fresh storage and discard every row this partial copy omits.
 					gpu::UploadBuffer(copy, &source, &destination, false, "instance rows");
 					uploadedBytes += destination.size;
-					core::Metrics::Count("render.instances.full_upload_bytes", destination.size);
-					core::Metrics::Count("render.instances.row_upload_operations", 1);
+					Count(RenderCounter::InstancesFullUploadBytes, destination.size);
+					Count(RenderCounter::InstancesRowUploadOperations, 1);
 				}
 			}
 
@@ -379,7 +374,7 @@ namespace engine::render {
 			SDL_EndGPUComputePass(pass);
 			Live.MainGpuWorkRecorded = true;
 			Result.ComputeDispatches++;
-			core::Metrics::Count("render.instances.prefix_dispatches", 1);
+			Count(RenderCounter::InstancesPrefixDispatches, 1);
 		}
 		if (uploadInstances && State->ActiveInstanceWorld != nullptr &&
 			State->ActiveInstanceWorld->Instances.DirtyCount() > 0) {
@@ -796,14 +791,14 @@ namespace engine::render {
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
 		State->ActivePipeline = nullptr;
-		core::Metrics::Count("render.grid_composite.commands", 1);
-		core::Metrics::Count("render.transparent.raster_passes", 1);
-		core::Metrics::Count("render.grid_composite.pixels", uint64_t(target.Width) * target.Height);
+		Count(RenderCounter::GridCompositeCommands, 1);
+		Count(RenderCounter::TransparentRasterPasses, 1);
+		Count(RenderCounter::GridCompositePixels, uint64_t(target.Width) * target.Height);
 		const uint64_t colourBytes =
 			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1);
 		// Logical input payload, not a measurement of device memory traffic.
-		core::Metrics::Count("render.grid_composite.input_bytes", colourBytes);
-		core::Metrics::Count("render.grid_composite.write_bytes", colourBytes);
+		Count(RenderCounter::GridCompositeInputBytes, colourBytes);
+		Count(RenderCounter::GridCompositeWriteBytes, colourBytes);
 		return true;
 	}
 
@@ -1486,7 +1481,7 @@ namespace engine::render {
 			}
 		}
 		Live.ForwardedTextures[target.Value - 1] = image;
-		core::Metrics::Count("render.identity_forward.outputs", 1);
+		Count(RenderCounter::IdentityForwardOutputs, 1);
 		return true;
 	}
 
@@ -1514,7 +1509,7 @@ namespace engine::render {
 				blit.filter = SDL_GPU_FILTER_NEAREST;
 				blit.cycle = true;
 				SDL_BlitGPUTexture(Live.Command, &blit);
-				core::Metrics::Count("render.identity_blit.commands", 1);
+				Count(RenderCounter::IdentityBlitCommands, 1);
 				published = true;
 			}
 		} else if (output.Format == State->ColourFormat()) {
@@ -1544,9 +1539,9 @@ namespace engine::render {
 		to.texture = target.Texture;
 		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, true);
 		SDL_EndGPUCopyPass(copy);
-		core::Metrics::Count("render.identity_copy.commands", 1);
-		core::Metrics::Count(
-			"render.identity_copy.bytes",
+		Count(RenderCounter::IdentityCopyCommands, 1);
+		Count(
+			RenderCounter::IdentityCopyBytes,
 			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1)
 		);
 		return true;
@@ -1564,9 +1559,9 @@ namespace engine::render {
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count("render.colour_clear.commands", 1);
-		core::Metrics::Count(
-			"render.colour_clear.bytes",
+		Count(RenderCounter::ColourClearCommands, 1);
+		Count(
+			RenderCounter::ColourClearBytes,
 			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1)
 		);
 		return true;
@@ -1636,9 +1631,9 @@ namespace engine::render {
 		clearAo.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &clearAo, 1, nullptr);
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count("render.occlusion_clear.commands", 1);
-		core::Metrics::Count(
-			"render.occlusion_clear.bytes",
+		Count(RenderCounter::OcclusionClearCommands, 1);
+		Count(
+			RenderCounter::OcclusionClearBytes,
 			uint64_t(Prepared.PbrDimensions.OcclusionWidth) * Prepared.PbrDimensions.OcclusionHeight
 		);
 

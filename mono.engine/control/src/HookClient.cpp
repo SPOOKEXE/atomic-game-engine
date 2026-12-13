@@ -24,8 +24,9 @@ namespace engine::control {
 		return true;
 	}
 
-	void HookClient::Follow(bool connected, world::Universe &worlds) {
-		if (Attached && !connected) {
+	bool HookClient::Follow(bool connected, world::Universe &worlds) {
+		const bool left = Attached && !connected;
+		if (left) {
 			for (const world::WorldId id : worlds.Worlds()) {
 				if (worlds.IsRemote(id)) continue;
 				(void)worlds.Enter(id, [](ecs::Store &store) {
@@ -34,5 +35,6 @@ namespace engine::control {
 			}
 		}
 		Attached = connected;
+		return left;
 	}
 }

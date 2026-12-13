@@ -152,6 +152,7 @@ namespace engine::render {
 		OrderWorldRows();
 		ChooseOverlayAndOcclusion();
 		PackInstances();
+		State->Recorder.EndScenePlan(Prepared.InstanceCount, Result.Culled);
 		PackLights();
 		OpenTimings();
 		PrepareEffects();
@@ -582,7 +583,7 @@ namespace engine::render {
 
 		Prepared.OpaqueCount = 0;
 		core::Name orderedEntities;
-		const bool profileCpuNodes = State->ProfileTier != ProfilingTier::Off;
+		const bool profileCpuNodes = State->Recorder.Recording();
 		{
 			ENGINE_PROFILE_CAT("observe scene visibility", core::ProfileCategory::Render);
 			State->VisibilityWorking.Begin(State->FrameCounter, Input.TargetSlot, Input.Source->WorldName);
@@ -1050,7 +1051,7 @@ namespace engine::render {
 		// headless suite can get at them. A renderer is the one module a test
 		// cannot exercise, so the counts it hands to a draw call are the last
 		// place they should be computed. See `scene::ScenePlan` for the runs.
-		const bool profileCpuNodes = State->ProfileTier != ProfilingTier::Off;
+		const bool profileCpuNodes = State->Recorder.Recording();
 		{
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
@@ -1149,7 +1150,6 @@ namespace engine::render {
 		// and made its device cost invisible.
 		if (State->BatchFirst || !State->BatchActive) {
 			State->CollectTimings();
-			State->WallTimings.clear();
 			State->DroppedProfileMarks = 0;
 		}
 		// Split owner commands use the controller's retained per-recorder queries;
@@ -1173,7 +1173,6 @@ namespace engine::render {
 		}
 		Live.OpenedMark = VulkanTimestamps::MARKS;
 		Live.TimedCommand = Live.Command;
-		Live.OpenedWall = std::chrono::steady_clock::now();
 		Live.MainGpuWorkRecorded = State->BatchActive && !State->BatchFirst;
 		Live.DedicatedComputeSubmitted = false;
 	}
@@ -1191,6 +1190,7 @@ namespace engine::render {
 		Prepared.RibbonCount = 0;
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Render);
+			State->Recorder.BeginStage();
 			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
 										Recording.GraphEnabled(core::Name("transparent-layer"));
 			const Impl::ParticlePreparation prepared =
@@ -1205,6 +1205,7 @@ namespace engine::render {
 
 			Prepared.RibbonCount = effectsVisible ? State->PrepareRibbons(Input.RibbonVertices) : 0;
 			Result.RibbonVertices = Prepared.RibbonCount;
+			if (effectsVisible) State->Recorder.EndStage(RenderBoundary::Particles);
 		}
 	}
 

@@ -1059,9 +1059,7 @@ TEST_CASE(
 	const render::PortalResidentImages::Time now{};
 	const world::PresentationAddress source{"resident-source", "replies", 1, 1};
 	render::PortalResidentImages resident(renderer);
-#if ENGINE_ASSERTS_ENABLED
-	render::test_support::PortalRendererTerminalTrace terminals(renderer);
-#endif
+	render::test_support::PortalReleaseTrace terminals(renderer);
 	const auto publish = [&](size_t index, render::PortalResidentImages::Time at) {
 		const world::PresentationAddress producer{"producer-" + std::to_string(index), "requests", 1, 1};
 		render::PortalImageRequest request;
@@ -1093,18 +1091,10 @@ TEST_CASE(
 	(void)clearedProducer;
 	resident.Clear();
 	resident.Clear();
-#if ENGINE_ASSERTS_ENABLED
 	for (const uint64_t token : tokens) {
-		CHECK(
-			terminals.Count(render::test_support::PortalRendererTerminalKind::CancelResourceImage, token) == 1
-		);
-		CHECK(
-			terminals.AppliedCount(
-				render::test_support::PortalRendererTerminalKind::CancelResourceImage, token
-			) == 1
-		);
+		CHECK(terminals.Count(render::RenderRelease::CancelResourceImage, token) == 1);
+		CHECK(terminals.AppliedCount(render::RenderRelease::CancelResourceImage, token) == 1);
 	}
-#endif
 }
 
 TEST_CASE(

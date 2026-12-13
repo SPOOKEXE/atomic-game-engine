@@ -12,10 +12,10 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/gui/Highlights.hpp>
 
@@ -342,7 +342,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls += 1;
-		core::Metrics::Count("render.highlights.styles", styleCount);
+		Count(RenderCounter::HighlightsStyles, styleCount);
 		return true;
 	}
 }

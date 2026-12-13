@@ -4,7 +4,7 @@
 #pragma once
 
 #include "../RenderFixture.hpp"
-#include "../portal/PortalRendererTerminalTrace.hpp"
+#include "../portal/PortalReleaseTrace.hpp"
 #include "DisplayColour.hpp"
 #include "RendererTestHooks.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
@@ -66,11 +66,11 @@ namespace resource_image_test {
 
 	struct ForcedGBufferFailure {
 		ForcedGBufferFailure() {
-			render::test_support::SetForceGBufferPipelineFailure(true);
+			render::test_support::GBufferPipelineFailure.Arm();
 		}
 
 		~ForcedGBufferFailure() {
-			render::test_support::SetForceGBufferPipelineFailure(false);
+			render::test_support::GBufferPipelineFailure.Disarm();
 		}
 	};
 

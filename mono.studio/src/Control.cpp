@@ -24,6 +24,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/pipeline/PipelineRecords.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <SDL3/SDL_error.h>
@@ -192,7 +193,8 @@ namespace studio {
 		}
 
 		ControlServer.Pump([this](const std::string &line) { return ControlSurface.Answer(line); });
-		ControlHookClient.Follow(ControlServer.IsConnected(), *Universe);
+		if (ControlHookClient.Follow(ControlServer.IsConnected(), *Universe))
+			engine::render::AskRenderHooks(Renderer, engine::core::HookConsumer::Control, {});
 	}
 
 	void Editor::RegisterControlTools(engine::control::HookRegistration &registration) {
@@ -1008,7 +1010,8 @@ namespace studio {
 	void Editor::ToggleControl() {
 		if (ControlServer.IsRunning()) {
 			ControlServer.Stop();
-			ControlHookClient.Follow(false, *Universe);
+			if (ControlHookClient.Follow(false, *Universe))
+				engine::render::AskRenderHooks(Renderer, engine::core::HookConsumer::Control, {});
 			Say("control: stopped listening");
 			return;
 		}

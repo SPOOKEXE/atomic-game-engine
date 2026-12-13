@@ -3,9 +3,9 @@
 
 #include "RenderFixture.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -35,13 +35,6 @@ namespace {
 		}
 		void Record(void *, void *) override {}
 	};
-
-	double Counter(const char *name) {
-		const core::Name key(name);
-		for (const auto &counter : core::Metrics::Snapshot().Counters)
-			if (counter.Name == key) return counter.Value;
-		return 0;
-	}
 
 	void Install(render::Renderer &renderer) {
 		auto document = graph::DefaultPbrDocument();
@@ -74,9 +67,9 @@ namespace {
 	struct Capture {
 		CapturedImage Colour;
 		CapturedImage Depth;
-		double CompositePasses = 0;
-		double RasterPasses = 0;
-		double CopyBytes = 0;
+		uint64_t CompositePasses = 0;
+		uint64_t RasterPasses = 0;
+		uint64_t CopyBytes = 0;
 	};
 }
 
@@ -113,15 +106,13 @@ TEST_CASE(
 	render::OverlayImage overlay;
 	EmptySpatialHook referenceHook;
 	const auto capture = [&](bool reference) {
-		const double composites = Counter("render.grid_composite.commands");
-		const double rasters = Counter("render.transparent.raster_passes");
-		const double copies = Counter("render.identity_copy.bytes");
 		view.Damage.Scene = true;
+		render::RenderCounterReader work(fixture.Render);
 		fixture.Render.Render(std::span(&view, 1), overlay, reference ? &referenceHook : nullptr, false);
 		Capture result;
-		result.CompositePasses = Counter("render.grid_composite.commands") - composites;
-		result.RasterPasses = Counter("render.transparent.raster_passes") - rasters;
-		result.CopyBytes = Counter("render.identity_copy.bytes") - copies;
+		result.CompositePasses = work[render::RenderCounter::GridCompositeCommands];
+		result.RasterPasses = work[render::RenderCounter::TransparentRasterPasses];
+		result.CopyBytes = work[render::RenderCounter::IdentityCopyBytes];
 		result.Colour = CaptureResource(
 			fixture.Render, core::Name("tonemapped"), 0, target.Width, target.Height, ImageFormat::Rgba8Unorm
 		);

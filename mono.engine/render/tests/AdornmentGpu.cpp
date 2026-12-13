@@ -3,7 +3,6 @@
 
 #include "RenderFixture.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -12,6 +11,7 @@
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/testing/Suite.hpp>
@@ -142,10 +142,9 @@ TEST_CASE(
 		view.Instances = std::span(rows).first(wall ? 2 : 1);
 		view.Adornments = adorned ? &geometry : nullptr;
 		view.Damage.Scene = true;
-		core::Metrics::Clear();
+		render::RenderCounterReader work(fixture.Render);
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		const auto counter = core::Metrics::Get("render.adornments.upload_bytes");
-		uploaded = counter ? static_cast<uint64_t>(counter->Value) : 0;
+		uploaded = work[render::RenderCounter::AdornmentsUploadBytes];
 		ran = frame.Ran(core::Name("adornments"));
 		return Count(CapturePresentationResource(
 			fixture.Render, core::Name("tonemapped"), view.Slot, target.Width, target.Height

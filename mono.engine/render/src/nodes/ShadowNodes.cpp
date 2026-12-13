@@ -4,10 +4,10 @@
 
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -169,7 +169,7 @@ namespace engine::render {
 
 				pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &shadowTarget);
 				if (!pass) return false;
-				core::Metrics::Count("render.shadow.clears", 1);
+				Count(RenderCounter::ShadowClears, 1);
 				// Empty source captures need a clear without nonexistent instance buffers.
 				if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
 					State->BindPipeline(pass, State->ShadowPipeline, Impl::PipelineFamily::Shadow);

@@ -1,7 +1,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/Cull.hpp>
@@ -717,7 +717,7 @@ namespace engine::render {
 			begin = end;
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
-		core::Metrics::Count("render.surface_lookup.probes", static_cast<double>(surfaceLookupProbes));
+		Count(RenderCounter::SurfaceLookupProbes, surfaceLookupProbes);
 		// The initial source upload remains valid when no capture replaced the shared buffer.
 		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices)) {
 			return false;

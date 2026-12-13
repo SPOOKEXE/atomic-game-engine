@@ -6,7 +6,6 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/Texture.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -14,6 +13,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
 #include <engine/render/resources/ResourceImageQueue.hpp>
@@ -1069,56 +1069,36 @@ static void CheckWeatherMirror(FixtureDevice &fixture) {
 	surface.Height = HEIGHT;
 	view.Surfaces = std::span(&surface, 1);
 	render::OverlayImage overlay;
-	static constexpr std::array<std::string_view, 4> metricNames{
-		"render.weather.capture_views",
-		"render.weather.capture_canonical_fallbacks",
-		"render.weather.ray_dispatches",
-		"render.weather.reconstruct_dispatches"
+	static constexpr std::array weatherWork{
+		render::RenderCounter::WeatherCaptureViews,
+		render::RenderCounter::WeatherCaptureCanonicalFallbacks,
+		render::RenderCounter::WeatherRayDispatches,
+		render::RenderCounter::WeatherReconstructDispatches
 	};
 	constexpr std::array<std::string_view, 3> captureLabels{"disabled", "enabled", "restored"};
-	struct CaptureMetricSample {
-		std::array<std::optional<core::Counter>, metricNames.size()> Before;
-		std::array<std::optional<core::Counter>, metricNames.size()> After;
+	struct CaptureWork {
+		std::array<uint64_t, weatherWork.size()> Counts{};
 		uint32_t SurfacePasses = 0;
 	};
-	std::array<CaptureMetricSample, captureLabels.size()> captureMetrics{};
+	std::array<CaptureWork, captureLabels.size()> captureWork{};
 	size_t captureIndex = 0;
-	const auto readWeatherMetrics = [&] {
-		std::array<std::optional<core::Counter>, metricNames.size()> values{};
-		for (size_t index = 0; index < metricNames.size(); ++index)
-			values[index] = core::Metrics::Get(metricNames[index]);
-		return values;
-	};
-	const auto appendMetricDiagnostic = [&](std::ostringstream &out,
-											size_t index,
-											const std::optional<core::Counter> &before,
-											const std::optional<core::Counter> &after) {
-		const double beforeValue = before ? before->Value : 0.0;
-		const double afterValue = after ? after->Value : 0.0;
-		out << ' ' << metricNames[index] << "={before:" << beforeValue << ",after:" << afterValue
-			<< ",delta:";
-		if (afterValue < beforeValue)
-			out << "reset";
-		else
-			out << afterValue - beforeValue;
-		out << '}';
+	const auto describeCapture = [&](std::ostringstream &out, size_t index) {
+		const auto &work = captureWork[index];
+		out << "capture=" << captureLabels[index] << " SurfacePasses=" << work.SurfacePasses;
+		for (size_t counter = 0; counter < weatherWork.size(); ++counter)
+			out << ' ' << render::Describe(weatherWork[counter]) << '=' << work.Counts[counter];
 	};
 	const auto capture = [&](bool enabled) {
-		auto &metrics = captureMetrics[captureIndex++];
-		metrics.Before = readWeatherMetrics();
+		auto &recorded = captureWork[captureIndex];
+		render::RenderCounterReader work(fixture.Render);
 		environment.Weather.Enabled = enabled;
 		view.Damage.Scene = true;
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		metrics.SurfacePasses = frame.SurfacePasses;
-		metrics.After = readWeatherMetrics();
+		recorded.SurfacePasses = frame.SurfacePasses;
+		for (size_t counter = 0; counter < weatherWork.size(); ++counter)
+			recorded.Counts[counter] = work[weatherWork[counter]];
 		std::ostringstream captureDiagnostic;
-		const size_t labelIndex = captureIndex - 1;
-		captureDiagnostic << "capture=" << captureLabels[labelIndex]
-						  << " counter_scope=whole_render SurfacePasses=" << metrics.SurfacePasses;
-		for (size_t metricIndex = 0; metricIndex < metricNames.size(); ++metricIndex)
-			appendMetricDiagnostic(
-				captureDiagnostic, metricIndex, metrics.Before[metricIndex], metrics.After[metricIndex]
-			);
+		describeCapture(captureDiagnostic, captureIndex++);
 		INFO(captureDiagnostic.str());
 		REQUIRE(frame.Submitted);
 		REQUIRE(frame.SurfacePasses > 0);
@@ -1216,15 +1196,10 @@ static void CheckWeatherMirror(FixtureDevice &fixture) {
 			}
 		}
 	std::ostringstream diagnostic;
-	diagnostic << "weather mirror diagnostics counter_scope=whole_render";
-	for (size_t captureIndex = 0; captureIndex < captureMetrics.size(); ++captureIndex) {
-		const auto &metrics = captureMetrics[captureIndex];
-		diagnostic << "\n capture=" << captureLabels[captureIndex]
-				   << " counter_scope=whole_render SurfacePasses=" << metrics.SurfacePasses;
-		for (size_t metricIndex = 0; metricIndex < metricNames.size(); ++metricIndex)
-			appendMetricDiagnostic(
-				diagnostic, metricIndex, metrics.Before[metricIndex], metrics.After[metricIndex]
-			);
+	diagnostic << "weather mirror diagnostics";
+	for (size_t index = 0; index < captureWork.size(); ++index) {
+		diagnostic << "\n ";
+		describeCapture(diagnostic, index);
 	}
 	diagnostic << "\n interior_rgb_stats rgb_units=rgb8_code";
 	for (size_t image = 0; image < captureLabels.size(); ++image) {
@@ -1411,19 +1386,13 @@ static void CheckGridInMirror(FixtureDevice &fixture) {
 	view.Grid.Offset = {.3f, 0, .4f};
 	render::OverlayImage overlay;
 	uint32_t capturedDrawCalls = 0;
-	double capturedRasterPasses = 0;
-	const auto rasterPasses = [] {
-		const core::Name name("render.transparent.raster_passes");
-		for (const auto &counter : core::Metrics::Snapshot().Counters)
-			if (counter.Name == name) return counter.Value;
-		return 0.0;
-	};
+	uint64_t capturedRasterPasses = 0;
 	const auto capture = [&] {
 		view.Damage.Scene = true;
-		const auto rasterPassesBefore = rasterPasses();
+		render::RenderCounterReader work(fixture.Render);
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		capturedDrawCalls = frame.DrawCalls;
-		capturedRasterPasses = rasterPasses() - rasterPassesBefore;
+		capturedRasterPasses = work[render::RenderCounter::TransparentRasterPasses];
 		CHECK(frame.SurfacePasses >= 2);
 		return CaptureResource(
 			fixture.Render, core::Name("tonemapped"), 0, WIDTH, HEIGHT, ImageFormat::Rgba8Unorm

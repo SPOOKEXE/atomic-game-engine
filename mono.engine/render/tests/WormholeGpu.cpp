@@ -260,12 +260,12 @@ namespace {
 }
 
 TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu][wormhole][.]") {
-	test_support::SetWormholeExitOutputForTests(true);
-	test_support::SetWormholeSynchronousBakeForTests(true);
+	test_support::WormholeExitOutput.Arm();
+	test_support::WormholeSynchronousBake.Arm();
 	struct Reset {
 		~Reset() {
-			test_support::SetWormholeExitOutputForTests(false);
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeExitOutput.Disarm();
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 	} reset;
 	FixtureDevice fixture;
@@ -622,10 +622,10 @@ TEST_CASE(
 	"an object near the far mouth is seen through the lens where the reference march puts it",
 	"[render][gpu][wormhole][.]"
 ) {
-	test_support::SetWormholeSynchronousBakeForTests(true);
+	test_support::WormholeSynchronousBake.Arm();
 	struct Reset {
 		~Reset() {
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 	} reset;
 	FixtureDevice fixture;
@@ -685,12 +685,12 @@ TEST_CASE(
 	view.Lighting.Wormholes[0] = pair;
 	view.Lighting.WormholeCount = 1;
 	const auto render = [&](bool parallax) {
-		test_support::SetWormholeParallaxDisabledForTests(!parallax);
+		if (!parallax) test_support::WormholeParallaxOff.Arm();
 		view.Damage.Scene = true;
 		OverlayImage overlay;
 		for (int frame = 0; frame < 3; ++frame)
 			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-		test_support::SetWormholeParallaxDisabledForTests(false);
+		test_support::WormholeParallaxOff.Disarm();
 		return CaptureHalf(fixture.Render, OUTPUT, SIDE, SIDE);
 	};
 	const auto corrected = render(true);

@@ -23,6 +23,10 @@ namespace studio {
 		using render_pipeline::AuthoredNode;
 		using render_pipeline::Binding;
 
+		ang::NodeStatus StatusOf(const engine::render::RenderNodeRecord &record) {
+			return record.Accepted ? ang::NodeStatus::Ran : ang::NodeStatus::Failed;
+		}
+
 		constexpr std::string_view TYPE_PREFIX = "render.pass.";
 		constexpr std::string_view INTERNAL_PREFIX = "__render.";
 
@@ -1185,7 +1189,7 @@ namespace studio {
 		const ang::Graph &graph,
 		const RenderGraph &built,
 		const PipelineProfile &profile,
-		const engine::render::PipelineRun &run,
+		std::span<const engine::render::RenderNodeRecord> records,
 		ang::Plan &plan,
 		ang::RunReport &report,
 		ang::RunTimeline &timeline
@@ -1209,11 +1213,11 @@ namespace studio {
 				}
 			}
 			if (const Node *pass = built.Find(id)) {
-				for (const auto &visit : run.Nodes) {
-					if (visit.Node != pass->Name) continue;
+				for (const engine::render::RenderNodeRecord &record : records) {
+					if (record.Name != pass->Name) continue;
 					// Per-view nodes add up; a refusal outranks a pass that ran.
-					if (entry.Status != ang::NodeStatus::Failed) entry.Status = visit.Status;
-					entry.Milliseconds += visit.Milliseconds;
+					if (entry.Status != ang::NodeStatus::Failed) entry.Status = StatusOf(record);
+					entry.Milliseconds += record.CpuMilliseconds;
 				}
 			}
 			for (const ProfilePass &pass : profile.Passes) {
@@ -1228,18 +1232,20 @@ namespace studio {
 			report.Nodes.push_back(std::move(entry));
 		}
 		plan.Reindex();
-		report.Milliseconds = run.Milliseconds;
+		for (const engine::render::RenderNodeRecord &record : records)
+			report.Milliseconds =
+				std::max(report.Milliseconds, record.BeginMilliseconds + record.CpuMilliseconds);
 		timeline = ang::RunTimeline(1);
-		if (!run.Nodes.empty()) {
-			ang::TimelineRun frame{.RunNumber = 1, .Milliseconds = run.Milliseconds};
-			for (const auto &visit : run.Nodes) {
-				const int64_t at = plan.Find(visit.Node.Text());
-				const auto begin = static_cast<int64_t>(visit.BeginMilliseconds * 1.0e6);
+		if (!records.empty()) {
+			ang::TimelineRun frame{.RunNumber = 1, .Milliseconds = report.Milliseconds};
+			for (const engine::render::RenderNodeRecord &record : records) {
+				const int64_t at = plan.Find(record.Name.Text());
+				const auto begin = static_cast<int64_t>(record.BeginMilliseconds * 1.0e6);
 				frame.Samples.push_back(
 					{.Node = at < 0 ? 0u : static_cast<uint32_t>(at),
 					 .BeginNanoseconds = begin,
-					 .EndNanoseconds = begin + static_cast<int64_t>(visit.Milliseconds * 1.0e6),
-					 .Outcome = visit.Status}
+					 .EndNanoseconds = begin + static_cast<int64_t>(record.CpuMilliseconds * 1.0e6),
+					 .Outcome = StatusOf(record)}
 				);
 			}
 			timeline.Push(std::move(frame));

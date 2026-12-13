@@ -1,8 +1,8 @@
 #include "weather/WeatherShadows.hpp"
 
+#include "pipeline/RenderCounters.hpp"
 #include "weather/WeatherGpu.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/weather/Consumers.hpp>
@@ -183,7 +183,7 @@ namespace engine::render {
 			views[count] = demand;
 			return count + 1;
 		} else {
-			core::Metrics::Count("render.weather.shadow_refused_demands", 1);
+			Count(RenderCounter::WeatherShadowRefusedDemands, 1);
 			return count;
 		}
 	}
@@ -240,9 +240,9 @@ namespace engine::render {
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_DispatchGPUCompute(pass, (plan.Resolution + 7) / 8, (plan.Resolution * plan.Cascades + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
-		core::Metrics::Count("render.weather.shadow_dispatches", 1);
-		core::Metrics::Count(
-			"render.weather.shadow_texels", uint64_t(plan.Resolution) * plan.Resolution * plan.Cascades
+		Count(RenderCounter::WeatherShadowDispatches, 1);
+		Count(
+			RenderCounter::WeatherShadowTexels, uint64_t(plan.Resolution) * plan.Resolution * plan.Cascades
 		);
 		return true;
 	}

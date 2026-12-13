@@ -5,7 +5,6 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "raytrace/RayScene.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -28,7 +27,6 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -73,6 +71,7 @@
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -144,46 +143,25 @@ namespace engine::render {
 				continue;
 			}
 
-			// **Published only when this slot is not older than what is already
-			// on show.** Slots resolve out of order, and a stale one overwriting
-			// a fresh one would make the panel walk backwards in time.
-			const bool publish = TimingSequence[slot] >= ResolvedTimingSequence;
-			if (publish) {
-				GpuTimings.clear();
-			}
-
 			for (const PassMarks &marks : PendingMarks[slot]) {
 				if (marks.Opened >= count || marks.Closed >= count) {
 					continue;
 				}
-				// **Microseconds, which is what `PassTimings` documents itself to
-				// report.** `VulkanTimestamps::Between` returns nanoseconds -
-				// ticks already multiplied by the device's `timestampPeriod` -
-				// so this divide is the one that fixes the unit, and the
-				// frame graph below has to divide again because it takes
-				// milliseconds. Getting that second divide wrong reads as a
-				// renderer spending three seconds of GPU time in a third of a
-				// second of wall clock, which is how it was caught.
-				const double microseconds =
-					VulkanTimestamps::Between(times, marks.Opened, marks.Closed) / 1000.0;
+				// `Between` returns nanoseconds; both readers take milliseconds.
+				const double milliseconds =
+					VulkanTimestamps::Between(times, marks.Opened, marks.Closed) / 1.0e6;
 
-				if (publish) {
-					GpuTimings[marks.Name.Id()] += microseconds;
-				}
+				// This loop runs once per submitted slot and clears its marks below,
+				// so each pass is reported exactly once however late it resolves.
+				if (marks.Source) Recorder.AddGpuPass(*marks.Source, marks.Name, milliseconds);
 
-				// **Every slot, not just the published one.** `GpuTimings` is a
-				// snapshot for a panel, so dropping a straggler is right for
-				// it. The GPU frame graph is a total over a run, so every slot
-				// reaches it exactly once: this loop runs once per submitted
-				// slot and each slot's marks are cleared below.
-				//
 				// **Its own graph, not the CPU one.** A query pool resolves a
 				// few frames late and device time overlaps the CPU's, so a GPU
 				// range in the CPU tree read as render cost it was not.
 				// `GpuSpanName` owns the decorated text (`gpu ssao`).
 				core::GpuFrameGraph::Report(
 					GpuSpanName(marks.Name),
-					static_cast<float>(microseconds / 1000.0),
+					static_cast<float>(milliseconds),
 					static_cast<float>(times[marks.Opened] / 1.0e6)
 				);
 			}
@@ -212,12 +190,8 @@ namespace engine::render {
 				capture.Reason.clear();
 			}
 
-			if (publish) {
-				ResolvedTimingSequence = TimingSequence[slot];
-			}
 			PendingMarks[slot].clear();
 			PendingCaptureTimings[slot].clear();
-			TimingSequence[slot] = 0;
 		}
 	}
 
@@ -399,63 +373,6 @@ namespace engine::render {
 		return State == nullptr ? core::Name{} : State->Inspected;
 	}
 
-	void ObservePipeline(Renderer &renderer, core::Name pipeline) {
-		auto &State = RendererAccess::State(renderer);
-		RendererAccess::RequireOwningThread(renderer, "ObservePipeline");
-		if (State == nullptr || State->ObservedPipeline == pipeline) return;
-		State->ObservedPipeline = pipeline;
-		State->ObservedScratch = {};
-		State->ObservedRun = {};
-		State->Observer = {};
-		if (!pipeline.IsValid()) return;
-		const auto now = [] {
-			return std::chrono::duration_cast<std::chrono::nanoseconds>(
-					   std::chrono::steady_clock::now().time_since_epoch()
-			)
-				.count();
-		};
-		auto *state = State.get();
-		state->Observer.Hooks.PreNode = [state, now](const ang::NodeInfo &) {
-			state->ObservedNodeStart = now();
-		};
-		state->Observer.Hooks.PostNode = [state, now](const ang::NodeInfo &info, ang::NodeStatus status) {
-			// The engine executor names nodes `render.<authored name>`.
-			constexpr std::string_view PREFIX = "render.";
-			std::string_view name = info.Id;
-			if (name.starts_with(PREFIX)) name.remove_prefix(PREFIX.size());
-			const int64_t end = now();
-			state->ObservedScratch.Nodes.push_back({
-				.Node = core::Name(name),
-				.Status = status,
-				.BeginMilliseconds =
-					static_cast<double>(state->ObservedNodeStart - state->ObservedStart) / 1.0e6,
-				.Milliseconds = static_cast<double>(end - state->ObservedNodeStart) / 1.0e6,
-			});
-			state->ObservedScratch.Milliseconds = static_cast<double>(end - state->ObservedStart) / 1.0e6;
-		};
-	}
-
-	const PipelineRun &ObservedRun(const Renderer &renderer) {
-		const auto &State = RendererAccess::State(renderer);
-		static const PipelineRun NONE;
-		return State != nullptr ? State->ObservedRun : NONE;
-	}
-
-	graph::EngineObserver *Renderer::Impl::ObserverFor(core::Name pipeline) {
-		if (!ObservedPipeline.IsValid() || pipeline != ObservedPipeline) return nullptr;
-		if (ObservedFrame != FrameCounter || ObservedScratch.Nodes.empty()) {
-			if (!ObservedScratch.Nodes.empty()) ObservedRun = std::move(ObservedScratch);
-			ObservedScratch = {};
-			ObservedScratch.Pipeline = pipeline;
-			ObservedFrame = FrameCounter;
-			ObservedStart = std::chrono::duration_cast<std::chrono::nanoseconds>(
-								std::chrono::steady_clock::now().time_since_epoch()
-			)
-								.count();
-		}
-		return &Observer;
-	}
-
 	Renderer::ReadbackImage Renderer::Readback() const {
 		ReadbackImage image;
 		if (State == nullptr || !State->Preview.Pending.HasImage()) {
@@ -469,18 +386,6 @@ namespace engine::render {
 		image.Histogram = State->Preview.Histogram;
 		image.Age = State->Preview.Pending.Age(State->FrameCounter);
 		return image;
-	}
-
-	const std::unordered_map<uint32_t, double> &Renderer::PassTimings() const {
-		return State->GpuTimings;
-	}
-
-	uint64_t Renderer::PassTimingSequence() const {
-		return State->ResolvedTimingSequence;
-	}
-
-	const std::unordered_map<uint32_t, double> &Renderer::PassWallTimes() const {
-		return State->WallTimings;
 	}
 
 	bool Renderer::Timed() const {
@@ -1017,16 +922,9 @@ namespace engine::render {
 			slot = {};
 		}
 		for (auto &image : State->ImportedPortals) {
-#if ENGINE_ASSERTS_ENABLED
 			const uint64_t released = image.Handle;
-#endif
 			State->ReleasePortalImport(image);
-#if ENGINE_ASSERTS_ENABLED
-			if (released != 0)
-				test_support::ObservePortalRendererTerminal(
-					{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
-				);
-#endif
+			if (released != 0) State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, released, true);
 		}
 		State->ReleaseResidentImageCache();
 		gpu::ReleaseTransferBuffer(device, State->PortalImportStaging);
@@ -1387,7 +1285,8 @@ namespace engine::render {
 		// `Shutdown` above already did.
 		const ProfilingTier profileTier = State->ProfileTier;
 		const uint32_t profileSampleRate = State->ProfileSampleRate;
-		State = std::make_unique<Impl>();
+		const auto ended = std::exchange(State, std::make_unique<Impl>());
+		State->Recorder.Continue(ended->Recorder);
 		State->ProfileTier = profileTier;
 		State->ProfileSampleRate = profileSampleRate;
 	}
@@ -1412,16 +1311,10 @@ namespace engine::render {
 				DropPortalCaptureTree(*this, tree.Token);
 		for (auto &image : State->ImportedPortals) {
 			if (image.Binding.World == world && image.Binding.WorldName == name) {
-#if ENGINE_ASSERTS_ENABLED
 				const uint64_t released = image.Handle;
-#endif
 				State->ReleasePortalImport(image);
-#if ENGINE_ASSERTS_ENABLED
 				if (released != 0)
-					test_support::ObservePortalRendererTerminal(
-						{this, test_support::PortalRendererTerminalKind::ReleasePortalImport, released, true}
-					);
-#endif
+					State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, released, true);
 			}
 		}
 		// World-scoped graph resources use the world id as their owner. Retire

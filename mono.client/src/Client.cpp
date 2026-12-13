@@ -3493,12 +3493,12 @@ namespace client {
 		FrameTimingFile << FramesDrawn << ',';
 		if (LastTimedFrame) FrameTimingFile << Milliseconds(now - *LastTimedFrame).count();
 		FrameTimingFile << ',' << Milliseconds(now - stepStarted).count() << ',';
-		if (const uint64_t sequence = Renderer.PassTimingSequence(); sequence > LastGpuTimingSequence) {
-			LastGpuTimingSequence = sequence;
-			double microseconds = 0.0;
-			for (const auto &[pass, time] : Renderer.PassTimings())
-				microseconds += time;
-			FrameTimingFile << microseconds / 1000.0;
+		if (!FramePassTimes) FramePassTimes.emplace(Renderer);
+		if (FramePassTimes->Update()) {
+			double milliseconds = 0.0;
+			for (const auto &[pass, time] : FramePassTimes->Gpu())
+				milliseconds += time;
+			FrameTimingFile << milliseconds;
 		}
 		FrameTimingFile << '\n';
 		LastTimedFrame = now;

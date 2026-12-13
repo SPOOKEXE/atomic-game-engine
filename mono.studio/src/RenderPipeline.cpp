@@ -1,10 +1,10 @@
-#include <engine/core/FrameGraph.hpp>
+#include "EditorState.hpp"
+
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 #include <engine/ui/Theme.hpp>
@@ -21,18 +21,6 @@
 namespace studio {
 
 	namespace {
-		// Microseconds for a pass from a renderer timing table, by name then kind.
-		template <typename Timings>
-		double RenderPassTiming(const Timings &timings, const engine::graph::ProfilePass &pass) {
-			if (const auto named = timings.find(pass.Name.Id()); named != timings.end()) {
-				return named->second;
-			}
-			if (const auto kind = timings.find(pass.Kind.Id()); kind != timings.end()) {
-				return kind->second;
-			}
-			return 0.0;
-		}
-
 		bool ContainsInsensitive(std::string text, std::string wanted) {
 			for (char &letter : text) {
 				letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
@@ -72,10 +60,7 @@ namespace studio {
 	}
 
 	void Editor::DrawRenderPipeline() {
-		if (!ShowRenderPipeline) {
-			engine::render::ObservePipeline(Renderer, {});
-			return;
-		}
+		if (!ShowRenderPipeline) return;
 		// A hidden dock tab makes Begin return false. Keep every preview evaluation,
 		// graph build, texture lookup, and GPU refresh below this gate.
 		if (!BeginPanel("Render Pipeline", &ShowRenderPipeline, ImGuiWindowFlags_MenuBar)) {
@@ -84,7 +69,7 @@ namespace studio {
 		}
 
 		PrepareRenderPipelineCanvas();
-		engine::render::ObservePipeline(Renderer, RenderPipelineInstalledName);
+		State->RenderPipelineFrames.Read(RenderPipelineInstalledName);
 		if (RenderPipelineNeedsLoad(RenderPipelineTriedWorld, Active.Index)) {
 			LoadRenderPipeline(Active, {});
 		}
@@ -277,10 +262,7 @@ namespace studio {
 						const uint32_t height = WorldTarget.IsValid() ? WorldTarget.Height : 1080;
 						engine::graph::PipelineProfile profile =
 							engine::graph::ProfilePipeline(previewGraph, compiled, width, height);
-						for (engine::graph::ProfilePass &pass : profile.Passes) {
-							pass.Elapsed = RenderPassTiming(Renderer.PassTimings(), pass);
-							pass.Wall = RenderPassTiming(Renderer.PassWallTimes(), pass);
-						}
+						State->RenderPipelineFrames.Time(profile);
 						engine::ang::Plan plan;
 						engine::ang::RunReport report;
 						engine::ang::RunTimeline timeline;
@@ -288,7 +270,7 @@ namespace studio {
 							RenderPipelineGraph,
 							previewGraph,
 							profile,
-							engine::render::ObservedRun(Renderer),
+							State->RenderPipelineFrames.Nodes(),
 							plan,
 							report,
 							timeline

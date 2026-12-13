@@ -14,10 +14,10 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "interface/AdornmentBatch.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <glm/mat4x4.hpp>
@@ -119,7 +119,7 @@ namespace engine::render {
 			if (slot.Revision == geometry.Revision()) return 0;
 			ENGINE_PROFILE_CAT("upload adornments", core::ProfileCategory::Render);
 			const size_t dropped = PackAdornments(geometry.Lines(), geometry.Faces(), Records);
-			core::Metrics::Count("render.adornments.dropped", dropped);
+			Count(RenderCounter::AdornmentsDropped, dropped);
 			const uint32_t bytes = static_cast<uint32_t>(Records.size() * sizeof(AdornmentRecord));
 			if (bytes != 0) {
 				// Doubling, so a selection that grows by one does not rebuild each time.
@@ -189,7 +189,7 @@ namespace engine::render {
 			return false;
 		}
 		Result.UploadedBytes += *uploaded;
-		core::Metrics::Count("render.adornments.upload_bytes", *uploaded);
+		Count(RenderCounter::AdornmentsUploadBytes, *uploaded);
 		if (slot.Count == 0) return true;
 
 		const Impl::NamedTexture depth =
@@ -228,7 +228,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(opened, 6, slot.Count, 0, 0);
 		SDL_EndGPURenderPass(opened);
 		Result.DrawCalls++;
-		core::Metrics::Count("render.adornments.records", slot.Count);
+		Count(RenderCounter::AdornmentsRecords, slot.Count);
 		return true;
 	}
 }

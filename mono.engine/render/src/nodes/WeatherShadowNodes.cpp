@@ -1,8 +1,7 @@
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherShadows.hpp"
-
-#include <engine/core/Metrics.hpp>
 
 #include <algorithm>
 
@@ -58,7 +57,7 @@ namespace engine::render {
 		if (!description || description->Kind != graph::ResourceKind::Storage ||
 			description->Format != graph::ResourceFormat::RGBA16F) {
 			found->Shadows = {};
-			core::Metrics::Count("render.weather.shadow_resource_refusals", 1);
+			Count(RenderCounter::WeatherShadowResourceRefusals, 1);
 			return true;
 		}
 		const auto retainCompatible = [&] {
@@ -80,7 +79,7 @@ namespace engine::render {
 		if (retained.IsValid() && found->Shadows.Texture == retained.Texture &&
 			retained.Width == plan.Resolution && retained.Height == plan.Resolution * plan.Cascades &&
 			found->Shadows.Contents.Matches(plan.Signature, Live.Command)) {
-			core::Metrics::Count("render.weather.shadow_cache_hits", 1);
+			Count(RenderCounter::WeatherShadowCacheHits, 1);
 			found->Shadows.Deferred = false;
 			StageHistoryWrites(context, Live.Command);
 			return true;
@@ -100,7 +99,7 @@ namespace engine::render {
 		if (readyAndCompatible && (deferringThisFrame || !found->Shadows.Deferred)) {
 			found->Shadows.Deferred = true;
 			found->Shadows.DeferredFrame = State->FrameCounter;
-			core::Metrics::Count("render.weather.shadow_staggered", 1);
+			Count(RenderCounter::WeatherShadowStaggered, 1);
 			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
@@ -108,13 +107,13 @@ namespace engine::render {
 		auto *cells = GraphBuffer(context.Reads[0], context, false);
 		auto *pages = GraphBuffer(context.Reads[1], context, false);
 		if (!cells || !pages || cells != found->Cells || pages != found->Pages) {
-			core::Metrics::Count("render.weather.shadow_missing_fields", 1);
+			Count(RenderCounter::WeatherShadowMissingFields, 1);
 			return retainCompatible();
 		}
 		if (!State->WeatherShadowCompute)
 			State->WeatherShadowCompute = State->LoadComputePipeline("weather-shadow.comp", 0, 3, 1, 0, 8, 8);
 		if (!State->WeatherShadowCompute) {
-			core::Metrics::Count("render.weather.shadow_pipeline_refusals", 1);
+			Count(RenderCounter::WeatherShadowPipelineRefusals, 1);
 			return retainCompatible();
 		}
 		State->GraphResources.WorldNames[Input.World] = Input.Source->WorldName;
@@ -127,7 +126,7 @@ namespace engine::render {
 			true
 		);
 		if (!target.IsValid()) {
-			core::Metrics::Count("render.weather.shadow_allocation_refusals", 1);
+			Count(RenderCounter::WeatherShadowAllocationRefusals, 1);
 			return retainCompatible();
 		}
 		EnterNamedPass(context.Name);
@@ -145,11 +144,11 @@ namespace engine::render {
 			)) {
 			// A refused pass may have cycled the target. Never certify that backing as the old map.
 			found->Shadows = {};
-			core::Metrics::Count("render.weather.shadow_record_refusals", 1);
+			Count(RenderCounter::WeatherShadowRecordRefusals, 1);
 			return true;
 		}
 		found->Shadows.Stage(plan, target.Texture, Live.Command);
-		core::Metrics::Count("render.weather.shadow_rebuilds", 1);
+		Count(RenderCounter::WeatherShadowRebuilds, 1);
 		++Result.ComputeDispatches;
 		StageHistoryWrites(context, Live.Command);
 		return true;

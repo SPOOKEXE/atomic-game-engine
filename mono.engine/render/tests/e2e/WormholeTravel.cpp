@@ -303,10 +303,10 @@ TEST_CASE(
 //   subject never does, carried by `physics::TraverseWormholeCameras`.
 // A pop is a frame change much larger than both of its neighbours.
 TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render][gpu][wormhole][e2e][.]") {
-	test_support::SetWormholeSynchronousBakeForTests(true);
+	test_support::WormholeSynchronousBake.Arm();
 	struct Reset {
 		~Reset() {
-			test_support::SetWormholeSynchronousBakeForTests(false);
+			test_support::WormholeSynchronousBake.Disarm();
 		}
 	} reset;
 	WormholeDevice device;

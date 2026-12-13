@@ -7,9 +7,11 @@
 // graph resources without running a shader over every pixel.
 
 #include "../EnvironmentModes.hpp"
+#include "../RendererTestHooks.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherFallback.hpp"
 
@@ -32,6 +34,15 @@
 #include <type_traits>
 
 namespace engine::render {
+
+	namespace {
+		// The clock weather transitions present by, in seconds.
+		double WeatherPresentationSeconds() {
+			if (test_support::WeatherPresentationClock.Armed())
+				return double(test_support::WeatherPresentationClock.Value()) * 1e-9;
+			return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+	}
 
 	void ViewRecording::RegisterShadingNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		RegisterWeatherShadowNodes(frameNodes);
@@ -105,7 +116,7 @@ namespace engine::render {
 		for (auto &generation : State->WeatherGenerations)
 			if (generation.World == Input.World && generation.Pipeline == Prepared.Pipeline->Name)
 				RefuseWeatherPublication(generation);
-		core::Metrics::Count("render.weather.product_refusals", 1);
+		Count(RenderCounter::WeatherProductRefusals, 1);
 		return true;
 	}
 
@@ -349,9 +360,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		core::Metrics::Count(
-			"render.ambient.output_bytes", uint64_t(first.Width) * first.Height * (response ? 16 : 8)
-		);
+		Count(RenderCounter::AmbientOutputBytes, uint64_t(first.Width) * first.Height * (response ? 16 : 8));
 		return true;
 	}
 
@@ -391,9 +400,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		core::Metrics::Count(
-			"render.colour_compose.output_bytes", uint64_t(output.Width) * output.Height * 8
-		);
+		Count(RenderCounter::ColourComposeOutputBytes, uint64_t(output.Width) * output.Height * 8);
 		return true;
 	}
 
@@ -457,9 +464,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		core::Metrics::Count(
-			"render.depth_compose.output_bytes", uint64_t(colour.Width) * colour.Height * 12
-		);
+		Count(RenderCounter::DepthComposeOutputBytes, uint64_t(colour.Width) * colour.Height * 12);
 		return true;
 	}
 
@@ -561,7 +566,7 @@ namespace engine::render {
 				))
 				return false;
 			if (!zeroBackground) Live.FarLinearDepth = target.Texture;
-			core::Metrics::Count("render.empty_depth.clears", 1);
+			Count(RenderCounter::EmptyDepthClears, 1);
 			return true;
 		}
 
@@ -1133,10 +1138,10 @@ namespace engine::render {
 			const SDL_Rect scissor{0, 0, int(baseline.Width), int(baseline.Height)};
 			if (emptyLighting) {
 				SDL_EndGPURenderPass(pass);
-				core::Metrics::Count("render.empty_lighting.clears", 1);
-				core::Metrics::Count("render.colour_clear.commands", 1);
-				core::Metrics::Count(
-					"render.colour_clear.bytes",
+				Count(RenderCounter::EmptyLightingClears, 1);
+				Count(RenderCounter::ColourClearCommands, 1);
+				Count(
+					RenderCounter::ColourClearBytes,
 					uint64_t(baseline.Width) * baseline.Height * (directionalRequested ? 40 : 24)
 				);
 			} else {
@@ -1164,12 +1169,12 @@ namespace engine::render {
 				SDL_EndGPURenderPass(pass);
 				++Result.DrawCalls;
 			}
-			core::Metrics::Count(
-				"render.lighting_baseline.output_bytes", uint64_t(baseline.Width) * baseline.Height * 16
+			Count(
+				RenderCounter::LightingBaselineOutputBytes, uint64_t(baseline.Width) * baseline.Height * 16
 			);
 			if (directionalRequested)
-				core::Metrics::Count(
-					"render.directional_response.output_bytes",
+				Count(
+					RenderCounter::DirectionalResponseOutputBytes,
 					uint64_t(baseline.Width) * baseline.Height * 16
 				);
 			// Each capture target is rendered with exactly one source row. It is
@@ -1224,10 +1229,8 @@ namespace engine::render {
 					auto *emptyPass = SDL_BeginGPURenderPass(Live.Command, emptyTargets, 2, nullptr);
 					if (!emptyPass) return false;
 					SDL_EndGPURenderPass(emptyPass);
-					core::Metrics::Count("render.colour_clear.commands", 1);
-					core::Metrics::Count(
-						"render.colour_clear.bytes", uint64_t(target.Width) * target.Height * 17
-					);
+					Count(RenderCounter::ColourClearCommands, 1);
+					Count(RenderCounter::ColourClearBytes, uint64_t(target.Width) * target.Height * 17);
 					continue;
 				}
 				const uint32_t lightRow = static_cast<uint32_t>(row - Prepared.SceneLightIds.begin());
@@ -1302,7 +1305,7 @@ namespace engine::render {
 								  }
 				))
 				return false;
-			core::Metrics::Count("render.empty_lighting.clears", 1);
+			Count(RenderCounter::EmptyLightingClears, 1);
 			if (blackSkyLit) Live.BlackSkyLit = pbr.Lit;
 			return true;
 		}
@@ -1366,7 +1369,7 @@ namespace engine::render {
 				if (viewCount < views.size())
 					views[viewCount++] = view.Demand;
 				else
-					core::Metrics::Count("render.weather.refused_view_demands", 1);
+					Count(RenderCounter::WeatherRefusedViewDemands, 1);
 			}
 		WeatherResidencyView currentView;
 		currentView.View.Key = scene::MixSignature(
@@ -1391,7 +1394,7 @@ namespace engine::render {
 			else {
 				// Every refused refinement still samples the guaranteed whole-world coarse field.
 				views[viewCount - 1] = currentView;
-				core::Metrics::Count("render.weather.refused_view_demands", 1);
+				Count(RenderCounter::WeatherRefusedViewDemands, 1);
 			}
 		}
 		const auto shadowPlan = BuildWeatherShadowPlan(
@@ -1422,16 +1425,14 @@ namespace engine::render {
 			),
 			std::span(views.data(), viewCount),
 			State->FrameCounter + 1,
-			State->WeatherPresentationSeconds
-				? *State->WeatherPresentationSeconds
-				: std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()
+			WeatherPresentationSeconds()
 		);
 		if (!plan) return RefuseWeather();
 		found->FieldWords = plan->FieldWords;
 		found->TransitionAlpha = plan->TransitionAlpha;
 		found->PreviousPageCount = static_cast<uint32_t>(plan->PreviousPages.size());
 		if (found->Residency.Matches(plan->Signature, Live.Command)) {
-			core::Metrics::Count("render.weather.residency_cache_hits", 1);
+			Count(RenderCounter::WeatherResidencyCacheHits, 1);
 			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
@@ -1458,7 +1459,7 @@ namespace engine::render {
 			))
 			return RefuseWeather();
 		found->Residency.Stage(plan->Signature, Live.Command);
-		core::Metrics::Count("render.weather.refused_refinements", plan->RefusedRefinements);
+		Count(RenderCounter::WeatherRefusedRefinements, plan->RefusedRefinements);
 		core::Metrics::SetGauge("render.weather.maintenance_age_ticks", plan->MaintenanceAgeTicks);
 		core::Metrics::SetGauge("render.weather.coarse_pages", plan->CoarsePages);
 		StageHistoryWrites(context, Live.Command);
@@ -1608,7 +1609,7 @@ namespace engine::render {
 						++Result.AsyncComputeCommandBuffers;
 					} else if (!staged && !refused) {
 						found->PhysicalOwner->RefusedStageSignature = stageSignature;
-						core::Metrics::Count("render.weather.stateful.fallbacks", 1);
+						Count(RenderCounter::WeatherStatefulFallbacks, 1);
 					}
 				}
 			}
@@ -1653,7 +1654,7 @@ namespace engine::render {
 				found->PendingRenderInputs = *inputs;
 			else
 				found->RenderInputs = *inputs;
-			core::Metrics::Count("render.weather.field_cache_hits", 1);
+			Count(RenderCounter::WeatherFieldCacheHits, 1);
 			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
@@ -1661,7 +1662,7 @@ namespace engine::render {
 		if (!inputs->Stateful && physicalBytes == 0) {
 			if (!found->Field.Ready && !RecordWeatherEmptyField(State->Device, Live.Command, cells))
 				return RefuseWeather();
-			core::Metrics::Count("render.weather.certified_empty_field_skips", 1);
+			Count(RenderCounter::WeatherCertifiedEmptyFieldSkips, 1);
 		} else if (inputs->Stateful && inputs->Uniforms.Phase.z != UINT32_MAX) {
 			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
 			if (!copy) return RefuseWeather();
@@ -1669,8 +1670,8 @@ namespace engine::render {
 			const SDL_GPUBufferLocation to{cells, 0};
 			SDL_CopyGPUBufferToBuffer(copy, &from, &to, found->PhysicalOwner->Physical.CellCount * 8, true);
 			SDL_EndGPUCopyPass(copy);
-			core::Metrics::Count(
-				"render.weather.stateful.packed_copy_bytes", found->PhysicalOwner->Physical.CellCount * 8
+			Count(
+				RenderCounter::WeatherStatefulPackedCopyBytes, found->PhysicalOwner->Physical.CellCount * 8
 			);
 		} else {
 			if (!RecordWeatherField(
@@ -1717,7 +1718,7 @@ namespace engine::render {
 				  );
 		if (!found->Field.Matches(signature, Live.Command)) return RefuseWeather();
 		if (found->Summaries == summaries && found->Summary.Matches(signature, Live.Command)) {
-			core::Metrics::Count("render.weather.summary_cache_hits", 1);
+			Count(RenderCounter::WeatherSummaryCacheHits, 1);
 			StageHistoryWrites(context, Live.Command);
 			return true;
 		}
@@ -1982,7 +1983,7 @@ namespace engine::render {
 		} else {
 			uniforms.Limits.x = 0;
 			history.JitterFrame = 0;
-			core::Metrics::Count("render.weather.history_resets", 1);
+			Count(RenderCounter::WeatherHistoryResets, 1);
 		}
 		history.Stage(current, Live.Command);
 		EnterNamedPass(context.Name);
@@ -2748,7 +2749,7 @@ namespace engine::render {
 				SDL_DrawGPUPrimitives(draw, 3, 1, 0, 0);
 				SDL_EndGPURenderPass(draw);
 			}
-			core::Metrics::Count("render.authored_passes", 1);
+			Count(RenderCounter::AuthoredPasses, 1);
 			const glm::vec2 drawnPart{
 				float(drawWidth) / float(litWidth), float(drawHeight) / float(litHeight)
 			};

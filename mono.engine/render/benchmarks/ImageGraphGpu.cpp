@@ -2,7 +2,6 @@
 // CPU time, completed GPU timestamps and fence-completed latency.
 
 #include "BenchGpuPacing.hpp"
-#include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/HeapProfile.hpp>
@@ -291,10 +290,10 @@ namespace {
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = pitch * height;
 		const auto release = [device](SDL_GPUTransferBuffer *buffer) {
-			render::gpu::ReleaseTransferBuffer(device, buffer);
+			SDL_ReleaseGPUTransferBuffer(device, buffer);
 		};
 		std::unique_ptr<SDL_GPUTransferBuffer, decltype(release)> buffer(
-			render::gpu::CreateTransferBuffer(device, &info), release
+			SDL_CreateGPUTransferBuffer(device, &info), release
 		);
 		Check(buffer != nullptr, "oracle transfer allocation");
 		auto *command = SDL_AcquireGPUCommandBuffer(device);

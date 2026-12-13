@@ -3,7 +3,6 @@
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
 #include "diagnostics/GpuTransfers.hpp"
-#include "portal/PortalRendererTerminalObserver.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -283,9 +282,7 @@ namespace engine::render {
 				slot.Image.Request.Token != token) {
 				continue;
 			}
-#if ENGINE_ASSERTS_ENABLED
 			const bool firstCancellation = !slot.Cancelled;
-#endif
 			slot.Cancelled = true;
 			if (slot.Phase == RendererAccess::Impl::ResourceImagePhase::Queued ||
 				slot.Phase == RendererAccess::Impl::ResourceImagePhase::Ready) {
@@ -293,21 +290,10 @@ namespace engine::render {
 				slot.Image = {};
 				slot.Phase = RendererAccess::Impl::ResourceImagePhase::Free;
 			}
-#if ENGINE_ASSERTS_ENABLED
-			test_support::ObservePortalRendererTerminal(
-				{&renderer,
-				 test_support::PortalRendererTerminalKind::CancelResourceImage,
-				 token,
-				 firstCancellation}
-			);
-#endif
+			State->Recorder.AddRelease(RenderRelease::CancelResourceImage, token, firstCancellation);
 			return true;
 		}
-#if ENGINE_ASSERTS_ENABLED
-		test_support::ObservePortalRendererTerminal(
-			{&renderer, test_support::PortalRendererTerminalKind::CancelResourceImage, token, false}
-		);
-#endif
+		State->Recorder.AddRelease(RenderRelease::CancelResourceImage, token, false);
 		return false;
 	}
 

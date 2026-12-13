@@ -9,10 +9,10 @@
 // so a graph preview or an authored capture holds only the game image.
 
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 
@@ -89,9 +89,7 @@ namespace engine::render {
 			);
 		}
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count(
-			"render.spatial_overlay.output_bytes", uint64_t(colour.Width) * colour.Height * 8
-		);
+		Count(RenderCounter::SpatialOverlayOutputBytes, uint64_t(colour.Width) * colour.Height * 8);
 		return true;
 	}
 
@@ -236,9 +234,9 @@ namespace engine::render {
 				blit.destination.texture = directionalResponse.Texture;
 				SDL_BlitGPUTexture(Live.Command, &blit);
 			}
-			core::Metrics::Count("render.eye_image.blits", directional ? 6 : ambient ? 5 : paired ? 2 : 1);
-			core::Metrics::Count(
-				"render.eye_image.output_bytes",
+			Count(RenderCounter::EyeImageBlits, directional ? 6 : ambient ? 5 : paired ? 2 : 1);
+			Count(
+				RenderCounter::EyeImageOutputBytes,
 				uint64_t(target.Width) * target.Height *
 					(directional ? 64
 					 : ambient	 ? 48

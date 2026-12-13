@@ -4,6 +4,7 @@
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -181,7 +182,7 @@ namespace engine::render {
 					);
 					SDL_UnmapGPUTransferBuffer(rain.Device, entry.Download);
 					entry.ReadingPublished = false;
-					core::Metrics::Count("render.wetness.readbacks", 1);
+					Count(RenderCounter::WetnessReadbacks, 1);
 				}
 			}
 			if (budget == 0 || entry.State == nullptr || entry.Reset ||
@@ -280,7 +281,7 @@ namespace engine::render {
 			SDL_EndGPUCopyPass(copy);
 			// SDL keeps a released transfer buffer until the copy has run.
 			gpu::ReleaseTransferBuffer(rain.Device, transfer);
-			core::Metrics::Count("render.wetness.drop_upload_bytes", rowBytes + binBytes);
+			Count(RenderCounter::WetnessDropUploadBytes, rowBytes + binBytes);
 			return true;
 		}
 	}
@@ -345,7 +346,7 @@ namespace engine::render {
 		world.Centre = eye;
 		world.Direction = view.RainDirection;
 		world.Extent = extent;
-		core::Metrics::Count("render.rain.map_draws", 1);
+		Count(RenderCounter::RainMapDraws, 1);
 		return true;
 	}
 
@@ -504,7 +505,7 @@ namespace engine::render {
 			entry.SteppedSeconds = seconds;
 			entry.Reset = false;
 		}
-		core::Metrics::Count("render.wetness.updates", jobs.size());
+		Count(RenderCounter::WetnessUpdates, jobs.size());
 		core::Metrics::SetGauge("render.wetness.bytes", static_cast<double>(rain->Bytes));
 		return true;
 	}

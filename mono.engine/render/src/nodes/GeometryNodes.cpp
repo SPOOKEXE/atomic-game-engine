@@ -11,11 +11,11 @@
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/Tessellation.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/TileSets.hpp>
@@ -963,7 +963,7 @@ namespace engine::render {
 			);
 		}
 		SDL_EndGPURenderPass(pass);
-		core::Metrics::Count("render.depth_peel.pixels", uint64_t(depth.Width) * depth.Height);
+		Count(RenderCounter::DepthPeelPixels, uint64_t(depth.Width) * depth.Height);
 		return true;
 	}
 
@@ -1214,7 +1214,7 @@ namespace engine::render {
 				SDL_DrawGPUPrimitives(merge, 3, 1, 0, 0);
 				++Result.DrawCalls;
 				SDL_EndGPURenderPass(merge);
-				core::Metrics::Count("render.transparent_layer.interface_batches", 1);
+				Count(RenderCounter::TransparentLayerInterfaceBatches, 1);
 			}
 		}
 
@@ -1240,11 +1240,9 @@ namespace engine::render {
 			SDL_FColor{}
 		);
 		++recordedPasses;
-		core::Metrics::Count(
-			"render.transparent_layer.depth_bytes", uint64_t(depth.Width) * depth.Height * 4
-		);
-		core::Metrics::Count("render.transparent_layer.passes", recordedPasses);
-		core::Metrics::Count("render.transparent_layer.pixels", uint64_t(colour.Width) * colour.Height);
+		Count(RenderCounter::TransparentLayerDepthBytes, uint64_t(depth.Width) * depth.Height * 4);
+		Count(RenderCounter::TransparentLayerPasses, recordedPasses);
+		Count(RenderCounter::TransparentLayerPixels, uint64_t(colour.Width) * colour.Height);
 		return true;
 	}
 
@@ -1368,7 +1366,7 @@ namespace engine::render {
 				);
 				SDL_EndGPURenderPass(guard);
 				State->RefractionGuardTexture = Prepared.Pbr->RefractionGuard;
-				core::Metrics::Count("render.refraction_guard.pixels", uint64_t(guardWidth) * guardHeight);
+				Count(RenderCounter::RefractionGuardPixels, uint64_t(guardWidth) * guardHeight);
 			}
 		}
 
@@ -1405,7 +1403,7 @@ namespace engine::render {
 			State->RefractionGuardTexture = nullptr;
 			return false;
 		}
-		core::Metrics::Count("render.transparent.raster_passes", 1);
+		Count(RenderCounter::TransparentRasterPasses, 1);
 		// **The light set, pushed once for the whole pass.** Uniform state
 		// on a command buffer persists until it is replaced, so one push
 		// before the draws serves every one of them - which is the whole

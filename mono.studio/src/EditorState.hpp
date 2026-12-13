@@ -44,6 +44,7 @@
 
 #include <client/Videos.hpp>
 #include <studio/Editor.hpp>
+#include <studio/RenderPipelineFrames.hpp>
 #include <unordered_map>
 #include <vector>
 
@@ -138,6 +139,8 @@ namespace studio {
 
 	struct EditorState {
 		engine::render::Renderer Renderer;
+		// Read by the pipeline panels; see `studio::RenderPipelineFrames`.
+		studio::RenderPipelineFrames RenderPipelineFrames{Renderer};
 		std::vector<engine::render::SurfaceView> Surfaces;
 		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>

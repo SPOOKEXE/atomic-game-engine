@@ -12,13 +12,13 @@
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 
 #include <engine/core/Assert.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -35,7 +35,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -46,11 +45,6 @@
 namespace engine::render {
 
 	namespace {
-		std::atomic_bool ForceGBufferPipelineFailureForTests = false;
-#if ENGINE_ASSERTS_ENABLED
-		std::atomic_bool ForceDeferredPipelineFailureForTests = false;
-#endif
-
 		using Vertex = assets::MeshVertex;
 	}
 
@@ -197,18 +191,15 @@ namespace engine::render {
 		pending.Info.vertex_input_state.vertex_buffer_descriptions = pending.Buffers.data();
 		pending.Info.vertex_input_state.vertex_attributes = pending.Attributes.data();
 		pending.Info.target_info.color_target_descriptions = pending.Targets.data();
-#if ENGINE_ASSERTS_ENABLED
-		if (ForceDeferredPipelineFailureForTests.load(std::memory_order_relaxed)) {
-			SDL_SetError("deferred pipeline refusal forced for test");
-		} else
-#endif
-		{
+		if (test_support::DeferredPipelineFailure.Armed()) {
+			SDL_SetError("deferred pipeline refused by a test hook");
+		} else {
 			pending.Pipeline = SDL_CreateGPUGraphicsPipeline(Device, &pending.Info);
 		}
 		if (pending.Pipeline) {
-			core::Metrics::Count("render.pipeline.deferred.creates", 1);
+			Count(RenderCounter::PipelineDeferredCreates, 1);
 		} else {
-			core::Metrics::Count("render.pipeline.deferred.failures", 1);
+			Count(RenderCounter::PipelineDeferredFailures, 1);
 			if (pending.Optional)
 				ENGINE_WARN("{} pipeline unavailable: {}", pending.Name, SDL_GetError());
 			else
@@ -548,7 +539,7 @@ namespace engine::render {
 		gbuffer.target_info.color_target_descriptions = gbufferTargets;
 		gbuffer.target_info.num_color_targets = 8;
 		if (pbrFormatsSupported) {
-			const bool forceFailure = ForceGBufferPipelineFailureForTests.load(std::memory_order_relaxed);
+			const bool forceFailure = test_support::GBufferPipelineFailure.Armed();
 			if (forceFailure) {
 				ENGINE_INFO("gbuffer pipeline probe forced unavailable for test");
 			} else {
@@ -2614,18 +2605,6 @@ namespace engine::render {
 		(void)InstallEngineDefault(graph::DefaultPbrDocument());
 		HookBind->RegisterBuiltInDataCaptureHooks();
 		HookBind->RegisterBuiltInViewMutationHooks();
-	}
-
-	void test_support::SetForceGBufferPipelineFailure(bool enabled) {
-		ForceGBufferPipelineFailureForTests.store(enabled, std::memory_order_relaxed);
-	}
-
-	void test_support::SetForceDeferredPipelineFailure(bool enabled) {
-#if ENGINE_ASSERTS_ENABLED
-		ForceDeferredPipelineFailureForTests.store(enabled, std::memory_order_relaxed);
-#else
-		(void)enabled;
-#endif
 	}
 
 	Renderer::~Renderer() {

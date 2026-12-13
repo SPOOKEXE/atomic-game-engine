@@ -95,12 +95,6 @@ namespace engine::render {
 		bool HasCapacity(uint32_t extra);
 		void Refuse();
 		void ReportPresentationFallback(std::string_view staticReason);
-		void RefuseSubmissionAfterForTests(uint32_t successfulSubmits);
-		// Lets SDL submit one command successfully, then refuses its controller result.
-		void RefuseFirstHandoffResultForTests();
-		// Completes native cancellation, then refuses the owner-observed result.
-		void RefuseCancellationResultForTests();
-		void RefuseDrainForTests();
 		// Explicit failure recovery or teardown only; normal completion never waits here.
 		bool RetireFailed();
 		void RetainUntilDeviceDestruction(std::shared_ptr<void> resource, uint64_t bytes);

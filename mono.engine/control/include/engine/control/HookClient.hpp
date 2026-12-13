@@ -42,7 +42,9 @@ namespace engine::control {
 	  public:
 		// @param connected Whether the control server has a client now.
 		// @param worlds    The worlds that client could reach.
-		void Follow(bool connected, world::Universe &worlds);
+		// @return Whether a client left with this call. A host that draws then gives
+		//         back its renderer's families, which no world holds.
+		bool Follow(bool connected, world::Universe &worlds);
 
 	  private:
 		bool Attached = false;

@@ -1,6 +1,7 @@
 #include "weather/WeatherSimulationGpu.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -33,7 +34,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			info.size = bytes;
 			auto *buffer = gpu::CreateBuffer(device, &info);
-			if (buffer) core::Metrics::Count("render.weather.stateful.allocated_bytes", bytes);
+			if (buffer) Count(RenderCounter::WeatherStatefulAllocatedBytes, bytes);
 			return buffer;
 		}
 
@@ -58,7 +59,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 			info.size = ((count + 63) / 64) * 32;
 			state.Readback = gpu::CreateTransferBuffer(device, &info);
-			if (state.Readback) core::Metrics::Count("render.weather.stateful.allocated_bytes", info.size);
+			if (state.Readback) Count(RenderCounter::WeatherStatefulAllocatedBytes, info.size);
 			return state.PublishedCells && state.WorkingCells[0] && state.WorkingCells[1] &&
 				   state.ForcedCells && state.ProjectedCells && state.Scratch[0] && state.Scratch[1] &&
 				   state.Diagnostics && state.PublishedPacked && state.StagingPacked && state.Readback &&
@@ -123,7 +124,7 @@ namespace engine::render {
 			gpu::UploadBuffer(pass, &source, &destination, false, "weather simulation");
 			SDL_EndGPUCopyPass(pass);
 			gpu::ReleaseTransferBuffer(device, transfer);
-			core::Metrics::Count("render.weather.stateful.upload_bytes", info.size);
+			Count(RenderCounter::WeatherStatefulUploadBytes, info.size);
 			return true;
 		}
 
@@ -166,8 +167,8 @@ namespace engine::render {
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
 			++state.RecordedDispatches;
 			SDL_EndGPUComputePass(pass);
-			core::Metrics::Count("render.weather.stateful.dispatches", 1);
-			core::Metrics::Count("render.weather.stateful.workgroups", groups);
+			Count(RenderCounter::WeatherStatefulDispatches, 1);
+			Count(RenderCounter::WeatherStatefulWorkgroups, groups);
 			return true;
 		}
 
@@ -490,8 +491,8 @@ namespace engine::render {
 		state.PendingForcingHistory = std::move(history);
 		state.PendingEncoding = encoding;
 		state.LastSubmittedDispatches = state.RecordedDispatches;
-		core::Metrics::Count("render.weather.stateful.readback_bytes", diagnosticBytes);
-		core::Metrics::Count("render.weather.stateful.queue_submissions", 1);
+		Count(RenderCounter::WeatherStatefulReadbackBytes, diagnosticBytes);
+		Count(RenderCounter::WeatherStatefulQueueSubmissions, 1);
 		return true;
 	}
 
@@ -512,7 +513,7 @@ namespace engine::render {
 		}
 		SDL_UnmapGPUTransferBuffer(device, state.Readback);
 		if (!valid) {
-			core::Metrics::Count("render.weather.stateful.refused", 1);
+			Count(RenderCounter::WeatherStatefulRefused, 1);
 			return false;
 		}
 		if (state.PendingCellIndex < 2)
@@ -530,7 +531,7 @@ namespace engine::render {
 		state.Tick = state.PendingTick;
 		state.Published = true;
 		state.PublishedEncoding = state.PendingEncoding;
-		core::Metrics::Count("render.weather.stateful.published", 1);
+		Count(RenderCounter::WeatherStatefulPublished, 1);
 		return true;
 	}
 

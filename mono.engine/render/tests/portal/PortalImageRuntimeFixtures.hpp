@@ -2,7 +2,7 @@
 #pragma once
 
 #include "../RenderFixture.hpp"
-#include "PortalRendererTerminalTrace.hpp"
+#include "PortalReleaseTrace.hpp"
 #include "RendererTestHooks.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/PortalResidentImages.hpp"

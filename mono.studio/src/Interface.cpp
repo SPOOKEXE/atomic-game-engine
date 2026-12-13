@@ -1,4 +1,5 @@
 #include "DockLayout.hpp"
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
 #include <engine/core/Log.hpp>
@@ -614,6 +615,7 @@ namespace studio {
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
+			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
 			Skinned("Network", [&] { DrawNetwork(); });
 			Skinned("Team Create", [&] { DrawTeamCreate(); });

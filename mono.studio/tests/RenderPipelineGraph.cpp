@@ -924,15 +924,20 @@ TEST_CASE(
 		ang::Plan plan;
 		ang::RunReport report;
 		ang::RunTimeline timeline;
-		engine::render::PipelineRun run;
-		run.Milliseconds = 2.0;
-		// The frame ran bloom twice, once per view, and refused tonemap.
-		run.Nodes = {
-			{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.0, 0.25},
-			{engine::core::Name("bloom"), ang::NodeStatus::Ran, 0.5, 0.25},
-			{engine::core::Name("tonemap"), ang::NodeStatus::Failed, 1.0, 0.1},
+		const auto node = [](const char *name, bool accepted, double begin, double milliseconds) {
+			return engine::render::RenderNodeRecord{
+				.Accepted = accepted,
+				.Name = engine::core::Name(name),
+				.BeginMilliseconds = begin,
+				.CpuMilliseconds = milliseconds,
+			};
 		};
-		studio::RenderPipelineFeedback(canvas, built, profile, run, plan, report, timeline);
+		// The frame ran bloom twice, once per view, and refused tonemap.
+		const std::vector<engine::render::RenderNodeRecord> nodes{
+			node("bloom", true, 0.0, 0.25), node("bloom", true, 0.5, 0.25), node("tonemap", false, 1.0, 0.5)
+		};
+		studio::RenderPipelineFeedback(canvas, built, profile, nodes, plan, report, timeline);
+		CHECK(report.Milliseconds == 1.5);
 		REQUIRE(plan.Find("bloom") >= 0);
 		const ang::NodeReport &bloom = report.Nodes[static_cast<size_t>(plan.Find("bloom"))];
 		CHECK(bloom.Status == ang::NodeStatus::Ran);

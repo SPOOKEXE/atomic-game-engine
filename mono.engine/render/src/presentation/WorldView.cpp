@@ -151,6 +151,7 @@ namespace engine::render {
 				frame.WeatherCheckpointRevision = checkpoint->Revision;
 				frame.WeatherCheckpointVersion =
 					frame.WeatherCheckpointVersion == UINT64_MAX ? 1 : frame.WeatherCheckpointVersion + 1;
+				frame.CopiedCheckpointBytes += checkpoint->Bytes.size();
 				core::Metrics::Count("render.weather.checkpoint_collect_bytes", checkpoint->Bytes.size());
 				core::Metrics::Count("render.weather.checkpoint_collect_copies", 1);
 			}
@@ -490,10 +491,10 @@ namespace engine::render {
 																	 : VortexParticles::Authored;
 						if (packet.Vortex == VortexParticles::Generated)
 							packet.Field.SpawnSamples = scene::VortexParticleSamples(*vortex, field.Seed);
-						core::Metrics::Count(
-							"render.gpu_particle_field.sample_collect_bytes",
-							field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
-						);
+						const size_t bytes =
+							field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample);
+						frame.CopiedParticleSampleBytes += bytes;
+						core::Metrics::Count("render.gpu_particle_field.sample_collect_bytes", bytes);
 					}
 					packet.Frame = transform.Frame;
 					packet.VortexCount = vortex ? 1 : 0;

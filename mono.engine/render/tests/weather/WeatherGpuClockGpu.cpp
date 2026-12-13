@@ -1,9 +1,9 @@
 #include "../RenderFixture.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherGpuClock.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -29,11 +29,6 @@ namespace {
 		(void)SDL_CancelGPUCommandBuffer(command);
 	}
 	using Command = std::unique_ptr<SDL_GPUCommandBuffer, decltype(&CancelCommand)>;
-
-	double Counter(const char *name) {
-		const auto value = core::Metrics::Get(name);
-		return value ? value->Value : 0;
-	}
 
 	// Clock pipelines and buffers on a shared headless renderer; each check builds its own.
 	struct ClockDevice {
@@ -179,25 +174,25 @@ namespace {
 			auto command = Acquire();
 			const auto plan = PlanWeatherGpuClock(Clock, sample, command.get());
 			REQUIRE(plan);
-			const auto dispatches = Counter("render.weather.clock_dispatches");
-			const auto anchors = Counter("render.weather.clock_anchors");
-			const auto advances = Counter("render.weather.clock_advances");
-			const auto hits = Counter("render.weather.clock_cache_hits");
-			const auto bytes = Counter("render.weather.clock_uniform_bytes");
-			REQUIRE(RecordWeatherGpuClock(Device, command.get(), Pipelines[0], Clock, sample));
-			if (duplicate) REQUIRE(RecordWeatherGpuClock(Device, command.get(), Pipelines[0], Clock, sample));
+			RenderCounts work;
+			{
+				const CountScope counted(&work);
+				REQUIRE(RecordWeatherGpuClock(Device, command.get(), Pipelines[0], Clock, sample));
+				if (duplicate)
+					REQUIRE(RecordWeatherGpuClock(Device, command.get(), Pipelines[0], Clock, sample));
+			}
 			const bool reuse = plan->Action == WeatherGpuClockAction::Reuse;
-			CHECK(Counter("render.weather.clock_dispatches") == dispatches + (reuse ? 0 : 1));
+			CHECK(work[RenderCounter::WeatherClockDispatches] == (reuse ? 0 : 1));
 			CHECK(
-				Counter("render.weather.clock_anchors") ==
-				anchors + uint32_t(plan->Action == WeatherGpuClockAction::Anchor)
+				work[RenderCounter::WeatherClockAnchors] ==
+				uint32_t(plan->Action == WeatherGpuClockAction::Anchor)
 			);
 			CHECK(
-				Counter("render.weather.clock_advances") ==
-				advances + uint32_t(plan->Action == WeatherGpuClockAction::Advance)
+				work[RenderCounter::WeatherClockAdvances] ==
+				uint32_t(plan->Action == WeatherGpuClockAction::Advance)
 			);
-			CHECK(Counter("render.weather.clock_uniform_bytes") == bytes + (reuse ? 0 : 32));
-			CHECK(Counter("render.weather.clock_cache_hits") == hits + uint32_t(reuse) + uint32_t(duplicate));
+			CHECK(work[RenderCounter::WeatherClockUniformBytes] == (reuse ? 0 : 32));
+			CHECK(work[RenderCounter::WeatherClockCacheHits] == uint32_t(reuse) + uint32_t(duplicate));
 			Submit(std::move(command));
 			Check(sample);
 		}

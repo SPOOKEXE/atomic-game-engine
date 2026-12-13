@@ -24,6 +24,7 @@
 #include "diagnostics/RenderStageProbe.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
+#include "pipeline/PipelineRecorder.hpp"
 #include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
@@ -54,7 +55,6 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/VisibilityObservation.hpp>
-#include <engine/render/pipeline/PipelineObserver.hpp>
 #include <engine/render/portal/PortalImageImport.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
@@ -376,19 +376,6 @@ namespace engine::render {
 		PreviewReadback Preview;
 		core::Name Inspected;
 
-		// The pipeline ObservePipeline named, the frame being recorded and the
-		// last one published.
-		core::Name ObservedPipeline;
-		graph::EngineObserver Observer;
-		PipelineRun ObservedScratch;
-		PipelineRun ObservedRun;
-		uint64_t ObservedFrame = 0;
-		int64_t ObservedStart = 0;
-		int64_t ObservedNodeStart = 0;
-
-		// The observer for this pipeline's execution, or null. The first view of a
-		// frame publishes the frame before it.
-		graph::EngineObserver *ObserverFor(core::Name pipeline);
 		size_t InspectedSlot = Renderer::ANY_VIEWPORT;
 		uint64_t FrameCounter = 0;
 		bool PreviewSubmitted = false;
@@ -503,6 +490,8 @@ namespace engine::render {
 			core::Name Name;
 			uint32_t Opened = VulkanTimestamps::MARKS;
 			uint32_t Closed = VulkanTimestamps::MARKS;
+			// Where its `render.pass-gpu` record belongs, when its frame was recorded.
+			std::optional<RenderRecordSource> Source;
 		};
 		struct CaptureTimingMarks {
 			uint64_t Id = 0;
@@ -526,11 +515,10 @@ namespace engine::render {
 		std::array<std::vector<CaptureTimingMarks>, VulkanTimestamps::SLOTS> PendingCaptureTimings;
 		std::unordered_map<uint64_t, CaptureTiming> CaptureTimings;
 		uint64_t NextCaptureTimingId = 1;
-		std::array<uint64_t, VulkanTimestamps::SLOTS> TimingSequence{};
-		uint64_t NextTimingSequence = 1;
-		uint64_t ResolvedTimingSequence = 0;
-		std::unordered_map<uint32_t, double> GpuTimings;
-		std::unordered_map<uint32_t, double> WallTimings;
+
+		// The `render` hook family's switch, rings and open frame.
+		PipelineRecorder Recorder;
+
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
 
@@ -738,8 +726,6 @@ namespace engine::render {
 		void CommitWeatherTemporalWrites(const void *command);
 		void DiscardWeatherTemporalWrites(const void *command = nullptr);
 		SDL_GPUComputePipeline *WeatherEvolutionCompute = nullptr;
-		// Private fixture clock; live weather presentation uses steady_clock when absent.
-		std::optional<double> WeatherPresentationSeconds;
 		// Fills a weather population's precipitation map; see `PrecipitationGpu.hpp`.
 		SDL_GPUComputePipeline *WeatherPrecipitationCompute = nullptr;
 		std::vector<WeatherGpuGeneration> WeatherGenerations;

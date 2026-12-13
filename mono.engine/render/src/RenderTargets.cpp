@@ -13,10 +13,10 @@
 #include "RendererState.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -203,7 +203,7 @@ namespace engine::render {
 		// Rendering may outrun completion. The scene still renders, but the
 		// interface keeps its last completed image until a retained slot is free.
 		if (selected == SceneSlot::NO_RETAINED_FRAME) {
-			core::Metrics::Count("render.scene_frame.retention_skipped", 1.0);
+			Count(RenderCounter::SceneFrameRetentionSkipped, 1.0);
 			return false;
 		}
 

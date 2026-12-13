@@ -62,7 +62,7 @@ namespace server {
 	}
 
 	void Server::FollowHookConsumers() {
-		ControlHookClient.Follow(ControlServer.IsConnected(), Worlds());
+		(void)ControlHookClient.Follow(ControlServer.IsConnected(), Worlds());
 		if (Replication == nullptr || ReplicationObservationRecords == nullptr) return;
 		bool recording = false;
 		Worlds().Enter(PrimaryWorld, [&recording](engine::ecs::Store &store) {

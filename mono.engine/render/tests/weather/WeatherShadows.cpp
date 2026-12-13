@@ -5,8 +5,8 @@
 #include "weather/WeatherGpu.hpp"
 
 #include <engine/assets/Mesh.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -631,14 +631,10 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	for (uint32_t channel = 0; channel < 4; ++channel)
 		CHECK(shadowsOnly[channel] == Catch::Approx(shadowed[channel]).margin(.00001));
 	environment.CloudLayer.Cover = 0;
-	const auto dispatchesBeforeNoCover = core::Metrics::Get("render.weather.shadow_dispatches");
+	RenderCounterReader work(fixture.Render);
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto noCover = ReadCentre(fixture.Render, EXTENT);
-	const auto dispatchesAfterNoCover = core::Metrics::Get("render.weather.shadow_dispatches");
-	CHECK(
-		(dispatchesAfterNoCover ? dispatchesAfterNoCover->Value : 0) ==
-		(dispatchesBeforeNoCover ? dispatchesBeforeNoCover->Value : 0)
-	);
+	CHECK(work[RenderCounter::WeatherShadowDispatches] == 0);
 	for (uint32_t channel = 0; channel < 4; ++channel)
 		CHECK(noCover[channel] == Catch::Approx(direct[channel]).margin(.00001));
 	environment.CloudLayer.Cover = 1;
@@ -655,13 +651,9 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 		CHECK(ambientShadowed[channel] == Catch::Approx(ambientClear[channel]).margin(.00001));
 	controls.ShadowsEnabled = true;
 	controls.Coverage = 0;
-	const auto dispatchesBeforeEmpty = core::Metrics::Get("render.weather.shadow_dispatches");
+	const uint64_t dispatchesBeforeEmpty = work[RenderCounter::WeatherShadowDispatches];
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
-	const auto dispatchesAfterEmpty = core::Metrics::Get("render.weather.shadow_dispatches");
-	CHECK(
-		(dispatchesAfterEmpty ? dispatchesAfterEmpty->Value : 0) ==
-		(dispatchesBeforeEmpty ? dispatchesBeforeEmpty->Value : 0)
-	);
+	CHECK(work[RenderCounter::WeatherShadowDispatches] == dispatchesBeforeEmpty);
 	// A graph extension may decline to produce field data while the scene stays renderable.
 	const core::Name missingFieldKind("weather.shadow.fixture-missing-field");
 	const auto *fieldSpec = graph::NodeCatalogue::Find(core::Name("weather-field"));

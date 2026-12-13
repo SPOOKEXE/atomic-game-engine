@@ -2,9 +2,9 @@
 
 #include "EnvironmentModes.hpp"
 #include "capture/ViewRecording.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "weather/WeatherGpu.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <algorithm>
@@ -206,7 +206,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		core::Metrics::Count("render.weather.fragment_fallbacks", 1);
+		Count(RenderCounter::WeatherFragmentFallbacks, 1);
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

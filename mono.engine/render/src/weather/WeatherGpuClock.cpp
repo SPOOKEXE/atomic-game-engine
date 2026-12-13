@@ -1,9 +1,9 @@
 #include "weather/WeatherGpuClock.hpp"
 
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "resources/GpuHeap.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -74,7 +74,7 @@ namespace engine::render {
 		const auto plan = PlanWeatherGpuClock(clock, sample, command);
 		if (!plan) return false;
 		if (plan->Action == WeatherGpuClockAction::Reuse) {
-			core::Metrics::Count("render.weather.clock_cache_hits", 1);
+			Count(RenderCounter::WeatherClockCacheHits, 1);
 			return true;
 		}
 		if (!clock.Buffer) {
@@ -97,11 +97,11 @@ namespace engine::render {
 		clock.PendingSample = sample;
 		clock.PendingAnchorTick = plan->AnchorTick;
 		clock.Publication.Stage(ClockSignature(sample), command);
-		core::Metrics::Count("render.weather.clock_dispatches", 1);
-		core::Metrics::Count("render.weather.clock_uniform_bytes", sizeof(plan->Uniforms));
-		core::Metrics::Count(
-			plan->Action == WeatherGpuClockAction::Anchor ? "render.weather.clock_anchors"
-														  : "render.weather.clock_advances",
+		Count(RenderCounter::WeatherClockDispatches, 1);
+		Count(RenderCounter::WeatherClockUniformBytes, sizeof(plan->Uniforms));
+		Count(
+			plan->Action == WeatherGpuClockAction::Anchor ? RenderCounter::WeatherClockAnchors
+														  : RenderCounter::WeatherClockAdvances,
 			1
 		);
 		return true;

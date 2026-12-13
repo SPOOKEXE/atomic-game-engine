@@ -1,8 +1,8 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "capture/CaptureRecordValidation.hpp"
+#include "pipeline/RenderCounters.hpp"
 
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
@@ -549,7 +549,7 @@ namespace engine::render {
 			resourceNodes.push_back(node);
 		}
 		ticket = std::move(queued);
-		core::Metrics::Count("render.data_capture.readback_resources", ticket.ResourceTokens.size());
+		Count(RenderCounter::DataCaptureReadbackResources, ticket.ResourceTokens.size());
 		return true;
 	}
 

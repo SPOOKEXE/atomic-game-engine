@@ -161,6 +161,12 @@ namespace engine::render {
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;
+		// Bytes this packet has copied out of the store since it was made. A quiet
+		// collection adds none.
+		//@{
+		uint64_t CopiedCheckpointBytes = 0;
+		uint64_t CopiedParticleSampleBytes = 0;
+		//@}
 	};
 
 	// One camera's light selection, surface demand, facing ribbons and spatial
