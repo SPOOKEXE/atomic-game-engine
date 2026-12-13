@@ -69,9 +69,9 @@ Two especially important limits:
 2. The raytrace shader (`mono.engine/resources/shaders/raytrace.comp`) marches
    the visible depth buffer. The global-illumination shader (`mono.engine/resources/shaders/global-illumination.comp`)
    estimates lighting from G-buffer values. The pathtrace shader (`mono.engine/resources/shaders/pathtrace.comp`)
-   accumulates an estimate without traversing scene geometry. These are
-   implemented effects, but they do not establish a geometry ray tracer or a
-   physically based path tracer.
+   accumulates an estimate without traversing scene geometry. Real geometry is
+   traced by the separate rays and `reference-trace` node of
+   [R08](#r08-real-geometry-ray-queries-and-reference-path-tracing).
 
 ## What the other engines demonstrate
 
@@ -496,21 +496,50 @@ or licensing arrangement is assumed here.
 
 ### R08. Real geometry ray queries and reference path tracing
 
-P3. Extension beyond the current screen-space/heuristic passes. A geometry
-acceleration structure and tracing backend were not found in the reviewed path.
+Done in software, on compute shaders. Hardware tracing is a reported capability
+that is never available, because SDL_GPU has no acceleration structures.
 
-Start with a small static-scene BVH and validated ray/triangle queries, then
-instance transforms and an explicit update budget. A reference path tracer
-also needs surface sampling, material/light evaluation, random sampling,
-accumulation, and defined convergence. Hardware tracing is a separate capability
-adapter, not a scene feature flag alone.
+A view's world is held as two levels of BVH
+(`mono.engine/render/include/engine/render/raytrace/GeometryScene.hpp`): one tree a
+mesh and one over the instances. Moves refit, and only arrivals or a worn tree
+rebuild, all inside a budget a frame. Skinned and editable meshes refit to their
+pose, and cutouts let rays through their holes. The CPU and the device walk the
+same arrays and find the same hit.
 
-Prove an off-screen reflected object, a shadow from non-visible geometry, and
-multi-bounce colour transfer. Keep these distinct from screen-space reflection
-tests. A Nanite-like geometry system is another separate program: Unreal's
+- `QueueGeometryRays` (`raytrace/GeometryRays.hpp`) answers up to 65,536 rays a
+  batch, frames later and without waiting, with the instance, triangle, weights and
+  material. `TraceGeometryRays` answers at once on the CPU. Neither is for a tick.
+- `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
+  the reference picture: diffuse and GGX surfaces, the sun, point, spot, emissive
+  and sky light, each sampled both ways and weighed. It starts again only when
+  something it shows changed, and stops at a noise or sample target that
+  `ReferenceStateOf` reports. One seed gives one picture.
+- The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
+  cast from outside the view and colour carried between walls. Tests hold each of
+  these, a white furnace, the trees against brute force, and the picture against
+  the rasteriser where light arrives straight.
+
+`just ray-trace-bench`, Ryzen 9 9900X and RTX 4090, medians on a machine busy with
+other builds:
+
+| Work | Time |
+|---|---|
+| Tree of a 320,000-triangle mesh, over 52 updates | 165 to 194 ms, the longest update 7.3 ms |
+| Refit, 1,000 of 100,000 instances moving | 0.18 ms |
+| Refit, all 100,000 moving | 29 to 38 ms |
+| Nearest hit among 100,000 instances, one CPU thread | 0.84 us a ray |
+| 65,536 nearest hits on the device, asked to answered | 2.2 to 2.8 ms |
+| Reference picture, 640 by 360, three bounces | 1.0 ms a sample |
+
+What it leaves out: portals, particles, fog, bending through glass, authored
+surface shaders, device-only deformers and parallax are not traced. It samples at
+most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
+energy at grazing angles. The rasteriser's highlights are not energy conserving,
+so only its diffuse light is comparable. A Nanite-like geometry system stays a
+separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw
-path. Existing cluster pages do not establish equivalent functionality.
+path.
 
 ### R09. Water surfaces, water volumes, and underwater rendering
 
