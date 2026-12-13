@@ -1,3 +1,5 @@
+#include "Assemblies.hpp"
+#include "Islands.hpp"
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
@@ -17,12 +19,10 @@
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
-#include <engine/physics/Joints.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/physics/Welds.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
@@ -177,20 +177,28 @@ namespace engine::physics {
 		// The integration half of one step, up to the index rebuild.
 		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
 			ApplyPersistentLoads(store, scope);
+			BeginAssemblies(store, scope);
+			RefreshJointedPairs(store, scope);
+			RouseIslands(store, scope);
 			IntegrateMotion(store, scope);
-			SolveRigidJoints(store, scope);
+			MoveAssemblies(store, scope);
+
+			// **After the positions have been stepped, so there is a motion to
+			// sweep; before the index is rebuilt**, so the index the sync
+			// produces describes where the bodies actually ended up rather than
+			// where the integrator would have put them. See `Continuous.hpp`.
 			SweepFastBodies(store, scope);
+			HoldAssemblies(store, scope);
 			SyncBroadphase(store, scope);
 		}
 
-		// The contact half of one step, from the pair list to the joints.
+		// The contact half of one step, from the pair list to the published poses.
 		void StepContacts(ecs::Store &store, const PhysicsScope &scope) {
 			BroadPhase(store, scope);
 			NarrowPhase(store, scope);
 			Solve(store, scope);
 			Publish(store, scope);
-			SolveConstraintJoints(store, scope);
-			SolveRigidJoints(store, scope);
+			ApplyJointBreaks(store, scope);
 		}
 	}
 
@@ -332,7 +340,7 @@ namespace engine::physics {
 		});
 
 		// One system per phase rather than one per step. `SyncBroadphase`
-		// reading what integration and rigid assembly projection wrote is a tight dependency, so
+		// reading what integration and the rigid assemblies wrote is a tight dependency, so
 		// this pipeline remains one indivisible scheduled operation. Each step opens its own
 		// profiler span, so the overlay still separates them.
 		scheduler.Add("physics.simulation", ecs::Phase::Simulation, [](ecs::Store &store) {
@@ -355,18 +363,7 @@ namespace engine::physics {
 				}
 			}
 
-			ApplyPersistentLoads(store);
-			IntegrateMotion(store);
-			SolveRigidJoints(store);
-
-			// **Between the two, and the order is the whole of why it works.**
-			// After the positions have been stepped, so there is a motion to
-			// sweep; before the index is rebuilt, so the index the sync produces
-			// describes where the bodies actually ended up rather than where the
-			// integrator would have put them. See `Continuous.hpp`.
-			SweepFastBodies(store);
-
-			SyncBroadphase(store);
+			StepIntegration(store, PrimaryScope(store));
 
 			// **Each ViewportFrame root steps after Workspace, on its own
 			// state.** Nothing a root's stages touch belongs to another root,
@@ -406,12 +403,7 @@ namespace engine::physics {
 				return;
 			}
 
-			BroadPhase(store);
-			NarrowPhase(store);
-			Solve(store);
-			Publish(store);
-			SolveConstraintJoints(store);
-			SolveRigidJoints(store);
+			StepContacts(store, PrimaryScope(store));
 
 			// The roots `physics.simulation` opened this tick.
 			PhysicsRootWorlds *roots =
@@ -422,17 +414,8 @@ namespace engine::physics {
 			EachRoot(roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
 
 			while (BeginPhysicsStep(store)) {
-				ApplyPersistentLoads(store);
-				IntegrateMotion(store);
-				SolveRigidJoints(store);
-				SweepFastBodies(store);
-				SyncBroadphase(store);
-				BroadPhase(store);
-				NarrowPhase(store);
-				Solve(store);
-				Publish(store);
-				SolveConstraintJoints(store);
-				SolveRigidJoints(store);
+				StepIntegration(store, PrimaryScope(store));
+				StepContacts(store, PrimaryScope(store));
 				EachRoot(roots, [&](const PhysicsScope &scope) {
 					StepIntegration(store, scope);
 					StepContacts(store, scope);

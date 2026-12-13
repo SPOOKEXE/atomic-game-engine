@@ -14,6 +14,8 @@
 
 #include "../tests/fixtures/RigidQuality.hpp"
 
+#include "../tests/fixtures/JointQuality.hpp"
+
 #include <engine/testing/Bench.hpp>
 
 #include <chrono>
@@ -89,5 +91,31 @@ BENCH("Rigid solver time and quality per scene (MONO_RIGID_QUALITY=1)", 1) {
 	for (const Row &row : rows) {
 		if (only != nullptr && *only != 0 && std::string_view(only) != RigidLayoutName(row.Layout)) continue;
 		RunFixture(row.Layout, row.Count, ticks, replay);
+	}
+}
+
+BENCH("Chain joints: how well they hold and what they cost (MONO_RIGID_QUALITY=1)", 1) {
+	if (Option("MONO_RIGID_QUALITY", 0) == 0) return;
+	const char *only = std::getenv("MONO_RIGID_QUALITY_ONLY");
+	if (only != nullptr && *only != 0 && std::string_view(only) != "chain") return;
+	struct Row {
+		size_t Links;
+		float LastMass;
+		double Rate;
+	};
+	for (const Row row :
+		 {Row{8, 1.0f, 60.0},
+		  Row{32, 1.0f, 60.0},
+		  Row{128, 1.0f, 60.0},
+		  Row{16, 1000.0f, 30.0},
+		  Row{16, 1000.0f, 60.0},
+		  Row{16, 1000.0f, 120.0}}) {
+		ChainScene scene = BuildChain(row.Links, row.LastMass, row.Rate);
+		const ChainQuality q = InspectChain(scene, row.Rate, 10.0);
+		std::cout << "rigid-quality chain links=" << row.Links << " last_kg=" << row.LastMass
+				  << " rate=" << row.Rate << " gap_max=" << q.WorstGap << " gap_mean=" << q.MeanGap
+				  << " energy_start=" << q.EnergyStart << " energy_end=" << q.EnergyEnd
+				  << " energy_gained=" << q.EnergyGained << " step_ms=" << q.MillisecondsPerStep
+				  << " finite=" << q.Finite << '\n';
 	}
 }

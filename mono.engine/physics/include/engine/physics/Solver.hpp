@@ -43,6 +43,21 @@ namespace engine::physics {
 	// fifteen 3 mm, and twenty changed nothing a scene would show.
 	inline constexpr size_t SOLVER_ITERATIONS = 15;
 
+	// The same for an island only joints hold, each solved with all the others.
+	// What is left to repeat is following the bodies as they turn.
+	inline constexpr size_t SOLVER_CLUSTER_ITERATIONS = 5;
+
+	// The most bodies one may be coupled to when its turn comes in solving a
+	// joint cluster whole. The work of a body is the square of this. A chain and
+	// a ragdoll need one, a ladder two, a net of twelve by twelve about ten; past
+	// it the set is swept like everything else.
+	inline constexpr size_t SOLVER_CLUSTER_FRONT = 16;
+
+	// How many times stiffer than the mass it moves a joint's row is when the
+	// bodies on both sides are solved together. Between two that are not, a row
+	// this stiff would hold each where the other stood a sweep ago.
+	inline constexpr float SOLVER_CLUSTER_STIFFNESS = 1e4f;
+
 	// Visits after a body's velocity is decided, which only move it. They take up
 	// overlap and joint error left over from earlier steps, so doing it adds no
 	// speed to anything.

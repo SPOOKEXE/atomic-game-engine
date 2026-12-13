@@ -408,6 +408,20 @@ What a reviewer should hold a change to:
   sweep stopped keeps the pose of its impact.
 - **A load has a ceiling.** A body squeezed between two fixed things has no
   answer, and its rows push harder every step without `SOLVER_LOAD_LIMIT`.
+- **Welded parts are one body** (`src/Assemblies.hpp`). The root carries the
+  mass, centre and inertia of all of them; contacts and joints on any part act
+  on it, only the surface is the part's own, and only the root is in the resting
+  list. `BeginAssemblies` adds up the members' momentum, so a push on one part
+  is a push on the whole. A root nothing may move, or a character's, keeps its
+  own mass and holds the rest as if they were static. Refuse a pass that places
+  a member from anything but its root's frame.
+- **Welds that contradict each other are switched off as a set.** Keeping the
+  ones reached first would make the answer depend on which was created first.
+- **Bodies connected by joints are solved as one system** (`src/JointClusters.hpp`),
+  exactly and in a canonical elimination order. Only locked rows are stiffened by
+  it: a limit, a rope or a capped actuator has a bound, and the sweep finds it.
+  A contact on such a body never pushes harder than its own mass asks while it
+  recovers depth, or a link wedged into its support would gain energy from it.
 
 ## `Store::Get` does not scale, and the narrow phase is what proved it
 
@@ -567,13 +581,13 @@ decision:
 
 Two consequences a reviewer should hold to. A body that fell asleep on static
 geometry produces no candidate pair at all, so `Publish` reports that contact as
-`Persisted` rather than `Ended` - the box did not leave the floor. And waking is
-one pass over the manifolds in pair order, so a stack wakes one layer per tick:
-bounded, deterministic, and visibly a settling stack rather than a scene
-jumping at once.
+`Persisted` rather than `Ended` - the box did not leave the floor. And bodies that
+fell asleep together wake together (`src/Islands.hpp`), in the step that disturbs
+one of them, with the contacts and impulses they were holding each other up with.
 
-Refuse a change that puts a sleeping flag back on a component, and refuse one
-that wakes bodies by walking a set rather than the sorted manifold list.
+Refuse a change that puts a sleeping flag back on a component, and refuse a
+waking path that does not go through `SleepGroups::Disturb`: a set half awake
+rests on bodies the solver cannot move.
 
 ## The general convex pair is GJK and EPA, and it does not replace the six
 
@@ -767,10 +781,12 @@ What is still absent:
 - **Waking.** The wake test reads the speed left after cached impulses, not raw
   gravity, so one tick of gravity on a resting body does not wake its sleeping
   support. `tests/SolverQuality.cpp` and `just physics-rigid-quality` guard it.
-- **Joints inside the contact solver.** Its row is a contact: a normal, two
-  friction directions and a correction. Motors, welds and constraint classes
-  are solved by their own passes in `src/Joints.cpp` (`SolveRigidJoints`,
-  `SolveConstraintJoints`), with their own row type.
+- **Joints.** Constraint rows (`src/JointRows.cpp`) are solved with the contacts
+  in one descent, so a joint and a contact on one body cannot undo each other.
+  A row's error is read where its bodies end the step and it points where the
+  joint stands about halfway there, following them during the solve: held at the
+  start of the step, a light chain with a heavy end tears itself apart. Welds are
+  not rows; see the assemblies above.
 - **Continuous collision between two *moving* bodies.** `SweepFastBodies`
   pairs each moving body against the full dynamic index through
   `spatial::ShapeCast`, in canonical index order. A still body never queries:
@@ -797,10 +813,6 @@ What is still absent:
   step, and a ball pushed into the ball it rested against went through it.
   `tests/Behaviour.cpp` drives a fast ball into resting balls at 30, 60, 144
   and 240 Hz.
-- **Island-based sleeping.** Waking propagates one contact layer per tick
-  rather than flooding an island at once. That is bounded and deterministic;
-  what it is not is instant, and a tall stack takes as many ticks to wake as it
-  is high.
 - **Lag-compensation rewind.** `replication::Rewind` keeps a history of
   positions. No query here runs against a past tick.
 - **Cross-platform determinism.** Not promised, and §3.5 says to document it as

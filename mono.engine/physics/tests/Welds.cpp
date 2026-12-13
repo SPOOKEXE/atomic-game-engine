@@ -221,15 +221,18 @@ TEST_CASE("disconnected rigid assemblies fit one default tick work limit", "[phy
 	CHECK(budget->Used <= budget->Limits.WorkPerTick);
 }
 
-TEST_CASE("cyclic rigid assemblies retain owner-ordered first-reach poses", "[physics][welds][work-budget]") {
+// A loop of welds that closes on itself is one body. One that does not is
+// switched off whole, whichever link came last, and nothing else with it; when
+// the links agree again they hold again.
+TEST_CASE("welds in a loop hold together only when they agree", "[physics][welds][work-budget]") {
 	World world;
 	const auto first = world.Part("First", {0, 0, 0});
 	const auto second = world.Part("Second", {0, 0, 0});
+	const auto third = world.Part("Third", {0, 0, 0});
 	const auto anchor = world.Part("Anchor", {7, 3, -4}, true);
 	const core::CFrame firstToSecond{{2, 1, -1}, core::CFrame::Angles(0.3f, -0.2f, 0.1f).Rotation()};
 	const core::CFrame secondToAnchor{{-1, 3, 2}, core::CFrame::Angles(-0.4f, 0.1f, 0.5f).Rotation()};
-	const core::CFrame firstToAnchor{{6, -2, 1}, core::CFrame::Angles(0.2f, 0.7f, -0.3f).Rotation()};
-	REQUIRE_FALSE((firstToSecond * secondToAnchor).FuzzyEq(firstToAnchor, 1e-6f));
+	const core::CFrame anchorToThird{{0, 4, 0}, core::CFrame::Angles(0.2f, 0.7f, -0.3f).Rotation()};
 	const auto link = [&](ecs::Entity part0, ecs::Entity part1, const core::CFrame &relative) {
 		const auto weld = world.Store.CreateInstance(ecs::Classes::Find(core::Name("Weld")));
 		REQUIRE(world.Store.SetParent(weld, world.Workspace));
@@ -238,45 +241,49 @@ TEST_CASE("cyclic rigid assemblies retain owner-ordered first-reach poses", "[ph
 		joint.Part1 = part1;
 		joint.C0 = relative;
 		world.Store.Set(weld, joint);
+		return weld;
 	};
-	bool firstLinkWaits = true;
-	SECTION("AB precedes BC and waits until after the direct AC link") {
-		link(first, second, firstToSecond);
-		link(second, anchor, secondToAnchor);
-	}
-	SECTION("BC precedes AB and propagates through both in one pass") {
-		firstLinkWaits = false;
-		link(second, anchor, secondToAnchor);
-		link(first, second, firstToSecond);
-	}
-	link(first, anchor, firstToAnchor);
+	link(first, second, firstToSecond);
+	link(second, anchor, secondToAnchor);
+	const ecs::Entity closing = link(first, anchor, firstToSecond * secondToAnchor);
+	link(anchor, third, anchorToThird);
 	const scene::Motion anchorMotion{{2, 3, 4}, {0.1f, 0.2f, -0.1f}};
 	world.Store.Set(anchor, anchorMotion);
 	world.Store.AdvanceTick(1.0f / 60.0f);
 	physics::BeginPhysicsWorkTick(world.Store);
-	const std::array anchorFrames{
-		core::CFrame{{7, 3, -4}, core::CFrame::Angles(0.2f, 0.4f, -0.1f).Rotation()},
-		core::CFrame{{-3, 5, 9}, core::CFrame::Angles(-0.1f, 0.3f, 0.6f).Rotation()},
-	};
-	for (const auto &anchorFrame : anchorFrames) {
-		world.Store.Set(anchor, scene::Transform{anchorFrame});
-		physics::SolveRigidJoints(world.Store);
-		const auto expectedSecond = anchorFrame * secondToAnchor.Inverse();
-		const auto expectedFirst =
-			firstLinkWaits ? anchorFrame * firstToAnchor.Inverse() : expectedSecond * firstToSecond.Inverse();
-		for (const auto &[part, expected] :
-			 {std::pair{first, expectedFirst}, std::pair{second, expectedSecond}}) {
-			CHECK(world.Store.Get<scene::Transform>(part)->Frame.FuzzyEq(expected, 1e-5f));
-			CHECK(world.Store.Resource<physics::PhysicsWorld>()->RigidAssemblyRoot(part) == anchor);
-			const auto *motion = world.Store.Get<scene::Motion>(part);
-			REQUIRE(motion != nullptr);
-			CHECK(motion->Angular == anchorMotion.Angular);
-			CHECK(motion->Linear.FuzzyEq(
-				anchorMotion.Linear + anchorMotion.Angular.Cross(expected.Position - anchorFrame.Position),
-				1e-5f
-			));
-		}
+	const physics::PhysicsWorld &solved = *world.Store.Resource<physics::PhysicsWorld>();
+
+	const core::CFrame anchorFrame{{-3, 5, 9}, core::CFrame::Angles(-0.1f, 0.3f, 0.6f).Rotation()};
+	world.Store.Set(anchor, scene::Transform{anchorFrame});
+	physics::SolveRigidJoints(world.Store);
+	const core::CFrame expectedSecond = anchorFrame * secondToAnchor.Inverse();
+	for (const auto &[part, expected] :
+		 {std::pair{first, expectedSecond * firstToSecond.Inverse()},
+		  std::pair{second, expectedSecond},
+		  std::pair{third, anchorFrame * anchorToThird}}) {
+		CHECK(world.Store.Get<scene::Transform>(part)->Frame.FuzzyEq(expected, 1e-5f));
+		CHECK(solved.RigidAssemblyRoot(part) == anchor);
+		const auto *motion = world.Store.Get<scene::Motion>(part);
+		REQUIRE(motion != nullptr);
+		CHECK(motion->Angular == anchorMotion.Angular);
+		CHECK(motion->Linear.FuzzyEq(
+			anchorMotion.Linear + anchorMotion.Angular.Cross(expected.Position - anchorFrame.Position), 1e-5f
+		));
 	}
+
+	scene::JointInstance joint = *world.Store.Get<scene::JointInstance>(closing);
+	joint.C0.Position.X += 0.1f;
+	world.Store.Set(closing, joint);
+	physics::SolveRigidJoints(world.Store);
+	CHECK(solved.RigidAssemblyRoot(first) == ecs::NULL_ENTITY);
+	CHECK(solved.RigidAssemblyRoot(second) == ecs::NULL_ENTITY);
+	CHECK(solved.RigidAssemblyRoot(third) == anchor);
+
+	joint.C0.Position.X -= 0.1f;
+	world.Store.Set(closing, joint);
+	physics::SolveRigidJoints(world.Store);
+	CHECK(solved.RigidAssemblyRoot(first) == anchor);
+	CHECK(solved.RigidAssemblyRoot(second) == anchor);
 }
 
 // Past the joint cap a world keeps simulating: the lowest joint ids are solved,
@@ -335,9 +342,9 @@ TEST_CASE("joints past the cap sit out and are admitted again", "[physics][welds
 				world.Rig.Store.Get<scene::WeldConstraint>(world.Welds[index])->Part0, world.Children[index]
 			) == solved
 		);
-		// A weld captures its pose after the first integration, one tick of
-		// drift in; a joint left out keeps drifting every tick.
-		CHECK(world.Drift(index) == Catch::Approx(solved ? 1.0f / 60.0f : 3.0f / 60.0f).margin(1e-5));
+		// A weld holds the pose its parts had before anything moved; a joint
+		// left out keeps drifting every tick.
+		CHECK(world.Drift(index) == Catch::Approx(solved ? 0.0f : 3.0f / 60.0f).margin(1e-5));
 		CHECK(world.Drift(index) == twin.Drift(index));
 	}
 
@@ -352,7 +359,7 @@ TEST_CASE("joints past the cap sit out and are admitted again", "[physics][welds
 	for (size_t index = 2; index < PAIRS; ++index) {
 		INFO(index);
 		CHECK(scene::JointAdmitted(world.Rig.Store, world.Welds[index]));
-		CHECK(world.Drift(index) == Catch::Approx(1.0f / 60.0f).margin(1e-5));
+		CHECK(world.Drift(index) == Catch::Approx(0.0f).margin(1e-5));
 	}
 }
 
@@ -393,10 +400,7 @@ TEST_CASE(
 	// Nothing past the cap, so no admission was recorded at all.
 	const auto *admission = world.Store.Resource<scene::JointAdmission>();
 	CHECK((admission == nullptr || admission->Inactive == 0));
-	// The Workspace weld is admitted and holds its child: one tick of drift
-	// before it captured its pose, none after.
+	// The Workspace weld is admitted and holds its child.
 	CHECK(scene::JointAdmitted(world.Store, weld));
-	CHECK(
-		world.Store.Get<scene::Transform>(child)->Frame.Position.X == Catch::Approx(1.0f / 60.0f).margin(1e-5)
-	);
+	CHECK(world.Store.Get<scene::Transform>(child)->Frame.Position.X == Catch::Approx(0.0f).margin(1e-5));
 }

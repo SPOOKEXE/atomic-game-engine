@@ -1,0 +1,681 @@
+#include "JointRows.hpp"
+
+#include "JointsInternal.hpp"
+#include "WorkBudgetInternal.hpp"
+
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/physics/Solver.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace engine::physics {
+
+	namespace rows {
+		using core::CFrame;
+		using core::Vector3;
+		using ecs::Entity;
+		using ecs::NULL_ENTITY;
+		using scene::ConstraintMotion;
+
+		constexpr float UNBOUNDED = std::numeric_limits<float>::infinity();
+
+		// Below this anchor distance a rope has no direction to act along.
+		constexpr float MINIMUM_ROPE_LENGTH = 1e-5f;
+
+		// Stops closer together than this, in metres or radians, are one place.
+		constexpr float CLOSED_RANGE = 1e-4f;
+
+		// How near a stop has to be for its row to exist, beyond what the joint
+		// covers in one step. An idle row still stiffens both bodies, so a stop
+		// out of reach is left out.
+		constexpr float STOP_REACH = 0.1f;
+
+		// How far an actuator has to have left to go for the joint to stay awake, in
+		// metres or radians.
+		constexpr float WORKING_REACH = 1e-5f;
+
+		// `k h^2 / m` above which a spring is solved implicitly. Below it the
+		// spring's push is fixed from where the step began, which neither adds
+		// nor removes energy; a stiffer one would overshoot within the step.
+		constexpr float EXPLICIT_SPRING_LIMIT = 1.0f;
+
+		float Component(const Vector3 &vector, size_t index) {
+			return index == 0 ? vector.X : (index == 1 ? vector.Y : vector.Z);
+		}
+
+		std::array<Vector3, 3> AxesOf(const CFrame &frame) {
+			return {frame.RightVector(), frame.UpVector(), frame.VectorToWorldSpace(Vector3::ZAxis)};
+		}
+
+		// The signed angle of a unit quaternion's twist about local axis `index`.
+		float Twist(const glm::quat &rotation, size_t index) {
+			const float component = index == 0 ? rotation.x : (index == 1 ? rotation.y : rotation.z);
+			return 2.0f * std::atan2(component, rotation.w);
+		}
+
+		glm::quat ShortWay(const glm::quat &rotation) {
+			return rotation.w < 0.0f ? -rotation : rotation;
+		}
+
+		float Wrapped(float angle) {
+			constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
+			return angle - TURN * std::round(angle / TURN);
+		}
+
+		// Where a frame rigid with `end` was when the step began, undoing exactly
+		// what `IntegrateOne` did.
+		CFrame Began(const CFrame &frame, const JointEnd &end, float delta) {
+			const Vector3 half = end.Angular * (-0.5f * delta);
+			const glm::quat back = glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
+			const Vector3 lever = frame.Position - end.Centre;
+			const glm::vec3 turned = back * glm::vec3(lever.X, lever.Y, lever.Z);
+			const Vector3 centre = end.Centre - end.Linear * delta;
+			return CFrame(
+				Vector3{centre.X + turned.x, centre.Y + turned.y, centre.Z + turned.z},
+				glm::normalize(back * frame.Rotation())
+			);
+		}
+
+		Vector3 Times(const float (&m)[6], const Vector3 &v) {
+			return Vector3{
+				m[0] * v.X + m[3] * v.Y + m[4] * v.Z,
+				m[3] * v.X + m[1] * v.Y + m[5] * v.Z,
+				m[4] * v.X + m[5] * v.Y + m[2] * v.Z,
+			};
+		}
+
+		// The six errors of a joint at one pose, and the directions they are read
+		// along.
+		struct Errors {
+			std::array<Vector3, 3> Axes;
+			// The directions of the linear rows, if not `Axes`.
+			std::array<Vector3, 3> Along;
+			Vector3 Separation;
+			float Linear[3] = {};
+			float Angular[3] = {};
+		};
+
+		// A hinge's locked axes are held by keeping the two frames' open axes
+		// parallel; read off the relative turn they would mix in the hinge's own
+		// once that is large.
+		Errors Measure(
+			const JointShape &shape,
+			const glm::quat &first,
+			const glm::quat &second,
+			const Vector3 &separation
+		) {
+			Errors at;
+			at.Axes = AxesOf(CFrame({}, first));
+			at.Along = at.Axes;
+			if (!shape.Follows) at.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+			at.Separation = separation;
+			const size_t hinge = shape.Hinge;
+			const glm::quat relative = ShortWay(glm::conjugate(first) * second);
+			const Vector3 tilt =
+				hinge < 3 ? at.Axes[hinge].Cross(AxesOf(CFrame({}, second))[hinge]) : Vector3{};
+			for (size_t axis = 0; axis < 3; axis++) {
+				at.Linear[axis] = separation.Dot(at.Along[axis]);
+				at.Angular[axis] =
+					hinge < 3 && axis != hinge ? tilt.Dot(at.Axes[axis]) : Twist(relative, axis);
+			}
+			return at;
+		}
+
+		// What a body's orientation is turned by after `seconds`, as `Advanced`
+		// turns it.
+		glm::quat Turned(const Vector3 &angular, float seconds) {
+			const Vector3 half = angular * (0.5f * seconds);
+			return glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
+		}
+
+		Vector3 Rotate(const glm::quat &turn, const Vector3 &v) {
+			const glm::vec3 turned = turn * glm::vec3(v.X, v.Y, v.Z);
+			return Vector3{turned.x, turned.y, turned.z};
+		}
+
+		// The joint after `seconds` at the two velocities.
+		struct Pose {
+			Vector3 LeverA;
+			Vector3 LeverB;
+			Vector3 Apart;
+			Errors At;
+
+			Pose(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, float seconds) {
+				const glm::quat turnA = Turned(a.Angular, seconds), turnB = Turned(b.Angular, seconds);
+				LeverA = Rotate(turnA, shape.LeverA);
+				LeverB = Rotate(turnB, shape.LeverB);
+				Apart = shape.Apart + (b.Linear - a.Linear) * seconds;
+				At = Measure(
+					shape,
+					glm::normalize(turnA * shape.TurnA),
+					glm::normalize(turnB * shape.TurnB),
+					Apart + LeverB - LeverA
+				);
+			}
+		};
+
+		// A direction, and the error along it at the start and end of the step.
+		struct Row {
+			Vector3 Linear;
+			Vector3 TurnFirst;
+			Vector3 TurnSecond;
+			float Started = 0.0f;
+			float Ended = 0.0f;
+			float Mass = 0.0f;
+		};
+
+		// Appends finished rows to the caller's blocks.
+		struct Builder {
+			const JointEnd &First;
+			const JointEnd &Second;
+			const float (&Last)[JOINT_ROWS];
+			float Delta;
+			JointBlock (&Out)[JOINT_BLOCKS];
+			size_t Count = 0;
+			// Whether an actuator moves its axis this step.
+			bool Working = false;
+
+			void Finish(Row &row) const {
+				const float give = (First.InverseMass + Second.InverseMass) * row.Linear.MagnitudeSquared() +
+								   row.TurnFirst.Dot(Times(First.InverseInertia, row.TurnFirst)) +
+								   row.TurnSecond.Dot(Times(Second.InverseInertia, row.TurnSecond));
+				row.Mass = give > 0.0f ? 1.0f / give : 0.0f;
+			}
+
+			struct Terms {
+				float Goal = 0.0f;
+				float Recover = 0.0f;
+				float Lower = -UNBOUNDED;
+				float Upper = UNBOUNDED;
+				float Impulse = 0.0f;
+				float Penalty = 0.0f;
+				bool Hard = true;
+			};
+
+			void Push(const Row &row, const Terms &terms, size_t slot) {
+				if (!(row.Mass > 0.0f)) return;
+				JointBlock &block = Out[Count / JointBlock::LANES];
+				const size_t lane = Count % JointBlock::LANES;
+				if (lane == 0) block = JointBlock{};
+				Count++;
+				block.Rows = static_cast<uint32_t>(lane + 1);
+				block.Goal[lane] = terms.Goal;
+				block.Recover[lane] = terms.Recover;
+				block.Lower[lane] = terms.Lower;
+				block.Upper[lane] = terms.Upper;
+				block.Impulse[lane] = std::clamp(terms.Impulse, terms.Lower, terms.Upper);
+				block.Penalty[lane] = terms.Penalty;
+				block.Mass[lane] = row.Mass;
+				block.Hard[lane] = terms.Hard ? 1.0f : 0.0f;
+				block.Row[lane] = static_cast<uint8_t>(slot);
+			}
+
+			// Ends the step with the error at `target`, or where the step began if
+			// that is further: only the settling sweeps move the bodies back.
+			Terms Held(const Row &row, float target) const {
+				const float excess = row.Started - target;
+				Terms terms;
+				terms.Goal = row.Started;
+				terms.Recover = std::clamp(
+					excess * POSITION_CORRECTION / Delta, -MAXIMUM_CORRECTION_SPEED, MAXIMUM_CORRECTION_SPEED
+				);
+				return terms;
+			}
+
+			void Lock(const Row &row, float target, size_t slot) {
+				Terms terms = Held(row, target);
+				terms.Impulse = Last[slot];
+				Push(row, terms, slot);
+			}
+
+			// Keeps the error inside `[lower, upper]` with a row at whichever stop
+			// is nearer.
+			void Limit(const Row &row, float lower, float upper, size_t slot) {
+				if (upper - lower <= CLOSED_RANGE) {
+					Lock(row, 0.5f * (lower + upper), slot);
+					return;
+				}
+				const bool high = row.Ended - lower > upper - row.Ended;
+				const float stop = high ? upper : lower;
+				const float sign = high ? 1.0f : -1.0f;
+				const float room = (stop - row.Ended) * sign;
+				if (room > STOP_REACH + std::abs(row.Ended - row.Started)) return;
+				Terms terms;
+				if ((row.Started - stop) * sign > 0.0f) {
+					terms = Held(row, stop);
+				} else {
+					terms.Goal = stop;
+				}
+				(high ? terms.Upper : terms.Lower) = 0.0f;
+				terms.Impulse = Last[slot];
+				Push(row, terms, slot);
+			}
+
+			// A spring and damper towards `target`, with at most `most` newtons or
+			// newton metres.
+			void
+			Spring(const Row &row, float target, float stiffness, float damping, float most, size_t slot) {
+				const float cap = std::max(most, 0.0f) * Delta;
+				Terms terms;
+				terms.Hard = false;
+				terms.Lower = -cap;
+				terms.Upper = cap;
+				const float stretch = stiffness * Delta * Delta;
+				if (stretch < EXPLICIT_SPRING_LIMIT * row.Mass) {
+					terms.Impulse = -Delta * stiffness * (row.Started - target);
+					terms.Penalty = damping * Delta;
+					terms.Goal = row.Started;
+				} else {
+					// The spring pulls from where the step ends and the damper
+					// from where it began.
+					terms.Penalty = stretch + damping * Delta;
+					terms.Goal = (stretch * target + damping * Delta * row.Started) / terms.Penalty;
+				}
+				Push(row, terms, slot);
+			}
+
+			// Runs a motor, or a servo towards `target`, with at most `most`
+			// newtons or newton metres. It asks for nothing past a stop, so the
+			// two never fight.
+			void Drive(
+				const Row &row,
+				scene::ConstraintActuator actuator,
+				float speed,
+				float target,
+				float lower,
+				float upper,
+				float most,
+				size_t slot
+			) {
+				const float cap = std::max(most, 0.0f) * Delta;
+				if (!(cap > 0.0f)) return;
+				float travel = speed * Delta;
+				if (actuator == scene::ConstraintActuator::Servo)
+					travel = std::clamp(target - row.Started, -std::abs(travel), std::abs(travel));
+				Terms terms;
+				terms.Goal = std::clamp(
+					row.Started + travel, std::min(lower, row.Started), std::max(upper, row.Started)
+				);
+				terms.Lower = -cap;
+				terms.Upper = cap;
+				terms.Impulse = Last[slot];
+				Working = Working || std::abs(terms.Goal - row.Started) > WORKING_REACH;
+				Push(row, terms, slot);
+			}
+
+			size_t Blocks() const {
+				return (Count + JointBlock::LANES - 1) / JointBlock::LANES;
+			}
+		};
+
+		struct Hash {
+			uint64_t Value = 0xcbf29ce484222325ull;
+
+			void Mix(uint64_t word) {
+				Value = (Value ^ word) * 0x100000001b3ull;
+				Value ^= Value >> 29;
+			}
+			void Mix(float number) {
+				Mix(static_cast<uint64_t>(std::bit_cast<uint32_t>(number)));
+			}
+			void Mix(const CFrame &frame) {
+				const glm::quat turn = frame.Rotation();
+				for (const float number :
+					 {frame.Position.X, frame.Position.Y, frame.Position.Z, turn.x, turn.y, turn.z, turn.w})
+					Mix(number);
+			}
+		};
+
+		// Whether every number in the row is one the solver can use. A limit or a
+		// cap may be infinite, which is none.
+		bool Sound(const scene::Constraint &joint) {
+			const glm::quat turn = joint.Target.Rotation();
+			for (const float value :
+				 {joint.Target.Position.X,
+				  joint.Target.Position.Y,
+				  joint.Target.Position.Z,
+				  turn.x,
+				  turn.y,
+				  turn.z,
+				  turn.w,
+				  joint.Stiffness,
+				  joint.Damping,
+				  joint.LinearVelocity,
+				  joint.AngularVelocity})
+				if (!std::isfinite(value)) return false;
+			for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++)
+				for (const float value :
+					 {joint.LinearLower[axis],
+					  joint.LinearUpper[axis],
+					  joint.AngularLower[axis],
+					  joint.AngularUpper[axis]})
+					if (std::isnan(value)) return false;
+			return !std::isnan(joint.MaxForce) && !std::isnan(joint.MaxTorque);
+		}
+
+		// Whether `entity` is an instance some physics root simulates.
+		bool Simulated(const ecs::Store &store, Entity entity) {
+			return store.Has<ecs::Hierarchy>(entity) && !scene::PhysicsInert(store, entity);
+		}
+	}
+
+	void GatherJoints(ecs::Store &store, const PhysicsScope &scope, std::vector<ActiveJoint> &joints) {
+		joints.clear();
+		// The primary root solves joints only in a world with a Workspace.
+		if (scope.Joints == nullptr || scope.Root == ecs::NULL_ENTITY) return;
+		const auto inRoot = [&](ecs::Entity entity) {
+			ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+			return store.Has<ecs::Hierarchy>(entity) && InScope(store, entity, scope);
+		};
+		Scoped(store.Query<const scene::Constraint>(), scope)
+			.Each([&](ecs::Entity owner, const scene::Constraint &joint) {
+				if (!InScopeRow(store, owner, scope)) return;
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+				ecs::Entity part0;
+				ecs::Entity part1;
+				if (!joint.Enabled || !rows::Sound(joint) || !PhysicsJointAdmitted(store, scope, owner) ||
+					!scene::JointBodies(store, joint, part0, part1) || part0 == part1 || !inRoot(owner))
+					return;
+				if (!inRoot(part0) || (part1 != ecs::NULL_ENTITY && !inRoot(part1))) {
+					// A part another root simulates: the joint crosses roots.
+					if (rows::Simulated(store, part0) &&
+						(part1 == ecs::NULL_ENTITY || rows::Simulated(store, part1)))
+						ReportCrossRootJoint(scope.Joints, owner, "constraint");
+					return;
+				}
+				const scene::Attachment *attachment0 = store.Get<scene::Attachment>(joint.Attachment0);
+				const scene::Attachment *attachment1 =
+					part1 == ecs::NULL_ENTITY ? nullptr : store.Get<scene::Attachment>(joint.Attachment1);
+				if (attachment0 == nullptr || (part1 != ecs::NULL_ENTITY && attachment1 == nullptr)) return;
+				ActiveJoint active{owner, &joint, part0, part1, {}, {}};
+				active.Frame0 = store.Get<scene::Transform>(part0)->Frame * attachment0->Frame;
+				if (part1 != ecs::NULL_ENTITY)
+					active.Frame1 = store.Get<scene::Transform>(part1)->Frame * attachment1->Frame;
+				active.Signature = JointSignature(active);
+				rows::Hash placement;
+				placement.Mix(attachment0->Frame);
+				if (attachment1 != nullptr) placement.Mix(attachment1->Frame);
+				active.Placement = placement.Value;
+				joints.push_back(active);
+			});
+		std::sort(joints.begin(), joints.end(), [](const ActiveJoint &a, const ActiveJoint &b) {
+			return a.Owner.Id < b.Owner.Id;
+		});
+
+		// World frames are carried for joints still pinned to the world and
+		// captured for new ones, from where `Attachment0` is now.
+		JointState &state = *scope.Joints;
+		state.AnchorsNext.clear();
+		size_t cursor = 0;
+		for (ActiveJoint &active : joints) {
+			if (active.Part1 != ecs::NULL_ENTITY) continue;
+			while (cursor < state.Anchors.size() && state.Anchors[cursor].Owner.Id < active.Owner.Id)
+				cursor++;
+			JointAnchor anchor{active.Owner, active.Joint->Attachment0, active.Frame0};
+			if (cursor < state.Anchors.size() && state.Anchors[cursor].Owner == active.Owner &&
+				state.Anchors[cursor].Attachment0 == active.Joint->Attachment0)
+				anchor = state.Anchors[cursor];
+			active.Frame1 = anchor.World;
+			state.AnchorsNext.push_back(anchor);
+		}
+		state.Anchors.swap(state.AnchorsNext);
+	}
+
+	uint64_t JointSignature(const ActiveJoint &active) {
+		const scene::Constraint &joint = *active.Joint;
+		rows::Hash hash;
+		const auto mix = [&hash](uint64_t value) { hash.Mix(value); };
+		const auto mixFloat = [&hash](float value) { hash.Mix(value); };
+		mix(joint.Attachment0.Id);
+		mix(joint.Attachment1.Id);
+		mix(active.Part0.Id);
+		mix(active.Part1.Id);
+		hash.Mix(joint.Target);
+		for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++) {
+			mix(static_cast<uint64_t>(joint.Linear[axis]) << 8 | static_cast<uint64_t>(joint.Angular[axis]));
+			mixFloat(joint.LinearLower[axis]);
+			mixFloat(joint.LinearUpper[axis]);
+			mixFloat(joint.AngularLower[axis]);
+			mixFloat(joint.AngularUpper[axis]);
+		}
+		mix(static_cast<uint64_t>(joint.LinearActuator) << 8 | static_cast<uint64_t>(joint.AngularActuator));
+		for (const float value :
+			 {joint.Stiffness,
+			  joint.Damping,
+			  joint.MaxForce,
+			  joint.MaxTorque,
+			  joint.LinearVelocity,
+			  joint.AngularVelocity})
+			mixFloat(value);
+		return hash.Value;
+	}
+
+	void
+	AimJoint(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, JointBlock &block) {
+		using core::Vector3;
+		const rows::Pose end(shape, a, b, shape.Delta);
+		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM);
+		// Both levers reach the second anchor, so the pair's push on each other
+		// passes through one point and turns nothing as a whole.
+		const Vector3 reach = aim.LeverA + aim.At.Separation;
+		for (size_t lane = 0; lane < block.Rows; lane++) {
+			const size_t slot = block.Row[lane], axis = slot % 3;
+			const bool turns = slot / 3 % 2 != 0;
+			Vector3 along, turnA, turnB;
+			float error = 0.0f;
+			if (turns) {
+				turnA = turnB = aim.At.Axes[axis];
+				// Measured from where the step began, so an angle passing the half
+				// turn does not read as a whole one back.
+				error = shape.Angular[axis] + rows::Wrapped(end.At.Angular[axis] - shape.Angular[axis]);
+			} else {
+				along = aim.At.Along[axis];
+				error = end.At.Linear[axis];
+				if (shape.Rope) {
+					const float length = aim.At.Separation.Magnitude();
+					if (length > rows::MINIMUM_ROPE_LENGTH) along = aim.At.Separation / length;
+					error = end.At.Separation.Magnitude();
+				}
+				turnA = reach.Cross(along);
+				turnB = aim.LeverB.Cross(along);
+			}
+			for (size_t at = 0; at < 3; at++) {
+				block.Linear[at][lane] = rows::Component(along, at);
+				block.AngularA[at][lane] = rows::Component(turnA, at);
+				block.AngularB[at][lane] = rows::Component(turnB, at);
+			}
+			const float rate = along.Dot(b.Linear - a.Linear) + turnB.Dot(b.Angular) - turnA.Dot(a.Angular);
+			block.Bias[lane] = (error - block.Goal[lane]) / shape.Delta - rate;
+		}
+	}
+
+	size_t BuildJoint(
+		const ActiveJoint &active,
+		const JointEnd &first,
+		const JointEnd &second,
+		const float (&last)[JOINT_ROWS],
+		float delta,
+		JointShape &shape,
+		JointBlock (&out)[JOINT_BLOCKS]
+	) {
+		using rows::ConstraintMotion;
+		using rows::Row;
+		const scene::Constraint &joint = *active.Joint;
+
+		size_t openTurns = 0, openTurn = 0;
+		bool linearOpen = false, rope = true;
+		for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++) {
+			if (joint.Angular[axis] != ConstraintMotion::Locked) {
+				openTurns++;
+				openTurn = axis;
+			}
+			linearOpen = linearOpen || joint.Linear[axis] != ConstraintMotion::Locked;
+			rope = rope && joint.Linear[axis] == ConstraintMotion::Limited;
+		}
+		const core::CFrame began0 = rows::Began(active.Frame0, first, delta);
+		const core::CFrame began1 = rows::Began(active.Frame1, second, delta);
+		const core::Vector3 centre0 = first.Centre - first.Linear * delta;
+		const core::Vector3 centre1 = second.Centre - second.Linear * delta;
+		shape.TurnA = began0.Rotation();
+		shape.TurnB = began1.Rotation();
+		shape.LeverA = began0.Position - centre0;
+		shape.LeverB = began1.Position - centre1;
+		shape.Apart = centre1 - centre0;
+		shape.Delta = delta;
+		shape.Hinge = static_cast<uint8_t>(openTurns == 1 ? openTurn : 3);
+		shape.Rope = rope;
+		shape.Follows = linearOpen;
+		const rows::Errors started =
+			rows::Measure(shape, shape.TurnA, shape.TurnB, began1.Position - began0.Position);
+		for (size_t axis = 0; axis < 3; axis++)
+			shape.Angular[axis] = started.Angular[axis];
+		const rows::Errors ended = rows::Measure(
+			shape,
+			active.Frame0.Rotation(),
+			active.Frame1.Rotation(),
+			active.Frame1.Position - active.Frame0.Position
+		);
+
+		const core::Vector3 reach = shape.LeverA + started.Separation;
+		rows::Builder builder{first, second, last, delta, out};
+		const auto along = [&](const core::Vector3 &axis, float from, float to) {
+			Row row{axis, reach.Cross(axis), shape.LeverB.Cross(axis), from, to};
+			builder.Finish(row);
+			return row;
+		};
+
+		// Stiffness and damping drive the linear axes when any is open, and the
+		// angular axes only of a joint whose linear axes are all locked: a spring
+		// is not also a servo on how its ends are turned.
+		const bool driven = joint.Stiffness > 0.0f || joint.Damping > 0.0f;
+		// An actuator takes the X axis over from them.
+		using scene::ConstraintActuator;
+		const bool slides =
+			joint.LinearActuator != ConstraintActuator::None && joint.Linear[0] != ConstraintMotion::Locked;
+		const bool turns =
+			joint.AngularActuator != ConstraintActuator::None && joint.Angular[0] != ConstraintMotion::Locked;
+		const bool driveLinear = driven && linearOpen;
+		const bool driveAngular = driven && !linearOpen;
+		// A driven axis with equal stops has none: a stop at the target would
+		// leave the drive nothing to do.
+		const auto stopped = [](bool drives, float lower, float upper) { return !drives || upper > lower; };
+
+		if (rope) {
+			const float from = started.Separation.Magnitude(), to = ended.Separation.Magnitude();
+			if (from > rows::MINIMUM_ROPE_LENGTH) {
+				const Row row = along(started.Separation / from, from, to);
+				const float lower = joint.LinearLower[0], upper = joint.LinearUpper[0];
+				if (stopped(driveLinear && !slides, lower, upper))
+					builder.Limit(row, lower > 0.0f ? lower : -rows::UNBOUNDED, upper, JOINT_HOLD_LINEAR);
+				if (slides)
+					builder.Drive(
+						row,
+						joint.LinearActuator,
+						joint.LinearVelocity,
+						joint.Target.Position.Magnitude(),
+						std::max(lower, 0.0f),
+						upper,
+						joint.MaxForce,
+						JOINT_DRIVE_LINEAR
+					);
+				else if (driveLinear)
+					builder.Spring(
+						row,
+						joint.Target.Position.Magnitude(),
+						joint.Stiffness,
+						joint.Damping,
+						joint.MaxForce,
+						JOINT_DRIVE_LINEAR
+					);
+			}
+		} else {
+			for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++) {
+				const Row row = along(started.Along[axis], started.Linear[axis], ended.Linear[axis]);
+				const float lower = joint.LinearLower[axis], upper = joint.LinearUpper[axis];
+				if (joint.Linear[axis] == ConstraintMotion::Locked) {
+					builder.Lock(row, 0.0f, JOINT_HOLD_LINEAR + axis);
+					continue;
+				}
+				const bool limited = joint.Linear[axis] == ConstraintMotion::Limited;
+				const bool acts = slides && axis == 0;
+				if (limited && stopped(driveLinear && !acts, lower, upper))
+					builder.Limit(row, lower, upper, JOINT_HOLD_LINEAR + axis);
+				if (acts)
+					builder.Drive(
+						row,
+						joint.LinearActuator,
+						joint.LinearVelocity,
+						joint.Target.Position.X,
+						limited ? lower : -rows::UNBOUNDED,
+						limited ? upper : rows::UNBOUNDED,
+						joint.MaxForce,
+						JOINT_DRIVE_LINEAR
+					);
+				else if (driveLinear)
+					builder.Spring(
+						row,
+						rows::Component(joint.Target.Position, axis),
+						joint.Stiffness,
+						joint.Damping,
+						joint.MaxForce,
+						JOINT_DRIVE_LINEAR + axis
+					);
+			}
+		}
+
+		const glm::quat target = rows::ShortWay(joint.Target.Rotation());
+		for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++) {
+			// Measured from where the step began, so an angle passing the half
+			// turn does not read as a whole one back.
+			const float from = started.Angular[axis];
+			const float to = from + rows::Wrapped(ended.Angular[axis] - from);
+			Row row{{}, started.Axes[axis], started.Axes[axis], from, to};
+			builder.Finish(row);
+			const float lower = joint.AngularLower[axis], upper = joint.AngularUpper[axis];
+			if (joint.Angular[axis] == ConstraintMotion::Locked) {
+				builder.Lock(row, 0.0f, JOINT_HOLD_ANGULAR + axis);
+				continue;
+			}
+			const bool limited = joint.Angular[axis] == ConstraintMotion::Limited;
+			const bool acts = turns && axis == 0;
+			if (limited && stopped(driveAngular && !acts, lower, upper))
+				builder.Limit(row, lower, upper, JOINT_HOLD_ANGULAR + axis);
+			if (acts) {
+				// With no stops in the way a servo turns the shorter way round.
+				float wanted = rows::Twist(target, axis);
+				if (!limited) wanted = from + rows::Wrapped(wanted - from);
+				builder.Drive(
+					row,
+					joint.AngularActuator,
+					joint.AngularVelocity,
+					wanted,
+					limited ? lower : -rows::UNBOUNDED,
+					limited ? upper : rows::UNBOUNDED,
+					joint.MaxTorque,
+					JOINT_DRIVE_ANGULAR
+				);
+			} else if (driveAngular)
+				builder.Spring(
+					row,
+					rows::Twist(target, axis),
+					joint.Stiffness,
+					joint.Damping,
+					joint.MaxTorque,
+					JOINT_DRIVE_ANGULAR + axis
+				);
+		}
+		shape.Working = builder.Working;
+		return builder.Blocks();
+	}
+}

@@ -1,5 +1,7 @@
 #include "ImpulseCacheCursor.hpp"
 #include "Inertia.hpp"
+#include "Islands.hpp"
+#include "JointRows.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
@@ -26,6 +28,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <numeric>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -164,28 +168,6 @@ namespace engine::physics {
 			return speed;
 		}
 
-		// A world tensor from principal moments and the axes they are about.
-		void WorldInertia(const core::Vector3 &inverse, const core::CFrame &frame, float (&out)[6]) {
-			const core::Vector3 axes[3] = {
-				frame.RightVector(),
-				frame.UpVector(),
-				frame.VectorToWorldSpace(core::Vector3::ZAxis),
-			};
-			const float moments[3] = {1.0f / inverse.X, 1.0f / inverse.Y, 1.0f / inverse.Z};
-			for (float &entry : out)
-				entry = 0.0f;
-			for (size_t axis = 0; axis < 3; axis++) {
-				const core::Vector3 &a = axes[axis];
-				const float m = moments[axis];
-				out[0] += m * a.X * a.X;
-				out[1] += m * a.Y * a.Y;
-				out[2] += m * a.Z * a.Z;
-				out[3] += m * a.X * a.Y;
-				out[4] += m * a.X * a.Z;
-				out[5] += m * a.Y * a.Z;
-			}
-		}
-
 		// Loads the physics facts shared by the compact body's normal archetype
 		// walk and the uncommon fallback. Custom entities may omit BasePart
 		// columns, so absence remains a supported input rather than a shortcut.
@@ -225,7 +207,7 @@ namespace engine::physics {
 			body.Mass = mass;
 			const core::Vector3 inverse = InverseInertiaOf(*collider, mass);
 			body.Turns = inverse.X > 0.0f && inverse.Y > 0.0f && inverse.Z > 0.0f;
-			if (body.Turns) WorldInertia(inverse, frame, body.Inertia);
+			if (body.Turns) InertiaTensor(inverse, frame, body.Inertia);
 		}
 
 		// Builds one contact constraint from its manifold and what its surfaces
@@ -300,6 +282,512 @@ namespace engine::physics {
 				c.Rolling = 0.0f;
 			}
 		}
+
+		// One body as a joint sees it.
+		JointEnd EndOf(const SolverBody &body, bool stopped) {
+			JointEnd end;
+			end.Centre = body.Centre;
+			// A body the sweep stopped stands at its impact, so the joint
+			// measures the rest of the step from there.
+			if (!stopped) {
+				end.Linear = body.LinearVelocity;
+				end.Angular = body.AngularVelocity;
+			}
+			if (!body.Movable) return end;
+			end.InverseMass = 1.0f / body.Mass;
+			if (body.Turns) InvertSymmetric(body.Inertia, end.InverseInertia);
+			return end;
+		}
+
+		// Points every body at the one it is solved as, and gives the root of each
+		// assembly what the whole weighs.
+		void LeadAssemblies(
+			const ecs::Store &store,
+			PhysicsWorld &world,
+			std::vector<SolverBody> &bodies,
+			std::vector<uint32_t> &lead
+		) {
+			lead.resize(bodies.size());
+			std::iota(lead.begin(), lead.end(), 0u);
+			const std::vector<RigidNode> &nodes = PipelineInternals::RigidNodes(world);
+			const AssemblySet &set = PipelineInternals::Solver(world).Assemblies;
+			size_t node = 0;
+			for (size_t at = 0; at < bodies.size() && !nodes.empty(); at++) {
+				SolverBody &body = bodies[at];
+				while (node < nodes.size() && nodes[node].Part.Id < body.Owner.Id)
+					node++;
+				if (node == nodes.size()) break;
+				if (nodes[node].Part != body.Owner) continue;
+				const ecs::Entity root = nodes[node].Root;
+				const RigidAssembly *assembly = set.Find(root);
+				if (assembly == nullptr) continue;
+				if (root != body.Owner) {
+					// Held by its root. Under one the solver may move it is solved
+					// as that root; under any other it is as fixed as the root is.
+					body.Movable = false;
+					if (assembly->Movable)
+						lead[at] =
+							static_cast<uint32_t>(PipelineInternals::BodyIndexByOwner(world).at(root.Id));
+					continue;
+				}
+				const scene::Transform *transform = store.Get<scene::Transform>(root);
+				if (!assembly->Movable || transform == nullptr) continue;
+				const core::CFrame &frame = transform->Frame;
+				body.Assembly = true;
+				body.Movable = true;
+				body.Mass = assembly->Mass;
+				body.Turns = assembly->Turns;
+				TurnTensor(assembly->Inertia, frame, body.Inertia);
+				body.Centre = frame.PointToWorldSpace(assembly->Centre);
+				body.LinearVelocity =
+					body.LinearVelocity + body.AngularVelocity.Cross(body.Centre - frame.Position);
+			}
+		}
+
+		// Whether a body can disturb what it is joined to.
+		bool Moving(const SolverBody &body) {
+			return body.Movable ? !body.Asleep
+								: body.LinearVelocity != core::Vector3::Zero ||
+									  body.AngularVelocity != core::Vector3::Zero;
+		}
+
+		// Loads the bodies this step's manifolds and joints name, in entity order,
+		// and finds each manifold's two among them.
+		void GatherBodies(
+			ecs::Store &store, const PhysicsScope &scope, const SolverManifoldView &manifolds, float delta
+		) {
+			PhysicsWorld *world = scope.World;
+			RigidSolverState &state = PipelineInternals::Solver(*world);
+			std::vector<SolverBody> &bodies = PipelineInternals::Bodies(*world);
+			std::vector<ActiveJoint> &joints = state.Joints;
+			std::vector<ecs::Entity> &owners = PipelineInternals::BodyOwners(*world);
+			std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+			{
+				ENGINE_PROFILE_CAT("physics.solve-gather", core::ProfileCategory::Physics);
+				{
+					ENGINE_PROFILE_CAT("physics.solve-gather-owners", core::ProfileCategory::Physics);
+					owners.clear();
+					owners.reserve(manifolds.size() * 2 + joints.size() * 2);
+					ecs::Entity previousFirst, previousSecond;
+					for (size_t at = 0; at < manifolds.size(); at++) {
+						const ContactManifold &manifold = manifolds[at];
+						if (at == 0 || manifold.A != previousFirst) owners.push_back(manifold.A);
+						if (at == 0 || manifold.B != previousSecond) owners.push_back(manifold.B);
+						previousFirst = manifold.A;
+						previousSecond = manifold.B;
+					}
+					// A joint pinned to the world names the null entity, which loads
+					// as a body nothing moves.
+					for (const ActiveJoint &joint : joints) {
+						owners.push_back(joint.Part0);
+						owners.push_back(joint.Part1);
+					}
+				}
+				{
+					ENGINE_PROFILE_CAT("physics.solve-gather-sort", core::ProfileCategory::Physics);
+					SortOwners(owners, PipelineInternals::BodyOwnerSortScratch(*world));
+					owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+					// A part of an assembly brings the root it is solved as.
+					const std::vector<RigidNode> &nodes = PipelineInternals::RigidNodes(*world);
+					const size_t named = owners.size();
+					size_t node = 0;
+					for (size_t at = 0; at < named && node < nodes.size(); at++) {
+						while (node < nodes.size() && nodes[node].Part.Id < owners[at].Id)
+							node++;
+						if (node < nodes.size() && nodes[node].Part == owners[at] &&
+							nodes[node].Root != owners[at])
+							owners.push_back(nodes[node].Root);
+					}
+					if (owners.size() != named) {
+						SortOwners(owners, PipelineInternals::BodyOwnerSortScratch(*world));
+						owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+					}
+				}
+
+				{
+					ENGINE_PROFILE_CAT("physics.solve-gather-index", core::ProfileCategory::Physics);
+					// Keep surviving nodes: clear/emplace allocates once per contacted body
+					// every step.
+					size_t current = 0;
+					for (const SolverBody &previous : bodies) {
+						while (current < owners.size() && owners[current].Id < previous.Owner.Id) {
+							current++;
+						}
+						if (current == owners.size() || owners[current] != previous.Owner) {
+							bodyIndex.erase(previous.Owner.Id);
+						}
+					}
+					const double bucketCapacity =
+						static_cast<double>(bodyIndex.bucket_count()) * bodyIndex.max_load_factor();
+					if (static_cast<double>(owners.size()) > bucketCapacity) {
+						bodyIndex.reserve(owners.size());
+					}
+					for (size_t index = 0; index < owners.size(); index++) {
+						bodyIndex.insert_or_assign(owners[index].Id, index);
+					}
+				}
+
+				bodies.resize(owners.size());
+				for (size_t index = 0; index < owners.size(); index++) {
+					bodies[index] = SolverBody{};
+					bodies[index].Owner = owners[index];
+				}
+			}
+
+			// **Every manifold's two body indices, resolved once.** Three later
+			// passes want them, so a retained lookup table saves repeatedly searching
+			// the sorted body array for the same two known owners.
+			// **Dispatched, because the lookups are reads and the answers do not share
+			// a slot.** Each manifold owns one result, and the table is complete
+			// before workers start reading it.
+			std::vector<std::pair<uint32_t, uint32_t>> &located = PipelineInternals::ManifoldBodies(*world);
+			located.resize(manifolds.size());
+			{
+				ENGINE_PROFILE_CAT("physics.solve-locate", core::ProfileCategory::Physics);
+				parallel::Jobs::For(
+					manifolds.size(),
+					LOCATE_GRAIN,
+					[&located, &manifolds, &bodyIndex](size_t begin, size_t end) {
+						for (size_t at = begin; at < end; at++) {
+							located[at] = {
+								static_cast<uint32_t>(bodyIndex.at(manifolds[at].A.Id)),
+								static_cast<uint32_t>(bodyIndex.at(manifolds[at].B.Id)),
+							};
+						}
+					},
+					LOCATE_GRAIN
+				);
+			}
+
+			for (ActiveJoint &joint : joints) {
+				joint.First = static_cast<uint32_t>(bodyIndex.at(joint.Part0.Id));
+				joint.Second = static_cast<uint32_t>(bodyIndex.at(joint.Part1.Id));
+			}
+
+			// Sorted by entity, which keeps the body array a function of the scene
+			// rather than of the order rows happen to sit in their archetypes. The
+			// lookup table above answers membership without changing that order.
+
+			// **The archetype walk is serial; the fallback is dispatched.** Every
+			// access below is a read and the rows are disjoint. At ten thousand
+			// bodies a dispatch was measured twice as slow (1375 us serial against
+			// 2977 us over twenty-three workers in `engine.physics.bench.solver`):
+			// seven sparse-set lookups per body chase the entity directory and
+			// twenty-three threads doing that at once thrash the shared cache. The
+			// fallback now runs in grains of `BODY_LOAD_GRAIN`, which keeps each
+			// worker on a run of neighbouring bodies: StressPhysics (about a hundred
+			// thousand bodies) went from 3.36 to 0.70 ms, and Cube, which the
+			// archetype walk covers, pays 0.02 ms for the empty dispatch.
+			const ecs::Store &reader = store;
+			{
+				ENGINE_PROFILE_CAT("physics.solve-bodies", core::ProfileCategory::Physics);
+				std::vector<uint8_t> &loaded = PipelineInternals::BodyLoaded(*world);
+				loaded.assign(bodies.size(), 0);
+				{
+					ENGINE_PROFILE_CAT("physics.solve-bodies-archetype", core::ProfileCategory::Physics);
+					// Parts in storage are never bodies, so they neither count
+					// toward the choice of path nor get walked.
+					const size_t baseParts = Scoped(
+												 store.Query<
+													 const scene::Transform,
+													 const scene::Collider,
+													 const scene::RigidBody,
+													 const scene::PhysicsProperties>(),
+												 scope
+					)
+												 .Count();
+					if (bodies.size() >= (baseParts + 1) / 2) {
+						Scoped(
+							store.Query<
+								const scene::Transform,
+								const scene::Collider,
+								const scene::RigidBody,
+								const scene::PhysicsProperties>(),
+							scope
+						)
+							.Each([&bodies, &loaded, &bodyIndex, &reader](
+									  ecs::Entity entity,
+									  const scene::Transform &transform,
+									  const scene::Collider &collider,
+									  const scene::RigidBody &rigid,
+									  const scene::PhysicsProperties &physical
+								  ) {
+								const auto found = bodyIndex.find(entity.Id);
+								if (found == bodyIndex.end()) {
+									return;
+								}
+
+								const size_t index = found->second;
+								LoadBody(
+									bodies[index],
+									&transform,
+									reader.Get<scene::Motion>(entity),
+									&collider,
+									&rigid,
+									&physical,
+									reader.Has<scene::Simulated>(entity)
+								);
+								loaded[index] = true;
+							});
+					}
+				}
+
+				{
+					ENGINE_PROFILE_CAT("physics.solve-bodies-fallback", core::ProfileCategory::Physics);
+					parallel::Jobs::For(
+						bodies.size(),
+						BODY_LOAD_GRAIN,
+						[&](size_t begin, size_t end) {
+							for (size_t index = begin; index < end; index++) {
+								if (loaded[index]) {
+									continue;
+								}
+								SolverBody &body = bodies[index];
+								const scene::Transform *transform = reader.Get<scene::Transform>(body.Owner);
+								const scene::Motion *motion = reader.Get<scene::Motion>(body.Owner);
+								const scene::Collider *collider = reader.Get<scene::Collider>(body.Owner);
+								const scene::RigidBody *rigid = reader.Get<scene::RigidBody>(body.Owner);
+
+								const scene::PhysicsProperties *physical =
+									reader.Get<scene::PhysicsProperties>(body.Owner);
+								LoadBody(
+									body,
+									transform,
+									motion,
+									collider,
+									rigid,
+									physical,
+									reader.Has<scene::Simulated>(body.Owner)
+								);
+							}
+						},
+						BODY_LOAD_GRAIN
+					);
+				}
+				LeadAssemblies(store, *world, bodies, state.Lead);
+			}
+			// Joints act on the bodies that move.
+			for (ActiveJoint &joint : joints) {
+				joint.First = state.Lead[joint.First];
+				joint.Second = state.Lead[joint.Second];
+			}
+
+			// Bodies and the resting list are both sorted by owner, so one merge
+			// says which are asleep, and what last step's constraints did to the
+			// rest.
+			const std::vector<RestingBody> &resting = PipelineInternals::Resting(*world);
+			const float scale = state.LastDelta > 0.0f ? delta / state.LastDelta : 1.0f;
+			state.Sleeping.assign(bodies.size(), 0);
+			state.Held.resize(bodies.size());
+			size_t cursor = 0;
+			for (size_t at = 0; at < bodies.size(); at++) {
+				SolverBody &body = bodies[at];
+				state.Held[at] = body.LinearVelocity;
+				while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
+					cursor++;
+				if (!body.Movable || cursor == resting.size() || resting[cursor].Owner != body.Owner)
+					continue;
+				const RestingBody &entry = resting[cursor];
+				body.Asleep = entry.Asleep;
+				if (entry.Asleep)
+					state.Sleeping[at] = state.Sleep.Find(entry.Island);
+				else
+					state.Held[at] = body.LinearVelocity + entry.LastChange * scale;
+			}
+		}
+
+		// How fast a body moves at the contact. A body at rest on another comes
+		// in carrying one step of gravity, which the contact is about to take
+		// off, so the lower of its two speeds speaks for it.
+		float TouchSpeed(
+			const RigidSolverState &state,
+			const SolverBody &body,
+			size_t index,
+			const ContactManifold &manifold
+		) {
+			const auto speed = [&](const core::Vector3 &linear) {
+				float most = linear.Magnitude();
+				for (size_t point = 0; point < manifold.PointCount; point++)
+					most = std::max(
+						most,
+						(linear + body.AngularVelocity.Cross(manifold.Points[point].Position - body.Centre))
+							.Magnitude()
+					);
+				return most;
+			};
+			return std::min(speed(body.LinearVelocity), speed(state.Held[index]));
+		}
+
+		// Lists the sleepers this step disturbs: those a moving body touches, and
+		// the ends of a joint that moves, changed, or is gone.
+		void FindDisturbed(
+			const PhysicsWorld &world,
+			const RigidSolverState &state,
+			std::span<const SolverBody> bodies,
+			std::span<const std::pair<uint32_t, uint32_t>> located,
+			const SolverManifoldView &manifolds,
+			std::vector<ecs::Entity> &disturbed
+		) {
+			disturbed.clear();
+			for (size_t at = 0; at < manifolds.size(); at++) {
+				const uint32_t first = state.Lead[located[at].first], second = state.Lead[located[at].second];
+				if (bodies[first].Asleep == bodies[second].Asleep || manifolds[at].Trigger) continue;
+				const uint32_t mover = bodies[first].Asleep ? second : first;
+				const uint32_t part = bodies[first].Asleep ? located[at].second : located[at].first;
+				// A part of something the solver cannot move has its own motion.
+				const uint32_t moving = bodies[mover].Movable ? mover : part;
+				if (TouchSpeed(state, bodies[moving], moving, manifolds[at]) > WAKE_SPEED)
+					disturbed.push_back(bodies[bodies[first].Asleep ? first : second].Owner);
+			}
+
+			size_t cursor = 0;
+			const auto part = [&](ecs::Entity entity) {
+				if (entity != ecs::NULL_ENTITY && world.Sleeping(entity))
+					disturbed.push_back(PipelineInternals::RestingOwner(world, entity));
+			};
+			const auto gone = [&](const JointRecord &record) {
+				part(record.Part0);
+				part(record.Part1);
+			};
+			for (const ActiveJoint &joint : state.Joints) {
+				while (cursor < state.Records.size() && state.Records[cursor].Owner.Id < joint.Owner.Id)
+					gone(state.Records[cursor++]);
+				const bool known =
+					cursor < state.Records.size() && state.Records[cursor].Owner == joint.Owner;
+				const JointRecord *record = known ? &state.Records[cursor++] : nullptr;
+				const SolverBody &first = bodies[joint.First], &second = bodies[joint.Second];
+				if (!first.Asleep && !second.Asleep) continue;
+				if (record == nullptr || record->Signature != joint.Signature ||
+					record->Placement != joint.Placement || Moving(first) || Moving(second)) {
+					part(joint.Part0);
+					part(joint.Part1);
+				}
+			}
+			while (cursor < state.Records.size())
+				gone(state.Records[cursor++]);
+		}
+
+		// Builds the blocks of every active joint, in joint order.
+		void PrepareJoints(RigidSolverState &state, std::span<const SolverBody> bodies, float delta) {
+			const std::vector<ActiveJoint> &joints = state.Joints;
+			const float scale = state.LastDelta > 0.0f ? delta / state.LastDelta : 1.0f;
+			// The last step's records are sorted as the joints are.
+			state.RecordsNext.resize(joints.size());
+			size_t cursor = 0;
+			for (size_t at = 0; at < joints.size(); at++) {
+				const ActiveJoint &joint = joints[at];
+				JointRecord &record = state.RecordsNext[at];
+				record = JointRecord{joint.Owner, joint.Part0, joint.Part1, joint.Signature, joint.Placement};
+				while (cursor < state.Records.size() && state.Records[cursor].Owner.Id < joint.Owner.Id)
+					cursor++;
+				if (cursor == state.Records.size() || state.Records[cursor].Owner != joint.Owner ||
+					state.Records[cursor].Signature != record.Signature)
+					continue;
+				for (size_t row = 0; row < JOINT_ROWS; row++)
+					record.Impulse[row] = state.Records[cursor].Impulse[row] * scale;
+				record.Force = state.Records[cursor].Force;
+				record.Torque = state.Records[cursor].Torque;
+			}
+			std::swap(state.Records, state.RecordsNext);
+
+			state.Packs.resize(joints.size() * JOINT_BLOCKS);
+			state.Blocks.Shapes.resize(joints.size());
+			state.PackJoint.assign(joints.size() * JOINT_BLOCKS, BlockOrder::NONE);
+			parallel::Jobs::For(
+				joints.size(),
+				SOLVER_PREPARE_GRAIN,
+				[&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++) {
+						const ActiveJoint &joint = joints[at];
+						const SolverBody &first = bodies[joint.First], &second = bodies[joint.Second];
+						if (state.JointActive[at] == 0 || (!first.Movable && !second.Movable)) continue;
+						JointBlock built[JOINT_BLOCKS];
+						const size_t count = BuildJoint(
+							joint,
+							EndOf(first, state.Stopped[joint.First] != 0),
+							EndOf(second, state.Stopped[joint.Second] != 0),
+							state.Records[at].Impulse,
+							delta,
+							state.Blocks.Shapes[at],
+							built
+						);
+						for (size_t block = 0; block < count; block++) {
+							state.Packs[at * JOINT_BLOCKS + block] = built[block];
+							state.PackJoint[at * JOINT_BLOCKS + block] = static_cast<uint32_t>(at);
+						}
+					}
+				},
+				SOLVER_PREPARE_GRAIN
+			);
+			size_t kept = 0;
+			state.PackEdges.clear();
+			for (size_t at = 0; at < state.PackJoint.size(); at++) {
+				const uint32_t joint = state.PackJoint[at];
+				if (joint == BlockOrder::NONE) continue;
+				if (kept != at) state.Packs[kept] = state.Packs[at];
+				state.PackJoint[kept++] = joint;
+				state.PackEdges.push_back(BlockEdge{joints[joint].First, joints[joint].Second});
+			}
+			state.Packs.resize(kept);
+			state.PackJoint.resize(kept);
+		}
+
+		// Keeps what each joint row ended the step applying, and reports the
+		// joints that came to more than they bear.
+		void RememberJoints(RigidSolverState &state, float delta, uint64_t tick, uint32_t step) {
+			for (size_t at = 0; at < state.Joints.size(); at++)
+				if (state.JointActive[at] != 0) std::fill_n(state.Records[at].Impulse, JOINT_ROWS, 0.0f);
+			const RigidBlocks &blocks = state.Blocks;
+			const auto velocity = [&blocks](uint32_t slot) -> const BlockVelocity & {
+				return slot < blocks.Kept.size() ? blocks.Kept[slot] : blocks.Velocities[slot];
+			};
+			for (const JointBlock &block : blocks.Joints) {
+				JointRecord &record = state.Records[state.PackJoint[block.Source]];
+				// A spring's row holds its fixed push and not what it came to.
+				float reached[JointBlock::LANES];
+				JointImpulses(block, velocity(block.A), velocity(block.B), reached);
+				for (size_t lane = 0; lane < block.Rows; lane++)
+					record.Impulse[block.Row[lane]] =
+						block.Hard[lane] != 0.0f ? block.Impulse[lane] : reached[lane];
+			}
+
+			if (state.BreakTick != tick) {
+				state.BreakTick = tick;
+				state.Breaks.clear();
+				state.BreaksApplied = 0;
+			}
+			for (size_t at = 0; at < state.Joints.size(); at++) {
+				if (state.JointActive[at] == 0) continue;
+				JointRecord &record = state.Records[at];
+				float squares[2] = {};
+				for (size_t axis = 0; axis < 3; axis++) {
+					const float pull =
+						record.Impulse[JOINT_HOLD_LINEAR + axis] + record.Impulse[JOINT_DRIVE_LINEAR + axis];
+					const float twist = record.Impulse[JOINT_HOLD_ANGULAR + axis] +
+										record.Impulse[JOINT_DRIVE_ANGULAR + axis];
+					squares[0] += pull * pull;
+					squares[1] += twist * twist;
+				}
+				record.Force = std::sqrt(squares[0]) / delta;
+				record.Torque = std::sqrt(squares[1]) / delta;
+				const scene::Constraint &joint = *state.Joints[at].Joint;
+				const bool pulled = joint.BreakForce > 0.0f && record.Force > joint.BreakForce;
+				const bool twisted = joint.BreakTorque > 0.0f && record.Torque > joint.BreakTorque;
+				if (pulled || twisted)
+					state.Breaks.push_back(
+						JointBreak{
+							record.Owner,
+							record.Part0,
+							record.Part1,
+							record.Force,
+							record.Torque,
+							pulled ? JointBreakReason::Force : JointBreakReason::Torque,
+							tick,
+							step
+						}
+					);
+			}
+		}
 	}
 
 	void Solve(ecs::Store &store) {
@@ -345,286 +833,57 @@ namespace engine::physics {
 		// the few that are in contact - the shape `CODE_QUALITY.md` names.
 		//
 		// Sort entity ids rather than full bodies. Consecutive equal endpoints can
-		// be omitted before the full-width sort; unique still removes distant repeats.
-		std::vector<ecs::Entity> &owners = PipelineInternals::BodyOwners(*world);
-		std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+		// be omitted before the full-width sort; unique still removes distant
+		// repeats.
+		std::vector<ActiveJoint> &joints = state.Joints;
 		{
-			ENGINE_PROFILE_CAT("physics.solve-gather", core::ProfileCategory::Physics);
-			{
-				ENGINE_PROFILE_CAT("physics.solve-gather-owners", core::ProfileCategory::Physics);
-				owners.clear();
-				owners.reserve(manifolds.size() * 2);
-				ecs::Entity previousFirst, previousSecond;
-				for (size_t at = 0; at < manifolds.size(); at++) {
-					const ContactManifold &manifold = manifolds[at];
-					if (at == 0 || manifold.A != previousFirst) owners.push_back(manifold.A);
-					if (at == 0 || manifold.B != previousSecond) owners.push_back(manifold.B);
-					previousFirst = manifold.A;
-					previousSecond = manifold.B;
-				}
-			}
-			{
-				ENGINE_PROFILE_CAT("physics.solve-gather-sort", core::ProfileCategory::Physics);
-				SortOwners(owners, PipelineInternals::BodyOwnerSortScratch(*world));
-				owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
-			}
-
-			{
-				ENGINE_PROFILE_CAT("physics.solve-gather-index", core::ProfileCategory::Physics);
-				// Keep surviving nodes: clear/emplace allocates once per contacted body every step.
-				size_t current = 0;
-				for (const SolverBody &previous : bodies) {
-					while (current < owners.size() && owners[current].Id < previous.Owner.Id) {
-						current++;
-					}
-					if (current == owners.size() || owners[current] != previous.Owner) {
-						bodyIndex.erase(previous.Owner.Id);
-					}
-				}
-				const double bucketCapacity =
-					static_cast<double>(bodyIndex.bucket_count()) * bodyIndex.max_load_factor();
-				if (static_cast<double>(owners.size()) > bucketCapacity) {
-					bodyIndex.reserve(owners.size());
-				}
-				for (size_t index = 0; index < owners.size(); index++) {
-					bodyIndex.insert_or_assign(owners[index].Id, index);
-				}
-			}
-
-			bodies.resize(owners.size());
-			for (size_t index = 0; index < owners.size(); index++) {
-				bodies[index] = SolverBody{};
-				bodies[index].Owner = owners[index];
-			}
-		}
-
-		// **Every manifold's two body indices, resolved once.** Three later
-		// passes want them, so a retained lookup table saves repeatedly searching
-		// the sorted body array for the same two known owners.
-		// **Dispatched, because the lookups are reads and the answers do not share
-		// a slot.** Each manifold owns one result, and the table is complete
-		// before workers start reading it.
-		std::vector<std::pair<uint32_t, uint32_t>> &located = PipelineInternals::ManifoldBodies(*world);
-		located.resize(manifolds.size());
-		{
-			ENGINE_PROFILE_CAT("physics.solve-locate", core::ProfileCategory::Physics);
-			parallel::Jobs::For(
-				manifolds.size(),
-				LOCATE_GRAIN,
-				[&located, &manifolds, &bodyIndex](size_t begin, size_t end) {
-					for (size_t at = begin; at < end; at++) {
-						located[at] = {
-							static_cast<uint32_t>(bodyIndex.at(manifolds[at].A.Id)),
-							static_cast<uint32_t>(bodyIndex.at(manifolds[at].B.Id)),
-						};
-					}
-				},
-				LOCATE_GRAIN
+			ENGINE_PROFILE_CAT("physics.solve-joints", core::ProfileCategory::Physics);
+			GatherJoints(store, scope, joints);
+			// Reserve every row and sweep here too.
+			ChargePhysicsWork(
+				scope,
+				PhysicsWorkStage::Welds,
+				static_cast<uint64_t>(joints.size()) * JOINT_ROWS * (SOLVER_ITERATIONS + 1)
 			);
 		}
+		GatherBodies(store, scope, manifolds, delta);
 
-		// Sorted by entity, which keeps the body array a function of the scene
-		// rather than of the order rows happen to sit in their archetypes. The
-		// lookup table above answers membership without changing that order.
-
-		// **The archetype walk is serial; the fallback is dispatched.** Every
-		// access below is a read and the rows are disjoint. At ten thousand
-		// bodies a dispatch was measured twice as slow (1375 us serial against
-		// 2977 us over twenty-three workers in `engine.physics.bench.solver`):
-		// seven sparse-set lookups per body chase the entity directory and
-		// twenty-three threads doing that at once thrash the shared cache. The
-		// fallback now runs in grains of `BODY_LOAD_GRAIN`, which keeps each
-		// worker on a run of neighbouring bodies: StressPhysics (about a hundred
-		// thousand bodies) went from 3.36 to 0.70 ms, and Cube, which the
-		// archetype walk covers, pays 0.02 ms for the empty dispatch.
-		const ecs::Store &reader = store;
-		{
-			ENGINE_PROFILE_CAT("physics.solve-bodies", core::ProfileCategory::Physics);
-			std::vector<uint8_t> &loaded = PipelineInternals::BodyLoaded(*world);
-			loaded.assign(bodies.size(), 0);
-			{
-				ENGINE_PROFILE_CAT("physics.solve-bodies-archetype", core::ProfileCategory::Physics);
-				// Parts in storage are never bodies, so they neither count
-				// toward the choice of path nor get walked.
-				const size_t baseParts = Scoped(
-											 store.Query<
-												 const scene::Transform,
-												 const scene::Collider,
-												 const scene::RigidBody,
-												 const scene::PhysicsProperties>(),
-											 scope
-				)
-											 .Count();
-				if (bodies.size() >= (baseParts + 1) / 2) {
-					Scoped(
-						store.Query<
-							const scene::Transform,
-							const scene::Collider,
-							const scene::RigidBody,
-							const scene::PhysicsProperties>(),
-						scope
-					)
-						.Each([&bodies, &loaded, &bodyIndex, &reader](
-								  ecs::Entity entity,
-								  const scene::Transform &transform,
-								  const scene::Collider &collider,
-								  const scene::RigidBody &rigid,
-								  const scene::PhysicsProperties &physical
-							  ) {
-							const auto found = bodyIndex.find(entity.Id);
-							if (found == bodyIndex.end()) {
-								return;
-							}
-
-							const size_t index = found->second;
-							LoadBody(
-								bodies[index],
-								&transform,
-								reader.Get<scene::Motion>(entity),
-								&collider,
-								&rigid,
-								&physical,
-								reader.Has<scene::Simulated>(entity)
-							);
-							loaded[index] = true;
-						});
-				}
-			}
-
-			{
-				ENGINE_PROFILE_CAT("physics.solve-bodies-fallback", core::ProfileCategory::Physics);
-				parallel::Jobs::For(
-					bodies.size(),
-					BODY_LOAD_GRAIN,
-					[&](size_t begin, size_t end) {
-						for (size_t index = begin; index < end; index++) {
-							if (loaded[index]) {
-								continue;
-							}
-							SolverBody &body = bodies[index];
-							const scene::Transform *transform = reader.Get<scene::Transform>(body.Owner);
-							const scene::Motion *motion = reader.Get<scene::Motion>(body.Owner);
-							const scene::Collider *collider = reader.Get<scene::Collider>(body.Owner);
-							const scene::RigidBody *rigid = reader.Get<scene::RigidBody>(body.Owner);
-
-							const scene::PhysicsProperties *physical =
-								reader.Get<scene::PhysicsProperties>(body.Owner);
-							LoadBody(
-								body,
-								transform,
-								motion,
-								collider,
-								rigid,
-								physical,
-								reader.Has<scene::Simulated>(body.Owner)
-							);
-						}
-					},
-					BODY_LOAD_GRAIN
-				);
-			}
-		}
-
-		// **The sleeping flag is resolved on one thread and not in the walk
-		// above.** `PhysicsWorld::Sleeping` is a binary search over the resting
-		// list, which is a read like any other - but it is a read of the *world*
-		// rather than of the store, and keeping every worker's reach limited to
-		// the store is what makes the claim above short enough to check.
+		// --- wake ------------------------------------------------------------
+		//
+		// A sleeper disturbed now is solved now, with its whole set and the
+		// contacts they slept with, so the bodies are gathered once more. What it
+		// was not asleep with is left to the next step.
 		{
 			ENGINE_PROFILE_CAT("physics.solve-wake", core::ProfileCategory::Physics);
-			// Bodies and the resting list are both sorted by owner, so one merge
-			// answers `PhysicsWorld::Sleeping` for every body.
-			{
-				const std::vector<RestingBody> &resting = PipelineInternals::Resting(*world);
-				size_t cursor = 0;
-				for (SolverBody &body : bodies) {
-					while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
-						cursor++;
-					const bool listed = cursor < resting.size() && resting[cursor].Owner == body.Owner &&
-										resting[cursor].Asleep;
-					body.Asleep = body.Movable && listed;
-				}
+			std::vector<ecs::Entity> &disturbed = PipelineInternals::BodyOwnerSortScratch(*world);
+			FindDisturbed(
+				*world, state, bodies, PipelineInternals::ManifoldBodies(*world), manifolds, disturbed
+			);
+			if (!disturbed.empty()) {
+				const std::vector<ecs::Entity> waking = disturbed;
+				WakeIslands(store, scope, waking);
+				GatherBodies(store, scope, manifolds, delta);
 			}
 
-			// --- wake ------------------------------------------------------------
-			//
-			// A sleeping body has no `scene::Motion`, so the broad phase has it in
-			// the static index and only an *awake* neighbour can produce a pair
-			// with it. One pass in pair order, so a stack wakes one layer per tick
-			// - bounded, deterministic, and visibly a settling stack rather than a
-			// whole scene jumping at once.
-			//
-			// **The speed tested is what the warm start will leave.** A body
-			// resting on a sleeper arrives here carrying one tick of its host's
-			// gravity - 0.16 m/s at sixty hertz, above `WAKE_SPEED` - which last
-			// tick's contact impulses are about to cancel. Tested raw, every body
-			// standing on a sleeper woke it, the woken body had no contact with
-			// the sleeper under it and fell for a tick, and a settled column came
-			// apart one layer per tick from wherever it first fell asleep. So each
-			// awake body's linear velocity is first advanced by the normal
-			// impulses all of its cached contacts will apply - the one beneath
-			// and the ones above together - held in `CorrectionLinear`, which is
-			// otherwise zero until the sweeps.
-			bool anyAsleep = false;
-			for (const SolverBody &body : bodies) {
-				anyAsleep = anyAsleep || body.Asleep;
-			}
-			if (anyAsleep) {
-				ImpulseCacheCursor cacheCursor{PipelineInternals::ImpulseCache(*world)};
-				for (size_t at = 0; at < manifolds.size(); at++) {
-					SolverBody &first = bodies[located[at].first];
-					SolverBody &second = bodies[located[at].second];
-					float pushed = 0.0f;
-					for (const ContactImpulse &cached : cacheCursor.Pair(manifolds[at].A, manifolds[at].B)) {
-						pushed += cached.Normal;
-					}
-					// The cache is by pair, so the manifolds of one pair share it.
-					const auto samePair = [&](size_t other) {
-						return manifolds[other].A == manifolds[at].A && manifolds[other].B == manifolds[at].B;
-					};
-					size_t sharing = 1;
-					for (size_t before = at; before > 0 && samePair(before - 1); before--)
-						sharing++;
-					for (size_t after = at + 1; after < manifolds.size() && samePair(after); after++)
-						sharing++;
-					pushed /= static_cast<float>(sharing);
-					const core::Vector3 &normal = manifolds[at].Normal;
-					if (!first.Asleep && first.Movable) {
-						first.CorrectionLinear = first.CorrectionLinear - normal * (pushed / first.Mass);
-					}
-					if (!second.Asleep && second.Movable) {
-						second.CorrectionLinear = second.CorrectionLinear + normal * (pushed / second.Mass);
-					}
-				}
-			}
-			for (size_t at = 0; at < manifolds.size(); at++) {
-				SolverBody &first = bodies[located[at].first];
-				SolverBody &second = bodies[located[at].second];
-
-				const float firstSpeed = (first.LinearVelocity + first.CorrectionLinear).Magnitude();
-				const float secondSpeed = (second.LinearVelocity + second.CorrectionLinear).Magnitude();
-				if (first.Asleep && !second.Asleep && secondSpeed > WAKE_SPEED) {
-					first.Asleep = false;
-				}
-				if (second.Asleep && !first.Asleep && firstSpeed > WAKE_SPEED) {
-					second.Asleep = false;
-				}
-			}
-			for (SolverBody &body : bodies) {
-				body.CorrectionLinear = core::Vector3::Zero;
+			state.JointActive.assign(joints.size(), 0);
+			for (size_t at = 0; at < joints.size(); at++) {
+				const SolverBody &first = bodies[joints[at].First], &second = bodies[joints[at].Second];
+				if ((Moving(first) || Moving(second)) && (first.Movable || second.Movable) &&
+					joints[at].First != joints[at].Second)
+					state.JointActive[at] = 1;
 			}
 
 			const PhysicsWorkBudget *window = scope.Budget;
 			for (SolverBody &body : bodies) {
 				body.Parked = body.Movable && !body.Asleep && PhysicsBodyParked(window, body.Owner);
-				if (!body.Asleep && !body.Parked) {
-					continue;
-				}
 				// Asleep or parked is immovable for this tick, which is the whole
 				// benefit: the impulse arithmetic treats it exactly as a floor.
-				body.Movable = false;
+				if (body.Asleep || body.Parked) body.Movable = false;
 			}
 		}
+		const std::vector<std::pair<uint32_t, uint32_t>> &located = PipelineInternals::ManifoldBodies(*world);
+		const std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+		const std::vector<uint32_t> &lead = state.Lead;
 
 		// --- prepare ---------------------------------------------------------
 		RigidBlocks &blocks = state.Blocks;
@@ -635,8 +894,13 @@ namespace engine::physics {
 			state.Start.resize(bodies.size());
 			for (size_t index = 0; index < bodies.size(); index++)
 				state.Movable[index] = bodies[index].Movable ? 1 : 0;
-			for (const ecs::Entity stopped : PipelineInternals::ContinuousStopped(*world)) {
-				const auto found = bodyIndex.find(stopped.Id);
+			for (const StoppedBody &stopped : PipelineInternals::ContinuousStopped(*world)) {
+				const auto found = bodyIndex.find(stopped.Owner.Id);
+				if (found != bodyIndex.end()) state.Stopped[found->second] = 1;
+			}
+			// A body woken just now was not moved this step either.
+			for (const ecs::Entity roused : state.Roused) {
+				const auto found = bodyIndex.find(roused.Id);
 				if (found != bodyIndex.end()) state.Stopped[found->second] = 1;
 			}
 			// A body held by the same push as last step, a resting one above all,
@@ -663,14 +927,15 @@ namespace engine::physics {
 			state.Solid.clear();
 			state.ContactEdges.clear();
 			for (size_t at = 0; at < manifolds.size(); at++) {
-				const auto [first, second] = located[at];
-				if (manifolds[at].Trigger || manifolds[at].PointCount == 0 ||
+				const uint32_t first = lead[located[at].first], second = lead[located[at].second];
+				if (manifolds[at].Trigger || manifolds[at].PointCount == 0 || first == second ||
 					(!bodies[first].Movable && !bodies[second].Movable))
 					continue;
 				state.Solid.push_back(static_cast<uint32_t>(at));
 				state.ContactEdges.push_back(BlockEdge{first, second});
 			}
-			OrderBlocks(state.Movable, state.ContactEdges, {}, state.Order, blocks);
+			PrepareJoints(state, bodies, delta);
+			OrderBlocks(state.Movable, state.ContactEdges, state.PackEdges, state.Order, blocks);
 
 			const std::vector<uint32_t> &slots = state.Order.Slot;
 			const uint32_t movable = state.Order.MovableSlots;
@@ -705,7 +970,16 @@ namespace engine::physics {
 			const ContactResponse plain;
 			const std::vector<ContactResponse> &responses = PipelineInternals::SurfaceState(*world).Responses;
 			blocks.Contacts.resize(state.Solid.size());
-			blocks.Joints.clear();
+			blocks.Joints.resize(state.Packs.size());
+			for (size_t at = 0; at < blocks.Joints.size(); at++) {
+				const uint32_t pack = state.Order.Joints[at];
+				JointBlock &joint = blocks.Joints[at];
+				joint = state.Packs[pack];
+				joint.A = slots[state.PackEdges[pack].A];
+				joint.B = slots[state.PackEdges[pack].B];
+				joint.Source = pack;
+				joint.Shape = state.PackJoint[pack];
+			}
 			parallel::Jobs::For(
 				blocks.Contacts.size(),
 				SOLVER_PREPARE_GRAIN,
@@ -828,7 +1102,17 @@ namespace engine::physics {
 			);
 			std::swap(PipelineInternals::ImpulseCache(*world), next);
 
+			const PhysicsClock *clock = PhysicsClockOf(store);
+			RememberJoints(
+				state,
+				delta,
+				store.Time().Tick,
+				clock == nullptr ? 0u : static_cast<uint32_t>(std::max(clock->StepInTick - 1, 0))
+			);
+
 			SolverCounters counters;
+			for (const JointBlock &joint : blocks.Joints)
+				counters.JointRows += joint.Rows;
 			counters.Islands = blocks.Islands.size();
 			for (const BlockIsland &island : blocks.Islands) {
 				counters.LargestIslandBodies =
@@ -849,6 +1133,48 @@ namespace engine::physics {
 			std::vector<RestingBody> &restingNext = PipelineInternals::RestingNext(*world);
 			restingNext.clear();
 
+			// An island sleeps whole: a body at rest beside a moving one would only
+			// be woken by it on the next step.
+			const auto settled = [&](const SolverBody &body) {
+				const uint32_t slot = state.Order.Slot[static_cast<size_t>(&body - bodies.data())];
+				// A body being eased out of an overlap has no speed to show for it,
+				// and would be frozen halfway.
+				const bool eased = slot < state.Order.MovableSlots &&
+								   (blocks.Velocities[slot].Linear - blocks.Kept[slot].Linear).Magnitude() >
+									   SLEEP_LINEAR_SPEED;
+				return !eased && body.LinearVelocity.Magnitude() < SLEEP_LINEAR_SPEED &&
+					   body.AngularVelocity.Magnitude() < SLEEP_ANGULAR_SPEED;
+			};
+			state.IslandRest.assign(blocks.Islands.size(), std::numeric_limits<float>::infinity());
+			// A working actuator keeps its bodies up, however slowly it moves them.
+			for (const JointBlock &joint : blocks.Joints) {
+				if (!blocks.Shapes[joint.Shape].Working) continue;
+				const uint32_t island = state.Order.Island[state.Order.Body[joint.A]];
+				const uint32_t other = state.Order.Island[state.Order.Body[joint.B]];
+				for (const uint32_t at : {island, other})
+					if (at != BlockOrder::NONE) state.IslandRest[at] = 0.0f;
+			}
+			const auto islandOf = [&](const SolverBody &body) -> float * {
+				const uint32_t island = state.Order.Island[static_cast<size_t>(&body - bodies.data())];
+				return island == BlockOrder::NONE ? nullptr : &state.IslandRest[island];
+			};
+			{
+				size_t cursor = 0;
+				for (const SolverBody &body : bodies) {
+					if (!body.Movable) continue;
+					while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
+						cursor++;
+					// Woken this step: it has to settle all over again.
+					const bool known = cursor < resting.size() && resting[cursor].Owner == body.Owner &&
+									   !resting[cursor].Asleep;
+					const float rest =
+						settled(body) ? (known ? resting[cursor].RestingSeconds : 0.0f) + delta : 0.0f;
+					if (float *least = islandOf(body)) *least = std::min(*least, rest);
+				}
+			}
+
+			SettleIslands(*world, state, state.IslandRest, state.Sleeping, delta, state.IslandGroup);
+
 			size_t carried = 0;
 			const PhysicsWorkBudget *window = scope.Budget;
 			const auto carryUntil = [&](uint64_t limit) {
@@ -856,9 +1182,12 @@ namespace engine::physics {
 					const RestingBody &existing = resting[carried];
 					// A sleeper keeps its entry, and so does a parked body, which was
 					// not simulated and so cannot have stopped resting.
-					if ((existing.Asleep || PhysicsBodyParked(window, existing.Owner)) &&
-						store.Alive(existing.Owner)) {
+					const bool alive = store.Alive(existing.Owner);
+					if ((existing.Asleep || PhysicsBodyParked(window, existing.Owner)) && alive) {
 						restingNext.push_back(existing);
+					} else if (existing.Asleep) {
+						// What it was asleep with may have been leaning on it.
+						state.Sleep.Disturb(existing.Island);
 					}
 					carried++;
 				}
@@ -867,7 +1196,7 @@ namespace engine::physics {
 			for (SolverBody &body : bodies) {
 				carryUntil(body.Owner.Id);
 
-				RestingBody entry{body.Owner, 0.0f, false, {}, {}};
+				RestingBody entry{body.Owner};
 				const bool known = carried < resting.size() && resting[carried].Owner == body.Owner;
 				if (known) {
 					entry = resting[carried];
@@ -891,17 +1220,11 @@ namespace engine::physics {
 				if (entry.Asleep && !body.Asleep) entry.RestingSeconds = 0.0f;
 				entry.Asleep = body.Asleep;
 				if (!entry.Asleep) {
-					// A body being eased out of an overlap has no speed to show for
-					// it, and would be frozen halfway.
-					const uint32_t slot = state.Order.Slot[static_cast<size_t>(&body - bodies.data())];
-					const bool eased =
-						slot < state.Order.MovableSlots &&
-						(blocks.Velocities[slot].Linear - blocks.Kept[slot].Linear).Magnitude() >
-							SLEEP_LINEAR_SPEED;
-					const bool still = !eased && body.LinearVelocity.Magnitude() < SLEEP_LINEAR_SPEED &&
-									   body.AngularVelocity.Magnitude() < SLEEP_ANGULAR_SPEED;
-					entry.RestingSeconds = still ? entry.RestingSeconds + delta : 0.0f;
-					entry.Asleep = entry.RestingSeconds >= SLEEP_SETTLE_SECONDS;
+					entry.RestingSeconds = settled(body) ? entry.RestingSeconds + delta : 0.0f;
+					const uint32_t island = state.Order.Island[static_cast<size_t>(&body - bodies.data())];
+					entry.Island = island == BlockOrder::NONE ? 0 : state.IslandGroup[island];
+					entry.Asleep = island == BlockOrder::NONE ? entry.RestingSeconds >= SLEEP_SETTLE_SECONDS
+															  : entry.Island != 0;
 				}
 				// Publish runs after this merge. Keep the gathered body in sync with
 				// the authoritative entry so it can remove Motion without searching
@@ -920,6 +1243,8 @@ namespace engine::physics {
 			carryUntil(UINT64_MAX);
 
 			std::swap(resting, restingNext);
+			CompactIslands(*world, state);
+			PipelineInternals::Counters(*world).SleepingIslands = state.Sleep.Live;
 		}
 	}
 }

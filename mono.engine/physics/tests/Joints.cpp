@@ -4,8 +4,8 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Integrate.hpp>
-#include <engine/physics/Joints.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Solver.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -76,7 +76,8 @@ namespace {
 				motion.Linear.Y -= gravity * STEP_SECONDS;
 			});
 			physics::IntegrateMotion(Store);
-			physics::SolveConstraintJoints(Store);
+			physics::Solve(Store);
+			physics::Publish(Store);
 		}
 
 		core::Vector3 Position(ecs::Entity part) const {

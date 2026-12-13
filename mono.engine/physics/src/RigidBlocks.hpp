@@ -16,6 +16,8 @@
 
 #include <engine/core/types/Vector3.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -101,11 +103,48 @@ namespace engine::physics {
 		uint32_t Source = 0;
 	};
 
+	// How the share of the step that gives a joint's rows their directions. Taken
+	// halfway, a held joint does no work on a body that swings or spins; taken
+	// at the end it brakes it, and at the start it speeds it up. Slightly past
+	// halfway, because a chain pulled taut would ring at that neutral point.
+	inline constexpr float JOINT_AIM = 0.55f;
+
+	// Where the two ends of a joint were when the step began. Its rows are read
+	// off this and the velocities, so they follow the bodies as they turn.
+	struct JointShape {
+		// The two attachments' world orientations.
+		//@{
+		glm::quat TurnA{1.0f, 0.0f, 0.0f, 0.0f};
+		glm::quat TurnB{1.0f, 0.0f, 0.0f, 0.0f};
+		//@}
+		// From each body's centre to its attachment.
+		//@{
+		core::Vector3 LeverA;
+		core::Vector3 LeverB;
+		//@}
+		// From A's centre to B's.
+		core::Vector3 Apart;
+		// The three turning errors, radians.
+		float Angular[3] = {};
+		float Delta = 0.0f;
+		// The one open turning axis, or 3 for any other joint.
+		uint8_t Hinge = 3;
+		// Whether the linear rows follow A's axes. A joint that holds all three
+		// uses the world's, where its pull keeps its direction as A spins.
+		bool Follows = false;
+		// Whether its one linear row lies along the line between the ends.
+		bool Rope = false;
+		// Whether an actuator has somewhere to go this step, so the joint may not
+		// fall asleep.
+		bool Working = false;
+	};
+
 	// Up to four scalar rows of one joint.
 	//
 	// A row measures `Linear . (vB - vA) + AngularB . wB - AngularA . wA + Bias`
 	// and holds it at zero with an impulse inside `[Lower, Upper]`. An angular
-	// row has no linear part.
+	// row has no linear part. `AimJoint` sets the directions and the bias so that
+	// this reads `(error at the end of the step - Goal) / step`.
 	struct alignas(64) JointBlock {
 		static constexpr size_t LANES = 4;
 
@@ -114,10 +153,14 @@ namespace engine::physics {
 		uint32_t Rows = 0;
 		// The joint this came from.
 		uint32_t Source = 0;
+		// Its entry of `RigidBlocks::Shapes`.
+		uint32_t Shape = 0;
 		float Linear[3][LANES] = {};
 		float AngularA[3][LANES] = {};
 		float AngularB[3][LANES] = {};
 		float Bias[LANES] = {};
+		// The error each row ends the step at, metres or radians.
+		float Goal[LANES] = {};
 		// Added to `Bias` for the settling sweeps, which take up the error that
 		// was there before the step began.
 		float Recover[LANES] = {};
@@ -131,6 +174,12 @@ namespace engine::physics {
 		// spring or a damper: `Impulse` is then a fixed push and `Penalty` a
 		// fixed resistance, and neither changes during the solve.
 		float Hard[LANES] = {};
+		// How much harder each body is to turn because the push on it turns with
+		// it: xx, yy, zz, for A and B.
+		float Swing[2][6] = {};
+		// Whether its bodies are solved together, so that a stiffer row is a
+		// better held one.
+		bool Direct = false;
 		// Which of the joint's rows each lane is.
 		uint8_t Row[LANES] = {};
 		// As `ContactBlock::LoadSpeed`.
@@ -153,6 +202,12 @@ namespace engine::physics {
 		uint32_t JointCount = 0;
 		uint32_t FirstWave = 0;
 		uint32_t WaveCount = 0;
+		// Its range of `RigidBlocks::ClusterWaves`.
+		uint32_t FirstClusterWave = 0;
+		uint32_t ClusterWaveCount = 0;
+		// Whether all that holds it are joints that never let go, each solved
+		// with its cluster.
+		bool Direct = false;
 
 		uint32_t Constraints() const {
 			return ContactCount + JointCount;
@@ -181,6 +236,37 @@ namespace engine::physics {
 		}
 	};
 
+	// One body of a joint cluster, in the order they are eliminated.
+	struct ClusterBody {
+		uint32_t Body = 0;
+		// The later bodies it is coupled to, in `RigidBlocks::ClusterLinks`.
+		uint32_t FirstLink = 0;
+		uint32_t LinkCount = 0;
+		// The block of each pair of those, first by the earlier of the two, in
+		// `RigidBlocks::ClusterFills`.
+		uint32_t FirstFill = 0;
+	};
+
+	struct ClusterLink {
+		// Where in the cluster the later body is, and which block couples them.
+		uint32_t Place = 0;
+		uint32_t Block = 0;
+	};
+
+	// Bodies joints connect, solved as one system: a range of
+	// `RigidBlocks::ClusterBodies`, and how many blocks couple them.
+	struct JointCluster {
+		uint32_t First = 0;
+		uint32_t Count = 0;
+		uint32_t Blocks = 0;
+	};
+
+	// Which cluster a body is in, counted from one, or zero, and where.
+	struct ClusterPlace {
+		uint32_t Cluster = 0;
+		uint32_t Place = 0;
+	};
+
 	// The problem one solve works on. Movable bodies come first, ordered by
 	// island then wave; immovable ones follow and are only read.
 	struct RigidBlocks {
@@ -195,6 +281,7 @@ namespace engine::physics {
 		std::vector<float> Struck;
 		std::vector<ContactBlock> Contacts;
 		std::vector<JointBlock> Joints;
+		std::vector<JointShape> Shapes;
 		// Constraints of body slot `i`: `Touching[TouchStart[i] ..
 		// TouchStart[i + 1])`.
 		//@{
@@ -203,8 +290,26 @@ namespace engine::physics {
 		//@}
 		std::vector<BlockWave> Waves;
 		std::vector<BlockIsland> Islands;
+		// What `ClusterJoints` finds.
+		//@{
+		std::vector<ClusterBody> ClusterBodies;
+		std::vector<ClusterLink> ClusterLinks;
+		std::vector<uint32_t> ClusterFills;
+		std::vector<JointCluster> Clusters;
+		// Per movable body.
+		std::vector<ClusterPlace> Clustered;
+		// Ranges of `Clusters` no two of which touch.
+		std::vector<BlockWave> ClusterWaves;
+		//@}
 		BlockTimes Times;
 	};
+
+	// Inverts a symmetric positive three by three: xx, yy, zz, xy, xz, yz. A
+	// matrix with no inverse gives zero.
+	void InvertSymmetric(const float (&given)[6], float (&out)[6]);
+
+	// Points a block's rows at where the two velocities put the bodies.
+	void AimJoint(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, JointBlock &block);
 
 	// Runs the descent. The result is the same for any worker count.
 	void SolveBlocks(RigidBlocks &blocks);

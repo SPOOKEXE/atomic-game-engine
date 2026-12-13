@@ -1,5 +1,6 @@
-#include "ObservationInternal.hpp"
+#include "Assemblies.hpp"
 #include "ContactEvents.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -19,6 +20,8 @@
 #include <engine/physics/Solver.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+
+#include <glm/gtc/quaternion.hpp>
 
 #include <cstddef>
 #include <span>
@@ -48,6 +51,29 @@ namespace engine::physics {
 	}
 
 	namespace {
+		// Where the step puts a body, given where it was integrated to at `spent`
+		// radians per second. The turn is undone and made again at the rate the
+		// solve settled on: two turns one after the other end somewhere else, and
+		// a fast joint would open by the difference.
+		core::CFrame Corrected(
+			const core::CFrame &frame, const SolverBody &body, const core::Vector3 &spent, float seconds
+		) {
+			const core::Vector3 centre = body.Centre + body.CorrectionLinear * seconds;
+			if (body.CorrectionAngular == core::Vector3::Zero)
+				return core::CFrame{frame.Position + body.CorrectionLinear * seconds, frame.Rotation()};
+			const auto turn = [seconds](const core::Vector3 &angular) {
+				const core::Vector3 half = angular * (0.5f * seconds);
+				return glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
+			};
+			const glm::quat change = turn(spent + body.CorrectionAngular) * glm::conjugate(turn(spent));
+			const core::Vector3 lever = frame.Position - body.Centre;
+			const glm::vec3 turned = change * glm::vec3(lever.X, lever.Y, lever.Z);
+			return core::CFrame{
+				centre + core::Vector3{turned.x, turned.y, turned.z},
+				glm::normalize(change * frame.Rotation())
+			};
+		}
+
 		// Rows per worker for the correction write. A hash lookup per row puts
 		// the crossover far below the three-add figure `Store::EachParallel`
 		// quotes.
@@ -101,15 +127,14 @@ namespace engine::physics {
 				// Rows of another root are not in this world's body index.
 				Scoped(store.Query<scene::Transform, const scene::Motion>(), scope)
 					.EachParallel(
-						[bodies,
-						 &bodyIndex,
-						 delta](ecs::Entity entity, scene::Transform &transform, const scene::Motion &) {
+						[bodies, &bodyIndex, delta](
+							ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion
+						) {
 							const SolverBody *body = BodyOf(bodies, bodyIndex, entity);
 							if (body == nullptr || !body->Movable) {
 								return;
 							}
-							transform.Frame =
-								Advanced(transform.Frame, body->CorrectionLinear, body->CorrectionAngular, delta);
+							transform.Frame = Corrected(transform.Frame, *body, motion.Angular, delta);
 						},
 						PUBLISH_TRANSFORM_GRAIN
 					);
@@ -149,10 +174,16 @@ namespace engine::physics {
 				// `Set` rather than `GetMutable`, because a body that has just
 				// woken has no `scene::Motion` at all and this is the write that
 				// gives it one back.
-				store.Set<scene::Motion>(
-					body.Owner, scene::Motion{body.LinearVelocity, body.AngularVelocity}
-				);
+				scene::Motion motion{body.LinearVelocity, body.AngularVelocity};
+				if (body.Assembly) {
+					// Motion is kept at the root's own origin.
+					const scene::Transform *transform = store.Get<scene::Transform>(body.Owner);
+					const core::Vector3 centre = body.Centre + body.CorrectionLinear * delta;
+					motion.Linear = motion.Linear + motion.Angular.Cross(transform->Frame.Position - centre);
+				}
+				store.Set<scene::Motion>(body.Owner, motion);
 			}
+			PlaceAssemblies(store, scope, true);
 		}
 
 		// --- what moved ------------------------------------------------------

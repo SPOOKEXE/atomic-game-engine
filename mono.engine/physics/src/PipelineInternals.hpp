@@ -169,7 +169,7 @@ namespace engine::physics {
 			return world.ContinuousFractions;
 		}
 
-		static std::vector<ecs::Entity> &ContinuousStopped(PhysicsWorld &world) {
+		static std::vector<StoppedBody> &ContinuousStopped(PhysicsWorld &world) {
 			return world.ContinuousStopped;
 		}
 
@@ -260,6 +260,10 @@ namespace engine::physics {
 
 		// The solver's private arrays, defined in `RigidSolverState.hpp`.
 		static RigidSolverState &Solver(PhysicsWorld &world) {
+			return *world.Solver;
+		}
+
+		static const RigidSolverState &Solver(const PhysicsWorld &world) {
 			return *world.Solver;
 		}
 

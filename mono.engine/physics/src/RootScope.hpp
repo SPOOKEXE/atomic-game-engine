@@ -184,12 +184,10 @@ namespace engine::physics {
 	// a scope run the primary root.
 	void ApplyPersistentLoads(ecs::Store &store, const PhysicsScope &scope);
 	void IntegrateMotion(ecs::Store &store, const PhysicsScope &scope);
-	void SolveRigidJoints(ecs::Store &store, const PhysicsScope &scope);
 	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope);
 	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope);
 	void BroadPhase(ecs::Store &store, const PhysicsScope &scope);
 	void NarrowPhase(ecs::Store &store, const PhysicsScope &scope);
 	void Solve(ecs::Store &store, const PhysicsScope &scope);
 	void Publish(ecs::Store &store, const PhysicsScope &scope);
-	void SolveConstraintJoints(ecs::Store &store, const PhysicsScope &scope);
 }

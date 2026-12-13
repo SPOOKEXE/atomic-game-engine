@@ -257,8 +257,7 @@ namespace engine::physics {
 							radius,
 							collider.TouchDisabled
 						};
-						thresholds[written] =
-							ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
+						thresholds[written] = ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
 						reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
 						angularLinearSpeeds[written] = angularLinearSpeed;
 					}
@@ -437,7 +436,7 @@ namespace engine::physics {
 								 ))) {
 								continue;
 							}
-							if (!charge(PhysicsPairWork(moving.Shape, fixed.Shape))) return;
+							if (!charge(PhysicsPairWork(moving.Shape, fixed.Shape, reaches[first]))) return;
 							const ConvexSweep hit = SweepConvexMotion(
 								moving.Shape,
 								moving.LinearVelocity,
@@ -495,7 +494,7 @@ namespace engine::physics {
 						if (relativeReach <=
 							std::min({thresholds[first], thresholds[second], CONTINUOUS_PAIR_REACH}))
 							continue;
-						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape))) return;
+						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape, relativeReach))) return;
 						const ConvexSweep hit = SweepConvexMotion(
 							shapes[low].Shape,
 							shapes[low].LinearVelocity,
@@ -791,7 +790,7 @@ namespace engine::physics {
 							moving.Shape.Mesh,
 							moving.Shape.Compound,
 						};
-						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt))) return false;
+						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt, reaches[movingIndexValue]))) return false;
 						const ConvexSweep hit = SweepConvexMotion(
 							movingAt,
 							moving.LinearVelocity,
@@ -938,8 +937,8 @@ namespace engine::physics {
 			swept += fractions[body] < 1.0f ? 1 : 0;
 		// Each stopped row writes its owner into its packed slot; the slots are
 		// compacted and sorted after the walk.
-		std::vector<ecs::Entity> &stopped = PipelineInternals::ContinuousStopped(*world);
-		stopped.assign(swept > 0 ? bodyCount : 0, ecs::NULL_ENTITY);
+		std::vector<StoppedBody> &stopped = PipelineInternals::ContinuousStopped(*world);
+		stopped.assign(swept > 0 ? bodyCount : 0, StoppedBody{});
 		Scoped(
 			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
@@ -956,7 +955,7 @@ namespace engine::physics {
 					for (size_t row = 0; row < rows; row++) {
 						const uint32_t body = slots[first + row];
 						if (body == PARKED || fractions[body] >= 1.0f) continue;
-						stopped[body] = entities[row];
+						stopped[body] = StoppedBody{entities[row], fractions[body]};
 						transforms[row].Frame = Advanced(
 							shapes[body].Shape.Frame,
 							shapes[body].LinearVelocity,
@@ -968,8 +967,10 @@ namespace engine::physics {
 				CONTINUOUS_ROW_GRAIN
 			);
 
-		stopped.erase(std::remove(stopped.begin(), stopped.end(), ecs::NULL_ENTITY), stopped.end());
-		std::sort(stopped.begin(), stopped.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		std::erase_if(stopped, [](const StoppedBody &body) { return body.Owner == ecs::NULL_ENTITY; });
+		std::sort(stopped.begin(), stopped.end(), [](const StoppedBody &a, const StoppedBody &b) {
+			return a.Owner.Id < b.Owner.Id;
+		});
 
 		PipelineInternals::SweptBodyCount(*world) += swept;
 		observed.Set(PhysicsField::AdvanceFallbacks, advanceFallbacks);

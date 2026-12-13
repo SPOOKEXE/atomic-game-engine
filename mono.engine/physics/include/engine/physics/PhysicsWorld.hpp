@@ -76,16 +76,21 @@ namespace engine::physics {
 		core::CFrame Part0ToPart1;
 	};
 
-	// Rigid Node declaration.
+	// One body the continuous sweep stopped short, and the share of the step it
+	// had travelled by then.
+	struct StoppedBody {
+		ecs::Entity Owner;
+		float Fraction = 1.0f;
+	};
+
+	// One part of a rigid assembly.
 	struct RigidNode {
 		// Entity associated with part.
 		ecs::Entity Part;
-		// Root entity associated with this record.
+		// The part that leads its assembly.
 		ecs::Entity Root;
-		// Coordinate frame associated with this record.
+		// The part in the root's frame.
 		core::CFrame Frame;
-		// Whether placed.
-		bool Placed = false;
 	};
 
 	// What the broad phase remembers about one collider, beside its box.
@@ -154,7 +159,7 @@ namespace engine::physics {
 		// Orders by the smaller entity id, then the larger.
 		//
 		// **This ordering is a determinism requirement and not tidiness.** The
-		// solver visits contacts in pair order, sequential impulse is
+		// solver gathers contacts in pair order, its answer is
 		// order-dependent, and a list assembled in whatever sequence a grid walk
 		// produced would put two runs of one scene on different trajectories -
 		// which `just determinism` reports a long way from here.
@@ -288,6 +293,11 @@ namespace engine::physics {
 		// Where the body turns about, in world space.
 		core::Vector3 Centre;
 
+		// Whether the owner is the root of several welded parts, and the mass,
+		// inertia, centre and velocities are the whole assembly's. The other
+		// parts have bodies for their surfaces alone, and none is `Movable`.
+		bool Assembly = false;
+
 		// Kilograms, and zero for anything immovable.
 		float Mass = 0.0f;
 
@@ -384,6 +394,8 @@ namespace engine::physics {
 		// Contacts and joint blocks solved without handing work to another
 		// thread.
 		size_t SerialConstraints = 0;
+		// Sets of bodies asleep together.
+		size_t SleepingIslands = 0;
 		// Waves the largest island was coloured with.
 		size_t Waves = 0;
 		// Seconds of solving summed over every worker, and seconds the calling
@@ -571,6 +583,10 @@ namespace engine::physics {
 		// `scene::Motion` away.
 		bool Asleep = false;
 
+		// Which of the solver's sleeping sets it wakes with, or zero for one that
+		// wakes alone.
+		uint32_t Island = 0;
+
 		// Its linear velocity at the end of the last solve that named it, and
 		// how much of it that solve's constraints made. They choose where the
 		// next solve starts, see `SOLVER_STEADY_FRACTION`.
@@ -721,7 +737,8 @@ namespace engine::physics {
 		// @since v0.22
 		PhysicsMemoryStats MemoryStats() const;
 
-		// Whether a body is asleep, and therefore out of the dynamic set.
+		// Whether a body is asleep, and therefore out of the dynamic set. Parts
+		// welded together sleep and wake as one, so any of them answers for all.
 		//
 		// **The one reader of the sleeping state**, and the reason it is a
 		// query rather than a field on `scene::RigidBody`: the state belongs to
@@ -953,7 +970,7 @@ namespace engine::physics {
 		std::vector<float> ContinuousFractions;
 		// Bodies the sweep stopped short this step, sorted. The solver reads
 		// their pose as the point of impact rather than the end of the step.
-		std::vector<ecs::Entity> ContinuousStopped;
+		std::vector<StoppedBody> ContinuousStopped;
 		std::vector<float> ContinuousThresholds;
 		std::vector<float> ContinuousReaches;
 		std::vector<float> ContinuousAngularLinearSpeeds;
@@ -1144,4 +1161,8 @@ namespace engine::physics {
 	//         that is not a physics root.
 	// @since v0.26
 	const PhysicsWorld *PhysicsWorldOfRoot(const ecs::Store &store, ecs::Entity root);
+
+	// Whether `PreparePhysicsWorld` was called. Never logs, where asking for the
+	// world of a store that has none is reported as a mistake.
+	bool HasPhysicsWorld(const ecs::Store &store);
 }

@@ -974,8 +974,7 @@ TEST_CASE("a settled body falls asleep and leaves the dynamic archetype", "[phys
 
 TEST_CASE("a moving neighbour wakes a sleeping body", "[physics][solver]") {
 	// A body that could never wake would be a body that fell out of the
-	// simulation. The waking pass is one sweep of the manifolds in pair order,
-	// so a stack wakes one layer per tick - bounded and the same every run.
+	// simulation. Whole stacks wake at once; see `Sleep.cpp`.
 	Store store("solver.wake");
 	PreparePhysicsWorld(store, 2.0f);
 

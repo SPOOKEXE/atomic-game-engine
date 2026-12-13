@@ -151,7 +151,8 @@ namespace engine::physics {
 		return root == ecs::NULL_ENTITY ? entity : root;
 	}
 
-	bool PhysicsWorld::Sleeping(ecs::Entity entity) const {
+	bool PhysicsWorld::Sleeping(ecs::Entity part) const {
+		const ecs::Entity entity = RestingOwner(part);
 		// The list is kept sorted by entity so this is a binary search rather
 		// than a walk, and so that carrying it from one tick to the next is a
 		// merge. A hash map would answer the same question and would also make
@@ -161,7 +162,8 @@ namespace engine::physics {
 		return found != RestingList.end() && found->Owner == entity && found->Asleep;
 	}
 
-	bool PhysicsWorld::Wake(ecs::Entity entity) {
+	bool PhysicsWorld::Wake(ecs::Entity part) {
+		const ecs::Entity entity = RestingOwner(part);
 		const RestingBody probe{entity, 0.0f, false};
 		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), probe);
 		if (found == RestingList.end() || found->Owner != entity) {
@@ -169,6 +171,8 @@ namespace engine::physics {
 		}
 
 		const bool was = found->Asleep;
+		// The bodies it slept with wake when the next step begins.
+		if (was) (*Solver).Sleep.Disturb(found->Island);
 
 		// **Erased rather than reset in place**, which keeps the list's
 		// invariant trivially: it is sorted by owner and holds only bodies with
@@ -178,11 +182,13 @@ namespace engine::physics {
 		return was;
 	}
 
-	bool PhysicsWorld::Sleep(ecs::Entity entity) {
+	bool PhysicsWorld::Sleep(ecs::Entity part) {
+		const ecs::Entity entity = RestingOwner(part);
 		const RestingBody probe{entity, 0.0f, false};
 		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), probe);
 		if (found != RestingList.end() && found->Owner == entity) {
 			const bool wasAwake = !found->Asleep;
+			if (wasAwake) found->Island = 0;
 			found->Asleep = true;
 			found->RestingSeconds = 0.0f;
 			return wasAwake;

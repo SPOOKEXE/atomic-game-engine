@@ -5,10 +5,14 @@
 //
 // @tier L8 · shared
 
+#include "Assemblies.hpp"
+#include "Islands.hpp"
+#include "JointRows.hpp"
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
 
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/Joints.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -19,8 +23,15 @@ namespace engine::physics {
 		RigidBlocks Blocks;
 		BlockOrder Order;
 
+		// Parts welded together, found at the start of the step.
+		AssemblySet Assemblies;
+		// The parts given a velocity since then, by id; see `SpreadVelocity`.
+		std::vector<ecs::Entity> Launched;
+
 		// Per body of `PhysicsWorld::Bodies`.
 		//@{
+		// The body each one is solved as: its assembly's root, or itself.
+		std::vector<uint32_t> Lead;
 		std::vector<uint8_t> Movable;
 		// Stopped short by the continuous sweep this step, so its pose is the
 		// point of impact rather than the end of its motion.
@@ -33,6 +44,49 @@ namespace engine::physics {
 		//@{
 		std::vector<uint32_t> Solid;
 		std::vector<BlockEdge> ContactEdges;
+		//@}
+
+		// The constraints this step found, which of them are solved, and their
+		// blocks with the joint each came from.
+		//@{
+		std::vector<ActiveJoint> Joints;
+		std::vector<uint8_t> JointActive;
+		std::vector<JointBlock> Packs;
+		std::vector<BlockEdge> PackEdges;
+		std::vector<uint32_t> PackJoint;
+		//@}
+		// Each joint's impulses from the last step, in entity order.
+		//@{
+		std::vector<JointRecord> Records;
+		std::vector<JointRecord> RecordsNext;
+		//@}
+
+		// The joints that broke on world tick `BreakTick`, and how many of them
+		// have been switched off.
+		//@{
+		std::vector<JointBreak> Breaks;
+		uint64_t BreakTick = 0;
+		size_t BreaksApplied = 0;
+		//@}
+
+		// Bodies asleep together, and those of them this step woke halfway, which
+		// stand where they slept until the next one.
+		//@{
+		SleepGroups Sleep;
+		std::vector<ecs::Entity> Roused;
+		//@}
+		// Per body, the set it is asleep in, and its velocity once last step's
+		// constraints have held it again.
+		//@{
+		std::vector<uint32_t> Sleeping;
+		std::vector<core::Vector3> Held;
+		//@}
+
+		// Per island, the least time any body of it has been at rest, seconds, and
+		// the set it falls asleep as.
+		//@{
+		std::vector<float> IslandRest;
+		std::vector<uint32_t> IslandGroup;
 		//@}
 
 		// Where each manifold's entries begin in the next impulse cache.
@@ -54,6 +108,13 @@ namespace engine::physics {
 			visit(Blocks.Touching);
 			visit(Blocks.Waves);
 			visit(Blocks.Islands);
+			visit(Blocks.Shapes);
+			visit(Blocks.ClusterBodies);
+			visit(Blocks.ClusterLinks);
+			visit(Blocks.ClusterFills);
+			visit(Blocks.Clusters);
+			visit(Blocks.Clustered);
+			visit(Blocks.ClusterWaves);
 			visit(Order.Slot);
 			visit(Order.Body);
 			visit(Order.Contacts);
@@ -65,11 +126,33 @@ namespace engine::physics {
 			visit(Order.Colour);
 			visit(Order.Count);
 			visit(Order.Scratch);
+			visit(Assemblies.List);
+			visit(Assemblies.Members);
+			visit(Launched);
+			visit(Lead);
 			visit(Movable);
 			visit(Stopped);
 			visit(Start);
 			visit(Solid);
 			visit(ContactEdges);
+			visit(Joints);
+			visit(JointActive);
+			visit(Packs);
+			visit(PackEdges);
+			visit(PackJoint);
+			visit(Records);
+			visit(RecordsNext);
+			visit(Breaks);
+			visit(Sleep.Merged);
+			visit(Sleep.Delta);
+			visit(Sleep.Waking);
+			visit(Sleep.Contacts);
+			visit(Sleep.Points);
+			visit(Roused);
+			visit(Sleeping);
+			visit(Held);
+			visit(IslandRest);
+			visit(IslandGroup);
 			visit(ImpulseStart);
 		}
 	};
