@@ -3623,6 +3623,40 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "type": "object"
+          },
+          "name": "render_observation_hooks"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "after": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "hook": {
+                "type": "string"
+              },
+              "limit": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "subscribe": {
+                "type": "boolean"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "render_observation_records"
+        },
+        {
+          "input_schema": {
             "properties": {
               "entity": {
                 "type": "integer"
