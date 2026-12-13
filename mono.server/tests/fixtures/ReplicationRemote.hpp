@@ -40,6 +40,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -101,6 +102,9 @@ namespace server_replication_test {
 		// a `LocalScript` are what made that reachable.
 		(void)engine::gui::RegisterGuiClasses();
 		(void)engine::script::ScriptClass();
+		// A client registers the world's own, `world.ServerClock` among them, when
+		// it creates its universe.
+		engine::world::RegisterMailboxTypes();
 	}
 
 	inline std::string RedParts(Store &world) {
