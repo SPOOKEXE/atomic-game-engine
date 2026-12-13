@@ -276,7 +276,14 @@ TEST_CASE(
 	lamp.Range = 8;
 	lamp.Colour = {2, 2, 3};
 	lamp.Shadows = false;
-	stage.Lights = {lamp};
+	SceneLight torch;
+	torch.Position = {2.5f, 2, -2.5f};
+	torch.Direction = {-0.3f, -0.8f, -0.52f};
+	torch.ConeCosine = 0.8f;
+	torch.Range = 9;
+	torch.Colour = {4, 3, 2};
+	torch.Shadows = false;
+	stage.Lights = {lamp, torch};
 	stage.Add({0, -1, -4}, UPWARDS, {20, 20}, {0.6f, 0.5f, 0.4f});
 	stage.Add({1.5f, 0, -6}, glm::quat(1, 0, 0, 0), {3, 2}, {0.2f, 0.7f, 0.3f});
 	stage.Use(
@@ -288,6 +295,7 @@ TEST_CASE(
 	const Image reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
 	REQUIRE(raster.Width == EXTENT);
 	uint32_t compared = 0, apart = 0;
+	float total = 0;
 	for (uint32_t y = 2; y < EXTENT - 2; ++y)
 		for (uint32_t x = 2; x < EXTENT - 2; ++x) {
 			// Away from edges, which the two filter differently.
@@ -298,13 +306,12 @@ TEST_CASE(
 				flat = flat && glm::distance(reference.At(x + dx, y + dy), here) < 0.15f * glm::length(here);
 			if (!flat) continue;
 			++compared;
-			apart += glm::distance(raster.At(x, y), here) > 0.05f * glm::length(here) ? 1 : 0;
+			const float off = glm::distance(raster.At(x, y), here) / glm::length(here);
+			apart += off > 0.05f ? 1 : 0;
+			total += off;
 		}
-	const glm::vec3 a = raster.At(12, 40), b = reference.At(12, 40);
-	INFO(
-		compared << " compared, " << apart << " apart; raster " << a.r << "," << a.g << "," << a.b
-				 << " reference " << b.r << "," << b.g << "," << b.b
-	);
-	CHECK(compared > 600);
+	INFO(compared << " compared, " << apart << " apart, off by " << total / float(compared) << " on average");
+	CHECK(compared > 500);
 	CHECK(apart < compared / 50);
+	CHECK(total / float(compared) < 0.01f);
 }
