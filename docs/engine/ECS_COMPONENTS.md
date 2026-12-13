@@ -139,7 +139,7 @@ state until v0.19.
 | `gui.Stroke` | 28 | 4 | yes | yes | . | . | . | `UIStroke`: an outline drawn around the parent outside its own border, with its own colour, thickness, transparency, join, sizing and order among its sibling strokes. |
 | `gui.StyleClass` | 40 | 8 | yes | . | . | . | . | Stable style class names attached to one GUI element for bounded rule matching. |
 | `gui.StyleDirect` | 1 | 1 | yes | yes | . | . | yes | Authored mask recording which visual properties were explicitly assigned on an element. |
-| `gui.Surface` | 48 | 8 | yes | yes | . | . | . | What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its lighting, z-offset and draw distance. |
+| `gui.Surface` | 48 | 8 | yes | yes | . | . | . | What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its lighting, z-offset and draw distance, and how near a click beats a held tool. |
 | `gui.TableLayout` | 24 | 4 | yes | yes | . | . | . | `UITableLayout`: lays the parent's children out as rows and their children as cells, so one column is the same width in every row. |
 | `gui.TextCompositionState` | 56 | 8 | yes | . | . | . | yes | Viewer-local input-method candidate text and range for the currently edited `TextBox`. |
 | `gui.TextSizeLimits` | 8 | 4 | yes | yes | . | . | . | `UITextSizeConstraint`: clamps the pixel size a scaled label may pick between a floor and a ceiling. |

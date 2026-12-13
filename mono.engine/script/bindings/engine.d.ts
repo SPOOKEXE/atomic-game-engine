@@ -4031,6 +4031,7 @@ declare interface SurfaceGui extends LayerCollector {
 	MaxDistance: number;
 	PixelsPerStud: number;
 	SizingMode: Enum.SurfaceSizingMode;
+	ToolPunchThroughDistance: number;
 	ZOffset: number;
 }
 

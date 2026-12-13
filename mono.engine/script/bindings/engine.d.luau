@@ -4384,6 +4384,7 @@ declare extern type SurfaceGui extends LayerCollector with
 	MaxDistance: number
 	PixelsPerStud: number
 	SizingMode: Enum_SurfaceSizingMode
+	ToolPunchThroughDistance: number
 	ZOffset: number
 end
 

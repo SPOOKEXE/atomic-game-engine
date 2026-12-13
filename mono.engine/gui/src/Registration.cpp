@@ -1151,7 +1151,7 @@ namespace engine::gui {
 		 true},
 		{"gui.Surface",
 		 "What a `SurfaceGui` adds: the adornee part and which face, how the pixel canvas is sized, its "
-		 "lighting, z-offset and draw distance."},
+		 "lighting, z-offset and draw distance, and how near a click beats a held tool."},
 		{"gui.TableLayout",
 		 "`UITableLayout`: lays the parent's children out as rows and their children as cells, so one column "
 		 "is the same width in every row."},

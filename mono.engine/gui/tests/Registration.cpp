@@ -149,6 +149,7 @@ namespace {
 		{"SurfaceGui", "MaxDistance"},
 		{"SurfaceGui", "ClipsDescendants"},
 		{"SurfaceGui", "Active"},
+		{"SurfaceGui", "ToolPunchThroughDistance"},
 		{"BillboardGui", "Active"},
 		{"BillboardGui", "Brightness"},
 		{"BillboardGui", "ClipsDescendants"},

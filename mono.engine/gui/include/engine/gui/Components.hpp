@@ -1216,7 +1216,18 @@ namespace engine::gui {
 		bool Active = false;
 
 		// Explicit padding, for the reason every other `Reserved` gives.
-		uint8_t Reserved[7] = {};
+		uint8_t Reserved[3] = {};
+
+		// How near the local player's character must be, in studs, for a left
+		// click to press this canvas rather than use the tool they hold.
+		//
+		// Measured from the character's root to the closest point of the canvas.
+		// Zero gives every click to the tool. With no tool in hand it changes
+		// nothing. `render::HeldToolTakesPress` is the reader.
+		//
+		// Last, where a row saved before it was declared holds zeroed padding,
+		// which reads as this default.
+		float ToolPunchThroughDistance = 0.0f;
 	};
 
 	// A collector that faces the camera at a point in the world.

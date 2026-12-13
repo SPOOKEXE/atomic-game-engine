@@ -1092,6 +1092,9 @@ namespace engine::gui {
 			{"MaxDistance", "Beyond this many metres from the camera it is not drawn; 0 means no limit."},
 			{"ClipsDescendants", "Cuts what the subtree draws to the canvas."},
 			{"Active", "Whether a pointer in the world can land on it."},
+			{"ToolPunchThroughDistance",
+			 "How near the character must be, in metres, for a click to press this instead of using the held "
+			 "Tool; 0 always uses the Tool."},
 			{"Face", "Which face of the part it is on."},
 			{"SizingMode", "Whether the canvas is CanvasSize pixels or the face size times PixelsPerStud."},
 		};
@@ -2104,6 +2107,7 @@ namespace engine::gui {
 			Classes::Property<&Surface::MaxDistance>(surfaceGui, "MaxDistance");
 			Classes::Property<&Surface::ClipsDescendants>(surfaceGui, "ClipsDescendants");
 			Classes::Property<&Surface::Active>(surfaceGui, "Active");
+			Classes::Property<&Surface::ToolPunchThroughDistance>(surfaceGui, "ToolPunchThroughDistance");
 			Classes::Computed(surfaceGui, EnumField<&Surface::On>("Face"));
 			Classes::Computed(surfaceGui, EnumField<&Surface::Sizing>("SizingMode"));
 
@@ -2475,6 +2479,7 @@ namespace engine::gui {
 				TagProperty(surfaceGui, property, "Behavior");
 				TagProperty(billboardGui, property, "Behavior");
 			}
+			TagProperty(surfaceGui, "ToolPunchThroughDistance", "Behavior");
 			TagProperty(billboardGui, "PlayerToHideFrom", "Player");
 			for (const std::string_view property :
 				 {"Adornee", "PixelsPerStud", "CanvasSize", "ZOffset", "MaxDistance", "SizingMode", "Face"})

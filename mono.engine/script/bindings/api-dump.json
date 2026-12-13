@@ -2686,6 +2686,7 @@
 				{"kind":"property","name":"MaxDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"PixelsPerStud","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SizingMode","type":"Enum.SurfaceSizingMode","writable":true,"valueType":"Enum.SurfaceSizingMode","storage":"field"},
+				{"kind":"property","name":"ToolPunchThroughDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ZOffset","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},

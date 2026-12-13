@@ -691,6 +691,7 @@ namespace engine::gui {
 			running = Fold(running, value.ZOffset);
 			running = Fold(running, value.MaxDistance);
 			running = Fold(running, value.ClipsDescendants);
+			running = Fold(running, value.ToolPunchThroughDistance);
 			return Fold(running, value.Active);
 		}
 
