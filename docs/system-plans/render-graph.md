@@ -84,11 +84,14 @@ the frame that was authored flat before:
 | `engine.visibility` | view | camera, last-frame, entities, cull-frustum, order-draw, delta-upload, select-lod |
 | `engine.reflections` | view | surface-capture |
 | `engine.geometry` | view | gbuffer, depth-peel, depth-linearise (capture: depth-validity, camera-motion) |
-| `engine.lighting` | view | ssao, deferred-lighting, then the passes split out of it |
+| `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, screen-space-reflections, lighting-passes |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
-| `engine.translucency` | view | mirror-overlay, transparent, wormholes, then the passes split out of it |
+| `engine.translucency` | view | mirror-overlay, transparent, highlights, transparent-passes, wormholes |
 | `engine.post` | view | shader-lenses, dof, god-rays, bloom, tonemap, adornments |
 | `engine.output` | frame | present, interface, overlay, output-image |
+
+`local-shadows` stands in the main graph between visibility and reflections,
+because the reflections, atmosphere and translucency subgraphs all read it.
 
 ## 4. Easy to write
 
@@ -136,19 +139,19 @@ the document.
 
 ## 6. Granularity
 
-A pass that other passes can share is a node. These run inside another node
-today and become nodes with their own ports:
+A pass that other passes can share is a node with its own ports. Documents of
+version 3 and older ran these inside another node:
 
-| New node | Hidden in | Shared by |
+| Node | Was inside | Shared by |
 |---|---|---|
 | `local-shadows` | the first of fog, transparent or transparent-layer to ask | fog, transparent, transparent-layer |
 | `screen-space-reflections` | deferred-lighting | any HDR image with depth, normal and material |
 | `highlights` | transparent | any colour and depth pair |
 | `ssao-upsample` | ssao | any half-size occlusion image |
-| `authored-passes` | deferred-lighting, transparent, tonemap | one node per stage, with a `stage` setting |
+| `authored-passes` | deferred-lighting, transparent | one node per stage, with a `stage` setting of `lighting` or `transparent` |
 
 A document written before the split keeps its frame: loading version 3 or older
-inserts the nodes that used to be implicit.
+inserts the nodes they leave out.
 
 ## Order
 

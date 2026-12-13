@@ -113,6 +113,15 @@ The expanded default frame is compared node for node and descriptor for
 descriptor with `tests/golden/DefaultFrames.pipelines`. A pass added to the frame
 is added to both.
 
+## Older documents state the passes their nodes used to run
+
+In a version 3 document `ssao`, `deferred-lighting` and `transparent` did work
+that other nodes do from version 4 on. `src/PipelineUpgrade.cpp` states those
+nodes as a version 3 or older document is read, so the frame draws as it did.
+`tests/golden/DefaultFramesVersion3.pipelines` is the default frame in that form
+and never changes: it has to read as the current default frame. A pass split out
+of another node later is stated there too, for the versions that hid it.
+
 ## Precision lands on the resource
 
 `precision` and `precision.<port>` are settings of a node, and what they change

@@ -509,7 +509,38 @@ storage only this pass reads. The rules a change must keep:
 - **Rows upload only when `AdornmentGeometry::Revision` moves.** Lines become
   quads in `adornment.vert`, so a moving camera uploads nothing.
 - **A pipeline without the node shows no adornments**, as one without
-  `transparent` shows no highlights. Put it on the image `present` reads.
+  `highlights` shows no highlights. Put it on the image `present` reads.
+
+## A target's format is the one its graph resolves to
+
+- **`InstalledPipeline::Formats` is the only answer to "what is this image
+  stored in".** Compiling a graph fills it, and a target is created in it. Code
+  that needs a format reads the texture it was handed or that record, and never
+  names a format for an image a node writes.
+- **`TargetPipelines` turns a recipe and a pass's target formats into a device
+  pipeline.** The formats the recipe was built for are compared first, so the
+  default frame costs one compare per bind. A pipeline created around it is
+  wrong as soon as a document changes a precision.
+- **`WarmPipelines.cpp` builds a document's variants when it is installed.** A
+  node whose recipe keeps other formats than its ports state has a case in
+  `TwinsOf`, or its first frame builds the pipeline while it is drawn.
+- **Device limits are refused at admission**, naming the node, the port and the
+  words that do work. Blending support is asked of Vulkan (`BlendSupport.cpp`);
+  other backends answer when the variant is built at install.
+
+## Passes that draw over an image another node finished
+
+`screen-space-reflections`, `lighting-passes`, `highlights`, `transparent-passes`
+and `adornments` read and write one resource. `ScenePasses.cpp` decides in
+`OverpaintIdle` whether one has work, and the recorder asks the same function.
+
+- **An idle one records nothing**, so the image passes through with no copy.
+- **It counts as drawing only when it has work.** An empty view keeps its fast
+  path while every node that follows is idle.
+
+`local-shadows` sits in the frame itself because several composites read its
+atlases. A node without the `local-shadows` port draws its lamps unshadowed, and
+the atlases are drawn only when particles or fog will read them.
 
 ## Geometry a test can check lives where a test can reach it
 
