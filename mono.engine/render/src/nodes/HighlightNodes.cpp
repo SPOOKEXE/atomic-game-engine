@@ -86,7 +86,9 @@ namespace engine::render {
 		// format with the shadow vertex stages and an R8 target. Both faces are
 		// drawn and the depth is pulled toward the eye a touch, so a surface
 		// passes the test against the depth the opaque pass wrote for it.
-		bool EnsurePipelines(RendererAccess::Impl &state) {
+		//
+		// @param image The format of the image the highlights go over.
+		bool EnsurePipelines(RendererAccess::Impl &state, SDL_GPUTextureFormat image) {
 			const auto ready = [&] {
 				return Masks[0] && Masks[1] && PackedMasks[0] && PackedMasks[1] && Composite;
 			};
@@ -130,36 +132,24 @@ namespace engine::render {
 			state.Graphics.ReleaseShader(fragment);
 			state.HighlightMaskPipelines = Masks;
 			state.PackedHighlightMaskPipelines = PackedMasks;
-			EnsureComposite(state);
+			// The styles blend over the image and leave its alpha.
+			state.EnsureFullscreen(
+				Composite,
+				"highlight.frag",
+				1,
+				1,
+				std::array{image},
+				{
+					.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+					.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+					.color_blend_op = SDL_GPU_BLENDOP_ADD,
+					.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO,
+					.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+					.alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+					.enable_blend = true,
+				}
+			);
 			return ready();
-		}
-
-		void EnsureComposite(RendererAccess::Impl &state) {
-			SDL_GPUShader *vertex = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-			SDL_GPUShader *fragment = state.LoadShader("highlight.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				target.blend_state.enable_blend = true;
-				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				Composite = state.Graphics.Create(info);
-				if (Composite == nullptr) ENGINE_ERROR("highlight composite pipeline: {}", SDL_GetError());
-			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
 		}
 
 		bool EnsureMask(uint32_t width, uint32_t height) {
@@ -194,7 +184,7 @@ namespace engine::render {
 			State->Highlights->Device = State->Device;
 		}
 		HighlightResources &resources = *State->Highlights;
-		if (!resources.EnsurePipelines(*State)) return true;
+		if (!resources.EnsurePipelines(*State, target.Format)) return true;
 		if (!resources.EnsureMask(target.Width, target.Height)) {
 			ENGINE_ERROR("highlights: could not allocate a {}x{} mask", target.Width, target.Height);
 			return true;

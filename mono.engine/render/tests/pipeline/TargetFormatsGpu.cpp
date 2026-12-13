@@ -5,6 +5,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 
+#include <engine/core/Metrics.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
@@ -176,8 +177,24 @@ set "precision" "float16" "depth-linearise"
 
 TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][precision][.]") {
 	FormatScene scene;
+	// Installing a document builds what its first frame draws with, and the
+	// engine's own document needs nothing built.
+	const auto created = [] {
+		const auto counter =
+			core::Metrics::Get(render::Describe(render::RenderCounter::PipelineTargetCreates));
+		return counter ? counter->Value : 0.0;
+	};
+	double before = created();
 	scene.Install("formats.default", "");
+	CHECK(created() == before);
 	scene.Install("formats.reduced", REDUCED);
+	CHECK(created() > before);
+	before = created();
+	render::RenderCounterReader work(scene.Fixture.Render);
+	(void)scene.Draw("formats.reduced");
+	CHECK(work[render::RenderCounter::PipelineTargetCreates] == 0);
+	CHECK(created() == before);
+
 	scene.Install(
 		"formats.wide",
 		"set \"precision\" \"float32\" \"deferred-lighting\"\nset \"precision\" \"float32\" \"fog\"\n"
@@ -185,7 +202,6 @@ TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][
 		"set \"precision.normal\" \"float16\" \"gbuffer\"\nset \"precision\" \"unorm16\" \"ssao\"\n"
 		"set \"precision\" \"float16\" \"tonemap\"\n"
 	);
-	render::RenderCounterReader work(scene.Fixture.Render);
 
 	for (const bool wireframe : {false, true}) {
 		scene.Fixture.Render.SetWireframe(wireframe);

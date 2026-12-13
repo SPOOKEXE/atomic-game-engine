@@ -80,7 +80,13 @@ namespace engine::render {
 		// go after this returns, and its shaders may be handed to `ReleaseShader`.
 		//
 		// @return A null pipeline when the device refuses, with `SDL_GetError` set.
-		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info);
+		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info) {
+			return Create(info, TargetFormatsOf(info));
+		}
+
+		// As above, for the formats of the pass that needs it first instead of the
+		// ones `info` states, so a pipeline made on demand is built once.
+		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats);
 
 		// Keeps the recipe of a pipeline that was built from `info` elsewhere.
 		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, const SDL_GPUGraphicsPipelineCreateInfo &info);
@@ -107,8 +113,16 @@ namespace engine::render {
 			SDL_BindGPUGraphicsPipeline(pass, For(pipeline, formats));
 		}
 
-		// Whether a pipeline's twin for these formats is already built.
-		bool Holds(const TargetPipeline &pipeline, TargetFormats formats) const;
+		// Builds a pipeline's twin ahead of the first pass that needs it.
+		//
+		// @return `false` when the device refuses it. A null pipeline needs none.
+		bool Warm(const TargetPipeline &pipeline, TargetFormats formats) {
+			return pipeline.Formats == formats || pipeline.Handle == nullptr ||
+				   Twin(pipeline.Handle, formats) != pipeline.Handle;
+		}
+
+		// `Warm` for every pipeline whose recipe was written for `formats`.
+		bool WarmAll(TargetFormats formats, TargetFormats wanted);
 
 		// Releases every pipeline, and every shader only a recipe still held.
 		void Close();

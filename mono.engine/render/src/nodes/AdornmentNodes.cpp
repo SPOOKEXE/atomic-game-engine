@@ -75,14 +75,15 @@ namespace engine::render {
 			if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
 		}
 
-		bool EnsurePipeline(RendererAccess::Impl &state) {
+		// @param image The format of the image the adornments go over.
+		bool EnsurePipeline(RendererAccess::Impl &state, SDL_GPUTextureFormat image) {
 			if (PipelineTried) return Pipeline != nullptr;
 			PipelineTried = true;
 			SDL_GPUShader *vertex = state.LoadShader("adornment.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment = state.LoadShader("adornment.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription target{};
-				target.format = state.ColourFormat();
+				target.format = image;
 				target.blend_state.enable_blend = true;
 				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
 				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -174,7 +175,7 @@ namespace engine::render {
 		AdornmentResources &resources = *State->Adornments;
 		SDL_GPUSampler *const sampler =
 			State->OverlaySampler != nullptr ? State->OverlaySampler : Live.Sampler;
-		if (!resources.EnsurePipeline(*State) || sampler == nullptr) return true;
+		if (!resources.EnsurePipeline(*State, target.Format) || sampler == nullptr) return true;
 		if (resources.Slots.size() <= Input.TargetSlot) resources.Slots.resize(Input.TargetSlot + 1);
 		AdornmentResources::Slot &slot = resources.Slots[Input.TargetSlot];
 

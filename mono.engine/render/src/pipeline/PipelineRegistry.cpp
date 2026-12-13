@@ -78,6 +78,16 @@ namespace engine::render {
 			LogPipelineFailure(name, *result.Failure);
 			return result;
 		}
+		Impl::BuildRoles(*compilation.Package);
+		if (core::Name offender; !State->WarmPipeline(*compilation.Package, offender)) {
+			PipelineAdmissionResult result = Refused(
+				PipelineAdmissionStage::Capability,
+				offender,
+				"the device cannot build the pipelines of this node at the precision it asks for"
+			);
+			LogPipelineFailure(name, *result.Failure);
+			return result;
+		}
 
 		for (const InstalledPipeline &installed : State->InstalledPipelines) {
 			if (installed.Name != name) {
@@ -244,7 +254,16 @@ namespace engine::render {
 			ENGINE_ERROR("engine default render graph {}", FormatPipelineFailure(compilation.Failure));
 			return false;
 		}
+		Impl::BuildRoles(*compilation.Package);
 		State->InstallDefault(std::move(*compilation.Package));
 		return true;
+	}
+
+	void Renderer::ReadmitPipelines() {
+		std::vector<std::pair<core::Name, graph::RenderGraph>> held;
+		for (const InstalledPipeline &installed : State->InstalledPipelines)
+			held.emplace_back(installed.Name, installed.Graph);
+		for (const auto &[name, pipeline] : held)
+			if (!SetPipelineWithResult(name, pipeline)) (void)State->RetireNamed(name);
 	}
 }

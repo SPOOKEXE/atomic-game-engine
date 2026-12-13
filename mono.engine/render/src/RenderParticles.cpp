@@ -2309,8 +2309,7 @@ namespace engine::render {
 				command, pass, viewProjection, eye, triangles, particlesDrawn, lights, target, captureCorner
 			);
 		}
-		if (weather && Rain && pass != nullptr)
-			draws += DrawRainSplashes(command, pass, viewProjection, eye, target);
+		if (weather && Rain && pass != nullptr) draws += DrawRainSplashes(command, pass, viewProjection, eye);
 		return draws;
 	}
 
@@ -2612,30 +2611,21 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
 		const glm::mat4 &viewProjection,
-		const core::CFrame &eye,
-		WorldColourTarget target
+		const core::CFrame &eye
 	) {
 		RainResources &rain = *Rain;
 		if (rain.Splashes == nullptr) return 0;
-		const size_t slot = target == WorldColourTarget::Hdr ? 1 : 0;
-		if (!rain.SplashTried[slot]) {
-			rain.SplashTried[slot] = true;
+		if (!rain.SplashTried) {
+			rain.SplashTried = true;
 			SDL_GPUShader *vertex = LoadShader("rain-splash.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment = LoadShader("rain-splash.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
-			rain.Splash[slot] = MakeSplashPipeline(
-				Graphics,
-				vertex,
-				fragment,
-				slot == 1 ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT : ColourFormat(),
-				DepthFormat
-			);
-			if (rain.Splash[slot] == nullptr) ENGINE_ERROR("rain splash pipeline: {}", SDL_GetError());
+			rain.Splash = MakeSplashPipeline(Graphics, vertex, fragment, ActiveFormats);
+			if (rain.Splash == nullptr) ENGINE_ERROR("rain splash pipeline: {}", SDL_GetError());
 			Graphics.ReleaseShader(vertex);
 			Graphics.ReleaseShader(fragment);
 		}
-		const TargetPipeline &pipeline = rain.Splash[slot];
-		if (pipeline == nullptr) return 0;
-		BindPipeline(pass, pipeline, PipelineFamily::Other, ActiveFormats);
+		if (rain.Splash == nullptr) return 0;
+		BindPipeline(pass, rain.Splash, PipelineFamily::Other, ActiveFormats);
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
 		struct SplashFrame {

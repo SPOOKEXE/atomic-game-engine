@@ -168,27 +168,33 @@ namespace engine::render {
 			rain != nullptr && rain->Valid && rain->Depth != nullptr ? rain->Depth : FallbackTexture;
 		SDL_GPUSampler *const rainSampler = ShadowSampler != nullptr ? ShadowSampler : OverlaySampler;
 		const auto packedPipeline = [&](const TargetPipeline &native) {
-			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline);
-			if (native == ForwardPipeline) return EnsureDeferredPipeline(PackedForwardPipeline);
-			if (native == TransparentPipeline) return EnsureDeferredPipeline(PackedTransparentPipeline);
+			if (native == OpaquePipeline) return EnsureDeferredPipeline(PackedOpaquePipeline, ActiveFormats);
+			if (native == ForwardPipeline)
+				return EnsureDeferredPipeline(PackedForwardPipeline, ActiveFormats);
+			if (native == TransparentPipeline)
+				return EnsureDeferredPipeline(PackedTransparentPipeline, ActiveFormats);
 			if (native == WireframeOpaquePipeline)
-				return EnsureDeferredPipeline(PackedWireframeOpaquePipeline);
+				return EnsureDeferredPipeline(PackedWireframeOpaquePipeline, ActiveFormats);
 			if (native == WireframeTransparentPipeline)
-				return EnsureDeferredPipeline(PackedWireframeTransparentPipeline);
-			if (native == HdrOpaquePipeline) return EnsureDeferredPipeline(PackedHdrOpaquePipeline);
-			if (native == HdrTransparentPipeline) return EnsureDeferredPipeline(PackedHdrTransparentPipeline);
+				return EnsureDeferredPipeline(PackedWireframeTransparentPipeline, ActiveFormats);
+			if (native == HdrOpaquePipeline)
+				return EnsureDeferredPipeline(PackedHdrOpaquePipeline, ActiveFormats);
+			if (native == HdrTransparentPipeline)
+				return EnsureDeferredPipeline(PackedHdrTransparentPipeline, ActiveFormats);
 			if (native == HdrWireframeOpaquePipeline)
-				return EnsureDeferredPipeline(PackedHdrWireframeOpaquePipeline);
+				return EnsureDeferredPipeline(PackedHdrWireframeOpaquePipeline, ActiveFormats);
 			if (native == HdrWireframeTransparentPipeline)
-				return EnsureDeferredPipeline(PackedHdrWireframeTransparentPipeline);
-			if (native == GBufferPipeline) return EnsureDeferredPipeline(PackedGBufferPipeline);
+				return EnsureDeferredPipeline(PackedHdrWireframeTransparentPipeline, ActiveFormats);
+			if (native == GBufferPipeline)
+				return EnsureDeferredPipeline(PackedGBufferPipeline, ActiveFormats);
 			if (native == GBufferTransparentPipeline)
-				return EnsureDeferredPipeline(PackedGBufferTransparentPipeline);
+				return EnsureDeferredPipeline(PackedGBufferTransparentPipeline, ActiveFormats);
 			if (native == WireframeGBufferPipeline)
-				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline);
-			if (native == DepthPeelPipeline) return EnsureDeferredPipeline(PackedDepthPeelPipeline);
+				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline, ActiveFormats);
+			if (native == DepthPeelPipeline)
+				return EnsureDeferredPipeline(PackedDepthPeelPipeline, ActiveFormats);
 			if (native == ShadowPipeline || native == RainCasterPipeline)
-				return EnsureDeferredPipeline(PackedMeshShadowPipeline);
+				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
 			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
@@ -227,7 +233,7 @@ namespace engine::render {
 			}
 			if (want == nullptr) return false;
 			if (twoSided)
-				if (const TargetPipeline twin = TwoSidedFor(want)) want = twin;
+				if (const TargetPipeline twin = TwoSidedFor(want, ActiveFormats)) want = twin;
 			// The binding count comes from the pipeline that was actually selected.
 			// A valid authored name can still fall back for packed meshes, LODs, or
 			// a pass family without a matching variant. Those pipelines are engine

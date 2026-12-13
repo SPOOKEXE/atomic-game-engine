@@ -184,7 +184,7 @@ namespace engine::render {
 		});
 	}
 
-	TargetPipeline Renderer::Impl::CreateDeferredPipeline(DeferredPipeline &pending) {
+	TargetPipeline Renderer::Impl::CreateDeferredPipeline(DeferredPipeline &pending, TargetFormats formats) {
 		if (pending.Attempted) return pending.Pipeline;
 		pending.Attempted = true;
 		ENGINE_PROFILE_CAT("renderer.create deferred pipeline", core::ProfileCategory::Render);
@@ -194,7 +194,7 @@ namespace engine::render {
 		if (test_support::DeferredPipelineFailure.Armed()) {
 			SDL_SetError("deferred pipeline refused by a test hook");
 		} else {
-			pending.Pipeline = Graphics.Create(pending.Info);
+			pending.Pipeline = Graphics.Create(pending.Info, formats);
 		}
 		if (pending.Pipeline) {
 			Count(RenderCounter::PipelineDeferredCreates, 1);
@@ -208,16 +208,17 @@ namespace engine::render {
 		return pending.Pipeline;
 	}
 
-	TargetPipeline Renderer::Impl::EnsureDeferredPipeline(TargetPipeline &slot) {
+	TargetPipeline Renderer::Impl::EnsureDeferredPipeline(TargetPipeline &slot, TargetFormats formats) {
 		if (slot) return slot;
 		for (auto &pending : DeferredPipelines)
-			if (!pending.TwoSided && pending.Slot == &slot) return slot = CreateDeferredPipeline(pending);
+			if (!pending.TwoSided && pending.Slot == &slot)
+				return slot = CreateDeferredPipeline(pending, formats);
 		return {};
 	}
 
-	TargetPipeline Renderer::Impl::TwoSidedFor(const TargetPipeline &culled) {
+	TargetPipeline Renderer::Impl::TwoSidedFor(const TargetPipeline &culled, TargetFormats formats) {
 		for (auto &pending : DeferredPipelines)
-			if (pending.TwoSided && *pending.Slot == culled) return CreateDeferredPipeline(pending);
+			if (pending.TwoSided && *pending.Slot == culled) return CreateDeferredPipeline(pending, formats);
 		return {};
 	}
 
@@ -522,14 +523,8 @@ namespace engine::render {
 		}
 
 		SDL_GPUColorTargetDescription gbufferTargets[8]{};
-		gbufferTargets[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-		gbufferTargets[1].format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
-		gbufferTargets[2].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-		gbufferTargets[3].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		gbufferTargets[4].format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
-		gbufferTargets[5].format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
-		gbufferTargets[6].format = SDL_GPU_TEXTUREFORMAT_R32_UINT;
-		gbufferTargets[7].format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+		for (size_t index = 0; index < std::size(gbufferTargets); ++index)
+			gbufferTargets[index].format = GBufferTargets({})[index];
 
 		std::copy(std::begin(gbufferTargets), std::end(gbufferTargets), VariantGBufferTargets.begin());
 		SDL_GPUGraphicsPipelineCreateInfo gbuffer = opaque;
@@ -1338,8 +1333,12 @@ namespace engine::render {
 	// The transparent layer's three particle pipelines over one fragment
 	// stage: nearest depth, blended colour and additive colour. The engine's
 	// program and every `Content` hook's share these descriptions.
-	std::array<TargetPipeline, 3>
-	Renderer::Impl::ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment) {
+	std::array<TargetPipeline, 3> Renderer::Impl::ParticleLayerPipelines(
+		SDL_GPUShader *vertex,
+		SDL_GPUShader *fragment,
+		SDL_GPUTextureFormat colour,
+		SDL_GPUTextureFormat depth
+	) {
 		const SDL_GPUVertexBufferDescription particleBuffers[] = {
 			{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
 		};
@@ -1351,7 +1350,7 @@ namespace engine::render {
 			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
 		};
 		SDL_GPUColorTargetDescription particleTarget{};
-		particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		particleTarget.format = colour;
 		SDL_GPUGraphicsPipelineCreateInfo particle{};
 		particle.vertex_shader = vertex;
 		particle.fragment_shader = fragment;
@@ -1367,7 +1366,7 @@ namespace engine::render {
 		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
 		particle.target_info.color_target_descriptions = &particleTarget;
 		particle.target_info.num_color_targets = 1;
-		particle.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		particle.target_info.depth_stencil_format = depth;
 		particle.target_info.has_depth_stencil_target = true;
 		const TargetPipeline particleNearest = Graphics.Create(particle);
 
@@ -1389,7 +1388,7 @@ namespace engine::render {
 		return {particleNearest, particleColour, particleAdditive};
 	}
 
-	bool Renderer::Impl::EnsureTransparentLayer() {
+	bool Renderer::Impl::EnsureTransparentLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth) {
 		if (TransparentLayerPipeline && TransparentLayerColourPipeline && PackedTransparentLayerPipeline &&
 			PackedTransparentLayerColourPipeline && ParticleLayerPipeline && ParticleLayerColourPipeline &&
 			AdditiveParticleLayerColourPipeline && RibbonLayerPipeline && RibbonLayerColourPipeline &&
@@ -1410,9 +1409,10 @@ namespace engine::render {
 		info.fragment_shader = fragment;
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		SDL_GPUColorTargetDescription targets[1]{};
-		targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		targets[0].format = colour;
 		info.target_info.color_target_descriptions = targets;
 		info.target_info.num_color_targets = 1;
+		info.target_info.depth_stencil_format = depth;
 		const TargetPipeline nearest = Graphics.Create(info);
 		// Replay every fragment at the chosen depth with the ordinary blend state.
 		// No depth attachment may suppress coincident fragments in this pass.
@@ -1421,18 +1421,19 @@ namespace engine::render {
 		info.target_info.has_depth_stencil_target = false;
 		info.depth_stencil_state.enable_depth_test = false;
 		info.depth_stencil_state.enable_depth_write = false;
-		const TargetPipeline colour = nearest ? Graphics.Create(info) : TargetPipeline{};
+		const TargetPipeline blended = nearest ? Graphics.Create(info) : TargetPipeline{};
 		info.vertex_shader = PackedOpaqueVertexShader;
 		info.vertex_input_state = SDL_GPUVertexInputState{};
-		const TargetPipeline packedColour = colour ? Graphics.Create(info) : TargetPipeline{};
+		const TargetPipeline packedColour = blended ? Graphics.Create(info) : TargetPipeline{};
 		targets[0].blend_state = {};
 		info.target_info.has_depth_stencil_target = true;
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = true;
 		const TargetPipeline packedNearest = packedColour ? Graphics.Create(info) : TargetPipeline{};
 
-		const auto particleLayers = packedNearest ? ParticleLayerPipelines(particleVertex, particleFragment)
-												  : std::array<TargetPipeline, 3>{};
+		const auto particleLayers =
+			packedNearest ? ParticleLayerPipelines(particleVertex, particleFragment, colour, depth)
+						  : std::array<TargetPipeline, 3>{};
 		const TargetPipeline particleNearest = particleLayers[0];
 		const TargetPipeline particleColour = particleLayers[1];
 		const TargetPipeline particleAdditive = particleLayers[2];
@@ -1446,7 +1447,7 @@ namespace engine::render {
 			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::RibbonVertex, Colour)},
 		};
 		SDL_GPUColorTargetDescription ribbonTarget{};
-		ribbonTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		ribbonTarget.format = colour;
 		SDL_GPUGraphicsPipelineCreateInfo ribbon{};
 		ribbon.vertex_shader = ribbonVertex;
 		ribbon.fragment_shader = ribbonFragment;
@@ -1462,7 +1463,7 @@ namespace engine::render {
 		ribbon.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
 		ribbon.target_info.color_target_descriptions = &ribbonTarget;
 		ribbon.target_info.num_color_targets = 1;
-		ribbon.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		ribbon.target_info.depth_stencil_format = depth;
 		ribbon.target_info.has_depth_stencil_target = true;
 		const TargetPipeline ribbonNearest = particleAdditive ? Graphics.Create(ribbon) : TargetPipeline{};
 
@@ -1485,7 +1486,7 @@ namespace engine::render {
 			Graphics.ReleaseShader(shader);
 		std::array built{
 			nearest,
-			colour,
+			blended,
 			packedNearest,
 			packedColour,
 			particleNearest,
@@ -1501,7 +1502,7 @@ namespace engine::render {
 			return false;
 		}
 		TransparentLayerPipeline = nearest;
-		TransparentLayerColourPipeline = colour;
+		TransparentLayerColourPipeline = blended;
 		PackedTransparentLayerPipeline = packedNearest;
 		PackedTransparentLayerColourPipeline = packedColour;
 		ParticleLayerPipeline = particleNearest;
@@ -1513,14 +1514,14 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureInterfaceLayer() {
+	bool Renderer::Impl::EnsureInterfaceLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth) {
 		if (InterfaceLayerPipeline && InterfaceLayerColourPipeline) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		auto *fragment = LoadShader("interface-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
-		TargetPipeline nearest, colour;
+		TargetPipeline nearest, blended;
 		if (vertex && fragment) {
 			SDL_GPUColorTargetDescription targets[1]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			targets[0].format = colour;
 			SDL_GPUGraphicsPipelineCreateInfo info{};
 			info.vertex_shader = vertex;
 			info.fragment_shader = fragment;
@@ -1530,7 +1531,7 @@ namespace engine::render {
 			info.target_info.color_target_descriptions = targets;
 			info.target_info.num_color_targets = 1;
 			info.target_info.has_depth_stencil_target = true;
-			info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+			info.target_info.depth_stencil_format = depth;
 			info.depth_stencil_state.enable_depth_test = true;
 			info.depth_stencil_state.enable_depth_write = true;
 			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
@@ -1541,198 +1542,34 @@ namespace engine::render {
 			info.target_info.has_depth_stencil_target = false;
 			info.depth_stencil_state.enable_depth_test = false;
 			info.depth_stencil_state.enable_depth_write = false;
-			if (nearest) colour = Graphics.Create(info);
+			if (nearest) blended = Graphics.Create(info);
 		}
 		Graphics.ReleaseShader(vertex);
 		Graphics.ReleaseShader(fragment);
-		if (!nearest || !colour) {
+		if (!nearest || !blended) {
 			Graphics.Release(nearest);
 			return false;
 		}
 		InterfaceLayerPipeline = nearest;
-		InterfaceLayerColourPipeline = colour;
+		InterfaceLayerColourPipeline = blended;
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureDeferredLightingBaseline() {
-		if (DeferredLightingBaselinePipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-lighting-baseline.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription targets[2]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			targets[1].format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = targets;
-			info.target_info.num_color_targets = 2;
-			DeferredLightingBaselinePipeline = Graphics.Create(info);
-			if (DeferredLightingBaselinePipeline == nullptr) {
-				ENGINE_ERROR("deferred lighting baseline pipeline: {}", SDL_GetError());
-			}
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return DeferredLightingBaselinePipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureDeferredLightingDirectional() {
-		if (DeferredLightingDirectionalPipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-lighting-directional.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription targets[3]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			targets[1].format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-			targets[2].format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = targets;
-			info.target_info.num_color_targets = 3;
-			DeferredLightingDirectionalPipeline = Graphics.Create(info);
-			if (DeferredLightingDirectionalPipeline == nullptr) {
-				ENGINE_ERROR("deferred lighting directional pipeline: {}", SDL_GetError());
-			}
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return DeferredLightingDirectionalPipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureDeferredLocalLight() {
-		if (DeferredLocalLightPipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-local-light.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 3);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription targets[2]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
-			targets[1].format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-			// Point-light capture renders one dominant-axis face at a time. Additive
-			// blending keeps the six mutually exclusive face responses in one plane.
-			for (auto &target : targets) {
-				target.blend_state.enable_blend = true;
-				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			}
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = targets;
-			info.target_info.num_color_targets = 2;
-			DeferredLocalLightPipeline = Graphics.Create(info);
-			if (DeferredLocalLightPipeline == nullptr)
-				ENGINE_ERROR("deferred local light pipeline: {}", SDL_GetError());
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return DeferredLocalLightPipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureDeferredLocalLightAccumulation() {
-		if (DeferredLocalLightAccumulationPipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("deferred-local-light-delta.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 3);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription target{};
-			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			target.blend_state.enable_blend = true;
-			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-			target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-			target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-			target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = &target;
-			info.target_info.num_color_targets = 1;
-			DeferredLocalLightAccumulationPipeline = Graphics.Create(info);
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return DeferredLocalLightAccumulationPipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureLightingEffectPipeline(
-		TargetPipeline &pipeline, std::string_view shader, uint32_t samplers
+	bool Renderer::Impl::EnsureFullscreen(
+		TargetPipeline &pipeline,
+		std::string_view shader,
+		uint32_t samplers,
+		uint32_t uniforms,
+		std::span<const SDL_GPUTextureFormat> formats,
+		const SDL_GPUColorTargetBlendState &blend
 	) {
 		if (pipeline != nullptr) return true;
 		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader(shader, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, 1);
+		auto *fragment = LoadShader(shader, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, uniforms);
 		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription target{};
-			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = &target;
-			info.target_info.num_color_targets = 1;
-			pipeline = Graphics.Create(info);
-			if (pipeline == nullptr)
-				ENGINE_ERROR("lighting effect pipeline '{}': {}", shader, SDL_GetError());
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return pipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureDirectionalCorrection() {
-		if (DirectionalCorrectPipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("ambient-directional-correct.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 1);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription target{};
-			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = &target;
-			info.target_info.num_color_targets = 1;
-			DirectionalCorrectPipeline = Graphics.Create(info);
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return DirectionalCorrectPipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureAmbientComposition() {
-		if (AmbientResponsePipeline && AmbientMergePipeline && AmbientCorrectPipeline) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		if (!vertex) return false;
-		const auto make = [&](const char *shader,
-							  uint32_t samplers,
-							  uint32_t uniforms,
-							  std::span<const SDL_GPUTextureFormat> formats) {
-			auto *fragment = LoadShader(shader, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, uniforms);
-			if (!fragment) return TargetPipeline{};
-			std::array<SDL_GPUColorTargetDescription, 2> targets{};
+			std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets{};
 			for (size_t index = 0; index < formats.size(); ++index)
-				targets[index].format = formats[index];
+				targets[index] = {.format = formats[index], .blend_state = blend};
 			SDL_GPUGraphicsPipelineCreateInfo info{};
 			info.vertex_shader = vertex;
 			info.fragment_shader = fragment;
@@ -1740,74 +1577,13 @@ namespace engine::render {
 			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			info.target_info.color_target_descriptions = targets.data();
-			info.target_info.num_color_targets = formats.size();
-			const TargetPipeline pipeline = Graphics.Create(info);
-			Graphics.ReleaseShader(fragment);
-			return pipeline;
-		};
-		const std::array responseFormats{SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT};
-		const std::array mergeFormats{
-			SDL_GPU_TEXTUREFORMAT_R32_FLOAT, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM
-		};
-		const std::array colourFormats{SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT};
-		TargetPipeline response = make("ambient-response.frag", 5, 1, responseFormats);
-		TargetPipeline merge = make("ambient-merge.frag", 4, 1, mergeFormats);
-		TargetPipeline correct = make("ambient-correct.frag", 3, 0, colourFormats);
-		Graphics.ReleaseShader(vertex);
-		if (!response || !merge || !correct) {
-			for (auto *pipeline : {&response, &merge, &correct})
-				Graphics.Release(*pipeline);
-			return false;
-		}
-		AmbientResponsePipeline = response;
-		AmbientMergePipeline = merge;
-		AmbientCorrectPipeline = correct;
-		return true;
-	}
-
-	bool Renderer::Impl::EnsureDepthCompose() {
-		if (DepthComposePipeline != nullptr) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("depth-compose.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1);
-		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription targets[2]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = targets;
-			info.target_info.num_color_targets = 2;
-			DepthComposePipeline = Graphics.Create(info);
+			info.target_info.num_color_targets = static_cast<Uint32>(formats.size());
+			pipeline = Graphics.Create(info);
+			if (pipeline == nullptr) ENGINE_ERROR("pipeline for '{}': {}", shader, SDL_GetError());
 		}
 		Graphics.ReleaseShader(vertex);
 		Graphics.ReleaseShader(fragment);
-		return DepthComposePipeline != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureColourCompose() {
-		if (ColourComposePipeline != nullptr) return true;
-		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		auto *fragment = LoadShader("colour-compose.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
-		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription targets[1]{};
-			targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = targets;
-			info.target_info.num_color_targets = 1;
-			ColourComposePipeline = Graphics.Create(info);
-		}
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		return ColourComposePipeline != nullptr;
+		return pipeline != nullptr;
 	}
 
 	void Renderer::Impl::BindPipeline(
@@ -1842,7 +1618,8 @@ namespace engine::render {
 				break;
 			}
 			if (wireframe)
-				if (const TargetPipeline drawn = EnsureDeferredPipeline(*wireframe)) pipeline = drawn;
+				if (const TargetPipeline drawn = EnsureDeferredPipeline(*wireframe, formats))
+					pipeline = drawn;
 		}
 
 		Graphics.Bind(pass, pipeline, formats);

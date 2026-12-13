@@ -910,8 +910,7 @@ namespace engine::render {
 		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !use.Presented) {
 			return {};
 		}
-		const SDL_GPUTextureFormat format =
-			use.Presented && !use.Asked ? ColourFormat() : DeviceFormat(desc->Format, DepthFormat);
+		const SDL_GPUTextureFormat format = StoredFormat(pipeline, resource);
 		if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
 			ENGINE_WARN("graph resource '{}' uses a format the renderer cannot allocate", desc->Name.Text());
 			return {};

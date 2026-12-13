@@ -12,6 +12,8 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <array>
+
 namespace engine::render {
 
 	// Linear light with no ceiling.
@@ -110,4 +112,18 @@ namespace engine::render {
 
 		bool operator==(const ViewImageFormats &) const = default;
 	};
+
+	// The colour attachments of the geometry pass, in attachment order.
+	constexpr std::array<SDL_GPUTextureFormat, 8> GBufferTargets(const ViewImageFormats &formats) {
+		return {
+			formats.Albedo,
+			formats.Normal,
+			formats.Material,
+			formats.Emissive,
+			formats.ObjectIds,
+			formats.SemanticIds,
+			formats.PartIds,
+			formats.MeshUv,
+		};
+	}
 }

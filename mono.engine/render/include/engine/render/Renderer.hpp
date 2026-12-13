@@ -1194,6 +1194,11 @@ namespace engine::render {
 		// Rebuilds the unnamed fallback from the selected capability tier.
 		bool InstallEngineDefault(const graph::PipelineDocument &document);
 
+		// Admits every named graph again for the device that now exists, and
+		// removes the ones it cannot serve, so their views draw the fallback.
+		// A graph installed before the device was opened was checked without one.
+		void ReadmitPipelines();
+
 		struct Impl;
 		std::unique_ptr<Impl> State;
 		std::unique_ptr<DataFactoryHookBind> HookBind;

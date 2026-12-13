@@ -599,6 +599,7 @@ namespace engine::render {
 			(void)WaitForFrame();
 		}
 		if (!State->AddShaderVariant(name, spirv, owner, gbuffer, vertex)) return false;
+		State->WarmInstalled();
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -834,6 +835,7 @@ namespace engine::render {
 				return 0;
 			}
 		}
+		State->WarmInstalled();
 		*free = {.Token = token, .References = 1, .Bindings = std::move(bindings)};
 		++State->ResourceEpoch;
 		return free->Token;
@@ -930,6 +932,7 @@ namespace engine::render {
 				Impl::ShaderVariantKey(name, owner), Impl::LensVariant{hash, pipeline}
 			);
 		}
+		State->WarmInstalled();
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -1040,7 +1043,12 @@ namespace engine::render {
 			// the layer's two depth images, and pushes four blocks.
 			SDL_GPUShader *fragment = ContentFragment(Device, Binary, shader, variant.LayerSpirV, 4, 4);
 			if (fragment != nullptr) {
-				variant.Layer = ParticleLayerPipelines(ParticleVertexShader, fragment);
+				variant.Layer = ParticleLayerPipelines(
+					ParticleVertexShader,
+					fragment,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+					SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+				);
 				Graphics.ReleaseShader(fragment);
 			}
 			// Tried once: a failed build keeps drawing the engine's program.
@@ -1129,6 +1137,7 @@ namespace engine::render {
 		} else {
 			State->ContentVariants.emplace(key, variant);
 		}
+		State->WarmInstalled();
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -1412,6 +1421,7 @@ namespace engine::render {
 			State->ReleasePass(held->second);
 		}
 		State->PassPipelines[key] = variant;
+		State->WarmInstalled();
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -1505,6 +1515,7 @@ namespace engine::render {
 		} else {
 			State->PostProcessPipelines.emplace(owner.Id(), Impl::PostProcessVariant{name, hash, pipeline});
 		}
+		State->WarmInstalled();
 		++State->ResourceEpoch;
 		return true;
 	}

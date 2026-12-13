@@ -164,22 +164,21 @@ namespace engine::render {
 			return nullptr;
 		}
 
+		// @param pipeline Compiled, and settled by `BuildRoles`.
 		void InstallNamed(InstalledPipeline pipeline) {
 			for (InstalledPipeline &installed : InstalledPipelines) {
 				if (installed.Name != pipeline.Name) continue;
 				installed = std::move(pipeline);
 				installed.Revision = ++PipelineRevision;
-				BuildRoles(installed);
 				return;
 			}
 			pipeline.Revision = ++PipelineRevision;
-			BuildRoles(pipeline);
 			InstalledPipelines.push_back(std::move(pipeline));
 		}
 
+		// @param pipeline As for `InstallNamed`.
 		void InstallDefault(InstalledPipeline pipeline) {
 			pipeline.Revision = ++PipelineRevision;
-			BuildRoles(pipeline);
 			EngineDefault = std::move(pipeline);
 		}
 
@@ -656,9 +655,12 @@ namespace engine::render {
 			bool optional = false
 		);
 		bool DeferredPipelineReady(const TargetPipeline &slot) const;
-		TargetPipeline CreateDeferredPipeline(DeferredPipeline &pipeline);
-		TargetPipeline EnsureDeferredPipeline(TargetPipeline &slot);
-		TargetPipeline TwoSidedFor(const TargetPipeline &culled);
+		// Each builds for the formats of the pass that asks first.
+		//@{
+		TargetPipeline CreateDeferredPipeline(DeferredPipeline &pipeline, TargetFormats formats);
+		TargetPipeline EnsureDeferredPipeline(TargetPipeline &slot, TargetFormats formats);
+		TargetPipeline TwoSidedFor(const TargetPipeline &culled, TargetFormats formats);
+		//@}
 		TargetPipeline HdrOpaquePipeline;
 		TargetPipeline HdrTransparentPipeline;
 		TargetPipeline HdrWireframeOpaquePipeline;
@@ -705,9 +707,7 @@ namespace engine::render {
 		TargetPipeline DepthValidityPipeline;
 		TargetPipeline CameraMotionPipeline;
 		TargetPipeline DepthComposePipeline;
-		bool EnsureDepthCompose();
 		TargetPipeline ColourComposePipeline;
-		bool EnsureColourCompose();
 		TargetPipeline TransparentLayerPipeline;
 		TargetPipeline TransparentLayerColourPipeline;
 		TargetPipeline PackedTransparentLayerPipeline;
@@ -720,10 +720,10 @@ namespace engine::render {
 		TargetPipeline RibbonLayerPipeline;
 		TargetPipeline RibbonLayerColourPipeline;
 		TargetPipeline AdditiveRibbonLayerColourPipeline;
-		bool EnsureTransparentLayer();
+		bool EnsureTransparentLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
 		TargetPipeline InterfaceLayerPipeline;
 		TargetPipeline InterfaceLayerColourPipeline;
-		bool EnsureInterfaceLayer();
+		bool EnsureInterfaceLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
 		TargetPipeline SsaoPipeline;
 		TargetPipeline SsaoUpsamplePipeline;
 		TargetPipeline PackChannelsPipeline;
@@ -739,9 +739,18 @@ namespace engine::render {
 		TargetPipeline BloomPipeline;
 		TargetPipeline DepthOfFieldPipeline;
 		TargetPipeline GodRaysPipeline;
-		// Disabled effects still publish their declared images without compiling shaders.
-		bool
-		EnsureLightingEffectPipeline(TargetPipeline &pipeline, std::string_view shader, uint32_t samplers);
+		// Builds a full-screen pipeline the first time a pass draws with it, for the
+		// formats that pass draws into. Does nothing once it exists.
+		//
+		// @return Whether the pipeline can be bound. A failure is logged.
+		bool EnsureFullscreen(
+			TargetPipeline &pipeline,
+			std::string_view shader,
+			uint32_t samplers,
+			uint32_t uniforms,
+			std::span<const SDL_GPUTextureFormat> formats,
+			const SDL_GPUColorTargetBlendState &blend = {}
+		);
 		TargetPipeline TonemapPipeline;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
@@ -1253,6 +1262,31 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// The device format a graph image is held in.
+		SDL_GPUTextureFormat
+		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;
+
+		// Attachment formats a node draws into, beside the ones its recipes were
+		// written for.
+		struct PipelineTwin {
+			core::Name Node;
+			TargetFormats Kept = 0;
+			TargetFormats Stored = 0;
+		};
+
+		// Every pair of formats a document's passes need that differ. Empty for a
+		// document that asks for no precision.
+		std::vector<PipelineTwin> TwinsOf(const InstalledPipeline &pipeline) const;
+
+		// Builds the pipelines a document needs at its own precisions.
+		//
+		// @param offender The node whose pipeline the device refused.
+		// @return `false` when it refused one.
+		bool WarmPipeline(const InstalledPipeline &pipeline, core::Name &offender);
+
+		// `WarmPipeline` for every installed document, after a shader was added.
+		void WarmInstalled();
+
 		NamedTexture EnsureGraphTarget(
 			const InstalledPipeline &pipeline,
 			graph::ResourceId resource,
@@ -1514,7 +1548,12 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
-		std::array<TargetPipeline, 3> ParticleLayerPipelines(SDL_GPUShader *vertex, SDL_GPUShader *fragment);
+		std::array<TargetPipeline, 3> ParticleLayerPipelines(
+			SDL_GPUShader *vertex,
+			SDL_GPUShader *fragment,
+			SDL_GPUTextureFormat colour,
+			SDL_GPUTextureFormat depth
+		);
 		// The transparent-layer particle pipelines of hook `shader`, built on
 		// first use since the layer itself is; null when it has none.
 		const ContentVariant *ContentLayerFor(core::Name shader);
@@ -2216,8 +2255,7 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
-			const core::CFrame &eye,
-			WorldColourTarget target
+			const core::CFrame &eye
 		);
 
 		// One run of particles that share every uniform and every binding.
@@ -3424,12 +3462,6 @@ namespace engine::render {
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
 		bool EnsureShadow();
-		bool EnsureAmbientComposition();
-		bool EnsureDirectionalCorrection();
-		bool EnsureDeferredLightingBaseline();
-		bool EnsureDeferredLightingDirectional();
-		bool EnsureDeferredLocalLight();
-		bool EnsureDeferredLocalLightAccumulation();
 		TargetPipeline AmbientResponsePipeline;
 		TargetPipeline DeferredLightingBaselinePipeline;
 		TargetPipeline DeferredLightingDirectionalPipeline;

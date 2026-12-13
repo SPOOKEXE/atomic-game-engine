@@ -6,6 +6,7 @@
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <array>
 
 namespace engine::render {
 
@@ -14,6 +15,24 @@ namespace engine::render {
 			return static_cast<SDL_GPUTextureFormat>(
 				formats >> (index * TARGET_FORMAT_BITS) & ((1u << TARGET_FORMAT_BITS) - 1)
 			);
+		}
+
+		// `info` with other attachment formats. `targets` holds the colours it
+		// points at and has to outlive it.
+		SDL_GPUGraphicsPipelineCreateInfo Retarget(
+			const SDL_GPUGraphicsPipelineCreateInfo &info,
+			TargetFormats formats,
+			std::span<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets
+		) {
+			SDL_GPUGraphicsPipelineCreateInfo changed = info;
+			const uint32_t colours = info.target_info.num_color_targets;
+			std::copy_n(info.target_info.color_target_descriptions, colours, targets.begin());
+			for (uint32_t index = 0; index < colours; ++index)
+				targets[index].format = FormatAt(formats, index);
+			changed.target_info.color_target_descriptions = targets.data();
+			if (info.target_info.has_depth_stencil_target)
+				changed.target_info.depth_stencil_format = FormatAt(formats, MAXIMUM_TARGET_COLOURS);
+			return changed;
 		}
 	}
 
@@ -29,8 +48,11 @@ namespace engine::render {
 		return formats;
 	}
 
-	TargetPipeline TargetPipelines::Create(const SDL_GPUGraphicsPipelineCreateInfo &info) {
-		return Keep(SDL_CreateGPUGraphicsPipeline(Device, &info), info);
+	TargetPipeline
+	TargetPipelines::Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats) {
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		const SDL_GPUGraphicsPipelineCreateInfo stored = Retarget(info, formats, targets);
+		return Keep(SDL_CreateGPUGraphicsPipeline(Device, &stored), stored);
 	}
 
 	TargetPipeline
@@ -79,12 +101,12 @@ namespace engine::render {
 			SDL_ReleaseGPUShader(Device, shader);
 	}
 
-	bool TargetPipelines::Holds(const TargetPipeline &pipeline, TargetFormats formats) const {
-		if (pipeline.Formats == formats) return true;
-		const auto found = Recipes.find(pipeline.Handle);
-		return found != Recipes.end() && std::ranges::any_of(found->second.Twins, [&](const auto &twin) {
-				   return twin.first == formats && twin.second != pipeline.Handle;
-			   });
+	bool TargetPipelines::WarmAll(TargetFormats formats, TargetFormats wanted) {
+		if (formats == wanted) return true;
+		bool warmed = true;
+		for (const auto &[pipeline, recipe] : Recipes)
+			if (TargetFormatsOf(recipe.Info) == formats) warmed &= Warm({pipeline, formats}, wanted);
+		return warmed;
 	}
 
 	SDL_GPUGraphicsPipeline *TargetPipelines::Twin(SDL_GPUGraphicsPipeline *pipeline, TargetFormats formats) {
@@ -95,13 +117,8 @@ namespace engine::render {
 			if (known == formats) return twin;
 
 		ENGINE_PROFILE_CAT("renderer.create target pipeline", core::ProfileCategory::Render);
-		std::vector<SDL_GPUColorTargetDescription> targets = recipe.Targets;
-		for (uint32_t index = 0; index < targets.size(); ++index)
-			targets[index].format = FormatAt(formats, index);
-		SDL_GPUGraphicsPipelineCreateInfo info = recipe.Info;
-		info.target_info.color_target_descriptions = targets.data();
-		if (info.target_info.has_depth_stencil_target)
-			info.target_info.depth_stencil_format = FormatAt(formats, MAXIMUM_TARGET_COLOURS);
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		const SDL_GPUGraphicsPipelineCreateInfo info = Retarget(recipe.Info, formats, targets);
 		SDL_GPUGraphicsPipeline *twin = SDL_CreateGPUGraphicsPipeline(Device, &info);
 		if (twin == nullptr) {
 			ENGINE_ERROR("pipeline for target formats {:#x}: {}", formats, SDL_GetError());

@@ -89,38 +89,30 @@ namespace engine::render {
 			Width = Height = LevelCount = ReflectionWidth = ReflectionHeight = 0;
 		}
 
-		bool EnsurePipelines(RendererAccess::Impl &state) {
+		// @param image The format of the lit image the reflections go over.
+		bool EnsurePipelines(RendererAccess::Impl &state, SDL_GPUTextureFormat image) {
 			if (PipelinesTried) return Seed && Reduce && Trace && Composite;
 			PipelinesTried = true;
 			Seed = state.LoadComputePipeline("hzb-seed.comp", 1, 0, 1, 0, 8, 8);
 			Reduce = state.LoadComputePipeline("hzb-reduce.comp", 1, 0, 1, 0, 8, 8);
 			Trace = state.LoadComputePipeline("ssr-trace.comp", 6, 0, 1, 0, 8, 8);
-			SDL_GPUShader *vertex = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-			SDL_GPUShader *fragment =
-				state.LoadShader("ssr-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				target.blend_state.enable_blend = true;
-				target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-				target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				Composite = state.Graphics.Create(info);
-				if (Composite == nullptr) ENGINE_ERROR("reflection composite pipeline: {}", SDL_GetError());
-			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
+			// The reflection adds to the lit image and leaves its alpha.
+			state.EnsureFullscreen(
+				Composite,
+				"ssr-composite.frag",
+				5,
+				1,
+				std::array{image},
+				{
+					.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+					.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+					.color_blend_op = SDL_GPU_BLENDOP_ADD,
+					.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO,
+					.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+					.alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+					.enable_blend = true,
+				}
+			);
 			return Seed && Reduce && Trace && Composite;
 		}
 
@@ -189,7 +181,7 @@ namespace engine::render {
 			State->Reflections->Device = State->Device;
 		}
 		ReflectionResources &reflections = *State->Reflections;
-		if (!reflections.EnsurePipelines(*State)) return true;
+		if (!reflections.EnsurePipelines(*State, Prepared.Pbr->Lit.Format)) return true;
 		const uint32_t width = Prepared.PbrDimensions.LinearWidth,
 					   height = Prepared.PbrDimensions.LinearHeight;
 		const uint32_t litWidth = Prepared.PbrDimensions.LitWidth,

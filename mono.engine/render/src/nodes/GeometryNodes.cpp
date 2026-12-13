@@ -1050,7 +1050,7 @@ namespace engine::render {
 		for (const auto &input : {depth, z, previous.IsValid() ? previous : z})
 			if (input.Width != colour.Width || input.Height != colour.Height) return false;
 		if ((previous.IsValid() && previous.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT) ||
-			!State->DepthLinearPipeline || !State->EnsureTransparentLayer())
+			!State->DepthLinearPipeline || !State->EnsureTransparentLayer(colour.Format, z.Format))
 			return false;
 		auto *interface = Prepared.DrawInterface ? Input.GameInterfaceHook : nullptr;
 		const size_t interfaceBatches = interface ? interface->WorldBatchCount() : 0;
@@ -1062,7 +1062,8 @@ namespace engine::render {
 			 !scratchColour.IsValid() || !scratchZ.IsValid() || !HoldsLightAndAlpha(scratchColour.Format) ||
 			 scratchZ.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || scratchColour.Width != colour.Width ||
 			 scratchColour.Height != colour.Height || scratchZ.Width != colour.Width ||
-			 scratchZ.Height != colour.Height || !State->EnsureInterfaceLayer()))
+			 scratchZ.Height != colour.Height ||
+			 !State->EnsureInterfaceLayer(scratchColour.Format, scratchZ.Format)))
 			return false;
 		EnterNamedPass(context.Name);
 		uint32_t recordedPasses = 0;

@@ -5,6 +5,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/BlendSupport.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "raytrace/RayScene.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -126,8 +127,14 @@ namespace engine::render {
 						device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, usage
 					)) {
 					caps.Formats.push_back(format);
+					if ((usage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) != 0 &&
+						!SDL_GPUTextureSupportsFormat(
+							device, DeviceFormat(format, sceneDepth), SDL_GPU_TEXTURETYPE_2D, storageUsage
+						))
+						caps.Unstorable.push_back(format);
 				}
 			}
+			caps.Unblendable = UnblendableFormats(device);
 			return caps;
 		}
 	}
@@ -842,6 +849,7 @@ namespace engine::render {
 			Shutdown();
 			return false;
 		}
+		ReadmitPipelines();
 
 		ENGINE_INFO("renderer ready on {}", State->Backend);
 		return true;

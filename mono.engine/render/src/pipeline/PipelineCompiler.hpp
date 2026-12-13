@@ -9,6 +9,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/graph/ExecutionPlan.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/RenderStage.hpp>
@@ -76,6 +77,11 @@ namespace engine::render {
 		detail::EnabledNodeIndex NodeLookup;
 		mutable FramePlanDiagnosticCache PlanDiagnostics;
 	};
+
+	// The output port a node's write goes to, by the name it states or else by
+	// position. Null when the kind declares none there.
+	const graph::PortSpec *
+	WrittenPort(const graph::Node &node, const graph::NodeKindSpec &spec, size_t output);
 
 	struct PipelineCompilation {
 		std::optional<InstalledPipeline> Package;

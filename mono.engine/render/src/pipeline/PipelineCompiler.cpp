@@ -38,6 +38,15 @@ namespace engine::render {
 			   failure.Reason + " at '" + std::string(failure.Offender.Text()) + "'";
 	}
 
+	const graph::PortSpec *
+	WrittenPort(const graph::Node &node, const graph::NodeKindSpec &spec, size_t output) {
+		const core::Name name = output < node.WritePorts.size() ? node.WritePorts[output] : core::Name{};
+		if (!name.IsValid()) return output < spec.Outputs.size() ? &spec.Outputs[output] : nullptr;
+		for (const graph::PortSpec &port : spec.Outputs)
+			if (port.Name == name) return &port;
+		return nullptr;
+	}
+
 	namespace {
 
 		bool DependsOnKind(
@@ -69,15 +78,6 @@ namespace engine::render {
 		bool DependsOnKind(const graph::RenderGraph &pipeline, graph::NodeId consumer, core::Name required) {
 			std::unordered_set<uint32_t> visited;
 			return DependsOnKind(pipeline, consumer, required, visited);
-		}
-
-		const graph::PortSpec *
-		WrittenPort(const graph::Node &node, const graph::NodeKindSpec &spec, size_t output) {
-			const core::Name name = output < node.WritePorts.size() ? node.WritePorts[output] : core::Name{};
-			if (!name.IsValid()) return output < spec.Outputs.size() ? &spec.Outputs[output] : nullptr;
-			for (const graph::PortSpec &port : spec.Outputs)
-				if (port.Name == name) return &port;
-			return nullptr;
 		}
 
 		// Whether an enabled node asks for a precision on a resource it writes.
@@ -197,31 +197,102 @@ namespace engine::render {
 			return images;
 		}
 
-		// Adds the format of every output a node asks a precision of to what the
-		// device has to support, and refuses the ones this renderer fixes.
+		// What a pass does to an output besides drawing over it.
+		enum class OutputUse : uint8_t { Draw, Blend, Store };
+
+		OutputUse UseOfOutput(const graph::Node &node, const graph::ResourceDesc &target) {
+			static constexpr std::array blends{
+				std::string_view("adornments"),
+				std::string_view("deferred-lighting"),
+				std::string_view("forward"),
+				std::string_view("interface"),
+				std::string_view("mirror-overlay"),
+				std::string_view("overlay"),
+				std::string_view("raster"),
+				std::string_view("spatial-overlay"),
+				std::string_view("surface-capture"),
+				std::string_view("transparent"),
+				std::string_view("transparent-layer")
+			};
+			if (target.Kind == graph::ResourceKind::Storage) return OutputUse::Store;
+			return KindIn(node.Kind, blends) ? OutputUse::Blend : OutputUse::Draw;
+		}
+
+		bool DeviceServes(const DeviceCaps &caps, graph::ResourceFormat format, OutputUse use) {
+			const auto holds = [format](const std::vector<graph::ResourceFormat> &formats) {
+				return std::find(formats.begin(), formats.end(), format) != formats.end();
+			};
+			return holds(caps.Formats) && !(use == OutputUse::Blend && holds(caps.Unblendable)) &&
+				   !(use == OutputUse::Store && holds(caps.Unstorable));
+		}
+
+		// Whether the device cannot hold an output in the format its resource has.
+		// An output at its port's own format is covered by the node's `Needs`.
 		//
-		// @param needs  Gains the format of every written resource a precision set.
-		// @param reason Filled on refusal with the target, its width and the remedy.
-		// @return Whether the node has to be refused.
-		bool AskedFormatRefused(
+		// @param reason Filled on refusal with the output, the format and the words
+		//               this device can serve instead.
+		bool DeviceRefusesOutput(
 			const graph::RenderGraph &pipeline,
 			const graph::Node &node,
 			const graph::NodeKindSpec &spec,
-			graph::NodeRequirements &needs,
+			const DeviceCaps &caps,
 			std::string &reason
 		) {
 			for (size_t output = 0; output < node.Writes.size(); ++output) {
 				const graph::ResourceDesc &target = *pipeline.FindResourceDesc(node.Writes[output]);
+				const graph::PortSpec *port = WrittenPort(node, spec, output);
+				graph::Precision width{};
+				if (port == nullptr || target.Format == port->Format ||
+					!graph::PrecisionOf(target.Format, width))
+					continue;
+				const std::vector<graph::Precision> legal = graph::LegalPrecisions(*port);
+				// A resource that is not an image, or one its node sizes and formats.
+				if (legal.empty()) continue;
+				const OutputUse use = UseOfOutput(node, target);
+				if (DeviceServes(caps, target.Format, use)) continue;
+
+				reason = std::string("the device cannot ") +
+						 (use == OutputUse::Blend	? "blend into "
+						  : use == OutputUse::Store ? "store into "
+													: "draw into ") +
+						 graph::Describe(target.Format) + ", the format of output \"" +
+						 std::string(port->Name.Text()) + '"';
+				std::vector<const char *> words;
+				for (const graph::Precision word : legal) {
+					graph::ResourceFormat format{};
+					std::string ignored;
+					if (graph::CheckPrecision(*port, word, format, ignored) &&
+						DeviceServes(caps, format, use))
+						words.push_back(graph::Describe(word));
+				}
+				for (size_t index = 0; index < words.size(); ++index)
+					reason += std::string(
+								  index == 0				  ? "; set its precision to "
+								  : index + 1 == words.size() ? " or "
+															  : ", "
+							  ) +
+							  words[index];
+				return true;
+			}
+			return false;
+		}
+
+		// Refuses a depth output that asks for a width this renderer does not draw.
+		bool AskedDepthRefused(
+			const graph::RenderGraph &pipeline,
+			const graph::Node &node,
+			const graph::NodeKindSpec &spec,
+			std::string &reason
+		) {
+			for (size_t output = 0; output < node.Writes.size(); ++output) {
+				const graph::ResourceDesc &target = *pipeline.FindResourceDesc(node.Writes[output]);
+				const graph::PortSpec *port = WrittenPort(node, spec, output);
 				graph::Precision asked{};
 				graph::Precision fixed{};
 				if (!graph::PrecisionOf(target.Format, asked) ||
+					graph::NumericClassOf(asked) != graph::NumericClass::Depth ||
 					!AsksForPrecision(pipeline, node.Writes[output]))
 					continue;
-				const graph::PortSpec *port = WrittenPort(node, spec, output);
-				if (graph::NumericClassOf(asked) != graph::NumericClass::Depth) {
-					needs.Formats.push_back(target.Format);
-					continue;
-				}
 				if (port == nullptr || !graph::PrecisionOf(port->Format, fixed) || asked == fixed) continue;
 				reason = "this renderer draws '" + std::string(port->Name.Text()) + "' of " +
 						 std::string(node.Kind.Text()) + " at " + graph::Describe(fixed) + " and not " +
@@ -391,7 +462,12 @@ namespace engine::render {
 							reason = "directional-response requires lighting-baseline";
 							return false;
 						}
-						if (baseline) needs.Formats.push_back(graph::ResourceFormat::RGBA32F);
+						for (size_t output = 0; output < node->Writes.size(); ++output)
+							if (output < node->WritePorts.size() &&
+								node->WritePorts[output] == core::Name("lighting-baseline"))
+								needs.Formats.push_back(
+									pipeline.FindResourceDesc(node->Writes[output])->Format
+								);
 					}
 					if (node->Kind == core::Name("pack-channels")) {
 						const std::array ports{"r", "g", "b", "a"};
@@ -462,12 +538,17 @@ namespace engine::render {
 						}
 						needs.Formats = {targetFormat};
 					}
-					if (AskedFormatRefused(pipeline, *node, *spec, needs, reason)) {
+					if (AskedDepthRefused(pipeline, *node, *spec, reason)) {
 						stage = PipelineAdmissionStage::Backend;
 						offender = node->Name;
 						return false;
 					}
 					if (caps != nullptr) {
+						if (DeviceRefusesOutput(pipeline, *node, *spec, *caps, reason)) {
+							stage = PipelineAdmissionStage::Capability;
+							offender = node->Name;
+							return false;
+						}
 						const CapabilityCheck capability = CheckCapabilities(*caps, needs);
 						if (!capability.Accepted()) {
 							stage = PipelineAdmissionStage::Capability;

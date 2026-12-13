@@ -36,6 +36,17 @@
 namespace engine::render {
 
 	namespace {
+		// Adds every channel to what the target holds.
+		constexpr SDL_GPUColorTargetBlendState ADDS{
+			.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.color_blend_op = SDL_GPU_BLENDOP_ADD,
+			.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+			.enable_blend = true,
+		};
+
 		// The clock weather transitions present by, in seconds.
 		double WeatherPresentationSeconds() {
 			if (test_support::WeatherPresentationClock.Armed())
@@ -219,11 +230,10 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeAmbientComposition(const graph::RunContext &context) {
 		const auto kind = context.Kind;
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
-		if (!node || !State->EnsureAmbientComposition()) return false;
+		if (!node) return false;
 		const bool response = kind == core::Name("ambient-response");
 		const bool merge = kind == core::Name("ambient-merge");
 		const bool directional = !response && !merge && context.Reads.size() > 3;
-		if (directional && !State->EnsureDirectionalCorrection()) return false;
 		const std::array<const char *, 7> ports =
 			response ? std::array<const char *, 7>{"albedo", "normal", "material", "depth", "occlusion"}
 			: merge	 ? std::array<const char *, 7>{"body-depth", "body-normal", "room-depth", "room-normal"}
@@ -302,6 +312,22 @@ namespace engine::render {
 				(resolved & scene::FeatureBit(scene::RenderFeature::AmbientOcclusion)) != 0u
 			);
 		}
+		TargetPipeline &pipeline = response		 ? State->AmbientResponsePipeline
+								   : merge		 ? State->AmbientMergePipeline
+								   : directional ? State->DirectionalCorrectPipeline
+												 : State->AmbientCorrectPipeline;
+		const std::array formats{first.Format, second.Format};
+		if (!State->EnsureFullscreen(
+				pipeline,
+				response	  ? "ambient-response.frag"
+				: merge		  ? "ambient-merge.frag"
+				: directional ? "ambient-directional-correct.frag"
+							  : "ambient-correct.frag",
+				static_cast<uint32_t>(inputCount),
+				response || merge || directional ? 1 : 0,
+				std::span(formats).first(merge ? 2 : 1)
+			))
+			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo targets[2]{};
 		targets[0].texture = first.Texture;
@@ -334,15 +360,7 @@ namespace engine::render {
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &parameters, sizeof(parameters));
 		}
-		State->Graphics.Bind(
-			pass,
-			response	  ? State->AmbientResponsePipeline
-			: merge		  ? State->AmbientMergePipeline
-			: directional ? State->DirectionalCorrectPipeline
-						  : State->AmbientCorrectPipeline,
-			merge ? PackTargetFormats(std::array{first.Format, second.Format})
-				  : PackTargetFormats(first.Format)
-		);
+		State->Graphics.Bind(pass, pipeline, PackTargetFormats(std::span(formats).first(merge ? 2 : 1)));
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(inputCount));
 		const SDL_GPUViewport viewport{0, 0, float(first.Width), float(first.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(first.Width), int(first.Height)};
@@ -367,7 +385,11 @@ namespace engine::render {
 			if (!inputs[i].IsValid() || !HoldsLight(inputs[i].Format)) return false;
 		}
 		const auto output = GraphTexture(context.Writes[0], context, true);
-		if (!output.IsValid() || !HoldsLight(output.Format) || !State->EnsureColourCompose()) return false;
+		if (!output.IsValid() || !HoldsLight(output.Format) ||
+			!State->EnsureFullscreen(
+				State->ColourComposePipeline, "colour-compose.frag", 2, 0, std::array{output.Format}
+			))
+			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo target{};
 		target.texture = output.Texture;
@@ -421,7 +443,13 @@ namespace engine::render {
 		const auto depth = resolve(context.Writes, node->WritePorts, core::Name("depth"), 1, true);
 		if (!colour.IsValid() || !depth.IsValid() || !HoldsLight(colour.Format) ||
 			!HoldsDistance(depth.Format) || colour.Width != depth.Width || colour.Height != depth.Height ||
-			!State->EnsureDepthCompose())
+			!State->EnsureFullscreen(
+				State->DepthComposePipeline,
+				"depth-compose.frag",
+				4,
+				1,
+				std::array{colour.Format, depth.Format}
+			))
 			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo targets[2]{};
@@ -944,7 +972,18 @@ namespace engine::render {
 			for (uint32_t index = 0; index < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++index)
 				anyShadow = anyShadow || Prepared.SceneLightShadows[index];
 			if (!anyShadow) return true;
-			if (!State->EnsureDeferredLocalLightAccumulation()) return false;
+			// Adds to the colour and keeps the alpha.
+			SDL_GPUColorTargetBlendState add = ADDS;
+			add.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			if (!State->EnsureFullscreen(
+					State->DeferredLocalLightAccumulationPipeline,
+					"deferred-local-light-delta.frag",
+					8,
+					3,
+					std::array{pbr.Lit.Format},
+					add
+				))
+				return false;
 			const SDL_GPUViewport viewport{
 				0, 0, float(Prepared.PbrDimensions.LitWidth), float(Prepared.PbrDimensions.LitHeight), 0, 1
 			};
@@ -1028,13 +1067,6 @@ namespace engine::render {
 				);
 				return false;
 			}
-			if (!(directionalRequested ? State->EnsureDeferredLightingDirectional()
-									   : State->EnsureDeferredLightingBaseline())) {
-				ENGINE_ERROR(
-					"deferred lighting '{}' could not create its response pipeline", context.Name.Text()
-				);
-				return false;
-			}
 			Impl::NamedTexture directional;
 			if (directionalRequested) {
 				directional =
@@ -1066,6 +1098,18 @@ namespace engine::render {
 					return false;
 				}
 			}
+			const std::array formats{pbr.Lit.Format, baseline.Format, directional.Format};
+			TargetPipeline &pipeline = directionalRequested ? State->DeferredLightingDirectionalPipeline
+															: State->DeferredLightingBaselinePipeline;
+			if (!State->EnsureFullscreen(
+					pipeline,
+					directionalRequested ? "deferred-lighting-directional.frag"
+										 : "deferred-lighting-baseline.frag",
+					9,
+					4,
+					std::span(formats).first(directionalRequested ? 3 : 2)
+				))
+				return false;
 			EnterNamedPass(context.Name);
 			SDL_GPUColorTargetInfo targets[3]{};
 			targets[0].texture = pbr.Lit.Texture;
@@ -1099,13 +1143,7 @@ namespace engine::render {
 					RenderCounter::ColourClearBytes, pbr.Lit.Bytes() + baseline.Bytes() + directional.Bytes()
 				);
 			} else {
-				const std::array formats{pbr.Lit.Format, baseline.Format, directional.Format};
-				State->Graphics.Bind(
-					pass,
-					directionalRequested ? State->DeferredLightingDirectionalPipeline
-										 : State->DeferredLightingBaselinePipeline,
-					PackTargetFormats(formats)
-				);
+				State->Graphics.Bind(pass, pipeline, PackTargetFormats(formats));
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 				);
@@ -1184,10 +1222,17 @@ namespace engine::render {
 					continue;
 				}
 				const uint32_t lightRow = static_cast<uint32_t>(row - Prepared.SceneLightIds.begin());
-				if (!State->EnsureDeferredLocalLight()) {
-					ENGINE_ERROR("deferred local light capture pipeline is unavailable");
+				// Point-light capture renders one dominant-axis face at a time. Additive
+				// blending keeps the six mutually exclusive face responses in one plane.
+				if (!State->EnsureFullscreen(
+						State->DeferredLocalLightPipeline,
+						"deferred-local-light.frag",
+						8,
+						3,
+						std::array{target.Format, visibilityTarget.Format},
+						ADDS
+					))
 					return false;
-				}
 				LightUniforms selected{};
 				selected.Position[0] = Prepared.SceneLights.Position[lightRow];
 				selected.Colour[0] = Prepared.SceneLights.Colour[lightRow];
@@ -2282,7 +2327,8 @@ namespace engine::render {
 
 		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
 			return ClearImage(context.Name, target, SDL_FColor{});
-		if (!State->EnsureLightingEffectPipeline(State->BloomPipeline, "bloom.frag", 1)) return false;
+		if (!State->EnsureFullscreen(State->BloomPipeline, "bloom.frag", 1, 1, std::array{target.Format}))
+			return false;
 
 		const BloomUniforms uniforms{
 			.Settings = glm::vec4{State->BloomIntensity, State->BloomThreshold, State->BloomRadius, 0.0f},
@@ -2321,7 +2367,10 @@ namespace engine::render {
 			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || colour.Width != target.Width ||
 			colour.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
-		if (!State->EnsureLightingEffectPipeline(State->DepthOfFieldPipeline, "dof.frag", 2)) return false;
+		if (!State->EnsureFullscreen(
+				State->DepthOfFieldPipeline, "dof.frag", 2, 1, std::array{target.Format}
+			))
+			return false;
 		const LightingEffectsUniforms uniforms{
 			.DepthOfField =
 				glm::vec4{
@@ -2369,7 +2418,10 @@ namespace engine::render {
 			source.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
 
-		if (!State->EnsureLightingEffectPipeline(State->GodRaysPipeline, "god-rays.frag", 2)) return false;
+		if (!State->EnsureFullscreen(
+				State->GodRaysPipeline, "god-rays.frag", 2, 1, std::array{target.Format}
+			))
+			return false;
 		const auto clip = Live.GodRayClip;
 		const float reciprocalW = 1.0f / clip.w;
 		const LightingEffectsUniforms uniforms{

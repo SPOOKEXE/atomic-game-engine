@@ -93,15 +93,10 @@ namespace engine::render {
 	}
 
 	TargetPipeline MakeSplashPipeline(
-		TargetPipelines &pipelines,
-		SDL_GPUShader *vertex,
-		SDL_GPUShader *fragment,
-		SDL_GPUTextureFormat format,
-		SDL_GPUTextureFormat depthFormat
+		TargetPipelines &pipelines, SDL_GPUShader *vertex, SDL_GPUShader *fragment, TargetFormats formats
 	) {
 		if (vertex == nullptr || fragment == nullptr) return {};
 		SDL_GPUColorTargetDescription colour{};
-		colour.format = format;
 		colour.blend_state.enable_blend = true;
 		colour.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
 		colour.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
@@ -120,9 +115,8 @@ namespace engine::render {
 		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
 		info.target_info.color_target_descriptions = &colour;
 		info.target_info.num_color_targets = 1;
-		info.target_info.depth_stencil_format = depthFormat;
 		info.target_info.has_depth_stencil_target = true;
-		return pipelines.Create(info);
+		return pipelines.Create(info, formats);
 	}
 
 	void RainResources::Release(WetnessEntry &entry) {
