@@ -182,12 +182,14 @@ end)
 -- --- the launcher and its target ---------------------------------------------
 
 local launcher = Block("Launcher", Vector3.new(4, 3, 3), Vector3.new(-18, 2.5, 12), Color3.fromRGB(70, 110, 190))
-local target = Block("Target", Vector3.new(1, 7, 7), Vector3.new(14, 3.5, 12), Color3.fromRGB(230, 230, 235))
+-- `target` and `grate` are typed as `Instance`, which is what a contact names.
+local TARGET_AT = Vector3.new(14, 3.5, 12)
+local target: Instance = Block("Target", Vector3.new(1, 7, 7), TARGET_AT, Color3.fromRGB(230, 230, 235))
 
 -- Only pushes past ten newton seconds are worth a report.
 PhysicsService:SetContactEvents(target, { ImpulseThreshold = 10 })
 
-local dent = Block("Dent", Vector3.new(0.2, 0.8, 0.8), target.Position, Color3.fromRGB(230, 60, 60))
+local dent = Block("Dent", Vector3.new(0.2, 0.8, 0.8), TARGET_AT, Color3.fromRGB(230, 60, 60))
 dent.CanCollide = false
 
 PhysicsService.ContactImpact:Connect(function(contact)
@@ -213,7 +215,7 @@ end
 -- --- the grate ---------------------------------------------------------------
 
 local GRATE_TOP = 5.25
-local grate = Block("Grate", Vector3.new(9, 0.5, 5), Vector3.new(-12, GRATE_TOP - 0.25, -12), Color3.fromRGB(150, 155, 165), "Grate")
+local grate: Instance = Block("Grate", Vector3.new(9, 0.5, 5), Vector3.new(-12, GRATE_TOP - 0.25, -12), Color3.fromRGB(150, 155, 165), "Grate")
 
 PhysicsService.ContactBegan:Connect(function(contact)
 	local other = if contact.Part0 == grate then contact.Part1 elseif contact.Part1 == grate then contact.Part0 else nil
@@ -257,10 +259,10 @@ local SCAN_HEIGHT = 20
 local CELL = 1.5
 local RELIEF_AT = Vector3.new(20, 0, -14)
 
-local origins: { Vector3 } = table.create(COLUMNS * ROWS)
-local downs: { Vector3 } = table.create(COLUMNS * ROWS)
-local low: { Vector3 } = table.create(COLUMNS * ROWS)
-local tiles: { Part } = table.create(COLUMNS * ROWS)
+local origins = table.create(COLUMNS * ROWS) :: { Vector3 }
+local downs = table.create(COLUMNS * ROWS) :: { Vector3 }
+local low = table.create(COLUMNS * ROWS) :: { Vector3 }
+local tiles = table.create(COLUMNS * ROWS) :: { Part }
 for row = 1, ROWS do
 	for column = 1, COLUMNS do
 		local x, z = (column - (COLUMNS + 1) / 2) * CELL, (row - (ROWS + 1) / 2) * CELL

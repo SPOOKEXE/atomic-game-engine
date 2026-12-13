@@ -50,7 +50,7 @@ end
 
 -- A standing board with white words on the side the spawn faces.
 local function board(name: string, at: Vector3, size: Vector3, words: string): TextLabel
-	local sign = block(name, size, CFrame.new(at), Color3.fromRGB(0, 0, 0))
+	block(name, size, CFrame.new(at), Color3.fromRGB(0, 0, 0))
 	-- The words stand just off the board, so the two surfaces never flicker.
 	local front = block(`{name}Front`, size, CFrame.new(at + Vector3.new(0, 0, 0.2)), Color3.fromRGB(0, 0, 0))
 	front.Transparency = 1
