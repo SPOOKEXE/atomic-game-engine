@@ -1341,8 +1341,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// soft bodies and strands step with simulation. Scripts get RenderStepped, where
 	// the camera script places the eye. Clip timelines, root motion and terrain
 	// streaming precede simulation, and the character controller's tier, step
-	// and animate run beside the script runtime.
-	REQUIRE(timings.size() == 50);
+	// and animate run beside the script runtime. The physics hooks close each
+	// tick's query record last.
+	REQUIRE(timings.size() == 51);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
