@@ -113,10 +113,9 @@ namespace engine::world {
 
 		// Host to driver: one of my worlds faulted and is held down.
 		//
-		// Soft faults are quarantined by the host and the driver never needs to
-		// know - except that a world held down by the crash-loop cutoff has
-		// stopped simulating, and something outside the host has to be able to
-		// say so.
+		// The host quarantines a soft fault and its other worlds go on, but the
+		// faulted one has stopped simulating and nothing outside the host can see
+		// that. A driver with a tick budget has to know that it will not arrive.
 		Faulted,
 
 		// Presentation-only owned bytes, pumped outside simulation mailboxes.

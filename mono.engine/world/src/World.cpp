@@ -41,6 +41,10 @@ namespace engine::world {
 		RootEntity = Store_.Create("workspace");
 	}
 
+	World::~World() {
+		Store_.BindToCallingThread();
+	}
+
 	int World::Owed(float frameSeconds, int maximumTicks) {
 		if (State_ == WorldState::Suspended || State_ == WorldState::Faulted ||
 			State_ == WorldState::Remote) {

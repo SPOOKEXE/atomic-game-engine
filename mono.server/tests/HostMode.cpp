@@ -206,6 +206,41 @@ TEST_CASE(
 	REQUIRE(supervisor.AskToStop(host));
 }
 
+TEST_CASE("a host names a world of its that faulted", "[server][host-exchange]") {
+	using namespace engine::world;
+	if (!ServerAvailable()) SKIP("the server program was not built into this preset");
+	auto settings = Settings();
+	settings.Arguments.push_back("--host-tick-exchange");
+	Supervisor supervisor(settings);
+	const Name host("host.fault");
+	REQUIRE(supervisor.Start({{host, {Name("fault.world")}}}) == 1);
+	REQUIRE(Settle(supervisor, host, [](const HostStatus &status) { return status.Ready; }));
+	CHECK(supervisor.HeldDown().empty());
+
+	// A frame cancelled between its phases leaves a world half stepped, which
+	// is a fault nothing in the scene has to cause.
+	TickExchangeCommand command;
+	command.Frame = 1;
+	command.FrameSeconds = 1.0f / 30;
+	REQUIRE(supervisor.SendTickExchange(host, command));
+	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) {
+		return supervisor.TakeTickExchange(host).has_value();
+	}));
+	command.FrameSeconds = 0;
+	command.Operation = TickExchangeOperation::Collect;
+	REQUIRE(supervisor.SendTickExchange(host, command));
+	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) {
+		return supervisor.TakeTickExchange(host).has_value();
+	}));
+	command.Operation = TickExchangeOperation::Cancel;
+	REQUIRE(supervisor.SendTickExchange(host, command));
+	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) { return !supervisor.HeldDown().empty(); }));
+	REQUIRE(supervisor.HeldDown().size() == 1);
+	CHECK(supervisor.HeldDown()[0] == Name("fault.world"));
+	CHECK(supervisor.StatusOf(host).Tick == 1);
+	REQUIRE(supervisor.AskToStop(host));
+}
+
 TEST_CASE("product driver advances every spawned host by the same fixed frames", "[server][host-exchange]") {
 	if (!ServerAvailable()) SKIP("the server program was not built into this preset");
 	server::Options options;

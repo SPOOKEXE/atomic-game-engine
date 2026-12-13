@@ -203,6 +203,10 @@ namespace engine::world {
 		// @param settings What the world was created with.
 		World(WorldId id, const WorldSettings &settings);
 
+		// Takes the storage over from whichever worker last ticked it, because
+		// destroying the systems disconnects them from it.
+		~World();
+
 		// A world owns a store and is never copied.
 		World(const World &) = delete;
 

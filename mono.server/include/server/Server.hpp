@@ -153,7 +153,7 @@ namespace server {
 		uint32_t Entities = 4096;
 
 		// -1 runs until stopped. A tick budget is what makes the server usable
-		// from a test or a CI job.
+		// from a test or a CI job. A world that faults ends the run early.
 		int64_t MaximumTicks = -1;
 
 		// Run for this long, then drain and exit. Zero means run until stopped.
@@ -644,7 +644,8 @@ namespace server {
 	// assert on it.
 	struct RunSummary {
 		// A required host service could not start, or a replay ended in another
-		// state than its recording. The executable returns failure for both.
+		// state than its recording, or a world faulted in a run with a tick
+		// budget. The executable returns failure for each.
 		bool Failed = false;
 
 		// Ticks simulated, read from the world's own clock rather than counted

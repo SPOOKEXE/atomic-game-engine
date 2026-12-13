@@ -4599,6 +4599,36 @@ namespace server {
 			lastObservedTick = observed;
 			return cumulativeObservedTicks;
 		};
+
+		// Why this run can never reach its tick budget, or empty while it can.
+		// Nothing restarts a faulted world, here or in a host, so its clock stays
+		// where it is. A primary world no host will take again is as stuck.
+		const auto stoppedFor = [this]() -> std::string {
+			const auto faulted = [](engine::core::Name world, uint64_t tick) {
+				return "world '" + std::string(world.Text()) + "' faulted on tick " + std::to_string(tick);
+			};
+			if (Worlds().Statistics().Faulted > 0) {
+				for (const engine::world::WorldId id : Worlds().Worlds()) {
+					if (Worlds().StateOf(id) == engine::world::WorldState::Faulted) {
+						return faulted(Worlds().NameOf(id), Worlds().StatisticsOf(id).Ticks);
+					}
+				}
+			}
+			const engine::world::Supervisor &hosts = Driver_->Hosts();
+			if (!hosts.HeldDown().empty()) {
+				const engine::core::Name world = hosts.HeldDown().front();
+				return faulted(world, hosts.StatusOf(Worlds().HostOf(Worlds().Find(world))).Tick);
+			}
+			if (Worlds().IsRemote(PrimaryWorld)) {
+				for (const engine::world::WorldPlacement &placed : Driver_->Placements()) {
+					if (placed.HeldDown && placed.World == Worlds().NameOf(PrimaryWorld)) {
+						return "world '" + std::string(placed.World.Text()) + "' lost its hosts";
+					}
+				}
+			}
+			return {};
+		};
+		size_t reportedFaults = 0;
 		uint64_t lastProfileWindowTick = 0;
 		uint64_t factoryControlFrames = 0;
 
@@ -4891,6 +4921,20 @@ namespace server {
 						Worlds().StatisticsOf(PrimaryWorld).LastTickMilliseconds
 					);
 				}
+
+				// After the heartbeat, which carries the tick it faulted on. A driver
+				// keeps one entry a world, so naming them all again is harmless.
+				if (Link != nullptr && Worlds().Statistics().Faulted != reportedFaults) {
+					reportedFaults = Worlds().Statistics().Faulted;
+					for (const engine::world::WorldId id : Worlds().Worlds()) {
+						if (Worlds().StateOf(id) != engine::world::WorldState::Faulted) continue;
+						engine::world::HostFrame fault;
+						fault.Signal = engine::world::HostSignal::Faulted;
+						fault.World = Worlds().NameOf(id);
+						fault.Tick = Worlds().StatisticsOf(id).Ticks;
+						(void)Link->Send(fault);
+					}
+				}
 			}
 
 			// Presentation is a separate call because a *client* renders one
@@ -5003,6 +5047,16 @@ namespace server {
 				ReportMetrics("running");
 			}
 
+			// A run with a tick budget is a check, so a world that stopped fails it.
+			// A run without one goes on for the worlds that are still well, and a
+			// replay ends with its file.
+			if (Settings.MaximumTicks >= 0 && !Replayer_) {
+				if (const std::string reason = stoppedFor(); !reason.empty()) {
+					ENGINE_ERROR("{}, which ends this run of {} tick(s)", reason, Settings.MaximumTicks);
+					summary.Failed = true;
+					break;
+				}
+			}
 			if (Settings.MaximumTicks >= 0 && ticks >= static_cast<uint64_t>(Settings.MaximumTicks)) {
 				break;
 			}

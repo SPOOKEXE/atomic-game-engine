@@ -910,6 +910,59 @@ TEST_CASE("a tick budget is honoured exactly", "[server]") {
 	REQUIRE(summary.Ticks == 25);
 }
 
+TEST_CASE("a world that faults ends a run with a tick budget and no other", "[server][replay]") {
+	const std::filesystem::path recording = std::filesystem::temp_directory_path() / "mono-server-fault.rec";
+	constexpr uint64_t FAULT_TICK = 10;
+
+	// The second world of two, so the run is not only watching its first one.
+	const auto run = [&](const server::Options &options, uint64_t &faultedAt) {
+		server::Server host;
+		REQUIRE(host.Initialise(options));
+		REQUIRE(host.Worlds().Count() == 2);
+		const engine::world::WorldId second = host.Worlds().Worlds().back();
+		host.Worlds().Enter(second, [](Store &, Scheduler &systems) {
+			systems.Add("server.test-fault", Phase::Simulation, [](Store &store) {
+				if (store.Time().Tick == FAULT_TICK) throw std::runtime_error("fixture failure");
+			});
+		});
+		const server::RunSummary summary = host.Run();
+		CHECK(host.Worlds().StateOf(second) == engine::world::WorldState::Faulted);
+		faultedAt = host.Worlds().StatisticsOf(second).Ticks;
+		host.Shutdown();
+		return summary;
+	};
+
+	uint64_t faultedAt = 0;
+	auto options = Headless(8, 40);
+	options.Worlds = 2;
+	options.Processes = 1;
+	options.RecordPath = recording;
+	const server::RunSummary bounded = run(options, faultedAt);
+	CHECK(bounded.Failed);
+	CHECK(faultedAt == FAULT_TICK);
+	CHECK(bounded.Ticks >= FAULT_TICK);
+	CHECK(bounded.Ticks < 40);
+
+	// The last thing recorded is the frame that faulted, so a replay faults at
+	// the same place and ends in the same state.
+	server::Options replay;
+	replay.ReplayPath = recording;
+	const server::RunSummary replayed = run(replay, faultedAt);
+	CHECK_FALSE(replayed.Failed);
+	CHECK(faultedAt == FAULT_TICK);
+	CHECK(replayed.Ticks == bounded.Ticks);
+	std::filesystem::remove(recording);
+
+	// With no budget the world that is still well goes on.
+	options.RecordPath.clear();
+	options.MaximumTicks = -1;
+	options.Seconds = 0.5;
+	const server::RunSummary open = run(options, faultedAt);
+	CHECK_FALSE(open.Failed);
+	CHECK(open.Seconds >= 0.5);
+	CHECK(open.Ticks > FAULT_TICK + 1);
+}
+
 TEST_CASE("a zero tick rate is refused rather than dividing by it", "[server]") {
 	server::Server host;
 
