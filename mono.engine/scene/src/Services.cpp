@@ -26,6 +26,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 
 #include <algorithm>
 #include <array>
@@ -452,7 +453,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 17> SERVICES{{
+		constexpr std::array<ServiceDesc, 18> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -525,6 +526,10 @@ namespace engine::scene {
 			// its interface with.** The locale it answers is each viewer's own.
 			// See `Localization.hpp`.
 			{"LocalizationService", ServiceScope::Shared, {}},
+
+			// **`Shared`: a client needs the grid and the cells to know what it
+			// may ask for.** See `streaming/WorldStreaming.hpp`.
+			{"WorldStreamingService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -1164,6 +1169,10 @@ namespace engine::scene {
 					registered = Classes::Register(desc.Name, service, playersSet);
 				} else if (desc.Name == "StarterPlayer") {
 					registered = Classes::Register(desc.Name, service, starterPlayerSet);
+				} else if (desc.Name == "WorldStreamingService") {
+					registered = Classes::Register(
+						desc.Name, service, std::array{ecs::Components::Of<StreamingSettings>()}
+					);
 				} else {
 					registered = Classes::Register(desc.Name, service, {});
 				}
@@ -1400,6 +1409,7 @@ namespace engine::scene {
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			RegisterLocalizationProperties(player);
+			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
 			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);
@@ -1595,7 +1605,7 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 14> ClientVisibleServiceClasses() {
+		std::array<ClassId, 15> ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1607,6 +1617,7 @@ namespace engine::scene {
 				Classes::Find(core::Name("Teams")),
 				Classes::Find(core::Name("ChatService")),
 				Classes::Find(core::Name("LocalizationService")),
+				Classes::Find(core::Name("WorldStreamingService")),
 				// Roblox replicates it, and its `CharacterController` is the module
 				// a predicting client binds.
 				Classes::Find(core::Name("StarterPlayer")),
@@ -1617,7 +1628,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 14> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 15> &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1655,7 +1666,7 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 14> &allowed
+			const std::array<ClassId, 15> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
 			const ecs::ClassInfo &described = Classes::Describe(klass);

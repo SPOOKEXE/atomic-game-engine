@@ -81,6 +81,7 @@
 #include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -2621,6 +2622,31 @@ namespace engine::scene {
 		 "On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in "
 		 "and the one the operating system asked for. Never saved or sent.",
 		 true},
+		{"scene.CellCoverage",
+		 "On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the "
+		 "cell is loaded for a viewer who can only see the far end."},
+		{"scene.CellMember",
+		 "On the root of an authored subtree: the streaming cell its pivot was authored in. Written by "
+		 "`AssignCells` from authored placements and not moved as the subtree moves."},
+		{"scene.CellResidency",
+		 "On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and "
+		 "last failure. Never saved or sent.",
+		 true},
+		{"scene.StreamingCellDeclaration",
+		 "On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents "
+		 "touch, and the name and content root of its baked bundle."},
+		{"scene.StreamingEvents",
+		 "Resource: cells that appeared, went or failed at the last publication barriers, read by each "
+		 "script runtime with a cursor. Never saved.",
+		 true},
+		{"scene.StreamingLeases",
+		 "Resource: regions scripts asked to keep loaded, each with an owner and an expiry tick.",
+		 true},
+		{"scene.StreamingOverride",
+		 "On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded "
+		 "with each child placed on its own."},
+		{"scene.StreamingSettings",
+		 "On `WorldStreamingService`: the cell size, the load and leave ranges and the budgets."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -3964,6 +3990,8 @@ namespace engine::scene {
 		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
 		ecs::Components::Register<ContactReporting>("scene.ContactReporting");
 		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
+		// Appended for the same reason: streaming cells and what is in them.
+		RegisterStreamingComponents();
 	}
 
 	void RegisterSceneClasses() {

@@ -276,6 +276,10 @@ namespace engine::replication {
 			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
 			return true;
 		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
+		// How far this machine has got with loading a streaming cell.
+		if (component == "scene.CellResidency") return true;
+		// And what its own scripts asked of that and have been told.
+		if (component == "scene.StreamingLeases" || component == "scene.StreamingEvents") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
 		// **The client makes its own main camera, and the component that says

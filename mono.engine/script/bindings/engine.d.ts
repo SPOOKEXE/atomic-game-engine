@@ -694,6 +694,8 @@ declare namespace Enum {
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
 	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
+	interface StreamingCellPolicy extends EnumItem { readonly __enum: "StreamingCellPolicy"; }
+	interface StreamingMode extends EnumItem { readonly __enum: "StreamingMode"; }
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
@@ -1340,6 +1342,16 @@ declare namespace Enum {
 		readonly TopRight: StartCorner;
 		readonly BottomLeft: StartCorner;
 		readonly BottomRight: StartCorner;
+	};
+	const StreamingCellPolicy: {
+		readonly Streamed: StreamingCellPolicy;
+		readonly AlwaysLoaded: StreamingCellPolicy;
+		readonly PresentationOnly: StreamingCellPolicy;
+	};
+	const StreamingMode: {
+		readonly Automatic: StreamingMode;
+		readonly AlwaysLoaded: StreamingMode;
+		readonly Children: StreamingMode;
 	};
 	const StrokeSizingMode: {
 		readonly FixedSize: StrokeSizingMode;
@@ -2246,6 +2258,7 @@ declare interface Folder extends Instance {
 	Lod1Distance: number;
 	Lod2Distance: number;
 	Lod3Distance: number;
+	StreamingMode: Enum.StreamingMode;
 }
 
 declare interface Configuration extends Instance {
@@ -2256,6 +2269,7 @@ declare interface PVInstance extends Instance {
 	Orientation: Vector3;
 	PivotOffset: CFrame;
 	Position: Vector3;
+	StreamingMode: Enum.StreamingMode;
 }
 
 declare interface VectorField2D extends PVInstance {
@@ -4544,6 +4558,16 @@ declare interface Terrain extends Instance {
 }
 
 declare interface TerrainChunk extends MeshPart {
+declare interface StreamingCell extends Instance {
+	Bundle: string;
+	BundleRoot: string;
+	Coordinate: Vector3;
+	Placeholder: Instance;
+	Policy: Enum.StreamingCellPolicy;
+	PriorityBias: number;
+	ReachMaximum: Vector3;
+	ReachMinimum: Vector3;
+}
 }
 
 // --- the bus services ------------------------------------------------------
@@ -6038,5 +6062,6 @@ declare const Instance: {
 		(className: "Team", parent?: Instance): Team;
 		(className: "ChatChannel", parent?: Instance): ChatChannel;
 		(className: "ChatMember", parent?: Instance): ChatMember;
+		(className: "StreamingCell", parent?: Instance): StreamingCell;
 	};
 };

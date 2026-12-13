@@ -943,6 +943,10 @@ end
 declare extern type Enum_StartCorner extends EnumItem with
 end
 
+declare extern type Enum_StreamingCellPolicy extends EnumItem with
+end
+declare extern type Enum_StreamingMode extends EnumItem with
+end
 declare extern type Enum_StrokeSizingMode extends EnumItem with
 end
 
@@ -1646,6 +1650,16 @@ declare Enum: {
 		TopRight: Enum_StartCorner,
 		BottomLeft: Enum_StartCorner,
 		BottomRight: Enum_StartCorner,
+	},
+	StreamingCellPolicy: {
+		Streamed: Enum_StreamingCellPolicy,
+		AlwaysLoaded: Enum_StreamingCellPolicy,
+		PresentationOnly: Enum_StreamingCellPolicy,
+	},
+	StreamingMode: {
+		Automatic: Enum_StreamingMode,
+		AlwaysLoaded: Enum_StreamingMode,
+		Children: Enum_StreamingMode,
 	},
 	StrokeSizingMode: {
 		FixedSize: Enum_StrokeSizingMode,
@@ -2468,6 +2482,7 @@ declare extern type Folder extends Instance with
 	Lod1Distance: number
 	Lod2Distance: number
 	Lod3Distance: number
+	StreamingMode: Enum_StreamingMode
 end
 
 declare extern type Configuration extends Instance with
@@ -2478,6 +2493,7 @@ declare extern type PVInstance extends Instance with
 	Orientation: Vector3
 	PivotOffset: CFrame
 	Position: Vector3
+	StreamingMode: Enum_StreamingMode
 end
 
 declare extern type VectorField2D extends PVInstance with
@@ -4925,6 +4941,17 @@ declare extern type Terrain extends Instance with
 end
 
 declare extern type TerrainChunk extends MeshPart with
+declare extern type StreamingCell extends Instance with
+	read Bundle: string
+	write Bundle: string?
+	BundleRoot: string
+	Coordinate: Vector3
+	Placeholder: Instance
+	Policy: Enum_StreamingCellPolicy
+	PriorityBias: number
+	ReachMaximum: Vector3
+	ReachMinimum: Vector3
+end
 end
 
 -- --- the bus services ------------------------------------------------------
@@ -6546,6 +6573,7 @@ type CreatableInstances = {
 	Team: Team,
 	ChatChannel: ChatChannel,
 	ChatMember: ChatMember,
+	StreamingCell: StreamingCell,
 }
 
 type DataModel = {

@@ -43,6 +43,9 @@ mono_add_library(scene
 		# L2, for `wormhole::Sanitized`: the one place a mouth's valid ranges
 		# live, so the snapshot every reader takes is already clamped.
 		Engine::wormhole
+		# L4, for the streaming grid, cell states and demand order that the
+		# authored cell rows are read into.
+		Engine::world
 	VENDOR
 		Vendor::zstd
 )

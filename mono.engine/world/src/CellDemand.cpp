@@ -272,6 +272,38 @@ namespace engine::world {
 		return report;
 	}
 
+	void AppendReachDemand(
+		const CellGrid &grid,
+		std::span<const CellReach> reaches,
+		std::span<const InterestSource> sources,
+		std::span<const uint8_t> wanted,
+		uint64_t tick,
+		std::vector<DirectDemand> &out
+	) {
+		if (reaches.empty() || !grid.IsValid()) return;
+		for (const InterestSource &source :
+			 sources.first(std::min(sources.size(), cell_limits::INTEREST_SOURCES))) {
+			if (!Usable(source, tick)) continue;
+			for (const CellReach &reach : reaches) {
+				const core::AABB first = grid.BoundsOf(reach.Span.Minimum);
+				const core::AABB last = grid.BoundsOf(reach.Span.Maximum);
+				const float distance =
+					DistanceFrom({first.Minimum, last.Maximum}, source.Position, source.HalfExtent);
+				const bool held = reach.Cell < wanted.size() && wanted[reach.Cell] != 0;
+				const float range = held ? std::max(source.EnterRange, source.LeaveRange) : source.EnterRange;
+				if (distance > std::max(range, source.NearRange)) continue;
+				out.push_back(
+					{reach.Cell,
+					 source.Kind,
+					 source.Needs,
+					 distance <= source.NearRange ? std::min(CellPriority::NearSafety, source.Class)
+												  : source.Class,
+					 distance}
+				);
+			}
+		}
+	}
+
 	void SortEvictions(std::span<EvictionCandidate> candidates) {
 		std::sort(
 			candidates.begin(),

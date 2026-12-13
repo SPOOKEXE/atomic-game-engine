@@ -245,3 +245,28 @@ TEST_CASE("eviction lets go of the cheapest loss first", "[world][streaming]") {
 		order += std::to_string(candidate.Cell);
 	CHECK(order == "102345");
 }
+
+TEST_CASE("a cell is wanted for what reaches out of it", "[world][streaming]") {
+	const CellGrid grid{{10.0f, 10.0f, 10.0f}};
+	const std::vector<CellReach> reaches{{2, {{0, 0, 0}, {9, 0, 0}}}};
+	InterestSource eye;
+	eye.Name = Name("eye");
+	eye.Position = {105.0f, 5.0f, 5.0f};
+	eye.EnterRange = 8.0f;
+	eye.LeaveRange = 30.0f;
+	std::vector<DirectDemand> demand;
+	AppendReachDemand(grid, reaches, std::span(&eye, 1), {}, 0, demand);
+	REQUIRE(demand.size() == 1);
+	CHECK(demand[0].Cell == 2);
+	CHECK(demand[0].Distance == 5.0f);
+	CHECK(demand[0].Class == CellPriority::CameraVisible);
+
+	// Out of the enter range it starts for nobody and stays for who holds it.
+	eye.Position.X = 120.0f;
+	demand.clear();
+	AppendReachDemand(grid, reaches, std::span(&eye, 1), {}, 0, demand);
+	CHECK(demand.empty());
+	const std::vector<uint8_t> held{0, 0, 1};
+	AppendReachDemand(grid, reaches, std::span(&eye, 1), held, 0, demand);
+	CHECK(demand.size() == 1);
+}

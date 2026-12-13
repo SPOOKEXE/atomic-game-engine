@@ -1,0 +1,350 @@
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace engine::scene {
+
+	namespace {
+		using world::CellCoordinate;
+		using world::CellSpan;
+
+		bool StreamingFinite(const core::Vector3 &value) {
+			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
+		}
+
+		// The world box of one placed instance.
+		std::optional<core::AABB> PlacedBounds(const ecs::Store &store, ecs::Entity instance) {
+			const Transform *placed = store.Get<Transform>(instance);
+			const Bounds *size = store.Get<Bounds>(instance);
+			if (placed == nullptr || size == nullptr) return std::nullopt;
+			const core::CFrame &frame = placed->Frame;
+			const core::Vector3 right = frame.VectorToWorldSpace({size->HalfExtent.X, 0.0f, 0.0f});
+			const core::Vector3 up = frame.VectorToWorldSpace({0.0f, size->HalfExtent.Y, 0.0f});
+			const core::Vector3 back = frame.VectorToWorldSpace({0.0f, 0.0f, size->HalfExtent.Z});
+			const core::Vector3 half{
+				std::abs(right.X) + std::abs(up.X) + std::abs(back.X),
+				std::abs(right.Y) + std::abs(up.Y) + std::abs(back.Y),
+				std::abs(right.Z) + std::abs(up.Z) + std::abs(back.Z)
+			};
+			if (!StreamingFinite(frame.Position) || !StreamingFinite(half)) return std::nullopt;
+			return core::AABB::FromCentre(frame.Position, half);
+		}
+
+		StreamingMode ModeOf(const ecs::Store &store, ecs::Entity instance) {
+			const auto *row = store.Get<StreamingOverride>(instance);
+			return row == nullptr ? StreamingMode::Automatic : row->Mode;
+		}
+
+		// A character is live gameplay, whoever drives it.
+		bool IsCharacterModel(const ecs::Store &store, ecs::Entity instance) {
+			if (store.Has<Character>(instance) || store.Has<Humanoid>(instance)) return true;
+			bool found = false;
+			store.EachChild(instance, [&](ecs::Entity child) {
+				found = found || store.Has<Humanoid>(child);
+			});
+			return found;
+		}
+
+		// Calls `body` for each subtree root that may have a home cell, in tree
+		// order, and for characters, which have a place and never a home.
+		template <class Body> void EachStreamableRoot(const ecs::Store &store, Body &&body) {
+			const ecs::ClassId workspaceClass = ecs::Classes::Find(core::Name("Workspace"));
+			const ecs::ClassId placedClass = ecs::Classes::Find(core::Name("PVInstance"));
+			const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+			const ecs::ClassId cameraClass = ecs::Classes::Find(core::Name("Camera"));
+			const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
+			const ecs::Entity workspace = ServiceOf(store, workspaceClass);
+			if (workspace == ecs::NULL_ENTITY) return;
+
+			std::vector<ecs::Entity> open{workspace};
+			std::vector<ecs::Entity> children;
+			while (!open.empty()) {
+				const ecs::Entity parent = open.back();
+				open.pop_back();
+				children.clear();
+				store.EachChild(parent, [&](ecs::Entity child) { children.push_back(child); });
+				// Containers go on the stack backwards, so they come off in tree
+				// order.
+				const size_t first = open.size();
+				for (const ecs::Entity child : children) {
+					const StreamingMode mode = ModeOf(store, child);
+					if (mode == StreamingMode::AlwaysLoaded || store.Has<ecs::ClientLocal>(child) ||
+						ecs::Classes::Describe(store.ClassOf(child)).RuntimeLocal ||
+						store.IsA(child, cameraClass) || store.IsA(child, terrainClass))
+						continue;
+					if (mode == StreamingMode::Children || store.IsA(child, folderClass)) {
+						open.push_back(child);
+						continue;
+					}
+					if (store.IsA(child, placedClass)) body(child, IsCharacterModel(store, child));
+				}
+				std::reverse(open.begin() + static_cast<std::ptrdiff_t>(first), open.end());
+			}
+		}
+
+		struct Placement {
+			ecs::Entity Root;
+			CellCoordinate Home;
+			CellSpan Span;
+		};
+
+		// What every subtree root should carry. Roots without a cell are counted
+		// and left out.
+		std::vector<Placement> PlaceRoots(const ecs::Store &store, CellAssignment &report) {
+			const world::CellGrid grid = StreamingGridOf(store);
+			std::vector<Placement> placements;
+			EachStreamableRoot(store, [&](ecs::Entity root, bool character) {
+				if (character) return;
+				const std::optional<CellCoordinate> home = grid.CoordinateOf(StreamingPivotOf(store, root));
+				if (!home) {
+					report.Unplaced++;
+					return;
+				}
+				CellSpan span{*home, *home};
+				if (const std::optional<core::AABB> bounds = SubtreeBoundsOf(store, root)) {
+					const std::optional<CellSpan> touched = grid.SpanOf(*bounds);
+					if (!touched) {
+						report.Unplaced++;
+						return;
+					}
+					span.Minimum = {
+						std::min(home->X, touched->Minimum.X),
+						std::min(home->Y, touched->Minimum.Y),
+						std::min(home->Z, touched->Minimum.Z)
+					};
+					span.Maximum = {
+						std::max(home->X, touched->Maximum.X),
+						std::max(home->Y, touched->Maximum.Y),
+						std::max(home->Z, touched->Maximum.Z)
+					};
+				}
+				// Something that covers a whole region of cells is not scenery
+				// in one of them.
+				if (span.Count() > world::cell_limits::COVERAGE_CELLS) {
+					report.Unplaced++;
+					return;
+				}
+				placements.push_back({root, *home, span});
+			});
+			return placements;
+		}
+
+		// Writes only what differs, so a repeated pass over an unchanged world
+		// moves no version.
+		void
+		WriteMembership(ecs::Store &store, const std::vector<Placement> &placements, CellAssignment &report) {
+			std::vector<ecs::Entity> kept;
+			kept.reserve(placements.size());
+			for (const Placement &placement : placements)
+				kept.push_back(placement.Root);
+			const auto byId = [](ecs::Entity left, ecs::Entity right) { return left.Id < right.Id; };
+			std::sort(kept.begin(), kept.end(), byId);
+
+			std::vector<ecs::Entity> stale;
+			store.Each<const CellMember>([&](ecs::Entity entity, const CellMember &) {
+				if (!std::binary_search(kept.begin(), kept.end(), entity, byId)) stale.push_back(entity);
+			});
+			for (const ecs::Entity entity : stale) {
+				store.Remove<CellMember>(entity);
+				if (store.Has<CellCoverage>(entity)) store.Remove<CellCoverage>(entity);
+			}
+
+			for (const Placement &placement : placements) {
+				report.Members++;
+				const CellMember member{placement.Home};
+				const CellMember *now = store.Get<CellMember>(placement.Root);
+				if (now == nullptr || *now != member) store.Set(placement.Root, member);
+				const bool covers = placement.Span != CellSpan{placement.Home, placement.Home};
+				const CellCoverage *coverage = store.Get<CellCoverage>(placement.Root);
+				if (covers) {
+					report.Covering++;
+					const CellCoverage wanted{placement.Span};
+					if (coverage == nullptr || *coverage != wanted) store.Set(placement.Root, wanted);
+				} else if (coverage != nullptr) {
+					store.Remove<CellCoverage>(placement.Root);
+				}
+			}
+		}
+	}
+
+	core::Vector3 StreamingPivotOf(const ecs::Store &store, ecs::Entity root) {
+		// A model nobody placed still sits at the world origin, which is not
+		// where its parts are.
+		const Transform *placed = store.Get<Transform>(root);
+		const bool sized = store.Has<Bounds>(root);
+		if (placed != nullptr && (sized || placed->Frame.Position != core::Vector3{}))
+			return PivotOf(store, root).Position;
+		const std::optional<core::AABB> bounds = SubtreeBoundsOf(store, root);
+		return bounds ? bounds->Centre() : core::Vector3{};
+	}
+
+	std::optional<core::AABB> SubtreeBoundsOf(const ecs::Store &store, ecs::Entity root) {
+		std::optional<core::AABB> all = PlacedBounds(store, root);
+		store.EachDescendant(root, [&](ecs::Entity below) {
+			if (const std::optional<core::AABB> one = PlacedBounds(store, below))
+				all = all ? all->Union(*one) : *one;
+		});
+		return all;
+	}
+
+	CellAssignment AssignCells(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("scene.AssignCells", core::ProfileCategory::ECS);
+		CellAssignment report;
+		WriteMembership(store, PlaceRoots(store, report), report);
+		return report;
+	}
+
+	CellAssignment DeclareCells(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("scene.DeclareCells", core::ProfileCategory::ECS);
+		CellAssignment report;
+		std::vector<Placement> placements = PlaceRoots(store, report);
+		const ecs::Entity service = WorldStreamingServiceOf(store);
+		if (service == ecs::NULL_ENTITY) {
+			WriteMembership(store, placements, report);
+			return report;
+		}
+
+		std::map<CellCoordinate, CellSpan> occupied;
+		for (const Placement &placement : placements) {
+			const auto [entry, fresh] = occupied.try_emplace(placement.Home, placement.Span);
+			if (fresh) continue;
+			CellSpan &reach = entry->second;
+			reach.Minimum = {
+				std::min(reach.Minimum.X, placement.Span.Minimum.X),
+				std::min(reach.Minimum.Y, placement.Span.Minimum.Y),
+				std::min(reach.Minimum.Z, placement.Span.Minimum.Z)
+			};
+			reach.Maximum = {
+				std::max(reach.Maximum.X, placement.Span.Maximum.X),
+				std::max(reach.Maximum.Y, placement.Span.Maximum.Y),
+				std::max(reach.Maximum.Z, placement.Span.Maximum.Z)
+			};
+		}
+
+		std::vector<ecs::Entity> rows;
+		store.EachChild(service, [&](ecs::Entity child) {
+			if (store.Has<StreamingCellDeclaration>(child)) rows.push_back(child);
+		});
+		size_t declared = 0;
+		for (const ecs::Entity row : rows) {
+			const StreamingCellDeclaration cell = *store.Get<StreamingCellDeclaration>(row);
+			const auto found = occupied.find(cell.Coordinate);
+			if (found == occupied.end()) {
+				// A cell an author has touched keeps its settings while it is
+				// empty.
+				const bool untouched = cell.Policy == world::CellPolicy::Streamed &&
+									   cell.PriorityBias == 0.0f && cell.Placeholder == ecs::NULL_ENTITY;
+				if (untouched && store.DestroyAuthored(row))
+					report.Removed++;
+				else
+					declared++;
+				continue;
+			}
+			declared++;
+			if (cell.Reach != found->second) {
+				StreamingCellDeclaration updated = cell;
+				updated.Reach = found->second;
+				store.Set(row, updated);
+			}
+			occupied.erase(found);
+		}
+
+		const ecs::ClassId cellClass = StreamingCellClass();
+		for (const auto &[coordinate, reach] : occupied) {
+			if (declared >= world::cell_limits::CELLS_PER_WORLD) {
+				// No cell, so the subtree is not streamed and stays loaded.
+				std::erase_if(placements, [&](const Placement &placement) {
+					return placement.Home == coordinate;
+				});
+				report.Refused++;
+				continue;
+			}
+			const std::string name = "Cell " + std::to_string(coordinate.X) + " " +
+									 std::to_string(coordinate.Y) + " " + std::to_string(coordinate.Z);
+			const ecs::Entity row = store.CreateInstance(cellClass, name);
+			StreamingCellDeclaration cell;
+			cell.Coordinate = coordinate;
+			cell.Reach = reach;
+			store.Set(row, cell);
+			(void)store.SetParent(row, service);
+			declared++;
+			report.Declared++;
+		}
+		WriteMembership(store, placements, report);
+		return report;
+	}
+
+	void CollectStreamedSubtrees(const ecs::Store &store, std::vector<StreamedSubtree> &out) {
+		out.clear();
+		const bool bundles = StreamingSettingsOf(store).SceneryFromBundles;
+		std::map<CellCoordinate, world::CellPolicy> special;
+		if (const ecs::Entity service = WorldStreamingServiceOf(store); service != ecs::NULL_ENTITY) {
+			store.EachChild(service, [&](ecs::Entity row) {
+				const auto *cell = store.Get<StreamingCellDeclaration>(row);
+				if (cell == nullptr) return;
+				if (cell->Policy == world::CellPolicy::AlwaysLoaded ||
+					(cell->Policy == world::CellPolicy::PresentationOnly && bundles && cell->IsBaked()))
+					special.emplace(cell->Coordinate, cell->Policy);
+			});
+		}
+		EachStreamableRoot(store, [&](ecs::Entity root, bool character) {
+			StreamedSubtree subtree;
+			subtree.Root = root;
+			if (const auto *member = store.Get<CellMember>(root); member != nullptr && !character) {
+				const auto found = special.find(member->Home);
+				if (found != special.end() && found->second == world::CellPolicy::AlwaysLoaded) return;
+				subtree.Withheld = found != special.end();
+				if (const auto *coverage = store.Get<CellCoverage>(root)) subtree.Coverage = coverage->Span;
+			}
+			if (const auto *rig = store.Get<Character>(root);
+				rig != nullptr && store.Has<Transform>(rig->Root)) {
+				subtree.Lead = rig->Root;
+			} else if (store.Has<Bounds>(root) && store.Has<Transform>(root)) {
+				subtree.Lead = root;
+			} else {
+				store.EachDescendant(root, [&](ecs::Entity below) {
+					if (subtree.Lead == ecs::NULL_ENTITY && store.Has<Bounds>(below) &&
+						store.Has<Transform>(below))
+						subtree.Lead = below;
+				});
+			}
+			subtree.Pivot = character && subtree.Lead != ecs::NULL_ENTITY
+								? store.Get<Transform>(subtree.Lead)->Frame.Position
+								: StreamingPivotOf(store, root);
+			out.push_back(subtree);
+		});
+	}
+
+	ecs::Entity CellRootOf(const ecs::Store &store, ecs::Entity instance) {
+		for (ecs::Entity at = instance; at != ecs::NULL_ENTITY; at = store.ParentOf(at))
+			if (store.Has<CellMember>(at)) return at;
+		return ecs::NULL_ENTITY;
+	}
+
+	bool IsSceneryOnly(const ecs::Store &store, ecs::Entity root) {
+		const ecs::ClassId source = ecs::Classes::Find(core::Name("LuaSourceContainer"));
+		const auto scenery = [&](ecs::Entity instance) {
+			if (source.IsValid() && store.IsA(instance, source)) return false;
+			if (store.Has<Constraint>(instance) || store.Has<Humanoid>(instance)) return false;
+			if (store.Has<Simulated>(instance) || store.Has<Motion>(instance)) return false;
+			const Collider *collider = store.Get<Collider>(instance);
+			return collider == nullptr ||
+				   (collider->Trigger && !collider->CanQuery && collider->TouchDisabled);
+		};
+		if (!scenery(root)) return false;
+		bool only = true;
+		store.EachDescendant(root, [&](ecs::Entity below) { only = only && scenery(below); });
+		return only;
+	}
+}

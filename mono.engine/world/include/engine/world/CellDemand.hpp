@@ -218,6 +218,32 @@ namespace engine::world {
 		uint32_t Epoch = 0;
 	};
 
+	// A cell holding something that reaches into other cells.
+	struct CellReach {
+		// Position in the declaration list.
+		uint32_t Cell = 0;
+		// Every cell its contents touch, itself included.
+		CellSpan Span;
+	};
+
+	// Appends demand for cells whose contents are in range when the cells
+	// themselves are not, so a mountain is loaded by whoever can see any of it.
+	//
+	// @param grid    The world's grid.
+	// @param reaches The cells that hold something larger than they are.
+	// @param sources Who is asking.
+	// @param wanted  As for `CellDemandResolver::Resolve`.
+	// @param tick    The current tick, for expiry.
+	// @param out     Appended to, for `CellDemandResolver::Resolve`.
+	void AppendReachDemand(
+		const CellGrid &grid,
+		std::span<const CellReach> reaches,
+		std::span<const InterestSource> sources,
+		std::span<const uint8_t> wanted,
+		uint64_t tick,
+		std::vector<DirectDemand> &out
+	);
+
 	// Why a cell may be let go, cheapest loss first.
 	enum class EvictionClass : uint8_t {
 		// Failed or superseded staged work.

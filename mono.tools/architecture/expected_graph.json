@@ -687,6 +687,7 @@
         "ecs",
         "parallel",
         "spatial",
+        "world",
         "wormhole"
       ]
     },

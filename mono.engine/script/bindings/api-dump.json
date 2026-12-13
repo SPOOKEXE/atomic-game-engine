@@ -240,7 +240,8 @@
 				{"kind":"property","name":"LODHideDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
-				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"}
+				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"StreamingMode","type":"Enum.StreamingMode","writable":true,"valueType":"Enum.StreamingMode","storage":"structural"}
 			]
 		},
 		{
@@ -257,7 +258,8 @@
 				{"kind":"property","name":"CFrame","type":"CFrame","writable":true,"valueType":"CFrame","storage":"computed"},
 				{"kind":"property","name":"Orientation","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"PivotOffset","type":"CFrame","writable":true,"valueType":"CFrame","storage":"field"},
-				{"kind":"property","name":"Position","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"}
+				{"kind":"property","name":"Position","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"StreamingMode","type":"Enum.StreamingMode","writable":true,"valueType":"Enum.StreamingMode","storage":"structural"}
 			]
 		},
 		{
@@ -3378,6 +3380,21 @@
 			"superclass": "MeshPart",
 			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
 			"members": []
+		},
+		{
+			"name": "StreamingCell",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Bundle","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"BundleRoot","type":"string","writable":true,"valueType":"String","storage":"computed"},
+				{"kind":"property","name":"Coordinate","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"Placeholder","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"Policy","type":"Enum.StreamingCellPolicy","writable":true,"valueType":"Enum.StreamingCellPolicy","storage":"computed"},
+				{"kind":"property","name":"PriorityBias","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ReachMaximum","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"ReachMinimum","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"}
+			]
 		}
 	],
 	"datatypes": [
@@ -5480,6 +5497,22 @@
 			]
 		},
 		{
+			"name": "StreamingCellPolicy",
+			"items": [
+				{"name":"Streamed","value":0},
+				{"name":"AlwaysLoaded","value":1},
+				{"name":"PresentationOnly","value":2}
+			]
+		},
+		{
+			"name": "StreamingMode",
+			"items": [
+				{"name":"Automatic","value":0},
+				{"name":"AlwaysLoaded","value":1},
+				{"name":"Children","value":2}
+			]
+		},
+		{
 			"name": "StrokeSizingMode",
 			"items": [
 				{"name":"FixedSize","value":0},
@@ -6042,6 +6075,13 @@
 		{
 			"name": "Workspace",
 			"type": "Workspace",
+			"capabilities": [],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
+			"name": "WorldStreamingService",
+			"type": "WorldStreamingService",
 			"capabilities": [],
 			"availability": "always",
 			"languages": ["luau","javascript"]
@@ -6781,6 +6821,7 @@
 				{"name":"SpringBoneController","type":"SpringBoneController"},
 				{"name":"SpringConstraint","type":"SpringConstraint"},
 				{"name":"StarsEffect","type":"StarsEffect"},
+				{"name":"StreamingCell","type":"StreamingCell"},
 				{"name":"StringValue","type":"StringValue"},
 				{"name":"SurfaceCamera","type":"SurfaceCamera"},
 				{"name":"SurfaceGui","type":"SurfaceGui"},
@@ -7448,7 +7489,8 @@
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"VRService","type":"VRService"},
-				{"name":"Workspace","type":"Workspace"}
+				{"name":"Workspace","type":"Workspace"},
+				{"name":"WorldStreamingService","type":"WorldStreamingService"}
 			]
 		},
 		{
