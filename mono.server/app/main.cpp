@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"test-portal-producer-restart",
 		"NAME",
-		"Test only: restart this world's portal image producer on its first portal lease"
+		"Test hook: stop this world's portal image producer at its first portal lease"
 	);
 	arguments.Flag(
 		"test-portal-acknowledgement-loss", "Test hook: lose the next inbound portal lease acknowledgement"
