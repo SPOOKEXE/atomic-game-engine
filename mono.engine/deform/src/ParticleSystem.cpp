@@ -4,6 +4,7 @@
 #include "LinkSearch.hpp"
 #include "ParticleGeometry.hpp"
 
+#include <engine/core/math/Segments.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 
 #include <algorithm>
@@ -15,10 +16,10 @@
 namespace engine::deform {
 
 	namespace {
+		namespace segments = core::math::segments;
 		using detail::BoxDistance;
 		using detail::BoxDistanceFloor;
 		using detail::ClosestLocal;
-		using detail::ClosestSegments;
 		using detail::ContactShares;
 		using detail::Enter;
 		using detail::FaceCrossing;
@@ -847,8 +848,7 @@ namespace engine::deform {
 				const Vector3 a = local(link.A, shove);
 				const Vector3 b = local(link.B, shove);
 				if (SegmentBeyond(a, b, reach + std::abs(top.Y))) continue;
-				float s = 0.0f, u = 0.0f;
-				ClosestSegments(a, b, bottom, top, s, u);
+				const auto [s, u] = segments::ClosestBetween({a, b}, {bottom, top});
 				// The ends are tested as particles already.
 				if (s <= 0.0f || s >= 1.0f) continue;
 				const Vector3 offset = ParticleLerp(a, b, s) - ParticleLerp(bottom, top, u);
@@ -858,16 +858,14 @@ namespace engine::deform {
 				// friction) holds the cloth, and lifting the end here would
 				// leave it nothing to rub against.
 				auto clear = [&](const Vector3 &end) {
-					float ps = 0.0f, pu = 0.0f;
-					ClosestSegments(end, end, bottom, top, ps, pu);
+					const float pu = segments::ClosestBetween({end, end}, {bottom, top}).Second;
 					return (end - ParticleLerp(bottom, top, pu)).MagnitudeSquared() > reach * reach * 1.0001f;
 				};
 				if (!clear(a) || !clear(b)) continue;
 				// The side the link was on at the substep's start.
 				const Vector3 pa = start.PointToObjectSpace(Previous[link.A] - SubstepShoves[ci]);
 				const Vector3 pb = start.PointToObjectSpace(Previous[link.B] - SubstepShoves[ci]);
-				float ps = 0.0f, pu = 0.0f;
-				ClosestSegments(pa, pb, bottom, top, ps, pu);
+				const auto [ps, pu] = segments::ClosestBetween({pa, pb}, {bottom, top});
 				Vector3 side = ParticleLerp(pa, pb, ps) - ParticleLerp(bottom, top, pu);
 				float sideLength = ParticleLength(side);
 				if (sideLength < 1e-6f) {

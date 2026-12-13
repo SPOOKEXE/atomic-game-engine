@@ -1,5 +1,7 @@
 // See `engine/deform/BodySurface.hpp`.
 
+#include <engine/core/math/Boxes.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/deform/BodySurface.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 
@@ -11,6 +13,9 @@
 namespace engine::deform {
 
 	namespace {
+		namespace boxes = core::math::boxes;
+		namespace triangles = core::math::triangles;
+
 		float Length(const Vector3 &v) {
 			return std::sqrt(v.MagnitudeSquared());
 		}
@@ -30,61 +35,6 @@ namespace engine::deform {
 
 		Vector3 Max(const Vector3 &a, const Vector3 &b) {
 			return Vector3(std::max(a.X, b.X), std::max(a.Y, b.Y), std::max(a.Z, b.Z));
-		}
-
-		float BoxDistanceSquared(const Vector3 &p, const Vector3 &low, const Vector3 &high) {
-			const float dx = std::max({low.X - p.X, 0.0f, p.X - high.X});
-			const float dy = std::max({low.Y - p.Y, 0.0f, p.Y - high.Y});
-			const float dz = std::max({low.Z - p.Z, 0.0f, p.Z - high.Z});
-			return dx * dx + dy * dy + dz * dz;
-		}
-
-		// Where on triangle abc the nearest point to p lies: 0 the face, 1 to 3
-		// corner a, b or c, 4 to 6 edge ab, bc or ca (Ericson, Real-Time
-		// Collision Detection, 5.1.5), with its barycentric weights.
-		int ClosestOnTriangle(
-			const Vector3 &p, const Vector3 &a, const Vector3 &b, const Vector3 &c, Vector3 &weights
-		) {
-			const Vector3 ab = b - a, ac = c - a, ap = p - a;
-			const float d1 = ab.Dot(ap), d2 = ac.Dot(ap);
-			if (d1 <= 0.0f && d2 <= 0.0f) {
-				weights = Vector3(1, 0, 0);
-				return 1;
-			}
-			const Vector3 bp = p - b;
-			const float d3 = ab.Dot(bp), d4 = ac.Dot(bp);
-			if (d3 >= 0.0f && d4 <= d3) {
-				weights = Vector3(0, 1, 0);
-				return 2;
-			}
-			const float vc = d1 * d4 - d3 * d2;
-			if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
-				const float v = d1 / (d1 - d3);
-				weights = Vector3(1 - v, v, 0);
-				return 4;
-			}
-			const Vector3 cp = p - c;
-			const float d5 = ab.Dot(cp), d6 = ac.Dot(cp);
-			if (d6 >= 0.0f && d5 <= d6) {
-				weights = Vector3(0, 0, 1);
-				return 3;
-			}
-			const float vb = d5 * d2 - d1 * d6;
-			if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
-				const float w = d2 / (d2 - d6);
-				weights = Vector3(1 - w, 0, w);
-				return 6;
-			}
-			const float va = d3 * d6 - d5 * d4;
-			if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
-				const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-				weights = Vector3(0, 1 - w, w);
-				return 5;
-			}
-			const float denom = 1.0f / (va + vb + vc);
-			const float v = vb * denom, w = vc * denom;
-			weights = Vector3(1 - v - w, v, w);
-			return 0;
 		}
 
 		uint64_t TopologyKey(const std::vector<uint32_t> &indices, size_t vertices) {
@@ -311,7 +261,7 @@ namespace engine::deform {
 
 	bool BodySurface::Near(const Vector3 &point, float margin) const {
 		if (Nodes.empty()) return false;
-		return BoxDistanceSquared(point, Nodes[0].Low, Nodes[0].High) <= margin * margin;
+		return boxes::DistanceSquared(point, {Nodes[0].Low, Nodes[0].High}) <= margin * margin;
 	}
 
 	void BodySurface::PoseAt(float t) const {
@@ -350,8 +300,8 @@ namespace engine::deform {
 		const size_t base = size_t(triangle) * 3;
 		const uint32_t ia = Triangles[base], ib = Triangles[base + 1], ic = Triangles[base + 2];
 		const Vector3 &a = Posed[ia], &b = Posed[ib], &c = Posed[ic];
-		Vector3 weights;
-		const int feature = ClosestOnTriangle(point, a, b, c, weights);
+		const triangles::Nearest nearest = triangles::Closest(point, {a, b, c});
+		const Vector3 weights{nearest.Weights.A, nearest.Weights.B, nearest.Weights.C};
 		const Vector3 q = a * weights.X + b * weights.Y + c * weights.Z;
 		const float squared = (point - q).MagnitudeSquared();
 		if (best && squared >= bestSquared) return;
@@ -364,12 +314,14 @@ namespace engine::deform {
 			return Normalised((pb - pa).Cross(pc - pa));
 		};
 		bool boundary = false;
-		if (feature >= 1 && feature <= 3) {
-			const uint32_t v = Triangles[base + size_t(feature - 1)];
+		using triangles::Feature;
+		const size_t on = size_t(nearest.On);
+		if (nearest.On == Feature::A || nearest.On == Feature::B || nearest.On == Feature::C) {
+			const uint32_t v = Triangles[base + on - size_t(Feature::A)];
 			pseudo = Normalised(Lerp(WasNormals[v], NowNormals[v], t));
 			boundary = v < Open.size() && Open[v];
-		} else if (feature >= 4) {
-			const uint32_t other = Across[base + size_t(feature - 4)];
+		} else if (nearest.On != Feature::Face) {
+			const uint32_t other = Across[base + on - size_t(Feature::AB)];
 			if (other != UINT32_MAX)
 				pseudo = Normalised(face + faceOf(other));
 			else
@@ -451,7 +403,7 @@ namespace engine::deform {
 				clearSquared = beyond * beyond;
 				clearFor = bestSquared;
 			}
-			return BoxDistanceSquared(point, PosedLow[node], PosedHigh[node]) > clearSquared;
+			return boxes::DistanceSquared(point, {PosedLow[node], PosedHigh[node]}) > clearSquared;
 		};
 
 		// Then the tree, nearer child first, pruning boxes past the best.
@@ -461,7 +413,7 @@ namespace engine::deform {
 		while (top > 0) {
 			const uint32_t at = stack[--top];
 			const Node &node = Nodes[at];
-			if (BoxDistanceSquared(point, node.Low, node.High) > bestSquared) continue;
+			if (boxes::DistanceSquared(point, {node.Low, node.High}) > bestSquared) continue;
 			if (clear(at)) continue;
 			if (node.Count > 0) {
 				for (uint32_t k = node.First; k < node.First + node.Count; ++k)
@@ -469,8 +421,8 @@ namespace engine::deform {
 						Test(point, time, Order[k], best, bestSquared);
 				continue;
 			}
-			const float dl = BoxDistanceSquared(point, Nodes[node.First].Low, Nodes[node.First].High);
-			const float dr = BoxDistanceSquared(point, Nodes[node.Right].Low, Nodes[node.Right].High);
+			const float dl = boxes::DistanceSquared(point, {Nodes[node.First].Low, Nodes[node.First].High});
+			const float dr = boxes::DistanceSquared(point, {Nodes[node.Right].Low, Nodes[node.Right].High});
 			if (top + 2 > 64) continue;
 			if (dl <= dr) {
 				stack[top++] = node.Right;

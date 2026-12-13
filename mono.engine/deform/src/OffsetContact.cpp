@@ -26,6 +26,9 @@
 #include "Descent.hpp"
 #include "ParticleGeometry.hpp"
 
+#include <engine/core/math/Segments.hpp>
+#include <engine/core/math/Triangles.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -35,6 +38,9 @@
 namespace engine::deform::detail {
 
 	namespace {
+		namespace segments = core::math::segments;
+		namespace triangles = core::math::triangles;
+
 		// OGC's gamma_p: the share of the nearest gap a particle may close
 		// before contact is searched again. Under a half, so two features
 		// closing on each other still leave a gap.
@@ -265,27 +271,20 @@ namespace engine::deform::detail {
 					if (x.X < box.Low.X - query || x.X > box.High.X + query || x.Y < box.Low.Y - query ||
 						x.Y > box.High.Y + query || x.Z < box.Low.Z - query || x.Z > box.High.Z + query)
 						continue;
-					float w[3];
-					int corners = 0;
-					const Vector3 nearest = NearestOnTriangle(
-						x, positions[face[0]], positions[face[1]], positions[face[2]], w, corners
-					);
-					const float distance = ParticleLength(x - nearest);
+					const core::math::Triangle corners{
+						positions[face[0]], positions[face[1]], positions[face[2]]
+					};
+					const triangles::Nearest nearest = triangles::Closest(x, corners);
+					const Vector3 on = triangles::Evaluate(corners, nearest.Weights);
+					const float distance = ParticleLength(x - on);
 					if (distance >= query) continue;
 					// Built within the radius of each other: the surface's own
 					// neighbours, which its links keep apart, not a contact.
-					float restWeights[3];
-					int restCorners = 0;
-					const Vector3 &rest = system.RestPositions[v];
+					const auto &rests = system.RestPositions;
+					const Vector3 &rest = rests[v];
 					if (ParticleLength(
-							rest - NearestOnTriangle(
-									   rest,
-									   system.RestPositions[face[0]],
-									   system.RestPositions[face[1]],
-									   system.RestPositions[face[2]],
-									   restWeights,
-									   restCorners
-								   )
+							rest -
+							triangles::ClosestPoint(rest, {rests[face[0]], rests[face[1]], rests[face[2]]})
 						) < radius)
 						continue;
 					state.NearestParticle[v] = std::min(state.NearestParticle[v], distance);
@@ -294,9 +293,10 @@ namespace engine::deform::detail {
 					OffsetCandidate candidate;
 					uint32_t taken[3];
 					int count = 0;
+					const float w[3] = {nearest.Weights.A, nearest.Weights.B, nearest.Weights.C};
 					for (int k = 0; k < 3; ++k)
 						if (w[k] > 0.0f) taken[count++] = face[size_t(k)];
-					if (corners == 3) {
+					if (nearest.On == triangles::Feature::Face) {
 						candidate.Key = FEATURE_FACE | f;
 						candidate.Count = 3;
 						std::copy(face.begin(), face.end(), candidate.Corners);
@@ -321,7 +321,7 @@ namespace engine::deform::detail {
 					if (!moves) continue;
 					const Vector3 across = (positions[face[1]] - positions[face[0]])
 											   .Cross(positions[face[2]] - positions[face[0]]);
-					const Vector3 out = x - nearest;
+					const Vector3 out = x - on;
 					if (distance > 1e-7f)
 						candidate.Normal = out / distance;
 					else
@@ -393,16 +393,17 @@ namespace engine::deform::detail {
 						mine.Low.Y - query > theirs.High.Y || theirs.Low.Y - query > mine.High.Y ||
 						mine.Low.Z - query > theirs.High.Z || theirs.Low.Z - query > mine.High.Z)
 						continue;
-					float s = 0.0f, t = 0.0f;
-					ClosestSegments(positions[a0], positions[a1], positions[b0], positions[b1], s, t);
+					const auto [s, t] = segments::ClosestBetween(
+						{positions[a0], positions[a1]}, {positions[b0], positions[b1]}
+					);
 					const Vector3 offset = ParticleLerp(positions[a0], positions[a1], s) -
 										   ParticleLerp(positions[b0], positions[b1], t);
 					const float distance = ParticleLength(offset);
 					if (distance >= query) continue;
 					{
 						const auto &rest = system.RestPositions;
-						float rs = 0.0f, rt = 0.0f;
-						ClosestSegments(rest[a0], rest[a1], rest[b0], rest[b1], rs, rt);
+						const auto [rs, rt] =
+							segments::ClosestBetween({rest[a0], rest[a1]}, {rest[b0], rest[b1]});
 						if (ParticleLength(
 								ParticleLerp(rest[a0], rest[a1], rs) - ParticleLerp(rest[b0], rest[b1], rt)
 							) < radius)

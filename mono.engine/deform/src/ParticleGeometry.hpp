@@ -2,8 +2,7 @@
 
 // Geometry the particle solvers share: lengths, a frame's transforms, when a
 // particle's path is surely clear of a collider's shape, the nearest point on
-// that shape in its own frame, when a segment enters one, the closest points
-// of two segments, and the nearest point of a triangle.
+// that shape in its own frame, and when a segment enters one.
 //
 // @tier L9 · shared
 
@@ -511,81 +510,4 @@ namespace engine::deform::detail {
 		}
 		return -1.0f;
 	}
-
-	// The closest points between segments p1-q1 and p2-q2, as parameters
-	// along each (Ericson, Real-Time Collision Detection, 5.1.9).
-	inline void ClosestSegments(
-		const Vector3 &p1, const Vector3 &q1, const Vector3 &p2, const Vector3 &q2, float &s, float &t
-	) {
-		const Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
-		const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
-		if (a <= 1e-12f && e <= 1e-12f) {
-			s = t = 0.0f;
-			return;
-		}
-		if (a <= 1e-12f) {
-			s = 0.0f;
-			t = std::clamp(f / e, 0.0f, 1.0f);
-			return;
-		}
-		const float c = d1.Dot(r);
-		if (e <= 1e-12f) {
-			t = 0.0f;
-			s = std::clamp(-c / a, 0.0f, 1.0f);
-			return;
-		}
-		const float b = d1.Dot(d2), denom = a * e - b * b;
-		s = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
-		t = (b * s + f) / e;
-		if (t < 0.0f) {
-			t = 0.0f;
-			s = std::clamp(-c / a, 0.0f, 1.0f);
-		} else if (t > 1.0f) {
-			t = 1.0f;
-			s = std::clamp((b - c) / a, 0.0f, 1.0f);
-		}
-	}
-
-	// The nearest point of triangle abc to p, its weights on the corners,
-	// and how many of them are not zero (3 inside, 2 on an edge, 1 at a
-	// corner); Ericson, Real-Time Collision Detection, 5.1.5.
-	inline Vector3 NearestOnTriangle(
-		const Vector3 &p, const Vector3 &a, const Vector3 &b, const Vector3 &c, float weights[3], int &corners
-	) {
-		const Vector3 ab = b - a, ac = c - a, ap = p - a;
-		const float d1 = ab.Dot(ap), d2 = ac.Dot(ap);
-		auto set = [&](float u, float v, float w, int k) {
-			weights[0] = u;
-			weights[1] = v;
-			weights[2] = w;
-			corners = k;
-			return a * u + b * v + c * w;
-		};
-		if (d1 <= 0.0f && d2 <= 0.0f) return set(1, 0, 0, 1);
-		const Vector3 bp = p - b;
-		const float d3 = ab.Dot(bp), d4 = ac.Dot(bp);
-		if (d3 >= 0.0f && d4 <= d3) return set(0, 1, 0, 1);
-		const float vc = d1 * d4 - d3 * d2;
-		if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
-			const float v = d1 / (d1 - d3);
-			return set(1 - v, v, 0, 2);
-		}
-		const Vector3 cp = p - c;
-		const float d5 = ab.Dot(cp), d6 = ac.Dot(cp);
-		if (d6 >= 0.0f && d5 <= d6) return set(0, 0, 1, 1);
-		const float vb = d5 * d2 - d1 * d6;
-		if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f) {
-			const float w = d2 / (d2 - d6);
-			return set(1 - w, 0, w, 2);
-		}
-		const float va = d3 * d6 - d5 * d4;
-		if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f) {
-			const float w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-			return set(0, 1 - w, w, 2);
-		}
-		const float denominator = 1.0f / (va + vb + vc);
-		const float v = vb * denominator, w = vc * denominator;
-		return set(1 - v - w, v, w, 3);
-	}
-
 }

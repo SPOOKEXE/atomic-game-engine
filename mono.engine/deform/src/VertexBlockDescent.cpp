@@ -41,6 +41,8 @@
 #include "LinkSearch.hpp"
 #include "ParticleGeometry.hpp"
 
+#include <engine/core/math/Segments.hpp>
+#include <engine/core/math/Triangles.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
 
@@ -60,6 +62,8 @@ namespace engine::deform {
 		using detail::ParticleLerp;
 		using detail::Touch;
 		using detail::TouchKind;
+		namespace segments = core::math::segments;
+		namespace triangles = core::math::triangles;
 
 		// AVBD's warm start: the share of a multiplier kept from one substep
 		// to the next (its alpha times gamma) and the share of a penalty
@@ -308,10 +312,12 @@ namespace engine::deform {
 					w[1] = t;
 					nearest = a + ab * t;
 				} else {
-					int corners = 0;
-					nearest = detail::NearestOnTriangle(
-						x, positions[p[1]], positions[p[2]], positions[p[3]], w, corners
-					);
+					const core::math::Triangle corners{positions[p[1]], positions[p[2]], positions[p[3]]};
+					const core::math::Barycentric at = triangles::Closest(x, corners).Weights;
+					w[0] = at.A;
+					w[1] = at.B;
+					w[2] = at.C;
+					nearest = triangles::Evaluate(corners, at);
 				}
 				const Vector3 offset = x - nearest;
 				const float distance = ParticleLength(offset);
@@ -323,9 +329,8 @@ namespace engine::deform {
 				break;
 			}
 			case TouchKind::Edges: {
-				float s = 0.0f, t = 0.0f;
-				detail::ClosestSegments(
-					positions[p[0]], positions[p[1]], positions[p[2]], positions[p[3]], s, t
+				const auto [s, t] = segments::ClosestBetween(
+					{positions[p[0]], positions[p[1]]}, {positions[p[2]], positions[p[3]]}
 				);
 				const Vector3 offset = ParticleLerp(positions[p[0]], positions[p[1]], s) -
 									   ParticleLerp(positions[p[2]], positions[p[3]], t);
@@ -644,15 +649,13 @@ namespace engine::deform {
 						if (!collides(link.A) || !collides(link.B)) continue;
 						const Vector3 a = end.PointToObjectSpace(aim[link.A] - state.Shoves[c]);
 						const Vector3 b = end.PointToObjectSpace(aim[link.B] - state.Shoves[c]);
-						float s = 0.0f, u = 0.0f;
-						detail::ClosestSegments(a, b, bottom, top, s, u);
+						const auto [s, u] = segments::ClosestBetween({a, b}, {bottom, top});
 						if (s <= 0.0f || s >= 1.0f) continue;
 						const Vector3 core = ParticleLerp(bottom, top, u);
 						const float margin = reach + 2.0f * thickness;
 						if ((ParticleLerp(a, b, s) - core).MagnitudeSquared() >= margin * margin) continue;
 						auto clear = [&](const Vector3 &point) {
-							float ps = 0.0f, pu = 0.0f;
-							detail::ClosestSegments(point, point, bottom, top, ps, pu);
+							const float pu = segments::ClosestBetween({point, point}, {bottom, top}).Second;
 							return (point - ParticleLerp(bottom, top, pu)).MagnitudeSquared() >
 								   reach * reach * 1.0001f;
 						};
@@ -661,8 +664,7 @@ namespace engine::deform {
 							begin.PointToObjectSpace(state.Start[link.A] - state.StartShoves[c]);
 						const Vector3 pb =
 							begin.PointToObjectSpace(state.Start[link.B] - state.StartShoves[c]);
-						float ps = 0.0f, pu = 0.0f;
-						detail::ClosestSegments(pa, pb, bottom, top, ps, pu);
+						const auto [ps, pu] = segments::ClosestBetween({pa, pb}, {bottom, top});
 						Vector3 side = ParticleLerp(pa, pb, ps) - ParticleLerp(bottom, top, pu);
 						if (side.MagnitudeSquared() < 1e-12f) side = ParticleLerp(a, b, s) - core;
 						if (side.MagnitudeSquared() < 1e-18f) continue;
