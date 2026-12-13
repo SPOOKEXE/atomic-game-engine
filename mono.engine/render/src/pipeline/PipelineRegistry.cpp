@@ -78,7 +78,7 @@ namespace engine::render {
 			LogPipelineFailure(name, *result.Failure);
 			return result;
 		}
-		Impl::BuildRoles(*compilation.Package);
+		State->BuildRoles(*compilation.Package);
 		if (core::Name offender; !State->WarmPipeline(*compilation.Package, offender)) {
 			PipelineAdmissionResult result = Refused(
 				PipelineAdmissionStage::Capability,
@@ -254,7 +254,7 @@ namespace engine::render {
 			ENGINE_ERROR("engine default render graph {}", FormatPipelineFailure(compilation.Failure));
 			return false;
 		}
-		Impl::BuildRoles(*compilation.Package);
+		State->BuildRoles(*compilation.Package);
 		State->InstallDefault(std::move(*compilation.Package));
 		return true;
 	}

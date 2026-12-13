@@ -982,9 +982,8 @@ namespace engine::render {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
 		}
-		if (State->ShadowTexture) {
-			gpu::ReleaseTexture(device, State->ShadowTexture);
-		}
+		for (Impl::ShadowMap &map : State->ShadowMaps)
+			if (map.Image.Texture != nullptr) gpu::ReleaseTexture(device, map.Image.Texture);
 		if (State->LocalShadowAtlas) {
 			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
 		}
@@ -1026,10 +1025,8 @@ namespace engine::render {
 				gpu::ReleaseTexture(device, slot.Texture);
 				slot.Texture = nullptr;
 			}
-			if (slot.Depth) {
-				gpu::ReleaseTexture(device, slot.Depth);
-				slot.Depth = nullptr;
-			}
+			if (slot.Depth.Texture != nullptr) gpu::ReleaseTexture(device, slot.Depth.Texture);
+			slot.Depth = {};
 			if (slot.History) {
 				gpu::ReleaseTexture(device, slot.History);
 				slot.History = nullptr;
@@ -1092,8 +1089,8 @@ namespace engine::render {
 
 		State->Meshes.Shutdown();
 		State->Textures.Shutdown();
-		if (State->DepthTexture) {
-			gpu::ReleaseTexture(device, State->DepthTexture);
+		if (State->WindowDepth.Texture) {
+			gpu::ReleaseTexture(device, State->WindowDepth.Texture);
 		}
 		if (State->FallbackTexture) {
 			gpu::ReleaseTexture(device, State->FallbackTexture);

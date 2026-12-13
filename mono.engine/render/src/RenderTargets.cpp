@@ -55,15 +55,11 @@ namespace engine::render {
 			// buffer - no interface hook can have recorded a bind of it - so the
 			// grace period the colour target needs does not apply, and a closed
 			// panel should not go on holding a megabyte of it.
-			if (target.Depth) {
-				gpu::ReleaseTexture(Device, target.Depth);
-				target.Depth = nullptr;
-			}
+			if (target.Depth.Texture != nullptr) gpu::ReleaseTexture(Device, target.Depth.Texture);
+			target.Depth = {};
 
 			target.Width = 0;
 			target.Height = 0;
-			target.DepthWidth = 0;
-			target.DepthHeight = 0;
 			return false;
 		}
 
@@ -449,23 +445,20 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureDepthIn(
-		SDL_GPUTexture *&texture, uint32_t &haveWidth, uint32_t &haveHeight, uint32_t width, uint32_t height
+	bool Renderer::Impl::EnsureDepth(
+		NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
 	) {
-		if (texture && width == haveWidth && height == haveHeight) {
+		if (image.Texture != nullptr && image.Width == width && image.Height == height &&
+			image.Format == format)
 			return true;
-		}
-
-		if (texture) {
-			gpu::ReleaseTexture(Device, texture);
-			texture = nullptr;
-		}
+		if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
+		image = {};
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
+		info.format = format;
 		// Deferred depth-linearisation samples the same depth the geometry pass
-		// writes. The chosen format was probed for both usages at initialisation.
+		// writes. Both usages were probed for the format when the device opened.
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
 		info.height = height;
@@ -473,21 +466,13 @@ namespace engine::render {
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-		texture = gpu::CreateTexture(Device, &info);
-		if (!texture) {
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) {
 			ENGINE_ERROR("depth texture {}x{}: {}", width, height, SDL_GetError());
-			haveWidth = 0;
-			haveHeight = 0;
 			return false;
 		}
-
-		haveWidth = width;
-		haveHeight = height;
+		image = {texture, width, height, format};
 		return true;
-	}
-
-	bool Renderer::Impl::EnsureDepth(uint32_t width, uint32_t height) {
-		return EnsureDepthIn(DepthTexture, DepthWidth, DepthHeight, width, height);
 	}
 
 	void Renderer::Impl::ReleasePbr(PbrSlot &slot) {
@@ -1098,9 +1083,8 @@ namespace engine::render {
 			return true;
 		}
 
-		// The shadow map's own sampler and format, so the two are read the same
-		// way - and `EnsureShadow` is what makes both.
-		if (!EnsureShadow()) {
+		// The shadow map's own sampler, so the two are read the same way.
+		if (!EnsureShadowSampler()) {
 			return false;
 		}
 
@@ -1139,14 +1123,28 @@ namespace engine::render {
 		return LocalShadowAtlas != nullptr;
 	}
 
-	bool Renderer::Impl::EnsureShadow() {
-		if (ShadowTexture != nullptr) {
-			return true;
+	bool Renderer::Impl::EnsureShadow(SDL_GPUTextureFormat format) {
+		constexpr uint64_t IDLE_FRAMES = 120;
+		ShadowMap *chosen = nullptr;
+		for (ShadowMap &map : ShadowMaps) {
+			if (map.Image.Format == format) {
+				chosen = &map;
+			} else if (map.Image.Texture != nullptr && map.UsedFrame + IDLE_FRAMES < FrameCounter) {
+				gpu::ReleaseTexture(Device, map.Image.Texture);
+				map = {};
+			}
 		}
+		for (ShadowMap &map : ShadowMaps)
+			if (chosen == nullptr && map.Image.Texture == nullptr) chosen = &map;
+		if (chosen == nullptr || !EnsureShadowSampler()) return false;
+		chosen->UsedFrame = FrameCounter;
+		ShadowTexture = chosen->Image.Texture;
+		ShadowFormat = format;
+		if (ShadowTexture != nullptr) return true;
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
+		info.format = format;
 
 		// **Both usages, and the sampler one is the point.** A depth attachment
 		// that is only a target cannot be read, and a shadow map that cannot be
@@ -1163,7 +1161,12 @@ namespace engine::render {
 			ENGINE_ERROR("shadow texture: {}", SDL_GetError());
 			return false;
 		}
+		chosen->Image = {ShadowTexture, SHADOW_RESOLUTION, SHADOW_RESOLUTION, format};
+		return true;
+	}
 
+	bool Renderer::Impl::EnsureShadowSampler() {
+		if (ShadowSampler != nullptr) return true;
 		SDL_GPUSamplerCreateInfo sampler{};
 		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
 		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;

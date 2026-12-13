@@ -362,7 +362,7 @@ namespace engine::render {
 			return SceneTexture(slot);
 		}
 		if (role == Impl::ResourceRole::Depth) {
-			return slot < State->SceneSlots.size() ? State->SceneSlots[slot].Depth : nullptr;
+			return slot < State->SceneSlots.size() ? State->SceneSlots[slot].Depth.Texture : nullptr;
 		}
 		if (role == Impl::ResourceRole::Shadow) {
 			return State->ShadowTexture;

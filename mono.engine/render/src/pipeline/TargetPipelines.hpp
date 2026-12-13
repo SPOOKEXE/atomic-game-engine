@@ -51,6 +51,11 @@ namespace engine::render {
 		return PackTargetFormats(std::span(&colour, 1), depth);
 	}
 
+	// The formats of a pass that writes depth alone.
+	constexpr TargetFormats PackDepthFormat(SDL_GPUTextureFormat depth) {
+		return PackTargetFormats(std::span<const SDL_GPUTextureFormat>{}, depth);
+	}
+
 	// The formats a pipeline description was written for.
 	TargetFormats TargetFormatsOf(const SDL_GPUGraphicsPipelineCreateInfo &info);
 

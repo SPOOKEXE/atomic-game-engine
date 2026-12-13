@@ -317,7 +317,7 @@ namespace engine::render {
 		// installed. An installed graph never changes, and `RoleFor` runs for
 		// every texture a node resolves, so the walk over every node and the
 		// interned kind names it compares must not happen per lookup.
-		static void BuildRoles(InstalledPipeline &pipeline) {
+		void BuildRoles(InstalledPipeline &pipeline) const {
 			pipeline.Roles.clear();
 			for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
 				const graph::Node *node = pipeline.Graph.Find(graph::NodeId{value});
@@ -349,9 +349,13 @@ namespace engine::render {
 		// Takes the format of every image the renderer makes for a view from the
 		// graph resource that names it. Fog writes over the lit image only while
 		// both have one format, and into a graph target of its own otherwise.
-		static void ReadImageFormats(InstalledPipeline &pipeline) {
+		//
+		// The scene depth and the shadow map are held in the renderer's own depth
+		// format unless the document asks for sixteen bits.
+		void ReadImageFormats(InstalledPipeline &pipeline) const {
 			ViewImageFormats &formats = pipeline.Formats;
 			formats = {};
+			formats.Depth = formats.Shadow = DepthFormat;
 			const auto formatOf = [&](ResourceRole role) -> std::optional<SDL_GPUTextureFormat> {
 				for (const auto &[identifier, held] : pipeline.Roles) {
 					if (static_cast<ResourceRole>(held) != role) continue;
@@ -383,6 +387,11 @@ namespace engine::render {
 			take(ResourceRole::Occlusion, formats.Occlusion);
 			take(ResourceRole::SkyLit, formats.SkyLit);
 			take(ResourceRole::Surface, formats.Surface);
+			for (const auto &[role, depth] :
+				 {std::pair{ResourceRole::Depth, &formats.Depth},
+				  std::pair{ResourceRole::Shadow, &formats.Shadow}})
+				if (formatOf(role) == SDL_GPU_TEXTUREFORMAT_D16_UNORM)
+					*depth = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 			take(ResourceRole::VolumeLit, formats.Lit);
 			take(ResourceRole::Lit, formats.Lit);
 			if (formatOf(ResourceRole::VolumeLit).value_or(formats.Lit) != formats.Lit)
@@ -880,6 +889,8 @@ namespace engine::render {
 		};
 
 		struct PbrSlot {
+			// The format of the depth buffer `SecondSurfaceDepth` was peeled from.
+			SDL_GPUTextureFormat PeeledDepth = SDL_GPU_TEXTUREFORMAT_INVALID;
 			NamedTexture Albedo;
 			NamedTexture Normal;
 			NamedTexture Material;
@@ -2620,9 +2631,8 @@ namespace engine::render {
 		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
-		SDL_GPUTexture *DepthTexture = nullptr;
-		uint32_t DepthWidth = 0;
-		uint32_t DepthHeight = 0;
+		// The window's scene depth.
+		NamedTexture WindowDepth;
 
 		// --- the offscreen scene target ---------------------------------------
 		//
@@ -2688,9 +2698,7 @@ namespace engine::render {
 			uint32_t SettlingFrames = 0;
 
 			// Per-slot depth matches the block-rounded colour target dimensions.
-			SDL_GPUTexture *Depth = nullptr;
-			uint32_t DepthWidth = 0;
-			uint32_t DepthHeight = 0;
+			NamedTexture Depth;
 
 			// The previous completed graph output. A swapchain image is neither
 			// owned by the renderer nor guaranteed to support sampling, so the
@@ -3214,7 +3222,16 @@ namespace engine::render {
 		// The shadow pipeline with neither face culled, for the rain map.
 		TargetPipeline RainCasterPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
+		// A shadow map of each depth format the installed documents ask for, so two
+		// views of different documents do not make one again every frame.
+		struct ShadowMap {
+			NamedTexture Image;
+			uint64_t UsedFrame = 0;
+		};
+		std::array<ShadowMap, 2> ShadowMaps{};
+		// The map the last `EnsureShadow` chose. `ShadowMaps` owns it.
 		SDL_GPUTexture *ShadowTexture = nullptr;
+		SDL_GPUTextureFormat ShadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
 		// Depth tiles for every shadow-casting local light, kept for the frame
 		// so particle draws can sample them. Created on first use.
@@ -3461,7 +3478,10 @@ namespace engine::render {
 
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
-		bool EnsureShadow();
+		// Makes `ShadowTexture` a map of this format, and drops the other once no
+		// view has used it for a second or two.
+		bool EnsureShadow(SDL_GPUTextureFormat format);
+		bool EnsureShadowSampler();
 		TargetPipeline AmbientResponsePipeline;
 		TargetPipeline DeferredLightingBaselinePipeline;
 		TargetPipeline DeferredLightingDirectionalPipeline;
@@ -3769,17 +3789,9 @@ namespace engine::render {
 		bool EnsureInstanceCapacity(
 			uint32_t rows, uint32_t indices, bool &rowsReallocated, bool &indicesReallocated
 		);
-		bool EnsureDepth(uint32_t width, uint32_t height);
-
-		// The same, into whichever depth texture the caller owns. See
-		// `SceneSlot::Depth` for why a viewport keeps its own.
-		bool EnsureDepthIn(
-			SDL_GPUTexture *&texture,
-			uint32_t &haveWidth,
-			uint32_t &haveHeight,
-			uint32_t width,
-			uint32_t height
-		);
+		// Makes a scene depth buffer of this size and format, keeping the one held
+		// when it already is. See `SceneSlot::Depth` for why a viewport keeps its own.
+		bool EnsureDepth(NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format);
 		bool EnsureScene(uint32_t width, uint32_t height);
 		bool EnsureWindowCapture(uint32_t width, uint32_t height);
 		bool RetainSceneFrame(SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result);

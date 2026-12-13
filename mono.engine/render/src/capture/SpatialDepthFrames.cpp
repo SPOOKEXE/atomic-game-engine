@@ -6,8 +6,8 @@
 
 namespace engine::render {
 	namespace {
-		uint64_t Bytes(uint32_t width, uint32_t height) {
-			return uint64_t(width) * height * 4;
+		uint64_t Bytes(uint32_t width, uint32_t height, SDL_GPUTextureFormat format) {
+			return uint64_t(width) * height * SDL_GPUTextureFormatTexelBlockSize(format);
 		}
 		struct Guard {
 			bool &Busy;
@@ -51,7 +51,11 @@ namespace engine::render {
 		return found->FrameInfo;
 	}
 	bool SpatialDepthFrames::Reserve(
-		SDL_GPUDevice *device, SpatialDepthFrameKey frame, uint32_t width, uint32_t height
+		SDL_GPUDevice *device,
+		SpatialDepthFrameKey frame,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format
 	) {
 		if (Busy || Budget.Busy || !device || !frame.Renderer || !frame.World || !frame.Frame || !width ||
 			!height)
@@ -77,17 +81,17 @@ namespace engine::render {
 		slot.Ready = false;
 		slot.Key = {};
 		slot.FrameInfo = {};
-		if (slot.Depth && (slot.Width != width || slot.Height != height)) {
+		if (slot.Depth && (slot.Width != width || slot.Height != height || slot.Format != format)) {
 			gpu::ReleaseTexture(device, slot.Depth);
-			Budget.Used -= Bytes(slot.Width, slot.Height);
+			Budget.Used -= Bytes(slot.Width, slot.Height, slot.Format);
 			slot.Depth = nullptr;
 		}
 		if (!slot.Depth) {
-			const uint64_t bytes = Bytes(width, height);
+			const uint64_t bytes = Bytes(width, height, format);
 			if (bytes > Budget.Limit || Budget.Used > Budget.Limit - bytes) return false;
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+			info.format = format;
 			info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 			info.width = width;
 			info.height = height;
@@ -100,6 +104,7 @@ namespace engine::render {
 			Budget.Used += bytes;
 			slot.Width = width;
 			slot.Height = height;
+			slot.Format = format;
 		}
 		slot.Key = frame;
 		slot.Reserved = true;
@@ -149,7 +154,7 @@ namespace engine::render {
 		if (found == Slots.end()) return false;
 		if (found->Depth) {
 			gpu::ReleaseTexture(device, found->Depth);
-			Budget.Used -= Bytes(found->Width, found->Height);
+			Budget.Used -= Bytes(found->Width, found->Height, found->Format);
 		}
 		*found = {};
 		return true;
@@ -170,7 +175,7 @@ namespace engine::render {
 			if (!slot.Reserved) continue;
 			if (slot.Depth) {
 				gpu::ReleaseTexture(device, slot.Depth);
-				Budget.Used -= Bytes(slot.Width, slot.Height);
+				Budget.Used -= Bytes(slot.Width, slot.Height, slot.Format);
 			}
 			slot = {};
 		}
@@ -185,7 +190,8 @@ namespace engine::render {
 		});
 		auto pin = std::find_if(Pins.begin(), Pins.end(), [](const Pin &entry) { return !entry.Token; });
 		if (found == Slots.end() || pin == Pins.end()) return 0;
-		const uint64_t token = Readback.Queue(device, found->Depth, frame, found->Width, found->Height, x, y);
+		const uint64_t token =
+			Readback.Queue(device, found->Depth, frame, found->Width, found->Height, x, y, found->Format);
 		if (!token) return 0;
 		++found->Pins;
 		*pin = {token, static_cast<uint32_t>(found - Slots.begin()), false};
@@ -251,7 +257,7 @@ namespace engine::render {
 		for (auto &slot : Slots) {
 			if (slot.Depth) {
 				gpu::ReleaseTexture(device, slot.Depth);
-				Budget.Used -= Bytes(slot.Width, slot.Height);
+				Budget.Used -= Bytes(slot.Width, slot.Height, slot.Format);
 			}
 			slot = {};
 		}

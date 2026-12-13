@@ -345,12 +345,19 @@ namespace engine::render {
 
 			bool depthReady = false;
 			if (Prepared.Offscreen) {
-				Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
-				depthReady = State->EnsureDepthIn(
-					slot.Depth, slot.DepthWidth, slot.DepthHeight, Prepared.TargetWidth, Prepared.TargetHeight
+				depthReady = State->EnsureDepth(
+					State->SlotAt(Input.TargetSlot).Depth,
+					Prepared.TargetWidth,
+					Prepared.TargetHeight,
+					Prepared.Pipeline->Formats.Depth
 				);
 			} else {
-				depthReady = State->EnsureDepth(Prepared.TargetWidth, Prepared.TargetHeight);
+				depthReady = State->EnsureDepth(
+					State->WindowDepth,
+					Prepared.TargetWidth,
+					Prepared.TargetHeight,
+					Prepared.Pipeline->Formats.Depth
+				);
 			}
 
 			if (!depthReady) {
@@ -1234,7 +1241,7 @@ namespace engine::render {
 		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && Prepared.HaveInstances &&
 							  Prepared.SceneCount > 0 &&
 							  (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) &&
-							  State->EnsureShadow();
+							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();
 
@@ -1318,9 +1325,10 @@ namespace engine::render {
 		// The one `EnsureDepth` above filled: this slot's when the world is going
 		// into a texture, the shared window one when it is going to the
 		// swapchain. See `SceneSlot::Depth`.
-		Live.DepthTarget.texture =
-			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->DepthTexture;
-		Live.DepthFormat = State->DepthFormat;
+		const Impl::NamedTexture &depth =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+		Live.DepthTarget.texture = depth.Texture;
+		Live.DepthFormat = depth.Format;
 		Live.DepthTarget.clear_depth = 1.0f;
 		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.

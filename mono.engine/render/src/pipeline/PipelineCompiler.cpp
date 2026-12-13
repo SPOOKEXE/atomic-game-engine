@@ -277,31 +277,6 @@ namespace engine::render {
 			return false;
 		}
 
-		// Refuses a depth output that asks for a width this renderer does not draw.
-		bool AskedDepthRefused(
-			const graph::RenderGraph &pipeline,
-			const graph::Node &node,
-			const graph::NodeKindSpec &spec,
-			std::string &reason
-		) {
-			for (size_t output = 0; output < node.Writes.size(); ++output) {
-				const graph::ResourceDesc &target = *pipeline.FindResourceDesc(node.Writes[output]);
-				const graph::PortSpec *port = WrittenPort(node, spec, output);
-				graph::Precision asked{};
-				graph::Precision fixed{};
-				if (!graph::PrecisionOf(target.Format, asked) ||
-					graph::NumericClassOf(asked) != graph::NumericClass::Depth ||
-					!AsksForPrecision(pipeline, node.Writes[output]))
-					continue;
-				if (port == nullptr || !graph::PrecisionOf(port->Format, fixed) || asked == fixed) continue;
-				reason = "this renderer draws '" + std::string(port->Name.Text()) + "' of " +
-						 std::string(node.Kind.Text()) + " at " + graph::Describe(fixed) + " and not " +
-						 graph::Describe(asked) + "; set its precision to auto";
-				return true;
-			}
-			return false;
-		}
-
 		bool ValidatePipeline(
 			const graph::RenderGraph &pipeline,
 			graph::CompiledGraph &compiled,
@@ -537,11 +512,6 @@ namespace engine::render {
 							return false;
 						}
 						needs.Formats = {targetFormat};
-					}
-					if (AskedDepthRefused(pipeline, *node, *spec, reason)) {
-						stage = PipelineAdmissionStage::Backend;
-						offender = node->Name;
-						return false;
 					}
 					if (caps != nullptr) {
 						if (DeviceRefusesOutput(pipeline, *node, *spec, *caps, reason)) {

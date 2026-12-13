@@ -9,6 +9,8 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 
+#include <array>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -27,17 +29,32 @@ namespace engine::render {
 			const graph::Node &node = *pipeline.Graph.Find(graph::NodeId{value});
 			const graph::NodeKindSpec *spec = graph::FindNodeKind(node.Kind);
 			if (!node.Enabled || spec == nullptr) continue;
+			// A pass tests against its own depth output, or else against the scene's.
+			SDL_GPUTextureFormat depth = pipeline.Formats.Depth;
+			for (const graph::ResourceId resource : node.Writes)
+				if (pipeline.Graph.FindResourceDesc(resource)->Kind == graph::ResourceKind::Depth)
+					depth = node.Kind == core::Name("shadow")	 ? pipeline.Formats.Shadow
+							: node.Kind == core::Name("gbuffer") ? pipeline.Formats.Depth
+																 : StoredFormat(pipeline, resource);
 			const auto add = [&](std::span<const SDL_GPUTextureFormat> kept,
 								 std::span<const SDL_GPUTextureFormat> stored) {
-				for (const SDL_GPUTextureFormat depth : {SDL_GPU_TEXTUREFORMAT_INVALID, DepthFormat}) {
+				const std::array pairs{
+					std::pair{SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID},
+					std::pair{DepthFormat, depth},
+				};
+				for (const auto &[keptDepth, storedDepth] : pairs) {
 					const PipelineTwin twin{
 						.Node = node.Name,
-						.Kept = PackTargetFormats(kept, depth),
-						.Stored = PackTargetFormats(stored, depth),
+						.Kept = PackTargetFormats(kept, keptDepth),
+						.Stored = PackTargetFormats(stored, storedDepth),
 					};
 					if (twin.Kept != twin.Stored) twins.push_back(twin);
 				}
 			};
+			if (node.Kind == core::Name("shadow")) {
+				add({}, {});
+				continue;
+			}
 			// The geometry pass always has every attachment, whether or not the
 			// document names them all.
 			if (node.Kind == core::Name("gbuffer")) {
@@ -54,9 +71,12 @@ namespace engine::render {
 					continue;
 				const SDL_GPUTextureFormat format = StoredFormat(pipeline, resource);
 				if (format == SDL_GPU_TEXTUREFORMAT_INVALID) continue;
+				// Every recipe that writes light was written for half floats.
 				kept.push_back(
 					pipeline.Images[resource.Value - 1].Presented ? ColourFormat()
-																  : DeviceFormat(port->Format, DepthFormat)
+					: HoldsLight(port->Format)
+						? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+						: DeviceFormat(port->Format, DepthFormat)
 				);
 				stored.push_back(format);
 				// A node draws some of its outputs in passes of their own.

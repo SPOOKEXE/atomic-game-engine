@@ -457,11 +457,12 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		bool RecordLocalLightShadow(const glm::mat4 &viewProjection);
-		// Clears `target` and draws every shadow caster into it with
+		// Clears `target`, held in `format`, and draws every shadow caster into it with
 		// `viewProjection`, confined to `region` when one is given.
 		// @param clear Clears the whole target first; later tiles of one atlas load it.
 		bool RecordCasterDepth(
 			SDL_GPUTexture *target,
+			SDL_GPUTextureFormat format,
 			const glm::mat4 &viewProjection,
 			const AtlasQuadrant *region = nullptr,
 			bool clear = true,

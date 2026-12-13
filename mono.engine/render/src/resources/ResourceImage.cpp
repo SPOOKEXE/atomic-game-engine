@@ -491,7 +491,8 @@ namespace engine::render {
 			const bool builtInCameraMotion = resource == core::Name("camera-motion-vectors") &&
 											 viewSlot < PbrSlots.size() &&
 											 source.Texture == PbrSlots[viewSlot].CameraMotionVectors.Texture;
-			slot.Image.Provenance = builtInSecondSurface ? SecondSurfaceProvenance(DepthFormat) : "";
+			slot.Image.Provenance =
+				builtInSecondSurface ? SecondSurfaceProvenance(PbrSlots[viewSlot].PeeledDepth) : "";
 			if (builtInCameraMotion && !PbrSlots[viewSlot].CameraMotionProduced) {
 				slot.Image.Status = ResourceImageStatus::Unsupported;
 				slot.Phase = ResourceImagePhase::Ready;

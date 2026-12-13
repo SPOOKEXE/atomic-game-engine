@@ -17,8 +17,8 @@
 namespace engine::render {
 
 	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection) {
-		if (!State->EnsureShadow() || State->ShadowTexture == nullptr) return false;
-		return RecordCasterDepth(State->ShadowTexture, viewProjection);
+		if (!State->EnsureShadow(Prepared.Pipeline->Formats.Shadow)) return false;
+		return RecordCasterDepth(State->ShadowTexture, State->ShadowFormat, viewProjection);
 	}
 
 	void ViewRecording::EnsureLocalShadowAtlas() {
@@ -46,6 +46,7 @@ namespace engine::render {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
 						State->LocalShadowAtlas,
+						State->DepthFormat,
 						LocalShadowFace(Prepared.SceneLights, row, face, Prepared.SceneLightShadowNear[row]),
 						&region,
 						first
@@ -66,6 +67,7 @@ namespace engine::render {
 
 	bool ViewRecording::RecordCasterDepth(
 		SDL_GPUTexture *texture,
+		SDL_GPUTextureFormat format,
 		const glm::mat4 &viewProjection,
 		const AtlasQuadrant *region,
 		bool clear,
@@ -96,7 +98,7 @@ namespace engine::render {
 		// With no casters the pass is only a clear, and there may be no instance buffers.
 		if (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) {
 			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
-			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, caster.Formats);
+			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, PackDepthFormat(format));
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -175,7 +177,7 @@ namespace engine::render {
 						pass,
 						State->ShadowPipeline,
 						Impl::PipelineFamily::Shadow,
-						State->ShadowPipeline.Formats
+						PackDepthFormat(State->ShadowFormat)
 					);
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -249,7 +251,9 @@ namespace engine::render {
 		if (Prepared.SunCascade && State->EnsureBeams()) {
 			ENGINE_PROFILE_CAT("sun far cascade", core::ProfileCategory::Render);
 			const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION);
-			if (!RecordCasterDepth(State->BeamTexture, Prepared.FarLightViewProjection, &region))
+			if (!RecordCasterDepth(
+					State->BeamTexture, State->DepthFormat, Prepared.FarLightViewProjection, &region
+				))
 				return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
 			State->Beams.SunFarRegion = region.Window;

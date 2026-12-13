@@ -335,7 +335,12 @@ namespace engine::render {
 		}
 		const RainMapPlacement placement = PlaceRainMap(eye, view.RainDirection, extent, RAIN_MAP_RESOLUTION);
 		if (!RecordCasterDepth(
-				world.Depth, placement.ViewProjection, nullptr, true, State->RainCasterPipeline
+				world.Depth,
+				State->DepthFormat,
+				placement.ViewProjection,
+				nullptr,
+				true,
+				State->RainCasterPipeline
 			))
 			return false;
 		world.Rows = placement.Rows;

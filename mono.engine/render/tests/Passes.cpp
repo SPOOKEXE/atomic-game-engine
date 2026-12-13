@@ -1432,7 +1432,9 @@ TEST_CASE("culling hints cannot be attached to a pass that ignores entity filter
 	CHECK(install(Name("occlusion#1"), Name("cull-frustum"), "occlusion"));
 }
 
-TEST_CASE("a precision a pass cannot draw at is refused with the one to use", "[render][graph]") {
+TEST_CASE(
+	"precisions on built-in passes and added nodes install, and a part of a frame does not", "[render][graph]"
+) {
 	Renderer renderer;
 	engine::graph::PipelineSet library;
 	// The lines go in ahead of the output passes, where a view pass still can.
@@ -1445,16 +1447,11 @@ TEST_CASE("a precision a pass cannot draw at is refused with the one to use", "[
 		return renderer.SetPipelineDocument(Name("precision#1"), document, &library);
 	};
 	CHECK(install("set \"precision\" \"float11\" \"deferred-lighting\"\n"));
+	CHECK(install("set \"precision\" \"depth16\" \"shadow\"\n"));
 	CHECK(install(
 		"node \"soft\" \"blur\" view\nreads \"lit\" \"source\"\nwrites \"soft\" \"colour\"\n"
 		"set \"precision\" \"float32\"\n"
 	));
-
-	const auto fixed = install("set \"precision\" \"depth16\" \"shadow\"\n");
-	REQUIRE_FALSE(fixed);
-	CHECK(fixed.Failure->Stage == engine::render::PipelineAdmissionStage::Backend);
-	CHECK(fixed.Failure->Offender == Name("shadow"));
-	CHECK(fixed.Failure->Reason.find("depth32") != std::string::npos);
 
 	// A part of a frame is never installed, whoever asks.
 	CHECK_FALSE(renderer.SetPipelineDocument(

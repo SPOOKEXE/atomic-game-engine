@@ -601,8 +601,8 @@ namespace engine::render {
 		if (context.Reads.size() != 1 || context.Writes.size() != 1) return false;
 		const auto depth = GraphTexture(context.Reads.front(), context, false);
 		const auto target = GraphTexture(context.Writes.front(), context, true);
-		if (!depth.IsValid() || !target.IsValid() || depth.Format != State->DepthFormat ||
-			!HoldsMask(target.Format) || depth.Width != target.Width || depth.Height != target.Height ||
+		if (!depth.IsValid() || !target.IsValid() || !HoldsDepth(depth.Format) || !HoldsMask(target.Format) ||
+			depth.Width != target.Width || depth.Height != target.Height ||
 			State->DepthValidityPipeline == nullptr)
 			return false;
 
@@ -628,7 +628,7 @@ namespace engine::render {
 		if (context.Reads.size() != 1 || context.Writes.size() != 1 || Prepared.Pbr == nullptr) return false;
 		const auto depth = GraphTexture(context.Reads.front(), context, false);
 		const auto target = GraphTexture(context.Writes.front(), context, true);
-		if (!depth.IsValid() || !target.IsValid() || depth.Format != State->DepthFormat ||
+		if (!depth.IsValid() || !target.IsValid() || !HoldsDepth(depth.Format) ||
 			!HoldsMotion(target.Format) || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;

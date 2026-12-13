@@ -172,6 +172,7 @@ set "precision" "float11" "bloom"
 set "precision.normal" "unorm16" "gbuffer"
 set "precision.material" "unorm16" "gbuffer"
 set "precision" "float16" "depth-linearise"
+set "precision" "depth16" "shadow"
 )";
 }
 
@@ -203,6 +204,8 @@ TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][
 		"set \"precision\" \"float16\" \"tonemap\"\n"
 	);
 
+	scene.Install("formats.depth", "set \"precision.depth\" \"depth16\" \"gbuffer\"\n");
+
 	for (const bool wireframe : {false, true}) {
 		scene.Fixture.Render.SetWireframe(wireframe);
 		const CapturedImage expected = scene.Draw("formats.default");
@@ -212,6 +215,10 @@ TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][
 		CHECK(scene.Slot().Lit.Format == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT);
 		CHECK(scene.Slot().Normal.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM);
 		CHECK(scene.Slot().LinearDepth.Format == SDL_GPU_TEXTUREFORMAT_R16_FLOAT);
+		CHECK(
+			render::RendererAccess::State(scene.Fixture.Render)->ShadowFormat ==
+			SDL_GPU_TEXTUREFORMAT_D16_UNORM
+		);
 		// Float11 keeps six bits of mantissa, about one part in a hundred, and the
 		// display curve leaves that at most a few codes. An edge that a half float
 		// distance moves by a texel is the rest.
@@ -240,6 +247,25 @@ TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][
 			{.Absolute = 3.0 / 255,
 			 .AllowedMismatchedPixels = WIDTH * HEIGHT / 200,
 			 .MaximumRootMeanSquareError = 1.5 / 255}
+		);
+
+		// Sixteen bits resolve this scene to about a hundredth of a unit, so only
+		// pixels where two surfaces meet can change owner.
+		const CapturedImage depth = scene.Draw("formats.depth");
+		CHECK(
+			render::RendererAccess::State(scene.Fixture.Render)->SlotAt(scene.View.Slot).Depth.Format ==
+			SDL_GPU_TEXTUREFORMAT_D16_UNORM
+		);
+		CheckImage(
+			scene.Fixture.Render,
+			"target-formats",
+			"depth16" + suffix,
+			"sixteen-bit scene depth",
+			expected.View(),
+			depth.View(),
+			{.Absolute = 6.0 / 255,
+			 .AllowedMismatchedPixels = WIDTH * HEIGHT / 100,
+			 .MaximumRootMeanSquareError = 2.5 / 255}
 		);
 	}
 

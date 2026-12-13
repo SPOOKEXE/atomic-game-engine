@@ -72,7 +72,14 @@ namespace engine::render {
 			frames->Reap(State->Device);
 			if (!frames->Shutdown(State->Device)) return false;
 		}
-		if (!frames->Reserve(State->Device, key, Prepared.SceneWidth, Prepared.SceneHeight)) return false;
+		if (!frames->Reserve(
+				State->Device,
+				key,
+				Prepared.SceneWidth,
+				Prepared.SceneHeight,
+				Prepared.Pipeline->Formats.Depth
+			))
+			return false;
 		SpatialDepthFrameInfo info;
 		info.Key = key;
 		info.SnapshotSequence = view.SpatialSnapshotSequence;
@@ -971,10 +978,7 @@ namespace engine::render {
 				};
 			}
 			if (slot < State->SceneSlots.size()) {
-				const Impl::SceneSlot &scene = State->SceneSlots[slot];
-				return Impl::NamedTexture{
-					scene.Depth, scene.DepthWidth, scene.DepthHeight, State->DepthFormat
-				};
+				return State->SceneSlots[slot].Depth;
 			}
 			return texture;
 		}
@@ -983,7 +987,7 @@ namespace engine::render {
 				State->ShadowTexture,
 				SHADOW_RESOLUTION,
 				SHADOW_RESOLUTION,
-				State->DepthFormat,
+				State->ShadowFormat,
 			};
 		}
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {

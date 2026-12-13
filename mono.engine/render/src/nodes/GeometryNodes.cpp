@@ -913,12 +913,12 @@ namespace engine::render {
 		const auto depth = texture(true, "depth");
 		const auto validity = texture(true, "validity");
 		if (!first.IsValid() || !z.IsValid() || !depth.IsValid() || !validity.IsValid() ||
-			first.Format != State->DepthFormat || z.Format != State->DepthFormat ||
-			!HoldsDistance(depth.Format) || !HoldsMask(validity.Format) || first.Width < depth.Width ||
-			first.Height < depth.Height || z.Width != depth.Width || z.Height != depth.Height ||
-			validity.Width != depth.Width || validity.Height != depth.Height) {
+			!HoldsDepth(first.Format) || !HoldsDepth(z.Format) || !HoldsDistance(depth.Format) ||
+			!HoldsMask(validity.Format) || first.Width < depth.Width || first.Height < depth.Height ||
+			z.Width != depth.Width || z.Height != depth.Height || validity.Width != depth.Width ||
+			validity.Height != depth.Height) {
 			ENGINE_ERROR(
-				"depth-peel resources invalid: valid={}/{}/{}/{} formats={}/{}/{}/{} expected-depth={} "
+				"depth-peel resources invalid: valid={}/{}/{}/{} formats={}/{}/{}/{} "
 				"sizes={}x{}/{}x{}/{}x{}/{}x{}",
 				first.IsValid(),
 				z.IsValid(),
@@ -928,7 +928,6 @@ namespace engine::render {
 				int(z.Format),
 				int(depth.Format),
 				int(validity.Format),
-				int(State->DepthFormat),
 				first.Width,
 				first.Height,
 				z.Width,
@@ -941,7 +940,7 @@ namespace engine::render {
 			return false;
 		}
 
-		const auto depthRule = SecondSurfaceRule(State->DepthFormat);
+		const auto depthRule = SecondSurfaceRule(first.Format);
 		if (!depthRule) return false;
 
 		EnterNamedPass(context.Name);
@@ -1006,6 +1005,7 @@ namespace engine::render {
 			);
 		}
 		SDL_EndGPURenderPass(pass);
+		if (Prepared.Pbr != nullptr) Prepared.Pbr->PeeledDepth = first.Format;
 		Count(RenderCounter::DepthPeelPixels, uint64_t(depth.Width) * depth.Height);
 		return true;
 	}
@@ -1041,16 +1041,16 @@ namespace engine::render {
 		const auto shadow = texture(false, "shadow");
 		const auto colour = texture(true, "colour"), depth = texture(true, "depth"), z = texture(true, "z");
 		if (!opaque.IsValid() || !colour.IsValid() || !depth.IsValid() || !z.IsValid() ||
-			opaque.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || !HoldsLightAndAlpha(colour.Format) ||
-			!HoldsDistance(depth.Format) || z.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT)
+			!HoldsDepth(opaque.Format) || !HoldsLightAndAlpha(colour.Format) ||
+			!HoldsDistance(depth.Format) || !HoldsDepth(z.Format))
 			return false;
 		// The scene depth attachment can retain block-rounded capacity while
 		// this view uses a smaller viewport starting at the same origin.
 		if (opaque.Width < colour.Width || opaque.Height < colour.Height) return false;
 		for (const auto &input : {depth, z, previous.IsValid() ? previous : z})
 			if (input.Width != colour.Width || input.Height != colour.Height) return false;
-		if ((previous.IsValid() && previous.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT) ||
-			!State->DepthLinearPipeline || !State->EnsureTransparentLayer(colour.Format, z.Format))
+		if ((previous.IsValid() && !HoldsDepth(previous.Format)) || !State->DepthLinearPipeline ||
+			!State->EnsureTransparentLayer(colour.Format, z.Format))
 			return false;
 		auto *interface = Prepared.DrawInterface ? Input.GameInterfaceHook : nullptr;
 		const size_t interfaceBatches = interface ? interface->WorldBatchCount() : 0;
@@ -1060,7 +1060,7 @@ namespace engine::render {
 			(!interface->SupportsWorldLayers() ||
 			 (interface->HasWorldOverlay() && !GraphEnabled(core::Name("spatial-overlay"))) ||
 			 !scratchColour.IsValid() || !scratchZ.IsValid() || !HoldsLightAndAlpha(scratchColour.Format) ||
-			 scratchZ.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || scratchColour.Width != colour.Width ||
+			 !HoldsDepth(scratchZ.Format) || scratchColour.Width != colour.Width ||
 			 scratchColour.Height != colour.Height || scratchZ.Width != colour.Width ||
 			 scratchZ.Height != colour.Height ||
 			 !State->EnsureInterfaceLayer(scratchColour.Format, scratchZ.Format)))
