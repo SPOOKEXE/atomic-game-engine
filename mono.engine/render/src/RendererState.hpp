@@ -234,6 +234,7 @@ namespace engine::render {
 			SecondSurfaceZ,
 			SecondSurfaceDepth,
 			SecondSurfaceValidity,
+			OcclusionTrace,
 			Occlusion,
 			Lit,
 			SkyLit,
@@ -291,6 +292,9 @@ namespace engine::render {
 				return output < roles.size() ? roles[output] : ResourceRole::Unknown;
 			}
 			if (node->Kind == core::Name("ssao")) {
+				return ResourceRole::OcclusionTrace;
+			}
+			if (node->Kind == core::Name("ssao-upsample")) {
 				return ResourceRole::Occlusion;
 			}
 			if (node->Kind == core::Name("deferred-lighting")) {
@@ -384,6 +388,8 @@ namespace engine::render {
 			take(ResourceRole::CameraMotionVectors, formats.CameraMotion);
 			take(ResourceRole::SecondSurfaceDepth, formats.SecondSurfaceDepth);
 			take(ResourceRole::SecondSurfaceValidity, formats.SecondSurfaceValidity);
+			take(ResourceRole::OcclusionTrace, formats.OcclusionTrace);
+			formats.Occlusion = formats.OcclusionTrace;
 			take(ResourceRole::Occlusion, formats.Occlusion);
 			take(ResourceRole::SkyLit, formats.SkyLit);
 			take(ResourceRole::Surface, formats.Surface);
@@ -993,6 +999,9 @@ namespace engine::render {
 					return &SecondSurfaceDepth;
 				case ResourceRole::SecondSurfaceValidity:
 					return &SecondSurfaceValidity;
+				// Traced at full resolution, the trace is the finished image.
+				case ResourceRole::OcclusionTrace:
+					return HalfOcclusion.IsValid() ? &HalfOcclusion : &Occlusion;
 				case ResourceRole::Occlusion:
 					return &Occlusion;
 				case ResourceRole::Lit:

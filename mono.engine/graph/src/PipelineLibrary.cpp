@@ -155,10 +155,15 @@ input "shadow" optional
 input "weather-shadow" optional
 output "lit"
 output "occlusion"
+resource "occlusion-trace" colour R8 divisor=2 external=yes
 resource "occlusion" colour R8 divisor=2 external=yes
 node "ssao" view
 reads "linear-depth" "depth"
 reads "normal" "normal"
+writes "occlusion-trace" "occlusion"
+node "ssao-upsample" view
+reads "occlusion-trace" "occlusion"
+reads "linear-depth" "depth"
 writes "occlusion" "occlusion"
 node "deferred-lighting" view
 reads "albedo" "albedo"
@@ -202,6 +207,7 @@ output "local-light-response-2"
 output "local-light-shadow-visibility-2"
 output "local-light-response-3"
 output "local-light-shadow-visibility-3"
+resource "occlusion-trace" colour R8 divisor=2 external=yes
 resource "occlusion" colour R8 divisor=2 external=yes
 resource "local-light-response-0" colour RGBA32F
 resource "local-light-shadow-visibility-0" colour R8
@@ -214,6 +220,10 @@ resource "local-light-shadow-visibility-3" colour R8
 node "ssao" view
 reads "linear-depth" "depth"
 reads "normal" "normal"
+writes "occlusion-trace" "occlusion"
+node "ssao-upsample" view
+reads "occlusion-trace" "occlusion"
+reads "linear-depth" "depth"
 writes "occlusion" "occlusion"
 node "deferred-lighting" view
 reads "albedo" "albedo"
@@ -767,10 +777,15 @@ reads "room-depth" "room-depth"
 reads "room-normal" "room-normal"
 writes "ambient-depth" "depth"
 writes "ambient-normal" "normal"
+resource "occlusion-trace" colour R8 divisor=2 external=yes
 resource "occlusion" colour R8 divisor=2 external=yes
 node "ssao" view
 reads "ambient-depth" "depth"
 reads "ambient-normal" "normal"
+writes "occlusion-trace" "occlusion"
+node "ssao-upsample" view
+reads "occlusion-trace" "occlusion"
+reads "ambient-depth" "depth"
 writes "occlusion" "occlusion"
 node "deferred-lighting" view
 reads "albedo" "albedo"

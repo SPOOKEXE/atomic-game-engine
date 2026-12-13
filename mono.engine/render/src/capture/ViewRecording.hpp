@@ -546,6 +546,7 @@ namespace engine::render {
 		bool RecordNodeCameraMotion(const graph::RunContext &context);
 		bool RecordNodeHzb(const graph::RunContext &context);
 		bool RecordNodeSsao(const graph::RunContext &context);
+		bool RecordNodeSsaoUpsample(const graph::RunContext &context);
 		bool RecordNodeDeferredLighting(const graph::RunContext &context);
 		bool RecordNodeWeatherResidency(const graph::RunContext &context);
 		bool RecordNodeWeatherField(const graph::RunContext &context);

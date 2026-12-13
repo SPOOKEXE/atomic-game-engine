@@ -1380,9 +1380,11 @@ namespace engine::render {
 		sizes.SecondSurface = Recording.GraphEnabled(core::Name("depth-peel"));
 		sizes.CameraMotion = Recording.GraphEnabled(core::Name("camera-motion"));
 		sizes.HalfOcclusion = Prepared.CurrentLighting.HalfResolutionAmbientOcclusion &&
-							  Recording.GraphEnabled(core::Name("ssao"));
+							  Recording.GraphEnabled(core::Name("ssao")) &&
+							  Recording.GraphEnabled(core::Name("ssao-upsample"));
 		outputDimensions(core::Name("depth-linearise"), 0, sizes.LinearWidth, sizes.LinearHeight);
 		outputDimensions(core::Name("ssao"), 0, sizes.OcclusionWidth, sizes.OcclusionHeight);
+		outputDimensions(core::Name("ssao-upsample"), 0, sizes.OcclusionWidth, sizes.OcclusionHeight);
 		// Optional lighting outputs do not choose the primary colour extent.
 		outputDimensions(
 			core::Name("deferred-lighting"), 0, sizes.LitWidth, sizes.LitHeight, core::Name("colour")

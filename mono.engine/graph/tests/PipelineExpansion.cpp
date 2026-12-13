@@ -90,6 +90,18 @@ namespace {
 		return out;
 	}
 
+	PipelineSet GoldenFrames(const char *file) {
+		std::ifstream input(std::string(MONO_SOURCE_ROOT "/mono.engine/graph/tests/golden/") + file);
+		REQUIRE(input);
+		const std::string text{std::istreambuf_iterator<char>(input), {}};
+		PipelineSet set;
+		PipelineDocumentError error;
+		const Status read = Read(text, set, error);
+		INFO(error.Reason);
+		REQUIRE(read == Status::Ok);
+		return set;
+	}
+
 	struct Refusal {
 		Status Why;
 		std::string Offender;
@@ -133,18 +145,12 @@ writes "out" "colour"
 }
 
 TEST_CASE("the shipped frames expand to the frames their authors wrote pass by pass", "[graph][composite]") {
-	// The same two frames as flat version 3 text, one line per pass, which is also
-	// what an old saved world holds.
-	std::ifstream file(MONO_SOURCE_ROOT "/mono.engine/graph/tests/golden/DefaultFrames.pipelines");
-	REQUIRE(file);
-	const std::string text{std::istreambuf_iterator<char>(file), {}};
-	PipelineSet flat;
-	PipelineDocumentError error;
-	REQUIRE(Read(text, flat, error) == Status::Ok);
+	const PipelineSet flat = GoldenFrames("DefaultFrames.pipelines");
 	CHECK(Frame(DefaultPbrDocument()) == Frame(*flat.Find(Name("default"))));
 	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*flat.Find(Name("capture"))));
 
 	// Every node of the default says which composite it came out of.
+	PipelineDocumentError error;
 	PipelineExpansion expansion;
 	REQUIRE(ExpandDocument(DefaultPbrDocument(), nullptr, expansion, error) == Status::Ok);
 	CHECK(expansion.CompositeOf.size() == NodeNames(expansion.Flat).size());
@@ -162,6 +168,58 @@ TEST_CASE("the shipped frames expand to the frames their authors wrote pass by p
 		INFO(edit.Target.Text());
 		CHECK(std::find(stated.begin(), stated.end(), edit.Target) != stated.end());
 	}
+}
+
+TEST_CASE(
+	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
+) {
+	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
+	CHECK(Frame(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
+	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
+}
+
+TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {
+	// Unnamed ports bind in the order the node declares them, a taken name gets a
+	// number, and a node that was off stays off whole.
+	PipelineDocument document;
+	PipelineDocumentError error;
+	const Status read = Read(
+		R"(renderpipeline 2
+resource "linear" colour R16F 0 0 1 no
+resource "facing" colour RGB10A2 0 0 1 no
+resource "shade" colour R8 0 0 4 yes
+resource "shade-trace" colour R8 0 0 1 no
+node "ssao-upsample" "clear" view no
+writes "linear"
+writes "shade-trace"
+writes "facing"
+node "corners" "ssao" view no
+reads "linear"
+reads "facing"
+writes "shade"
+enable "corners" no
+)",
+		document,
+		error
+	);
+	INFO(error.Reason);
+	REQUIRE(read == Status::Ok);
+	RenderGraph graph;
+	REQUIRE(ReplayDocument(document, nullptr, graph, error) == Status::Ok);
+	REQUIRE(graph.Count() == 3);
+	const Node &traced = *graph.Find({2});
+	const Node &widened = *graph.Find({3});
+	CHECK(widened.Name == Name("ssao-upsample-2"));
+	CHECK(widened.Kind == Name("ssao-upsample"));
+	CHECK_FALSE(widened.Enabled);
+	REQUIRE(widened.Reads.size() == 2);
+	CHECK(widened.Reads[0] == traced.Writes[0]);
+	CHECK(widened.Reads[1] == traced.Reads[0]);
+	CHECK(graph.FindResourceDesc(widened.Writes[0])->Name == Name("shade"));
+	const ResourceDesc &trace = *graph.FindResourceDesc(traced.Writes[0]);
+	CHECK(trace.Name == Name("shade-trace-2"));
+	CHECK(trace.Divisor == 4);
+	CHECK(trace.External);
 }
 
 TEST_CASE("every built-in subgraph previews on its own and states its boundary", "[graph][composite]") {
@@ -260,8 +318,10 @@ TEST_CASE("edits outside a composite reach the nodes inside it by flat name", "[
 		return document;
 	};
 	CHECK(
-		Frame(edited("enable \"lighting\" no\n")) ==
-		Frame(edited("enable \"ssao\" no\nenable \"deferred-lighting\" no\n"))
+		Frame(edited("enable \"lighting\" no\n")) == Frame(edited(
+														 "enable \"ssao\" no\nenable \"ssao-upsample\" no\n"
+														 "enable \"deferred-lighting\" no\n"
+													 ))
 	);
 	// Off and on again leaves a node that is off on its own still off.
 	CHECK(Frame(edited("enable \"geometry\" no\nenable \"geometry\" yes\n")) == Frame(edited("")));

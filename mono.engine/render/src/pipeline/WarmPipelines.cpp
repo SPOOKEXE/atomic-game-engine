@@ -74,9 +74,8 @@ namespace engine::render {
 				// Every recipe that writes light was written for half floats.
 				kept.push_back(
 					pipeline.Images[resource.Value - 1].Presented ? ColourFormat()
-					: HoldsLight(port->Format)
-						? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-						: DeviceFormat(port->Format, DepthFormat)
+					: HoldsLight(port->Format)					  ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+																  : DeviceFormat(port->Format, DepthFormat)
 				);
 				stored.push_back(format);
 				// A node draws some of its outputs in passes of their own.

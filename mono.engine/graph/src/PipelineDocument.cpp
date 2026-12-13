@@ -22,6 +22,8 @@ namespace engine::graph {
 		// one**, so a reader knows which shape it is holding from the first line
 		// instead of from whether a `pipeline` line ever turns up.
 		constexpr int NEWEST_VERSION = 4;
+		// The last version whose nodes run passes the document does not name.
+		constexpr int LAST_HIDING_VERSION = 3;
 		constexpr std::string_view HEADERS[] = {
 			"renderpipeline 4", "renderpipeline 3", "renderpipeline 2", "renderpipeline 1"
 		};
@@ -1109,6 +1111,7 @@ namespace engine::graph {
 				return Malformed(all, whole, expected, error);
 			saved.RecordInto(document, std::move(edit));
 		}
+		if (NEWEST_VERSION - header <= LAST_HIDING_VERSION) StateHiddenPasses(document);
 		return PipelineDocumentStatus::Ok;
 	}
 
@@ -1139,6 +1142,7 @@ namespace engine::graph {
 		SavedEdits saved;
 		const auto flush = [&] {
 			if (open.IsValid()) {
+				if (NEWEST_VERSION - header <= LAST_HIDING_VERSION) StateHiddenPasses(document);
 				set.Set(open, std::move(document));
 			}
 			document.Clear();

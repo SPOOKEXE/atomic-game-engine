@@ -33,4 +33,10 @@ namespace engine::graph {
 	//                 picks the port when the line names none.
 	// @return Nothing when the kind is unknown or has no such output.
 	std::optional<Edit> DeclaredByPort(core::Name kind, const Edit &write, size_t position);
+
+	// Adds the nodes a document of version 3 or older leaves out because their
+	// passes ran inside the nodes it does name: one for the half-resolution step
+	// of `ssao`. Each is named, wired and switched on or off after the node that
+	// ran it, and the edits already there keep their order.
+	void StateHiddenPasses(PipelineDocument &document);
 }

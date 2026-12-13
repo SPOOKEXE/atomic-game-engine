@@ -88,6 +88,8 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("ssao"), &ViewRecording::RecordNodeSsao);
 
+		frameNodes.Set(core::Name("ssao-upsample"), &ViewRecording::RecordNodeSsaoUpsample);
+
 		frameNodes.Set(core::Name("deferred-lighting"), &ViewRecording::RecordNodeDeferredLighting);
 
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
@@ -749,57 +751,64 @@ namespace engine::render {
 			aoUniforms.Target.w = 1;
 		}
 
-		// `Lighting.AmbientOcclusionQuality = Half` traces a quarter of the
-		// pixels into the half-size target and upsamples by depth into the
-		// full-size plane every consumer reads, so nothing downstream changes.
-		const bool half = Prepared.PbrDimensions.HalfOcclusion && pbr.HalfOcclusion.Texture != nullptr &&
-						  State->SsaoUpsamplePipeline != nullptr;
-		if (half) {
-			ENGINE_PROFILE_CAT("ssao half resolution", core::ProfileCategory::Render);
-			fullscreen(
-				context.Name,
-				State->SsaoPipeline,
-				pbr.HalfOcclusion,
-				aoBindings,
-				&aoUniforms,
-				nullptr,
-				SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
-			);
-			const std::array upsampleBindings = {
-				SDL_GPUTextureSamplerBinding{pbr.HalfOcclusion.Texture, sampler},
-				SDL_GPUTextureSamplerBinding{depth.Texture, sampler},
-			};
-			fullscreen(
-				context.Name,
-				State->SsaoUpsamplePipeline,
-				pbr.Occlusion,
-				upsampleBindings,
-				&aoUniforms,
-				nullptr,
-				SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
-			);
-		} else {
-			fullscreen(
-				context.Name,
-				State->SsaoPipeline,
-				pbr.Occlusion,
-				aoBindings,
-				&aoUniforms,
-				nullptr,
-				SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
-			);
-		}
+		// `Lighting.AmbientOcclusionQuality = Half` traces a quarter of the pixels
+		// into a half-size image, which `ssao-upsample` widens.
+		fullscreen(
+			context.Name,
+			State->SsaoPipeline,
+			pbr.HalfOcclusion.IsValid() ? pbr.HalfOcclusion : pbr.Occlusion,
+			aoBindings,
+			&aoUniforms,
+			nullptr,
+			SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
+		);
 		pbr.OcclusionProvenance = {
 			.SourceState = AmbientOcclusionSourceState::Estimated,
 			.ProducerFrame = State->FrameCounter,
 			.Enabled = true,
 			.SampleCount = SSAO_SAMPLE_COUNT,
 			.RadiusWorldUnits = SSAO_RADIUS_WORLD_UNITS,
-			.Denoiser = half ? AmbientOcclusionDenoiser::DepthAwareUpsample : AmbientOcclusionDenoiser::None,
+			.Denoiser = AmbientOcclusionDenoiser::None,
 			.TemporalHistory = AmbientOcclusionTemporalHistory::Disabled,
 			.BackgroundValue = 1.0f,
 			.BackgroundClassification = AmbientOcclusionBackgroundClassification::Unavailable
 		};
+		return true;
+	}
+
+	// Widens a half-resolution trace into the plane lighting reads. A frame that
+	// traced at full resolution, or cleared the plane instead, has nothing to do.
+	bool ViewRecording::RecordNodeSsaoUpsample(const graph::RunContext &context) {
+		Impl::PbrSlot &pbr = *Prepared.Pbr;
+		const bool traced = pbr.OcclusionProvenance.SourceState == AmbientOcclusionSourceState::Estimated &&
+							pbr.OcclusionProvenance.ProducerFrame == State->FrameCounter;
+		if (!pbr.HalfOcclusion.IsValid() || !traced) return true;
+		ENGINE_PROFILE_CAT("ssao upsample", core::ProfileCategory::Render);
+		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
+		const auto occlusion = GraphTexture(context.Reads[0], context, false);
+		const auto depth = GraphTexture(context.Reads[1], context, false);
+		const auto target = GraphTexture(context.Writes[0], context, true);
+		if (!occlusion.IsValid() || !depth.IsValid() || !target.IsValid()) return false;
+		const std::array bindings{
+			SDL_GPUTextureSamplerBinding{occlusion.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{depth.Texture, Live.Sampler},
+		};
+		auto uniforms = Prepared.Uniforms;
+		// Depth that is not the view's own fills its whole image.
+		if (depth.Texture != pbr.LinearDepth.Texture) {
+			uniforms.Target.z = 1;
+			uniforms.Target.w = 1;
+		}
+		Fullscreen(
+			context.Name,
+			State->SsaoUpsamplePipeline,
+			target,
+			bindings,
+			&uniforms,
+			nullptr,
+			SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f}
+		);
+		pbr.OcclusionProvenance.Denoiser = AmbientOcclusionDenoiser::DepthAwareUpsample;
 		return true;
 	}
 

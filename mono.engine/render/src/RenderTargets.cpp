@@ -611,7 +611,12 @@ namespace engine::render {
 		}
 		make(made.Occlusion, formats.Occlusion, occlusionWidth, occlusionHeight);
 		if (dimensions.HalfOcclusion)
-			make(made.HalfOcclusion, formats.Occlusion, (occlusionWidth + 1) / 2, (occlusionHeight + 1) / 2);
+			make(
+				made.HalfOcclusion,
+				formats.OcclusionTrace,
+				(occlusionWidth + 1) / 2,
+				(occlusionHeight + 1) / 2
+			);
 		make(made.Lit, formats.Lit, dimensions.LitWidth, dimensions.LitHeight);
 		make(made.SkyLit, formats.SkyLit, dimensions.LitWidth, dimensions.LitHeight);
 

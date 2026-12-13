@@ -549,6 +549,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"second-surface-depth",
 		"second-surface-validity",
 		"linear-depth",
+		"occlusion-trace",
 		"occlusion",
 		"lit",
 		"sky-lit",
@@ -598,6 +599,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"depth-peel",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
 		"sky",
 		"weather-integrate",
@@ -659,6 +661,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"gbuffer",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
 		"sky",
 		"weather-integrate",
@@ -704,6 +707,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"gbuffer",
 		"depth-linearise",
 		"ssao",
+		"ssao-upsample",
 		"deferred-lighting",
 		"sky",
 		"weather-integrate",
@@ -733,7 +737,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 37 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 38 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -766,15 +770,15 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	CHECK(access("surface-wetness", "gbuffer") == Access::Read);
 	CHECK(profile.Resources[5].Width == 1024);
 	CHECK(profile.Resources[5].Height == 512);
-	CHECK(profile.Resources[33].Width == 320);
-	CHECK(profile.Resources[33].Height == 240);
+	CHECK(profile.Resources[34].Width == 320);
+	CHECK(profile.Resources[34].Height == 240);
 	// Potential identity inputs stay alive for named previews and captures.
 	// At 640x480 the sky/weather bypass pins two 2,457,600-byte RGBA16F images.
 	// One extra physical target permits inactive forwarding with only the final
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
 	// The adornments pass keeps the 1,228,800-byte depth live past the tone map.
-	CHECK(profile.PeakBytes == 47'975'424);
-	CHECK(profile.TotalBytes == 71'322'624);
+	CHECK(profile.PeakBytes == 48'052'224);
+	CHECK(profile.TotalBytes == 71'399'424);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -816,6 +820,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"linear-depth",
 		"-",
+		"-",
 		"lit",
 		"emissive",
 		"weather-clouds",
@@ -851,6 +856,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:surface-capture@graphics:gbuffer@graphics",
 		"serial:depth-linearise@graphics",
 		"serial:ssao@graphics",
+		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
 		"serial:sky@graphics",
 		"serial:weather-integrate@compute",
@@ -878,11 +884,11 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:8-12:surface-capture:gbuffer:depth-linearise:ssao:deferred-lighting:sky",
-		"compute:13-14:weather-integrate:weather-reconstruct",
-		"graphics:15-26:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
+		"graphics:8-13:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:deferred-lighting:sky",
+		"compute:14-15:weather-integrate:weather-reconstruct",
+		"graphics:16-27:fog:mirror-overlay:transparent:wormholes:shader-lenses:dof:god-rays:bloom:tonemap:"
 		"adornments:present:interface:overlay",
-		"transfer:27-27:output-image",
+		"transfer:28-28:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

@@ -104,6 +104,9 @@ namespace engine::render {
 		SDL_GPUTextureFormat CameraMotion = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
 		SDL_GPUTextureFormat SecondSurfaceDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		SDL_GPUTextureFormat SecondSurfaceValidity = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+		// What `ssao` writes when it traces fewer pixels than its readers want, and
+		// what those readers sample.
+		SDL_GPUTextureFormat OcclusionTrace = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 		SDL_GPUTextureFormat Occlusion = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 		SDL_GPUTextureFormat Lit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		SDL_GPUTextureFormat SkyLit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
