@@ -1923,7 +1923,11 @@ namespace engine::ecs {
 	// --- snapshots ---------------------------------------------------------
 
 	bool Store::Save(core::ByteWriter &writer) const {
-		return SaveSnapshot(*State, StoreName, writer);
+		return SaveSnapshot(*State, StoreName, writer, nullptr);
+	}
+
+	bool Store::SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const {
+		return SaveSnapshot(*State, StoreName, writer, &leftOut);
 	}
 
 	bool Store::Load(core::ByteReader &reader) {

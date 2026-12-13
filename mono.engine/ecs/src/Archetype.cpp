@@ -221,12 +221,11 @@ namespace engine::ecs {
 
 namespace engine::ecs {
 
-	bool Archetype::Write(core::ByteWriter &writer) const {
-		for (const Column &column : Columns) {
-			if (!column.Describe().Serialisable && column.Describe().Size > 0) {
-				return false;
-			}
-		}
+	bool Archetype::Write(core::ByteWriter &writer, bool savedOnly) const {
+		const auto unwritable = [](const Column &column) {
+			return !column.Describe().Serialisable && column.Describe().Size > 0;
+		};
+		if (!savedOnly && std::any_of(Columns.begin(), Columns.end(), unwritable)) return false;
 
 		// The entity ids first, because a reader needs them to put the
 		// directory back before it can make sense of anything pointing at them.
@@ -235,6 +234,7 @@ namespace engine::ecs {
 		}
 
 		for (const Column &column : Columns) {
+			if (savedOnly && unwritable(column)) continue;
 			if (!column.Write(writer)) {
 				return false;
 			}

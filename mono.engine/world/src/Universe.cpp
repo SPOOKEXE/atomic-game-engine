@@ -756,8 +756,16 @@ namespace engine::world {
 		return SaveInternal(writer, {}, nullptr);
 	}
 
+	bool Universe::SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const {
+		return SaveInternal(writer, {}, nullptr, &leftOut);
+	}
+
 	bool Universe::WriteWorld(
-		core::ByteWriter &writer, const World &world, core::Name host, std::vector<std::byte> *storeCopy
+		core::ByteWriter &writer,
+		const World &world,
+		core::Name host,
+		std::vector<std::byte> *storeCopy,
+		std::vector<core::Name> *leftOut
 	) {
 		writer.WriteName(world.Name());
 		writer.WriteDouble(world.Settings().TickRate);
@@ -793,7 +801,8 @@ namespace engine::world {
 		// Length-prefixed, so a reader that does not understand a world can
 		// skip it rather than losing its place in the stream.
 		core::ByteWriter storage(0, writer.Remaining());
-		if (!const_cast<World &>(world).Storage().Save(storage)) {
+		const ecs::Store &store = const_cast<World &>(world).Storage();
+		if (!(leftOut == nullptr ? store.Save(storage) : store.SaveForComparison(storage, *leftOut))) {
 			return false;
 		}
 		writer.WriteUInt32(static_cast<uint32_t>(storage.Size()));
@@ -803,7 +812,10 @@ namespace engine::world {
 	}
 
 	bool Universe::SaveInternal(
-		core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+		core::ByteWriter &writer,
+		core::Name affected,
+		std::vector<std::byte> *affectedStore,
+		std::vector<core::Name> *leftOut
 	) const {
 		RequireDriverThread("Save");
 		if (Ticking) return false;
@@ -832,7 +844,7 @@ namespace engine::world {
 			// answering for a world that is still running somewhere else.
 			const core::Name host = index < Hosts.size() ? Hosts[index] : core::Name{};
 			const bool wanted = affectedStore != nullptr && world->Name() == affected;
-			if (!WriteWorld(writer, *world, host, wanted ? affectedStore : nullptr)) {
+			if (!WriteWorld(writer, *world, host, wanted ? affectedStore : nullptr, leftOut)) {
 				return false;
 			}
 		}
@@ -985,7 +997,7 @@ namespace engine::world {
 		if (Ticking || TickExchangeFrameOpen() || world == nullptr || IsRemote(id)) return false;
 		writer.WriteUInt64(WORLD_MAGIC);
 		writer.WriteUInt32(SNAPSHOT_VERSION);
-		return WriteWorld(writer, *world, {}, nullptr);
+		return WriteWorld(writer, *world, {}, nullptr, nullptr);
 	}
 
 	WorldId Universe::LoadWorld(core::ByteReader &reader, core::Name expected) {

@@ -780,6 +780,15 @@ namespace engine::world {
 		// @return `false` when a world holds a component with no serialisation.
 		bool Save(core::ByteWriter &writer) const;
 
+		// Writes the same for comparing two runs, never for loading.
+		//
+		// @param writer  The writer to append to.
+		// @param leftOut Gains the name of each component some world holds that
+		//                has no serialisation, whose values are left out.
+		// @return `false` when the universe cannot be read now.
+		// @sa ecs::Store::SaveForComparison
+		bool SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const;
+
 		// Replaces everything with a saved universe.
 		//
 		// On any failure the universe is left **empty** rather than half
@@ -1112,12 +1121,19 @@ namespace engine::world {
 		// One world as a snapshot carries it.
 		struct SavedWorld;
 		static bool WriteWorld(
-			core::ByteWriter &writer, const World &world, core::Name host, std::vector<std::byte> *storeCopy
+			core::ByteWriter &writer,
+			const World &world,
+			core::Name host,
+			std::vector<std::byte> *storeCopy,
+			std::vector<core::Name> *leftOut
 		);
 		static bool ReadWorld(core::ByteReader &reader, uint32_t version, SavedWorld &saved);
 		bool RestoreWorld(WorldId id, const SavedWorld &saved);
 		bool SaveInternal(
-			core::ByteWriter &writer, core::Name affected, std::vector<std::byte> *affectedStore
+			core::ByteWriter &writer,
+			core::Name affected,
+			std::vector<std::byte> *affectedStore,
+			std::vector<core::Name> *leftOut = nullptr
 		) const;
 		bool LoadInternal(core::ByteReader &reader, const Universe *layout, core::Name affected);
 		bool LoadReplacement(

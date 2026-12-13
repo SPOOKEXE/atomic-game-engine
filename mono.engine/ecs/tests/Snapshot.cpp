@@ -1041,6 +1041,51 @@ TEST_CASE("a component with no serialisation refuses the snapshot", "[ecs]") {
 	REQUIRE_FALSE(store.Save(writer));
 }
 
+TEST_CASE("a world is compared by every component that can be saved", "[ecs]") {
+	const auto build = [](Store &store, float spot, const char *text, bool extra) {
+		const Entity entity = store.Create();
+		store.Set(entity, Spot{spot, 0.0f});
+		Unwritable value;
+		value.Text = text;
+		store.Set<Unwritable>(entity, value);
+		store.SetResource(value);
+		if (extra) store.Set<Unwritable>(store.Create(), value);
+	};
+	const auto written = [](const Store &store) {
+		ByteWriter writer;
+		std::vector<engine::core::Name> leftOut;
+		REQUIRE(store.SaveForComparison(writer, leftOut));
+		// Once, though a row and a resource both hold one.
+		REQUIRE(leftOut == std::vector{Components::Describe(Components::Of<Unwritable>()).Name});
+		return std::vector<std::byte>(writer.Bytes().begin(), writer.Bytes().end());
+	};
+	Store first("compared"), same("compared"), moved("compared"), wider("compared");
+	build(first, 1.0f, "one", false);
+	build(same, 1.0f, "another", false);
+	build(moved, 2.0f, "one", false);
+	build(wider, 1.0f, "one", true);
+
+	const auto bytes = written(first);
+	CHECK(written(same) == bytes);
+	CHECK(written(moved) != bytes);
+	CHECK(written(wider) != bytes);
+
+	// A world missing a column must never be restored by accident.
+	Store into("into");
+	ByteReader reader(bytes);
+	CHECK_FALSE(into.Load(reader));
+
+	// With nothing to leave out these are the bytes of a snapshot.
+	Store plain("plain");
+	plain.Set(plain.Create(), Spot{3.0f, 0.0f});
+	ByteWriter saved, compared;
+	std::vector<engine::core::Name> leftOut;
+	REQUIRE(plain.Save(saved));
+	REQUIRE(plain.SaveForComparison(compared, leftOut));
+	CHECK(leftOut.empty());
+	CHECK(std::ranges::equal(saved.Bytes(), compared.Bytes()));
+}
+
 TEST_CASE("a snapshot naming a component this build does not have is refused", "[ecs]") {
 	// **The cross-build case, and the one that cannot be produced by corrupting
 	// bytes at random.** A save file from a build that had a component this one

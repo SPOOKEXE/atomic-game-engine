@@ -211,7 +211,30 @@ namespace engine::ecs {
 		}
 	}
 
-	bool SaveSnapshot(const StoreState &state, std::string_view name, core::ByteWriter &writer) {
+	bool SaveSnapshot(
+		const StoreState &state,
+		std::string_view name,
+		core::ByteWriter &writer,
+		std::vector<core::Name> *leftOut
+	) {
+		// Whether a component can be written, or may be passed over by name.
+		const auto accept = [&](const TypeDescriptor &descriptor, std::string_view kind) {
+			if (descriptor.Size == 0 || descriptor.Serialisable) return true;
+			if (leftOut == nullptr) {
+				ENGINE_ERROR(
+					"store '{}': cannot snapshot, {} '{}' has no serialisation.",
+					name,
+					kind,
+					descriptor.Name.Text()
+				);
+				return false;
+			}
+			if (std::find(leftOut->begin(), leftOut->end(), descriptor.Name) == leftOut->end()) {
+				leftOut->push_back(descriptor.Name);
+			}
+			return true;
+		};
+
 		// The component names this snapshot mentions, in the order it mentions
 		// them. Tables refer to components by their ordinal here rather than by
 		// name repeated per table, and the reader resolves ordinals once.
@@ -237,20 +260,12 @@ namespace engine::ecs {
 		for (const Archetype &table : state.Tables) {
 			body.WriteUInt32(static_cast<uint32_t>(table.Set().Size()));
 			for (const ComponentId id : table.Set().Ids()) {
-				const TypeDescriptor &descriptor = Components::Describe(id);
-				if (descriptor.Size > 0 && !descriptor.Serialisable) {
-					ENGINE_ERROR(
-						"store '{}': cannot snapshot, component '{}' has no serialisation.",
-						name,
-						descriptor.Name.Text()
-					);
-					return false;
-				}
+				if (!accept(Components::Describe(id), "component")) return false;
 				body.WriteUInt32(ordinalOf(id));
 			}
 
 			body.WriteUInt64(table.Rows());
-			if (!table.Write(body)) {
+			if (!table.Write(body, leftOut != nullptr)) {
 				return false;
 			}
 		}
@@ -279,15 +294,9 @@ namespace engine::ecs {
 			const Column &column = *state.Resources.Find(index);
 			const ComponentId id{index};
 			const TypeDescriptor &descriptor = Components::Describe(id);
-			if (descriptor.Size > 0 && !descriptor.Serialisable) {
-				ENGINE_ERROR(
-					"store '{}': cannot snapshot, resource '{}' has no serialisation.",
-					name,
-					descriptor.Name.Text()
-				);
-				return false;
-			}
+			if (!accept(descriptor, "resource")) return false;
 			body.WriteUInt32(ordinalOf(id));
+			if (descriptor.Size > 0 && !descriptor.Serialisable) continue;
 			if (!column.Write(body)) {
 				return false;
 			}

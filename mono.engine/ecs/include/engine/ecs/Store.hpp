@@ -2432,6 +2432,18 @@ namespace engine::ecs {
 		//         that cannot be read back.
 		bool Save(core::ByteWriter &writer) const;
 
+		// Writes this world for comparing with another, never for loading.
+		//
+		// What `Save` writes, except that the values of a component with no
+		// serialisation are left out and named. Which rows hold one is still
+		// written. `Load` refuses the result when anything was left out.
+		//
+		// @param writer  The writer to append to.
+		// @param leftOut Gains the name of each component left out that it does
+		//                not hold yet.
+		// @return `false` when a script's component has no writable definition.
+		bool SaveForComparison(core::ByteWriter &writer, std::vector<core::Name> &leftOut) const;
+
 		// Replaces this world's entire contents with a snapshot.
 		//
 		// On any failure the store is left **empty** rather than half-restored,

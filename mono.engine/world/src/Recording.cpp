@@ -1,6 +1,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/world/Recording.hpp>
 
+#include <algorithm>
+#include <string>
+
 namespace engine::world {
 
 	namespace {
@@ -10,8 +13,20 @@ namespace engine::world {
 
 	std::optional<uint64_t> FingerprintOf(const Universe &universe) {
 		core::ByteWriter writer;
-		if (!universe.Save(writer)) {
+		std::vector<core::Name> leftOut;
+		if (!universe.SaveForComparison(writer, leftOut)) {
 			return std::nullopt;
+		}
+		if (!leftOut.empty()) {
+			std::sort(leftOut.begin(), leftOut.end(), [](core::Name left, core::Name right) {
+				return left.Text() < right.Text();
+			});
+			std::string names;
+			for (const core::Name name : leftOut) {
+				if (!names.empty()) names += ", ";
+				names += name.Text();
+			}
+			ENGINE_INFO("the fingerprint leaves out what has no serialisation: {}", names);
 		}
 
 		// FNV-1a.
@@ -58,7 +73,7 @@ namespace engine::world {
 		if (Started) {
 			EndState = FingerprintOf(universe);
 			if (!EndState) {
-				ENGINE_WARN("recorder: the end state cannot be snapshotted, so a replay will not be checked.");
+				ENGINE_WARN("recorder: the end state cannot be read, so a replay will not be checked.");
 			}
 		}
 	}

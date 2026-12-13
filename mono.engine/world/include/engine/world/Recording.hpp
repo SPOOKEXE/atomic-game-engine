@@ -42,12 +42,16 @@
 
 namespace engine::world {
 
-	// A hash of everything a universe snapshot holds.
+	// A hash of everything a universe holds that can be saved.
+	//
+	// The values of a component with no serialisation are not in it. The log
+	// names each such component, because two runs may differ there and still have
+	// one fingerprint.
 	//
 	// Costs one full save, so it is for the end of a run rather than each tick.
 	//
 	// @param universe The universe to read, between ticks.
-	// @return The hash, or nothing when the universe cannot be snapshotted.
+	// @return The hash, or nothing when the universe cannot be read now.
 	std::optional<uint64_t> FingerprintOf(const Universe &universe);
 
 	// One barrier's worth of recorded input.
