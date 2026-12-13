@@ -70,8 +70,8 @@ WEATHER (docs/system-plans/weather-system.md):
 RENDER (docs/hooks.toml, planned cleanup):
 - [x] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
 - [x] One bounded surface frontier for mirrors and portals, then delete the recursive recorders.
-- [_] Separate each main rendering system into subgraphs, then hook those subgraphs as a `composite` node then connect them together in the main rendering graph. This way users can modify each subsystem.
-- [_] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
+- [x] Separate each main rendering system into subgraphs, then hook those subgraphs as a `composite` node then connect them together in the main rendering graph. This way users can modify each subsystem.
+- [x] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
 - [_] Check lights emit onto clouds and cast shadows or brighten.
 - [_] Check clouds emit sunlight shadows to the ground when sunlight.
 
