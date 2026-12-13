@@ -20,6 +20,7 @@
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
@@ -171,6 +172,16 @@ namespace studio {
 		engine::render::ViewportFrames ViewportImages;
 		engine::game::UniverseFileOptions UniverseFileSettings;
 		engine::game::PreparedWorldImport PreparedWorld;
+		struct WorldImportTask {
+			engine::parallel::Arrival<bool> Prepared{"world import"};
+			engine::parallel::TaskScope Work{
+				"studio.world-import",
+				engine::parallel::TaskLane::Background,
+				engine::core::ProfileCategory::Assets
+			};
+		};
+		// Reset by Shutdown, which waits for a running import to end.
+		std::unique_ptr<WorldImportTask> WorldImport;
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		engine::render::ShaderCompiler MaterialPreviewCompiler;
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each

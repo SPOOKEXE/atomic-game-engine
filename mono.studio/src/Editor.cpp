@@ -1214,10 +1214,8 @@ namespace studio {
 		ReleaseImageComposerPreview();
 		ImageComposer.reset();
 		// A prepared import owns no universe state, but its result fields belong
-		// to this editor and must outlive the worker writing them.
-		if (WorldImportWorker.joinable()) {
-			WorldImportWorker.join();
-		}
+		// to this editor and must outlive the task writing them.
+		State->WorldImport.reset();
 		WorldImportActive = false;
 
 		// **First, and before the universe goes.** A socket thread parked on a
@@ -5914,15 +5912,14 @@ namespace studio {
 		engine::game::RegisterGameClasses();
 		PreparedWorld = {};
 		WorldImportError.clear();
-		WorldImportSucceeded = false;
 		WorldImportCommitPending = false;
 		WorldImportDestination = {};
 		WorldImportFraction.store(0.0f, std::memory_order_relaxed);
 		ActiveWorldImportPhase.store(engine::game::WorldImportPhase::Read, std::memory_order_relaxed);
-		WorldImportDone.store(false, std::memory_order_relaxed);
 		WorldImportActive = true;
-		WorldImportWorker = std::thread([this, path] {
-			WorldImportSucceeded = engine::game::PrepareWorldImport(
+		State->WorldImport = std::make_unique<EditorState::WorldImportTask>();
+		State->WorldImport->Prepared = State->WorldImport->Work.Start("studio.world-import", [this, path] {
+			return engine::game::PrepareWorldImport(
 				path,
 				PreparedWorld,
 				WorldImportError,
@@ -5949,7 +5946,6 @@ namespace studio {
 					WorldImportFraction.store(overall, std::memory_order_relaxed);
 				}
 			);
-			WorldImportDone.store(true, std::memory_order_release);
 		});
 		Say("import started: " + path.string());
 		return true;
@@ -5960,14 +5956,21 @@ namespace studio {
 	}
 
 	void Editor::PumpWorldImport() {
-		if (!WorldImportActive || !WorldImportDone.load(std::memory_order_acquire)) {
+		if (!WorldImportActive) {
+			return;
+		}
+		State->WorldImport->Work.Poll();
+		if (!State->WorldImport->Prepared.Ready()) {
 			return;
 		}
 		if (!WorldImportCommitPending) {
-			if (WorldImportWorker.joinable()) {
-				WorldImportWorker.join();
+			bool prepared = false;
+			try {
+				prepared = State->WorldImport->Prepared.Value();
+			} catch (const std::exception &failure) {
+				WorldImportError = failure.what();
 			}
-			if (!WorldImportSucceeded) {
+			if (!prepared) {
 				WorldImportActive = false;
 				Say("import failed: " + WorldImportError, LogLevel::Error);
 				return;

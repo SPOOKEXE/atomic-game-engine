@@ -112,7 +112,6 @@
 #include <studio/ViewportDiagnostics.hpp>
 #include <studio/Viewports.hpp>
 #include <studio/Widgets.hpp>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -6378,20 +6377,16 @@ namespace studio {
 		ExportPhase ActiveExportPhase = ExportPhase::Idle;
 		//@}
 
-		// One world import prepared away from the UI thread. The worker touches
-		// only its result bytes and atomics; `PumpWorldImport` owns the universe.
+		// One world import prepared away from the UI thread. Its task,
+		// `EditorState::WorldImport`, touches only these bytes and atomics until
+		// it has ended; `PumpWorldImport` owns the universe.
 		//@{
-		// Joined by PumpWorldImport or Shutdown before its result fields are read or
-		// destroyed.
-		std::thread WorldImportWorker;
 		engine::game::PreparedWorldImport &PreparedWorld;
 		std::string WorldImportError;
 		std::atomic<engine::game::WorldImportPhase> ActiveWorldImportPhase{
 			engine::game::WorldImportPhase::Read
 		};
 		std::atomic<float> WorldImportFraction{0.0f};
-		std::atomic<bool> WorldImportDone{false};
-		bool WorldImportSucceeded = false;
 		bool WorldImportCommitPending = false;
 		// The `--camera` pose, held for the world `--demo` imports so that world
 		// opens there too instead of at the default pose a new world gets.
