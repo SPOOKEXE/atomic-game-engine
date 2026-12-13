@@ -58,6 +58,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
@@ -1131,6 +1132,8 @@ namespace client {
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
 		RegisterClientComponents();
 		store.Observe<engine::scene::GpuParticleField>();
+		store.Observe<engine::scene::GpuParticleSource>();
+		store.Observe<engine::scene::WeatherVortex>();
 		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
 
 		// Game-file and studio worlds need the same built-in metadata.
