@@ -1,0 +1,52 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Measures a sky image for `path-trace.comp` to aim at. The first dispatch, one
+// group a row, writes each row's running light; the second, one group, writes
+// the rows' and the whole's, and turns every row into running shares.
+
+layout(local_size_x = 64) in;
+
+#include "ray-environment.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D environmentImage;
+layout(set = 1, binding = 0, std430) buffer Distribution { float Data[]; } distribution;
+layout(set = 2, binding = 0) uniform EnvironmentValues {
+	uvec4 Values; // x 0 for the rows, 1 for the whole
+} pass;
+
+shared float weights[ENVIRONMENT_ACROSS];
+
+void main() {
+	uint column = gl_LocalInvocationIndex, row = gl_WorkGroupID.y;
+	if (pass.Values.x == 0u) {
+		// Sixteen looks at the cell, each weighed by the solid angle it stands for.
+		float sum = 0.0;
+		for (uint look = 0u; look < 16u; ++look) {
+			vec2 inside = (vec2(look % 4u, look / 4u) + 0.5) / 4.0;
+			vec2 uv = (vec2(column, row) + inside) / vec2(ENVIRONMENT_ACROSS, ENVIRONMENT_DOWN);
+			float bright = dot(textureLod(environmentImage, uv, 0.0).rgb, vec3(0.2126, 0.7152, 0.0722));
+			if (!isnan(bright) && !isinf(bright)) sum += max(bright, 0.0) * cos((0.5 - uv.y) * 3.14159265);
+		}
+		weights[column] = sum / 16.0;
+		barrier();
+		float running = 0.0;
+		for (uint index = 0u; index <= column; ++index)
+			running += weights[index];
+		distribution.Data[row * ENVIRONMENT_ACROSS + column] = running;
+		return;
+	}
+	if (column != 0u) return;
+	float total = 0.0;
+	for (uint index = 0u; index < ENVIRONMENT_DOWN; ++index) {
+		uint first = index * ENVIRONMENT_ACROSS;
+		float whole = distribution.Data[first + ENVIRONMENT_ACROSS - 1u];
+		total += whole;
+		distribution.Data[ENVIRONMENT_ROWS + index] = total;
+		for (uint cell = 0u; cell < ENVIRONMENT_ACROSS; ++cell)
+			distribution.Data[first + cell] = whole > 0.0 ? distribution.Data[first + cell] / whole : float(cell + 1u) / float(ENVIRONMENT_ACROSS);
+	}
+	for (uint index = 0u; index < ENVIRONMENT_DOWN; ++index)
+		distribution.Data[ENVIRONMENT_ROWS + index] = total > 0.0 ? distribution.Data[ENVIRONMENT_ROWS + index] / total : 0.0;
+	distribution.Data[ENVIRONMENT_TOTAL] = total;
+}

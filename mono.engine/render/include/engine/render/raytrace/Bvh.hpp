@@ -1,21 +1,17 @@
 #pragma once
 
-// Geometry ray queries (R08): bounding volume hierarchies over triangles and
-// over instances, answering closest-hit and any-hit rays against the real
-// scene rather than the screen.
+// Bounding volume hierarchies for geometry rays (R08): the ray, the node, the
+// ray tests every traversal shares, and a builder that can stop part way.
 //
-//     MeshBvh mesh;
-//     mesh.Build(positions, indices);
-//     SceneBvh scene;
-//     scene.Build({{&mesh, frame, scale}});
-//     const RayHit hit = scene.Closest({origin, direction});
+//     BvhBuilder builder;
+//     builder.Begin(boxes, BVH_LEAF_SIZE);
+//     uint64_t work = budget;
+//     while (!builder.Step(work)) { /* carry on next frame */ }
 //
-// Built with binned surface-area heuristic splits. The flattened arrays are
-// what the GPU traversal reads (see `raytrace/PathTracer`).
+// `raytrace/GeometryScene` holds the trees; `ray-scene.glsl` walks the same
+// nodes with the same tests on the device.
 //
 // @tier L12 · client
-
-#include <engine/core/types/CFrame.hpp>
 
 #include <glm/vec3.hpp>
 
@@ -25,7 +21,8 @@
 #include <vector>
 
 namespace engine::render {
-	// A ray from Origin along Direction, hitting only between Minimum and Maximum.
+	// A ray from Origin along Direction, hitting only between Minimum and
+	// Maximum. Distances are in lengths of Direction, which need not be one.
 	struct Ray {
 		glm::vec3 Origin{0.0f};
 		glm::vec3 Direction{0.0f, 0.0f, -1.0f};
@@ -33,20 +30,20 @@ namespace engine::render {
 		float Maximum = std::numeric_limits<float>::infinity();
 	};
 
-	// The hit a Bvh query found, if Found: its distance, instance, triangle and weights.
-	struct RayHit {
-		bool Found = false;
-		float Distance = std::numeric_limits<float>::infinity();
-		// The instance (scene queries) and the triangle within its mesh.
-		uint32_t Instance = 0;
-		uint32_t Triangle = 0;
-		// Barycentrics of the second and third corners.
-		float U = 0.0f;
-		float V = 0.0f;
+	// An axis-aligned box. Empty until something grows it.
+	struct BvhBox {
+		glm::vec3 Minimum{std::numeric_limits<float>::infinity()};
+		glm::vec3 Maximum{-std::numeric_limits<float>::infinity()};
+
+		void Grow(const glm::vec3 &point);
+		void Grow(const BvhBox &other);
+		bool Empty() const;
+		float Area() const;
 	};
 
 	// One node: a box, and either two children (`Count` zero, children at
-	// `First` and `First + 1`) or `Count` items from `First`.
+	// `First` and `First + 1`) or `Count` items from `First`. A child always
+	// follows its parent, so a backwards sweep refits a tree.
 	struct BvhNode {
 		glm::vec3 Minimum{0.0f};
 		uint32_t First = 0;
@@ -55,77 +52,59 @@ namespace engine::render {
 	};
 	static_assert(sizeof(BvhNode) == 32);
 
-	// Most triangles or instances a leaf holds.
+	// Most triangles a mesh tree's leaf holds.
 	inline constexpr uint32_t BVH_LEAF_SIZE = 4;
 
-	// The deepest any node sits below the root; a node there is a leaf whatever
-	// it holds. Traversal keeps at most one pending sibling per level, so this
-	// bounds the stack: `path-trace.comp` holds 48 entries and refuses a push
-	// past 46, and a tree no deeper than this never reaches that guard, so no
-	// subtree is ever dropped. Binned SAH over a skewed input (centres spaced
-	// geometrically) peels one item a level and would otherwise go as deep as
-	// the item count.
+	// The deepest any node sits below the root. Traversal keeps at most one
+	// pending sibling per level, so this bounds the stack: `ray-scene.glsl`
+	// holds 48 entries. Splitting by area over a skewed input (centres spaced
+	// geometrically) peels one item a level; the builder switches to halving
+	// while enough levels remain, so no leaf is ever over size.
 	inline constexpr uint32_t BVH_MAX_DEPTH = 45;
 
-	// A mesh's triangles, in object space.
-	class MeshBvh {
+	// Builds a tree with binned surface-area splits, a bounded amount of work
+	// at a time. The result does not depend on how the work was cut up.
+	class BvhBuilder {
 	  public:
-		// `positions` are xyz triples; `indices` three per triangle.
-		void Build(std::span<const float> positions, std::span<const uint32_t> indices);
-		RayHit Closest(const Ray &ray) const;
-		bool Any(const Ray &ray) const;
+		// Starts a tree over `boxes`, leaves holding at most `leafSize`. Empty
+		// boxes are left out. Drops any build under way.
+		void Begin(std::vector<BvhBox> boxes, uint32_t leafSize);
 
-		const std::vector<BvhNode> &Nodes() const {
-			return BvhNodes;
+		// Spends up to `work` box visits, lowering it by what was used, and
+		// finishes the node it is on. True when the tree is complete.
+		bool Step(uint64_t &work);
+
+		bool Active() const {
+			return !Tasks.empty();
 		}
-		// Triangle corners in leaf order: three positions per triangle.
-		const std::vector<glm::vec3> &Corners() const {
-			return TriangleCorners;
-		}
-		// The source triangle each leaf-order triangle came from.
-		const std::vector<uint32_t> &Order() const {
-			return TriangleOrder;
-		}
-		glm::vec3 Minimum() const;
-		glm::vec3 Maximum() const;
+
+		// The finished tree. `Order` lists box indices in leaf order.
+		std::vector<BvhNode> Nodes;
+		std::vector<uint32_t> Order;
 
 	  private:
-		template <bool AnyHit> RayHit Trace(const Ray &ray) const;
-		std::vector<BvhNode> BvhNodes;
-		std::vector<glm::vec3> TriangleCorners;
-		std::vector<uint32_t> TriangleOrder;
+		struct Task {
+			uint32_t Node, First, Count, Depth;
+		};
+		void Split(const Task &task);
+
+		std::vector<BvhBox> Boxes;
+		std::vector<glm::vec3> Centres;
+		std::vector<Task> Tasks;
+		uint32_t LeafSize = BVH_LEAF_SIZE;
 	};
 
-	// One placed mesh: its frame and per-axis scale.
-	struct BvhInstance {
-		const MeshBvh *Mesh = nullptr;
-		core::CFrame Frame;
-		glm::vec3 Scale{1.0f};
-	};
+	// What a ray costs to trace through the tree, on average: nodes and items
+	// visited, weighted by box area. Refitting a tree that no longer suits its
+	// contents raises it, which is how a rebuild is chosen.
+	float BvhCost(std::span<const BvhNode> nodes);
 
-	// Instances, each tracing its mesh in object space.
-	class SceneBvh {
-	  public:
-		void Build(std::span<const BvhInstance> instances);
-		RayHit Closest(const Ray &ray) const;
-		bool Any(const Ray &ray) const;
+	// One over each axis, with a large stand-in of the same sign for zero.
+	glm::vec3 InverseDirection(const glm::vec3 &direction);
 
-		const std::vector<BvhNode> &Nodes() const {
-			return BvhNodes;
-		}
-		// Instance indices in leaf order.
-		const std::vector<uint32_t> &Order() const {
-			return InstanceOrder;
-		}
-
-	  private:
-		template <bool AnyHit> RayHit Trace(const Ray &ray) const;
-		std::vector<BvhInstance> Instances;
-		std::vector<BvhNode> BvhNodes;
-		std::vector<uint32_t> InstanceOrder;
-	};
-
-	// Whether a ray meets a box within its range, and where it enters.
+	// Whether a ray meets a box within its range, and where it enters. Widened
+	// by the rounding of its own arithmetic, so it never misses a box holding a
+	// hit.
 	bool RayBox(
 		const Ray &ray,
 		const glm::vec3 &inverse,
@@ -134,9 +113,19 @@ namespace engine::render {
 		float &entry
 	);
 
-	// Moeller-Trumbore: the distance and barycentrics where a ray meets a triangle.
+	// A ray turned so it runs along +z, which every triangle test needs.
+	struct RayShear {
+		int X = 0, Y = 1, Z = 2;
+		glm::vec3 Shear{0.0f};
+	};
+	RayShear ShearOf(const glm::vec3 &direction);
+
+	// The watertight test of Woop, Benthin and Wald: a ray through an edge two
+	// triangles share hits at least one of them. `u` and `v` weigh `b` and `c`.
+	// Both sides of a triangle are hit.
 	bool RayTriangle(
 		const Ray &ray,
+		const RayShear &shear,
 		const glm::vec3 &a,
 		const glm::vec3 &b,
 		const glm::vec3 &c,

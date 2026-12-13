@@ -384,6 +384,15 @@ namespace engine::render {
 			}
 			return std::span(HostVertices).subspan(size_t(mesh.Whole.VertexOffset), mesh.VertexCount);
 		}
+		// The CPU copy of a range's indices, relative to its first vertex.
+		std::span<const uint32_t> HostIndicesOf(const MeshRange &range) const {
+			if (size_t(range.FirstIndex) + range.IndexCount > HostIndices.size()) return {};
+			return std::span(HostIndices).subspan(range.FirstIndex, range.IndexCount);
+		}
+		// The CPU copy of every packed mesh's bytes, which its streams point into.
+		std::span<const std::byte> HostPackedBytes() const {
+			return HostPackedVertices;
+		}
 		size_t HostIndexCount() const {
 			return HostIndices.size();
 		}

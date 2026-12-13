@@ -7,6 +7,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "portal/PortalRendererTerminalObserver.hpp"
 #include "presentation/FrameBatch.hpp"
+#include "raytrace/RayScene.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -1346,10 +1347,7 @@ namespace engine::render {
 			gpu::ReleaseTexture(device, State->FallbackTexture);
 		}
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
-		if (State->Reference.Accumulation) gpu::ReleaseTexture(device, State->Reference.Accumulation);
-		if (State->Reference.ColourAtlas) gpu::ReleaseTexture(device, State->Reference.ColourAtlas);
-		if (State->Reference.MaterialAtlas) gpu::ReleaseTexture(device, State->Reference.MaterialAtlas);
-		if (State->Reference.Pipeline) SDL_ReleaseGPUComputePipeline(device, State->Reference.Pipeline);
+		ReleaseRays(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1451,6 +1449,7 @@ namespace engine::render {
 		const auto sameWorld = [world, name](const auto &resident) {
 			return resident.Id == world && resident.Name == name;
 		};
+		ForgetRays(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

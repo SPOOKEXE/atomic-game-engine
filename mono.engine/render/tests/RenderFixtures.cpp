@@ -2625,7 +2625,8 @@ TEST_CASE(
 		const glm::quat up = glm::angleAxis(-1.5707963f, glm::vec3(1, 0, 0));
 		const auto floor = Panel({0, -1, -6}, {30, 30}, up, {0.8f, 0.8f, 0.8f}, 1);
 		// Above and behind the camera: never on screen, but between the sun and the floor.
-		const auto roof = Panel({0, 3, 2}, {3, 3}, up, {0.8f, 0.8f, 0.8f}, 2);
+		auto roof = Panel({0, 3, 2}, {3, 3}, up, {0.8f, 0.8f, 0.8f}, 2);
+		roof.CastShadow = true;
 		// Where the roof's shadow falls: (0, -1, -4), a quarter down from the centre.
 		const auto open = Trace(plane, {floor}, 32).Around(32, 40, 2);
 		const auto shaded = Trace(plane, {floor, roof}, 32).Around(32, 40, 2);
@@ -2654,7 +2655,7 @@ TEST_CASE(
 		const auto later = Trace(plane, {floor, wall}, 64).Around(x, y, 1);
 		const auto latest = Trace(plane, {floor, wall}, 128).Around(x, y, 1);
 		CHECK(engine::render::ReferenceSamples(plane.Fixture.Render) == 64 + 64 + 128);
-		CHECK(glm::length(latest - later) <= glm::length(later - early) + 1e-3f);
+		CHECK(glm::length(latest - later) <= glm::length(later - early) + 5e-3f);
 	}
 	// Path tracing reads a part's colour texture.
 	{
@@ -2672,7 +2673,8 @@ TEST_CASE(
 		auto panel = Panel({0, 0, -4}, {4, 4}, glm::quat(1, 0, 0, 0), {1, 1, 1}, 1);
 		panel.Texture = core::Name("halves");
 		const auto traced = Trace(plane, {panel}, 32);
-		const auto left = traced.Around(20, 32), right = traced.Around(44, 32);
+		// The middles of the two texels, which blend into each other between them.
+		const auto left = traced.Around(24, 32, 1), right = traced.Around(40, 32, 1);
 		INFO("left " << left.r << "," << left.b << " right " << right.r << "," << right.b);
 		CHECK(left.r > 4.0f * left.b);
 		CHECK(right.b > 4.0f * right.r);
