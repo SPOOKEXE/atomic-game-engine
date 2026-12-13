@@ -57,6 +57,7 @@ namespace engine::physics {
 			const float tx = c.Tangent[1].X, ty = c.Tangent[1].Y, tz = c.Tangent[1].Z;
 			const float statics = c.StaticFriction, dynamics = c.DynamicFriction;
 			const float driftS = c.TangentBias[0], driftT = c.TangentBias[1];
+			const float share = c.Mass / static_cast<float>(std::max(c.Points, 1u));
 			for (size_t i = 0; i < LANES; i++) {
 				const float vx = dx + (b.Angular.Y * c.LeverB[2][i] - b.Angular.Z * c.LeverB[1][i]) -
 								 (a.Angular.Y * c.LeverA[2][i] - a.Angular.Z * c.LeverA[1][i]);
@@ -67,14 +68,20 @@ namespace engine::physics {
 				const float k = c.Penalty[i];
 				const float normal = c.NormalImpulse[i] - k * (nx * vx + ny * vy + nz * vz + c.NormalBias[i]);
 				const float pushed = normal > 0.0f ? normal : 0.0f;
-				const float first = c.TangentImpulse[0][i] - k * (sx * vx + sy * vy + sz * vz + driftS);
-				const float second = c.TangentImpulse[1][i] - k * (tx * vx + ty * vy + tz * vz + driftT);
-				const float squared = first * first + second * second;
+				const float slipS = sx * vx + sy * vy + sz * vz + driftS;
+				const float slipT = tx * vx + ty * vy + tz * vz + driftT;
+				// Whether static friction could stop the slide is asked of the
+				// mass here. Asked of the penalty, which is stiffer, a pair
+				// that began to slip would never be held again.
+				const float stopS = c.TangentImpulse[0][i] - share * slipS;
+				const float stopT = c.TangentImpulse[1][i] - share * slipT;
 				const float hold = statics * pushed;
-				// Past the static cone the pair slides and friction is the
-				// dynamic force opposing it.
+				const float most = stopS * stopS + stopT * stopT > hold * hold ? dynamics * pushed : hold;
+				const float first = c.TangentImpulse[0][i] - k * slipS;
+				const float second = c.TangentImpulse[1][i] - k * slipT;
+				const float squared = first * first + second * second;
 				const float length = std::sqrt(squared + TINY_SQUARED);
-				const float scale = squared > hold * hold ? dynamics * pushed / length : 1.0f;
+				const float scale = squared > most * most ? most / length : 1.0f;
 				out.Normal[i] = pushed;
 				out.First[i] = first * scale;
 				out.Second[i] = second * scale;
@@ -410,6 +417,7 @@ namespace engine::physics {
 		void StiffenContact(ContactBlock &c) {
 			for (size_t i = 0; i < c.Points; i++)
 				c.Penalty[i] = PenaltyFor(c.Mass, c.NormalImpulse[i], c.LoadSpeed);
+			c.RollingPenalty = Sum(c.Penalty) * c.RollingArm;
 		}
 
 		void StiffenJoint(JointBlock &j) {
@@ -427,8 +435,10 @@ namespace engine::physics {
 				c.TangentImpulse[1][i] = r.Second[i];
 				c.Penalty[i] = std::max(c.Penalty[i], PenaltyFor(c.Mass, c.NormalImpulse[i], c.LoadSpeed));
 			}
-			if (c.Rolling > 0.0f)
+			if (c.Rolling > 0.0f) {
 				c.RollingImpulse = Roll(c, p.Velocities[c.A], p.Velocities[c.B], Sum(r.Normal));
+				c.RollingPenalty = Sum(c.Penalty) * c.RollingArm;
+			}
 		}
 
 		void RecoverContact(ContactBlock &c) {

@@ -1,5 +1,6 @@
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
+#include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -245,6 +246,7 @@ namespace engine::physics {
 		RegisterPhysicsRootWorlds();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
+		RegisterPairFilterComponents();
 
 		ecs::Components::Register<PhysicsClock>(
 			PHYSICS_CLOCK_COMPONENT, WritePhysicsClocks, ReadPhysicsClocks

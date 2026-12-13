@@ -10,9 +10,11 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/ContactReporting.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
@@ -2356,6 +2358,11 @@ namespace engine::scene {
 		{"scene.Collider",
 		 "The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts "
 		 "are only reported rather than solved. Read by both physics phases every tick."},
+		{"scene.QueryPassThrough",
+		 "Which kinds of query go straight through a part that still collides: a camera's, an aim's, or both."},
+		{"scene.ContactReporting",
+		 "Which contact news a part asks for: beginnings and endings, every step between, and pushes over a "
+		 "threshold. Read when a step publishes its contacts."},
 		{"scene.CollisionShapes",
 		 "Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a "
 		 "`Collider::Geometry` field carries.",
@@ -3842,6 +3849,8 @@ namespace engine::scene {
 		);
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
+		ecs::Components::Register<ContactReporting>("scene.ContactReporting");
+		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
 	}
 
 	void RegisterSceneClasses() {

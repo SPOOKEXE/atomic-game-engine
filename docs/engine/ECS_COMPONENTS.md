@@ -161,6 +161,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `physics.JointState` | 96 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
+| `physics.PairExclusions` | 24 | 8 | yes | . | . | . | yes | Resource: pairs of parts that never collide with each other, such as a projectile and whoever fired it. Sorted, bounded, in snapshots and not in world documents. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsRootWorlds` | 48 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
 | `physics.PhysicsWorkBudget` | 184 | 8 | yes | . | . | . | yes | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
@@ -251,6 +252,7 @@ state until v0.19.
 | `scene.Constraint` | 120 | 8 | yes | yes | . | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class is a prototype of this one row. |
 | `scene.ContactField` | 4 | 4 | yes | yes | . | . | . | `MeshPart.ContactField`: the resolution of the signed distance brick a mesh part presses SkinContacts with instead of its box. |
 | `scene.ContactFieldBrick` | 56 | 8 | . | . | . | . | yes | A mesh part's baked signed distance brick, keyed by the rest shape and Size it came from. Not saved: baked again on first use. |
+| `scene.ContactReporting` | 8 | 4 | yes | yes | . | . | . | Which contact news a part asks for: beginnings and endings, every step between, and pushes over a threshold. Read when a step publishes its contacts. |
 | `scene.ContentEffect` | 8 | 4 | yes | . | . | . | . | Optional row on a `Material`, `ParticleEmitter`, `Beam`, `Trail`, `PhysicalParticleField`, `GpuParticleField` or cloud: the `SurfaceEffect` grade (thermal, night vision, CCTV, swirl) its own final colour goes through, and a shader: a physical particle field's surface shader (`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`). |
 | `scene.ControllerState` | 512 | 4 | yes | yes | . | . | yes | Resource: this host's mapped gamepad and raw joystick state for up to eight local devices, including connection changes and sticky button edges consumed by gameplay and scripts. |
 | `scene.DeformCollider` | 56 | 4 | yes | yes | . | . | . | A sphere, capsule, box or plane in its parent bone's, attachment's or part's frame that cloth, strands, spring chains and soft tissue of its Group in the same model are kept out of. |
@@ -325,6 +327,7 @@ state until v0.19.
 | `scene.PresentedView` | 48 | 8 | yes | . | . | . | yes | The eye, field of view and image size a host last presented one camera through, kept between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. Never saved. |
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | yes | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | yes | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
+| `scene.QueryPassThrough` | 2 | 1 | yes | yes | . | . | . | Which kinds of query go straight through a part that still collides: a camera's, an aim's, or both. |
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |

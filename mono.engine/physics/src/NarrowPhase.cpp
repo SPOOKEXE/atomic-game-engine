@@ -1,5 +1,6 @@
 #include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
+#include "ContactResponseInternal.hpp"
 #include "FaceManifold.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
@@ -592,6 +593,8 @@ namespace engine::physics {
 				},
 				1
 			);
+
+			ResolveContactResponses(store, *world, deltaSeconds);
 
 			std::vector<SolverManifoldIndex> &order = PipelineInternals::SolverManifoldOrder(*world);
 			order.clear();

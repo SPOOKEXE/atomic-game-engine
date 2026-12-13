@@ -331,6 +331,50 @@ namespace engine::physics {
 			return world.TouchingNow;
 		}
 
+		// The report stream, and what it keeps beside `TouchingLast`.
+		static ContactReportState &ReportState(PhysicsWorld &world) {
+			return world.ReportStream;
+		}
+
+		// The compiled contact rules and this step's resolved surfaces.
+		static ContactSurfaceState &SurfaceState(PhysicsWorld &world) {
+			return world.Surfaces;
+		}
+
+		static const ContactSurfaceState &SurfaceState(const PhysicsWorld &world) {
+			return world.Surfaces;
+		}
+
+		static std::vector<PairExclusion> &Exclusions(PhysicsWorld &world) {
+			return world.Exclusions;
+		}
+
+		static const std::vector<PairExclusion> &Exclusions(const PhysicsWorld &world) {
+			return world.Exclusions;
+		}
+
+		static std::vector<PairExclusion> &JointedPairs(PhysicsWorld &world) {
+			return world.JointedPairs;
+		}
+
+		static const std::vector<PairExclusion> &JointedPairs(const PhysicsWorld &world) {
+			return world.JointedPairs;
+		}
+
+		// Colliders at rest that were written since the last step.
+		static std::vector<ecs::Entity> &Disturbed(PhysicsWorld &world) {
+			return world.Disturbed;
+		}
+
+		static bool &RecheckTouching(PhysicsWorld &world) {
+			return world.RecheckTouching;
+		}
+
+		// The body whose rest speaks for a part; see `PhysicsWorld::RestingOwner`.
+		static ecs::Entity RestingOwner(const PhysicsWorld &world, ecs::Entity part) {
+			return world.RestingOwner(part);
+		}
+
 		// Scratch for an overlap query's answer, reused across every query in a
 		// tick.
 		static std::vector<uint64_t> &CandidateBuffer(PhysicsWorld &world) {
@@ -344,6 +388,10 @@ namespace engine::physics {
 
 		// Static record positions by entity id; see `PhysicsWorld::StaticSlots`.
 		static std::unordered_map<uint64_t, uint32_t> &StaticSlots(PhysicsWorld &world) {
+			return world.StaticSlots;
+		}
+
+		static const std::unordered_map<uint64_t, uint32_t> &StaticSlots(const PhysicsWorld &world) {
 			return world.StaticSlots;
 		}
 

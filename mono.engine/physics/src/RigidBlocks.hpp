@@ -87,12 +87,14 @@ namespace engine::physics {
 		// `SOLVER_LOAD_SPEED`.
 		float LoadSpeed = 0.0f;
 		// Resistance to the pair turning against each other: the most angular
-		// impulse per newton second of normal impulse, the impulse so far, and
-		// its penalty in kilogram square metres.
+		// impulse per newton second of normal impulse, the impulse so far, its
+		// penalty in kilogram square metres, and the squared length that turns
+		// the points' penalties into it.
 		//@{
 		float Rolling = 0.0f;
 		core::Vector3 RollingImpulse;
 		float RollingPenalty = 0.0f;
+		float RollingArm = 0.0f;
 		//@}
 		uint32_t Points = 0;
 		// The manifold this came from.

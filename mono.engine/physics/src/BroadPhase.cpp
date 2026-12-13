@@ -1,4 +1,6 @@
 #include "ObservationInternal.hpp"
+#include "ContactResponseInternal.hpp"
+#include "PairFilterInternal.hpp"
 #include "PairSort.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
@@ -136,7 +138,7 @@ namespace engine::physics {
 							continue;
 						}
 
-						if (!PairAdmitted(a, b) || world.RigidlyConnected(a.Owner, b.Owner) ||
+						if (!PairMeets(world, a, b) ||
 							!PotentiallyClosing(
 								dynamicBounds[index],
 								dynamicBounds[other],
@@ -169,7 +171,7 @@ namespace engine::physics {
 					if (b.Owner == a.Owner) {
 						continue;
 					}
-					if (!PairAdmitted(a, b) || world.RigidlyConnected(a.Owner, b.Owner)) {
+					if (!PairMeets(world, a, b)) {
 						continue;
 					}
 					output.push_back(Ordered(
@@ -197,6 +199,8 @@ namespace engine::physics {
 		if (world == nullptr) {
 			return;
 		}
+		RefreshPairExclusions(store, scope);
+		RefreshContactRules(store, scope);
 
 		// Cleared, never freed. A steady scene stops allocating a pair list
 		// after its first tick.
@@ -240,7 +244,7 @@ namespace engine::physics {
 					const ColliderRecord &a = dynamicRecords[left];
 					const ColliderRecord &b = dynamicRecords[right];
 					if (PhysicsBodyParked(window, a.Owner) && PhysicsBodyParked(window, b.Owner)) return true;
-					if (PairAdmitted(a, b) && !world->RigidlyConnected(a.Owner, b.Owner)) {
+					if (PairMeets(*world, a, b)) {
 						sourced.push_back(Ordered(
 							a.Owner, b.Owner, static_cast<uint32_t>(left), static_cast<uint32_t>(right)
 						));

@@ -29,7 +29,10 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/physics/ContactReport.hpp>
+#include <engine/physics/ContactResponse.hpp>
 #include <engine/physics/Contacts.hpp>
+#include <engine/physics/PairFilter.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
@@ -305,12 +308,6 @@ namespace engine::physics {
 		// `PhysicsWorkBudget::WindowTurn`). Immovable like a sleeper, but it
 		// keeps its `scene::Motion` and its resting time.
 		bool Parked = false;
-
-		// Surface coefficients of the owner's own part.
-		//@{
-		float Friction = 0.5f;
-		float Restitution = 0.0f;
-		//@}
 	};
 
 	// One contact point's accumulated impulse, kept for the next tick.
@@ -674,6 +671,23 @@ namespace engine::physics {
 			return EventList;
 		}
 
+		// This world tick's contact news, oldest first: every step's, in pair
+		// order within a step. Filtered by `scene::ContactReporting` and bounded
+		// by `MAXIMUM_CONTACT_REPORTS`.
+		std::span<const ContactReport> Reports() const {
+			return ReportStream.Reports;
+		}
+
+		// The sequence number of the first of `Reports`. They are consecutive.
+		uint64_t FirstReport() const {
+			return ReportStream.First;
+		}
+
+		// How many reports did not fit their tick, over the world's life.
+		uint64_t DroppedReports() const {
+			return ReportStream.Dropped;
+		}
+
 		// The bodies the solver gathered this tick.
 		//
 		// Only the ones a manifold names: a body nothing touches has no
@@ -1029,6 +1043,9 @@ namespace engine::physics {
 		std::vector<ContactImpulse> ImpulseCache;
 		std::vector<ContactImpulse> ImpulseNext;
 
+		// The body whose rest speaks for `entity`: its assembly's root, or itself.
+		ecs::Entity RestingOwner(ecs::Entity entity) const;
+
 		// Which bodies have been still, and for how long.
 		//
 		// **The one thing here that outlives a tick's contacts.** A body that
@@ -1052,6 +1069,25 @@ namespace engine::physics {
 		// which began, which persisted and which ended without holding a set.
 		std::vector<CandidatePair> TouchingLast;
 		std::vector<CandidatePair> TouchingNow;
+		ContactReportState ReportStream;
+
+		// What this step's contacts are made of.
+		ContactSurfaceState Surfaces;
+
+		// This step's copy of the store's `PairExclusions`, sorted.
+		std::vector<PairExclusion> Exclusions;
+
+		// The parts joined by a constraint with `DisableCollisions`, sorted.
+		std::vector<PairExclusion> JointedPairs;
+
+		// Colliders with no `Motion` whose pose, shape or filter was written
+		// since the last step, sorted. `Publish` wakes the sleepers among them
+		// and the ones resting on them.
+		std::vector<ecs::Entity> Disturbed;
+
+		// Set when the static set was rebuilt or the exclusions changed, so
+		// `Publish` asks again whether each pair with a sleeper may still touch.
+		bool RecheckTouching = false;
 
 		// Where an overlap query writes its candidate ids. One buffer reused by
 		// every query in a tick, grown to the largest answer any of them needed.

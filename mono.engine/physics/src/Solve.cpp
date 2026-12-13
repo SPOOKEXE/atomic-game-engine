@@ -20,7 +20,6 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 
 #include <algorithm>
 #include <array>
@@ -50,6 +49,11 @@ namespace engine::physics {
 
 			size_t size() const {
 				return Order.empty() ? Touching.size() : Order.size();
+			}
+
+			// Where a manifold sits in the list it came from.
+			size_t Source(size_t index) const {
+				return Order.empty() ? index : Order[index].Index;
 			}
 
 			// Whether a manifold predicts a touch rather than being one.
@@ -191,30 +195,14 @@ namespace engine::physics {
 			const scene::Motion *motion,
 			const scene::Collider *collider,
 			const scene::RigidBody *rigid,
-			const scene::Surface *surface,
 			const scene::PhysicsProperties *physical,
-			bool simulated,
-			const scene::SurfaceTable *surfaces
+			bool simulated
 		) {
 			const core::CFrame frame = transform == nullptr ? core::CFrame{} : transform->Frame;
 			body.Centre = frame.Position;
 			if (motion != nullptr) {
 				body.LinearVelocity = motion->Linear;
 				body.AngularVelocity = motion->Angular;
-			}
-
-			scene::SurfaceProperties properties;
-			if (surfaces != nullptr && surface != nullptr) {
-				const scene::SurfaceProperties *row = surfaces->Find(surface->Material);
-				if (row != nullptr) {
-					properties = *row;
-				}
-			}
-			body.Friction = properties.Friction;
-			body.Restitution = properties.Restitution;
-			if (physical != nullptr && physical->Custom) {
-				body.Friction = physical->Friction;
-				body.Restitution = physical->Elasticity;
 			}
 
 			// **Whether the world may move it is `scene::Simulated`**, and not
@@ -240,12 +228,14 @@ namespace engine::physics {
 			if (body.Turns) WorldInertia(inverse, frame, body.Inertia);
 		}
 
-		// Builds one contact constraint from its manifold.
+		// Builds one contact constraint from its manifold and what its surfaces
+		// agreed on.
 		void PrepareContact(
 			const ContactManifold &manifold,
 			bool speculative,
 			const SolverBody &a,
 			const SolverBody &b,
+			const ContactResponse &response,
 			bool stoppedA,
 			bool stoppedB,
 			std::span<const ContactImpulse> cached,
@@ -256,10 +246,12 @@ namespace engine::physics {
 			c.Points = manifold.PointCount;
 			c.Normal = manifold.Normal;
 			ContactTangentBasis(manifold.Normal, c.Tangent[0], c.Tangent[1]);
-			const float friction = std::sqrt(std::max(a.Friction * b.Friction, 0.0f));
-			c.StaticFriction = friction;
-			c.DynamicFriction = friction;
-			const float restitution = std::max(a.Restitution, b.Restitution);
+			c.StaticFriction = response.StaticFriction;
+			c.DynamicFriction = response.DynamicFriction;
+			c.Rolling = response.RollingResistance;
+			for (size_t axis = 0; axis < 2; axis++)
+				c.TangentBias[axis] = -response.TangentVelocity.Dot(c.Tangent[axis]);
+			const float restitution = response.Restitution;
 			c.Mass = !a.Movable ? b.Mass : (!b.Movable ? a.Mass : a.Mass * b.Mass / (a.Mass + b.Mass));
 			const float rate = 1.0f / delta;
 			const float earlier = FindSpeculativeClosingSpeed(cached);
@@ -296,10 +288,16 @@ namespace engine::physics {
 					c.TangentImpulse[1][i] = last->Tangent[1] * impulseScale;
 				}
 			}
+			if (c.Rolling > 0.0f && c.Points > 0) {
+				// Off a movable body: a fixed one can be any size.
+				const core::Vector3 arm = manifold.Points[0].Position - (b.Movable ? b.Centre : a.Centre);
+				c.RollingArm = arm.MagnitudeSquared();
+			}
 			if (speculative) {
 				// It predicts a touch, it is not one: nothing to slide on yet.
 				c.StaticFriction = 0.0f;
 				c.DynamicFriction = 0.0f;
+				c.Rolling = 0.0f;
 			}
 		}
 	}
@@ -428,14 +426,6 @@ namespace engine::physics {
 		// Sorted by entity, which keeps the body array a function of the scene
 		// rather than of the order rows happen to sit in their archetypes. The
 		// lookup table above answers membership without changing that order.
-		// Safe to reach typed, and only because of the guard at the top of this
-		// function. `RegisterPhysicsComponents` registers the `scene` types
-		// before its own, so a store that got past `PreparedWorldMutable` has
-		// `scene.SurfaceTable` registered under its explicit name - and a store
-		// that did not never reaches this line. That is the ordering the guard
-		// buys, and moving this above it would reintroduce the hazard
-		// `WorldResource.hpp` describes with a different type.
-		const scene::SurfaceTable *surfaces = store.Resource<scene::SurfaceTable>();
 
 		// **The archetype walk is serial; the fallback is dispatched.** Every
 		// access below is a read and the rows are disjoint. At ten thousand
@@ -461,7 +451,6 @@ namespace engine::physics {
 												 const scene::Transform,
 												 const scene::Collider,
 												 const scene::RigidBody,
-												 const scene::Surface,
 												 const scene::PhysicsProperties>(),
 											 scope
 				)
@@ -472,16 +461,14 @@ namespace engine::physics {
 							const scene::Transform,
 							const scene::Collider,
 							const scene::RigidBody,
-							const scene::Surface,
 							const scene::PhysicsProperties>(),
 						scope
 					)
-						.Each([&bodies, &loaded, &bodyIndex, &reader, surfaces](
+						.Each([&bodies, &loaded, &bodyIndex, &reader](
 								  ecs::Entity entity,
 								  const scene::Transform &transform,
 								  const scene::Collider &collider,
 								  const scene::RigidBody &rigid,
-								  const scene::Surface &surface,
 								  const scene::PhysicsProperties &physical
 							  ) {
 							const auto found = bodyIndex.find(entity.Id);
@@ -496,10 +483,8 @@ namespace engine::physics {
 								reader.Get<scene::Motion>(entity),
 								&collider,
 								&rigid,
-								&surface,
 								&physical,
-								reader.Has<scene::Simulated>(entity),
-								surfaces
+								reader.Has<scene::Simulated>(entity)
 							);
 							loaded[index] = true;
 						});
@@ -522,7 +507,6 @@ namespace engine::physics {
 							const scene::Collider *collider = reader.Get<scene::Collider>(body.Owner);
 							const scene::RigidBody *rigid = reader.Get<scene::RigidBody>(body.Owner);
 
-							const scene::Surface *surface = reader.Get<scene::Surface>(body.Owner);
 							const scene::PhysicsProperties *physical =
 								reader.Get<scene::PhysicsProperties>(body.Owner);
 							LoadBody(
@@ -531,10 +515,8 @@ namespace engine::physics {
 								motion,
 								collider,
 								rigid,
-								surface,
 								physical,
-								reader.Has<scene::Simulated>(body.Owner),
-								surfaces
+								reader.Has<scene::Simulated>(body.Owner)
 							);
 						}
 					},
@@ -718,6 +700,10 @@ namespace engine::physics {
 
 			const std::vector<ContactImpulse> &cache = PipelineInternals::ImpulseCache(*world);
 			const float impulseScale = state.LastDelta > 0.0f ? delta / state.LastDelta : 1.0f;
+			// A prediction, or a manifold no narrow phase resolved, has no
+			// surface of its own.
+			const ContactResponse plain;
+			const std::vector<ContactResponse> &responses = PipelineInternals::SurfaceState(*world).Responses;
 			blocks.Contacts.resize(state.Solid.size());
 			blocks.Joints.clear();
 			parallel::Jobs::For(
@@ -742,6 +728,9 @@ namespace engine::physics {
 							manifolds.Speculative(source),
 							bodies[first],
 							bodies[second],
+							manifolds.Speculative(source) || manifolds.Source(source) >= responses.size()
+								? plain
+								: responses[manifolds.Source(source)],
 							state.Stopped[first] != 0,
 							state.Stopped[second] != 0,
 							cursor.Pair(manifold.A, manifold.B),

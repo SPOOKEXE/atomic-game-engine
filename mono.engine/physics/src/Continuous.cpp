@@ -1,5 +1,7 @@
+#include "ContactResponseInternal.hpp"
 #include "ConvexQuery.hpp"
 #include "ObservationInternal.hpp"
+#include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -108,6 +110,9 @@ namespace engine::physics {
 			return;
 		}
 
+		RefreshPairExclusions(store, scope);
+		RefreshContactRules(store, scope);
+		const bool rulesPass = PipelineInternals::SurfaceState(*world).Rules.CanPass;
 		PipelineInternals::ContinuousStopped(*world).clear();
 		const float delta = PhysicsStepSeconds(store);
 		if (!(delta > 0.0f)) {
@@ -424,7 +429,12 @@ namespace engine::physics {
 						for (size_t at = 0; at < hits.Written; at++) {
 							const size_t fixedIndex = static_cast<size_t>(found[at]);
 							const PlacedCollider &fixed = staticShapes[fixedIndex];
-							if (fixed.Trigger || !PairAdmitted(records[first], staticRecords[fixedIndex])) {
+							if (fixed.Trigger ||
+								!PairMeets(*world, records[first], staticRecords[fixedIndex]) ||
+								(rulesPass &&
+								 SweepPasses(
+									 store, *world, records[first], moving, staticRecords[fixedIndex], fixed
+								 ))) {
 								continue;
 							}
 							if (!charge(PhysicsPairWork(moving.Shape, fixed.Shape))) return;
@@ -466,8 +476,11 @@ namespace engine::physics {
 						// A lower body that moves reports this pair from its own query.
 						if (second < first && !(reaches[second] <= 0.0f)) continue;
 						if (moving.Trigger || shapes[second].Trigger ||
-							!PairAdmitted(records[first], records[second]) ||
-							world->RigidlyConnected(records[first].Owner, records[second].Owner)) {
+							!PairMeets(*world, records[first], records[second]) ||
+							(rulesPass &&
+							 SweepPasses(
+								 store, *world, records[first], moving, records[second], shapes[second]
+							 ))) {
 							continue;
 						}
 						// Canonical pair order, so the sweep sees the same argument
@@ -752,10 +765,15 @@ namespace engine::physics {
 						// only its fraction may be read here.
 						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
 							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
-							!PairAdmitted(records[movingIndexValue], records[fixedIndex]) ||
-							world->RigidlyConnected(
-								records[movingIndexValue].Owner, records[fixedIndex].Owner
-							)) {
+							!PairMeets(*world, records[movingIndexValue], records[fixedIndex]) ||
+							(rulesPass && SweepPasses(
+											  store,
+											  *world,
+											  records[movingIndexValue],
+											  shapes[movingIndexValue],
+											  records[fixedIndex],
+											  fixed
+										  ))) {
 							return true;
 						}
 

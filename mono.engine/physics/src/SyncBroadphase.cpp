@@ -22,6 +22,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -191,6 +192,59 @@ namespace engine::physics {
 				shapes.push_back(placed);
 			}
 			return queryBounds;
+		}
+
+		// Whether a rewritten static entry differs in anything a contact reads.
+		bool SameEntry(
+			const ColliderRecord &wasRecord,
+			const PlacedCollider &was,
+			const ColliderRecord &record,
+			const PlacedCollider &now
+		) {
+			return wasRecord.Layer == record.Layer && wasRecord.Mask == record.Mask &&
+				   was.Trigger == now.Trigger && was.Shape.Frame.Position == now.Shape.Frame.Position &&
+				   was.Shape.Frame.Rotation() == now.Shape.Frame.Rotation() &&
+				   was.Shape.Extent == now.Shape.Extent && was.Shape.Shape == now.Shape.Shape &&
+				   was.Shape.Hull == now.Shape.Hull && was.Shape.Mesh == now.Shape.Mesh;
+		}
+
+		// The old entries of the colliders a rebuild has to compare: the sleepers,
+		// and whatever touches one.
+		struct WatchedEntry {
+			ecs::Entity Owner;
+			ColliderRecord Record;
+			PlacedCollider Placed;
+		};
+
+		void WatchSleepers(PhysicsWorld &world, std::vector<WatchedEntry> &watched) {
+			watched.clear();
+			const std::vector<RestingBody> &resting = PipelineInternals::Resting(world);
+			const bool asleep = std::any_of(resting.begin(), resting.end(), [](const RestingBody &body) {
+				return body.Asleep;
+			});
+			if (!asleep) return;
+			static thread_local std::vector<ecs::Entity> owners;
+			owners.clear();
+			for (const RestingBody &body : resting)
+				if (body.Asleep) owners.push_back(body.Owner);
+			for (const CandidatePair &pair : PipelineInternals::TouchingLast(world)) {
+				owners.push_back(pair.A);
+				owners.push_back(pair.B);
+			}
+			std::sort(owners.begin(), owners.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			owners.erase(std::unique(owners.begin(), owners.end()), owners.end());
+			const auto &slots = PipelineInternals::StaticSlots(world);
+			for (const ecs::Entity owner : owners) {
+				const auto slot = slots.find(owner.Id);
+				if (slot == slots.end()) continue;
+				watched.push_back(
+					WatchedEntry{
+						owner,
+						PipelineInternals::StaticRecords(world)[slot->second],
+						PipelineInternals::StaticShapes(world)[slot->second],
+					}
+				);
+			}
 		}
 
 		// Whether every collider the static index was built from still belongs
@@ -672,6 +726,13 @@ namespace engine::physics {
 		std::vector<uint32_t> &kinematicAt = PipelineInternals::KinematicAt(*world);
 		std::vector<uint64_t> &movedAt = PipelineInternals::StaticMovedAt(*world);
 		const uint64_t sync = ++PipelineInternals::StaticSyncs(*world);
+		std::vector<ecs::Entity> &disturbed = PipelineInternals::Disturbed(*world);
+		disturbed.clear();
+		const auto sortDisturbed = [&] {
+			std::sort(disturbed.begin(), disturbed.end(), [](ecs::Entity a, ecs::Entity b) {
+				return a.Id < b.Id;
+			});
+		};
 
 		// **Movers that have gone still return to the static grid**, by the
 		// rebuild below, once a quarter of the kinematic grid has been still for
@@ -711,12 +772,16 @@ namespace engine::physics {
 					break;
 				}
 				const uint32_t at = slot->second;
+				const bool firstWrite = movedAt[at] != sync;
 				record.clear();
 				shape.clear();
 				spatial::Proxy proxy;
 				(void)WriteEntry(
 					proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f
 				);
+				if (firstWrite &&
+					!SameEntry(staticRecords[at], staticShapes[at], record.front(), shape.front()))
+					disturbed.push_back(entity);
 				staticRecords[at] = record.front();
 				staticShapes[at] = shape.front();
 				movedAt[at] = sync;
@@ -740,11 +805,15 @@ namespace engine::physics {
 					RebuildPhysicsGrid(scope, kinematicIndex, std::span<const spatial::Proxy>(kinematic));
 					PipelineInternals::KinematicRebuildCount(*world)++;
 				}
+				sortDisturbed();
 				PipelineInternals::StaticPatchCount(*world)++;
 				PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();
 				return;
 			}
 		}
+
+		static thread_local std::vector<WatchedEntry> watched;
+		WatchSleepers(*world, watched);
 
 		// A rebuild returns every mover to the static grid.
 		staticMoving.clear();
@@ -806,6 +875,15 @@ namespace engine::physics {
 				world->CellSizeMeasured()
 			);
 		}
+		for (const WatchedEntry &was : watched) {
+			const auto slot = staticSlots.find(was.Owner.Id);
+			if (slot != staticSlots.end() &&
+				!SameEntry(was.Record, was.Placed, staticRecords[slot->second], staticShapes[slot->second]))
+				disturbed.push_back(was.Owner);
+		}
+		sortDisturbed();
+		disturbed.erase(std::unique(disturbed.begin(), disturbed.end()), disturbed.end());
+		PipelineInternals::RecheckTouching(*world) = true;
 		PipelineInternals::StaticRebuildCount(*world)++;
 		PipelineInternals::StaticStale(*world) = false;
 		PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();

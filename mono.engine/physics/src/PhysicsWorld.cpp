@@ -140,7 +140,15 @@ namespace engine::physics {
 		Add(stats.Persistent, VectorBytes(RigidNodes));
 		Add(stats.Persistent, VectorBytes(TouchingLast));
 		Add(stats.Persistent, VectorBytes(TouchingNow));
+		Add(stats.Persistent, VectorBytes(Exclusions));
+		Add(stats.Persistent, VectorBytes(JointedPairs));
+		Add(stats.Persistent, VectorBytes(Disturbed));
 		return stats;
+	}
+
+	ecs::Entity PhysicsWorld::RestingOwner(ecs::Entity entity) const {
+		const ecs::Entity root = RigidAssemblyRoot(entity);
+		return root == ecs::NULL_ENTITY ? entity : root;
 	}
 
 	bool PhysicsWorld::Sleeping(ecs::Entity entity) const {
