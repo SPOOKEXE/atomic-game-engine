@@ -7,6 +7,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -14,7 +15,6 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -51,16 +51,6 @@ namespace {
 		~ScratchConfig() {
 			studio::SetConfigRoot({});
 			std::filesystem::remove_all(Root);
-		}
-	};
-
-	struct CollisionGroupScope {
-		CollisionGroupScope() {
-			engine::spatial::CollisionGroups::Reset();
-		}
-
-		~CollisionGroupScope() {
-			engine::spatial::CollisionGroups::Reset();
 		}
 	};
 
@@ -344,7 +334,6 @@ TEST_CASE("a roblox place merges service roots and stages mapped script source",
 
 TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloximport]") {
 	ScratchConfig scratch;
-	CollisionGroupScope collisionGroups;
 	std::filesystem::create_directories(scratch.Root);
 	const std::filesystem::path source = scratch.Root / "source.rbxlx";
 	const std::filesystem::path destination = scratch.Root / "Ported.aworld";
@@ -396,10 +385,7 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 	CHECK(report.Import.Instances == 7);
 	CHECK(std::filesystem::file_size(destination) > 0);
 
-	// PortRobloxPlace has already registered Ground while building the source
-	// world. A fresh Studio process has not, which is the load path the emitted
-	// .aworld must support on its own.
-	engine::spatial::CollisionGroups::Reset();
+	// The emitted .aworld carries the Ground group a fresh world has never heard of.
 	engine::world::Universe loaded;
 	const engine::world::WorldId world =
 		engine::game::ImportWorld(loaded, destination, engine::core::Name{}, error);
@@ -418,10 +404,11 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		REQUIRE(visual != nullptr);
 		CHECK(visual->Tint == engine::core::Color3{1.0f, 0.0f, 0.0f});
 		CHECK(visual->Transparency == 0.375f);
-		const uint32_t group = engine::spatial::CollisionGroups::IndexOf(engine::core::Name("Ground"));
+		const auto &groups = engine::scene::CollisionGroupsOf(store);
+		const uint32_t group = groups.IndexOf(engine::core::Name("Ground"));
 		REQUIRE(group != engine::spatial::NO_GROUP);
 		CHECK(collider->Layer.Bits == engine::spatial::LayerMask::Only(group).Bits);
-		CHECK(collider->Mask.Bits == engine::spatial::CollisionGroups::MaskFor(group).Bits);
+		CHECK(collider->Mask.Bits == groups.MaskFor(group).Bits);
 
 		const engine::ecs::Entity tinted = store.FindFirstRoot("TintedBlock");
 		REQUIRE(tinted != engine::ecs::NULL_ENTITY);
@@ -900,7 +887,6 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 	}
 
 	SECTION("a roblox collision group is registered before the part uses it") {
-		CollisionGroupScope collisionGroups;
 		engine::scene::EnsureClassTree();
 
 		engine::bake::RobloxModel model;
@@ -921,14 +907,15 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 			)
 		);
 
-		const uint32_t index = engine::spatial::CollisionGroups::IndexOf(engine::core::Name("Enemies"));
+		const auto &groups = engine::scene::CollisionGroupsOf(store);
+		const uint32_t index = groups.IndexOf(engine::core::Name("Enemies"));
 		REQUIRE(index != engine::spatial::NO_GROUP);
 		const engine::ecs::Entity enemy = store.FindFirstRoot("Enemy");
 		REQUIRE(enemy != engine::ecs::NULL_ENTITY);
 		const engine::scene::Collider *collider = store.Get<engine::scene::Collider>(enemy);
 		REQUIRE(collider != nullptr);
 		CHECK(collider->Layer.Bits == engine::spatial::LayerMask::Only(index).Bits);
-		CHECK(collider->Mask.Bits == engine::spatial::CollisionGroups::MaskFor(index).Bits);
+		CHECK(collider->Mask.Bits == groups.MaskFor(index).Bits);
 		CHECK(report.Properties == 1);
 	}
 

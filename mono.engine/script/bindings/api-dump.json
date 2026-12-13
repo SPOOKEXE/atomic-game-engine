@@ -3915,8 +3915,13 @@
 			"name": "PhysicsService",
 			"members": [
 				{"kind":"property","name":"CollisionGroupCount","type":"number","writable":false},
+				{"kind":"method","name":"CollisionGroupSetCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"},{"name":"collidable","type":"boolean"}],"returns":"()"},
+				{"kind":"method","name":"CollisionGroupsAreCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"GetCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"CollisionGroup?"},
-				{"kind":"method","name":"GetCollisionGroups","parameters":[],"returns":"{CollisionGroup}"}
+				{"kind":"method","name":"GetCollisionGroups","parameters":[],"returns":"{CollisionGroup}"},
+				{"kind":"method","name":"RegisterCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"RenameCollisionGroup","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"UnregisterCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"()"}
 			],
 			"tags": ["Service"]
 		},

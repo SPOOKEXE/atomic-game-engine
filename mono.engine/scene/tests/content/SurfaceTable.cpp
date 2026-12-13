@@ -4,9 +4,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+#include <string>
+
 TEST_SUITE_ID("engine.scene.surfacetable")
 
 using engine::core::Name;
+using engine::scene::ContactMatch;
+using engine::scene::ContactRule;
 using engine::scene::SurfaceProperties;
 using engine::scene::SurfaceTable;
 
@@ -38,7 +43,7 @@ TEST_CASE("an invalid name never matches a row", "[scene][surfacetable]") {
 	// anything, "no material" and "the first material" would be the same
 	// value.
 	SurfaceTable table;
-	table.Set(Name(), SurfaceProperties{9.0f, 9.0f});
+	CHECK_FALSE(table.Set(Name(), SurfaceProperties{1.0f, 1.0f}));
 
 	CHECK(table.Find(Name()) == nullptr);
 }
@@ -81,4 +86,33 @@ TEST_CASE("rows keep insertion order", "[scene][surfacetable]") {
 	CHECK(table.Rows[1].Material == second);
 	CHECK(table.Rows[2].Material == third);
 	CHECK(table.Rows[0].Properties.Friction == 0.45f);
+}
+
+TEST_CASE("tables refuse values a contact could not use", "[scene][surfacetable]") {
+	constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+	const Name ice("surfacetable_test.Ice");
+	SurfaceTable table;
+	SurfaceProperties bad;
+	bad.Friction = NOT_A_NUMBER;
+	CHECK_FALSE(table.Set(ice, bad));
+	bad = {.Restitution = 1.5f};
+	CHECK_FALSE(table.Set(ice, bad));
+	bad = {.SurfaceVelocity = {0.0f, NOT_A_NUMBER, 0.0f}};
+	CHECK_FALSE(table.Set(ice, bad));
+	CHECK(table.Count() == 0);
+
+	// A rule is one row whichever way round its names are given.
+	const Name mud("surfacetable_test.Mud");
+	REQUIRE(table.SetRule(ContactRule{.First = ice, .Second = mud, .Friction = 0.9f}));
+	REQUIRE(table.SetRule(ContactRule{.First = mud, .Second = ice, .Enabled = false}));
+	REQUIRE(table.Rules.size() == 1);
+	CHECK_FALSE(table.Rules[0].Enabled);
+	CHECK_FALSE(table.SetRule(ContactRule{.First = ice, .Second = ice, .OneWay = true}));
+	CHECK_FALSE(table.SetRule(ContactRule{.First = ice, .Second = Name()}));
+	CHECK_FALSE(table.RemoveRule(ContactMatch::Group, ice, mud));
+	CHECK(table.RemoveRule(ContactMatch::Material, ice, mud));
+
+	for (size_t index = 0; index < SurfaceTable::MAXIMUM_ROWS; index++)
+		REQUIRE(table.Set(Name("surfacetable_test." + std::to_string(index)), {}));
+	CHECK_FALSE(table.Set(ice, {}));
 }

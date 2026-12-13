@@ -545,10 +545,13 @@ namespace engine::replication {
 				// `os.time()` and `Workspace:GetServerTimeNow()` read. `scene.Gravity`
 				// is what a client predicts its own character's fall with, and
 				// `scene.CharacterFidelitySettings` the distances it picks its pose
-				// cadence by.
+				// cadence by. `scene.CollisionGroups` names the layer bits every
+				// replicated collider carries, and `scene.SurfaceTable` is what a
+				// client predicts a contact with.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
-									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings";
+									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
+									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name);
 				if (!shared || LocalToTheClient(name)) {

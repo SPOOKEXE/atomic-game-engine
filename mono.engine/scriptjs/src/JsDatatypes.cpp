@@ -30,10 +30,10 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/RainExposure.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/Query.hpp>
 
 #include <algorithm>
@@ -667,7 +667,9 @@ namespace engine::script {
 
 			for (uint32_t index = 0; index < spatial::LayerMask::LAYER_COUNT; index++) {
 				if ((filter->Mask.Bits & (1u << index)) != 0) {
-					return JS_NewString(context, spatial::CollisionGroups::NameOf(index).Text().data());
+					const std::string_view name =
+						scene::CollisionGroupsOf(*JsOf(context).World).NameOf(index).Text();
+					return JS_NewStringLen(context, name.data(), name.size());
 				}
 			}
 			return JS_NewString(context, "");
@@ -684,7 +686,8 @@ namespace engine::script {
 				return JS_EXCEPTION;
 			}
 
-			const uint32_t index = spatial::CollisionGroups::IndexOf(core::Name(group));
+			const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(*JsOf(context).World);
+			const uint32_t index = groups.IndexOf(core::Name(group));
 			if (index == spatial::NO_GROUP) {
 				// Refused rather than defaulted to everything: a typo that
 				// quietly widened a filter is a ray that hits what it was told
@@ -695,7 +698,7 @@ namespace engine::script {
 			}
 
 			JS_FreeCString(context, group);
-			filter->Mask = spatial::CollisionGroups::MaskFor(index);
+			filter->Mask = groups.MaskFor(index);
 			return JS_UNDEFINED;
 		}
 

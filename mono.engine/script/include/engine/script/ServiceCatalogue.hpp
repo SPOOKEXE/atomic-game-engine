@@ -313,9 +313,8 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &CrossWorldServiceSurface();
 
-	// `PhysicsService`, read-only collision groups. Each group is a record of
-	// its properties (`Name`, `CollidesWith`) and `CollisionGroupCount` is live.
-	// @since v0.26
+	// `PhysicsService`: this world's collision groups, read by anyone and
+	// written on the server.
 	const ServiceSurface &PhysicsServiceSurface();
 
 	// `VRService`: whether a headset is present and where its tracked head and

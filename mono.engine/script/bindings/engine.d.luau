@@ -5967,8 +5967,24 @@ declare extern type PhysicsService with
 	-- The named group, or nil when nothing registered it.
 	function GetCollisionGroup(self, name: string): CollisionGroup?
 
-	-- Every group, in registration order, `Default` first.
+	-- Every group, `Default` first.
 	function GetCollisionGroups(self): { CollisionGroup }
+
+	-- Adds a group that collides with every other. Does nothing when it exists.
+	function RegisterCollisionGroup(self, name: string): ()
+
+	-- Removes a group and moves its parts to `Default`.
+	function UnregisterCollisionGroup(self, name: string): ()
+
+	-- Gives a group another name. Its parts stay in it.
+	function RenameCollisionGroup(self, from: string, to: string): ()
+
+	-- Sets whether two groups collide. The same name twice sets whether a group
+	-- collides with itself.
+	function CollisionGroupSetCollidable(self, first: string, second: string, collidable: boolean): ()
+
+	-- Whether two groups collide.
+	function CollisionGroupsAreCollidable(self, first: string, second: string): boolean
 end
 
 -- What `UserCFrameChanged` calls a handler with.

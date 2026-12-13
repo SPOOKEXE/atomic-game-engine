@@ -2,10 +2,10 @@
 
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/RainExposure.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/Query.hpp>
 
 #include <algorithm>
@@ -94,7 +94,9 @@ namespace engine::script {
 				// hold several.
 				for (uint32_t index = 0; index < spatial::LayerMask::LAYER_COUNT; index++) {
 					if ((filter.Mask.Bits & (1u << index)) != 0) {
-						lua_pushstring(state, spatial::CollisionGroups::NameOf(index).Text().data());
+						const std::string_view name =
+							scene::CollisionGroupsOf(*ContextOf(state).World).NameOf(index).Text();
+						lua_pushlstring(state, name.empty() ? "" : name.data(), name.size());
 						return 1;
 					}
 				}
@@ -116,7 +118,8 @@ namespace engine::script {
 
 			if (field == "CollisionGroup") {
 				const char *group = luaL_checkstring(state, 3);
-				const uint32_t index = spatial::CollisionGroups::IndexOf(Name(group));
+				const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(*ContextOf(state).World);
+				const uint32_t index = groups.IndexOf(Name(group));
 
 				// Refused rather than defaulted to everything. A typo that
 				// quietly widened a filter is a ray that hits what it was told
@@ -125,7 +128,7 @@ namespace engine::script {
 					luaL_errorL(state, "'%s' is not a registered collision group", group);
 				}
 
-				filter.Mask = spatial::CollisionGroups::MaskFor(index);
+				filter.Mask = groups.MaskFor(index);
 				return 0;
 			}
 

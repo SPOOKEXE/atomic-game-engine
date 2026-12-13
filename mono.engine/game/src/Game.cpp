@@ -1,4 +1,6 @@
+#include "PhysicsDocument.hpp"
 #include "UniversePaths.hpp"
+#include "WorldPartition.hpp"
 
 #include <engine/bakegraph/Document.hpp>
 #include <engine/core/Bytes.hpp>
@@ -1808,29 +1810,60 @@ namespace engine::game {
 		// impossible to get wrong from outside.
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
+		RegisterCellPartition();
 	}
 
+	std::vector<InstanceDocumentExternalReference>
+	ReferencesLeaving(Store &store, const std::unordered_set<uint64_t> &omitted) {
+		XmlWriter writer;
+		writer.Open(WORLD_ROOT);
+		Numbering numbering;
+		numbering.Omitted = &omitted;
+		store.EachRoot([&](Entity root) { numbering.Walk(store, root); });
+		Defaults defaults;
+		std::vector<InstanceDocumentExternalReference> references;
+		store.EachRoot([&](Entity root) {
+			WriteInstance(writer, store, root, numbering, defaults, nullptr, true, &references);
+		});
+		return references;
+	}
+
+	// @param partitioned Leave baked cells out and mark the document for it. A
+	//                    world still missing its cells is always written so.
 	bool WriteWorldBodyWithIdentities(
-		XmlWriter &writer, Store &store, std::string &error, std::vector<InstanceDocumentIdentity> *identities
+		XmlWriter &writer,
+		Store &store,
+		std::string &error,
+		std::vector<InstanceDocumentIdentity> *identities,
+		bool partitioned = false
 	) {
 		RegisterGameClasses();
 
 		WriteSources(writer, store);
 		WriteAssetPipelines(writer, store);
+		WritePhysicsDocument(writer, store);
 		if (!WriteProceduralAuthority(writer, store, error)) return false;
 
+		const std::unordered_set<uint64_t> omitted =
+			partitioned ? BakedCellRoots(store) : std::unordered_set<uint64_t>{};
 		Numbering numbering;
+		numbering.Omitted = &omitted;
 		store.EachRoot([&](Entity root) { numbering.Walk(store, root); });
 		if (!WriteBakedReferences(writer, store, numbering, error)) return false;
 
 		std::vector<ecs::ComponentId> saved;
-		store.EachRoot([&](Entity root) { CollectSavedComponents(store, root, true, saved); });
+		store.EachRoot([&](Entity root) {
+			CollectSavedComponents(store, root, true, saved, false, &omitted);
+		});
 		WriteComponentDefinitions(writer, std::move(saved));
 
 		Defaults defaults;
+		std::vector<InstanceDocumentExternalReference> references;
 		store.EachRoot([&](Entity root) {
-			WriteInstance(writer, store, root, numbering, defaults, identities);
+			WriteInstance(writer, store, root, numbering, defaults, identities, true, &references);
 		});
+		if (partitioned || store.Resource<CellPartition>() != nullptr)
+			WritePartition(writer, store, references, numbering.Ids);
 		return true;
 	}
 
@@ -1871,6 +1904,11 @@ namespace engine::game {
 
 			if (child->Name == ASSET_PIPELINES) {
 				ReadAssetPipelines(*child, store);
+				continue;
+			}
+
+			if (child->Name == PHYSICS_DOCUMENT) {
+				ReadPhysicsDocument(document, *child, store);
 				continue;
 			}
 

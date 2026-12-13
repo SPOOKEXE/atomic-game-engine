@@ -436,7 +436,8 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 		const bool worldResource =
 			component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
 			component.Name == "scene.Gravity" || component.Name == "world.ServerClock" ||
-			component.Name == "scene.CharacterFidelitySettings";
+			component.Name == "scene.CharacterFidelitySettings" ||
+			component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable";
 		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
@@ -630,6 +631,7 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
 			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
 			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
+			 component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
 			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
 			 component.Name == "gui.LabelShaping" || component.Name == "gui.NodeCanvasNode" ||
 			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||

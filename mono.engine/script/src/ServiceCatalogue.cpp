@@ -140,7 +140,7 @@ namespace engine::script {
 			{{"SoundService", ServiceAvailability::Always, ServiceLanguages::Both, ScriptCapabilities::Audio},
 			 SoundServiceSurface},
 
-			// Read only, so it needs nothing beyond the world grant.
+			// Writes the world's own configuration, which the world grant covers.
 			{{"PhysicsService",
 			  ServiceAvailability::Always,
 			  ServiceLanguages::Both,

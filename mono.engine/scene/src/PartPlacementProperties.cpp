@@ -474,16 +474,9 @@ namespace engine::scene::part_detail {
 
 	// CollisionGroup: a name over `Collider::Layer`.
 	//
-	// **The bits stay anonymous in `scene` and the naming lives in
-	// `spatial`**, which is where `LayerMask` is. This module holding the
-	// table would be a component module deciding a physics policy for every
-	// game that uses it - the reason this property was named as a gap at
-	// v0.5 rather than guessed at.
-	//
-	// A **name** crosses, never the index. Rule 4: which bit a group holds
-	// depends on registration order, which is the order a game's files
-	// linked in, and a save file carrying the number would point at a
-	// different group after a build that reordered two registrations.
+	// A **name** crosses, never the index: which bit a group holds depends on
+	// the order this world registered its groups in. `scene/CollisionGroups.hpp`
+	// is the world's table.
 	PropertyDescriptor CollisionGroupProperty() {
 		PropertyDescriptor property;
 		property.Name = core::Name("CollisionGroup");
@@ -499,25 +492,14 @@ namespace engine::scene::part_detail {
 				return false;
 			}
 
-			// The lowest set bit. A collider belongs to exactly one group
-			// even though `Layer` could hold several - `MakePart` sets
-			// `Only(0)` - so this reports the group it was put in rather
-			// than inventing an answer for a mask nothing here produces.
-			uint32_t index = 0;
-			for (; index < spatial::LayerMask::LAYER_COUNT; index++) {
-				if ((collider->Layer.Bits & (1u << index)) != 0) {
-					break;
-				}
-			}
-
-			*static_cast<core::Name *>(out) = spatial::CollisionGroups::NameOf(index);
+			*static_cast<core::Name *>(out) = CollisionGroupOf(store, *collider);
 			return true;
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
-			const uint32_t index = spatial::CollisionGroups::IndexOf(name);
-			if (index == spatial::NO_GROUP) {
+			const spatial::CollisionGroups &groups = CollisionGroupsOf(store);
+			if (groups.IndexOf(name) == spatial::NO_GROUP) {
 				// Refused rather than defaulted. A typo that silently put a
 				// part in `Default` would be a collision bug nobody could
 				// see from the script that caused it - and the name is the
@@ -531,22 +513,15 @@ namespace engine::scene::part_detail {
 				return false;
 			}
 
-			// **Both halves.** The layer says which group this is; the mask
-			// says which groups it meets, and that comes from the matrix
-			// rather than from the caller. Writing only the layer would put
-			// the part in a group whose configuration it then ignored.
-			collider->Layer = spatial::LayerMask::Only(index);
-			collider->Mask = spatial::CollisionGroups::MaskFor(index);
-			return true;
+			return SetCollisionGroup(groups, *collider, name) == CollisionGroupStatus::Ok;
 		};
 
-		// A world document is authored content, so it must carry the group name
-		// rather than the process-local bit. Recreate that name before this
-		// property's strict setter runs, including for a port opened in a new
-		// Studio process. Script writes still use the strict setter above.
-		property.PrepareDocument = [](const void *value) -> bool {
+		// An instance document names the group of each part but carries no
+		// matrix, so a group this world lacks is registered before the strict
+		// setter above runs.
+		property.PrepareDocument = [](ecs::Store &store, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
-			return name.IsValid() && spatial::CollisionGroups::Register(name.Text()) != spatial::NO_GROUP;
+			return name.IsValid() && RegisterCollisionGroup(store, name.Text()) == CollisionGroupStatus::Ok;
 		};
 		return property;
 	}

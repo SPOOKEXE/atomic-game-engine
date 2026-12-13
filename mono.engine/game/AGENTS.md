@@ -89,12 +89,12 @@ recoverable: a world can be re-authored a recipe, and cannot be re-authored the
 parts. Convention, not checked - a new block has to be written this way on
 purpose.
 
-## What is not saved yet, said out loud
+## `<Physics>` is the world's contact policy
 
-`scene::SurfaceTable` is world state and is not written. Materials are
-registered by scripts today, so a loaded world rebuilds its table when its
-scripts run. The moment a studio lets somebody edit a material by hand, that
-stops being true and this module gains a `<Surfaces>` section.
+Collision groups, the pairs that do not meet, `scene::SurfaceTable` rows and
+contact rules are one block in `PhysicsDocument.cpp`. Names only: a group's
+index is its place in one world's table. The row that does not read is skipped
+with a warning and the world loads.
 
 ## One place bakes a hull, and every host calls it
 

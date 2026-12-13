@@ -14,13 +14,13 @@
 #include <engine/game/Values.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Process.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Prompts.hpp>
 
@@ -1024,7 +1024,8 @@ namespace studio {
 				// name before asking that property to apply it.
 				const std::string &group = mapped.As<std::string>();
 				if (group.empty() ||
-					engine::spatial::CollisionGroups::Register(group) == engine::spatial::NO_GROUP) {
+					engine::scene::RegisterCollisionGroup(state.Store, group) !=
+						engine::scene::CollisionGroupStatus::Ok) {
 					SkipProperty(state, source, property, "collision group is empty or unavailable");
 					return;
 				}

@@ -21,6 +21,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -36,7 +37,6 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Postbox.hpp>
@@ -3146,10 +3146,8 @@ TEST_CASE("a script makes a camera, aims it and asks which is live, in both lang
 
 TEST_CASE("Transparency, Visible and CollisionGroup bind in both languages", "[scripting]") {
 	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Players");
-
 	Store store("script_test");
+	engine::scene::RegisterCollisionGroup(store, "Players");
 	const auto luau = MakeRuntime(store, Language::Luau);
 	MustRun(*luau, R"(
 		local part = Instance.new('Part')
@@ -3192,8 +3190,6 @@ TEST_CASE("Transparency, Visible and CollisionGroup bind in both languages", "[s
 	const Entity jsGlass = InScene(store, "JsGlass");
 	REQUIRE(jsGlass != engine::ecs::NULL_ENTITY);
 	CHECK(store.Get<Visual>(jsGlass)->Transparency == Approx(0.5f));
-
-	engine::spatial::CollisionGroups::Reset();
 }
 
 // --- what crosses a world boundary ------------------------------------------
@@ -3768,13 +3764,9 @@ TEST_CASE("a script casts a ray and reads what it hit", "[scripting][raycast]") 
 
 TEST_CASE("RaycastParams filters by collision group", "[scripting][raycast]") {
 	RegisterClasses();
-	engine::spatial::CollisionGroups::Reset();
-	engine::spatial::CollisionGroups::Register("Ignored");
-	engine::spatial::CollisionGroups::SetCollidable(
-		engine::core::Name("Ignored"), engine::core::Name("Default"), false
-	);
-
 	Store store("script_test");
+	engine::scene::RegisterCollisionGroup(store, "Ignored");
+	engine::scene::SetCollisionGroupsCollidable(store, "Ignored", "Default", false);
 	engine::physics::RegisterPhysicsComponents();
 	engine::physics::PreparePhysicsWorld(store);
 
@@ -3813,8 +3805,6 @@ TEST_CASE("RaycastParams filters by collision group", "[scripting][raycast]") {
 	// A group nobody registered is refused rather than silently widening the
 	// filter to everything.
 	CHECK_FALSE(runtime->Run("RaycastParams.new().CollisionGroup = 'Nonsense'"));
-
-	engine::spatial::CollisionGroups::Reset();
 }
 
 TEST_CASE("javascript casts the same ray", "[scripting][raycast][js]") {

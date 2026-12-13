@@ -15,6 +15,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -48,7 +49,6 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
-#include <engine/spatial/CollisionGroups.hpp>
 
 #include <algorithm>
 #include <array>

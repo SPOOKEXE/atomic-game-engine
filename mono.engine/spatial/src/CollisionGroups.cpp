@@ -1,198 +1,107 @@
-#include <engine/core/Log.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 
 #include <algorithm>
-#include <mutex>
 
 namespace engine::spatial {
 
-	namespace {
-		struct Table {
-			std::mutex Guard;
+	CollisionGroups::CollisionGroups() {
+		Matrix.fill(LayerMask::All());
+		Groups[0] = core::Name(DEFAULT);
+	}
 
-			// Index to name. Position in this vector *is* the layer index, which
-			// is why nothing is ever removed - an erase would renumber every
-			// group above it and silently rewrite every `Collider::Layer` in
-			// every world that had already been built.
-			std::vector<core::Name> Groups;
-
-			// One mask per group: which groups it collides with. The matrix is
-			// held twice, once from each side, because that is what
-			// `LayerMask::Overlaps` reads - and `SetCollidable` writing both is
-			// what keeps the two halves in step.
-			std::vector<LayerMask> Matrix;
-
-			bool Started = false;
-		};
-
-		Table &Registry() {
-			static Table table;
-			return table;
-		}
-
-		// Caller holds the lock.
-		void EnsureDefault(Table &table) {
-			if (table.Started) {
-				return;
+	std::optional<CollisionGroups> CollisionGroups::Restore(
+		std::span<const core::Name, LayerMask::LAYER_COUNT> groups,
+		std::span<const LayerMask, LayerMask::LAYER_COUNT> matrix
+	) {
+		if (groups[0] != core::Name(DEFAULT)) return std::nullopt;
+		for (uint32_t row = 0; row < groups.size(); row++) {
+			for (uint32_t column = 0; column < row; column++) {
+				if (groups[row].IsValid() && groups[row] == groups[column]) return std::nullopt;
+				if (matrix[row].Overlaps(LayerMask::Only(column)) !=
+					matrix[column].Overlaps(LayerMask::Only(row)))
+					return std::nullopt;
 			}
-
-			table.Started = true;
-			table.Groups.push_back(core::Name(CollisionGroups::DEFAULT));
-			table.Matrix.push_back(LayerMask::All());
+			if (!groups[row].IsValid() && matrix[row] != LayerMask::All()) return std::nullopt;
 		}
-
-		// Caller holds the lock.
-		uint32_t Find(const Table &table, core::Name name) {
-			const auto found = std::find(table.Groups.begin(), table.Groups.end(), name);
-			return found == table.Groups.end()
-					   ? NO_GROUP
-					   : static_cast<uint32_t>(std::distance(table.Groups.begin(), found));
-		}
+		CollisionGroups restored;
+		std::copy(groups.begin(), groups.end(), restored.Groups.begin());
+		std::copy(matrix.begin(), matrix.end(), restored.Matrix.begin());
+		return restored;
 	}
 
-	uint32_t CollisionGroups::Register(std::string_view name) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
+	uint32_t CollisionGroups::Register(core::Name name) {
+		if (!name.IsValid()) return NO_GROUP;
+		if (const uint32_t existing = IndexOf(name); existing != NO_GROUP) return existing;
 
-		const core::Name key(name);
-		if (const uint32_t existing = Find(table, key); existing != NO_GROUP) {
-			return existing;
-		}
-
-		if (table.Groups.size() >= LayerMask::LAYER_COUNT) {
-			// Refused rather than folded onto an existing bit. Two unrelated
-			// groups sharing one layer is a physics bug in a scene neither
-			// author was looking at.
-			//
-			// The caller gets `NO_GROUP` and usually carries on with the default
-			// group, so without this line the scene collides wrongly and nothing
-			// names the group that did not fit.
-			ENGINE_WARN(
-				"collision group '{}' refused: all {} layers are taken", name, LayerMask::LAYER_COUNT
-			);
-			return NO_GROUP;
-		}
-
-		const auto index = static_cast<uint32_t>(table.Groups.size());
-		table.Groups.push_back(key);
-		ENGINE_DEBUG("collision group '{}' registered as layer {}", name, index);
-
-		// Collides with everything, matching Roblox. A group that collided with
-		// nothing until configured would look broken rather than new.
-		table.Matrix.push_back(LayerMask::All());
-		return index;
+		const auto free =
+			std::find_if(Groups.begin(), Groups.end(), [](core::Name slot) { return !slot.IsValid(); });
+		if (free == Groups.end()) return NO_GROUP;
+		*free = name;
+		return static_cast<uint32_t>(free - Groups.begin());
 	}
 
-	uint32_t CollisionGroups::IndexOf(core::Name name) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
-
-		return Find(table, name);
+	uint32_t CollisionGroups::IndexOf(core::Name name) const {
+		if (!name.IsValid()) return NO_GROUP;
+		return static_cast<uint32_t>(std::find(Groups.begin(), Groups.end(), name) - Groups.begin());
 	}
 
-	core::Name CollisionGroups::NameOf(uint32_t index) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
-
-		return index < table.Groups.size() ? table.Groups[index] : core::Name{};
+	core::Name CollisionGroups::NameOf(uint32_t index) const {
+		return index < Groups.size() ? Groups[index] : core::Name{};
 	}
 
-	bool CollisionGroups::SetCollidable(core::Name first, core::Name second, bool collidable) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
+	bool CollisionGroups::Remove(core::Name name) {
+		const uint32_t index = IndexOf(name);
+		if (index == 0 || index == NO_GROUP) return false;
 
-		const uint32_t left = Find(table, first);
-		const uint32_t right = Find(table, second);
-		if (left == NO_GROUP || right == NO_GROUP) {
-			// A misspelled group name is a matrix entry that was configured and
-			// did nothing, which reads as the matrix being ignored.
-			ENGINE_WARN(
-				"cannot set '{}' against '{}': {} is not a registered collision group",
-				first.Text(),
-				second.Text(),
-				left == NO_GROUP ? first.Text() : second.Text()
-			);
-			return false;
-		}
-
-		const LayerMask rightBit = LayerMask::Only(right);
-		const LayerMask leftBit = LayerMask::Only(left);
-
-		// **Both sides, always.** A pair is considered only when each side's
-		// layer is in the other's mask, so a one-sided setting produces a pair
-		// one collider believes in and the other does not.
-		if (collidable) {
-			table.Matrix[left] = LayerMask(table.Matrix[left].Bits | rightBit.Bits);
-			table.Matrix[right] = LayerMask(table.Matrix[right].Bits | leftBit.Bits);
-		} else {
-			table.Matrix[left] = LayerMask(table.Matrix[left].Bits & ~rightBit.Bits);
-			table.Matrix[right] = LayerMask(table.Matrix[right].Bits & ~leftBit.Bits);
-		}
+		const LayerMask bit = LayerMask::Only(index);
+		for (LayerMask &row : Matrix)
+			row = LayerMask(row.Bits | bit.Bits);
+		Matrix[index] = LayerMask::All();
+		Groups[index] = core::Name{};
 		return true;
 	}
 
-	bool CollisionGroups::Collidable(core::Name first, core::Name second) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
-
-		const uint32_t left = Find(table, first);
-		const uint32_t right = Find(table, second);
-		if (left == NO_GROUP || right == NO_GROUP) {
-			return false;
-		}
-		return (table.Matrix[left].Bits & LayerMask::Only(right).Bits) != 0;
+	bool CollisionGroups::Rename(core::Name from, core::Name to) {
+		const uint32_t index = IndexOf(from);
+		if (index == 0 || index == NO_GROUP || !to.IsValid() || IndexOf(to) != NO_GROUP) return false;
+		Groups[index] = to;
+		return true;
 	}
 
-	LayerMask CollisionGroups::MaskFor(uint32_t index) {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
+	bool CollisionGroups::SetCollidable(core::Name first, core::Name second, bool collidable) {
+		const uint32_t left = IndexOf(first);
+		const uint32_t right = IndexOf(second);
+		if (left == NO_GROUP || right == NO_GROUP) return false;
 
-		// `All()` for an unregistered index, which is what an unconfigured
-		// collider already has. Returning `None()` would make a part quietly
-		// stop colliding with everything because of a lookup failure.
-		if (index >= table.Matrix.size()) {
-			// Rate-limited: a narrow phase asks this per collider per tick, so a
-			// scene with one stale layer index would otherwise be the whole log.
-			ENGINE_WARN_EVERY(
-				5.0,
-				"layer index {} is past the {} registered groups; using All()",
-				index,
-				table.Matrix.size()
-			);
-			return LayerMask::All();
-		}
-		return table.Matrix[index];
+		const auto write = [&](uint32_t row, uint32_t column) {
+			const uint32_t bit = LayerMask::Only(column).Bits;
+			Matrix[row] = LayerMask(collidable ? Matrix[row].Bits | bit : Matrix[row].Bits & ~bit);
+		};
+		write(left, right);
+		write(right, left);
+		return true;
 	}
 
-	std::vector<core::Name> CollisionGroups::Names() {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
-
-		return table.Groups;
+	bool CollisionGroups::Collidable(core::Name first, core::Name second) const {
+		const uint32_t left = IndexOf(first);
+		const uint32_t right = IndexOf(second);
+		return left != NO_GROUP && right != NO_GROUP && Matrix[left].Overlaps(LayerMask::Only(right));
 	}
 
-	uint32_t CollisionGroups::Count() {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
-		EnsureDefault(table);
-
-		return static_cast<uint32_t>(table.Groups.size());
+	LayerMask CollisionGroups::MaskFor(uint32_t index) const {
+		return index < Matrix.size() ? Matrix[index] : LayerMask::All();
 	}
 
-	void CollisionGroups::Reset() {
-		Table &table = Registry();
-		const std::lock_guard lock(table.Guard);
+	std::vector<core::Name> CollisionGroups::Names() const {
+		std::vector<core::Name> names;
+		for (const core::Name group : Groups)
+			if (group.IsValid()) names.push_back(group);
+		return names;
+	}
 
-		table.Groups.clear();
-		table.Matrix.clear();
-		table.Started = false;
-		EnsureDefault(table);
+	uint32_t CollisionGroups::Count() const {
+		return static_cast<uint32_t>(std::count_if(Groups.begin(), Groups.end(), [](core::Name slot) {
+			return slot.IsValid();
+		}));
 	}
 }

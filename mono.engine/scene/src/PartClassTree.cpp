@@ -127,13 +127,10 @@ namespace engine::scene {
 			// would silently make every part a different shape than it says.
 			ecs::EnumTable::Register(
 				ShapeKindEnum().Text(),
-				std::array<std::string_view, 6>{"Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule"}
+				std::array<std::string_view, 7>{
+					"Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexDecomposition"
+				}
 			);
-
-			// The default collision group, so `CollisionGroup` reads back
-			// something a script can compare rather than an invalid name on a
-			// part nobody configured.
-			spatial::CollisionGroups::Register(spatial::CollisionGroups::DEFAULT);
 
 			// **`ecs`'s, not this module's.** `Instance`, `Name` and `Parent`
 			// all project components `ecs` owns, and they were declared here

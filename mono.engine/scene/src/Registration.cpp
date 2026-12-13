@@ -6,6 +6,7 @@
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Chat.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -1973,6 +1974,56 @@ namespace engine::scene {
 			}
 		}
 
+		// Every slot, free ones included, because the index is the bit the
+		// colliders beside this table hold.
+		void WriteCollisionGroups(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *tables = static_cast<const spatial::CollisionGroups *>(source);
+			for (size_t index = 0; index < count; index++) {
+				for (uint32_t slot = 0; slot < spatial::LayerMask::LAYER_COUNT; slot++) {
+					writer.WriteName(tables[index].NameOf(slot));
+					writer.WriteUInt32(tables[index].MaskFor(slot).Bits);
+				}
+			}
+		}
+
+		void ReadCollisionGroups(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tables = static_cast<spatial::CollisionGroups *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<core::Name, spatial::LayerMask::LAYER_COUNT> names;
+				std::array<spatial::LayerMask, spatial::LayerMask::LAYER_COUNT> matrix;
+				for (uint32_t slot = 0; slot < spatial::LayerMask::LAYER_COUNT; slot++) {
+					names[slot] = reader.ReadName();
+					matrix[slot] = spatial::LayerMask(reader.ReadUInt32());
+				}
+				const auto restored = spatial::CollisionGroups::Restore(names, matrix);
+				if (reader.Failed() || !restored) {
+					reader.Fail();
+					return;
+				}
+				tables[index] = *restored;
+			}
+		}
+
+		void WriteOptionalFloat(core::ByteWriter &writer, const std::optional<float> &value) {
+			writer.WriteBool(value.has_value());
+			if (value) writer.WriteFloat(*value);
+		}
+
+		std::optional<float> ReadOptionalFloat(core::ByteReader &reader) {
+			if (!reader.ReadBool()) return std::nullopt;
+			return reader.ReadFloat();
+		}
+
+		void WriteCombineRule(core::ByteWriter &writer, const CombineRule &rule) {
+			writer.WriteUInt8(static_cast<uint8_t>(rule.Mode));
+			writer.WriteUInt8(rule.Priority);
+		}
+
+		CombineRule ReadCombineRule(core::ByteReader &reader) {
+			const auto mode = static_cast<CombineMode>(reader.ReadUInt8());
+			return CombineRule{mode, reader.ReadUInt8()};
+		}
+
 		void WriteSurfaceTables(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *tables = static_cast<const SurfaceTable *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -1984,27 +2035,69 @@ namespace engine::scene {
 				// two runs of one scene write identical bytes, and sorting here
 				// would only hide a table that had been built differently.
 				for (const SurfaceRow &row : table.Rows) {
+					const SurfaceProperties &properties = row.Properties;
 					writer.WriteName(row.Material);
-					writer.WriteFloat(row.Properties.Friction);
-					writer.WriteFloat(row.Properties.Restitution);
+					writer.WriteFloat(properties.Friction);
+					writer.WriteFloat(properties.Restitution);
+					WriteOptionalFloat(writer, properties.StaticFriction);
+					writer.WriteFloat(properties.RollingResistance);
+					WriteCombineRule(writer, properties.FrictionCombine);
+					WriteCombineRule(writer, properties.RestitutionCombine);
+					WriteCombineRule(writer, properties.RollingCombine);
+					writer.WriteFloat(properties.SurfaceVelocity.X);
+					writer.WriteFloat(properties.SurfaceVelocity.Y);
+					writer.WriteFloat(properties.SurfaceVelocity.Z);
+				}
+				writer.WriteUInt32(static_cast<uint32_t>(table.Rules.size()));
+				for (const ContactRule &rule : table.Rules) {
+					writer.WriteUInt8(static_cast<uint8_t>(rule.Match));
+					writer.WriteName(rule.First);
+					writer.WriteName(rule.Second);
+					WriteOptionalFloat(writer, rule.Friction);
+					WriteOptionalFloat(writer, rule.Restitution);
+					writer.WriteBool(rule.Enabled);
+					writer.WriteBool(rule.OneWay);
 				}
 			}
 		}
 
+		// Reads through `Set` and `SetRule`, so a value out of range, a repeated
+		// name or a count past the cap fails the read instead of reaching a
+		// contact.
 		void ReadSurfaceTables(core::ByteReader &reader, void *destination, size_t count) {
 			auto *tables = static_cast<SurfaceTable *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				SurfaceTable &table = tables[index];
-				table.Rows.clear();
-
+				SurfaceTable table;
 				const uint32_t rows = reader.ReadUInt32();
 				for (uint32_t at = 0; at < rows && !reader.Failed(); at++) {
-					SurfaceRow row;
-					row.Material = reader.ReadName();
-					row.Properties.Friction = reader.ReadFloat();
-					row.Properties.Restitution = reader.ReadFloat();
-					table.Rows.push_back(row);
+					const core::Name material = reader.ReadName();
+					SurfaceProperties properties;
+					properties.Friction = reader.ReadFloat();
+					properties.Restitution = reader.ReadFloat();
+					properties.StaticFriction = ReadOptionalFloat(reader);
+					properties.RollingResistance = reader.ReadFloat();
+					properties.FrictionCombine = ReadCombineRule(reader);
+					properties.RestitutionCombine = ReadCombineRule(reader);
+					properties.RollingCombine = ReadCombineRule(reader);
+					properties.SurfaceVelocity.X = reader.ReadFloat();
+					properties.SurfaceVelocity.Y = reader.ReadFloat();
+					properties.SurfaceVelocity.Z = reader.ReadFloat();
+					if (!table.Set(material, properties) || table.Rows.size() != at + 1) reader.Fail();
 				}
+				const uint32_t rules = reader.ReadUInt32();
+				for (uint32_t at = 0; at < rules && !reader.Failed(); at++) {
+					ContactRule rule;
+					rule.Match = static_cast<ContactMatch>(reader.ReadUInt8());
+					rule.First = reader.ReadName();
+					rule.Second = reader.ReadName();
+					rule.Friction = ReadOptionalFloat(reader);
+					rule.Restitution = ReadOptionalFloat(reader);
+					rule.Enabled = reader.ReadBool();
+					rule.OneWay = reader.ReadBool();
+					if (!table.SetRule(rule) || table.Rules.size() != at + 1) reader.Fail();
+				}
+				if (reader.Failed()) return;
+				tables[index] = std::move(table);
 			}
 		}
 	}
@@ -2636,8 +2729,13 @@ namespace engine::scene {
 		 "`workspace.MaxSurfaces` property.",
 		 true},
 		{"scene.SurfaceTable",
-		 "Resource: the world's material table, mapping a `Surface::Material` name to the friction and "
-		 "restitution the narrow phase combines with.",
+		 "Resource: the world's material table, mapping a `Surface::Material` name to its friction, "
+		 "restitution, rolling resistance, combine modes and conveyor velocity, plus the contact rules "
+		 "between two names.",
+		 true},
+		{"scene.CollisionGroups",
+		 "Resource: the world's collision groups, at most thirty-two, and the matrix of which pairs meet. "
+		 "The index is the bit `Collider::Layer` holds.",
 		 true},
 		{"scene.TagTable",
 		 "Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` "
@@ -3726,6 +3824,10 @@ namespace engine::scene {
 		RegisterClothTuningComponents();
 		// Appended for the same reason: the uses of held tools.
 		RegisterToolActivationComponents();
+		// Appended for the same reason.
+		ecs::Components::Register<spatial::CollisionGroups>(
+			"scene.CollisionGroups", WriteCollisionGroups, ReadCollisionGroups
+		);
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
 
