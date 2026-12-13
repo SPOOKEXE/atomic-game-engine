@@ -30,6 +30,7 @@
 // places to say the same thing.
 
 #include "AssetPublication.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
@@ -1200,6 +1201,14 @@ namespace studio {
 		if (!signing) return false;
 
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
+		size_t cells = 0;
+		std::string refused;
+		if (!BakeStreamedWorlds(*Universe, paths.Baked, cells, refused)) {
+			AssetStatus = "nothing was published: " + refused;
+			return false;
+		}
+		// The worlds now name their new bundles, which has to be saved with them.
+		if (cells != 0) MarkModified();
 		const auto report = cdn::PublishLocal(paths, *signing, NowSeconds());
 		if (!report.has_value()) {
 			AssetStatus = "the publish failed - see the output panel";

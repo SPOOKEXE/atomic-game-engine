@@ -3,6 +3,7 @@
 #include "ImageComposer.hpp"
 #include "ProceduralPanel.hpp"
 #include "StartupWindow.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
@@ -5187,7 +5188,8 @@ namespace studio {
 		}
 	}
 
-	bool Editor::OpenGame(const std::filesystem::path &path) {
+	bool
+	Editor::OpenGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote) {
 		if (WorldLifecycleBlocked()) {
 			Say("cannot open a game during an editor callback", LogLevel::Warning);
 			return false;
@@ -5200,6 +5202,18 @@ namespace studio {
 			return false;
 		}
 		if (!engine::game::LoadGame(candidate, path, info, error)) {
+			Say("open failed: " + error, LogLevel::Error);
+			return false;
+		}
+		// Cells left in bundles come from what travels with the file before this
+		// machine's own sources, as its other content does.
+		ContentSources packaged = Content;
+		packaged.SetUniverseContent(
+			info.Assets,
+			{remote.begin(), remote.end()},
+			info.Assets.empty() && remote.empty() ? std::string{} : info.PublisherKey
+		);
+		if (!RestoreStreamedWorlds(candidate, candidate.Worlds(), packaged, error)) {
 			Say("open failed: " + error, LogLevel::Error);
 			return false;
 		}
@@ -5325,7 +5339,21 @@ namespace studio {
 		AskingUniverseLoadPermissions = false;
 		PendingUniverseOpenPath.clear();
 
-		if (!OpenGame(path)) {
+		std::vector<engine::delivery::Source> sources;
+		if (allowHttp) {
+			for (const engine::game::UniverseCdn &cdn : cdns) {
+				sources.push_back(
+					engine::delivery::Source{
+						.Name = cdn.Name,
+						.Kind = engine::delivery::SourceKind::Http,
+						.Location = cdn.Location,
+						.Enabled = true,
+						.Role = engine::delivery::SourceRole::Read,
+					}
+				);
+			}
+		}
+		if (!OpenGame(path, sources)) {
 			return;
 		}
 
@@ -5362,20 +5390,6 @@ namespace studio {
 			}
 		}
 
-		std::vector<engine::delivery::Source> sources;
-		if (allowHttp) {
-			for (const engine::game::UniverseCdn &cdn : cdns) {
-				sources.push_back(
-					engine::delivery::Source{
-						.Name = cdn.Name,
-						.Kind = engine::delivery::SourceKind::Http,
-						.Location = cdn.Location,
-						.Enabled = true,
-						.Role = engine::delivery::SourceRole::Read,
-					}
-				);
-			}
-		}
 		Content.SetUniverseContent(
 			assets, std::move(sources), (allowHttp || !assets.empty()) ? publisherKey : std::string{}
 		);
@@ -6009,6 +6023,11 @@ namespace studio {
 			Say("import failed: " + WorldImportError, LogLevel::Error);
 			return;
 		}
+		if (!RestoreStreamedWorlds(*Universe, {&imported, 1}, Content, WorldImportError)) {
+			Universe->Destroy(imported);
+			Say("import failed: " + WorldImportError, LogLevel::Error);
+			return;
+		}
 
 		PrepareWorldIn(imported);
 
@@ -6033,7 +6052,22 @@ namespace studio {
 		engine::game::GameInfo info;
 		std::string error;
 
-		const size_t imported = engine::game::ImportUniverse(*Universe, path, info, error);
+		size_t imported = engine::game::ImportUniverse(*Universe, path, info, error);
+		// A world whose cells cannot be read is left out, and the rest stay.
+		ContentSources packaged = Content;
+		packaged.SetUniverseContent(
+			info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey
+		);
+		std::erase_if(info.Worlds, [&](Name name) {
+			const WorldId world = Universe->Find(name);
+			std::string refused;
+			if (!world.IsValid() || RestoreStreamedWorlds(*Universe, {&world, 1}, packaged, refused))
+				return false;
+			Universe->Destroy(world);
+			imported--;
+			error = refused;
+			return true;
+		});
 
 		if (imported == 0) {
 			Say("import failed: " + error, LogLevel::Error);

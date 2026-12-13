@@ -3575,9 +3575,13 @@ namespace studio {
 
 		// Loads a game file, adopting its path.
 		//
-		// @param path The `.agame` or `.auniverse` to read.
+		// @param path   The `.agame` or `.auniverse` to read.
+		// @param remote Remote sources approved for this file, which its streamed
+		//               cells may have to come from.
 		// @return `false` when it could not be read or is not one.
-		bool OpenGame(const std::filesystem::path &path);
+		bool OpenGame(
+			const std::filesystem::path &path, std::span<const engine::delivery::Source> remote = {}
+		);
 
 		// Reads a multi-file universe into staging and opens its permission
 		// summary without changing the current document.
