@@ -1299,6 +1299,7 @@ declare namespace Enum {
 		readonly Hull: ShapeKind;
 		readonly Mesh: ShapeKind;
 		readonly Capsule: ShapeKind;
+		readonly PreciseConvexDecomposition: ShapeKind;
 	};
 	const SizeConstraint: {
 		readonly RelativeXY: SizeConstraint;

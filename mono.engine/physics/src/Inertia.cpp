@@ -65,6 +65,7 @@ namespace engine::physics {
 
 		case scene::ShapeKind::Hull:
 		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound:
 			// Hull volume and mass already use the part extent. Its box tensor is
 			// the stable approximation until baked hull integrals exist. Dynamic
 			// mesh colliders use the same conservative authored extent.

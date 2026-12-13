@@ -111,6 +111,7 @@ namespace engine::scene {
 
 		case ShapeKind::Hull:
 		case ShapeKind::Mesh:
+		case ShapeKind::Compound:
 			// **The part's bound, not the baked geometry's volume**, and the
 			// difference is deliberate. This module has no edge to `collision`
 			// and should not grow one to weigh a crate: a density times a volume

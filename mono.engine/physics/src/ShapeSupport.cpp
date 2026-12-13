@@ -152,12 +152,17 @@ namespace engine::physics {
 		const core::Vector3 &extent,
 		scene::ShapeKind shape,
 		const collision::ConvexHull *hull,
-		const collision::TriangleMesh *mesh
+		const collision::TriangleMesh *mesh,
+		const collision::CompoundHull *compound
 	)
 		: Frame(frame), Extent(extent),
 		  Axis{frame.RightVector(), frame.UpVector(), frame.VectorToWorldSpace(core::Vector3::ZAxis)},
 		  Shape(shape), Hull(shape == scene::ShapeKind::Hull ? hull : nullptr),
-		  Mesh(shape == scene::ShapeKind::Mesh ? mesh : nullptr) {
+		  Mesh(shape == scene::ShapeKind::Mesh ? mesh : nullptr),
+		  Compound(
+			  shape == scene::ShapeKind::Compound && compound != nullptr && compound->Solid() ? compound
+																							  : nullptr
+		  ) {
 		// **A baked kind with nothing baked collides as its extent.** The name
 		// did not resolve - content still streaming, a typo, a world saved
 		// against a mesh that has since gone - and the two answers available are
@@ -166,12 +171,24 @@ namespace engine::physics {
 		// visibly the wrong shape and stops things. `scene::Collider::Geometry`
 		// states this as the behaviour rather than as a fallback.
 		if ((Shape == scene::ShapeKind::Hull && Hull == nullptr) ||
-			(Shape == scene::ShapeKind::Mesh && Mesh == nullptr)) {
+			(Shape == scene::ShapeKind::Mesh && Mesh == nullptr) ||
+			(Shape == scene::ShapeKind::Compound && Compound == nullptr)) {
 			Shape = scene::ShapeKind::Box;
 		}
 	}
 
 	core::AABB ShapeReach(const ShapeInstance &shape) {
+		if (shape.Compound != nullptr) {
+			const core::AABB &local = shape.Compound->Bounds;
+			return core::OrientedBoxBounds(
+				core::CFrame(
+					shape.Frame.Position +
+						shape.Frame.VectorToWorldSpace((local.Minimum + local.Maximum) * 0.5f),
+					shape.Frame.Rotation()
+				),
+				(local.Maximum - local.Minimum) * 0.5f
+			);
+		}
 		if (shape.Hull != nullptr) {
 			return core::OrientedBoxBounds(
 				shape.Frame,
@@ -251,6 +268,7 @@ namespace engine::physics {
 
 		case scene::ShapeKind::Hull:
 		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound:
 			// Unreachable; see the paragraph above this switch. Zero reach means
 			// a shape that separates from everything rather than one that
 			// produces a contact with a made-up depth, which is the direction a
@@ -280,6 +298,10 @@ namespace engine::physics {
 			const core::Vector3 point = collision::SupportPoint(*shape.Hull, local);
 			return shape.Frame.Position + shape.Frame.VectorToWorldSpace(point);
 		}
+
+		case scene::ShapeKind::Compound:
+			// Asked of each hull instead; see `CompoundContact.hpp`.
+			return shape.Frame.Position;
 
 		case scene::ShapeKind::Mesh:
 			// **A triangle soup has no support point worth the name.** It is a
@@ -376,8 +398,9 @@ namespace engine::physics {
 			return feature;
 		}
 
-		case scene::ShapeKind::Mesh: {
-			// A soup presents no face; see `SupportPoint`.
+		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound: {
+			// Neither presents a face; see `SupportPoint`.
 			SupportFeature feature;
 			feature.Points[0] = shape.Frame.Position;
 			feature.Plane = direction;

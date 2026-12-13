@@ -22,6 +22,7 @@
 // @tier L7 · shared
 // @since v0.17
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Name.hpp>
@@ -63,6 +64,15 @@ namespace engine::scene {
 			collision::TriangleMesh Shape;
 		};
 
+		// One named set of convex hulls.
+		struct CompoundRow {
+			// The mesh it was split from, and what a `Collider` names.
+			core::Name Name;
+
+			// The hulls and the tree over them.
+			collision::CompoundHull Shape;
+		};
+
 		// **A vector and a linear search, not a map**, which is `SurfaceTable`'s
 		// decision and holds here for its reason and one more. The reason: an
 		// unordered container's walk order is the allocator's, and
@@ -74,6 +84,7 @@ namespace engine::scene {
 		//@{
 		std::vector<HullRow> Hulls;
 		std::vector<MeshRow> Meshes;
+		std::vector<CompoundRow> Compounds;
 		//@}
 
 		// Adds or replaces a hull.
@@ -89,9 +100,19 @@ namespace engine::scene {
 
 		// Adds or replaces a triangle mesh, per `SetHull`.
 		//
+		// Drops the compound under the same name: it was split from the mesh
+		// this replaces, and `RefreshCompoundShapes` splits the new one.
+		//
 		// @param name  What a `Collider::Geometry` will say.
 		// @param shape The mesh, in the part's own object space.
 		void SetMesh(core::Name name, collision::TriangleMesh shape);
+
+		// Adds or replaces a compound, per `SetHull`.
+		//
+		// @param name  What a `Collider::Geometry` will say.
+		// @param shape The hulls, in the part's own object space.
+		// @since v0.27
+		void SetCompound(core::Name name, collision::CompoundHull shape);
 
 		// The hull under a name, or nothing.
 		//
@@ -112,7 +133,15 @@ namespace engine::scene {
 		//         `nullptr`.
 		const collision::TriangleMesh *FindMesh(core::Name name) const;
 
-		// Drops both shapes registered under a name, if any are.
+		// The compound under a name, or nothing. See `FindHull`.
+		//
+		// @param name The name to resolve.
+		// @return A pointer into `Compounds`, invalidated by the next
+		//         `SetCompound` or `SetMesh`, or `nullptr`.
+		// @since v0.27
+		const collision::CompoundHull *FindCompound(core::Name name) const;
+
+		// Drops every shape registered under a name, if any are.
 		//
 		// **Because a shape can now outlive its author.** Every filler before
 		// v0.19 was content: a manifest is walked once, and a name registered
@@ -137,6 +166,10 @@ namespace engine::scene {
 
 		size_t MeshCount() const {
 			return Meshes.size();
+		}
+
+		size_t CompoundCount() const {
+			return Compounds.size();
 		}
 		//@}
 	};
@@ -171,6 +204,26 @@ namespace engine::scene {
 		std::span<const core::Vector3> points,
 		std::span<const uint32_t> indices
 	);
+
+	// Splits every mesh a `Compound` collider names and no compound exists for
+	// yet, and registers the result.
+	//
+	// Apart from `BakeCollisionShapes`, and only for meshes something asks for,
+	// because a split costs tens to hundreds of milliseconds where a hull or a
+	// soup costs one. Meshes split on several workers; the table is written once,
+	// in name order. The shapes split from delivered content are kept for the
+	// process, so a second world or a second Play does not pay again.
+	//
+	// A name with no mesh behind it is left alone and asked for again next call.
+	// Run `RefreshEditableMeshCollision` first: a script-built mesh is split from
+	// the revision that function last accepted.
+	//
+	// @param store    The world.
+	// @param deferred Sorted `EditableMesh` ids not to split this call.
+	// @return How many compounds were added. A caller holding pointers into the
+	//         table resolves them again when this is not zero.
+	// @since v0.27
+	size_t RefreshCompoundShapes(ecs::Store &store, std::span<const uint64_t> deferred = {});
 
 	// The world's shape table, or nothing.
 	//

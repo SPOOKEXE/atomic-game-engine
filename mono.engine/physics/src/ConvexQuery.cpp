@@ -1,9 +1,12 @@
 #include "ConvexQuery.hpp"
 
+#include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
 
 #include <algorithm>
@@ -414,6 +417,7 @@ namespace engine::physics {
 	}
 
 	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second) {
+		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second);
 		ConvexSeparation answer;
 
 		// **A direction that is a fact about the shapes rather than a constant.**
@@ -590,6 +594,7 @@ namespace engine::physics {
 	}
 
 	ConvexPenetration PenetrationBetween(const ShapeInstance &first, const ShapeInstance &second) {
+		if (NamesCompound(first, second)) return CompoundPenetration(first, second);
 		ConvexPenetration answer;
 
 		// **The tetrahedron comes from the intersection walk, not from four
@@ -1270,10 +1275,71 @@ namespace engine::physics {
 
 			return answer;
 		}
+
+		// The earliest of the sweeps between the pieces of two shapes, at least
+		// one of them a compound. Advancing the whole compound by its nearest
+		// gap would stop at the first hull it moves away from, so each hull is
+		// swept alone. A tie keeps the lowest hull indices.
+		//
+		// `travel` is how far `first` goes as `second` sees it, and `turn` bounds
+		// what either turn adds. Each hull looks only where it goes itself, so a
+		// compound costs the hulls near its path and not all of them.
+		//
+		// `stop` is how far along the motion a hit holds the pair, which picks
+		// the earliest one.
+		template <class Sweep, class Stop>
+		ConvexSweep SweepPieces(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			const core::Vector3 &travel,
+			float turn,
+			const Sweep &sweep,
+			const Stop &stop
+		) {
+			ConvexSweep answer;
+			float earliest = std::numeric_limits<float>::max();
+			const core::Vector3 margin{turn, turn, turn};
+			std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
+			for (uint32_t a = 0; a < PieceCount(first); a++) {
+				const core::AABB from = PieceReach(first, a);
+				const core::AABB swept =
+					from.Union(core::AABB{from.Minimum + travel, from.Maximum + travel});
+				const size_t secondCount = PiecesNear(
+					second, core::AABB{swept.Minimum - margin, swept.Maximum + margin}, seconds
+				);
+				const ShapeInstance pieceA = PieceOf(first, a);
+				for (size_t at = 0; at < secondCount; at++) {
+					const ConvexSweep hit = sweep(pieceA, PieceOf(second, seconds[at]));
+					if (!hit.Hit || stop(hit) >= earliest) continue;
+					earliest = stop(hit);
+					answer = hit;
+				}
+			}
+			return answer;
+		}
+	}
+
+	float SweepBite(const ConvexSweep &hit, float seconds) {
+		if (hit.ConservativeFallback) return 0.0f;
+		const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
+		return allowed / std::max(hit.ClosingSpeed * seconds, allowed);
 	}
 
 	ConvexSweep
 	SweepConvex(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed) {
+		if (NamesCompound(moving, fixed)) {
+			return SweepPieces(
+				moving,
+				fixed,
+				motion,
+				0.0f,
+				[&motion](const ShapeInstance &piece, const ShapeInstance &other) {
+					return SweepConvex(piece, motion, other);
+				},
+				[](const ConvexSweep &hit) { return hit.Fraction; }
+			);
+		}
+
 		// **A mesh is the one kind that is not a convex query.** Everything else
 		// - box, sphere, cylinder, hull - has a support function, and
 		// conservative advancement is written against exactly that. See
@@ -1303,6 +1369,38 @@ namespace engine::physics {
 		float seconds,
 		bool permitSeparatingContact
 	) {
+		if (NamesCompound(first, second)) {
+			// Where `first` goes as `second` sees it, with room for both turns.
+			const core::Vector3 travel = (firstLinear - secondLinear) * std::max(seconds, 0.0f);
+			const float turn = (firstAngular.Magnitude() * MaximumRadius(first) +
+								secondAngular.Magnitude() *
+									(MaximumRadius(second) + travel.Magnitude())) *
+							   std::max(seconds, 0.0f);
+			return SweepPieces(
+				first,
+				second,
+				travel,
+				turn,
+				[&](const ShapeInstance &piece, const ShapeInstance &other) {
+					return SweepConvexMotion(
+						piece,
+						firstLinear,
+						firstAngular,
+						other,
+						secondLinear,
+						secondAngular,
+						seconds,
+						permitSeparatingContact
+					);
+				},
+				// A hull the pair already rests on lets it slide, so it must not
+				// hide the wall the slide runs into.
+				[seconds, permitSeparatingContact](const ConvexSweep &hit) {
+					return permitSeparatingContact ? hit.Fraction : hit.Fraction + SweepBite(hit, seconds);
+				}
+			);
+		}
+
 		if (second.Shape != scene::ShapeKind::Mesh) {
 			return SweepConvexMotionOnly(
 				first,

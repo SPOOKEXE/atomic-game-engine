@@ -1603,6 +1603,7 @@ declare Enum: {
 		Hull: Enum_ShapeKind,
 		Mesh: Enum_ShapeKind,
 		Capsule: Enum_ShapeKind,
+		PreciseConvexDecomposition: Enum_ShapeKind,
 	},
 	SizeConstraint: {
 		RelativeXY: Enum_SizeConstraint,

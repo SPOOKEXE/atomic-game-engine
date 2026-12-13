@@ -209,6 +209,11 @@ namespace engine::physics {
 		bool StartedOverlapping = false;
 	};
 
+	// How much of the rest of the step a pair keeps after `hit`, from zero to
+	// one: the bite into a surface it reaches, or the depth allowed into one it
+	// already touches, as a part of the closing motion.
+	float SweepBite(const ConvexSweep &hit, float seconds);
+
 	// The first moment a translating convex shape touches another.
 	//
 	// Fixed-orientation box pairs intersect the overlap intervals of their fifteen

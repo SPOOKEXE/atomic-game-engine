@@ -5345,7 +5345,8 @@
 				{"name":"Cylinder","value":2},
 				{"name":"Hull","value":3},
 				{"name":"Mesh","value":4},
-				{"name":"Capsule","value":5}
+				{"name":"Capsule","value":5},
+				{"name":"PreciseConvexDecomposition","value":6}
 			]
 		},
 		{

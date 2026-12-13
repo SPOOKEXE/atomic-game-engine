@@ -476,6 +476,14 @@ namespace engine::physics {
 		if (shapes != nullptr) {
 			admitGeometry(shapes->Hulls.size());
 			admitGeometry(shapes->Meshes.size());
+			admitGeometry(shapes->Compounds.size());
+			for (const auto &compound : shapes->Compounds) {
+				for (const auto &hull : compound.Shape.Hulls) {
+					admitGeometry(hull.Points.size());
+					admitGeometry(hull.Faces.size());
+					admitGeometry(hull.Loops.size());
+				}
+			}
 			for (const auto &hull : shapes->Hulls) {
 				admitGeometry(hull.Shape.Points.size());
 				admitGeometry(hull.Shape.Faces.size());
@@ -503,7 +511,8 @@ namespace engine::physics {
 			[&](ecs::Entity, const scene::Collider &collider) {
 				colliders++;
 				if (collider.Geometry.IsValid() &&
-					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull))
+					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull ||
+					 collider.Shape == scene::ShapeKind::Compound))
 					collided.insert(collider.Geometry);
 			}
 		);
@@ -522,6 +531,10 @@ namespace engine::physics {
 	// linear in a world that streams hundreds of meshes beside many colliders.
 	// Returns the sorted instance ids whose bake waits for a later tick.
 	std::vector<uint64_t> ReserveEditableMeshWork(ecs::Store &store) {
+		// Splitting a mesh works on a grid of one size, so it costs about the
+		// same for every mesh. Under half the default share, so one or two fit
+		// a tick.
+		constexpr uint64_t COMPOUND_SPLIT_WORK = 3'000'000;
 		std::vector<uint64_t> deferred;
 		if (!PhysicsWorkActive(store)) return deferred;
 		// The same demand the refresh will act on, so nothing is reserved for
@@ -548,6 +561,7 @@ namespace engine::physics {
 			);
 			if (wanted == demand.end() || wanted->Instance != owner.Id || mesh.Positions.empty()) return;
 			const bool wantsHull = wanted->Hull;
+			const bool wantsCompound = wanted->Compound;
 
 			bool current = false;
 			if (ledger != nullptr) {
@@ -576,10 +590,12 @@ namespace engine::physics {
 			}
 			if (current && shapes != nullptr) {
 				const core::Name name = scene::EditableMeshContentName(store, owner);
-				if (shapes->FindMesh(name) && (!wantsHull || shapes->FindHull(name))) return;
+				if (shapes->FindMesh(name) && (!wantsHull || shapes->FindHull(name)) &&
+					(!wantsCompound || shapes->FindCompound(name)))
+					return;
 			}
 			// A split mesh bakes empty; its cells are charged as meshes of their own.
-			if (scene::EditableMeshSplitsCollision(store, owner, mesh) && !wantsHull) {
+			if (scene::EditableMeshSplitsCollision(store, owner, mesh) && !wantsHull && !wantsCompound) {
 				ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
 				return;
 			}
@@ -593,7 +609,8 @@ namespace engine::physics {
 			const uint64_t triangles = mesh.Indices.size() / 3;
 			// Balanced median partitions visit each triangle once per tree level.
 			const uint64_t cost =
-				(wantsHull ? points * points : 0) + points + triangles * (std::bit_width(triangles) + 8);
+				(wantsHull ? points * points : 0) + (wantsCompound ? COMPOUND_SPLIT_WORK : 0) + points +
+				triangles * (std::bit_width(triangles) + 8);
 			// One mesh that can never fit is a refusal; one that does not fit
 			// beside this tick's other bakes waits for a later tick.
 			if (cost > share) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);
@@ -701,6 +718,11 @@ namespace engine::physics {
 			work += shape.Mesh->Hierarchy.size() +
 					std::max(shape.Mesh->TriangleCount(), shape.Mesh->HierarchyTriangles.size()) +
 					std::min<size_t>(shape.Mesh->TriangleCount(), 64);
+		if (shape.Compound) {
+			work += shape.Compound->Nodes.size();
+			for (const collision::ConvexHull &hull : shape.Compound->Hulls)
+				work += hull.Points.size() + hull.Faces.size() + hull.Loops.size();
+		}
 		if (shape.Hull)
 			work += shape.Hull->Points.size() + shape.Hull->Faces.size() + shape.Hull->Loops.size();
 		return work;

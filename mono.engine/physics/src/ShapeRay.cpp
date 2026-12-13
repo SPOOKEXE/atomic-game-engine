@@ -1,7 +1,9 @@
 #include "ShapeRay.hpp"
 
+#include "CompoundContact.hpp"
 #include "ShapeSupport.hpp"
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -483,6 +485,21 @@ namespace engine::physics {
 
 	ShapeHit IntersectRayShape(const ShapeInstance &shape, const core::Ray &ray, float maxDistance) {
 		switch (shape.Shape) {
+		case scene::ShapeKind::Compound: {
+			// The nearest hull. The lower index wins a tie.
+			const core::AABB reach = ShapeReach(shape);
+			const float far = (reach.Centre() - ray.Origin).Magnitude() + reach.Size().Magnitude();
+			const core::Vector3 end = ray.Origin + ray.Direction * std::min(maxDistance, far);
+			std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> pieces;
+			const size_t count =
+				PiecesNear(shape, core::AABB{ray.Origin, ray.Origin}.Union(core::AABB{end, end}), pieces);
+			ShapeHit nearest;
+			for (size_t at = 0; at < count; at++) {
+				const ShapeHit hit = HullRay(PieceOf(shape, pieces[at]), ray, maxDistance);
+				if (hit.Touched && (!nearest.Touched || hit.Distance < nearest.Distance)) nearest = hit;
+			}
+			return nearest;
+		}
 		case scene::ShapeKind::Box:
 			return BoxRay(shape, ray, maxDistance);
 		case scene::ShapeKind::Sphere:

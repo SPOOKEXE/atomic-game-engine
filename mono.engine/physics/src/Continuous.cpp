@@ -70,18 +70,18 @@ namespace engine::physics {
 		// which is the one place that table lives - so a sphere reports its
 		// radius on all three axes rather than whatever its unused components
 		// were left at.
-		float ThinnestHalfExtent(const scene::Collider &collider) {
+		// For a compound it is its thinnest hull: the wall of a bowl, not the bowl.
+		float ThinnestHalfExtent(const scene::Collider &collider, const ShapeInstance &shape) {
+			if (shape.Compound != nullptr) {
+				float thinnest = std::numeric_limits<float>::max();
+				for (const collision::ConvexHull &hull : shape.Compound->Hulls) {
+					const core::Vector3 size = hull.Bounds.Size();
+					thinnest = std::min({thinnest, size.X, size.Y, size.Z});
+				}
+				return thinnest * 0.5f;
+			}
 			const core::Vector3 half = ShapeHalfExtent(collider.Shape, collider.Extent);
 			return std::min({half.X, half.Y, half.Z});
-		}
-
-		// How much of the rest of the step a body keeps after `hit`: the bite
-		// into a surface it reaches, or the depth allowed into one it already
-		// touches, as a fraction of the closing motion.
-		float BiteFraction(const ConvexSweep &hit, float delta) {
-			if (hit.ConservativeFallback) return 0.0f;
-			const float allowed = hit.StartedOverlapping ? CONTINUOUS_TOUCHING_DEPTH : CONTINUOUS_BITE;
-			return allowed / std::max(hit.ClosingSpeed * delta, allowed);
 		}
 
 		// Whether an event stops its bodies at the end of the step, which is
@@ -214,12 +214,21 @@ namespace engine::physics {
 							baked != nullptr && collider.Shape == scene::ShapeKind::Hull
 								? baked->FindHull(collider.Geometry)
 								: nullptr;
+						const collision::CompoundHull *movingCompound =
+							baked != nullptr && collider.Shape == scene::ShapeKind::Compound
+								? baked->FindCompound(collider.Geometry)
+								: nullptr;
 						const ShapeInstance moving{
-							from, collider.Extent, collider.Shape, movingHull, nullptr
+							from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
 						};
 						const core::AABB startBounds = ShapeReach(moving);
 						const ShapeInstance ended{
-							transform.Frame, collider.Extent, collider.Shape, movingHull, nullptr
+							transform.Frame,
+							collider.Extent,
+							collider.Shape,
+							movingHull,
+							nullptr,
+							movingCompound,
 						};
 						const core::AABB endBounds = ShapeReach(ended);
 						const core::Vector3 low = startBounds.Minimum - from.Position;
@@ -243,7 +252,8 @@ namespace engine::physics {
 							radius,
 							collider.TouchDisabled
 						};
-						thresholds[written] = ThinnestHalfExtent(collider) * CONTINUOUS_MOTION_RATIO;
+						thresholds[written] =
+							ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
 						reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
 						angularLinearSpeeds[written] = angularLinearSpeed;
 					}
@@ -374,7 +384,7 @@ namespace engine::physics {
 					if (!charge(1)) return false;
 					const ContinuousImpactEvent event{
 						hit.Fraction,
-						BiteFraction(hit, delta),
+						SweepBite(hit, delta),
 						static_cast<uint32_t>(first),
 						static_cast<uint32_t>(second),
 						dynamic,
@@ -733,6 +743,7 @@ namespace engine::physics {
 						fixed.Shape.Shape,
 						fixed.Shape.Hull,
 						fixed.Shape.Mesh,
+						fixed.Shape.Compound,
 					};
 					// Resweeps one moving body against the frozen one; false once
 					// the reservoir is dry.
@@ -760,6 +771,7 @@ namespace engine::physics {
 							moving.Shape.Shape,
 							moving.Shape.Hull,
 							moving.Shape.Mesh,
+							moving.Shape.Compound,
 						};
 						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt))) return false;
 						const ConvexSweep hit = SweepConvexMotion(
@@ -777,7 +789,7 @@ namespace engine::physics {
 						if (!charge(1)) return false;
 						const ContinuousImpactEvent event{
 							start + hit.Fraction * (1.0f - start),
-							BiteFraction(hit, delta),
+							SweepBite(hit, delta),
 							static_cast<uint32_t>(movingIndexValue),
 							static_cast<uint32_t>(fixedIndex),
 							true,

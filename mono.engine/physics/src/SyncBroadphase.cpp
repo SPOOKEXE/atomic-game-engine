@@ -151,16 +151,19 @@ namespace engine::physics {
 			// world of boxes pays nothing for a feature it does not use.
 			const collision::ConvexHull *hull = nullptr;
 			const collision::TriangleMesh *mesh = nullptr;
+			const collision::CompoundHull *compound = nullptr;
 			if (baked != nullptr) {
 				if (collider.Shape == scene::ShapeKind::Hull) {
 					hull = baked->FindHull(collider.Geometry);
 				} else if (collider.Shape == scene::ShapeKind::Mesh) {
 					mesh = baked->FindMesh(collider.Geometry);
+				} else if (collider.Shape == scene::ShapeKind::Compound) {
+					compound = baked->FindCompound(collider.Geometry);
 				}
 			}
 
 			PlacedCollider placed{
-				ShapeInstance{transform.Frame, collider.Extent, collider.Shape, hull, mesh},
+				ShapeInstance{transform.Frame, collider.Extent, collider.Shape, hull, mesh, compound},
 				collider.Trigger,
 				core::Vector3::Zero,
 				core::Vector3::Zero,

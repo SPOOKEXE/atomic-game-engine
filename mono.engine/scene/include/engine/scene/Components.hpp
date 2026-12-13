@@ -404,8 +404,9 @@ namespace engine::scene {
 		// only when each side's layer is in the other's mask.
 		spatial::LayerMask Mask = spatial::LayerMask::All();
 
-		// Which baked shape this collides as, for `ShapeKind::Hull` and
-		// `ShapeKind::Mesh`. Invalid, and unread, for the other three.
+		// Which baked shape this collides as, for `ShapeKind::Hull`,
+		// `ShapeKind::Mesh` and `ShapeKind::Compound`. Invalid, and unread,
+		// for the others.
 		//
 		// **A name and not a handle**, which is the rule `Visual::Mesh` states
 		// and this follows for the same reason: a `server`-tier host writes this

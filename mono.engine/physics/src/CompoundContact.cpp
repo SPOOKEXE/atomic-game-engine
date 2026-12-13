@@ -1,0 +1,288 @@
+#include "CompoundContact.hpp"
+
+#include "FaceManifold.hpp"
+
+#include <engine/collision/CompoundHull.hpp>
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <vector>
+
+namespace engine::physics {
+
+	namespace {
+		// Contacts whose normals are closer than this share a manifold. About
+		// ten degrees: wide enough to join the facets of one curved wall, narrow
+		// enough to keep a floor and the wall beside it apart.
+		constexpr float SAME_NORMAL = 0.985f;
+
+		// How far outside a hull's face the neighbouring hull is looked for, as
+		// a part of the compound's longest side, and the most it may be in
+		// metres. Far enough to cross the thin overlap neighbours are built with.
+		constexpr float SEAM_PROBE = 0.02f;
+		constexpr float SEAM_PROBE_LIMIT = 0.01f;
+
+		// One solved hull pair.
+		struct PieceContact {
+			ContactSolution Solution;
+			float Depth = 0.0f;
+			uint32_t First = 0;
+			uint32_t Second = 0;
+			bool Buried = false;
+			bool Grazing = false;
+		};
+
+		// The box a local box fills once placed.
+		core::AABB PlacedBox(const core::CFrame &frame, const core::AABB &local) {
+			const core::Vector3 centre =
+				frame.Position + frame.VectorToWorldSpace((local.Minimum + local.Maximum) * 0.5f);
+			return core::OrientedBoxBounds(
+				core::CFrame(centre, frame.Rotation()), (local.Maximum - local.Minimum) * 0.5f
+			);
+		}
+
+		// `world` in the space of `frame`, grown by the contact tolerance.
+		core::AABB LocalBox(const core::CFrame &frame, const core::AABB &world) {
+			const core::Vector3 middle = ToLocalPoint(frame, (world.Minimum + world.Maximum) * 0.5f);
+			const core::Vector3 half = (world.Maximum - world.Minimum) * 0.5f;
+			const core::Vector3 right = frame.RightVector();
+			const core::Vector3 up = frame.UpVector();
+			const core::Vector3 back = frame.VectorToWorldSpace(core::Vector3::ZAxis);
+			const auto reach = [&half](const core::Vector3 &axis) {
+				return std::abs(axis.X) * half.X + std::abs(axis.Y) * half.Y + std::abs(axis.Z) * half.Z +
+					   CONTACT_TOLERANCE;
+			};
+			return core::AABB::FromCentre(middle, core::Vector3{reach(right), reach(up), reach(back)});
+		}
+
+		// The distance between two boxes; zero when they meet.
+		float BoxGap(const core::AABB &a, const core::AABB &b) {
+			const auto apart = [](float lowA, float highA, float lowB, float highB) {
+				return std::max({lowB - highA, lowA - highB, 0.0f});
+			};
+			return core::Vector3{
+				apart(a.Minimum.X, a.Maximum.X, b.Minimum.X, b.Maximum.X),
+				apart(a.Minimum.Y, a.Maximum.Y, b.Minimum.Y, b.Maximum.Y),
+				apart(a.Minimum.Z, a.Maximum.Z, b.Minimum.Z, b.Maximum.Z),
+			}
+				.Magnitude();
+		}
+
+		bool Inside(const collision::ConvexHull &hull, const core::Vector3 &point) {
+			return hull.Bounds.Contains(point) &&
+				   std::ranges::all_of(hull.Faces, [&point](const collision::HullFace &face) {
+					   return face.Normal.Dot(point) <= face.Offset;
+				   });
+		}
+
+		// Whether the surface at `point`, facing `outward`, lies inside another
+		// hull of the same compound.
+		bool BuriedIn(
+			const ShapeInstance &shape,
+			uint32_t piece,
+			const core::Vector3 &point,
+			const core::Vector3 &outward
+		) {
+			if (shape.Compound == nullptr) return false;
+			const core::Vector3 size = shape.Compound->Bounds.Size();
+			const float step = std::min(SEAM_PROBE * std::max({size.X, size.Y, size.Z}), SEAM_PROBE_LIMIT);
+			const core::Vector3 local = ToLocalPoint(shape.Frame, point + outward * step);
+			for (uint32_t other = 0; other < PieceCount(shape); other++) {
+				if (other != piece && Inside(shape.Compound->Hulls[other], local)) return true;
+			}
+			return false;
+		}
+
+		uint32_t PieceKey(uint32_t first, uint32_t second) {
+			return ((first * 33u + second) % 255u + 1u) << 24;
+		}
+	}
+
+	ShapeInstance PieceOf(const ShapeInstance &shape, uint32_t piece) {
+		if (shape.Compound == nullptr) return shape;
+		return ShapeInstance{
+			shape.Frame, shape.Extent, scene::ShapeKind::Hull, &shape.Compound->Hulls[piece], nullptr
+		};
+	}
+
+	core::AABB PieceReach(const ShapeInstance &shape, uint32_t piece) {
+		return shape.Compound == nullptr ? ShapeReach(shape)
+										 : PlacedBox(shape.Frame, shape.Compound->Hulls[piece].Bounds);
+	}
+
+	size_t PiecesNear(const ShapeInstance &shape, const core::AABB &world, std::span<uint32_t> out) {
+		if (shape.Compound == nullptr) {
+			out[0] = 0;
+			return 1;
+		}
+		return collision::OverlapHulls(*shape.Compound, LocalBox(shape.Frame, world), out);
+	}
+
+	PairContacts CompoundContacts(const ShapeInstance &first, const ShapeInstance &second) {
+		PairContacts answer;
+
+		// Reused across calls on one worker, so a resting pile allocates once.
+		thread_local std::vector<PieceContact> solved;
+		solved.clear();
+		// Hull pairs that miss by less than the tolerance. They hold a body that
+		// rests on several hulls, and count only beside one that touches.
+		thread_local std::vector<PieceContact> grazing;
+		grazing.clear();
+
+		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> firsts;
+		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
+		const size_t firstCount = PiecesNear(first, ShapeReach(second), firsts);
+		for (size_t i = 0; i < firstCount; i++) {
+			const ShapeInstance pieceA = PieceOf(first, firsts[i]);
+			const size_t secondCount = PiecesNear(second, PieceReach(first, firsts[i]), seconds);
+			for (size_t j = 0; j < secondCount; j++) {
+				const ShapeInstance pieceB = PieceOf(second, seconds[j]);
+				PieceContact contact;
+				contact.First = firsts[i];
+				contact.Second = seconds[j];
+				contact.Solution = ConvexContact(pieceA, pieceB);
+				const uint32_t key = PieceKey(contact.First, contact.Second);
+				if (!contact.Solution.Touching) {
+					const SeparatedContact near =
+						SeparatedBetween(pieceA, pieceB, CONTACT_TOLERANCE, true);
+					if (near.Found) {
+						contact.Solution = SinglePoint(near.Normal, near.OnSecond, 0.0f, near.Feature | key);
+						contact.Grazing = true;
+						grazing.push_back(contact);
+					}
+					continue;
+				}
+				size_t deepest = 0;
+				for (size_t point = 0; point < contact.Solution.PointCount; point++) {
+					contact.Solution.Features[point] |= key;
+					if (contact.Solution.Penetrations[point] > contact.Solution.Penetrations[deepest])
+						deepest = point;
+				}
+				contact.Depth = contact.Solution.Penetrations[deepest];
+				const core::Vector3 &normal = contact.Solution.Normal;
+				const core::Vector3 &onSecond = contact.Solution.Positions[deepest];
+				contact.Buried = BuriedIn(second, contact.Second, onSecond, -normal) ||
+								 BuriedIn(first, contact.First, onSecond + normal * contact.Depth, normal);
+				solved.push_back(contact);
+			}
+		}
+		if (solved.empty()) return answer;
+
+		// A pair deep enough that every face it meets is buried still overlaps,
+		// so then the buried ones are all there is to go by.
+		if (!std::ranges::all_of(solved, &PieceContact::Buried)) {
+			std::erase_if(solved, [](const PieceContact &contact) { return contact.Buried; });
+		}
+		solved.insert(solved.end(), grazing.begin(), grazing.end());
+
+		// Deepest first; the hull indices settle a tie, so the order is a
+		// function of the pair and not of the sort.
+		std::ranges::sort(solved, [](const PieceContact &a, const PieceContact &b) {
+			if (a.Depth != b.Depth) return a.Depth > b.Depth;
+			if (a.First != b.First) return a.First < b.First;
+			return a.Second < b.Second;
+		});
+
+		// Each group takes the normal of its deepest contact.
+		constexpr size_t NO_GROUP = MAXIMUM_PAIR_MANIFOLDS;
+		std::array<core::Vector3, MAXIMUM_PAIR_MANIFOLDS> normals;
+		thread_local std::array<std::vector<ManifoldCandidate>, MAXIMUM_PAIR_MANIFOLDS> points;
+		thread_local std::array<std::vector<uint32_t>, MAXIMUM_PAIR_MANIFOLDS> features;
+		for (const PieceContact &contact : solved) {
+			size_t group = NO_GROUP;
+			float nearest = SAME_NORMAL;
+			for (size_t at = 0; at < answer.Count; at++) {
+				const float along = normals[at].Dot(contact.Solution.Normal);
+				if (along > nearest) {
+					nearest = along;
+					group = at;
+				}
+			}
+			if (group == NO_GROUP) {
+				// One that only grazes may hold a group up, not start one.
+				if (contact.Grazing || answer.Count == MAXIMUM_PAIR_MANIFOLDS) continue;
+				group = answer.Count++;
+				normals[group] = contact.Solution.Normal;
+				points[group].clear();
+				features[group].clear();
+			}
+			for (size_t point = 0; point < contact.Solution.PointCount; point++) {
+				points[group].push_back(
+					ManifoldCandidate{
+						contact.Solution.Positions[point],
+						contact.Solution.Penetrations[point],
+						features[group].size(),
+					}
+				);
+				features[group].push_back(contact.Solution.Features[point]);
+			}
+		}
+
+		for (size_t group = 0; group < answer.Count; group++) {
+			ContactSolution &solution = answer.Solutions[group];
+			solution.Touching = true;
+			solution.Normal = normals[group];
+			const size_t kept = ReduceToBudget(points[group].data(), points[group].size(), normals[group]);
+			solution.PointCount = static_cast<uint8_t>(kept);
+			for (size_t point = 0; point < kept; point++) {
+				const ManifoldCandidate &from = points[group][point];
+				solution.Positions[point] = from.Position;
+				solution.Penetrations[point] = from.Penetration;
+				solution.Features[point] = features[group][from.Source];
+			}
+		}
+		return answer;
+	}
+
+	ConvexSeparation CompoundClosestPoints(const ShapeInstance &first, const ShapeInstance &second) {
+		ConvexSeparation best;
+		best.Distance = std::numeric_limits<float>::max();
+		bool found = false;
+
+		// The distance between boxes is never more than the one between what
+		// they hold, so a pair whose boxes are further apart than the nearest
+		// hulls so far cannot win.
+		std::array<core::AABB, collision::MAXIMUM_COMPOUND_HULLS> seconds;
+		for (uint32_t b = 0; b < PieceCount(second); b++) {
+			seconds[b] = PieceReach(second, b);
+		}
+		const core::AABB whole = ShapeReach(second);
+		for (uint32_t a = 0; a < PieceCount(first); a++) {
+			const core::AABB reach = PieceReach(first, a);
+			if (found && BoxGap(reach, whole) >= best.Distance) continue;
+			for (uint32_t b = 0; b < PieceCount(second); b++) {
+				if (found && BoxGap(reach, seconds[b]) >= best.Distance) continue;
+				const ConvexSeparation gap = ClosestPoints(PieceOf(first, a), PieceOf(second, b));
+				if (gap.Overlapping) return gap;
+				if (!found || gap.Distance < best.Distance) {
+					best = gap;
+					found = true;
+				}
+			}
+		}
+		return best;
+	}
+
+	ConvexPenetration CompoundPenetration(const ShapeInstance &first, const ShapeInstance &second) {
+		ConvexPenetration best;
+		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> firsts;
+		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
+		const size_t firstCount = PiecesNear(first, ShapeReach(second), firsts);
+		for (size_t i = 0; i < firstCount; i++) {
+			const size_t secondCount = PiecesNear(second, PieceReach(first, firsts[i]), seconds);
+			for (size_t j = 0; j < secondCount; j++) {
+				const ConvexPenetration hit =
+					PenetrationBetween(PieceOf(first, firsts[i]), PieceOf(second, seconds[j]));
+				if (hit.Overlapping && (!best.Overlapping || hit.Depth > best.Depth)) best = hit;
+			}
+		}
+		return best;
+	}
+}

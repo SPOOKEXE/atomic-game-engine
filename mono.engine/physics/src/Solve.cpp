@@ -596,6 +596,16 @@ namespace engine::physics {
 					for (const ContactImpulse &cached : cacheCursor.Pair(manifolds[at].A, manifolds[at].B)) {
 						pushed += cached.Normal;
 					}
+					// The cache is by pair, so the manifolds of one pair share it.
+					const auto samePair = [&](size_t other) {
+						return manifolds[other].A == manifolds[at].A && manifolds[other].B == manifolds[at].B;
+					};
+					size_t sharing = 1;
+					for (size_t before = at; before > 0 && samePair(before - 1); before--)
+						sharing++;
+					for (size_t after = at + 1; after < manifolds.size() && samePair(after); after++)
+						sharing++;
+					pushed /= static_cast<float>(sharing);
 					const core::Vector3 &normal = manifolds[at].Normal;
 					if (!first.Asleep && first.Movable) {
 						first.CorrectionLinear = first.CorrectionLinear - normal * (pushed / first.Mass);

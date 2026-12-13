@@ -33,6 +33,7 @@ TEST_CASE("every body and shape kind has a distinct name and a pinned byte", "[s
 		Describe(ShapeKind::Hull),
 		Describe(ShapeKind::Mesh),
 		Describe(ShapeKind::Capsule),
+		Describe(ShapeKind::Compound),
 	};
 	for (const std::string_view name : names) {
 		CHECK(name != "?");
@@ -52,6 +53,7 @@ TEST_CASE("every body and shape kind has a distinct name and a pinned byte", "[s
 	CHECK(static_cast<uint8_t>(ShapeKind::Hull) == 3);
 	CHECK(static_cast<uint8_t>(ShapeKind::Mesh) == 4);
 	CHECK(static_cast<uint8_t>(ShapeKind::Capsule) == 5);
+	CHECK(static_cast<uint8_t>(ShapeKind::Compound) == 6);
 }
 
 TEST_CASE("faces have Roblox's names, ordinals and opposite unit normals", "[scene][enums]") {

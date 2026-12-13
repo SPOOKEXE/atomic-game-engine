@@ -74,6 +74,24 @@ namespace engine::physics {
 	// is the narrow version that keeps a resting face whole.
 	inline constexpr float CONTACT_TOLERANCE = 0.001f;
 
+	// One contact point before the ones worth keeping are chosen.
+	struct ManifoldCandidate {
+		core::Vector3 Position;
+		float Penetration = 0.0f;
+		// Which candidate this is. Unique in one list, and what becomes of the
+		// point's feature key.
+		size_t Source = 0;
+	};
+
+	// Keeps the candidates that best hold a pair apart, at most
+	// `ContactManifold::MAXIMUM_POINTS`.
+	//
+	// @param candidates The list. The kept ones are moved to its front.
+	// @param count      How many there are.
+	// @param normal     The contact normal.
+	// @return How many were kept.
+	size_t ReduceToBudget(ManifoldCandidate *candidates, size_t count, const core::Vector3 &normal);
+
 	// Builds the cache key for one contact point.
 	//
 	// The two feature ids plus the point's index within the manifold. Nothing

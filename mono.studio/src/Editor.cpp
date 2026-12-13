@@ -40,6 +40,7 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -3414,6 +3415,7 @@ namespace studio {
 					{
 						ENGINE_PROFILE_CAT("editable collision", engine::core::ProfileCategory::Assets);
 						(void)engine::scene::RefreshEditableMeshCollision(store);
+						(void)engine::scene::RefreshCompoundShapes(store);
 					}
 				}
 

@@ -133,78 +133,75 @@ namespace engine::physics {
 			}
 			return polygon;
 		}
+	}
 
-		// One candidate contact, before the four best are chosen.
-		struct Candidate {
-			core::Vector3 Position;
-			float Penetration = 0.0f;
-			size_t Source = 0;
-		};
-
-		// Keeps the four candidates that best hold the pair apart.
-		//
-		// The deepest one, the one furthest from it, and the two that push the
-		// enclosed area widest to either side. Four points chosen this way hold
-		// a face against translation and both rotations; four chosen by taking
-		// the first four leave a manifold whose area collapses as soon as the
-		// clip order changes.
-		size_t ReduceToBudget(Candidate *candidates, size_t count, const core::Vector3 &normal) {
-			if (count <= ContactManifold::MAXIMUM_POINTS) {
-				return count;
-			}
-
-			size_t deepest = 0;
-			for (size_t index = 1; index < count; index++) {
-				if (candidates[index].Penetration > candidates[deepest].Penetration) {
-					deepest = index;
-				}
-			}
-
-			const core::Vector3 origin = candidates[deepest].Position;
-			size_t furthest = deepest;
-			float furthestDistance = -1.0f;
-			for (size_t index = 0; index < count; index++) {
-				const float distance = (candidates[index].Position - origin).MagnitudeSquared();
-				if (distance > furthestDistance) {
-					furthestDistance = distance;
-					furthest = index;
-				}
-			}
-
-			const core::Vector3 spread = (candidates[furthest].Position - origin).Cross(normal);
-			size_t left = deepest;
-			size_t right = deepest;
-			float leftExtreme = 0.0f;
-			float rightExtreme = 0.0f;
-			for (size_t index = 0; index < count; index++) {
-				const float side = spread.Dot(candidates[index].Position - origin);
-				if (side < leftExtreme) {
-					leftExtreme = side;
-					left = index;
-				} else if (side > rightExtreme) {
-					rightExtreme = side;
-					right = index;
-				}
-			}
-
-			const size_t keep[ContactManifold::MAXIMUM_POINTS] = {deepest, furthest, left, right};
-			Candidate chosen[ContactManifold::MAXIMUM_POINTS];
-			size_t kept = 0;
-			for (const size_t index : keep) {
-				bool already = false;
-				for (size_t at = 0; at < kept; at++) {
-					already = already || chosen[at].Source == candidates[index].Source;
-				}
-				if (!already) {
-					chosen[kept++] = candidates[index];
-				}
-			}
-
-			for (size_t index = 0; index < kept; index++) {
-				candidates[index] = chosen[index];
-			}
-			return kept;
+	// Keeps the four candidates that best hold the pair apart.
+	//
+	// The deepest one, the one furthest from it, and the two that push the
+	// enclosed area widest to either side. Four points chosen this way hold
+	// a face against translation and both rotations; four chosen by taking
+	// the first four leave a manifold whose area collapses as soon as the
+	// clip order changes.
+	size_t ReduceToBudget(ManifoldCandidate *candidates, size_t count, const core::Vector3 &normal) {
+		if (count <= ContactManifold::MAXIMUM_POINTS) {
+			return count;
 		}
+
+		size_t deepest = 0;
+		for (size_t index = 1; index < count; index++) {
+			if (candidates[index].Penetration > candidates[deepest].Penetration) {
+				deepest = index;
+			}
+		}
+
+		const core::Vector3 origin = candidates[deepest].Position;
+		size_t furthest = deepest;
+		float furthestDistance = -1.0f;
+		for (size_t index = 0; index < count; index++) {
+			const float distance = (candidates[index].Position - origin).MagnitudeSquared();
+			if (distance > furthestDistance) {
+				furthestDistance = distance;
+				furthest = index;
+			}
+		}
+
+		const core::Vector3 spread = (candidates[furthest].Position - origin).Cross(normal);
+		size_t left = deepest;
+		size_t right = deepest;
+		float leftExtreme = 0.0f;
+		float rightExtreme = 0.0f;
+		for (size_t index = 0; index < count; index++) {
+			const float side = spread.Dot(candidates[index].Position - origin);
+			if (side < leftExtreme) {
+				leftExtreme = side;
+				left = index;
+			} else if (side > rightExtreme) {
+				rightExtreme = side;
+				right = index;
+			}
+		}
+
+		const size_t keep[ContactManifold::MAXIMUM_POINTS] = {deepest, furthest, left, right};
+		ManifoldCandidate chosen[ContactManifold::MAXIMUM_POINTS];
+		size_t kept = 0;
+		for (const size_t index : keep) {
+			bool already = false;
+			for (size_t at = 0; at < kept; at++) {
+				already = already || chosen[at].Source == candidates[index].Source;
+			}
+			if (!already) {
+				chosen[kept++] = candidates[index];
+			}
+		}
+
+		for (size_t index = 0; index < kept; index++) {
+			candidates[index] = chosen[index];
+		}
+		return kept;
+	}
+
+	namespace {
+		using Candidate = ManifoldCandidate;
 
 		ContactSolution Assemble(
 			const core::Vector3 &normal,

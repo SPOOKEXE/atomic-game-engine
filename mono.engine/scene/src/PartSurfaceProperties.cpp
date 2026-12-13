@@ -448,8 +448,9 @@ namespace engine::scene::part_detail {
 	// and `scene::Collider` is what it collides as. A single `Shape` would
 	// read as both and be neither.
 	//
-	// **The whole set, including the two that need geometry.** `Hull` and
-	// `Mesh` are only meaningful with a `CollisionGeometry` beside them, and
+	// **The whole set, including the three that need geometry.** `Hull`,
+	// `Mesh` and `PreciseConvexDecomposition` are only meaningful with a
+	// `CollisionGeometry` beside them, and
 	// a shape set to one with no geometry collides as the part's bound -
 	// which `scene::Collider::Geometry` states and which is visible in the
 	// studio's collider outlines. Hiding them here would leave the only way

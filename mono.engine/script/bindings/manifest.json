@@ -5717,7 +5717,7 @@
 		{"name": "ScrollBarInset", "members": ["None", "ScrollBar", "Always"]},
 		{"name": "ScrollingDirection", "members": ["X", "Y", "XY"]},
 		{"name": "ServiceScope", "members": ["Shared", "Server", "Client"]},
-		{"name": "ShapeKind", "members": ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule"]},
+		{"name": "ShapeKind", "members": ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexDecomposition"]},
 		{"name": "SizeConstraint", "members": ["RelativeXY", "RelativeXX", "RelativeYY"]},
 		{"name": "SkyboxComputeShader", "members": ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]},
 		{"name": "SoftBodyPreview", "members": ["Deformed", "Rest", "Both"]},

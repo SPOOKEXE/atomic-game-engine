@@ -1,3 +1,4 @@
+#include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
 #include "ObservationInternal.hpp"
@@ -94,6 +95,7 @@ namespace engine::physics {
 					return true;
 				case scene::ShapeKind::Hull:
 				case scene::ShapeKind::Mesh:
+				case scene::ShapeKind::Compound:
 					return false;
 				}
 				return false;
@@ -435,8 +437,17 @@ namespace engine::physics {
 							stats.Rejected++;
 						}
 
-						const ContactSolution solution = ContactBetween(first.Shape, second.Shape);
-						if (!solution.Touching) {
+						// One direction for a pair of convex shapes, several for a
+						// pair that names a compound. Each becomes a manifold, and
+						// the manifolds of one pair stay next to each other.
+						PairContacts contacts;
+						if (NamesCompound(first.Shape, second.Shape)) {
+							contacts = CompoundContacts(first.Shape, second.Shape);
+						} else {
+							contacts.Solutions[0] = ContactBetween(first.Shape, second.Shape);
+							contacts.Count = contacts.Solutions[0].Touching ? 1 : 0;
+						}
+						if (contacts.Count == 0) {
 							if (first.Trigger || second.Trigger || !(deltaSeconds > 0.0f)) {
 								continue;
 							}
@@ -478,8 +489,6 @@ namespace engine::physics {
 						ContactManifold manifold;
 						manifold.A = pair.A;
 						manifold.B = pair.B;
-						manifold.Normal = solution.Normal;
-						manifold.PointCount = solution.PointCount;
 
 						// Either side being a trigger makes the whole manifold one.
 						// There is no half-solved contact: a trigger reports and
@@ -488,22 +497,26 @@ namespace engine::physics {
 						// two.
 						manifold.Trigger = first.Trigger || second.Trigger;
 
-						for (size_t index = 0; index < solution.PointCount; index++) {
-							manifold.Points[index] = ContactPoint{
-								solution.Positions[index],
-								solution.Penetrations[index],
-								solution.Features[index],
-							};
+						for (size_t direction = 0; direction < contacts.Count; direction++) {
+							const ContactSolution &solution = contacts.Solutions[direction];
+							manifold.Normal = solution.Normal;
+							manifold.PointCount = solution.PointCount;
+							for (size_t index = 0; index < solution.PointCount; index++) {
+								manifold.Points[index] = ContactPoint{
+									solution.Positions[index],
+									solution.Penetrations[index],
+									solution.Features[index],
+								};
+							}
+							output.push_back(manifold);
 						}
-
-						output.push_back(manifold);
 						if (cacheable) {
 							const uint64_t signature = GeometrySignature(first, second);
 							const bool candidateFound = candidateAt < candidates.size() &&
 														SamePair(candidates[candidateAt], pair) &&
 														candidates[candidateAt].Signature == signature;
 							if (!found && candidateFound) {
-								cacheOutput.push_back(Retain(pair, first, second, solution));
+								cacheOutput.push_back(Retain(pair, first, second, contacts.Solutions[0]));
 								stats.Rebuilt++;
 							} else {
 								candidateOutput.push_back(

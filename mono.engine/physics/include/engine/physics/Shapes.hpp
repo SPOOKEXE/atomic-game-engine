@@ -39,6 +39,7 @@
 //
 // @tier L8 · shared
 
+#include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/types/AABB.hpp>
@@ -78,7 +79,8 @@ namespace engine::physics {
 			const core::Vector3 &extent,
 			scene::ShapeKind shape,
 			const collision::ConvexHull *hull,
-			const collision::TriangleMesh *mesh
+			const collision::TriangleMesh *mesh,
+			const collision::CompoundHull *compound = nullptr
 		);
 
 		// Where it is and how it is turned, in world space.
@@ -104,7 +106,8 @@ namespace engine::physics {
 		// Which shape `Extent` describes.
 		scene::ShapeKind Shape = scene::ShapeKind::Box;
 
-		// The baked geometry, for `ShapeKind::Hull` and `ShapeKind::Mesh`.
+		// The baked geometry, for `ShapeKind::Hull`, `ShapeKind::Mesh` and
+		// `ShapeKind::Compound`.
 		//
 		// **Borrowed and never owned.** It points into the world's
 		// `scene::CollisionShapes`, which outlives every pair function by a wide
@@ -112,11 +115,12 @@ namespace engine::physics {
 		// the same one. A copy would be a hull copied per pair per tick, which
 		// is exactly the cost this whole type exists to avoid.
 		//
-		// **Never both, and never set for the other three kinds.** The
+		// **Never two, and never set for the analytic kinds.** The
 		// constructor is what holds that; a switch on `Shape` is what reads it.
 		//@{
 		const collision::ConvexHull *Hull = nullptr;
 		const collision::TriangleMesh *Mesh = nullptr;
+		const collision::CompoundHull *Compound = nullptr;
 		//@}
 	};
 

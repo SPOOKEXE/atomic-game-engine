@@ -22,6 +22,7 @@ namespace engine::physics {
 
 		case scene::ShapeKind::Hull:
 		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound:
 			// **The part's extent, because a baked shape's own reach is not
 			// knowable from here.** This function is given a `ShapeKind` and an
 			// extent and nothing else - it cannot resolve a name - so the honest
@@ -97,6 +98,7 @@ namespace engine::physics {
 
 		case scene::ShapeKind::Hull:
 		case scene::ShapeKind::Mesh:
+		case scene::ShapeKind::Compound:
 			// **The part's own extent, oriented - not the baked geometry's.**
 			// This overload takes a `scene::Collider` and cannot resolve a name,
 			// which is deliberate: it is called once per collider per tick by

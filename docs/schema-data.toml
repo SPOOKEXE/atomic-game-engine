@@ -54380,7 +54380,7 @@ items = ["Shared", "Server", "Client"]
 
 ["enums"."ShapeKind"]
 name = "ShapeKind"
-items = ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule"]
+items = ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexDecomposition"]
 
 ["enums"."SizeConstraint"]
 name = "SizeConstraint"

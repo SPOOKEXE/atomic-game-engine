@@ -631,35 +631,6 @@ namespace engine::scene {
 			return found != demand.end() && found->Instance == instance ? &*found : nullptr;
 		}
 
-		// The entity id inside an `EditableMeshContentName`, or false for any
-		// other geometry name. Reading a name's text takes the name registry's
-		// lock, and this runs for every mesh collider every tick, so the answer
-		// is kept per name: names never change once interned. The memo is
-		// dropped whole when it grows large, so a world that streams meshes for
-		// hours cannot grow it without bound.
-		bool EditableMeshInstanceOf(core::Name geometry, uint64_t &instance) {
-			constexpr size_t MEMO_LIMIT = 65'536;
-			constexpr uint64_t NOT_EDITABLE = 0;
-			static thread_local std::unordered_map<uint32_t, uint64_t> memo;
-			if (const auto known = memo.find(geometry.Id()); known != memo.end()) {
-				instance = known->second;
-				return instance != NOT_EDITABLE;
-			}
-			constexpr std::string_view PREFIX = "editable-mesh://";
-			const std::string_view text = geometry.Text();
-			uint64_t parsed = NOT_EDITABLE;
-			if (text.starts_with(PREFIX)) {
-				const char *first = text.data() + PREFIX.size();
-				const char *last = text.data() + text.size();
-				const auto result = std::from_chars(first, last, parsed);
-				if (result.ec != std::errc{} || result.ptr != last || first == last) parsed = NOT_EDITABLE;
-			}
-			if (memo.size() >= MEMO_LIMIT) memo.clear();
-			memo.emplace(geometry.Id(), parsed);
-			instance = parsed;
-			return parsed != NOT_EDITABLE;
-		}
-
 		core::AABB WorldBoundsOf(
 			const ecs::Store &store, ecs::Entity entity, const Transform &transform, const Collider &collider
 		) {
@@ -667,6 +638,33 @@ namespace engine::scene {
 			const core::Vector3 half = bounds != nullptr ? bounds->HalfExtent : collider.Extent * 0.5f;
 			return core::OrientedBoxBounds(transform.Frame, half);
 		}
+	}
+
+	// Reading a name's text takes the name registry's lock, and this runs for
+	// every mesh collider every tick, so the answer is kept per name: names
+	// never change once interned. The memo is dropped whole when it grows large,
+	// so a world that streams meshes for hours cannot grow it without bound.
+	bool EditableMeshInstanceOf(core::Name geometry, uint64_t &instance) {
+		constexpr size_t MEMO_LIMIT = 65'536;
+		constexpr uint64_t NOT_EDITABLE = 0;
+		static thread_local std::unordered_map<uint32_t, uint64_t> memo;
+		if (const auto known = memo.find(geometry.Id()); known != memo.end()) {
+			instance = known->second;
+			return instance != NOT_EDITABLE;
+		}
+		constexpr std::string_view PREFIX = "editable-mesh://";
+		const std::string_view text = geometry.Text();
+		uint64_t parsed = NOT_EDITABLE;
+		if (text.starts_with(PREFIX)) {
+			const char *first = text.data() + PREFIX.size();
+			const char *last = text.data() + text.size();
+			const auto result = std::from_chars(first, last, parsed);
+			if (result.ec != std::errc{} || result.ptr != last || first == last) parsed = NOT_EDITABLE;
+		}
+		if (memo.size() >= MEMO_LIMIT) memo.clear();
+		memo.emplace(geometry.Id(), parsed);
+		instance = parsed;
+		return parsed != NOT_EDITABLE;
 	}
 
 	void CollectEditableMeshCollisionDemand(
@@ -713,7 +711,8 @@ namespace engine::scene {
 		mutableStore.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity entity,
 																			  const Collider &collider) {
 			if (!collider.Geometry.IsValid() ||
-				(collider.Shape != ShapeKind::Mesh && collider.Shape != ShapeKind::Hull)) {
+				(collider.Shape != ShapeKind::Mesh && collider.Shape != ShapeKind::Hull &&
+				 collider.Shape != ShapeKind::Compound)) {
 				return;
 			}
 			// Nothing can collide with, touch or query it.
@@ -732,7 +731,11 @@ namespace engine::scene {
 					if (!near) return;
 				}
 			}
-			out.push_back(EditableMeshCollisionDemand{instance, collider.Shape == ShapeKind::Hull});
+			out.push_back(
+				EditableMeshCollisionDemand{
+					instance, collider.Shape == ShapeKind::Hull, collider.Shape == ShapeKind::Compound
+				}
+			);
 		});
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.Instance < right.Instance;
@@ -741,6 +744,7 @@ namespace engine::scene {
 		for (const EditableMeshCollisionDemand current : out) {
 			if (unique != 0 && out[unique - 1].Instance == current.Instance) {
 				out[unique - 1].Hull = out[unique - 1].Hull || current.Hull;
+				out[unique - 1].Compound = out[unique - 1].Compound || current.Compound;
 			} else {
 				out[unique++] = current;
 			}

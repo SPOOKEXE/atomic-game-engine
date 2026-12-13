@@ -38,6 +38,21 @@ namespace engine::scene {
 			}
 			return decltype(&rows.front().Shape){nullptr};
 		}
+
+		template <class Row> void Drop(std::vector<Row> &rows, core::Name name) {
+			for (size_t at = 0; at < rows.size(); at++) {
+				if (rows[at].Name == name) {
+					// Swapped with the last rather than erased in place. The
+					// tables are searched linearly and nothing depends on their
+					// order, so moving one row beats moving the tail - and a
+					// streamer forgetting a chunk a tick is the case this
+					// exists for.
+					if (at + 1 != rows.size()) rows[at] = std::move(rows.back());
+					rows.pop_back();
+					return;
+				}
+			}
+		}
 	}
 
 	void CollisionShapes::SetHull(core::Name name, collision::ConvexHull shape) {
@@ -46,6 +61,11 @@ namespace engine::scene {
 
 	void CollisionShapes::SetMesh(core::Name name, collision::TriangleMesh shape) {
 		Place(Meshes, name, std::move(shape));
+		Drop(Compounds, name);
+	}
+
+	void CollisionShapes::SetCompound(core::Name name, collision::CompoundHull shape) {
+		Place(Compounds, name, std::move(shape));
 	}
 
 	const collision::ConvexHull *CollisionShapes::FindHull(core::Name name) const {
@@ -62,28 +82,21 @@ namespace engine::scene {
 		return Look(Meshes, name);
 	}
 
+	const collision::CompoundHull *CollisionShapes::FindCompound(core::Name name) const {
+		if (Compounds.empty()) {
+			return nullptr;
+		}
+		return Look(Compounds, name);
+	}
+
 	void CollisionShapes::Forget(core::Name name) {
 		if (!name.IsValid()) {
 			return;
 		}
 
-		const auto drop = [name](auto &rows) {
-			for (size_t at = 0; at < rows.size(); at++) {
-				if (rows[at].Name == name) {
-					// Swapped with the last rather than erased in place. The
-					// tables are searched linearly and nothing depends on their
-					// order, so moving one row beats moving the tail - and a
-					// streamer forgetting a chunk a tick is the case this
-					// exists for.
-					rows[at] = std::move(rows.back());
-					rows.pop_back();
-					return;
-				}
-			}
-		};
-
-		drop(Hulls);
-		drop(Meshes);
+		Drop(Hulls, name);
+		Drop(Meshes, name);
+		Drop(Compounds, name);
 	}
 
 	void BakeCollisionShapes(

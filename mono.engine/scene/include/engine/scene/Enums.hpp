@@ -105,6 +105,17 @@ namespace engine::scene {
 		//
 		// @since v0.20
 		Capsule,
+
+		// A baked set of convex hulls over the mesh named by
+		// `Collider::Geometry`: `collision::CompoundHull`. Registered as
+		// `PreciseConvexDecomposition`, Roblox's name for the choice.
+		//
+		// The kind for a moving body that is not convex. It is solid, unlike
+		// `Mesh`, and keeps its hollows and holes, unlike `Hull`. `Extent` is
+		// not read. Until the mesh is loaded it collides as its bound.
+		//
+		// @since v0.27
+		Compound,
 	};
 
 	// Returns a stable, human-readable name for a body kind.

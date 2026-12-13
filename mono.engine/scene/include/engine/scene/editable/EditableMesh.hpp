@@ -406,6 +406,14 @@ namespace engine::scene {
 	// @since v0.18
 	core::Name EditableMeshContentName(const ecs::Store &store, ecs::Entity instance);
 
+	// Reads the entity id back out of an `EditableMeshContentName`.
+	//
+	// @param geometry Any geometry name.
+	// @param instance Receives the complete entity id, which may be dead.
+	// @return False for a name that is not an editable mesh's.
+	// @since v0.27
+	bool EditableMeshInstanceOf(core::Name geometry, uint64_t &instance);
+
 	// Appends a vertex and returns its id.
 	//
 	// **The id is the index**, so it is stable until `Clear` and never
@@ -639,7 +647,9 @@ namespace engine::scene {
 	// Revision-tracked and demand-driven, because baking is quickhull plus a
 	// triangle soup and a streamed visual world can build a mesh a frame. A
 	// mesh with no collider naming it allocates no collision storage; adding a
-	// matching `Mesh` or `Hull` collider makes the next refresh bake it.
+	// matching `Mesh`, `Hull` or `Compound` collider makes the next refresh bake
+	// it. A `Compound` is split from the mesh afterwards, by
+	// `RefreshCompoundShapes`.
 	//
 	// Call it wherever the geometry is settled and before physics reads it -
 	// which for every host in this repository is once a tick.
@@ -658,11 +668,14 @@ namespace engine::scene {
 
 		// Whether a convex hull is wanted as well as the triangle soup.
 		bool Hull = false;
+
+		// Whether the mesh is wanted split into convex hulls.
+		bool Compound = false;
 	};
 
 	// Which editable meshes need a baked collision shape now, sorted by
-	// instance with one row per mesh. A `Mesh` or `Hull` collider naming one
-	// demands it when:
+	// instance with one row per mesh. A `Mesh`, `Hull` or `Compound` collider
+	// naming one demands it when:
 	//
 	// - `CanQuery` is on: queries run on a const store and cannot build a
 	//   shape on first use, so these are baked up front.

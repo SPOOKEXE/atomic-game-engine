@@ -152,6 +152,13 @@ namespace engine::physics {
 			return RebasedRay{core::Ray{origin, ray.Direction}, shift};
 		}
 
+		// Whether a kind's surface is baked geometry found by name, which the
+		// analytic filled and distance tests cannot answer for.
+		constexpr bool NamesGeometry(scene::ShapeKind kind) {
+			return kind == scene::ShapeKind::Hull || kind == scene::ShapeKind::Mesh ||
+				   kind == scene::ShapeKind::Compound;
+		}
+
 		// One collider, resolved from a candidate id.
 		struct QueryCandidate {
 			ecs::Entity Owner;
@@ -203,19 +210,22 @@ namespace engine::physics {
 			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 			const collision::ConvexHull *hull = nullptr;
 			const collision::TriangleMesh *mesh = nullptr;
+			const collision::CompoundHull *compound = nullptr;
 			if (shapes != nullptr) {
 				if (collider->Shape == scene::ShapeKind::Hull) {
 					hull = shapes->FindHull(collider->Geometry);
 				} else if (collider->Shape == scene::ShapeKind::Mesh) {
 					mesh = shapes->FindMesh(collider->Geometry);
+				} else if (collider->Shape == scene::ShapeKind::Compound) {
+					compound = shapes->FindCompound(collider->Geometry);
 				}
 			}
 
 			return QueryCandidate{
 				owner,
-				ShapeInstance{transform->Frame, collider->Extent, collider->Shape, hull, mesh},
+				ShapeInstance{transform->Frame, collider->Extent, collider->Shape, hull, mesh, compound},
 				true,
-				collider->Shape == scene::ShapeKind::Hull || collider->Shape == scene::ShapeKind::Mesh,
+				NamesGeometry(collider->Shape),
 				collider->Trigger,
 			};
 		}
@@ -252,6 +262,7 @@ namespace engine::physics {
 			}
 			case scene::ShapeKind::Hull:
 			case scene::ShapeKind::Mesh:
+			case scene::ShapeKind::Compound:
 				return false;
 			}
 			return false;
@@ -305,6 +316,7 @@ namespace engine::physics {
 			case scene::ShapeKind::Capsule:
 			case scene::ShapeKind::Hull:
 			case scene::ShapeKind::Mesh:
+			case scene::ShapeKind::Compound:
 				return false;
 			}
 			if (!std::isfinite(signedDistance) || signedDistance < -std::numeric_limits<float>::max() ||
@@ -608,8 +620,7 @@ namespace engine::physics {
 					if (!candidate.Present) continue;
 					const scene::Collider *collider = store.Get<scene::Collider>(candidate.Owner);
 					if (collider == nullptr) continue;
-					if (collider->Shape == scene::ShapeKind::Hull ||
-						collider->Shape == scene::ShapeKind::Mesh) {
+					if (NamesGeometry(collider->Shape)) {
 						// Broadphase overlap is enough to make a negative answer unsafe.
 						answer.Complete = false;
 						if (answer.Why == ColliderOccupancy::Reason::None)
@@ -676,8 +687,7 @@ namespace engine::physics {
 					const QueryCandidate candidate =
 						ResolveCandidate(store, index, candidates[candidateIndex]);
 					if (!candidate.Present) continue;
-					if (candidate.BakedGeometry || candidate.Shape.Shape == scene::ShapeKind::Hull ||
-						candidate.Shape.Shape == scene::ShapeKind::Mesh) {
+					if (candidate.BakedGeometry || NamesGeometry(candidate.Shape.Shape)) {
 						answer.Complete = false;
 						answer.Why = FilledColliderOccupancy::Reason::BakedGeometryUncertain;
 						continue;
@@ -760,8 +770,7 @@ namespace engine::physics {
 				continue;
 			}
 			const QueryCandidate &candidate = candidates.front();
-			if (candidate.BakedGeometry || candidate.Shape.Shape == scene::ShapeKind::Hull ||
-				candidate.Shape.Shape == scene::ShapeKind::Mesh) {
+			if (candidate.BakedGeometry || NamesGeometry(candidate.Shape.Shape)) {
 				answer.Why = ColliderSignedDistance::Reason::BakedGeometryUncertain;
 				continue;
 			}
@@ -879,10 +888,7 @@ namespace engine::physics {
 				// touch at all: the moving bound against a still bound is the
 				// bound's centre line against the still bound grown by the
 				// moving half-extent.
-				scene::Collider candidateCollider;
-				candidateCollider.Shape = candidate.Shape.Shape;
-				candidateCollider.Extent = candidate.Shape.Extent;
-				const core::AABB bound = ShapeWorldBounds(candidateCollider, candidate.Shape.Frame);
+				const core::AABB bound = ShapeReach(candidate.Shape);
 				const core::AABB expanded =
 					core::AABB::FromCentre(bound.Centre(), bound.Size() * 0.5f + halfExtent);
 				const SweepWindow window = WindowAlongSweep(origin, direction, distance, expanded);
@@ -940,9 +946,12 @@ namespace engine::physics {
 		const auto *baked = scene::CollisionShapesOf(store);
 		const auto *hull =
 			baked && collider.Shape == scene::ShapeKind::Hull ? baked->FindHull(collider.Geometry) : nullptr;
-		const ShapeInstance moving{from, collider.Extent, collider.Shape, hull, nullptr};
+		const auto *compound = baked && collider.Shape == scene::ShapeKind::Compound
+								   ? baked->FindCompound(collider.Geometry)
+								   : nullptr;
+		const ShapeInstance moving{from, collider.Extent, collider.Shape, hull, nullptr, compound};
 		const auto ended = Advanced(from, displacement, angularDisplacement, 1);
-		const ShapeInstance arrived{ended, collider.Extent, collider.Shape, hull, nullptr};
+		const ShapeInstance arrived{ended, collider.Extent, collider.Shape, hull, nullptr, compound};
 		const auto initial = ShapeReach(moving);
 		const auto extent = initial.Size();
 		if (!finite(initial.Minimum) || !finite(initial.Maximum) || extent.X < 0 || extent.Y < 0 ||

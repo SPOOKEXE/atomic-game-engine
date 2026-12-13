@@ -313,6 +313,9 @@ namespace engine::physics {
 				for (size_t at = chunk.Begin; at < chunk.End; at++) {
 					const ContactManifold &manifold = manifolds[at];
 					const CandidatePair pair{manifold.A, manifold.B};
+					// A pair that touches on several sides is still one touch.
+					if (at > chunk.Begin && CandidatePair{manifolds[at - 1].A, manifolds[at - 1].B} == pair)
+						continue;
 					retire(pair, false);
 					if (muted[at] != 0) {
 						// A pair that was touching when its touch was switched

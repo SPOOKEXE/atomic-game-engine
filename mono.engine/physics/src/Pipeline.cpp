@@ -22,6 +22,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Solver.hpp>
 #include <engine/physics/Welds.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -322,7 +323,9 @@ namespace engine::physics {
 			// A bake moves the shape table, and static colliders hold pointers
 			// into it, so the static index re-resolves them. Dynamic shapes are
 			// resolved again every tick.
-			if (scene::RefreshEditableMeshCollision(store, deferred) != 0 || split)
+			const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
+								 scene::RefreshCompoundShapes(store, deferred);
+			if (baked != 0 || split)
 				if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
 		});
 
