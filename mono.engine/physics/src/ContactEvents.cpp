@@ -6,7 +6,6 @@
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/core/FrameGraph.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -336,7 +335,6 @@ namespace engine::physics {
 		// `events` is appended to, not rebuilt: NarrowPhase clears it, and a
 		// Publish that runs without one keeps adding.
 		now.reserve(manifolds.size() + last.size());
-		const uint64_t droppedBefore = stream.Dropped;
 		std::vector<ecs::Entity> &waking = disturbed;
 		for (size_t index = 0; index < chunkCount; index++) {
 			Chunk &chunk = chunks[index];
@@ -351,10 +349,6 @@ namespace engine::physics {
 			waking.insert(waking.end(), chunks[index].Waking.begin(), chunks[index].Waking.end());
 		std::swap(last, now);
 		std::swap(stream.Last, stream.Now);
-		if (stream.Dropped != droppedBefore)
-			core::Metrics::Count(
-				"physics.contact-reports.dropped", static_cast<double>(stream.Dropped - droppedBefore)
-			);
 
 		WakeAll(store, world, waking);
 		waking.clear();

@@ -1,5 +1,6 @@
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "RootScope.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -26,6 +27,7 @@ namespace engine::physics {
 		using Field = PhysicsField;
 
 		constexpr std::array<std::string_view, PHYSICS_OBSERVATION_BOUNDARY_COUNT> OBSERVATION_HOOKS = {
+			PHYSICS_ASSEMBLIES_OBSERVATION,
 			PHYSICS_POST_INTEGRATION_OBSERVATION,
 			PHYSICS_CONTINUOUS_OBSERVATION,
 			PHYSICS_BROAD_PHASE_INDEX_OBSERVATION,
@@ -41,6 +43,14 @@ namespace engine::physics {
 
 		// Names and metrics of every field, in enum order.
 		constexpr PhysicsFieldInfo FIELDS[] = {
+			{Field::Assemblies, Boundary::Assemblies, "assemblies", "physics.welds.assemblies"},
+			{Field::AssemblyParts, Boundary::Assemblies, "assembly_parts", "physics.welds.parts"},
+			{Field::ChangedAssemblies,
+			 Boundary::Assemblies,
+			 "changed_assemblies",
+			 "physics.welds.changed",
+			 true},
+
 			{Field::MovingBodies, Boundary::PostIntegration, "moving_bodies", "physics.integrate.bodies"},
 
 			{Field::SweptBodies,
@@ -112,7 +122,10 @@ namespace engine::physics {
 
 			{Field::CandidatePairs, Boundary::PreSolve, "candidate_pairs", "physics.narrowphase.pairs"},
 			{Field::Manifolds, Boundary::PreSolve, "manifolds", "physics.narrowphase.manifolds"},
-			{Field::ReusedManifolds, Boundary::PreSolve, "reused_manifolds", "physics.narrowphase.pcm.reused"},
+			{Field::ReusedManifolds,
+			 Boundary::PreSolve,
+			 "reused_manifolds",
+			 "physics.narrowphase.pcm.reused"},
 			{Field::RebuiltManifolds,
 			 Boundary::PreSolve,
 			 "rebuilt_manifolds",
@@ -121,7 +134,10 @@ namespace engine::physics {
 			 Boundary::PreSolve,
 			 "rejected_manifolds",
 			 "physics.narrowphase.pcm.rejected"},
-			{Field::CachedManifolds, Boundary::PreSolve, "cached_manifolds", "physics.narrowphase.pcm.cached"},
+			{Field::CachedManifolds,
+			 Boundary::PreSolve,
+			 "cached_manifolds",
+			 "physics.narrowphase.pcm.cached"},
 			{Field::PendingCandidates,
 			 Boundary::PreSolve,
 			 "pending_candidates",
@@ -138,6 +154,11 @@ namespace engine::physics {
 			 Boundary::PreSolve,
 			 "speculative_within_skin",
 			 "physics.narrowphase.speculative.within-skin"},
+			{Field::PassedManifolds,
+			 Boundary::PreSolve,
+			 "passed_manifolds",
+			 "physics.narrowphase.passed",
+			 true},
 
 			{Field::SolverBodies, Boundary::CompletedSolver, "solver_bodies", "physics.solve.bodies"},
 			{Field::SolverRows, Boundary::CompletedSolver, "solver_rows", "physics.solve.contact-rows"},
@@ -155,6 +176,15 @@ namespace engine::physics {
 			 Boundary::CompletedSolver,
 			 "sleeping_bodies",
 			 "physics.solve.sleeping"},
+			{Field::SleepingIslands,
+			 Boundary::CompletedSolver,
+			 "sleeping_islands",
+			 "physics.solve.sleeping-islands"},
+			{Field::RousedBodies, Boundary::CompletedSolver, "roused_bodies", "physics.solve.roused", true},
+			{Field::SolvedManifolds,
+			 Boundary::CompletedSolver,
+			 "solved_manifolds",
+			 "physics.solve.manifolds"},
 			{Field::WorkerNanoseconds,
 			 Boundary::CompletedSolver,
 			 "worker_nanoseconds",
@@ -167,6 +197,9 @@ namespace engine::physics {
 			{Field::JointRows, Boundary::Joints, "joint_rows", "physics.solve.joint-rows"},
 			{Field::CountedJoints, Boundary::Joints, "joints", "physics.joints.counted"},
 			{Field::InactiveJoints, Boundary::Joints, "inactive_joints", "physics.joints.inactive"},
+			{Field::SolvedJoints, Boundary::Joints, "solved_joints", "physics.joints.solved"},
+			{Field::WorkingJoints, Boundary::Joints, "working_joints", "physics.joints.working"},
+			{Field::BrokenJoints, Boundary::Joints, "broken_joints", "physics.joints.broken", true},
 
 			{Field::WrittenBodies, Boundary::Publish, "written_bodies", "physics.publish.written"},
 			{Field::WokenBodies, Boundary::Publish, "woken_bodies", "physics.publish.woken", true},
@@ -176,6 +209,12 @@ namespace engine::physics {
 			{Field::BeganContacts, Boundary::ContactEvents, "began", "physics.contacts.began", true},
 			{Field::PersistedContacts, Boundary::ContactEvents, "persisted", "physics.contacts.persisted"},
 			{Field::EndedContacts, Boundary::ContactEvents, "ended", "physics.contacts.ended", true},
+			{Field::ContactReports, Boundary::ContactEvents, "reports", "physics.contact-reports.made", true},
+			{Field::DroppedReports,
+			 Boundary::ContactEvents,
+			 "dropped_reports",
+			 "physics.contact-reports.dropped",
+			 true},
 
 			{Field::BroadPhaseLiveBytes,
 			 Boundary::Memory,
@@ -336,9 +375,14 @@ namespace engine::physics {
 		}
 
 		// What `Publish` is about to do with the solver's bodies.
-		void CountPublished(
-			const ecs::Store &store, const PhysicsWorld &world, PhysicsObservationRecord &record
-		) {
+		// How many contact reports the world has made so far.
+		uint64_t ReportsMade(PhysicsWorld &world) {
+			const ContactReportState &reports = PipelineInternals::ReportState(world);
+			return reports.First + reports.Reports.size();
+		}
+
+		void
+		CountPublished(const ecs::Store &store, const PhysicsWorld &world, PhysicsObservationRecord &record) {
 			uint64_t written = 0;
 			uint64_t woken = 0;
 			uint64_t slept = 0;
@@ -470,7 +514,8 @@ namespace engine::physics {
 		return log == nullptr ? 0 : log->Records.Overwritten();
 	}
 
-	void StageRecord::Open(ecs::Store &store, const PhysicsScope &scope, PhysicsObservationBoundary boundary) {
+	void
+	StageRecord::Open(ecs::Store &store, const PhysicsScope &scope, PhysicsObservationBoundary boundary) {
 		if (scope.World == nullptr) return;
 		World = &store;
 		Scope = &scope;
@@ -496,10 +541,13 @@ namespace engine::physics {
 			Record->Set(Field::RejectedManifolds, 0);
 			Record->Set(Field::SpeculativeTested, 0);
 			Record->Set(Field::SpeculativeWithinSkin, 0);
+			Record->Set(Field::PassedManifolds, 0);
 			break;
 		case Boundary::Publish:
 			CountPublished(store, world, *Record);
 			Before[0] = world.SleepingBodies();
+			Before[1] = ReportsMade(*scope.World);
+			Before[2] = PipelineInternals::ReportState(*scope.World).Dropped;
 			break;
 		default:
 			break;
@@ -514,6 +562,12 @@ namespace engine::physics {
 		ecs::Store &store = *World;
 		PhysicsWorld &world = *Scope->World;
 		switch (record.Boundary) {
+		case Boundary::Assemblies: {
+			const AssemblySet &set = PipelineInternals::Solver(world).Assemblies;
+			record.Set(Field::Assemblies, set.List.size());
+			record.Set(Field::AssemblyParts, set.Members.size());
+			break;
+		}
 		case Boundary::PostIntegration:
 			record.Set(Field::MovingBodies, CountMoving(store, *Scope));
 			break;
@@ -551,11 +605,27 @@ namespace engine::physics {
 			record.Set(Field::SerialConstraints, counters.SerialConstraints);
 			record.Set(Field::Waves, counters.Waves);
 			record.Set(Field::SolverSleepingBodies, world.SleepingBodies());
+			const RigidSolverState &state = PipelineInternals::Solver(world);
+			record.Set(Field::SleepingIslands, counters.SleepingIslands);
+			record.Set(Field::RousedBodies, state.Roused.size());
+			record.Set(Field::SolvedManifolds, state.Solid.size());
 			record.Set(Field::WorkerNanoseconds, Nanoseconds(counters.WorkerSeconds));
 			record.Set(Field::JoinNanoseconds, Nanoseconds(counters.JoinSeconds));
 			Append(store, record);
 			PhysicsObservationRecord joints = RecordOf(store, Boundary::Joints, record.Root);
 			joints.Set(Field::JointRows, counters.JointRows);
+			// A joint's blocks are next to each other in `PackJoint`.
+			uint64_t solved = 0;
+			uint64_t working = 0;
+			for (size_t at = 0; at < state.PackJoint.size(); at++) {
+				if (at > 0 && state.PackJoint[at] == state.PackJoint[at - 1]) continue;
+				solved++;
+				working += state.Blocks.Shapes[state.PackJoint[at]].Working ? 1 : 0;
+			}
+			joints.Set(Field::SolvedJoints, solved);
+			joints.Set(Field::WorkingJoints, working);
+			// `ApplyJointBreaks` has not taken this step's breaks yet.
+			joints.Set(Field::BrokenJoints, state.Breaks.size() - state.BreaksApplied);
 			if (const auto *admission = store.Resource<scene::JointAdmission>();
 				Scope->Primary && admission != nullptr) {
 				joints.Set(Field::CountedJoints, admission->Joints);
@@ -575,6 +645,8 @@ namespace engine::physics {
 			Append(store, record);
 			PhysicsObservationRecord events = RecordOf(store, Boundary::ContactEvents, record.Root);
 			FillContactEvents(world, events);
+			events.Set(Field::ContactReports, ReportsMade(world) - Before[1]);
+			events.Set(Field::DroppedReports, PipelineInternals::ReportState(world).Dropped - Before[2]);
 			Append(store, events);
 			PhysicsObservationRecord memory = RecordOf(store, Boundary::Memory, record.Root);
 			FillMemory(world, memory);

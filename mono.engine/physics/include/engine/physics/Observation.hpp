@@ -35,6 +35,7 @@ namespace engine::physics {
 	// Stable discovery names, in pipeline order. These strings, rather than the
 	// enum values, identify records outside this process.
 	//@{
+	inline constexpr std::string_view PHYSICS_ASSEMBLIES_OBSERVATION = "physics.assemblies";
 	inline constexpr std::string_view PHYSICS_POST_INTEGRATION_OBSERVATION = "physics.post-integration";
 	inline constexpr std::string_view PHYSICS_CONTINUOUS_OBSERVATION = "physics.continuous";
 	inline constexpr std::string_view PHYSICS_BROAD_PHASE_INDEX_OBSERVATION = "physics.broad-phase-index";
@@ -50,6 +51,8 @@ namespace engine::physics {
 
 	// The point in the pipeline a record describes.
 	enum class PhysicsObservationBoundary : uint8_t {
+		// After the welded assemblies were found, before anything moved.
+		Assemblies,
 		// After `IntegrateMotion` moved the awake bodies.
 		PostIntegration,
 		// After `SweepFastBodies`.
@@ -76,10 +79,16 @@ namespace engine::physics {
 	};
 
 	// How many boundaries there are.
-	inline constexpr size_t PHYSICS_OBSERVATION_BOUNDARY_COUNT = 11;
+	inline constexpr size_t PHYSICS_OBSERVATION_BOUNDARY_COUNT = 12;
 
 	// Every measured number. The comment above a group names its boundary.
 	enum class PhysicsField : uint8_t {
+		// Assemblies: the welded wholes, the parts in them, and the roots whose
+		// parts are not last step's.
+		Assemblies,
+		AssemblyParts,
+		ChangedAssemblies,
+
 		// PostIntegration
 		MovingBodies,
 
@@ -121,6 +130,8 @@ namespace engine::physics {
 		SpeculativeManifolds,
 		SpeculativeTested,
 		SpeculativeWithinSkin,
+		// Dropped by a contact rule: one way, or switched off.
+		PassedManifolds,
 
 		// CompletedSolver. The two times are nanoseconds: solving summed over every
 		// worker, and the calling thread waiting for it.
@@ -131,14 +142,23 @@ namespace engine::physics {
 		SerialConstraints,
 		Waves,
 		SolverSleepingBodies,
+		SleepingIslands,
+		// Sleepers this solve found disturbed and woke before it ran.
+		RousedBodies,
+		// Manifolds that push, without triggers and immovable pairs.
+		SolvedManifolds,
 		WorkerNanoseconds,
 		JoinNanoseconds,
 
-		// Joints. The two counts cover the whole world, so only the Workspace root
-		// has them.
+		// Joints. `CountedJoints` and `InactiveJoints` cover the whole world, so only
+		// the Workspace root has them. A working joint is driving its parts, and a
+		// broken one was loaded past its limit this step.
 		JointRows,
 		CountedJoints,
 		InactiveJoints,
+		SolvedJoints,
+		WorkingJoints,
+		BrokenJoints,
 
 		// Publish
 		WrittenBodies,
@@ -146,10 +166,13 @@ namespace engine::physics {
 		SleptBodies,
 		SleepingBodies,
 
-		// ContactEvents
+		// ContactEvents. Reports are what `PhysicsWorld::Reports` gained, and the
+		// dropped ones did not fit the tick.
 		BeganContacts,
 		PersistedContacts,
 		EndedContacts,
+		ContactReports,
+		DroppedReports,
 
 		// Memory
 		BroadPhaseLiveBytes,
@@ -175,7 +198,7 @@ namespace engine::physics {
 	};
 
 	// How many fields there are.
-	inline constexpr size_t PHYSICS_FIELD_COUNT = 65;
+	inline constexpr size_t PHYSICS_FIELD_COUNT = 77;
 
 	// One measured number as a reader outside this process sees it.
 	struct PhysicsFieldInfo {
@@ -292,14 +315,12 @@ namespace engine::physics {
 	// @param store    The world.
 	// @param boundary The boundary.
 	// @param root     The physics root's instance id, or 0 for Workspace.
-	std::optional<PhysicsObservationRecord> LastPhysicsObservation(
-		const ecs::Store &store, PhysicsObservationBoundary boundary, uint64_t root = 0
-	);
+	std::optional<PhysicsObservationRecord>
+	LastPhysicsObservation(const ecs::Store &store, PhysicsObservationBoundary boundary, uint64_t root = 0);
 
 	// One number of the newest record of the boundary that carries it, or nothing
 	// when that boundary has no record or did not measure it.
-	std::optional<uint64_t>
-	LastPhysicsValue(const ecs::Store &store, PhysicsField field, uint64_t root = 0);
+	std::optional<uint64_t> LastPhysicsValue(const ecs::Store &store, PhysicsField field, uint64_t root = 0);
 
 	// Drops a world's records. What a benchmark calls before the run it measures.
 	void ClearPhysicsObservations(ecs::Store &store);

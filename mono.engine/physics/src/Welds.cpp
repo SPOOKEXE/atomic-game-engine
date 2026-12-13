@@ -1,6 +1,7 @@
 #include "Assemblies.hpp"
 #include "Inertia.hpp"
 #include "JointsInternal.hpp"
+#include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
 #include "RootScope.hpp"
@@ -578,9 +579,11 @@ namespace engine::physics {
 	void BeginAssemblies(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 0);
 		ENGINE_PROFILE_CAT("physics.welds", core::ProfileCategory::Physics);
+		StageRecord observed(store, scope, PhysicsObservationBoundary::Assemblies);
 		if (scope.World == nullptr) return;
 		std::vector<ecs::Entity> changed;
 		welds::Gather(store, scope, changed);
+		observed.Set(PhysicsField::ChangedAssemblies, changed.size());
 		RigidSolverState &state = PipelineInternals::Solver(*scope.World);
 		// A velocity given before these welds were known speaks for the whole
 		// assembly, the root's over any other.

@@ -1,4 +1,5 @@
 #include "fixtures/CellSizeParity.hpp"
+#include "fixtures/ConstraintWorld.hpp"
 #include "fixtures/SteppingScene.hpp"
 
 #include <engine/core/types/CFrame.hpp>
@@ -6,12 +7,15 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
+#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -103,7 +107,10 @@ TEST_CASE("a tick leaves one record of every stage", "[physics][observation]") {
 								field.Field == Field::InactiveJoints;
 			CHECK(record.Value(field.Field).has_value() != absent);
 		}
-		CHECK_FALSE(record.Value(at == 0 ? Field::Pairs : Field::MovingBodies).has_value());
+		CHECK_FALSE(
+			record.Value(record.Boundary == Boundary::PostIntegration ? Field::Pairs : Field::MovingBodies)
+				.has_value()
+		);
 	}
 	CHECK(At(records, Boundary::PostIntegration).Value(Field::MovingBodies) == 2);
 	CHECK(At(records, Boundary::BroadPhaseIndex).Value(Field::DynamicProxies) == 2);
@@ -119,7 +126,9 @@ TEST_CASE("a tick leaves one record of every stage", "[physics][observation]") {
 	CHECK_FALSE(LastPhysicsValue(store, Field::Pairs, 7).has_value());
 }
 
-TEST_CASE("every field has its own name and metric, and every hook its own fields", "[physics][observation]") {
+TEST_CASE(
+	"every field has its own name and metric, and every hook its own fields", "[physics][observation]"
+) {
 	std::set<std::string_view> hooks(PhysicsObservationHooks().begin(), PhysicsObservationHooks().end());
 	CHECK(hooks.size() == PHYSICS_OBSERVATION_BOUNDARY_COUNT);
 	std::set<std::string_view> metrics;
@@ -177,6 +186,92 @@ TEST_CASE("a pile's records follow it from falling to asleep", "[physics][observ
 	CHECK(OverwrittenPhysicsObservationRecords(*store) == 0);
 }
 
+TEST_CASE(
+	"welds, joints, contact rules and reports are in the records of their stages", "[physics][observation]"
+) {
+	testing::ConstraintWorld world(60.0f);
+	const Vector3 half{0.5f, 0.5f, 0.5f};
+	engine::scene::SurfaceTable table;
+	engine::scene::ContactRule ghost;
+	ghost.Second = engine::core::Name("test.ghost");
+	ghost.Enabled = false;
+	REQUIRE(table.SetRule(ghost));
+	world.Store.SetResource(table);
+
+	// A motor, a tie that cannot bear its load, two parts welded over a floor and
+	// a part no contact holds.
+	const Entity roof = world.Box({0.0f, 20.0f, 0.0f}, half, 0.0f);
+	const Entity wheel = world.Box({4.0f, 20.0f, 0.0f}, half, 1.0f);
+	const Entity load = world.Box({0.0f, 18.0f, 0.0f}, half, 10.0f);
+	world.Join(
+		"HingeConstraint",
+		world.Attach(roof, CFrame{Vector3{4.0f, 0.0f, 0.0f}}),
+		world.Attach(wheel),
+		[](engine::scene::Constraint &joint) {
+			joint.AngularActuator = engine::scene::ConstraintActuator::Motor;
+			joint.AngularVelocity = 4.0f;
+			joint.MaxTorque = 100.0f;
+		}
+	);
+	const Entity tie = world.Join(
+		"BallSocketConstraint",
+		world.Attach(roof, CFrame{Vector3{0.0f, -1.0f, 0.0f}}),
+		world.Attach(load, CFrame{Vector3{0.0f, 1.0f, 0.0f}}),
+		[](engine::scene::Constraint &joint) { joint.BreakForce = 50.0f; }
+	);
+	world.Box({20.0f, 0.0f, 0.0f}, {5.0f, 0.5f, 5.0f}, 0.0f);
+	const Entity left = world.Box({19.5f, 1.2f, 0.0f}, half, 1.0f);
+	const Entity right = world.Box({20.5f, 1.2f, 0.0f}, half, 1.0f);
+	const Entity weld =
+		world.Store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("WeldConstraint")), "Weld");
+	world.Store.SetParent(weld, world.Workspace);
+	world.Store.Set(weld, engine::scene::WeldConstraint{left, right});
+	const Entity ghosted = world.Box({23.0f, 0.9f, 0.0f}, half, 1.0f);
+	world.Store.Set(ghosted, engine::scene::Surface{engine::core::Name("test.ghost")});
+
+	world.Store.AskHooks(HookConsumer::Host, HookFamily::Physics);
+	const auto last = [&world](Field field) { return LastPhysicsValue(world.Store, field).value(); };
+	uint64_t broken = 0, reports = 0, passed = 0, changed = 0, pushing = 0;
+	for (int step = 0; step < 60; step++) {
+		world.Step(10.0f);
+		broken += last(Field::BrokenJoints);
+		reports += last(Field::ContactReports);
+		passed += last(Field::PassedManifolds);
+		changed += last(Field::ChangedAssemblies);
+		pushing = std::max(pushing, last(Field::SolvedManifolds));
+		CHECK(last(Field::DroppedReports) == 0);
+		CHECK(last(Field::SleepingIslands) == world.Physics().Counters().SleepingIslands);
+		if (step == 0) {
+			CHECK(last(Field::SolvedJoints) == 2);
+			CHECK(last(Field::WorkingJoints) == 1);
+		}
+	}
+	CHECK(broken == 1);
+	CHECK(world.Store.Get<engine::scene::Constraint>(tie)->Broken);
+	CHECK(last(Field::SolvedJoints) == 1);
+	CHECK(last(Field::Assemblies) == 1);
+	CHECK(last(Field::AssemblyParts) == 2);
+	CHECK(changed == 1);
+	CHECK(passed > 0);
+	CHECK(world.Frame(ghosted).Position.Y < 0.0f);
+	// Both welded parts touch the floor, and the ghost pushes nothing.
+	CHECK(reports >= 2);
+	CHECK(pushing == 2);
+
+	// Once asleep, a hard enough hit rouses both.
+	world.Run(3.0f, 10.0f);
+	REQUIRE(Sleeping(world.Store, left));
+	CHECK(last(Field::SleepingIslands) == 1);
+	const Entity hammer = world.Box({20.0f, 2.2f, 0.0f}, half, 1.0f);
+	world.Store.Set(hammer, Motion{Vector3{0.0f, -5.0f, 0.0f}, Vector3::Zero});
+	uint64_t roused = 0;
+	for (int step = 0; step < 10; step++) {
+		world.Step(10.0f);
+		roused += last(Field::RousedBodies);
+	}
+	CHECK(roused > 0);
+}
+
 TEST_CASE("the queries of a tick are one record", "[physics][observation]") {
 	Store store{"physics-observation-queries"};
 	PreparePhysicsWorld(store);
@@ -192,9 +287,7 @@ TEST_CASE("the queries of a tick are one record", "[physics][observation]") {
 		REQUIRE(Raycast(store, across, 100.0f).has_value());
 		REQUIRE_FALSE(Raycast(store, away, 100.0f).has_value());
 		Entity found[4];
-		REQUIRE(
-			OverlapSphere(store, Vector3::Zero, 20.0f, {}, found).Written == 2
-		);
+		REQUIRE(OverlapSphere(store, Vector3::Zero, 20.0f, {}, found).Written == 2);
 	};
 	// Asked while nobody reads, so never counted.
 	ask();
@@ -237,7 +330,8 @@ TEST_CASE("no mask of hook families changes what the simulation computes", "[phy
 			CAPTURE(static_cast<int>(layout), mask);
 			HookMask families;
 			for (size_t family = 0; family < engine::core::HOOK_FAMILY_COUNT; family++)
-				if ((mask >> family & 1) != 0) families = families | HookMask{static_cast<HookFamily>(family)};
+				if ((mask >> family & 1) != 0)
+					families = families | HookMask{static_cast<HookFamily>(family)};
 			const auto store = engine::physics::testing::BuildScene(layout, 48, 0.0f);
 			store->AskHooks(HookConsumer::Host, families);
 			Scheduler scheduler;

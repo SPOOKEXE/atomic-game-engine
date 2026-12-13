@@ -56,7 +56,7 @@ These hold for every family. `docs/hooks.toml` states them, and
 | Data factory | 22 `data_capture.<channel>` hooks and `view.camera`, generation handles, budgets, teardown | `render/capture/DataFactoryHookBind.hpp` |
 | Render pipeline | 16 boundaries: frame, view, node, pass and pass-gpu, the stages (scene plan, shadow, surface capture, wormholes, weather, weather shadow, weather simulation, particles, composite, capture) and image releases. 124 named counters on the stage that did the work. A ring per drawn world; the switch is the renderer's, because one frame draws several worlds | `render/pipeline/PipelineRecords.hpp`, readers in `PipelineReaders.hpp`, read by `control/features/RenderObservation.hpp` (client and Studio) and Studio's pipeline panels |
 | Render GPU timing | Timestamps of completed frames only, as late `render.pass-gpu` records and in the GPU FrameGraph. Nothing waits for them | `ProfilingTier::Full`, every fourth frame |
-| Physics pipeline | 11 boundaries: integration, continuous, broad phase index, broad phase, narrow phase, solver, joints, publish, contact events, memory and queries. One record per stage, physics root and step, with 65 named fields, an availability mask and the stage's time. The 384-record ring holds several steps of every root | `physics/Observation.hpp`, filled by `physics/src/ObservationInternal.hpp`, read by `control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp` |
+| Physics pipeline | 12 boundaries: assemblies, integration, continuous, broad phase index, broad phase, narrow phase, solver, joints, publish, contact events, memory and queries. One record per stage, physics root and step, with 77 named fields, an availability mask and the stage's time. The 384-record ring holds several steps of every root | `physics/Observation.hpp`, filled by `physics/src/ObservationInternal.hpp`, read by `control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp` |
 | Replication pipeline | Eight `ReplicationHook` boundaries, value records | `replication/Observation.hpp`, `control/features/ReplicationObservation.hpp` |
 | Test hook type | `ENGINE_TEST_HOOK` declares a named hook. `MONO_TEST_HOOKS` is off in `release`, where the type is empty and no name is in the program | `core/TestHook.hpp` |
 | Test | 17 named hooks and no global setter: frame and queue submission failures, pipeline and particle field refusals, wormhole and weather output overrides, portal faults. The server's `--test-*` flags exist only where the hooks do | `render/src/RendererTestHooks.hpp`, `server/TestHooks.hpp` |
@@ -76,6 +76,8 @@ answers.
 The query record has `tested_colliders`, the candidates the indexes handed to the
 exact shape test, and not nodes visited: the ray walks in `engine.spatial` count
 nothing, and counting there would put a branch in their inner loop for everyone.
+For the same reason the broad phase record has the pairs it kept and not the ones
+a mask, weld or exclusion refused. `DiagnosePair` answers that for one pair.
 
 ## What still links physics `src/`
 
@@ -87,6 +89,8 @@ header. None of these uses it to learn what a stage did; records say that.
 | Tests `NarrowPhase`, `Solver`, `SolverSetupParity`, `SolverIslands` | Check the keys, order, capacity and contents of the contact and impulse caches, or feed the solver a constraint graph the pipeline would not make |
 | Tests `Broadphase`, `CellSizes`, `PhysicsWorld` | Check pair batches and their sources, buffers kept between ticks and the cells of one grid |
 | Tests `WorkBudget`, `Continuous`, `Welds` | Set the private work limits, and compare stored state before and after a refused step |
+| Tests `ConvexQuery`, `PairSort`, `BakedShapes`, `QueryRaycast` | Call the shape cast, the sort and the exact ray test directly, against a brute-force answer |
+| Tests `Pipeline`, `Query` | Check the private lookup that refuses an unprepared world |
 | Benchmarks `Solver`, `NarrowPhase`, `PileCells` | Empty a private cache or resting list between runs, which is the case they measure |
 | Benchmarks `CellSizeCounterbalance`, `Integrate`, `Continuous`, `Observation` | Time one private unit: a grid's own counters, the integrator, the shape cast, one record |
 
@@ -97,6 +101,9 @@ These keep reading `core::Metrics`, because no hook family covers the number:
 in `engine.world`, process restarts in the server, the chunk pool in `engine.ecs`
 and the job counters in `engine.parallel`. Other suites clear the sink because
 the sink is what they test.
+
+In the other modules a test includes the private header it is named after, or the
+private value type it feeds. None of them reads a pipeline that way.
 
 ## Steps
 

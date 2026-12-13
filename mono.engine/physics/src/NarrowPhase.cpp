@@ -594,7 +594,9 @@ namespace engine::physics {
 				1
 			);
 
+			const size_t touching = manifolds.size() + speculative.size();
 			ResolveContactResponses(store, *world, deltaSeconds);
+			observed.Set(PhysicsField::PassedManifolds, touching - manifolds.size() - speculative.size());
 
 			std::vector<SolverManifoldIndex> &order = PipelineInternals::SolverManifoldOrder(*world);
 			order.clear();
