@@ -760,8 +760,12 @@ static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
 		contrast = std::max(contrast, 1.0f - pixel.w);
 	REQUIRE(contrast > .2f);
 	for (const bool cloudy : {false, true}) {
-		// Every voxel of every level: empty, or the cloud's middle cell.
+		// Every voxel of every level: empty, or far denser than any cloud, as
+		// memory another resource used can read.
 		WeatherRayUniforms stale = planned;
+		// The detail noise of a cell this wide is -1 everywhere, so a negative
+		// strength multiplies the density.
+		stale.Texture.y = -1e4f;
 		stale.BakeOrigin = glm::vec4(glm::vec3(cloudy ? -8.0f : 1000.0f), 1e6f);
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
