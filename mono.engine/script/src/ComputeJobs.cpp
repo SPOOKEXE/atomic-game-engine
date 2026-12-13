@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/script/ComputeJobs.hpp>
 
 #include <algorithm>
@@ -10,17 +11,11 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
 namespace engine::script {
-	enum class WorkState : uint8_t {
-		Pending,
-		Complete,
-		Failed,
-		Cancelled,
-	};
-
 	namespace {
 		constexpr uint32_t PROTOCOL_MAGIC = 0x4E4F4953u;
 		constexpr uint16_t PROTOCOL_VERSION = 1;
@@ -245,45 +240,60 @@ namespace engine::script {
 			uint64_t Ticket = 0;
 			NoiseGridRequest Request;
 			parallel::JobContext Context = parallel::JobContext::Serial;
-			std::vector<float> Values;
+			parallel::Arrival<std::vector<float>> Values{"noise grid"};
 			std::vector<float> FallbackValues;
 			size_t FallbackCursor = 0;
-			std::string Error;
-			std::atomic<WorkState> Status{WorkState::Pending};
-			std::atomic<bool> StopRequested{false};
-			std::thread Thread;
+			uint64_t ReadyPoll = 0;
+
+			// Used by the task alone once it has started.
 			parallel::Process Process;
 			std::unique_ptr<parallel::Channel> Channel;
-			std::vector<std::byte> Frame;
-			uint64_t ReadyPoll = 0;
-			bool Published = false;
+
+			// Last, so the task has ended before anything above is destroyed.
+			parallel::TaskScope Work{
+				"script.compute", parallel::TaskLane::Background, core::ProfileCategory::Script
+			};
 		};
 
 		uint64_t NextTicket = 0;
-		uint64_t NextPublishTicket = 1;
 		uint64_t PollNumber = 0;
+		// In ticket order, which is also the order they are published in.
 		std::vector<std::unique_ptr<Job>> Active;
 		std::vector<ComputeCompletion> Completed;
 		std::string Error;
+
+		// Read one result from the worker process without holding a thread.
+		static parallel::Task<std::vector<float>> AwaitProcess(Job &job) {
+			std::vector<std::byte> frame;
+			parallel::ChannelStatus received = parallel::ChannelStatus::Empty;
+			co_await parallel::Until(
+				[&] {
+					received = job.Channel->Receive(frame);
+					return received == parallel::ChannelStatus::Ok ||
+						   received == parallel::ChannelStatus::Closed || job.Process.Poll().Faulted();
+				},
+				"the compute worker process"
+			);
+			if (received != parallel::ChannelStatus::Ok) {
+				throw std::runtime_error("processed compute worker exited before returning a result");
+			}
+			std::vector<float> values;
+			if (!DecodeResult(frame, static_cast<size_t>(job.Request.Width) * job.Request.Depth, values)) {
+				throw std::runtime_error("processed compute worker returned a malformed result");
+			}
+			const std::array<std::byte, 1> acknowledgement{std::byte{1}};
+			(void)job.Channel->Send(acknowledgement);
+			co_return values;
+		}
 	};
 
 	ComputeJobs::ComputeJobs() : Held(std::make_unique<State>()) {}
 
 	ComputeJobs::~ComputeJobs() {
+		// All of them first, so the jobs then end together rather than in turn.
 		for (const std::unique_ptr<State::Job> &job : Held->Active) {
-			if (job->Thread.joinable()) {
-				job->StopRequested.store(true, std::memory_order_relaxed);
-			}
-			if (job->Channel) {
-				job->Channel->Close();
-			}
+			job->Work.Cancel();
 		}
-		for (const std::unique_ptr<State::Job> &job : Held->Active) {
-			if (job->Thread.joinable()) {
-				job->Thread.join();
-			}
-		}
-		Held->Active.clear();
 	}
 
 	uint64_t ComputeJobs::SubmitNoise(const NoiseGridRequest &request, parallel::JobContext context) {
@@ -307,14 +317,16 @@ namespace engine::script {
 		State::Job *owned = job.get();
 
 		if (context == parallel::JobContext::Serial) {
-			BuildNoise(request, nullptr, job->Values);
-			job->Status.store(WorkState::Complete, std::memory_order_release);
+			std::vector<float> values;
+			BuildNoise(request, nullptr, values);
+			job->Values.Set(std::move(values));
 		} else if (context == parallel::JobContext::Threaded) {
-			job->Thread = std::thread([owned]() {
-				const bool complete = BuildNoise(owned->Request, &owned->StopRequested, owned->Values);
-				owned->Status.store(
-					complete ? WorkState::Complete : WorkState::Cancelled, std::memory_order_release
-				);
+			job->Values = job->Work.Start("script.compute.noise", [owned] {
+				std::vector<float> values;
+				if (!BuildNoise(owned->Request, &owned->Work.CancelFlag(), values)) {
+					throw parallel::TaskCancelled();
+				}
+				return values;
 			});
 		} else {
 			WorkerConfiguration worker;
@@ -344,6 +356,8 @@ namespace engine::script {
 				job->Channel->Close();
 				return 0;
 			}
+			job->Values =
+				job->Work.Start("script.compute.process", [owned] { return State::AwaitProcess(*owned); });
 		}
 
 		const uint64_t ticket = job->Ticket;
@@ -354,67 +368,46 @@ namespace engine::script {
 	void ComputeJobs::Poll() {
 		Held->Completed.clear();
 		Held->PollNumber++;
-		for (const std::unique_ptr<State::Job> &job : Held->Active) {
-			if (job->Context == parallel::JobContext::Processed &&
-				job->Status.load(std::memory_order_acquire) == WorkState::Pending) {
-				const parallel::ChannelStatus received = job->Channel->Receive(job->Frame);
-				if (received == parallel::ChannelStatus::Ok) {
-					const size_t expected = static_cast<size_t>(job->Request.Width) * job->Request.Depth;
-					if (DecodeResult(job->Frame, expected, job->Values)) {
-						const std::array<std::byte, 1> acknowledgement{std::byte{1}};
-						(void)job->Channel->Send(acknowledgement);
-						job->Status.store(WorkState::Complete, std::memory_order_release);
-					} else {
-						job->Error = "processed compute worker returned a malformed result";
-						job->Status.store(WorkState::Failed, std::memory_order_release);
-					}
-				} else if (received == parallel::ChannelStatus::Closed || job->Process.Poll().Faulted()) {
-					job->Error = "processed compute worker exited before returning a result";
-					job->Status.store(WorkState::Failed, std::memory_order_release);
-				}
+		size_t published = 0;
+		for (size_t index = 0; index < Held->Active.size(); index++) {
+			State::Job &job = *Held->Active[index];
+			// Without workers a noise task stays unstarted, because the fallback
+			// slices below do its work inside the heartbeat's budget.
+			if (job.Context == parallel::JobContext::Processed) {
+				job.Work.Poll();
 			}
 
-			const WorkState observed = job->Status.load(std::memory_order_acquire);
-			const size_t sampleCount = static_cast<size_t>(job->Request.Width) * job->Request.Depth;
-			if (!job->Published && observed == WorkState::Pending && job->FallbackCursor < sampleCount) {
-				const size_t end = std::min(job->FallbackCursor + SAMPLES_PER_HEARTBEAT, sampleCount);
-				BuildNoiseSlice(job->Request, job->FallbackCursor, end, job->FallbackValues);
-				job->FallbackCursor = end;
+			const bool arrived = job.Values.Ready();
+			const size_t sampleCount = static_cast<size_t>(job.Request.Width) * job.Request.Depth;
+			if (!arrived && job.FallbackCursor < sampleCount) {
+				const size_t end = std::min(job.FallbackCursor + SAMPLES_PER_HEARTBEAT, sampleCount);
+				BuildNoiseSlice(job.Request, job.FallbackCursor, end, job.FallbackValues);
+				job.FallbackCursor = end;
 			}
 
-			if (job->Published || job->Ticket != Held->NextPublishTicket ||
-				Held->PollNumber < job->ReadyPoll) {
+			if (index != published || Held->PollNumber < job.ReadyPoll) {
 				continue;
 			}
-
-			if (observed == WorkState::Failed) {
-				Held->Completed.push_back(ComputeCompletion{job->Ticket, {}, job->Error});
-			} else if (observed == WorkState::Complete) {
-				Held->Completed.push_back(ComputeCompletion{job->Ticket, std::move(job->Values), {}});
-			} else if (job->FallbackCursor == sampleCount) {
-				Held->Completed.push_back(ComputeCompletion{job->Ticket, std::move(job->FallbackValues), {}});
-				if (job->Thread.joinable()) {
-					job->StopRequested.store(true, std::memory_order_relaxed);
+			if (arrived) {
+				ComputeCompletion completion{job.Ticket, {}, {}};
+				try {
+					completion.Values = job.Values.Take();
+				} catch (const std::exception &failure) {
+					completion.Error = failure.what();
 				}
-				if (job->Channel) {
-					job->Channel->Close();
-				}
+				Held->Completed.push_back(std::move(completion));
+			} else if (job.FallbackCursor == sampleCount) {
+				Held->Completed.push_back(ComputeCompletion{job.Ticket, std::move(job.FallbackValues), {}});
 			} else {
 				continue;
 			}
-			job->Published = true;
-			Held->NextPublishTicket++;
+			published++;
 		}
 
-		std::erase_if(Held->Active, [](const std::unique_ptr<State::Job> &job) {
-			if (!job->Published || job->Status.load(std::memory_order_acquire) == WorkState::Pending) {
-				return false;
-			}
-			if (job->Thread.joinable()) {
-				job->Thread.join();
-			}
-			return true;
-		});
+		// A task the fallback beat reads its cancel flag every few microseconds.
+		Held->Active.erase(
+			Held->Active.begin(), Held->Active.begin() + static_cast<std::ptrdiff_t>(published)
+		);
 	}
 
 	std::span<const ComputeCompletion> ComputeJobs::Completions() const {
@@ -426,11 +419,7 @@ namespace engine::script {
 	}
 
 	size_t ComputeJobs::PendingCount() const {
-		return static_cast<size_t>(std::count_if(
-			Held->Active.begin(), Held->Active.end(), [](const std::unique_ptr<State::Job> &job) {
-				return !job->Published;
-			}
-		));
+		return Held->Active.size();
 	}
 
 	const std::string &ComputeJobs::LastError() const {
