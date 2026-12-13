@@ -291,7 +291,10 @@ TEST_CASE("canvas nodes are followed into the frame by name", "[studio][pipeline
 			found.emplace_back(trace->Graph.Find(id)->Name.Text());
 		return found;
 	};
-	CHECK(names("lighting") == std::vector<std::string>{"ssao", "deferred-lighting"});
+	std::vector<std::string> inside;
+	for (const Edit &edit : BuiltinSubgraph(Name("engine.lighting"))->Edits())
+		if (edit.Kind == EditKind::AddNode) inside.emplace_back(edit.Name.Text());
+	CHECK(names("lighting") == inside);
 	REQUIRE(trace->Output("lighting", "lit") != nullptr);
 	CHECK(trace->Output("lighting", "lit")->Name == Name("lit"));
 

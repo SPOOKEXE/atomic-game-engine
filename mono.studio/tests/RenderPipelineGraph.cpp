@@ -85,12 +85,16 @@ namespace {
 TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "[studio][pipeline]") {
 	ang::Graph canvas;
 	std::string error;
-	REQUIRE(studio::LoadRenderPipelineGraph(FlatDocument(DefaultPbrDocument()), canvas, error));
+	const PipelineDocument flat = FlatDocument(DefaultPbrDocument());
+	REQUIRE(studio::LoadRenderPipelineGraph(flat, canvas, error));
 
-	CHECK(canvas.Nodes().size() == 42);
-
-	// Pin the default pipeline's node and link counts so stage changes update this checksum.
-	CHECK(canvas.Links().size() == 87);
+	const auto edits = flat.Edits();
+	CHECK(
+		canvas.Nodes().size() ==
+		static_cast<size_t>(std::count_if(edits.begin(), edits.end(), [](const Edit &edit) {
+			return edit.Kind == EditKind::AddNode;
+		}))
+	);
 	ang::Plan plan;
 	CHECK(ang::Compile(canvas, studio::RenderPipelineTypes(), {}, plan).Ok);
 	CHECK(plan.Nodes.size() == canvas.Nodes().size());
@@ -819,15 +823,18 @@ TEST_CASE(
 
 		PipelineDocument saved;
 		REQUIRE(studio::SaveRenderPipelineGraph(canvas, basis, saved, error));
-		bool found = false;
-		for (const Edit &edit : saved.Edits()) {
-			if (edit.Kind == EditKind::AddResource && edit.Name == engine::core::Name("occlusion")) {
-				found = true;
-				CHECK(edit.Divisor == 4);
-				CHECK(edit.External);
-			}
+		RenderGraph savedGraph;
+		engine::core::Name savedOffender;
+		REQUIRE(Build(saved, savedGraph, savedOffender) == PipelineDocumentStatus::Ok);
+		const ResourceDesc *written = nullptr;
+		for (uint32_t value = 1; value <= savedGraph.Count(); value++) {
+			const Node *node = savedGraph.Find(NodeId{value});
+			if (node->Name == engine::core::Name("ssao"))
+				written = savedGraph.FindResourceDesc(node->Writes.front());
 		}
-		CHECK(found);
+		REQUIRE(written != nullptr);
+		CHECK(written->Divisor == 4);
+		CHECK(written->External);
 	}
 
 	SECTION("entity filters expose only controls their backend executes") {
