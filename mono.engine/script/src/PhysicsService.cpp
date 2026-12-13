@@ -32,7 +32,7 @@ namespace engine::script {
 
 		constexpr const char *PHYSICS_METHODS_KEY = "engine.physicsservice.methods";
 
-		ScriptValue Text(std::string_view text) {
+		ScriptValue GroupNameValue(std::string_view text) {
 			ScriptValue value{ValueTag::String};
 			value.Text = std::string(text);
 			return value;
@@ -42,9 +42,9 @@ namespace engine::script {
 		ScriptValue GroupRecord(const spatial::CollisionGroups &groups, core::Name group) {
 			ScriptValue collides{ValueTag::Array};
 			for (const core::Name other : groups.Names())
-				if (groups.Collidable(group, other)) collides.Items.push_back(Text(other.Text()));
+				if (groups.Collidable(group, other)) collides.Items.push_back(GroupNameValue(other.Text()));
 			ScriptValue record{ValueTag::Map};
-			record.Entries.emplace_back("Name", Text(group.Text()));
+			record.Entries.emplace_back("Name", GroupNameValue(group.Text()));
 			record.Entries.emplace_back("CollidesWith", std::move(collides));
 			return record;
 		}
