@@ -140,6 +140,7 @@ The handover did not get dearer. Medians of interleaved runs of
 | 128 empty ranges, four workers | 7.4 us | 5.3 us |
 | 1024 empty ranges | 272 us | 180 us |
 | `ForWorkers`, 2 empty tasks | 495 ns | 472 ns |
+| `ForWorkers`, 1024 empty tasks | 149 us | 10 us |
 
 The waves of the ecs scheduler keep their joins. No system in the engine, the
 client, the server or Studio registers as `Execution::ParallelReadOnly`, so no
