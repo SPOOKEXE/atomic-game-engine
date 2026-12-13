@@ -42,7 +42,8 @@ namespace engine::physics {
 	struct PhysicsScope;
 
 	// Lists the parts whose joint keeps them from colliding, before a stage
-	// filters pairs. Two that may collide again are woken to do so.
+	// filters pairs, and the sets of bodies joints hold together, for the sweep.
+	// Two that may collide again are woken to do so.
 	void RefreshJointedPairs(ecs::Store &store, const PhysicsScope &scope);
 
 	// Switches off the joints the last solve broke. Run after the step has

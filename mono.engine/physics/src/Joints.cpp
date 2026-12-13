@@ -33,6 +33,50 @@ namespace engine::physics {
 		}
 	}
 
+	namespace {
+		// Sorts the bodies of `links` into the sets they connect.
+		void ConnectJointed(const std::vector<PairExclusion> &links, std::vector<JointedBody> &out) {
+			out.clear();
+			for (const PairExclusion &link : links) {
+				out.push_back({link.A, link.A});
+				out.push_back({link.B, link.B});
+			}
+			const auto before = [](const JointedBody &a, const JointedBody &b) {
+				return a.Body.Id < b.Body.Id;
+			};
+			std::sort(out.begin(), out.end(), before);
+			out.erase(
+				std::unique(
+					out.begin(),
+					out.end(),
+					[](const JointedBody &a, const JointedBody &b) { return a.Body == b.Body; }
+				),
+				out.end()
+			);
+			const auto find = [&](ecs::Entity body) {
+				return std::lower_bound(out.begin(), out.end(), JointedBody{body, {}}, before);
+			};
+			const auto rootOf = [&](ecs::Entity body) {
+				auto at = find(body);
+				while (at->Set != at->Body) {
+					const auto above = find(at->Set);
+					at->Set = above->Set;
+					at = above;
+				}
+				return at;
+			};
+			for (const PairExclusion &link : links) {
+				const auto a = rootOf(link.A), b = rootOf(link.B);
+				if (a->Body.Id < b->Body.Id)
+					b->Set = a->Body;
+				else
+					a->Set = b->Body;
+			}
+			for (JointedBody &body : out)
+				body.Set = rootOf(body.Body)->Body;
+		}
+	}
+
 	JointState *PreparedJointStateMutable(ecs::Store &store) {
 		static const core::Name name{"physics.JointState"};
 		if (!ecs::Components::Find(name).IsValid()) return nullptr;
@@ -80,15 +124,25 @@ namespace engine::physics {
 	void RefreshJointedPairs(ecs::Store &store, const PhysicsScope &scope) {
 		if (scope.World == nullptr) return;
 		std::vector<PairExclusion> pairs;
+		std::vector<PairExclusion> links;
+		const auto moves = [&](ecs::Entity part) {
+			const scene::RigidBody *body = store.Get<scene::RigidBody>(part);
+			return body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+				   store.Has<scene::Simulated>(part);
+		};
 		Scoped(store.Query<const scene::Constraint>(), scope)
 			.Each([&](ecs::Entity owner, const scene::Constraint &joint) {
 				ecs::Entity part0, part1;
-				if (!joint.DisableCollisions || !joint.Enabled || !InScopeRow(store, owner, scope) ||
+				if (!joint.Enabled || !InScopeRow(store, owner, scope) ||
 					!scene::JointBodies(store, joint, part0, part1) || part0 == part1 ||
 					part1 == ecs::NULL_ENTITY || !PhysicsJointAdmitted(store, scope, owner))
 					return;
-				pairs.push_back(OrderedPair(part0, part1));
+				if (joint.DisableCollisions) pairs.push_back(OrderedPair(part0, part1));
+				const PairExclusion link =
+					OrderedPair(LeadOf(*scope.World, part0), LeadOf(*scope.World, part1));
+				if (link.A != link.B && moves(link.A) && moves(link.B)) links.push_back(link);
 			});
+		ConnectJointed(links, PipelineInternals::Solver(*scope.World).Jointed);
 		std::sort(pairs.begin(), pairs.end());
 		pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
 		std::vector<PairExclusion> &held = PipelineInternals::JointedPairs(*scope.World);

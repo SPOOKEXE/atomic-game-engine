@@ -35,6 +35,50 @@ TEST_CASE("a chain holds whatever its length, its load and the physics rate", "[
 	}
 }
 
+TEST_CASE("a chain whips, strikes a wall and is torn open without gaining energy", "[joints][clusters]") {
+	enum class Trial { Whip, Wall, Torn };
+	for (const char *kind : {"BallSocketConstraint", "HingeConstraint"})
+		for (const double rate : {30.0, 60.0})
+			for (const Trial trial : {Trial::Whip, Trial::Wall, Trial::Torn}) {
+				INFO(kind << " at " << rate << " Hz, trial " << int(trial));
+				physics::testing::ChainScene scene =
+					physics::testing::BuildChain(24, 1.0f, rate, false, kind);
+				ecs::Store &store = *scene.Store;
+				// Wide enough to meet the link after next when the chain folds.
+				for (const ecs::Entity link : scene.Links) {
+					scene::Collider collider = *store.Get<scene::Collider>(link);
+					collider.Extent = core::Vector3{0.3f, 0.25f, 0.25f};
+					store.Set(link, collider);
+				}
+				if (trial == Trial::Wall) {
+					const ecs::Entity wall = store.CreateInstance(scene::PartClass(), "Wall");
+					store.SetParent(wall, store.ParentOf(scene.Links.front()));
+					store.Set(wall, scene::Transform{core::CFrame(core::Vector3{-3.0f, 0.0f, 0.0f})});
+					scene::Collider collider = *store.Get<scene::Collider>(wall);
+					collider.Extent = core::Vector3{0.1f, 40.0f, 10.0f};
+					store.Set(wall, collider);
+				}
+				const auto tear = [&](size_t tick) {
+					if (trial != Trial::Torn || tick % 30 != 29 || tick > 150) return;
+					core::CFrame &frame = store.GetMutable<scene::Transform>(scene.Links[12])->Frame;
+					frame = core::CFrame(
+						frame.Position + core::Vector3{0.0f, 0.2f, 0.4f},
+						glm::normalize(glm::quat(0.8f, 0.2f, 0.5f, 0.1f) * frame.Rotation())
+					);
+				};
+				const physics::testing::ChainQuality quality =
+					physics::testing::InspectChain(scene, rate, 8.0, tear);
+				REQUIRE(quality.Finite);
+				CHECK(
+					quality.WorstGap < (trial == Trial::Whip   ? 0.005f
+										: trial == Trial::Wall ? 0.2f
+															   : 1.2f)
+				);
+				CHECK(quality.LastGap < 0.005f);
+				CHECK(quality.EnergyEnd < quality.EnergyStart);
+			}
+}
+
 TEST_CASE("a link wedged in the post it hangs from does not tear its chain", "[joints][clusters]") {
 	physics::testing::ChainScene scene = physics::testing::BuildChain(16, 1000.0f, 60.0, true);
 	const physics::testing::ChainQuality quality = physics::testing::InspectChain(scene, 60.0, 5.0);
@@ -73,7 +117,6 @@ TEST_CASE("a net, whose joints close loops, carries a load without stretching", 
 	float worst = 0.0f;
 	for (int step = 0; step < 240; step++) {
 		world.Step(9.81f);
-		if (step < 180) continue;
 		for (const ecs::Entity joint : joints) {
 			const scene::Constraint &row = *world.Store.Get<scene::Constraint>(joint);
 			worst = std::max(

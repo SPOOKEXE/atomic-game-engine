@@ -681,7 +681,7 @@ namespace engine::physics {
 			}
 			const float share = JOINT_AIM * shape.Delta;
 			for (size_t end = 0; end < 2; end++) {
-				const Vector3 arm = end == 0 ? shape.Apart + shape.LeverB : shape.LeverB;
+				const Vector3 arm = end == 0 ? shape.Apart + shape.LeverB - shape.Gap : shape.LeverB;
 				const Vector3 force = end == 0 ? push * -1.0f : push;
 				float (&out)[6] = j.Swing[end];
 				for (float &value : out)

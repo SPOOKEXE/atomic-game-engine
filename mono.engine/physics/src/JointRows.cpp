@@ -132,6 +132,25 @@ namespace engine::physics {
 			return at;
 		}
 
+		// The shortest turn that takes direction `from` to `to`.
+		glm::quat Between(const Vector3 &from, const Vector3 &to) {
+			const Vector3 axis = from.Cross(to);
+			const float real = 1.0f + from.Dot(to);
+			if (real > 1e-6f) return glm::normalize(glm::quat(real, axis.X, axis.Y, axis.Z));
+			// Opposite: half a turn about anything across them.
+			const Vector3 side = std::abs(from.X) < 0.9f ? Vector3::XAxis : Vector3::YAxis;
+			const Vector3 across = from.Cross(side).Unit();
+			return glm::quat(0.0f, across.X, across.Y, across.Z);
+		}
+
+		// A turn as its axis times its angle.
+		Vector3 Spun(const glm::quat &turn) {
+			const glm::quat near = ShortWay(turn);
+			const Vector3 axis{near.x, near.y, near.z};
+			const float sine = axis.Magnitude();
+			return axis * (sine > 1e-6f ? 2.0f * std::atan2(sine, near.w) / sine : 2.0f);
+		}
+
 		// What a body's orientation is turned by after `seconds`, as `Advanced`
 		// turns it.
 		glm::quat Turned(const Vector3 &angular, float seconds) {
@@ -221,10 +240,9 @@ namespace engine::physics {
 				block.Row[lane] = static_cast<uint8_t>(slot);
 			}
 
-			// Ends the step with the error at `target`, or where the step began if
-			// that is further: only the settling sweeps move the bodies back.
-			Terms Held(const Row &row, float target) const {
-				const float excess = row.Started - target;
+			// Ends the step with the error where the step began: only the settling
+			// sweeps move the bodies back, by a share of `excess`.
+			Terms Held(const Row &row, float excess) const {
 				Terms terms;
 				terms.Goal = row.Started;
 				terms.Recover = std::clamp(
@@ -233,8 +251,8 @@ namespace engine::physics {
 				return terms;
 			}
 
-			void Lock(const Row &row, float target, size_t slot) {
-				Terms terms = Held(row, target);
+			void Lock(const Row &row, float excess, size_t slot) {
+				Terms terms = Held(row, excess);
 				terms.Impulse = Last[slot];
 				Push(row, terms, slot);
 			}
@@ -243,7 +261,7 @@ namespace engine::physics {
 			// is nearer.
 			void Limit(const Row &row, float lower, float upper, size_t slot) {
 				if (upper - lower <= CLOSED_RANGE) {
-					Lock(row, 0.5f * (lower + upper), slot);
+					Lock(row, row.Started - 0.5f * (lower + upper), slot);
 					return;
 				}
 				const bool high = row.Ended - lower > upper - row.Ended;
@@ -253,7 +271,7 @@ namespace engine::physics {
 				if (room > STOP_REACH + std::abs(row.Ended - row.Started)) return;
 				Terms terms;
 				if ((row.Started - stop) * sign > 0.0f) {
-					terms = Held(row, stop);
+					terms = Held(row, row.Started - stop);
 				} else {
 					terms.Goal = stop;
 				}
@@ -468,7 +486,7 @@ namespace engine::physics {
 		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM);
 		// Both levers reach the second anchor, so the pair's push on each other
 		// passes through one point and turns nothing as a whole.
-		const Vector3 reach = aim.LeverA + aim.At.Separation;
+		const Vector3 reach = aim.LeverA + aim.At.Separation - shape.Gap;
 		for (size_t lane = 0; lane < block.Rows; lane++) {
 			const size_t slot = block.Row[lane], axis = slot % 3;
 			const bool turns = slot / 3 % 2 != 0;
@@ -536,18 +554,34 @@ namespace engine::physics {
 		shape.Hinge = static_cast<uint8_t>(openTurns == 1 ? openTurn : 3);
 		shape.Rope = rope;
 		shape.Follows = linearOpen;
+		// How far the locked axes already stood apart. The rows hold B's frame
+		// with that taken out: read through it, a joint bent open would do work
+		// at every turn.
+		const bool tilted = openTurns <= 1;
+		core::Vector3 tilt;
+		glm::quat ended1 = active.Frame1.Rotation();
+		if (tilted) {
+			const glm::quat righted = openTurns == 0
+										  ? shape.TurnA * glm::conjugate(shape.TurnB)
+										  : rows::Between(
+												rows::AxesOf(core::CFrame({}, shape.TurnB))[openTurn],
+												rows::AxesOf(core::CFrame({}, shape.TurnA))[openTurn]
+											);
+			tilt = rows::Spun(righted) * -1.0f;
+			const glm::quat before = shape.TurnB;
+			shape.TurnB = glm::normalize(righted * before);
+			ended1 = glm::normalize(ended1 * glm::conjugate(before) * shape.TurnB);
+		}
 		const rows::Errors started =
 			rows::Measure(shape, shape.TurnA, shape.TurnB, began1.Position - began0.Position);
 		for (size_t axis = 0; axis < 3; axis++)
 			shape.Angular[axis] = started.Angular[axis];
 		const rows::Errors ended = rows::Measure(
-			shape,
-			active.Frame0.Rotation(),
-			active.Frame1.Rotation(),
-			active.Frame1.Position - active.Frame0.Position
+			shape, active.Frame0.Rotation(), ended1, active.Frame1.Position - active.Frame0.Position
 		);
 
-		const core::Vector3 reach = shape.LeverA + started.Separation;
+		if (!linearOpen) shape.Gap = started.Separation;
+		const core::Vector3 reach = shape.LeverA + started.Separation - shape.Gap;
 		rows::Builder builder{first, second, last, delta, out};
 		const auto along = [&](const core::Vector3 &axis, float from, float to) {
 			Row row{axis, reach.Cross(axis), shape.LeverB.Cross(axis), from, to};
@@ -604,7 +638,7 @@ namespace engine::physics {
 				const Row row = along(started.Along[axis], started.Linear[axis], ended.Linear[axis]);
 				const float lower = joint.LinearLower[axis], upper = joint.LinearUpper[axis];
 				if (joint.Linear[axis] == ConstraintMotion::Locked) {
-					builder.Lock(row, 0.0f, JOINT_HOLD_LINEAR + axis);
+					builder.Lock(row, row.Started, JOINT_HOLD_LINEAR + axis);
 					continue;
 				}
 				const bool limited = joint.Linear[axis] == ConstraintMotion::Limited;
@@ -644,7 +678,7 @@ namespace engine::physics {
 			builder.Finish(row);
 			const float lower = joint.AngularLower[axis], upper = joint.AngularUpper[axis];
 			if (joint.Angular[axis] == ConstraintMotion::Locked) {
-				builder.Lock(row, 0.0f, JOINT_HOLD_ANGULAR + axis);
+				builder.Lock(row, tilted ? tilt.Dot(row.TurnFirst) : row.Started, JOINT_HOLD_ANGULAR + axis);
 				continue;
 			}
 			const bool limited = joint.Angular[axis] == ConstraintMotion::Limited;

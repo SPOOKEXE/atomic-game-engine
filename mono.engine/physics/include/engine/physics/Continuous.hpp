@@ -60,6 +60,9 @@ namespace engine::physics {
 	// second impact on the same tick pushing one through the other. A
 	// centimetre keeps every pair within a centimetre of touching. Pairs that
 	// close this slowly are a settling pile, which this still leaves alone.
+	//
+	// It does not apply to a body joints hold to others, because stopping one
+	// stops all of them; see `SweepFastBodies`.
 	inline constexpr float CONTINUOUS_PAIR_REACH = 0.01f;
 
 	// How far *into* the surface a swept body is left, in metres.
@@ -117,6 +120,13 @@ namespace engine::physics {
 	// narrow phase reads on the same tick, and taking the velocity away here
 	// would make a fast body stop dead against a wall it should have bounced
 	// off. See `CONTINUOUS_BITE`.
+	//
+	// **What joints hold together stops together**, at the first impact any of it
+	// has. A link of a whipping chain stopped alone would stand a whole step's
+	// motion away from its neighbours, with every joint between them torn open.
+	// For the same reason two bodies of one such set are never swept against each
+	// other, and leave their meeting to the narrow phase: a chain folding onto
+	// itself would otherwise stop dead at every fold.
 	//
 	// @param store The world to sweep.
 	// @tick

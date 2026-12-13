@@ -3,6 +3,7 @@
 #include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -65,6 +66,20 @@ namespace engine::physics {
 		constexpr size_t CONTINUOUS_ROW_GRAIN = 1024;
 		// A row whose body sits out this tick in the moving window.
 		constexpr uint32_t PARKED = std::numeric_limits<uint32_t>::max();
+		// A body no joint holds to another.
+		constexpr uint32_t FREE = std::numeric_limits<uint32_t>::max();
+
+		// Where `body` is in a step's jointed bodies, or `FREE`.
+		uint32_t FindJointed(const std::vector<JointedBody> &jointed, ecs::Entity body) {
+			const auto found = std::lower_bound(
+				jointed.begin(), jointed.end(), body, [](const JointedBody &entry, ecs::Entity wanted) {
+					return entry.Body.Id < wanted.Id;
+				}
+			);
+			return found != jointed.end() && found->Body == body
+					   ? static_cast<uint32_t>(found - jointed.begin())
+					   : FREE;
+		}
 
 		// The smallest half-extent a shape actually has, in its own axes.
 		//
@@ -264,6 +279,21 @@ namespace engine::physics {
 				},
 				CONTINUOUS_ROW_GRAIN
 			);
+
+		// Per body, the set joints hold it in, as the place of the set's least
+		// body.
+		const std::vector<JointedBody> &jointed = PipelineInternals::Solver(*world).Jointed;
+		static thread_local std::vector<uint32_t> ownerSets;
+		std::vector<uint32_t> &sets = ownerSets;
+		sets.assign(bodyCount, FREE);
+		if (!jointed.empty()) {
+			parallel::Jobs::For(bodyCount, CONTINUOUS_ROW_GRAIN, [&](size_t begin, size_t end) {
+				for (size_t body = begin; body < end; body++) {
+					const uint32_t at = FindJointed(jointed, LeadOf(*world, records[body].Owner));
+					if (at != FREE) sets[body] = FindJointed(jointed, jointed[at].Set);
+				}
+			});
+		}
 
 		float widestReach = 0.0f;
 		float nextReach = 0.0f;
@@ -487,14 +517,17 @@ namespace engine::physics {
 						const size_t low = first < second ? first : second;
 						const size_t high = first < second ? second : first;
 						const PlacedCollider &other = shapes[second];
+						const bool held = sets[first] != FREE || sets[second] != FREE;
+						if (held && sets[first] == sets[second]) continue;
 						const float relativeReach =
 							((moving.LinearVelocity - other.LinearVelocity).Magnitude() +
 							 angularLinearSpeeds[first] + angularLinearSpeeds[second]) *
 							delta;
-						if (relativeReach <=
-							std::min({thresholds[first], thresholds[second], CONTINUOUS_PAIR_REACH}))
+						const float thinnest = std::min(thresholds[first], thresholds[second]);
+						if (relativeReach <= (held ? thinnest : std::min(thinnest, CONTINUOUS_PAIR_REACH)))
 							continue;
-						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape, relativeReach))) return;
+						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape, relativeReach)))
+							return;
 						const ConvexSweep hit = SweepConvexMotion(
 							shapes[low].Shape,
 							shapes[low].LinearVelocity,
@@ -764,6 +797,7 @@ namespace engine::physics {
 						// only its fraction may be read here.
 						if (movingIndexValue == fixedIndex || !(reaches[movingIndexValue] > 0.0f) ||
 							fractions[movingIndexValue] < 1.0f || shapes[movingIndexValue].Trigger ||
+							(sets[fixedIndex] != FREE && sets[movingIndexValue] == sets[fixedIndex]) ||
 							!PairMeets(*world, records[movingIndexValue], records[fixedIndex]) ||
 							(rulesPass && SweepPasses(
 											  store,
@@ -790,7 +824,8 @@ namespace engine::physics {
 							moving.Shape.Mesh,
 							moving.Shape.Compound,
 						};
-						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt, reaches[movingIndexValue]))) return false;
+						if (limited && !charge(PhysicsPairWork(movingAt, fixedAt, reaches[movingIndexValue])))
+							return false;
 						const ConvexSweep hit = SweepConvexMotion(
 							movingAt,
 							moving.LinearVelocity,
@@ -928,6 +963,19 @@ namespace engine::physics {
 				resweeps += islands[index].Resweeps;
 			}
 		}
+		// What joints hold together stops together, at the first of its impacts.
+		// Others were swept past the rest of it as if it had gone on, which the
+		// narrow phase makes good.
+		if (!jointed.empty()) {
+			static thread_local std::vector<float> ownerFirst;
+			std::vector<float> &first = ownerFirst;
+			first.assign(jointed.size(), 1.0f);
+			for (size_t body = 0; body < bodyCount; body++)
+				if (sets[body] != FREE) first[sets[body]] = std::min(first[sets[body]], fractions[body]);
+			for (size_t body = 0; body < bodyCount; body++)
+				if (sets[body] != FREE && reaches[body] > 0.0f) fractions[body] = first[sets[body]];
+		}
+
 		// Apply. Rows are found again through their packed slot, so each row
 		// writes only its own Transform. The pass runs even when nothing was
 		// swept: visiting the column mutably escapes it, as the serial walk did,

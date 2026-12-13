@@ -40,6 +40,8 @@ namespace engine::physics::testing {
 	struct ChainQuality {
 		// How far apart a joint's two ends came, metres.
 		float WorstGap = 0.0f;
+		// The same over the last step alone.
+		float LastGap = 0.0f;
 		double MeanGap = 0.0;
 		// Energy that appeared between two steps, summed, and what the chain
 		// began with over its lowest reach, joules.
@@ -55,7 +57,14 @@ namespace engine::physics::testing {
 	// @param rate     Physics steps per second.
 	// @param wedged   Whether the post is wide enough that the first link starts
 	//                 inside it, so contact and joint disagree for good.
-	inline ChainScene BuildChain(size_t links, float lastMass, double rate, bool wedged = false) {
+	// @param kind     The class of every joint.
+	inline ChainScene BuildChain(
+		size_t links,
+		float lastMass,
+		double rate,
+		bool wedged = false,
+		const char *kind = "BallSocketConstraint"
+	) {
 		scene::RegisterSceneClasses();
 		ChainScene scene;
 		scene.Store = std::make_unique<ecs::Store>("physics.joint-quality");
@@ -91,8 +100,7 @@ namespace engine::physics::testing {
 		for (size_t at = 0; at < links; at++) {
 			const float mass = at + 1 == links ? lastMass : 1.0f;
 			const ecs::Entity link = part({float(at) + 0.5f, 0.0f, 0.0f}, mass, false);
-			const ecs::Entity joint =
-				store.CreateInstance(ecs::Classes::Find(core::Name("BallSocketConstraint")), "Joint");
+			const ecs::Entity joint = store.CreateInstance(ecs::Classes::Find(core::Name(kind)), "Joint");
 			store.SetParent(joint, workspace);
 			scene::Constraint row = *store.Get<scene::Constraint>(joint);
 			row.Attachment0 = previous;
@@ -112,8 +120,10 @@ namespace engine::physics::testing {
 			.Position;
 	}
 
-	// Runs the chain for `seconds` and reports what its joints did.
-	inline ChainQuality InspectChain(ChainScene &scene, double rate, double seconds) {
+	// Runs the chain for `seconds` and reports what its joints did. `before` is
+	// called ahead of each step with its number.
+	template <class Before>
+	ChainQuality InspectChain(ChainScene &scene, double rate, double seconds, Before &&before) {
 		ecs::Store &store = *scene.Store;
 		ecs::Scheduler systems;
 		RegisterPhysicsSystems(systems);
@@ -132,10 +142,12 @@ namespace engine::physics::testing {
 		};
 		ChainQuality quality;
 		quality.EnergyStart = energy();
-		double before = quality.EnergyStart;
+		double last = quality.EnergyStart;
 		const size_t steps = size_t(rate * seconds);
 		double spent = 0.0;
 		for (size_t tick = 0; tick < steps; tick++) {
+			before(tick);
+			quality.LastGap = 0.0f;
 			for (const ecs::Entity link : scene.Links)
 				if (scene::Motion *motion = store.GetMutable<scene::Motion>(link))
 					motion->Linear.Y -= CHAIN_GRAVITY * step;
@@ -148,15 +160,20 @@ namespace engine::physics::testing {
 				const float gap =
 					(ChainEnd(store, row.Attachment0) - ChainEnd(store, row.Attachment1)).Magnitude();
 				quality.Finite = quality.Finite && std::isfinite(gap);
+				quality.LastGap = std::max(quality.LastGap, gap);
 				quality.WorstGap = std::max(quality.WorstGap, gap);
 				quality.MeanGap += double(gap) / double(steps * scene.Joints.size());
 			}
 			const double after = energy();
-			quality.EnergyGained += std::max(0.0, after - before);
-			before = after;
+			quality.EnergyGained += std::max(0.0, after - last);
+			last = after;
 		}
-		quality.EnergyEnd = before;
+		quality.EnergyEnd = last;
 		quality.MillisecondsPerStep = spent / double(steps);
 		return quality;
+	}
+
+	inline ChainQuality InspectChain(ChainScene &scene, double rate, double seconds) {
+		return InspectChain(scene, rate, seconds, [](size_t) {});
 	}
 }

@@ -14,11 +14,25 @@
 
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/Joints.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 
 #include <cstdint>
 #include <vector>
 
 namespace engine::physics {
+
+	// A body joints hold to others, by id, and the least body of those it is held
+	// to, directly or through them. A welded one stands under its root.
+	struct JointedBody {
+		ecs::Entity Body;
+		ecs::Entity Set;
+	};
+
+	// The body a part is solved as: its assembly's root, or itself.
+	inline ecs::Entity LeadOf(const PhysicsWorld &world, ecs::Entity part) {
+		const ecs::Entity root = world.RigidAssemblyRoot(part);
+		return root == ecs::NULL_ENTITY ? part : root;
+	}
 
 	struct RigidSolverState {
 		RigidBlocks Blocks;
@@ -59,6 +73,8 @@ namespace engine::physics {
 		std::vector<BlockEdge> PackEdges;
 		std::vector<uint32_t> PackJoint;
 		//@}
+		// The movable bodies enabled joints connect this step, by id.
+		std::vector<JointedBody> Jointed;
 		// Each joint's impulses from the last step, in entity order.
 		//@{
 		std::vector<JointRecord> Records;
@@ -145,6 +161,7 @@ namespace engine::physics {
 			visit(Packs);
 			visit(PackEdges);
 			visit(PackJoint);
+			visit(Jointed);
 			visit(Records);
 			visit(RecordsNext);
 			visit(Breaks);

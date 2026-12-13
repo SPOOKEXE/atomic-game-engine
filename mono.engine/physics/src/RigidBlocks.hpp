@@ -124,6 +124,11 @@ namespace engine::physics {
 		//@}
 		// From A's centre to B's.
 		core::Vector3 Apart;
+		// How far apart the ends already were, for a joint whose linear rows lie
+		// along the world's axes. They hold it still rather than swing it round
+		// with A, so it is no part of A's lever: taken for one, a joint torn a
+		// metre open would do work at every turn.
+		core::Vector3 Gap;
 		// The three turning errors, radians.
 		float Angular[3] = {};
 		float Delta = 0.0f;
