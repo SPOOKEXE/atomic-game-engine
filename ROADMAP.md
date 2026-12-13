@@ -48,7 +48,7 @@ Each version remains active until its outstanding validation and optimization ga
 PHYSICS:
 - [_] P02 (contact policies & complete physical events)
 - [_] P03 (complete fast-body collision and batched world queries)
-- [_] R08 (real geometry ray queries and reference path tracing)
+- [x] R08 (real geometry ray queries and reference path tracing), in compute shaders: SDL_GPU has no hardware ray tracing. [What it does, costs and leaves out](docs/future-work/MISSING_ENGINE_FTRES.md#r08-real-geometry-ray-queries-and-reference-path-tracing)
 - [_] Physics expansion (docs/system-plans/physics-expansion.md)
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
