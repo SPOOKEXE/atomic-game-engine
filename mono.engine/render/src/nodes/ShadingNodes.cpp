@@ -96,6 +96,8 @@ namespace engine::render {
 			core::Name("screen-space-reflections"), &ViewRecording::RecordNodeScreenSpaceReflections
 		);
 
+		frameNodes.Set(core::Name("authored-passes"), &ViewRecording::RecordNodeAuthoredPasses);
+
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
 
 		frameNodes.Set(core::Name("weather-field"), &ViewRecording::RecordNodeWeatherField);
@@ -1050,9 +1052,6 @@ namespace engine::render {
 				}
 			}
 			return true;
-		}; // Passes scripts added, over the lit image.
-		const auto applyPasses = [&]() {
-			return RunAuthoredPasses(scene::PassStage::Lighting, pbr.Lit, context.Name);
 		};
 
 		if (baselinePort != node->WritePorts.end()) {
@@ -1299,7 +1298,6 @@ namespace engine::render {
 				}
 			}
 			if (!emptyLighting && !applyLocalShadowCorrections()) return false;
-			if (!emptyLighting && !applyPasses()) return false;
 			if (emptyLighting && blackSkyLit) Live.BlackSkyLit = pbr.Lit.Texture;
 			return true;
 		}
@@ -1332,7 +1330,7 @@ namespace engine::render {
 			SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 			&State->Beams
 		);
-		return applyLocalShadowCorrections() && applyPasses();
+		return applyLocalShadowCorrections();
 	}
 
 	bool ViewRecording::RecordNodeWeatherResidency(const graph::RunContext &context) {
@@ -2562,20 +2560,31 @@ namespace engine::render {
 		Live.DepthTarget.cycle = false;
 		return true;
 	}
-	bool ViewRecording::RunAuthoredPasses(
-		scene::PassStage stage, const Impl::NamedTexture &image, core::Name node
-	) {
-		if (Prepared.Pbr == nullptr || !image.IsValid()) return true;
+
+	bool ViewRecording::RecordNodeAuthoredPasses(const graph::RunContext &context) {
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		if (Prepared.Pbr == nullptr || node == nullptr || OverpaintIdle(*node)) return true;
+		const scene::PassStage stage = StageOf(*node);
+		const Impl::NamedTexture image = ReadPort(context, core::Name("colour"));
+		const Impl::NamedTexture depth = ReadPort(context, core::Name("depth"));
+		if (!image.IsValid() || !depth.IsValid()) return true;
+		// A plane the document leaves out reads as the fallback texture.
+		const auto surface = [&](const char *port) {
+			const Impl::NamedTexture plane = ReadPort(context, core::Name(port));
+			return plane.IsValid() ? plane.Texture : State->FallbackTexture;
+		};
+		SDL_GPUTexture *const normal = surface("normal");
+		SDL_GPUTexture *const albedo = surface("albedo");
+		SDL_GPUTexture *const emissive = surface("emissive");
 		const uint32_t width = image.Width, height = image.Height;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		const size_t count =
 			std::min(Prepared.CurrentLighting.PassCount, Prepared.CurrentLighting.Passes.size());
-		if (count == 0 || pbr.LinearDepth.Texture == nullptr) return true;
-		// Named images belong to the frame: the first stage starts them over.
-		if (stage == scene::PassStage::Lighting)
-			for (auto &[name, image] : pbr.PassImages)
-				image.Scale = {0.0f, 0.0f};
+		// Named images belong to the frame: its first pass starts them over.
+		if (!std::exchange(Live.PassImagesCleared, true))
+			for (auto &[name, held] : pbr.PassImages)
+				held.Scale = {0.0f, 0.0f};
 		const core::Name owner = State->ShaderOwnerOf(*Input.Source, {});
 		const auto drawn = [&](core::Name shader) {
 			if (!shader.IsValid()) return true;
@@ -2603,6 +2612,7 @@ namespace engine::render {
 		}
 		if (runs.empty()) return true;
 		ENGINE_PROFILE_CAT("authored passes", core::ProfileCategory::Render);
+		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		// Pass images are kept at the lit size; a stage over a larger scene
 		// image is sampled into them.
 		const uint32_t litWidth = Prepared.PbrDimensions.LitWidth,
@@ -2703,17 +2713,17 @@ namespace engine::render {
 			const SDL_GPUTextureSamplerBinding bindings[]{
 				{pbr.PassColour, sampler},
 				{havePrevious ? pbr.PassScratch[previous] : State->FallbackTexture, sampler},
-				{pbr.LinearDepth.Texture, sampler},
-				{pbr.Normal.Texture, sampler},
-				{pbr.Albedo.Texture, sampler},
-				{pbr.Emissive.Texture, sampler},
+				{depth.Texture, sampler},
+				{normal, sampler},
+				{albedo, sampler},
+				{emissive, sampler},
 				{images[0], sampler},
 				{images[1], sampler},
 				{images[2], sampler},
 				{images[3], sampler},
 			};
 			values.Output = {float(drawWidth), float(drawHeight), 0.0f, 0.0f};
-			EnterNamedPass(node);
+			EnterNamedPass(context.Name);
 			SDL_GPUColorTargetInfo colour{};
 			colour.texture = target;
 			colour.load_op = composite ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;

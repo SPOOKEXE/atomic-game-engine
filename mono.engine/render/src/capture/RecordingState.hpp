@@ -101,5 +101,8 @@ namespace engine::render {
 		// Whether the frame's uploads, which run once from the first node that needs
 		// them, have recorded.
 		bool UploadsRecorded = false;
+		// Whether an authored pass of this view has drawn, which empties the images
+		// the passes name before the first one does.
+		bool PassImagesCleared = false;
 	};
 }

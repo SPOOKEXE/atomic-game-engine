@@ -527,11 +527,9 @@ namespace engine::render {
 		bool RecordNodeDepthPeel(const graph::RunContext &context);
 		bool RecordNodeTransparentLayer(const graph::RunContext &context);
 		bool RecordNodeTransparent(const graph::RunContext &context);
-		// The transparent node's draws, before any authored passes.
-		bool RecordTransparentDraws(const graph::RunContext &context);
-
-		// Draws the world's `RenderPass`es of `stage` over a colour image.
-		bool RunAuthoredPasses(scene::PassStage stage, const Impl::NamedTexture &image, core::Name node);
+		// Draws the world's `RenderPass`es of the node's stage over the image it reads.
+		bool RecordNodeAuthoredPasses(const graph::RunContext &context);
+		static scene::PassStage StageOf(const graph::Node &node);
 		bool RecordNodeMirrorOverlay(const graph::RunContext &context);
 		bool RecordNodeSpatialOverlay(const graph::RunContext &context);
 		bool RecordNodeEyeImage(const graph::RunContext &context);

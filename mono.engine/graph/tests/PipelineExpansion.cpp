@@ -324,6 +324,7 @@ TEST_CASE("edits outside a composite reach the nodes inside it by flat name", "[
 														 "enable \"ssao\" no\nenable \"ssao-upsample\" no\n"
 														 "enable \"deferred-lighting\" no\n"
 														 "enable \"screen-space-reflections\" no\n"
+														 "enable \"lighting-passes\" no\n"
 													 ))
 	);
 	// Off and on again leaves a node that is off on its own still off.

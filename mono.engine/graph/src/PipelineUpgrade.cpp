@@ -241,6 +241,31 @@ namespace engine::graph {
 			}
 		}
 
+		// `deferred-lighting` and `transparent` ran the passes scripts add at their
+		// stage. Both read the surface planes the lighting was given.
+		void SplitAuthoredPasses(Upgrade &upgrade) {
+			const std::vector<SavedNode> lighting = upgrade.NodesOf("deferred-lighting");
+			const std::vector<SavedNode> blended = upgrade.NodesOf("transparent");
+			if (lighting.empty()) return;
+			const auto split = [&](const SavedNode &node, const char *stage) {
+				const Edit *colour = upgrade.Port(node, EditKind::Writes, "colour");
+				if (colour == nullptr) return;
+				std::vector<Edit> lines{Reads(colour->Target, "colour")};
+				for (const char *port : {"depth", "normal", "albedo", "emissive"})
+					if (const Edit *surface = upgrade.Port(lighting.front(), EditKind::Reads, port))
+						lines.push_back(Reads(surface->Target, port));
+				lines.push_back(Writes(colour->Target, "colour"));
+				lines.push_back({.Kind = EditKind::Set, .Key = core::Name("stage"), .Value = stage});
+				upgrade.Insert(
+					node.End, node, std::string(stage) + "-passes", "authored-passes", std::move(lines)
+				);
+			};
+			for (const SavedNode &node : lighting)
+				split(node, "lighting");
+			for (const SavedNode &node : blended)
+				split(node, "transparent");
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -272,6 +297,7 @@ namespace engine::graph {
 		SplitOcclusion(upgrade);
 		SplitReflections(upgrade);
 		SplitHighlights(upgrade);
+		SplitAuthoredPasses(upgrade);
 		document = upgrade.Finish();
 	}
 }

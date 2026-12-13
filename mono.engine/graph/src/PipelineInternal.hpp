@@ -36,7 +36,8 @@ namespace engine::graph {
 
 	// Adds the nodes a document of version 3 or older leaves out because their
 	// passes ran inside the nodes it does name: the shadows of local lights, the
-	// half-resolution step of `ssao` and the highlights. Each is named, wired and switched on or off after
-	// the node that ran it, and the edits already there keep their order.
+	// half-resolution step of `ssao`, the reflections, the highlights and the
+	// passes scripts add. Each is named, wired and switched on or off after the
+	// node that ran it, and the edits already there keep their order.
 	void StateHiddenPasses(PipelineDocument &document);
 }

@@ -1294,17 +1294,6 @@ namespace engine::render {
 
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
 		ReadLocalShadows(context);
-		if (!RecordTransparentDraws(context)) return false;
-		// Passes staged after transparent draws go over what this node wrote.
-		for (const graph::ResourceId resource : context.Writes) {
-			const auto written = GraphTexture(resource, context, false);
-			if (!written.IsValid()) continue;
-			return RunAuthoredPasses(scene::PassStage::Transparent, written, context.Name);
-		}
-		return true;
-	}
-
-	bool ViewRecording::RecordTransparentDraws(const graph::RunContext &context) {
 		const bool drawInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
 								   Input.GameInterfaceHook->AffectsScene();
 		const bool captureDepth = Input.Source->SpatialSnapshotSequence != 0 &&

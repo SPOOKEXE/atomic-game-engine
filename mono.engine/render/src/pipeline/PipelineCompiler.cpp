@@ -204,6 +204,7 @@ namespace engine::render {
 		OutputUse UseOfOutput(const graph::Node &node, const graph::ResourceDesc &target) {
 			static constexpr std::array blends{
 				std::string_view("adornments"),
+				std::string_view("authored-passes"),
 				std::string_view("deferred-lighting"),
 				std::string_view("forward"),
 				std::string_view("highlights"),
@@ -674,6 +675,7 @@ namespace engine::render {
 				std::string_view("ssao-upsample"),
 				std::string_view("deferred-lighting"),
 				std::string_view("screen-space-reflections"),
+				std::string_view("authored-passes"),
 				std::string_view("skybox-compute"),
 				std::string_view("clouds-compute"),
 				std::string_view("weather-residency"),

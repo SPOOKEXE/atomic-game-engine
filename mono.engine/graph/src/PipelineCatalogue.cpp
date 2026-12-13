@@ -457,6 +457,9 @@ namespace engine::graph {
 			if (Named(spec.Kind, {"viewer", "capture"})) {
 				spec.Params.push_back(NumberParam("view", "Viewport slot", "0", 0.0, 65'535.0));
 			}
+			if (spec.Kind == core::Name("authored-passes")) {
+				spec.Params.push_back(SelectParam("stage", "Stage", "lighting", {"lighting", "transparent"}));
+			}
 			if (spec.Kind == core::Name("depth-compose")) {
 				spec.Params.push_back(SelectParam(
 					"mode", "Foreground mode", "opaque", {"opaque", "transparent", "premultiplied"}
@@ -525,6 +528,7 @@ namespace engine::graph {
 				// reads it: the blended passes use their own source alpha.
 				{"deferred-lighting", "colour", A::Unused, R::Positive},
 				{"screen-space-reflections", "colour", A::Unused, R::Positive},
+				{"authored-passes", "colour", A::Unused, R::Positive},
 				{"sky", "colour", A::Unused, R::Positive},
 				{"fog", "colour", A::Unused, R::Positive},
 				{"particles", "colour", A::Unused, R::Positive},
@@ -677,6 +681,7 @@ namespace engine::graph {
 				 "ssao-upsample",
 				 "deferred-lighting",
 				 "screen-space-reflections",
+				 "authored-passes",
 				 "sky",
 				 "fog",
 				 "wormholes",
@@ -714,7 +719,8 @@ namespace engine::graph {
 			);
 			spec.Repeatable = Named(
 				spec.Kind,
-				{"depth-compose",
+				{"authored-passes",
+				 "depth-compose",
 				 "ambient-response",
 				 "ambient-merge",
 				 "ambient-correct",
@@ -1798,6 +1804,19 @@ namespace engine::graph {
 			 "the resource it reads. Free while `Lighting` asks for no reflections.",
 			 false,
 			 "ssr-composite.frag"},
+
+			{"authored-passes",
+			 "Authored passes",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The scene image the passes draw over."},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, false, "World normals."},
+			  {"albedo", K::Texture, RGBA8, false, "Base colour."},
+			  {"emissive", K::Texture, RGBA16, false, "Surface emission in linear HDR."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Runs the world's `RenderPass` instances of one stage, in their order. Wire the output to "
+			 "the resource it reads. Free while the world has no pass of that stage."},
 
 			{"adornments",
 			 "Adornments",

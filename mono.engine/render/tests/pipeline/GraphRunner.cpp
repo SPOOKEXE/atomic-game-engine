@@ -93,12 +93,15 @@ namespace {
 		};
 		const engine::graph::PipelineDocument base =
 			engine::graph::FlatDocument(engine::graph::DefaultPbrDocument());
+		Name writer;
 		for (auto edit : base.Edits()) {
+			if (edit.Kind == EditKind::AddNode) writer = edit.Name;
 			if (edit.Kind == EditKind::AddResource && edit.Name == Name("lit")) {
 				edit.Width = 65;
 				edit.Height = 37;
 			}
-			const bool colourWrite = edit.Kind == EditKind::Writes && edit.Target == Name("lit");
+			const bool colourWrite = writer == Name("deferred-lighting") && edit.Kind == EditKind::Writes &&
+									 edit.Target == Name("lit");
 			if (colourWrite && baselineFirst) document.Record(baselineWrite);
 			document.Record(edit);
 			if (colourWrite && !baselineFirst) document.Record(baselineWrite);
@@ -149,6 +152,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "ssao-upsample@0",
 				   "deferred-lighting@0",
 				   "screen-space-reflections@0",
+				   "lighting-passes@0",
 				   "sky@0",
 				   "weather-integrate@0",
 				   "weather-history@0",
@@ -157,6 +161,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "mirror-overlay@0",
 				   "transparent@0",
 				   "highlights@0",
+				   "transparent-passes@0",
 				   "wormholes@0",
 				   "shader-lenses@0",
 				   "dof@0",
@@ -170,7 +175,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 45);
+	CHECK(runner.Submitted() == 47);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

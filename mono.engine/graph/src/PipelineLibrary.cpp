@@ -191,6 +191,14 @@ reads "albedo" "albedo"
 reads "environment-clouds" "environment"
 reads "rain-exposure" "rain"
 writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
 )"},
 
 			// The same pass with the planes a data capture reads back. Directional
@@ -274,6 +282,14 @@ reads "albedo" "albedo"
 reads "environment-clouds" "environment"
 reads "rain-exposure" "rain"
 writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
 )"},
 
 			{"engine.output", R"(renderpipeline 4
@@ -386,6 +402,9 @@ resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 resource "environment-clouds" texture RGBA16F
 resource "local-shadows" depth D32F
+resource "normal" colour RGB10A2
+resource "albedo" colour RGBA8_SRGB
+resource "emissive" colour RGBA16F
 input "colour"
 input "depth"
 input "linear-depth"
@@ -394,6 +413,9 @@ input "ordered-entities"
 input "lod-instances"
 input "environment-clouds" optional
 input "local-shadows" optional
+input "normal" optional
+input "albedo" optional
+input "emissive" optional
 output "result"
 node "mirror-overlay" view
 reads "colour" "colour"
@@ -415,6 +437,14 @@ reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
 node "wormholes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
@@ -632,6 +662,9 @@ reads "ordered-entities"
 reads "lod-instances"
 reads "environment-clouds"
 reads "local-shadows"
+reads "normal"
+reads "albedo"
+reads "emissive"
 writes "wormholed" "result"
 )";
 
@@ -860,6 +893,14 @@ reads "albedo" "albedo"
 reads "environment-clouds" "environment"
 reads "rain-exposure" "rain"
 writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
 node "ambient-correct" view
 reads "room-lighting-baseline" "lighting-baseline"
 reads "room-ambient-response" "response"
@@ -1002,6 +1043,14 @@ reads "emissive" "emissive"
 reads "linear-depth" "depth"
 reads "shadow" "shadow"
 writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
 node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
@@ -1020,6 +1069,9 @@ reads "mirror-views"
 reads "ordered-entities"
 reads "view-instances" "lod-instances"
 reads "local-shadows"
+reads "normal"
+reads "albedo"
+reads "emissive"
 writes "wormholed" "result"
 )" + POST_AND_OUTPUT);
 		return document;

@@ -604,6 +604,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao-upsample",
 		"deferred-lighting",
 		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-history",
@@ -612,6 +613,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -669,6 +671,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao-upsample",
 		"deferred-lighting",
 		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -676,6 +679,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -718,6 +722,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"ssao-upsample",
 		"deferred-lighting",
 		"screen-space-reflections",
+		"lighting-passes",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -725,6 +730,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
 		"dof",
@@ -747,7 +753,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 41 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 43 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -833,7 +839,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"-",
 		"lit",
-		"emissive",
+		"sky-lit",
 		"weather-clouds",
 		"weather-cloud-depth",
 		"-",
@@ -843,7 +849,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"volume-lit",
 		"mirrored",
 		"display",
-		"wormholed",
+		"emissive",
 		"lens-b",
 		"lens-scratch",
 		"lens-scratch",
@@ -870,6 +876,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
 		"serial:screen-space-reflections@graphics",
+		"serial:lighting-passes@graphics",
 		"serial:sky@graphics",
 		"serial:weather-integrate@compute",
 		"serial:weather-reconstruct@compute",
@@ -877,6 +884,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
 		"serial:highlights@graphics",
+		"serial:transparent-passes@graphics",
 		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
 		"serial:dof@graphics",
@@ -897,12 +905,13 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-14:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
-		"deferred-lighting:screen-space-reflections:sky",
-		"compute:15-16:weather-integrate:weather-reconstruct",
-		"graphics:17-29:fog:mirror-overlay:transparent:highlights:wormholes:shader-lenses:dof:god-rays:bloom:"
-		"tonemap:adornments:present:interface:overlay",
-		"transfer:30-30:output-image",
+		"graphics:7-15:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
+		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
+		"compute:16-17:weather-integrate:weather-reconstruct",
+		"graphics:18-31:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
+		"dof:"
+		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
+		"transfer:32-32:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

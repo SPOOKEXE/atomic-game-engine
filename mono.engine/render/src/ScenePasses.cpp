@@ -1230,12 +1230,31 @@ namespace engine::render {
 	bool ViewRecording::DrawsOverInput(core::Name kind) {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS;
+		static const core::Name PASSES("authored-passes");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES;
+	}
+
+	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
+		const std::string *stage = node.Parameter(core::Name("stage"));
+		return stage != nullptr && *stage == "transparent" ? scene::PassStage::Transparent
+														   : scene::PassStage::Lighting;
 	}
 
 	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
 		static const core::Name REFLECTIONS("screen-space-reflections");
+		static const core::Name PASSES("authored-passes");
 		if (!DrawsOverInput(node.Kind)) return false;
+		if (node.Kind == PASSES) {
+			const scene::PassStage stage = StageOf(node);
+			const auto &lighting = Prepared.CurrentLighting;
+			const size_t count = std::min(lighting.PassCount, lighting.Passes.size());
+			return std::none_of(
+					   lighting.Passes.begin(),
+					   lighting.Passes.begin() + static_cast<std::ptrdiff_t>(count),
+					   [&](const scene::ResolvedPass &pass) { return pass.Stage == stage; }
+				   ) ||
+				   (stage == scene::PassStage::Lighting && OverEmptyScene(node));
+		}
 		if (node.Kind == REFLECTIONS)
 			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
