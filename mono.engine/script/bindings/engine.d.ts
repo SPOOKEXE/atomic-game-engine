@@ -606,6 +606,7 @@ declare interface RaycastResult {
 declare interface EnumItem { readonly Name: string; readonly EnumType: string; Equals(other: EnumItem): boolean; }
 
 declare namespace Enum {
+	interface ActuatorType extends EnumItem { readonly __enum: "ActuatorType"; }
 	interface AlphaMode extends EnumItem { readonly __enum: "AlphaMode"; }
 	interface AmbientOcclusionQuality extends EnumItem { readonly __enum: "AmbientOcclusionQuality"; }
 	interface AnimationBlendMode extends EnumItem { readonly __enum: "AnimationBlendMode"; }
@@ -723,6 +724,11 @@ declare namespace Enum {
 	interface WormholeShape extends EnumItem { readonly __enum: "WormholeShape"; }
 	interface ZIndexBehavior extends EnumItem { readonly __enum: "ZIndexBehavior"; }
 
+	const ActuatorType: {
+		readonly None: ActuatorType;
+		readonly Motor: ActuatorType;
+		readonly Servo: ActuatorType;
+	};
 	const AlphaMode: {
 		readonly Overlay: AlphaMode;
 		readonly Transparency: AlphaMode;
@@ -2752,10 +2758,19 @@ declare interface SkyboxCompute extends Instance {
 
 declare interface Constraint extends Instance {
 	readonly Active: boolean;
+	AngularActuator: Enum.ActuatorType;
+	AngularVelocity: number;
 	Attachment0: Instance;
 	Attachment1: Instance;
+	BreakForce: number;
+	BreakTorque: number;
+	readonly Broken: boolean;
 	Damping: number;
+	DisableCollisions: boolean;
 	Enabled: boolean;
+	LimitsEnabled: boolean;
+	LinearActuator: Enum.ActuatorType;
+	LinearVelocity: number;
 	LowerAngle: number;
 	LowerLimit: number;
 	MaxForce: number;

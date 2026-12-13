@@ -763,6 +763,9 @@ namespace engine::scene {
 			ecs::EnumTable::Register(
 				"ConstraintMotion", std::array<std::string_view, 3>{"Locked", "Limited", "Free"}
 			);
+			ecs::EnumTable::Register(
+				ActuatorTypeEnum().Text(), std::array<std::string_view, 3>{"None", "Motor", "Servo"}
+			);
 
 			// The prototypes. **X is the joint's axis throughout**, matching
 			// `Attachment`'s own convention that a beam leaves along its X axis

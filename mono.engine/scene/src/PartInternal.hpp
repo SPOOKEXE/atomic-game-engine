@@ -171,6 +171,11 @@ namespace engine::scene::part_detail {
 		return name;
 	}
 
+	inline const core::Name &ActuatorTypeEnum() {
+		static const core::Name name("ActuatorType");
+		return name;
+	}
+
 	inline const core::Name &LensShapeEnum() {
 		static const core::Name name("LensShape");
 		return name;

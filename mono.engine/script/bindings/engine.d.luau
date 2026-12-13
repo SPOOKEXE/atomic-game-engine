@@ -680,6 +680,9 @@ declare extern type EnumItem with
 	EnumType: string
 end
 
+declare extern type Enum_ActuatorType extends EnumItem with
+end
+
 declare extern type Enum_AlphaMode extends EnumItem with
 end
 
@@ -1027,6 +1030,11 @@ declare extern type Enum_ZIndexBehavior extends EnumItem with
 end
 
 declare Enum: {
+	ActuatorType: {
+		None: Enum_ActuatorType,
+		Motor: Enum_ActuatorType,
+		Servo: Enum_ActuatorType,
+	},
 	AlphaMode: {
 		Overlay: Enum_AlphaMode,
 		Transparency: Enum_AlphaMode,
@@ -3023,10 +3031,19 @@ end
 
 declare extern type Constraint extends Instance with
 	read Active: boolean
+	AngularActuator: Enum_ActuatorType
+	AngularVelocity: number
 	Attachment0: Instance
 	Attachment1: Instance
+	BreakForce: number
+	BreakTorque: number
+	read Broken: boolean
 	Damping: number
+	DisableCollisions: boolean
 	Enabled: boolean
+	LimitsEnabled: boolean
+	LinearActuator: Enum_ActuatorType
+	LinearVelocity: number
 	LowerAngle: number
 	LowerLimit: number
 	MaxForce: number

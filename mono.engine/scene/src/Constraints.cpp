@@ -35,6 +35,11 @@ namespace engine::scene {
 		return true;
 	}
 
+	void SetJointEnabled(Constraint &joint, bool enabled) {
+		joint.Enabled = enabled;
+		if (enabled) joint.Broken = false;
+	}
+
 	bool IsDrivenJoint(const Constraint &joint) {
 		// A stiffness with nothing free to move is still a weld, so the modes and
 		// the stiffness are one question rather than two.
@@ -48,7 +53,8 @@ namespace engine::scene {
 	JointBodies(const ecs::Store &store, const Constraint &joint, ecs::Entity &first, ecs::Entity &second) {
 		first = BodyUnder(store, joint.Attachment0);
 		second = BodyUnder(store, joint.Attachment1);
-		return first != ecs::NULL_ENTITY;
+		return first != ecs::NULL_ENTITY &&
+			   (second != ecs::NULL_ENTITY || joint.Attachment1 == ecs::NULL_ENTITY);
 	}
 
 	bool JointAdmitted(const ecs::Store &store, ecs::Entity joint) {

@@ -451,6 +451,119 @@ namespace engine::scene {
 			}
 		}
 
+		// The word a `Constraint` row opens with. A row from before the actuator
+		// fields opens with its first attachment's id instead, and no entity has
+		// this one.
+		constexpr uint64_t CONSTRAINT_ROW = 0xffffffff434f4e31ull;
+
+		// The smallest `Constraint` row that can be read, which is the older one.
+		constexpr size_t CONSTRAINT_BYTES = 120;
+
+		void WriteConstraints(core::ByteWriter &writer, const void *source, size_t count) {
+			const Constraint *rows = static_cast<const Constraint *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const Constraint &row = rows[index];
+				writer.WriteUInt64(CONSTRAINT_ROW);
+				writer.WriteUInt64(row.Attachment0.Id);
+				writer.WriteUInt64(row.Attachment1.Id);
+				for (const float value :
+					 {row.Target.Position.X,
+					  row.Target.Position.Y,
+					  row.Target.Position.Z,
+					  row.Target.QuaternionX,
+					  row.Target.QuaternionY,
+					  row.Target.QuaternionZ,
+					  row.Target.QuaternionW})
+					writer.WriteFloat(value);
+				for (const ConstraintMotion mode : row.Linear)
+					writer.WriteUInt8(static_cast<uint8_t>(mode));
+				for (const ConstraintMotion mode : row.Angular)
+					writer.WriteUInt8(static_cast<uint8_t>(mode));
+				writer.WriteBool(row.Enabled);
+				writer.WriteUInt8(static_cast<uint8_t>(row.LinearActuator));
+				writer.WriteUInt8(static_cast<uint8_t>(row.AngularActuator));
+				writer.WriteBool(row.DisableCollisions);
+				writer.WriteBool(row.Broken);
+				writer.WriteUInt8(0);
+				for (const auto *limits :
+					 {&row.LinearLower, &row.LinearUpper, &row.AngularLower, &row.AngularUpper})
+					for (const float limit : *limits)
+						writer.WriteFloat(limit);
+				for (const float value :
+					 {row.Stiffness,
+					  row.Damping,
+					  row.MaxForce,
+					  row.MaxTorque,
+					  row.LinearVelocity,
+					  row.AngularVelocity,
+					  row.BreakForce,
+					  row.BreakTorque})
+					writer.WriteFloat(value);
+			}
+		}
+
+		// Reads either row. They are one layout, except that the older one has
+		// neither the opening word nor the last four floats, and zeros where the
+		// actuators and flags are, which is their default.
+		void ReadConstraints(core::ByteReader &reader, void *destination, size_t count) {
+			if (count > reader.Remaining() / CONSTRAINT_BYTES) {
+				reader.Fail();
+				return;
+			}
+			Constraint *rows = static_cast<Constraint *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Constraint row;
+				const uint64_t opening = reader.ReadUInt64();
+				const bool current = opening == CONSTRAINT_ROW;
+				row.Attachment0 = ecs::Entity{current ? reader.ReadUInt64() : opening};
+				row.Attachment1 = ecs::Entity{reader.ReadUInt64()};
+				for (float *value :
+					 {&row.Target.Position.X,
+					  &row.Target.Position.Y,
+					  &row.Target.Position.Z,
+					  &row.Target.QuaternionX,
+					  &row.Target.QuaternionY,
+					  &row.Target.QuaternionZ,
+					  &row.Target.QuaternionW})
+					*value = reader.ReadFloat();
+				uint8_t modes[CONSTRAINT_AXES * 2] = {};
+				bool known = true;
+				for (uint8_t &mode : modes) {
+					mode = reader.ReadUInt8();
+					known = known && mode <= static_cast<uint8_t>(ConstraintMotion::Free);
+				}
+				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+					row.Linear[axis] = static_cast<ConstraintMotion>(modes[axis]);
+					row.Angular[axis] = static_cast<ConstraintMotion>(modes[CONSTRAINT_AXES + axis]);
+				}
+				row.Enabled = reader.ReadUInt8() != 0;
+				const uint8_t linear = reader.ReadUInt8();
+				const uint8_t angular = reader.ReadUInt8();
+				known = known && linear <= static_cast<uint8_t>(ConstraintActuator::Servo) &&
+						angular <= static_cast<uint8_t>(ConstraintActuator::Servo);
+				row.LinearActuator = static_cast<ConstraintActuator>(linear);
+				row.AngularActuator = static_cast<ConstraintActuator>(angular);
+				row.DisableCollisions = reader.ReadUInt8() != 0;
+				row.Broken = reader.ReadUInt8() != 0;
+				reader.ReadUInt8();
+				if (!known) {
+					reader.Fail();
+					return;
+				}
+				for (auto *limits :
+					 {&row.LinearLower, &row.LinearUpper, &row.AngularLower, &row.AngularUpper})
+					for (float &limit : *limits)
+						limit = reader.ReadFloat();
+				for (float *value : {&row.Stiffness, &row.Damping, &row.MaxForce, &row.MaxTorque})
+					*value = reader.ReadFloat();
+				if (current)
+					for (float *value :
+						 {&row.LinearVelocity, &row.AngularVelocity, &row.BreakForce, &row.BreakTorque})
+						*value = reader.ReadFloat();
+				rows[index] = row;
+			}
+		}
+
 		void WriteRenderEffects(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *effects = static_cast<const RenderEffects *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -2302,8 +2415,8 @@ namespace engine::scene {
 		 "default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume."},
 		{"scene.Constraint",
 		 "A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per "
-		 "axis, plus the drive target, stiffness, damping and force caps. Each Roblox constraint class "
-		 "is a prototype of this one row."},
+		 "axis, the drive target, stiffness, damping and force caps, a motor or servo on its X axis, and "
+		 "the load that breaks it. Each Roblox constraint class is a prototype of this one row."},
 		{"scene.JointAdmission",
 		 "Resource: the joint row count, the rows left out past the physics joint cap and the highest "
 		 "entity id solved, recounted by physics every scheduled tick and read by each joint's `Active`.",
@@ -3571,7 +3684,7 @@ namespace engine::scene {
 		// The accumulated impulses a warm start needs are not here and must not
 		// come to be - those are `physics::PhysicsWorld`'s, which does not cross
 		// for `CollisionShapes`' reason.
-		ecs::Components::Register<Constraint>("scene.Constraint");
+		ecs::Components::Register<Constraint>("scene.Constraint", WriteConstraints, ReadConstraints);
 
 		// **Both generated, and both cross.** An `Atmosphere` is two colours and
 		// four floats and a `Clouds` is a colour, four floats and a flag; neither

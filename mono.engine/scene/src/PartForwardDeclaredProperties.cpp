@@ -71,7 +71,7 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// `Active` on the `Constraint` family, by the rule `SolveConstraintJoints`
+	// `Active` on the `Constraint` family, by the rule the solver
 	// uses: enabled, `Attachment0` on a part, a distinct second part (or none,
 	// pinning it to the world), all under the workspace, and inside the joint
 	// cap. Read-only.
@@ -101,6 +101,90 @@ namespace engine::scene::part_detail {
 								(second == ecs::NULL_ENTITY || store.IsDescendantOf(second, workspace)) &&
 								JointAdmitted(store, instance);
 			*static_cast<bool *>(out) = active;
+			return true;
+		};
+		return property;
+	}
+
+	// `Enabled` on the `Constraint` family. A setter of its own because enabling
+	// a broken joint repairs it.
+	PropertyDescriptor ConstraintEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Enabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			*static_cast<bool *>(out) = joint->Enabled;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Constraint *joint = store.GetMutable<Constraint>(instance);
+			if (joint == nullptr) return false;
+			SetJointEnabled(*joint, *static_cast<const bool *>(value));
+			return true;
+		};
+		return property;
+	}
+
+	// `LimitsEnabled`: whether the axes the class leaves open stop at the limits.
+	// It moves them between `Free` and `Limited` and never opens a locked one. A
+	// rope's length is its limit, so its three linear axes stay `Limited`.
+	PropertyDescriptor ConstraintLimitsEnabledProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("LimitsEnabled");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			bool limited = false;
+			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++)
+				limited = limited || joint->Linear[axis] == ConstraintMotion::Limited ||
+						  joint->Angular[axis] == ConstraintMotion::Limited;
+			*static_cast<bool *>(out) = limited;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Constraint *joint = store.GetMutable<Constraint>(instance);
+			if (joint == nullptr) return false;
+			const ConstraintMotion motion =
+				*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
+			const bool rope = joint->Linear[0] != ConstraintMotion::Locked &&
+							  joint->Linear[1] != ConstraintMotion::Locked &&
+							  joint->Linear[2] != ConstraintMotion::Locked;
+			if (rope) return true;
+			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+				if (joint->Linear[axis] != ConstraintMotion::Locked) joint->Linear[axis] = motion;
+				if (joint->Angular[axis] != ConstraintMotion::Locked) joint->Angular[axis] = motion;
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `Broken` on the `Constraint` family. Read-only: physics breaks a joint, and
+	// `Enabled` repairs it.
+	PropertyDescriptor ConstraintBrokenProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Broken");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Constraint>()});
+		property.Writes = &ecs::ComponentSet::Intern({});
+		property.Writable = false;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Constraint *joint = store.Get<Constraint>(instance);
+			if (joint == nullptr) return false;
+			*static_cast<bool *>(out) = joint->Broken;
 			return true;
 		};
 		return property;
@@ -300,8 +384,21 @@ namespace engine::scene::part_detail {
 		{"Target", "The frame a driven joint pulls towards, in Attachment0's space."},
 		{"Stiffness", "How hard a driven axis pulls towards Target, in newtons per metre; 0 is undriven."},
 		{"Damping", "How much a driven axis resists its closing speed, in newton seconds per metre."},
-		{"MaxForce", "Most force a driven linear axis may apply, in newtons."},
-		{"MaxTorque", "Most torque a driven angular axis may apply, in newton metres."},
+		{"MaxForce", "Most force a driven linear axis or its actuator may apply, in newtons."},
+		{"MaxTorque", "Most torque a driven angular axis or its actuator may apply, in newton metres."},
+		{"LinearActuator",
+		 "What slides the joint along Attachment0's X axis: None, a Motor at LinearVelocity, or a Servo that "
+		 "goes to Target."},
+		{"AngularActuator",
+		 "What turns the joint about Attachment0's X axis: None, a Motor at AngularVelocity, or a Servo that "
+		 "goes to Target."},
+		{"LinearVelocity", "Speed of the linear actuator, in metres per second; a servo's top speed."},
+		{"AngularVelocity", "Speed of the angular actuator, in radians per second; a servo's top speed."},
+		{"DisableCollisions", "Whether the two joined parts pass through each other."},
+		{"BreakForce", "Pull that breaks the joint and clears Enabled, in newtons; 0 never breaks."},
+		{"BreakTorque", "Twist that breaks the joint and clears Enabled, in newton metres; 0 never breaks."},
+		{"Broken", "Read-only: whether a load broke the joint. Setting Enabled repairs it."},
+		{"LimitsEnabled", "Whether the joint's open axes stop at the limits; a rope always does."},
 		{"LowerLimit", "Lower travel limit on each limited linear axis, in metres."},
 		{"UpperLimit", "Upper travel limit on each limited linear axis, in metres."},
 		{"LowerAngle", "Lower limit on each limited angular axis, in degrees."},
@@ -617,12 +714,36 @@ namespace engine::scene::part_detail {
 		// answered `IsA("HingeConstraint")`.
 		ecs::Classes::Computed(constraintClass, Attachment0Property());
 		ecs::Classes::Computed(constraintClass, Attachment1Property());
-		ecs::Classes::Property<&Constraint::Enabled>(constraintClass, "Enabled");
+		ecs::Classes::Computed(constraintClass, ConstraintEnabledProperty());
 		ecs::Classes::Property<&Constraint::Target>(constraintClass, "Target");
-		ecs::Classes::Property<&Constraint::Stiffness>(constraintClass, "Stiffness");
-		ecs::Classes::Property<&Constraint::Damping>(constraintClass, "Damping");
-		ecs::Classes::Property<&Constraint::MaxForce>(constraintClass, "MaxForce");
-		ecs::Classes::Property<&Constraint::MaxTorque>(constraintClass, "MaxTorque");
+		// The caps are far past any useful number and keep infinity, which an
+		// author writes for "no limit", out of the solver.
+		constexpr float LARGEST = 1.0e12f;
+		ecs::Classes::ClampedProperty<&Constraint::Stiffness, 0.0f, LARGEST>(constraintClass, "Stiffness");
+		ecs::Classes::ClampedProperty<&Constraint::Damping, 0.0f, LARGEST>(constraintClass, "Damping");
+		ecs::Classes::ClampedProperty<&Constraint::MaxForce, 0.0f, LARGEST>(constraintClass, "MaxForce");
+		ecs::Classes::ClampedProperty<&Constraint::MaxTorque, 0.0f, LARGEST>(constraintClass, "MaxTorque");
+		ecs::Classes::Computed(
+			constraintClass,
+			EnumFieldProperty<Constraint, &Constraint::LinearActuator, ActuatorTypeEnum>("LinearActuator")
+		);
+		ecs::Classes::Computed(
+			constraintClass,
+			EnumFieldProperty<Constraint, &Constraint::AngularActuator, ActuatorTypeEnum>("AngularActuator")
+		);
+		ecs::Classes::ClampedProperty<&Constraint::LinearVelocity, -10000.0f, 10000.0f>(
+			constraintClass, "LinearVelocity"
+		);
+		ecs::Classes::ClampedProperty<&Constraint::AngularVelocity, -1000.0f, 1000.0f>(
+			constraintClass, "AngularVelocity"
+		);
+		ecs::Classes::Property<&Constraint::DisableCollisions>(constraintClass, "DisableCollisions");
+		ecs::Classes::ClampedProperty<&Constraint::BreakForce, 0.0f, LARGEST>(constraintClass, "BreakForce");
+		ecs::Classes::ClampedProperty<&Constraint::BreakTorque, 0.0f, LARGEST>(
+			constraintClass, "BreakTorque"
+		);
+		ecs::Classes::Computed(constraintClass, ConstraintBrokenProperty());
+		ecs::Classes::Computed(constraintClass, ConstraintLimitsEnabledProperty());
 		ecs::Classes::Computed(constraintClass, LinearLimitProperty(false));
 		ecs::Classes::Computed(constraintClass, LinearLimitProperty(true));
 		ecs::Classes::Computed(constraintClass, AngularLimitProperty(false));

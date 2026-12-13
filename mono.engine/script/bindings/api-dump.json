@@ -968,10 +968,19 @@
 			"tags": ["NotCreatable"],
 			"members": [
 				{"kind":"property","name":"Active","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"AngularActuator","type":"Enum.ActuatorType","writable":true,"valueType":"Enum.ActuatorType","storage":"field"},
+				{"kind":"property","name":"AngularVelocity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Attachment0","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Attachment1","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"BreakForce","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BreakTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Broken","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"DisableCollisions","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"LimitsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"LinearActuator","type":"Enum.ActuatorType","writable":true,"valueType":"Enum.ActuatorType","storage":"field"},
+				{"kind":"property","name":"LinearVelocity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LowerAngle","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"LowerLimit","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"MaxForce","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -4532,6 +4541,14 @@
 		}
 	],
 	"enums": [
+		{
+			"name": "ActuatorType",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Motor","value":1},
+				{"name":"Servo","value":2}
+			]
+		},
 		{
 			"name": "AlphaMode",
 			"items": [
