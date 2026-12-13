@@ -510,8 +510,9 @@ same arrays and find the same hit.
   batch, frames later and without waiting, with the instance, triangle, weights and
   material. `TraceGeometryRays` answers at once on the CPU. Neither is for a tick.
 - `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
-  the reference picture: diffuse and GGX surfaces, the sun, point, spot, emissive
-  and sky light, each sampled both ways and weighed. It starts again only when
+  the reference picture: diffuse and GGX surfaces under the sun, point, spot,
+  emissive and sky light. Emissive and sky light are sampled both from the light and
+  from the surface and weighed together. It starts again only when
   something it shows changed, and stops at a noise or sample target that
   `ReferenceStateOf` reports. One seed gives one picture.
 - The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
