@@ -169,6 +169,42 @@ BENCH("C++ to Luau · 10000 service property reads and writes", 20) {
 	}
 }
 
+// One small answer each, so the row is the cost of the call and not of the math.
+BENCH("C++ to Luau · 10000 math.raycast.triangle calls", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.math.values");
+		Consume(
+			Run(store, R"(
+			local a, b, c = Vector3.new(0, 0, 0), Vector3.new(2, 0, 0), Vector3.new(0, 2, 0)
+			local origin, direction = Vector3.new(0.5, 0.5, 3), Vector3.new(0, 0, -1)
+			local total = 0
+			for index = 1, 10000 do total += math.raycast.triangle(origin, direction, a, b, c) :: number end
+			assert(total == 30000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+BENCH("C++ to Luau · 10000 math.streams.axpy calls over 4 values", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.math.buffers");
+		Consume(
+			Run(store, R"(
+			local out, x = buffer.create(16), buffer.create(16)
+			buffer.writef32(x, 0, 1)
+			for index = 1, 10000 do math.streams.axpy(out, 1, x, 4) end
+			assert(buffer.readf32(out, 0) == 10000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
 BENCH("C++ to Luau · 10000 signal connection lifecycles", 20) {
 	Prepare();
 	for (int pass = 0; pass < 20; pass++) {

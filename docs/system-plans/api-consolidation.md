@@ -92,14 +92,14 @@ So `MeshPart` keeps `Color`, `Material`, `Transparency` and `Reflectance`, which
 
 Each leaves the tree building and is one or two commits.
 
-1. `core/math/` with shape types, `MeshView`, the moved `Geometry`, `MeshOps`, `Kinematics`, `Raster` and the three script kernel files. One header batch, because every module rebuilds.
-2. Replace private copies in `spatial`, `collision`, `physics`, `deform`, `scene`, `render`, client and studio. One commit per module.
-3. Script `math.*` in both languages, declarations, every caller ported, the seven old names removed.
-4. `EditableMesh:SetGeometryFromMesh` replaces `GeometryService:ApplyTo`.
-5. `GltfService` becomes the `Gltf` global.
-6. `scene/lod/`, `scene/meshes/Skinning.hpp`, `scene/materials/`: header moves only, one batch.
-7. Split `PosedMesh` out of `MeshTracker`; move the three mesh queries onto `MeshPart`.
-8. Move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map. Last, alone, and the only large step.
+- [x] 1. `core/math/` with shape types, `MeshView`, the moved `Geometry`, `MeshOps`, `Kinematics`, `Raster` and the three script kernel files. One header batch, because every module rebuilds.
+- [x] 2. Replace private copies in `spatial`, `collision`, `physics`, `deform`, `bake`, `scene`, `render`, script and studio.
+- [x] 3. Script `math.*` in both languages, declarations, every caller ported, the seven old names removed. `docs/engine/MATH.md` is the reference and has the migration table.
+- [x] 4. `EditableMesh:SetGeometryFromMesh` replaces `GeometryService:ApplyTo`.
+- [x] 5. `GltfService` becomes the `Gltf` global.
+- [ ] 6. `scene/lod/`, `scene/meshes/Skinning.hpp`, `scene/materials/`: header moves only, one batch. About 150 files include one of the nine headers, so it needs a tree with no other open edits in them.
+- [x] 7. Split `scene/meshes/PosedMesh.hpp` out of `MeshTracker`; move the mesh queries onto `MeshPart`.
+- [ ] 8. Move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map. Last, alone, and the only large step.
 
 ## 6. Copies that stay
 
@@ -107,8 +107,10 @@ Each leaves the tree building and is one or two commits.
 |---|---|
 | `physics` GJK and EPA closest features | Work against the origin and return simplex weights |
 | `physics` cylinder, capsule and hull rays | Simulation shapes with their own frames, one caller each |
+| `deform` `Enter` and `EnterSphere` in the collider segment tests | Divide where the library multiplies by a reciprocal, and answer -1 for a segment that starts inside |
 | `physics` `SolveKernel` | Batched contact solve, not geometry |
 | `math::mesh` triangle march inside `Depth`, and `nearest` over `f64` triangle rows | `f64` in the Luau fallback's order, because the bytes have to agree |
 | `render/raytrace/Bvh` | glm mirror of the shader, has to match GLSL term for term |
 | `math::mesh::TubeInto` and its group next to `math::mesh::Tube` | `f64`, byte for byte the same as the Luau loops plugins fall back to; the value forms are `f32` and place rings differently |
 | Four trees: packed `math::tree`, `collision::TriangleMesh`, `spatial::DynamicBvh`, `render/raytrace/Bvh` | A byte blob scripts can store, a baked collision asset, a moving broadphase, a GPU upload |
+| client `tests/ImageChecks.hpp` | Pixel comparisons for tests, 2D |

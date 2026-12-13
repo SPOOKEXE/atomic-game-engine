@@ -79,17 +79,17 @@ namespace {
 	}
 }
 
-BENCH("MeshKernels.Axpy, 25600 vertices x 3", 1) {
+BENCH("streams::Axpy, 25600 vertices x 3", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(mk::Axpy(Span(m.Out), 0.5f, Span(m.Delta), COUNT * 3) ? 1 : 0);
 }
 
-BENCH("MeshKernels.WeightedAxpy, 25600 vertices", 1) {
+BENCH("streams::WeightedAxpy, 25600 vertices", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(mk::WeightedAxpy(Span(m.Out), Span(m.Weights), Span(m.Delta), COUNT, 3) ? 1 : 0);
 }
 
-BENCH("MeshKernels.Transform, 25600 vertices, 4 matrices", 1) {
+BENCH("mesh::SkinInto, 25600 vertices, 4 matrices", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(
 		mb::Skin(
@@ -100,14 +100,14 @@ BENCH("MeshKernels.Transform, 25600 vertices, 4 matrices", 1) {
 	);
 }
 
-BENCH("MeshKernels.Normals, 25600 vertices, welded", 1) {
+BENCH("mesh::NormalsInto, 25600 vertices, welded", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(
 		mb::Normals(Span(m.Out), Span(m.Positions), Span(m.Triangles), Span(m.Weld), COUNT) ? 1 : 0
 	);
 }
 
-BENCH("MeshKernels.Laplacian, 25600 vertices, 1 iteration", 1) {
+BENCH("mesh::SmoothInto, 25600 vertices, 1 iteration", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(
 		mb::Smooth(
@@ -118,12 +118,12 @@ BENCH("MeshKernels.Laplacian, 25600 vertices, 1 iteration", 1) {
 	);
 }
 
-BENCH("MeshKernels.Gather, 25600 vertices x 3", 1) {
+BENCH("streams::Gather, 25600 vertices x 3", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(mk::Gather(Span(m.Display), Span(m.Positions), Span(m.Remap), 3) ? 1 : 0);
 }
 
-BENCH("MeshKernels.Scatter, 25600 vertices x 3", 1) {
+BENCH("streams::Scatter, 25600 vertices x 3", 1) {
 	Mesh &m = Fixture();
 	engine::testing::Consume(mk::Scatter(Span(m.Display), Span(m.Positions), Span(m.Remap), 3) ? 1 : 0);
 }
