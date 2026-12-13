@@ -60,11 +60,12 @@ PHYSICS:
 
 WEATHER (docs/system-plans/weather-system.md):
 - [_] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
-- [_] Size-aware hail melt in `mono.engine/weather/src/Consumers.cpp`; hail now melts out over warm columns.
-- [_] Precipitation channel in the GPU field (`weather-field.glsl`) so particle consumers stop depending on the CPU sampler.
-- [_] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
-- [_] Engine dims ambient light from cloud cover automatically (today only scripts do it).
-- [_] Run weather on Metal and run the NEON evaluation branch.
+- [x] Size-aware hail melt in `mono.engine/weather/src/Consumers.cpp`; hail now melts out over warm columns.
+- [x] Precipitation channel in the GPU field (`weather-field.glsl`) so particle consumers stop depending on the CPU sampler.
+- [x] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
+- [x] Engine dims ambient light from cloud cover automatically (today only scripts do it).
+- [x] Run the NEON evaluation branch.
+- [_] Run weather on Metal.
 
 RENDER (docs/render-hooks.toml, planned cleanup):
 - [_] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
