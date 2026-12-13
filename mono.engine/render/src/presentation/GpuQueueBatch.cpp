@@ -71,6 +71,8 @@ namespace engine::render {
 			Request Action = Request::None;
 			uint32_t Index = 0;
 			bool Finished = true;
+			// Its own thread, because an SDL command buffer may only be recorded
+			// and submitted on the thread that acquired it.
 			std::thread Thread;
 		};
 		SDL_GPUDevice *Device = nullptr;

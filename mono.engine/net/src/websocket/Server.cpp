@@ -305,6 +305,8 @@ namespace engine::net::websocket {
 			std::unordered_map<ConnectionId, std::shared_ptr<Session>> Sessions;
 			std::atomic<size_t> ConnectionCount{0};
 			ConnectionId NextId = 1;
+			// Raw threads, because each one blocks in the socket poll for the
+			// server's whole life.
 			std::vector<std::thread> Workers;
 		};
 
