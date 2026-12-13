@@ -2,15 +2,121 @@
 
 ## Status
 
-World streaming is future work. This document defines how authored content,
-runtime entities, replication, asset delivery, portals, and travel fit together.
-It does not introduce a second world model beside `world::Universe`, a second
-asset cache beside `delivery`, or a second replication protocol.
+Phases 0 to 4 are built: a world can be cut into named cells, baked into
+bundles, put back whole before play, sent to each client only where that client
+is, and filled in with scenery each client builds for itself. Phases 5 to 8 and
+the Studio panel are not started. The server still simulates every cell.
 
-The first useful release should stream presentation content on clients while the
-server remains authoritative over a complete simulation. Server-side simulation
-streaming follows only after activation rules, persistence, and replay behavior
-are proven. That order keeps missing scenery from becoming missing gameplay.
+| Part | Where it is |
+|---|---|
+| Cell names, grid, spans, state machine, demand order | `world/CellGrid.hpp`, `CellState.hpp`, `CellDemand.hpp` |
+| Settings, declared cells, membership, interest sources, leases, events | `scene/streaming/` |
+| Bundle format and its limits | `assets/CellBundle.hpp`, fuzzed by `just cell-fuzz` |
+| Bake, partitioned world files | `game/CellBake.hpp`, `UniverseFileOptions::BakedCells` |
+| Requests, checking, staging, publication, eviction | `game/CellStreamer.hpp` |
+| Which cells each client is sent, shrinking under pressure | `replication/SpatialInterest.hpp`, `mono.server/src/CellInterest.hpp` |
+| Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
+| `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
+| Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
+| Example | `StreamedTown.luau` |
+
+Decisions the build made that the sections below leave open:
+
+- Cells are authored as `StreamingCell` instances under `WorldStreamingService`,
+  not as a section of their own in the world file. Saving, packaging,
+  replication, undo and team edits carry them as they carry any instance.
+- A cell's contents are whatever `AssignCells` finds there. `StreamingMode` on an
+  instance is `Automatic`, `AlwaysLoaded` or `Children`. The always-loaded group
+  is everything with `AlwaysLoaded` and everything that has no cell.
+- A world file that leaves its cells in bundles is format 4. An older build
+  refuses it instead of opening half a world. Studio always writes whole worlds
+  and opens either kind.
+- The bundle's content root is on the cell's row, so a host or client takes the
+  bundle the world was saved with or none.
+- `game` links no transport. A product hands its delivery client over through
+  `CellSourceOf`.
+- A viewer builds a cell for itself only when its policy is `PresentationOnly`
+  and everything in it is scenery (`IsSceneryOnly`). The server checks at start
+  that the published bundle is what its world holds, and sends the cell itself
+  when it is not. Every other cell reaches a client through replication.
+- A script's lease on a client affects only what that client builds for itself,
+  and is never sent to the server. A server script's lease may name a player and
+  a priority. A game that wants a client to ask the server uses a `RemoteEvent`
+  and decides there.
+- The renderer and the window layer report no lost device anywhere, so there is
+  no rebuild to hook. Live cells keep no device handle, so the content scan that
+  fills the renderer at a join would fill a new one.
+
+- A cell's name starts with its place. A connected client's world has no name of
+  its own, so the host writes the place on `StreamingSettings::Place` and both
+  sides say the same cell name.
+- A row with no position, such as a chat member, scores in the middle of the
+  distance falloff on the server. Scripts read those rows, and behind a few
+  hundred parts of a new cell they arrived after the scripts had looked.
+
+### Measured
+
+`bench` preset, Linux, 24 threads, all steps at low priority beside other
+builds, median of 7. The whole-world rows are the path every project used
+before cells. Scene: 1,024 cells of 64 m, 1,024 houses, 17,408 instances.
+
+| Step | Time |
+|---|---|
+| Save, whole world | 168 ms |
+| Load, whole world, 5.7 MB | 141 ms |
+| Load the always-loaded part, 0.55 MB | 12 ms |
+| Load that part and every cell from 1,024 bundles, 5.3 MB | 376 ms |
+| Assign every subtree to its cell | 8 ms |
+| Bake 1,024 bundles | 431 ms |
+| Check and prepare one bundle, off the world's thread | 0.06 ms |
+| `CellStreamer::Tick`, viewer standing | 0.005 ms |
+| `CellStreamer::Tick`, viewer walking a metre a tick | 0.31 ms |
+
+Putting every cell back before play costs 2.7 times a whole load, which a host
+pays once at start.
+
+100 clients spread over 25,600 entities, 500 of them changing each tick:
+
+| | Whole world | Cells |
+|---|---|---|
+| Entities held by one client | 25,600 | 704 |
+| Bytes to one client each tick | 22,400 | 611 |
+| Publish, for each client | 0.113 ms | 0.015 ms |
+
+Choosing the cells of 100 clients out of 1,600 costs 0.3 ms a publish.
+
+`StreamedTown.luau`, `release` preset, one server and one client in 640 by 360:
+
+| | Streaming off | Streaming on |
+|---|---|---|
+| Connect to joined | 24.6 s | 1.0 s |
+| Entities held | 12,816 | 450 |
+| Parts drawn | 9,804 | 246 |
+| Instance rows walked over the run | 9.9 million | 2.2 million |
+
+Not measured: a sparse world with a million entities, portals, device memory by
+itself, and a link with real loss. Connection pressure is covered by
+`replication/tests/SpatialInterest.cpp`, not by a benchmark.
+
+What the next phases start from:
+
+- Portals (5): `world::InterestKind::Portal` and `CellPriority::PortalView`
+  exist and nothing emits them. Append sources where `AppendViewerInterest` and
+  `AppendCharacterInterest` are called.
+- Simulation (6): `OpenStreamedWorld` puts back every cell before play. A host
+  that loads them as it runs drives a `CellRole::Authority` streamer by `Tick`
+  instead, and `world::CellPolicy` needs the simulation policies.
+- Travel (7): `CellPriority::Travel` and a server lease with a `Player` already
+  load a destination ahead of an arrival, which is what `StreamedTown.luau` does.
+- One path (8): a world without `Enabled` skips all of this. Making it one
+  always-loaded cell is what removes the second path.
+- Studio panel: `StreamingIndex`, `CellResidency` and the metrics named
+  `client.cells.*`, `server.cells.*` and `replication.bytes.*` are what it would
+  show. `CellRole::Preview` streams for an edit camera and leaves authored
+  instances alone.
+
+This document does not introduce a second world model beside `world::Universe`, a
+second asset cache beside `delivery`, or a second replication protocol.
 
 ## Product goal
 
@@ -695,9 +801,20 @@ operations are:
 - inspect public per-cell diagnostics where permissions allow;
 - ask `CrossWorldService` for travel using a stable destination name.
 
-The simple case is one call that requests a region for a bounded duration. More
-advanced controls remain server-only. A client request is a hint subject to
-rate, range, ownership, and permission checks.
+| Method | Answer |
+|---|---|
+| `GetCellName(position)` | The cell's name, or nil outside the grid |
+| `GetCellsInRegion(centre, size)` | Names of the declared cells a box touches, sorted |
+| `GetCellInfo(name)` | State, policy, revision, demand, last failure, size, or nil |
+| `RequestRegion(centre, size, seconds, options)` | A lease number, or nil when the owner holds too many |
+| `ReleaseRegion(lease)` | Whether the lease was there |
+| `GetStreamingStatistics()` | Counts for the whole world |
+
+The events are `CellActivated`, `CellDeactivated`, `CellFailed` and
+`BudgetPressureChanged`.
+
+The simple case is `RequestRegion` with a region and a time. The `Player` and
+`Priority` options are server-only and raise an error on a client.
 
 ### Event timing
 
@@ -842,7 +959,8 @@ layer. Baselines commit only after successful writes.
 ### Authored state
 
 The universe manifest continues to list worlds and content sources. A world file
-gains a versioned streaming section containing:
+carries the following as instances and their properties, and a format 4 file adds
+one `<Partition>` element with the references that cross into a bundle:
 
 - cell dimensions and coordinate convention;
 - stable cell declarations and policies;
