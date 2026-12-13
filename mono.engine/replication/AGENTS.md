@@ -580,6 +580,21 @@ client about, which puts it through the recovery walk that already reads current
 values and already keeps offering until the client confirms. A second path that
 did the same job is the second one that would rot.
 
+## Spatial interest narrows the host's answer and is frozen per publish
+
+`SpatialInterest` takes rows away from what a host's `SetInterest` predicate
+already allowed. It never adds one, so service scope and a player's private rows
+stay the host's business and a mistake in a range cannot show a client anything
+it may not see.
+
+`Freeze` settles every client's cells once, on the world's thread, before the
+publish. `Narrow` only reads, so every publishing lane may ask and the bytes do
+not depend on how many there are.
+
+A group is sent or forgotten whole. Leaving range is a forget and never a
+destroy: the entity is alive, its handle does not change, and a reference to it
+from something still in view is dead until it comes back.
+
 ## A quiet world is not a client falling behind
 
 `ResnapshotAfterTicks` is measured against the last tick a delta actually went

@@ -655,6 +655,12 @@ namespace engine::replication {
 			// difference against - which is why losing sight of an entity is a
 			// forget rather than a destroy.
 			size_t Known = 0;
+
+			// Values the last publish owed this client and its link did not take.
+			//
+			// Zero for a client that is keeping up, and while a snapshot is still
+			// going out. What a host shortens a client's range by.
+			size_t Behind = 0;
 		};
 
 		// One client's stream.
@@ -689,6 +695,21 @@ namespace engine::replication {
 
 			// Their total size.
 			size_t Bytes = 0;
+
+			// How much of `Bytes` was a joining client's world, and how much was
+			// creates, destroys and forgets. The rest is steady rows and audits.
+			//@{
+			size_t SnapshotBytes = 0;
+			size_t StructureBytes = 0;
+			//@}
+
+			// Entities that came into a client's view after its join, and those it
+			// was told to forget, summed over clients. A forget is an entity that
+			// is still alive here, so it is never counted as a destroy.
+			//@{
+			size_t Entered = 0;
+			size_t Forgotten = 0;
+			//@}
 
 			// How many entities passed interest, summed over the clients this
 			// publish actually asked about.
@@ -1160,6 +1181,8 @@ namespace engine::replication {
 			std::vector<Edit> Edits;
 			std::vector<ValueEdit> ValueEdits;
 			bool TransportRefusedValues = false;
+			// See `ClientStatus::Behind`.
+			size_t Behind = 0;
 
 			// The audit this client owes an answer to, and the tick the last
 			// one went out on.
@@ -1666,6 +1689,14 @@ namespace engine::replication {
 				size_t Bytes = 0;
 				//@}
 
+				// Creates, destroys and forgets. See `Statistics::StructureBytes`
+				// and `Statistics::Entered`.
+				//@{
+				size_t StructureBytes = 0;
+				size_t Entered = 0;
+				size_t Forgotten = 0;
+				//@}
+
 				// Entities that passed interest, over this lane's clients only.
 				// See `Statistics::Visible` for what summing them means.
 				size_t Visible = 0;
@@ -1851,6 +1882,9 @@ namespace engine::replication {
 		// Folds every lane's phase timings into the frame graph and the metrics
 		// sink, on the thread that owns both.
 		void ReportPhases(size_t lanes);
+
+		// Counts the last publish's bytes by what they were for.
+		void ReportBytes() const;
 
 		// Where `id` sits in `Bearing`, resuming from `cursor`, or `NO_SEAT`.
 		uint32_t BearingSlotOf(uint64_t id, size_t &cursor) const;

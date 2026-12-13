@@ -3015,6 +3015,7 @@ namespace engine::replication {
 
 		const size_t deferred = lane.Candidates.size() - placed.Values;
 		lane.Stats.Deferred += deferred;
+		client.Behind = deferred;
 		if (deferred > 0) {
 			for (const Candidate &candidate : lane.Candidates)
 				if (!candidate.Placed)
@@ -3162,6 +3163,11 @@ namespace engine::replication {
 
 		const size_t structureMessages = client.Outgoing.size();
 		const size_t structureEdits = client.Edits.size();
+		for (const std::vector<std::byte> &message : client.Outgoing)
+			lane.Stats.StructureBytes += message.size();
+		lane.Stats.Entered += structure.Created.size();
+		lane.Stats.Forgotten += structure.Forgotten.size();
+		client.Behind = 0;
 
 		Delta delta;
 		delta.Tick = tick;
@@ -3289,6 +3295,10 @@ namespace engine::replication {
 		Stats_.ReusedSignatures = 0;
 		Stats_.Messages = 0;
 		Stats_.Bytes = 0;
+		Stats_.SnapshotBytes = 0;
+		Stats_.StructureBytes = 0;
+		Stats_.Entered = 0;
+		Stats_.Forgotten = 0;
 		Stats_.Visible = 0;
 		Stats_.Resnapshots = 0;
 		Stats_.Deferred = 0;
@@ -3597,7 +3607,9 @@ namespace engine::replication {
 
 					for (const std::vector<std::byte> &message : client.Outgoing) {
 						Stats_.Bytes += message.size();
+						Stats_.SnapshotBytes += message.size();
 					}
+					client.Behind = 0;
 					Stats_.Messages += client.Outgoing.size();
 					if (Observations != nullptr) {
 						uint64_t bytes = 0;
@@ -3630,7 +3642,7 @@ namespace engine::replication {
 		}
 
 		if (Steady.empty()) {
-			core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
+			ReportBytes();
 			return;
 		}
 
@@ -3690,6 +3702,9 @@ namespace engine::replication {
 			const Lane &lane = Lanes[at];
 			Stats_.Messages += lane.Stats.Messages;
 			Stats_.Bytes += lane.Stats.Bytes;
+			Stats_.StructureBytes += lane.Stats.StructureBytes;
+			Stats_.Entered += lane.Stats.Entered;
+			Stats_.Forgotten += lane.Stats.Forgotten;
 			Stats_.Visible += lane.Stats.Visible;
 			Stats_.Deferred += lane.Stats.Deferred;
 			Stats_.Offered += lane.Stats.Offered;
@@ -3708,9 +3723,18 @@ namespace engine::replication {
 		}
 
 		ReportPhases(lanes);
-		// Every byte this publish built, snapshot chunks included, so a headless
-		// server's `--metrics-every` shows what each tick put on the wire.
+		ReportBytes();
+	}
+
+	// Every byte a publish built, snapshot chunks included, so a headless
+	// server's `--metrics-every` shows what each tick put on the wire and why.
+	void Authority::ReportBytes() const {
 		core::Metrics::Observe("replication.publish.bytes", static_cast<double>(Stats_.Bytes));
+		core::Metrics::Count("replication.bytes.join", Stats_.SnapshotBytes);
+		core::Metrics::Count("replication.bytes.structure", Stats_.StructureBytes);
+		core::Metrics::Count(
+			"replication.bytes.steady", Stats_.Bytes - Stats_.SnapshotBytes - Stats_.StructureBytes
+		);
 	}
 
 	// Folds every lane's phase timings into the frame graph and the metrics
@@ -3826,6 +3850,7 @@ namespace engine::replication {
 
 		if (carried.Values) {
 			found->TransportRefusedValues = true;
+			found->Behind += carried.ValueCount;
 			found->Streamed = found->StreamedBefore;
 			// Packing is not transport admission. A refused row keeps its age
 			// so repeated backpressure cannot permanently favour the same prefix.
@@ -4214,6 +4239,7 @@ namespace engine::replication {
 		status.Applied = found->Applied;
 		status.ConsumedInput = found->ConsumedInput;
 		status.Known = found->Known.size();
+		status.Behind = found->Behind;
 		return status;
 	}
 }
