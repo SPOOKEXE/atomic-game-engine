@@ -52,7 +52,7 @@ PHYSICS:
 - [_] Physics expansion (docs/system-plans/physics-expansion.md)
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
-- [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
+- [x] [Augmented Vertex Block Descent](https://graphics.cs.utah.edu/research/projects/avbd/) is the physics solver: contacts, joints, motors, breaks and welded assemblies are solved together, and islands sleep whole. Measurements against the old solver are in the [physics plan](docs/system-plans/physics-expansion.md#solver-decision).
 - [x] Cloth trampoline: no brick fired at a sheet held on all four sides passes through it, the largest link stretch stays under 5% and a heap comes to rest on it, under XPBD and VBD (`bricks fired at a trampoline from all sides never pass through it` in `mono.engine/deform/tests/ClothSystem.cpp`, in the `[slow]` tier).
 - [x] Torn cloth faces are holes and no longer throw particles: a contact on a nearly pinned edge could push a corner about 419k studs, and fast anchored parts are now swept against the sheet.
 - [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
