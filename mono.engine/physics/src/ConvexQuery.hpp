@@ -29,6 +29,7 @@
 #include <engine/core/types/Vector3.hpp>
 
 #include <cstddef>
+#include <limits>
 
 namespace engine::physics {
 
@@ -117,8 +118,15 @@ namespace engine::physics {
 	//
 	// @param first  One shape, placed.
 	// @param second The other.
+	// @param beyond Stop once the shapes are known to be further apart than this.
+	//               `Distance` is then a lower bound and the two points are unset,
+	//               so compare `Distance` with `beyond` before reading them.
 	// @return The separation, or `Overlapping`.
-	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second);
+	ConvexSeparation ClosestPoints(
+		const ShapeInstance &first,
+		const ShapeInstance &second,
+		float beyond = std::numeric_limits<float>::max()
+	);
 
 	// The shallowest translation that would separate two overlapping shapes.
 	//

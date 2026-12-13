@@ -15,10 +15,12 @@
 
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace engine::physics {
@@ -56,6 +58,41 @@ namespace engine::physics {
 	// @return How many were written.
 	size_t PiecesNear(const ShapeInstance &shape, const core::AABB &world, std::span<uint32_t> out);
 
+	// Which pieces of one shape a piece of another can reach.
+	//
+	// Each piece is boxed along its own shape's axes and pairs are tried along
+	// both sets, which rejects far more of a turned ring or bowl than world boxes
+	// do. A shape that is not a compound is one piece in its world box.
+	class PieceBoxes {
+	public:
+		PieceBoxes(const ShapeInstance &first, const ShapeInstance &second);
+
+		// The pieces of `second` that piece `piece` of `first` may come within
+		// `margin` of while it moves by `travel`, ascending.
+		//
+		// @param out Where the piece indices go. `MAXIMUM_COMPOUND_HULLS` is enough.
+		// @return How many were written.
+		size_t Near(
+			uint32_t piece, const core::Vector3 &travel, float margin, std::span<uint32_t> out
+		) const;
+
+	private:
+		struct Side {
+			std::array<core::Vector3, 3> Axes;
+			// One box a piece, then the box of the whole shape at `Count`.
+			std::array<core::Vector3, collision::MAXIMUM_COMPOUND_HULLS + 1> Centres;
+			std::array<core::Vector3, collision::MAXIMUM_COMPOUND_HULLS + 1> Halves;
+			uint32_t Count = 0;
+		};
+		static void Fill(const ShapeInstance &shape, Side &side);
+
+		Side First;
+		Side Second;
+		// `Turn[i][j]` is how much of axis `j` of the second lies along axis `i`
+		// of the first, without sign.
+		float Turn[3][3] = {};
+	};
+
 	// The contacts of a pair that names a compound.
 	//
 	// Every hull pair whose boxes meet is solved as convex shapes. Contacts on a
@@ -72,7 +109,14 @@ namespace engine::physics {
 	PairContacts CompoundContacts(const ShapeInstance &first, const ShapeInstance &second);
 
 	// `ClosestPoints` for a pair that names a compound: the nearest hulls.
-	ConvexSeparation CompoundClosestPoints(const ShapeInstance &first, const ShapeInstance &second);
+	//
+	// @param within Hulls further apart than this are not looked at. A pair with
+	//               none nearer answers the greatest float as its distance.
+	ConvexSeparation CompoundClosestPoints(
+		const ShapeInstance &first,
+		const ShapeInstance &second,
+		float within = std::numeric_limits<float>::max()
+	);
 
 	// `PenetrationBetween` for a pair that names a compound: the deepest hulls.
 	ConvexPenetration CompoundPenetration(const ShapeInstance &first, const ShapeInstance &second);

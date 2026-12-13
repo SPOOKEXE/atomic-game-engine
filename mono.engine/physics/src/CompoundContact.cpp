@@ -125,6 +125,76 @@ namespace engine::physics {
 		return collision::OverlapHulls(*shape.Compound, LocalBox(shape.Frame, world), out);
 	}
 
+	void PieceBoxes::Fill(const ShapeInstance &shape, Side &side) {
+		side.Count = PieceCount(shape);
+		if (shape.Compound == nullptr) {
+			const core::AABB reach = ShapeReach(shape);
+			side.Axes = {core::Vector3::XAxis, core::Vector3::YAxis, core::Vector3::ZAxis};
+			side.Centres[0] = side.Centres[1] = reach.Centre();
+			side.Halves[0] = side.Halves[1] = reach.Size() * 0.5f;
+			return;
+		}
+		side.Axes = {
+			shape.Frame.VectorToWorldSpace(core::Vector3::XAxis),
+			shape.Frame.VectorToWorldSpace(core::Vector3::YAxis),
+			shape.Frame.VectorToWorldSpace(core::Vector3::ZAxis),
+		};
+		for (uint32_t piece = 0; piece <= side.Count; piece++) {
+			const core::AABB &box =
+				piece == side.Count ? shape.Compound->Bounds : shape.Compound->Hulls[piece].Bounds;
+			const core::Vector3 middle = box.Centre();
+			side.Centres[piece] = shape.Frame.Position + side.Axes[0] * middle.X +
+								  side.Axes[1] * middle.Y + side.Axes[2] * middle.Z;
+			side.Halves[piece] = box.Size() * 0.5f;
+		}
+	}
+
+	PieceBoxes::PieceBoxes(const ShapeInstance &first, const ShapeInstance &second) {
+		Fill(first, First);
+		Fill(second, Second);
+		for (size_t i = 0; i < 3; i++)
+			for (size_t j = 0; j < 3; j++)
+				Turn[i][j] = std::abs(First.Axes[i].Dot(Second.Axes[j]));
+	}
+
+	size_t PieceBoxes::Near(
+		uint32_t piece, const core::Vector3 &travel, float margin, std::span<uint32_t> out
+	) const {
+		const core::Vector3 &centre = First.Centres[piece];
+		const float half[3] = {First.Halves[piece].X, First.Halves[piece].Y, First.Halves[piece].Z};
+		// What each axis is worth whichever piece is tried: the motion along it,
+		// and how far the moving piece reaches along the axes of the second.
+		float along[6];
+		float reach[3];
+		for (size_t axis = 0; axis < 3; axis++) {
+			along[axis] = travel.Dot(First.Axes[axis]);
+			along[axis + 3] = travel.Dot(Second.Axes[axis]);
+			reach[axis] = half[0] * Turn[0][axis] + half[1] * Turn[1][axis] + half[2] * Turn[2][axis];
+		}
+		const auto apart = [margin](float offset, float size, float motion) {
+			const float closing = offset > 0.0f ? motion : -motion;
+			return std::abs(offset) - size > margin + std::max(closing, 0.0f);
+		};
+		const auto parted = [&](uint32_t other) {
+			const core::Vector3 offset = Second.Centres[other] - centre;
+			const core::Vector3 &size = Second.Halves[other];
+			const float sizes[3] = {size.X, size.Y, size.Z};
+			for (size_t axis = 0; axis < 3; axis++)
+				if (apart(offset.Dot(Second.Axes[axis]), sizes[axis] + reach[axis], along[axis + 3])) return true;
+			for (size_t axis = 0; axis < 3; axis++) {
+				const float across =
+					size.X * Turn[axis][0] + size.Y * Turn[axis][1] + size.Z * Turn[axis][2];
+				if (apart(offset.Dot(First.Axes[axis]), half[axis] + across, along[axis])) return true;
+			}
+			return false;
+		};
+		if (parted(Second.Count)) return 0;
+		size_t count = 0;
+		for (uint32_t other = 0; other < Second.Count; other++)
+			if (!parted(other)) out[count++] = other;
+		return count;
+	}
+
 	PairContacts CompoundContacts(const ShapeInstance &first, const ShapeInstance &second) {
 		PairContacts answer;
 
@@ -139,26 +209,34 @@ namespace engine::physics {
 		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> firsts;
 		std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
 		const size_t firstCount = PiecesNear(first, ShapeReach(second), firsts);
+		if (firstCount == 0) return answer;
+		const PieceBoxes boxes(first, second);
 		for (size_t i = 0; i < firstCount; i++) {
 			const ShapeInstance pieceA = PieceOf(first, firsts[i]);
-			const size_t secondCount = PiecesNear(second, PieceReach(first, firsts[i]), seconds);
+			const size_t secondCount =
+				boxes.Near(firsts[i], core::Vector3::Zero, CONTACT_TOLERANCE, seconds);
 			for (size_t j = 0; j < secondCount; j++) {
 				const ShapeInstance pieceB = PieceOf(second, seconds[j]);
 				PieceContact contact;
 				contact.First = firsts[i];
 				contact.Second = seconds[j];
-				contact.Solution = ConvexContact(pieceA, pieceB);
 				const uint32_t key = PieceKey(contact.First, contact.Second);
-				if (!contact.Solution.Touching) {
-					const SeparatedContact near =
-						SeparatedBetween(pieceA, pieceB, CONTACT_TOLERANCE, true);
-					if (near.Found) {
-						contact.Solution = SinglePoint(near.Normal, near.OnSecond, 0.0f, near.Feature | key);
+				// Most pairs whose boxes meet miss, and the distance settles
+				// those without a manifold. A mesh has no distance to ask for.
+				if (pieceA.Shape != scene::ShapeKind::Mesh && pieceB.Shape != scene::ShapeKind::Mesh) {
+					const ConvexSeparation gap = ClosestPoints(pieceA, pieceB, CONTACT_TOLERANCE);
+					if (!gap.Overlapping && gap.Distance > CONVEX_EPSILON) {
+						if (gap.Distance > CONTACT_TOLERANCE) continue;
+						const core::Vector3 normal = (gap.OnSecond - gap.OnFirst).Unit();
+						if (!(normal.MagnitudeSquared() > 0.0f)) continue;
+						contact.Solution = SinglePoint(normal, gap.OnSecond, 0.0f, key);
 						contact.Grazing = true;
 						grazing.push_back(contact);
+						continue;
 					}
-					continue;
 				}
+				contact.Solution = ConvexContact(pieceA, pieceB);
+				if (!contact.Solution.Touching) continue;
 				size_t deepest = 0;
 				for (size_t point = 0; point < contact.Solution.PointCount; point++) {
 					contact.Solution.Features[point] |= key;
@@ -241,29 +319,31 @@ namespace engine::physics {
 		return answer;
 	}
 
-	ConvexSeparation CompoundClosestPoints(const ShapeInstance &first, const ShapeInstance &second) {
+	ConvexSeparation
+	CompoundClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float within) {
 		ConvexSeparation best;
 		best.Distance = std::numeric_limits<float>::max();
-		bool found = false;
+		float limit = within;
 
 		// The distance between boxes is never more than the one between what
-		// they hold, so a pair whose boxes are further apart than the nearest
-		// hulls so far cannot win.
+		// they hold, so a pair whose boxes are further apart than the limit, or
+		// than the nearest hulls so far, cannot win.
+		const core::AABB whole = ShapeReach(second);
+		if (BoxGap(ShapeReach(first), whole) > limit) return best;
 		std::array<core::AABB, collision::MAXIMUM_COMPOUND_HULLS> seconds;
 		for (uint32_t b = 0; b < PieceCount(second); b++) {
 			seconds[b] = PieceReach(second, b);
 		}
-		const core::AABB whole = ShapeReach(second);
 		for (uint32_t a = 0; a < PieceCount(first); a++) {
 			const core::AABB reach = PieceReach(first, a);
-			if (found && BoxGap(reach, whole) >= best.Distance) continue;
+			if (BoxGap(reach, whole) > limit) continue;
 			for (uint32_t b = 0; b < PieceCount(second); b++) {
-				if (found && BoxGap(reach, seconds[b]) >= best.Distance) continue;
-				const ConvexSeparation gap = ClosestPoints(PieceOf(first, a), PieceOf(second, b));
+				if (BoxGap(reach, seconds[b]) > limit) continue;
+				const ConvexSeparation gap = ClosestPoints(PieceOf(first, a), PieceOf(second, b), limit);
 				if (gap.Overlapping) return gap;
-				if (!found || gap.Distance < best.Distance) {
+				if (gap.Distance < best.Distance && gap.Distance <= limit) {
 					best = gap;
-					found = true;
+					limit = gap.Distance;
 				}
 			}
 		}

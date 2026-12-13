@@ -2659,6 +2659,14 @@ wormhole-gpu-bench build_preset="bench" width="3840" height="2160" frames="120" 
     nice -n 19 ionice -c3 cmake --build --preset {{build_preset}} --target bench_render -j {{jobs}}
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_WORMHOLE_GPU_BENCH=1 MONO_WORMHOLE_GPU_BENCH_WIDTH={{width}} MONO_WORMHOLE_GPU_BENCH_HEIGHT={{height}} MONO_WORMHOLE_GPU_BENCH_FRAMES={{frames}} MONO_WORMHOLE_GPU_BENCH_FPS={{fps}} nice -n 19 ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.wormholes --samples 1 --warmup-samples 0
 
+# Recording-thread cost of the `render` hook family, off against on, frames paced to 60 fps.
+[group('bench-render')]
+[doc("Measure what the render hook family costs the recording thread, off and on.")]
+render-hook-bench build_preset="bench" jobs="4":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    nice -n 19 ionice -c3 cmake --build --preset {{build_preset}} --target bench_render -j {{jobs}}
+    SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_RENDER_HOOK_BENCH=1 nice -n 19 ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.render-hooks --samples 1 --warmup-samples 0
+
 # Higher-frequency local-volume control; no claim that every noise sample misses.
 [group('bench-render')]
 [doc("Time the complex local-volume scene with `NoiseScale=4`, keeping 16 volumes, 64 view steps and 32 shadow steps.")]
@@ -2847,6 +2855,23 @@ physics-pile-cell-bench samples="1":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.pile-cells --samples {{samples}}
+
+# What splitting a concave mesh into convex pieces costs at bake, for a box up
+# to a 98,304-triangle ring.
+[group('bench-physics')]
+[doc("Measure splitting concave meshes into convex pieces.")]
+convex-decomposition-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_collision
+    ./.cache/build/bench/bench/bench_collision --suite engine.collision.bench.compoundhull --samples {{samples}}
+
+# A pile of rings and bowls as convex pieces, beside the same pile as single hulls.
+[group('bench-physics')]
+[doc("Compare a pile of concave props against the same pile of single hulls.")]
+physics-concave-pile-bench samples="30":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.concave-pile --samples {{samples}}
 
 # Whole-tick time plus settled quality (drift, overlap, leftover speed and
 # energy, scatter, sleepers) for the xyz, stacks, mass-ratio and impact scenes.

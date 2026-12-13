@@ -283,7 +283,7 @@ namespace engine::physics {
 			return SeparatedBoxFacePair(first, second, maximumDistance, admitFlush);
 		}
 
-		const ConvexSeparation gap = ClosestPoints(first, second);
+		const ConvexSeparation gap = ClosestPoints(first, second, maximumDistance);
 		if (gap.Overlapping || !(gap.Distance > CONVEX_EPSILON) || gap.Distance > maximumDistance) {
 			return answer;
 		}

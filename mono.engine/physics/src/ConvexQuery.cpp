@@ -416,8 +416,17 @@ namespace engine::physics {
 		}
 	}
 
-	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second) {
-		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second);
+	namespace {
+		// The middle of a shape. The hulls of a compound all have its frame, so
+		// for a hull that is the middle of its box.
+		core::Vector3 MiddleOf(const ShapeInstance &shape) {
+			return shape.Hull == nullptr ? shape.Frame.Position
+										 : shape.Frame.PointToWorldSpace(shape.Hull->Bounds.Centre());
+		}
+	}
+
+	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float beyond) {
+		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second, beyond);
 		ConvexSeparation answer;
 
 		// **A direction that is a fact about the shapes rather than a constant.**
@@ -425,7 +434,7 @@ namespace engine::physics {
 		// how the world happens to be oriented, and on a symmetric pair it can
 		// pick two antipodal features that take several extra iterations to
 		// leave. The centres are the cheapest honest guess.
-		core::Vector3 direction = first.Frame.Position - second.Frame.Position;
+		core::Vector3 direction = MiddleOf(first) - MiddleOf(second);
 		if (direction.MagnitudeSquared() < CONVEX_EPSILON) {
 			direction = core::Vector3::XAxis;
 		}
@@ -457,6 +466,14 @@ namespace engine::physics {
 
 			const core::Vector3 toOrigin = closest * -1.0f;
 			const Vertex next = Support(first, second, toOrigin);
+
+			// The plane through `next` parts the shapes, so they are at least this
+			// far apart.
+			const float ahead = closest.Dot(next.Difference);
+			if (ahead > 0.0f && ahead > beyond * closest.Magnitude()) {
+				answer.Distance = ahead / closest.Magnitude();
+				return answer;
+			}
 
 			// No progress: the furthest the shapes reach toward the origin is no
 			// nearer than the simplex already is, so nothing beyond the current
@@ -1021,6 +1038,7 @@ namespace engine::physics {
 			const float angularBound =
 				firstAngular.Magnitude() * firstRadius + secondAngular.Magnitude() * secondRadius;
 			const core::Vector3 relativeLinear = firstLinear - secondLinear;
+			const float relativeSpeed = relativeLinear.Magnitude();
 			float elapsed = 0.0f;
 			core::Vector3 lastNormal = core::Vector3::YAxis;
 			core::Vector3 lastPosition;
@@ -1036,7 +1054,10 @@ namespace engine::physics {
 					secondFrame, second.Extent, second.Shape, second.Hull, second.Mesh
 				};
 
-				ConvexSeparation gap = ClosestPoints(placedFirst, placedSecond);
+				// A gap that what is left of the motion cannot close is no hit.
+				const float reach = SWEEP_SKIN + (relativeSpeed + angularBound) * (seconds - elapsed);
+				ConvexSeparation gap = ClosestPoints(placedFirst, placedSecond, reach);
+				if (!gap.Overlapping && gap.Distance > reach) return answer;
 				// Two overlapping boxes ask the exact pair here and, at the start
 				// of the walk, again below for its normal. Only whether they touch
 				// and the normal are read, which `BoxBoxAxis` answers exactly as
@@ -1298,15 +1319,11 @@ namespace engine::physics {
 		) {
 			ConvexSweep answer;
 			float earliest = std::numeric_limits<float>::max();
-			const core::Vector3 margin{turn, turn, turn};
+			const PieceBoxes boxes(first, second);
 			std::array<uint32_t, collision::MAXIMUM_COMPOUND_HULLS> seconds;
 			for (uint32_t a = 0; a < PieceCount(first); a++) {
-				const core::AABB from = PieceReach(first, a);
-				const core::AABB swept =
-					from.Union(core::AABB{from.Minimum + travel, from.Maximum + travel});
-				const size_t secondCount = PiecesNear(
-					second, core::AABB{swept.Minimum - margin, swept.Maximum + margin}, seconds
-				);
+				const size_t secondCount = boxes.Near(a, travel, turn + SWEEP_SKIN, seconds);
+				if (secondCount == 0) continue;
 				const ShapeInstance pieceA = PieceOf(first, a);
 				for (size_t at = 0; at < secondCount; at++) {
 					const ConvexSweep hit = sweep(pieceA, PieceOf(second, seconds[at]));
