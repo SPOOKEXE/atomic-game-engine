@@ -83,10 +83,10 @@ TEST_CASE("the default PBR pipeline becomes a typed Blender-style node graph", "
 	std::string error;
 	REQUIRE(studio::LoadRenderPipelineGraph(FlatDocument(DefaultPbrDocument()), canvas, error));
 
-	CHECK(canvas.Nodes().size() == 41);
+	CHECK(canvas.Nodes().size() == 42);
 
 	// Pin the default pipeline's node and link counts so stage changes update this checksum.
-	CHECK(canvas.Links().size() == 85);
+	CHECK(canvas.Links().size() == 87);
 	ang::Plan plan;
 	CHECK(ang::Compile(canvas, studio::RenderPipelineTypes(), {}, plan).Ok);
 	CHECK(plan.Nodes.size() == canvas.Nodes().size());
