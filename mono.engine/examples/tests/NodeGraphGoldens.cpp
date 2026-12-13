@@ -80,8 +80,8 @@ namespace {
 	// recorded with every pass written out by hand, so a composite that stops
 	// expanding to the same passes in the same order shows up here.
 	constexpr Golden GOLDENS[] = {
-		{"RenderFeatures.pipeline", 105, 0x9ca59372a1945fcfull, 172, 0x4cb17209923d9063ull},
-		{"CompositorDemo.pipeline", 133, 0xa90814b15b4f5e6ull, 190, 0x451b2711604884b7ull},
+		{"RenderFeatures.pipeline", 134, 0xc6e6829fe0016c51ull, 214, 0x6f46dace03b45a35ull},
+		{"CompositorDemo.pipeline", 162, 0x6c3539e1ef344d8aull, 232, 0x15443232f666684dull},
 		{"RaytraceDemo.pipeline", 55, 0x9067e99ef677e17dull, 38, 0x54c3e80dfeb4c0f1ull},
 		{"PathtraceDemo.pipeline", 64, 0x7c4e430c7703465aull, 44, 0x3e952f8e03315ea9ull},
 		{"PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
