@@ -1398,7 +1398,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- Tablecloth: pull, put back, yank; the cups' travel against the pull's.
 	puller.Position = PullerAt(elapsed)
 	local cycle = elapsed % 12
-	local phase = if cycle < 7 then "slow" elseif cycle < 9 then "back" else "yank"
+	local phase = if cycle < 8 then "slow" elseif cycle < 9 then "back" else "yank"
 	if phase ~= tablePhase then
 		if tablePhase == "slow" or tablePhase == "yank" then
 			local moved = 0
@@ -1407,7 +1407,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 			print(`tablecloth: {tablePhase} pull of {if tablePhase == "slow" then 2.4 else 9} studs moved the cups {string.format("%.2f", moved)} on average`)
 		end
-		if phase == "back" then
+		-- Both pulls end with the handle put back at once, and the cloth and
+		-- cups with it, so a cup is moved by a pull and never by the return.
+		if phase ~= "yank" then
 			tablecloth:Reset()
 			PlaceCups()
 		end
