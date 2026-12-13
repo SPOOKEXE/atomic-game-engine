@@ -695,6 +695,61 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	CHECK(torn < 200);
 }
 
+TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and still", "[deform]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	ecs::Store store{"turning"};
+	ecs::Scheduler scheduler;
+	scene::EnsureClassTree();
+	physics::PreparePhysicsWorld(store);
+	physics::RegisterPhysicsSystems(scheduler);
+	deform::RegisterClothSystem(scheduler, false);
+	scene::PrepareGravity(store);
+	scene::RegisterGravitySystem(scheduler);
+	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+	auto *settings = store.GetMutable<scene::ClothGroup>(group);
+	settings->CollisionMode = scene::ClothCollisionMode::Edge;
+	settings->PushParts = true;
+	settings->Substeps = 12;
+	settings->Iterations = 3;
+	settings->Thickness = 0.08f;
+	settings->Solver = solver;
+	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(sheet, group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+	lattice->Columns = lattice->Rows = 12;
+	lattice->Width = lattice->Height = 4;
+	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	for (const scene::ClothEdge edge :
+		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+	}
+	const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+	REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+	const core::Vector3 size(0.6f, 0.3f, 0.4f);
+	const core::CFrame placed =
+		core::CFrame(core::Vector3(0, 5.7f, 0)) * core::CFrame::Angles(0.5f, 0.3f, 0.35f);
+	REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+	REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &placed, sizeof(placed)));
+	const bool anchored = false;
+	REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+	REQUIRE(physics::SetAngularVelocity(store, brick, core::Vector3(0, 12, 0)));
+	for (int tick = 0; tick < 60 * 4; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	// Flat within about ten degrees: the sheet under it sags.
+	const core::CFrame at = store.Get<scene::Transform>(brick)->Frame;
+	CHECK(std::abs(at.VectorToWorldSpace(core::Vector3(0, 1, 0)).Y) > 0.98f);
+	CHECK(std::sqrt(physics::AngularVelocity(store, brick).MagnitudeSquared()) < 0.5f);
+	CHECK(std::sqrt(physics::LinearVelocity(store, brick).MagnitudeSquared()) < 0.3f);
+	CHECK(std::abs(at.Position.X) < 1.5f);
+	CHECK(std::abs(at.Position.Z) < 1.5f);
+	CHECK(at.Position.Y > 4.0f);
+	CHECK(at.Position.Y < 5.5f);
+}
+
 TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
 	// all four sides, meeting parts with its faces and links, fired at with
@@ -785,7 +840,9 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * 60.0f);
 	CHECK(stirring < 0.05f);
 
-	constexpr int FIRING = 60 * 8, SETTLING = 60 * 3, HEAP = 12;
+	constexpr int FIRING = 60 * 8, SETTLING = 60 * 5, HEAP = 12;
+	// The fastest any part of the heap went in the last second.
+	float restless = 0.0f;
 	int through = 0;
 	float worst = 0.0f;
 	const float rest = 10.0f / 29.0f;
@@ -830,23 +887,28 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 				worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
 				worst = std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
 			}
+		if (tick < FIRING + SETTLING - 60) continue;
+		for (const Brick &brick : bricks)
+			if (brick.Number > made - HEAP)
+				restless = std::max(
+					restless, std::sqrt(physics::LinearVelocity(store, brick.Part).MagnitudeSquared())
+				);
 	}
 	INFO("largest stretch " << worst);
 	CHECK(through == 0);
 	CHECK(worst < 0.05f);
-	// The heap lies where it was set down, on the sheet (which sags to it) and
-	// all but still.
+	// The heap lies where it was set down, on the sheet (which sags to it),
+	// still.
+	CHECK(restless < 0.4f);
 	int resting = 0;
 	for (const Brick &brick : bricks) {
 		if (brick.Number <= made - HEAP) continue;
 		const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
-		const float speed = std::sqrt(physics::LinearVelocity(store, brick.Part).MagnitudeSquared());
-		INFO("brick " << brick.Number << " at height " << at.Y << " moving at " << speed);
+		INFO("brick " << brick.Number << " at height " << at.Y);
 		CHECK(std::abs(at.X) < 4.0f);
 		CHECK(std::abs(at.Z) < 4.0f);
 		CHECK(at.Y > 3.0f);
 		CHECK(at.Y < 6.0f);
-		CHECK(speed < 3.0f);
 		++resting;
 	}
 	CHECK(resting == HEAP);

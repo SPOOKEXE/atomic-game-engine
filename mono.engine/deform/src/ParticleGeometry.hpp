@@ -39,6 +39,12 @@ namespace engine::deform::detail {
 			return Of(Turn * Glm(vector));
 		}
 
+		// Turned about its own position by `by`, in world space.
+		void TurnBy(const glm::quat &by) {
+			Turn = glm::normalize(by * Turn);
+			Back = glm::conjugate(Turn);
+		}
+
 		glm::quat Turn;
 		glm::quat Back;
 		Vector3 Position;
@@ -51,6 +57,34 @@ namespace engine::deform::detail {
 			return {v.x, v.y, v.z};
 		}
 	};
+
+	// One over a shape's inertia about each of its own axes, zero for one that
+	// contacts do not turn.
+	inline Vector3 InverseInertia(const Collider &collider) {
+		if (!collider.Turns || collider.Mass <= 0.0f) return {};
+		const Vector3 &h = collider.Size;
+		if (collider.Shape == ColliderShape::Sphere) {
+			const float about = 2.5f / (collider.Mass * std::max(h.X * h.X, 1e-12f));
+			return {about, about, about};
+		}
+		if (collider.Shape != ColliderShape::Box) return {};
+		auto about = [&](float a, float b) {
+			return 3.0f / (collider.Mass * std::max(a * a + b * b, 1e-12f));
+		};
+		return {about(h.Y, h.Z), about(h.Z, h.X), about(h.X, h.Y)};
+	}
+
+	// The inverse mass `collider` shows an impulse along `out` (a world unit
+	// vector) at `arm` from its centre (in its own frame): less than its own
+	// where the impulse also turns it.
+	inline float
+	ShapeWeightAt(const Collider &collider, const FrameMath &frame, const Vector3 &arm, const Vector3 &out) {
+		const float own = 1.0f / collider.Mass;
+		if (!collider.Turns) return own;
+		const Vector3 inverse = InverseInertia(collider), lever = arm.Cross(frame.VectorToObjectSpace(out));
+		return own + lever.X * lever.X * inverse.X + lever.Y * lever.Y * inverse.Y +
+			   lever.Z * lever.Z * inverse.Z;
+	}
 
 	// Six times the signed volume of the tetrahedron.
 	inline float SixVolume(const Vector3 &a, const Vector3 &b, const Vector3 &c, const Vector3 &d) {

@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
@@ -472,6 +473,8 @@ namespace engine::deform {
 			}
 			low = low - Vector3(margin, margin, margin);
 			high = high + Vector3(margin, margin, margin);
+			const physics::PhysicsWorld *physicsWorld =
+				push ? physics::PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
 			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
 				[&](ecs::Entity entity,
 					const scene::Transform &transform,
@@ -522,22 +525,28 @@ namespace engine::deform {
 						shape.Size = collider.Extent;
 						break;
 					}
-					if (push)
-						if (const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
-							body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
-							store.Has<scene::Simulated>(entity))
-							// The mass the physics moves it with, which an impulse
-							// is divided by. An anchored part (no `Simulated`) keeps
-							// its authored kind but never moves, so it has none.
-							shape.Mass = std::max(
-								scene::MassOf(
-									collider,
-									*body,
-									store.Get<scene::PhysicsProperties>(entity),
-									scene::CollisionShapesOf(store)
-								),
-								1e-6f
-							);
+					if (const scene::RigidBody *body = push ? store.Get<scene::RigidBody>(entity) : nullptr;
+						body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+						store.Has<scene::Simulated>(entity)) {
+						// The mass the physics moves it with, which an impulse
+						// is divided by. An anchored part (no `Simulated`) keeps
+						// its authored kind but never moves, so it has none.
+						shape.Mass = std::max(
+							scene::MassOf(
+								collider,
+								*body,
+								store.Get<scene::PhysicsProperties>(entity),
+								scene::CollisionShapesOf(store)
+							),
+							1e-6f
+						);
+						// One joined to others turns with them, about a centre
+						// that is not its own: left to the joints.
+						shape.Turns = (collider.Shape == scene::ShapeKind::Box ||
+									   collider.Shape == scene::ShapeKind::Sphere) &&
+									  (physicsWorld == nullptr ||
+									   physicsWorld->RigidAssemblyRoot(entity) == ecs::NULL_ENTITY);
+					}
 					// A part with its own friction meets the cloth with the mean of
 					// the two (a slippery table, a grippy cup).
 					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
@@ -731,16 +740,26 @@ namespace engine::deform {
 					continue;
 				if (!physics::ApplyImpulse(store, pending.Parts[c], state.System.ColliderImpulses[c]))
 					continue;
+				if (collider.Turns)
+					(void)physics::ApplyAngularImpulse(
+						store, pending.Parts[c], state.System.ColliderSpins[c]
+					);
+				auto shift = [&](CFrame &frame) {
+					const Vector3 at = frame.Position + state.System.ColliderShoves[c];
+					frame = collider.Turns
+								? CFrame(at, glm::normalize(state.System.ColliderTurns[c] * frame.Rotation()))
+								: CFrame(at, frame.Rotation());
+				};
 				// And moved where the solver left it, so the overlap it resolved
 				// stays resolved, and met there next step.
 				const ecs::Entity part = pending.Parts[c];
 				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
 					CFrame moved = placed->Frame;
-					moved.Position = moved.Position + state.System.ColliderShoves[c];
+					shift(moved);
 					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
 				}
 				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
-					last->second.Position = last->second.Position + state.System.ColliderShoves[c];
+					shift(last->second);
 			}
 			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
 		}

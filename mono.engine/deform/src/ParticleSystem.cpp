@@ -35,6 +35,7 @@ namespace engine::deform {
 		using detail::PrismTest;
 		using detail::SegmentBeyond;
 		using detail::ShapeReach;
+		using detail::ShapeWeightAt;
 		using detail::ShareContact;
 		using detail::SixVolume;
 		using detail::TurnedSegmentBeyond;
@@ -116,6 +117,16 @@ namespace engine::deform {
 										 past(low.Z, high.Z, half.Z));
 			}
 		};
+
+		// The point of a box or sphere nearest `point`, in its frame.
+		Vector3 NearestOn(const Collider &collider, const Vector3 &point) {
+			const Vector3 &h = collider.Size;
+			if (collider.Shape == ColliderShape::Sphere)
+				return point * (h.X / std::max(ParticleLength(point), 1e-9f));
+			return Vector3(
+				std::clamp(point.X, -h.X, h.X), std::clamp(point.Y, -h.Y, h.Y), std::clamp(point.Z, -h.Z, h.Z)
+			);
+		}
 
 		// Moves `position` back by its slide `s` under Coulomb friction: all
 		// of it while the slide is under `mu` times the push `d` (static), the
@@ -270,18 +281,23 @@ namespace engine::deform {
 		Touching.assign(Positions.size(), 0);
 		ColliderImpulses.assign(colliders.size(), Vector3());
 		ColliderShoves.assign(colliders.size(), Vector3());
+		ColliderTurns.assign(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		ColliderSpins.assign(colliders.size(), Vector3());
 		Grounds.assign(Positions.size(), Vector3());
 		MarkWholeFaces();
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
-		for (Collider &c : moving)
+		for (Collider &c : moving) {
 			if (c.From && ParticleLength(c.Frame.Position - c.From->Position) > settings.SweepLimit)
 				c.From.reset();
+			c.Turns = c.Turns && detail::InverseInertia(c).X > 0.0f;
+		}
 
 		for (int s = 0; s < substeps; ++s) {
 			SubstepShoves = ColliderShoves;
+			SubstepTurns = ColliderTurns;
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
 			if (settings.Solver == SolverKind::VBD)
 				SubstepDescent(h, settings, moving, from, to, planes);
@@ -293,7 +309,10 @@ namespace engine::deform {
 
 		// What the contacts moved each pushable shape, as momentum over the step.
 		for (size_t c = 0; c < colliders.size(); ++c)
-			if (colliders[c].Mass > 0.0f) ColliderImpulses[c] = ColliderShoves[c] * (colliders[c].Mass / dt);
+			if (colliders[c].Mass > 0.0f) {
+				ColliderImpulses[c] = ColliderShoves[c] * (colliders[c].Mass / dt);
+				ColliderSpins[c] = ColliderSpins[c] / dt;
+			}
 
 		size_t torn = 0;
 		if (settings.TearStretch > 1.0f) {
@@ -497,6 +516,44 @@ namespace engine::deform {
 		}
 	}
 
+	detail::FrameMath ParticleSystem::Standing(
+		const Collider &collider, const std::vector<glm::quat> &turns, size_t c, float t
+	) {
+		FrameMath frame(collider.From ? Between(*collider.From, collider.Frame, t) : collider.Frame);
+		if (collider.Turns) frame.TurnBy(turns[c]);
+		return frame;
+	}
+
+	void ParticleSystem::TurnShape(size_t c, const Collider &collider, FrameMath &frame, const Vector3 &by) {
+		const Vector3 inverse = detail::InverseInertia(collider), own = frame.VectorToObjectSpace(by);
+		ColliderSpins[c] =
+			ColliderSpins[c] +
+			frame.VectorToWorldSpace(Vector3(own.X / inverse.X, own.Y / inverse.Y, own.Z / inverse.Z));
+		const glm::quat turn = glm::normalize(glm::quat(1.0f, by.X * 0.5f, by.Y * 0.5f, by.Z * 0.5f));
+		ColliderTurns[c] = glm::normalize(turn * ColliderTurns[c]);
+		frame.TurnBy(turn);
+	}
+
+	void ParticleSystem::PushShape(
+		size_t c, const Collider &collider, FrameMath &frame, const Vector3 &arm, const Vector3 &by
+	) {
+		const float length = ParticleLength(by);
+		if (!(length > 0.0f)) return;
+		const Vector3 out = by / length;
+		const float impulse = length / detail::ShapeWeightAt(collider, frame, arm, out);
+		ColliderShoves[c] = ColliderShoves[c] + out * (impulse / collider.Mass);
+		const Vector3 moment = arm.Cross(frame.VectorToObjectSpace(out)) * impulse,
+					  inverse = detail::InverseInertia(collider);
+		TurnShape(
+			c,
+			collider,
+			frame,
+			frame.VectorToWorldSpace(
+				Vector3(moment.X * inverse.X, moment.Y * inverse.Y, moment.Z * inverse.Z)
+			)
+		);
+	}
+
 	void ParticleSystem::HoldLimits(
 		const Settings &settings, std::span<const Collider> colliders, float from, float to
 	) {
@@ -507,12 +564,13 @@ namespace engine::deform {
 		FaceStartReady.assign(colliders.size(), 0);
 		for (int pass = 0; pass < 4; ++pass) {
 			const std::vector<Vector3> before = ColliderShoves;
+			const std::vector<glm::quat> faced = ColliderTurns;
 			if (settings.EdgeCollision) {
 				CollideFaces(settings, colliders, from, to);
 				CollideEdges(settings, colliders, from, to);
 			}
 			Collide(settings, colliders, from, to, false);
-			if (before == ColliderShoves) break;
+			if (before == ColliderShoves && faced == ColliderTurns) break;
 		}
 		Collide(settings, colliders, from, to, true);
 		ClothHeld = false;
@@ -663,10 +721,8 @@ namespace engine::deform {
 			if ((colliders[ci].Mass > 0.0f) != (round >= colliders.size())) continue;
 			if (ClothHeld && colliders[ci].Mass <= 0.0f) continue;
 			const Collider &collider = colliders[ci];
-			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
-			const FrameMath start(
-				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame
-			);
+			FrameMath end = Standing(collider, ColliderTurns, ci, to);
+			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 			const float shoveWeight = ShoveWeight(collider);
 			const float reach = ShapeReach(collider.Shape, collider.Size, grow);
@@ -755,17 +811,28 @@ namespace engine::deform {
 				// it, the particle's along the push (none into a fixed shape
 				// under it) and the shape's. A cup on a tablecloth on a table
 				// presses with its own weight though the cloth cannot move.
-				pushes += push /
-						  (WeightAgainst(uint32_t(i), shoveWeight, end.VectorToWorldSpace(n0)) + shoveWeight);
+				// A shape that turns weighs less where the push also turns it.
+				Vector3 arm;
+				float weight = shoveWeight;
+				if (collider.Turns) {
+					arm = NearestOn(collider, b + pushed);
+					weight = ShapeWeightAt(collider, end, arm, end.VectorToWorldSpace(n0));
+				}
+				pushes +=
+					push / (WeightAgainst(uint32_t(i), shoveWeight, end.VectorToWorldSpace(n0)) + weight);
 				// A shape with a mass takes its share of the push the other way,
 				// and all of what would press the particle into a fixed shape.
 				Vector3 correction = pushed;
+				const FrameMath met = end;
 				if (shoveWeight > 0.0f) {
 					const Vector3 world = end.VectorToWorldSpace(correction);
 					const Vector3 held = Held(uint32_t(i), world);
-					const float share = ClothHeld ? 0.0f : Weights[i] / (Weights[i] + shoveWeight);
-					ColliderShoves[ci] = ColliderShoves[ci] - held - (world - held) * (1.0f - share);
-					correction = end.VectorToObjectSpace((world - held) * share);
+					const float share = ClothHeld ? 0.0f : Weights[i] / (Weights[i] + weight);
+					if (collider.Turns)
+						PushShape(ci, collider, end, arm, held * -1.0f - (world - held) * (1.0f - share));
+					else
+						ColliderShoves[ci] = ColliderShoves[ci] - held - (world - held) * (1.0f - share);
+					correction = met.VectorToObjectSpace((world - held) * share);
 				}
 				// Friction once a substep, on the last pass, against everything
 				// the shape pushed this substep: rubbing on every pass would
@@ -780,14 +847,20 @@ namespace engine::deform {
 					const Vector3 slide = motion - n0 * motion.Dot(n0);
 					Vector3 carried;
 					if (shoveWeight > 0.0f) {
-						carried = slide - Rub(slide, slide, pushes * shoveWeight, friction);
-						ColliderShoves[ci] = ColliderShoves[ci] + end.VectorToWorldSpace(carried);
+						const float along = ParticleLength(slide);
+						if (collider.Turns && along > 1e-12f)
+							weight = ShapeWeightAt(collider, met, arm, met.VectorToWorldSpace(slide / along));
+						carried = slide - Rub(slide, slide, pushes * weight, friction);
+						if (collider.Turns)
+							PushShape(ci, collider, end, arm, met.VectorToWorldSpace(carried));
+						else
+							ColliderShoves[ci] = ColliderShoves[ci] + end.VectorToWorldSpace(carried);
 					}
 					if (!ClothHeld)
 						correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
 				}
-				Positions[i] = end.PointToWorldSpace(b + correction) + shove;
-				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = end.VectorToWorldSpace(pushed / push);
+				Positions[i] = met.PointToWorldSpace(b + correction) + shove;
+				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = met.VectorToWorldSpace(pushed / push);
 				Touching[i] = 1;
 			}
 		}
@@ -808,7 +881,7 @@ namespace engine::deform {
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
 			if (collider.Shape == ColliderShape::Plane || (ClothHeld && collider.Mass <= 0.0f)) continue;
-			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
+			FrameMath end = Standing(collider, ColliderTurns, ci, to);
 			const Vector3 centre = end.Position + ColliderShoves[ci];
 			if (collider.Shape == ColliderShape::Box) {
 				if (box.Beyond(centre, ParticleLength(collider.Size) + std::abs(settings.Thickness)) ||
@@ -818,9 +891,7 @@ namespace engine::deform {
 				continue;
 			}
 			const float shoveWeight = ShoveWeight(collider);
-			const FrameMath start(
-				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame
-			);
+			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			const float reach = collider.Size.X + settings.Thickness;
 			const Vector3 top(0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0);
 			const Vector3 bottom = top * -1.0f;
@@ -918,8 +989,8 @@ namespace engine::deform {
 		// to a convex box is convex along a line, so the link's nearest point
 		// is searched for, several links at a time; out is back to the side of
 		// the box the link was on when the substep began.
-		const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
-		const FrameMath start(collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame);
+		FrameMath end = Standing(collider, ColliderTurns, index, to);
+		const FrameMath start = Standing(collider, SubstepTurns, index, from);
 		const Vector3 &h = collider.Size;
 		const float reach = settings.Thickness;
 		const float size = std::max({std::abs(h.X), std::abs(h.Y), std::abs(h.Z)}) + std::abs(reach);
@@ -1002,14 +1073,21 @@ namespace engine::deform {
 					WeightAgainst(link.A, shoveWeight, out), WeightAgainst(link.B, shoveWeight, out)
 				};
 				const float along[2] = {1.0f - s, s};
-				const ContactShares split = ShareContact(w, along, shoveWeight);
+				const Vector3 arm = collider.Turns ? NearestOn(collider, point) : Vector3();
+				const ContactShares split = ShareContact(
+					w, along, collider.Turns ? ShapeWeightAt(collider, end, arm, out) : shoveWeight
+				);
 				Positions[link.A] = end.PointToWorldSpace(a + push * split.Moves[0]) + shove;
 				Positions[link.B] = end.PointToWorldSpace(b + push * split.Moves[1]) + shove;
 				LocalPasses[link.A] = LocalPasses[link.B] = 0;
 				if (shoveWeight > 0.0f) pass = NextLocalPass();
 				Pushes[index * Positions.size() + link.A] += gap * split.Pushes[0];
 				Pushes[index * Positions.size() + link.B] += gap * split.Pushes[1];
-				ColliderShoves[index] = ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
+				if (collider.Turns)
+					PushShape(index, collider, end, arm, out * (-gap * split.Shape));
+				else
+					ColliderShoves[index] =
+						ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
 				Touching[link.A] = Touching[link.B] = 1;
 				moved = true;
 				// The rest of the batch, and what it passed over, again.
@@ -1095,10 +1173,8 @@ namespace engine::deform {
 			const Collider &collider = colliders[ci];
 			if (collider.Shape == ColliderShape::Plane || (ClothHeld && collider.Mass <= 0.0f)) continue;
 			const float shoveWeight = ShoveWeight(collider);
-			const FrameMath end(collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame);
-			const FrameMath start(
-				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame
-			);
+			FrameMath end = Standing(collider, ColliderTurns, ci, to);
+			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			std::vector<std::pair<Vector3, float>> points;
 			const Vector3 &h = collider.Size;
 			float bound = 0.0f;
@@ -1280,7 +1356,9 @@ namespace engine::deform {
 						WeightAgainst(j, shoveWeight, out),
 						WeightAgainst(k, shoveWeight, out)
 					};
-					const ContactShares split = ShareContact(w, b, shoveWeight);
+					const ContactShares split = ShareContact(
+						w, b, collider.Turns ? ShapeWeightAt(collider, end, point, out) : shoveWeight
+					);
 					if (split.Moves[0] + split.Moves[1] + split.Moves[2] + split.Shape <= 0.0f) continue;
 					const uint32_t ids[3] = {i, j, k};
 					++FaceMove;
@@ -1296,8 +1374,11 @@ namespace engine::deform {
 						Pushes[ci * Positions.size() + ids[c]] += gap * split.Pushes[c];
 						Touching[ids[c]] = 1;
 					}
-					ColliderShoves[ci] =
-						ColliderShoves[ci] + end.VectorToWorldSpace(normal) * (sign * gap * split.Shape);
+					if (collider.Turns)
+						PushShape(ci, collider, end, point, out * (-gap * split.Shape));
+					else
+						ColliderShoves[ci] =
+							ColliderShoves[ci] + end.VectorToWorldSpace(normal) * (sign * gap * split.Shape);
 					if (!cache) localPass = NextLocalPass();
 					break;
 				}

@@ -243,6 +243,13 @@ namespace engine::deform {
 				state.ColourItems[fill[colour[i]]++] = i;
 		}
 
+		// The turn taking `from` to `to`, as an axis times radians, for small ones.
+		Vector3 TurnBetween(const glm::quat &from, const glm::quat &to) {
+			const glm::quat by = to * glm::conjugate(from);
+			const float twice = by.w < 0.0f ? -2.0f : 2.0f;
+			return {by.x * twice, by.y * twice, by.z * twice};
+		}
+
 		auto KeyOf(const Touch &touch) {
 			return std::tuple(touch.Kind, touch.KeyA, touch.KeyB);
 		}
@@ -466,6 +473,10 @@ namespace engine::deform {
 			state.ShapeStart[c] =
 				collider.From ? Between(*collider.From, collider.Frame, from) : collider.Frame;
 			state.ShapeEnd[c] = collider.From ? Between(*collider.From, collider.Frame, to) : collider.Frame;
+			if (!collider.Turns) continue;
+			const Vector3 at = state.ShapeStart[c].Position, now = state.ShapeEnd[c].Position;
+			state.ShapeStart[c] = CFrame(at, Standing(collider, SubstepTurns, c, from).Turn);
+			state.ShapeEnd[c] = CFrame(now, Standing(collider, ColliderTurns, c, to).Turn);
 		}
 		std::vector<Vector3> before = state.StartShoves;
 		state.StartShoves = SubstepShoves;
@@ -477,6 +488,13 @@ namespace engine::deform {
 		if (from > 0.0f)
 			for (size_t c = 0; c < colliders.size(); ++c)
 				state.ShoveAims[c] = state.StartShoves[c] + (state.StartShoves[c] - before[c]);
+		// The same for how far contacts turned each, as axes times radians.
+		state.TurnAims.assign(colliders.size(), Vector3());
+		state.StartTurns.resize(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		if (from > 0.0f)
+			for (size_t c = 0; c < colliders.size(); ++c)
+				if (colliders[c].Turns) state.TurnAims[c] = TurnBetween(state.StartTurns[c], SubstepTurns[c]);
+		state.StartTurns = SubstepTurns;
 		// Whether particle i meets the colliders at all.
 		auto collides = [&](uint32_t i) { return i >= Collides.size() || Collides[i] != 0; };
 		// One over the mass of the shape a touch pushes, 0 for a fixed one or
@@ -504,6 +522,13 @@ namespace engine::deform {
 			const bool spread = touch.Kind == TouchKind::Link || touch.Kind == TouchKind::Face;
 			const float shove = shoveWeightOf(touch);
 			float inverse = shove, least = 0.0f;
+			if (shove > 0.0f && colliders[touch.Shape].Turns)
+				inverse = detail::ShapeWeightAt(
+					colliders[touch.Shape],
+					detail::FrameMath(state.ShapeEnd[touch.Shape]),
+					touch.Point,
+					now.Normal
+				);
 			for (int k = 0; k < touch.Count; ++k) {
 				const float share = now.Shares[k];
 				const float weight = WeightAgainst(touch.Particles[k], shove, now.Normal);
@@ -1125,6 +1150,52 @@ namespace engine::deform {
 			}
 		};
 
+		// The same for the turn of one that turns, on its inertia (toward
+		// `TurnAims`) and what every contact's force does about its centre.
+		auto turnShape = [&](size_t c, float hold) {
+			detail::FrameMath frame(state.ShapeEnd[c]);
+			const Vector3 inverse = detail::InverseInertia(colliders[c]);
+			const Vector3 own = frame.VectorToObjectSpace(
+				state.TurnAims[c] - TurnBetween(state.StartTurns[c], ColliderTurns[c])
+			);
+			Symmetric hessian;
+			Vector3 moment;
+			const float inertias[3] = {
+				1.0f / (inverse.X * h2), 1.0f / (inverse.Y * h2), 1.0f / (inverse.Z * h2)
+			};
+			const Vector3 axes[3] = {
+				frame.VectorToWorldSpace(Vector3(1, 0, 0)),
+				frame.VectorToWorldSpace(Vector3(0, 1, 0)),
+				frame.VectorToWorldSpace(Vector3(0, 0, 1))
+			};
+			const float left[3] = {own.X, own.Y, own.Z};
+			for (int k = 0; k < 3; ++k) {
+				hessian.AddOuter(axes[k], inertias[k]);
+				moment = moment + axes[k] * (inertias[k] * left[k]);
+			}
+			for (const Touch &touch : state.Touches) {
+				if (shoveWeightOf(touch) == 0.0f || touch.Shape != c) continue;
+				const TouchNow now = Measure(touch, Positions, state.Start, state);
+				const float pressure =
+					std::max(0.0f, touch.Penalty * (now.Depth - touch.Error * hold) + touch.Lambda);
+				if (pressure <= 0.0f) continue;
+				const Vector3 arm = frame.VectorToWorldSpace(touch.Point), lever = arm.Cross(now.Normal);
+				moment = moment - lever * pressure;
+				hessian.AddOuter(lever, touch.Penalty);
+				float grip = 0.0f;
+				const Vector3 friction = FrictionOf(touch, now, rubbing(touch, pressure), grip);
+				if (grip > 0.0f) {
+					moment = moment + arm.Cross(friction);
+					// [arm] (I - n n^T) [arm]^T.
+					hessian.AddDiagonal(grip * arm.MagnitudeSquared());
+					hessian.AddOuter(arm, -grip);
+					hessian.AddOuter(lever, -grip);
+				}
+			}
+			TurnShape(c, colliders[c], frame, SolveSymmetric(hessian, moment));
+			state.ShapeEnd[c] = CFrame(state.ShapeEnd[c].Position, frame.Turn);
+		};
+
 		// One Newton step for each shape with a mass on its inertia (toward
 		// `ShoveAims`) and every contact pressing it, each the opposite of what
 		// it gives its particles.
@@ -1151,6 +1222,7 @@ namespace engine::deform {
 					}
 				}
 				state.Shoves[c] = state.Shoves[c] + SolveSymmetric(hessian, force);
+				if (colliders[c].Turns) turnShape(c, hold);
 			}
 		};
 

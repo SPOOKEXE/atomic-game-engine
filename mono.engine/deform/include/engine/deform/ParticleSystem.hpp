@@ -54,6 +54,7 @@ namespace engine::deform {
 
 	namespace detail {
 		struct Descent;
+		struct FrameMath;
 	}
 
 	using core::CFrame;
@@ -190,6 +191,10 @@ namespace engine::deform {
 		// and Step reports in `ColliderImpulses` the momentum that gave it,
 		// for the caller to give the shape.
 		float Mass = 0.0f;
+		// Whether contacts also turn a Box or Sphere with a Mass about its
+		// centre, as a solid one of that mass: a tipped brick comes down flat
+		// and a spinning one is rubbed still. Other shapes never turn.
+		bool Turns = false;
 		// The friction against this shape; below 0 takes Settings::Friction.
 		float Friction = -1.0f;
 	};
@@ -279,6 +284,12 @@ namespace engine::deform {
 		// from where the solver left it (its last frame moved by this), so the
 		// overlap the solver already resolved is not resolved again.
 		std::vector<Vector3> ColliderShoves;
+		// Per collider of the last step, how far its contacts turned it inside
+		// the solver about its centre (applied after its frame's own rotation,
+		// in world space), and the angular momentum that gave it, for a shape
+		// that turns. The caller passes both on as it does the two above.
+		std::vector<glm::quat> ColliderTurns;
+		std::vector<Vector3> ColliderSpins;
 		// Per particle, whether it touched a collider during the last step;
 		// contact the solver does not own (a body's surface) sets it too.
 		std::vector<uint8_t> Touching;
@@ -413,6 +424,23 @@ namespace engine::deform {
 		// `ColliderShoves` as the substep began: where a pushed shape was then,
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
+		std::vector<glm::quat> SubstepTurns;
+		// Moves the point `arm` of pushable collider `c` (from its centre, in
+		// its own frame) by `by` in world space, with one impulse there.
+		// `frame` is how it stands, not yet shoved, and is turned with it.
+		void PushShape(
+			size_t c,
+			const Collider &collider,
+			detail::FrameMath &frame,
+			const Vector3 &arm,
+			const Vector3 &by
+		);
+		// Turns it by `by`, an axis times radians in world space.
+		void TurnShape(size_t c, const Collider &collider, detail::FrameMath &frame, const Vector3 &by);
+		// How collider `c` stands `t` of the way through the step, turned by
+		// `turns` but not shoved.
+		static detail::FrameMath
+		Standing(const Collider &collider, const std::vector<glm::quat> &turns, size_t c, float t);
 		// Each particle in a shape's own frame. The face pass turns every
 		// particle up front; a link pass turns one when it first needs it,
 		// an entry holding for the pass `LocalPasses` names (`LocalPass`
