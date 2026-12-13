@@ -32,18 +32,6 @@ belongs in the closing commit and, when it affects scope, in `ROADMAP.md`.
 
 ## Deferred Items
 
-### [_] D00129
-
-The remaining 2D interface gaps need capabilities the engine does not have.
-Do not expose a property that can only answer a default.
-Completed interface work is archived as D00130.
-
-- **`SurfaceGui.ToolPunchThroughDistance`.** Needs a tool interaction ray that
-  can cross the world and click a surface GUI.
-
-`InputSink` duplicates `Active`. `BillboardGui` distance limits are deprecated
-by the implemented `DistanceStep`. They are not deferred work.
-
 ### [_] D00119
 
 `Player.CharacterAppearanceId` needs an avatar format, catalogue, and loader.
