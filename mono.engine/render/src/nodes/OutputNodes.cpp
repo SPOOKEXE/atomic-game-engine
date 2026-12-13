@@ -50,10 +50,8 @@ namespace engine::render {
 					   : GraphTexture(context.Writes[found - node->WritePorts.begin()], context, true);
 		};
 		const auto colour = resolve(core::Name("colour")), depth = resolve(core::Name("z"));
-		if (!colour.IsValid() || !depth.IsValid() ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || colour.Width != depth.Width ||
-			colour.Height != depth.Height)
+		if (!colour.IsValid() || !depth.IsValid() || !HoldsLight(colour.Format) ||
+			!HoldsDepth(depth.Format) || colour.Width != depth.Width || colour.Height != depth.Height)
 			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo target{};
@@ -92,7 +90,7 @@ namespace engine::render {
 			);
 		}
 		SDL_EndGPURenderPass(pass);
-		Count(RenderCounter::SpatialOverlayOutputBytes, uint64_t(colour.Width) * colour.Height * 8);
+		Count(RenderCounter::SpatialOverlayOutputBytes, colour.Bytes());
 		return true;
 	}
 
@@ -137,7 +135,7 @@ namespace engine::render {
 				colourId = context.Writes[i];
 		}
 		const auto target = GraphTexture(colourId, context, true);
-		if (!target.IsValid() || target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) return false;
+		if (!target.IsValid() || !HoldsLight(target.Format)) return false;
 		const bool paired = depthId.IsValid();
 		const bool directional = directionalId.IsValid();
 		const bool ambient = normalId.IsValid() || responseId.IsValid() || baselineId.IsValid();
@@ -148,25 +146,23 @@ namespace engine::render {
 		const auto normal = ambient ? GraphTexture(normalId, context, true) : Impl::NamedTexture{};
 		const auto response = ambient ? GraphTexture(responseId, context, true) : Impl::NamedTexture{};
 		const auto baseline = ambient ? GraphTexture(baselineId, context, true) : Impl::NamedTexture{};
-		if (ambient &&
-			(!normal.IsValid() || !response.IsValid() || !baseline.IsValid() ||
-			 baseline.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT || baseline.Width != target.Width ||
-			 baseline.Height != target.Height || normal.Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-			 response.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT || normal.Width != target.Width ||
-			 normal.Height != target.Height || response.Width != target.Width ||
-			 response.Height != target.Height))
+		if (ambient && (!normal.IsValid() || !response.IsValid() || !baseline.IsValid() ||
+						!HoldsLightAndAlpha(baseline.Format) || baseline.Width != target.Width ||
+						baseline.Height != target.Height || !HoldsSurface(normal.Format) ||
+						!HoldsLightAndAlpha(response.Format) || normal.Width != target.Width ||
+						normal.Height != target.Height || response.Width != target.Width ||
+						response.Height != target.Height))
 			return false;
 		const auto directionalResponse =
 			directional ? GraphTexture(directionalId, context, true) : Impl::NamedTexture{};
 		if (directional &&
-			(!directionalResponse.IsValid() ||
-			 directionalResponse.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT ||
+			(!directionalResponse.IsValid() || !HoldsLightAndAlpha(directionalResponse.Format) ||
 			 directionalResponse.Width != target.Width || directionalResponse.Height != target.Height))
 			return false;
 		if (spatialOverlay ? paired : (layerIndex != 0 && !paired)) return false;
 		const auto depth = paired ? GraphTexture(depthId, context, true) : Impl::NamedTexture{};
-		if (paired && (!depth.IsValid() || depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-					   depth.Width != target.Width || depth.Height != target.Height))
+		if (paired && (!depth.IsValid() || !HoldsDistance(depth.Format) || depth.Width != target.Width ||
+					   depth.Height != target.Height))
 			return false;
 		State->RecordPortalImports(Live.Command, view, Input.TargetSlot);
 		for (const auto &image : State->ImportedPortals) {
@@ -240,11 +236,8 @@ namespace engine::render {
 			Count(RenderCounter::EyeImageBlits, directional ? 6 : ambient ? 5 : paired ? 2 : 1);
 			Count(
 				RenderCounter::EyeImageOutputBytes,
-				uint64_t(target.Width) * target.Height *
-					(directional ? 64
-					 : ambient	 ? 48
-					 : paired	 ? 12
-								 : 8)
+				target.Bytes() + depth.Bytes() + normal.Bytes() + response.Bytes() + baseline.Bytes() +
+					directionalResponse.Bytes()
 			);
 			return true;
 		}
@@ -282,6 +275,13 @@ namespace engine::render {
 
 		SDL_GPUColorTargetInfo interfaceTarget{};
 		interfaceTarget.texture = target.Texture;
+		// A hook that draws only in the window's format draws beside the image and
+		// is copied into it.
+		if (Prepared.DrawInterface && !Input.GameInterfaceHook->DrawScreenInto(target.Format) &&
+			target.Format != State->ColourFormat()) {
+			interfaceTarget.texture = State->EnsureInterfaceImage(target.Width, target.Height);
+			if (interfaceTarget.texture == nullptr) return false;
+		}
 		interfaceTarget.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		interfaceTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		interfaceTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -305,8 +305,17 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("interface pass", core::ProfileCategory::Render);
 		Live.SnapshotScreenStatus = Input.GameInterfaceHook->RecordChecked(Live.Command, pass);
 		Live.SnapshotNodePerformed = Live.SnapshotScreenStatus == OverlayRecordStatus::Complete;
-		Live.SnapshotNodeOutput = interfaceTarget.texture;
+		Live.SnapshotNodeOutput = target.Texture;
 		SDL_EndGPURenderPass(pass);
+		if (interfaceTarget.texture != target.Texture) {
+			SDL_GPUBlitInfo blit{};
+			blit.source = {interfaceTarget.texture, 0, 0, 0, 0, target.Width, target.Height};
+			blit.destination = {target.Texture, 0, 0, 0, 0, target.Width, target.Height};
+			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+			blit.filter = SDL_GPU_FILTER_NEAREST;
+			blit.cycle = true;
+			SDL_BlitGPUTexture(Live.Command, &blit);
+		}
 		Result.DrawCalls++;
 		return true;
 	}

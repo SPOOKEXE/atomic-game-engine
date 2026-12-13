@@ -285,6 +285,8 @@ namespace engine::render {
 		// @param commandBuffer The frame's `SDL_GPUCommandBuffer *`.
 		// @param renderPass    An open pass bound to the interface target.
 		void Record(void *commandBuffer, void *renderPass) override;
+		// Draws the screen layer into an image of another format than the window's.
+		bool DrawScreenInto(uint32_t format) override;
 		// Records the screen layer and reports whether it completed.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *renderPass) override;
 
@@ -419,6 +421,9 @@ namespace engine::render {
 			bool *complete = nullptr
 		);
 
+		// Binds a screen pipeline for the image the pass that is open draws into.
+		void BindScreen(void *renderPass, void *pipeline);
+
 		bool *WorldCheck = nullptr;
 		bool *ScreenCheck = nullptr;
 		OverlayRecordStatus LastPreparation = OverlayRecordStatus::Unknown;
@@ -427,6 +432,10 @@ namespace engine::render {
 		// Owns the pipelines below, the shader variants' and their twins for other
 		// target formats.
 		std::shared_ptr<TargetPipelines> Graphics;
+		// What `Record` draws into, and what the open screen pass draws into: groups
+		// and retained layers keep the window's format.
+		uint32_t ScreenFormat = 0;
+		uint32_t PassFormat = 0;
 		void *Pipeline = nullptr;
 		void *SpatialPipeline = nullptr;
 		void *SpatialTopPipeline = nullptr;

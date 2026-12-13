@@ -575,10 +575,11 @@ namespace engine::graph {
 					}
 				// Every built-in storage image has its format spelled in the shader,
 				// the weather history images hold copies of two of them, a packed plane
-				// is read back as four float32 values, and `blit` has its own `format`.
+				// is read back as four float32 values, `blit` has its own `format`, and
+				// the last frame is a copy of what the view showed.
 				output.FixedFormat =
 					(output.Kind == ResourceKind::Storage && spec.Kind != core::Name("dispatch")) ||
-					Named(spec.Kind, {"weather-history", "pack-channels", "blit"});
+					Named(spec.Kind, {"weather-history", "pack-channels", "blit", "last-frame"});
 			}
 		}
 

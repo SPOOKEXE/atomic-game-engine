@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -70,27 +71,6 @@ namespace engine::render {
 			return DependsOnKind(pipeline, consumer, required, visited);
 		}
 
-		// Whether a node of this kind draws into whatever format the graph declares,
-		// with a device pipeline made for it. Every other pass draws into a target
-		// whose format the renderer fixes.
-		bool DrawsAnyFormat(core::Name kind, std::span<const core::Name> customKinds) {
-			static constexpr std::array authored{
-				std::string_view("raster"),
-				std::string_view("fxaa"),
-				std::string_view("taa"),
-				std::string_view("smaa-edges"),
-				std::string_view("smaa-blend"),
-				std::string_view("smaa-resolve"),
-				std::string_view("exposure-grade"),
-				std::string_view("hsv"),
-				std::string_view("mix"),
-				std::string_view("transform-crop"),
-				std::string_view("blur"),
-			};
-			return std::find(authored.begin(), authored.end(), kind.Text()) != authored.end() ||
-				   std::find(customKinds.begin(), customKinds.end(), kind) != customKinds.end();
-		}
-
 		const graph::PortSpec *
 		WrittenPort(const graph::Node &node, const graph::NodeKindSpec &spec, size_t output) {
 			const core::Name name = output < node.WritePorts.size() ? node.WritePorts[output] : core::Name{};
@@ -122,17 +102,111 @@ namespace engine::render {
 			return false;
 		}
 
-		// Refuses a precision on a target whose format this renderer fixes, and asks
-		// the device for the formats it is told to draw into otherwise.
+		template <size_t Size> bool KindIn(core::Name kind, const std::array<std::string_view, Size> &kinds) {
+			return std::find(kinds.begin(), kinds.end(), kind.Text()) != kinds.end();
+		}
+
+		// Settles what every image is stored as, and how passes use it.
+		//
+		// A document may declare a resource in a format the pass behind it cannot
+		// write: the renderer makes those images itself, or draws them in the
+		// swapchain's format. Such a declaration becomes the format really used, so
+		// the profile counts the bytes that exist.
+		std::vector<ImageUse> SettleImages(graph::RenderGraph &pipeline) {
+			static constexpr std::array made{
+				std::string_view("gbuffer"),
+				std::string_view("depth-linearise"),
+				std::string_view("depth-validity"),
+				std::string_view("depth-peel"),
+				std::string_view("camera-motion"),
+				std::string_view("ssao"),
+				std::string_view("deferred-lighting"),
+				std::string_view("sky"),
+				std::string_view("fog"),
+				std::string_view("surface-capture")
+			};
+			static constexpr std::array pictures{
+				std::string_view("tonemap"),
+				std::string_view("present"),
+				std::string_view("interface"),
+				std::string_view("overlay"),
+				std::string_view("last-frame")
+			};
+			// Passes that add to the image they read, so what its values mean
+			// carries over.
+			static constexpr std::array carries{
+				std::string_view("transparent"),
+				std::string_view("mirror-overlay"),
+				std::string_view("wormholes"),
+				std::string_view("shader-lenses"),
+				std::string_view("dof"),
+				std::string_view("god-rays"),
+				std::string_view("exposure-grade"),
+				std::string_view("hsv"),
+				std::string_view("mix"),
+				std::string_view("transform-crop"),
+				std::string_view("blur")
+			};
+			std::vector<ImageUse> images(pipeline.ResourceCount());
+			std::vector<uint8_t> written(pipeline.ResourceCount(), 0);
+			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+				const graph::NodeKindSpec *spec = graph::FindNodeKind(node.Kind);
+				for (size_t output = 0; output < node.Writes.size(); ++output) {
+					const graph::ResourceId resource = node.Writes[output];
+					const graph::ResourceDesc *desc = pipeline.FindResourceDesc(resource);
+					if (desc == nullptr) continue;
+					ImageUse &use = images[resource.Value - 1];
+					use.Drawn |= node.Kind == core::Name("skybox-compute") ||
+								 node.Kind == core::Name("weather-reconstruct");
+					if (std::exchange(written[resource.Value - 1], 1) != 0) continue;
+
+					graph::Precision width{};
+					const bool measured = graph::PrecisionOf(desc->Format, width);
+					const graph::PortSpec *port =
+						spec != nullptr ? WrittenPort(node, *spec, output) : nullptr;
+					use.Asked = measured && AsksForPrecision(pipeline, resource);
+					use.Presented = KindIn(node.Kind, pictures);
+					if (use.Presented) {
+						use.Asked = use.Asked && width != graph::Precision::UNorm8;
+						if (!use.Asked && graph::BitsPerPixel(desc->Format) != 32)
+							pipeline.SetFormat(resource, graph::ResourceFormat::RGBA8_SRGB);
+					} else if (port != nullptr && KindIn(node.Kind, made)) {
+						graph::ResourceFormat format{};
+						std::string reason;
+						// Three channels are stored in four, so float11 serves a four
+						// channel port whose alpha nobody reads.
+						const auto stored = [](graph::ResourceFormat held) {
+							const uint32_t channels = graph::ChannelCount(held);
+							return channels == 3 ? 4 : channels;
+						};
+						if (!measured || stored(desc->Format) != stored(port->Format) ||
+							!graph::CheckPrecision(*port, width, format, reason))
+							pipeline.SetFormat(resource, port->Format);
+					}
+
+					if (!use.Asked || port == nullptr || !HoldsLight(desc->Format)) continue;
+					use.Encoded = !HoldsLight(port->Format);
+					if (!KindIn(node.Kind, carries) || node.Reads.empty()) continue;
+					const graph::ResourceId source = node.Reads.front();
+					const graph::ResourceDesc *read = pipeline.FindResourceDesc(source);
+					if (read != nullptr)
+						use.Encoded = !HoldsLight(read->Format) || images[source.Value - 1].Encoded;
+				}
+			}
+			return images;
+		}
+
+		// Adds the format of every output a node asks a precision of to what the
+		// device has to support, and refuses the ones this renderer fixes.
 		//
 		// @param needs  Gains the format of every written resource a precision set.
 		// @param reason Filled on refusal with the target, its width and the remedy.
 		// @return Whether the node has to be refused.
-		bool FixedTargetRefusesPrecision(
+		bool AskedFormatRefused(
 			const graph::RenderGraph &pipeline,
 			const graph::Node &node,
 			const graph::NodeKindSpec &spec,
-			std::span<const core::Name> customKinds,
 			graph::NodeRequirements &needs,
 			std::string &reason
 		) {
@@ -143,11 +217,11 @@ namespace engine::render {
 				if (!graph::PrecisionOf(target.Format, asked) ||
 					!AsksForPrecision(pipeline, node.Writes[output]))
 					continue;
-				if (DrawsAnyFormat(node.Kind, customKinds)) {
+				const graph::PortSpec *port = WrittenPort(node, spec, output);
+				if (graph::NumericClassOf(asked) != graph::NumericClass::Depth) {
 					needs.Formats.push_back(target.Format);
 					continue;
 				}
-				const graph::PortSpec *port = WrittenPort(node, spec, output);
 				if (port == nullptr || !graph::PrecisionOf(port->Format, fixed) || asked == fixed) continue;
 				reason = "this renderer draws '" + std::string(port->Name.Text()) + "' of " +
 						 std::string(node.Kind.Text()) + " at " + graph::Describe(fixed) + " and not " +
@@ -388,7 +462,7 @@ namespace engine::render {
 						}
 						needs.Formats = {targetFormat};
 					}
-					if (FixedTargetRefusesPrecision(pipeline, *node, *spec, customKinds, needs, reason)) {
+					if (AskedFormatRefused(pipeline, *node, *spec, needs, reason)) {
 						stage = PipelineAdmissionStage::Backend;
 						offender = node->Name;
 						return false;
@@ -489,10 +563,6 @@ namespace engine::render {
 			std::vector<uint8_t> Nodes;
 			uint16_t Families = 0;
 		};
-
-		template <size_t Size> bool KindIn(core::Name kind, const std::array<std::string_view, Size> &kinds) {
-			return std::find(kinds.begin(), kinds.end(), kind.Text()) != kinds.end();
-		}
 
 		uint16_t RetainedFamiliesOf(const graph::RenderGraph &pipeline, std::span<const uint8_t> retained) {
 			static constexpr std::array uploadKinds{
@@ -608,8 +678,8 @@ namespace engine::render {
 						std::find(customKinds.begin(), customKinds.end(), node->Kind) != customKinds.end();
 					// Path tracing advances its accumulation even when the scene is unchanged.
 					// Other history resources are caches and do not make their writers temporal.
-					const bool temporal = node->Kind == core::Name("pathtrace") ||
-										  node->Kind == core::Name("reference-trace");
+					const bool temporal =
+						node->Kind == core::Name("pathtrace") || node->Kind == core::Name("reference-trace");
 					const bool consumesLive =
 						std::any_of(node->Reads.begin(), node->Reads.end(), [&](graph::ResourceId resource) {
 							return resource.Value < liveResources.size() &&
@@ -630,10 +700,12 @@ namespace engine::render {
 
 	PipelineCompilation CompilePipeline(
 		core::Name name,
-		const graph::RenderGraph &pipeline,
+		const graph::RenderGraph &authored,
 		const DeviceCaps *caps,
 		std::span<const core::Name> customKinds
 	) {
+		graph::RenderGraph pipeline = authored;
+		std::vector<ImageUse> images = SettleImages(pipeline);
 		graph::CompiledGraph compiled;
 		graph::ExecutionSchedule schedule;
 		PipelineCompilation result;
@@ -677,7 +749,7 @@ namespace engine::render {
 		nodeLookup.Rebuild(pipeline);
 		result.Package = InstalledPipeline{
 			.Name = name,
-			.Graph = pipeline,
+			.Graph = std::move(pipeline),
 			.Compiled = std::move(compiled),
 			.Projection = std::move(projection),
 			.EntityNodes = std::move(entityNodes),
@@ -689,6 +761,8 @@ namespace engine::render {
 			.IdentitySources = std::move(identitySources),
 			.Buffers = std::move(buffers),
 			.Roles = {},
+			.Images = std::move(images),
+			.Formats = {},
 			.NodeLookup = std::move(nodeLookup),
 			.PlanDiagnostics = {},
 		};

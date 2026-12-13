@@ -450,7 +450,7 @@ namespace engine::render {
 		// of the viewer, so a world drawn from two panels wants two images per
 		// pane. Resolved once here and read everywhere below, so no pass can
 		// reach the wrong bank. See `Impl::SurfaceBanks`.
-		Prepared.Bank = &State->SurfacesAt(Input.TargetSlot);
+		Prepared.Bank = &State->SurfacesAt(Input.TargetSlot, Prepared.Pipeline->Formats.Surface);
 		Impl::SurfaceBank &bank = *Prepared.Bank;
 
 		// The default recursion depth of the shared capture tree; an explicit
@@ -1367,6 +1367,7 @@ namespace engine::render {
 		sizes.OcclusionHeight = Prepared.SceneHeight;
 		sizes.LitWidth = Prepared.SceneWidth;
 		sizes.LitHeight = Prepared.SceneHeight;
+		sizes.Formats = Prepared.Pipeline->Formats;
 		sizes.FirstSurfaceValidity = Recording.GraphEnabled(core::Name("depth-validity"));
 		sizes.SecondSurface = Recording.GraphEnabled(core::Name("depth-peel"));
 		sizes.CameraMotion = Recording.GraphEnabled(core::Name("camera-motion"));

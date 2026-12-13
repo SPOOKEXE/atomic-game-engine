@@ -608,10 +608,8 @@ namespace engine::render {
 			return PublishIdentity(context, sourceId, targetId);
 		}
 		const auto output = GraphTexture(context.Writes.front(), context, true);
-		if (!input.IsValid() || !depth.IsValid() || !output.IsValid() ||
-			input.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || output.Format != input.Format ||
-			input.Texture == output.Texture)
+		if (!input.IsValid() || !depth.IsValid() || !output.IsValid() || !HoldsLight(input.Format) ||
+			!HoldsDistance(depth.Format) || !HoldsLight(output.Format) || input.Texture == output.Texture)
 			return false;
 
 		ENGINE_PROFILE_CAT("wormholes", core::ProfileCategory::Render);
@@ -860,6 +858,7 @@ namespace engine::render {
 				SDL_GPURenderPass *pass = OpenScenePass(
 					cube->Colour,
 					cube->Depth,
+					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 					false,
 					&whole,
 					Prepared.SceneLights,
@@ -1016,6 +1015,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass = OpenScenePass(
 				layer.Colour,
 				layer.Depth,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 				true,
 				&whole,
 				Prepared.SceneLights,

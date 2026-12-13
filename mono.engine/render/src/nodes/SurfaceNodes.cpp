@@ -523,6 +523,7 @@ namespace engine::render {
 			}
 			++Result.SurfacePasses;
 		};
+		const TargetFormats formats = PackTargetFormats(bank.Format, State->DepthFormat);
 		// One capture inside an open atlas page pass, at `x`, `y` of the page.
 		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
 									 SDL_GPURenderPass *pass,
@@ -533,7 +534,7 @@ namespace engine::render {
 			const SDL_Rect scissor{int(x), int(y), int(entry.Width), int(entry.Height)};
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
-			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr);
+			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
 			if (!drawCapture(entry, pass, x, y, ribbonFirst)) {
 				return false;
 			}
@@ -546,6 +547,7 @@ namespace engine::render {
 			auto *pass = OpenScenePass(
 				page,
 				bank.AtlasDepth,
+				formats,
 				false,
 				nullptr,
 				Prepared.SceneLights,
@@ -614,7 +616,15 @@ namespace engine::render {
 			}
 			const SDL_GPUViewport viewport{0, 0, float(entry.Width), float(entry.Height), 0, 1};
 			auto *pass = OpenScenePass(
-				colour, depth, false, &viewport, Prepared.SceneLights, nullptr, WorldColourTarget::Hdr, true
+				colour,
+				depth,
+				formats,
+				false,
+				&viewport,
+				Prepared.SceneLights,
+				nullptr,
+				WorldColourTarget::Hdr,
+				true
 			);
 			if (pass == nullptr) {
 				return false;

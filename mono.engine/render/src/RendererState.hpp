@@ -344,6 +344,52 @@ namespace engine::render {
 					}
 				}
 			}
+			ReadImageFormats(pipeline);
+		}
+
+		// Takes the format of every image the renderer makes for a view from the
+		// graph resource that names it. Fog writes over the lit image only while
+		// both have one format, and into a graph target of its own otherwise.
+		static void ReadImageFormats(InstalledPipeline &pipeline) {
+			ViewImageFormats &formats = pipeline.Formats;
+			formats = {};
+			const auto formatOf = [&](ResourceRole role) -> std::optional<SDL_GPUTextureFormat> {
+				for (const auto &[identifier, held] : pipeline.Roles) {
+					if (static_cast<ResourceRole>(held) != role) continue;
+					for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); ++value) {
+						const graph::ResourceDesc &desc =
+							*pipeline.Graph.FindResourceDesc(graph::ResourceId{value});
+						if (desc.Name.Id() == identifier)
+							return DeviceFormat(desc.Format, SDL_GPU_TEXTUREFORMAT_INVALID);
+					}
+				}
+				return std::nullopt;
+			};
+			const auto take = [&](ResourceRole role, SDL_GPUTextureFormat &format) {
+				format = formatOf(role).value_or(format);
+			};
+			take(ResourceRole::Albedo, formats.Albedo);
+			take(ResourceRole::Normal, formats.Normal);
+			take(ResourceRole::Material, formats.Material);
+			take(ResourceRole::Emissive, formats.Emissive);
+			take(ResourceRole::MeshUv, formats.MeshUv);
+			take(ResourceRole::ObjectIds, formats.ObjectIds);
+			take(ResourceRole::SemanticIds, formats.SemanticIds);
+			take(ResourceRole::PartIds, formats.PartIds);
+			take(ResourceRole::LinearDepth, formats.LinearDepth);
+			take(ResourceRole::FirstSurfaceValidity, formats.FirstSurfaceValidity);
+			take(ResourceRole::CameraMotionVectors, formats.CameraMotion);
+			take(ResourceRole::SecondSurfaceDepth, formats.SecondSurfaceDepth);
+			take(ResourceRole::SecondSurfaceValidity, formats.SecondSurfaceValidity);
+			take(ResourceRole::Occlusion, formats.Occlusion);
+			take(ResourceRole::SkyLit, formats.SkyLit);
+			take(ResourceRole::Surface, formats.Surface);
+			take(ResourceRole::VolumeLit, formats.Lit);
+			take(ResourceRole::Lit, formats.Lit);
+			if (formatOf(ResourceRole::VolumeLit).value_or(formats.Lit) != formats.Lit)
+				std::erase_if(pipeline.Roles, [](const auto &entry) {
+					return static_cast<ResourceRole>(entry.second) == ResourceRole::VolumeLit;
+				});
 		}
 
 		ResourceRole RoleFor(core::Name resource) const {
@@ -795,26 +841,11 @@ namespace engine::render {
 			bool IsValid() const {
 				return Texture != nullptr && Width > 0 && Height > 0;
 			}
-		};
 
-		// What the renderer-owned images hold. These are what the engine's own
-		// documents resolve to; a graph's precision words replace them.
-		struct PbrFormats {
-			SDL_GPUTextureFormat Albedo = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-			SDL_GPUTextureFormat Normal = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
-			SDL_GPUTextureFormat Material = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-			SDL_GPUTextureFormat Emissive = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUTextureFormat MeshUv = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-			SDL_GPUTextureFormat LinearDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-			SDL_GPUTextureFormat FirstSurfaceValidity = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-			SDL_GPUTextureFormat CameraMotion = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-			SDL_GPUTextureFormat SecondSurfaceDepth = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-			SDL_GPUTextureFormat SecondSurfaceValidity = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-			SDL_GPUTextureFormat Occlusion = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
-			SDL_GPUTextureFormat Lit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUTextureFormat SkyLit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-
-			bool operator==(const PbrFormats &) const = default;
+			// The size of its one level, or nothing without a texture.
+			uint64_t Bytes() const {
+				return IsValid() ? SDL_CalculateGPUTextureFormatSize(Format, Width, Height, 1) : 0;
+			}
 		};
 
 		// The size and format of every renderer-owned image. A change remakes them.
@@ -834,7 +865,7 @@ namespace engine::render {
 			bool CameraMotion = false;
 			// Whether ambient occlusion traces into a half-resolution target first.
 			bool HalfOcclusion = false;
-			PbrFormats Formats;
+			ViewImageFormats Formats;
 
 			bool operator==(const PbrDimensions &) const = default;
 		};
@@ -966,6 +997,10 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
+		// An image in the window's format for an interface hook that draws in no
+		// other, made when a graph first asks for another. One serves every view.
+		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
+		NamedTexture InterfaceImage;
 		void ReleasePbr(PbrSlot &slot);
 
 		// Graph-owned history images hold each world's sky and cloud layers. This
@@ -3325,6 +3360,11 @@ namespace engine::render {
 			// Targets no slot holds now, of any size; see `CaptureTarget`.
 			std::vector<CaptureTarget> SpareTargets;
 
+			// What every colour image here is stored as, whatever the window's format
+			// is: captures hold scene radiance, which the view's own tonemap maps.
+			// `SurfacesAt` empties the bank when the graph asks for another format.
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
 			// Counts the frames this bank was drawn, for aging the spares.
 			uint64_t SpareFrame = 0;
 
@@ -3367,6 +3407,19 @@ namespace engine::render {
 			}
 			return SurfaceBanks[viewport];
 		}
+
+		// One viewport's bank, holding images of `format`.
+		SurfaceBank &SurfacesAt(size_t viewport, SDL_GPUTextureFormat format) {
+			SurfaceBank &bank = SurfacesAt(viewport);
+			if (bank.Format != format) {
+				ReleaseSurfaces(bank);
+				bank.Format = format;
+			}
+			return bank;
+		}
+
+		// Frees every texture of a bank and forgets what its slots held.
+		void ReleaseSurfaces(SurfaceBank &bank);
 
 		SDL_GPUSampler *SurfaceSampler = nullptr;
 
@@ -3430,20 +3483,16 @@ namespace engine::render {
 		};
 		SurfaceImageView SurfaceImage(const SurfaceBank &bank, const SurfaceSlotState &surface) const;
 
-		// Page `index` of `pages`, made on first use. Null when the device
-		// refused it.
-		SDL_GPUTexture *EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index);
+		// Page `index` of the bank's root pages, made on first use. Null when the
+		// device refused it.
+		SDL_GPUTexture *EnsureAtlasPage(SurfaceBank &bank, size_t index);
 
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
-		// The colour format of every surface capture, whatever the window's is:
-		// captures hold scene radiance, which the view's own tonemap maps.
-		static constexpr SDL_GPUTextureFormat CAPTURE_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
-		// first use, for `CAPTURE_FORMAT` targets.
+		// first use.
 		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
 

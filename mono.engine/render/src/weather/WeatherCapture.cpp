@@ -278,7 +278,7 @@ namespace engine::render {
 			capture.CameraDepth = {forward.X, forward.Y, forward.Z, -forward.Dot(camera.Position)};
 			if (!RecordWeatherFallback(
 					context,
-					{colour, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+					{colour, width, height, Prepared.Bank->Format},
 					{depth, width, height, State->DepthFormat},
 					{scratch.Composite, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
 					{},
@@ -290,12 +290,22 @@ namespace engine::render {
 				))
 				return false;
 		}
-		auto *copy = SDL_BeginGPUCopyPass(Live.Command);
-		if (!copy) return false;
-		const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
-		const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
-		SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
-		SDL_EndGPUCopyPass(copy);
+		if (Prepared.Bank->Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
+			if (!copy) return false;
+			const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
+			const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
+			SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
+			SDL_EndGPUCopyPass(copy);
+		} else {
+			// A copy needs equal formats, so a capture of another width is drawn.
+			SDL_GPUBlitInfo blit{};
+			blit.source = {scratch.Composite, 0, 0, 0, 0, width, height};
+			blit.destination = {colour, 0, 0, 0, 0, width, height};
+			blit.load_op = SDL_GPU_LOADOP_LOAD;
+			blit.filter = SDL_GPU_FILTER_NEAREST;
+			SDL_BlitGPUTexture(Live.Command, &blit);
+		}
 		Count(RenderCounter::WeatherCaptureViews, 1);
 		StageHistoryWrites(context, Live.Command);
 		return true;

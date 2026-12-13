@@ -48,7 +48,7 @@ namespace engine::render {
 		if (!Prepared.HaveInstances || (Prepared.SurfaceInCamera == 0 && Prepared.TransparentSurfaces == 0))
 			return true;
 
-		const bool hdr = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const bool hdr = WritesLight(context.Writes, target);
 		const TargetFormats formats = PackTargetFormats(target.Format, Live.DepthFormat);
 		Live.ColourTarget.texture = target.Texture;
 		Live.ColourTarget.load_op = SDL_GPU_LOADOP_LOAD;

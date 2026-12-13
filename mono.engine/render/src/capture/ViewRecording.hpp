@@ -254,6 +254,7 @@ namespace engine::render {
 		SDL_GPURenderPass *OpenScenePass(
 			SDL_GPUTexture *colour,
 			SDL_GPUTexture *depth,
+			TargetFormats formats,
 			bool cycle,
 			const SDL_GPUViewport *viewport,
 			const LightUniforms &passLights,
@@ -266,8 +267,12 @@ namespace engine::render {
 		// The state `OpenScenePass` primes a pass with, again: what a capture
 		// sharing an atlas page pass needs before it draws, since the capture
 		// before it left its own pipeline and uniforms bound.
-		void
-		PrimeScenePass(SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target);
+		void PrimeScenePass(
+			SDL_GPURenderPass *pass,
+			const LightUniforms &passLights,
+			WorldColourTarget target,
+			TargetFormats formats
+		);
 
 		// Draws the requested editor grid over the opaque world, using this capture's camera and clip.
 		void DrawGroundGrid(
@@ -333,9 +338,17 @@ namespace engine::render {
 		// `nodes/HighlightNodes.cpp`.
 		//
 		// @param target The transparent node's output.
+		// @param linear Whether it holds linear light. See `WritesLight`.
 		// @param depth  The scene depth the transparent pass tested against.
 		// @return False when a GPU pass could not open.
-		bool RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth);
+		bool RecordHighlights(const Impl::NamedTexture &target, bool linear, SDL_GPUTexture *depth);
+
+		// Whether a pass writes linear light into its first output, and not values
+		// a display shows as they are.
+		//
+		// @param writes The pass's outputs.
+		// @param target The texture of the first one.
+		bool WritesLight(std::span<const graph::ResourceId> writes, const Impl::NamedTexture &target) const;
 
 		// The renderer-owned texture a named resource role resolves to.
 		//

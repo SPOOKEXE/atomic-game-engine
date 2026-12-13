@@ -980,46 +980,18 @@ namespace engine::render {
 		if (State->LocalShadowAtlas) {
 			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
 		}
+		if (State->InterfaceImage.Texture) {
+			gpu::ReleaseTexture(device, State->InterfaceImage.Texture);
+			State->InterfaceImage = {};
+		}
 		if (State->BeamTexture) {
 			gpu::ReleaseTexture(device, State->BeamTexture);
 		}
 		if (State->ShadowSampler) {
 			SDL_ReleaseGPUSampler(device, State->ShadowSampler);
 		}
-		for (Impl::SurfaceBank &bank : State->SurfaceBanks) {
-			ReleaseWeatherCapture(device, bank.WeatherCapture);
-			for (Impl::SurfaceSlotState &surface : bank.Surfaces) {
-				if (surface.Texture) {
-					gpu::ReleaseTexture(device, surface.Texture);
-				}
-				if (surface.Depth) {
-					gpu::ReleaseTexture(device, surface.Depth);
-				}
-			}
-
-			for (Impl::MirrorLevel &level : bank.Mirrors) {
-				for (Impl::CaptureTarget &target : level.Targets) {
-					if (target.Colour) {
-						gpu::ReleaseTexture(device, target.Colour);
-					}
-					if (target.Depth) {
-						gpu::ReleaseTexture(device, target.Depth);
-					}
-				}
-			}
-			for (const Impl::CaptureTarget &spare : bank.SpareTargets) {
-				gpu::ReleaseTexture(device, spare.Colour);
-				gpu::ReleaseTexture(device, spare.Depth);
-			}
-			for (SDL_GPUTexture *page : bank.RootPages) {
-				if (page) {
-					gpu::ReleaseTexture(device, page);
-				}
-			}
-			if (bank.AtlasDepth) {
-				gpu::ReleaseTexture(device, bank.AtlasDepth);
-			}
-		}
+		for (Impl::SurfaceBank &bank : State->SurfaceBanks)
+			State->ReleaseSurfaces(bank);
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.

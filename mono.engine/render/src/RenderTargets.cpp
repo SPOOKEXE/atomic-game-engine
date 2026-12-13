@@ -542,6 +542,25 @@ namespace engine::render {
 		return true;
 	}
 
+	SDL_GPUTexture *Renderer::Impl::EnsureInterfaceImage(uint32_t width, uint32_t height) {
+		if (InterfaceImage.IsValid() && InterfaceImage.Width == width && InterfaceImage.Height == height)
+			return InterfaceImage.Texture;
+		if (InterfaceImage.Texture != nullptr) gpu::ReleaseTexture(Device, InterfaceImage.Texture);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = ColourFormat();
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		InterfaceImage = {gpu::CreateTexture(Device, &info), width, height, info.format};
+		if (InterfaceImage.Texture == nullptr)
+			ENGINE_ERROR("interface image {}x{}: {}", width, height, SDL_GetError());
+		return InterfaceImage.Texture;
+	}
+
 	bool Renderer::Impl::EnsurePbr(size_t index, const PbrDimensions &dimensions) {
 		PbrSlot &slot = PbrAt(index);
 		if (slot.Albedo.IsValid() && slot.Dimensions == dimensions) {
@@ -576,7 +595,7 @@ namespace engine::render {
 			complete = complete && image.Texture != nullptr;
 		};
 
-		const PbrFormats &formats = dimensions.Formats;
+		const ViewImageFormats &formats = dimensions.Formats;
 		const uint32_t targetWidth = dimensions.TargetWidth, targetHeight = dimensions.TargetHeight;
 		const uint32_t viewWidth = dimensions.ViewWidth, viewHeight = dimensions.ViewHeight;
 		const uint32_t occlusionWidth = dimensions.OcclusionWidth;
@@ -586,9 +605,9 @@ namespace engine::render {
 		make(made.Material, formats.Material, targetWidth, targetHeight);
 		make(made.Emissive, formats.Emissive, targetWidth, targetHeight);
 		make(made.MeshUv, formats.MeshUv, targetWidth, targetHeight);
-		make(made.ObjectIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
-		make(made.SemanticIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
-		make(made.PartIds, SDL_GPU_TEXTUREFORMAT_R32_UINT, targetWidth, targetHeight);
+		make(made.ObjectIds, formats.ObjectIds, targetWidth, targetHeight);
+		make(made.SemanticIds, formats.SemanticIds, targetWidth, targetHeight);
+		make(made.PartIds, formats.PartIds, targetWidth, targetHeight);
 		make(made.LinearDepth, formats.LinearDepth, dimensions.LinearWidth, dimensions.LinearHeight);
 		if (dimensions.FirstSurfaceValidity)
 			make(made.FirstSurfaceValidity, formats.FirstSurfaceValidity, viewWidth, viewHeight);
@@ -887,29 +906,12 @@ namespace engine::render {
 			return {};
 		}
 
-		bool presentationImage = false;
-		bool clearableSky = false;
-		bool haveWriter = false;
-		for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
-			const graph::Node *writer = pipeline.Graph.Find(graph::NodeId{value});
-			if (writer == nullptr ||
-				std::find(writer->Writes.begin(), writer->Writes.end(), resource) == writer->Writes.end()) {
-				continue;
-			}
-			if (!haveWriter) {
-				// Tonemap already produces display-encoded colour and its pipeline uses ColourFormat.
-				presentationImage =
-					writer->Kind == core::Name("tonemap") || writer->Kind == core::Name("present") ||
-					writer->Kind == core::Name("interface") || writer->Kind == core::Name("overlay");
-				haveWriter = true;
-			}
-			clearableSky |= writer->Kind == core::Name("skybox-compute");
-		}
-		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !presentationImage) {
+		const ImageUse &use = pipeline.Images[resource.Value - 1];
+		if (desc->External && desc->Lifetime == graph::ResourceLifetime::External && !use.Presented) {
 			return {};
 		}
 		const SDL_GPUTextureFormat format =
-			presentationImage ? ColourFormat() : DeviceFormat(desc->Format, DepthFormat);
+			use.Presented && !use.Asked ? ColourFormat() : DeviceFormat(desc->Format, DepthFormat);
 		if (format == SDL_GPU_TEXTUREFORMAT_INVALID) {
 			ENGINE_WARN("graph resource '{}' uses a format the renderer cannot allocate", desc->Name.Text());
 			return {};
@@ -963,7 +965,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			if (desc->Kind == graph::ResourceKind::Storage) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-				if (clearableSky) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+				if (use.Drawn) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 			} else if (desc->Kind == graph::ResourceKind::Depth) {
 				info.usage |= SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
 			} else {
@@ -1269,7 +1271,7 @@ namespace engine::render {
 
 		if (atlas) {
 			const auto cell = bank.RootCells.Allocate(width, height, CAPTURE_ATLAS_MAX_ROOT_PAGES);
-			if (cell && EnsureAtlasPage(bank.RootPages, cell->Page) != nullptr) {
+			if (cell && EnsureAtlasPage(bank, cell->Page) != nullptr) {
 				parkHeld();
 				install(nullptr, nullptr);
 				state.Atlas = cell;
@@ -1304,6 +1306,42 @@ namespace engine::render {
 		return true;
 	}
 
+	void Renderer::Impl::ReleaseSurfaces(SurfaceBank &bank) {
+		ReleaseWeatherCapture(Device, bank.WeatherCapture);
+		for (SurfaceSlotState &surface : bank.Surfaces) {
+			if (surface.Texture) {
+				gpu::ReleaseTexture(Device, surface.Texture);
+			}
+			if (surface.Depth) {
+				gpu::ReleaseTexture(Device, surface.Depth);
+			}
+		}
+
+		for (MirrorLevel &level : bank.Mirrors) {
+			for (CaptureTarget &target : level.Targets) {
+				if (target.Colour) {
+					gpu::ReleaseTexture(Device, target.Colour);
+				}
+				if (target.Depth) {
+					gpu::ReleaseTexture(Device, target.Depth);
+				}
+			}
+		}
+		for (const CaptureTarget &spare : bank.SpareTargets) {
+			gpu::ReleaseTexture(Device, spare.Colour);
+			gpu::ReleaseTexture(Device, spare.Depth);
+		}
+		for (SDL_GPUTexture *page : bank.RootPages) {
+			if (page) {
+				gpu::ReleaseTexture(Device, page);
+			}
+		}
+		if (bank.AtlasDepth) {
+			gpu::ReleaseTexture(Device, bank.AtlasDepth);
+		}
+		bank = SurfaceBank{};
+	}
+
 	Renderer::Impl::CaptureTarget
 	Renderer::Impl::TakeCaptureTarget(SurfaceBank &bank, uint32_t width, uint32_t height) {
 		// The most recently parked spare first: it is the likeliest to be asked
@@ -1320,7 +1358,7 @@ namespace engine::render {
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = CAPTURE_FORMAT;
+		info.format = bank.Format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
 		info.height = height;
@@ -1362,7 +1400,8 @@ namespace engine::render {
 		};
 	}
 
-	SDL_GPUTexture *Renderer::Impl::EnsureAtlasPage(std::vector<SDL_GPUTexture *> &pages, size_t index) {
+	SDL_GPUTexture *Renderer::Impl::EnsureAtlasPage(SurfaceBank &bank, size_t index) {
+		std::vector<SDL_GPUTexture *> &pages = bank.RootPages;
 		if (pages.size() <= index) {
 			pages.resize(index + 1, nullptr);
 		}
@@ -1371,7 +1410,7 @@ namespace engine::render {
 		}
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = CAPTURE_FORMAT;
+		info.format = bank.Format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = CAPTURE_ATLAS_PAGE;
 		info.height = CAPTURE_ATLAS_PAGE;
@@ -1413,7 +1452,7 @@ namespace engine::render {
 		SDL_GPUShader *fragment = LoadShader("capture-clear.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		if (vertex != nullptr && fragment != nullptr) {
 			SDL_GPUColorTargetDescription target{};
-			target.format = CAPTURE_FORMAT;
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			SDL_GPUGraphicsPipelineCreateInfo info{};
 			info.vertex_shader = vertex;
 			info.fragment_shader = fragment;

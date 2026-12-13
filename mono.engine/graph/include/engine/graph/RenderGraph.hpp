@@ -869,6 +869,13 @@ namespace engine::graph {
 		// @return `false` for an unknown node.
 		bool SetEnabled(NodeId node, bool enabled);
 
+		// Changes what a resource's pixels are stored as.
+		//
+		// @param resource The resource.
+		// @param format   Its new format.
+		// @return `false` for an unknown resource.
+		bool SetFormat(ResourceId resource, ResourceFormat format);
+
 		// Checks everything that can be checked without running.
 		//
 		// @param offender Filled in with the node or resource that failed.

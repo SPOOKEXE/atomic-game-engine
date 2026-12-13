@@ -180,7 +180,8 @@ namespace engine::render {
 		}
 	};
 
-	bool ViewRecording::RecordHighlights(const Impl::NamedTexture &target, SDL_GPUTexture *depth) {
+	bool
+	ViewRecording::RecordHighlights(const Impl::NamedTexture &target, bool linear, SDL_GPUTexture *depth) {
 		const View &view = *Input.Source;
 		const size_t styleCount = std::min(view.Highlights.size(), gui::MAX_HIGHLIGHTS);
 		const uint32_t cameraCount = static_cast<uint32_t>(Prepared.OpaqueCount) + Prepared.TransparentCount;
@@ -305,7 +306,6 @@ namespace engine::render {
 		drawStyles(gui::HighlightDepthMode::AlwaysOnTop);
 		SDL_EndGPURenderPass(pass);
 
-		const bool linear = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		HighlightUniforms uniforms;
 		for (size_t style = 0; style < styleCount; ++style) {
 			const gui::HighlightStyle &row = view.Highlights[style];

@@ -3,6 +3,7 @@
 // The immutable pipeline package and diagnostics produced at admission.
 
 #include "diagnostics/FramePlanDiagnostics.hpp"
+#include "pipeline/ImageFormats.hpp"
 #include "pipeline/PipelineNodeLookup.hpp"
 #include "presentation/IdentityForwarding.hpp"
 
@@ -32,6 +33,21 @@ namespace engine::render {
 		RetainedGeometry = 1u << 7,
 	};
 
+	// What admission settled about one graph resource that holds pixels.
+	struct ImageUse {
+		// First written by a pass that makes a finished picture. It is held in the
+		// swapchain's format unless a node asks for another width.
+		bool Presented = false;
+		// A node asks for a precision on it. Never set on a `Presented` image that
+		// asks for the width a swapchain has anyway.
+		bool Asked = false;
+		// Holds values a display shows as they are, in a format that could hold
+		// linear light. A pass drawing into it encodes what it writes.
+		bool Encoded = false;
+		// A storage image that a pass also clears or draws into.
+		bool Drawn = false;
+	};
+
 	// One complete renderer execution package. Compile before replacing a registry entry.
 	struct InstalledPipeline {
 		core::Name Name;
@@ -53,6 +69,10 @@ namespace engine::render {
 		// Resource name id to the renderer's fixed role for it, filled when the
 		// pipeline is installed. A resource with no fixed role has no entry.
 		std::vector<std::pair<uint32_t, uint8_t>> Roles;
+		// One entry per resource of `Graph`, by its index.
+		std::vector<ImageUse> Images;
+		// What the images the renderer makes for each view are stored as.
+		ViewImageFormats Formats;
 		detail::EnabledNodeIndex NodeLookup;
 		mutable FramePlanDiagnosticCache PlanDiagnostics;
 	};

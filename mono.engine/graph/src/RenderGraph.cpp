@@ -435,6 +435,14 @@ namespace engine::graph {
 		return true;
 	}
 
+	bool RenderGraph::SetFormat(ResourceId resource, ResourceFormat format) {
+		if (!resource.IsValid() || resource.Value > Resources.size()) {
+			return false;
+		}
+		Resources[resource.Value - 1].Format = format;
+		return true;
+	}
+
 	const Node *RenderGraph::Find(NodeId node) const {
 		if (!node.IsValid() || node.Value > Nodes.size()) {
 			return nullptr;

@@ -664,6 +664,7 @@ namespace engine::render {
 	SDL_GPURenderPass *ViewRecording::OpenScenePass(
 		SDL_GPUTexture *colour,
 		SDL_GPUTexture *depth,
+		TargetFormats formats,
 		bool cycle,
 		const SDL_GPUViewport *viewport,
 		const LightUniforms &passLights,
@@ -709,12 +710,15 @@ namespace engine::render {
 			SDL_SetGPUScissor(pass, &scissor);
 		}
 
-		PrimeScenePass(pass, passLights, target);
+		PrimeScenePass(pass, passLights, target, formats);
 		return pass;
 	}
 
 	void ViewRecording::PrimeScenePass(
-		SDL_GPURenderPass *pass, const LightUniforms &passLights, WorldColourTarget target
+		SDL_GPURenderPass *pass,
+		const LightUniforms &passLights,
+		WorldColourTarget target,
+		TargetFormats formats
 	) {
 
 		// **The light set, pushed once for the whole pass.** Uniform state
@@ -730,14 +734,12 @@ namespace engine::render {
 		// there are none, because a stale block from a previous frame would
 		// shadow through a hole that is no longer there.
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
-		// Captures are drawn in the formats their pipelines were built for.
 		const bool hdr = target == WorldColourTarget::Hdr;
-		const TargetPipeline &pipeline = hdr ? State->HdrOpaquePipeline : State->OpaquePipeline;
 		State->BindPipeline(
 			pass,
-			pipeline,
+			hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
 			hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque,
-			pipeline.Formats
+			formats
 		);
 
 		State->BindInstanceBuffers(pass);
@@ -750,13 +752,12 @@ namespace engine::render {
 		core::Name name, const Impl::NamedTexture &source, const Impl::NamedTexture &target
 	) {
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
-			source.Format != target.Format || source.Width != target.Width ||
-			source.Height != target.Height || target.Width != Prepared.SceneWidth ||
-			target.Height != Prepared.SceneHeight)
+			source.Width != target.Width || source.Height != target.Height ||
+			target.Width != Prepared.SceneWidth || target.Height != Prepared.SceneHeight)
 			return false;
 		// Normalized attachments clamp source colour and blend factors before
 		// blending. Keep their hardware path for authored values outside 0..1.
-		if (target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) return false;
+		if (!HoldsLight(source.Format) || !HoldsLight(target.Format)) return false;
 		const TargetPipeline &pipeline = State->HdrGridCompositePipeline;
 		if (pipeline == nullptr || !State->EnsureSurfaceSampler()) return false;
 		const auto &grid = Input.Source->Grid;
@@ -991,7 +992,7 @@ namespace engine::render {
 				surface.Ready ? surface.Texture : nullptr,
 				surface.Width,
 				surface.Height,
-				Impl::CAPTURE_FORMAT,
+				State->SurfaceBanks[slot].Format,
 			};
 		}
 		if (slot >= State->PbrSlots.size()) {
@@ -1071,6 +1072,13 @@ namespace engine::render {
 			);
 		}
 		return State->FindGraphTarget(*Prepared.Pipeline, desc->Name, scope, owner);
+	}
+
+	bool ViewRecording::WritesLight(
+		std::span<const graph::ResourceId> writes, const Impl::NamedTexture &target
+	) const {
+		return HoldsLight(target.Format) && !writes.empty() &&
+			   !Prepared.Pipeline->Images[writes.front().Value - 1].Encoded;
 	}
 
 	SDL_GPUBuffer *ViewRecording::ResourceBuffer(
@@ -1203,27 +1211,6 @@ namespace engine::render {
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
 		}
-
-		// Whether a texture holds one channel, which is what the image pipeline
-		// needs to know to spread it across three rather than sampling green
-		// and blue that are not there.
-		//
-		// @param source The image about to be drawn.
-		// @return `true` for the single-channel and depth formats.
-		bool singleChannel(const ViewRecording::Impl::NamedTexture &source) {
-			switch (source.Format) {
-			case SDL_GPU_TEXTUREFORMAT_R8_UNORM:
-			case SDL_GPU_TEXTUREFORMAT_R32_FLOAT:
-			case SDL_GPU_TEXTUREFORMAT_D16_UNORM:
-			case SDL_GPU_TEXTUREFORMAT_D24_UNORM:
-			case SDL_GPU_TEXTUREFORMAT_D32_FLOAT:
-			case SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT:
-			case SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT:
-				return true;
-			default:
-				return false;
-			}
-		}
 	}
 
 	bool ViewRecording::IdentityWriterInactive(core::Name kind) const {
@@ -1271,8 +1258,9 @@ namespace engine::render {
 		const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
 		desc->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, width, height);
+		const SDL_GPUTextureFormat declared = DeviceFormat(desc->Format, State->DepthFormat);
 		if (image.Width != width || image.Height != height ||
-			image.Format != DeviceFormat(desc->Format, State->DepthFormat))
+			(image.Format != declared && !(HoldsLight(image.Format) && HoldsLight(declared))))
 			return false;
 
 		const auto fixedOutput = FixedTexture(desc->Name, Input.TargetSlot);
@@ -1374,7 +1362,7 @@ namespace engine::render {
 				Count(RenderCounter::IdentityBlitCommands, 1);
 				published = true;
 			}
-		} else if (output.Format == State->ColourFormat()) {
+		} else if (!HoldsDepth(output.Format)) {
 			EnterNamedPass(context.Name);
 			published = DrawImage(input, output, SDL_GPU_LOADOP_CLEAR);
 		}
@@ -1402,10 +1390,7 @@ namespace engine::render {
 		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, true);
 		SDL_EndGPUCopyPass(copy);
 		Count(RenderCounter::IdentityCopyCommands, 1);
-		Count(
-			RenderCounter::IdentityCopyBytes,
-			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1)
-		);
+		Count(RenderCounter::IdentityCopyBytes, target.Bytes());
 		return true;
 	}
 
@@ -1422,10 +1407,7 @@ namespace engine::render {
 		if (pass == nullptr) return false;
 		SDL_EndGPURenderPass(pass);
 		Count(RenderCounter::ColourClearCommands, 1);
-		Count(
-			RenderCounter::ColourClearBytes,
-			SDL_CalculateGPUTextureFormatSize(target.Format, target.Width, target.Height, 1)
-		);
+		Count(RenderCounter::ColourClearBytes, target.Bytes());
 		return true;
 	}
 
@@ -1454,7 +1436,7 @@ namespace engine::render {
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source.Texture, State->SurfaceSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const ImageUniformMode mode = ImageMode(singleChannel(source), reverseSpectrum);
+		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &mode, sizeof(mode));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
@@ -1498,10 +1480,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &clearAo, 1, nullptr);
 		SDL_EndGPURenderPass(pass);
 		Count(RenderCounter::OcclusionClearCommands, 1);
-		Count(
-			RenderCounter::OcclusionClearBytes,
-			uint64_t(Prepared.PbrDimensions.OcclusionWidth) * Prepared.PbrDimensions.OcclusionHeight
-		);
+		Count(RenderCounter::OcclusionClearBytes, pbr.Occlusion.Bytes());
 
 		pbr.OcclusionProvenance = {
 			.SourceState = sourceState,

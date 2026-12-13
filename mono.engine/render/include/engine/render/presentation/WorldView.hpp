@@ -67,6 +67,8 @@ namespace engine::render {
 		void Record(void *commandBuffer, void *pass) override;
 		// Records screen-space GUI and reports its completion.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *pass) override;
+		// Passes the format on to the screen layer.
+		bool DrawScreenInto(uint32_t format) override;
 
 	  private:
 		FrameOverlayHook *Spatial = nullptr;

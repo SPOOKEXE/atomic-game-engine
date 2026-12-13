@@ -272,6 +272,10 @@ namespace engine::render {
 		if (ScreenReady) Screen->Record(commandBuffer, pass);
 	}
 
+	bool WorldViewInterface::DrawScreenInto(uint32_t format) {
+		return Screen == nullptr || Screen->DrawScreenInto(format);
+	}
+
 	OverlayRecordStatus WorldViewInterface::RecordChecked(void *commandBuffer, void *pass) {
 		if (typeid(*this) != typeid(WorldViewInterface)) {
 			return FrameOverlayHook::RecordChecked(commandBuffer, pass);
@@ -486,7 +490,7 @@ namespace engine::render {
 					if (newWorld || packet.Source != instance ||
 						packet.DefinitionRevision != fieldDefinitionRevision) {
 						packet.Field = field;
-						packet.Vortex = !vortex						   ? VortexParticles::None
+						packet.Vortex = !vortex						 ? VortexParticles::None
 										: field.SpawnSamples.empty() ? VortexParticles::Generated
 																	 : VortexParticles::Authored;
 						if (packet.Vortex == VortexParticles::Generated)

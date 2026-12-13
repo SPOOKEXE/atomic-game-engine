@@ -914,8 +914,7 @@ namespace engine::render {
 		const auto validity = texture(true, "validity");
 		if (!first.IsValid() || !z.IsValid() || !depth.IsValid() || !validity.IsValid() ||
 			first.Format != State->DepthFormat || z.Format != State->DepthFormat ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-			validity.Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM || first.Width < depth.Width ||
+			!HoldsDistance(depth.Format) || !HoldsMask(validity.Format) || first.Width < depth.Width ||
 			first.Height < depth.Height || z.Width != depth.Width || z.Height != depth.Height ||
 			validity.Width != depth.Width || validity.Height != depth.Height) {
 			ENGINE_ERROR(
@@ -1042,9 +1041,8 @@ namespace engine::render {
 		const auto shadow = texture(false, "shadow");
 		const auto colour = texture(true, "colour"), depth = texture(true, "depth"), z = texture(true, "z");
 		if (!opaque.IsValid() || !colour.IsValid() || !depth.IsValid() || !z.IsValid() ||
-			opaque.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || z.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT)
+			opaque.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || !HoldsLightAndAlpha(colour.Format) ||
+			!HoldsDistance(depth.Format) || z.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT)
 			return false;
 		// The scene depth attachment can retain block-rounded capacity while
 		// this view uses a smaller viewport starting at the same origin.
@@ -1061,8 +1059,7 @@ namespace engine::render {
 		if (interfaceBatches &&
 			(!interface->SupportsWorldLayers() ||
 			 (interface->HasWorldOverlay() && !GraphEnabled(core::Name("spatial-overlay"))) ||
-			 !scratchColour.IsValid() || !scratchZ.IsValid() ||
-			 scratchColour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
+			 !scratchColour.IsValid() || !scratchZ.IsValid() || !HoldsLightAndAlpha(scratchColour.Format) ||
 			 scratchZ.Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || scratchColour.Width != colour.Width ||
 			 scratchColour.Height != colour.Height || scratchZ.Width != colour.Width ||
 			 scratchZ.Height != colour.Height || !State->EnsureInterfaceLayer()))
@@ -1287,7 +1284,7 @@ namespace engine::render {
 			SDL_FColor{}
 		);
 		++recordedPasses;
-		Count(RenderCounter::TransparentLayerDepthBytes, uint64_t(depth.Width) * depth.Height * 4);
+		Count(RenderCounter::TransparentLayerDepthBytes, depth.Bytes());
 		Count(RenderCounter::TransparentLayerPasses, recordedPasses);
 		Count(RenderCounter::TransparentLayerPixels, uint64_t(colour.Width) * colour.Height);
 		return true;
@@ -1339,7 +1336,8 @@ namespace engine::render {
 		const bool drawHighlights = Live.Activity.Highlights;
 		const bool gridOnly = Live.Activity.Grid && Prepared.PlainTransparent == 0 && !drawInterface &&
 							  Prepared.ParticleCount == 0 && Prepared.RibbonCount == 0 && !drawHighlights;
-		if (gridOnly && !captureDepth && ComposeGroundGrid(context.Name, source, target)) {
+		if (gridOnly && !captureDepth && WritesLight(context.Writes, target) &&
+			ComposeGroundGrid(context.Name, source, target)) {
 			State->RefractionTexture = nullptr;
 			State->RefractionSampler = nullptr;
 			StageHistoryWrites(context, Live.Command);
@@ -1376,6 +1374,7 @@ namespace engine::render {
 			SDL_GPURenderPass *guard = OpenScenePass(
 				Prepared.Pbr->RefractionGuard,
 				Prepared.Pbr->RefractionGuardDepth,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 				false,
 				&guardViewport,
 				Prepared.SceneLights,
@@ -1424,7 +1423,7 @@ namespace engine::render {
 			State->RefractionGuardTexture = nullptr;
 			return true;
 		}
-		const bool hdr = target.Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const bool hdr = WritesLight(context.Writes, target);
 		const auto worldTarget = hdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
 		State->RefractionTexture = source.Texture;
 		State->RefractionSampler = Live.Sampler;
@@ -1665,7 +1664,7 @@ namespace engine::render {
 		SDL_EndGPURenderPass(pass);
 		// Highlights go over everything the pass drew, and before the spatial
 		// capture so it records what the view shows.
-		if (drawHighlights && !RecordHighlights(target, Live.DepthTarget.texture)) {
+		if (drawHighlights && !RecordHighlights(target, hdr, Live.DepthTarget.texture)) {
 			State->RefractionTexture = nullptr;
 			State->RefractionGuardTexture = nullptr;
 			State->RefractionSampler = nullptr;

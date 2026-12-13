@@ -157,6 +157,7 @@ namespace engine::render {
 		Shutdown();
 		Device = device;
 		SwapchainFormat = swapchainFormat;
+		ScreenFormat = PassFormat = swapchainFormat;
 
 		auto *gpu = static_cast<SDL_GPUDevice *>(device);
 		if (gpu == nullptr) {
@@ -1212,7 +1213,7 @@ namespace engine::render {
 		}
 
 		auto *defaultPipeline = static_cast<SDL_GPUGraphicsPipeline *>(Pipeline);
-		SDL_BindGPUGraphicsPipeline(pass, defaultPipeline);
+		BindScreen(pass, defaultPipeline);
 		SDL_GPUGraphicsPipeline *boundPipeline = defaultPipeline;
 
 		SDL_GPUBufferBinding vertex{};
@@ -1303,7 +1304,7 @@ namespace engine::render {
 				continue;
 			}
 			if (wanted != boundPipeline) {
-				SDL_BindGPUGraphicsPipeline(pass, wanted);
+				BindScreen(pass, wanted);
 				boundPipeline = wanted;
 			}
 
@@ -1405,7 +1406,7 @@ namespace engine::render {
 			if (ScreenCheck) *ScreenCheck = false;
 			return;
 		}
-		SDL_BindGPUGraphicsPipeline(pass, static_cast<SDL_GPUGraphicsPipeline *>(Pipeline));
+		BindScreen(pass, Pipeline);
 		SDL_GPUBufferBinding vertex{};
 		vertex.buffer = static_cast<SDL_GPUBuffer *>(CompositeVertexBuffer);
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
@@ -1751,8 +1752,29 @@ namespace engine::render {
 		PendingTargetWrites.clear();
 	}
 
+	bool InterfacePass::DrawScreenInto(uint32_t format) {
+		ScreenFormat = format;
+		return true;
+	}
+
+	void InterfacePass::BindScreen(void *renderPass, void *pipeline) {
+		Graphics->Bind(
+			static_cast<SDL_GPURenderPass *>(renderPass),
+			{static_cast<SDL_GPUGraphicsPipeline *>(pipeline),
+			 PackTargetFormats(static_cast<SDL_GPUTextureFormat>(SwapchainFormat))},
+			PackTargetFormats(static_cast<SDL_GPUTextureFormat>(PassFormat))
+		);
+	}
+
 	void InterfacePass::Record(void *commandBuffer, void *renderPass) {
 		if (commandBuffer == nullptr || renderPass == nullptr || Pipeline == nullptr) return;
+		PassFormat = ScreenFormat;
+		struct RestoreFormat {
+			InterfacePass &Pass;
+			~RestoreFormat() {
+				Pass.PassFormat = Pass.SwapchainFormat;
+			}
+		} restoreFormat{*this};
 		if (ScreenCheck) *ScreenCheck = true;
 		if (EmptyPrepared) return;
 		if (!GroupLayers.empty()) {

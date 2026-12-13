@@ -214,6 +214,16 @@ namespace engine::render {
 			return OverlayRecordStatus::Unknown;
 		}
 
+		// Names the format of the image `Record` draws into from now on.
+		//
+		// @param format An `SDL_GPUTextureFormat`.
+		// @return `false` from a hook that draws only in the window's own format.
+		//         It is then given an image in that format, which is drawn into the
+		//         one named here.
+		virtual bool DrawScreenInto(uint32_t) {
+			return false;
+		}
+
 		// Records the screen layer and reports whether its output was complete.
 		// Legacy hooks draw normally but cannot attest to a complete result.
 		virtual OverlayRecordStatus RecordChecked(void *commandBuffer, void *renderPass) {

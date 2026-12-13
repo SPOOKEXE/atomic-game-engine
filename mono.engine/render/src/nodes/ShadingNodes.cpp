@@ -259,29 +259,20 @@ namespace engine::render {
 		};
 		const auto first = output(response ? "response" : merge ? "depth" : "colour");
 		const auto second = merge ? output("normal") : Impl::NamedTexture{};
-		const auto firstFormat = response ? SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
-								 : merge  ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT
-										  : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		if (!first.IsValid() || first.Format != firstFormat ||
-			(merge && (!second.IsValid() || second.Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-					   first.Width != second.Width || first.Height != second.Height)))
+		if (!first.IsValid() || !(merge ? HoldsDistance(first.Format) : HoldsLight(first.Format)) ||
+			(merge && (!second.IsValid() || !HoldsSurface(second.Format) || first.Width != second.Width ||
+					   first.Height != second.Height)))
 			return false;
-		if (merge && (inputs[0].Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-					  inputs[1].Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-					  inputs[2].Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-					  inputs[3].Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM))
+		if (merge && (!HoldsDistance(inputs[0].Format) || !HoldsSurface(inputs[1].Format) ||
+					  !HoldsDistance(inputs[2].Format) || !HoldsSurface(inputs[3].Format)))
 			return false;
 		if (!response && !merge &&
-			(inputs[0].Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT ||
-			 inputs[1].Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT ||
-			 inputs[2].Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM))
+			(!HoldsLightAndAlpha(inputs[0].Format) || !HoldsLightAndAlpha(inputs[1].Format) ||
+			 !HoldsMask(inputs[2].Format)))
 			return false;
-		if (response && ((inputs[0].Format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB &&
-						  inputs[0].Format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) ||
-						 inputs[1].Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-						 inputs[2].Format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM ||
-						 inputs[3].Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-						 inputs[4].Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM))
+		if (response && (!HoldsSurface(inputs[0].Format) || !HoldsSurface(inputs[1].Format) ||
+						 !HoldsSurface(inputs[2].Format) || !HoldsDistance(inputs[3].Format) ||
+						 !HoldsMask(inputs[4].Format)))
 			return false;
 		const auto matchesOutput = [&](const Impl::NamedTexture &input) {
 			return input.Width == first.Width && input.Height == first.Height;
@@ -289,12 +280,10 @@ namespace engine::render {
 		if (merge && (!matchesOutput(inputs[0]) || !matchesOutput(inputs[2]) || !matchesOutput(inputs[3])))
 			return false;
 		if (!merge && !response && (!matchesOutput(inputs[0]) || !matchesOutput(inputs[1]))) return false;
-		if (directional &&
-			(inputs[3].Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT ||
-			 inputs[4].Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-			 inputs[5].Format != SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM ||
-			 inputs[6].Format != SDL_GPU_TEXTUREFORMAT_D32_FLOAT || inputs[6].Width != inputs[6].Height ||
-			 !matchesOutput(inputs[3]) || !matchesOutput(inputs[4]) || !matchesOutput(inputs[5])))
+		if (directional && (!HoldsLightAndAlpha(inputs[3].Format) || !HoldsDistance(inputs[4].Format) ||
+							!HoldsSurface(inputs[5].Format) || !HoldsDepth(inputs[6].Format) ||
+							inputs[6].Width != inputs[6].Height || !matchesOutput(inputs[3]) ||
+							!matchesOutput(inputs[4]) || !matchesOutput(inputs[5])))
 			return false;
 		for (size_t index = 0; index < inputCount; ++index)
 			if (inputs[index].Texture == first.Texture || (merge && inputs[index].Texture == second.Texture))
@@ -362,7 +351,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		Count(RenderCounter::AmbientOutputBytes, uint64_t(first.Width) * first.Height * (response ? 16 : 8));
+		Count(RenderCounter::AmbientOutputBytes, first.Bytes());
 		return true;
 	}
 
@@ -375,13 +364,10 @@ namespace engine::render {
 			const auto found = std::find(node->ReadPorts.begin(), node->ReadPorts.end(), ports[i]);
 			if (found == node->ReadPorts.end()) return false;
 			inputs[i] = GraphTexture(context.Reads[found - node->ReadPorts.begin()], context, false);
-			if (!inputs[i].IsValid() || inputs[i].Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)
-				return false;
+			if (!inputs[i].IsValid() || !HoldsLight(inputs[i].Format)) return false;
 		}
 		const auto output = GraphTexture(context.Writes[0], context, true);
-		if (!output.IsValid() || output.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			!State->EnsureColourCompose())
-			return false;
+		if (!output.IsValid() || !HoldsLight(output.Format) || !State->EnsureColourCompose()) return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo target{};
 		target.texture = output.Texture;
@@ -402,7 +388,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		Count(RenderCounter::ColourComposeOutputBytes, uint64_t(output.Width) * output.Height * 8);
+		Count(RenderCounter::ColourComposeOutputBytes, output.Bytes());
 		return true;
 	}
 
@@ -422,9 +408,9 @@ namespace engine::render {
 		const std::array ports{"foreground", "foreground-depth", "background", "background-depth"};
 		for (size_t i = 0; i < inputs.size(); ++i) {
 			inputs[i] = resolve(context.Reads, node->ReadPorts, core::Name(ports[i]), i, false);
-			const auto format =
-				i % 2 ? SDL_GPU_TEXTUREFORMAT_R32_FLOAT : SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			if (!inputs[i].IsValid() || inputs[i].Format != format) return false;
+			if (!inputs[i].IsValid() ||
+				!(i % 2 ? HoldsDistance(inputs[i].Format) : HoldsLight(inputs[i].Format)))
+				return false;
 		}
 		for (const size_t first : {size_t(0), size_t(2)}) {
 			if (inputs[first].Width != inputs[first + 1].Width ||
@@ -433,10 +419,9 @@ namespace engine::render {
 		}
 		const auto colour = resolve(context.Writes, node->WritePorts, core::Name("colour"), 0, true);
 		const auto depth = resolve(context.Writes, node->WritePorts, core::Name("depth"), 1, true);
-		if (!colour.IsValid() || !depth.IsValid() ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || colour.Width != depth.Width ||
-			colour.Height != depth.Height || !State->EnsureDepthCompose())
+		if (!colour.IsValid() || !depth.IsValid() || !HoldsLight(colour.Format) ||
+			!HoldsDistance(depth.Format) || colour.Width != depth.Width || colour.Height != depth.Height ||
+			!State->EnsureDepthCompose())
 			return false;
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo targets[2]{};
@@ -468,7 +453,7 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		Count(RenderCounter::DepthComposeOutputBytes, uint64_t(colour.Width) * colour.Height * 12);
+		Count(RenderCounter::DepthComposeOutputBytes, colour.Bytes() + depth.Bytes());
 		return true;
 	}
 
@@ -551,7 +536,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeDepthLinearise(const graph::RunContext &context) {
 		if (context.Writes.size() != 1) return false;
 		const auto target = GraphTexture(context.Writes.front(), context, true);
-		if (!target.IsValid() || target.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT) return false;
+		if (!target.IsValid() || !HoldsDistance(target.Format)) return false;
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		const auto *background = node ? node->Parameter(core::Name("background")) : nullptr;
 		const bool zeroBackground = background && *background == "zero";
@@ -589,12 +574,12 @@ namespace engine::render {
 		const auto depth = GraphTexture(context.Reads.front(), context, false);
 		const auto target = GraphTexture(context.Writes.front(), context, true);
 		if (!depth.IsValid() || !target.IsValid() || depth.Format != State->DepthFormat ||
-			target.Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM || depth.Width != target.Width ||
-			depth.Height != target.Height || State->DepthValidityPipeline == nullptr)
+			!HoldsMask(target.Format) || depth.Width != target.Width || depth.Height != target.Height ||
+			State->DepthValidityPipeline == nullptr)
 			return false;
 
 		PbrUniforms uniforms = Prepared.Uniforms;
-		// The shared depth shader writes binary R8 when this mode is selected.
+		// The shared depth shader writes zero or one when this mode is selected.
 		// G-buffer depth omits blended draws, so the plane remains honest about its scope.
 		uniforms.Target.x = static_cast<float>(target.Width);
 		uniforms.Target.y = static_cast<float>(target.Height);
@@ -616,8 +601,7 @@ namespace engine::render {
 		const auto depth = GraphTexture(context.Reads.front(), context, false);
 		const auto target = GraphTexture(context.Writes.front(), context, true);
 		if (!depth.IsValid() || !target.IsValid() || depth.Format != State->DepthFormat ||
-			target.Format != SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT || depth.Width != target.Width ||
-			depth.Height != target.Height)
+			!HoldsMotion(target.Format) || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		const bool validIdentity = Input.Source != nullptr && !Input.Source->CameraTemporalId.empty() &&
@@ -1026,9 +1010,9 @@ namespace engine::render {
 				);
 				return false;
 			}
-			if (baseline.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT) {
+			if (!HoldsLight(baseline.Format)) {
 				ENGINE_ERROR(
-					"deferred lighting '{}' requires an RGBA32F lighting-baseline target", context.Name.Text()
+					"deferred lighting '{}' requires a float lighting-baseline target", context.Name.Text()
 				);
 				return false;
 			}
@@ -1062,9 +1046,9 @@ namespace engine::render {
 					);
 					return false;
 				}
-				if (directional.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT) {
+				if (!HoldsLight(directional.Format)) {
 					ENGINE_ERROR(
-						"deferred lighting '{}' requires an RGBA32F directional-response target",
+						"deferred lighting '{}' requires a float directional-response target",
 						context.Name.Text()
 					);
 					return false;
@@ -1112,8 +1096,7 @@ namespace engine::render {
 				Count(RenderCounter::EmptyLightingClears, 1);
 				Count(RenderCounter::ColourClearCommands, 1);
 				Count(
-					RenderCounter::ColourClearBytes,
-					uint64_t(baseline.Width) * baseline.Height * (directionalRequested ? 40 : 24)
+					RenderCounter::ColourClearBytes, pbr.Lit.Bytes() + baseline.Bytes() + directional.Bytes()
 				);
 			} else {
 				const std::array formats{pbr.Lit.Format, baseline.Format, directional.Format};
@@ -1142,14 +1125,9 @@ namespace engine::render {
 				SDL_EndGPURenderPass(pass);
 				++Result.DrawCalls;
 			}
-			Count(
-				RenderCounter::LightingBaselineOutputBytes, uint64_t(baseline.Width) * baseline.Height * 16
-			);
+			Count(RenderCounter::LightingBaselineOutputBytes, baseline.Bytes());
 			if (directionalRequested)
-				Count(
-					RenderCounter::DirectionalResponseOutputBytes,
-					uint64_t(baseline.Width) * baseline.Height * 16
-				);
+				Count(RenderCounter::DirectionalResponseOutputBytes, directional.Bytes());
 			// Each capture target is rendered with exactly one source row. It is
 			// not a copy of the summed local-light result.
 			for (uint32_t index = 0; index < 4; ++index) {
@@ -1167,7 +1145,7 @@ namespace engine::render {
 				if (found == node->WritePorts.end()) continue;
 				const auto target =
 					GraphTexture(context.Writes[found - node->WritePorts.begin()], context, true);
-				if (!target.IsValid() || target.Format != SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT) {
+				if (!target.IsValid() || !HoldsLight(target.Format)) {
 					ENGINE_ERROR(
 						"deferred local light capture target {} invalid={} format={} extent={}x{}",
 						index,
@@ -1186,8 +1164,7 @@ namespace engine::render {
 				if (visibilityFound == node->WritePorts.end()) return false;
 				const auto visibilityTarget =
 					GraphTexture(context.Writes[visibilityFound - node->WritePorts.begin()], context, true);
-				if (!visibilityTarget.IsValid() ||
-					visibilityTarget.Format != SDL_GPU_TEXTUREFORMAT_R8_UNORM ||
+				if (!visibilityTarget.IsValid() || !HoldsMask(visibilityTarget.Format) ||
 					visibilityTarget.Width != target.Width || visibilityTarget.Height != target.Height)
 					return false;
 				if (emptyLighting || !Live.LocalLightCaptureMatched[index]) {
@@ -1203,7 +1180,7 @@ namespace engine::render {
 					if (!emptyPass) return false;
 					SDL_EndGPURenderPass(emptyPass);
 					Count(RenderCounter::ColourClearCommands, 1);
-					Count(RenderCounter::ColourClearBytes, uint64_t(target.Width) * target.Height * 17);
+					Count(RenderCounter::ColourClearBytes, target.Bytes() + visibilityTarget.Bytes());
 					continue;
 				}
 				const uint32_t lightRow = static_cast<uint32_t>(row - Prepared.SceneLightIds.begin());
@@ -1882,9 +1859,9 @@ namespace engine::render {
 			source.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height ||
 			clouds.Width != resolved.Width || clouds.Height != resolved.Height ||
 			cloudDepth.Width != resolved.Width || cloudDepth.Height != resolved.Height ||
-			source.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || target.Format != source.Format ||
-			clouds.Format != source.Format || cloudDepth.Format != source.Format ||
-			resolved.Format != source.Format)
+			!HoldsLight(source.Format) || target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
+			clouds.Format != target.Format || cloudDepth.Format != target.Format ||
+			resolved.Format != target.Format)
 			return fallback();
 		auto &history = State->WeatherTemporalAt(Input.TargetSlot, Input.World, Prepared.Pipeline->Name);
 		if (!EnsureWeatherTemporalHistory(State->Device, history, resolved.Width, resolved.Height))
@@ -2255,11 +2232,10 @@ namespace engine::render {
 		const auto output = resolve(true, core::Name("colour"));
 		const auto scratch = resolve(true, core::Name("scratch"));
 		if (!input.IsValid() || !depth.IsValid() || !output.IsValid() || !scratch.IsValid() ||
-			input.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT || output.Format != input.Format ||
-			scratch.Format != input.Format || output.Width != scratch.Width ||
-			output.Height != scratch.Height || input.Texture == output.Texture ||
-			input.Texture == scratch.Texture || output.Texture == scratch.Texture)
+			!HoldsLight(input.Format) || !HoldsDistance(depth.Format) || !HoldsLight(output.Format) ||
+			!HoldsLight(scratch.Format) || output.Width != scratch.Width || output.Height != scratch.Height ||
+			input.Texture == output.Texture || input.Texture == scratch.Texture ||
+			output.Texture == scratch.Texture)
 			return false;
 		SDL_GPUTexture *source = input.Texture;
 		// Select the first target so the last effective pass always publishes
@@ -2300,10 +2276,8 @@ namespace engine::render {
 		if (context.Reads.size() != 1 || context.Writes.size() != 1) return false;
 		const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!source.IsValid() || !target.IsValid() ||
-			source.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || source.Width != target.Width ||
-			source.Height != target.Height)
+		if (!source.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
+			!HoldsLight(target.Format) || source.Width != target.Width || source.Height != target.Height)
 			return false;
 
 		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
@@ -2343,10 +2317,8 @@ namespace engine::render {
 		const Impl::NamedTexture colour = GraphTexture(context.Reads[0], context, false);
 		const Impl::NamedTexture depth = GraphTexture(context.Reads[1], context, false);
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!colour.IsValid() || !depth.IsValid() || !target.IsValid() ||
-			colour.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-			target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || colour.Width != target.Width ||
+		if (!colour.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(colour.Format) ||
+			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || colour.Width != target.Width ||
 			colour.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
 		if (!State->EnsureLightingEffectPipeline(State->DepthOfFieldPipeline, "dof.frag", 2)) return false;
@@ -2392,10 +2364,8 @@ namespace engine::render {
 		const Impl::NamedTexture source = GraphTexture(context.Reads[0], context, false);
 		const Impl::NamedTexture depth = GraphTexture(context.Reads[1], context, false);
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!source.IsValid() || !depth.IsValid() || !target.IsValid() ||
-			source.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT ||
-			depth.Format != SDL_GPU_TEXTUREFORMAT_R32_FLOAT ||
-			target.Format != SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT || source.Width != target.Width ||
+		if (!source.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
+			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || source.Width != target.Width ||
 			source.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
 			return false;
 
