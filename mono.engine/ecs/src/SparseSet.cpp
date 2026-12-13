@@ -410,7 +410,28 @@ namespace engine::ecs {
 		RestorePending = false;
 	}
 
+	namespace {
+		// Set on a free list's length when the list itself is left out.
+		constexpr uint32_t COUNTED_FREE_LIST = uint32_t{1} << 31;
+	}
+
 	void SparseSet::WriteAllocationState(core::ByteWriter &writer) const {
+		// Released-page entries cannot affect the next allocation. Keep only the
+		// reusable entries, in their original stack order.
+		const auto reusable = [](const Region &region) {
+			return [issued = region.Issued](uint32_t index) { return LocalOf(index) < issued; };
+		};
+		// The order `RebuildFreeList` leaves, so the reader already has the list.
+		const auto rebuilt = [&](const Region &region) {
+			if (region.EmergencyCount != 0) return false;
+			uint32_t previous = NO_INDEX;
+			for (const uint32_t index : region.FreeList) {
+				if (!reusable(region)(index)) continue;
+				if (index >= previous) return false;
+				previous = index;
+			}
+			return previous != NO_INDEX;
+		};
 		// Reserve before traversing live lists: an allocation handler may mutate
 		// the directory. Recount after every possible allocation callback.
 		size_t guaranteed = writer.Size();
@@ -421,10 +442,9 @@ namespace engine::ecs {
 			for (const Region *region : {&Authority, &Predicted}) {
 				add(2);
 				add(region->Epoch.size());
+				if (rebuilt(*region)) continue;
 				add(static_cast<size_t>(
-					std::count_if(region->FreeList.begin(), region->FreeList.end(), [region](uint32_t index) {
-						return LocalOf(index) < region->Issued;
-					})
+					std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable(*region))
 				));
 				add(region->EmergencyCount);
 			}
@@ -438,17 +458,17 @@ namespace engine::ecs {
 			for (uint32_t epoch : region->Epoch) {
 				writer.WriteUInt32(epoch);
 			}
-			// Released-page entries cannot affect the next allocation. Keep only the
-			// reusable entries, in their original stack order.
-			const auto reusable = [region](uint32_t index) { return LocalOf(index) < region->Issued; };
-			writer.WriteUInt32(
-				static_cast<uint32_t>(
-					std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable) +
-					region->EmergencyCount
-				)
+			const auto count = static_cast<uint32_t>(
+				std::count_if(region->FreeList.begin(), region->FreeList.end(), reusable(*region)) +
+				region->EmergencyCount
 			);
+			if (rebuilt(*region)) {
+				writer.WriteUInt32(count | COUNTED_FREE_LIST);
+				continue;
+			}
+			writer.WriteUInt32(count);
 			for (uint32_t index : region->FreeList) {
-				if (reusable(index)) {
+				if (reusable(*region)(index)) {
 					writer.WriteUInt32(index);
 				}
 			}
@@ -458,7 +478,7 @@ namespace engine::ecs {
 		}
 	}
 
-	bool SparseSet::ReadAllocationState(core::ByteReader &reader) {
+	bool SparseSet::ReadAllocationState(core::ByteReader &reader, bool counted) {
 		struct AllocationState {
 			std::vector<uint32_t> Epoch;
 			std::vector<uint32_t> FreeList;
@@ -479,11 +499,17 @@ namespace engine::ecs {
 				allocation.Epoch.push_back(reader.ReadUInt32());
 			}
 
-			const uint32_t freeCount = reader.ReadUInt32();
-			if (reader.Failed() || freeCount != region.FreeList.size() + region.EmergencyCount ||
-				freeCount > reader.Remaining() / sizeof(uint32_t)) {
-				return false;
+			const uint32_t freeHeader = reader.ReadUInt32();
+			const bool listed = !counted || (freeHeader & COUNTED_FREE_LIST) == 0;
+			const uint32_t freeCount = listed ? freeHeader : freeHeader & ~COUNTED_FREE_LIST;
+			if (reader.Failed() || freeCount != region.FreeList.size() + region.EmergencyCount) return false;
+			if (!listed) {
+				if (region.EmergencyCount != 0) return false;
+				allocation.FreeList = region.FreeList;
+				std::sort(allocation.FreeList.begin(), allocation.FreeList.end(), std::greater<>());
+				continue;
 			}
+			if (freeCount > reader.Remaining() / sizeof(uint32_t)) return false;
 			allocation.FreeList.reserve(freeCount);
 			for (uint32_t free = 0; free < freeCount; ++free) {
 				const uint32_t index = reader.ReadUInt32();

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -211,6 +212,85 @@ namespace engine::ecs {
 		}
 	}
 
+	namespace {
+		// Set on a directory's slot count when runs of equal slots follow
+		// instead of one entry a slot.
+		constexpr uint64_t SLOT_RUNS = uint64_t{1} << 63;
+
+		// The most slots runs may stand for. A run is nine bytes however long it
+		// is, so without this a few bytes from a hostile sender could ask for a
+		// directory of any size. A larger world writes every slot.
+		constexpr uint64_t MAXIMUM_RUN_SLOTS = uint64_t{1} << 22;
+
+		constexpr uint64_t SLOT_BYTES = 5;
+		constexpr uint64_t RUN_BYTES = 9;
+
+		// Writes the generation and liveness of `count` slots from `base`.
+		//
+		// Whichever is smaller of one entry a slot and one entry a run. A world
+		// sent to a client near one corner of it is mostly free slots, and
+		// those are a few runs.
+		void WriteSlots(const SparseSet &directory, uint32_t base, size_t count, core::ByteWriter &writer) {
+			const auto eachRun = [&](const auto &visit) {
+				for (size_t at = 0; at < count;) {
+					const auto index = static_cast<uint32_t>(base + at);
+					const uint32_t generation = directory.Generation(index);
+					const bool live = directory.Live(index);
+					size_t length = 1;
+					while (at + length < count &&
+						   directory.Live(static_cast<uint32_t>(index + length)) == live &&
+						   directory.Generation(static_cast<uint32_t>(index + length)) == generation)
+						length++;
+					visit(static_cast<uint32_t>(length), generation, live);
+					at += length;
+				}
+			};
+			uint64_t runs = 0;
+			if (count <= MAXIMUM_RUN_SLOTS) eachRun([&](uint32_t, uint32_t, bool) { runs++; });
+			if (runs != 0 && runs * RUN_BYTES < count * SLOT_BYTES) {
+				writer.WriteUInt64(count | SLOT_RUNS);
+				eachRun([&](uint32_t length, uint32_t generation, bool live) {
+					writer.WriteUInt32(length);
+					writer.WriteUInt32(generation);
+					writer.WriteBool(live);
+				});
+				return;
+			}
+			writer.WriteUInt64(count);
+			for (size_t at = 0; at < count; at++) {
+				writer.WriteUInt32(directory.Generation(static_cast<uint32_t>(base + at)));
+				writer.WriteBool(directory.Live(static_cast<uint32_t>(base + at)));
+			}
+		}
+
+		// Restores what `WriteSlots` wrote.
+		//
+		// The count is checked against what the region can hold and what the
+		// stream still has before a slot is made, so a hostile one cannot have
+		// this walk to four billion one failed read at a time.
+		//
+		// @return How many slots there were, or nothing for a malformed list.
+		std::optional<size_t> ReadSlots(
+			SparseSet &directory, uint32_t base, uint64_t limit, uint32_t version, core::ByteReader &reader
+		) {
+			const uint64_t header = reader.ReadUInt64();
+			const bool runs = version >= 11 && (header & SLOT_RUNS) != 0;
+			const uint64_t count = runs ? header & ~SLOT_RUNS : header;
+			if (reader.Failed() || count > limit) return std::nullopt;
+			if (runs ? count > MAXIMUM_RUN_SLOTS : count > reader.Remaining() / SLOT_BYTES)
+				return std::nullopt;
+			for (uint64_t at = 0; at < count;) {
+				const uint64_t length = runs ? reader.ReadUInt32() : 1;
+				const uint32_t generation = reader.ReadUInt32();
+				const bool live = reader.ReadBool();
+				if (reader.Failed() || length == 0 || length > count - at) return std::nullopt;
+				for (const uint64_t end = at + length; at < end; at++)
+					directory.Restore(static_cast<uint32_t>(base + at), generation, live);
+			}
+			return static_cast<size_t>(count);
+		}
+	}
+
 	bool SaveSnapshot(
 		const StoreState &state,
 		std::string_view name,
@@ -385,26 +465,11 @@ namespace engine::ecs {
 		// handle stored inside a component is only valid if its generation
 		// comes back too.
 		//
-		// **Two runs, one per index region.** The regions are 2³¹ indices apart
-		// and each is dense from its own base, so writing one run over the whole
-		// space would be two billion entries of nothing. Written as a count and
-		// a run each rather than as index/value pairs, because a run costs five
-		// bytes an entry against nine and the authoritative region is dense by
-		// construction. This split is what `SNAPSHOT_VERSION` 2 is.
-		const size_t issued = state.Directory.Capacity();
-		writer.WriteUInt64(issued);
-		for (size_t index = 0; index < issued; index++) {
-			writer.WriteUInt32(state.Directory.Generation(static_cast<uint32_t>(index)));
-			writer.WriteBool(state.Directory.Live(static_cast<uint32_t>(index)));
-		}
-
-		const size_t predicted = state.Directory.PredictedCapacity();
-		writer.WriteUInt64(predicted);
-		for (size_t local = 0; local < predicted; local++) {
-			const auto index = static_cast<uint32_t>(SparseSet::PREDICTED_BASE + local);
-			writer.WriteUInt32(state.Directory.Generation(index));
-			writer.WriteBool(state.Directory.Live(index));
-		}
+		// **Two lists, one per index region.** The regions are 2³¹ indices apart
+		// and each starts from its own base, so one list over the whole space
+		// would be two billion entries of nothing. See `WriteSlots`.
+		WriteSlots(state.Directory, 0, state.Directory.Capacity(), writer);
+		WriteSlots(state.Directory, SparseSet::PREDICTED_BASE, state.Directory.PredictedCapacity(), writer);
 
 		state.Directory.WriteAllocationState(writer);
 		writer.WriteRaw(body.Bytes().data(), body.Size());
@@ -533,40 +598,27 @@ namespace engine::ecs {
 				return ordinal < resolved.size() ? resolved[ordinal] : ComponentId{};
 			};
 
-			// Two runs, one per index region - see `SaveSnapshot`. Each count is
-			// checked against what its region can actually hold before anything is
-			// allocated: a corrupt or hostile stream claiming four billion entries
-			// would otherwise have the loop below walk to it one failed read at a
-			// time, and `FinishRestore` sweep the same range again afterwards.
-			const uint64_t issued = reader.ReadUInt64();
-			if (issued > SparseSet::AUTHORITATIVE_INDICES) {
-				ENGINE_ERROR("store '{}': snapshot claims {} authoritative entities.", name, issued);
+			// Two lists, one per index region - see `SaveSnapshot`.
+			const auto issued =
+				ReadSlots(state.Directory, 0, SparseSet::AUTHORITATIVE_INDICES, version, reader);
+			const auto predicted = issued ? ReadSlots(
+												state.Directory,
+												SparseSet::PREDICTED_BASE,
+												SparseSet::PREDICTED_INDICES,
+												version,
+												reader
+											)
+										  : std::nullopt;
+			if (!predicted) {
+				ENGINE_ERROR("store '{}': snapshot has an invalid entity directory.", name);
 				return refuse();
-			}
-			for (uint64_t index = 0; index < issued && !reader.Failed(); index++) {
-				const uint32_t generation = reader.ReadUInt32();
-				const bool live = reader.ReadBool();
-				state.Directory.Restore(static_cast<uint32_t>(index), generation, live);
-			}
-
-			const uint64_t predicted = reader.ReadUInt64();
-			if (predicted > SparseSet::PREDICTED_INDICES) {
-				ENGINE_ERROR("store '{}': snapshot claims {} predicted entities.", name, predicted);
-				return refuse();
-			}
-			for (uint64_t local = 0; local < predicted && !reader.Failed(); local++) {
-				const uint32_t generation = reader.ReadUInt32();
-				const bool live = reader.ReadBool();
-				state.Directory.Restore(
-					static_cast<uint32_t>(SparseSet::PREDICTED_BASE + local), generation, live
-				);
 			}
 
 			if (reader.Failed()) {
 				return refuse();
 			}
-			state.Directory.FinishRestore(static_cast<size_t>(issued), static_cast<size_t>(predicted));
-			if (!state.Directory.ReadAllocationState(reader)) {
+			state.Directory.FinishRestore(*issued, *predicted);
+			if (!state.Directory.ReadAllocationState(reader, version >= 11)) {
 				ENGINE_ERROR("store '{}': snapshot has invalid allocation state.", name);
 				return refuse();
 			}

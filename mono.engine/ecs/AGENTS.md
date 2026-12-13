@@ -333,8 +333,9 @@ Three consequences worth knowing before touching this:
   rule holds for both - and a store that never predicts anything allocates
   **nothing** for the second region. `tests/SparseSet.cpp` pins that on
   `ResidentSlots`, in slots rather than pages, because the fee is bytes.
-- **A snapshot writes the directory as one run per region**, which is what
-  `SNAPSHOT_VERSION` 2 is. Anything walking `Capacity()` has to walk
+- **A snapshot writes the directory as one list per region**, as runs of equal
+  slots when that is smaller, so a replica's blob does not grow with the ids the
+  world ever gave out. Anything walking `Capacity()` has to walk
   `PredictedCapacity()` too; `Store::EachEntity` is the one that would otherwise
   miss every prediction silently.
 - **`Apply` never destroys a predicted entity.** "The sender did not mention it"

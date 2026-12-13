@@ -324,16 +324,19 @@ namespace engine::ecs {
 		void FinishRestore(size_t issued, size_t predictedIssued);
 
 		// Saves the free-slot order and page epochs needed to replay future
-		// allocations.
+		// allocations. A free list in the order `FinishRestore` rebuilds is only
+		// counted.
 		// @param writer The snapshot receiving both regions' allocator state.
 		void WriteAllocationState(core::ByteWriter &writer) const;
 
 		// Restores allocator state after Restore and FinishRestore, including unused
 		// slots.
 		// @param reader The allocator state written by WriteAllocationState.
+		// @param counted Whether a free list may be only counted, which a snapshot
+		//                older than version 11 never does.
 		// @return False for truncated or inconsistent state, without changing either
 		// region.
-		bool ReadAllocationState(core::ByteReader &reader);
+		bool ReadAllocationState(core::ByteReader &reader, bool counted = true);
 
 		// Brings one index into being at an exact generation.
 		//

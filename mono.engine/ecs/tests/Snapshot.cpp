@@ -1226,6 +1226,57 @@ TEST_CASE("a snapshot claiming more entities than a region holds is refused", "[
 	REQUIRE(reader.Position() == at + sizeof(uint64_t));
 }
 
+TEST_CASE("free slots cost a snapshot nothing but their runs", "[ecs][snapshot]") {
+	// What a client near one corner of a large world is sent: a few rows with
+	// ids from all over it.
+	Store source("source");
+	const Entity near{(uint64_t{3} << 32) | 40};
+	const Entity far{(uint64_t{5} << 32) | 200'000};
+	REQUIRE(source.CreateAt(far));
+	REQUIRE(source.CreateAt(near));
+	source.Set<Spot>(far, Spot{1.0f, 2.0f});
+	ByteWriter writer;
+	REQUIRE(source.Save(writer));
+	CHECK(writer.Size() < 4'096);
+
+	Store restored("restored");
+	ByteReader reader(writer.Bytes());
+	REQUIRE(restored.Load(reader));
+	CHECK(restored.Alive(near));
+	REQUIRE(restored.Get<Spot>(far) != nullptr);
+	CHECK(restored.Get<Spot>(far)->X == 1.0f);
+	ByteWriter again;
+	REQUIRE(restored.Save(again));
+	CHECK(std::ranges::equal(writer.Bytes(), again.Bytes()));
+	CHECK(restored.Create() == source.Create());
+
+	// The directory follows the header: a count, then runs of a length, a
+	// generation and whether the slots are live.
+	ByteReader header(writer.Bytes());
+	header.ReadUInt64();
+	header.ReadUInt32();
+	header.ReadString();
+	for (uint32_t index = header.ReadUInt32(); index > 0; index--)
+		header.ReadName();
+	REQUIRE(header.ReadUInt32() == 0);
+	const size_t at = header.Position();
+	constexpr uint64_t RUNS = uint64_t{1} << 63;
+	REQUIRE(header.ReadUInt64() == (RUNS | 200'001));
+	const auto refused = [&](uint64_t count, uint32_t length) {
+		std::vector<std::byte> tampered(writer.Bytes().begin(), writer.Bytes().end());
+		ByteWriter field;
+		field.WriteUInt64(RUNS | count);
+		field.WriteUInt32(length);
+		std::ranges::copy(field.Bytes(), tampered.begin() + static_cast<std::ptrdiff_t>(at));
+		Store hostile("hostile");
+		ByteReader stream(tampered);
+		return !hostile.Load(stream) && hostile.TableCount() == 0;
+	};
+	CHECK(refused(200'001, 0));
+	CHECK(refused(200'001, 200'002));
+	CHECK(refused(uint64_t{1} << 31, 1u << 31));
+}
+
 TEST_CASE("a truncated snapshot leaves the store empty", "[ecs]") {
 	Store source("source");
 	for (int index = 0; index < 40; index++) {

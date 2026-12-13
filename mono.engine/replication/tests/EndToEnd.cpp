@@ -144,7 +144,7 @@ TEST_CASE("a snapshot chunk the link refuses is sent again", "[replication]") {
 	authority.ChunksPerTick = 8;
 
 	Wire wire(session, authority);
-	for (int index = 0; index < 200; index++) {
+	for (int index = 0; index < 400; index++) {
 		wire.Server.Set<Spot>(wire.Server.Create(), Spot{static_cast<float>(index), 0.0f});
 	}
 
@@ -152,7 +152,7 @@ TEST_CASE("a snapshot chunk the link refuses is sent again", "[replication]") {
 
 	REQUIRE(wire.ServerSide->Link().Stats().SendsOverBudget > 0);
 
-	REQUIRE(wire.Client.CountMatching<Spot>() == 200);
+	REQUIRE(wire.Client.CountMatching<Spot>() == 400);
 }
 
 TEST_CASE("a refused chunk rewinds its own cursor and not the other one", "[replication]") {
