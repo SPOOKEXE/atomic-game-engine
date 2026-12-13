@@ -53,7 +53,7 @@ PHYSICS:
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
 - [_] Consider `Augmented Vertex Block Descent (AVBD) https://graphics.cs.utah.edu/research/projects/avbd/` as the physics runtime and then attach the other items on top or as part of it.
-- [_] Cloth trampoline: no brick fired at a sheet held on all four sides passes through it and the largest link stretch stays under 5%, under XPBD and VBD. Open: the heap set down at the end does not come to rest. Bricks still move at 1.6 to 4.1 studs a second three seconds later, and the test's bound of 3 is too loose to call that rest (`bricks fired at a trampoline from all sides never pass through it` in `mono.engine/deform/tests/ClothSystem.cpp`, `[slow]`).
+- [x] Cloth trampoline: no brick fired at a sheet held on all four sides passes through it, the largest link stretch stays under 5% and a heap comes to rest on it, under XPBD and VBD (`bricks fired at a trampoline from all sides never pass through it` in `mono.engine/deform/tests/ClothSystem.cpp`, in the `[slow]` tier).
 - [x] Torn cloth faces are holes and no longer throw particles: a contact on a nearly pinned edge could push a corner about 419k studs, and fast anchored parts are now swept against the sheet.
 - [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
 - [x] ClothBench table edge pass: links are searched several at once and far or level ones are skipped, from about 4 ms to 1.5 ms a tick, bit-identical (`links searched together against a box answer as each does alone, to the bit`).
