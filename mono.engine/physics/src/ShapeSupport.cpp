@@ -207,7 +207,7 @@ namespace engine::physics {
 	}
 
 	void FillTriangleHull(const collision::TriangleMesh &mesh, size_t triangle, collision::ConvexHull &hull) {
-		const collision::Triangle corners = mesh.TriangleAt(triangle);
+		const core::math::Triangle corners = mesh.TriangleAt(triangle);
 
 		hull.Points.assign({corners.A, corners.B, corners.C});
 		hull.Faces.clear();

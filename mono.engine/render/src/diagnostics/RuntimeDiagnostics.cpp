@@ -1,3 +1,4 @@
+#include <engine/core/math/Raycast.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/diagnostics/RuntimeDiagnostics.hpp>
@@ -6,9 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
 #include <numbers>
-#include <optional>
 
 namespace engine::render {
 
@@ -17,6 +16,7 @@ namespace engine::render {
 		using core::CFrame;
 		using core::Color3;
 		using core::Vector3;
+		namespace raycast = core::math::raycast;
 
 		constexpr float MINIMUM_DISTANCE = 0.01f;
 		constexpr size_t MAX_PASS_THROUGH_BOUNDS = 16;
@@ -40,40 +40,9 @@ namespace engine::render {
 			return EMPTY_SPACE;
 		}
 
-		struct RayBound {
-			float Enter = 0.0f;
-			float Leave = 0.0f;
-		};
-
-		std::optional<RayBound> RayBoxDistance(const core::Ray &ray, const AABB &bounds, float maximum) {
-			float enter = 0.0f;
-			float leave = maximum;
-			const std::array<float, 3> origin{ray.Origin.X, ray.Origin.Y, ray.Origin.Z};
-			const std::array<float, 3> direction{ray.Direction.X, ray.Direction.Y, ray.Direction.Z};
-			const std::array<float, 3> minimum{bounds.Minimum.X, bounds.Minimum.Y, bounds.Minimum.Z};
-			const std::array<float, 3> maximums{bounds.Maximum.X, bounds.Maximum.Y, bounds.Maximum.Z};
-
-			for (size_t axis = 0; axis < origin.size(); axis++) {
-				if (std::abs(direction[axis]) < std::numeric_limits<float>::epsilon()) {
-					if (origin[axis] < minimum[axis] || origin[axis] > maximums[axis]) return std::nullopt;
-					continue;
-				}
-
-				float first = (minimum[axis] - origin[axis]) / direction[axis];
-				float second = (maximums[axis] - origin[axis]) / direction[axis];
-				if (first > second) std::swap(first, second);
-				enter = std::max(enter, first);
-				leave = std::min(leave, second);
-				if (enter > leave) return std::nullopt;
-			}
-
-			if (leave < MINIMUM_DISTANCE) return std::nullopt;
-			return RayBound{enter, leave};
-		}
-
 		struct ProbeBounds {
 			float Stop = 0.0f;
-			std::array<RayBound, MAX_PASS_THROUGH_BOUNDS> PassThrough{};
+			std::array<raycast::Window, MAX_PASS_THROUGH_BOUNDS> PassThrough{};
 			size_t Count = 0;
 			const scene::DrawInstance *Reflection = nullptr;
 			float ReflectionDistance = 0.0f;
@@ -97,9 +66,9 @@ namespace engine::render {
 					ray.Origin.Z >= bounds.Minimum.Z && ray.Origin.Z <= bounds.Maximum.Z) {
 					continue;
 				}
-				const auto hit = RayBoxDistance(ray, bounds, maximum);
-				if (!hit) continue;
-				const float contact = hit->Enter >= MINIMUM_DISTANCE ? hit->Enter : hit->Leave;
+				const raycast::Window hit = raycast::BoxWindow(ray, bounds, maximum);
+				if (!hit.Touched || hit.Exit < MINIMUM_DISTANCE) continue;
+				const float contact = hit.Entry >= MINIMUM_DISTANCE ? hit.Entry : hit.Exit;
 				if (instance.Surface >= 0) {
 					if (result.Reflection == nullptr || contact < result.ReflectionDistance) {
 						result.Reflection = &instance;
@@ -111,20 +80,24 @@ namespace engine::render {
 					continue;
 				}
 				if (result.Count < result.PassThrough.size()) {
-					result.PassThrough[result.Count++] = *hit;
+					result.PassThrough[result.Count++] = hit;
 					continue;
 				}
 				const auto farthest = std::max_element(
 					result.PassThrough.begin(),
 					result.PassThrough.end(),
-					[](const RayBound &left, const RayBound &right) { return left.Enter < right.Enter; }
+					[](const raycast::Window &left, const raycast::Window &right) {
+						return left.Entry < right.Entry;
+					}
 				);
-				if (hit->Enter < farthest->Enter) *farthest = *hit;
+				if (hit.Entry < farthest->Entry) *farthest = hit;
 			}
 			std::sort(
 				result.PassThrough.begin(),
 				result.PassThrough.begin() + result.Count,
-				[](const RayBound &left, const RayBound &right) { return left.Enter < right.Enter; }
+				[](const raycast::Window &left, const raycast::Window &right) {
+					return left.Entry < right.Entry;
+				}
 			);
 			if (result.Reflection != nullptr) {
 				if (result.ReflectionDistance >= result.Stop) {
@@ -273,10 +246,10 @@ namespace engine::render {
 				const ProbeBounds bounds = TraceBounds(ray, light.Range, instances);
 				float travelled = 0.0f;
 				for (size_t pass = 0; pass < bounds.Count; ++pass) {
-					const RayBound &hit = bounds.PassThrough[pass];
-					if (hit.Enter >= bounds.Stop) break;
-					const float entry = std::max(travelled, hit.Enter);
-					const float leave = std::min(bounds.Stop, hit.Leave);
+					const raycast::Window &hit = bounds.PassThrough[pass];
+					if (hit.Entry >= bounds.Stop) break;
+					const float entry = std::max(travelled, hit.Entry);
+					const float leave = std::min(bounds.Stop, hit.Exit);
 					if (leave <= entry) continue;
 					AddProbe(
 						Paths,

@@ -2,6 +2,7 @@
 
 #include "ShapeSupport.hpp"
 
+#include <engine/core/math/Segments.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/physics/Contacts.hpp>
 
@@ -222,46 +223,6 @@ namespace engine::physics {
 			return solution;
 		}
 
-		// Where two segments come closest, as parameters along each.
-		struct ClosestParameters {
-			float First = 0.0f;
-			float Second = 0.0f;
-		};
-
-		ClosestParameters ClosestOnSegments(
-			const core::Vector3 &firstFrom,
-			const core::Vector3 &firstTo,
-			const core::Vector3 &secondFrom,
-			const core::Vector3 &secondTo
-		) {
-			const core::Vector3 firstEdge = firstTo - firstFrom;
-			const core::Vector3 secondEdge = secondTo - secondFrom;
-			const core::Vector3 between = firstFrom - secondFrom;
-
-			const float firstLength = firstEdge.MagnitudeSquared();
-			const float secondLength = secondEdge.MagnitudeSquared();
-			const float crossTerm = firstEdge.Dot(secondEdge);
-			const float firstProjection = firstEdge.Dot(between);
-			const float secondProjection = secondEdge.Dot(between);
-
-			const float determinant = firstLength * secondLength - crossTerm * crossTerm;
-
-			// A zero determinant is the parallel case, which the caller has
-			// already taken another route for; clamping to the start of the
-			// first segment keeps this from dividing by nothing if it is ever
-			// reached from a near-degenerate one.
-			float alongFirst = 0.0f;
-			if (determinant > 1.0e-12f) {
-				alongFirst = (crossTerm * secondProjection - secondLength * firstProjection) / determinant;
-				alongFirst = alongFirst < 0.0f ? 0.0f : (alongFirst > 1.0f ? 1.0f : alongFirst);
-			}
-
-			float alongSecond =
-				(crossTerm * alongFirst + secondProjection) / (secondLength > 0.0f ? secondLength : 1.0f);
-			alongSecond = alongSecond < 0.0f ? 0.0f : (alongSecond > 1.0f ? 1.0f : alongSecond);
-			return ClosestParameters{alongFirst, alongSecond};
-		}
-
 		// Two edges against each other: the crossed case and the parallel one.
 		ContactSolution SegmentManifold(
 			const SupportFeature &first,
@@ -275,8 +236,9 @@ namespace engine::physics {
 
 			const bool parallel = std::abs(firstEdge.Unit().Dot(secondEdge.Unit())) > PARALLEL_LIMIT;
 			if (!parallel || secondLength <= 0.0f) {
-				const ClosestParameters closest =
-					ClosestOnSegments(first.Points[0], first.Points[1], second.Points[0], second.Points[1]);
+				const core::math::segments::Pair closest = core::math::segments::ClosestBetween(
+					{first.Points[0], first.Points[1]}, {second.Points[0], second.Points[1]}
+				);
 				const core::Vector3 position = second.Points[0] + secondEdge * closest.Second;
 				return SinglePoint(normal, position, depth, ContactFeature(first.Id, second.Id, 0));
 			}

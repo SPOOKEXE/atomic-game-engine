@@ -489,7 +489,7 @@ namespace studio {
 
 					const size_t triangles = std::min(soup->TriangleCount(), OUTLINE_TRIANGLES);
 					for (size_t triangle = 0; triangle < triangles; triangle++) {
-						const engine::collision::Triangle corners = soup->TriangleAt(triangle);
+						const engine::core::math::Triangle corners = soup->TriangleAt(triangle);
 						const ImU32 colour = ColourOf(tint, static_cast<uint32_t>(triangle));
 
 						const Vector3 points[3]{

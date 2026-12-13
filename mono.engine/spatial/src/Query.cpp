@@ -1,5 +1,4 @@
 #include "GridInternals.hpp"
-#include "RayBox.hpp"
 
 #include <engine/spatial/Query.hpp>
 
@@ -66,7 +65,7 @@ namespace engine::spatial {
 				return result;
 			}
 			const core::Ray ray{box.Centre(), motion / distance};
-			const RayReciprocal reciprocal{ray.Direction};
+			const raycast::Reciprocal reciprocal{ray.Direction};
 			const core::AABB swept = box.Union(core::AABB{box.Minimum + motion, box.Maximum + motion});
 
 			GridInternals::ForEachCandidateAlongSweptBox<Bounded>(
@@ -86,7 +85,7 @@ namespace engine::spatial {
 					const core::AABB expanded = core::AABB::FromCentre(
 						proxy.Bounds.Centre(), proxy.Bounds.Size() * 0.5f + halfExtent
 					);
-					if (!IntersectRayBox(ray, reciprocal, expanded, distance).Touched) {
+					if (!raycast::Box(ray, reciprocal, expanded, distance).Touched) {
 						return true;
 					}
 					return Append(found, proxy.Id, result);
@@ -100,14 +99,14 @@ namespace engine::spatial {
 		// Runs a ray walk with the closest-box visitor `Raycast` answers with.
 		// Equal entries keep the smaller id, so the grid and the tree agree.
 		template <class Walk> std::optional<core::RayHit> NearestBox(const core::Ray &ray, Walk &&walk) {
-			const RayReciprocal reciprocal{ray.Direction};
+			const raycast::Reciprocal reciprocal{ray.Direction};
 			std::optional<core::RayHit> nearest;
 			walk([&](const Proxy &proxy, float entry, float reach) {
 				if (nearest &&
 					(entry > nearest->Distance || (entry == nearest->Distance && proxy.Id >= nearest->Id))) {
 					return reach;
 				}
-				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				const raycast::Hit box = raycast::Box(ray, reciprocal, proxy.Bounds, reach);
 				nearest = core::RayHit{proxy.Id, entry, ray.PointAt(entry), box.Normal};
 				return entry;
 			});
@@ -152,10 +151,10 @@ namespace engine::spatial {
 		// fit", and every hit past the stop is one more that did not.
 		template <class Walk>
 		QueryResult AllBoxes(const core::Ray &ray, std::span<core::RayHit> hits, Walk &&walk) {
-			const RayReciprocal reciprocal{ray.Direction};
+			const raycast::Reciprocal reciprocal{ray.Direction};
 			QueryResult result;
 			walk([&](const Proxy &proxy, float entry, float reach) {
-				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				const raycast::Hit box = raycast::Box(ray, reciprocal, proxy.Bounds, reach);
 				InsertNearest(hits, core::RayHit{proxy.Id, entry, ray.PointAt(entry), box.Normal}, result);
 				return reach;
 			});
@@ -173,22 +172,13 @@ namespace engine::spatial {
 		if (!CanTravel(ray, maxDistance)) {
 			return;
 		}
-		const RayReciprocal reciprocal{ray.Direction};
+		const raycast::Reciprocal reciprocal{ray.Direction};
 		float reach = maxDistance;
 		for (const Proxy &proxy : proxies) {
 			if (!proxy.Layers.Overlaps(mask)) continue;
-			const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+			const raycast::Hit box = raycast::Box(ray, reciprocal, proxy.Bounds, reach);
 			if (box.Touched) reach = visit(proxy, box.Distance, reach);
 		}
-	}
-
-	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance) {
-		if (!CanTravel(ray, maxDistance)) {
-			return std::nullopt;
-		}
-		const BoxHit hit = IntersectRayBox(ray, RayReciprocal{ray.Direction}, box, maxDistance);
-		if (!hit.Touched) return std::nullopt;
-		return core::RayHit{0, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
 	}
 
 	void
@@ -196,7 +186,7 @@ namespace engine::spatial {
 		if (!CanTravel(ray, maxDistance)) {
 			return;
 		}
-		const RayReciprocal reciprocal{ray.Direction};
+		const raycast::Reciprocal reciprocal{ray.Direction};
 		float reach = maxDistance;
 		GridInternals::ForEachCandidateAlongRay(
 			grid,
@@ -205,7 +195,7 @@ namespace engine::spatial {
 			maxDistance,
 			mask,
 			[&](const Proxy &proxy) {
-				const BoxHit box = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				const raycast::Hit box = raycast::Box(ray, reciprocal, proxy.Bounds, reach);
 				if (box.Touched) {
 					reach = visit(proxy, box.Distance, reach);
 				}

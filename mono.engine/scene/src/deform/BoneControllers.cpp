@@ -8,6 +8,7 @@
 #include "EnumField.hpp"
 
 #include <engine/core/math/Kinematics.hpp>
+#include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -487,36 +488,6 @@ namespace engine::scene {
 			return 1.0f - std::pow(1.0f - std::clamp(share, 0.0f, 1.0f), SPRING_RATE * h);
 		}
 
-		// The closest points between segments p1-q1 and p2-q2, as parameters
-		// along each (Ericson, Real-Time Collision Detection, 5.1.9).
-		void ClosestSegments(
-			const Vector3 &p1, const Vector3 &q1, const Vector3 &p2, const Vector3 &q2, float &s, float &t
-		) {
-			const Vector3 d1 = q1 - p1, d2 = q2 - p2, r = p1 - p2;
-			const float a = d1.Dot(d1), e = d2.Dot(d2), f = d2.Dot(r);
-			s = t = 0.0f;
-			if (a <= 1e-12f && e <= 1e-12f) return;
-			if (a <= 1e-12f) {
-				t = std::clamp(f / e, 0.0f, 1.0f);
-				return;
-			}
-			const float c = d1.Dot(r);
-			if (e <= 1e-12f) {
-				s = std::clamp(-c / a, 0.0f, 1.0f);
-				return;
-			}
-			const float b = d1.Dot(d2), denom = a * e - b * b;
-			s = denom > 1e-12f ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
-			t = (b * s + f) / e;
-			if (t < 0.0f) {
-				t = 0.0f;
-				s = std::clamp(-c / a, 0.0f, 1.0f);
-			} else if (t > 1.0f) {
-				t = 1.0f;
-				s = std::clamp((b - c) / a, 0.0f, 1.0f);
-			}
-		}
-
 		// A DeformCollider a chain meets, where it was at the last step and is now.
 		struct ChainCollider {
 			DeformCollider Row;
@@ -544,8 +515,7 @@ namespace engine::scene {
 			const float half = row.Shape == DeformColliderShape::Capsule ? row.Length * 0.5f : 0.0f;
 			const Vector3 top = frame.PointToWorldSpace(Vector3(0, half, 0));
 			const Vector3 bottom = frame.PointToWorldSpace(Vector3(0, -half, 0));
-			float along = 0.0f, onCore = 0.0f;
-			ClosestSegments(anchor, joint, bottom, top, along, onCore);
+			const auto [along, onCore] = core::math::segments::ClosestBetween({anchor, joint}, {bottom, top});
 			if (along < 0.05f) return;
 			const Vector3 offset = anchor.Lerp(joint, along) - bottom.Lerp(top, onCore);
 			const float distance = offset.Magnitude();

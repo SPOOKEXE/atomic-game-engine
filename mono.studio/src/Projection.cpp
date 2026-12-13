@@ -39,57 +39,6 @@ namespace studio {
 		constexpr float NEAR_W = 1e-4f;
 	}
 
-	bool IntersectRayPlane(Vector3 origin, Vector3 normal, const Ray &ray, Vector3 &point) {
-		const float facing = normal.Dot(ray.Direction);
-
-		// Near parallel. See the declaration: the crossing exists but is
-		// arbitrarily far away and swings for a pixel of movement.
-		constexpr float GRAZING = 1e-3f;
-		if (std::abs(facing) < GRAZING) {
-			return false;
-		}
-
-		const float distance = normal.Dot(origin - ray.Origin) / facing;
-
-		// Behind the eye. A plane seen from the other side still has a
-		// mathematical crossing and it is one nobody is pointing at.
-		if (distance <= 0.0f) {
-			return false;
-		}
-
-		point = ray.PointAt(distance);
-		return true;
-	}
-
-	bool ClosestPointOnAxis(Vector3 origin, Vector3 axis, const Ray &ray, float &along) {
-		// The classic closest-approach-of-two-lines solve. `axis` and
-		// `ray.Direction` are both unit length, so the two diagonal terms are
-		// one and the determinant reduces to `1 - cos^2` between them.
-		// **From the axis to the ray, not the other way round.** The solve
-		// measures `along` outwards from `origin`, so reversing this reverses
-		// every drag - the handle follows the cursor in a mirror, which reads as
-		// the gizmo being attached to the wrong axis rather than as a sign.
-		const Vector3 between = ray.Origin - origin;
-
-		const float axisDotRay = axis.Dot(ray.Direction);
-		const float determinant = 1.0f - axisDotRay * axisDotRay;
-
-		// Near parallel: the two lines never meaningfully approach, and the
-		// solve below divides by almost nothing. See the declaration - this is
-		// the axis-pointing-at-you case, and it has to refuse rather than
-		// produce a number.
-		constexpr float PARALLEL = 1e-4f;
-		if (determinant < PARALLEL) {
-			return false;
-		}
-
-		const float betweenDotAxis = between.Dot(axis);
-		const float betweenDotRay = between.Dot(ray.Direction);
-
-		along = (betweenDotAxis - axisDotRay * betweenDotRay) / determinant;
-		return true;
-	}
-
 	bool PanelProjection::WorldToPanel(Vector3 world, glm::vec2 &panel) const {
 		if (!IsValid()) {
 			return false;

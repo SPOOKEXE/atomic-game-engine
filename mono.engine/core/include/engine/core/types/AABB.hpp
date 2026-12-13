@@ -32,10 +32,8 @@
 //   rather than here, and the file comment there says why.
 // - Any `Vector2`. It arrives when the overlay or the editor needs one.
 //
-// **There is no ray/box test here.** The slab test lives privately in
-// `spatial/src/`, beside the query whose comment documents its entry, exit and
-// normal conventions. It has one caller, and those conventions are not
-// properties of a box.
+// **There is no ray/box test here.** `core/math/Raycast.hpp` has it, beside its
+// entry, exit and normal conventions, which are not properties of a box.
 //
 // @tier L1 · shared
 

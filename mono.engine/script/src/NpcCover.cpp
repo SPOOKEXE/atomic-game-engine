@@ -2,6 +2,7 @@
 // `UpdateCadenceService.cpp` because it reads that service's perception row
 // and answers one of its methods.
 
+#include <engine/core/math/Raycast.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
@@ -24,7 +25,7 @@ namespace engine::script {
 		constexpr double MAXIMUM_COVER_RADIUS_STUDS = 512.0;
 
 		// Whether the segment `from` to `to` passes through `part`'s collider,
-		// read as its box. A slab test in the part's own space.
+		// read as its box in the part's own space.
 		bool SegmentCrosses(const ecs::Store &store, ecs::Entity part, core::Vector3 from, core::Vector3 to) {
 			const auto *transform = store.Get<scene::Transform>(part);
 			const auto *collider = store.Get<scene::Collider>(part);
@@ -36,24 +37,7 @@ namespace engine::script {
 				extent = {extent.X, extent.Y, extent.X};
 			const core::Vector3 start = transform->Frame.PointToObjectSpace(from);
 			const core::Vector3 delta = transform->Frame.PointToObjectSpace(to) - start;
-			float enter = 0.0f;
-			float leave = 1.0f;
-			const float origins[3] = {start.X, start.Y, start.Z};
-			const float steps[3] = {delta.X, delta.Y, delta.Z};
-			const float halves[3] = {extent.X, extent.Y, extent.Z};
-			for (int axis = 0; axis < 3; ++axis) {
-				if (std::abs(steps[axis]) < 1e-6f) {
-					if (std::abs(origins[axis]) > halves[axis]) return false;
-					continue;
-				}
-				float near = (-halves[axis] - origins[axis]) / steps[axis];
-				float far = (halves[axis] - origins[axis]) / steps[axis];
-				if (near > far) std::swap(near, far);
-				enter = std::max(enter, near);
-				leave = std::min(leave, far);
-				if (enter > leave) return false;
-			}
-			return true;
+			return core::math::raycast::BoxWindow({start, delta}, {-extent, extent}, 1.0f).Touched;
 		}
 	}
 

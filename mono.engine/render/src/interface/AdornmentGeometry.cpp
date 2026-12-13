@@ -1,3 +1,4 @@
+#include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Adornments.hpp>
 #include <engine/gui/Components.hpp>
@@ -495,35 +496,15 @@ namespace engine::render {
 				continue;
 			}
 
-			const Vector3 segment = line.To - line.From;
-			const Vector3 offset = ray.Origin - line.From;
-			const float rayLength = ray.Direction.Dot(ray.Direction);
-			const float segmentLength = segment.Dot(segment);
-			if (!(rayLength > 0.0f) || !(segmentLength > 0.0f)) {
-				continue;
-			}
-
-			const float together = ray.Direction.Dot(segment);
-			const float rayOffset = ray.Direction.Dot(offset);
-			const float segmentOffset = segment.Dot(offset);
-			const float denominator = rayLength * segmentLength - together * together;
-			float rayDistance = denominator > 0.0f
-									? (together * segmentOffset - segmentLength * rayOffset) / denominator
-									: 0.0f;
-			rayDistance = std::max(rayDistance, 0.0f);
-			const float segmentFraction =
-				std::clamp((together * rayDistance + segmentOffset) / segmentLength, 0.0f, 1.0f);
-			rayDistance = std::max((together * segmentFraction - rayOffset) / rayLength, 0.0f);
-			const Vector3 separation =
-				ray.Origin + ray.Direction * rayDistance - (line.From + segment * segmentFraction);
-			if (separation.Dot(separation) > limit || (found && rayDistance >= found->Distance)) {
+			const auto nearest = core::math::segments::ClosestToRay(ray, {line.From, line.To});
+			if (!nearest || nearest->GapSquared > limit || (found && nearest->Distance >= found->Distance)) {
 				continue;
 			}
 			// The hit radius of slack keeps a line lying on the surface pickable.
-			if (!line.AlwaysOnTop && rayDistance > surface + radius) {
+			if (!line.AlwaysOnTop && nearest->Distance > surface + radius) {
 				continue;
 			}
-			found = AdornmentHit{line.Source, rayDistance, line.AlwaysOnTop};
+			found = AdornmentHit{line.Source, nearest->Distance, line.AlwaysOnTop};
 		}
 		return found;
 	}

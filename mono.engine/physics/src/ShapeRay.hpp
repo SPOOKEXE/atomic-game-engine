@@ -2,37 +2,20 @@
 
 // A ray against one exact collider shape. Private to this module.
 //
-// The three conventions are `spatial/src/RayBox.hpp`'s, deliberately and to the
-// letter, because a caller mixing the two tests must not have to hold two sets
-// of rules:
-//
-// - **The distance is the entry distance.** A ray starting inside reports zero.
-// - **The normal is the surface entered through**, pointing out of the shape.
-// - **Only an entry within `maxDistance` counts.**
-//
-// Not in `core`, for the reason `RayBox.hpp` gives about itself: the
-// conventions are properties of the query rather than of a shape, and these
-// tests have exactly one caller.
+// The conventions are `core/math/Raycast.hpp`'s: the distance is the entry, zero
+// from inside, the normal points out of the surface entered through, and only an
+// entry within `maxDistance` counts. Boxes and spheres are that header's own
+// tests; a cylinder, a capsule, a hull and a mesh in their own frames are here.
 
 #include "ShapeSupport.hpp"
 
+#include <engine/core/math/Raycast.hpp>
 #include <engine/core/types/Ray.hpp>
-#include <engine/core/types/Vector3.hpp>
 
 namespace engine::physics {
 
-	// What a ray did to one shape.
-	struct ShapeHit {
-		// Whether it met the shape at all, within the distance asked for.
-		bool Touched = false;
-
-		// How far along the ray the entry is, clamped at zero for an origin
-		// inside.
-		float Distance = 0.0f;
-
-		// The outward normal of the surface entered through, in world space.
-		core::Vector3 Normal;
-	};
+	// What a ray did to one shape, the normal in world space.
+	using ShapeHit = core::math::raycast::Hit;
 
 	// Intersects a ray with a placed collider, keeping the entry.
 	//

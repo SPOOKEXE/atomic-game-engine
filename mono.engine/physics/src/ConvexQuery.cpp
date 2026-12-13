@@ -87,7 +87,7 @@ namespace engine::physics {
 
 		// The closest point of a triangle to the origin, as barycentric weights.
 		//
-		// The same region walk `collision::ClosestPointOnTriangle` uses, against
+		// The same region walk `core::math::triangles::Closest` uses, against
 		// the origin rather than an arbitrary point, and returning weights for
 		// the reason above.
 		void ClosestOnTriangle(
@@ -1279,7 +1279,7 @@ namespace engine::physics {
 				// side a body arrives from. A one-sided rule would let anything
 				// under a floor rise through it, and a heightfield's underside
 				// is where a body that has already gone wrong ends up.
-				const collision::Triangle corners = mesh.Mesh->TriangleAt(reached[at]);
+				const core::math::Triangle corners = mesh.Mesh->TriangleAt(reached[at]);
 				const core::Vector3 plane =
 					mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
 				if (plane.MagnitudeSquared() > CONVEX_EPSILON) {

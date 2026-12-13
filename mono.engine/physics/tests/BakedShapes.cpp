@@ -425,7 +425,7 @@ TEST_CASE("the shape enum is registered in its own declaration order", "[bakedsh
 }
 
 namespace {
-	using engine::collision::Triangle;
+	using engine::core::math::Triangle;
 	using engine::collision::TriangleMesh;
 	using engine::core::Ray;
 	using engine::physics::ShapeHit;

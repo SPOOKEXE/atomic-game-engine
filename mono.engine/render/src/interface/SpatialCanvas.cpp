@@ -1,5 +1,6 @@
 #include "resources/Primitives.hpp"
 
+#include <engine/core/math/Raycast.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
@@ -8,6 +9,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -706,13 +708,13 @@ namespace engine::render {
 			axisY = quad.AxisY;
 			normal = eye.LookVector() * -1.0f;
 		}
-		const float denominator = ray.Direction.Dot(normal);
-		if (!std::isfinite(denominator) || std::abs(denominator) <= 1.0e-6f ||
-			(spatial.Kind == gui::SpatialCanvasKind::Surface && denominator >= 0.0f))
+		// A surface canvas is only met from its front.
+		if (spatial.Kind == gui::SpatialCanvasKind::Surface && ray.Direction.Dot(normal) >= 0.0f)
 			return false;
-		const float distance = (origin - ray.Origin).Dot(normal) / denominator;
-		if (!std::isfinite(distance) || !(distance > 0.0f) || distance > ray.Length) return false;
-		const Vector3 hit = ray.Origin + ray.Direction * distance;
+		const auto distance =
+			core::math::raycast::Plane({ray.Origin, ray.Direction}, {origin, normal}, ray.Length);
+		if (!distance) return false;
+		const Vector3 hit = ray.Origin + ray.Direction * *distance;
 		const Vector3 local = hit - origin;
 		const float xSpan = axisX.Dot(axisX), ySpan = axisY.Dot(axisY);
 		if (!(xSpan > 0.0f) || !(ySpan > 0.0f)) return false;
@@ -725,12 +727,11 @@ namespace engine::render {
 		Vector3 depthHit = hit;
 		if (ray.HasPixelRay && !captured) {
 			if (!std::isfinite(ray.PixelLength) || !(ray.PixelLength > 0.0f)) return false;
-			const float pixelDenominator = ray.PixelDirection.Dot(normal);
-			if (!std::isfinite(pixelDenominator) || std::abs(pixelDenominator) <= 1.0e-6f) return false;
-			const float pixelDistance = (origin - ray.PixelOrigin).Dot(normal) / pixelDenominator;
-			if (!std::isfinite(pixelDistance) || !(pixelDistance > 0.0f) || pixelDistance > ray.PixelLength)
-				return false;
-			depthHit = ray.PixelOrigin + ray.PixelDirection * pixelDistance;
+			const auto pixelDistance = core::math::raycast::Plane(
+				{ray.PixelOrigin, ray.PixelDirection}, {origin, normal}, ray.PixelLength
+			);
+			if (!pixelDistance) return false;
+			depthHit = ray.PixelOrigin + ray.PixelDirection * *pixelDistance;
 			const Vector3 pixelLocal = depthHit - origin;
 			const float pixelAcross = pixelLocal.Dot(axisX) / xSpan;
 			const float pixelDown = pixelLocal.Dot(axisY) / ySpan;
@@ -742,7 +743,7 @@ namespace engine::render {
 		if (!std::isfinite(clip.z) || !std::isfinite(clip.w) || clip.w == 0.0f) return false;
 		const float depth = clip.z / clip.w;
 		if (!std::isfinite(depth)) return false;
-		candidate = {collector.Collector, position, distance, depth, spatial.AlwaysOnTop};
+		candidate = {collector.Collector, position, *distance, depth, spatial.AlwaysOnTop};
 		return true;
 	}
 

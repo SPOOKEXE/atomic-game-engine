@@ -12,6 +12,8 @@
 #include "LodPreview.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Raycast.hpp>
+#include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Compile.hpp>
@@ -74,6 +76,17 @@ namespace studio {
 	using engine::world::WorldId;
 
 	namespace {
+		namespace segments = engine::core::math::segments;
+
+		// How far along the cursor's ray a plane is. Refuses a plane seen almost
+		// edge-on: the crossing is far away there and swings for a pixel of
+		// movement, which would spin a rotating selection.
+		std::optional<float> AimAtPlane(const Ray &ray, const Vector3 &point, const Vector3 &normal) {
+			return engine::core::math::raycast::Plane(
+				ray, {point, normal}, std::numeric_limits<float>::infinity(), 1e-3f
+			);
+		}
+
 		// Where the grid stops drawing every line and draws only the heavy ones.
 		//
 		// **Tripling the radius must not triple the segment count.** Every line
@@ -843,9 +856,8 @@ namespace studio {
 				PendingCursor = PendingCursorAction{};
 				if (cursor.Viewport < projections.size() && ShowCursor) {
 					const Ray ray = projections[cursor.Viewport].PanelToRay(glm::vec2(cursor.X, cursor.Y));
-					Vector3 point;
-					if (IntersectRayPlane(Vector3::Zero, Vector3::YAxis, ray, point)) {
-						CursorPosition = point;
+					if (const auto along = AimAtPlane(ray, Vector3::Zero, Vector3::YAxis)) {
+						CursorPosition = ray.PointAt(*along);
 					}
 				}
 			}
@@ -1821,25 +1833,20 @@ namespace studio {
 		}
 
 		if (Dragging.Axis < 0 && hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			bool grabbedOk = false;
-			float grabbed = 0.0f;
-			Vector3 grabbedPoint;
+			// Along the ray to the turning plane, or along the axis to the handle.
+			const std::optional<float> reached = mode == ToolMode::Rotate
+													 ? AimAtPlane(ray, centre, AXES[hovered])
+													 : segments::ClosestOnLine(centre, AXES[hovered], ray);
 
-			if (mode == ToolMode::Rotate) {
-				grabbedOk = IntersectRayPlane(centre, AXES[hovered], ray, grabbedPoint);
-			} else {
-				grabbedOk = ClosestPointOnAxis(centre, AXES[hovered], ray, grabbed);
-			}
-
-			if (grabbedOk) {
+			if (reached) {
 				Dragging = GizmoDrag{};
 				Dragging.Axis = hovered;
 				Dragging.Sign = hoveredSign;
 				Dragging.Viewport = viewport;
 				Dragging.World = world;
 				Dragging.Selection = Selection;
-				Dragging.Grabbed = grabbed;
-				Dragging.GrabbedPoint = grabbedPoint;
+				Dragging.Grabbed = *reached;
+				Dragging.GrabbedPoint = ray.PointAt(*reached);
 				Dragging.Centre = centre;
 				Dragging.Mode = mode;
 
@@ -1900,8 +1907,8 @@ namespace studio {
 				bool resolved = false;
 
 				if (Dragging.Mode == ToolMode::Rotate) {
-					Vector3 now;
-					if (IntersectRayPlane(anchor, axis, ray, now)) {
+					if (const auto along = AimAtPlane(ray, anchor, axis)) {
+						const Vector3 now = ray.PointAt(*along);
 						resolved = true;
 						// The signed angle between where the drag began on this
 						// plane and where the cursor is now, measured about the
@@ -1922,10 +1929,11 @@ namespace studio {
 						tracking = std::abs(radians) > 0.0001f;
 					}
 				} else {
-					float now = 0.0f;
-					if (ClosestPointOnAxis(anchor, axis, ray, now)) {
+					// The axis point closest to the eye ray, which unlike the one
+					// nearest on screen does not drift as the camera turns.
+					if (const auto now = segments::ClosestOnLine(anchor, axis, ray)) {
 						resolved = true;
-						delta = now - Dragging.Grabbed;
+						delta = *now - Dragging.Grabbed;
 
 						if (SnapEnabled && SnapDistance > 0.0f) {
 							delta = std::round(delta / SnapDistance) * SnapDistance;
@@ -2358,17 +2366,13 @@ namespace studio {
 		std::optional<engine::core::RayHit> nearest;
 		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
 			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
-			const Ray local{frame.PointToObjectSpace(ray.Origin), frame.VectorToObjectSpace(ray.Direction)};
-			const std::optional<engine::core::RayHit> hit =
-				engine::spatial::RaycastBox(local, engine::core::AABB{-half, half}, reach);
-			if (!hit || (nearest && (hit->Distance > nearest->Distance ||
-									 (hit->Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
+			const auto hit = engine::core::math::raycast::Box(ray, {frame, half}, reach);
+			if (!hit.Touched || (nearest && (hit.Distance > nearest->Distance ||
+											 (hit.Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
 				return reach;
 			}
-			nearest = engine::core::RayHit{
-				proxy.Id, hit->Distance, ray.PointAt(hit->Distance), frame.VectorToWorldSpace(hit->Normal)
-			};
-			return hit->Distance;
+			nearest = engine::core::RayHit{proxy.Id, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
+			return hit.Distance;
 		};
 		engine::spatial::CastRay(
 			std::span<const engine::spatial::Proxy>{proxies},

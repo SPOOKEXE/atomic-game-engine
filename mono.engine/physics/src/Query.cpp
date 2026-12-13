@@ -10,6 +10,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Raycast.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -324,66 +325,6 @@ namespace engine::physics {
 				return false;
 			distance = static_cast<float>(signedDistance);
 			return true;
-		}
-
-		// Below this a sweep direction component counts as parallel to a pair
-		// of slab planes. `spatial/src/RayBox.hpp` says why the branch has to
-		// exist and where the value sits; this is the same number for the same
-		// reason, restated here because that header is another module's `src/`.
-		constexpr float SWEEP_PARALLEL_EPSILON = 1e-20f;
-
-		// The stretch of a sweep during which the moving bound overlaps `box`.
-		struct SweepWindow {
-			bool Touched = false;
-
-			// Both along the sweep in metres, already clamped to [0, distance].
-			float Entry = 0.0f;
-			float Exit = 0.0f;
-		};
-
-		// The slab test once more, but keeping the exit as well as the entry.
-		//
-		// `spatial`'s own slab prunes the same candidates and keeps only the
-		// entry; `ShapeCast` needs the whole window, because the envelope of
-		// the moving bound over exactly that window is what its exact test
-		// runs against.
-		SweepWindow WindowAlongSweep(
-			const core::Vector3 &origin, const core::Vector3 &direction, float distance, const core::AABB &box
-		) {
-			const float from[3] = {origin.X, origin.Y, origin.Z};
-			const float along[3] = {direction.X, direction.Y, direction.Z};
-			const float minimum[3] = {box.Minimum.X, box.Minimum.Y, box.Minimum.Z};
-			const float maximum[3] = {box.Maximum.X, box.Maximum.Y, box.Maximum.Z};
-
-			float entry = 0.0f;
-			float exit = distance;
-			for (int axis = 0; axis < 3; axis++) {
-				if (std::abs(along[axis]) < SWEEP_PARALLEL_EPSILON) {
-					// Answered without arithmetic: zero times an infinite
-					// reciprocal is a NaN that compares false both ways.
-					if (from[axis] < minimum[axis] || from[axis] > maximum[axis]) {
-						return SweepWindow{};
-					}
-					continue;
-				}
-
-				const float inverse = 1.0f / along[axis];
-				float near = (minimum[axis] - from[axis]) * inverse;
-				float far = (maximum[axis] - from[axis]) * inverse;
-				if (near > far) {
-					const float swapped = near;
-					near = far;
-					far = swapped;
-				}
-
-				entry = std::max(entry, near);
-				exit = std::min(exit, far);
-			}
-
-			if (entry > exit) {
-				return SweepWindow{};
-			}
-			return SweepWindow{true, entry, exit};
 		}
 
 		// The two indexes of a world, in a fixed order.
@@ -861,6 +802,7 @@ namespace engine::physics {
 		const core::Vector3 direction = motion / distance;
 		const core::Vector3 origin = start.Centre();
 		const core::Vector3 halfExtent = start.Size() * 0.5f;
+		const core::math::raycast::Reciprocal sweep{direction};
 
 		// Candidates come from `spatial::ShapeCast`'s walk along the sweep
 		// itself, not from an overlap of the start-to-end union box - over a
@@ -891,7 +833,8 @@ namespace engine::physics {
 				const core::AABB bound = ShapeReach(candidate.Shape);
 				const core::AABB expanded =
 					core::AABB::FromCentre(bound.Centre(), bound.Size() * 0.5f + halfExtent);
-				const SweepWindow window = WindowAlongSweep(origin, direction, distance, expanded);
+				const core::math::raycast::Window window =
+					core::math::raycast::BoxWindow({origin, direction}, sweep, expanded, distance);
 				if (!window.Touched) {
 					continue;
 				}

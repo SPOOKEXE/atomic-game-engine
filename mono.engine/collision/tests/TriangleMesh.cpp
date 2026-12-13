@@ -16,9 +16,8 @@ TEST_DEPENDS("engine.core.types.aabb")
 
 using Catch::Approx;
 using engine::collision::BuildTriangleMesh;
-using engine::collision::ClosestPointOnTriangle;
 using engine::collision::OverlapTriangles;
-using engine::collision::Triangle;
+using engine::core::math::Triangle;
 using engine::collision::TriangleMesh;
 using engine::core::AABB;
 using engine::core::Vector3;
@@ -192,48 +191,6 @@ TEST_CASE("an empty mesh answers nothing rather than reading past its arrays", "
 
 	uint32_t found[4] = {};
 	CHECK(OverlapTriangles(mesh, Around(Vector3::Zero, 10.0f), found) == 0);
-}
-
-TEST_CASE("the closest point covers every barycentric region", "[trianglemesh]") {
-	// Seven regions - three vertices, three edges and the face - and each one is
-	// a different branch. A version that got the edge regions wrong still passes
-	// a test that only probes above the middle.
-	const Triangle triangle{
-		Vector3{0.0f, 0.0f, 0.0f},
-		Vector3{2.0f, 0.0f, 0.0f},
-		Vector3{0.0f, 0.0f, 2.0f},
-	};
-
-	// The face.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{0.5f, 5.0f, 0.5f}) == Vector3{0.5f, 0.0f, 0.5f});
-
-	// Each vertex, approached from outside its own corner.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-1.0f, 0.0f, -1.0f}) == triangle.A);
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{5.0f, 0.0f, -1.0f}) == triangle.B);
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-1.0f, 0.0f, 5.0f}) == triangle.C);
-
-	// Each edge.
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{1.0f, 0.0f, -3.0f}) == Vector3{1.0f, 0.0f, 0.0f});
-	CHECK(ClosestPointOnTriangle(triangle, Vector3{-3.0f, 0.0f, 1.0f}) == Vector3{0.0f, 0.0f, 1.0f});
-
-	const Vector3 acrossHypotenuse = ClosestPointOnTriangle(triangle, Vector3{3.0f, 0.0f, 3.0f});
-	CHECK(acrossHypotenuse.X == Approx(1.0f));
-	CHECK(acrossHypotenuse.Z == Approx(1.0f));
-}
-
-TEST_CASE("the closest point on a triangle with no area is a corner", "[trianglemesh]") {
-	// `BuildTriangleMesh` drops these, but a caller passing a `Triangle`
-	// directly has not been through it - and the face branch divides by the
-	// barycentric sum, which is exactly zero here.
-	const Triangle sliver{
-		Vector3{0.0f, 0.0f, 0.0f},
-		Vector3{1.0f, 0.0f, 0.0f},
-		Vector3{2.0f, 0.0f, 0.0f},
-	};
-
-	const Vector3 closest = ClosestPointOnTriangle(sliver, Vector3{0.5f, 1.0f, 0.0f});
-	CHECK(closest.Y == Approx(0.0f));
-	CHECK(closest.Z == Approx(0.0f));
 }
 
 TEST_CASE("median hierarchy preserves the canonical full-sort layout", "[trianglemesh]") {

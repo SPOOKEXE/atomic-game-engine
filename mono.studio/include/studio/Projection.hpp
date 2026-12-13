@@ -72,56 +72,6 @@ namespace studio {
 	// Preserves a completed frame's aspect ratio while its panel is resizing.
 	ViewportImageRect FitViewportImage(glm::vec2 panelSize, uint32_t imageWidth, uint32_t imageHeight);
 
-	// Where a ray meets a plane.
-	//
-	// **What a rotate gizmo is made of.** Turning about an axis means dragging
-	// around the circle perpendicular to it, and the angle is read from where
-	// the cursor's ray crosses that circle's plane.
-	//
-	// **Refuses a ray parallel to the plane**, and refuses a hit behind the eye.
-	// Both produce a point, and both produce the wrong one: a near-parallel ray
-	// crosses a plane thousands of metres away, so the angle it reads swings
-	// wildly for a pixel of mouse movement - which is a rotation gizmo that
-	// spins the selection when you nudge it edge-on.
-	//
-	// @param origin Any point on the plane.
-	// @param normal The plane's normal. Length one.
-	// @param ray    The ray under the cursor.
-	// @param point  Filled in with where they meet.
-	// @return `false` when they do not meaningfully meet in front of the eye.
-	bool IntersectRayPlane(
-		engine::core::Vector3 origin,
-		engine::core::Vector3 normal,
-		const engine::core::Ray &ray,
-		engine::core::Vector3 &point
-	);
-
-	// How far along an axis the point nearest a ray lies.
-	//
-	// **What a translate gizmo is made of.** Dragging an axis handle means
-	// "where along this line is the mouse pointing", and the honest answer is
-	// the point on the axis closest to the eye ray - not the axis point that
-	// projects nearest the cursor in screen space, which drifts as the camera
-	// turns and makes a drag creep after the mouse has stopped.
-	//
-	// Returns a distance along `axis` from `origin`, signed. The caller
-	// subtracts the value it got when the drag began, which is what makes the
-	// handle stay under the cursor rather than jumping to it.
-	//
-	// **Degenerate when the axis points at the eye**, and it says so rather than
-	// dividing by nothing: an axis seen end-on has no screen direction to drag
-	// along, and every mouse position maps to a wildly different distance. A
-	// gizmo that kept dragging there would fling the selection.
-	//
-	// @param origin Where the axis starts.
-	// @param axis   Its direction. Length one.
-	// @param ray    The ray under the cursor.
-	// @param along  Filled in with the signed distance along `axis`.
-	// @return `false` when the axis and the ray are too near parallel to tell.
-	bool ClosestPointOnAxis(
-		engine::core::Vector3 origin, engine::core::Vector3 axis, const engine::core::Ray &ray, float &along
-	);
-
 	// How far an oriented box reaches from its centre along a direction.
 	//
 	// **The support function, which is what "resting on it" needs.** A box laid

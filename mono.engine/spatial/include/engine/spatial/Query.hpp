@@ -21,10 +21,10 @@
 // queries every tick allocates nothing. `CODE_FORMAT.md` bans an output
 // parameter "where a return value works", and here it does not work: the
 // container has to be the caller's, and `QueryResult` is the struct return that
-// carries the rest. `Raycast` and `RaycastBox` are the exceptions because
-// there is at most one answer and it fits in the return - the same shape as
-// `assets::Grant::Open` - and `CastRay` hands each candidate to the caller's
-// visitor instead of storing anything.
+// carries the rest. `Raycast` is the exception because there is at most one
+// answer and it fits in the return - the same shape as `assets::Grant::Open` -
+// and `CastRay` hands each candidate to the caller's visitor instead of storing
+// anything.
 //
 // @tier L6 · shared
 
@@ -145,12 +145,6 @@ namespace engine::spatial {
 		LayerMask mask,
 		RayVisitor visit
 	);
-
-	// Where a ray enters one axis-aligned box, with the face it entered
-	// through, or nothing. `Id` is zero. For a caller testing a shape of its
-	// own in the shape's local frame, such as an oriented box.
-	// @threadsafe
-	std::optional<core::RayHit> RaycastBox(const core::Ray &ray, const core::AABB &box, float maxDistance);
 
 	// Finds the nearest matching DynamicBvh proxy hit by the ray.
 	std::optional<core::RayHit> Raycast(

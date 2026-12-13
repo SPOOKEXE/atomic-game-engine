@@ -9,6 +9,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Mesh.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -1685,25 +1686,11 @@ namespace engine::scene {
 
 		const bool welded = held->Welds.size() == vertices;
 		const auto point = [&](uint32_t vertex) { return welded ? held->Welds[vertex] : vertex; };
-		std::vector<core::Vector3> sums(vertices, core::Vector3{});
-		for (size_t index = 0; index + 2 < held->Indices.size(); index += 3) {
-			const uint32_t a = held->Indices[index];
-			const uint32_t b = held->Indices[index + 1];
-			const uint32_t c = held->Indices[index + 2];
-			const core::Vector3 &pa = held->Positions[a];
-			const core::Vector3 ab = held->Positions[b] - pa;
-			const core::Vector3 ac = held->Positions[c] - pa;
-			// Counter-clockwise from outside, so this points out. Its length is
-			// twice the face's area, which is the weight.
-			const core::Vector3 face{
-				ab.Y * ac.Z - ab.Z * ac.Y,
-				ab.Z * ac.X - ab.X * ac.Z,
-				ab.X * ac.Y - ab.Y * ac.X,
-			};
-			sums[point(a)] = sums[point(a)] + face;
-			sums[point(b)] = sums[point(b)] + face;
-			sums[point(c)] = sums[point(c)] + face;
-		}
+		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(
+			held->Positions,
+			held->Indices,
+			welded ? std::span<const uint32_t>(held->Welds) : std::span<const uint32_t>{}
+		);
 
 		std::vector<core::Vector3> normals(
 			held->Normals.begin() + first, held->Normals.begin() + first + written

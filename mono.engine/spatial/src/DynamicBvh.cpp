@@ -1,6 +1,6 @@
-#include "RayBox.hpp"
 
 #include <engine/core/Metrics.hpp>
+#include <engine/core/math/Raycast.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -14,6 +14,8 @@
 #include <utility>
 
 namespace engine::spatial {
+	namespace raycast = core::math::raycast;
+
 	struct DynamicBvhInternals {
 		template <bool Bounded = false, class Visit>
 		static bool ForEachCandidate(
@@ -58,26 +60,12 @@ namespace engine::spatial {
 
 		// Where a ray enters a node's box, or infinity when it misses within
 		// `reach`. Clamped at zero for an origin inside.
-		static float
-		NodeEntry(const core::Ray &ray, const RayReciprocal &reciprocal, const core::AABB &box, float reach) {
+		static float NodeEntry(
+			const core::Ray &ray, const raycast::Reciprocal &reciprocal, const core::AABB &box, float reach
+		) {
 			constexpr float MISS = std::numeric_limits<float>::infinity();
-			const float origin[3] = {ray.Origin.X, ray.Origin.Y, ray.Origin.Z};
-			const float minimum[3] = {box.Minimum.X, box.Minimum.Y, box.Minimum.Z};
-			const float maximum[3] = {box.Maximum.X, box.Maximum.Y, box.Maximum.Z};
-			float entry = 0.0f;
-			float exit = reach;
-			for (int axis = 0; axis < 3; axis++) {
-				if (reciprocal.Parallel[axis]) {
-					if (origin[axis] < minimum[axis] || origin[axis] > maximum[axis]) return MISS;
-					continue;
-				}
-				float near = (minimum[axis] - origin[axis]) * reciprocal.Inverse[axis];
-				float far = (maximum[axis] - origin[axis]) * reciprocal.Inverse[axis];
-				if (near > far) std::swap(near, far);
-				entry = std::max(entry, near);
-				exit = std::min(exit, far);
-			}
-			return entry <= exit ? entry : MISS;
+			const raycast::Window window = raycast::BoxWindow(ray, reciprocal, box, reach);
+			return window.Touched ? window.Entry : MISS;
 		}
 
 		// Nodes held by the ordered ray walk. A tree is rebuilt once its height
@@ -99,11 +87,11 @@ namespace engine::spatial {
 			if (tree.Root == DynamicBvh::INVALID_NODE) {
 				return;
 			}
-			const RayReciprocal reciprocal{ray.Direction};
+			const raycast::Reciprocal reciprocal{ray.Direction};
 			float reach = maxDistance;
 			const auto visitLeaf = [&](const Proxy &proxy) {
 				if (!proxy.Layers.Overlaps(mask)) return;
-				const BoxHit hit = IntersectRayBox(ray, reciprocal, proxy.Bounds, reach);
+				const raycast::Hit hit = raycast::Box(ray, reciprocal, proxy.Bounds, reach);
 				if (hit.Touched) reach = visit(proxy, hit.Distance, reach);
 			};
 			if (tree.CachedHeight + 1 >= RAY_STACK) {
@@ -764,12 +752,12 @@ namespace engine::spatial {
 		}
 		const core::Vector3 halfExtent = box.Size() * 0.5f;
 		const core::Ray ray{box.Centre(), motion / distance};
-		const RayReciprocal reciprocal{ray.Direction};
+		const raycast::Reciprocal reciprocal{ray.Direction};
 		const core::AABB swept = box.Union(core::AABB{box.Minimum + motion, box.Maximum + motion});
 		DynamicBvhInternals::ForEachCandidate(tree, swept, mask, [&](const Proxy &proxy) {
 			const core::AABB expanded =
 				core::AABB::FromCentre(proxy.Bounds.Centre(), proxy.Bounds.Size() * 0.5f + halfExtent);
-			return !IntersectRayBox(ray, reciprocal, expanded, distance).Touched ||
+			return !raycast::Box(ray, reciprocal, expanded, distance).Touched ||
 				   InsertId(found, proxy.Id, result);
 		});
 		return result;
@@ -809,7 +797,7 @@ namespace engine::spatial {
 		if (!(distance > 0.0f)) return result;
 		const core::Vector3 halfExtent = box.Size() * 0.5f;
 		const core::Ray ray{box.Centre(), motion / distance};
-		const RayReciprocal reciprocal{ray.Direction};
+		const raycast::Reciprocal reciprocal{ray.Direction};
 		const core::AABB swept = box.Union(core::AABB{box.Minimum + motion, box.Maximum + motion});
 		DynamicBvhInternals::ForEachCandidate<true>(
 			tree,
@@ -818,7 +806,7 @@ namespace engine::spatial {
 			[&](const Proxy &proxy) {
 				const core::AABB expanded =
 					core::AABB::FromCentre(proxy.Bounds.Centre(), proxy.Bounds.Size() * 0.5f + halfExtent);
-				return !IntersectRayBox(ray, reciprocal, expanded, distance).Touched ||
+				return !raycast::Box(ray, reciprocal, expanded, distance).Touched ||
 					   (budget.Consume(result.Written + 1) && InsertId(found, proxy.Id, result));
 			},
 			&budget
