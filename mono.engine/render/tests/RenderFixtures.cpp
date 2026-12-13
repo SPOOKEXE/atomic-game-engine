@@ -10,6 +10,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/raytrace/PathTracer.hpp>
 #include <engine/render/resources/BakeShader.hpp>
 #include <engine/render/resources/ResourceImageQueue.hpp>
@@ -2374,6 +2375,7 @@ TEST_CASE("a baked layer prefix draws as the live stack does", "[render][gpu][ma
 		.Revision = 1
 	};
 	plane.View.Bakes = std::span(&bake, 1);
+	render::RenderCounterReader work(plane.Fixture.Render);
 	plane.Surface.Shader = core::Name("stack.live");
 	const std::array layers{
 		core::Name("bake/plane/0"),
@@ -2385,6 +2387,7 @@ TEST_CASE("a baked layer prefix draws as the live stack does", "[render][gpu][ma
 	plane.Surface.MaterialTexture0 = core::Name(scene::ComposeLayerSet(layers));
 	(void)plane.Capture();
 	const auto bakedImage = plane.Capture();
+	CHECK(work[render::RenderCounter::SurfaceBakes] == 1);
 	const auto baked = plane.At(bakedImage, x, y);
 	CHECK(std::abs(plane.At(bakedImage, x, high)[0] - wholeHigh[0]) <= 3);
 	CHECK(std::abs(plane.At(bakedImage, x, low)[0] - wholeLow[0]) <= 3);

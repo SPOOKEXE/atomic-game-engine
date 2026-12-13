@@ -8,6 +8,7 @@
 #include "compute/ComputeGraph.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -492,6 +493,7 @@ namespace engine::render {
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
 			SDL_EndGPUComputePass(pass);
 			Statistics.Dispatches++;
+			Count(RenderCounter::MeshDeformDispatches, 1);
 		}
 
 		bool
@@ -1155,6 +1157,7 @@ namespace engine::render {
 			);
 			SDL_EndGPUComputePass(compute);
 			Statistics.Dispatches++;
+			Count(RenderCounter::MeshDeformDispatches, 1);
 		}
 		// The program's results replace the stage's shape, and its channels:
 		// all four, or with OutputAttribute set only that one (then one vec4 a vertex).

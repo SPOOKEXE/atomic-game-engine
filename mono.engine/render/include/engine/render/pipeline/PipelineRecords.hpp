@@ -110,6 +110,11 @@ namespace engine::render {
 		InstancesPrefixUploadBytes,
 		InstancesRowUploadOperations,
 		InstancesPrefixDispatches,
+		MeshPackedUploadBytes,
+		MeshDeformDispatches,
+		SurfaceBakes,
+		PortalImportUploads,
+		PortalImportUploadBytes,
 
 		// On `Shadow` records.
 		ShadowClears,
@@ -247,7 +252,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 124;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 129;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
 
 	// The `core::Metrics` name a counter reports under.

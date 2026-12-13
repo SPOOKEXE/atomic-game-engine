@@ -1,10 +1,10 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/content/TileSets.hpp>
 
@@ -204,7 +204,7 @@ namespace engine::render {
 					if (retired != nullptr) gpu::ReleaseTexture(Device, retired);
 				}
 				BakedRevisions[key] = bake.Revision;
-				core::Metrics::Count("render.surface_bakes", 1);
+				Count(RenderCounter::SurfaceBakes, 1);
 			}
 		}
 	}

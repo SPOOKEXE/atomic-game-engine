@@ -1,4 +1,5 @@
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -896,7 +897,7 @@ namespace engine::render {
 		DirtyIndices.clear();
 		DirtyPackedBytes.clear();
 		PackedUploadBytes += packedBytes;
-		core::Metrics::Count("render.mesh.packed_upload_bytes", packedBytes);
+		render::Count(RenderCounter::MeshPackedUploadBytes, packedBytes);
 		Uploads++;
 		Dirty = false;
 		return true;

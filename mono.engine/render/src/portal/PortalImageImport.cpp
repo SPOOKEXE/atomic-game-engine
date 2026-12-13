@@ -1,6 +1,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "pipeline/RenderCounters.hpp"
 #include "portal/PortalImageSamples.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
@@ -766,8 +767,8 @@ namespace engine::render {
 			image.Recorded = GpuCommandIdentity(command);
 			PortalImportUsage.Uploads += count;
 			PortalImportUsage.UploadedBytes += bytes;
-			core::Metrics::Count("render.portal_import.uploads", count);
-			core::Metrics::Count("render.portal_import.upload_bytes", double(bytes));
+			Count(RenderCounter::PortalImportUploads, count);
+			Count(RenderCounter::PortalImportUploadBytes, bytes);
 		}
 		ReportPortalImportUsage();
 	}

@@ -133,12 +133,21 @@ namespace engine::render {
 		if (Render.State == nullptr) {
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
 		}
-		if (Render.State->Device == nullptr || views.empty() || Render.State->BatchActive) {
+		const auto skip = [&]() -> FrameBatchResult {
 			Render.State->VisibilityWorking.Invalidate();
 			Render.State->VisibilityCompleted = {};
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
-		}
+		};
+		if (Render.State->Device == nullptr || Render.State->BatchActive) return skip();
 		FrameRecording recording(Render.State->Recorder, Render.State->Device, views);
+		// Inside the record, so a frame reports this work. Streaming advances with
+		// every call, also one without views.
+		Render.State->RunSurfaceBakes(views);
+		if (Render.State->MeshDeform) Render.State->MeshDeform->Run(views);
+		for (const View &view : views)
+			Render.State->RequestTextureDetail(view);
+		Render.State->Textures.UpdateStreaming();
+		if (views.empty()) return skip();
 		const auto finish = [&](FrameBatchOutcome outcome) -> FrameBatchResult {
 			if (Render.State->Headless() && frame.Submitted) Render.State->ThrottleHeadlessFrames();
 			if (recording.Open()) {
