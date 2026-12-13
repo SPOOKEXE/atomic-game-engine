@@ -37,14 +37,13 @@ void main() {
 	profileTexture = detail.Texture;
 	profileSeed = floatBitsToUint(detail.Seed.x);
 	float cellSize = detail.BakeOrigin.w;
-	vec3 coarseSize = vec3(textureSize(coarseDensity, 0));
 	for (int y = 0; y < voxels.y; ++y) {
 		ivec3 voxel = ivec3(column.x, y, column.y);
 		vec3 world = (detail.DetailOrigin.xyz + vec3(voxel) + 0.5) * detail.DetailOrigin.w;
 		vec3 coarse = world / cellSize - detail.BakeOrigin.xyz;
 		float density = -1.0;
 		if (all(greaterThanEqual(coarse, vec3(0.0))) && all(lessThanEqual(coarse, detail.BakeVoxels.xyz - 1.0))) {
-			float raw = max(WeatherSmoothDensity(coarseDensity, coarse + 0.5, coarseSize), 0.0);
+			float raw = max(WeatherSmoothDensity(coarseDensity, coarse + 0.5, detail.BakeVoxels.xyz), 0.0);
 			float height = ProfileHeight(world, detail.Layer.x, detail.Layer.y);
 			density = ProfileErode(profile, ProfileDensity(profile, raw, height), world, height, cellSize);
 			density = ProfileDetail(profile, density, world, cellSize, detail.DetailOrigin.w);

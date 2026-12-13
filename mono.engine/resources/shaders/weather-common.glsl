@@ -410,7 +410,11 @@ uint WeatherDensityCode(WeatherField field, ivec3 coordinate) {
 // its voxels, centres at +0.5), from eight hardware-trilinear fetches. Trilinear
 // alone leaves the cells' grid in every cloud edge, which shows as blocks up
 // close; the B-spline is smooth across cells (Sigg and Hadwiger, GPU Gems 2).
-float WeatherSmoothDensity(sampler3D coarseDensity, vec3 coarse, vec3 size) {
+// A bake fills the first `written` voxels of its texture. Taps stop there: the
+// rest holds whatever an earlier bake left.
+float WeatherSmoothDensity(sampler3D coarseDensity, vec3 coarse, vec3 written) {
+	vec3 size = vec3(textureSize(coarseDensity, 0));
+	vec3 last = written - 0.5;
 	vec3 position = coarse - 0.5;
 	vec3 index = floor(position);
 	vec3 f = position - index;
@@ -421,8 +425,8 @@ float WeatherSmoothDensity(sampler3D coarseDensity, vec3 coarse, vec3 size) {
 	vec3 w3 = f * f * f / 6.0;
 	vec3 g0 = w0 + w1;
 	vec3 g1 = w2 + w3;
-	vec3 h0 = (index - 0.5 + w1 / g0 + 0.5) / size;
-	vec3 h1 = (index + 1.5 + w3 / g1 + 0.5) / size;
+	vec3 h0 = min(index - 0.5 + w1 / g0, last) / size;
+	vec3 h1 = min(index + 1.5 + w3 / g1, last) / size;
 	float result = 0.0;
 	for (int corner = 0; corner < 8; ++corner) {
 		bvec3 high = bvec3(corner & 1, corner & 2, corner & 4);

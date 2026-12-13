@@ -367,11 +367,10 @@ float BakedDensity(vec3 world, uint profile) {
 	if (pass.BakeVoxels.w == 0.0) return -1.0;
 	vec3 voxel = world / pass.BakeOrigin.w - pass.BakeOrigin.xyz;
 	if (any(lessThan(voxel, vec3(0.0))) || any(greaterThan(voxel, pass.BakeVoxels.xyz - 1.0))) return -1.0;
-	vec3 size = vec3(textureSize(bakedDensity, 0));
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
-		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, size), 0.0);
-	return texture(bakedDensity, (voxel + 0.5) / size).r;
+		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, pass.BakeVoxels.xyz), 0.0);
+	return texture(bakedDensity, (voxel + 0.5) / vec3(textureSize(bakedDensity, 0))).r;
 }
 
 // Finished density from one clipmap level, and how much of it to use: one
@@ -388,9 +387,10 @@ vec2 DetailSample(uint level, vec3 world) {
 	vec3 voxel = world / origin.w - origin.xyz;
 	vec3 fraction = voxel / counts.xyz;
 	if (any(lessThan(fraction, vec3(0.0))) || any(greaterThan(fraction, vec3(1.0)))) return vec2(0.0);
-	float density = level == 0u ? texture(detailDensity0, voxel / vec3(textureSize(detailDensity0, 0))).r
-		: level == 1u			? WeatherSmoothDensity(detailDensity1, voxel, vec3(textureSize(detailDensity1, 0)))
-								: WeatherSmoothDensity(detailDensity2, voxel, vec3(textureSize(detailDensity2, 0)));
+	float density = level == 0u
+		? texture(detailDensity0, min(voxel, counts.xyz - 0.5) / vec3(textureSize(detailDensity0, 0))).r
+		: level == 1u ? WeatherSmoothDensity(detailDensity1, voxel, counts.xyz)
+					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
 	vec2 horizontal = min(fraction.xz, 1.0 - fraction.xz);
 	return vec2(density, smoothstep(0.0, 0.1, min(horizontal.x, horizontal.y)));
@@ -513,8 +513,11 @@ void main() {
 		float nominal = span * ((fraction + invSteps) * (fraction + invSteps) - fraction * fraction);
 		float quantum = exp2(ceil(log2(max(nominal * abs(axisDirection), 1e-3))));
 		float axisAt = axisEye + axisDirection * segmentStart;
-		float plane = axisDirection > 0.0 ? (floor(axisAt / quantum) + 1.0) * quantum
-										  : (ceil(axisAt / quantum) - 1.0) * quantum;
+		// A step ends on its plane only to rounding. The slack stops one that ended
+		// just short from aiming at that plane again: those slivers would use up the
+		// steps and end the ray inside the cloud.
+		float cell = axisAt / quantum;
+		float plane = (axisDirection > 0.0 ? floor(cell + 0.01) + 1.0 : ceil(cell - 0.01) - 1.0) * quantum;
 		float segmentEnd = min(max((plane - axisEye) / axisDirection, segmentStart + 1e-3), exit);
 		float stepLength = segmentEnd - segmentStart;
 		float distance = segmentStart + 0.5 * stepLength;

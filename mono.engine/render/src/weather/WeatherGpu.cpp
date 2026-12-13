@@ -591,14 +591,14 @@ namespace engine::render {
 		uniforms.BakeVoxels = glm::vec4(counts, 1.0f);
 
 		// Each clipmap level, in its own voxels: the layer's height range
-		// around the eye, clamped inside the coarse box so every voxel has
-		// coarse data. Level k's voxel is 2^k times level 0's.
+		// around the eye, clamped inside the coarse box so every voxel centre
+		// has coarse data. Level k's voxel is 2^k times level 0's.
 		const glm::vec3 detailCapacity(WeatherBake::DETAIL_CAPACITY);
 		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
 			const float per = WeatherBake::DETAIL_PER_CELL / float(1u << level);
 			const float voxel = cell / per;
 			const glm::vec3 coarseLow = glm::ceil(origin * per);
-			const glm::vec3 coarseHigh = glm::floor((origin + counts - 1.0f) * per);
+			const glm::vec3 coarseHigh = glm::floor((origin + counts - 1.0f) * per - 0.5f);
 			// The centre snaps to a quarter of the level's span, so the box moves
 			// in steps rather than every frame, and eyes close together (a view
 			// and the virtual eye of a portal looking into it) share one box.

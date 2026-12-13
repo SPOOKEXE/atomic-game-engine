@@ -27,19 +27,18 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 	constexpr uint32_t EXTENT = 33;
-	constexpr uint32_t ROW_BYTES = 512;
 	constexpr uint32_t FIELD_BYTES = 33 * 17 * 33 * 8;
 	constexpr float HALF_ALLOWANCE = .001f;
 	using Image = std::vector<glm::vec4>;
 
 	struct CloudDevice {
 		SDL_GPUDevice *Device;
-		std::array<SDL_GPUComputePipeline *, 4> Pipelines{};
+		std::array<SDL_GPUComputePipeline *, 5> Pipelines{};
 		std::array<SDL_GPUBuffer *, 4> Buffers{};
 		std::array<SDL_GPUTexture *, 3> Textures{};
 		SDL_GPUSampler *Sampler = nullptr;
-		// The march's 3D binding. Only the smoothness case bakes into it; the
-		// others read the field directly.
+		// The march's 3D bindings. The seam and fog cases leave them unused and
+		// read the field directly.
 		WeatherBake Bake{};
 
 		~CloudDevice() {
@@ -89,6 +88,7 @@ namespace {
 			Pipelines[1] = Pipeline("weather-summary.comp", 0, 3, 0, 1, 64, 1);
 			Pipelines[2] = Pipeline("weather-clouds.comp", 6, 5, 2, 0, 8, 8);
 			Pipelines[3] = Pipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
+			Pipelines[4] = Pipeline("weather-detail.comp", 1, 0, 1, 0, 8, 8);
 			REQUIRE(EnsureWeatherBake(Device, Bake));
 			for (auto *pipeline : Pipelines)
 				REQUIRE(pipeline);
@@ -118,10 +118,12 @@ namespace {
 			REQUIRE(Sampler);
 		}
 
-		Image ReadImage() const {
+		// Reads the first `extent` texels of `texture`, which holds `texelBytes` a texel.
+		std::vector<uint16_t> Read(SDL_GPUTexture *texture, glm::uvec3 extent, uint32_t texelBytes) const {
+			const uint32_t rowTexels = (extent.x * texelBytes + 255) / 256 * 256 / texelBytes;
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-			info.size = ROW_BYTES * EXTENT;
+			info.size = rowTexels * texelBytes * extent.y * extent.z;
 			const auto release = [this](SDL_GPUTransferBuffer *buffer) {
 				gpu::ReleaseTransferBuffer(Device, buffer);
 			};
@@ -134,13 +136,14 @@ namespace {
 			auto *copy = SDL_BeginGPUCopyPass(command);
 			REQUIRE(copy);
 			SDL_GPUTextureRegion source{};
-			source.texture = Textures[1];
-			source.w = source.h = EXTENT;
-			source.d = 1;
+			source.texture = texture;
+			source.w = extent.x;
+			source.h = extent.y;
+			source.d = extent.z;
 			SDL_GPUTextureTransferInfo destination{};
 			destination.transfer_buffer = transfer.get();
-			destination.pixels_per_row = ROW_BYTES / 8;
-			destination.rows_per_layer = EXTENT;
+			destination.pixels_per_row = rowTexels;
+			destination.rows_per_layer = extent.y;
 			SDL_DownloadFromGPUTexture(copy, &source, &destination);
 			SDL_EndGPUCopyPass(copy);
 			auto *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
@@ -152,18 +155,35 @@ namespace {
 			SDL_ReleaseGPUFence(Device, fence);
 			REQUIRE(complete);
 			const auto *mapped =
-				static_cast<const uint32_t *>(SDL_MapGPUTransferBuffer(Device, transfer.get(), false));
+				static_cast<const uint16_t *>(SDL_MapGPUTransferBuffer(Device, transfer.get(), false));
 			REQUIRE(mapped);
-			Image image(EXTENT * EXTENT);
-			for (uint32_t y = 0; y < EXTENT; ++y)
-				for (uint32_t x = 0; x < EXTENT; ++x) {
-					const size_t offset = y * (ROW_BYTES / 4) + x * 2;
-					image[y * EXTENT + x] = glm::vec4(
-						glm::unpackHalf2x16(mapped[offset]), glm::unpackHalf2x16(mapped[offset + 1])
-					);
-				}
+			const size_t halves = texelBytes / 2;
+			std::vector<uint16_t> texels;
+			texels.reserve(size_t(extent.x) * extent.y * extent.z * halves);
+			for (size_t row = 0; row < size_t(extent.y) * extent.z; ++row) {
+				const auto *first = mapped + row * rowTexels * halves;
+				texels.insert(texels.end(), first, first + extent.x * halves);
+			}
 			SDL_UnmapGPUTransferBuffer(Device, transfer.get());
+			return texels;
+		}
+
+		Image ReadImage() const {
+			const auto halves = Read(Textures[1], {EXTENT, EXTENT, 1}, 8);
+			Image image(EXTENT * EXTENT);
+			for (size_t pixel = 0; pixel < image.size(); ++pixel)
+				for (uint32_t lane = 0; lane < 4; ++lane)
+					image[pixel][lane] = glm::unpackHalf2x16(halves[pixel * 4 + lane]).x;
 			return image;
+		}
+
+		std::vector<float> ReadVolume(SDL_GPUTexture *texture, glm::uvec3 extent) const {
+			const auto halves = Read(texture, extent, 2);
+			std::vector<float> voxels(halves.size());
+			std::ranges::transform(halves, voxels.begin(), [](uint16_t half) {
+				return glm::unpackHalf2x16(half).x;
+			});
+			return voxels;
 		}
 	};
 
@@ -208,7 +228,8 @@ namespace {
 		std::span<const glm::ivec4> previous = {},
 		float transition = 1,
 		bool denseReference = false,
-		bool bake = false
+		bool bake = false,
+		bool detail = false
 	) {
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
@@ -234,8 +255,6 @@ namespace {
 			command, gpu.Pipelines[1], gpu.Buffers[0], gpu.Buffers[2], gpu.Buffers[1], rays.Field
 		));
 		if (bake) {
-			// The coarse bake alone: no clipmap level is recorded, so every
-			// sample reads the baked box through the march's sampler.
 			PlanWeatherBake(rays);
 			REQUIRE(RecordWeatherBake(
 				command,
@@ -247,6 +266,13 @@ namespace {
 				gpu.Bake.Texture,
 				rays
 			));
+			// Without the clipmap levels every sample reads the baked box
+			// through the march's sampler.
+			if (detail)
+				REQUIRE(
+					RecordWeatherDetails(command, gpu.Pipelines[4], gpu.Bake, gpu.Sampler, rays) ==
+					WeatherBake::DETAIL_LEVELS
+				);
 		}
 		REQUIRE(RecordWeatherRays(
 			command,
@@ -264,7 +290,8 @@ namespace {
 			rays,
 			nullptr,
 			nullptr,
-			gpu.Bake.Texture
+			gpu.Bake.Texture,
+			detail ? std::span<SDL_GPUTexture *const>(gpu.Bake.Detail) : std::span<SDL_GPUTexture *const>{}
 		));
 		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
 		return gpu.ReadImage();
@@ -525,6 +552,236 @@ static void CheckBakedCloudsSmooth(test::FixtureDevice &fixture) {
 	CHECK(bakedStep <= directStep * 2);
 }
 
+namespace {
+	uint32_t ProfileHash(uint32_t value) {
+		value ^= value >> 16;
+		value *= 0x7feb352du;
+		value ^= value >> 15;
+		value *= 0x846ca68bu;
+		return value ^ (value >> 16);
+	}
+
+	// `ProfileNoise` of weather-profile.glsl.
+	float ProfileNoise(glm::vec3 position, uint32_t seed) {
+		const glm::ivec3 cell(glm::floor(position));
+		glm::vec3 fraction = position - glm::vec3(cell);
+		fraction = fraction * fraction * (3.0f - 2.0f * fraction);
+		float result = 0;
+		for (int index = 0; index < 8; ++index) {
+			const glm::ivec3 high(index & 1, (index >> 1) & 1, index >> 2);
+			const glm::uvec3 corner = glm::uvec3(cell + high) & 1023u;
+			const uint32_t key = corner.x * 73856093u ^ corner.y * 19349663u ^ corner.z * 83492791u ^ seed;
+			const glm::vec3 weight = glm::mix(1.0f - fraction, fraction, glm::vec3(high));
+			result += weight.x * weight.y * weight.z * float(double(ProfileHash(key)) / 4294967295.0);
+		}
+		return result;
+	}
+
+	// Cumulus `ProfileDetail` at the default look for a quarter cell voxel.
+	float CumulusDetail(float density, glm::vec3 world, uint32_t seed) {
+		float detail = 0;
+		for (const auto [weight, period] :
+			 {std::pair{.3f, 2.0f}, std::pair{.45f, .75f}, std::pair{.25f, .4f}}) {
+			const float keep = 1.0f - glm::smoothstep(.5f, 1.0f, .25f / period);
+			detail += weight * keep * (2.0f * ProfileNoise(world / period, seed) - 1.0f);
+		}
+		return density * std::max(0.0f, 1.0f + .45f * detail);
+	}
+
+	// The cubic B-spline of `cells` at `point`, whose whole coordinates are cells.
+	float SmoothCells(std::span<const float> cells, glm::ivec3 counts, glm::vec3 point) {
+		const glm::ivec3 cell(glm::floor(point));
+		const glm::vec3 f = point - glm::vec3(cell);
+		const glm::vec3 one(1);
+		const std::array<glm::vec3, 4> weights{
+			(one - f) * (one - f) * (one - f) / 6.0f,
+			(4.0f - 6.0f * f * f + 3.0f * f * f * f) / 6.0f,
+			(1.0f + 3.0f * f + 3.0f * f * f - 3.0f * f * f * f) / 6.0f,
+			f * f * f / 6.0f
+		};
+		float result = 0;
+		for (int z = 0; z < 4; ++z)
+			for (int y = 0; y < 4; ++y)
+				for (int x = 0; x < 4; ++x) {
+					const auto at = glm::clamp(cell + glm::ivec3(x, y, z) - 1, glm::ivec3(0), counts - 1);
+					result += weights[x].x * weights[y].y * weights[z].z *
+							  cells[at.x + counts.x * (at.y + counts.y * at.z)];
+				}
+		return result;
+	}
+}
+
+// The bake holds the canonical density of every cell of its box, and the finest
+// clipmap level holds that density smoothed and textured.
+static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
+	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
+	gpu.Initialise();
+	scene::WeatherCompute controls;
+	controls.Seed = 17;
+	controls.CellSizeMetres = 1;
+	controls.BaseHeightMetres = -8;
+	controls.ThicknessMetres = 10;
+	controls.ExtentMetres = {16, 16, 16};
+	controls.Coverage = .6f;
+	controls.VapourMixingRatio = .029f;
+	controls.BaseTemperatureCelsius = -50;
+	controls.FeatureCells = 8;
+	controls.WindMetresPerSecond = {};
+	const auto compiled = weather::Compile(controls);
+	REQUIRE(compiled);
+	const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 251);
+	REQUIRE(time);
+	WeatherGpuGrid grid;
+	grid.Origin = {-16, -16, -16};
+	grid.Dimensions = {33, 17, 33};
+	grid.BrickDimensions = {5, 3, 5};
+	grid.CellCount = 33 * 17 * 33;
+	grid.BrickCount = 75;
+	WeatherRayUniforms rays{};
+	rays.InverseViewProjection = glm::mat4(1);
+	rays.Eye = {0, -14, 10, 0};
+	rays.Minimum = {-8, -8, -8, 1};
+	rays.Maximum = {8, 2, 8, 100};
+	rays.Quality = {64, 0, 0, std::bit_cast<uint32_t>(1.0f)};
+	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
+	rays.LookKeys.x = 90210;
+	(void)RenderClouds(gpu, rays, Pages(0, false), {}, 1, false, true, true);
+
+	WeatherRayUniforms planned = rays;
+	PlanWeatherBake(planned);
+	const glm::ivec3 counts(planned.BakeVoxels), origin(planned.BakeOrigin);
+	const auto baked = gpu.ReadVolume(gpu.Bake.Texture, glm::uvec3(counts));
+	std::vector<float> cells(baked.size());
+	size_t cloudy = 0, wrong = 0;
+	for (size_t index = 0; index < cells.size(); ++index) {
+		const glm::ivec3 cell =
+			origin +
+			glm::ivec3(index % counts.x, index / counts.x % counts.y, index / (size_t(counts.x) * counts.y));
+		cells[index] =
+			float(weather::Evaluate(compiled->Definition, *time, {cell.x, cell.y, cell.z}).Codes[0]) / 255;
+		cloudy += cells[index] > 0;
+		if (std::abs(baked[index] - cells[index]) <= .001f) continue;
+		if (++wrong > 8) continue;
+		UNSCOPED_INFO(
+			"cell " << cell.x << ' ' << cell.y << ' ' << cell.z << " baked " << baked[index] << " canonical "
+					<< cells[index]
+		);
+	}
+	REQUIRE(cloudy > cells.size() / 20);
+	CHECK(wrong == 0);
+
+	const glm::ivec3 voxels(planned.DetailVoxels[0]);
+	const auto detail = gpu.ReadVolume(gpu.Bake.Detail[0], glm::uvec3(voxels));
+	size_t wrongDetail = 0;
+	float largest = 0;
+	glm::ivec3 low = voxels, high(-1);
+	for (size_t index = 0; index < detail.size(); ++index) {
+		const glm::ivec3 voxel(
+			index % voxels.x, index / voxels.x % voxels.y, index / (size_t(voxels.x) * voxels.y)
+		);
+		const glm::vec3 world =
+			(glm::vec3(planned.DetailOrigin[0]) + glm::vec3(voxel) + .5f) * planned.DetailOrigin[0].w;
+		const glm::vec3 coarse = world - glm::vec3(origin);
+		const bool inside = glm::all(glm::lessThanEqual(coarse, glm::vec3(counts - 1)));
+		const float expected =
+			inside ? CumulusDetail(SmoothCells(cells, counts, coarse), world, rays.LookKeys.x) : -1.0f;
+		// The sampler's filter weights have eight bits of fraction.
+		const float error = std::abs(detail[index] - expected);
+		if (error <= .01f) continue;
+		++wrongDetail;
+		largest = std::max(largest, error);
+		low = glm::min(low, voxel);
+		high = glm::max(high, voxel);
+		if (wrongDetail > 24) continue;
+		UNSCOPED_INFO(
+			"voxel " << voxel.x << ' ' << voxel.y << ' ' << voxel.z << " holds " << detail[index]
+					 << " expected " << expected
+		);
+	}
+	INFO(
+		wrongDetail << " of " << detail.size() << " voxels, largest error " << largest << ", from " << low.x
+					<< ' ' << low.y << ' ' << low.z << " to " << high.x << ' ' << high.y << ' ' << high.z
+	);
+	CHECK(wrongDetail == 0);
+}
+
+// A clipmap level whose box stops inside the cloud never shows what its texture
+// held outside that box.
+static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
+	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
+	gpu.Initialise();
+	scene::WeatherCompute controls;
+	controls.Seed = 38172;
+	controls.CellSizeMetres = 1;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 16;
+	controls.ExtentMetres = {32, 16, 32};
+	controls.Coverage = 1;
+	controls.CondensateScale = .0003f;
+	controls.VapourMixingRatio = controls.VapourScale;
+	controls.BaseTemperatureCelsius = -50;
+	controls.WindMetresPerSecond = {};
+	controls.FeatureCells = 4;
+	const auto compiled = weather::Compile(controls);
+	REQUIRE(compiled);
+	const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 251);
+	REQUIRE(time);
+	WeatherGpuGrid grid;
+	grid.Origin = {-16, 0, -16};
+	grid.Dimensions = {33, 17, 33};
+	grid.BrickDimensions = {5, 3, 5};
+	grid.CellCount = 33 * 17 * 33;
+	grid.BrickCount = 75;
+	scene::Camera camera;
+	camera.NearPlane = .1f;
+	camera.FarPlane = 100;
+	camera.FieldOfViewRadians = .9f;
+	// Below the layer, whose height is more than the bake holds, so the box
+	// ends a few cells under the layer's top.
+	const glm::vec3 eye(0, -6, 14);
+	const auto matrices =
+		scene::ResolveCamera(core::CFrame::LookAt({eye.x, eye.y, eye.z}, {0, 12, 0}), camera, 1);
+	WeatherRayUniforms rays{};
+	rays.InverseViewProjection = glm::inverse(matrices.ViewProjection);
+	rays.Eye = glm::vec4(eye, 0);
+	rays.Minimum = {-16, 0, -16, 1};
+	rays.Maximum = {16, 16, 16, 100};
+	rays.ColourExtinction = {.75f, .5f, .25f, weather::ExtinctionPerMetre(controls.CondensateScale)};
+	rays.Sun = {0, -1, 0, 0};
+	rays.Ambient = {1, 1, 1, 0};
+	rays.Quality = {64, std::bit_cast<uint32_t>(controls.LodError), 0, std::bit_cast<uint32_t>(1.0f)};
+	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
+	WeatherRayUniforms planned = rays;
+	PlanWeatherBake(planned);
+	REQUIRE(planned.BakeOrigin.y + planned.BakeVoxels.y < rays.Maximum.y);
+	const auto reference = RenderClouds(gpu, rays, Pages(0, false), {}, 1, true, true, true);
+	float contrast = 0;
+	for (const auto &pixel : reference)
+		contrast = std::max(contrast, 1.0f - pixel.w);
+	REQUIRE(contrast > .2f);
+	for (const bool cloudy : {false, true}) {
+		// Every voxel of every level: empty, or the cloud's middle cell.
+		WeatherRayUniforms stale = planned;
+		stale.BakeOrigin = glm::vec4(glm::vec3(cloudy ? -8.0f : 1000.0f), 1e6f);
+		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
+		REQUIRE(command);
+		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
+			stale.DetailVoxels[level] = glm::vec4(glm::vec3(WeatherBake::DETAIL_CAPACITY), 1);
+			REQUIRE(RecordWeatherDetail(
+				command, gpu.Pipelines[4], gpu.Bake.Texture, gpu.Bake.Detail[level], gpu.Sampler, stale, level
+			));
+		}
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		REQUIRE(SDL_WaitForGPUIdle(gpu.Device));
+		Compare(
+			reference,
+			RenderClouds(gpu, rays, Pages(0, false), {}, 1, true, true, true),
+			0,
+			cloudy ? "cloud left outside the box" : "nothing left outside the box"
+		);
+	}
+}
+
 TEST_CASE(
 	"weather clouds stay sharp and smooth across page seams, voxel borders and long layers",
 	"[render][gpu][weather][cloud-seams][.]"
@@ -534,4 +791,6 @@ TEST_CASE(
 	CheckPackedPageSeams(fixture);
 	CheckCameraInsideCloud(fixture);
 	CheckBakedCloudsSmooth(fixture);
+	CheckDetailIgnoresStaleVoxels(fixture);
+	CheckBakesMatchCanonical(fixture);
 }

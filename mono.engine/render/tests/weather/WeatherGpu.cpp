@@ -859,6 +859,20 @@ static void CheckCloudPresetProfiles(test::FixtureDevice &fixture) {
 			);
 		}
 
+	// No ray ends early inside a cloud: that draws a lone pixel darker than all its neighbours.
+	for (const auto &image : images) {
+		const auto red = [&](uint32_t x, uint32_t y) {
+			return std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4]);
+		};
+		uint32_t holes = 0;
+		for (uint32_t y = 1; y + 1 < EXTENT; ++y)
+			for (uint32_t x = 1; x + 1 < EXTENT; ++x)
+				holes +=
+					std::min({red(x - 1, y), red(x + 1, y), red(x, y - 1), red(x, y + 1)}) - red(x, y) > 4;
+		INFO("preset " << &image - images.data());
+		CHECK(holes == 0);
+	}
+
 	// Each sample is lit by the sun transmittance the cloud shadow map cached:
 	// with that map switched off the same Cumulus body is lit differently.
 	REQUIRE(environment.Weather.ShadowsEnabled);
