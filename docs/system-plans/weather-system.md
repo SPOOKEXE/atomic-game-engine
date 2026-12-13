@@ -174,14 +174,19 @@ scratch, the generation's clock and no shared temporal history.
 
 Image fixtures must set `RendererState::WeatherPresentationSeconds`; live
 presentation reads `steady_clock` and is not repeatable. Measure on a quiet
-machine and compare paired runs; Vulkan is the only exercised backend.
+machine and compare paired runs.
+
+The renderer opens SDL's Vulkan backend on every platform; a Mac reaches Metal
+through MoltenVK. `just weather-metal` passes the weather suite on arm64 NEON
+and every GPU weather case on Metal, on a virtual Apple device. It has not run
+on a physical Mac, and no Metal cost has been measured.
+
+Metal's compiler does not finish a kernel that inlines the canonical evaluator
+once per trilinear corner. Read corners in a loop through `TrilinearCorner` in
+`weather-field.glsl`, and keep the number of `WeatherDensityCode` calls small.
 
 ## Open work
 
 - High-FPS portal crossing: one all-black frame at 144 FPS and
   `adoptedClearSamples` gate failures in `mono.client/tests/PortalWalk.cpp`.
   Next step: producer and consumer image readbacks at the failing pose.
-- The GPU weather cases have not run on a Metal device. The generated MSL
-  compiles with Apple's Metal compiler and the suite passes on arm64 NEON, on
-  Apple hardware and through `just weather-neon`; `just weather-metal` runs the
-  rest.
