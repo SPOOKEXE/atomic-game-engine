@@ -1,8 +1,9 @@
 #pragma once
 
-// The `MeshTracker` instance methods. Vertex and triangle indices count from
-// 0, like the index stream. The `Track*` methods create a child the way
-// `Instance.new` would on this side, so a client tracker's children are local.
+// The `MeshTracker` methods, and what a `MeshPart` answers about its mesh as it
+// stands, posed and deformed. Vertex and triangle indices count from 0, like
+// the index stream. The `Track*` methods create a child the way `Instance.new`
+// would on this side, so a client tracker's children are local.
 namespace engine::script {
 	class ScriptCall;
 
@@ -22,19 +23,19 @@ namespace engine::script {
 	// mesh too, where it is drawn).
 	void TrackerTrackSurface(ScriptCall &call);
 
-	// `tracker:RaycastMesh(origin, direction, limit?)` ->
+	// `part:RaycastMesh(origin, direction, limit?)` ->
 	// { Triangle, A, B, C, Distance, Position, Normal, U, V, Color }?
-	void TrackerRaycastMesh(ScriptCall &call);
+	void MeshRaycast(ScriptCall &call);
 
-	// `tracker:GetVertexPosition(vertex)` -> Vector3?: one vertex where the
+	// `part:GetVertexPosition(vertex)` -> Vector3?: one vertex where the
 	// mesh stands now, without making a TrackedVertex
-	void TrackerGetVertexPosition(ScriptCall &call);
+	void MeshGetVertexPosition(ScriptCall &call);
 
-	// `tracker:GetVertexPositions()` -> { Vector3 }: every vertex where the
+	// `part:GetVertexPositions()` -> { Vector3 }: every vertex where the
 	// mesh stands now, in index order, or empty when the mesh is gone
-	void TrackerGetVertexPositions(ScriptCall &call);
+	void MeshGetVertexPositions(ScriptCall &call);
 
-	// `tracker:GetTriangleVertices(triangle)` -> { number }?: the triangle's
+	// `part:GetTriangleVertices(triangle)` -> { number }?: the triangle's
 	// three vertex indices
-	void TrackerGetTriangleVertices(ScriptCall &call);
+	void MeshGetTriangleVertices(ScriptCall &call);
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-// Binary glTF 2.0 (`.glb`) to and from a scene description, for `GltfService`.
+// Binary glTF 2.0 (`.glb`) to and from a scene description, for the `Gltf` global.
 //
 // The scene is a `ScriptValue` map, the same shape both ways:
 //

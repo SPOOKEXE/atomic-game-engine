@@ -538,7 +538,7 @@ namespace engine::script::gltf {
 		ScriptValue document(ValueTag::Map);
 		ScriptValue asset(ValueTag::Map);
 		Set(asset, "version", Text("2.0"));
-		Set(asset, "generator", Text("Atomic GltfService"));
+		Set(asset, "generator", Text("Atomic Game Engine"));
 		Set(document, "asset", std::move(asset));
 		Set(document, "scene", Num(0));
 		ScriptValue sceneEntry(ValueTag::Map);

@@ -953,13 +953,10 @@ namespace engine::script {
 		OpenTask(State);
 		OpenClock(State, IsPackageOnly());
 		OpenBaseExtras(State);
-		OpenMeshKernels(State);
-		OpenGeometry(State);
+		OpenMathLibrary(State);
 		OpenPng(State);
+		OpenGltf(State);
 		OpenSpline(State);
-		OpenDeformKernels(State);
-		OpenGeometryKernels(State);
-		OpenRasterKernels(State);
 
 		// **After every engine surface and before `OpenRequire`**, so a host
 		// cannot replace one of the engine's globals by naming it - the table is

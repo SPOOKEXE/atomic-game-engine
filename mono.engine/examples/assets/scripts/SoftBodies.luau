@@ -47,7 +47,7 @@
 --   tracker    a turning torus with a MeshTracker; markers ride TrackSurface
 --              points over it, and a white one reads GetVertexPosition(0)
 -- Beads sit on each bone's TransformedWorldCFrame so the chains can be seen.
--- Every soft body here is the soft copy of a mesh built with GeometryService.
+-- Every soft body here is the soft copy of a mesh built with `math.mesh`.
 --
 -- Run with `client --script examples/scripts/SoftBodies.luau`. `VIEW` picks
 -- the camera: "overview" or "tail".
@@ -111,9 +111,9 @@ local function SphereMesh(): EditableMesh
 		local a = -math.pi / 2 + math.pi * i / 12
 		table.insert(profile, Vector3.new(math.cos(a), math.sin(a), 0))
 	end
-	local geometry = GeometryService:Weld(GeometryService:Lathe(profile, 20), 1e-4)
+	local geometry = math.mesh.weld(math.mesh.lathe(profile, 20), 1e-4)
 	local mesh = Instance.new("EditableMesh")
-	GeometryService:ApplyTo(geometry, mesh)
+	mesh:SetGeometryFromMesh(geometry)
 	return mesh
 end
 
@@ -386,7 +386,7 @@ for i = 0, 6 do
 end
 local capsuleMesh = Instance.new("EditableMesh")
 capsuleMesh.Name = "CapsuleMesh"
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Lathe(capsuleProfile, 20), 1e-4), capsuleMesh)
+capsuleMesh:SetGeometryFromMesh(math.mesh.weld(math.mesh.lathe(capsuleProfile, 20), 1e-4))
 local capsule = Instance.new("MeshPart")
 capsule.MeshId = capsuleMesh.ContentId
 Place(capsule, "Capsule", Vector3.new(2, 5, 2), Color3.fromRGB(150, 200, 120))
@@ -404,7 +404,7 @@ for i = 0, 12 do
 end
 local pearMesh = Instance.new("EditableMesh")
 pearMesh.Name = "PearMesh"
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Lathe(pearProfile, 20), 1e-4), pearMesh)
+pearMesh:SetGeometryFromMesh(math.mesh.weld(math.mesh.lathe(pearProfile, 20), 1e-4))
 local pear = Instance.new("MeshPart")
 pear.MeshId = pearMesh.ContentId
 Place(pear, "Pear", Vector3.new(3, 3, 3), Color3.fromRGB(140, 160, 230))
@@ -483,7 +483,7 @@ for i = 0, 10 do
 end
 local vaseMesh = Instance.new("EditableMesh")
 vaseMesh.Name = "VaseMesh"
-GeometryService:ApplyTo(GeometryService:Lathe(vaseProfile, 24), vaseMesh)
+vaseMesh:SetGeometryFromMesh(math.mesh.lathe(vaseProfile, 24))
 local vase = Instance.new("MeshPart")
 vase.Name = "Vase"
 vase.Anchored = true
@@ -583,10 +583,10 @@ local tailPath = {}
 for i = 0, 20 do
 	table.insert(tailPath, Vector3.new(0, TAIL_LENGTH / 2 - TAIL_LENGTH * i / 20, 0))
 end
-local tailTube = GeometryService:Tube(tailPath, 0.35, 10)
+local tailTube = math.mesh.tube(tailPath, 0.35, 10)
 local tailMesh = Instance.new("EditableMesh")
 tailMesh.Name = "TailMesh"
-GeometryService:ApplyTo(tailTube, tailMesh)
+tailMesh:SetGeometryFromMesh(tailTube)
 -- Each vertex t studs down the chain rides bone floor(t), blending into the
 -- bone above across the half stud below each joint.
 for i, position in tailTube.Positions do
@@ -713,7 +713,7 @@ end
 local track = Spline.new(points, Enum.SplineKind.CatmullRom, true)
 local trackMesh = Instance.new("EditableMesh")
 trackMesh.Name = "TrackMesh"
-GeometryService:ApplyTo(GeometryService:Tube(track:Sample(96), 0.25, 10, true), trackMesh)
+trackMesh:SetGeometryFromMesh(math.mesh.tube(track:Sample(96), 0.25, 10, true))
 local trackPart = Instance.new("MeshPart")
 trackPart.Name = "Track"
 trackPart.Anchored = true
@@ -741,7 +741,7 @@ end
 table.insert(ring, ring[1])
 local torusMesh = Instance.new("EditableMesh")
 torusMesh.Name = "TorusMesh"
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Lathe(ring, 32), 1e-4), torusMesh)
+torusMesh:SetGeometryFromMesh(math.mesh.weld(math.mesh.lathe(ring, 32), 1e-4))
 local torus = Instance.new("MeshPart")
 torus.Name = "Torus"
 torus.Anchored = true
@@ -859,7 +859,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for i, point in tracked do
 		riders[i].Position = (point :: any).Position + (point :: any).Normal * 0.2
 	end
-	vertexMarker.Position = tracker:GetVertexPosition(0) or vertexMarker.Position
+	vertexMarker.Position = torus:GetVertexPosition(0) or vertexMarker.Position
 end)
 
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")

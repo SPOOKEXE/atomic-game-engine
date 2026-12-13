@@ -13,8 +13,8 @@
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshDeformKernels.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
-#include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/PosedMesh.hpp>
 
 #include <algorithm>
 #include <array>

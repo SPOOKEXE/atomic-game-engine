@@ -53,4 +53,15 @@ namespace engine::core::math::tree {
 	// The point on the surface in `tree` closest to `point`, no further than
 	// `limit`. `Distance` is the straight-line distance to it.
 	std::optional<Hit> Closest(ConstBytes tree, const Vector3 &point, float limit);
+
+	// The same three asked of a mesh without a tree, by trying every triangle:
+	// cheaper than building one for a single question. The mesh must be whole,
+	// see `Validate`. Where two triangles tie for nearest, a tree may name the
+	// other one.
+	std::optional<Hit>
+	Cast(const MeshView &mesh, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided);
+	std::vector<Hit> CastAll(
+		const MeshView &mesh, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided
+	);
+	std::optional<Hit> Closest(const MeshView &mesh, const Vector3 &point, float limit);
 }

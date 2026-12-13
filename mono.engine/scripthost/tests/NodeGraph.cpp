@@ -782,7 +782,7 @@ assert(not pcall(function() NodeGraph.Graph.fromProcedural() end))
 )");
 }
 
-TEST_CASE("the built-in geometry nodes build what GeometryService builds", "[scripthost][nodegraph]") {
+TEST_CASE("the built-in geometry nodes build what math.mesh builds", "[scripthost][nodegraph]") {
 	Store store("nodegraph_geometry");
 	const auto runtime = Make(store, Language::Luau);
 	engine::scene::RegisterSceneClasses();
@@ -801,9 +801,9 @@ g:Link(mirror, "mesh", weld, "mesh")
 local runner = NG.Runner.new(g, "Tick")
 runner:Run({ [lathe] = { profile = profile } })
 local built = Instance.new("EditableMesh")
-assert(GeometryService:ApplyTo(runner:Output(weld, "mesh"), built), "graph mesh applies")
+assert(built:SetGeometryFromMesh(runner:Output(weld, "mesh")), "graph mesh applies")
 local direct = Instance.new("EditableMesh")
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Mirror(GeometryService:Lathe(profile, 12), "Y"), 1e-4), direct)
+direct:SetGeometryFromMesh(math.mesh.weld(math.mesh.mirror(math.mesh.lathe(profile, 12), "Y"), 1e-4))
 assert(built.VertexCount == direct.VertexCount and built.TriangleCount == direct.TriangleCount,
 	`graph {built.VertexCount}/{built.TriangleCount} direct {direct.VertexCount}/{direct.TriangleCount}`)
 assert(built.VertexCount > 0)

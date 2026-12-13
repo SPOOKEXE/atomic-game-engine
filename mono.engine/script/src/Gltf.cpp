@@ -1,17 +1,15 @@
-// `GltfService`: binary glTF (`.glb`) bytes to and from a scene table, in
+// `Gltf`: binary glTF (`.glb`) bytes to and from a scene table, in
 // both languages. The codec and the scene's shape are `GltfCodec.hpp`'s.
 //
-//   GltfService:Encode(scene) -> buffer
-//   GltfService:Decode(glb, scale?) -> scene
-//   GltfService:ReadDocument(glb) -> { Document = table, Binary = buffer }
-//   GltfService:ReadAccessor(glb, accessor) -> { number }
+//   Gltf.Encode(scene) -> buffer
+//   Gltf.Decode(glb, scale?) -> scene
+//   Gltf.ReadDocument(glb) -> { Document = table, Binary = buffer }
+//   Gltf.ReadAccessor(glb, accessor) -> { number }
 //
 // Malformed scenes and bytes raise with the codec's reason.
 
 #include <engine/script/GltfCodec.hpp>
 #include <engine/script/ScriptCall.hpp>
-#include <engine/script/ServiceCatalogue.hpp>
-#include <engine/script/ServiceSurface.hpp>
 
 #include <array>
 #include <cmath>
@@ -78,21 +76,16 @@ namespace engine::script {
 			call.ReturnValue(out);
 		}
 
+		// They compute from their arguments alone, so every one reads only.
 		constexpr std::array<ServiceMethod, 4> GLTF_METHODS{{
-			{"Encode", Encode},
-			{"Decode", Decode},
-			{"ReadDocument", ReadDocument},
-			{"ReadAccessor", ReadAccessor},
+			{"Encode", Encode, true},
+			{"Decode", Decode, true},
+			{"ReadDocument", ReadDocument, true},
+			{"ReadAccessor", ReadAccessor, true},
 		}};
 	}
 
-	const ServiceSurface &GltfServiceSurface() {
-		static const ServiceSurface SURFACE = [] {
-			ServiceSurface surface;
-			surface.Name = "GltfService";
-			surface.Methods = GLTF_METHODS;
-			return surface;
-		}();
-		return SURFACE;
+	std::span<const ServiceMethod> GltfMethods() {
+		return GLTF_METHODS;
 	}
 }

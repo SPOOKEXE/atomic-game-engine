@@ -1,4 +1,4 @@
-// `DeformKernels` against the Luau loops they stand in for: each kernel and
+// `math.deform` against the Luau loops it stands in for: each function and
 // the plain Luau loop it replaces (the character creator plugin's cloth links,
 // soft-tissue shape matching and soft-bone skinning) run over the same doubles
 // and must agree bit for bit. A refusal writes nothing.
@@ -15,7 +15,8 @@
 
 #include <string>
 
-TEST_SUITE_ID("engine.scripthost.deformkernels")
+TEST_SUITE_ID("engine.scripthost.math.deform")
+TEST_DEPENDS("engine.core.math.deform")
 
 using engine::ecs::Store;
 using engine::script::Language;
@@ -25,7 +26,7 @@ namespace {
 	std::string Answer(Language language, const std::string &source) {
 		engine::scene::EnsureClassTree();
 		engine::scene::RegisterSceneComponents();
-		Store store("kernels");
+		Store store("deform");
 		const auto runtime = MakeRuntime(store, language);
 		REQUIRE(runtime != nullptr);
 		const auto workspace = engine::scene::WorkspaceOf(store);
@@ -35,7 +36,7 @@ namespace {
 	}
 }
 
-TEST_CASE("each kernel matches the Luau loop it replaces exactly", "[scripting][deformkernels]") {
+TEST_CASE("each deform function matches the Luau loop it replaces exactly", "[scripting][math]") {
 	const std::string answer = Answer(Language::Luau, R"(
 		local function pack(values) local b = buffer.create(#values * 8) for i, v in values do buffer.writef64(b, (i - 1) * 8, v) end return b end
 		local function same(b, values) for i, v in values do if buffer.readf64(b, (i - 1) * 8) ~= v then return false end end return true end
@@ -67,9 +68,9 @@ TEST_CASE("each kernel matches the Luau loop it replaces exactly", "[scripting][
 			buffer.writef64(lb, (i - 1) * 32 + 8, link[3]); buffer.writef64(lb, (i - 1) * 32 + 16, link[4]); buffer.writef64(lb, (i - 1) * 32 + 24, link[5])
 		end
 		local pb = pack(p)
-		local ok = DeformKernels.SolveLinks(pb, pack(w), lb, #links, 3)
+		local ok = math.deform.solveLinks(pb, pack(w), lb, #links, 3)
 		local linksMatch = ok and same(pb, q)
-		local refused = not DeformKernels.SolveLinks(pb, pack(w), lb, #links + 1, 1)
+		local refused = not math.deform.solveLinks(pb, pack(w), lb, #links + 1, 1)
 
 		-- Shape matching: two overlapping clusters, one particle pinned.
 		local s = { 0, 0, 0, 1.2, 0.1, 0, 0.1, 0.9, 0.2, 1.1, 1.3, -0.1 }
@@ -98,7 +99,7 @@ TEST_CASE("each kernel matches the Luau loop it replaces exactly", "[scripting][
 		local offs = buffer.create(12); buffer.writeu32(offs, 4, 3); buffer.writeu32(offs, 8, 6)
 		local members = buffer.create(24)
 		for k, v in { 0, 1, 2, 1, 2, 3 } do buffer.writeu32(members, (k - 1) * 4, v) end
-		local matchOk = DeformKernels.ShapeMatch(sb, pin, offs, members, pack(restOffsets), 2, share)
+		local matchOk = math.deform.shapeMatch(sb, pin, offs, members, pack(restOffsets), 2, share)
 		local shapeMatch = matchOk and same(sb, t)
 
 		-- Skinning: one bone with stretch, girth and a turn; two vertices.
@@ -141,14 +142,14 @@ TEST_CASE("each kernel matches the Luau loop it replaces exactly", "[scripting][
 		for k = 0, 1 do buffer.writeu32(inf, k * 12, 0); buffer.writef64(inf, k * 12 + 4, weights[k + 1][2]) end
 		local skinOffsets = buffer.create(12); buffer.writeu32(skinOffsets, 4, 1); buffer.writeu32(skinOffsets, 8, 2)
 		local out = buffer.create(48)
-		local skinOk = DeformKernels.DualQuaternionSkin(out, pack(rest), bones, 1, skinOffsets, inf, 2, girth)
+		local skinOk = math.deform.dualQuaternionSkin(out, pack(rest), bones, 1, skinOffsets, inf, 2, girth)
 		workspace.Name = `{linksMatch} {refused} {shapeMatch} {skinOk and same(out, expect)}`
 	)");
 	CHECK(answer == "true true true true");
 }
 
 TEST_CASE(
-	"JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][deformkernels]"
+	"JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][math]"
 ) {
 	const std::string luau = Answer(Language::Luau, R"(
 		local p = buffer.create(48)
@@ -158,7 +159,7 @@ TEST_CASE(
 		local l = buffer.create(32)
 		buffer.writeu32(l, 4, 1)
 		buffer.writef64(l, 8, 1)
-		DeformKernels.SolveLinks(p, w, l, 1, 1)
+		math.deform.solveLinks(p, w, l, 1, 1)
 		workspace.Name = `{buffer.readf64(p, 24)}`
 	)");
 	const std::string javascript = Answer(Language::JavaScript, R"(
@@ -167,7 +168,7 @@ TEST_CASE(
 		const l = new ArrayBuffer(32);
 		new Uint32Array(l, 0, 2).set([0, 1]);
 		new Float64Array(l, 8, 3).set([1, 0, 0]);
-		DeformKernels.SolveLinks(p, w, l, 1, 1);
+		math.deform.solveLinks(p, w, l, 1, 1);
 		workspace.Name = `${p[3]}`;
 	)");
 	CHECK(luau == "1");

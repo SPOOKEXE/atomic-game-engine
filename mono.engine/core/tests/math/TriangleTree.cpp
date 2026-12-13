@@ -68,6 +68,13 @@ TEST_CASE("a tree answers what a pass over every triangle answers", "[math][tree
 	REQUIRE(tree::IsTree(bytes));
 	CHECK(tree::TriangleCount(bytes) == grid.Count());
 
+	// The same mesh asked without its tree.
+	math::MeshView mesh;
+	mesh.Positions = Span(grid.Positions);
+	mesh.VertexCount = uint32_t(grid.Positions.size() / 3);
+	mesh.Indices = Span(grid.Triangles);
+	mesh.IndexCount = grid.Count() * 3;
+
 	for (int i = 0; i < 40; ++i) {
 		const Vector3 origin{float(i % 23) + 0.37f, 3.0f, float(i * 7 % 23) + 0.61f};
 		const Vector3 direction{0.05f * float(i % 3), -1.0f, 0.03f};
@@ -79,6 +86,13 @@ TEST_CASE("a tree answers what a pass over every triangle answers", "[math][tree
 		const auto hit = tree::Cast(bytes, origin, direction, INFINITY, true);
 		REQUIRE(hit.has_value() == best.has_value());
 		if (hit) CHECK(hit->Distance == Approx(*best));
+		const auto plain = tree::Cast(mesh, origin, direction, INFINITY, true);
+		REQUIRE(plain.has_value() == hit.has_value());
+		if (plain) CHECK(plain->Distance == hit->Distance);
+		CHECK(
+			tree::CastAll(mesh, origin, direction, INFINITY, true).size() ==
+			tree::CastAll(bytes, origin, direction, INFINITY, true).size()
+		);
 
 		const Vector3 probe{float(i % 25) - 0.5f, 1.5f, float(i * 5 % 25) - 0.5f};
 		float nearest = INFINITY;
@@ -89,6 +103,9 @@ TEST_CASE("a tree answers what a pass over every triangle answers", "[math][tree
 		const auto closest = tree::Closest(bytes, probe, INFINITY);
 		REQUIRE(closest);
 		CHECK(closest->Distance == Approx(nearest));
+		const auto plainClosest = tree::Closest(mesh, probe, INFINITY);
+		REQUIRE(plainClosest);
+		CHECK(plainClosest->Distance == closest->Distance);
 	}
 }
 

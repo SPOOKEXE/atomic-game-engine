@@ -1175,6 +1175,14 @@ namespace engine::script {
 			return call.Results();
 		}
 
+		// The same for a function on a plain global, called with a dot: an empty
+		// receiver takes the slot a service's own table would.
+		int NeutralLuauFunction(lua_State *state) {
+			lua_pushnil(state);
+			lua_insert(state, 1);
+			return NeutralLuauServiceMethod(state);
+		}
+
 		// The service a metamethod's second upvalue names.
 		//
 		// A light userdata for `NeutralLuauServiceMethod`'s reason one row up: a
@@ -1276,6 +1284,21 @@ namespace engine::script {
 			lua_pushcclosure(state, NeutralLuauServiceMethod, method.Name, 2);
 			lua_setfield(state, -2, method.Name);
 		}
+	}
+
+	void OpenGltf(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		const std::span<const ServiceMethod> methods = GltfMethods();
+
+		lua_createtable(state, 0, int(methods.size()));
+		for (const ServiceMethod &method : methods) {
+			lua_pushlightuserdata(state, &context);
+			lua_pushlightuserdata(state, const_cast<ServiceMethod *>(&method));
+			lua_pushcclosure(state, NeutralLuauFunction, method.Name, 2);
+			lua_setfield(state, -2, method.Name);
+		}
+		lua_setreadonly(state, -1, 1);
+		lua_setglobal(state, "Gltf");
 	}
 
 	void InstallLuauNeutralMethods(lua_State *state) {

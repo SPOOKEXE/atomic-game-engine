@@ -14,7 +14,7 @@
 --              Friction 1 stops it sliding. Every six seconds a hand finds the
 --              vertex nearest a corner (FindNearestVertex), pins it
 --              (PinVertex), drags it up and round (PlaceVertex), then lets go
---   windsock   a GeometryService tube drawn as its own EditableMesh and
+--   windsock   a `math.mesh.tube` drawn as its own EditableMesh and
 --              deformed in place, pinned round one end to a hoop, lifted and
 --              flapped by a side wind
 --   crane      a banner anchored to a swinging, turning jib, so the lattice
@@ -278,7 +278,7 @@ for i = 0, 10 do
 end
 local sockMesh = Instance.new("EditableMesh")
 sockMesh.Name = "WindsockMesh"
-GeometryService:ApplyTo(GeometryService:Tube(path, 0.8, 12), sockMesh)
+sockMesh:SetGeometryFromMesh(math.mesh.tube(path, 0.8, 12))
 local sock = Instance.new("MeshPart")
 sock.Name = "Windsock"
 sock.Anchored = true

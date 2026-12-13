@@ -1,4 +1,4 @@
-// `RasterKernels` against the Luau loop it stands in for: the character
+// `math.raster` against the Luau loop it stands in for: the character
 // creator plugin's skin detail rasteriser, here over a small two-tile mesh
 // with capsules of every kind crossing it, must give the same bytes in plain
 // and channel modes. A refusal writes nothing and answers nil, and JavaScript
@@ -16,7 +16,8 @@
 
 #include <string>
 
-TEST_SUITE_ID("engine.scripthost.rasterkernels")
+TEST_SUITE_ID("engine.scripthost.math.raster")
+TEST_DEPENDS("engine.core.math.raster")
 
 using engine::ecs::Store;
 using engine::script::Language;
@@ -72,7 +73,7 @@ namespace {
 		for i, v in vertices do
 			for k = 1, 3 do buffer.writef32(blob, pos + (i - 1) * 12 + (k - 1) * 4, v[k]) end
 		end
-		streams = { triangles = tri, triangleCount = #triangles // 3, cornerVertex = corner, cornerUV = uv, positions = pos }
+		streams = { Triangles = tri, TriangleCount = #triangles // 3, CornerVertex = corner, CornerUV = uv, Positions = pos }
 		values = buffer.create(#vertices * 4)
 		for v = 0, #vertices - 1 do buffer.writef32(values, v * 4, if v % 3 == 0 then 0 else (v % 5) / 5) end
 		local list = {
@@ -114,16 +115,16 @@ namespace {
 				end
 			end
 			local px, py, pz, pu, pv, ph = {}, {}, {}, {}, {}, {}
-			for t = 0, streams.triangleCount - 1 do
-				local first = buffer.readu32(blob, streams.triangles + t * 12)
-				if math.floor(buffer.readf32(blob, streams.cornerUV + first * 8)) ~= tile then continue end
+			for t = 0, streams.TriangleCount - 1 do
+				local first = buffer.readu32(blob, streams.Triangles + t * 12)
+				if math.floor(buffer.readf32(blob, streams.CornerUV + first * 8)) ~= tile then continue end
 				for c = 1, 3 do
-					local r = buffer.readu32(blob, streams.triangles + t * 12 + (c - 1) * 4)
-					local v = buffer.readu32(blob, streams.cornerVertex + r * 4)
-					px[c] = buffer.readf32(blob, streams.positions + v * 12)
-					py[c] = buffer.readf32(blob, streams.positions + v * 12 + 4)
-					pz[c] = buffer.readf32(blob, streams.positions + v * 12 + 8)
-					local u, w = buffer.readf32(blob, streams.cornerUV + r * 8) - tile, buffer.readf32(blob, streams.cornerUV + r * 8 + 4)
+					local r = buffer.readu32(blob, streams.Triangles + t * 12 + (c - 1) * 4)
+					local v = buffer.readu32(blob, streams.CornerVertex + r * 4)
+					px[c] = buffer.readf32(blob, streams.Positions + v * 12)
+					py[c] = buffer.readf32(blob, streams.Positions + v * 12 + 4)
+					pz[c] = buffer.readf32(blob, streams.Positions + v * 12 + 8)
+					local u, w = buffer.readf32(blob, streams.CornerUV + r * 8) - tile, buffer.readf32(blob, streams.CornerUV + r * 8 + 4)
 					pu[c], pv[c] = u * width - 0.5, w * height - 0.5
 					ph[c] = buffer.readf32(values, v * 4)
 				end
@@ -211,7 +212,7 @@ namespace {
 	)";
 }
 
-TEST_CASE("Capsules paints the bytes the Luau rasteriser paints", "[scripting][rasterkernels]") {
+TEST_CASE("capsules paints the bytes the Luau rasteriser paints", "[scripting][math]") {
 	const std::string answer = Answer(Language::Luau, std::string(MESH) + R"(
 		local results = {}
 		for _, tile in { 0, 1 } do
@@ -221,21 +222,21 @@ TEST_CASE("Capsules paints the bytes the Luau rasteriser paints", "[scripting][r
 				local fill = if channels then 0 else 0x00800080
 				for i = 0, size * size - 1 do buffer.writeu32(a, i * 4, fill); buffer.writeu32(b, i * 4, fill) end
 				local touched = luau(a, size, size, tile, channels)
-				local native = RasterKernels.Capsules(b, size, size, tile, blob, streams, values, capsules, count, kinds, CELL, channels)
+				local native = math.raster.capsules(b, size, size, tile, blob, streams, values, capsules, count, kinds, CELL, channels)
 				table.insert(results, `{touched == native and buffer.tostring(a) == buffer.tostring(b)}`)
 			end
 		end
 		-- A capsule naming a kind with no row is refused and paints nothing.
 		buffer.writef32(capsules, 8 * 4, 9)
 		local pixels = buffer.create(16 * 16 * 4)
-		local refused = RasterKernels.Capsules(pixels, 16, 16, 0, blob, streams, values, capsules, count, kinds, CELL, false) == nil
+		local refused = math.raster.capsules(pixels, 16, 16, 0, blob, streams, values, capsules, count, kinds, CELL, false) == nil
 		table.insert(results, `{refused and buffer.tostring(pixels) == string.rep("\0", 16 * 16 * 4)}`)
 		workspace.Name = table.concat(results, " ")
 	)");
 	CHECK(answer == "true true true true true");
 }
 
-TEST_CASE("JavaScript paints the bytes Luau paints", "[scripting][rasterkernels]") {
+TEST_CASE("JavaScript paints the bytes Luau paints", "[scripting][math]") {
 	// One capsule over one triangle, both languages.
 	const std::string luau = Answer(Language::Luau, R"(
 		local mesh = buffer.create(12 + 12 + 24 + 36)
@@ -249,7 +250,7 @@ TEST_CASE("JavaScript paints the bytes Luau paints", "[scripting][rasterkernels]
 		local kinds = buffer.create(24)
 		buffer.writef64(kinds, 0, 0.5)
 		local pixels = buffer.create(8 * 8 * 4)
-		RasterKernels.Capsules(pixels, 8, 8, 0, mesh, { triangles = 0, triangleCount = 1, cornerVertex = 12, cornerUV = 24, positions = 48 }, buffer.create(12), caps, 1, kinds, 2, false)
+		math.raster.capsules(pixels, 8, 8, 0, mesh, { Triangles = 0, TriangleCount = 1, CornerVertex = 12, CornerUV = 24, Positions = 48 }, buffer.create(12), caps, 1, kinds, 2, false)
 		local sum = 0
 		for i = 0, 8 * 8 * 4 - 1 do sum += buffer.readu8(pixels, i) * (i % 7 + 1) end
 		workspace.Name = `{sum}`
@@ -262,7 +263,7 @@ TEST_CASE("JavaScript paints the bytes Luau paints", "[scripting][rasterkernels]
 		const caps = new Float32Array([0, 0, 0, 2, 2, 0, 1.5, 1, 0]);
 		const kinds = new Float64Array([0.5, 0, 0]);
 		const pixels = new Uint8Array(8 * 8 * 4);
-		RasterKernels.Capsules(pixels, 8, 8, 0, mesh, { triangles: 0, triangleCount: 1, cornerVertex: 12, cornerUV: 24, positions: 48 }, new Float32Array(3), caps, 1, kinds, 2, false);
+		math.raster.capsules(pixels, 8, 8, 0, mesh, { Triangles: 0, TriangleCount: 1, CornerVertex: 12, CornerUV: 24, Positions: 48 }, new Float32Array(3), caps, 1, kinds, 2, false);
 		let sum = 0;
 		for (let i = 0; i < pixels.length; i++) sum += pixels[i] * (i % 7 + 1);
 		workspace.Name = `${sum}`;

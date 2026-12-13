@@ -43,7 +43,7 @@ namespace engine::script {
 		// studio row installs after the debugger pointer is set and before
 		// `luaL_sandbox` freezes the globals - which is why it is walked in a
 		// second pass rather than moved up the list.
-		constexpr std::array<Row, 26> ROWS{{
+		constexpr std::array<Row, 23> ROWS{{
 			// --- the bus, which is the only route out of a world ---------------
 			//
 			// **All four described once since v0.16, and the last of them is what
@@ -175,14 +175,6 @@ namespace engine::script {
 			 CollectionServiceSurface},
 
 			{{"HttpService", ServiceAvailability::Always, ServiceLanguages::Both}, HttpServiceSurface},
-
-			{{"GltfService", ServiceAvailability::Always, ServiceLanguages::Both}, GltfServiceSurface},
-
-			{{"KinematicsService", ServiceAvailability::Always, ServiceLanguages::Both},
-			 KinematicsServiceSurface},
-
-			{{"GeometryService", ServiceAvailability::Always, ServiceLanguages::Both},
-			 GeometryServiceSurface},
 
 			// --- the two that step on the tick ---------------------------------
 			//

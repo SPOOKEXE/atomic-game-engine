@@ -788,7 +788,7 @@ for row = 10, 0, -1 do
 end
 local skirtMesh = Instance.new("EditableMesh")
 skirtMesh.Name = "SkirtMesh"
-GeometryService:ApplyTo(GeometryService:Weld(GeometryService:Lathe(skirtProfile, 24), 1e-4), skirtMesh)
+skirtMesh:SetGeometryFromMesh(math.mesh.weld(math.mesh.lathe(skirtProfile, 24), 1e-4))
 local skirt = Instance.new("MeshPart")
 skirt.Name = "Skirt"
 skirt.Anchored = true

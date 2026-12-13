@@ -1375,17 +1375,18 @@ namespace engine::script {
 	// @param state The VM.
 	void OpenBaseExtras(lua_State *state);
 
-	// Installs the read-only `MeshKernels` table: bulk, deterministic kernels
-	// over packed `buffer` vertex streams (`script/MeshKernels.hpp`).
+	// Adds the engine's groups (`math.raycast`, `math.mesh` and the rest,
+	// `script/MathLibrary.hpp`) to Luau's own `math`. Before `luaL_sandbox`,
+	// which freezes it.
 	//
 	// @param state The VM.
-	void OpenMeshKernels(lua_State *state);
+	void OpenMathLibrary(lua_State *state);
 
-	// Installs the read-only `Triangle` table: closest points, ray hits and
-	// buffer-packed triangle trees (`script/Geometry.hpp`).
+	// Installs the read-only `Gltf` table: `.glb` bytes to and from a scene
+	// table (`script/GltfCodec.hpp`).
 	//
 	// @param state The VM.
-	void OpenGeometry(lua_State *state);
+	void OpenGltf(lua_State *state);
 
 	// Installs the read-only `Png` table: PNG bytes to and from RGBA8 pixels
 	// as a buffer, a flat array or rows (`imagecodec`).
@@ -1398,21 +1399,6 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenSpline(lua_State *state);
-
-	// Installs the read-only `DeformKernels` table (`script/DeformKernels.hpp`).
-	//
-	// @param state The VM.
-	void OpenDeformKernels(lua_State *state);
-
-	// Installs the read-only `GeometryKernels` table (`script/GeometryKernels.hpp`).
-	//
-	// @param state The VM.
-	void OpenGeometryKernels(lua_State *state);
-
-	// Installs the read-only `RasterKernels` table (`script/RasterKernels.hpp`).
-	//
-	// @param state The VM.
-	void OpenRasterKernels(lua_State *state);
 }
 
 // Every C closure installed by this adapter passes through the binding profiler.

@@ -4,8 +4,8 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/script/ScriptCall.hpp>
 
 #include <algorithm>

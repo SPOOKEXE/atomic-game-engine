@@ -4,7 +4,10 @@
 
 #include <engine/core/math/Mesh.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 
@@ -18,6 +21,14 @@ namespace engine::script {
 			const scene::MeshTracker *tracker = call.World().Get<scene::MeshTracker>(call.Subject());
 			if (tracker == nullptr) call.Raise((std::string(method) + " needs a MeshTracker").c_str());
 			return *tracker;
+		}
+
+		// The part a mesh question is asked of.
+		ecs::Entity RequireMesh(ScriptCall &call, const char *method) {
+			const ecs::Entity part = call.Subject();
+			if (!call.World().Has<scene::Visual>(part) && !call.World().Has<scene::EditableMesh>(part))
+				call.Raise((std::string(method) + " needs a MeshPart").c_str());
+			return part;
 		}
 
 		int32_t Index(ScriptCall &call, size_t argument, const char *what) {
@@ -117,11 +128,11 @@ namespace engine::script {
 		call.ReturnInstances(made);
 	}
 
-	void TrackerRaycastMesh(ScriptCall &call) {
-		const scene::MeshTracker &tracker = RequireTracker(call, "RaycastMesh");
+	void MeshRaycast(ScriptCall &call) {
+		const ecs::Entity part = RequireMesh(call, "RaycastMesh");
 		const float limit = call.IsNil(2) ? INFINITY : float(call.AsNumber(2));
 		const auto hit = scene::RaycastMesh(
-			call.World(), tracker.Mesh, VectorArgument(call, 0), VectorArgument(call, 1), limit
+			call.World(), part, VectorArgument(call, 0), VectorArgument(call, 1), limit
 		);
 		if (!hit) {
 			call.ReturnNil();
@@ -145,22 +156,22 @@ namespace engine::script {
 		call.ReturnValue(out);
 	}
 
-	void TrackerGetVertexPosition(ScriptCall &call) {
-		const scene::MeshTracker &tracker = RequireTracker(call, "GetVertexPosition");
+	void MeshGetVertexPosition(ScriptCall &call) {
+		const ecs::Entity part = RequireMesh(call, "GetVertexPosition");
 		const int32_t vertex = Index(call, 0, "vertex");
 		std::vector<core::Vector3> posed;
-		if (!scene::PoseMesh(call.World(), tracker.Mesh, posed) || size_t(vertex) >= posed.size()) {
+		if (!scene::PoseMesh(call.World(), part, posed) || size_t(vertex) >= posed.size()) {
 			call.ReturnNil();
 			return;
 		}
 		call.ReturnVector3(posed[size_t(vertex)]);
 	}
 
-	void TrackerGetVertexPositions(ScriptCall &call) {
-		const scene::MeshTracker &tracker = RequireTracker(call, "GetVertexPositions");
+	void MeshGetVertexPositions(ScriptCall &call) {
+		const ecs::Entity part = RequireMesh(call, "GetVertexPositions");
 		std::vector<core::Vector3> posed;
 		ScriptValue out(ValueTag::Array);
-		if (scene::PoseMesh(call.World(), tracker.Mesh, posed)) {
+		if (scene::PoseMesh(call.World(), part, posed)) {
 			out.Items.reserve(posed.size());
 			for (const core::Vector3 &p : posed) {
 				ScriptValue item(ValueTag::Vector3);
@@ -171,11 +182,11 @@ namespace engine::script {
 		call.ReturnValue(out);
 	}
 
-	void TrackerGetTriangleVertices(ScriptCall &call) {
-		const scene::MeshTracker &tracker = RequireTracker(call, "GetTriangleVertices");
+	void MeshGetTriangleVertices(ScriptCall &call) {
+		const ecs::Entity part = RequireMesh(call, "GetTriangleVertices");
 		const int32_t triangle = Index(call, 0, "triangle");
 		scene::MeshTopology topology;
-		if (!scene::TopologyOf(call.World(), tracker.Mesh, topology) ||
+		if (!scene::TopologyOf(call.World(), part, topology) ||
 			size_t(triangle) * 3 + 2 >= topology.Indices.size()) {
 			call.ReturnNil();
 			return;

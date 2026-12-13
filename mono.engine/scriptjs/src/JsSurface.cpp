@@ -2038,13 +2038,10 @@ namespace engine::script {
 		JS_SetPropertyStr(context, global, "warn", JS_NewCFunction(context, Warn, "warn", 1));
 
 		InstallJsDatatypes(context, global);
-		InstallJsMeshKernels(context, global);
-		InstallJsGeometry(context, global);
+		InstallJsMathLibrary(context, global);
 		InstallJsPng(context, global);
+		InstallJsGltf(context, global);
 		InstallJsSpline(context, global);
-		InstallJsDeformKernels(context, global);
-		InstallJsGeometryKernels(context, global);
-		InstallJsRasterKernels(context, global);
 
 		// **Before the services, because one of them produces it.** A bound
 		// action's handler is handed an `InputObject`, and a class registered

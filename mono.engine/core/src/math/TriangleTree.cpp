@@ -222,9 +222,9 @@ namespace engine::core::math::tree {
 		return Read<uint32_t>(tree, 4);
 	}
 
-	std::optional<Hit>
-	Cast(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
-		struct Nearest {
+	namespace {
+		// What a cast does with each triangle it is shown.
+		struct NearestHit {
 			const core::Ray Ray;
 			float Bound;
 			bool TwoSided;
@@ -235,14 +235,9 @@ namespace engine::core::math::tree {
 				Bound = hit->Distance;
 				Best = Hit{t, hit->Distance, hit->Weights, triangles::Evaluate(triangle, hit->Weights)};
 			}
-		} visit{{origin, direction}, limit, twoSided, std::nullopt};
-		WalkRay(tree, visit.Ray, visit);
-		return visit.Best;
-	}
+		};
 
-	std::vector<Hit>
-	CastAll(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
-		struct All {
+		struct EveryHit {
 			const core::Ray Ray;
 			float Bound;
 			bool TwoSided;
@@ -254,24 +249,85 @@ namespace engine::core::math::tree {
 						{t, hit->Distance, hit->Weights, triangles::Evaluate(triangle, hit->Weights)}
 					);
 			}
-		} visit{{origin, direction}, limit, twoSided, {}};
+			std::vector<Hit> Sorted() {
+				std::sort(Hits.begin(), Hits.end(), [](const Hit &p, const Hit &q) {
+					return p.Distance != q.Distance ? p.Distance < q.Distance : p.Triangle < q.Triangle;
+				});
+				return std::move(Hits);
+			}
+		};
+
+		// The closest point so far, within `Bound` squared.
+		struct NearestPoint {
+			const Vector3 Point;
+			float Bound;
+			std::optional<Hit> Best;
+			void operator()(uint32_t t, const Triangle &triangle) {
+				const Barycentric w = triangles::Closest(Point, triangle).Weights;
+				const Vector3 q = triangles::Evaluate(triangle, w);
+				const float d = (q - Point).MagnitudeSquared();
+				if (d <= Bound && (!Best || d < Best->Distance * Best->Distance)) {
+					Bound = d;
+					Best = Hit{t, std::sqrt(d), w, q};
+				}
+			}
+		};
+
+		template <class Visit> void EveryTriangle(const MeshView &mesh, Visit &visit) {
+			for (uint32_t t = 0; t < mesh.TriangleCount(); ++t)
+				visit(
+					t,
+					{mesh.Position(mesh.Index(t * 3)),
+					 mesh.Position(mesh.Index(t * 3 + 1)),
+					 mesh.Position(mesh.Index(t * 3 + 2))}
+				);
+		}
+	}
+
+	std::optional<Hit>
+	Cast(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
+		NearestHit visit{{origin, direction}, limit, twoSided, std::nullopt};
 		WalkRay(tree, visit.Ray, visit);
-		std::sort(visit.Hits.begin(), visit.Hits.end(), [](const Hit &p, const Hit &q) {
-			return p.Distance != q.Distance ? p.Distance < q.Distance : p.Triangle < q.Triangle;
-		});
-		return std::move(visit.Hits);
+		return visit.Best;
+	}
+
+	std::optional<Hit>
+	Cast(const MeshView &mesh, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
+		NearestHit visit{{origin, direction}, limit, twoSided, std::nullopt};
+		EveryTriangle(mesh, visit);
+		return visit.Best;
+	}
+
+	std::vector<Hit>
+	CastAll(ConstBytes tree, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided) {
+		EveryHit visit{{origin, direction}, limit, twoSided, {}};
+		WalkRay(tree, visit.Ray, visit);
+		return visit.Sorted();
+	}
+
+	std::vector<Hit> CastAll(
+		const MeshView &mesh, const Vector3 &origin, const Vector3 &direction, float limit, bool twoSided
+	) {
+		EveryHit visit{{origin, direction}, limit, twoSided, {}};
+		EveryTriangle(mesh, visit);
+		return visit.Sorted();
+	}
+
+	std::optional<Hit> Closest(const MeshView &mesh, const Vector3 &point, float limit) {
+		NearestPoint visit{point, limit * limit, std::nullopt};
+		EveryTriangle(mesh, visit);
+		return visit.Best;
 	}
 
 	std::optional<Hit> Closest(ConstBytes tree, const Vector3 &point, float limit) {
 		const Layout layout = LayoutOf(Read<uint32_t>(tree, 4), Read<uint32_t>(tree, 8));
 		if (layout.Nodes == 0) return std::nullopt;
-		float bound = limit * limit;
-		std::optional<Hit> best;
+		NearestPoint visit{point, limit * limit, std::nullopt};
 		std::vector<uint32_t> stack{0};
 		while (!stack.empty()) {
 			const uint32_t node = stack.back();
 			stack.pop_back();
-			if (boxes::DistanceSquared(point, BoundsAt(tree, node)) > bound) continue;
+			if (boxes::DistanceSquared(point, BoundsAt(tree, node)) > visit.Bound) continue;
 			const size_t at = HEADER + size_t(node) * NODE;
 			const uint32_t first = Read<uint32_t>(tree, at + 24), count = Read<uint32_t>(tree, at + 28);
 			if (count == 0) {
@@ -284,16 +340,9 @@ namespace engine::core::math::tree {
 			}
 			for (uint32_t slot = first; slot < first + count; ++slot) {
 				const uint32_t t = Read<uint32_t>(tree, layout.OrderAt + size_t(slot) * 4);
-				const Triangle triangle = TriangleAt(tree, layout, t);
-				const Barycentric w = triangles::Closest(point, triangle).Weights;
-				const Vector3 q = triangles::Evaluate(triangle, w);
-				const float d = (q - point).MagnitudeSquared();
-				if (d <= bound && (!best || d < best->Distance * best->Distance)) {
-					bound = d;
-					best = Hit{t, std::sqrt(d), w, q};
-				}
+				visit(t, TriangleAt(tree, layout, t));
 			}
 		}
-		return best;
+		return visit.Best;
 	}
 }

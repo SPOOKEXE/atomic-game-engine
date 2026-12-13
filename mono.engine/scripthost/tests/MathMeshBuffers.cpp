@@ -1,4 +1,5 @@
-// `GeometryKernels` against the Luau geometry nodes they stand in for: the
+// The `Into` functions of `math.mesh`, and `math.triangles.nearest` and
+// `facing`, against the Luau geometry nodes they stand in for: the
 // character creator plugin's tube, lathe, cap, stitch, mirror, merge and
 // subdivide, with its ring, bands, resample, centre and loop-normal helpers
 // copied as they are, must give the same doubles and indices bit for bit.
@@ -15,12 +16,13 @@
 
 #include <string>
 
-TEST_SUITE_ID("engine.scripthost.geometrykernels")
+TEST_SUITE_ID("engine.scripthost.math.mesh")
+TEST_DEPENDS("engine.core.math.meshbuffers")
 
-TEST_CASE("each geometry kernel matches its Luau node exactly", "[scripting][geometrykernels]") {
+TEST_CASE("each Into function matches its Luau node exactly", "[scripting][math]") {
 	engine::scene::EnsureClassTree();
 	engine::scene::RegisterSceneComponents();
-	engine::ecs::Store store("geometrykernels");
+	engine::ecs::Store store("mesh");
 	const auto runtime = engine::script::MakeRuntime(store, engine::script::Language::Luau);
 	REQUIRE(runtime != nullptr);
 	const bool ran = runtime->Run(R"LUAU(
@@ -118,8 +120,8 @@ end
 			end
 			bands(#path, 7, closed, ind)
 			local pb, ib = buffer.create(#path * 7 * 24), buffer.create(#ind * 4)
-			GeometryKernels.Tube(pb, pts(path), #path, 0.4, 1.7, 7, closed)
-			GeometryKernels.Bands(ib, #path, 7, closed)
+			math.mesh.tubeInto(pb, pts(path), #path, 0.4, 1.7, 7, closed)
+			math.mesh.bandsInto(ib, #path, 7, closed)
 			table.insert(results, same(pb, out) and sameIdx(ib, ind))
 		end
 
@@ -133,7 +135,7 @@ end
 				end
 			end
 			local pb = buffer.create(27 * 24)
-			GeometryKernels.Lathe(pb, nums(pr), 3, 9, o[1], o[2], o[3])
+			math.mesh.latheInto(pb, nums(pr), 3, 9, o[1], o[2], o[3])
 			table.insert(results, same(pb, out))
 		end
 
@@ -163,7 +165,7 @@ end
 				table.move(if flip then { a, tip, b } else { a, b, tip }, 1, 3, #ind + 1, ind)
 			end
 			local pb, ib = buffer.create((rings * n + 1) * 24), buffer.create(#ind * 4)
-			GeometryKernels.Cap(pb, ib, pts(loop), n, height, rings, flip)
+			math.mesh.capInto(pb, ib, pts(loop), n, height, rings, flip)
 			table.insert(results, same(pb, out) and sameIdx(ib, ind))
 		end
 
@@ -180,7 +182,7 @@ end
 			for _, p in ra do table.move(p, 1, 3, #out + 1, out) end
 			for k = 0, count - 1 do table.move(rb[(k + shift) % count + 1], 1, 3, #out + 1, out) end
 			local pb = buffer.create(count * 48)
-			GeometryKernels.Stitch(pb, pts(loop), #loop, pts(b), #b, count)
+			math.mesh.stitchInto(pb, pts(loop), #loop, pts(b), #b, count)
 			table.insert(results, same(pb, out))
 		end
 
@@ -190,10 +192,10 @@ end
 			for i = 0, 3 do table.move({ -gp[i * 3 + 1], gp[i * 3 + 2], gp[i * 3 + 3] }, 1, 3, #out + 1, out) end
 			for t = 0, 1 do table.move({ gi[t * 3 + 1] + 4, gi[t * 3 + 3] + 4, gi[t * 3 + 2] + 4 }, 1, 3, #ind + 1, ind) end
 			local pb, ib = buffer.create(8 * 24), buffer.create(12 * 4)
-			GeometryKernels.Mirror(pb, ib, nums(gp), 4, idx(gi), 6)
+			math.mesh.mirrorInto(pb, ib, nums(gp), 4, idx(gi), 6)
 			table.insert(results, same(pb, out) and sameIdx(ib, ind))
 			local mp, mi = buffer.create(8 * 24), buffer.create(12 * 4)
-			GeometryKernels.Merge(mp, mi, nums(gp), 4, idx(gi), 6, nums(gp), 4, idx(gi), 6)
+			math.mesh.mergeInto(mp, mi, nums(gp), 4, idx(gi), 6, nums(gp), 4, idx(gi), 6)
 			local merged = table.clone(gi)
 			for _, v in gi do table.insert(merged, v + 4) end
 			local both = table.clone(gp)
@@ -220,7 +222,7 @@ end
 				table.move({ a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca }, 1, 12, #ind + 1, ind)
 			end
 			local pb, ib = buffer.create((4 + 6) * 24), buffer.create(2 * 48)
-			local count = GeometryKernels.Subdivide(pb, ib, nums(gp), 4, idx(gi), 6)
+			local count = math.mesh.subdivideInto(pb, ib, nums(gp), 4, idx(gi), 6)
 			local trimmed = buffer.create(count * 24)
 			buffer.copy(trimmed, 0, pb, 0, count * 24)
 			table.insert(results, same(trimmed, g.positions) and sameIdx(ib, ind))
@@ -238,10 +240,10 @@ end
 	);
 }
 
-// `NearestOnTriangles` and `FacingTriangles` against the plugin's
+// `math.triangles.nearest` and `facing` against the plugin's
 // `RestSurface.project` and `RestSurface.facing`, copied as they are, on a
 // bumpy grid split into two groups.
-TEST_CASE("the rest-surface kernels match RestSurface's Luau exactly", "[scripting][geometrykernels]") {
+TEST_CASE("facing and nearest match RestSurface's Luau exactly", "[scripting][math]") {
 	engine::scene::EnsureClassTree();
 	engine::scene::RegisterSceneComponents();
 	engine::ecs::Store store("restsurface");
@@ -337,12 +339,12 @@ TEST_CASE("the rest-surface kernels match RestSurface's Luau exactly", "[scripti
 		end
 
 		local results = {}
-		local streams = { positions = 0, triangles = n * 12, triangleCount = #tris, groups = n * 12 + #tris * 12 }
+		local streams = { Positions = 0, Triangles = n * 12, TriangleCount = #tris, Groups = n * 12 + #tris * 12 }
 		for _, case in { { { [1] = true }, 0, 1, 0.2 }, { { [2] = true }, 0.3, 1, -0.4 }, { { [1] = true, [2] = true }, 0.9, 1, 0.3 } } do
 			local list = facing(case[1], case[2], case[3], case[4])
 			local selected = buffer.create(256)
 			for id in case[1] do buffer.writeu8(selected, id, 1) end
-			local kept = GeometryKernels.FacingTriangles(mesh, streams, selected, fats, case[2], case[3], case[4], FACING)
+			local kept = math.triangles.facing(mesh, streams, selected, fats, case[2], case[3], case[4], FACING)
 			local same = kept ~= nil and buffer.len(kept) == #list * 88
 			if same then
 				for i, t in list do for k = 1, 11 do same = same and buffer.readf64(kept, ((i - 1) * 11 + k - 1) * 8) == t[k] end end
@@ -351,7 +353,7 @@ TEST_CASE("the rest-surface kernels match RestSurface's Luau exactly", "[scripti
 			if same and #list > 0 then
 				for _, p in { { 2, 3, 2 }, { 7.4, -2, 5.1 }, { -3, 0.4, 9.9 }, { 4.4, 0.1, 3.3 } } do
 					local ax, ay, az, af = project(list, p[1], p[2], p[3])
-					local bx, by, bz, bf = GeometryKernels.NearestOnTriangles(kept, #list, 11, p[1], p[2], p[3], 4)
+					local bx, by, bz, bf = math.triangles.nearest(kept, #list, 11, p[1], p[2], p[3], 4)
 					same = same and ax == bx and ay == by and az == bz and af == bf
 				end
 			end

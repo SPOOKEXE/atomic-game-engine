@@ -93,8 +93,6 @@ mono_add_library(script
 	NO_UNITY
 		src/MeshTrackerMethods.cpp
 		src/WetnessMethods.cpp
-		src/KinematicsService.cpp
-		src/GeometryService.cpp
 		src/RigExport.cpp
 		src/ParticleEvents.cpp
 		src/NodeGraphService.cpp

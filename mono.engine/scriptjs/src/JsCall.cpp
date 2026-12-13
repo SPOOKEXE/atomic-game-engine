@@ -1353,6 +1353,13 @@ namespace engine::script {
 		}
 	}
 
+	void InstallJsGltf(JSContext *context, JSValueConst global) {
+		JSValue gltf = JS_NewObject(context);
+		InstallJsServiceMethods(context, gltf, GltfMethods());
+		JS_FreezeObject(context, gltf);
+		JS_SetPropertyStr(context, global, "Gltf", gltf);
+	}
+
 	void InstallJsServiceProperties(
 		JSContext *context,
 		JSValueConst service,

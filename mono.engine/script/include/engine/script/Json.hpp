@@ -3,7 +3,7 @@
 // JSON text to and from a `ScriptValue`, with the rules `HttpService`'s
 // `JSONEncode` and `JSONDecode` document (sorted keys, shortest round-trip
 // numbers, one-based arrays, no NaN or infinity). For native code that reads
-// or writes a JSON document on a script's behalf, such as `GltfService`.
+// or writes a JSON document on a script's behalf, such as `Gltf`.
 //
 // @tier L9 · shared
 

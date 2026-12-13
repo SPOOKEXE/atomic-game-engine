@@ -285,18 +285,6 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
 
-	// `GltfService`, binary glTF bytes to and from a scene table
-	// (`GltfCodec.hpp`). Pure data in and out: no world state.
-	const ServiceSurface &GltfServiceSurface();
-
-	// `KinematicsService`, forward and inverse kinematics over bone chains
-	// (`Kinematics.hpp`). Pure math: no world state.
-	const ServiceSurface &KinematicsServiceSurface();
-
-	// `GeometryService`, geometry nodes over mesh tables (`core/MeshOps.hpp`).
-	// Pure data, except `ApplyTo`, which writes an EditableMesh.
-	const ServiceSurface &GeometryServiceSurface();
-
 	// `CrossWorldService`, the addressed route out of a world.
 	//
 	// **`MessagingService` is a fan-out and this is a channel**, which is the

@@ -459,27 +459,18 @@ namespace engine::script {
 	// rather than against the class table.
 	void InstallJsDatatypes(JSContext *context, JSValueConst global);
 
-	// The frozen `MeshKernels` object: bulk, deterministic kernels over packed
-	// vertex streams (`script/MeshKernels.hpp`). Twin of `OpenMeshKernels`.
-	void InstallJsMeshKernels(JSContext *context, JSValueConst global);
+	// The frozen `math` object: `math.raycast`, `math.mesh` and the rest
+	// (`script/MathLibrary.hpp`). Twin of `OpenMathLibrary`.
+	void InstallJsMathLibrary(JSContext *context, JSValueConst global);
 
-	// Installs the frozen `Triangle` object (`script/Geometry.hpp`).
-	void InstallJsGeometry(JSContext *context, JSValueConst global);
+	// Installs the frozen `Gltf` object (`script/GltfCodec.hpp`).
+	void InstallJsGltf(JSContext *context, JSValueConst global);
 
 	// Installs the frozen `Png` object (`imagecodec`).
 	void InstallJsPng(JSContext *context, JSValueConst global);
 
 	// Installs the `Spline` datatype (`core/types/Spline.hpp`).
 	void InstallJsSpline(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `DeformKernels` object (`script/DeformKernels.hpp`).
-	void InstallJsDeformKernels(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `RasterKernels` object (`script/RasterKernels.hpp`).
-	void InstallJsRasterKernels(JSContext *context, JSValueConst global);
-
-	// Installs the frozen `GeometryKernels` object (`script/GeometryKernels.hpp`).
-	void InstallJsGeometryKernels(JSContext *context, JSValueConst global);
 
 	// Every service this language binds, from the catalogue.
 	//

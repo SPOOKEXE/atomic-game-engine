@@ -2090,6 +2090,60 @@ namespace engine::script {
 			call.AwaitEditableMesh(std::move(geometry));
 		}
 
+		// `editableMesh:SetGeometryFromMesh(mesh)`, for what `math.mesh` builds as
+		// lists: `{ Positions: { Vector3 }, Indices: { number } }`. UVs are zero,
+		// vertices white and opaque, and the normals computed. True when the mesh
+		// now holds the geometry. A mesh of buffers goes through
+		// `SetGeometryFromBuffer`.
+		void EditableMeshSetGeometryFromMesh(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (call.World().Get<scene::EditableMesh>(call.Subject()) == nullptr)
+				call.Raise("SetGeometryFromMesh needs an EditableMesh");
+			ScriptValue value;
+			CodecStatus why = CodecStatus::Ok;
+			const ScriptValue *positions = nullptr, *indices = nullptr;
+			if (call.ReadValue(0, value, why) && value.Tag == ValueTag::Map)
+				for (const auto &[name, field] : value.Entries) {
+					if (name == "Positions") positions = &field;
+					if (name == "Indices") indices = &field;
+				}
+			if (positions == nullptr || indices == nullptr)
+				call.Raise("SetGeometryFromMesh needs { Positions, Indices } lists");
+
+			// An empty list crosses as an empty map.
+			const auto listed = [](const ScriptValue &field) {
+				return field.Tag == ValueTag::Array || (field.Tag == ValueTag::Map && field.Entries.empty());
+			};
+			scene::EditableMeshGeometry geometry;
+			if (!listed(*positions) || !listed(*indices))
+				call.Raise("SetGeometryFromMesh needs { Positions, Indices } lists");
+			geometry.Positions.reserve(positions->Items.size());
+			for (const ScriptValue &item : positions->Items) {
+				if (item.Tag != ValueTag::Vector3) call.Raise("Positions must be a list of Vector3");
+				geometry.Positions.push_back(item.Vector);
+			}
+			const double vertices = double(geometry.Positions.size());
+			geometry.Indices.reserve(indices->Items.size());
+			for (const ScriptValue &item : indices->Items) {
+				if (item.Tag != ValueTag::Number || !(item.Number >= 0.0 && item.Number < vertices) ||
+					std::floor(item.Number) != item.Number)
+					call.Raise("Indices must name vertices that exist, counted from 0");
+				geometry.Indices.push_back(uint32_t(item.Number));
+			}
+			if (geometry.Indices.size() % 3 != 0) call.Raise("Indices must be whole triangles");
+			geometry.Normals.assign(geometry.Positions.size(), core::Vector3(0, 1, 0));
+			geometry.UVs.assign(geometry.Positions.size(), core::Vector2());
+			geometry.Colours.assign(geometry.Positions.size(), core::Color3(1, 1, 1));
+			geometry.Alphas.assign(geometry.Positions.size(), 0.0f);
+
+			const auto result =
+				scene::ReplaceEditableMesh(call.World(), call.Subject(), std::move(geometry));
+			const bool ok = result == scene::EditableMeshCommit::Applied ||
+							result == scene::EditableMeshCommit::Unchanged;
+			if (ok) (void)scene::RecalculateEditableMeshNormals(call.World(), call.Subject());
+			call.ReturnBoolean(ok);
+		}
+
 		// `editableMesh:SetGeometryFromFields(layout, fields, indices, ...sources)`
 		//
 		// `SetGeometryFromBuffer` with the vertex buffer packed here instead of
@@ -2794,10 +2848,10 @@ namespace engine::script {
 			{"TrackVertex", TrackerTrackVertex},
 			{"TrackTriangle", TrackerTrackTriangle},
 			{"TrackClosest", TrackerTrackClosest},
-			{"RaycastMesh", TrackerRaycastMesh},
-			{"GetVertexPosition", TrackerGetVertexPosition},
-			{"GetVertexPositions", TrackerGetVertexPositions},
-			{"GetTriangleVertices", TrackerGetTriangleVertices},
+			{"RaycastMesh", MeshRaycast},
+			{"GetVertexPosition", MeshGetVertexPosition},
+			{"GetVertexPositions", MeshGetVertexPositions},
+			{"GetTriangleVertices", MeshGetTriangleVertices},
 			{"GetTargetError", BoneControllerGetTargetError},
 			{"GetParticles", ClothGetParticles},
 			{"SetPoints", StrandSetPoints},
@@ -2865,6 +2919,7 @@ namespace engine::script {
 			{"SetVertexColor", EditableMeshSetVertexColor},
 			{"SetGeometry", EditableMeshSetGeometry},
 			{"SetGeometryFromBuffer", EditableMeshSetGeometryFromBuffer},
+			{"SetGeometryFromMesh", EditableMeshSetGeometryFromMesh},
 			{"SetGeometryFromFields", EditableMeshSetGeometryFromFields},
 			{"SetVertexSkin", EditableMeshSetVertexSkin},
 			{"GetVertexSkin", EditableMeshGetVertexSkin},

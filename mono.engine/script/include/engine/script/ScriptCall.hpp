@@ -883,6 +883,10 @@ namespace engine::script {
 		bool ReadsOnly = false;
 	};
 
+	// The functions of the `Gltf` global (`GltfCodec.hpp`), for a runtime to
+	// install on one frozen table: `.glb` bytes to and from a scene table.
+	[[nodiscard]] std::span<const ServiceMethod> GltfMethods();
+
 	// One live property on a service, written once.
 	//
 	// **A property is not a method, and the two mechanisms stay apart because
