@@ -28,6 +28,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
+| `Localization` | A shop in five languages, switched while it runs. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs
