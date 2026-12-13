@@ -35,7 +35,8 @@ on:
 
 concurrency:
   group: weather-metal-${{ github.ref }}
-  cancel-in-progress: true
+  # A push while a run is going waits for it: pushes come faster than a cold build.
+  cancel-in-progress: false
 
 permissions:
   contents: read

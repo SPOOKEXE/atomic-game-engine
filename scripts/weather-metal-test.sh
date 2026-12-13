@@ -84,6 +84,55 @@ run_cases() {
 	fi
 }
 
+# Runs each case of a selection in its own process, so a driver that stops
+# answering costs one case. A case over `case_seconds` is sampled, so the log
+# says what it waited for, and then killed.
+case_seconds=300
+run_each_case() {
+	local log=$1 binary=$2 selection=$3 name number=0 pid started took
+	if [ ! -x "$build/tests/$binary" ]; then
+		fail "$binary was not built, so none of its cases ran"
+		return
+	fi
+	: > "$output/$log.log"
+	"$build/tests/$binary" "$selection" --list-tests --verbosity quiet > "$output/$log.cases"
+	while IFS= read -r name; do
+		[ -n "$name" ] || continue
+		number=$((number + 1))
+		local one="$output/$log-$number"
+		started=$SECONDS
+		# A comma separates filters, so the ones in a name are escaped.
+		"$build/tests/$binary" "${name//,/\\,}" --reporter console --reporter "mono::out=$one.tsv" \
+			> "$one.log" 2>&1 < /dev/null &
+		pid=$!
+		while kill -0 "$pid" 2> /dev/null && [ $((SECONDS - started)) -lt "$case_seconds" ]; do
+			sleep 1
+		done
+		took=$((SECONDS - started))
+		if kill -0 "$pid" 2> /dev/null; then
+			sample "$pid" 3 -file "$one.sample" > /dev/null 2>&1 || true
+			kill -9 "$pid" 2> /dev/null || true
+			wait "$pid" 2> /dev/null || true
+			echo "stuck  ${took}s  $name"
+			grep -vE 'mvk-info|^	' "$one.log" | tail -40 || true
+			sed -n '/^Call graph/,/^Total number/p' "$one.sample" 2> /dev/null | cut -c1-200 | head -80 || true
+			fail "$binary '$name' did not finish in ${case_seconds}s"
+		elif wait "$pid"; then
+			echo "ok     ${took}s  $name"
+		else
+			echo "failed ${took}s  $name"
+			grep -vE 'mvk-info|^	' "$one.log" | tail -80 || true
+			fail "$binary '$name'"
+		fi
+		if grep "^case	skip	" "$one.tsv" >&2; then
+			fail "$binary '$name' was skipped"
+		fi
+		cat "$one.log" >> "$output/$log.log"
+	done < "$output/$log.cases"
+	echo "ran $number case(s) of $binary"
+	[ "$number" -gt 0 ] || fail "$binary has no case in $selection"
+}
+
 echo "== weather suite"
 run_cases weather test_weather
 
@@ -93,7 +142,7 @@ export MONO_RENDER_REVISION
 export MONO_WEATHER_PROFILE_PREVIEW="$output/captures"
 # MoltenVK prints the Metal device it opened at the info level.
 export MVK_CONFIG_LOG_LEVEL=3
-run_cases gpu-weather test_render "$gpu_cases"
+run_each_case gpu-weather test_render "$gpu_cases"
 if [ -d "$build/tests/render-failures" ]; then
 	cp -R "$build/tests/render-failures" "$output/captures/"
 fi
