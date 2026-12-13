@@ -1340,23 +1340,17 @@ namespace engine::world {
 		// **And a universe of one world ticks here rather than on a lane, which
 		// is a performance decision rather than a tidiness one.**
 		//
-		// `Jobs::ForWorkers` owns the process-wide pool for the length of its
-		// batch, and `Jobs.hpp` is explicit that a nested `For` from an assigned
-		// task therefore runs inline. Every parallel loop a world contains is
-		// nested inside this dispatch - `StepParticles` over its blocks,
-		// `CapturePreviousTransforms` over its transforms, the physics integrate
-		// - so handing one world to a lane does not make it parallel, it makes
-		// everything *inside* it serial while twenty-two workers watch.
+		// Every parallel loop a world contains is nested inside this dispatch:
+		// `StepParticles` over its blocks, `CapturePreviousTransforms` over its
+		// transforms, the physics integrate. Idle workers help a nested `For`,
+		// but waking them costs more than naming them, so a world that is alone
+		// gains nothing from a lane and pays for both handovers.
 		//
 		// With two or more substantial worlds the lanes overlap the worlds
 		// themselves, which is the coarser and better-balanced split. Cheap worlds
 		// stay here because the measured dispatch floor says the handoff costs more
 		// than their previous ticks. With one there is nothing to overlap at all.
-		// Ticking it here leaves the pool free for whatever the world dispatches,
-		// and measured on
-		// `StressParticles.luau` - one world, 5,120 emitters, 512,000 particles -
-		// that is the difference between `particles.age` having twenty-three
-		// workers and having one.
+		// Ticking it here leaves the pool free for whatever the world dispatches.
 		//
 		// It also makes the frame graph better rather than worse, which the
 		// paragraph above worries about for the flag: the world's spans are now

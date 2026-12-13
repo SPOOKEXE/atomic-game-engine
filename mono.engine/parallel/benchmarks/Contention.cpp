@@ -27,10 +27,11 @@
 // - Ranges that are not the same size. `For` splits by index count, so a body
 //   whose cost varies per index leaves the pool waiting on one worker while the
 //   rest idle, and the batch costs its slowest range rather than its mean.
-// - A dispatch that quietly ran inline. Nested `For` and two threads racing
-//   both fall back to the caller by design, and the fallback is *correct* and
-//   an order of magnitude slower. A caller that hit it without knowing would
-//   see a frame budget vanish with nothing in the profile to blame.
+// - A dispatch that quietly ran inline. A nested `For`, or one racing another
+//   thread's, is helped only by workers that are idle, and with none it runs on
+//   the caller: correct, and an order of magnitude slower. A caller that hit it
+//   without knowing would see a frame budget vanish with nothing in the profile
+//   to blame.
 //
 // **The pool is process-wide, so a body that changes the worker count puts it
 // back.** These share a binary with `Dispatch.cpp`, and a row that left the
@@ -46,6 +47,7 @@
 
 TEST_SUITE_ID("engine.parallel.bench.contention")
 
+using engine::parallel::JobContext;
 using engine::parallel::Jobs;
 using engine::testing::Consume;
 
@@ -291,18 +293,9 @@ BENCH("For · 1M rows · one row in a thousand costs a hundred times more", 1) {
 // --- the inline fallbacks -----------------------------------------------------
 
 BENCH("For · 1M rows · nested, so the inner dispatch runs inline", 1) {
-	// **A nested dispatch is worth exactly what the outer one was worth.** One
-	// batch occupies the pool at a time, so the inner `For` does not wait and
-	// does not deadlock: it runs its whole span on the thread that asked. What
-	// this row measures is the consequence - the sixteen outer blocks are the
-	// only division that happened, so the batch gets sixteen-way parallelism on
-	// a machine with more workers than that, and finishes when the slowest
-	// block does rather than when the last range does.
-	//
-	// That is the degradation the header promises, priced. It is also how a
-	// caller loses the pool with nothing reporting that it did: the answer is
-	// right, the wall time is a multiple of what the same work costs flat, and
-	// nothing in a profile says the word "inline".
+	// Sixteen outer blocks on a machine with more workers than that. The inner
+	// dispatches share their ranges with the workers the outer one left idle, so
+	// the batch is not limited to sixteen threads.
 	EnsurePool();
 	std::vector<float> &rows = Rows();
 	Jobs::For(16, 1, [&rows](size_t outerBegin, size_t outerEnd) {
@@ -389,4 +382,32 @@ BENCH("ForWorkers · 1M rows as 64 tasks over the pinned prefix", PINNED_PASSES)
 		});
 	}
 	Consume(rows[0]);
+}
+
+namespace contention_bench {
+	// Two pinned lanes as a tick with two worlds has them, one of which holds
+	// seven eighths of the rows, each running its own loop inside its lane.
+	void TwoWorlds(JobContext inner) {
+		EnsurePool();
+		std::vector<float> &rows = Rows();
+		static const std::vector<unsigned> LANES{0, 1};
+		Jobs::ForWorkers(LANES, [&rows, inner](size_t begin, size_t end) {
+			for (size_t world = begin; world < end; world++) {
+				const size_t from = world == 0 ? 0 : ROWS / 8 * 7;
+				const size_t count = world == 0 ? ROWS / 8 * 7 : ROWS / 8;
+				Jobs::For(inner, count, GRAIN, [&rows, from](size_t innerBegin, size_t innerEnd) {
+					Work(rows, from + innerBegin, from + innerEnd);
+				});
+			}
+		});
+		Consume(rows[0]);
+	}
+}
+
+BENCH("ForWorkers · two unequal worlds, their loops on the lane alone", 1) {
+	TwoWorlds(JobContext::Serial);
+}
+
+BENCH("ForWorkers · two unequal worlds, their loops helped by idle workers", 1) {
+	TwoWorlds(JobContext::Threaded);
 }

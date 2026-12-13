@@ -50,6 +50,9 @@ namespace engine::parallel {
 		// One dispatch. `Pool::Slot` is the batch workers are named for; a nested
 		// or competing dispatch takes one from `Pool::Spare` and opens it to
 		// whichever workers are idle.
+		//
+		// What every range writes sits on a line of its own, away from what every
+		// range reads.
 		struct Batch {
 			Pool *Owner = nullptr;
 			const std::function<void(size_t, size_t)> *Body = nullptr;
@@ -57,12 +60,12 @@ namespace engine::parallel {
 			bool CaptureAssigned = false;
 			size_t Count = 0;
 			size_t Grain = 0;
-			std::atomic<size_t> Next{0};
+			alignas(64) std::atomic<size_t> Next{0};
 
 			// Count ranges, not workers, so the join tracks completed work.
 			std::atomic<size_t> Outstanding{0};
 
-			std::mutex FailureGuard;
+			alignas(64) std::mutex FailureGuard;
 			std::exception_ptr Failure;
 
 			// Aggregated before the final range releases the join.
