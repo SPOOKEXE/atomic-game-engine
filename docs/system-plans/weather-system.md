@@ -84,22 +84,18 @@ The shared module also emits authoritative lightning and hail events
 The same pieces without a weather source make a hand-authored cloud bank, a
 smoke column or a snowfall.
 
-Tornado target (`mono.engine/examples/assets/worlds/TornadoSim.aworld`,
-behaviour reference: the standalone TornadoSim project): today a scripted world.
-`StormControls` holds presets, `StormField` the script-side analytical vortex.
-The server applies forces and damage through script components
-(`Tornado.Response`, `Tornado.Link`, `Tornado.Vegetation`) and replicates
-`Tornado.State`. Visuals use `GpuParticleField` spawn samples and a legacy
-`CloudCompute` deck. The intended mapping onto the field primitives:
+The tornado (`mono.engine/examples/assets/worlds/TornadoSim.aworld`, described in
+`mono.engine/examples/docs/TornadoSim.md`) names one `WeatherVortex` as the
+source of everything drawn. Its scripts keep drag, joint wear, tree bend, the
+panel, sound and lightning, and read the wind with `SampleVortex`.
 
 | Tornado part | Piece |
 |---|---|
-| Analytical vortex | A field source publishing wind, pressure and condensation |
-| Funnel and wall cloud | `CloudCompute` drawing that condensation at fine clipmap cells |
-| Dust skirt | `Volume` reading near-ground debris density |
-| Rain, cosmetic debris | `GpuParticleField` with the source's wind |
-| Physical debris, hail | `PhysicalParticleField` |
-| Damage | A query on the maximum-wind ring |
+| Wind, pressure, condensation, debris | `WeatherVortex` under the `WeatherCompute` |
+| Cloud deck | `CloudCompute` |
+| Funnel, dust skirt | Two `Volume`s, channels `Condensate` and `Debris` |
+| Fine cloud, specks, rain | `GpuParticleField`s |
+| Wreckage | `PhysicalParticleField`, channel `Debris` |
 
 ## Clock and residency
 
@@ -182,9 +178,6 @@ machine and compare paired runs; Vulkan is the only exercised backend.
 
 ## Open work
 
-- Tornado field source: a native analytical vortex publishing wind, pressure
-  and condensation, so TornadoSim composes `CloudCompute`, `Volume`,
-  `GpuParticleField` and `PhysicalParticleField` instead of its scripted field.
 - High-FPS portal crossing: one all-black frame at 144 FPS and
   `adoptedClearSamples` gate failures in `mono.client/tests/PortalWalk.cpp`.
   Next step: producer and consumer image readbacks at the failing pose.
