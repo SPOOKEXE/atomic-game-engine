@@ -38,6 +38,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct CollisionShapes;
 
 	// Everything that decides what one part is.
 	//
@@ -237,9 +238,12 @@ namespace engine::scene {
 	// two different amounts depending on who is asking.
 	//
 	// @param collider The shape and its half-extents.
+	// @param shapes   The world's baked shapes, or null. A compound found there
+	//                 has the volume of its hulls, and the box of its extent
+	//                 otherwise.
 	// @return The volume, or zero for a shape with no extent.
 	// @since v0.14
-	float VolumeOf(const Collider &collider);
+	float VolumeOf(const Collider &collider, const CollisionShapes *shapes = nullptr);
 
 	// What a part weighs, in kilograms.
 	//
@@ -255,9 +259,15 @@ namespace engine::scene {
 	// @param collider   The shape it collides as.
 	// @param body       Its rigid body.
 	// @param properties Its overrides, or null for a part that has none.
+	// @param shapes     The world's baked shapes, per `VolumeOf`.
 	// @return The mass the solver should use. Never negative.
 	// @since v0.14
-	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties);
+	float MassOf(
+		const Collider &collider,
+		const RigidBody &body,
+		const PhysicsProperties *properties,
+		const CollisionShapes *shapes = nullptr
+	);
 
 	// Registers the whole scene class tree, once per process.
 	//

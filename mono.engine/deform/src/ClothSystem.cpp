@@ -11,6 +11,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
@@ -529,7 +530,12 @@ namespace engine::deform {
 							// is divided by. An anchored part (no `Simulated`) keeps
 							// its authored kind but never moves, so it has none.
 							shape.Mass = std::max(
-								scene::MassOf(collider, *body, store.Get<scene::PhysicsProperties>(entity)),
+								scene::MassOf(
+									collider,
+									*body,
+									store.Get<scene::PhysicsProperties>(entity),
+									scene::CollisionShapesOf(store)
+								),
 								1e-6f
 							);
 					// A part with its own friction meets the cloth with the mean of

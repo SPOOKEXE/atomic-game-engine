@@ -3,6 +3,8 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/CollisionShapes.hpp>
+
 namespace engine::scene::part_detail {
 
 	// Position: the translation of `Transform`, with the rotation kept.
@@ -345,7 +347,9 @@ namespace engine::scene::part_detail {
 				*static_cast<float *>(out) = 0.0f;
 				return true;
 			}
-			*static_cast<float *>(out) = MassOf(*collider, *body, store.Get<PhysicsProperties>(instance));
+			*static_cast<float *>(out) = MassOf(
+				*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store)
+			);
 			return true;
 		};
 

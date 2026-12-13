@@ -7,6 +7,7 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/MoveCharacter.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 
@@ -528,8 +529,12 @@ namespace engine::physics {
 			// Only the part of the walk that drove into the body pushes it.
 			const float into = -push.Dot(hit.Normal);
 			if (!(into > 0.0f)) continue;
-			const float mass =
-				scene::MassOf(*collider, *rigid, store.Get<scene::PhysicsProperties>(hit.Entity));
+			const float mass = scene::MassOf(
+				*collider,
+				*rigid,
+				store.Get<scene::PhysicsProperties>(hit.Entity),
+				scene::CollisionShapesOf(store)
+			);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) continue;
 			// A light body takes nearly the whole push and a heavy one a share.
 			const float speed = std::min(into, MAXIMUM_CHARACTER_PUSH_SPEED) *

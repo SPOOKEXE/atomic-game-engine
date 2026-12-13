@@ -68,7 +68,8 @@ namespace engine::physics {
 		case scene::ShapeKind::Compound:
 			// Hull volume and mass already use the part extent. Its box tensor is
 			// the stable approximation until baked hull integrals exist. Dynamic
-			// mesh colliders use the same conservative authored extent.
+			// mesh colliders use the same conservative authored extent. A compound
+			// is here only until it is split; see `CompoundInertia`.
 			inertia = core::Vector3{
 				mass * (extentY * extentY + extentZ * extentZ) / 3.0f,
 				mass * (extentX * extentX + extentZ * extentZ) / 3.0f,
@@ -81,6 +82,31 @@ namespace engine::physics {
 			inertia.X > 0.0f ? 1.0f / inertia.X : 0.0f,
 			inertia.Y > 0.0f ? 1.0f / inertia.Y : 0.0f,
 			inertia.Z > 0.0f ? 1.0f / inertia.Z : 0.0f,
+		};
+	}
+
+	const collision::CompoundHull *
+	CompoundOf(const scene::Collider &collider, const scene::CollisionShapes *shapes) {
+		if (shapes == nullptr || collider.Shape != scene::ShapeKind::Compound) return nullptr;
+		const collision::CompoundHull *compound = shapes->FindCompound(collider.Geometry);
+		return compound != nullptr && compound->Mass.Volume > 0.0f ? compound : nullptr;
+	}
+
+	void CompoundInertia(const collision::CompoundHull &compound, float mass, float (&out)[6]) {
+		const core::Vector3 &squared = compound.Mass.Squared, &products = compound.Mass.Products;
+		out[0] = mass * (squared.Y + squared.Z);
+		out[1] = mass * (squared.X + squared.Z);
+		out[2] = mass * (squared.X + squared.Y);
+		out[3] = -mass * products.X;
+		out[4] = -mass * products.Y;
+		out[5] = -mass * products.Z;
+	}
+
+	core::Vector3 TimesTensor(const float (&tensor)[6], const core::Vector3 &vector) {
+		return core::Vector3{
+			tensor[0] * vector.X + tensor[3] * vector.Y + tensor[4] * vector.Z,
+			tensor[3] * vector.X + tensor[1] * vector.Y + tensor[5] * vector.Z,
+			tensor[4] * vector.X + tensor[5] * vector.Y + tensor[2] * vector.Z,
 		};
 	}
 
