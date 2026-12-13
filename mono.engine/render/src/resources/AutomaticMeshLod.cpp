@@ -19,11 +19,6 @@
 #include <utility>
 
 namespace engine::render {
-	AutomaticMeshLodUploader::Job::~Job() {
-		RequestCancel();
-		if (Worker.joinable()) Worker.join();
-	}
-
 	std::vector<AutomaticMeshLodArtifact>
 	BuildAutomaticMeshLods(ecs::Store &store, const core::Name &base, const assets::MeshData &mesh) {
 		std::vector<AutomaticMeshLodArtifact> generated;
@@ -307,23 +302,23 @@ namespace engine::render {
 		Active->Generation = queued->Generation;
 		Active->SourceRevision = queued->SourceRevision;
 		Job *job = Active.get();
-		job->Worker = std::thread([job,
-								   mesh = std::move(queued->Mesh),
-								   requests = std::move(queued->Requests),
-								   welds = std::move(queued->Welds),
-								   blend = queued->Blend]() mutable {
-			const assets::MeshDecimationCancelToken cancel(job->CancelRequested);
-			std::vector<AutomaticMeshLodArtifact> result = Build(mesh, requests, cancel, welds, blend);
-			std::lock_guard lock(job->Guard);
-			job->Result = std::move(result);
-			job->Ready = true;
-		});
+		job->Result = job->Work.Start(
+			"render.mesh-lod.build",
+			[job,
+			 mesh = std::move(queued->Mesh),
+			 requests = std::move(queued->Requests),
+			 welds = std::move(queued->Welds),
+			 blend = queued->Blend] {
+				const assets::MeshDecimationCancelToken cancel(job->Work.CancelFlag());
+				return Build(mesh, requests, cancel, welds, blend);
+			}
+		);
 	}
 
 	size_t AutomaticMeshLodUploader::Collect(ecs::Store &store, Renderer &renderer) {
 		if (Active) {
-			std::lock_guard lock(Active->Guard);
-			if (Active->Ready) Completed.push_back(std::move(Active));
+			Active->Work.Poll();
+			if (Active->Result.Ready()) Completed.push_back(std::move(Active));
 		}
 		if (!Active) {
 			Scope *nextScope = nullptr;
@@ -345,11 +340,9 @@ namespace engine::render {
 		if (completed == Completed.end()) return 0;
 		std::unique_ptr<Job> job = std::move(*completed);
 		Completed.erase(completed);
+		// A build that failed leaves no levels, and its source asks again.
 		std::vector<AutomaticMeshLodArtifact> result;
-		{
-			std::lock_guard lock(job->Guard);
-			result = std::move(job->Result);
-		}
+		if (!job->Result.Failed()) result = job->Result.Take();
 		const uint64_t world = job->World;
 		const core::Name owner = job->Owner;
 		const core::Name base = job->Base;
@@ -488,7 +481,7 @@ namespace engine::render {
 				return false;
 			if (Active && Active->World == scope->World && Active->Owner == owner &&
 				Active->Base == source.Base)
-				Active->RequestCancel();
+				Active->Work.Cancel();
 			released.insert(released.end(), source.Artifacts.begin(), source.Artifacts.end());
 			return true;
 		});
@@ -548,7 +541,7 @@ namespace engine::render {
 		++source.Generation;
 		if (Active && Active->World == store.Identity() && Active->Owner == owner &&
 			Active->Base == source.Base) {
-			Active->RequestCancel();
+			Active->Work.Cancel();
 		}
 		source.Next.reset();
 		const std::vector<core::Name> released = std::move(source.Artifacts);
@@ -628,7 +621,7 @@ namespace engine::render {
 		});
 		if (Active && Active->World == store.Identity() && Active->Owner == owner &&
 			Active->Base == source.Base)
-			Active->RequestCancel();
+			Active->Work.Cancel();
 		return 0;
 	}
 
@@ -671,13 +664,13 @@ namespace engine::render {
 	}
 
 	void AutomaticMeshLodUploader::ForgetWorld(uint64_t identity) {
-		if (Active && Active->World == identity) Active->RequestCancel();
+		if (Active && Active->World == identity) Active->Work.Cancel();
 		std::erase_if(Completed, [identity](const auto &job) { return job->World == identity; });
 		std::erase_if(Scopes, [identity](const Scope &scope) { return scope.World == identity; });
 	}
 
 	void AutomaticMeshLodUploader::ForgetOwner(core::Name owner) {
-		if (Active && Active->Owner == owner) Active->RequestCancel();
+		if (Active && Active->Owner == owner) Active->Work.Cancel();
 		std::erase_if(Completed, [owner](const auto &job) { return job->Owner == owner; });
 		std::erase_if(Scopes, [owner](const Scope &scope) { return scope.Owner == owner; });
 	}
