@@ -1,5 +1,5 @@
-// The authored TornadoSim world is a self-contained game asset. These checks
-// keep its embedded server, client and shared control paths together.
+// The authored TornadoSim world is a self-contained game asset. These checks run
+// its shared modules on their own; the client and studio suites run the whole world.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Store.hpp>
@@ -76,146 +76,44 @@ namespace {
 			engine::core::Paths::SetAssetsOverride(Previous);
 		}
 	};
+
+	std::filesystem::path WorldPath() {
+		return engine::examples::DemosLoader().Resolve(
+			engine::examples::DemoKind::World, "TornadoSim.aworld"
+		);
+	}
+
+	std::string WorldDocument() {
+		std::ifstream input(WorldPath(), std::ios::binary);
+		REQUIRE(input);
+		return std::string(std::istreambuf_iterator<char>(input), {});
+	}
+
+	// Runs one of the world's modules with checks placed before it returns its table.
+	void RunModuleChecks(std::string_view path, std::string_view returned, std::string_view checks) {
+		std::optional<std::string> source = Source(WorldDocument(), path);
+		REQUIRE(source.has_value());
+		const size_t end = source->rfind(returned);
+		REQUIRE(end != std::string::npos);
+		source->insert(end, checks);
+
+		engine::ecs::Store store("tornado_module");
+		engine::scene::EnsureClassTree();
+		engine::scene::InstallServices(store);
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfClient();
+		const auto runtime = engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(source->c_str());
+		INFO(runtime->LastError());
+		CHECK(ran);
+	}
 }
 
-TEST_CASE("the TornadoSim world carries its storm service and in-game controls", "[examples][tornado]") {
+TEST_CASE("the TornadoSim camera frames the storm and its sounds are shipped", "[examples][tornado]") {
 	const StagedAssets assets;
-	const engine::examples::DemosLoader demos;
-	const std::filesystem::path world = demos.Resolve(engine::examples::DemoKind::World, "TornadoSim.aworld");
-	REQUIRE_FALSE(world.empty());
+	const std::string document = WorldDocument();
 
-	std::ifstream input(world, std::ios::binary);
-	REQUIRE(input);
-	const std::string document(std::istreambuf_iterator<char>(input), {});
-
-	CHECK(document.find("scripts/server/TornadoServer.server.luau") != std::string::npos);
-	CHECK(document.find("scripts/client/TornadoClient.client.luau") != std::string::npos);
-	CHECK(document.find("scripts/shared/TornadoSim/StormControls.luau") != std::string::npos);
-	CHECK(document.find("scripts/shared/TornadoSim/StormField.luau") != std::string::npos);
-	CHECK(document.find("Field.cloudDensity") != std::string::npos);
-	CHECK(document.find("Storm.Sample") == std::string::npos);
-	CHECK(document.find("Storm.Preset") == std::string::npos);
-	CHECK(document.find("Field.preset(state, request.name)") != std::string::npos);
-	CHECK(
-		document.find(
-			"function Field.sample(parameters: Parameters, center: Vector3, position: Vector3, timeSeconds: "
-			"number)"
-		) != std::string::npos
-	);
-	CHECK(document.find("SetSpawnSamples") != std::string::npos);
-	CHECK(document.find("SetLayer(index, colour, alpha, size, acceleration)") != std::string::npos);
-	CHECK(
-		document.find("World:SetComponentTags(\"Tornado.State\", { \"replicated\" })") != std::string::npos
-	);
-	CHECK(document.find("TORNADO FIELD LAB") != std::string::npos);
-	CHECK(document.find("Field.sample(snapshot.Parameters, snapshot.Position") != std::string::npos);
-	CHECK(document.find("Field.visibility(snapshot") != std::string::npos);
-	CHECK(document.find("Field.damage(snapshot") != std::string::npos);
-	CHECK(document.find("button(\"FUNNEL\"") != std::string::npos);
-	CHECK(document.find("rainBank.Enabled = layerActive(activeLayers, 2)") != std::string::npos);
-	CHECK(document.find("for _, volume in ipairs(funnelVolumes)") != std::string::npos);
-	CHECK(document.find("for _, shelf in ipairs(cloudShelf)") != std::string::npos);
-	CHECK(document.find("StormInteraction") != std::string::npos);
-	CHECK(document.find("WoodenSign") != std::string::npos);
-	CHECK(document.find("SteelPanel") != std::string::npos);
-	CHECK(document.find("WindBentTree") != std::string::npos);
-	CHECK(document.find("Tornado.Response") != std::string::npos);
-	CHECK(document.find("Tornado.Link") != std::string::npos);
-	CHECK(document.find("MaterialStrength = \"number\"") != std::string::npos);
-	CHECK(document.find("Integrity = \"number\"") != std::string::npos);
-	CHECK(document.find("DamageRate = \"number\"") != std::string::npos);
-	CHECK(document.find("Tornado.Vegetation") != std::string::npos);
-	CHECK(document.find("retireWhenBroken") != std::string::npos);
-	CHECK(document.find("Debris:AddItem") != std::string::npos);
-	CHECK(document.find("<Item class=\"RemoteEvent\" name=\"TornadoControl\"") != std::string::npos);
-	CHECK(document.find("controlEvent:FireServer(HttpService:JSONEncode(change))") != std::string::npos);
-	CHECK(document.find("controlEvent.OnServerEvent:Connect(") != std::string::npos);
-	CHECK(document.find("Controls.parameters") != std::string::npos);
-	CHECK(document.find("request.kind == \"parameters\"") != std::string::npos);
-	CHECK(document.find("request.kind == \"layers\"") != std::string::npos);
-	CHECK(document.find("request.kind == \"motion\"") != std::string::npos);
-	CHECK(document.find("request.kind == \"rotation\"") != std::string::npos);
-	CHECK(document.find("\"PAUSE\"") != std::string::npos);
-	CHECK(document.find("\"RESET\"") != std::string::npos);
-	CHECK(document.find("GpuParticleField") != std::string::npos);
-	CHECK(document.find("524288") != std::string::npos);
-	CHECK(document.find("2000000") != std::string::npos);
-	CHECK(document.find("5000000") != std::string::npos);
-	CHECK(document.find("10000000") != std::string::npos);
-	CHECK(document.find("15000000") != std::string::npos);
-	CHECK(document.find("20000000") != std::string::npos);
-	CHECK(document.find("50000000") != std::string::npos);
-	CHECK(document.find("Farmhouse") != std::string::npos);
-	CHECK(document.find("Barn") != std::string::npos);
-	CHECK(document.find("Workshop") != std::string::npos);
-	CHECK(document.find("Storm Structure Assemblies") != std::string::npos);
-	CHECK(document.find("Timber Farmhouse") != std::string::npos);
-	CHECK(document.find("Masonry Depot") != std::string::npos);
-	CHECK(document.find("Steel Workshop") != std::string::npos);
-	CHECK(document.find("material.glass") != std::string::npos);
-	CHECK(document.find("CFrame.Angles(0, yaw, 0)") != std::string::npos);
-	CHECK(document.find("row == 0") != std::string::npos);
-	CHECK(document.find("stormJoint") != std::string::npos);
-	CHECK(document.find("Tornado Storm Sky") != std::string::npos);
-	CHECK(document.find("Tornado Anvil Cloud Deck") != std::string::npos);
-	CHECK(document.find("Funnel Ground Spray") != std::string::npos);
-	CHECK(document.find("Funnel Upper Condensation") != std::string::npos);
-	CHECK(document.find("Funnel Anvil Feed") != std::string::npos);
-	CHECK(document.find("Rain Curtain") != std::string::npos);
-	CHECK(document.find("Debris Skirt") != std::string::npos);
-	CHECK(document.find("Condensation Streamers") != std::string::npos);
-	CHECK(document.find("Storm Prairie") != std::string::npos);
-	CHECK(document.find("Prairie Grid NS") != std::string::npos);
-	CHECK(document.find("Prairie Grid EW") != std::string::npos);
-	CHECK(document.find("Tree Crown High") != std::string::npos);
-	CHECK(document.find("if index ~= 57 then") != std::string::npos);
-	CHECK(document.find("bindStormDamageScenery") != std::string::npos);
-	CHECK(document.find("WindBentTree Crown Low") != std::string::npos);
-	CHECK(document.find("Wood Sign Face") != std::string::npos);
-	CHECK(document.find("Steel Panel Stripe") != std::string::npos);
-	CHECK(document.find("scenery.Source.CFrame * scenery.LocalFrame") != std::string::npos);
-	CHECK(document.find("Fence Rail") != std::string::npos);
-	CHECK(document.find("Ground Debris Inflow") != std::string::npos);
-	CHECK(document.find("Wall Cloud Near") != std::string::npos);
-	CHECK(document.find("Wall Cloud East") != std::string::npos);
-	CHECK(document.find("Anvil Back Shelf") != std::string::npos);
-	CHECK(document.find("Tornado Wind Bed") != std::string::npos);
-	CHECK(document.find("audio/tornado-wind.wav") != std::string::npos);
-	CHECK(document.find("Tornado Low Circulation") != std::string::npos);
-	CHECK(document.find("audio/tornado-circulation.wav") != std::string::npos);
-	CHECK(document.find("Tornado Rain Sheet") != std::string::npos);
-	CHECK(document.find("audio/tornado-rain.wav") != std::string::npos);
-	CHECK(document.find("Tornado Debris Rattle") != std::string::npos);
-	CHECK(document.find("audio/tornado-debris.wav") != std::string::npos);
-	CHECK(document.find("Tornado Delayed Thunder") != std::string::npos);
-	CHECK(document.find("updateStormAudio(snapshot, observerPosition)") != std::string::npos);
-	CHECK(document.find("sample.Influence") != std::string::npos);
-	CHECK(document.find("condensationEmitters") != std::string::npos);
-	CHECK(document.find("rainEmitters") != std::string::npos);
-	CHECK(document.find("debrisEmitters") != std::string::npos);
-	CHECK(document.find("audio/tornado-thunder.wav") != std::string::npos);
-	CHECK(document.find("scheduleThunder") != std::string::npos);
-	CHECK(document.find("local lightningSeed = 0x544F524E") != std::string::npos);
-	CHECK(document.find("lightningSeed = (lightningSeed * 16807) % 2147483647") != std::string::npos);
-	CHECK(document.find("parameters.Humidity * parameters.Energy") != std::string::npos);
-	CHECK(document.find("/ math.max(0.25 + moisture, 0.25)") != std::string::npos);
-	CHECK(document.find("Tornado Lightning Segment") != std::string::npos);
-	CHECK(document.find("Tornado Lightning Light") != std::string::npos);
-	CHECK(document.find("Tornado Lightning Sparks") != std::string::npos);
-	CHECK(document.find("/ 343") != std::string::npos);
-	CHECK(document.find("FIELD AND WEATHER") != std::string::npos);
-	CHECK(document.find("CAM ORBIT") != std::string::npos);
-	CHECK(document.find("WIND X-") != std::string::npos);
-	CHECK(document.find("CCW") != std::string::npos);
-	CHECK(document.find("RAIN OP-") != std::string::npos);
-	CHECK(document.find("RAIN DEN-") != std::string::npos);
-	CHECK(document.find("ENV") != std::string::npos);
-	CHECK(document.find("LIGHT") != std::string::npos);
-	CHECK(document.find("cameraYaw") != std::string::npos);
-	CHECK(document.find("cameraPitch") != std::string::npos);
-	CHECK(document.find("cameraZoom") != std::string::npos);
-	CHECK(document.find("SHAKE") != std::string::npos);
-	CHECK(document.find("FieldVectorInset") != std::string::npos);
 	const std::optional<Vector3Components> cameraTarget = LocalVector3(document, "cameraTarget");
 	const std::optional<Vector3Components> cameraHome = LocalVector3(document, "cameraHome");
 	REQUIRE(cameraTarget.has_value());
@@ -232,100 +130,96 @@ TEST_CASE("the TornadoSim world carries its storm service and in-game controls",
 	CHECK((*cameraHome)[0] < -80.0f);
 	CHECK((*cameraHome)[2] < -50.0f);
 	CHECK(2.0f * eyeToTarget * std::tan(68.0f * 0.5f * 0.0174532925f) >= 1.5f * 285.0f);
-	CHECK(document.find("return CFrame.lookAt(eye, target)") != std::string::npos);
-	CHECK(document.find("camera.CameraType = Enum.CameraType.Scriptable") != std::string::npos);
-	CHECK(document.find("camera.CFrame = cameraFrame(cameraTarget)") != std::string::npos);
-	CHECK(document.find("Instance.new(\"ScrollingFrame\")") != std::string::npos);
+
+	// The panel scrolls, so every control below the first 884 pixels stays reachable.
 	const std::optional<std::array<int, 2>> panelCanvas = PanelCanvasPixels(document);
 	REQUIRE(panelCanvas.has_value());
 	CHECK((*panelCanvas)[0] == 352);
 	CHECK((*panelCanvas)[1] > 884);
-	CHECK(document.find("panel.CanvasPosition = Vector2.new(0, 0)") != std::string::npos);
-	CHECK(document.find("panel.ScrollBarThickness = 8") != std::string::npos);
 
-	const std::filesystem::path audio =
-		world.parent_path().parent_path().parent_path() / "audio" / "tornado-wind.wav";
-	CHECK(std::filesystem::is_regular_file(audio));
-	CHECK(std::filesystem::file_size(audio) > 1024U);
+	const std::filesystem::path audio = WorldPath().parent_path().parent_path().parent_path() / "audio";
 	for (const char *name :
-		 {"tornado-circulation.wav", "tornado-rain.wav", "tornado-debris.wav", "tornado-thunder.wav"}) {
-		const std::filesystem::path layer = audio.parent_path() / name;
-		CHECK(std::filesystem::is_regular_file(layer));
-		CHECK(std::filesystem::file_size(layer) > 1024U);
+		 {"tornado-wind.wav",
+		  "tornado-circulation.wav",
+		  "tornado-rain.wav",
+		  "tornado-debris.wav",
+		  "tornado-thunder.wav"}) {
+		INFO(name);
+		CHECK(document.find(std::string("audio/") + name) != std::string::npos);
+		REQUIRE(std::filesystem::is_regular_file(audio / name));
+		CHECK(std::filesystem::file_size(audio / name) > 1024U);
 	}
 }
 
-TEST_CASE("the authored Luau field preserves deterministic tornado fixtures", "[examples][tornado]") {
+TEST_CASE("TornadoSim presets fit the panel and reach the native storm whole", "[examples][tornado]") {
 	const StagedAssets assets;
-	const engine::examples::DemosLoader demos;
-	const std::filesystem::path world = demos.Resolve(engine::examples::DemoKind::World, "TornadoSim.aworld");
-	REQUIRE_FALSE(world.empty());
-	std::ifstream input(world, std::ios::binary);
-	REQUIRE(input);
-	const std::string document(std::istreambuf_iterator<char>(input), {});
-	const auto extracted = Source(document, "scripts/shared/TornadoSim/StormField.luau");
-	REQUIRE(extracted.has_value());
-
-	std::string source = *extracted;
-	const size_t returnField = source.rfind("return Field");
-	REQUIRE(returnField != std::string::npos);
-	source.insert(returnField, R"TORNADO(
-local defaults = Field.defaultParameters()
-local fixtures = {
-	{ Vector3.new(34, 5, 0), Vector3.new(-12.424633, 19.002569, 64.446610), 0.533769 },
-	{ Vector3.new(90, 20, -30), Vector3.new(7.729156, -9.602772, 43.107094), 0.202896 },
-	{ Vector3.new(0, 100, 0), Vector3.new(4.602900, -4.237411, -0.321400), 0.060480 },
-}
-for _, fixture in ipairs(fixtures) do
-	local sample = Field.sample(defaults, Vector3.zero, fixture[1], 12.5)
-	assert((sample.Velocity - fixture[2]).Magnitude < 0.00002)
-	assert(math.abs(sample.DamagePotential - fixture[3]) < 0.00002)
+	RunModuleChecks("scripts/shared/TornadoSim/StormControls.luau", "return Controls", R"TORNADO(
+local weather = Instance.new("WeatherCompute")
+local vortex = Instance.new("WeatherVortex")
+vortex.Parent = weather
+local bounds = {}
+for _, parameter in ipairs(Controls.parameters) do
+	bounds[parameter.Key] = parameter
 end
-local drag = Field.dragForce(Vector3.new(10, 0, 0), Vector3.zero, 2, 1, 1, 0.1, 10)
+assert(#Controls.presets == 12)
+assert(Controls.preset("EF6") == nil)
+local function close(left: any, right: any): boolean
+	if typeof(left) == "Vector3" then return (left - right).Magnitude < 0.001 end
+	if type(left) == "number" then return math.abs(left - right) < 0.001 end
+	return left == right
+end
+for _, name in ipairs(Controls.presets) do
+	local preset = Controls.preset(name) :: Values
+	-- The influence radius never falls below the core it finds.
+	vortex.CoreRadiusMetres = preset.CoreRadiusMetres
+	for key, value in pairs(preset) do
+		local owner = Controls.owner(key, weather, vortex)
+		owner[key] = value
+		assert(close(owner[key], value), name .. " " .. key)
+		local bound = bounds[key]
+		if type(value) == "number" then
+			assert(bound ~= nil and value >= bound.Min and value <= bound.Max, name .. " " .. key)
+		end
+	end
+	for key in pairs(bounds) do
+		assert(preset[key] ~= nil, name .. " leaves " .. key)
+	end
+end
+)TORNADO");
+}
+
+TEST_CASE("TornadoSim storm rules hold their drag, wear, bend and sight fixtures", "[examples][tornado]") {
+	const StagedAssets assets;
+	RunModuleChecks("scripts/shared/TornadoSim/StormRules.luau", "return Rules", R"TORNADO(
+local drag = Rules.dragForce(Vector3.new(10, 0, 0), Vector3.zero, 2, 1, 1, 0.1, 10)
 assert(
 	math.abs(drag.X - 122.5) < 0.00001 and drag.Y == 0 and drag.Z == 0,
 	string.format("dragForce returned (%.9g, %.9g, %.9g), expected (122.5, 0, 0)", drag.X, drag.Y, drag.Z)
 )
-local cappedDrag = Field.dragForce(Vector3.new(10, 0, 0), Vector3.zero, 2, 1, 1, 20, 10)
+local cappedDrag = Rules.dragForce(Vector3.new(10, 0, 0), Vector3.zero, 2, 1, 1, 20, 10)
 assert(math.abs(cappedDrag.X - 5) < 0.00001)
-local integrity, broken = Field.linkDamage(1, 200, 100, 2, 1, 0.5, true)
+local integrity, broken = Rules.linkDamage(1, 200, 100, 2, 1, 0.5, true)
 assert(math.abs(integrity - 0.775) < 0.00001 and not broken)
-local brokenIntegrity, broke = Field.linkDamage(1, 1000, 100, 2, 1, 0.5, true)
+local brokenIntegrity, broke = Rules.linkDamage(1, 1000, 100, 2, 1, 0.5, true)
 assert(brokenIntegrity == 0 and broke)
-local bend, direction = Field.vegetationStep(0, 0, Vector3.new(36, 0, 0), 0.5, 5, 72, 0.02)
+local bend, direction = Rules.vegetationStep(0, 0, Vector3.new(36, 0, 0), 0.5, 5, 72, 0.02)
 assert(math.abs(bend - 0.025) < 0.00001 and math.abs(direction) < 0.00001)
-local cloudPoint = Vector3.new(defaults.CoreRadius * 1.8, defaults.TopHeight * 0.24, 0)
-local cloudDensity = Field.cloudDensity(defaults, cloudPoint, 12.5)
-assert(cloudDensity > 0 and cloudDensity <= 1)
-assert(Field.cloudDensity(defaults, Vector3.new(0, defaults.TopHeight * 1.2, 0), 12.5) == 0)
-local lifecycle = { { 0, 0.12 }, { 8.1, 0.435 }, { 16.2, 0.75 }, { 45, 0.912868857 }, { 61.2, 0.75 }, { 90, 0.12 } }
-for _, fixture in ipairs(lifecycle) do
-	assert(math.abs(Field.lifecycleEnergy(fixture[1]) - fixture[2]) < 0.000002)
-end
-local moving = Field.new(defaults, Vector3.zero)
-Field.configure(moving, { LifecycleEnabled = true })
-Field.advance(moving, 18)
-assert((moving.Position - Vector3.new(72, 0, 27)).Magnitude < 0.00001)
-assert(math.abs(moving.Parameters.Energy - Field.lifecycleEnergy(18)) < 0.000002)
-assert(Field.preset(moving, "EF4") and math.abs(moving.Parameters.CoreRadius - 39) < 0.00001)
-assert(not Field.preset(moving, "EF6"))
-local near = Field.visibility(Field.new({ Energy = 1, CoreRadius = 34, InfluenceRadius = 260,
-	PeakTangentialSpeed = 150, PeakInflowSpeed = 34, PeakUpdraftSpeed = 58, PeakDowndraftSpeed = 32,
-	SurfaceOutflowSpeed = 28, UpperWind = Vector3.zero, PressureDrop = 120, Humidity = 1, RainRate = 1,
-	Turbulence = 13, TranslationVelocity = Vector3.zero, GroundFriction = 0.28, DebrisDensity = 0.65,
-	VortexTightness = 2.25, TopHeight = 360, CounterClockwise = true }, Vector3.zero), Vector3.new(34, 20, 0), 300)
-assert(near.EffectiveDistance > 0 and near.EffectiveDistance < 300)
-)TORNADO");
 
-	engine::ecs::Store store("tornado_luau_field");
-	engine::scene::EnsureClassTree();
-	engine::scene::InstallServices(store);
-	engine::script::RuntimeLimits limits;
-	limits.Role = engine::script::HostRole::OfClient();
-	const auto runtime = engine::script::MakeRuntime(store, engine::script::Language::Luau, limits);
-	REQUIRE(runtime != nullptr);
-	INFO(source);
-	const bool ran = runtime->Run(source.c_str());
-	INFO(runtime->LastError());
-	CHECK(ran);
+local function air(wind: number, damage: number, cloud: number, influence: number): any
+	return {
+		WindMetresPerSecond = Vector3.new(wind, 0, 0),
+		DamagePotential = damage,
+		Condensation = cloud,
+		Influence = influence,
+	}
+end
+assert(Rules.damageBand(air(5, 0, 0, 0)) == "Safe")
+assert(Rules.damageBand(air(5, 0.2, 0, 0)) == "Caution" and Rules.damageBand(air(39, 0, 0, 0)) == "Caution")
+assert(Rules.damageBand(air(5, 0.52, 0, 0)) == "Destructive" and Rules.damageBand(air(73, 0, 0, 0)) == "Destructive")
+assert(Rules.damageBand(air(5, 0.82, 0, 0)) == "Catastrophic" and Rules.damageBand(air(101, 0, 0, 0)) == "Catastrophic")
+assert(Rules.visibility(air(0, 0, 0, 0), 0, 1, 300) == 300)
+local rain = Rules.visibility(air(0, 0, 0, 1), 1, 1, 300)
+local cloud = Rules.visibility(air(0, 0, 1, 1), 1, 1, 300)
+assert(rain < 300 and cloud < rain and cloud > 0)
+)TORNADO");
 }
