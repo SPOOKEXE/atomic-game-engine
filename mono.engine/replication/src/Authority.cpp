@@ -1357,9 +1357,10 @@ namespace engine::replication {
 		//
 		// A grain of one because a slot is the unit: they are within a factor of
 		// two of each other in cost, and a component nothing carries returns
-		// immediately. `Jobs::For` runs the whole span inline when it is nested
-		// inside another batch or when serial compute is forced, so this is the
-		// same work in the same order on a machine that cannot spread it.
+		// immediately. Inside another batch `Jobs::For` shares the span with
+		// whichever workers are idle, and with none idle or serial compute forced
+		// it runs inline. A slot writes only its own signature, so the result is
+		// the same either way.
 		{
 			ENGINE_PROFILE_CAT("Authority::Resign::sign", core::ProfileCategory::Network);
 			parallel::Jobs::For(ResignWork.size(), 1, [this](size_t begin, size_t end) {
