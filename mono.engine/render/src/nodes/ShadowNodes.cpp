@@ -21,23 +21,35 @@ namespace engine::render {
 		return RecordCasterDepth(State->ShadowTexture, State->ShadowFormat, viewProjection);
 	}
 
-	void ViewRecording::EnsureLocalShadowAtlas() {
-		if (Live.LocalShadowAtlasRecorded) return;
-		Live.LocalShadowAtlasRecorded = true;
-		const bool readers = Prepared.ParticleCount > 0 || GraphEnabled(core::Name("fog"));
-		if (!readers || !Prepared.HaveInstances || Prepared.SceneCount == 0) return;
-		if (!RecordLocalShadowAtlas()) {
+	// A failure leaves the lights without shadows rather than failing the frame.
+	bool ViewRecording::RecordNodeLocalShadows(const graph::RunContext &context) {
+		const bool sampled = Prepared.ParticleCount > 0 || (GraphEnabled(core::Name("fog")) && FogDraws());
+		if (!sampled || !Prepared.HaveInstances || Prepared.SceneCount == 0) return true;
+		ENGINE_PROFILE_CAT("local shadows", core::ProfileCategory::Render);
+		if (!RecordLocalShadowAtlas(context.Name)) {
 			ENGINE_ERROR("local shadow atlas could not be recorded");
 			State->LocalShadows = LocalShadowUniforms{};
 		}
+		return true;
 	}
 
-	bool ViewRecording::RecordLocalShadowAtlas() {
+	void ViewRecording::ReadLocalShadows(const graph::RunContext &context) {
+		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
+		const bool wired =
+			node != nullptr &&
+			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("local-shadows")) !=
+				node->ReadPorts.end();
+		State->LocalShadowReads = wired ? State->LocalShadows : LocalShadowUniforms{};
+	}
+
+	bool ViewRecording::RecordLocalShadowAtlas(core::Name node) {
 		State->LocalShadows = LocalShadowUniforms{};
 		bool any = false;
 		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row)
 			any = any || Prepared.SceneLightShadows[row];
-		if (!any || !State->EnsureLocalShadowAtlas()) return true;
+		if (!any) return true;
+		if (!State->EnsureLocalShadowAtlas(Prepared.Pipeline->Formats.LocalShadows)) return false;
+		EnterNamedPass(node);
 		bool first = true;
 		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row) {
 			if (!Prepared.SceneLightShadows[row]) continue;
@@ -45,8 +57,8 @@ namespace engine::render {
 			for (uint32_t face = 0; face < LocalShadowFaceCount(Prepared.SceneLights, row); ++face) {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
-						State->LocalShadowAtlas,
-						State->DepthFormat,
+						State->LocalShadowAtlas.Texture,
+						State->LocalShadowAtlas.Format,
 						LocalShadowFace(Prepared.SceneLights, row, face, Prepared.SceneLightShadowNear[row]),
 						&region,
 						first
@@ -139,13 +151,13 @@ namespace engine::render {
 
 	void ViewRecording::RegisterShadowNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("shadow"), &ViewRecording::RecordNodeShadow);
+		frameNodes.Set(core::Name("local-shadows"), &ViewRecording::RecordNodeLocalShadows);
 		// The rain map draws the same casters; the wetness update reads it.
 		RegisterRainNodes(frameNodes);
 	}
 
 	bool ViewRecording::RecordNodeShadow(const graph::RunContext &context) {
 		EnterNamedPass(context.Name);
-		EnsureLocalShadowAtlas();
 		if (!Prepared.HaveShadow) {
 			return true;
 		}

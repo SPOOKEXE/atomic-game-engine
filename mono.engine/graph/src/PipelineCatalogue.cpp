@@ -629,6 +629,7 @@ namespace engine::graph {
 				spec.Kind,
 				{"world",
 				 "shadow",
+				 "local-shadows",
 				 "rain-exposure",
 				 "surface-wetness",
 				 "camera",
@@ -752,6 +753,7 @@ namespace engine::graph {
 			spec.Needs.IndirectDraws = Named(
 				spec.Kind,
 				{"shadow",
+				 "local-shadows",
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
@@ -928,6 +930,16 @@ namespace engine::graph {
 			 "Draws the casters from the light, into a depth map every view samples.",
 			 false},
 
+			{"local-shadows",
+			 "Local shadows",
+			 C::Draw,
+			 S::View,
+			 {{"entities", K::Entities, F::R8, false, "The casters."},
+			  {"instances", K::Buffer, F::R8, true, "The uploaded instance attributes."}},
+			 {{"atlas", K::Depth, D32, true, "One depth tile per face of every shadow-casting light."}},
+			 "Draws the casters from each point and spot light that casts, into one atlas that fog "
+			 "and particles sample. Free while no such light is on or nothing samples it."},
+
 			{"last-frame",
 			 "Last Frame",
 			 C::Composite,
@@ -944,7 +956,8 @@ namespace engine::graph {
 			 {{"world-state", K::Entities, F::R8, true, "The complete world revealed by child cameras."},
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
-			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."}},
+			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
 			 "Captures a bounded mirror tree in child-first order, before composition."},
 
@@ -1054,7 +1067,8 @@ namespace engine::graph {
 			  {"depth", K::Depth, D24, true, "The opaque depth."},
 			  {"surface", K::Texture, RGBA16, false, "Mirror and portal images to project."},
 			  {"entities", K::Entities, F::R8, false, "The blended tail, already ordered back to front."},
-			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
 
@@ -1423,7 +1437,8 @@ namespace engine::graph {
 			 C::Composite,
 			 S::View,
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame."},
-			  {"depth", K::Texture, R32, true, "Linear depth."}},
+			  {"depth", K::Texture, R32, true, "Linear depth."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights in the fog."}},
 			 {{"colour", K::Colour, RGBA16, true, "The frame with fog in it."}},
 			 "Froxel fog, composited over the frame. Use blue noise, not an "
 			 "interleaved gradient, or the pattern shows."},
@@ -1584,7 +1599,8 @@ namespace engine::graph {
 			  {"previous-z", K::Depth, D32, false, "Previous peeled device depth; one is empty."},
 			  {"entities", K::Buffer, RG16, true, "Ordered entity slots."},
 			  {"instances", K::Buffer, RG16, true, "Uploaded instance data."},
-			  {"shadow", K::Texture, D32, false, "Current shadow atlas, if used by the surface lighting."}},
+			  {"shadow", K::Texture, D32, false, "Current shadow atlas, if used by the surface lighting."},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
 			 {{"colour",
 			   K::Colour,
 			   RGBA16,

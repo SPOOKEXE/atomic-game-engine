@@ -1,6 +1,7 @@
 renderpipelines 4
 pipeline "capture"
 resource "shadow" depth D32F external=yes
+resource "local-shadows" depth D32F external=yes
 resource "last-frame" colour RGBA8_SRGB external=yes
 resource "mirror-views" colour RGBA16F external=yes
 resource "world-entities" entities R8
@@ -125,11 +126,16 @@ node "select-lod" view
 reads "view-instances" "instances"
 reads "view-camera" "camera"
 writes "lod-instances" "instances"
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
 node "surface-capture" view
 reads "world-entities" "world-state"
 reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "mirror-views" "surface"
 node "gbuffer" view
 reads "shadow" "shadow"
@@ -220,6 +226,7 @@ writes "weather-lit" "colour"
 node "fog" view
 reads "weather-lit" "colour"
 reads "depth" "depth"
+reads "local-shadows" "local-shadows"
 writes "volume-lit" "colour"
 node "mirror-overlay" view
 reads "volume-lit" "colour"
@@ -233,6 +240,7 @@ reads "mirrored" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "display" "colour"
 node "wormholes" view
 reads "display" "colour"
@@ -339,6 +347,7 @@ node "data-capture-part-ids" "capture" frame
 reads "part-ids" "source"
 pipeline "default"
 resource "shadow" depth D32F external=yes
+resource "local-shadows" depth D32F external=yes
 resource "last-frame" colour RGBA8_SRGB external=yes
 resource "mirror-views" colour RGBA16F external=yes
 resource "world-entities" entities R8
@@ -451,11 +460,16 @@ node "select-lod" view
 reads "view-instances" "instances"
 reads "view-camera" "camera"
 writes "lod-instances" "instances"
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
 node "surface-capture" view
 reads "world-entities" "world-state"
 reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "mirror-views" "surface"
 node "gbuffer" view
 reads "shadow" "shadow"
@@ -530,6 +544,7 @@ writes "weather-lit" "colour"
 node "fog" view
 reads "weather-lit" "colour"
 reads "depth" "depth"
+reads "local-shadows" "local-shadows"
 writes "volume-lit" "colour"
 node "mirror-overlay" view
 reads "volume-lit" "colour"
@@ -543,6 +558,7 @@ reads "mirrored" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "display" "colour"
 node "wormholes" view
 reads "display" "colour"

@@ -380,7 +380,7 @@ namespace engine::render {
 						return false;
 					}
 					const bool consumesInstanceUploads =
-						node->Kind == core::Name("select-lod") ||
+						node->Kind == core::Name("select-lod") || node->Kind == core::Name("local-shadows") ||
 						node->Kind == core::Name("surface-capture") || node->Kind == core::Name("gbuffer") ||
 						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
 						node->Kind == core::Name("mirror-overlay") ||
@@ -631,6 +631,7 @@ namespace engine::render {
 			};
 			static constexpr std::array shadowKinds{
 				std::string_view("shadow"),
+				std::string_view("local-shadows"),
 				std::string_view("rain-exposure"),
 				std::string_view("surface-wetness")
 			};

@@ -1626,9 +1626,9 @@ namespace engine::render {
 	}
 
 	SDL_GPUTextureSamplerBinding Renderer::Impl::LocalShadowAtlasBinding() const {
-		const bool live = LocalShadows.Atlas.x > 0.5f && LocalShadowAtlas != nullptr;
+		const bool live = LocalShadowReads.Atlas.x > 0.5f && LocalShadowAtlas.IsValid();
 		return SDL_GPUTextureSamplerBinding{
-			live ? LocalShadowAtlas : FallbackTexture,
+			live ? LocalShadowAtlas.Texture : FallbackTexture,
 			ShadowSampler != nullptr ? ShadowSampler : Textures.Sampler()
 		};
 	}
@@ -1867,7 +1867,9 @@ namespace engine::render {
 			// layer's capture block and samplers when those are bound.
 			const uint32_t lightSlot = layer == TransparentLayerPhase::None ? 1 : 2;
 			SDL_PushGPUFragmentUniformData(command, lightSlot, &lights, sizeof(lights));
-			SDL_PushGPUFragmentUniformData(command, lightSlot + 1, &LocalShadows, sizeof(LocalShadows));
+			SDL_PushGPUFragmentUniformData(
+				command, lightSlot + 1, &LocalShadowReads, sizeof(LocalShadowReads)
+			);
 
 			// **The fallback is bound rather than the sampler left unbound**,
 			// which is the rule `DrawSlots` follows: a shader declares a sampler
@@ -2387,7 +2389,7 @@ namespace engine::render {
 		};
 		SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 		SDL_PushGPUFragmentUniformData(command, 1, &lights, sizeof(lights));
-		SDL_PushGPUFragmentUniformData(command, 2, &LocalShadows, sizeof(LocalShadows));
+		SDL_PushGPUFragmentUniformData(command, 2, &LocalShadowReads, sizeof(LocalShadowReads));
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{FallbackTexture, Textures.Sampler()}, LocalShadowAtlasBinding()
 		};

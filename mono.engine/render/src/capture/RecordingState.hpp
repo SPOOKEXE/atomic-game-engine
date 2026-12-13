@@ -98,9 +98,8 @@ namespace engine::render {
 		// Microseconds each CPU node took before the graph ran, while recording.
 		std::unordered_map<uint32_t, double> CpuNodeWall;
 
-		// Whether the frame's uploads and the local shadow atlas, which each run
-		// once from the first node that needs them, have recorded.
+		// Whether the frame's uploads, which run once from the first node that needs
+		// them, have recorded.
 		bool UploadsRecorded = false;
-		bool LocalShadowAtlasRecorded = false;
 	};
 }

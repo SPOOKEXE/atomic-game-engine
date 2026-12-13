@@ -21,6 +21,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
 		ENGINE_PROFILE("capture surfaces");
 		EnterNamedPass(context.Name);
+		ReadLocalShadows(context);
 		auto &bank = *Prepared.Bank;
 		if (Result.SurfaceBudgetExceeded) {
 			return true;

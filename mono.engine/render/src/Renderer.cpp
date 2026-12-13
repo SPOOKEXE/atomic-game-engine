@@ -982,11 +982,8 @@ namespace engine::render {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
 		}
-		for (Impl::ShadowMap &map : State->ShadowMaps)
-			if (map.Image.Texture != nullptr) gpu::ReleaseTexture(device, map.Image.Texture);
-		if (State->LocalShadowAtlas) {
-			gpu::ReleaseTexture(device, State->LocalShadowAtlas);
-		}
+		State->SunShadows.Release(device);
+		State->LocalShadowAtlases.Release(device);
 		if (State->InterfaceImage.Texture) {
 			gpu::ReleaseTexture(device, State->InterfaceImage.Texture);
 			State->InterfaceImage = {};

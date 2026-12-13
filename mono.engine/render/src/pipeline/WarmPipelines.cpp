@@ -33,9 +33,10 @@ namespace engine::render {
 			SDL_GPUTextureFormat depth = pipeline.Formats.Depth;
 			for (const graph::ResourceId resource : node.Writes)
 				if (pipeline.Graph.FindResourceDesc(resource)->Kind == graph::ResourceKind::Depth)
-					depth = node.Kind == core::Name("shadow")	 ? pipeline.Formats.Shadow
-							: node.Kind == core::Name("gbuffer") ? pipeline.Formats.Depth
-																 : StoredFormat(pipeline, resource);
+					depth = node.Kind == core::Name("shadow")		   ? pipeline.Formats.Shadow
+							: node.Kind == core::Name("local-shadows") ? pipeline.Formats.LocalShadows
+							: node.Kind == core::Name("gbuffer")	   ? pipeline.Formats.Depth
+																	   : StoredFormat(pipeline, resource);
 			const auto add = [&](std::span<const SDL_GPUTextureFormat> kept,
 								 std::span<const SDL_GPUTextureFormat> stored) {
 				const std::array pairs{
@@ -51,7 +52,7 @@ namespace engine::render {
 					if (twin.Kept != twin.Stored) twins.push_back(twin);
 				}
 			};
-			if (node.Kind == core::Name("shadow")) {
+			if (node.Kind == core::Name("shadow") || node.Kind == core::Name("local-shadows")) {
 				add({}, {});
 				continue;
 			}

@@ -117,6 +117,8 @@ namespace engine::render {
 		// @return `true` when one is enabled.
 		bool GraphEnabled(core::Name kind) const;
 		bool WeatherVolumeAvailable() const;
+		// Whether the view is in or looks through a volume the `fog` node draws.
+		bool FogDraws() const;
 		bool RecordWeatherFallback(
 			const graph::RunContext &context,
 			const Impl::NamedTexture &source,
@@ -471,12 +473,12 @@ namespace engine::render {
 
 		// Renders every shadow-casting local light's faces into the local shadow
 		// atlas that fog and particles read, and fills `LocalShadows`.
-		bool RecordLocalShadowAtlas();
+		bool RecordLocalShadowAtlas(core::Name node);
+		bool RecordNodeLocalShadows(const graph::RunContext &context);
 
-		// Records the atlas once per view, from the first graphics node that
-		// needs it, after `delta-upload` has landed this frame's instances. A
-		// failure leaves the atlas disabled rather than failing the node.
-		void EnsureLocalShadowAtlas();
+		// Points the draws of a node at the atlas its `local-shadows` port names, or
+		// at no shadow when that port is not wired.
+		void ReadLocalShadows(const graph::RunContext &context);
 
 		// `mirror-overlay`: the panes composited back over the frame.
 		static void RegisterMirrorNodes(ContextNodeTable<ViewRecording> &nodes);

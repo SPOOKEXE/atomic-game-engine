@@ -116,6 +116,20 @@ namespace engine::graph {
 				if (!enabled) into.push_back({.Kind = EditKind::Enable, .Name = made, .Enabled = false});
 			}
 
+			// Adds a port line after the ones a node already has.
+			void Bind(const SavedNode &node, Edit line) {
+				Added[node.End].push_back(std::move(line));
+			}
+
+			// Declares a resource at the top of the document.
+			void Declare(Edit resource) {
+				Added.front().push_back(std::move(resource));
+			}
+
+			core::Name UnusedResource(std::string_view wanted) {
+				return Unused(Resources, wanted);
+			}
+
 			PipelineDocument Finish() const {
 				PipelineDocument document;
 				for (size_t at = 0; at < Added.size(); ++at) {
@@ -150,6 +164,41 @@ namespace engine::graph {
 			return {.Kind = EditKind::Writes, .Target = resource, .Key = core::Name(port)};
 		}
 
+		// The first pass that sampled the shadows of local lights drew them.
+		void SplitLocalShadows(Upgrade &upgrade) {
+			std::vector<SavedNode> readers;
+			for (const char *kind : {"surface-capture", "fog", "transparent", "transparent-layer"})
+				for (const SavedNode &node : upgrade.NodesOf(kind))
+					readers.push_back(node);
+			const std::vector<SavedNode> worlds = upgrade.NodesOf("world");
+			const std::vector<SavedNode> uploads = upgrade.NodesOf("delta-upload");
+			if (readers.empty() || uploads.empty()) return;
+			const SavedNode first =
+				*std::min_element(readers.begin(), readers.end(), [](const SavedNode &a, const SavedNode &b) {
+					return a.First < b.First;
+				});
+			const Edit *instances = upgrade.Port(uploads.front(), EditKind::Writes, "instances");
+			// Casters that are not uploaded yet cannot be drawn.
+			if (instances == nullptr || uploads.front().First > first.First) return;
+			const core::Name atlas = upgrade.UnusedResource("local-shadows");
+			upgrade.Declare({
+				.Kind = EditKind::AddResource,
+				.Name = atlas,
+				.Resource = ResourceKind::Depth,
+				.Format = ResourceFormat::D32F,
+				.External = true,
+			});
+			std::vector<Edit> lines;
+			const Edit *casters =
+				worlds.empty() ? nullptr : upgrade.Port(worlds.front(), EditKind::Writes, "entities");
+			if (casters != nullptr) lines.push_back(Reads(casters->Target, "entities"));
+			lines.push_back(Reads(instances->Target, "instances"));
+			lines.push_back(Writes(atlas, "atlas"));
+			upgrade.Insert(first.First, uploads.front(), "local-shadows", "local-shadows", std::move(lines));
+			for (const SavedNode &reader : readers)
+				upgrade.Bind(reader, Reads(atlas, "local-shadows"));
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -177,6 +226,7 @@ namespace engine::graph {
 
 	void StateHiddenPasses(PipelineDocument &document) {
 		Upgrade upgrade(document);
+		SplitLocalShadows(upgrade);
 		SplitOcclusion(upgrade);
 		document = upgrade.Finish();
 	}

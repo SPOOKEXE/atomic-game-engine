@@ -31,6 +31,7 @@ resource "weather-field" buffer R8
 resource "weather-summary" buffer R8
 resource "weather-pages" buffer R8
 resource "weather-previous-pages" buffer R8
+resource "local-shadows" depth D32F
 input "colour"
 input "depth"
 input "environment-clouds" optional
@@ -38,6 +39,7 @@ input "weather-field"
 input "weather-summary"
 input "weather-pages"
 input "weather-previous-pages"
+input "local-shadows" optional
 output "result"
 node "sky" view
 reads "colour" "colour"
@@ -73,6 +75,7 @@ writes "weather-lit" "colour"
 node "fog" view
 reads "weather-lit" "colour"
 reads "depth" "depth"
+reads "local-shadows" "local-shadows"
 writes "result" "colour"
 )"},
 
@@ -309,10 +312,12 @@ resource "world-entities" entities R8
 resource "shadow" depth D32F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
+resource "local-shadows" depth D32F
 input "world-entities"
 input "shadow" optional
 input "ordered-entities"
 input "lod-instances"
+input "local-shadows" optional
 output "mirror-views"
 resource "mirror-views" colour RGBA16F external=yes
 node "surface-capture" view
@@ -320,6 +325,7 @@ reads "world-entities" "world-state"
 reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "mirror-views" "surface"
 )"},
 
@@ -353,6 +359,7 @@ resource "mirror-views" colour RGBA16F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 resource "environment-clouds" texture RGBA16F
+resource "local-shadows" depth D32F
 input "colour"
 input "depth"
 input "linear-depth"
@@ -360,6 +367,7 @@ input "mirror-views" optional
 input "ordered-entities"
 input "lod-instances"
 input "environment-clouds" optional
+input "local-shadows" optional
 output "result"
 node "mirror-overlay" view
 reads "colour" "colour"
@@ -373,6 +381,7 @@ reads "mirrored" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+reads "local-shadows" "local-shadows"
 writes "display" "colour"
 node "wormholes" view
 reads "display" "colour"
@@ -521,13 +530,20 @@ node "visibility" "composite" view
 set "graph" "engine.visibility"
 reads "resident-meshes"
 writes "ordered-entities"
+writes "view-instances"
 writes "lod-instances"
+resource "local-shadows" depth D32F external=yes
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
 node "reflections" "composite" view
 set "graph" "engine.reflections"
 reads "world-entities"
 reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
+reads "local-shadows"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
@@ -570,6 +586,7 @@ reads "weather-field"
 reads "weather-summary"
 reads "weather-pages"
 reads "weather-previous-pages"
+reads "local-shadows"
 writes "volume-lit" "result"
 node "translucency" "composite" view
 set "graph" "engine.translucency"
@@ -580,6 +597,7 @@ reads "mirror-views"
 reads "ordered-entities"
 reads "lod-instances"
 reads "environment-clouds"
+reads "local-shadows"
 writes "wormholed" "result"
 )";
 
@@ -905,12 +923,18 @@ node "delta-upload" view
 reads "resident-meshes" "meshes"
 reads "ordered-entities" "entities"
 writes "view-instances" "instances"
+resource "local-shadows" depth D32F external=yes
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
 node "reflections" "composite" view
 set "graph" "engine.reflections"
 reads "world-entities"
 reads "shadow"
 reads "ordered-entities"
 reads "view-instances" "lod-instances"
+reads "local-shadows"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
@@ -940,6 +964,7 @@ writes "sky-lit" "colour"
 node "fog" view
 reads "sky-lit" "colour"
 reads "depth" "depth"
+reads "local-shadows" "local-shadows"
 writes "volume-lit" "colour"
 node "translucency" "composite" view
 set "graph" "engine.translucency"
@@ -949,6 +974,7 @@ reads "linear-depth"
 reads "mirror-views"
 reads "ordered-entities"
 reads "view-instances" "lod-instances"
+reads "local-shadows"
 writes "wormholed" "result"
 )" + POST_AND_OUTPUT);
 		return document;

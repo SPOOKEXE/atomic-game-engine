@@ -22,6 +22,7 @@ namespace engine::render {
 		std::optional<RenderBoundary> StageOf(core::Name kind) {
 			static const std::array KINDS{
 				KindStage{core::Name("shadow"), RenderBoundary::Shadow},
+				KindStage{core::Name("local-shadows"), RenderBoundary::Shadow},
 				KindStage{core::Name("mirror-capture"), RenderBoundary::SurfaceCapture},
 				KindStage{core::Name("surface-capture"), RenderBoundary::SurfaceCapture},
 				KindStage{core::Name("mirror-overlay"), RenderBoundary::SurfaceCapture},

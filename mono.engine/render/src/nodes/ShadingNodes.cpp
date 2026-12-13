@@ -2182,18 +2182,20 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ViewRecording::FogDraws() const {
+		return Prepared.Uniforms.VolumeCount.x >= 0.5f || Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f;
+	}
+
 	bool ViewRecording::RecordNodeFog(const graph::RunContext &context) {
 		if (context.Reads.empty() || context.Writes.size() != 1) return false;
-		Live.Activity.Fog =
-			Prepared.Uniforms.VolumeCount.x >= 0.5f || Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f;
+		Live.Activity.Fog = FogDraws();
 		if (!Live.Activity.Fog) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		const auto source = GraphTexture(context.Reads[0], context, false);
 		const auto target = GraphTexture(context.Writes[0], context, true);
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
 			!UploadCloudDensity())
 			return false;
-		// Shadow-casting lights read the frame's local shadow atlas.
-		EnsureLocalShadowAtlas();
+		ReadLocalShadows(context);
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
@@ -2213,7 +2215,9 @@ namespace engine::render {
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
-		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->LocalShadows, sizeof(State->LocalShadows));
+		SDL_PushGPUFragmentUniformData(
+			Live.Command, 2, &State->LocalShadowReads, sizeof(State->LocalShadowReads)
+		);
 		SDL_PushGPUFragmentUniformData(
 			Live.Command, 3, Prepared.VolumeVortices.data(), sizeof(Prepared.VolumeVortices)
 		);

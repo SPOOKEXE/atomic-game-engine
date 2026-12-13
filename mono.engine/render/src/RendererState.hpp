@@ -219,6 +219,7 @@ namespace engine::render {
 			PreviousFrame,
 			Depth,
 			Shadow,
+			LocalShadows,
 			Surface,
 			Albedo,
 			Normal,
@@ -246,6 +247,9 @@ namespace engine::render {
 		static std::optional<ResourceRole> RoleOfWrite(const graph::Node *node, size_t output) {
 			if (node->Kind == core::Name("shadow")) {
 				return ResourceRole::Shadow;
+			}
+			if (node->Kind == core::Name("local-shadows")) {
+				return ResourceRole::LocalShadows;
 			}
 			if (node->Kind == core::Name("last-frame")) {
 				return ResourceRole::PreviousFrame;
@@ -354,12 +358,12 @@ namespace engine::render {
 		// graph resource that names it. Fog writes over the lit image only while
 		// both have one format, and into a graph target of its own otherwise.
 		//
-		// The scene depth and the shadow map are held in the renderer's own depth
+		// The scene depth and the shadow maps are held in the renderer's own depth
 		// format unless the document asks for sixteen bits.
 		void ReadImageFormats(InstalledPipeline &pipeline) const {
 			ViewImageFormats &formats = pipeline.Formats;
 			formats = {};
-			formats.Depth = formats.Shadow = DepthFormat;
+			formats.Depth = formats.Shadow = formats.LocalShadows = DepthFormat;
 			const auto formatOf = [&](ResourceRole role) -> std::optional<SDL_GPUTextureFormat> {
 				for (const auto &[identifier, held] : pipeline.Roles) {
 					if (static_cast<ResourceRole>(held) != role) continue;
@@ -395,7 +399,8 @@ namespace engine::render {
 			take(ResourceRole::Surface, formats.Surface);
 			for (const auto &[role, depth] :
 				 {std::pair{ResourceRole::Depth, &formats.Depth},
-				  std::pair{ResourceRole::Shadow, &formats.Shadow}})
+				  std::pair{ResourceRole::Shadow, &formats.Shadow},
+				  std::pair{ResourceRole::LocalShadows, &formats.LocalShadows}})
 				if (formatOf(role) == SDL_GPU_TEXTUREFORMAT_D16_UNORM)
 					*depth = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 			take(ResourceRole::VolumeLit, formats.Lit);
@@ -3231,23 +3236,42 @@ namespace engine::render {
 		// The shadow pipeline with neither face culled, for the rain map.
 		TargetPipeline RainCasterPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
-		// A shadow map of each depth format the installed documents ask for, so two
-		// views of different documents do not make one again every frame.
-		struct ShadowMap {
-			NamedTexture Image;
-			uint64_t UsedFrame = 0;
+		// One shadow map in each depth format the installed documents ask for, so two
+		// views of different documents do not make it again every frame.
+		struct ShadowMaps {
+			struct Map {
+				NamedTexture Image;
+				uint64_t UsedFrame = 0;
+			};
+			std::array<Map, 2> Maps{};
+
+			// The map of one format, made when there is none, and the other one let
+			// go after two seconds without a reader. Invalid when it cannot be made.
+			NamedTexture Ensure(
+				SDL_GPUDevice *device,
+				SDL_GPUTextureFormat format,
+				uint32_t width,
+				uint32_t height,
+				uint64_t frame
+			);
+			void Release(SDL_GPUDevice *device);
 		};
-		std::array<ShadowMap, 2> ShadowMaps{};
-		// The map the last `EnsureShadow` chose. `ShadowMaps` owns it.
+		ShadowMaps SunShadows;
+		// The map the last `EnsureShadow` chose. `SunShadows` owns it.
 		SDL_GPUTexture *ShadowTexture = nullptr;
 		SDL_GPUTextureFormat ShadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
-		// Depth tiles for every shadow-casting local light, kept for the frame
-		// so particle draws can sample them. Created on first use.
-		SDL_GPUTexture *LocalShadowAtlas = nullptr;
+		// Depth tiles for every shadow-casting local light, filled by the
+		// `local-shadows` node and created on first use.
+		ShadowMaps LocalShadowAtlases;
+		// The atlas this view's graph names. `LocalShadowAtlases` owns it.
+		NamedTexture LocalShadowAtlas;
 		LocalShadowUniforms LocalShadows{};
-		bool EnsureLocalShadowAtlas();
-		// The atlas when this frame filled it, else the fallback texture.
+		// What the node being recorded samples: the atlas when its graph wires one
+		// to it and a light filled it, else all zero, which reads as no shadow.
+		LocalShadowUniforms LocalShadowReads{};
+		bool EnsureLocalShadowAtlas(SDL_GPUTextureFormat format);
+		// The atlas `LocalShadowReads` describes, else the fallback texture.
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 

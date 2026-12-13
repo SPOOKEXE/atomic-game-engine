@@ -110,9 +110,10 @@ namespace engine::render {
 		SDL_GPUTextureFormat Occlusion = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 		SDL_GPUTextureFormat Lit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		SDL_GPUTextureFormat SkyLit = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		// The scene's depth buffer and the sun's shadow map.
+		// The scene's depth buffer, the sun's shadow map and the local lights' atlas.
 		SDL_GPUTextureFormat Depth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 		SDL_GPUTextureFormat Shadow = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		SDL_GPUTextureFormat LocalShadows = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 		// Every capture of a mirror or a portal, at any depth.
 		SDL_GPUTextureFormat Surface = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 

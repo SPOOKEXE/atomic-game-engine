@@ -1112,40 +1112,24 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureLocalShadowAtlas() {
-		if (LocalShadowAtlas != nullptr) return true;
-		SDL_GPUTextureCreateInfo info{};
-		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = DepthFormat;
-		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = LOCAL_SHADOW_TILE * 6;
-		info.height = LOCAL_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS);
-		info.layer_count_or_depth = 1;
-		info.num_levels = 1;
-		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-		LocalShadowAtlas = gpu::CreateTexture(Device, &info);
-		if (!LocalShadowAtlas) ENGINE_ERROR("local shadow atlas: {}", SDL_GetError());
-		return LocalShadowAtlas != nullptr;
-	}
-
-	bool Renderer::Impl::EnsureShadow(SDL_GPUTextureFormat format) {
+	Renderer::Impl::NamedTexture Renderer::Impl::ShadowMaps::Ensure(
+		SDL_GPUDevice *device, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t frame
+	) {
 		constexpr uint64_t IDLE_FRAMES = 120;
-		ShadowMap *chosen = nullptr;
-		for (ShadowMap &map : ShadowMaps) {
+		Map *chosen = nullptr;
+		for (Map &map : Maps) {
 			if (map.Image.Format == format) {
 				chosen = &map;
-			} else if (map.Image.Texture != nullptr && map.UsedFrame + IDLE_FRAMES < FrameCounter) {
-				gpu::ReleaseTexture(Device, map.Image.Texture);
+			} else if (map.Image.Texture != nullptr && map.UsedFrame + IDLE_FRAMES < frame) {
+				gpu::ReleaseTexture(device, map.Image.Texture);
 				map = {};
 			}
 		}
-		for (ShadowMap &map : ShadowMaps)
+		for (Map &map : Maps)
 			if (chosen == nullptr && map.Image.Texture == nullptr) chosen = &map;
-		if (chosen == nullptr || !EnsureShadowSampler()) return false;
-		chosen->UsedFrame = FrameCounter;
-		ShadowTexture = chosen->Image.Texture;
-		ShadowFormat = format;
-		if (ShadowTexture != nullptr) return true;
+		if (chosen == nullptr) return {};
+		chosen->UsedFrame = frame;
+		if (chosen->Image.Texture != nullptr) return chosen->Image;
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -1155,19 +1139,43 @@ namespace engine::render {
 		// that is only a target cannot be read, and a shadow map that cannot be
 		// read is a pass that costs a draw and changes nothing.
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = SHADOW_RESOLUTION;
-		info.height = SHADOW_RESOLUTION;
+		info.width = width;
+		info.height = height;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-
-		ShadowTexture = gpu::CreateTexture(Device, &info);
-		if (!ShadowTexture) {
+		SDL_GPUTexture *const texture = gpu::CreateTexture(device, &info);
+		if (texture == nullptr) {
 			ENGINE_ERROR("shadow texture: {}", SDL_GetError());
-			return false;
+			return {};
 		}
-		chosen->Image = {ShadowTexture, SHADOW_RESOLUTION, SHADOW_RESOLUTION, format};
-		return true;
+		chosen->Image = {texture, width, height, format};
+		return chosen->Image;
+	}
+
+	void Renderer::Impl::ShadowMaps::Release(SDL_GPUDevice *device) {
+		for (Map &map : Maps)
+			if (map.Image.Texture != nullptr) gpu::ReleaseTexture(device, map.Image.Texture);
+		Maps = {};
+	}
+
+	bool Renderer::Impl::EnsureLocalShadowAtlas(SDL_GPUTextureFormat format) {
+		LocalShadowAtlas = LocalShadowAtlases.Ensure(
+			Device,
+			format,
+			LOCAL_SHADOW_TILE * 6,
+			LOCAL_SHADOW_TILE * static_cast<uint32_t>(MAX_SCENE_LIGHTS),
+			FrameCounter
+		);
+		return LocalShadowAtlas.IsValid() && EnsureShadowSampler();
+	}
+
+	bool Renderer::Impl::EnsureShadow(SDL_GPUTextureFormat format) {
+		const NamedTexture map =
+			SunShadows.Ensure(Device, format, SHADOW_RESOLUTION, SHADOW_RESOLUTION, FrameCounter);
+		ShadowTexture = map.Texture;
+		ShadowFormat = format;
+		return map.IsValid() && EnsureShadowSampler();
 	}
 
 	bool Renderer::Impl::EnsureShadowSampler() {

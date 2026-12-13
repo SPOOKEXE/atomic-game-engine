@@ -367,6 +367,9 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Shadow) {
 			return State->ShadowTexture;
 		}
+		if (role == Impl::ResourceRole::LocalShadows) {
+			return State->LocalShadowAtlas.Texture;
+		}
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
 			return surface.Ready ? surface.Texture : nullptr;
@@ -573,6 +576,7 @@ namespace engine::render {
 		const RendererAccess::Impl::ResourceRole role = State->RoleFor(resource);
 		if (role == RendererAccess::Impl::ResourceRole::PreviousFrame ||
 			role == RendererAccess::Impl::ResourceRole::Shadow ||
+			role == RendererAccess::Impl::ResourceRole::LocalShadows ||
 			role == RendererAccess::Impl::ResourceRole::Surface) {
 			return SceneExtent{1.0f, 1.0f};
 		}

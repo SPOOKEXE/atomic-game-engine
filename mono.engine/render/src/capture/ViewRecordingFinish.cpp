@@ -119,9 +119,7 @@ namespace engine::render {
 				GraphEnabled(core::Name("sky")) && State->Caps.HasCompute &&
 				(Prepared.CurrentLighting.EnvironmentState.Skybox != scene::SkyboxSource::None ||
 				 Prepared.CurrentLighting.EnvironmentState.HasAtmosphere);
-			Live.Activity.Fog =
-				GraphEnabled(core::Name("fog")) &&
-				(Prepared.Uniforms.VolumeCount.x >= 0.5f || Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f);
+			Live.Activity.Fog = GraphEnabled(core::Name("fog")) && FogDraws();
 			Live.Activity.ShaderLenses =
 				GraphEnabled(core::Name("shader-lenses")) && Prepared.LensGroupCount != 0;
 			Live.Activity.Wormholes =

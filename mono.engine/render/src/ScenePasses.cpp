@@ -990,6 +990,7 @@ namespace engine::render {
 				State->ShadowFormat,
 			};
 		}
+		if (role == Impl::ResourceRole::LocalShadows) return State->LocalShadowAtlas;
 		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
 			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
 			return Impl::NamedTexture{

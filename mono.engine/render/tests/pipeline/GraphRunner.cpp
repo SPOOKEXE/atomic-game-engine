@@ -141,6 +141,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "order-draw@0",
 				   "delta-upload@0",
 				   "select-lod@0",
+				   "local-shadows@0",
 				   "surface-capture@0",
 				   "gbuffer@0",
 				   "depth-linearise@0",
@@ -167,7 +168,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 42);
+	CHECK(runner.Submitted() == 43);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

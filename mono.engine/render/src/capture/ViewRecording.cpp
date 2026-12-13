@@ -1217,11 +1217,9 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::PrepareShadowsAndInterface() {
-		// Fog and particles read small depth maps of every shadow-casting local
-		// light. They wait for this frame's instance uploads, so the first node
-		// that reads them records them (`EnsureLocalShadowAtlas`).
+		// No local light has a shadow until this view's `local-shadows` node draws it.
 		State->LocalShadows = LocalShadowUniforms{};
-		Live.LocalShadowAtlasRecorded = false;
+		State->LocalShadowReads = LocalShadowUniforms{};
 
 		// Only when something is actually waiting to go across. A panel redrawn
 		// ten times a second and presented a thousand times has nothing to

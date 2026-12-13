@@ -32,6 +32,7 @@ namespace engine::render {
 		static constexpr auto kinds = std::to_array<std::string_view>({
 			"world",
 			"shadow",
+			"local-shadows",
 			"rain-exposure",
 			"surface-wetness",
 			"camera",

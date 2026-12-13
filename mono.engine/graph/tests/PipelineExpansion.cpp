@@ -149,11 +149,13 @@ TEST_CASE("the shipped frames expand to the frames their authors wrote pass by p
 	CHECK(Frame(DefaultPbrDocument()) == Frame(*flat.Find(Name("default"))));
 	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*flat.Find(Name("capture"))));
 
-	// Every node of the default says which composite it came out of.
+	// A node says which composite it came out of. The local shadow node stands in
+	// the frame itself, since several composites read its atlases.
 	PipelineDocumentError error;
 	PipelineExpansion expansion;
 	REQUIRE(ExpandDocument(DefaultPbrDocument(), nullptr, expansion, error) == Status::Ok);
-	CHECK(expansion.CompositeOf.size() == NodeNames(expansion.Flat).size());
+	CHECK(expansion.CompositeOf.size() + 1 == NodeNames(expansion.Flat).size());
+	CHECK_FALSE(expansion.CompositeOf.contains(Name("local-shadows").Id()));
 	CHECK(expansion.CompositeOf.at(Name("gbuffer").Id()) == Name("geometry"));
 	CHECK(expansion.CompositeOf.at(Name("bloom").Id()) == Name("post"));
 	// Flat text is a document like any other, and the patchable form states every
