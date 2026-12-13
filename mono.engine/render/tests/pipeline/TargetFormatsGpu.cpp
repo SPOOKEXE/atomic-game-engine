@@ -201,6 +201,7 @@ TEST_CASE("a frame in other precisions matches the default one", "[render][gpu][
 		"set \"precision\" \"float32\" \"deferred-lighting\"\nset \"precision\" \"float32\" \"fog\"\n"
 		"set \"precision\" \"float32\" \"transparent\"\nset \"precision\" \"float32\" \"dof\"\n"
 		"set \"precision.normal\" \"float16\" \"gbuffer\"\nset \"precision\" \"unorm16\" \"ssao\"\n"
+		"set \"precision\" \"unorm16\" \"ssao-upsample\"\n"
 		"set \"precision\" \"float16\" \"tonemap\"\n"
 	);
 
