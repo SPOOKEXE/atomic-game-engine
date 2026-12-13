@@ -1453,18 +1453,6 @@ namespace engine::render {
 
 		if (Prepared.PlainTransparent > 0 || drawInterface || Prepared.ParticleCount > 0 ||
 			Prepared.RibbonCount > 0) {
-			State->BindPipeline(
-				pass,
-				hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
-				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque
-			);
-
-			if (Prepared.HaveInstances) {
-				State->BindInstanceBuffers(pass);
-				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
-				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			}
-
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 
 			const FrameUniforms frameUniforms{
@@ -1472,7 +1460,6 @@ namespace engine::render {
 				Prepared.LightViewProjection,
 				glm::mat4{1.0f},
 			};
-			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 
 			// **The surface flag is off for the opaque range and on for a
 			// second draw over the instances that carry one.** Whether an
@@ -1480,7 +1467,6 @@ namespace engine::render {
 			// is per draw, so the split is a third draw rather than a
 			// per-fragment branch on data the shader does not have.
 			const LightingUniforms lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
-			SDL_PushGPUFragmentUniformData(Live.Command, 0, &lighting, sizeof(lighting));
 
 			// Both samplers, every draw. A shadow map that was not rendered
 			// binds another texture in its place rather than nothing: the
@@ -1522,6 +1508,22 @@ namespace engine::render {
 				Result.DrawCalls += draws;
 			};
 			if (drawInterface) recordWorld(false);
+
+			// Bound after the world interface, which leaves its own pipeline,
+			// vertex and index buffers and vertex uniforms on the pass.
+			State->BindPipeline(
+				pass,
+				hdr ? State->HdrOpaquePipeline : State->OpaquePipeline,
+				hdr ? Impl::PipelineFamily::HdrOpaque : Impl::PipelineFamily::Opaque
+			);
+
+			if (Prepared.HaveInstances) {
+				State->BindInstanceBuffers(pass);
+				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
+				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+			}
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
+			SDL_PushGPUFragmentUniformData(Live.Command, 0, &lighting, sizeof(lighting));
 
 			if (Prepared.TransparentCount > 0) {
 				// Same pass, same depth attachment, different pipeline -
