@@ -629,6 +629,13 @@ namespace engine::gui {
 		// Modal changes are applied by the next Update.
 		ecs::Entity CapturedCollector(const ecs::Store &store) const;
 
+		// Whether the primary button was down in the last pointer this router was
+		// given, whatever it landed on. A pointer that is down while this is
+		// false begins a press.
+		bool PrimaryHeld() const {
+			return WasDown;
+		}
+
 	  private:
 		// Turns one pointer sample into events; `Update` without its last step.
 		void Route(ecs::Store &store, const DrawList &list, const Pointer &pointer);

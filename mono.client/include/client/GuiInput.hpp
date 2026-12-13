@@ -86,6 +86,9 @@ namespace client {
 	// Routes every pointer sample, then the pointer level. Fills `Pointer` of
 	// `out`. The camera arguments are the ones `render::RouteGuiPointer` needs
 	// to hit spatial canvases; a host with only screen GUI leaves them null.
+	//
+	// A press no element takes uses the tool the local player holds, which
+	// `render::RouteHeldTool` decides before the router sees it.
 	void RouteGuiPointerFrame(
 		engine::ecs::Store &store,
 		const engine::gui::DrawList &list,

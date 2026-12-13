@@ -217,6 +217,13 @@ namespace engine::render {
 	// consume its current operation. The caller gives screen interfaces first
 	// refusal through the same router.
 	//
+	// A drawn opaque part nearer than a canvas blocks it, so a click lands on
+	// what the person sees. That needs the world's `PhysicsWorld`; a part with
+	// no collider, or any transparency, lets the pointer through, and so does
+	// the local player's character. A captured canvas and one that is
+	// `AlwaysOnTop` are never blocked. The ray is straight, so a canvas seen
+	// through a portal cannot be reached.
+	//
 	// @param store The world holding the collectors.
 	// @param list The current compiled interface.
 	// @param screen The viewport containing the pointer.
@@ -241,9 +248,21 @@ namespace engine::render {
 		const core::CFrame *geometryFrame = nullptr
 	);
 
+	// Whether a left press on this collector belongs to the tool the local
+	// player holds rather than to the collector.
+	//
+	// True for a `SurfaceGui` when `scene::ClickedTool` names a tool and the
+	// character's root is further than `ToolPunchThroughDistance` from the
+	// closest point of the resolved canvas. Never for a `BillboardGui`.
+	bool HeldToolTakesPress(const ecs::Store &store, ecs::Entity collector);
+
 	// Selects screen or spatial coordinates for a window pointer before passing
 	// it to Router::Update. A spatial capture retains priority until release;
 	// if its plane cannot be projected, the returned pointer cancels it.
+	//
+	// The press that begins on a surface `HeldToolTakesPress` refuses comes back
+	// in screen coordinates, where nothing takes it. A router starts a press
+	// only on the edge, so the surface stays unpressed until the next one.
 	gui::Pointer RouteGuiPointer(
 		ecs::Store &store,
 		const gui::DrawList &list,
@@ -254,5 +273,15 @@ namespace engine::render {
 		const core::CFrame *frame = nullptr,
 		float projectionAspect = 0.0f,
 		const core::CFrame *geometryFrame = nullptr
+	);
+
+	// Uses the held tool for a press no interface takes, and ends that use when
+	// the button comes up.
+	//
+	// Call with the pointer `RouteGuiPointer` returned, before `Router::Update`
+	// consumes it. The router that saw the press ends it, so each of several
+	// viewports on one world may call this.
+	void RouteHeldTool(
+		ecs::Store &store, const gui::DrawList &list, const gui::Router &router, const gui::Pointer &routed
 	);
 }

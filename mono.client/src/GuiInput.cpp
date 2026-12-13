@@ -147,6 +147,7 @@ namespace client {
 			pointer = engine::render::RouteGuiPointer(
 				store, list, screen, router, pointer, camera, cameraFrame, projectionAspect, geometryFrame
 			);
+			engine::render::RouteHeldTool(store, list, router, pointer);
 			const auto events = router.Update(store, list, pointer);
 			out.Pointer.insert(out.Pointer.end(), events.begin(), events.end());
 		};
