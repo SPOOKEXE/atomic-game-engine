@@ -97,7 +97,7 @@ label("Seller", "Shop", 320).AutoLocalize = false
 
 local localPlayer = game:GetService("Players").LocalPlayer
 if localPlayer then
-	screen.Parent = localPlayer:FindFirstChild("PlayerGui")
+	screen.Parent = assert(localPlayer:FindFirstChild("PlayerGui"))
 else
 	screen.Parent = game:GetService("StarterGui")
 end

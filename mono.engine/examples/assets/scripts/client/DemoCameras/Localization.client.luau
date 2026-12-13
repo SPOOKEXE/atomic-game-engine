@@ -8,10 +8,11 @@ local PRICE = 1234.5
 local DAY = 1798675200
 
 local LocalizationService = game:GetService("LocalizationService")
-local player = game:GetService("Players").LocalPlayer
-if player == nil then
+local localPlayer = game:GetService("Players").LocalPlayer
+if localPlayer == nil then
 	return
 end
+local player = localPlayer :: Player
 local playerGui = player:WaitForChild("PlayerGui", 10)
 assert(playerGui ~= nil, "PlayerGui did not arrive")
 local screen = playerGui:WaitForChild("ShopScreen", 10) :: ScreenGui

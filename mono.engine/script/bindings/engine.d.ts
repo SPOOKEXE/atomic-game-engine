@@ -4190,6 +4190,10 @@ declare interface TextButton extends GuiButton {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 }
 
 declare interface ImageButton extends GuiButton {
@@ -4236,6 +4240,10 @@ declare interface TextLabel extends GuiLabel {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 }
 
 declare interface ImageLabel extends GuiLabel {
@@ -4285,6 +4293,10 @@ declare interface TextBox extends GuiObject {
 	TextWrapped: boolean;
 	TextXAlignment: Enum.TextXAlignment;
 	TextYAlignment: Enum.TextYAlignment;
+	SetLocalizedStringArgument(name: string, value: string): void;
+	SetLocalizedNumberArgument(name: string, value: number): void;
+	SetLocalizedDateArgument(name: string, unixSeconds: number): void;
+	ClearLocalizedArgument(name: string): void;
 	CaptureFocus(): void;
 	ReleaseFocus(): void;
 	VirtualFocus(): void;

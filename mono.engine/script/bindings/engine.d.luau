@@ -4531,6 +4531,10 @@ declare extern type TextButton extends GuiButton with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 end
 
 declare extern type ImageButton extends GuiButton with
@@ -4582,6 +4586,10 @@ declare extern type TextLabel extends GuiLabel with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 end
 
 declare extern type ImageLabel extends GuiLabel with
@@ -4634,6 +4642,10 @@ declare extern type TextBox extends GuiObject with
 	TextWrapped: boolean
 	TextXAlignment: Enum_TextXAlignment
 	TextYAlignment: Enum_TextYAlignment
+	function SetLocalizedStringArgument(self, name: string, value: string): ()
+	function SetLocalizedNumberArgument(self, name: string, value: number): ()
+	function SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()
+	function ClearLocalizedArgument(self, name: string): ()
 	function CaptureFocus(self): ()
 	function ReleaseFocus(self): ()
 	function VirtualFocus(self): ()

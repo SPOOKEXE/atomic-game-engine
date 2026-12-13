@@ -4028,6 +4028,13 @@ declare task: {
 				out << "\tfunction VirtualRightHold(self): ()\n";
 				out << "\tfunction VirtualRightRelease(self): ()\n";
 			}
+			// Values a label's translation fills in.
+			if (name == "TextLabel" || name == "TextButton" || name == "TextBox") {
+				out << "\tfunction SetLocalizedStringArgument(self, name: string, value: string): ()\n";
+				out << "\tfunction SetLocalizedNumberArgument(self, name: string, value: number): ()\n";
+				out << "\tfunction SetLocalizedDateArgument(self, name: string, unixSeconds: number): ()\n";
+				out << "\tfunction ClearLocalizedArgument(self, name: string): ()\n";
+			}
 			if (name == "GuiObject") {
 				out << "\tfunction VirtualHover(self): ()\n";
 				out << "\tfunction VirtualUnhover(self): ()\n";
@@ -7231,6 +7238,12 @@ declare const task: {
 				out << "\tVirtualRightClick(): void;\n";
 				out << "\tVirtualRightHold(): void;\n";
 				out << "\tVirtualRightRelease(): void;\n";
+			}
+			if (name == "TextLabel" || name == "TextButton" || name == "TextBox") {
+				out << "\tSetLocalizedStringArgument(name: string, value: string): void;\n";
+				out << "\tSetLocalizedNumberArgument(name: string, value: number): void;\n";
+				out << "\tSetLocalizedDateArgument(name: string, unixSeconds: number): void;\n";
+				out << "\tClearLocalizedArgument(name: string): void;\n";
 			}
 			if (name == "GuiObject") {
 				out << "\tVirtualHover(): void;\n";
