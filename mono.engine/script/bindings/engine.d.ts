@@ -774,6 +774,7 @@ declare namespace Enum {
 	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
 	interface CloudComputeShader extends EnumItem { readonly __enum: "CloudComputeShader"; }
 	interface CollectorScaleMode extends EnumItem { readonly __enum: "CollectorScaleMode"; }
+	interface CollisionDetection extends EnumItem { readonly __enum: "CollisionDetection"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
@@ -991,6 +992,11 @@ declare namespace Enum {
 		readonly Fill: CollectorScaleMode;
 		readonly Integer: CollectorScaleMode;
 		readonly None: CollectorScaleMode;
+	};
+	const CollisionDetection: {
+		readonly Swept: CollisionDetection;
+		readonly Discrete: CollisionDetection;
+		readonly Continuous: CollisionDetection;
 	};
 	const ConstraintMotion: {
 		readonly Locked: ConstraintMotion;
@@ -2502,6 +2508,7 @@ declare interface BasePart extends PVInstance {
 	CanQuery: boolean;
 	CanTouch: boolean;
 	CastShadow: boolean;
+	CollisionDetection: Enum.CollisionDetection;
 	CollisionGeometry: string;
 	CollisionGroup: string;
 	CollisionShape: Enum.ShapeKind;

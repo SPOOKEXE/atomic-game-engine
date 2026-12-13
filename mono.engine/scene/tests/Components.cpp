@@ -33,6 +33,7 @@ using engine::scene::Bounds;
 using engine::scene::Camera;
 using engine::scene::CFrameValue;
 using engine::scene::Collider;
+using engine::scene::CollisionDetection;
 using engine::scene::Color3Value;
 using engine::scene::IntValue;
 using engine::scene::MaterialRef;
@@ -214,7 +215,10 @@ TEST_CASE("component defaults are what Instance.new hands back", "[scene][compon
 	const RigidBody body;
 	CHECK(body.Kind == BodyKind::Dynamic);
 	CHECK(body.Mass == 1.0f);
+	// The mode took a byte that a save from before it holds as zero.
 	STATIC_REQUIRE(sizeof(RigidBody) == 40);
+	CHECK(body.Detection == CollisionDetection::Swept);
+	CHECK(static_cast<uint8_t>(CollisionDetection::Swept) == 0);
 	CHECK(body.LinearDamping == 0.0f);
 	CHECK(body.AngularDamping == 0.0f);
 	CHECK(body.AppliedForce == Vector3::Zero);

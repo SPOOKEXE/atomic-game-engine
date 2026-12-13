@@ -791,6 +791,9 @@ end
 declare extern type Enum_CollectorScaleMode extends EnumItem with
 end
 
+declare extern type Enum_CollisionDetection extends EnumItem with
+end
+
 declare extern type Enum_ConstraintMotion extends EnumItem with
 end
 
@@ -1200,6 +1203,11 @@ declare Enum: {
 		Fill: Enum_CollectorScaleMode,
 		Integer: Enum_CollectorScaleMode,
 		None: Enum_CollectorScaleMode,
+	},
+	CollisionDetection: {
+		Swept: Enum_CollisionDetection,
+		Discrete: Enum_CollisionDetection,
+		Continuous: Enum_CollisionDetection,
 	},
 	ConstraintMotion: {
 		Locked: Enum_ConstraintMotion,
@@ -2734,6 +2742,7 @@ declare extern type BasePart extends PVInstance with
 	CanQuery: boolean
 	CanTouch: boolean
 	CastShadow: boolean
+	CollisionDetection: Enum_CollisionDetection
 	read CollisionGeometry: string
 	write CollisionGeometry: string?
 	read CollisionGroup: string

@@ -2826,8 +2826,8 @@ namespace engine::scene {
 		 "early-out on a frame where nothing structural moved.",
 		 true},
 		{"scene.RigidBody",
-		 "Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every "
-		 "tick and the contact solver reads it per contact."},
+		 "Mass, linear and angular damping, body kind and collision detection mode of a physics body. Gravity "
+		 "queries it every tick and the contact solver reads it per contact."},
 		{"scene.RigKeypoint",
 		 "One authored named semantic point under a skeleton: its joint slot and joint-local frame. The "
 		 "data-rig export derives its current world frame from the named joint pose."},

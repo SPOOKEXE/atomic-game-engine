@@ -171,6 +171,11 @@ namespace engine::scene::part_detail {
 		return name;
 	}
 
+	inline const core::Name &CollisionDetectionEnum() {
+		static const core::Name name("CollisionDetection");
+		return name;
+	}
+
 	inline const core::Name &ActuatorTypeEnum() {
 		static const core::Name name("ActuatorType");
 		return name;
@@ -353,4 +358,40 @@ namespace engine::scene::part_detail {
 	// Builds the class tree once; see PartClassTree.cpp.
 	ecs::ClassId RegisterTree();
 
+	// A component's enum field, read and written by its member's name. `EnumName`
+	// gives the enum whose ordinals the field holds.
+	template <class Component, auto Member, const core::Name &(*EnumName)()>
+	PropertyDescriptor EnumFieldProperty(std::string_view name) {
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = PropertyType::Enum;
+		property.EnumName = EnumName();
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Field;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Component>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Component *component = store.Get<Component>(instance);
+			if (component == nullptr) {
+				return false;
+			}
+			*static_cast<core::Name *>(out) =
+				ecs::EnumTable::MemberAt(EnumName(), static_cast<size_t>(component->*Member));
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Component *component = store.GetMutable<Component>(instance);
+			if (component == nullptr) {
+				return false;
+			}
+			size_t ordinal = 0;
+			if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal)) {
+				return false;
+			}
+			using Field = std::remove_cvref_t<decltype(component->*Member)>;
+			component->*Member = static_cast<Field>(ordinal);
+			return true;
+		};
+		return property;
+	}
 }

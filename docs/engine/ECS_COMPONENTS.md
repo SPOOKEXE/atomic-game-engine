@@ -343,7 +343,7 @@ state until v0.19.
 | `scene.Rendered` | 4 | 1 | yes | yes | . | . | yes | Marks exactly the entities a draw list should contain, added and removed only by `SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes. |
 | `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
-| `scene.RigidBody` | 40 | 4 | yes | yes | . | . | . | Mass, linear and angular damping, and body kind for a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
+| `scene.RigidBody` | 40 | 4 | yes | yes | . | . | . | Mass, linear and angular damping, body kind and collision detection mode of a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | yes | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | yes | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | yes | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |

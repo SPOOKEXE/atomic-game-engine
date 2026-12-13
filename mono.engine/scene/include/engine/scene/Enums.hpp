@@ -58,6 +58,28 @@ namespace engine::scene {
 		Dynamic,
 	};
 
+	// How a moving body is kept from passing through what it meets between two
+	// steps.
+	//
+	// The ordinal is stored in `RigidBody`, where a save from before the field has
+	// zeroes, so `Swept` stays first.
+	//
+	// @since v0.27
+	enum class CollisionDetection : uint8_t {
+		// A body that moves further than its own thickness in a step is stopped at
+		// the first thing in its way, and goes on from there next step.
+		Swept,
+
+		// Only where the step ends is looked at. The cheapest, and a fast body may
+		// pass through a thin one.
+		Discrete,
+
+		// The contact is solved at the moment it happens and the body carries on
+		// through the rest of the step, several times if it has to. For small fast
+		// bodies whose bounce must not lose a step.
+		Continuous,
+	};
+
 	// What shape a collider actually is.
 	//
 	// Three, because the exact narrow phase needs a pair function per unordered

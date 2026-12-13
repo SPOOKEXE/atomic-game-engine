@@ -37,6 +37,7 @@ using engine::ecs::Store;
 using engine::scene::BodyKind;
 using engine::scene::Bounds;
 using engine::scene::Collider;
+using engine::scene::CollisionDetection;
 using engine::scene::LocalTransparencyOf;
 using engine::scene::MakePart;
 using engine::scene::Motion;
@@ -259,6 +260,12 @@ TEST_CASE("Anchored and Kinematic move a part between archetypes and keep its bo
 		body->AngularDamping = 0.125f;
 	}
 
+	// The mode is an enum name, and a name nobody registered changes nothing.
+	CHECK(Read<Name>(store, part, "CollisionDetection") == Name("Swept"));
+	REQUIRE(Write(store, part, "CollisionDetection", Name("Continuous")));
+	CHECK_FALSE(Write(store, part, "CollisionDetection", Name("Perfect")));
+	CHECK(store.Get<RigidBody>(part)->Detection == CollisionDetection::Continuous);
+
 	// The Roblox property is the negation of the stored tag, and the write is
 	// structural: the row moves to another archetype.
 	REQUIRE(Write(store, part, "Anchored", true));
@@ -281,6 +288,7 @@ TEST_CASE("Anchored and Kinematic move a part between archetypes and keep its bo
 	CHECK(store.Get<RigidBody>(part)->Mass == 42.0f);
 	CHECK(store.Get<RigidBody>(part)->LinearDamping == 0.25f);
 	CHECK(store.Get<RigidBody>(part)->AngularDamping == 0.125f);
+	CHECK(Read<Name>(store, part, "CollisionDetection") == Name("Continuous"));
 
 	// Kinematic gives a script-owned part a dynamic broadphase proxy.
 	const Entity anchored = MakePart(store, PartDesc{});

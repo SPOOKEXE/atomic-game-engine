@@ -331,6 +331,7 @@
 				{"kind":"property","name":"CanQuery","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"CanTouch","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CollisionDetection","type":"Enum.CollisionDetection","writable":true,"valueType":"Enum.CollisionDetection","storage":"field"},
 				{"kind":"property","name":"CollisionGeometry","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"CollisionGroup","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"CollisionShape","type":"Enum.ShapeKind","writable":true,"valueType":"Enum.ShapeKind","storage":"field"},
@@ -4840,6 +4841,14 @@
 				{"name":"Fill","value":2},
 				{"name":"Integer","value":3},
 				{"name":"None","value":4}
+			]
+		},
+		{
+			"name": "CollisionDetection",
+			"items": [
+				{"name":"Swept","value":0},
+				{"name":"Discrete","value":1},
+				{"name":"Continuous","value":2}
 			]
 		},
 		{

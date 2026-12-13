@@ -132,6 +132,12 @@ namespace engine::scene {
 				}
 			);
 
+			// In `CollisionDetection`'s order, for the same reason.
+			ecs::EnumTable::Register(
+				CollisionDetectionEnum().Text(),
+				std::array<std::string_view, 3>{"Swept", "Discrete", "Continuous"}
+			);
+
 			// **`ecs`'s, not this module's.** `Instance`, `Name` and `Parent`
 			// all project components `ecs` owns, and they were declared here
 			// only because `scene` happened to be the first module with a class

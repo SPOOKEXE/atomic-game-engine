@@ -622,6 +622,9 @@ namespace engine::scene::part_detail {
 		 "Bounce, 0 for a dead stop to 1 for no energy lost, used with CustomPhysicalProperties."},
 		{"LinearDamping", "Drag on movement, per second; 0 is a vacuum."},
 		{"AngularDamping", "Drag on spin, per second; 0 is a vacuum."},
+		{"CollisionDetection",
+		 "How a fast part is kept from passing through things: Swept stops it there, Continuous bounces it "
+		 "within the step, Discrete does not check."},
 		{"Mass", "Mass in kilograms, read-only; 0 while anchored."},
 		{"AlphaCutoff", "Texture alpha below which a fragment is cut out, 0 to 1."},
 		{"AlphaMode", "How the colour texture's alpha is used: Overlay, Transparency, TintMask or Opaque."},
@@ -1050,6 +1053,10 @@ namespace engine::scene::part_detail {
 		// correct as it stands.
 		ecs::Classes::Property<&RigidBody::LinearDamping>(basePart, "LinearDamping");
 		ecs::Classes::Property<&RigidBody::AngularDamping>(basePart, "AngularDamping");
+		ecs::Classes::Computed(
+			basePart,
+			EnumFieldProperty<RigidBody, &RigidBody::Detection, CollisionDetectionEnum>("CollisionDetection")
+		);
 
 		ecs::Classes::Computed(basePart, MassProperty());
 

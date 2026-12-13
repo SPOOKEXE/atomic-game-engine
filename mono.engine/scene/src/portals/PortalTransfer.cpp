@@ -169,7 +169,8 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, RigidBody>)
 				return Finite(value.Mass) && value.Mass >= 0 && Finite(value.LinearDamping) &&
 					   Finite(value.AngularDamping) &&
-					   static_cast<unsigned>(value.Kind) <= static_cast<unsigned>(BodyKind::Dynamic);
+					   static_cast<unsigned>(value.Kind) <= static_cast<unsigned>(BodyKind::Dynamic) &&
+					   value.Detection <= CollisionDetection::Continuous;
 			else if constexpr (std::is_same_v<T, Collider>)
 				return Finite(value.Extent) && value.Extent.X >= 0 && value.Extent.Y >= 0 &&
 					   value.Extent.Z >= 0;

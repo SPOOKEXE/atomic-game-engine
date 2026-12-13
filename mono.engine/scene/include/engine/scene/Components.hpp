@@ -283,18 +283,15 @@ namespace engine::scene {
 		// What the solver is allowed to do with this body.
 		BodyKind Kind = BodyKind::Dynamic;
 
-		// Explicit padding. Without it these three bytes are uninitialised and
-		// go straight into a snapshot, which makes two runs of one scene
-		// differ.
+		// How its motion within one step is checked. A pair of moving bodies uses
+		// the stricter of the two.
+		CollisionDetection Detection = CollisionDetection::Swept;
+
+		// Explicit padding. Without it these two bytes are uninitialised and go
+		// straight into a snapshot, which makes two runs of one scene differ.
 		//
-		// **Three bytes and not two, because a `Sleeping` flag used to sit
-		// here.** It does not any more: sleeping belongs in a different
-		// archetype so the query never visits a sleeping row, and a flag on
-		// this row is the opposite of that - it is only readable by making the
-		// visit the archetype move exists to avoid, and it is the same state
-		// the solver already has to keep. `physics` owns it now, and
-		// `physics/AGENTS.md` carries the whole decision.
-		uint8_t Reserved[3] = {};
+		// There is no sleeping flag here: `physics/AGENTS.md` carries why.
+		uint8_t Reserved[2] = {};
 	};
 
 	// Which player simulates a body, when it is not the server.
