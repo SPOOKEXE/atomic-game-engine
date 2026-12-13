@@ -1307,12 +1307,12 @@ described = false
 ["components"."physics.observation-log"]
 name = "physics.observation-log"
 kind = "Data"
-size = 17688
+size = 88
 alignment = 8
-trivial = true
+trivial = false
 serialisable = true
 raw_serialisation = false
-padded = true
+padded = false
 wire_size = 0
 described = false
 
