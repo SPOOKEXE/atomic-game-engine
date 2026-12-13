@@ -7,8 +7,8 @@ really are, the solver that pushes them apart, and the queries game code asks.
 what a reviewer should refuse.
 
 **The whole pipeline is here.** Integrate, sync, broad phase, narrow phase,
-solve, publish - the six rows of the §3.5 table - plus `Raycast`, `OverlapBox`,
-`OverlapSphere` and `ShapeCast` against real colliders. The last section of this
+solve, publish - the six rows of the §3.5 table - plus rays, shape casts,
+overlaps and closest points against real colliders (`Query.hpp`). The last section of this
 file lists what is still absent and why each absence is deliberate rather than
 unfinished.
 
@@ -653,28 +653,36 @@ other shape and joins the answers. Hold a change to these:
 
 ## The queries are reads, and that is what lets a system raycast per entity
 
-`physics::Raycast`, `OverlapBox`, `OverlapSphere` and `ShapeCast` take a
-`const ecs::Store &`, write into a span the caller owns, and keep the grid
-walk's scratch on the stack. All three of those are the same decision: the
-design expects a system that casts a ray per entity, which means several workers
-holding one world's index at once.
+Every function in `Query.hpp` takes a `const ecs::Store &`, writes into a span
+the caller owns, and keeps its scratch on its own thread. All three of those
+are the same decision: the design expects a system that casts a ray per
+entity, which means several workers holding one world's index at once.
 
 Refuse a change that gives one of them a mutable store or moves the candidate
 scratch onto `PhysicsWorld`. It would compile, it would be marginally faster,
-and it would end parallel querying without anything failing to build. The
-scratch overflowing is reported through `QueryResult::Overflowed`, which is why
-it can be a fixed stack array at all.
+and it would end parallel querying without anything failing to build. Rays,
+overlaps, casts and nearest points have no candidate limit. What they can drop is
+what the caller asked to bound: `QueryResult::Overflowed` and
+`QueryRange::Overflowed` say that more was found than `MaximumResults` or the
+span let them write. The occupancy, signed-distance and placement probes stop at
+`QUERY_CANDIDATE_LIMIT` colliders and say their answer is incomplete.
 
-`RAYCAST_GRAIN` is 32 and is chosen rather than measured - `parallel/AGENTS.md`
-says a query body wants a grain in the tens, and the default 4096 is a guess
-about a body that does almost nothing. What a benchmark would refine is which
-side of a hundred it sits.
+**`PhysicsQueryParams` is the only filter.** Scripts, cameras, characters and
+the engine fill in the same record, and `Admits` in `Query.cpp` is the one place
+that reads it, before any exact shape is tested. Refuse a query that takes its
+own mask or exclude list.
 
-**`ShapeCast` is conservative and says so.** It sweeps the moving shape's own
-world bound and intersects candidates against that box exactly, so it never
-misses and it can over-report for a shape whose bound is much larger than
-itself. A first-time-of-impact sweep needs a distance function between two
-convex shapes, which is in the list below.
+**Casts stop at the surface.** `ShapeCast` narrows the swept bound through the
+index and then finds the first touch of the two shapes themselves. It reports
+the point, normal and distance, and `StartsInside` for a shape that began in
+contact. `ColliderHit::Approximate` marks the one case that is not exact.
+
+**A batch is its single queries.** `RaycastBatch`, `RaycastAllBatch`,
+`ShapeCastBatch` and `OverlapBatch` run the single query per entry over jobs,
+`RAYCAST_GRAIN` at a time, and each entry writes only its own range of the
+caller's buffer. The answers are the same bytes for any worker count, and
+`tests/ShapeQuery.cpp` holds them to the single calls. Order within one answer is
+distance, then the part's id (overlaps: the id).
 
 ## Wormhole riders move on the surface light takes
 
@@ -753,8 +761,7 @@ root that runs out of budget stops stepping and logs why; Workspace goes on.
 Every root's stages leave their own observation records, with `Root` 0 for
 Workspace. Only the query record counts every root together.
 
-**Queries.** `RaycastFilter::Root` and the `root` argument of `OverlapBox`,
-`OverlapOrientedBox`, `OverlapSphere` and `ShapeCast` pick the world to ask.
+**Queries.** `PhysicsQueryParams::Root` picks the world a query asks.
 Null or Workspace asks Workspace's world, so every existing caller (scripts,
 characters, cameras) still asks Workspace. `PhysicsWorldOfRoot` reads one
 root's world. `BodyMotion.hpp` wakes a body in the world of its own root.

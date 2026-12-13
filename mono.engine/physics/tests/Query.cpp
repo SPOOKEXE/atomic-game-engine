@@ -129,6 +129,23 @@ namespace {
 		collider.Extent = extent;
 		return collider;
 	}
+
+	// Who a moving shape passes through, nearest first.
+	QueryResult Along(
+		const Store &store,
+		const Collider &shape,
+		const CFrame &from,
+		const Vector3 &motion,
+		std::span<Entity> found
+	) {
+		std::array<ColliderHit, 16> hits;
+		const QueryResult result = engine::physics::ShapeCastAll(
+			store, shape, from, motion, {}, std::span{hits}.first(std::min(found.size(), hits.size()))
+		);
+		for (size_t at = 0; at < result.Written; at++)
+			found[at] = hits[at].Owner;
+		return result;
+	}
 }
 
 TEST_CASE("client local colliders stay outside shared authority physics", "[physics][query]") {
@@ -297,7 +314,7 @@ TEST_CASE("legacy overlap remains available after an unrelated store write", "[p
 	store.Set(unrelated, Transform{CFrame{Vector3{20.0f, 0.0f, 0.0f}}});
 	const AABB probe{Vector3{-0.5f, -0.5f, -0.5f}, Vector3{0.5f, 0.5f, 0.5f}};
 	std::array<Entity, 4> legacy;
-	const QueryResult overlap = OverlapBox(store, probe, LayerMask::All(), legacy);
+	const QueryResult overlap = OverlapBox(store, probe, {}, legacy);
 	REQUIRE(overlap.Written == 1);
 	CHECK(legacy[0] == collider);
 	std::array<ColliderOccupancy, 1> answers;
@@ -802,19 +819,10 @@ TEST_CASE("a query against a world with no physics resource finds nothing", "[ph
 	std::array<Entity, 4> found{};
 
 	CHECK_FALSE(Raycast(store, Ray{Vector3::Zero, Vector3::XAxis}, 10.0f).has_value());
+	CHECK(OverlapBox(store, AABB::FromCentre(Vector3::Zero, Vector3::One), {}, found).Written == 0);
+	CHECK(OverlapSphere(store, Vector3::Zero, 1.0f, {}, found).Written == 0);
 	CHECK(
-		OverlapBox(store, AABB::FromCentre(Vector3::Zero, Vector3::One), LayerMask::All(), found).Written == 0
-	);
-	CHECK(OverlapSphere(store, Vector3::Zero, 1.0f, LayerMask::All(), found).Written == 0);
-	CHECK(
-		ShapeCast(
-			store,
-			Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
-			CFrame{},
-			Vector3::XAxis,
-			LayerMask::All(),
-			found
-		)
+		Along(store, Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}), CFrame{}, Vector3::XAxis, found)
 			.Written == 0
 	);
 
@@ -847,13 +855,13 @@ TEST_CASE("an overlap tests the shape and not the bound", "[physics][query]") {
 	std::array<Entity, 8> found{};
 
 	// Inside the bound's corner and well outside the barrel.
-	const QueryResult corner = OverlapSphere(store, Vector3{0.9f, 0.0f, 0.9f}, 0.1f, LayerMask::All(), found);
+	const QueryResult corner = OverlapSphere(store, Vector3{0.9f, 0.0f, 0.9f}, 0.1f, {}, found);
 	CHECK(corner.Written == 0);
 	CHECK_FALSE(corner.Overflowed);
 
 	// The same distance from the centre, but along an axis where the barrel
 	// really is.
-	const QueryResult side = OverlapSphere(store, Vector3{1.05f, 0.0f, 0.0f}, 0.1f, LayerMask::All(), found);
+	const QueryResult side = OverlapSphere(store, Vector3{1.05f, 0.0f, 0.0f}, 0.1f, {}, found);
 	CHECK(side.Written == 1);
 }
 
@@ -866,9 +874,8 @@ TEST_CASE("an overlap box finds what it encloses", "[physics][query]") {
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = OverlapBox(
-		store, AABB::FromCentre(Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.2f, 0.2f, 0.2f}), LayerMask::All(), found
-	);
+	const QueryResult result =
+		OverlapBox(store, AABB::FromCentre(Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.2f, 0.2f, 0.2f}), {}, found);
 
 	REQUIRE(result.Written == 1);
 	CHECK(found[0] == inside);
@@ -897,7 +904,7 @@ TEST_CASE("an oriented-box overlap filters candidates outside its rotated shape"
 	CHECK(queryBound.Overlaps(ShapeWorldBounds(*outsideCollider, outsideTransform->Frame)));
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = OverlapOrientedBox(store, queryFrame, queryExtent, LayerMask::All(), found);
+	const QueryResult result = OverlapOrientedBox(store, queryFrame, queryExtent, {}, found);
 
 	REQUIRE(result.Written == 1);
 	CHECK(found[0] == interior);
@@ -918,9 +925,8 @@ TEST_CASE("an overlap says when the caller's span ran out", "[physics][query]") 
 	Index(store);
 
 	std::array<Entity, 2> narrow{};
-	const QueryResult result = OverlapBox(
-		store, AABB::FromCentre(Vector3::Zero, Vector3{4.0f, 4.0f, 4.0f}), LayerMask::All(), narrow
-	);
+	const QueryResult result =
+		OverlapBox(store, AABB::FromCentre(Vector3::Zero, Vector3{4.0f, 4.0f, 4.0f}), {}, narrow);
 
 	CHECK(result.Written == 2);
 	CHECK(result.Overflowed);
@@ -934,10 +940,10 @@ TEST_CASE("an overlap sphere refuses a negative or missing radius", "[physics][q
 	Index(store);
 
 	std::array<Entity, 4> found{};
-	CHECK(OverlapSphere(store, Vector3::Zero, -1.0f, LayerMask::All(), found).Written == 0);
+	CHECK(OverlapSphere(store, Vector3::Zero, -1.0f, {}, found).Written == 0);
 
 	// Zero is a legitimate radius and is a point-in-shape test, not a refusal.
-	CHECK(OverlapSphere(store, Vector3::Zero, 0.0f, LayerMask::All(), found).Written == 1);
+	CHECK(OverlapSphere(store, Vector3::Zero, 0.0f, {}, found).Written == 1);
 }
 
 // --- shape cast ---------------------------------------------------------------
@@ -951,12 +957,11 @@ TEST_CASE("a shape cast finds what is on the path", "[physics][query]") {
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Sphere, Vector3{0.4f, 0.0f, 0.0f}),
 		CFrame{Vector3::Zero},
 		Vector3{8.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -973,53 +978,42 @@ TEST_CASE("a shape cast with no motion is an overlap", "[physics][query]") {
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
-		store,
-		Shaped(ShapeKind::Box, Vector3{0.2f, 0.2f, 0.2f}),
-		CFrame{Vector3::Zero},
-		Vector3::Zero,
-		LayerMask::All(),
-		found
+	const QueryResult result = Along(
+		store, Shaped(ShapeKind::Box, Vector3{0.2f, 0.2f, 0.2f}), CFrame{Vector3::Zero}, Vector3::Zero, found
 	);
 
 	REQUIRE(result.Written == 1);
 	CHECK(found[0] == here);
 }
 
-TEST_CASE("a shape cast sweeps a rotated shape by its own bound", "[physics][query]") {
-	// The conservative half of the contract, stated as a test so nobody reads
-	// the sweep as exact. A cylinder lying diagonally has a bound much larger
-	// than itself, and the sweep is of the bound - so a collider beside the
-	// path, inside that bound, is reported.
-	Store store("query.shapecast.conservative");
+TEST_CASE("a shape cast lands where the shape does, not its bound", "[physics][query]") {
+	// A cylinder leaning an eighth turn, moving sideways at a small crate
+	// level with its upper half. Its bound covers the crate from the start;
+	// its barrel reaches it half a metre along.
+	Store store("query.shapecast.leaning");
 	PreparePhysicsWorld(store, 4.0f);
-
-	const Entity beside = Place(
+	const Entity crate = Place(
 		store,
 		Placed{.Position = Vector3{0.0f, 1.6f, 0.0f}, .Extent = Vector3{0.2f, 0.2f, 0.2f}, .Moving = false}
 	);
 	Index(store);
 
-	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
-		store,
-		Shaped(ShapeKind::Cylinder, Vector3{0.5f, 2.0f, 0.0f}),
-		CFrame{Vector3::Zero, CFrame::Angles(0.0f, 0.0f, EIGHTH_TURN).Rotation()},
-		Vector3{1.0f, 0.0f, 0.0f},
-		LayerMask::All(),
-		found
-	);
-
-	REQUIRE(result.Written == 1);
-	CHECK(found[0] == beside);
+	const Collider barrel = Shaped(ShapeKind::Cylinder, Vector3{0.5f, 2.0f, 0.0f});
+	const CFrame leaning{Vector3::Zero, CFrame::Angles(0.0f, 0.0f, EIGHTH_TURN).Rotation()};
+	const std::optional<ColliderHit> hit = ShapeCast(store, barrel, leaning, Vector3{1.0f, 0.0f, 0.0f});
+	REQUIRE(hit.has_value());
+	CHECK(hit->Owner == crate);
+	// The crate's lower corner reaches 0.2 * sqrt(2) toward an axis that
+	// passes it at (1.6 - travel) / sqrt(2).
+	CHECK(hit->Distance == Approx(1.6f - (0.5f * std::sqrt(2.0f) + 0.4f)).margin(0.002f));
+	CHECK(hit->Normal.X == Approx(-std::sqrt(0.5f)).margin(0.001f));
+	CHECK_FALSE(hit->StartsInside);
+	CHECK_FALSE(ShapeCast(store, barrel, leaning, Vector3{0.45f, 0.0f, 0.0f}).has_value());
 }
 
-TEST_CASE("a long diagonal sweep no longer reports the union box's corner", "[physics][query]") {
-	// The old implementation tested candidates against the union of the start
-	// and end bounds, and over forty metres that union is a quadrant of the
-	// map. The corner collider here sits squarely inside it and seventeen
-	// metres from the path, so it is exactly what the swept walk exists to
-	// stop returning.
+TEST_CASE("a long diagonal sweep skips what only its bounding box covers", "[physics][query]") {
+	// Over forty metres the box around the whole path is a quadrant of the
+	// map. The corner collider sits inside it, seventeen metres from the path.
 	Store store("query.shapecast.tight");
 	PreparePhysicsWorld(store, 2.0f);
 
@@ -1028,12 +1022,11 @@ TEST_CASE("a long diagonal sweep no longer reports the union box's corner", "[ph
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
 		CFrame{Vector3::Zero},
 		Vector3{40.0f, 40.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -1055,12 +1048,11 @@ TEST_CASE("a collider spanning many cells along the sweep is reported once", "[p
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
 		CFrame{Vector3{-5.0f, 0.0f, 0.0f}},
 		Vector3{80.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -1080,12 +1072,11 @@ TEST_CASE("a thin shape with fat motion stays a thin sweep", "[physics][query]")
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Sphere, Vector3{0.1f, 0.0f, 0.0f}),
 		CFrame{Vector3::Zero},
 		Vector3{60.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -1122,12 +1113,11 @@ TEST_CASE("a sweep tests the envelope's shape and not the candidate's bound", "[
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
 		CFrame{Vector3::Zero},
 		Vector3{20.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -1166,12 +1156,11 @@ TEST_CASE("a diagonal sweep tests each candidate against its own stretch of the 
 	Index(store);
 
 	std::array<Entity, 8> found{};
-	const QueryResult result = ShapeCast(
+	const QueryResult result = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
 		CFrame{Vector3::Zero},
 		Vector3{40.0f, 40.0f, 0.0f},
-		LayerMask::All(),
 		found
 	);
 
@@ -1199,20 +1188,18 @@ TEST_CASE("a sweep that outgrows the span keeps a reproducible prefix", "[physic
 
 	std::array<Entity, 2> first{};
 	std::array<Entity, 2> second{};
-	const QueryResult once = ShapeCast(
+	const QueryResult once = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.3f, 0.3f, 0.3f}),
 		CFrame{Vector3::Zero},
 		Vector3{12.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		first
 	);
-	const QueryResult again = ShapeCast(
+	const QueryResult again = Along(
 		store,
 		Shaped(ShapeKind::Box, Vector3{0.3f, 0.3f, 0.3f}),
 		CFrame{Vector3::Zero},
 		Vector3{12.0f, 0.0f, 0.0f},
-		LayerMask::All(),
 		second
 	);
 
@@ -1236,14 +1223,8 @@ TEST_CASE("a shape cast refuses a motion that is not a number", "[physics][query
 
 	std::array<Entity, 4> found{};
 	const Vector3 broken{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
-	const QueryResult result = ShapeCast(
-		store,
-		Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}),
-		CFrame{Vector3::Zero},
-		broken,
-		LayerMask::All(),
-		found
-	);
+	const QueryResult result =
+		Along(store, Shaped(ShapeKind::Box, Vector3{0.5f, 0.5f, 0.5f}), CFrame{Vector3::Zero}, broken, found);
 	CHECK(result.Written == 0);
 	CHECK_FALSE(result.Overflowed);
 }

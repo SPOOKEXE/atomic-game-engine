@@ -334,7 +334,7 @@ TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physi
 	REQUIRE(workspace.has_value());
 	CHECK(workspace->Owner == floor);
 
-	physics::RaycastFilter own;
+	physics::PhysicsQueryParams own;
 	own.Root = frame;
 	const auto framed = physics::Raycast(world.Store, down, 100.0f, own);
 	REQUIRE(framed.has_value());
@@ -342,13 +342,13 @@ TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physi
 
 	std::array<ecs::Entity, 4> found{};
 	const auto overlap = physics::OverlapBox(
-		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), spatial::LayerMask::All(), found
+		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), {}, found
 	);
 	REQUIRE(overlap.Written == 1);
 	CHECK(found[0] == floor);
 
 	const auto framedOverlap = physics::OverlapBox(
-		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), spatial::LayerMask::All(), found, frame
+		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), {.Root = frame}, found
 	);
 	REQUIRE(framedOverlap.Written == 1);
 	CHECK(found[0] == inside);

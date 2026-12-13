@@ -352,13 +352,32 @@ namespace engine::script {
 		// @since v0.26
 		RenderStepped,
 
-		// `contact.Touched` - a contactor began pressing a `SkinContact`, as
-		// the presenting side's readback reports it (a few frames after the
-		// GPU saw it). The subject is the SkinContact; called with the contactor.
-		// Client-only: a host with no renderer reads nothing back.
+		// `part.Touched(other)` - two parts began to touch, or a part entered
+		// a trigger. Fired for both sides, at the barrier after the step
+		// published it.
+		//
+		// A `SkinContact` fires it too, called with the contactor that began
+		// pressing it, as the presenting side's readback reports it (a few
+		// frames after the GPU saw it). Client-only: a host with no renderer
+		// reads nothing back.
 		//
 		// @since v0.26
-		SkinContactTouched,
+		Touched,
+
+		// `part.TouchEnded(other)` - the end of what `Touched` told. Fired
+		// exactly once per `Touched`, whatever ended it: the parts separating,
+		// one of them being destroyed, or a filter change. The other part may
+		// no longer exist.
+		//
+		// @since v0.27
+		TouchEnded,
+
+		// `PhysicsService.ContactBegan` and its three siblings. No subject; the
+		// connection carries the signal's name. Called with one record
+		// (`ContactSignals.hpp`).
+		//
+		// @since v0.27
+		PhysicsContact,
 
 		// `part.Interacted` - `AffordanceService:Interact` accepted an
 		// interaction with the part's Interactable affordance. The subject is
@@ -677,6 +696,13 @@ namespace engine::script {
 		// @param kind    Which signal.
 		// @param subject The instance, or `NULL_ENTITY` for a world signal.
 		bool Connected(SignalKind kind, ecs::Entity subject) const;
+
+		// Reports whether any subject holds a connection of a kind, so a pump can
+		// skip copying a stream nobody listens to. May stay true for a while
+		// after the last one disconnects.
+		//
+		// @param kind Which signal.
+		bool Any(SignalKind kind) const;
 
 		// Every instance with at least one connection of a kind, in the order
 		// their first connection was made.

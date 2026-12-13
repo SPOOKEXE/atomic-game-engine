@@ -610,6 +610,9 @@ namespace engine::scene::part_detail {
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
 		{"Material",
 		 "Material name that sets friction and bounce; the drawn look comes from a Material child."},
+		{"SurfaceName",
+		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
+		 "while Material holds the surface."},
 		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
@@ -983,11 +986,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(basePart, KinematicProperty());
 
 		// The plain fields. `Color` is a rename rather than a conversion -
-		// `Visual::Tint` is what a script calls `Color`. `Surface::Material`,
-		// which is what a part *feels* like, is deliberately not bound: it is
-		// a separate fact that happens to share a word with the `Material`
-		// instance below, and a mirror-finish floor and a rubber floor may
-		// share a surface and never a material.
+		// `Visual::Tint` is what a script calls `Color`. What a part *feels*
+		// like, `Surface::Material`, is `Material` and `SurfaceName` below.
 		ecs::Classes::Property<&Visual::Tint>(basePart, "Color");
 		ecs::Classes::Property<&Visual::Visible>(basePart, "Visible");
 		ecs::Classes::Computed(
@@ -1029,6 +1029,7 @@ namespace engine::scene::part_detail {
 		// could ever have without a C++ call.
 		ecs::Classes::Computed(basePart, CollisionShapeProperty());
 		ecs::Classes::Computed(basePart, MaterialProperty());
+		ecs::Classes::Computed(basePart, SurfaceNameProperty());
 		ecs::Classes::Computed(classes.part, PartShapeProperty());
 		ecs::Classes::Computed(basePart, CollisionGeometryProperty());
 

@@ -34,6 +34,7 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <array>
 #include <cmath>
@@ -660,6 +661,27 @@ namespace engine::script {
 				lua_pop(State, 2);
 			}
 
+			RaycastParams *AsQueryParams(size_t index) override {
+				const int slot = Slot(index);
+				return lua_isnoneornil(State, slot) ? nullptr : &CheckRaycastParams(State, slot);
+			}
+
+			size_t ListLength(size_t index) override {
+				luaL_checktype(State, Slot(index), LUA_TTABLE);
+				return static_cast<size_t>(lua_objlen(State, Slot(index)));
+			}
+
+			void ReadVectors(size_t index, std::vector<core::Vector3> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 1; at <= count; at++) {
+					lua_rawgeti(State, Slot(index), static_cast<int>(at));
+					out.push_back(CheckVector3(State, -1));
+					lua_pop(State, 1);
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				const int list = Slot(index);
@@ -867,13 +889,35 @@ namespace engine::script {
 			}
 
 			void ReturnInstances(std::span<const Entity> values) override {
-				lua_createtable(State, static_cast<int>(values.size()), 0);
-				int written = 0;
-				const bool client = Execution.Client && !Execution.Server;
-				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
-					PushInstanceValue(State, value);
-					lua_rawseti(State, -2, ++written);
+				PushInstances(values);
+				Pushed++;
+			}
+
+			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
+				lua_createtable(State, static_cast<int>(lists.size()), 0);
+				for (size_t index = 0; index < lists.size(); index++) {
+					PushInstances(lists[index]);
+					lua_rawseti(State, -2, static_cast<int>(index) + 1);
+				}
+				Pushed++;
+			}
+
+			void ReturnHit(const ScriptHit &hit) override {
+				if (hit.Instance == ecs::NULL_ENTITY)
+					lua_pushnil(State);
+				else
+					PushHit(hit);
+				Pushed++;
+			}
+
+			void ReturnHits(std::span<const ScriptHit> hits) override {
+				lua_createtable(State, static_cast<int>(hits.size()), 0);
+				for (size_t index = 0; index < hits.size(); index++) {
+					if (hits[index].Instance == ecs::NULL_ENTITY)
+						lua_pushboolean(State, 0);
+					else
+						PushHit(hits[index]);
+					lua_rawseti(State, -2, static_cast<int>(index) + 1);
 				}
 				Pushed++;
 			}
@@ -1055,6 +1099,36 @@ namespace engine::script {
 			}
 
 		  private:
+			void PushInstances(std::span<const Entity> values) {
+				lua_createtable(State, static_cast<int>(values.size()), 0);
+				int written = 0;
+				const bool client = Execution.Client && !Execution.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(*Context.World, value, client)) continue;
+					PushInstanceValue(State, value);
+					lua_rawseti(State, -2, ++written);
+				}
+			}
+
+			// One hit, as the table a script reads once and drops.
+			void PushHit(const ScriptHit &hit) {
+				lua_createtable(State, 0, 6);
+				PushInstanceValue(State, hit.Instance);
+				lua_setfield(State, -2, "Instance");
+				*PushVector3(State) = hit.Position;
+				lua_setfield(State, -2, "Position");
+				*PushVector3(State) = hit.Normal;
+				lua_setfield(State, -2, "Normal");
+				lua_pushnumber(State, hit.Distance);
+				lua_setfield(State, -2, "Distance");
+				// Always present: a part nobody gave a surface reads back an empty
+				// string. Luau asserts on the null pointer an empty view holds.
+				lua_pushlstring(State, hit.Material.empty() ? "" : hit.Material.data(), hit.Material.size());
+				lua_setfield(State, -2, "Material");
+				lua_pushboolean(State, hit.StartsInside);
+				lua_setfield(State, -2, "StartsInside");
+			}
+
 			// Parks the running thread until something keyed on `key` comes back
 			// for it.
 			//

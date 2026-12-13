@@ -53,6 +53,9 @@ namespace engine::script {
 	class NodeGraphLibrary;
 	class ProceduralEndpoint;
 	class DataLifecycleBridge;
+	struct RaycastParams;
+	struct ScriptHit;
+
 	// Two parallel placement arrays owned by one runtime's marshalling scratch.
 	//
 	// @since v0.22
@@ -465,6 +468,19 @@ namespace engine::script {
 		// @param geometry Cleared and filled.
 		virtual void ReadEditableMeshGeometry(size_t index, scene::EditableMeshGeometry &geometry) = 0;
 
+		// The `RaycastParams` at an argument, or null for one left out or nil.
+		// Raises for anything else. The VM owns it, so the pointer lasts as long
+		// as the call.
+		virtual RaycastParams *AsQueryParams(size_t index) = 0;
+
+		// How many entries an array argument has, so a batch is refused before
+		// anything is read or allocated for it. Raises when it is not one.
+		virtual size_t ListLength(size_t index) = 0;
+
+		// An array argument holding only `Vector3` values. Raises when it is not
+		// one.
+		virtual void ReadVectors(size_t index, std::vector<core::Vector3> &out) = 0;
+
 		// An array argument holding only instances, in order. Raises when it is
 		// not one. `SkinnedMeshPart:SetBones` is the caller.
 		virtual void ReadInstances(size_t, std::vector<ecs::Entity> &) {
@@ -677,6 +693,16 @@ namespace engine::script {
 		// A list of instances, as the one-based array each language means by
 		// one. `CollectionService:GetTagged` is what wanted it.
 		virtual void ReturnInstances(std::span<const ecs::Entity> values) = 0;
+
+		// A list of such lists, one for each overlap of a batch.
+		virtual void ReturnInstanceLists(std::span<const std::span<const ecs::Entity>> lists) = 0;
+
+		// What a cast hit, or nil for a miss.
+		virtual void ReturnHit(const ScriptHit &hit) = 0;
+
+		// A list of hits. A miss is `false`, because neither language's array can
+		// hold its own nil in the middle and keep its length.
+		virtual void ReturnHits(std::span<const ScriptHit> hits) = 0;
 
 		// One instance, or nil for a null entity.
 		//

@@ -1293,8 +1293,8 @@ namespace engine::physics {
 	void RaycastWormholeFarCast(const ecs::Store &far, scene::WormholeFarCast &cast) {
 		cast.Hit = false;
 		if (!(cast.Length > 0.0f) || !(cast.Direction.Magnitude() > 0.0f)) return;
-		RaycastFilter filter;
-		filter.IncludeTriggers = false;
+		PhysicsQueryParams filter;
+		filter.Triggers = QueryTriggers::Exclude;
 		filter.Accept = FarCastAccepts;
 		const auto hit = Raycast(far, core::Ray{cast.Origin, cast.Direction.Unit()}, cast.Length, filter);
 		if (!hit) return;

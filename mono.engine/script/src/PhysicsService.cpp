@@ -6,19 +6,26 @@
 // affected colliders. A replica's table belongs to its server, so a write
 // there raises.
 //
+// What touches what, and how it feels, is in `PhysicsContacts.cpp`.
+//
 // No `Index` on the record. A group's index depends on registration order, so
 // a script holding one would be holding an unstable number.
 //
 // @tier L9 · shared
 
+#include "PhysicsServiceRows.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 
 #include <array>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace engine::script {
 	namespace {
@@ -135,7 +142,7 @@ namespace engine::script {
 	}
 
 	const ServiceSurface &PhysicsServiceSurface() {
-		static constexpr std::array<ServiceMethod, 7> METHODS{{
+		static constexpr std::array<ServiceMethod, 7> GROUP_METHODS{{
 			{"GetCollisionGroup", GetCollisionGroup},
 			{"GetCollisionGroups", GetCollisionGroups},
 			{"RegisterCollisionGroup", RegisterCollisionGroup},
@@ -144,6 +151,20 @@ namespace engine::script {
 			{"CollisionGroupSetCollidable", CollisionGroupSetCollidable},
 			{"CollisionGroupsAreCollidable", CollisionGroupsAreCollidable, true},
 		}};
+
+		static const std::vector<ServiceMethod> METHODS = [] {
+			std::vector<ServiceMethod> all(GROUP_METHODS.begin(), GROUP_METHODS.end());
+			const std::span<const ServiceMethod> contacts = PhysicsContactMethods();
+			all.insert(all.end(), contacts.begin(), contacts.end());
+			return all;
+		}();
+
+		static constexpr auto SIGNALS = [] {
+			std::array<ServiceSignal, physics::CONTACT_REPORT_KIND_COUNT> signals{};
+			for (size_t at = 0; at < signals.size(); at++)
+				signals[at] = {CONTACT_SIGNALS[at], SignalKind::PhysicsContact, CONTACT_SIGNALS[at]};
+			return signals;
+		}();
 
 		static constexpr std::array<ServiceProperty, 1> PROPERTIES{{
 			{"CollisionGroupCount", GetCollisionGroupCount, nullptr},
@@ -154,6 +175,7 @@ namespace engine::script {
 			surface.Name = "PhysicsService";
 			surface.Methods = METHODS;
 			surface.Properties = PROPERTIES;
+			surface.Signals = SIGNALS;
 
 			// A live property needs a userdata in Luau; see `ServiceSurface`.
 			surface.Tag = TAG_PHYSICS_SERVICE;

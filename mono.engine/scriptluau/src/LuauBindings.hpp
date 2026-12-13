@@ -65,6 +65,7 @@
 
 namespace engine::script {
 	class DataScriptPackageContext;
+	struct RaycastParams;
 
 	// Everything one Luau runtime needs, hung off the state rather than a
 	// static.
@@ -184,7 +185,8 @@ namespace engine::script {
 
 		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
 		// `CharacterRemoving`) is connected. The hook is also installed for
-		// `ChildRemoved`, which only needs `Departed` filled.
+		// `ChildRemoved` and the contact signals, which only need `Departed`
+		// filled.
 		bool RemovingSignals = false;
 
 		// Names of instances that left the tree, readable until delivered.
@@ -676,6 +678,9 @@ namespace engine::script {
 	// is something else. The tag is what makes this safe: `Vector3` and
 	// `Color3` are the same three floats, so a check on shape would pass.
 	core::Vector3 &CheckVector3(lua_State *state, int index);
+
+	// The `RaycastParams` at a stack index. Raises for anything else.
+	RaycastParams &CheckRaycastParams(lua_State *state, int index);
 	core::Color3 &CheckColor3(lua_State *state, int index);
 	core::CFrame &CheckCFrame(lua_State *state, int index);
 

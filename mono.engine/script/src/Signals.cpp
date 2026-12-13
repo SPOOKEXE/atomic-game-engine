@@ -125,6 +125,11 @@ namespace engine::script {
 		return list != Lists.end() && !list->second.empty();
 	}
 
+	bool SignalTable::Any(SignalKind kind) const {
+		const auto found = SubjectOrder.find(static_cast<uint8_t>(kind));
+		return found != SubjectOrder.end() && !found->second.empty();
+	}
+
 	void SignalTable::Fire(
 		SignalKind kind, ecs::Entity subject, const std::function<void(const Connection &)> &body
 	) {

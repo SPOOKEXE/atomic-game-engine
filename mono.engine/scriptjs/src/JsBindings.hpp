@@ -56,6 +56,8 @@
 #include <string>
 
 namespace engine::script {
+	struct RaycastParams;
+
 	// Delivers a bounded request to the unique authority-visible event in this world.
 	bool DeliverJsRemoteEvent(
 		JSContext *context, std::span<const std::byte> message, ecs::Entity sender, std::string &error
@@ -379,6 +381,9 @@ namespace engine::script {
 	JSValue MakeCFrame(JSContext *context, const core::CFrame &value);
 
 	core::Vector3 *AsVector3(JSContext *context, JSValueConst value);
+
+	// The `RaycastParams` a value holds, or null.
+	RaycastParams *AsRaycastParams(JSContext *context, JSValueConst value);
 	core::Color3 *AsColor3(JSContext *context, JSValueConst value);
 	core::CFrame *AsCFrame(JSContext *context, JSValueConst value);
 

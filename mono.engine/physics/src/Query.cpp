@@ -2,6 +2,7 @@
 #include "ConvexQuery.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "QueryInternal.hpp"
 #include "RootScope.hpp"
 #include "ShapeRay.hpp"
 #include "ShapeSupport.hpp"
@@ -25,8 +26,10 @@
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
@@ -377,126 +380,215 @@ namespace engine::physics {
 			};
 		}
 
-		// Every collider whose exact shape meets `volume`, written to `found`.
-		//
-		// The volume is a `ShapeInstance` rather than an `AABB` so that
-		// `OverlapSphere` is a sphere against the real shapes rather than a box
-		// against them - the difference this module exists for.
-		spatial::QueryResult OverlapExact(
-			const ecs::Store &store,
-			const ShapeInstance &volume,
-			const core::AABB &bound,
-			spatial::LayerMask mask,
-			std::span<ecs::Entity> found,
-			ecs::Entity root
-		) {
-			spatial::QueryResult result;
-			const Indexes indexes = IndexesOf(store, root);
-			if (!indexes.Valid) {
-				return result;
+		// Whether a filter admits a collider, given what the index already
+		// answered about its layer.
+		bool
+		Admits(const ecs::Store &store, const PhysicsQueryParams &params, ecs::Entity owner, bool trigger) {
+			if (trigger && params.Triggers == QueryTriggers::Exclude) return false;
+			if (!trigger && params.Triggers == QueryTriggers::Only) return false;
+			if (params.Purpose != QueryPurpose::Any) {
+				if (trigger) return false;
+				const scene::QueryPassThrough *lets = params.Purpose == QueryPurpose::Movement
+														  ? nullptr
+														  : store.Get<scene::QueryPassThrough>(owner);
+				if (lets != nullptr && (params.Purpose == QueryPurpose::Camera ? lets->Camera : lets->Aim))
+					return false;
 			}
+			return params.Accept == nullptr || params.Accept(store, owner);
+		}
 
-			uint64_t candidates[QUERY_CANDIDATE_LIMIT];
-			for (const Index &index : indexes.Entry) {
-				const spatial::QueryResult found_ =
-					QueryOverlap(index, bound, mask, std::span<uint64_t>{candidates});
-
-				// The grid found more than the stack scratch holds. Saying so
-				// beats answering from a prefix: a truncated overlap read as
-				// "and nothing more" is a contact that never happens.
-				result.Overflowed = result.Overflowed || found_.Overflowed;
-
-				for (size_t at = 0; at < found_.Written; at++) {
-					const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at]);
-					if (!candidate.Present) {
-						continue;
-					}
-					if (!ContactBetween(volume, candidate.Shape).Touching) {
-						continue;
-					}
-					if (!Append(found, candidate.Owner, result)) {
-						return result;
-					}
-					CountHit(index);
-				}
-			}
-			return result;
+		// The tests that need only the record, so they run before a
+		// candidate's components are read.
+		bool ListsAdmit(const Index &index, uint64_t id, const PhysicsQueryParams &params) {
+			const std::vector<ColliderRecord> &records = *index.Records;
+			const auto at = static_cast<size_t>(id);
+			if (at >= records.size()) return false;
+			const ecs::Entity owner = records[at].Owner;
+			return !QuerySetHolds(params.Ignore, owner) &&
+				   (!params.Only.has_value() || QuerySetHolds(*params.Only, owner));
 		}
 	}
 
-	std::optional<ColliderHit>
-	Raycast(const ecs::Store &store, const core::Ray &ray, float maxDistance, const RaycastFilter &filter) {
-		const Indexes indexes = IndexesOf(store, filter.Root);
-		if (!indexes.Valid) {
-			return std::nullopt;
+	std::string_view Describe(QueryParamsStatus status) {
+		switch (status) {
+		case QueryParamsStatus::Ok:
+			return "ok";
+		case QueryParamsStatus::UnknownGroup:
+			return "no collision group has that name";
+		case QueryParamsStatus::BadMaximum:
+			return "the maximum results must be at least 1";
+		case QueryParamsStatus::TooManyEntities:
+			return "a query filter names at most 4096 parts";
+		case QueryParamsStatus::Unsorted:
+			return "a query filter's parts must be sorted by entity id";
 		}
+		return "unknown status";
+	}
+
+	QueryParamsStatus ResolveQueryParams(const ecs::Store &store, PhysicsQueryParams &params) {
+		if (params.MaximumResults == 0) return QueryParamsStatus::BadMaximum;
+		params.MaximumResults = std::min(params.MaximumResults, MAXIMUM_QUERY_RESULTS);
+		const auto less = [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; };
+		for (const std::span<const ecs::Entity> set : {params.Ignore, params.Only.value_or(params.Ignore)}) {
+			if (set.size() > MAXIMUM_QUERY_SET) return QueryParamsStatus::TooManyEntities;
+			if (!std::is_sorted(set.begin(), set.end(), less)) return QueryParamsStatus::Unsorted;
+		}
+		if (params.Group.IsValid()) {
+			const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(store);
+			const uint32_t group = groups.IndexOf(params.Group);
+			if (group == spatial::NO_GROUP) return QueryParamsStatus::UnknownGroup;
+			params.Mask = groups.MaskFor(group);
+		}
+		return QueryParamsStatus::Ok;
+	}
+
+	bool QuerySetHolds(std::span<const ecs::Entity> set, ecs::Entity entity) {
+		constexpr size_t SEARCHED_LINEARLY = 8;
+		if (set.size() <= SEARCHED_LINEARLY) return std::find(set.begin(), set.end(), entity) != set.end();
+		return std::binary_search(set.begin(), set.end(), entity, [](ecs::Entity a, ecs::Entity b) {
+			return a.Id < b.Id;
+		});
+	}
+
+	bool GatherQueried(
+		const ecs::Store &store,
+		const core::AABB &box,
+		const core::Vector3 &motion,
+		const PhysicsQueryParams &params,
+		std::vector<QueriedCollider> &into
+	) {
+		into.clear();
+		const Indexes indexes = IndexesOf(store, params.Root);
+		if (!indexes.Valid) return false;
+
+		// Kept between calls, so a thread that queries every tick stops
+		// allocating once it has met its largest crowd.
+		static thread_local std::vector<uint64_t> candidates(QUERY_CANDIDATE_LIMIT);
+		for (const Index &index : indexes.Entry) {
+			spatial::QueryResult found;
+			for (;;) {
+				found = motion == core::Vector3::Zero
+							? QueryOverlap(index, box, params.Mask, candidates)
+							: QueryShapeCast(index, box, motion, params.Mask, candidates);
+				if (!found.Overflowed) break;
+				candidates.resize(candidates.size() * 2);
+			}
+			for (size_t at = 0; at < found.Written; at++) {
+				if (!ListsAdmit(index, candidates[at], params)) continue;
+				const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at]);
+				if (!candidate.Present || !Admits(store, params, candidate.Owner, candidate.Trigger))
+					continue;
+				into.push_back(QueriedCollider{candidate.Owner, candidate.Shape});
+			}
+		}
+		std::sort(into.begin(), into.end(), [](const QueriedCollider &a, const QueriedCollider &b) {
+			return a.Owner.Id < b.Owner.Id;
+		});
+		return true;
+	}
+
+	void CountQueryHits(const ecs::Store &store, size_t hits) {
+		if (const PhysicsQueryTally *tally = QueryTallyOf(store); tally != nullptr && hits != 0)
+			tally->Hits.fetch_add(hits, std::memory_order_relaxed);
+	}
+
+	namespace {
+		// Walks every collider a ray meets, nearest bounds first. `hit` answers
+		// the reach to keep, so a nearest-hit caller shortens the walk and a
+		// caller collecting them all does not.
+		template <class OnHit>
+		void WalkRay(
+			const ecs::Store &store,
+			const Indexes &indexes,
+			const core::Ray &ray,
+			float maxDistance,
+			const PhysicsQueryParams &params,
+			OnHit &&onHit
+		) {
+			float reach = maxDistance;
+			for (const Index &index : indexes.Entry) {
+				// The second index starts with the first's answer as its reach,
+				// so a wall found among the movers prunes the static walk too.
+				QueryCastRay(
+					index,
+					ray,
+					reach,
+					params.Mask,
+					[&](const spatial::Proxy &proxy, float entry, float limit) {
+						if (!ListsAdmit(index, proxy.Id, params)) return limit;
+						const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
+						if (!candidate.Present || !Admits(store, params, candidate.Owner, candidate.Trigger))
+							return limit;
+
+						const RebasedRay local = RebaseRay(ray, entry);
+						const ShapeHit hit =
+							IntersectRayShape(candidate.Shape, local.Ray, limit - local.Shift);
+						if (!hit.Touched) return limit;
+						reach = onHit(
+							ColliderHit{
+								candidate.Owner,
+								local.Shift + hit.Distance,
+								local.Ray.PointAt(hit.Distance),
+								hit.Normal
+							},
+							limit
+						);
+						return reach;
+					}
+				);
+			}
+		}
+	}
+
+	std::optional<ColliderHit> Raycast(
+		const ecs::Store &store, const core::Ray &ray, float maxDistance, const PhysicsQueryParams &params
+	) {
+		const Indexes indexes = IndexesOf(store, params.Root);
+		if (!indexes.Valid) return std::nullopt;
 
 		std::optional<ColliderHit> nearest;
-		float reach = maxDistance;
-		for (const Index &index : indexes.Entry) {
-			// The second index starts with the first's answer as its reach, so
-			// a wall found among the movers prunes the static walk too.
-			QueryCastRay(
-				index, ray, reach, filter.Mask, [&](const spatial::Proxy &proxy, float entry, float limit) {
-					// The ignore list needs only the record's owner, so it runs
-					// before the candidate's components are resolved.
-					const std::vector<ColliderRecord> &records = *index.Records;
-					const auto at = static_cast<size_t>(proxy.Id);
-					if (at < records.size() &&
-						std::find(filter.Ignore.begin(), filter.Ignore.end(), records[at].Owner) !=
-							filter.Ignore.end()) {
-						return limit;
-					}
-					const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
-					if (!candidate.Present) return limit;
-					if (!filter.IncludeTriggers && candidate.Trigger) return limit;
-					if (filter.Accept != nullptr && !filter.Accept(store, candidate.Owner)) return limit;
-
-					const RebasedRay local = RebaseRay(ray, entry);
-					const ShapeHit hit = IntersectRayShape(candidate.Shape, local.Ray, limit - local.Shift);
-					if (!hit.Touched) return limit;
-					const float distance = local.Shift + hit.Distance;
-					if (nearest &&
-						(distance > nearest->Distance ||
-						 (distance == nearest->Distance && candidate.Owner.Id >= nearest->Owner.Id))) {
-						return limit;
-					}
-					nearest =
-						ColliderHit{candidate.Owner, distance, local.Ray.PointAt(hit.Distance), hit.Normal};
-					return distance;
-				}
-			);
-			if (nearest) reach = nearest->Distance;
-		}
+		WalkRay(store, indexes, ray, maxDistance, params, [&](const ColliderHit &hit, float limit) {
+			if (nearest && (hit.Distance > nearest->Distance ||
+							(hit.Distance == nearest->Distance && hit.Owner.Id >= nearest->Owner.Id)))
+				return limit;
+			nearest = hit;
+			return hit.Distance;
+		});
 		if (nearest) CountHit(indexes.Entry[0]);
 		return nearest;
 	}
 
-	void RaycastBatch(
+	spatial::QueryResult RaycastAll(
 		const ecs::Store &store,
-		std::span<const RaycastRequest> rays,
-		const RaycastFilter &filter,
-		std::span<std::optional<ColliderHit>> hits
+		const core::Ray &ray,
+		float maxDistance,
+		const PhysicsQueryParams &params,
+		std::span<ColliderHit> hits
 	) {
-		const size_t count = std::min(rays.size(), hits.size());
-		// Each slot is written by the one range that owns it, so the answers are
-		// the same bytes whether the pool split the batch or the caller ran it.
-		parallel::Jobs::For(count, RAYCAST_GRAIN, [&](size_t begin, size_t end) {
-			for (size_t at = begin; at < end; at++) {
-				hits[at] = Raycast(store, rays[at].Ray, rays[at].MaxDistance, filter);
-			}
-		});
-	}
+		spatial::QueryResult result;
+		const Indexes indexes = IndexesOf(store, params.Root);
+		if (!indexes.Valid) return result;
 
-	spatial::QueryResult OverlapBox(
-		const ecs::Store &store,
-		const core::AABB &box,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root
-	) {
-		const ShapeInstance volume{core::CFrame{box.Centre()}, box.Size() * 0.5f, scene::ShapeKind::Box};
-		return OverlapExact(store, volume, box, mask, found, root);
+		static thread_local std::vector<ColliderHit> all;
+		all.clear();
+		WalkRay(store, indexes, ray, maxDistance, params, [](const ColliderHit &hit, float limit) {
+			all.push_back(hit);
+			return limit;
+		});
+		const size_t room = std::min<size_t>(hits.size(), params.MaximumResults);
+		result.Written = std::min(all.size(), room);
+		result.Overflowed = all.size() > room;
+		std::partial_sort_copy(
+			all.begin(),
+			all.end(),
+			hits.begin(),
+			hits.begin() + static_cast<std::ptrdiff_t>(result.Written),
+			[](const ColliderHit &a, const ColliderHit &b) {
+				return a.Distance != b.Distance ? a.Distance < b.Distance : a.Owner.Id < b.Owner.Id;
+			}
+		);
+		CountQueryHits(store, result.Written);
+		return result;
 	}
 
 	void ColliderOccupancyBatch(
@@ -729,141 +821,6 @@ namespace engine::physics {
 		}
 	}
 
-	spatial::QueryResult OverlapOrientedBox(
-		const ecs::Store &store,
-		const core::CFrame &frame,
-		const core::Vector3 &halfExtent,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root
-	) {
-		if (!(halfExtent.X >= 0.0f) || !(halfExtent.Y >= 0.0f) || !(halfExtent.Z >= 0.0f)) return {};
-		const ShapeInstance volume{frame, halfExtent, scene::ShapeKind::Box};
-		return OverlapExact(store, volume, core::OrientedBoxBounds(frame, halfExtent), mask, found, root);
-	}
-
-	spatial::QueryResult OverlapSphere(
-		const ecs::Store &store,
-		const core::Vector3 &centre,
-		float radius,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root
-	) {
-		// `!(radius >= 0)` also refuses a NaN, which would otherwise build a
-		// bound that matches nothing while the exact test matched everything.
-		if (!(radius >= 0.0f)) {
-			return spatial::QueryResult{};
-		}
-
-		const ShapeInstance volume{
-			core::CFrame{centre}, core::Vector3{radius, radius, radius}, scene::ShapeKind::Sphere
-		};
-		return OverlapExact(
-			store,
-			volume,
-			core::AABB::FromCentre(centre, core::Vector3{radius, radius, radius}),
-			mask,
-			found,
-			root
-		);
-	}
-
-	spatial::QueryResult ShapeCast(
-		const ecs::Store &store,
-		const scene::Collider &collider,
-		const core::CFrame &from,
-		const core::Vector3 &motion,
-		spatial::LayerMask mask,
-		std::span<ecs::Entity> found,
-		ecs::Entity root
-	) {
-		// Zero motion is an overlap, and answering it as one keeps a caller
-		// that happened to pass a still frame from getting a different kind of
-		// answer than the one it asked for.
-		const core::AABB start = ShapeWorldBounds(collider, from);
-		if (motion == core::Vector3::Zero) {
-			const ShapeInstance volume{from, collider.Extent, collider.Shape};
-			return OverlapExact(store, volume, start, mask, found, root);
-		}
-
-		spatial::QueryResult result;
-		const Indexes indexes = IndexesOf(store, root);
-		if (!indexes.Valid) {
-			return result;
-		}
-
-		// `!(x > 0)` refuses a NaN motion here rather than letting it become a
-		// NaN ray the grid walk compares false against everything.
-		const float distance = motion.Magnitude();
-		if (!(distance > 0.0f)) {
-			return result;
-		}
-		const core::Vector3 direction = motion / distance;
-		const core::Vector3 origin = start.Centre();
-		const core::Vector3 halfExtent = start.Size() * 0.5f;
-		const core::math::raycast::Reciprocal sweep{direction};
-
-		// Candidates come from `spatial::ShapeCast`'s walk along the sweep
-		// itself, not from an overlap of the start-to-end union box - over a
-		// long sweep that box holds a whole quadrant the shape never enters.
-		//
-		// **De-duplication is the walk's, and it is enough.** The swept walk
-		// reports a proxy once per grid however many cells it spans, and a
-		// collider lives in exactly one of the two indexes, so no candidate is
-		// seen twice here and no set is needed. The order is the walk's order,
-		// dynamic index first - stable for a given world and input, which is
-		// what makes the prefix a full span keeps reproducible.
-		uint64_t candidates[QUERY_CANDIDATE_LIMIT];
-		for (const Index &index : indexes.Entry) {
-			const spatial::QueryResult found_ =
-				QueryShapeCast(index, start, motion, mask, std::span<uint64_t>{candidates});
-			result.Overflowed = result.Overflowed || found_.Overflowed;
-
-			for (size_t at = 0; at < found_.Written; at++) {
-				const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at]);
-				if (!candidate.Present) {
-					continue;
-				}
-
-				// The window of the sweep during which the two *bounds* can
-				// touch at all: the moving bound against a still bound is the
-				// bound's centre line against the still bound grown by the
-				// moving half-extent.
-				const core::AABB bound = ShapeReach(candidate.Shape);
-				const core::AABB expanded =
-					core::AABB::FromCentre(bound.Centre(), bound.Size() * 0.5f + halfExtent);
-				const core::math::raycast::Window window =
-					core::math::raycast::BoxWindow({origin, direction}, sweep, expanded, distance);
-				if (!window.Touched) {
-					continue;
-				}
-
-				// The exact test is against the moving bound's envelope over
-				// just that window, not the whole path: any real contact
-				// happens inside the window, and the moving shape never leaves
-				// its own bound, so nothing is missed - while a collider the
-				// bounds merely pass beside is thrown out here exactly.
-				const core::Vector3 nearOffset = direction * window.Entry;
-				const core::Vector3 farOffset = direction * window.Exit;
-				const core::AABB envelope =
-					core::AABB{start.Minimum + nearOffset, start.Maximum + nearOffset}.Union(
-						core::AABB{start.Minimum + farOffset, start.Maximum + farOffset}
-					);
-				const ShapeInstance sweptHere{
-					core::CFrame{envelope.Centre()}, envelope.Size() * 0.5f, scene::ShapeKind::Box
-				};
-				if (!ContactBetween(sweptHere, candidate.Shape).Touching) {
-					continue;
-				}
-				if (!Append(found, candidate.Owner, result)) {
-					return result;
-				}
-				CountHit(index);
-			}
-		}
-		return result;
-	}
 	PlacementSweep SweepPlacement(
 		const ecs::Store &store,
 		const scene::Collider &collider,
@@ -1140,7 +1097,7 @@ namespace engine::physics {
 			};
 			std::array<ecs::Entity, QUERY_CANDIDATE_LIMIT> candidates;
 			const spatial::QueryResult found =
-				OverlapBox(store, corridor, spatial::LayerMask::All(), std::span<ecs::Entity>{candidates});
+				OverlapBox(store, corridor, {}, std::span<ecs::Entity>{candidates});
 			if (found.Overflowed) {
 				answer.Found = false;
 				answer.PointCount = 0;

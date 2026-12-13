@@ -247,6 +247,7 @@ namespace engine::scene::part_detail {
 	// `Part.Shape` (`Enum.PartType`) and `BasePart.Material` (`Enum.Material`).
 	PropertyDescriptor PartShapeProperty();
 	PropertyDescriptor MaterialProperty();
+	PropertyDescriptor SurfaceNameProperty();
 	PropertyDescriptor CollisionGeometryProperty();
 	PropertyDescriptor LightFaceProperty();
 	PropertyDescriptor GroundedProperty();

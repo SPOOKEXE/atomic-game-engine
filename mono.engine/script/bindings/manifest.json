@@ -224,6 +224,7 @@
 				{"name": "Size", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Bounds"], "writes": ["scene.Bounds", "scene.Collider"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
 				{"name": "Visible", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]}
 			]
@@ -290,6 +291,7 @@
 				{"name": "Size", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Bounds"], "writes": ["scene.Bounds", "scene.Collider"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
 				{"name": "Visible", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]}
 			]
@@ -359,6 +361,7 @@
 				{"name": "Size", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Bounds"], "writes": ["scene.Bounds", "scene.Collider"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "TeamColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SpawnLocation"], "writes": ["scene.SpawnLocation"]},
 				{"name": "Transparency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]},
 				{"name": "Visible", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Visual"], "writes": ["scene.Visual"]}
@@ -641,6 +644,7 @@
 				{"name": "SpecularFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "TextureID", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "TransmissionFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
@@ -751,6 +755,7 @@
 				{"name": "SpecularFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "TextureID", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "TransmissionFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
@@ -1462,6 +1467,7 @@
 				{"name": "SourceChannel", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ParticleChannel", "reads": ["scene.PhysicalParticleSource"], "writes": ["scene.PhysicalParticleSource"]},
 				{"name": "SourceScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.PhysicalParticleSource"], "writes": ["scene.PhysicalParticleSource"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
+				{"name": "Velocity", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.PhysicalParticleField"], "writes": ["scene.PhysicalParticleField"]},
 				{"name": "WindResponse", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.PhysicalParticleSource"], "writes": ["scene.PhysicalParticleSource"]}
 			]
 		},
@@ -5825,6 +5831,7 @@
 				{"name": "SpecularFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]},
 				{"name": "SurfaceColor", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
+				{"name": "SurfaceName", "type": "Name", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Surface"], "writes": ["scene.Surface"]},
 				{"name": "TextureID", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "Thickness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
 				{"name": "TransmissionFactor", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SurfaceAppearance"], "writes": ["scene.SurfaceAppearance"]},
@@ -5919,7 +5926,6 @@
 		{"name": "NodeWidgetKind", "members": ["Slider", "Number", "Toggle", "Dropdown", "Text", "Color", "Step", "Image"]},
 		{"name": "NormalId", "members": ["Right", "Top", "Back", "Left", "Bottom", "Front"]},
 		{"name": "PartType", "members": ["Ball", "Block", "Cylinder", "Wedge", "CornerWedge"]},
-		{"name": "ParticleChannel", "members": ["Rain", "Snow", "Hail", "All"]},
 		{"name": "ParticleChannel", "members": ["Rain", "Snow", "Hail", "All", "Debris"]},
 		{"name": "ParticleEmitterShape", "members": ["Box", "Sphere", "Cylinder", "Disc"]},
 		{"name": "ParticleEmitterShapeInOut", "members": ["Outward", "Inward", "InAndOut"]},
@@ -5968,7 +5974,6 @@
 		{"name": "VerticalAlignment", "members": ["Top", "Center", "Bottom"]},
 		{"name": "VerticalScrollBarPosition", "members": ["Right", "Left"]},
 		{"name": "ViewportUpdateMode", "members": ["OnChange", "EveryFrame", "FixedRate", "Manual"]},
-		{"name": "VolumeChannel", "members": ["Fog", "Humidity", "Condensate", "Rain"]},
 		{"name": "VolumeChannel", "members": ["Fog", "Humidity", "Condensate", "Rain", "Debris"]},
 		{"name": "VolumeShape", "members": ["Box", "Ellipsoid"]},
 		{"name": "WeatherBoundary", "members": ["Periodic", "Closed", "Open"]},

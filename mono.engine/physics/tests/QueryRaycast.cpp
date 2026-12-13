@@ -1,4 +1,4 @@
-// `physics::Raycast`, `RaycastBatch` and `RaycastFilter` against a brute-force
+// `physics::Raycast`, `RaycastBatch` and `PhysicsQueryParams` against a brute-force
 // exact test of every collider, on both dynamic index modes.
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -39,10 +39,10 @@ using engine::core::Vector3;
 using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::physics::ColliderHit;
+using engine::physics::PhysicsQueryParams;
 using engine::physics::PreparePhysicsWorld;
 using engine::physics::Raycast;
 using engine::physics::RaycastBatch;
-using engine::physics::RaycastFilter;
 using engine::physics::RaycastRequest;
 using engine::physics::ShapeInstance;
 using engine::scene::Collider;
@@ -206,10 +206,10 @@ TEST_CASE("a filter passes the ray through ignored, rejected and trigger collide
 	CHECK(Raycast(store, ray, 20.0f)->Owner == first);
 
 	const std::array<Entity, 2> ignore{second, first};
-	RaycastFilter filter{.Ignore = ignore};
+	PhysicsQueryParams filter{.Ignore = ignore};
 	CHECK(Raycast(store, ray, 20.0f, filter)->Owner == water);
 
-	filter.IncludeTriggers = false;
+	filter.Triggers = engine::physics::QueryTriggers::Exclude;
 	CHECK(Raycast(store, ray, 20.0f, filter)->Owner == tagged);
 
 	// The predicate sees each candidate, so one cast walks past every rejected

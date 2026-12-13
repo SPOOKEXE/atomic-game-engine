@@ -239,7 +239,8 @@ namespace engine::script {
 
 		// Whether a removal signal (`DescendantRemoving`, `PlayerRemoving` or
 		// `CharacterRemoving`) is connected. The hook is also installed for
-		// `ChildRemoved`, which only needs `Departed` filled.
+		// `ChildRemoved` and the contact signals, which only need `Departed`
+		// filled.
 		bool RemovingSignals = false;
 
 		// Names of instances that left the tree, readable until delivered.

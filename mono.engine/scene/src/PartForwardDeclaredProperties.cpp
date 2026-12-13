@@ -762,13 +762,6 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&WeldConstraint::Enabled>(weldConstraintClass, "Enabled");
 		ecs::Classes::Computed(weldConstraintClass, RigidLinkActiveProperty<WeldConstraint>());
 
-		// Still not declared, and for a reason rather than an oversight:
-		// **`Surface::Material`**, which is what a part *feels* like. The
-		// `Material` class above is what it looks like, and the two are
-		// separate facts that share a word - a mirror-finish floor and a
-		// rubber floor may share a surface and never a material. Binding both
-		// under one script name would make one of them unreachable and the
-		// other ambiguous.
 		TagDeclaredProperties(pvInstance, core::Name("Transform"));
 		for (const ecs::ClassId owner : {basePart, part, meshPart, skinnedMeshPart, spawnLocation})
 			TagDeclaredProperties(owner, core::Name("Geometry"));
@@ -849,6 +842,7 @@ namespace engine::scene::part_detail {
 			  "CollisionShape",
 			  "CollisionGeometry",
 			  "Material",
+			  "SurfaceName",
 			  "Mass",
 			  "CustomPhysicalProperties",
 			  "Density",

@@ -75,7 +75,7 @@ namespace engine::render {
 					   store,
 					   core::Ray{ray.Origin, ray.Direction},
 					   canvasDistance,
-					   {.Ignore = {&own, 1}, .IncludeTriggers = false, .Accept = CoversCanvas}
+					   {.Ignore = {&own, 1}, .Triggers = physics::QueryTriggers::Exclude, .Accept = CoversCanvas}
 			)
 				.has_value();
 		}

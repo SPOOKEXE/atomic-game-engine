@@ -3,6 +3,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 
@@ -587,6 +588,47 @@ namespace engine::scene::part_detail {
 			Surface *surface = store.GetMutable<Surface>(instance);
 			if (surface == nullptr) return false;
 			surface->Material = wanted;
+			return true;
+		};
+
+		return property;
+	}
+
+	// `BasePart.SurfaceName`: a surface a game named itself, such as a row
+	// `PhysicsService:SetSurface` made. The same field `Material` writes, so
+	// each replaces the other, and empty while that field holds one of the
+	// enum's names.
+	PropertyDescriptor SurfaceNameProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("SurfaceName");
+		property.Type = PropertyType::Name;
+		property.Size = sizeof(core::Name);
+		property.Kind = PropertyKind::Computed;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Surface>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Surface *surface = store.Get<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			const bool listed = surface->Material.IsValid() &&
+								ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal);
+			*static_cast<core::Name *>(out) = listed ? core::Name{} : surface->Material;
+			return true;
+		};
+
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const core::Name wanted = *static_cast<const core::Name *>(value);
+			if (wanted.IsValid() && wanted.Text().size() > MAXIMUM_COLLISION_GROUP_NAME) return false;
+			Surface *surface = store.GetMutable<Surface>(instance);
+			if (surface == nullptr) return false;
+			size_t ordinal = 0;
+			// Emptied, it leaves what `Material` wrote alone.
+			const bool named = wanted.IsValid() && !wanted.Text().empty();
+			if (!named && surface->Material.IsValid() &&
+				ecs::EnumTable::OrdinalOf(MaterialEnum(), surface->Material, ordinal))
+				return true;
+			surface->Material = named ? wanted : core::Name{};
 			return true;
 		};
 

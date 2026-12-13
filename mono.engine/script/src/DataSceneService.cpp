@@ -815,7 +815,7 @@ namespace engine::script {
 				return {"invalid_argument", Map({{"status", String("invalid_aabb_query")}})};
 			std::array<ecs::Entity, 64> found;
 			const spatial::QueryResult result =
-				physics::OverlapBox(store, core::AABB{minimum, maximum}, spatial::LayerMask::All(), found);
+				physics::OverlapBox(store, core::AABB{minimum, maximum}, {}, found);
 			return {"ok", QueryIds(store, found, result.Written, result.Overflowed)};
 		}
 
@@ -828,7 +828,7 @@ namespace engine::script {
 				return {"invalid_argument", Map({{"status", String("invalid_obb_query")}})};
 			std::array<ecs::Entity, 64> found;
 			const spatial::QueryResult result = physics::OverlapOrientedBox(
-				store, frame->Frame, halfExtent, spatial::LayerMask::All(), found
+				store, frame->Frame, halfExtent, {}, found
 			);
 			return {
 				"ok",

@@ -183,6 +183,7 @@
 				{"kind":"method","name":"SetGeometry","parameters":[{"name":"vertices","type":"{{ Alpha: number?, Color: Color3?, Joints: {number}?, Normal: Vector3?, Position: Vector3, UV: Vector2?, Weights: {number}? }}"},{"name":"indices","type":"{number}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetGeometryFromBuffer","parameters":[{"name":"layout","type":"EditableMeshBufferLayout"},{"name":"vertices","type":"buffer"},{"name":"indices","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetGeometryFromFields","parameters":[{"name":"layout","type":"EditableMeshBufferLayout"},{"name":"fields","type":"{{ at: number, components: number, divide: number?, from: string, multiply: number?, offset: number?, rowOffset: number?, rows: number?, source: number, stride: number?, type: string }}"},{"name":"indices","type":"buffer"},{"name":"...","type":"buffer"}],"returns":"boolean"},
+				{"kind":"method","name":"SetGeometryFromMesh","parameters":[{"name":"mesh","type":"MathMesh"}],"returns":"boolean"},
 				{"kind":"method","name":"SetGraphDocument","parameters":[{"name":"document","type":"string?"}],"returns":"()"},
 				{"kind":"method","name":"SetInput","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | boolean | number | string)?"}],"returns":"()"},
 				{"kind":"method","name":"SetLayer","parameters":[{"name":"index","type":"number"},{"name":"colour","type":"Color3"},{"name":"alpha","type":"number"},{"name":"size","type":"number"},{"name":"acceleration","type":"Vector3"}],"returns":"boolean"},
@@ -212,6 +213,7 @@
 				{"kind":"method","name":"ToBuffer","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"ToEncodedBuffer","parameters":[{"name":"format","type":"\"png\"?"}],"returns":"buffer?"},
 				{"kind":"method","name":"ToGltf","parameters":[],"returns":"buffer?"},
+				{"kind":"event","name":"TouchEnded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"Touched","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"method","name":"TrackClosest","parameters":[{"name":"point","type":"Vector3"}],"returns":"Instance?"},
 				{"kind":"method","name":"TrackSurface","parameters":[{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{Instance}"},
@@ -356,6 +358,7 @@
 				{"kind":"property","name":"ResampleMode","type":"Enum.ResamplerMode","writable":true,"valueType":"Enum.ResamplerMode","storage":"field"},
 				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"SurfaceColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"SurfaceName","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Visible","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
 			]
@@ -991,8 +994,8 @@
 				{"kind":"property","name":"BreakTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Broken","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"Damping","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"DisableCollisions","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"LimitsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"LinearActuator","type":"Enum.ActuatorType","writable":true,"valueType":"Enum.ActuatorType","storage":"field"},
 				{"kind":"property","name":"LinearVelocity","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3102,18 +3105,32 @@
 			"tags": ["NotCreatable","Service"],
 			"members": [
 				{"kind":"method","name":"BlockCast","parameters":[{"name":"from","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"motion","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"Blockcast","parameters":[{"name":"from","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"Capsulecast","parameters":[{"name":"from","type":"CFrame"},{"name":"radius","type":"number"},{"name":"height","type":"number"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"property","name":"CurrentCamera","type":"Instance","writable":true,"valueType":"Instance","storage":"resource"},
+				{"kind":"method","name":"GetClosestPoint","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"GetMaterialAt","parameters":[{"name":"position","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"string?"},
+				{"kind":"method","name":"GetPartBoundsInBox","parameters":[{"name":"frame","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"GetPartBoundsInRadius","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"GetPartsInPart","parameters":[{"name":"part","type":"Instance"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetRainExposure","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
 				{"kind":"method","name":"GetServerTimeNow","parameters":[],"returns":"number"},
 				{"kind":"method","name":"GetWormholeArm","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"{ EntryDistance: number, ExitDirection: Vector3?, ExitLength: number?, ExitPosition: Vector3?, ExitWorld: string?, Exits: boolean, FarDistance: number? }?"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
 				{"kind":"method","name":"OverlapBox","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"OverlapCapsule","parameters":[{"name":"frame","type":"CFrame"},{"name":"radius","type":"number"},{"name":"height","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"OverlapSphere","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"OverlapSphereBatch","parameters":[{"name":"centres","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"{{Instance}}"},
 				{"kind":"property","name":"RainExposureExtent","type":"number","writable":true,"valueType":"float","storage":"resource"},
-				{"kind":"method","name":"Raycast","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{ Distance: number, Instance: Instance, Material: string, Normal: Vector3, Position: Vector3 }?"},
-				{"kind":"method","name":"RaycastThroughPortals","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{ Distance: number, Instance: Instance, Material: string, Normal: Vector3, Position: Vector3 }?"},
+				{"kind":"method","name":"Raycast","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"RaycastAll","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{RaycastResult}"},
+				{"kind":"method","name":"RaycastBatch","parameters":[{"name":"origins","type":"{Vector3}"},{"name":"directions","type":"{Vector3}"},{"name":"params","type":"RaycastParams?"}],"returns":"{RaycastResult | false}"},
+				{"kind":"method","name":"RaycastThroughPortals","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"Shapecast","parameters":[{"name":"part","type":"Instance"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"method","name":"SphereCast","parameters":[{"name":"from","type":"Vector3"},{"name":"radius","type":"number"},{"name":"motion","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
+				{"kind":"method","name":"Spherecast","parameters":[{"name":"from","type":"Vector3"},{"name":"radius","type":"number"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"SpherecastBatch","parameters":[{"name":"from","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"directions","type":"{Vector3}"},{"name":"params","type":"RaycastParams?"}],"returns":"{RaycastResult | false}"},
 				{"kind":"property","name":"SurfaceBounces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
 				{"kind":"property","name":"Terrain","type":"Terrain","writable":false,"valueType":"Terrain","storage":"computed"}
 			]
@@ -3607,6 +3624,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "ContactSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(contact: Contact) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(contact: Contact) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "ContentService",
 			"members": [
 				{"kind":"method","name":"GetBuiltInLensShaders","parameters":[],"returns":"{string}"},
@@ -3783,32 +3808,6 @@
 			]
 		},
 		{
-			"name": "GeometryService",
-			"members": [
-				{"kind":"method","name":"ApplyTo","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"editableMesh","type":"Instance"}],"returns":"boolean"},
-				{"kind":"method","name":"Cap","parameters":[{"name":"loop","type":"{Vector3}"},{"name":"dome","type":"number?"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Lathe","parameters":[{"name":"profile","type":"{Vector3}"},{"name":"sides","type":"number?"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Merge","parameters":[{"name":"a","type":"GeometryMesh"},{"name":"b","type":"GeometryMesh"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Mirror","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"axis","type":"(\"X\" | \"Y\" | \"Z\")?"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Scatter","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"count","type":"number"},{"name":"seed","type":"number?"}],"returns":"{{ A: number, B: number, C: number, Position: Vector3, Triangle: number }}"},
-				{"kind":"method","name":"Stitch","parameters":[{"name":"a","type":"{Vector3}"},{"name":"b","type":"{Vector3}"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Subdivide","parameters":[{"name":"mesh","type":"GeometryMesh"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Tube","parameters":[{"name":"path","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"sides","type":"number?"},{"name":"closed","type":"boolean?"}],"returns":"GeometryMesh"},
-				{"kind":"method","name":"Weld","parameters":[{"name":"mesh","type":"GeometryMesh"},{"name":"tolerance","type":"number?"}],"returns":"GeometryMesh"}
-			],
-			"tags": ["Service"]
-		},
-		{
-			"name": "GltfService",
-			"members": [
-				{"kind":"method","name":"Decode","parameters":[{"name":"glb","type":"buffer"},{"name":"scale","type":"number?"}],"returns":"{ [string]: any }"},
-				{"kind":"method","name":"Encode","parameters":[{"name":"scene","type":"{ [string]: any }"}],"returns":"buffer"},
-				{"kind":"method","name":"ReadAccessor","parameters":[{"name":"glb","type":"buffer"},{"name":"accessor","type":"number"}],"returns":"{number}"},
-				{"kind":"method","name":"ReadDocument","parameters":[{"name":"glb","type":"buffer"}],"returns":"{ Binary: buffer, Document: { [string]: any } }"}
-			],
-			"tags": ["Service"]
-		},
-		{
 			"name": "GuiSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -3867,18 +3866,6 @@
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(instance: Instance) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(instance: Instance) -> ()"}],"returns":"RBXScriptConnection"}
 			]
-		},
-		{
-			"name": "KinematicsService",
-			"members": [
-				{"kind":"method","name":"Aim","parameters":[{"name":"worlds","type":"{CFrame}"},{"name":"joints","type":"{Vector3}"}],"returns":"{CFrame}"},
-				{"kind":"method","name":"Ccd","parameters":[{"name":"base","type":"CFrame"},{"name":"locals","type":"{CFrame}"},{"name":"target","type":"Vector3"},{"name":"options","type":"{ [string]: any }?"}],"returns":"{ Error: number, Iterations: number, Locals: {CFrame} }"},
-				{"kind":"method","name":"Fabrik","parameters":[{"name":"joints","type":"{Vector3}"},{"name":"target","type":"Vector3"},{"name":"options","type":"{ [string]: any }?"}],"returns":"{ Error: number, Iterations: number, Joints: {Vector3} }"},
-				{"kind":"method","name":"Forward","parameters":[{"name":"base","type":"CFrame"},{"name":"locals","type":"{CFrame}"}],"returns":"{CFrame}"},
-				{"kind":"method","name":"ToLocal","parameters":[{"name":"base","type":"CFrame"},{"name":"worlds","type":"{CFrame}"}],"returns":"{CFrame}"},
-				{"kind":"method","name":"TwoBone","parameters":[{"name":"root","type":"Vector3"},{"name":"mid","type":"Vector3"},{"name":"tip","type":"Vector3"},{"name":"target","type":"Vector3"},{"name":"pole","type":"Vector3?"}],"returns":"{ Mid: Vector3, Reached: boolean, Tip: Vector3 }"}
-			],
-			"tags": ["Service"]
 		},
 		{
 			"name": "LastInputTypeSignal",
@@ -4030,10 +4017,28 @@
 				{"kind":"property","name":"CollisionGroupCount","type":"number","writable":false},
 				{"kind":"method","name":"CollisionGroupSetCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"},{"name":"collidable","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"CollisionGroupsAreCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"}],"returns":"boolean"},
+				{"kind":"event","name":"ContactBegan","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
+				{"kind":"event","name":"ContactEnded","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
+				{"kind":"event","name":"ContactImpact","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
+				{"kind":"event","name":"ContactPersisted","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
 				{"kind":"method","name":"GetCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"CollisionGroup?"},
 				{"kind":"method","name":"GetCollisionGroups","parameters":[],"returns":"{CollisionGroup}"},
+				{"kind":"method","name":"GetContactEvents","parameters":[{"name":"part","type":"Instance"}],"returns":"ContactEvents"},
+				{"kind":"method","name":"GetContactRules","parameters":[],"returns":"{ContactRule}"},
+				{"kind":"method","name":"GetPairFilter","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"}],"returns":"string"},
+				{"kind":"method","name":"GetQueryPassThrough","parameters":[{"name":"part","type":"Instance"}],"returns":"{ Aim: boolean, Camera: boolean }"},
+				{"kind":"method","name":"GetSurface","parameters":[{"name":"name","type":"string"}],"returns":"Surface?"},
+				{"kind":"method","name":"GetSurfaces","parameters":[],"returns":"{Surface}"},
+				{"kind":"method","name":"PartsAreCollidable","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"RegisterCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"RemoveContactRule","parameters":[{"name":"rule","type":"ContactRule"}],"returns":"boolean"},
+				{"kind":"method","name":"RemoveSurface","parameters":[{"name":"name","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"RenameCollisionGroup","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetContactEvents","parameters":[{"name":"part","type":"Instance"},{"name":"events","type":"ContactEvents"}],"returns":"()"},
+				{"kind":"method","name":"SetContactRule","parameters":[{"name":"rule","type":"ContactRule"}],"returns":"()"},
+				{"kind":"method","name":"SetPartsCollidable","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"},{"name":"collidable","type":"boolean"}],"returns":"()"},
+				{"kind":"method","name":"SetQueryPassThrough","parameters":[{"name":"part","type":"Instance"},{"name":"purposes","type":"{ Aim: boolean?, Camera: boolean? }"}],"returns":"()"},
+				{"kind":"method","name":"SetSurface","parameters":[{"name":"name","type":"string"},{"name":"surface","type":"Surface"}],"returns":"()"},
 				{"kind":"method","name":"UnregisterCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"()"}
 			],
 			"tags": ["Service"]
@@ -4118,7 +4123,12 @@
 			"name": "RaycastParams",
 			"members": [
 				{"kind":"property","name":"CollisionGroup","type":"string","writable":true},
-				{"kind":"property","name":"MaxParts","type":"number","writable":true}
+				{"kind":"property","name":"FilterDescendantsInstances","type":"{Instance}","writable":true},
+				{"kind":"property","name":"FilterType","type":"\"Exclude\" | \"Include\"","writable":true},
+				{"kind":"property","name":"MaxParts","type":"number","writable":true},
+				{"kind":"property","name":"Purpose","type":"\"Aim\" | \"Any\" | \"Camera\" | \"Movement\"","writable":true},
+				{"kind":"property","name":"Triggers","type":"\"Exclude\" | \"Include\" | \"Only\"","writable":true},
+				{"kind":"property","name":"Truncated","type":"boolean","writable":false}
 			],
 			"constructors": [
 				{"name":"new","parameters":[],"returns":"RaycastParams"}
@@ -5882,20 +5892,6 @@
 			"languages": ["luau","javascript"]
 		},
 		{
-			"name": "GeometryService",
-			"type": "GeometryService",
-			"capabilities": ["world"],
-			"availability": "always",
-			"languages": ["luau","javascript"]
-		},
-		{
-			"name": "GltfService",
-			"type": "GltfService",
-			"capabilities": ["world"],
-			"availability": "always",
-			"languages": ["luau","javascript"]
-		},
-		{
 			"name": "HttpService",
 			"type": "HttpService",
 			"capabilities": ["world"],
@@ -5903,9 +5899,9 @@
 			"languages": ["luau","javascript"]
 		},
 		{
-			"name": "KinematicsService",
-			"type": "KinematicsService",
-			"capabilities": ["world"],
+			"name": "Lighting",
+			"type": "Lighting",
+			"capabilities": [],
 			"availability": "always",
 			"languages": ["luau","javascript"]
 		},
@@ -6199,16 +6195,6 @@
 			"type": "Debris"
 		},
 		{
-			"name": "DeformKernels",
-			"kind": "library",
-			"functions": [
-				{"name":"DualQuaternionSkin","parameters":[{"name":"out","type":"buffer"},{"name":"rest","type":"buffer"},{"name":"bones","type":"buffer"},{"name":"boneCount","type":"number"},{"name":"offsets","type":"buffer"},{"name":"influences","type":"buffer"},{"name":"vertices","type":"number"},{"name":"girth","type":"number"}],"returns":"boolean"},
-				{"name":"ShapeMatch","parameters":[{"name":"positions","type":"buffer"},{"name":"pinned","type":"buffer"},{"name":"offsets","type":"buffer"},{"name":"members","type":"buffer"},{"name":"rest","type":"buffer"},{"name":"clusters","type":"number"},{"name":"share","type":"number"}],"returns":"boolean"},
-				{"name":"SolveLinks","parameters":[{"name":"positions","type":"buffer"},{"name":"weights","type":"buffer"},{"name":"links","type":"buffer"},{"name":"count","type":"number"},{"name":"iterations","type":"number"}],"returns":"boolean"}
-			],
-			"values": []
-		},
-		{
 			"name": "DockWidgetPluginGuiInfo",
 			"kind": "library",
 			"functions": [
@@ -6227,31 +6213,15 @@
 			"kind": "enums"
 		},
 		{
-			"name": "GeometryKernels",
+			"name": "Gltf",
 			"kind": "library",
 			"functions": [
-				{"name":"Bands","parameters":[{"name":"indices","type":"buffer"},{"name":"rings","type":"number"},{"name":"sides","type":"number"},{"name":"closed","type":"boolean"}],"returns":"boolean"},
-				{"name":"Cap","parameters":[{"name":"positions","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"points","type":"buffer"},{"name":"count","type":"number"},{"name":"height","type":"number"},{"name":"rings","type":"number"},{"name":"flip","type":"boolean"}],"returns":"boolean"},
-				{"name":"FacingTriangles","parameters":[{"name":"mesh","type":"buffer"},{"name":"streams","type":"{ groups: number, positions: number, triangleCount: number, triangles: number }"},{"name":"selected","type":"buffer"},{"name":"values","type":"buffer"},{"name":"ox","type":"number"},{"name":"oy","type":"number"},{"name":"oz","type":"number"},{"name":"threshold","type":"number"}],"returns":"buffer?"},
-				{"name":"Lathe","parameters":[{"name":"positions","type":"buffer"},{"name":"profile","type":"buffer"},{"name":"rows","type":"number"},{"name":"sides","type":"number"},{"name":"ox","type":"number"},{"name":"oy","type":"number"},{"name":"oz","type":"number"}],"returns":"boolean"},
-				{"name":"Merge","parameters":[{"name":"positions","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"a","type":"buffer"},{"name":"aVertices","type":"number"},{"name":"aIndices","type":"buffer"},{"name":"aIndexCount","type":"number"},{"name":"b","type":"buffer"},{"name":"bVertices","type":"number"},{"name":"bIndices","type":"buffer"},{"name":"bIndexCount","type":"number"}],"returns":"boolean"},
-				{"name":"Mirror","parameters":[{"name":"positions","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"source","type":"buffer"},{"name":"vertices","type":"number"},{"name":"sourceIndices","type":"buffer"},{"name":"indexCount","type":"number"}],"returns":"boolean"},
-				{"name":"NearestOnTriangles","parameters":[{"name":"triangles","type":"buffer"},{"name":"count","type":"number"},{"name":"stride","type":"number"},{"name":"x","type":"number"},{"name":"y","type":"number"},{"name":"z","type":"number"},{"name":"reach","type":"number"}],"returns":"(number, number, number, number)"},
-				{"name":"Stitch","parameters":[{"name":"positions","type":"buffer"},{"name":"a","type":"buffer"},{"name":"aCount","type":"number"},{"name":"b","type":"buffer"},{"name":"bCount","type":"number"},{"name":"count","type":"number"}],"returns":"boolean"},
-				{"name":"Subdivide","parameters":[{"name":"positions","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"source","type":"buffer"},{"name":"vertices","type":"number"},{"name":"sourceIndices","type":"buffer"},{"name":"indexCount","type":"number"}],"returns":"false | number"},
-				{"name":"Tube","parameters":[{"name":"positions","type":"buffer"},{"name":"points","type":"buffer"},{"name":"count","type":"number"},{"name":"radius","type":"number"},{"name":"taper","type":"number"},{"name":"sides","type":"number"},{"name":"closed","type":"boolean"}],"returns":"boolean"}
+				{"name":"Decode","parameters":[{"name":"glb","type":"buffer"},{"name":"scale","type":"number?"}],"returns":"{ [string]: any }"},
+				{"name":"Encode","parameters":[{"name":"scene","type":"{ [string]: any }"}],"returns":"buffer"},
+				{"name":"ReadAccessor","parameters":[{"name":"glb","type":"buffer"},{"name":"accessor","type":"number"}],"returns":"{number}"},
+				{"name":"ReadDocument","parameters":[{"name":"glb","type":"buffer"}],"returns":"{ Binary: buffer, Document: { [string]: any } }"}
 			],
 			"values": []
-		},
-		{
-			"name": "GeometryService",
-			"kind": "value",
-			"type": "GeometryService"
-		},
-		{
-			"name": "GltfService",
-			"kind": "value",
-			"type": "GltfService"
 		},
 		{
 			"name": "HttpService",
@@ -6267,30 +6237,9 @@
 			"values": []
 		},
 		{
-			"name": "KinematicsService",
-			"kind": "value",
-			"type": "KinematicsService"
-		},
-		{
 			"name": "MemoryStoreService",
 			"kind": "value",
 			"type": "MemoryStoreService"
-		},
-		{
-			"name": "MeshKernels",
-			"kind": "library",
-			"functions": [
-				{"name":"Axpy","parameters":[{"name":"out","type":"buffer"},{"name":"a","type":"number"},{"name":"x","type":"buffer"},{"name":"count","type":"number"}],"returns":"boolean"},
-				{"name":"Gather","parameters":[{"name":"out","type":"buffer"},{"name":"input","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"width","type":"number"}],"returns":"boolean"},
-				{"name":"InnerDepth","parameters":[{"name":"out","type":"buffer"},{"name":"positions","type":"buffer"},{"name":"normals","type":"buffer"},{"name":"triangles","type":"buffer"},{"name":"triangleCount","type":"number"},{"name":"vertexCount","type":"number"},{"name":"starts","type":"buffer"},{"name":"limit","type":"number"},{"name":"cell","type":"number"},{"name":"inset","type":"number"}],"returns":"boolean"},
-				{"name":"Interleave","parameters":[{"name":"out","type":"buffer"},{"name":"to","type":"{ offset: number, stride: number, type: string }"},{"name":"input","type":"buffer"},{"name":"from","type":"{ offset: number, stride: number, type: string }"},{"name":"components","type":"number"},{"name":"count","type":"number"},{"name":"indices","type":"buffer?"},{"name":"indexOffset","type":"number?"},{"name":"multiply","type":"number?"},{"name":"divide","type":"number?"}],"returns":"boolean"},
-				{"name":"Laplacian","parameters":[{"name":"out","type":"buffer"},{"name":"positions","type":"buffer"},{"name":"adjacency","type":"{ neighbours: buffer, offsets: buffer } | {buffer}"},{"name":"mask","type":"buffer?"},{"name":"iterations","type":"number"},{"name":"amount","type":"number"}],"returns":"boolean"},
-				{"name":"Normals","parameters":[{"name":"out","type":"buffer"},{"name":"positions","type":"buffer"},{"name":"triangles","type":"buffer"},{"name":"weld","type":"buffer?"},{"name":"count","type":"number"}],"returns":"boolean"},
-				{"name":"Scatter","parameters":[{"name":"out","type":"buffer"},{"name":"input","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"width","type":"number"}],"returns":"boolean"},
-				{"name":"Transform","parameters":[{"name":"out","type":"buffer"},{"name":"input","type":"buffer"},{"name":"matrices","type":"buffer"},{"name":"indices","type":"buffer"},{"name":"weights","type":"buffer"},{"name":"count","type":"number"}],"returns":"boolean"},
-				{"name":"WeightedAxpy","parameters":[{"name":"out","type":"buffer"},{"name":"weights","type":"buffer"},{"name":"x","type":"buffer"},{"name":"count","type":"number"},{"name":"stride","type":"number"}],"returns":"boolean"}
-			],
-			"values": []
 		},
 		{
 			"name": "MessagingService",
@@ -6363,14 +6312,6 @@
 			"datatype": "Random"
 		},
 		{
-			"name": "RasterKernels",
-			"kind": "library",
-			"functions": [
-				{"name":"Capsules","parameters":[{"name":"pixels","type":"buffer"},{"name":"width","type":"number"},{"name":"height","type":"number"},{"name":"tile","type":"number"},{"name":"mesh","type":"buffer"},{"name":"streams","type":"{ cornerUV: number, cornerVertex: number, positions: number, triangleCount: number, triangles: number }"},{"name":"values","type":"buffer"},{"name":"capsules","type":"buffer"},{"name":"count","type":"number"},{"name":"kinds","type":"buffer"},{"name":"cell","type":"number"},{"name":"channels","type":"boolean?"}],"returns":"boolean?"}
-			],
-			"values": []
-		},
-		{
 			"name": "Ray",
 			"kind": "library",
 			"datatype": "Ray"
@@ -6419,24 +6360,6 @@
 			"name": "TeleportService",
 			"kind": "value",
 			"type": "TeleportService"
-		},
-		{
-			"name": "Triangle",
-			"kind": "library",
-			"functions": [
-				{"name":"Area","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"number"},
-				{"name":"BuildTree","parameters":[{"name":"positions","type":"buffer"},{"name":"triangles","type":"buffer"},{"name":"count","type":"number"}],"returns":"buffer?"},
-				{"name":"CastTree","parameters":[{"name":"tree","type":"buffer"},{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"TriangleHit?"},
-				{"name":"CastTreeAll","parameters":[{"name":"tree","type":"buffer"},{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"{TriangleHit}"},
-				{"name":"Closest","parameters":[{"name":"p","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"(Vector3, number, number, number, number)"},
-				{"name":"ClosestBarycentric","parameters":[{"name":"p","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"(number, number, number)"},
-				{"name":"Evaluate","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"},{"name":"wa","type":"number"},{"name":"wb","type":"number"},{"name":"wc","type":"number"}],"returns":"Vector3"},
-				{"name":"NearestInTree","parameters":[{"name":"tree","type":"buffer"},{"name":"point","type":"Vector3"},{"name":"limit","type":"number?"}],"returns":"TriangleHit?"},
-				{"name":"Normal","parameters":[{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"}],"returns":"Vector3"},
-				{"name":"Raycast","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"a","type":"Vector3"},{"name":"b","type":"Vector3"},{"name":"c","type":"Vector3"},{"name":"limit","type":"number?"},{"name":"twoSided","type":"boolean?"}],"returns":"(number?, number?, number?, number?)"},
-				{"name":"TreeTriangleCount","parameters":[{"name":"tree","type":"buffer"}],"returns":"number"}
-			],
-			"values": []
 		},
 		{
 			"name": "TweenInfo",
@@ -6506,6 +6429,69 @@
 			"name": "game",
 			"kind": "value",
 			"type": "DataModel"
+		},
+		{
+			"name": "math",
+			"kind": "library",
+			"functions": [
+				{"name":"abs","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"acos","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"asin","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"atan","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"atan2","parameters":[{"name":"y","type":"number"},{"name":"x","type":"number"}],"returns":"number"},
+				{"name":"ceil","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"clamp","parameters":[{"name":"n","type":"number"},{"name":"min","type":"number"},{"name":"max","type":"number"}],"returns":"number"},
+				{"name":"cos","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"cosh","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"deg","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"exp","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"floor","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"fmod","parameters":[{"name":"a","type":"number"},{"name":"b","type":"number"}],"returns":"number"},
+				{"name":"frexp","parameters":[{"name":"n","type":"number"}],"returns":"(number, number)"},
+				{"name":"isfinite","parameters":[{"name":"n","type":"number"}],"returns":"boolean"},
+				{"name":"isinf","parameters":[{"name":"n","type":"number"}],"returns":"boolean"},
+				{"name":"isnan","parameters":[{"name":"n","type":"number"}],"returns":"boolean"},
+				{"name":"ldexp","parameters":[{"name":"s","type":"number"},{"name":"e","type":"number"}],"returns":"number"},
+				{"name":"lerp","parameters":[{"name":"a","type":"number"},{"name":"b","type":"number"},{"name":"t","type":"number"}],"returns":"number"},
+				{"name":"log","parameters":[{"name":"n","type":"number"},{"name":"base","type":"number?"}],"returns":"number"},
+				{"name":"log10","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"map","parameters":[{"name":"n","type":"number"},{"name":"inmin","type":"number"},{"name":"inmax","type":"number"},{"name":"outmin","type":"number"},{"name":"outmax","type":"number"}],"returns":"number"},
+				{"name":"max","parameters":[{"name":"arg1","type":"number"},{"name":"...","type":"number"}],"returns":"number"},
+				{"name":"min","parameters":[{"name":"arg1","type":"number"},{"name":"...","type":"number"}],"returns":"number"},
+				{"name":"modf","parameters":[{"name":"n","type":"number"}],"returns":"(number, number)"},
+				{"name":"noise","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number?"},{"name":"z","type":"number?"}],"returns":"number"},
+				{"name":"pow","parameters":[{"name":"n","type":"number"},{"name":"exponent","type":"number"}],"returns":"number"},
+				{"name":"rad","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"random","parameters":[{"name":"arg1","type":"number?"},{"name":"arg2","type":"number?"}],"returns":"number"},
+				{"name":"randomseed","parameters":[{"name":"seed","type":"number"}],"returns":"()"},
+				{"name":"round","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"sign","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"sin","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"sinh","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"sqrt","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"tan","parameters":[{"name":"n","type":"number"}],"returns":"number"},
+				{"name":"tanh","parameters":[{"name":"n","type":"number"}],"returns":"number"}
+			],
+			"values": [
+				{"name":"boxes","type":"{ bounds: (frame: CFrame, size: Vector3) -> (Vector3, Vector3), closestTo: (p: Vector3, frame: CFrame, size: Vector3) -> Vector3, contains: (p: Vector3, frame: CFrame, size: Vector3) -> boolean, distance: (p: Vector3, frame: CFrame, size: Vector3) -> number }"},
+				{"name":"deform","type":"{ dualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean, shapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean, solveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean }"},
+				{"name":"e","type":"number"},
+				{"name":"huge","type":"number"},
+				{"name":"kinematics","type":"{ aim: (worlds: {CFrame}, joints: {Vector3}) -> {CFrame}, ccd: (base: CFrame, locals: {CFrame}, target: Vector3, options: ChainOptions?) -> { Error: number, Iterations: number, Locals: {CFrame} }, fabrik: (joints: {Vector3}, target: Vector3, options: ChainOptions?) -> { Error: number, Iterations: number, Joints: {Vector3} }, forward: (base: CFrame, locals: {CFrame}) -> {CFrame}, toLocal: (base: CFrame, worlds: {CFrame}) -> {CFrame}, twoBone: (root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?) -> { Mid: Vector3, Reached: boolean, Tip: Vector3 } }"},
+				{"name":"mesh","type":"{ bandsInto: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean, buildTree: (mesh: MathBufferMesh | MathMesh) -> buffer?, cap: ((loop: buffer, dome: number?) -> MathBufferMesh) & ((loop: {Vector3}, dome: number?) -> MathMesh), capInto: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean, closestTo: (triangles: MathBufferMesh | MathMesh | buffer, p: Vector3, limit: number?) -> TriangleHit?, depthInto: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean, isBufferCompatible: (mesh: any) -> boolean, lathe: ((profile: buffer, sides: number?) -> MathBufferMesh) & ((profile: {Vector3}, sides: number?) -> MathMesh), latheInto: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean, merge: ((a: MathBufferMesh, b: MathBufferMesh) -> MathBufferMesh) & ((a: MathMesh, b: MathMesh) -> MathMesh), mergeInto: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean, mirror: ((mesh: MathBufferMesh, axis: (\"X\" | \"Y\" | \"Z\")?) -> MathBufferMesh) & ((mesh: MathMesh, axis: (\"X\" | \"Y\" | \"Z\")?) -> MathMesh), mirrorInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean, normals: ((mesh: MathBufferMesh) -> buffer) & ((mesh: MathMesh) -> {Vector3}), normalsInto: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean, scatter: (mesh: MathBufferMesh | MathMesh, count: number, seed: number?) -> {{ A: number, B: number, C: number, Position: Vector3, Triangle: number }}, skinInto: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean, smoothInto: (out: buffer, positions: buffer, offsets: buffer, neighbours: buffer, mask: buffer?, iterations: number, amount: number) -> boolean, stitch: ((a: buffer, b: buffer) -> MathBufferMesh) & ((a: {Vector3}, b: {Vector3}) -> MathMesh), stitchInto: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean, subdivide: ((mesh: MathBufferMesh) -> MathBufferMesh) & ((mesh: MathMesh) -> MathMesh), subdivideInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> false | number, treeTriangleCount: (tree: buffer) -> number, tube: ((path: buffer, radius: number, sides: number?, closed: boolean?) -> MathBufferMesh) & ((path: {Vector3}, radius: number, sides: number?, closed: boolean?) -> MathMesh), tubeInto: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean, validate: (mesh: any) -> string?, weld: ((mesh: MathBufferMesh, tolerance: number?) -> MathBufferMesh) & ((mesh: MathMesh, tolerance: number?) -> MathMesh) }"},
+				{"name":"nan","type":"number"},
+				{"name":"phi","type":"number"},
+				{"name":"pi","type":"number"},
+				{"name":"planes","type":"{ closestTo: (p: Vector3, point: Vector3, normal: Vector3) -> Vector3, distance: (p: Vector3, point: Vector3, normal: Vector3) -> number }"},
+				{"name":"quads","type":"{ area: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> number, closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> (Vector3, number, number, number), evaluate: (a: Vector3, b: Vector3, c: Vector3, d: Vector3, u: number, v: number) -> Vector3, normal: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Vector3 }"},
+				{"name":"raster","type":"{ capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { CornerUV: number, CornerVertex: number, Positions: number, TriangleCount: number, Triangles: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean? }"},
+				{"name":"raycast","type":"{ all: (triangles: MathBufferMesh | MathMesh | buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> {TriangleHit}, bounds: (origin: Vector3, direction: Vector3, minimum: Vector3, maximum: Vector3, limit: number?) -> (number?, Vector3?, Vector3?), box: (origin: Vector3, direction: Vector3, frame: CFrame, size: Vector3, limit: number?) -> (number?, Vector3?, Vector3?), nearest: (triangles: MathBufferMesh | MathMesh | buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?, plane: (origin: Vector3, direction: Vector3, point: Vector3, normal: Vector3, limit: number?) -> (number?, Vector3?), quad: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?), sphere: (origin: Vector3, direction: Vector3, centre: Vector3, radius: number, limit: number?) -> (number?, Vector3?, Vector3?), triangle: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?) }"},
+				{"name":"segments","type":"{ closestBetween: (a1: Vector3, b1: Vector3, a2: Vector3, b2: Vector3) -> (Vector3, Vector3, number, number), closestTo: (p: Vector3, a: Vector3, b: Vector3) -> (Vector3, number) }"},
+				{"name":"sqrt2","type":"number"},
+				{"name":"streams","type":"{ axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean, gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean, interleave: (out: buffer, to: MathField, input: buffer, from: MathField, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean, scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean, weightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean }"},
+				{"name":"tau","type":"number"},
+				{"name":"triangles","type":"{ area: (a: Vector3, b: Vector3, c: Vector3) -> number, barycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number), closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number), evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3, facing: (mesh: buffer, streams: { Groups: number, Positions: number, TriangleCount: number, Triangles: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?, nearest: (rows: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number?, number?, number?, number?), normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3 }"}
+			]
 		},
 		{
 			"name": "plugin",
@@ -6596,6 +6582,15 @@
 			"type": "\"Conflict\" | \"NoSuchChannel\" | \"NoSuchWorld\" | \"NotFound\" | \"Ok\" | \"OverBudget\" | \"Overflow\" | \"TooManyChannels\" | \"Unknown\" | \"Unsupported\" | \"WorldNotReady\""
 		},
 		{
+			"name": "ChainOptions",
+			"fields": [
+				{"name":"Iterations","type":"number?"},
+				{"name":"MaxBend","type":"{number}?"},
+				{"name":"Pole","type":"Vector3?"},
+				{"name":"Tolerance","type":"number?"}
+			]
+		},
+		{
 			"name": "ChatMessage",
 			"fields": [
 				{"name":"Channel","type":"string"},
@@ -6613,6 +6608,10 @@
 				{"name":"CollidesWith","type":"{string}"},
 				{"name":"Name","type":"string"}
 			]
+		},
+		{
+			"name": "CombineMode",
+			"type": "\"Average\" | \"GeometricMean\" | \"Maximum\" | \"Minimum\" | \"Multiply\""
 		},
 		{
 			"name": "ComputeAccess",
@@ -6724,6 +6723,42 @@
 		{
 			"name": "ComputeTicket",
 			"type": "string"
+		},
+		{
+			"name": "Contact",
+			"fields": [
+				{"name":"Material0","type":"string"},
+				{"name":"Material1","type":"string"},
+				{"name":"Normal","type":"Vector3?"},
+				{"name":"NormalImpulse","type":"number?"},
+				{"name":"Overlap","type":"boolean"},
+				{"name":"Part0","type":"Instance"},
+				{"name":"Part1","type":"Instance"},
+				{"name":"Position","type":"Vector3?"},
+				{"name":"RelativeVelocity","type":"Vector3?"},
+				{"name":"TangentImpulse","type":"number?"}
+			]
+		},
+		{
+			"name": "ContactEvents",
+			"fields": [
+				{"name":"Began","type":"boolean?"},
+				{"name":"Ended","type":"boolean?"},
+				{"name":"ImpulseThreshold","type":"number?"},
+				{"name":"Persisted","type":"boolean?"}
+			]
+		},
+		{
+			"name": "ContactRule",
+			"fields": [
+				{"name":"Enabled","type":"boolean?"},
+				{"name":"First","type":"string?"},
+				{"name":"Friction","type":"number?"},
+				{"name":"Match","type":"(\"CollisionGroup\" | \"Material\")?"},
+				{"name":"OneWay","type":"boolean?"},
+				{"name":"Restitution","type":"number?"},
+				{"name":"Second","type":"string"}
+			]
 		},
 		{
 			"name": "CreatableInstances",
@@ -7423,6 +7458,17 @@
 			"type": "string"
 		},
 		{
+			"name": "RaycastResult",
+			"fields": [
+				{"name":"Distance","type":"number"},
+				{"name":"Instance","type":"Instance"},
+				{"name":"Material","type":"string"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"StartsInside","type":"boolean"}
+			]
+		},
+		{
 			"name": "RenderPipelineBinding",
 			"fields": [
 				{"name":"Port","type":"string"},
@@ -7483,10 +7529,7 @@
 				{"name":"DataSceneService","type":"DataSceneService"},
 				{"name":"DataStoreService","type":"DataStoreService"},
 				{"name":"Debris","type":"Debris"},
-				{"name":"GeometryService","type":"GeometryService"},
-				{"name":"GltfService","type":"GltfService"},
 				{"name":"HttpService","type":"HttpService"},
-				{"name":"KinematicsService","type":"KinematicsService"},
 				{"name":"Lighting","type":"Lighting"},
 				{"name":"LocalizationService","type":"LocalizationService"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},
@@ -7517,6 +7560,23 @@
 				{"name":"VRService","type":"VRService"},
 				{"name":"Workspace","type":"Workspace"},
 				{"name":"WorldStreamingService","type":"WorldStreamingService"}
+			]
+		},
+		{
+			"name": "Surface",
+			"fields": [
+				{"name":"Friction","type":"number?"},
+				{"name":"FrictionCombine","type":"(\"Average\" | \"GeometricMean\" | \"Maximum\" | \"Minimum\" | \"Multiply\")?"},
+				{"name":"FrictionPriority","type":"number?"},
+				{"name":"Name","type":"string?"},
+				{"name":"Restitution","type":"number?"},
+				{"name":"RestitutionCombine","type":"(\"Average\" | \"GeometricMean\" | \"Maximum\" | \"Minimum\" | \"Multiply\")?"},
+				{"name":"RestitutionPriority","type":"number?"},
+				{"name":"RollingResistance","type":"number?"},
+				{"name":"RollingResistanceCombine","type":"(\"Average\" | \"GeometricMean\" | \"Maximum\" | \"Minimum\" | \"Multiply\")?"},
+				{"name":"RollingResistancePriority","type":"number?"},
+				{"name":"StaticFriction","type":"number?"},
+				{"name":"SurfaceVelocity","type":"Vector3?"}
 			]
 		},
 		{

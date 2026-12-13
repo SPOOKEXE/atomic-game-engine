@@ -56,6 +56,10 @@ namespace engine::physics {
 		return ecs::Components::Find(ComponentName()).IsValid();
 	}
 
+	bool HasPhysicsWorld(const ecs::Store &store) {
+		return PhysicsWorldRegistered() && store.Resource<PhysicsWorld>() != nullptr;
+	}
+
 	const PhysicsWorld *PreparedWorld(const ecs::Store &store) {
 		if (!Prepared(store)) {
 			return nullptr;

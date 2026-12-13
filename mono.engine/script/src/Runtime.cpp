@@ -12,6 +12,7 @@
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -59,6 +60,7 @@ namespace engine::script {
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
+		  ContactReportCursor(NextContactReport(store)),
 		  VideoEventCursor(gui::FirstVideoEvent(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {

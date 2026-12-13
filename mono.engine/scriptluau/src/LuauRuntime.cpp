@@ -12,6 +12,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -1798,7 +1799,32 @@ namespace engine::script {
 			ENGINE_PROFILE_CAT("script skin contacts", core::ProfileCategory::Script);
 			for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
 				PushInstanceValue(State, touch.Contactor);
-				note(FireSignal(State, SignalKind::SkinContactTouched, touch.Contact, 1));
+				note(FireSignal(State, SignalKind::Touched, touch.Contact, 1));
+			}
+		}
+		{
+			// What the physics step published since the last barrier: each part
+			// hears of the other, then `PhysicsService` of the pair.
+			ENGINE_PROFILE_CAT("script contacts", core::ProfileCategory::Script);
+			const SignalTable &signals = ContextOf(State).Signals;
+			for (const physics::ContactReport &report :
+				 TakeContactReports(Store, signals, ContactReportCursor)) {
+				if (const SignalKind kind = TouchSignal(report.Kind); kind != SignalKind::PhysicsContact) {
+					for (const auto &[part, other] : {std::pair{report.A, report.B}, {report.B, report.A}}) {
+						if (!signals.Connected(kind, part)) continue;
+						PushInstanceValue(State, other);
+						note(FireSignal(State, kind, part, 1));
+					}
+				}
+				if (!signals.Connected(SignalKind::PhysicsContact, ecs::NULL_ENTITY)) continue;
+				PushScriptValue(State, ContactReportPayload(report));
+				PushInstanceValue(State, report.A);
+				lua_setfield(State, -2, "Part0");
+				PushInstanceValue(State, report.B);
+				lua_setfield(State, -2, "Part1");
+				note(FireSignal(
+					State, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, ContactSignalName(report.Kind)
+				));
 			}
 		}
 		{

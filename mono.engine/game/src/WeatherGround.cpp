@@ -37,8 +37,8 @@ namespace engine::game {
 			for (size_t at = 0; at < count; ++at)
 				rays.push_back({core::Ray{probes[at].Origin, {0, -1, 0}}, probes[at].MaximumDistance});
 			hits.assign(count, std::nullopt);
-			physics::RaycastFilter filter;
-			filter.IncludeTriggers = false;
+			physics::PhysicsQueryParams filter;
+			filter.Triggers = physics::QueryTriggers::Exclude;
 			physics::RaycastBatch(store, rays, filter, hits);
 			for (size_t at = 0; at < count; ++at)
 				heights[at] = hits[at] ? std::optional(hits[at]->Position.Y) : std::nullopt;

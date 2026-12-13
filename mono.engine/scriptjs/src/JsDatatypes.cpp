@@ -2,8 +2,8 @@
 //
 // The twin of `LuauDatatypes.cpp` and `LuauQuery.cpp`, split off from
 // `JsSurface.cpp` for the reason that file was split from `JsBindings.cpp`:
-// these are value types and a query, and they are reviewed against
-// `core/types/` and `physics::Raycast` rather than against the class table.
+// these are value types and a query's filter, and they are reviewed against
+// `core/types/` rather than against the class table.
 //
 // **The two store services used to be here too, and are not any more.** They are
 // `ServiceSurface`s in `BusServices.cpp` now - one description both languages
@@ -30,16 +30,17 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
-#include <engine/scene/CollisionGroups.hpp>
-#include <engine/scene/Components.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/RainExposure.hpp>
-#include <engine/spatial/Query.hpp>
+#include <engine/script/ScriptCall.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::script {
@@ -617,263 +618,73 @@ namespace engine::script {
 			return Wrap(context, JsOf(context).RandomClass, stream);
 		}
 
-		// --- raycasting ------------------------------------------------------
+		// --- world queries ---------------------------------------------------
 		//
-		// The JavaScript twin of `LuauQuery.cpp`, against the same
-		// `physics::Raycast` and the same exact shapes. `RaycastParams` filters
-		// on a **collision group** rather than on a list of instances, for the
-		// reason that file gives: the engine has a bit test where Roblox's
-		// `FilterDescendantsInstances` would be a per-ray walk of a subtree.
-
-		struct RaycastFilter {
-			spatial::LayerMask Mask = spatial::LayerMask::All();
-
-			// The most entities an overlap or a cast will report. See
-			// `LuauQuery.cpp`, which carries why a cap is not optional here:
-			// the engine writes into a span the caller owns, so somebody has to
-			// choose its size and it cannot be the script.
-			int MaxParts = 1024;
-		};
-
-		// The most a single query may be asked for, whatever `MaxParts` says.
-		constexpr int MAX_QUERY_RESULTS = 65536;
-
-		// The filter an optional trailing argument names, or the default one.
-		//
-		// **A value and not a pointer**, so a missing or wrong-typed argument is
-		// the default filter rather than a branch at every call site. A params
-		// object of the wrong class is the one case this cannot tell from an
-		// omission, and it reads as an omission - the same reading the Luau half
-		// gives an explicit `nil`.
-		RaycastFilter FilterAt(JSContext *context, int argc, JSValueConst *argv, int index) {
-			if (argc <= index || JS_IsNull(argv[index]) || JS_IsUndefined(argv[index])) {
-				return RaycastFilter{};
-			}
-			const RaycastFilter *filter =
-				Unwrap<RaycastFilter>(context, argv[index], JsOf(context).RaycastParamsClass);
-			return filter == nullptr ? RaycastFilter{} : *filter;
-		}
+		// `RaycastParams`, whose members `WorldQueries.cpp` reads and writes for
+		// both VMs. The queries themselves are its `WorkspaceQueryMethods`.
 
 		JSValue RaycastParamsNew(JSContext *context, JSValueConst, int, JSValueConst *) {
-			return Wrap(context, JsOf(context).RaycastParamsClass, RaycastFilter{});
+			return Wrap(context, JsOf(context).RaycastParamsClass, RaycastParams{});
 		}
 
-		JSValue RaycastParamsGet(JSContext *context, JSValueConst self) {
-			const RaycastFilter *filter =
-				Unwrap<RaycastFilter>(context, self, JsOf(context).RaycastParamsClass);
-			if (filter == nullptr) {
-				return JS_ThrowTypeError(context, "not a RaycastParams");
-			}
-
-			for (uint32_t index = 0; index < spatial::LayerMask::LAYER_COUNT; index++) {
-				if ((filter->Mask.Bits & (1u << index)) != 0) {
-					const std::string_view name =
-						scene::CollisionGroupsOf(*JsOf(context).World).NameOf(index).Text();
-					return JS_NewStringLen(context, name.data(), name.size());
-				}
-			}
-			return JS_NewString(context, "");
+		// One getter and one setter for every row of `QUERY_FIELDS`.
+		JSValue RaycastParamsGet(JSContext *context, JSValueConst self, int field) {
+			const RaycastParams *params = AsRaycastParams(context, self);
+			if (params == nullptr) return JS_ThrowTypeError(context, "not a RaycastParams");
+			return FromScriptValue(context, ReadQueryField(*params, QUERY_FIELDS[field]));
 		}
 
-		JSValue RaycastParamsSet(JSContext *context, JSValueConst self, JSValueConst value) {
-			RaycastFilter *filter = Unwrap<RaycastFilter>(context, self, JsOf(context).RaycastParamsClass);
-			if (filter == nullptr) {
-				return JS_ThrowTypeError(context, "not a RaycastParams");
-			}
-
-			const char *group = JS_ToCString(context, value);
-			if (group == nullptr) {
-				return JS_EXCEPTION;
-			}
-
-			const spatial::CollisionGroups &groups = scene::CollisionGroupsOf(*JsOf(context).World);
-			const uint32_t index = groups.IndexOf(core::Name(group));
-			if (index == spatial::NO_GROUP) {
-				// Refused rather than defaulted to everything: a typo that
-				// quietly widened a filter is a ray that hits what it was told
-				// to ignore.
-				JSValue error = JS_ThrowTypeError(context, "'%s' is not a registered collision group", group);
-				JS_FreeCString(context, group);
-				return error;
-			}
-
-			JS_FreeCString(context, group);
-			filter->Mask = groups.MaskFor(index);
+		JSValue RaycastParamsSet(JSContext *context, JSValueConst self, JSValueConst value, int field) {
+			RaycastParams *params = AsRaycastParams(context, self);
+			if (params == nullptr) return JS_ThrowTypeError(context, "not a RaycastParams");
+			if (!JS_IsNumber(value) && !JS_IsString(value) && !JS_IsBool(value))
+				return JS_ThrowTypeError(context, "RaycastParams.%s cannot hold that", QUERY_FIELDS[field]);
+			ScriptValue read;
+			CodecStatus why = CodecStatus::Ok;
+			if (!ToScriptValue(context, value, read, 0, why)) return JS_EXCEPTION;
+			const std::string refused =
+				WriteQueryField(*JsOf(context).World, *params, QUERY_FIELDS[field], read);
+			if (!refused.empty()) return JS_ThrowTypeError(context, "%s", refused.c_str());
 			return JS_UNDEFINED;
 		}
 
-		JSValue RaycastParamsGetMax(JSContext *context, JSValueConst self) {
-			const RaycastFilter *filter =
-				Unwrap<RaycastFilter>(context, self, JsOf(context).RaycastParamsClass);
-			if (filter == nullptr) {
-				return JS_ThrowTypeError(context, "not a RaycastParams");
-			}
-			return JS_NewInt32(context, filter->MaxParts);
-		}
-
-		JSValue RaycastParamsSetMax(JSContext *context, JSValueConst self, JSValueConst value) {
-			RaycastFilter *filter = Unwrap<RaycastFilter>(context, self, JsOf(context).RaycastParamsClass);
-			if (filter == nullptr) {
-				return JS_ThrowTypeError(context, "not a RaycastParams");
-			}
-
-			int32_t wanted = 0;
-			if (JS_ToInt32(context, &wanted, value) != 0) {
-				return JS_EXCEPTION;
-			}
-
-			// Refused rather than clamped to one, as the Luau half is: zero is
-			// not a smaller query, it is one that can never report anything.
-			if (wanted <= 0) {
-				return JS_ThrowRangeError(context, "MaxParts must be at least 1, not %d", wanted);
-			}
-
-			filter->MaxParts = std::min(wanted, MAX_QUERY_RESULTS);
-			return JS_UNDEFINED;
-		}
-
-		// One hit, as the object a script reads. Shared by both casters, because
-		// a hit is a hit and two builders would stop agreeing the first time a
-		// field was added to one.
-		JSValue MakeHit(JSContext *context, const ecs::Store &world, const physics::ColliderHit &hit) {
-			JSValue result = JS_NewObject(context);
-			JS_SetPropertyStr(context, result, "Instance", MakeJsInstance(context, hit.Owner));
-			JS_SetPropertyStr(context, result, "Position", MakeVector3(context, hit.Position));
-			JS_SetPropertyStr(context, result, "Normal", MakeVector3(context, hit.Normal));
-			JS_SetPropertyStr(context, result, "Distance", JS_NewFloat64(context, hit.Distance));
-
-			// **`Material`, which this half did not set until v0.18 although the
-			// generated `engine.d.ts` has always declared it.** A TypeScript
-			// author reading `hit.Material` typechecked and got `undefined`, and
-			// nothing anywhere said the two disagreed. The Luau half has always
-			// set it; this is the two runtimes agreeing rather than a new field.
-			//
-			// It is the `Surface` name - what the part is like to touch - and
-			// `LuauQuery.cpp` carries why that rather than the visual material.
-			const auto *surface = world.Get<scene::Surface>(hit.Owner);
-			const std::string_view material =
-				surface == nullptr ? std::string_view{} : surface->Material.Text();
-
-			// **The length is passed, so an empty name is an empty string.** An
-			// invalid `core::Name` reads back a default `string_view` whose
-			// pointer is null, and `JS_NewString` on one of those is a read
-			// through it - a part with no surface is the common case, not the
-			// edge one.
-			JS_SetPropertyStr(
-				context, result, "Material", JS_NewStringLen(context, material.data(), material.size())
-			);
-
-			JS_PreventExtensions(context, result);
-			return result;
-		}
-
-		// The entities an overlap or a cast found, as a JavaScript array.
-		//
-		// An array of instances and not of hits: a volume test has no contact
-		// point, so a result carrying `Position` would carry an invented one.
-		JSValue MakeFound(JSContext *context, const std::vector<ecs::Entity> &found, size_t written) {
+		JSValue RaycastParamsGetFilter(JSContext *context, JSValueConst self) {
+			const RaycastParams *params = AsRaycastParams(context, self);
+			if (params == nullptr) return JS_ThrowTypeError(context, "not a RaycastParams");
 			JSValue array = JS_NewArray(context);
-			for (size_t index = 0; index < written; index++) {
+			for (size_t at = 0; at < params->Filtered.size(); at++)
 				JS_SetPropertyUint32(
-					context, array, static_cast<uint32_t>(index), MakeJsInstance(context, found[index])
+					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, params->Filtered[at])
 				);
-			}
 			return array;
 		}
 
-		// Origin and travel, split into the unit ray the engine wants.
-		//
-		// Three answers rather than two, because a caster has three outcomes and
-		// collapsing any pair loses one: a bad argument is an exception, a
-		// zero-length direction is an ordinary miss, and the rest is a ray.
-		enum class RayParse { Failed, NoDirection, Ok };
-
-		RayParse RayFrom(
-			JSContext *context,
-			int argc,
-			JSValueConst *argv,
-			core::Ray &ray,
-			float &distance,
-			const char *name
-		) {
-			if (argc < 2) {
-				JS_ThrowTypeError(context, "%s needs an origin and a direction", name);
-				return RayParse::Failed;
+		JSValue RaycastParamsSetFilter(JSContext *context, JSValueConst self, JSValueConst value) {
+			RaycastParams *params = AsRaycastParams(context, self);
+			if (params == nullptr) return JS_ThrowTypeError(context, "not a RaycastParams");
+			if (!JS_IsArray(value)) return JS_ThrowTypeError(context, "expected an array of Instances");
+			JSValue held = JS_GetPropertyStr(context, value, "length");
+			uint32_t count = 0;
+			JS_ToUint32(context, &count, held);
+			JS_FreeValue(context, held);
+			if (count > physics::MAXIMUM_QUERY_SET)
+				return JS_ThrowRangeError(
+					context,
+					"FilterDescendantsInstances names at most %zu instances",
+					physics::MAXIMUM_QUERY_SET
+				);
+			std::vector<ecs::Entity> listed;
+			listed.reserve(count);
+			for (uint32_t at = 0; at < count; at++) {
+				JSValue item = JS_GetPropertyUint32(context, value, at);
+				const ecs::Entity instance = JsEntityOf(context, item);
+				JS_FreeValue(context, item);
+				if (instance == ecs::NULL_ENTITY)
+					return JS_ThrowTypeError(context, "expected an array of Instances");
+				listed.push_back(instance);
 			}
-
-			const core::Vector3 *origin = AsVector3(context, argv[0]);
-			const core::Vector3 *travel = AsVector3(context, argv[1]);
-			if (origin == nullptr || travel == nullptr) {
-				JS_ThrowTypeError(context, "%s needs two Vector3s", name);
-				return RayParse::Failed;
-			}
-
-			distance = travel->Magnitude();
-			if (distance <= 0.0f) {
-				return RayParse::NoDirection;
-			}
-
-			ray = core::Ray{*origin, *travel / distance};
-			return RayParse::Ok;
-		}
-
-		// `workspace.Raycast(origin, direction, params)`
-		//
-		// The **direction carries the distance**, as Roblox's does:
-		// `Raycast(origin, direction.mul(500))` is what an author writes, and
-		// `core::Ray` needs a unit direction - so the split happens here rather
-		// than being lost.
-		JSValue WorkspaceRaycast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			core::Ray ray;
-			float distance = 0.0f;
-			switch (RayFrom(context, argc, argv, ray, distance, "Raycast")) {
-			case RayParse::Failed:
-				return JS_EXCEPTION;
-			case RayParse::NoDirection:
-				return JS_NULL;
-			case RayParse::Ok:
-				break;
-			}
-
-			JsContext &bound = JsOf(context);
-			const auto hit = physics::Raycast(
-				*bound.World, ray, distance, {.Mask = FilterAt(context, argc, argv, 2).Mask}
-			);
-
-			// **Null, not a result carrying a flag.** A flag makes reading the
-			// position out of a miss compile and produce a plausible number.
-			if (!hit.has_value()) {
-				return JS_NULL;
-			}
-
-			return MakeHit(context, *bound.World, *hit);
-		}
-
-		// `workspace.RaycastThroughPortals(origin, direction, params)`
-		//
-		// The JavaScript twin of the Luau method: kept for scripts written
-		// against planar portals, and the same straight cast as `Raycast` with
-		// the mask only.
-		JSValue WorkspacePortalRaycast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			core::Ray ray;
-			float distance = 0.0f;
-			switch (RayFrom(context, argc, argv, ray, distance, "RaycastThroughPortals")) {
-			case RayParse::Failed:
-				return JS_EXCEPTION;
-			case RayParse::NoDirection:
-				return JS_NULL;
-			case RayParse::Ok:
-				break;
-			}
-
-			JsContext &bound = JsOf(context);
-			const auto hit = physics::Raycast(
-				*bound.World, ray, distance, {.Mask = FilterAt(context, argc, argv, 2).Mask}
-			);
-			if (!hit.has_value()) {
-				return JS_NULL;
-			}
-			return MakeHit(context, *bound.World, *hit);
+			params->Filtered = std::move(listed);
+			return JS_UNDEFINED;
 		}
 
 		// `workspace.GetRainExposure(position)`: the JavaScript twin of the
@@ -916,120 +727,6 @@ namespace engine::script {
 			if (arm->FarDistance)
 				JS_SetPropertyStr(context, result, "FarDistance", JS_NewFloat64(context, *arm->FarDistance));
 			return result;
-		}
-
-		// `workspace.OverlapBox(centre, size, params)`
-		//
-		// Axis-aligned, and it takes a `Vector3` centre where Roblox's
-		// `GetPartBoundsInBox` takes a `CFrame`, for the reason `LuauQuery.cpp`
-		// gives: `physics::OverlapBox` tests an `AABB`, and accepting a rotation
-		// nothing reads would be a query that reads as oriented and is not.
-		//
-		// `size` is the full extent, as a part's `Size` is.
-		JSValue WorkspaceOverlapBox(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			if (argc < 2) {
-				return JS_ThrowTypeError(context, "OverlapBox needs a centre and a size");
-			}
-			const core::Vector3 *centre = AsVector3(context, argv[0]);
-			const core::Vector3 *size = AsVector3(context, argv[1]);
-			if (centre == nullptr || size == nullptr) {
-				return JS_ThrowTypeError(context, "OverlapBox needs two Vector3s");
-			}
-
-			const RaycastFilter filter = FilterAt(context, argc, argv, 2);
-			const core::Vector3 half = *size * 0.5f;
-
-			std::vector<ecs::Entity> found(static_cast<size_t>(filter.MaxParts));
-			const spatial::QueryResult result = physics::OverlapBox(
-				*JsOf(context).World, core::AABB{*centre - half, *centre + half}, filter.Mask, found
-			);
-			return MakeFound(context, found, result.Written);
-		}
-
-		// `workspace.OverlapSphere(centre, radius, params)` - Roblox's
-		// `GetPartBoundsInRadius`, named for the engine because it is against the
-		// exact shape rather than its bound.
-		JSValue WorkspaceOverlapSphere(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			if (argc < 2) {
-				return JS_ThrowTypeError(context, "OverlapSphere needs a centre and a radius");
-			}
-			const core::Vector3 *centre = AsVector3(context, argv[0]);
-			if (centre == nullptr) {
-				return JS_ThrowTypeError(context, "OverlapSphere needs a Vector3 centre");
-			}
-
-			double radius = 0.0;
-			if (JS_ToFloat64(context, &radius, argv[1]) != 0) {
-				return JS_EXCEPTION;
-			}
-
-			const RaycastFilter filter = FilterAt(context, argc, argv, 2);
-			std::vector<ecs::Entity> found(static_cast<size_t>(filter.MaxParts));
-			const spatial::QueryResult result = physics::OverlapSphere(
-				*JsOf(context).World, *centre, static_cast<float>(radius), filter.Mask, found
-			);
-			return MakeFound(context, found, result.Written);
-		}
-
-		// The two casts, which are one engine function with two shapes. The
-		// split is Roblox's and is here for its reason: a script has a size or it
-		// has a radius, and a shape descriptor would be a type an author has to
-		// build before asking a question.
-		JSValue ShapeCastWith(
-			JSContext *context, int argc, JSValueConst *argv, scene::ShapeKind kind, const char *name
-		) {
-			if (argc < 3) {
-				return JS_ThrowTypeError(context, "%s needs a start, a size and a motion", name);
-			}
-
-			scene::Collider shape;
-			shape.Shape = kind;
-			core::CFrame from;
-
-			if (kind == scene::ShapeKind::Box) {
-				const core::CFrame *start = AsCFrame(context, argv[0]);
-				const core::Vector3 *size = AsVector3(context, argv[1]);
-				if (start == nullptr || size == nullptr) {
-					return JS_ThrowTypeError(context, "BlockCast needs a CFrame and a Vector3");
-				}
-				from = *start;
-				shape.Extent = *size * 0.5f;
-			} else {
-				// A sphere has no orientation to give, so this takes a position
-				// and builds the frame rather than asking for a rotation nothing
-				// reads.
-				const core::Vector3 *start = AsVector3(context, argv[0]);
-				if (start == nullptr) {
-					return JS_ThrowTypeError(context, "SphereCast needs a Vector3 start");
-				}
-				double radius = 0.0;
-				if (JS_ToFloat64(context, &radius, argv[1]) != 0) {
-					return JS_EXCEPTION;
-				}
-				from = core::CFrame{*start};
-				shape.Extent = core::Vector3{
-					static_cast<float>(radius), static_cast<float>(radius), static_cast<float>(radius)
-				};
-			}
-
-			const core::Vector3 *motion = AsVector3(context, argv[2]);
-			if (motion == nullptr) {
-				return JS_ThrowTypeError(context, "%s needs a Vector3 motion", name);
-			}
-
-			const RaycastFilter filter = FilterAt(context, argc, argv, 3);
-			std::vector<ecs::Entity> found(static_cast<size_t>(filter.MaxParts));
-			const spatial::QueryResult result =
-				physics::ShapeCast(*JsOf(context).World, shape, from, *motion, filter.Mask, found);
-			return MakeFound(context, found, result.Written);
-		}
-
-		JSValue WorkspaceBlockCast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			return ShapeCastWith(context, argc, argv, scene::ShapeKind::Box, "BlockCast");
-		}
-
-		JSValue WorkspaceSphereCast(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			return ShapeCastWith(context, argc, argv, scene::ShapeKind::Sphere, "SphereCast");
 		}
 
 		template <class T>
@@ -1197,17 +894,34 @@ namespace engine::script {
 		}
 	}
 
+	RaycastParams *AsRaycastParams(JSContext *context, JSValueConst value) {
+		return Unwrap<RaycastParams>(context, value, JsOf(context).RaycastParamsClass);
+	}
+
 	void InstallJsQueries(JSContext *context, JSValueConst global, JSValueConst workspace) {
 		JsContext &bound = JsOf(context);
 
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_DEF("CollisionGroup", RaycastParamsGet, RaycastParamsSet),
-				JS_CGETSET_DEF("MaxParts", RaycastParamsGetMax, RaycastParamsSetMax),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[0], RaycastParamsGet, RaycastParamsSet, 0),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[1], RaycastParamsGet, RaycastParamsSet, 1),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[2], RaycastParamsGet, RaycastParamsSet, 2),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[3], RaycastParamsGet, RaycastParamsSet, 3),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[4], RaycastParamsGet, RaycastParamsSet, 4),
+				JS_CGETSET_MAGIC_DEF(QUERY_FIELDS[5], RaycastParamsGet, RaycastParamsSet, 5),
+				JS_CGETSET_DEF(QUERY_FILTER_FIELD, RaycastParamsGetFilter, RaycastParamsSetFilter),
 			};
+			static_assert(std::size(QUERY_FIELDS) == 6);
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 0, RaycastParamsNew)};
-			Install<RaycastFilter>(
-				context, global, bound.RaycastParamsClass, "RaycastParams", members, 2, constructors, 1
+			Install<RaycastParams>(
+				context,
+				global,
+				bound.RaycastParamsClass,
+				"RaycastParams",
+				members,
+				static_cast<int>(std::size(members)),
+				constructors,
+				1
 			);
 		}
 
@@ -1222,14 +936,8 @@ namespace engine::script {
 			JSCFunction *Function;
 			int Arity;
 		} queries[] = {
-			{"Raycast", WorkspaceRaycast, 3},
-			{"RaycastThroughPortals", WorkspacePortalRaycast, 3},
 			{"GetWormholeArm", WorkspaceGetWormholeArm, 2},
 			{"GetRainExposure", WorkspaceGetRainExposure, 1},
-			{"OverlapBox", WorkspaceOverlapBox, 3},
-			{"OverlapSphere", WorkspaceOverlapSphere, 3},
-			{"BlockCast", WorkspaceBlockCast, 4},
-			{"SphereCast", WorkspaceSphereCast, 4},
 			{"GetServerTimeNow", WorkspaceGetServerTimeNow, 0},
 		};
 
@@ -1241,5 +949,6 @@ namespace engine::script {
 				JS_NewCFunction(context, query.Function, query.Name, query.Arity)
 			);
 		}
+		InstallJsServiceMethods(context, workspace, WorkspaceQueryMethods());
 	}
 }

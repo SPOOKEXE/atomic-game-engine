@@ -267,7 +267,8 @@ namespace engine::script {
 			{"SendingMessage", SignalKind::TextChatSendingMessage},
 			{"StateChanged", SignalKind::HumanoidStateChanged},
 			{"Stopped", SignalKind::AnimationStopped},
-			{"Touched", SignalKind::SkinContactTouched},
+			{"TouchEnded", SignalKind::TouchEnded},
+			{"Touched", SignalKind::Touched},
 		};
 
 		static_assert(

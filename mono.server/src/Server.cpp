@@ -2104,9 +2104,9 @@ namespace server {
 					const auto *rig = Publishing->Get<engine::scene::Character>(model);
 					viewer = {model, rig != nullptr ? rig->Root : engine::ecs::NULL_ENTITY};
 				}
-				engine::physics::RaycastFilter filter;
+				engine::physics::PhysicsQueryParams filter;
 				filter.Ignore = viewer;
-				filter.IncludeTriggers = false;
+				filter.Triggers = engine::physics::QueryTriggers::Exclude;
 				const engine::core::Ray ray(eye, gap.Unit());
 				const auto hit = engine::physics::Raycast(*Publishing, ray, distance, filter);
 

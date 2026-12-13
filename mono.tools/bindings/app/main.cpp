@@ -1290,19 +1290,49 @@ end
 
 -- --- queries ---------------------------------------------------------------
 
+-- The filter every world query takes. What each member leaves out is decided
+-- before any exact shape is tested.
 declare extern type RaycastParams with
+	-- Finds only what this group collides with. Raises for a group nobody
+	-- registered.
 	CollisionGroup: string
 
-	-- The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	-- which reports one hit or none.
-	--
-	-- A result exactly this long may have been truncated, which is the author's
-	-- own instruction rather than a silent loss. Clamped to 65536.
+	-- The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	-- the casts that answer with one hit ignore it.
 	MaxParts: number
+
+	-- `Exclude` passes through the listed instances and everything under them.
+	-- `Include` finds only those.
+	FilterType: "Exclude" | "Include"
+	FilterDescendantsInstances: { Instance }
+
+	-- What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only"
+
+	-- What the answer is for. A camera or an aim passes through parts marked
+	-- with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	-- one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim"
+
+	-- Whether the last query asked with this found more than it reported.
+	read Truncated: boolean
 end
 
 declare RaycastParams: {
 	new: () -> RaycastParams,
+}
+
+-- Where a query met a part. `Distance` is along the motion, and for
+-- `GetClosestPoint` it is how far the surface is, negative inside.
+export type RaycastResult = {
+	Instance: Instance,
+	Position: Vector3,
+	Normal: Vector3,
+	Distance: number,
+	-- The part's surface name: what it feels like, not what it looks like.
+	Material: string,
+	-- The query began inside the part, so `Distance` is zero.
+	StartsInside: boolean,
 }
 
 )LUAU";
@@ -2730,8 +2760,83 @@ export type CollisionGroup = {
 	CollidesWith: { string },
 }
 
--- This world's collision groups, at most 32. The server sets them: every method
--- that writes raises on a client, for an unknown name and for a full table.
+-- How two surfaces agree on one coefficient. The surface with the higher
+-- priority decides, and between equal priorities the one whose name sorts first.
+export type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply"
+
+-- What a part made of something feels like.
+export type Surface = {
+	Name: string?,
+	-- Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	-- same unless set.
+	Friction: number?,
+	StaticFriction: number?,
+	-- How much of an impact comes back, from 0 to 1.
+	Restitution: number?,
+	-- What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance: number?,
+	FrictionCombine: CombineMode?,
+	FrictionPriority: number?,
+	RestitutionCombine: CombineMode?,
+	RestitutionPriority: number?,
+	RollingResistanceCombine: CombineMode?,
+	RollingResistancePriority: number?,
+	-- The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity: Vector3?,
+}
+
+-- What happens between two names, in place of what their surfaces say.
+export type ContactRule = {
+	-- Whether the names are surfaces or collision groups. `Material` unless set.
+	Match: ("Material" | "CollisionGroup")?,
+	-- Left out, the rule is for `Second` against everything.
+	First: string?,
+	Second: string,
+	Friction: number?,
+	Restitution: number?,
+	-- False lets the two pass through each other. True unless set.
+	Enabled: boolean?,
+	-- `First` is a platform `Second` passes from below and lands on from above.
+	OneWay: boolean?,
+}
+
+-- Which news a part makes about what it touches.
+export type ContactEvents = {
+	-- True unless set.
+	Began: boolean?,
+	Ended: boolean?,
+	-- One report every step while the two touch. False unless set.
+	Persisted: boolean?,
+	-- The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold: number?,
+}
+
+-- One contact. The normal points from `Part0` to `Part1`, and the velocity is
+-- that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+-- `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+-- gone.
+export type Contact = {
+	Part0: Instance,
+	Part1: Instance,
+	-- One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean,
+	Material0: string,
+	Material1: string,
+	Position: Vector3?,
+	Normal: Vector3?,
+	RelativeVelocity: Vector3?,
+	NormalImpulse: number?,
+	TangentImpulse: number?,
+}
+
+declare extern type ContactSignal with
+	function Connect(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+end
+
+-- This world's collision groups, at most 32, its surfaces and its contact rules.
+-- The server sets them: a method that writes them raises on a client, for an
+-- unknown group and for a full table.
 declare extern type PhysicsService with
 	-- How many groups are registered, at least one: `Default` always exists.
 	read CollisionGroupCount: number
@@ -2757,6 +2862,54 @@ declare extern type PhysicsService with
 
 	-- Whether two groups collide.
 	function CollisionGroupsAreCollidable(self, first: string, second: string): boolean
+
+	-- Makes or replaces what a surface name feels like. A part gets it from
+	-- `Material` or `SurfaceName`. What the record leaves out takes the default.
+	function SetSurface(self, name: string, surface: Surface): ()
+
+	-- Removes a surface. Parts that name it feel like a part nobody set.
+	-- Returns whether there was one.
+	function RemoveSurface(self, name: string): boolean
+
+	-- A surface with every field filled in, or nil.
+	function GetSurface(self, name: string): Surface?
+	function GetSurfaces(self): { Surface }
+
+	-- Makes or replaces the rule between two names. It wins over both surfaces.
+	function SetContactRule(self, rule: ContactRule): ()
+
+	-- Removes the rule with the same `Match`, `First` and `Second`. Returns
+	-- whether there was one.
+	function RemoveContactRule(self, rule: ContactRule): boolean
+	function GetContactRules(self): { ContactRule }
+
+	-- Keeps two parts apart whatever their groups say, such as a projectile and
+	-- its owner, or lets them meet again. The pair is forgotten when either part
+	-- is destroyed.
+	function SetPartsCollidable(self, first: Instance, second: Instance, collidable: boolean): ()
+
+	-- Whether every filter lets two parts meet.
+	function PartsAreCollidable(self, first: Instance, second: Instance): boolean
+
+	-- Which filter decides about two parts, in words.
+	function GetPairFilter(self, first: Instance, second: Instance): string
+
+	-- Which contact news a part makes. Either part of a pair can silence its
+	-- beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	-- can ask for the rest.
+	function SetContactEvents(self, part: Instance, events: ContactEvents): ()
+	function GetContactEvents(self, part: Instance): ContactEvents
+
+	-- Whether camera and aim queries go through a part.
+	function SetQueryPassThrough(self, part: Instance, purposes: { Camera: boolean?, Aim: boolean? }): ()
+	function GetQueryPassThrough(self, part: Instance): { Camera: boolean, Aim: boolean }
+
+	-- Two parts began to touch, stopped, still touch, or met harder than a
+	-- part's `ImpulseThreshold`. Fired at the barrier after the step.
+	read ContactBegan: ContactSignal
+	read ContactEnded: ContactSignal
+	read ContactPersisted: ContactSignal
+	read ContactImpact: ContactSignal
 end
 
 -- What `UserCFrameChanged` calls a handler with.
@@ -3638,8 +3791,10 @@ declare task: {
 				out << "\tfunction GetContacts(self): { { Contactor: string, Point: Vector3, "
 					   "Normal: Vector3, Depth: number, Pressure: number } }\n";
 				out << "\tfunction GetContactors(self): { Instance }\n";
-				// Fires on a SkinContact with each contactor that begins pressing it.
+				// A part's contacts, each called with the other part. On a SkinContact,
+				// `Touched` fires with each contactor that begins pressing it.
 				out << "\tTouched: InstanceSignal\n";
+				out << "\tTouchEnded: InstanceSignal\n";
 				// MeshTracker: indices count from 0; Track* creates the child.
 				out << "\tfunction TrackVertex(self, vertex: number): Instance\n";
 				out << "\tfunction TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: "
@@ -4061,23 +4216,60 @@ declare task: {
 			// `PropertyDescriptor` to carry which class a reference points at,
 			// which is a change to `ecs` rather than to this generator.
 			if (name == "Workspace") {
-				// **Emitted here rather than in the hand-written block above
-				// because they hang off a *class*.** `RaycastParams` is a global
-				// and lives in the literal; these are methods on `Workspace`,
-				// and the loop that writes a class's members is this one.
-				//
-				// The volume queries answer with an array of instances and no
-				// hit information, which is what `physics::OverlapBox` and the
-				// two casts return: there is no contact point for a volume test,
-				// so a result carrying `Position` would carry an invented one.
-				out << "\tfunction OverlapBox(self, centre: Vector3, size: Vector3, "
-					   "params: RaycastParams?): { Instance }\n";
-				out << "\tfunction OverlapSphere(self, centre: Vector3, radius: number, "
-					   "params: RaycastParams?): { Instance }\n";
+				// `WorkspaceQueryMethods` in `WorldQueries.cpp`.
+				out << "\t-- The first part on the way, or nil. The direction's length is how far to\n";
+				out << "\t-- look.\n";
+				out << "\tfunction Raycast(self, origin: Vector3, direction: Vector3, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- The same cast, for scripts written against planar portals.\n";
+				out << "\tfunction RaycastThroughPortals(self, origin: Vector3, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\t-- Every part on the way, nearest first.\n";
+				out << "\tfunction RaycastAll(self, origin: Vector3, direction: Vector3, params: "
+					   "RaycastParams?): { RaycastResult }\n";
+				out << "\t-- Up to 4096 rays in one call, run over every core: one answer per ray in\n";
+				out << "\t-- order, `false` for a miss.\n";
+				out << "\tfunction RaycastBatch(self, origins: { Vector3 }, directions: { Vector3 }, "
+					   "params: RaycastParams?): { RaycastResult | false }\n";
+				out << "\t-- Where a moving box, ball, capsule or part first lands, or nil.\n";
+				out << "\tfunction Blockcast(self, from: CFrame, size: Vector3, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Spherecast(self, from: Vector3, radius: number, direction: Vector3, "
+					   "params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Capsulecast(self, from: CFrame, radius: number, height: number, "
+					   "direction: Vector3, params: RaycastParams?): RaycastResult?\n";
+				out << "\tfunction Shapecast(self, part: Instance, direction: Vector3, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- Up to 4096 balls of one radius, answered as `RaycastBatch` answers.\n";
+				out << "\tfunction SpherecastBatch(self, from: { Vector3 }, radius: number, directions: "
+					   "{ Vector3 }, params: RaycastParams?): { RaycastResult | false }\n";
+				out << "\t-- Every part a moving volume meets on its way, nearest first.\n";
 				out << "\tfunction BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, "
 					   "params: RaycastParams?): { Instance }\n";
 				out << "\tfunction SphereCast(self, from: Vector3, radius: number, motion: Vector3, "
 					   "params: RaycastParams?): { Instance }\n";
+				out << "\t-- Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
+				out << "\tfunction OverlapBox(self, centre: Vector3, size: Vector3, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartBoundsInBox(self, frame: CFrame, size: Vector3, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction OverlapSphere(self, centre: Vector3, radius: number, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartBoundsInRadius(self, centre: Vector3, radius: number, params: "
+					   "RaycastParams?): { Instance }\n";
+				out << "\tfunction OverlapCapsule(self, frame: CFrame, radius: number, height: number, "
+					   "params: RaycastParams?): { Instance }\n";
+				out << "\tfunction GetPartsInPart(self, part: Instance, params: RaycastParams?): { "
+					   "Instance }\n";
+				out << "\t-- One list of parts per ball, up to 4096 balls and 65536 parts in one call.\n";
+				out << "\tfunction OverlapSphereBatch(self, centres: { Vector3 }, radius: number, "
+					   "params: RaycastParams?): { { Instance } }\n";
+				out << "\t-- The nearest surface within `radius`, or nil.\n";
+				out << "\tfunction GetClosestPoint(self, position: Vector3, radius: number, params: "
+					   "RaycastParams?): RaycastResult?\n";
+				out << "\t-- The surface name of what is at a point, or nil for open air.\n";
+				out << "\tfunction GetMaterialAt(self, position: Vector3, params: RaycastParams?): "
+					   "string?\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -4097,33 +4289,6 @@ declare task: {
 				out << "\t\tExitLength: number?,\n";
 				out << "\t\tExitWorld: string?,\n";
 				out << "\t\tFarDistance: number?,\n";
-				out << "\t}?\n";
-
-				// Kept for scripts written against planar portals: the same
-				// straight cast and result shape as `Raycast`, written out
-				// separately because Luau cannot name an anonymous table type once.
-				out << "\tfunction RaycastThroughPortals(self, origin: Vector3, direction: Vector3, "
-					   "params: RaycastParams?): {\n";
-				out << "\t\tInstance: Instance,\n";
-				out << "\t\tPosition: Vector3,\n";
-				out << "\t\tNormal: Vector3,\n";
-				out << "\t\tDistance: number,\n";
-				out << "\t\tMaterial: string,\n";
-				out << "\t}?\n";
-
-				out << "\tfunction Raycast(self, origin: Vector3, direction: Vector3, "
-					   "params: RaycastParams?): {\n";
-				out << "\t\tInstance: Instance,\n";
-				out << "\t\tPosition: Vector3,\n";
-				out << "\t\tNormal: Vector3,\n";
-				out << "\t\tDistance: number,\n";
-
-				// **A string, where this said `Enum_Material` until v0.10.** The
-				// enum is gone and the field is `Surface::Material` now - the row
-				// a contact reads friction out of - which is a plain name.
-				// `script/LuauQuery.cpp` carries why a hit result reports that
-				// one rather than resolving the part's `Material` instance.
-				out << "\t\tMaterial: string,\n";
 				out << "\t}?\n";
 			}
 
@@ -4695,8 +4860,83 @@ declare interface CollisionGroup {
 	CollidesWith: string[];
 }
 
-// This world's collision groups, at most 32. The server sets them: every method
-// that writes throws on a client, for an unknown name and for a full table.
+// How two surfaces agree on one coefficient. The surface with the higher
+// priority decides, and between equal priorities the one whose name sorts first.
+declare type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply";
+
+// What a part made of something feels like.
+declare interface Surface {
+	Name?: string;
+	// Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	// same unless set.
+	Friction?: number;
+	StaticFriction?: number;
+	// How much of an impact comes back, from 0 to 1.
+	Restitution?: number;
+	// What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance?: number;
+	FrictionCombine?: CombineMode;
+	FrictionPriority?: number;
+	RestitutionCombine?: CombineMode;
+	RestitutionPriority?: number;
+	RollingResistanceCombine?: CombineMode;
+	RollingResistancePriority?: number;
+	// The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity?: Vector3;
+}
+
+// What happens between two names, in place of what their surfaces say.
+declare interface ContactRule {
+	// Whether the names are surfaces or collision groups. `Material` unless set.
+	Match?: "Material" | "CollisionGroup";
+	// Left out, the rule is for `Second` against everything.
+	First?: string;
+	Second: string;
+	Friction?: number;
+	Restitution?: number;
+	// False lets the two pass through each other. True unless set.
+	Enabled?: boolean;
+	// `First` is a platform `Second` passes from below and lands on from above.
+	OneWay?: boolean;
+}
+
+// Which news a part makes about what it touches.
+declare interface ContactEvents {
+	// True unless set.
+	Began?: boolean;
+	Ended?: boolean;
+	// One report every step while the two touch. False unless set.
+	Persisted?: boolean;
+	// The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold?: number;
+}
+
+// One contact. The normal points from `Part0` to `Part1`, and the velocity is
+// that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+// `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+// gone.
+declare interface Contact {
+	Part0: Instance;
+	Part1: Instance;
+	// One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean;
+	Material0: string;
+	Material1: string;
+	Position?: Vector3;
+	Normal?: Vector3;
+	RelativeVelocity?: Vector3;
+	NormalImpulse?: number;
+	TangentImpulse?: number;
+}
+
+declare interface ContactSignal {
+	Connect(handler: (contact: Contact) => void): RBXScriptConnection;
+	Once(handler: (contact: Contact) => void): RBXScriptConnection;
+}
+
+// This world's collision groups, at most 32, its surfaces and its contact rules.
+// The server sets them: a method that writes them throws on a client, for an
+// unknown group and for a full table.
 declare interface PhysicsService {
 	// How many groups are registered, at least one: `Default` always exists.
 	readonly CollisionGroupCount: number;
@@ -4722,6 +4962,54 @@ declare interface PhysicsService {
 
 	// Whether two groups collide.
 	CollisionGroupsAreCollidable(first: string, second: string): boolean;
+
+	// Makes or replaces what a surface name feels like. A part gets it from
+	// `Material` or `SurfaceName`. What the record leaves out takes the default.
+	SetSurface(name: string, surface: Surface): void;
+
+	// Removes a surface. Parts that name it feel like a part nobody set.
+	// Returns whether there was one.
+	RemoveSurface(name: string): boolean;
+
+	// A surface with every field filled in, or null.
+	GetSurface(name: string): Surface | null;
+	GetSurfaces(): Surface[];
+
+	// Makes or replaces the rule between two names. It wins over both surfaces.
+	SetContactRule(rule: ContactRule): void;
+
+	// Removes the rule with the same `Match`, `First` and `Second`. Returns
+	// whether there was one.
+	RemoveContactRule(rule: ContactRule): boolean;
+	GetContactRules(): ContactRule[];
+
+	// Keeps two parts apart whatever their groups say, such as a projectile and
+	// its owner, or lets them meet again. The pair is forgotten when either part
+	// is destroyed.
+	SetPartsCollidable(first: Instance, second: Instance, collidable: boolean): void;
+
+	// Whether every filter lets two parts meet.
+	PartsAreCollidable(first: Instance, second: Instance): boolean;
+
+	// Which filter decides about two parts, in words.
+	GetPairFilter(first: Instance, second: Instance): string;
+
+	// Which contact news a part makes. Either part of a pair can silence its
+	// beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	// can ask for the rest.
+	SetContactEvents(part: Instance, events: ContactEvents): void;
+	GetContactEvents(part: Instance): ContactEvents;
+
+	// Whether camera and aim queries go through a part.
+	SetQueryPassThrough(part: Instance, purposes: { Camera?: boolean; Aim?: boolean }): void;
+	GetQueryPassThrough(part: Instance): { Camera: boolean; Aim: boolean };
+
+	// Two parts began to touch, stopped, still touch, or met harder than a
+	// part's `ImpulseThreshold`. Fired at the barrier after the step.
+	readonly ContactBegan: ContactSignal;
+	readonly ContactEnded: ContactSignal;
+	readonly ContactPersisted: ContactSignal;
+	readonly ContactImpact: ContactSignal;
 }
 
 // What `UserCFrameChanged` calls a handler with.
@@ -4824,30 +5112,51 @@ declare interface NodeInsertSignal {
 
 // --- queries ---------------------------------------------------------------
 
+// The filter every world query takes. What each member leaves out is decided
+// before any exact shape is tested.
 declare interface RaycastParams {
+	// Finds only what this group collides with. Throws for a group nobody
+	// registered.
 	CollisionGroup: string;
 
-	// The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	// which reports one hit or none.
-	//
-	// A result exactly this long may have been truncated, which is the author's
-	// own instruction rather than a silent loss. Clamped to 65536.
+	// The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	// the casts that answer with one hit ignore it.
 	MaxParts: number;
+
+	// `Exclude` passes through the listed instances and everything under them.
+	// `Include` finds only those.
+	FilterType: "Exclude" | "Include";
+	FilterDescendantsInstances: Instance[];
+
+	// What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only";
+
+	// What the answer is for. A camera or an aim passes through parts marked
+	// with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	// one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim";
+
+	// Whether the last query asked with this found more than it reported.
+	readonly Truncated: boolean;
 }
 
 declare const RaycastParams: {
 	new: () => RaycastParams;
 };
 
+// Where a query met a part. `Distance` is along the motion, and for
+// `GetClosestPoint` it is how far the surface is, negative inside.
 declare interface RaycastResult {
 	readonly Instance: Instance;
 	readonly Position: Vector3;
 	readonly Normal: Vector3;
 	readonly Distance: number;
 
-	// The `Surface` name - what the part is like to touch, not what it looks
-	// like. See the Luau declaration above for why it is a string.
+	// The part's surface name: what it feels like, not what it looks like.
 	readonly Material: string;
+
+	// The query began inside the part, so `Distance` is zero.
+	readonly StartsInside: boolean;
 }
 
 )TS";
@@ -6725,6 +7034,7 @@ declare const task: {
 					   "Depth: number; Pressure: number }[];\n";
 				out << "\tGetContactors(): Instance[];\n";
 				out << "\treadonly Touched: InstanceSignal;\n";
+				out << "\treadonly TouchEnded: InstanceSignal;\n";
 				// MeshTracker, matching the Luau half.
 				out << "\tTrackVertex(vertex: number): Instance;\n";
 				out << "\tTrackTriangle(triangle: number, weights?: Vector3, normalOffset?: number): "
@@ -7157,24 +7467,38 @@ declare const task: {
 			// `Instance` would have intersected to something no assignment
 			// satisfies.
 			if (name == "Workspace") {
+				out << "\t// The first part on the way, or null. The direction's length is how far to\n";
+				out << "\t// look.\n";
 				out << "\tRaycast(origin: Vector3, direction: Vector3, params?: RaycastParams): "
 					   "RaycastResult | null;\n";
-				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, "
+				out << "\t// The same cast, for scripts written against planar portals.\n";
+				out << "\tRaycastThroughPortals(origin: Vector3, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\t// Every part on the way, nearest first.\n";
+				out << "\tRaycastAll(origin: Vector3, direction: Vector3, params?: RaycastParams): "
+					   "RaycastResult[];\n";
+				out << "\t// Up to 4096 rays in one call, run over every core: one answer per ray in\n";
+				out << "\t// order, `false` for a miss.\n";
+				out << "\tRaycastBatch(origins: Vector3[], directions: Vector3[], params?: "
+					   "RaycastParams): (RaycastResult | false)[];\n";
+				out << "\t// Where a moving box, ball, capsule or part first lands, or null.\n";
+				out << "\tBlockcast(from: CFrame, size: Vector3, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\tSpherecast(from: Vector3, radius: number, direction: Vector3, params?: "
+					   "RaycastParams): RaycastResult | null;\n";
+				out << "\tCapsulecast(from: CFrame, radius: number, height: number, direction: Vector3, "
 					   "params?: RaycastParams): RaycastResult | null;\n";
-				out << "\tGetRainExposure(position: Vector3): number;\n";
-				out << "\tGetWormholeArm(origin: Vector3, direction: Vector3): { EntryDistance: number; "
-					   "Exits: boolean; ExitPosition?: Vector3; ExitDirection?: Vector3; ExitLength?: "
-					   "number; "
-					   "ExitWorld?: string; FarDistance?: number } "
-					   "| null;\n";
-				out << "\tOverlapBox(centre: Vector3, size: Vector3, params?: RaycastParams): "
-					   "Instance[];\n";
-				out << "\tOverlapSphere(centre: Vector3, radius: number, params?: RaycastParams): "
-					   "Instance[];\n";
-				out << "\tBlockCast(from: CFrame, size: Vector3, motion: Vector3, "
-					   "params?: RaycastParams): Instance[];\n";
-				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, "
-					   "params?: RaycastParams): Instance[];\n";
+				out << "\tShapecast(part: Instance, direction: Vector3, params?: RaycastParams): "
+					   "RaycastResult | null;\n";
+				out << "\t// Up to 4096 balls of one radius, answered as `RaycastBatch` answers.\n";
+				out << "\tSpherecastBatch(from: Vector3[], radius: number, directions: Vector3[], "
+					   "params?: RaycastParams): (RaycastResult | false)[];\n";
+				out << "\t// Every part a moving volume meets on its way, nearest first.\n";
+				out << "\tBlockCast(from: CFrame, size: Vector3, motion: Vector3, params?: "
+					   "RaycastParams): Instance[];\n";
+				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, params?: "
+					   "RaycastParams): Instance[];\n";
+				out << "\t// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 

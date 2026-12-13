@@ -29,6 +29,7 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -667,6 +668,36 @@ namespace engine::script {
 				return nullptr;
 			}
 
+			RaycastParams *AsQueryParams(size_t index) override {
+				if (index >= Argc || JS_IsNull(Argv[index]) || JS_IsUndefined(Argv[index])) return nullptr;
+				RaycastParams *params = AsRaycastParams(Context, Argv[index]);
+				if (params == nullptr) Raise("expected a RaycastParams");
+				return params;
+			}
+
+			size_t ListLength(size_t index) override {
+				if (index >= Argc || !JS_IsArray(Argv[index])) Raise("expected an array");
+				JSValue held = JS_GetPropertyStr(Context, Argv[index], "length");
+				uint32_t count = 0;
+				JS_ToUint32(Context, &count, held);
+				JS_FreeValue(Context, held);
+				return count;
+			}
+
+			void ReadVectors(size_t index, std::vector<core::Vector3> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, Argv[index], static_cast<uint32_t>(at));
+					const core::Vector3 *vector = AsVector3(Context, item);
+					const bool found = vector != nullptr;
+					if (found) out.push_back(*vector);
+					JS_FreeValue(Context, item);
+					if (!found) Raise("expected an array of Vector3 values");
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				if (index >= Argc || !JS_IsArray(Argv[index])) {
@@ -957,14 +988,31 @@ namespace engine::script {
 			}
 
 			void ReturnInstances(std::span<const Entity> values) override {
+				Set(MakeInstances(values));
+			}
+
+			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
 				JSValue array = JS_NewArray(Context);
-				uint32_t written = 0;
-				const auto &role = Role();
-				const bool client = role.Client && !role.Server;
-				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(World(), value, client)) continue;
-					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
-				}
+				for (size_t index = 0; index < lists.size(); index++)
+					JS_SetPropertyUint32(
+						Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index])
+					);
+				Set(array);
+			}
+
+			void ReturnHit(const ScriptHit &hit) override {
+				Set(hit.Instance == ecs::NULL_ENTITY ? JS_NULL : MakeHit(hit));
+			}
+
+			void ReturnHits(std::span<const ScriptHit> hits) override {
+				JSValue array = JS_NewArray(Context);
+				for (size_t index = 0; index < hits.size(); index++)
+					JS_SetPropertyUint32(
+						Context,
+						array,
+						static_cast<uint32_t>(index),
+						hits[index].Instance == ecs::NULL_ENTITY ? JS_FALSE : MakeHit(hits[index])
+					);
 				Set(array);
 			}
 
@@ -1128,6 +1176,37 @@ namespace engine::script {
 			}
 
 		  private:
+			JSValue MakeInstances(std::span<const Entity> values) {
+				JSValue array = JS_NewArray(Context);
+				uint32_t written = 0;
+				const auto &role = Role();
+				const bool client = role.Client && !role.Server;
+				for (const Entity value : values) {
+					if (!InstanceVisibleToScript(World(), value, client)) continue;
+					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
+				}
+				return array;
+			}
+
+			// One hit, as the object a script reads. `Material` is always a
+			// string, empty for a part nobody gave a surface.
+			JSValue MakeHit(const ScriptHit &hit) {
+				JSValue result = JS_NewObject(Context);
+				JS_SetPropertyStr(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
+				JS_SetPropertyStr(Context, result, "Position", MakeVector3(Context, hit.Position));
+				JS_SetPropertyStr(Context, result, "Normal", MakeVector3(Context, hit.Normal));
+				JS_SetPropertyStr(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
+				JS_SetPropertyStr(
+					Context,
+					result,
+					"Material",
+					JS_NewStringLen(Context, hit.Material.data(), hit.Material.size())
+				);
+				JS_SetPropertyStr(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
+				JS_PreventExtensions(Context, result);
+				return result;
+			}
+
 			// Hands back a promise and keeps its resolver under `key`.
 			//
 			// **`insert_or_assign` rather than `emplace`**, for the Luau half's

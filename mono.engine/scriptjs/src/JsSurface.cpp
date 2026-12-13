@@ -177,7 +177,9 @@ namespace engine::script {
 			// `ChildRemoved` is delivered at the barrier like the four above,
 			// and also needs the removal hook below to note each leaving
 			// instance's name, so a handler can read a destroyed child's `Name`.
-			if (kind == SignalKind::ChildRemoved) {
+			// The end of a contact may name a destroyed part for the same reason.
+			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
+				kind == SignalKind::PhysicsContact) {
 				bound.World->ObserveTree();
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {
@@ -1927,7 +1929,8 @@ namespace engine::script {
 			JS_CGETSET_DEF("OnTeleport", InstanceTreeSignal<SignalKind::PlayerTeleport>, nullptr),
 			JS_CGETSET_DEF("OnParticleCollision", InstanceTreeSignal<SignalKind::ParticleCollision>, nullptr),
 			JS_CGETSET_DEF("Interacted", InstanceTreeSignal<SignalKind::AffordanceInteracted>, nullptr),
-			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::SkinContactTouched>, nullptr),
+			JS_CGETSET_DEF("Touched", InstanceTreeSignal<SignalKind::Touched>, nullptr),
+			JS_CGETSET_DEF("TouchEnded", InstanceTreeSignal<SignalKind::TouchEnded>, nullptr),
 			// A humanoid's state signals, fired by the character-state pump.
 			JS_CGETSET_DEF("StateChanged", InstanceTreeSignal<SignalKind::HumanoidStateChanged>, nullptr),
 			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),

@@ -718,7 +718,7 @@ and never with Workspace, even at the same coordinates. The property is the
 `scene::SyncWorldMembership` derives `scene::PhysicsRoot` from it at the next
 sync. Setting it false drops the frame's physics world, and true again starts
 a fresh one. A raycast asks Workspace unless it names the frame as its root
-(`physics::RaycastFilter::Root`). See `mono.engine/physics/AGENTS.md`, "One
+(`physics::PhysicsQueryParams::Root`). See `mono.engine/physics/AGENTS.md`, "One
 physics world per physics root".
 
 ## Responsive displays and safe areas

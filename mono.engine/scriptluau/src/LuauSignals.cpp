@@ -33,7 +33,9 @@ namespace engine::script {
 			// `ChildRemoved` is delivered at the barrier like the four above,
 			// and also needs the removal hook below to note each leaving
 			// instance's name, so a handler can read a destroyed child's `Name`.
-			if (kind == SignalKind::ChildRemoved) {
+			// The end of a contact may name a destroyed part for the same reason.
+			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
+				kind == SignalKind::PhysicsContact) {
 				context.World->ObserveTree();
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {

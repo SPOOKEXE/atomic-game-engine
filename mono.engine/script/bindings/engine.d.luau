@@ -583,11 +583,13 @@ declare extern type CellRevisionSignal with
 	function Connect(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
 	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
 end
+
 -- `WorldStreamingService.CellFailed`, called with the cell and why.
 declare extern type CellFailedSignal with
 	function Connect(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
 	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
 end
+
 -- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -668,19 +670,49 @@ end
 
 -- --- queries ---------------------------------------------------------------
 
+-- The filter every world query takes. What each member leaves out is decided
+-- before any exact shape is tested.
 declare extern type RaycastParams with
+	-- Finds only what this group collides with. Raises for a group nobody
+	-- registered.
 	CollisionGroup: string
 
-	-- The most entities an overlap or a cast will report. Ignored by `Raycast`,
-	-- which reports one hit or none.
-	--
-	-- A result exactly this long may have been truncated, which is the author's
-	-- own instruction rather than a silent loss. Clamped to 65536.
+	-- The most parts an overlap or a cast reports, at most 65536. `Raycast` and
+	-- the casts that answer with one hit ignore it.
 	MaxParts: number
+
+	-- `Exclude` passes through the listed instances and everything under them.
+	-- `Include` finds only those.
+	FilterType: "Exclude" | "Include"
+	FilterDescendantsInstances: { Instance }
+
+	-- What to do with parts whose `CanCollide` is false.
+	Triggers: "Include" | "Exclude" | "Only"
+
+	-- What the answer is for. A camera or an aim passes through parts marked
+	-- with `PhysicsService:SetQueryPassThrough`. Movement passes through
+	-- one-way surfaces that its direction may pass.
+	Purpose: "Any" | "Movement" | "Camera" | "Aim"
+
+	-- Whether the last query asked with this found more than it reported.
+	read Truncated: boolean
 end
 
 declare RaycastParams: {
 	new: () -> RaycastParams,
+}
+
+-- Where a query met a part. `Distance` is along the motion, and for
+-- `GetClosestPoint` it is how far the surface is, negative inside.
+export type RaycastResult = {
+	Instance: Instance,
+	Position: Vector3,
+	Normal: Vector3,
+	Distance: number,
+	-- The part's surface name: what it feels like, not what it looks like.
+	Material: string,
+	-- The query began inside the part, so `Distance` is zero.
+	StartsInside: boolean,
 }
 
 -- --- the enums ------------------------------------------------------------
@@ -800,6 +832,7 @@ end
 
 declare extern type Enum_GuiState extends EnumItem with
 end
+
 declare extern type Enum_HighlightDepthMode extends EnumItem with
 end
 
@@ -955,8 +988,10 @@ end
 
 declare extern type Enum_StreamingCellPolicy extends EnumItem with
 end
+
 declare extern type Enum_StreamingMode extends EnumItem with
 end
+
 declare extern type Enum_StrokeSizingMode extends EnumItem with
 end
 
@@ -980,6 +1015,7 @@ end
 
 declare extern type Enum_TextDirection extends EnumItem with
 end
+
 declare extern type Enum_TextTruncate extends EnumItem with
 end
 
@@ -2120,114 +2156,6 @@ declare DateTime: {
 	fromIsoDate: (iso: string) -> DateTime?,
 }
 
--- Bulk, deterministic kernels over packed little-endian vertex streams: f32
--- values, u32 indices, u16 skin indices. Each returns false and writes nothing
--- when a stream is too short for its count or an index is out of range.
--- `script/MeshKernels.hpp` gives every layout.
-declare MeshKernels: {
-	-- out[i] += a * x[i] for count f32 values.
-	Axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
-	-- out[v * stride + k] += weights[v] * x[v * stride + k].
-	WeightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
-	-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
-	-- weights per vertex.
-	Transform: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
-	-- Area-weighted normals over u32 triangles; weld names each vertex's
-	-- canonical vertex so seam duplicates share a normal.
-	Normals: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
-	-- Masked Laplacian smoothing over CSR adjacency (u32 offsets, u32 neighbours).
-	Laplacian: (out: buffer, positions: buffer, adjacency: { buffer } | { offsets: buffer, neighbours: buffer }, mask: buffer?, iterations: number, amount: number) -> boolean,
-	-- out[i] = input[indices[i]], each element width 4-byte words.
-	Gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- out[indices[i]] = input[i]; a later entry wins a shared slot.
-	Scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
-	-- components values per row from input (row indices[indexOffset / 4 + r]
-	-- when given) to out row r, converted between "u8", "u16", "u32" and
-	-- "f32" as value * multiply / divide in doubles.
-	Interleave: (out: buffer, to: { offset: number, stride: number, type: string }, input: buffer, from: { offset: number, stride: number, type: string }, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
-	-- f32 depth under each vertex along its inward normal, marched through a
-	-- cell hash from starts[v] (limit skips it), plus inset.
-	InnerDepth: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
-}
-
--- Texture-space painting of a UV-mapped mesh from shapes on its surface, in
--- the same arithmetic as plain Luau loops over the same numbers. Nil and
--- nothing written when a buffer is too short or an index is out of range.
--- `script/RasterKernels.hpp` gives every layout.
-declare RasterKernels: {
-	-- Capsules (9 f32: a, b, radius, strength, kind) rasterised into one UDIM
-	-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
-	-- any texel was written (or raised, with channels).
-	Capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { triangles: number, triangleCount: number, cornerVertex: number, cornerUV: number, positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
-}
-
--- The inner loops of a script's own cloth, soft tissue and soft bones, over
--- little-endian f64 buffers; each matches a Luau loop over the same numbers
--- in doubles. False and nothing written when a buffer is too short or an
--- index is out of range. `script/DeformKernels.hpp` gives every layout.
-declare DeformKernels: {
-	-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
-	SolveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
-	-- Translational shape matching over CSR clusters.
-	ShapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
-	-- Dual-quaternion skinning of a bone chain with stretch and girth.
-	DualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
-}
-
--- Geometry-node kernels over f64 x, y, z position and u32 index buffers, in
--- the same arithmetic as plain Luau loops over the same numbers. False and
--- nothing written when a buffer is too short. `script/GeometryKernels.hpp`
--- gives every size.
-declare GeometryKernels: {
-	Bands: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
-	Tube: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
-	Lathe: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
-	Cap: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
-	Stitch: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
-	Mirror: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
-	Merge: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
-	-- One level; the vertex count written, or false.
-	Subdivide: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
-	-- Nearest point on a list of triangles (stride f64 each: a, b, c, value)
-	-- and its value; a triangle whose first corner is reach farther than the
-	-- best so far is skipped. Nil when the buffer is short.
-	NearestOnTriangles: (triangles: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number, number, number, number),
-	-- The triangles of selected groups (u8 per vertex in mesh; selected[group]
-	-- nonzero) leaning toward (ox, oy, oz) past the threshold cosine, as a new
-	-- buffer of 11 f64 each: a, b, c, values[a] (f64 per vertex), area.
-	FacingTriangles: (mesh: buffer, streams: { positions: number, triangles: number, triangleCount: number, groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
-}
-
--- A hit on a triangle tree. Triangle counts from 0, like the index stream;
--- A, B and C are the barycentric weights of the hit point.
-export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
-
--- Triangle math, and trees over packed streams (f32 xyz positions, u32 ijk
--- triangles). A tree is a self-contained buffer: it copies the corners, so it
--- is rebuilt after the positions move. `script/Geometry.hpp` has the layout.
-declare Triangle: {
-	-- Weights of the point on triangle abc closest to p.
-	ClosestBarycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
-	-- That point, its weights and its squared distance from p.
-	Closest: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
-	-- The point at weights (wa, wb, wc) on abc.
-	Evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
-	-- Unit normal by the right-hand rule, or zero for a degenerate triangle.
-	Normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
-	Area: (a: Vector3, b: Vector3, c: Vector3) -> number,
-	-- Distance (in multiples of direction) and weights where the ray meets abc.
-	-- twoSided defaults to true; false skips back faces.
-	Raycast: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
-	-- nil when a stream is too short or an index names no vertex.
-	BuildTree: (positions: buffer, triangles: buffer, count: number) -> buffer?,
-	TreeTriangleCount: (tree: buffer) -> number,
-	CastTree: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
-	-- Every hit along the ray, nearest first.
-	CastTreeAll: (tree: buffer, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
-	-- The closest surface point within limit; Distance is straight-line.
-	NearestInTree: (tree: buffer, point: Vector3, limit: number?) -> TriangleHit?,
-}
-
 -- PNG bytes to and from 8-bit straight alpha RGBA, top row first, as a buffer
 -- of width * height * 4 bytes, a flat array of those numbers, or rows
 -- rows[y][x] = {r, g, b, a?}. level is the deflate level, 0 to 9 (default 6).
@@ -2241,6 +2169,251 @@ declare Png: {
 	ToArray2D: (png: buffer) -> ({ { { number } } }?, string?),
 }
 
+
+-- Luau's own `math`, and the engine's groups on it. `docs/engine/MATH.md` is
+-- the reference, with every buffer layout.
+--
+-- Rays are an origin and a direction: distances are in multiples of the
+-- direction, so a direction that spans a segment with a limit of 1 tests the
+-- segment. A miss is nil. A mesh is lists or buffers, and a function that
+-- answers with a mesh answers in the kind it was given. A function ending in
+-- `Into` writes to buffers the caller owns and returns false, having written
+-- nothing, when one is too short or an index is out of range.
+export type MathMesh = { Positions: { Vector3 }, Indices: { number } }
+export type MathBufferMesh = {
+	Positions: buffer,
+	Indices: buffer,
+	-- Counts default to what the buffers hold.
+	VertexCount: number?,
+	IndexCount: number?,
+	-- Defaults to "f32" and "u32".
+	PositionType: ("f32" | "f64")?,
+	IndexType: ("u16" | "u32")?,
+	-- Bytes. A stride of 0 is tightly packed.
+	PositionOffset: number?,
+	PositionStride: number?,
+	IndexOffset: number?,
+}
+-- A hit on a mesh. Triangle counts from 0, like the indices; A, B and C are
+-- the weights of the hit point on the triangle's corners.
+export type TriangleHit = { Triangle: number, Distance: number, Position: Vector3, A: number, B: number, C: number }
+-- Where one value per row sits in a buffer, in bytes.
+export type MathField = { Offset: number, Stride: number, Type: "u8" | "u16" | "u32" | "f32" }
+-- MaxBend is radians per joint; a negative entry is unlimited.
+export type ChainOptions = { Iterations: number?, Tolerance: number?, Pole: Vector3?, MaxBend: { number }? }
+
+declare math: {
+	pi: number,
+	huge: number,
+	nan: number,
+	e: number,
+	phi: number,
+	sqrt2: number,
+	tau: number,
+	abs: (n: number) -> number,
+	acos: (n: number) -> number,
+	asin: (n: number) -> number,
+	atan: (n: number) -> number,
+	atan2: (y: number, x: number) -> number,
+	ceil: (n: number) -> number,
+	clamp: (n: number, min: number, max: number) -> number,
+	cos: (n: number) -> number,
+	cosh: (n: number) -> number,
+	deg: (n: number) -> number,
+	exp: (n: number) -> number,
+	floor: (n: number) -> number,
+	fmod: (a: number, b: number) -> number,
+	frexp: (n: number) -> (number, number),
+	isfinite: (n: number) -> boolean,
+	isinf: (n: number) -> boolean,
+	isnan: (n: number) -> boolean,
+	ldexp: (s: number, e: number) -> number,
+	lerp: (a: number, b: number, t: number) -> number,
+	log: (n: number, base: number?) -> number,
+	log10: (n: number) -> number,
+	map: (n: number, inmin: number, inmax: number, outmin: number, outmax: number) -> number,
+	max: (number, ...number) -> number,
+	min: (number, ...number) -> number,
+	modf: (n: number) -> (number, number),
+	noise: (x: number, y: number?, z: number?) -> number,
+	pow: (n: number, exponent: number) -> number,
+	rad: (n: number) -> number,
+	random: (number?, number?) -> number,
+	randomseed: (seed: number) -> (),
+	round: (n: number) -> number,
+	sign: (n: number) -> number,
+	sin: (n: number) -> number,
+	sinh: (n: number) -> number,
+	sqrt: (n: number) -> number,
+	tan: (n: number) -> number,
+	tanh: (n: number) -> number,
+
+	raycast: {
+		-- Distance and corner weights. twoSided defaults to true; false skips a
+		-- triangle seen from behind.
+		triangle: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?, number?),
+		-- Distance, and u, v with a at (0, 0), b at (1, 0), c at (1, 1), d at (0, 1).
+		quad: (origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3, limit: number?, twoSided: boolean?) -> (number?, number?, number?),
+		-- Distance, position and normal against a turned box of a full size.
+		box: (origin: Vector3, direction: Vector3, frame: CFrame, size: Vector3, limit: number?) -> (number?, Vector3?, Vector3?),
+		-- The same against an axis-aligned box.
+		bounds: (origin: Vector3, direction: Vector3, minimum: Vector3, maximum: Vector3, limit: number?) -> (number?, Vector3?, Vector3?),
+		sphere: (origin: Vector3, direction: Vector3, centre: Vector3, radius: number, limit: number?) -> (number?, Vector3?, Vector3?),
+		-- Distance and position, from either side.
+		plane: (origin: Vector3, direction: Vector3, point: Vector3, normal: Vector3, limit: number?) -> (number?, Vector3?),
+		-- The nearest triangle of a tree from `math.mesh.buildTree`, or of a mesh.
+		nearest: (triangles: buffer | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> TriangleHit?,
+		-- Every triangle met, nearest first.
+		all: (triangles: buffer | MathMesh | MathBufferMesh, origin: Vector3, direction: Vector3, limit: number?, twoSided: boolean?) -> { TriangleHit },
+	},
+
+	triangles: {
+		-- The closest point, its weights, and its squared distance from p.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (Vector3, number, number, number, number),
+		-- The weights of p moved straight onto the plane; negative outside.
+		barycentric: (p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> (number, number, number),
+		evaluate: (a: Vector3, b: Vector3, c: Vector3, wa: number, wb: number, wc: number) -> Vector3,
+		-- Unit, by the right-hand rule; zero when there is no area.
+		normal: (a: Vector3, b: Vector3, c: Vector3) -> Vector3,
+		area: (a: Vector3, b: Vector3, c: Vector3) -> number,
+		-- The nearest point on rows of stride f64 (a, b, c, value) and its value.
+		-- A row whose first corner is reach farther than the best is skipped.
+		nearest: (rows: buffer, count: number, stride: number, x: number, y: number, z: number, reach: number) -> (number?, number?, number?, number?),
+		-- The triangles of selected groups that lean toward (ox, oy, oz) past the
+		-- threshold cosine, as a new buffer of rows of 11 f64 for `nearest`.
+		facing: (mesh: buffer, streams: { Positions: number, Triangles: number, TriangleCount: number, Groups: number }, selected: buffer, values: buffer, ox: number, oy: number, oz: number, threshold: number) -> buffer?,
+	},
+
+	quads: {
+		-- The closest point, its u and v, and its squared distance from p.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> (Vector3, number, number, number),
+		evaluate: (a: Vector3, b: Vector3, c: Vector3, d: Vector3, u: number, v: number) -> Vector3,
+		normal: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> Vector3,
+		area: (a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> number,
+	},
+
+	segments: {
+		-- The closest point and how far along it is, 0 to 1.
+		closestTo: (p: Vector3, a: Vector3, b: Vector3) -> (Vector3, number),
+		-- The closest point on each segment, and how far along each.
+		closestBetween: (a1: Vector3, b1: Vector3, a2: Vector3, b2: Vector3) -> (Vector3, Vector3, number, number),
+	},
+
+	boxes: {
+		-- p itself when it is inside.
+		closestTo: (p: Vector3, frame: CFrame, size: Vector3) -> Vector3,
+		contains: (p: Vector3, frame: CFrame, size: Vector3) -> boolean,
+		-- Zero inside.
+		distance: (p: Vector3, frame: CFrame, size: Vector3) -> number,
+		-- The smallest world-aligned box around a turned one: its two corners.
+		bounds: (frame: CFrame, size: Vector3) -> (Vector3, Vector3),
+	},
+
+	planes: {
+		closestTo: (p: Vector3, point: Vector3, normal: Vector3) -> Vector3,
+		-- Positive on the side the normal points to.
+		distance: (p: Vector3, point: Vector3, normal: Vector3) -> number,
+	},
+
+	mesh: {
+		-- A circle of radius swept along path. Sides default to 16, 3 to 256.
+		tube: ((path: { Vector3 }, radius: number, sides: number?, closed: boolean?) -> MathMesh) & ((path: buffer, radius: number, sides: number?, closed: boolean?) -> MathBufferMesh),
+		-- A profile (X radius, Y height) turned about +Y.
+		lathe: ((profile: { Vector3 }, sides: number?) -> MathMesh) & ((profile: buffer, sides: number?) -> MathBufferMesh),
+		-- A loop closed by a fan, its centre raised dome along the loop's normal.
+		cap: ((loop: { Vector3 }, dome: number?) -> MathMesh) & ((loop: buffer, dome: number?) -> MathBufferMesh),
+		-- A band between two loops, resampled to one count.
+		stitch: ((a: { Vector3 }, b: { Vector3 }) -> MathMesh) & ((a: buffer, b: buffer) -> MathBufferMesh),
+		merge: ((a: MathMesh, b: MathMesh) -> MathMesh) & ((a: MathBufferMesh, b: MathBufferMesh) -> MathBufferMesh),
+		-- Every triangle split into four, flat.
+		subdivide: ((mesh: MathMesh) -> MathMesh) & ((mesh: MathBufferMesh) -> MathBufferMesh),
+		-- Reflected across the plane through the origin normal to axis, and joined.
+		mirror: ((mesh: MathMesh, axis: ("X" | "Y" | "Z")?) -> MathMesh) & ((mesh: MathBufferMesh, axis: ("X" | "Y" | "Z")?) -> MathBufferMesh),
+		-- Vertices within tolerance (default 1e-4) become one.
+		weld: ((mesh: MathMesh, tolerance: number?) -> MathMesh) & ((mesh: MathBufferMesh, tolerance: number?) -> MathBufferMesh),
+		-- Points spread over the surface by area, the same for the same seed.
+		scatter: (mesh: MathMesh | MathBufferMesh, count: number, seed: number?) -> { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } },
+		-- One unit normal per vertex, each face weighted by its area.
+		normals: ((mesh: MathMesh) -> { Vector3 }) & ((mesh: MathBufferMesh) -> buffer),
+		-- A tree for `math.raycast` and `closestTo`. It copies the corners, so
+		-- build it again after they move.
+		buildTree: (mesh: MathMesh | MathBufferMesh) -> buffer?,
+		treeTriangleCount: (tree: buffer) -> number,
+		-- The closest surface point within limit of p.
+		closestTo: (triangles: buffer | MathMesh | MathBufferMesh, p: Vector3, limit: number?) -> TriangleHit?,
+		-- Whether the mesh is buffers these functions read in place: the layout
+		-- fits the buffers. Never raises.
+		isBufferCompatible: (mesh: any) -> boolean,
+		-- What is wrong with a mesh, its indices included; nil when it is whole.
+		validate: (mesh: any) -> string?,
+
+		bandsInto: (indices: buffer, rings: number, sides: number, closed: boolean) -> boolean,
+		tubeInto: (positions: buffer, points: buffer, count: number, radius: number, taper: number, sides: number, closed: boolean) -> boolean,
+		latheInto: (positions: buffer, profile: buffer, rows: number, sides: number, ox: number, oy: number, oz: number) -> boolean,
+		capInto: (positions: buffer, indices: buffer, points: buffer, count: number, height: number, rings: number, flip: boolean) -> boolean,
+		stitchInto: (positions: buffer, a: buffer, aCount: number, b: buffer, bCount: number, count: number) -> boolean,
+		mirrorInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> boolean,
+		-- The vertex count written, or false.
+		subdivideInto: (positions: buffer, indices: buffer, source: buffer, vertices: number, sourceIndices: buffer, indexCount: number) -> number | false,
+		mergeInto: (positions: buffer, indices: buffer, a: buffer, aVertices: number, aIndices: buffer, aIndexCount: number, b: buffer, bVertices: number, bIndices: buffer, bIndexCount: number) -> boolean,
+		-- Linear blend skinning: 3x4 row-major matrices, 4 u16 indices and 4 f32
+		-- weights per vertex.
+		skinInto: (out: buffer, input: buffer, matrices: buffer, indices: buffer, weights: buffer, count: number) -> boolean,
+		-- weld names each vertex's canonical vertex, so a seam shares a normal.
+		normalsInto: (out: buffer, positions: buffer, triangles: buffer, weld: buffer?, count: number) -> boolean,
+		-- Masked Laplacian smoothing; vertex v's neighbours are
+		-- neighbours[offsets[v]] up to neighbours[offsets[v + 1]].
+		smoothInto: (out: buffer, positions: buffer, offsets: buffer, neighbours: buffer, mask: buffer?, iterations: number, amount: number) -> boolean,
+		-- f32 depth under each vertex along its inward normal, marched through a
+		-- cell hash from starts[v] (limit skips it), plus inset.
+		depthInto: (out: buffer, positions: buffer, normals: buffer, triangles: buffer, triangleCount: number, vertexCount: number, starts: buffer, limit: number, cell: number, inset: number) -> boolean,
+	},
+
+	-- Arithmetic over f32 values and u32 indices.
+	streams: {
+		-- out[i] += a * x[i].
+		axpy: (out: buffer, a: number, x: buffer, count: number) -> boolean,
+		-- out[v * stride + k] += weights[v] * x[v * stride + k].
+		weightedAxpy: (out: buffer, weights: buffer, x: buffer, count: number, stride: number) -> boolean,
+		-- out[i] = input[indices[i]], each element width 4-byte words.
+		gather: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+		-- out[indices[i]] = input[i]; a later entry wins a shared slot.
+		scatter: (out: buffer, input: buffer, indices: buffer, width: number) -> boolean,
+		-- components values per row from input (row indices[indexOffset / 4 + r]
+		-- when given) to out row r, converted as value * multiply / divide.
+		interleave: (out: buffer, to: MathField, input: buffer, from: MathField, components: number, count: number, indices: buffer?, indexOffset: number?, multiply: number?, divide: number?) -> boolean,
+	},
+
+	-- The inner loops of a script's own cloth, soft tissue and soft bones, over
+	-- f64 values.
+	deform: {
+		-- XPBD links: per link u32 a, u32 b, f64 rest, compliance, squashCompliance.
+		solveLinks: (positions: buffer, weights: buffer, links: buffer, count: number, iterations: number) -> boolean,
+		shapeMatch: (positions: buffer, pinned: buffer, offsets: buffer, members: buffer, rest: buffer, clusters: number, share: number) -> boolean,
+		dualQuaternionSkin: (out: buffer, rest: buffer, bones: buffer, boneCount: number, offsets: buffer, influences: buffer, vertices: number, girth: number) -> boolean,
+	},
+
+	raster: {
+		-- Capsules (9 f32: a, b, radius, strength, kind) painted into one UDIM
+		-- tile of RGBA8 pixels; mesh streams are byte offsets into `mesh`. Whether
+		-- any texel was written (or raised, with channels); nil when refused.
+		capsules: (pixels: buffer, width: number, height: number, tile: number, mesh: buffer, streams: { Triangles: number, TriangleCount: number, CornerVertex: number, CornerUV: number, Positions: number }, values: buffer, capsules: buffer, count: number, kinds: buffer, cell: number, channels: boolean?) -> boolean?,
+	},
+
+	-- Bone chains: joint positions root first, or local frames where locals[i] is
+	-- bone i in bone i - 1 and locals[1] the root bone in base.
+	kinematics: {
+		forward: (base: CFrame, locals: { CFrame }) -> { CFrame },
+		toLocal: (base: CFrame, worlds: { CFrame }) -> { CFrame },
+		-- Analytic three-joint solve; the knee bends toward pole.
+		twoBone: (root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?) -> { Mid: Vector3, Tip: Vector3, Reached: boolean },
+		fabrik: (joints: { Vector3 }, target: Vector3, options: ChainOptions?) -> { Joints: { Vector3 }, Error: number, Iterations: number },
+		-- Turns local rotations only, so bone twist is kept.
+		ccd: (base: CFrame, locals: { CFrame }, target: Vector3, options: ChainOptions?) -> { Locals: { CFrame }, Error: number, Iterations: number },
+		-- World frames moved onto solved joints, each turned the least way.
+		aim: (worlds: { CFrame }, joints: { Vector3 }) -> { CFrame },
+	},
+}
 -- --- the class tree -------------------------------------------------------
 
 declare extern type Instance with
@@ -2334,6 +2507,7 @@ declare extern type Instance with
 	function SetVertexColor(self, vertex: number, colour: Color3, alpha: number?): boolean
 	function SetGeometry(self, vertices: { { Position: Vector3, Normal: Vector3?, UV: Vector2?, Color: Color3?, Alpha: number?, Joints: { number }?, Weights: { number }? } }, indices: { number }): boolean
 	function SetGeometryFromBuffer(self, layout: EditableMeshBufferLayout, vertices: buffer, indices: buffer): boolean
+	function SetGeometryFromMesh(self, mesh: MathMesh): boolean
 	function SetGeometryFromFields(self, layout: EditableMeshBufferLayout, fields: { { at: number, type: string, components: number, source: number, offset: number?, stride: number?, from: string, rows: number?, rowOffset: number?, multiply: number?, divide: number? } }, indices: buffer, ...: buffer): boolean
 	function SetVertexSkin(self, vertex: number, joints: { number }, weights: { number }): boolean
 	function GetVertexSkin(self, vertex: number): { Joints: { number }, Weights: { number } }?
@@ -2395,6 +2569,7 @@ declare extern type Instance with
 	function GetContacts(self): { { Contactor: string, Point: Vector3, Normal: Vector3, Depth: number, Pressure: number } }
 	function GetContactors(self): { Instance }
 	Touched: InstanceSignal
+	TouchEnded: InstanceSignal
 	function TrackVertex(self, vertex: number): Instance
 	function TrackTriangle(self, triangle: number, weights: Vector3?, normalOffset: number?): Instance
 	function TrackClosest(self, point: Vector3): Instance?
@@ -2590,6 +2765,8 @@ declare extern type BasePart extends PVInstance with
 	ResampleMode: Enum_ResamplerMode
 	Size: Vector3
 	SurfaceColor: Color3
+	read SurfaceName: string
+	write SurfaceName: string?
 	Transparency: number
 	Visible: boolean
 end
@@ -3836,6 +4013,8 @@ declare extern type RemoteEvent extends Instance with
 end
 
 declare extern type BindableEvent extends Instance with
+end
+
 declare extern type TeleportOptions extends Instance with
 	ReservedServerAccessCode: string
 	ServerInstanceId: string
@@ -4721,10 +4900,39 @@ declare extern type Workspace extends WorldRoot with
 	RainExposureExtent: number
 	SurfaceBounces: number
 	read Terrain: Terrain
-	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
-	function OverlapSphere(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	-- The first part on the way, or nil. The direction's length is how far to
+	-- look.
+	function Raycast(self, origin: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- The same cast, for scripts written against planar portals.
+	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- Every part on the way, nearest first.
+	function RaycastAll(self, origin: Vector3, direction: Vector3, params: RaycastParams?): { RaycastResult }
+	-- Up to 4096 rays in one call, run over every core: one answer per ray in
+	-- order, `false` for a miss.
+	function RaycastBatch(self, origins: { Vector3 }, directions: { Vector3 }, params: RaycastParams?): { RaycastResult | false }
+	-- Where a moving box, ball, capsule or part first lands, or nil.
+	function Blockcast(self, from: CFrame, size: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Spherecast(self, from: Vector3, radius: number, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Capsulecast(self, from: CFrame, radius: number, height: number, direction: Vector3, params: RaycastParams?): RaycastResult?
+	function Shapecast(self, part: Instance, direction: Vector3, params: RaycastParams?): RaycastResult?
+	-- Up to 4096 balls of one radius, answered as `RaycastBatch` answers.
+	function SpherecastBatch(self, from: { Vector3 }, radius: number, directions: { Vector3 }, params: RaycastParams?): { RaycastResult | false }
+	-- Every part a moving volume meets on its way, nearest first.
 	function BlockCast(self, from: CFrame, size: Vector3, motion: Vector3, params: RaycastParams?): { Instance }
 	function SphereCast(self, from: Vector3, radius: number, motion: Vector3, params: RaycastParams?): { Instance }
+	-- Every part a volume touches. `GetPartBoundsInBox` takes a turned box.
+	function OverlapBox(self, centre: Vector3, size: Vector3, params: RaycastParams?): { Instance }
+	function GetPartBoundsInBox(self, frame: CFrame, size: Vector3, params: RaycastParams?): { Instance }
+	function OverlapSphere(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	function GetPartBoundsInRadius(self, centre: Vector3, radius: number, params: RaycastParams?): { Instance }
+	function OverlapCapsule(self, frame: CFrame, radius: number, height: number, params: RaycastParams?): { Instance }
+	function GetPartsInPart(self, part: Instance, params: RaycastParams?): { Instance }
+	-- One list of parts per ball, up to 4096 balls and 65536 parts in one call.
+	function OverlapSphereBatch(self, centres: { Vector3 }, radius: number, params: RaycastParams?): { { Instance } }
+	-- The nearest surface within `radius`, or nil.
+	function GetClosestPoint(self, position: Vector3, radius: number, params: RaycastParams?): RaycastResult?
+	-- The surface name of what is at a point, or nil for open air.
+	function GetMaterialAt(self, position: Vector3, params: RaycastParams?): string?
 	function GetServerTimeNow(self): number
 	function GetRainExposure(self, position: Vector3): number
 	function GetWormholeArm(self, origin: Vector3, direction: Vector3): {
@@ -4735,20 +4943,6 @@ declare extern type Workspace extends WorldRoot with
 		ExitLength: number?,
 		ExitWorld: string?,
 		FarDistance: number?,
-	}?
-	function RaycastThroughPortals(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
-		Instance: Instance,
-		Position: Vector3,
-		Normal: Vector3,
-		Distance: number,
-		Material: string,
-	}?
-	function Raycast(self, origin: Vector3, direction: Vector3, params: RaycastParams?): {
-		Instance: Instance,
-		Position: Vector3,
-		Normal: Vector3,
-		Distance: number,
-		Material: string,
 	}?
 end
 
@@ -4961,6 +5155,8 @@ declare extern type Terrain extends Instance with
 end
 
 declare extern type TerrainChunk extends MeshPart with
+end
+
 declare extern type StreamingCell extends Instance with
 	read Bundle: string
 	write Bundle: string?
@@ -4971,7 +5167,6 @@ declare extern type StreamingCell extends Instance with
 	PriorityBias: number
 	ReachMaximum: Vector3
 	ReachMinimum: Vector3
-end
 end
 
 -- --- the bus services ------------------------------------------------------
@@ -5354,7 +5549,7 @@ export type NodeGraphSignal = { Connect: (self: NodeGraphSignal, handler: (info:
 export type NodeGraphRegistry = {
 	DefineType: (self: NodeGraphRegistry, id: string, spec: { Label: string?, Wire: Color3? }?) -> (),
 	DefineNode: (self: NodeGraphRegistry, spec: NodeGraphNodeSpec) -> (),
-	-- Defines the built-in geometry.* nodes over GeometryService.
+	-- Defines the built-in geometry.* nodes over math.mesh.
 	AddGeometryNodes: (self: NodeGraphRegistry) -> (),
 	Destroy: (self: NodeGraphRegistry) -> (),
 }
@@ -5820,54 +6015,14 @@ end
 --   Scale? (metres per unit, default 1), Extras? (any JSON value)
 -- Streams are flat number arrays; indices, parents and materials count from 0.
 -- `script/GltfCodec.hpp` has every rule. Malformed input raises.
--- Forward and inverse kinematics over bone chains. A chain is joint positions
--- (root first) or local frames, locals[i] being bone i in bone i - 1 and
--- locals[1] the root bone in base. Deterministic. `script/Kinematics.hpp`.
--- options = { Iterations?, Tolerance?, Pole?: Vector3, MaxBend?: { number } }
--- (MaxBend in radians per joint; a negative entry is unlimited).
--- Geometry nodes over mesh tables: { Positions: { Vector3 }, Indices: { number } }
--- with 0-based, counter-clockwise triangles. `core/MeshOps.hpp` has each rule.
-export type GeometryMesh = { Positions: { Vector3 }, Indices: { number } }
-declare extern type GeometryService with
-	-- A circle of radius swept along path (sides default 16).
-	function Tube(self, path: { Vector3 }, radius: number, sides: number?, closed: boolean?): GeometryMesh
-	-- A profile (X radius, Y height) turned about +Y.
-	function Lathe(self, profile: { Vector3 }, sides: number?): GeometryMesh
-	-- A loop closed by a fan, its centre raised dome along the loop's normal.
-	function Cap(self, loop: { Vector3 }, dome: number?): GeometryMesh
-	-- A band between two loops, resampled to one count.
-	function Stitch(self, a: { Vector3 }, b: { Vector3 }): GeometryMesh
-	function Merge(self, a: GeometryMesh, b: GeometryMesh): GeometryMesh
-	function Subdivide(self, mesh: GeometryMesh): GeometryMesh
-	-- Reflected across the plane through the origin normal to axis, and joined.
-	function Mirror(self, mesh: GeometryMesh, axis: ("X" | "Y" | "Z")?): GeometryMesh
-	function Weld(self, mesh: GeometryMesh, tolerance: number?): GeometryMesh
-	-- Points spread over the surface by area, the same for the same seed.
-	function Scatter(self, mesh: GeometryMesh, count: number, seed: number?): { { Triangle: number, A: number, B: number, C: number, Position: Vector3 } }
-	-- Replaces an EditableMesh's geometry with this one, normals recomputed.
-	function ApplyTo(self, mesh: GeometryMesh, editableMesh: Instance): boolean
-end
-
-declare extern type KinematicsService with
-	function Forward(self, base: CFrame, locals: { CFrame }): { CFrame }
-	function ToLocal(self, base: CFrame, worlds: { CFrame }): { CFrame }
-	-- Analytic three-joint solve; the knee bends toward pole.
-	function TwoBone(self, root: Vector3, mid: Vector3, tip: Vector3, target: Vector3, pole: Vector3?): { Mid: Vector3, Tip: Vector3, Reached: boolean }
-	function Fabrik(self, joints: { Vector3 }, target: Vector3, options: { [string]: any }?): { Joints: { Vector3 }, Error: number, Iterations: number }
-	-- Turns local rotations only, so bone twist is kept.
-	function Ccd(self, base: CFrame, locals: { CFrame }, target: Vector3, options: { [string]: any }?): { Locals: { CFrame }, Error: number, Iterations: number }
-	-- World frames moved onto solved joints, each turned the least way.
-	function Aim(self, worlds: { CFrame }, joints: { Vector3 }): { CFrame }
-end
-
-declare extern type GltfService with
-	function Encode(self, scene: { [string]: any }): buffer
+declare Gltf: {
+	Encode: (scene: { [string]: any }) -> buffer,
 	-- The scene in Encode's shape, positions divided by scale (default 1).
-	function Decode(self, glb: buffer, scale: number?): { [string]: any }
-	function ReadDocument(self, glb: buffer): { Document: { [string]: any }, Binary: buffer }
+	Decode: (glb: buffer, scale: number?) -> { [string]: any },
+	ReadDocument: (glb: buffer) -> { Document: { [string]: any }, Binary: buffer },
 	-- One accessor's values, components in order.
-	function ReadAccessor(self, glb: buffer, accessor: number): { number }
-end
+	ReadAccessor: (glb: buffer, accessor: number) -> { number },
+}
 
 declare extern type HttpService with
 	-- **The same rules `MessagingService` encodes by**, because it is the same
@@ -6041,11 +6196,9 @@ declare extern type WeatherSample with
 	ChargeSeparation: number
 	HailGrowth: number
 	Debris: number
+	DamagePotential: number
 end
 
--- The shared analytical tornado field. Configure and Preset require the
--- authoritative server role; the remaining queries are read-only everywhere.
-	Velocity: Vector3
 -- One tornado's own air at a position, at its layer's presented time. Influence is the share of the
 -- air the layer gives up to it there.
 declare extern type WeatherVortexSample with
@@ -6081,8 +6234,84 @@ export type CollisionGroup = {
 	CollidesWith: { string },
 }
 
--- Collision groups, read only. Registration and the collide matrix are set by
--- C++ and Studio, because the registry is shared by every world.
+-- How two surfaces agree on one coefficient. The surface with the higher
+-- priority decides, and between equal priorities the one whose name sorts first.
+export type CombineMode = "GeometricMean" | "Average" | "Minimum" | "Maximum" | "Multiply"
+
+-- What a part made of something feels like.
+export type Surface = {
+	Name: string?,
+	-- Grip while sliding, from 0 to 100, and grip while at rest, which is the
+	-- same unless set.
+	Friction: number?,
+	StaticFriction: number?,
+	-- How much of an impact comes back, from 0 to 1.
+	Restitution: number?,
+	-- What slows a rolling ball, in metres, from 0 to 10.
+	RollingResistance: number?,
+	FrictionCombine: CombineMode?,
+	FrictionPriority: number?,
+	RestitutionCombine: CombineMode?,
+	RestitutionPriority: number?,
+	RollingResistanceCombine: CombineMode?,
+	RollingResistancePriority: number?,
+	-- The speed a conveyor gives what lies on it, in the part's own axes.
+	SurfaceVelocity: Vector3?,
+}
+
+-- What happens between two names, in place of what their surfaces say.
+export type ContactRule = {
+	-- Whether the names are surfaces or collision groups. `Material` unless set.
+	Match: ("Material" | "CollisionGroup")?,
+	-- Left out, the rule is for `Second` against everything.
+	First: string?,
+	Second: string,
+	Friction: number?,
+	Restitution: number?,
+	-- False lets the two pass through each other. True unless set.
+	Enabled: boolean?,
+	-- `Second` is a platform that `First` passes from below and lands on from
+	-- above, seen along the platform's own up axis.
+	OneWay: boolean?,
+}
+
+-- Which news a part makes about what it touches.
+export type ContactEvents = {
+	-- True unless set.
+	Began: boolean?,
+	Ended: boolean?,
+	-- One report every step while the two touch. False unless set.
+	Persisted: boolean?,
+	-- The push, in newton seconds, that fires `ContactImpact`. Zero fires none.
+	ImpulseThreshold: number?,
+}
+
+-- One contact. The normal points from `Part0` to `Part1`, and the velocity is
+-- that of `Part1` as seen from `Part0` before the step. `ContactEnded` has no
+-- `Position`, `Normal`, `RelativeVelocity` or impulses, and either part may be
+-- gone.
+export type Contact = {
+	Part0: Instance,
+	Part1: Instance,
+	-- One of the two is a trigger, so nothing was pushed.
+	Overlap: boolean,
+	Material0: string,
+	Material1: string,
+	Position: Vector3?,
+	Normal: Vector3?,
+	RelativeVelocity: Vector3?,
+	NormalImpulse: number?,
+	TangentImpulse: number?,
+}
+
+declare extern type ContactSignal with
+	function Connect(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
+end
+
+-- This world's collision groups, at most 32, its surfaces and its contact rules.
+-- The server sets them: a method that writes them raises on a client, for an
+-- unknown group and for a full table.
 declare extern type PhysicsService with
 	-- How many groups are registered, at least one: `Default` always exists.
 	read CollisionGroupCount: number
@@ -6108,6 +6337,54 @@ declare extern type PhysicsService with
 
 	-- Whether two groups collide.
 	function CollisionGroupsAreCollidable(self, first: string, second: string): boolean
+
+	-- Makes or replaces what a surface name feels like. A part gets it from
+	-- `Material` or `SurfaceName`. What the record leaves out takes the default.
+	function SetSurface(self, name: string, surface: Surface): ()
+
+	-- Removes a surface. Parts that name it feel like a part nobody set.
+	-- Returns whether there was one.
+	function RemoveSurface(self, name: string): boolean
+
+	-- A surface with every field filled in, or nil.
+	function GetSurface(self, name: string): Surface?
+	function GetSurfaces(self): { Surface }
+
+	-- Makes or replaces the rule between two names. It wins over both surfaces.
+	function SetContactRule(self, rule: ContactRule): ()
+
+	-- Removes the rule with the same `Match`, `First` and `Second`. Returns
+	-- whether there was one.
+	function RemoveContactRule(self, rule: ContactRule): boolean
+	function GetContactRules(self): { ContactRule }
+
+	-- Keeps two parts apart whatever their groups say, such as a projectile and
+	-- its owner, or lets them meet again. The pair is forgotten when either part
+	-- is destroyed.
+	function SetPartsCollidable(self, first: Instance, second: Instance, collidable: boolean): ()
+
+	-- Whether every filter lets two parts meet.
+	function PartsAreCollidable(self, first: Instance, second: Instance): boolean
+
+	-- Which filter decides about two parts, in words.
+	function GetPairFilter(self, first: Instance, second: Instance): string
+
+	-- Which contact news a part makes. Either part of a pair can silence its
+	-- beginnings and endings, `Touched` and `TouchEnded` with them, and either
+	-- can ask for the rest.
+	function SetContactEvents(self, part: Instance, events: ContactEvents): ()
+	function GetContactEvents(self, part: Instance): ContactEvents
+
+	-- Whether camera and aim queries go through a part.
+	function SetQueryPassThrough(self, part: Instance, purposes: { Camera: boolean?, Aim: boolean? }): ()
+	function GetQueryPassThrough(self, part: Instance): { Camera: boolean, Aim: boolean }
+
+	-- Two parts began to touch, stopped, still touch, or met harder than a
+	-- part's `ImpulseThreshold`. Fired at the barrier after the step.
+	read ContactBegan: ContactSignal
+	read ContactEnded: ContactSignal
+	read ContactPersisted: ContactSignal
+	read ContactImpact: ContactSignal
 end
 
 -- What `UserCFrameChanged` calls a handler with.
@@ -6140,9 +6417,6 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
-declare GltfService: GltfService
-declare KinematicsService: KinematicsService
-declare GeometryService: GeometryService
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare VRService: VRService
@@ -6405,9 +6679,6 @@ type Services = {
 	DataSceneService: DataSceneService,
 	CollectionService: CollectionService,
 	HttpService: HttpService,
-	GltfService: GltfService,
-	KinematicsService: KinematicsService,
-	GeometryService: GeometryService,
 	CrossWorldService: CrossWorldService,
 	ContextActionService: ContextActionServiceType,
 	SettingsService: SettingsServiceType,

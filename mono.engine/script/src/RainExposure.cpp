@@ -22,8 +22,8 @@ namespace engine::script {
 		if (!std::isfinite(position.X) || !std::isfinite(position.Y) || !std::isfinite(position.Z))
 			return 0.0f;
 		const core::Vector3 up = -RainFallDirection(store, position);
-		physics::RaycastFilter filter;
-		filter.IncludeTriggers = false;
+		physics::PhysicsQueryParams filter;
+		filter.Triggers = physics::QueryTriggers::Exclude;
 		const auto hit = physics::Raycast(store, core::Ray{position, up}, RAIN_EXPOSURE_RAY_METRES, filter);
 		return hit ? 0.0f : 1.0f;
 	}

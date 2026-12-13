@@ -289,10 +289,10 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 	SECTION("overlaps and casts") {
 		std::array<Entity, 4> found{};
 		const auto all = LayerMask::All();
-		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.6f, all, found).Written == 0);
-		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.8f, all, found).Written == 1);
+		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.6f, {}, found).Written == 0);
+		CHECK(engine::physics::OverlapSphere(store, at(0, 0, 0), 0.8f, {}, found).Written == 1);
 		CHECK(found[0] == ring);
-		CHECK(engine::physics::OverlapSphere(store, at(RING, 0, 0), 0.05f, all, found).Written == 1);
+		CHECK(engine::physics::OverlapSphere(store, at(RING, 0, 0), 0.05f, {}, found).Written == 1);
 
 		// A box through the hole, then the same box wide enough to catch it.
 		const CFrame rotation = frame.RotationOnly();
@@ -300,7 +300,7 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		Collider moving;
 		moving.Extent = Vector3{0.3f, 0.3f, 0.3f};
 		CHECK(
-			engine::physics::OverlapOrientedBox(store, frame, moving.Extent, all, found).Written == 0
+			engine::physics::OverlapOrientedBox(store, frame, moving.Extent, {}, found).Written == 0
 		);
 		auto sweep = engine::physics::SweepPlacement(store, moving, above, down * 6.0f, {});
 		CHECK(sweep.Complete);

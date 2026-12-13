@@ -11,6 +11,7 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/script/AffordanceService.hpp>
+#include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
@@ -987,8 +988,35 @@ namespace engine::script {
 		// Contactors that began pressing a SkinContact, beside the particle collisions.
 		for (const scene::SkinContactTouch &touch : TakeSkinContactTouches(Store, SkinContactCursor)) {
 			JSValue contactor = MakeJsInstance(Context, touch.Contactor);
-			note(FireJsSignal(Context, SignalKind::SkinContactTouched, touch.Contact, 1, &contactor));
+			note(FireJsSignal(Context, SignalKind::Touched, touch.Contact, 1, &contactor));
 			JS_FreeValue(Context, contactor);
+		}
+
+		// What the physics step published, as the Luau side delivers it.
+		const SignalTable &signals = JsOf(Context).Signals;
+		for (const physics::ContactReport &report :
+			 TakeContactReports(Store, signals, ContactReportCursor)) {
+			if (const SignalKind kind = TouchSignal(report.Kind); kind != SignalKind::PhysicsContact) {
+				for (const auto &[part, other] : {std::pair{report.A, report.B}, {report.B, report.A}}) {
+					if (!signals.Connected(kind, part)) continue;
+					JSValue argument = MakeJsInstance(Context, other);
+					note(FireJsSignal(Context, kind, part, 1, &argument));
+					JS_FreeValue(Context, argument);
+				}
+			}
+			if (!signals.Connected(SignalKind::PhysicsContact, ecs::NULL_ENTITY)) continue;
+			JSValue payload = FromScriptValue(Context, ContactReportPayload(report));
+			JS_SetPropertyStr(Context, payload, "Part0", MakeJsInstance(Context, report.A));
+			JS_SetPropertyStr(Context, payload, "Part1", MakeJsInstance(Context, report.B));
+			note(FireJsSignal(
+				Context,
+				SignalKind::PhysicsContact,
+				ecs::NULL_ENTITY,
+				1,
+				&payload,
+				ContactSignalName(report.Kind)
+			));
+			JS_FreeValue(Context, payload);
 		}
 
 		// Accepted affordance interactions, beside the particle collisions.

@@ -220,9 +220,9 @@ namespace engine::game {
 		// different place on another machine at the same tick, so every
 		// simulated body is passed through inside the query and the ray finds
 		// whatever still part is behind them.
-		physics::RaycastFilter StaticFilter() {
-			physics::RaycastFilter filter;
-			filter.IncludeTriggers = false;
+		physics::PhysicsQueryParams StaticFilter() {
+			physics::PhysicsQueryParams filter;
+			filter.Triggers = physics::QueryTriggers::Exclude;
 			filter.Accept = [](const ecs::Store &reader, ecs::Entity collider) {
 				return !reader.Has<scene::Simulated>(collider);
 			};
@@ -352,7 +352,7 @@ namespace engine::game {
 					Segment(FromQ(particle.Position), FromQ(Reach(particle, next, acceleration, radius)))
 				);
 			}
-			const physics::RaycastFilter filter = StaticFilter();
+			const physics::PhysicsQueryParams filter = StaticFilter();
 			sweepHits.assign(sweeps.size(), std::nullopt);
 			physics::RaycastBatch(store, sweeps, filter, sweepHits);
 
