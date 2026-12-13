@@ -297,6 +297,7 @@
         "procedural",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -358,6 +359,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -438,6 +440,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -470,6 +473,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
@@ -607,6 +611,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
@@ -1039,6 +1044,7 @@
         "parallel",
         "scene",
         "spatial",
+        "world",
         "wormhole"
       ]
     },
