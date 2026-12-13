@@ -84,7 +84,7 @@
 // 4.0f)` is configured and never re-measured - which is what the fixed rows
 // above still are, and why they are still here to be compared against.
 
-#include "PipelineInternals.hpp"
+#include "HookNumbers.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Random.hpp>
@@ -95,6 +95,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
@@ -106,7 +107,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -120,7 +123,6 @@ using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::physics::BroadPhase;
 using engine::physics::PhysicsWorld;
-using engine::physics::PipelineInternals;
 using engine::physics::PreparePhysicsWorld;
 using engine::physics::SyncBroadphase;
 using engine::scene::BodyKind;
@@ -393,10 +395,15 @@ namespace broadphase_bench {
 		collider.Mask = LayerMask::All();
 		store->Set<Collider>(added, collider);
 		store->Set<Motion>(added, Motion{});
-		SyncBroadphase(*store);
+		std::optional<uint64_t> tree;
+		engine::physics::bench::PrintHookNumbers(
+			*store, std::to_string(count) + " colliders on the grid fallback", [&tree](Store &world) {
+				SyncBroadphase(world);
+				tree = engine::physics::LastPhysicsValue(world, engine::physics::PhysicsField::TreeActive);
+			}
+		);
 		const auto parallelUsed = engine::core::Metrics::GetGauge("spatial.grid.parallel.used");
-		if (PipelineInternals::DynamicTreeActive(*store->Resource<PhysicsWorld>()) ||
-			!parallelUsed.has_value() || parallelUsed->Value != 1.0) {
+		if (tree != 0u || !parallelUsed.has_value() || parallelUsed->Value != 1.0) {
 			throw std::logic_error("parallel grid fallback setup did not select the grid route");
 		}
 		built.emplace_back(count, std::move(store));
@@ -442,8 +449,12 @@ namespace broadphase_bench {
 			world->Bodies.push_back(entity);
 			world->Bases.push_back(centre);
 		}
-		SyncBroadphase(*world->Storage);
-		BroadPhase(*world->Storage);
+		engine::physics::bench::PrintHookNumbers(
+			*world->Storage, "4096 shuffled colliders, first sync", [](Store &world) {
+				SyncBroadphase(world);
+				BroadPhase(world);
+			}
+		);
 		worlds[scenario] = std::move(world);
 		return *worlds[scenario];
 	}
@@ -564,7 +575,6 @@ BENCH("Parallel grid fallback · sync + pairs · 32000 dynamic colliders", 10) {
 	Store &store = GridFallbackWorld(32000);
 	for (int pass = 0; pass < 10; pass++) {
 		SyncBroadphase(store);
-		Consume(!PipelineInternals::DynamicTreeActive(*store.Resource<PhysicsWorld>()));
 		BroadPhase(store);
 		Consume(PairCount(store));
 	}
@@ -574,7 +584,6 @@ BENCH("Parallel grid fallback · sync + pairs · 64000 dynamic colliders", 5) {
 	Store &store = GridFallbackWorld(64000);
 	for (int pass = 0; pass < 5; pass++) {
 		SyncBroadphase(store);
-		Consume(!PipelineInternals::DynamicTreeActive(*store.Resource<PhysicsWorld>()));
 		BroadPhase(store);
 		Consume(PairCount(store));
 	}

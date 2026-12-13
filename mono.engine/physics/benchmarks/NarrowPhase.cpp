@@ -62,12 +62,14 @@
 // Private: the point of this suite is the pair functions themselves, and they
 // are `src/`'s. Measuring them through the store would measure the store.
 #include "ContactPairs.hpp"
+#include "HookNumbers.hpp"
 #include "PipelineInternals.hpp"
 #include "ShapeSupport.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -227,6 +229,9 @@ namespace narrowphase_bench {
 
 		SyncBroadphase(*store);
 		BroadPhase(*store);
+		engine::physics::bench::PrintHookNumbers(
+			*store, std::to_string(count) + " mixed colliders", [](Store &world) { NarrowPhase(world); }
+		);
 		built.emplace_back(count, std::move(store));
 		return *built.back().second;
 	}

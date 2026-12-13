@@ -26,7 +26,10 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
+
+#include "HookNumbers.hpp"
 
 // Private: the Solve rows empty the resting list, as the solver suite does.
 #include "PipelineInternals.hpp"
@@ -128,9 +131,14 @@ namespace pile_cells_bench {
 			fixture->Bodies.push_back(entity);
 		}
 
-		for (int tick = 0; tick < SETTLE_TICKS; tick++) {
+		for (int tick = 0; tick < SETTLE_TICKS - 1; tick++) {
 			Tick(*fixture);
 		}
+		engine::physics::bench::PrintHookNumbers(
+			*fixture->World, std::string("pile, ") + CELLS[cellIndex].Label + " cells", [&fixture](Store &) {
+				Tick(*fixture);
+			}
+		);
 		return *fixture;
 	}
 

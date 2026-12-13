@@ -1,7 +1,7 @@
 // Cell-size costs on deterministic 4000-body scenes and adjacent floor-only baselines. The retained
 // per-tick records include warmup calls; the last --samples records are measured.
 #include "../tests/fixtures/SteppingScene.hpp"
-#include "PipelineInternals.hpp"
+#include "HookNumbers.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -63,8 +63,19 @@ namespace {
 			  Store(BuildScene(layout, bodies, cellSize)) {
 			const RestoreSettings restore;
 			parallel::SetForceSerialCompute(true);
-			for (size_t tick = 0; tick < 10; tick++)
+			for (size_t tick = 0; tick < 9; tick++)
 				Tick(*Store);
+			char label[96];
+			std::snprintf(
+				label,
+				sizeof(label),
+				"layout %d, %.0fm cells, %zu bodies",
+				static_cast<int>(layout),
+				cellSize,
+				bodies
+			);
+			physics::bench::PrintHookNumbers(*Store, label, [](ecs::Store &world) { Tick(world); });
+			Store->AskHooks(core::HookConsumer::Host, core::HookFamily::Physics);
 		}
 
 		~Fixture() {
@@ -111,7 +122,7 @@ namespace {
 			reading.Pairs = world.Pairs().size();
 			reading.Manifolds = world.Manifolds().size();
 			reading.Events = world.Events().size();
-			reading.Tree = physics::PipelineInternals::DynamicTreeActive(world);
+			reading.Tree = physics::LastPhysicsValue(*Store, physics::PhysicsField::TreeActive) == 1u;
 			reading.Dropped = core::FrameGraph::Dropped();
 			reading.Spans = core::FrameGraph::Spans().size();
 			reading.OwnerElapsedMilliseconds = core::FrameGraph::FrameMilliseconds();

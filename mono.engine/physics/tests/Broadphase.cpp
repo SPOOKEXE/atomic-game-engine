@@ -1,3 +1,4 @@
+#include <engine/core/Hooks.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -7,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
@@ -119,9 +121,15 @@ namespace {
 		return entity;
 	}
 
+	// Records the physics stages, so a case can ask which index the sync chose.
 	void Step(Store &store) {
+		store.AskHooks(engine::core::HookConsumer::Host, engine::core::HookFamily::Physics);
 		SyncBroadphase(store);
 		BroadPhase(store);
+	}
+
+	bool TreeActive(const Store &store) {
+		return engine::physics::LastPhysicsValue(store, engine::physics::PhysicsField::TreeActive) == 1u;
 	}
 
 	const PhysicsWorld &WorldOf(const Store &store) {
@@ -193,7 +201,7 @@ namespace {
 		Step(store);
 
 		GridFallbackResult result;
-		result.TreeActive = PipelineInternals::DynamicTreeActive(WorldOf(store));
+		result.TreeActive = TreeActive(store);
 		const auto parallelUsed = Metrics::GetGauge("spatial.grid.parallel.used");
 		result.ParallelUsed = parallelUsed.has_value() && parallelUsed->Value == 1.0;
 		for (const CandidatePair &pair : WorldOf(store).Pairs()) {
@@ -820,10 +828,10 @@ TEST_CASE("an empty world produces no pairs and no candidates", "[physics][broad
 	CHECK(WorldOf(store).DynamicColliders() == 0);
 	CHECK(WorldOf(store).StaticColliders() == 0);
 	CHECK(WorldOf(store).Pairs().empty());
-	CHECK_FALSE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	CHECK_FALSE(TreeActive(store));
 	Step(store);
 	CHECK(WorldOf(store).Pairs().empty());
-	CHECK_FALSE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	CHECK_FALSE(TreeActive(store));
 }
 
 TEST_CASE("the dynamic index falls back to the grid then recovers the tree", "[physics][broadphase]") {
@@ -832,19 +840,19 @@ TEST_CASE("the dynamic index falls back to the grid then recovers the tree", "[p
 	const Entity first = Place(store, Placed{"first", Vector3::Zero});
 	const Entity second = Place(store, Placed{"second", Vector3{0.5f, 0.0f, 0.0f}});
 	Step(store);
-	REQUIRE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	REQUIRE(TreeActive(store));
 	REQUIRE(WorldOf(store).Pairs().size() == 1);
 
 	store.Set<Transform>(first, Transform{CFrame{Vector3{10.0f, 0.0f, 0.0f}}});
 	store.Set<Transform>(second, Transform{CFrame{Vector3{10.5f, 0.0f, 0.0f}}});
 	Step(store);
-	REQUIRE_FALSE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	REQUIRE_FALSE(TreeActive(store));
 	REQUIRE(WorldOf(store).Pairs().size() == 1);
 
 	for (size_t tick = 0; tick < 32; tick++) {
 		Step(store);
 	}
-	CHECK(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	CHECK(TreeActive(store));
 	CHECK(WorldOf(store).Pairs().size() == 1);
 }
 
@@ -854,7 +862,7 @@ TEST_CASE("size-only motion delays dynamic tree recovery", "[physics][broadphase
 	const Entity first = Place(store, Placed{"first", Vector3::Zero});
 	const Entity second = Place(store, Placed{"second", Vector3{0.5f, 0.0f, 0.0f}});
 	Step(store);
-	REQUIRE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	REQUIRE(TreeActive(store));
 
 	Collider firstCollider = *store.Get<Collider>(first);
 	Collider secondCollider = *store.Get<Collider>(second);
@@ -863,15 +871,15 @@ TEST_CASE("size-only motion delays dynamic tree recovery", "[physics][broadphase
 	store.Set<Collider>(first, firstCollider);
 	store.Set<Collider>(second, secondCollider);
 	Step(store);
-	REQUIRE_FALSE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	REQUIRE_FALSE(TreeActive(store));
 	REQUIRE(WorldOf(store).Pairs().size() == 1);
 
 	for (size_t tick = 0; tick < 31; tick++) {
 		Step(store);
 	}
-	CHECK_FALSE(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	CHECK_FALSE(TreeActive(store));
 	Step(store);
-	CHECK(PipelineInternals::DynamicTreeActive(WorldOf(store)));
+	CHECK(TreeActive(store));
 	CHECK(WorldOf(store).Pairs().size() == 1);
 }
 

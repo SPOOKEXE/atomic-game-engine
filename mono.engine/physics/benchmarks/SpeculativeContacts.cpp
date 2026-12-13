@@ -4,7 +4,7 @@
 // 60 Hz step. Pairs are spaced apart so the row grows linearly and measures
 // speculative contact work rather than a quadratic pile-up.
 
-#include "PipelineInternals.hpp"
+#include "HookNumbers.hpp"
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -28,7 +28,6 @@ using engine::ecs::Store;
 using engine::physics::BroadPhase;
 using engine::physics::NarrowPhase;
 using engine::physics::PhysicsWorld;
-using engine::physics::PipelineInternals;
 using engine::physics::PreparePhysicsWorld;
 using engine::physics::SyncBroadphase;
 using engine::scene::Collider;
@@ -65,6 +64,9 @@ namespace speculative_contacts_bench {
 
 		SyncBroadphase(*store);
 		BroadPhase(*store);
+		engine::physics::bench::PrintHookNumbers(*store, "4096 separated closing pairs", [](Store &world) {
+			NarrowPhase(world);
+		});
 		return *store;
 	}
 }
@@ -73,20 +75,20 @@ using namespace speculative_contacts_bench;
 
 BENCH("Narrow phase · 4096 separated closing pairs", 30) {
 	Store &store = ClosingPairs();
-	PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
+	const PhysicsWorld &world = *store.Resource<PhysicsWorld>();
 	for (int pass = 0; pass < 30; pass++) {
 		NarrowPhase(store);
-		Consume(PipelineInternals::SpeculativeManifolds(world).size());
+		Consume(world.Manifolds().size());
 	}
 }
 
 BENCH("Sync, broad and narrow · 4096 separated closing pairs", 20) {
 	Store &store = ClosingPairs();
-	PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
+	const PhysicsWorld &world = *store.Resource<PhysicsWorld>();
 	for (int pass = 0; pass < 20; pass++) {
 		SyncBroadphase(store);
 		BroadPhase(store);
 		NarrowPhase(store);
-		Consume(PipelineInternals::SpeculativeManifolds(world).size());
+		Consume(world.Manifolds().size());
 	}
 }

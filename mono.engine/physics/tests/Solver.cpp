@@ -8,6 +8,7 @@
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/NarrowPhase.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Solver.hpp>
@@ -136,6 +137,7 @@ namespace {
 	// and a world with no down should not have one forced on it - so a scene
 	// that wants weight applies it, which is what this does.
 	void StepWorld(Store &store, float delta, bool gravity) {
+		store.AskHooks(engine::core::HookConsumer::Host, engine::core::HookFamily::Physics);
 		store.AdvanceTick(delta);
 		if (gravity) {
 			store.Each<Motion, const RigidBody>([delta](Entity, Motion &motion, const RigidBody &body) {
@@ -150,6 +152,12 @@ namespace {
 		NarrowPhase(store);
 		Solve(store);
 		Publish(store);
+	}
+
+	// How many speculative contacts the last step's narrow phase made.
+	uint64_t SpeculativeCount(const Store &store) {
+		return engine::physics::LastPhysicsValue(store, engine::physics::PhysicsField::SpeculativeManifolds)
+			.value();
 	}
 
 	const PhysicsWorld &WorldOf(const Store &store) {
@@ -384,7 +392,7 @@ TEST_CASE("a body about to touch keeps its speed and is stopped at the surface",
 
 	StepWorld(store, TICK, false);
 	PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
-	REQUIRE(PipelineInternals::SpeculativeManifolds(world).size() == 1);
+	REQUIRE(SpeculativeCount(store) == 1);
 	CHECK(world.Manifolds().empty());
 	CHECK(world.Events().empty());
 	// Nothing touched yet: no impulse is reported and no speed taken off.
@@ -425,7 +433,7 @@ TEST_CASE("speculative contacts do not brake separating or trigger pairs", "[phy
 		);
 		StepWorld(store, TICK, false);
 		return std::pair{
-			PipelineInternals::SpeculativeManifolds(*store.ResourceMutable<PhysicsWorld>()).size(),
+			SpeculativeCount(store),
 			VelocityOf(store, mover).X,
 		};
 	};
@@ -460,7 +468,7 @@ TEST_CASE("a pair about to touch is not braked and does not pass into one anothe
 
 	StepWorld(store, TICK, false);
 	PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
-	REQUIRE(PipelineInternals::SpeculativeManifolds(world).size() == 1);
+	REQUIRE(SpeculativeCount(store) == 1);
 	CHECK(world.Manifolds().empty());
 	CHECK(world.Events().empty());
 	CHECK((VelocityOf(store, right) - VelocityOf(store, left)).X == Approx(-2.0f));
@@ -523,7 +531,7 @@ TEST_CASE("dynamic speculative discovery does not depend on creation order", "[p
 			Place(store, stationary);
 		}
 		StepWorld(store, TICK, false);
-		return PipelineInternals::SpeculativeManifolds(*store.ResourceMutable<PhysicsWorld>()).size();
+		return SpeculativeCount(store);
 	};
 
 	CHECK(count("solver.speculative.order.stationary-first", true) == 1);
@@ -543,7 +551,7 @@ TEST_CASE("the speculative skin uses true diagonal distance", "[physics][solver]
 	);
 
 	StepWorld(store, TICK, false);
-	CHECK(PipelineInternals::SpeculativeManifolds(*store.ResourceMutable<PhysicsWorld>()).empty());
+	CHECK(SpeculativeCount(store) == 0);
 	CHECK(VelocityOf(store, mover).X == Approx(-0.01f));
 }
 
@@ -574,7 +582,7 @@ TEST_CASE("a ball caught just above the surface still bounces at its full speed"
 	);
 
 	StepWorld(store, TICK, false);
-	REQUIRE(PipelineInternals::SpeculativeManifolds(*store.ResourceMutable<PhysicsWorld>()).size() == 1);
+	REQUIRE(SpeculativeCount(store) == 1);
 	CHECK(VelocityOf(store, ball).Y == Approx(-4.0f));
 	StepWorld(store, TICK, false);
 	CHECK(VelocityOf(store, ball).Y > 3.5f);

@@ -6,6 +6,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Observation.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
@@ -16,7 +17,6 @@
 
 // Private: the brute-force oracle runs the same exact shape test the query
 // uses, against every collider, and reads which dynamic index answered.
-#include "PipelineInternals.hpp"
 #include "ShapeRay.hpp"
 
 #include <catch2/catch_approx.hpp>
@@ -39,7 +39,6 @@ using engine::core::Vector3;
 using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::physics::ColliderHit;
-using engine::physics::PipelineInternals;
 using engine::physics::PreparePhysicsWorld;
 using engine::physics::Raycast;
 using engine::physics::RaycastBatch;
@@ -82,13 +81,15 @@ namespace {
 		return entity;
 	}
 
+	// Records the physics stages, so a case can ask which index it just read.
 	void Index(Store &store) {
+		store.AskHooks(engine::core::HookConsumer::Host, engine::core::HookFamily::Physics);
 		engine::physics::SyncBroadphase(store);
 		engine::physics::BroadPhase(store);
 	}
 
 	bool TreeActive(const Store &store) {
-		return PipelineInternals::DynamicTreeActive(*store.Resource<engine::physics::PhysicsWorld>());
+		return engine::physics::LastPhysicsValue(store, engine::physics::PhysicsField::TreeActive) == 1u;
 	}
 
 	// Every queryable collider tested exactly from the ray's own origin.

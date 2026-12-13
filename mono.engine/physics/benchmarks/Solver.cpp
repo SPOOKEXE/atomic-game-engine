@@ -50,11 +50,13 @@
 // Private: the impulse cache is what the warm-start row below empties, and
 // emptying it is the only way to measure a cold solve without deleting the
 // feature to find out what it was worth.
+#include "HookNumbers.hpp"
 #include "PipelineInternals.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -280,6 +282,12 @@ namespace solver_bench {
 			Solve(*store);
 			Publish(*store);
 		}
+		engine::physics::bench::PrintHookNumbers(
+			*store, std::to_string(columns) + " stacks of " + std::to_string(height), [](Store &world) {
+				KeepAwake(world);
+				Solve(world);
+			}
+		);
 
 		built.emplace_back(std::make_pair(columns, height), std::move(store));
 		return *built.back().second;

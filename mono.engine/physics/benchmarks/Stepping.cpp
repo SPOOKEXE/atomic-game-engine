@@ -61,6 +61,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -71,7 +72,7 @@
 // Private: the resting list is what the sleep rows read and the wake row
 // empties, and emptying it is the only way to measure an awake scene without
 // changing what is in it.
-#include "PipelineInternals.hpp"
+#include "HookNumbers.hpp"
 
 TEST_SUITE_ID("engine.physics.bench.stepping")
 
@@ -84,7 +85,6 @@ using engine::physics::BroadPhase;
 using engine::physics::IntegrateMotion;
 using engine::physics::NarrowPhase;
 using engine::physics::PhysicsWorld;
-using engine::physics::PipelineInternals;
 using engine::physics::Publish;
 using engine::physics::Raycast;
 using engine::physics::Solve;
@@ -122,17 +122,24 @@ namespace stepping_bench {
 		// Settle. Ten ticks is enough that the warm start is warm; for the
 		// stacked layouts it is also enough that most of the scene has stopped
 		// moving, which is the state the sleep rows below are about.
-		for (int tick = 0; tick < 10; tick++) {
+		// The last of them prints what its stages did.
+		for (int tick = 0; tick < 9; tick++) {
 			Tick(*store);
 		}
+		static constexpr const char *LAYOUTS[] = {"stacks", "pile", "scattered", "mixed"};
+		const auto shape = static_cast<size_t>(layout);
+		const std::string label =
+			std::to_string(count) + " bodies, " +
+			(shape < std::size(LAYOUTS) ? LAYOUTS[shape] : "layout " + std::to_string(shape));
+		engine::physics::bench::PrintHookNumbers(*store, label, [](Store &world) { Tick(world); });
 
 		built.emplace_back(key, std::move(store));
 		return *built.back().second;
 	}
 
-	// How many bodies the world currently considers at rest.
-	size_t RestingCount(Store &store) {
-		return PipelineInternals::Resting(*store.ResourceMutable<PhysicsWorld>()).size();
+	// How many bodies the world holds asleep.
+	size_t RestingCount(const Store &store) {
+		return store.Resource<PhysicsWorld>()->SleepingBodies();
 	}
 
 	// Writes every body's own velocity back through `SetLinearVelocity`, which
