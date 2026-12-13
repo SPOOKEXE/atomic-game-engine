@@ -269,8 +269,8 @@ namespace engine::parallel {
 		}
 
 		// A failed range still retires so the join cannot hang.
-		void Retire(Batch &batch) {
-			if (batch.Outstanding.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+		void Retire(Batch &batch, size_t ranges = 1) {
+			if (batch.Outstanding.fetch_sub(ranges, std::memory_order_acq_rel) == ranges) {
 				batch.Outstanding.notify_all();
 			}
 		}
@@ -369,37 +369,28 @@ namespace engine::parallel {
 		void DrainAssigned(Batch &batch, unsigned workerIndex) {
 			const uint64_t started = batch.CaptureAssigned ? core::Clock::Nanoseconds() : 0;
 			uint64_t busy = 0;
-			bool took = false;
-			bool pending = false;
+			size_t ran = 0;
 
 			for (size_t index = 0; index < batch.Count; index++) {
 				if (batch.AssignedWorkers[index] != workerIndex) {
 					continue;
 				}
-
-				// Keep one completion private until this worker has published its
-				// timing. Otherwise the caller can observe the join before the last
-				// worker contributes to the batch totals.
-				if (pending) {
-					Retire(batch);
-				}
 				RunBody(batch, index, busy);
-				took = true;
-				pending = true;
+				ran++;
 			}
 
-			if (took) {
+			// The whole lane retires at once, after its timing is published: the
+			// caller cannot observe the join before every worker has contributed,
+			// and lanes do not contend on the join once per task.
+			if (ran > 0) {
 				batch.BusyNanoseconds.fetch_add(busy, std::memory_order_relaxed);
 				batch.Participants.fetch_add(1, std::memory_order_relaxed);
-			}
-
-			if (pending) {
-				Retire(batch);
+				Retire(batch, ran);
 			}
 			if (batch.CaptureAssigned) {
 				// Published before Inside retires, including workers that found no assigned task.
 				batch.Owner->AssignedReadings[workerIndex] = {
-					core::Clock::Nanoseconds() - started, busy, true, took
+					core::Clock::Nanoseconds() - started, busy, true, ran > 0
 				};
 			}
 		}
