@@ -4,21 +4,19 @@ Goal: the frame is a small main graph of subsystems. Each subsystem is its own
 graph that a user can open, change or replace. Every image says how precise it
 is, and no pass hides inside another pass.
 
-Covers the v0.27 RENDER items and the two `[[planned]]` entries in
-[`docs/hooks.toml`](../hooks.toml).
+Built in v0.27. This page is the design and its limits.
 
 ## 1. Recording split
 
-`ViewRecording` holds three lifetimes in one class. Split it by lifetime:
+A view being recorded is three types, split by lifetime:
 
 | Type | Holds | Written by |
 |---|---|---|
-| `ViewInput` | what the caller asked for (today `ViewRequest`) | the caller, then read-only |
-| `PreparedView` | camera, matrices, draw list, scene plan, targets, capture decisions, uniforms | `Begin` and `PackInstances`, then read-only for nodes |
+| `ViewInput` | what the caller asked for | the caller, then read-only |
+| `PreparedView` | camera, matrices, draw list, scene plan, targets, capture decisions, uniforms | `ViewPreparation`, then read-only for nodes |
 | `RecordingState` | command buffers, open pass and timing, target load state, history, per-node outcomes | the nodes and `Finish` |
 
-Rules: delete each old field as it moves, one owner per value, no forwarding
-accessors that keep the old name alive. A value a node writes is
+Each value has one owner. A value a node writes is
 `RecordingState` by definition, and the compiler shows it: nodes see
 `const PreparedView &`.
 
@@ -27,8 +25,7 @@ accessors that keep the old name alive. A value a node writes is
 `SurfaceCapturePlan` is the only expansion of mirrors and portals. It walks a
 bounded explicit stack (enter, child, record, leave) with a fixed depth and a
 fixed entry count. Children are recorded before their parent. `surface-capture`
-records the plan. The `mirror-capture` recursion and its iterating bounce path
-are deleted, and a saved document that names `mirror-capture` loads as
+records the plan. A saved document that names `mirror-capture` loads as
 `surface-capture`.
 
 ## 3. Composites
@@ -134,8 +131,8 @@ A setting that changes what a shader reads is refused when the document is
 checked, never at draw time: integer words on a float output (the message
 names the `unorm` and `snorm` word to use), `float11` on an output whose alpha is
 used, a colour word on a depth output. The renderer builds
-the pipelines for a format on first use and asks the device before it accepts
-the document.
+the pipelines a document needs when it is installed, and asks the device before
+it accepts the document.
 
 ## 6. Granularity
 
@@ -153,13 +150,13 @@ version 3 and older ran these inside another node:
 A document written before the split keeps its frame: loading version 3 or older
 inserts the nodes they leave out.
 
-## Order
+## Limits
 
-1. Recording split and surface frontier (`render`).
-2. Subgraph, version 4 text, precision words (`graph`).
-3. Formats and split nodes in the renderer.
-4. Studio: open a composite, edit its boundary, pick precision per port.
-
-Done when the default frame's images match the frames recorded before, the
-default document is the composite one, and Studio can open, edit and save a
-subsystem.
+- These outputs have a fixed format and refuse another word: storage outputs of
+  built-in passes other than dispatch, weather history, pack-channels, blit and
+  last-frame.
+- Object id outputs take `uint8` and `uint16`.
+- The far sun cascade, the rain map and captures use the device's depth format.
+- File capture and preview read 8-bit images.
+- Whether a format can blend is asked of Vulkan. Other backends refuse it when
+  the document's pipelines are built at install.
