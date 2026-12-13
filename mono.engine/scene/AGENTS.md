@@ -227,6 +227,11 @@ belongs here is what a reviewer should refuse.
   A departing player's `Backpack` goes with the `Player` and their held tool goes
   with the character `ReclaimOrphanedCharacters` collects. Neither needed a line.
 
+**Using a tool is `ToolActivation.hpp`, and the authority decides every use
+again.** A replica logs its own use at once so its scripts hear it, and queues
+it. `AcceptToolActivation` takes the player from the connection, never from the
+message. Do not add a path that logs a client's use on the authority without it.
+
 **`Humanoid:EquipTool` is absent and it is not a gap.** A class table here
 carries properties and no methods - `Sound.Playing` is a property for exactly
 that reason - and a Roblox script equips by writing `tool.Parent = character`
