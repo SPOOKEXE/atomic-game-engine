@@ -69,15 +69,14 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/wormhole/LensTable.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
-#include <chrono>
 #include <cstring>
-#include <future>
 #include <optional>
 #include <span>
 #include <utility>
@@ -161,7 +160,8 @@ namespace engine::render {
 	// One sphere lens table: baked on a worker, uploaded once, then sampled.
 	struct WormholeTable {
 		WormholeLensKey Key;
-		std::future<std::optional<wormhole::LensTable>> Bake;
+		// Empty once the table has been taken from it.
+		std::optional<parallel::Arrival<std::optional<wormhole::LensTable>>> Bake;
 		std::optional<wormhole::LensTable> Table;
 		SDL_GPUTexture *Texture = nullptr;
 		uint64_t UsedFrame = 0;
@@ -183,12 +183,13 @@ namespace engine::render {
 		// Copies of a cube strip's level 0, by face side, which the mouth
 		// light draws read while they write the strip.
 		std::vector<std::pair<uint32_t, SDL_GPUTexture *>> LightSources;
-		// Set on destruction, so the bakes still running stop and are not
-		// waited out; each bake holds a pointer to it.
-		std::atomic<bool> CancelBakes = false;
+		parallel::TaskScope Bakes{
+			"render.wormhole", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 
 		~WormholeResources() {
-			CancelBakes.store(true, std::memory_order_relaxed);
+			// Now, so a running bake has stopped by the time the scope drains.
+			Bakes.Cancel();
 			if (Exits) gpu::ReleaseTexture(Device, Exits);
 			for (WormholeBodies &layer : Bodies)
 				Release(layer);
@@ -197,7 +198,6 @@ namespace engine::render {
 			for (WormholeCube &cube : Cubes)
 				Release(cube);
 			for (WormholeTable &table : Tables) {
-				if (table.Bake.valid()) table.Bake.wait();
 				if (table.Texture) gpu::ReleaseTexture(Device, table.Texture);
 			}
 			if (Nearest) SDL_ReleaseGPUSampler(Device, Nearest);
@@ -225,8 +225,9 @@ namespace engine::render {
 		}
 
 		// Releases what went unused for IDLE_FRAMES. A table still baking is
-		// kept until its worker returns.
+		// kept until its bake lands.
 		void Evict(uint64_t frame) {
+			Bakes.Poll();
 			std::erase_if(Cubes, [&](WormholeCube &cube) {
 				if (cube.UsedFrame + IDLE_FRAMES >= frame) return false;
 				Release(cube);
@@ -234,9 +235,7 @@ namespace engine::render {
 			});
 			std::erase_if(Tables, [&](WormholeTable &table) {
 				if (table.UsedFrame + IDLE_FRAMES >= frame) return false;
-				if (table.Bake.valid() &&
-					table.Bake.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-					return false;
+				if (table.Bake && !table.Bake->Ready()) return false;
 				if (table.Texture) gpu::ReleaseTexture(Device, table.Texture);
 				return true;
 			});
@@ -365,7 +364,7 @@ namespace engine::render {
 			if (found == resources.Tables.end()) {
 				WormholeTable table;
 				table.Key = key;
-				const auto bake = [shape, lens, cancel = &resources.CancelBakes] {
+				const auto bake = [shape, lens, cancel = &resources.Bakes.CancelFlag()] {
 					return wormhole::BakeLensTable(
 						shape, lens, WORMHOLE_LENS_SAMPLES, WORMHOLE_LENS_SAMPLES, cancel
 					);
@@ -376,15 +375,15 @@ namespace engine::render {
 				} else {
 					// A bake is a few hundred milliseconds in release; the march
 					// draws the mouth until it lands.
-					table.Bake = std::async(std::launch::async, bake);
+					table.Bake = resources.Bakes.Start("render.wormhole.bake", bake);
 				}
 				resources.Tables.push_back(std::move(table));
 				found = std::prev(resources.Tables.end());
 			}
 			found->UsedFrame = frame;
-			if (found->Bake.valid() &&
-				found->Bake.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-				found->Table = found->Bake.get();
+			if (found->Bake && found->Bake->Ready()) {
+				found->Table = found->Bake->Take();
+				found->Bake.reset();
 				found->Failed = !found->Table;
 			}
 			return found->Table && !found->Failed ? &*found : nullptr;
