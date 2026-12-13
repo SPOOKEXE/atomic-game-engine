@@ -5,20 +5,23 @@
 // here is that every way physics asks about a shape sees the hollows.
 
 #include "../../collision/tests/fixtures/ConcaveMeshes.hpp"
-#include "fixtures/SteppingScene.hpp"
 
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Broadphase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -53,7 +56,6 @@ using engine::physics::ContactManifold;
 using engine::physics::PhysicsWorld;
 using engine::physics::PreparePhysicsWorld;
 using engine::physics::Raycast;
-using engine::physics::testing::Tick;
 using engine::scene::Collider;
 using engine::scene::CollisionShapes;
 using engine::scene::Motion;
@@ -78,9 +80,11 @@ namespace {
 
 	struct World {
 		Store Rows{"physics.compounds"};
+		engine::ecs::Scheduler Systems;
 
 		World() {
 			PreparePhysicsWorld(Rows, 4.0f);
+			engine::physics::RegisterPhysicsSystems(Systems);
 			CollisionShapes shapes;
 			const auto add = [&shapes](std::string_view name, const concave_fixture::Mesh &mesh) {
 				shapes.SetMesh(
@@ -128,10 +132,12 @@ namespace {
 			return Place(collider, CFrame{Vector3{0.0f, top - 1.0f, 0.0f}}, true);
 		}
 
-		void Run(int ticks) {
+		void Run(int ticks, float gravity = GRAVITY) {
 			for (int tick = 0; tick < ticks; tick++) {
-				Rows.Each<Motion>([](Entity, Motion &motion) { motion.Linear.Y -= GRAVITY / 60.0f; });
-				Tick(Rows);
+				Rows.Each<Motion>([gravity](Entity, Motion &motion) {
+					motion.Linear.Y -= gravity / 60.0f;
+				});
+				Systems.Tick(Rows, 1.0f / 60.0f);
 			}
 		}
 
@@ -347,6 +353,78 @@ TEST_CASE("a fast body does not pass through a thin wall of hulls", "[physics][c
 	thrown.Rows.Set<Motion>(mover, Motion{Vector3{300.0f, 0.0f, 0.0f}, Vector3::Zero});
 	thrown.Run(10);
 	CHECK(thrown.At(mover).Position.X < 5.0f);
+}
+
+TEST_CASE("a heap of concave props fits inside one tick's work", "[physics][compounds]") {
+	World world;
+	constexpr int SIDE = 6;
+	const auto *budget = world.Rows.Resource<engine::physics::PhysicsWorkBudget>();
+	for (int index = 0; index < SIDE * SIDE * 7; index++) {
+		const Vector3 cell{float(index % SIDE), float(index / (SIDE * SIDE)), float(index / SIDE % SIDE)};
+		const Entity prop = world.Prop(
+			index % 2 == 0 ? "ring" : "bowl",
+			CFrame{Vector3{cell.X * 1.8f, cell.Y * 2.0f, cell.Z * 1.8f}} *
+				CFrame::Angles(0.31f * float(index), 0.7f * float(index), 0.0f)
+		);
+		// Fast enough that the sweep looks at every pair as well.
+		world.Rows.Set<Motion>(prop, Motion{Vector3{0.0f, -8.0f, 0.0f}, Vector3{5.0f, 0.0f, 0.0f}});
+	}
+	world.Run(1);
+	CHECK(world.Rows.Resource<PhysicsWorld>()->Pairs().size() > 800);
+	CHECK_FALSE(budget->Blocked);
+	// Past three quarters the world would start to park bodies.
+	CHECK(budget->Used < budget->Limits.WorkPerTick / 4 * 3);
+}
+
+TEST_CASE("a concave prop weighs and turns as its hulls do", "[physics][compounds]") {
+	World world;
+	const Entity bowl = world.Prop("bowl", CFrame{Vector3{0.0f, 0.0f, 0.0f}});
+	const Entity ring = world.Prop("ring", CFrame{Vector3{10.0f, 0.0f, 0.0f}});
+	const auto *shapes = world.Rows.Resource<CollisionShapes>();
+	const Vector3 centre = shapes->FindCompound(Name("bowl"))->Mass.Centre;
+	// Half a shell between two radii; its weight is well below its rim.
+	const float outer = BOWL, inner = BOWL - WALL;
+	const float volume =
+		2.0f / 3.0f * std::numbers::pi_v<float> * (outer * outer * outer - inner * inner * inner);
+	const float depth = 3.0f / 8.0f * (std::pow(outer, 4.0f) - std::pow(inner, 4.0f)) /
+						(outer * outer * outer - inner * inner * inner);
+	CHECK_THAT(centre.Y, WithinAbs(-depth, 0.05f));
+
+	// A density weighs the hulls and not the box around them.
+	engine::scene::PhysicsProperties dense;
+	dense.Custom = true;
+	dense.Density = 100.0f;
+	const float mass = engine::scene::MassOf(
+		*world.Rows.Get<Collider>(bowl), *world.Rows.Get<RigidBody>(bowl), &dense, shapes
+	);
+	CHECK_THAT(mass, Catch::Matchers::WithinRel(100.0f * volume, 0.15f));
+
+	// Spun so that its centre of mass stands still, it stands still.
+	const Vector3 spin{4.0f, 0.0f, 1.0f};
+	world.Rows.Set<Motion>(bowl, Motion{spin.Cross(centre) * -1.0f, spin});
+	// A steady torque about the ring's axis speeds it up by its own moment.
+	RigidBody turned = *world.Rows.Get<RigidBody>(ring);
+	turned.Mass = 3.0f;
+	turned.AppliedTorque = Vector3{0.0f, 6.0f, 0.0f};
+	world.Rows.Set<RigidBody>(ring, turned);
+	world.Run(60, 0.0f);
+	CHECK((world.At(bowl).PointToWorldSpace(centre) - centre).Magnitude() < 0.01f);
+	CHECK(world.At(bowl).Position.Magnitude() > 0.1f);
+	const float moment = 3.0f * (RING * RING + 0.75f * TUBE * TUBE);
+	CHECK_THAT(
+		world.Rows.Get<Motion>(ring)->Angular.Y, Catch::Matchers::WithinRel(6.0f / moment, 0.05f)
+	);
+
+	// Set down on its side, a bowl rolls back onto its base.
+	World floor;
+	floor.Floor(-BOWL);
+	const Entity tipped = floor.Prop("bowl", CFrame::Angles(0.0f, 0.0f, 0.7f));
+	float upright = 0.0f;
+	for (int tick = 0; tick < 180; tick++) {
+		floor.Run(1);
+		upright = std::max(upright, floor.At(tipped).UpVector().Y);
+	}
+	CHECK(upright > 0.99f);
 }
 
 TEST_CASE("a pile of concave props is the same bytes on any worker count", "[physics][compounds]") {

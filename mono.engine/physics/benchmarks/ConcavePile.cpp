@@ -17,15 +17,12 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
-#include <engine/physics/Broadphase.hpp>
-#include <engine/physics/Continuous.hpp>
-#include <engine/physics/Integrate.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/physics/Solver.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
@@ -56,15 +53,13 @@ namespace concave_pile_bench {
 	constexpr float STEP = 1.0f / 60.0f;
 
 	void Tick(Store &store) {
+		static const auto systems = [] {
+			auto made = std::make_unique<engine::ecs::Scheduler>();
+			engine::physics::RegisterPhysicsSystems(*made);
+			return made;
+		}();
 		store.Each<Motion>([](Entity, Motion &motion) { motion.Linear.Y -= 9.81f * STEP; });
-		store.AdvanceTick(STEP);
-		engine::physics::IntegrateMotion(store);
-		engine::physics::SweepFastBodies(store);
-		engine::physics::SyncBroadphase(store);
-		engine::physics::BroadPhase(store);
-		engine::physics::NarrowPhase(store);
-		engine::physics::Solve(store);
-		engine::physics::Publish(store);
+		systems->Tick(store, STEP);
 	}
 
 	engine::scene::CollisionShapes Shapes() {

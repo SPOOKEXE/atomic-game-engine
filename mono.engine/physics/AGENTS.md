@@ -623,6 +623,34 @@ completely on one axis separates by pushing either way along it. A case that
 demands one sign, or one axis where two are tied, is a case that will fail for
 the wrong reason.
 
+## A concave body is a set of hulls, and only `CompoundContact` knows it
+
+`ShapeKind::Compound` is a mesh split into convex hulls by
+`collision::BuildCompoundHull`. It has no support function: the furthest point of
+a bowl says nothing about its hollow. `ContactBetween`, `SeparatedBetween`,
+`ClosestPoints`, `PenetrationBetween` and the sweeps hand a pair that names one
+to `src/CompoundContact.hpp`, which asks the question of the hulls near the
+other shape and joins the answers. Hold a change to these:
+
+- **One pair may have several manifolds.** A ball in the crook of two hulls is
+  pushed two ways, and one averaged normal pushes it through both. They are
+  adjacent in the list, at most `MAXIMUM_PAIR_MANIFOLDS`, and one touch: refuse
+  a reader that takes a manifold for a pair.
+- **The hull index is part of the contact feature.** Without it a point that
+  moves to the next hull warm starts from another hull's impulse.
+- **A sweep ranks hulls by where they stop the body**, not by first touch. A
+  hull already touched is first at fraction zero and would hide the wall ahead.
+- **A distance search may stop early.** `ClosestPoints(first, second, beyond)`
+  returns a lower bound once the gap is known to pass `beyond`. Only a caller
+  that throws such a pair away may pass it.
+- **A pair is charged for the hulls that can meet** (`CompoundPairWork`), not for
+  every hull of both. Charged for all, a heap of 250 bowls spends a tick's work
+  several times over and the world stops.
+- **A lone compound is an assembly.** Its centre of mass is the hulls', away
+  from its frame, and an assembly is the only body that may have that. Mass and
+  inertia come from the hulls as well, so pass the shape table to
+  `scene::MassOf`.
+
 ## The queries are reads, and that is what lets a system raycast per entity
 
 `physics::Raycast`, `OverlapBox`, `OverlapSphere` and `ShapeCast` take a

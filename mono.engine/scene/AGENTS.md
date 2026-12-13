@@ -129,6 +129,12 @@ client, the studio and a headless server all reach it, so all three resolve a
 name to the same geometry. A host that built a hull of its own would be a host
 that eventually disagrees with the others about where a body stops.
 
+**A compound is the one shape made on demand.** Splitting a mesh into convex
+pieces costs tens to hundreds of milliseconds, so `RefreshCompoundShapes` does it
+only for a mesh some `Compound` collider names, at the start of a physics step
+and not in a property setter. It reads the triangle soup already in the table,
+so every machine splits the same input into the same bytes.
+
 **`CollisionShapes` is registered with a writer that writes nothing, and that is
 deliberate.** A hull is derived from content the receiving side already has, so
 putting it on the wire is sending a conclusion instead of its input - and the

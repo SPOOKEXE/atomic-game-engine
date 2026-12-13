@@ -1,8 +1,10 @@
 #include "CompoundContact.hpp"
 
 #include "FaceManifold.hpp"
+#include "WorkBudgetInternal.hpp"
 
 #include <engine/collision/CompoundHull.hpp>
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 
@@ -28,6 +30,10 @@ namespace engine::physics {
 		// metres. Far enough to cross the thin overlap neighbours are built with.
 		constexpr float SEAM_PROBE = 0.02f;
 		constexpr float SEAM_PROBE_LIMIT = 0.01f;
+
+		// The most pieces or triangles one pair is charged for.
+		constexpr size_t MAXIMUM_REACHED = 256;
+		static_assert(MAXIMUM_REACHED >= collision::MAXIMUM_COMPOUND_HULLS);
 
 		// One solved hull pair.
 		struct PieceContact {
@@ -193,6 +199,47 @@ namespace engine::physics {
 		for (uint32_t other = 0; other < Second.Count; other++)
 			if (!parted(other)) out[count++] = other;
 		return count;
+	}
+
+	uint64_t CompoundPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach) {
+		// The pieces `shape` has near the other one: how many, the corners a
+		// distance search reads, and the faces and edges a manifold is cut from.
+		struct Share {
+			uint64_t Pieces = 0;
+			uint64_t Corners = 0;
+			uint64_t Features = 0;
+			uint64_t Walk = 1;
+		};
+		const auto near = [reach](const ShapeInstance &shape, const ShapeInstance &other) {
+			Share share;
+			core::AABB box = ShapeReach(other);
+			box.Minimum = box.Minimum - core::Vector3{reach, reach, reach};
+			box.Maximum = box.Maximum + core::Vector3{reach, reach, reach};
+			std::array<uint32_t, MAXIMUM_REACHED> reached;
+			if (shape.Mesh != nullptr) {
+				share.Walk += shape.Mesh->Hierarchy.size();
+				share.Pieces = collision::OverlapTriangles(*shape.Mesh, LocalBox(shape.Frame, box), reached);
+				share.Corners = share.Features = share.Pieces * 3;
+				return share;
+			}
+			if (shape.Compound != nullptr) share.Walk += shape.Compound->Nodes.size();
+			share.Pieces = PiecesNear(shape, box, reached);
+			for (uint64_t at = 0; at < share.Pieces; at++) {
+				const ShapeInstance piece = PieceOf(shape, reached[at]);
+				share.Corners += piece.Hull == nullptr ? 1 : piece.Hull->Points.size();
+				share.Features += PhysicsShapeWork(piece);
+			}
+			return share;
+		};
+		const Share a = near(first, second);
+		const Share b = near(second, first);
+		if (a.Pieces == 0 || b.Pieces == 0) return a.Walk + b.Walk;
+		// The hulls of a compound share its volume out and hardly overlap, so the
+		// pairs whose boxes meet grow with the sum of the pieces and not the
+		// product. Each is one distance search; about one a pair becomes a manifold.
+		const uint64_t searches = std::min(a.Pieces * b.Pieces, a.Pieces + b.Pieces);
+		const uint64_t search = a.Corners / a.Pieces + b.Corners / b.Pieces + 1;
+		return a.Walk + b.Walk + searches * search + a.Features / a.Pieces + b.Features / b.Pieces;
 	}
 
 	PairContacts CompoundContacts(const ShapeInstance &first, const ShapeInstance &second) {

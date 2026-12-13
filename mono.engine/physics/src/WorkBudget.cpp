@@ -1,3 +1,4 @@
+#include "CompoundContact.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -673,6 +674,12 @@ namespace engine::physics {
 		const ShapeInstance &first,
 		const ShapeInstance &second
 	) {
+		// All the hulls of both would be many times what a pair costs: a heap of
+		// bowls would spend a tick's share on hulls that are nowhere near.
+		if (NamesCompound(first, second)) {
+			ChargePhysicsWork(scope, stage, CompoundPairWork(first, second, 0.0f));
+			return;
+		}
 		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
 		if (mesh == nullptr) {
 			ChargePhysicsWork(scope, stage, PhysicsShapeWork(first));
@@ -693,9 +700,8 @@ namespace engine::physics {
 		}
 	}
 
-	uint64_t PhysicsPairWork(
-		const ShapeInstance &first, const ShapeInstance &second, [[maybe_unused]] float reach
-	) {
+	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach) {
+		if (NamesCompound(first, second)) return CompoundPairWork(first, second, reach);
 		constexpr uint64_t MAXIMUM = std::numeric_limits<uint64_t>::max();
 		const auto add = [](uint64_t total, uint64_t units) {
 			return units > MAXIMUM - total ? MAXIMUM : total + units;

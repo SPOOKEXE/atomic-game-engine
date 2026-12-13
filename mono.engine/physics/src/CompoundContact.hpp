@@ -58,6 +58,11 @@ namespace engine::physics {
 	// @return How many were written.
 	size_t PiecesNear(const ShapeInstance &shape, const core::AABB &world, std::span<uint32_t> out);
 
+	// What one pass over a pair that names a compound costs, in the units of
+	// `PhysicsShapeWork`: the trees of both, and one kernel for every hull or
+	// triangle that the other shape's box comes within `reach` of.
+	uint64_t CompoundPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach);
+
 	// Which pieces of one shape a piece of another can reach.
 	//
 	// Each piece is boxed along its own shape's axes and pairs are tried along
