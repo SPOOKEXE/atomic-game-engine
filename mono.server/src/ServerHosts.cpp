@@ -293,6 +293,7 @@ namespace server {
 			ENGINE_ERROR("granted world '{}' could not be built: {}", world.Text(), error);
 			return false;
 		}
+		if (!OpenCells(id)) return false;
 		PrepareProjectWorld(id);
 		return true;
 	}

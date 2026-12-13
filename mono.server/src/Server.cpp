@@ -1,3 +1,5 @@
+#include "CellInterest.hpp"
+#include "CellOpening.hpp"
 #include "ObservationSink.hpp"
 #include "ProjectWorlds.hpp"
 
@@ -1776,6 +1778,7 @@ namespace server {
 			if (Worlds().IsRemote(id)) {
 				continue;
 			}
+			if (!OpenCells(id)) return false;
 			PrepareProjectWorld(id);
 		}
 
@@ -2559,6 +2562,7 @@ namespace server {
 				}
 				accepted[index] = visible;
 			}
+			if (Cells) Cells->Narrow(client, candidates, accepted);
 		});
 
 		// A delta is the third reader of the dirty bits, so the components that
@@ -2662,6 +2666,30 @@ namespace server {
 			return;
 		}
 		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
+	}
+
+	void Server::SurveyCells(const engine::ecs::Store &store) {
+		if (!Cells) Cells = std::make_unique<CellInterest>();
+		std::vector<CellViewer> viewers;
+		viewers.reserve(Players.size());
+		for (const auto &[slot, occupant] : Players) {
+			const engine::replication::ClientId client{slot, occupant.Generation};
+			viewers.push_back(
+				{client, occupant.Instance, Replication->Authority().StatusOf(client).Behind != 0}
+			);
+		}
+		Cells->Prepare(store, viewers, store.Time().Tick);
+	}
+
+	bool Server::OpenCells(engine::world::WorldId world) {
+		const std::string place(
+			engine::script::SplitInstanceName(Worlds().NameOf(world).Text()).Place
+		);
+		engine::delivery::DeliverySettings settings;
+		settings.Sources = ConfiguredContentSources();
+		if (const auto key = engine::assets::PublicKey::FromHex(Settings.ContentPublisherKey))
+			settings.Publisher = *key;
+		return OpenStreamedCells(Worlds(), world, place, settings);
 	}
 
 	bool Server::PositionOf(engine::ecs::Entity entity, engine::core::Vector3 &out) const {
@@ -3919,6 +3947,7 @@ namespace server {
 				PublishFirst.Service = engine::scene::ServiceOf(store, PublishFirst.Class);
 				PublishFirst.Holds = PublishFirst.Service != engine::ecs::NULL_ENTITY &&
 									 store.HasChildren(PublishFirst.Service);
+				SurveyCells(store);
 				Publishing = &store;
 				Replication->Publish(store, store.Time().Tick, nowSeconds);
 				Publishing = nullptr;

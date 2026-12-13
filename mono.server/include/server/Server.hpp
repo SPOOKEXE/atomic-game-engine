@@ -75,6 +75,7 @@ namespace engine::orchestration {
 }
 
 namespace server {
+	class CellInterest;
 	class ContentRelay;
 	class ObservationSink;
 	struct ContentRelayStatistics;
@@ -733,6 +734,16 @@ namespace server {
 		//
 		// @param store The world about to be published.
 		void SurveyVisibility(engine::ecs::Store &store);
+
+		// Settles which streaming cells each player is near. Only the publish
+		// path may call it, as for `SurveyVisibility`.
+		void SurveyCells(const engine::ecs::Store &store);
+
+		// Puts one project world's streaming cells in place, before its physics
+		// and scripts see it.
+		//
+		// @return False when a cell its document left out cannot be put back.
+		bool OpenCells(engine::world::WorldId world);
 
 		// Tells the authority where a client is looking from, for the priority
 		// score.
@@ -1623,6 +1634,10 @@ namespace server {
 		//
 		// Held by pointer so this header does not include `scene/Services.hpp`.
 		std::unique_ptr<engine::scene::ClientVisibilitySurvey> Visibility;
+
+		// Which streaming cells each player is near, as `SurveyCells` last left
+		// it. Read by the publishing lanes beside `Visibility`.
+		std::unique_ptr<CellInterest> Cells;
 
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.
