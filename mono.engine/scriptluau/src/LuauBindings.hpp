@@ -1224,6 +1224,12 @@ namespace engine::script {
 	// the character step's committed changes since `cursor`.
 	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor);
 
+	// Fires `WorldStreamingService`'s signals for what the last barriers did, in
+	// the order they did it.
+	//
+	// @return The first handler's error, or empty.
+	std::string PumpStreamingEvents(lua_State *state, scene::StreamingEventCursor &cursor);
+
 	// Delivers what a pointer did to the 2D tree since the last beat.
 	//
 	// **Beside `PumpTree` and for the same reason one door along**: the events

@@ -1887,6 +1887,12 @@ namespace engine::script {
 			note(PumpCharacterStates(State, CharacterStateCursor));
 		}
 		{
+			// Streaming cells that came and went, after the tree so a handler
+			// finds the whole cell.
+			ENGINE_PROFILE_CAT("script streaming", core::ProfileCategory::Script);
+			note(PumpStreamingEvents(State, StreamingCursor));
+		}
+		{
 			// `CollectionService`'s tag edges, after the tree so a handler
 			// finds the instance where its tree signals already put it.
 			ENGINE_PROFILE_CAT("script tags", core::ProfileCategory::Script);

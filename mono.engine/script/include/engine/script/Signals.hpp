@@ -496,6 +496,17 @@ namespace engine::script {
 		VideoDidLoop,
 		VideoEnded,
 		//@}
+
+		// `WorldStreamingService`'s four, fired on the service at the barrier from
+		// `scene::StreamingEvents`. The first two take the cell's name and its
+		// revision, `CellFailed` its name and why, and `BudgetPressureChanged`
+		// whether a budget keeps wanted cells out.
+		//@{
+		CellActivated,
+		CellDeactivated,
+		CellFailed,
+		BudgetPressureChanged,
+		//@}
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.

@@ -578,6 +578,16 @@ declare extern type StateChangedSignal with
 	function Once(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.CellActivated` and `CellDeactivated`.
+declare extern type CellRevisionSignal with
+	function Connect(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
+end
+-- `WorldStreamingService.CellFailed`, called with the cell and why.
+declare extern type CellFailedSignal with
+	function Connect(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
+end
 -- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -4868,6 +4878,16 @@ declare extern type WorldStreamingService extends Service with
 	NearRange: number
 	StagingBudget: number
 	StreamingRange: number
+	CellActivated: CellRevisionSignal
+	CellDeactivated: CellRevisionSignal
+	CellFailed: CellFailedSignal
+	BudgetPressureChanged: StateActiveSignal
+	function GetCellName(self, position: Vector3): string?
+	function GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }
+	function GetCellInfo(self, name: string): { Name: string, State: string, Policy: string, Revision: number, Wanted: boolean, Priority: string, Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: number }?
+	function RequestRegion(self, centre: Vector3, size: Vector3, seconds: number, options: { Purpose: string?, Player: Player?, Priority: ("gameplay" | "travel" | "speculative")? }?): number?
+	function ReleaseRegion(self, lease: number): boolean
+	function GetStreamingStatistics(self): { Enabled: boolean, Declared: number, Active: number, Wanted: number, Failed: number, Bytes: number, Leases: number, UnderPressure: boolean }
 end
 
 -- One occupant. `LoadCharacter`, `CharacterAdded` and

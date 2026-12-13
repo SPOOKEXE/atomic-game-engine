@@ -58,6 +58,7 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
@@ -3081,6 +3082,8 @@ namespace engine::script {
 			rows.insert(rows.end(), localization.begin(), localization.end());
 			const std::span<const InstanceMethod> tools = ToolInstanceMethods();
 			rows.insert(rows.end(), tools.begin(), tools.end());
+			const std::span<const InstanceMethod> streaming = StreamingInstanceMethods();
+			rows.insert(rows.end(), streaming.begin(), streaming.end());
 			const std::span<const InstanceMethod> teleport = TeleportInstanceMethods();
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			return rows;

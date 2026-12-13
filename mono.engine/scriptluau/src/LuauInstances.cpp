@@ -6,6 +6,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/RemoteEvent.hpp>
@@ -216,6 +218,10 @@ namespace engine::script {
 		constexpr SignalMember SIGNAL_MEMBERS[] = {
 			{"Activated", SignalKind::GuiActivated},
 			{"AncestryChanged", SignalKind::AncestryChanged},
+			{"BudgetPressureChanged", SignalKind::BudgetPressureChanged},
+			{"CellActivated", SignalKind::CellActivated},
+			{"CellDeactivated", SignalKind::CellDeactivated},
+			{"CellFailed", SignalKind::CellFailed},
 			{"CharacterAdded", SignalKind::CharacterAdded},
 			{"CharacterRemoving", SignalKind::CharacterRemoving},
 			{"CharacterRosterChanged", SignalKind::CharacterRosterChanged},
@@ -1216,6 +1222,38 @@ namespace engine::script {
 				lua_pushnumber(state, signals.RunningSpeed);
 				note(FireSignal(state, SignalKind::HumanoidRunning, event.Humanoid, 1));
 			}
+		}
+		return firstError;
+	}
+
+	std::string PumpStreamingEvents(lua_State *state, scene::StreamingEventCursor &cursor) {
+		LuauContext &context = ContextOf(state);
+		const scene::StreamingNews news = scene::TakeStreamingNews(*context.World, cursor);
+		const std::string place(scene::StreamedPlaceOf(*context.World));
+		std::string firstError;
+		const auto fire = [&](SignalKind kind, int arguments) {
+			const ecs::Entity service = scene::WorldStreamingServiceOf(*context.World);
+			std::string failed = FireSignal(state, kind, service, arguments);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		for (const scene::StreamingEvent &event : news.Events) {
+			const std::string cell = world::CellNameOf(place, event.Coordinate);
+			lua_pushlstring(state, cell.data(), cell.size());
+			if (event.Kind == scene::StreamingEventKind::Failed) {
+				lua_pushstring(state, world::Describe(event.Failure));
+				fire(SignalKind::CellFailed, 2);
+				continue;
+			}
+			lua_pushnumber(state, static_cast<double>(event.Revision));
+			fire(
+				event.Kind == scene::StreamingEventKind::Activated ? SignalKind::CellActivated
+																   : SignalKind::CellDeactivated,
+				2
+			);
+		}
+		if (news.UnderPressure) {
+			lua_pushboolean(state, *news.UnderPressure);
+			fire(SignalKind::BudgetPressureChanged, 1);
 		}
 		return firstError;
 	}

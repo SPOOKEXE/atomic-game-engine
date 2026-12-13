@@ -1079,6 +1079,9 @@ namespace engine::script {
 		// The character step's state changes, where the Luau side delivers them.
 		note(PumpJsCharacterStates(Context, CharacterStateCursor));
 
+		// Streaming cells that came and went, where the Luau side delivers them.
+		note(PumpJsStreamingEvents(Context, StreamingCursor));
+
 		// `CollectionService`'s tag edges, where the Luau side delivers them.
 		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
 			const std::string_view tag = change.Tag.Text();

@@ -4498,6 +4498,16 @@ declare interface WorldStreamingService extends Service {
 	NearRange: number;
 	StagingBudget: number;
 	StreamingRange: number;
+	readonly CellActivated: CellRevisionSignal;
+	readonly CellDeactivated: CellRevisionSignal;
+	readonly CellFailed: CellFailedSignal;
+	readonly BudgetPressureChanged: StateActiveSignal;
+	GetCellName(position: Vector3): string | undefined;
+	GetCellsInRegion(centre: Vector3, size: Vector3): string[];
+	GetCellInfo(name: string): { Name: string; State: string; Policy: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; Distance: number; Bytes: number; Instances: number } | undefined;
+	RequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { Purpose?: string; Player?: Player; Priority?: "gameplay" | "travel" | "speculative" }): number | undefined;
+	ReleaseRegion(lease: number): boolean;
+	GetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; Wanted: number; Failed: number; Bytes: number; Leases: number; UnderPressure: boolean };
 }
 
 declare interface Player extends Instance {
@@ -5541,6 +5551,14 @@ declare interface StateChangedSignal {
 	Once(handler: (old: string, next: string) => void): RBXScriptConnection;
 }
 
+declare interface CellRevisionSignal {
+	Connect(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+}
+declare interface CellFailedSignal {
+	Connect(handler: (cell: string, reason: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string, reason: string) => void): RBXScriptConnection;
+}
 declare interface StateActiveSignal {
 	Connect(handler: (active: boolean) => void): RBXScriptConnection;
 	Once(handler: (active: boolean) => void): RBXScriptConnection;

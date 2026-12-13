@@ -43,6 +43,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Datatypes.hpp>
@@ -1638,6 +1640,41 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsStreamingEvents(JSContext *context, scene::StreamingEventCursor &cursor) {
+		JsContext &bound = JsOf(context);
+		const scene::StreamingNews news = scene::TakeStreamingNews(*bound.World, cursor);
+		const std::string place(scene::StreamedPlaceOf(*bound.World));
+		std::string firstError;
+		const auto fire = [&](SignalKind kind, int count, JSValue *arguments) {
+			const ecs::Entity service = scene::WorldStreamingServiceOf(*bound.World);
+			std::string failed = FireJsSignal(context, kind, service, count, arguments);
+			for (int index = 0; index < count; index++)
+				JS_FreeValue(context, arguments[index]);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		};
+		for (const scene::StreamingEvent &event : news.Events) {
+			const std::string cell = world::CellNameOf(place, event.Coordinate);
+			const bool refused = event.Kind == scene::StreamingEventKind::Failed;
+			JSValue arguments[2] = {
+				JS_NewStringLen(context, cell.data(), cell.size()),
+				refused ? JS_NewString(context, world::Describe(event.Failure))
+						: JS_NewFloat64(context, static_cast<double>(event.Revision)),
+			};
+			fire(
+				refused												 ? SignalKind::CellFailed
+				: event.Kind == scene::StreamingEventKind::Activated ? SignalKind::CellActivated
+																	 : SignalKind::CellDeactivated,
+				2,
+				arguments
+			);
+		}
+		if (news.UnderPressure) {
+			JSValue active = JS_NewBool(context, *news.UnderPressure);
+			fire(SignalKind::BudgetPressureChanged, 1, &active);
+		}
+		return firstError;
+	}
+
 	std::string PumpJsGuiEvents(JSContext *context, std::span<const gui::GuiEvent> events) {
 		if (events.empty()) {
 			return {};
@@ -1897,6 +1934,13 @@ namespace engine::script {
 			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
 			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
 			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
+			// `WorldStreamingService`'s, fired by the streaming pump.
+			JS_CGETSET_DEF("CellActivated", InstanceTreeSignal<SignalKind::CellActivated>, nullptr),
+			JS_CGETSET_DEF("CellDeactivated", InstanceTreeSignal<SignalKind::CellDeactivated>, nullptr),
+			JS_CGETSET_DEF("CellFailed", InstanceTreeSignal<SignalKind::CellFailed>, nullptr),
+			JS_CGETSET_DEF(
+				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
+			),
 			// A track's two, fired on the track by the animation pump.
 			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::AnimationDidLoop>, nullptr),
 			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::AnimationStopped>, nullptr),
