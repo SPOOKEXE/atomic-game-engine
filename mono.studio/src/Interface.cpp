@@ -61,7 +61,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v23";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v24";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -134,6 +134,7 @@ namespace studio {
 			{DOCK_WIDGET_EDITOR, PluginDock::Right},
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
+			{"Localization", PluginDock::Bottom},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -605,6 +606,7 @@ namespace studio {
 			Skinned("Asset Profiler", [&] { DrawAssetProfiler(); });
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
+			Skinned("Localization", [&] { DrawLocalizationTables(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
@@ -1641,6 +1643,7 @@ namespace studio {
 			{"scripts", "Scripts", &ShowScripts},
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
+			{"localization", "Localization", &ShowLocalization},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},

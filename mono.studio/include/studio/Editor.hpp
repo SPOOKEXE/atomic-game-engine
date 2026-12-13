@@ -1494,6 +1494,14 @@ namespace studio {
 		// The docked setup panel for durable script data.
 		void DrawDataStores();
 
+		// The localization table of the active world, as messages by locales.
+		void DrawLocalizationTables();
+		// Chooses the focused viewport's preview locale from `locales` or by name.
+		// Answers whether it changed.
+		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
+		// Every locale a world has text in, and the default when it has none.
+		std::vector<std::string> PreviewLocales(WorldId world);
+
 		// The controls inside the DataStores panel.
 		void DrawDataStoreSettings();
 
@@ -6563,6 +6571,7 @@ namespace studio {
 		uint32_t DockMenuWindow = 0;
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
+		bool ShowLocalization = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;
 		int FocusOutput = 0;

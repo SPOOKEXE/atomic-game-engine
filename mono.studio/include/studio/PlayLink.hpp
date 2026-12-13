@@ -381,6 +381,9 @@ namespace studio {
 		std::vector<engine::script::TextChatSendRequest> ChatSends_;
 		std::vector<engine::script::TextChatMessage> ChatInbox_;
 
+		// The locale the replica shows, told to the authority as `Player_`'s.
+		std::string Locale_;
+
 		// The replica's queued uses of the held tool, offered to the authority
 		// as `Player_`.
 		std::vector<engine::scene::ToolActivationRequest> ToolUses_;

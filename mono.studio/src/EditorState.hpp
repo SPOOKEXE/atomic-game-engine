@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include "LocalizationPanel.hpp"
 #include "ScriptEdits.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
@@ -176,5 +177,6 @@ namespace studio {
 		// frame it draws unless paused.
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
+		LocalizationPanel Localization;
 	};
 }

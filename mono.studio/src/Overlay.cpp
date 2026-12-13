@@ -3069,8 +3069,12 @@ namespace studio {
 				);
 			}
 			request.Catalogue = &engine::gui::WorldLocalization(store);
-			request.Locale = editablePreview.Locale.data();
-			request.StudioMissingLocalizationMarker = true;
+			if (IsReplicaWorld(shown))
+				(void)editablePreview.Follower.Follow(
+					store, shown, editablePreview.Locale, engine::scene::DEFAULT_LOCALE
+				);
+			request.Locale = editablePreview.Locale;
+			request.StudioMissingLocalizationMarker = editablePreview.MarkMissing;
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
 			}
@@ -3530,7 +3534,9 @@ namespace studio {
 		ImGui::SetNextItemWidth(160.0f);
 		ImGui::DragFloat("##gui-text-scale", &preview.TextScale, 0.01f, 0.1f, 4.0f, "Text %.2f");
 		ImGui::SetNextItemWidth(160.0f);
-		ImGui::InputText("##gui-preview-locale", preview.Locale.data(), preview.Locale.size());
+		if (const WorldId viewed = ViewportWorld(FocusedViewport); viewed.IsValid())
+			(void)DrawLocalePicker("##gui-preview-locale", PreviewLocales(viewed));
+		ImGui::Checkbox("Mark missing text", &preview.MarkMissing);
 		ImGui::SetNextItemWidth(160.0f);
 		int previewState = static_cast<int>(preview.State);
 		if (ImGui::Combo("##gui-preview-state", &previewState, states, 3)) {

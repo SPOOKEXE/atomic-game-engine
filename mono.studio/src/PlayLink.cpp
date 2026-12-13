@@ -9,6 +9,7 @@
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -637,6 +638,7 @@ namespace studio {
 					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
 						for (auto &send : engine::script::TakeTextChatOutbox(store))
 							link->ChatSends_.push_back(std::move(send));
+						link->Locale_ = engine::scene::ViewerLocale(store);
 						for (const auto &use : engine::scene::TakeToolActivationOutbox(store))
 							link->ToolUses_.push_back(use);
 						engine::game::SubmitTeleportRequests(store, [link](std::span<const std::byte> bytes) {
@@ -719,6 +721,8 @@ namespace studio {
 								store, link->Player_, send.Channel, send.Text
 							);
 						link->ChatSends_.clear();
+						if (!link->Locale_.empty())
+							(void)engine::scene::SetPlayerLocale(store, link->Player_, link->Locale_);
 						for (const auto &use : link->ToolUses_)
 							(void)engine::scene::AcceptToolActivation(store, link->Player_, use);
 						link->ToolUses_.clear();
