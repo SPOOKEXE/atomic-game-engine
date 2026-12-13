@@ -2053,6 +2053,11 @@ namespace server {
 				return PositionOf(entity, out);
 			};
 
+			// The middle of the falloff: scripts read these rows, so they go ahead
+			// of the scenery of a cell that has just come into range, and stay
+			// behind what is moving beside the player.
+			score.Placeless = 0.5f;
+
 			// A spawned character supplies the client's viewpoint. Until then,
 			// `DistancePriority` falls back to round-robin scoring rather than
 			// placing an unspawned client at the origin.

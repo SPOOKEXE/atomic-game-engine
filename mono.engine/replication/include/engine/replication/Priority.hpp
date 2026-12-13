@@ -26,6 +26,11 @@ namespace engine::replication {
 		//
 		float FalloffMetres = 64.0f;
 
+		// What an entity with no position scores for a client that has a viewpoint:
+		// a chat member, a value object, a service.
+		//
+		float Placeless = 0.0f;
+
 		// Whether the line between a client and an entity is blocked.
 		//
 		// **Read by `Refine` and never by `operator()`.** Answering it is a
