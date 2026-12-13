@@ -31,15 +31,18 @@ makes the node uncacheable.
 node in a `Tick` graph and there is no override flag. `Parallel` work joins
 inside `Run`; workers only evaluate, and commit, budget and reporting happen on
 the calling thread in wave order, so a parallel wave gives the serial bytes.
-`Async` work runs on `AsyncPool`, never on `Jobs`, and `Run` never waits for it.
+`Async` work is a background task of the runner's own `TaskScope`, and `Run`
+never waits for it. Destroying a runner does, so a long evaluation must read
+`EvalContext::Cancelled`.
 
 ## Hooks and reporting
 
 `PreNode`/`PostNode` fire for every visit, `PreCompute`/`PostCompute` only when
 `Evaluate` runs, all on the thread that ran the node. Errors land in
 `RunReport` and `NodeStatus`, never only in a log. Sync nodes open
-`ENGINE_PROFILE_DYNAMIC` scopes; Parallel and Async nodes report with
-`FrameGraph::ReportNamed` after the join or on the run that collects them.
+`ENGINE_PROFILE_DYNAMIC` scopes; Parallel nodes report with
+`FrameGraph::ReportNamed` after the join, and Async time is reported as
+`ang.async` by the task scope.
 Measured hook and dispatch costs sit beside `Hooks` and
 `RunnerOptions::ParallelMinimum`; re-measure with `just ang-bench` before
 changing either.

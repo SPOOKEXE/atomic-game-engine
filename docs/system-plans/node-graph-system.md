@@ -286,9 +286,9 @@ a graph-level domain chosen by the host, not by node authors:
 Compile refuses an Async node in a `Tick` graph with a diagnostic naming the
 node. That is the line that keeps cross-tick work out of simulation.
 
-Async workers: ANG owns one bounded `AsyncPool` (worker count from config,
-default physical cores minus pinned job workers). It is not `Jobs`, because
-`Jobs` work must finish inside the tick. Cancellation is cooperative through
+Async workers: each `Runner` owns a background `parallel::TaskScope`, bounded by
+`RunnerOptions::MaximumAsync`. It is not `Jobs`, because `Jobs` work must finish
+inside the tick. Cancellation is cooperative through
 `RunContext::Cancelled()`. A param edit cancels in-flight work for the dirty
 closure.
 
@@ -535,7 +535,7 @@ phase 2 without changing behaviour.
 ### Phase 2: runner, hooks, timing, memory
 
 - `Runner` with `Tick`/`Frame`/`Tool` domains and Sync/Parallel/Async modes.
-- `AsyncPool` with cancellation.
+- Async nodes as background tasks, with cancellation.
 - Hooks, `RunTimeline`, `FrameGraph` reporting, byte accounting, budgets and
   eviction.
 - Tests: wave parallel result equals serial result; Async in `Tick` refused at

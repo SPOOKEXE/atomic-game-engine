@@ -10,12 +10,10 @@
 
 #include <engine/ang/Compile.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/parallel/Tasks.hpp>
 
 #include <atomic>
-#include <condition_variable>
 #include <deque>
-#include <mutex>
-#include <thread>
 
 namespace engine::ang {
 
@@ -199,53 +197,15 @@ namespace engine::ang {
 		bool Cached = false;
 	};
 
-	// Bounded CPU workers for Async nodes. Not Jobs: Jobs work must finish inside
-	// the tick, this work may land frames later.
-	class AsyncPool {
-	  public:
-		// `workers` zero picks hardware threads minus pinned job workers, at least one.
-		explicit AsyncPool(unsigned workers = 0, size_t maximumQueued = 1024);
-		~AsyncPool();
-
-		AsyncPool(const AsyncPool &) = delete;
-		AsyncPool &operator=(const AsyncPool &) = delete;
-
-		// Runs the work here under `parallel::SetForceSerialCompute`, so its result is
-		// still taken by the next Run. False when the queue is full; the caller
-		// retries on its next Run.
-		bool Submit(std::function<void()> work);
-
-		unsigned WorkerCount() const {
-			return static_cast<unsigned>(Workers.size());
-		}
-
-		// Blocks until the queue is empty and no work runs. Tests and shutdown only.
-		void Drain();
-
-		// The process pool, created on first use.
-		static AsyncPool &Shared();
-
-	  private:
-		void Work();
-
-		std::vector<std::thread> Workers{};
-		std::deque<std::function<void()>> Queue{};
-		std::mutex Lock{};
-		std::condition_variable Wake{};
-		std::condition_variable Idle{};
-		size_t Running = 0;
-		size_t MaximumQueued = 0;
-		bool Stopping = false;
-	};
-
-	// Memory budget, time and byte limits, timeline length and worker pool for a Runner.
+	// Memory budget, time and byte limits, timeline length and async limit for a Runner.
 	struct RunnerOptions {
 		// Retained output budget in bytes; zero is unlimited.
 		size_t BudgetBytes = 0;
 		size_t TimelineRuns = 8;
 		core::ProfileCategory Category = core::ProfileCategory::Engine;
-		// Null uses AsyncPool::Shared().
-		AsyncPool *Pool = nullptr;
+		// Async nodes queued or running at once, cancelled ones included. Past it
+		// a node waits for a later Run.
+		size_t MaximumAsync = 1024;
 		// Parallel nodes in one wave below this count run inline. Dispatch is not
 		// free: a trivial node costs about 250 ns serial and 500 ns through
 		// Jobs::For at 8, 64 and 512 nodes per wave (`just ang-bench`, bench
@@ -286,7 +246,8 @@ namespace engine::ang {
 			return HookSet;
 		}
 
-		// Visits every node once. Never blocks on Async work.
+		// Visits every node once. Never blocks on Async work; with no workers it
+		// first runs some of what earlier runs queued.
 		RunReport Run(const RunInputs &inputs = {});
 
 		// Borrowed output of the last run that produced one, or null.
@@ -304,6 +265,9 @@ namespace engine::ang {
 		void Cancel();
 		// Async jobs still running.
 		size_t InFlight() const;
+		// Blocks until no Async work is left, cancelled work included. Their
+		// results are still taken by the next Run. Tests and shutdown only.
+		void WaitForAsync();
 
 		// Drops every retained output.
 		void ClearCache();
@@ -338,5 +302,7 @@ namespace engine::ang {
 		// Consumers of each node not yet visited this run; nonzero pins its outputs.
 		std::vector<uint32_t> PendingConsumers{};
 		uint64_t ImpureNonce = 0;
+		// Last, so no node is still evaluating when the hooks are destroyed.
+		parallel::TaskScope Async;
 	};
 }

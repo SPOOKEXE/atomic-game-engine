@@ -31,7 +31,7 @@ namespace engine::ang {
 		Sync,
 		// Runs beside the other Parallel nodes of its wave through Jobs::For.
 		Parallel,
-		// Runs on an AsyncPool worker; Run never waits for it. Tool and Frame only.
+		// Runs as a background task; Run never waits for it. Tool and Frame only.
 		Async,
 	};
 
