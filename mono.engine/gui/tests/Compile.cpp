@@ -2051,6 +2051,17 @@ TEST_CASE("a label's reading direction orders its glyphs", "[gui][compile]") {
 	CHECK_FALSE(markLeads(TextDirection::Automatic));
 	CHECK(markLeads(TextDirection::RightToLeft));
 	CHECK_FALSE(markLeads(TextDirection::LeftToRight));
+
+	// A translation brings its locale's direction, unless the label names one.
+	LocalizationCatalogue catalogue;
+	REQUIRE(catalogue.Set({"ar", Name("title"), "abc!"}));
+	LabelPresentation presentation;
+	presentation.LocalizationKey = Name("title");
+	world.Data.Set(label, presentation);
+	world.Request.Catalogue = &catalogue;
+	world.Request.Locale = "ar";
+	CHECK(markLeads(TextDirection::Automatic));
+	CHECK_FALSE(markLeads(TextDirection::LeftToRight));
 }
 
 TEST_CASE("rich text reaches the list as spans, and the visible limit cuts both", "[gui][compile]") {

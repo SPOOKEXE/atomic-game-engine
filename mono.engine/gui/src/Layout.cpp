@@ -1043,13 +1043,14 @@ namespace engine::gui {
 
 				const Insets insets = InsetsOf(scan.Mods.Inset, size);
 
-				const std::string resolved = ResolveText(store, instance, *label, text);
+				bool rightToLeft = false;
+				const std::string resolved = ResolveText(store, instance, *label, text, &rightToLeft);
 				const std::string visible = DrawnText(*label, resolved);
 				const float scale = text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f;
 				const float advance = ShapedAdvance(
 					text.Fonts,
 					*label,
-					detail::ShapingOf(store, instance),
+					detail::ShapingOf(store, instance, rightToLeft),
 					visible,
 					static_cast<float>(label->Size) * scale
 				);
@@ -2089,8 +2090,9 @@ namespace engine::gui {
 			value.Rendered = true;
 
 			if (const Label *label = store.Get<Label>(instance)) {
-				const std::string text = ResolveText(store, instance, *label, *scan.Text);
-				const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance);
+				bool rightToLeft = false;
+				const std::string text = ResolveText(store, instance, *label, *scan.Text, &rightToLeft);
+				const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance, rightToLeft);
 				value.TextSize = FittedTextSize(
 					*label,
 					shaping,

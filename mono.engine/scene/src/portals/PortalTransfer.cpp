@@ -1,3 +1,4 @@
+#include <engine/core/Locale.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -7,6 +8,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -105,6 +107,8 @@ namespace engine::scene {
 			PlayerIdentity,
 			PlayerNetworkComponent,
 			PlayerCameraSettings,
+			PlayerLocale,
+			LocalizationSource,
 			ServiceComponent,
 			PortalTransit,
 			BodyIdentity,
@@ -189,6 +193,8 @@ namespace engine::scene {
 				return value.Mask == 0; // Nonempty masks require the world's tag-name table.
 			else if constexpr (std::is_same_v<T, PlayerIdentity>)
 				return Finite(value.RespawnTime);
+			else if constexpr (std::is_same_v<T, PlayerLocale> || std::is_same_v<T, LocalizationSource>)
+				return !value.LocaleId.empty() && core::NormalizeLocale(value.LocaleId) == value.LocaleId;
 			else if constexpr (std::is_same_v<T, PlayerNetworkComponent>)
 				return Finite(value.LocalSimulatedNetworkLatency);
 			else if constexpr (std::is_same_v<T, PlayerCameraSettings>)

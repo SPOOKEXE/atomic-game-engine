@@ -2,6 +2,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -36,6 +37,7 @@ TEST_CASE(
 	InstallServices(source);
 	InstallServices(destination);
 	const auto player = AddPlayer(source, "same display name", false, 12345);
+	REQUIRE(SetPlayerLocale(source, player, "fr-CA"));
 	const auto character = LoadCharacter(source, player);
 	const Character rig = *source.Get<Character>(character);
 	source.SetInstanceName(rig.Root, "custom root");
@@ -78,9 +80,15 @@ TEST_CASE(
 	REQUIRE((destination.Get<Motion>(arrived.Root)->Linear - through.Carry({3, 4, 5})).Magnitude() < 1e-5f);
 	REQUIRE((destination.Get<Motion>(arrived.Root)->Angular - through.Rotate({1, 2, 3})).Magnitude() < 1e-5f);
 	REQUIRE(destination.Get<PlayerIdentity>(arrived.Player)->UserId == 12345);
+	REQUIRE(destination.Get<PlayerLocale>(arrived.Player)->LocaleId == "fr-CA");
 	REQUIRE(destination.Get<BodyIdentity>(arrived.Root)->Key == BodyKey{0x1234, 0x5678});
 	REQUIRE(destination.Get<BodyIdentity>(arrived.Root)->Generation == 9);
 	REQUIRE(source.Get<Humanoid>(rig.Humanoid)->Health == 37);
+
+	// A sender is untrusted: a locale that is not a canonical tag is no locale.
+	source.Set(player, PlayerLocale{"../etc"});
+	REQUIRE_FALSE(CapturePortalBody(source, player, body, failure));
+	REQUIRE(failure.find("scene.PlayerLocale") != std::string::npos);
 
 	for (size_t size = 0; size < writer.Size(); ++size) {
 		engine::core::ByteReader truncated(writer.Bytes().first(size));

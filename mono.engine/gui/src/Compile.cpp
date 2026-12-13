@@ -347,6 +347,10 @@ namespace engine::gui {
 			return Fold(Fold(running, value.Direction), value.OpenTypeFeatures);
 		}
 
+		uint64_t Fold(uint64_t running, const LocalizationScope &value) {
+			return Fold(Fold(running, value.RootLocalizationTable), value.AutoLocalize);
+		}
+
 		uint64_t Fold(uint64_t running, const LabelLocalizationArguments &value) {
 			running = Fold(running, value.Count);
 			const size_t count = std::min<size_t>(value.Count, value.Values.size());
@@ -1648,7 +1652,8 @@ namespace engine::gui {
 					1.0f,
 					request.Fonts
 				};
-				std::string resolvedText = ResolveText(store, instance, *label, resolution);
+				bool rightToLeft = false;
+				std::string resolvedText = ResolveText(store, instance, *label, resolution, &rightToLeft);
 				if (const ecs::AttributeValue *value =
 						VirtualBindingValue(store, instance, virtualCollection, virtualKey, "Text");
 					value != nullptr && value->Type == ecs::PropertyType::String) {
@@ -1727,7 +1732,8 @@ namespace engine::gui {
 						);
 					}
 					if (request.Fonts != nullptr) {
-						const detail::ResolvedShaping shaping = detail::ShapingOf(store, instance);
+						const detail::ResolvedShaping shaping =
+							detail::ShapingOf(store, instance, rightToLeft);
 						const TextShapeRequest shape{
 							.Text = shown,
 							.Role = label->Font,
@@ -2674,6 +2680,7 @@ namespace engine::gui {
 			stamp = FoldRows<LabelPresentation>(store, stamp, collector);
 			stamp = FoldRows<LabelShaping>(store, stamp, collector);
 			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, collector);
+			stamp = FoldRows<LocalizationScope>(store, stamp, collector);
 			stamp = FoldRows<StyleClass>(store, stamp, collector);
 			stamp = FoldRows<UIStyle>(store, stamp, collector);
 			stamp = FoldRows<ThemeBinding>(store, stamp, collector);
@@ -2785,6 +2792,7 @@ namespace engine::gui {
 			stamp = FoldRows<LabelPresentation>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<LabelShaping>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<LocalizationScope>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<BindingOutput>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<TextCompositionState>(store, stamp, ecs::NULL_ENTITY);
 			stamp = FoldRows<Scrolling>(store, stamp, ecs::NULL_ENTITY);

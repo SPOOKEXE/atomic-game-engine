@@ -649,7 +649,6 @@ namespace client {
 		// nothing to compare it against and rebuild every time - every cost of
 		// the design and none of its benefit.
 		engine::gui::Compiled InterfaceList;
-		engine::gui::LocalizationCache InterfaceLocalization;
 		engine::world::WorldId InterfaceViewportWorld;
 		bool InterfaceHasViewport = false;
 

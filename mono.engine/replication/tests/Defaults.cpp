@@ -569,6 +569,14 @@ TEST_CASE("an interface crosses and the machine looking at it does not", "[repli
 	CHECK(LocalToTheClient("gui.VideoPlayback"));
 	CHECK(LocalToTheClient("gui.VideoEvents"));
 	CHECK(LocalToTheClient("gui.SettingsMenuExtensions"));
+	CHECK(LocalToTheClient("gui.LocalizationCache"));
+	CHECK_FALSE(LocalToTheClient("gui.LocalizationScope"));
+
+	// The tables cross. Who reads them in which language does not.
+	CHECK_FALSE(LocalToTheClient("scene.LocalizationSource"));
+	CHECK(engine::replication::CannotBeSigned("scene.LocalizationSource"));
+	CHECK(LocalToTheClient("scene.LocalizationViewer"));
+	CHECK(LocalToTheClient("scene.PlayerLocale"));
 
 	// Everything else about an interface is authored, and authored state is what
 	// replication is for.
@@ -633,6 +641,7 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
 			 component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
 			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
+			 component.Name == "scene.LocalizationSource" ||
 			 component.Name == "gui.LabelShaping" || component.Name == "gui.NodeCanvasNode" ||
 			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||
 			 component.Name == "gui.NodeCanvasNodeStyle" || component.Name == "gui.NodeCanvasPortStyle" ||

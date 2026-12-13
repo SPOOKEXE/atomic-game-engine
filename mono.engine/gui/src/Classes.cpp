@@ -712,6 +712,42 @@ namespace engine::gui {
 			return property;
 		}
 
+		// `AutoLocalize` and `RootLocalizationTable`. An element without the row
+		// answers the defaults, and the first write adds it.
+		template <auto Member> PropertyDescriptor LocalizationScopeField(std::string_view name) {
+			using Value = typename MemberOf<decltype(Member)>::Value;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, bool> ? PropertyType::Bool : PropertyType::Reference;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ComponentSet::Intern({Components::Of<LocalizationScope>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
+				const LocalizationScope *scope = store.Get<LocalizationScope>(instance);
+				*static_cast<Value *>(out) = scope != nullptr ? scope->*Member : LocalizationScope{}.*Member;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
+				const LocalizationScope *held = store.Get<LocalizationScope>(instance);
+				LocalizationScope scope = held != nullptr ? *held : LocalizationScope{};
+				scope.*Member = *static_cast<const Value *>(value);
+				store.Set(instance, scope);
+				return true;
+			};
+			if constexpr (std::is_same_v<Value, ecs::Entity>) {
+				property.ReferenceClass = core::Name("LocalizationTable");
+				property.Nullable = true;
+				property.GetStoredReference = property.Get;
+				property.PrepareStoredReference =
+					[](ecs::Store &store, ecs::Entity instance, ecs::Entity) -> ecs::Entity * {
+					LocalizationScope *scope = store.GetMutable<LocalizationScope>(instance);
+					return scope == nullptr ? nullptr : &scope->RootLocalizationTable;
+				};
+			}
+			return property;
+		}
+
 		// Every class this module registers, in registration order.
 		//
 		// **One list, read by three callers** - the registration below, the
@@ -803,6 +839,11 @@ namespace engine::gui {
 			{"AbsoluteSize", "Size the layout resolved, in canvas pixels. Read-only."},
 			{"AbsoluteRotation",
 			 "Total clockwise rotation including every ancestor's, in degrees. Read-only."},
+			{"AutoLocalize",
+			 "Whether text inside this element with no LocalizationKey is translated by matching what it "
+			 "says. False on any ancestor turns it off."},
+			{"RootLocalizationTable",
+			 "A LocalizationTable searched before the world's own for text inside this element."},
 		};
 
 		constexpr ecs::PropertyDoc GUI_OBJECT_PROPERTY_DOCS[] = {
@@ -1789,6 +1830,14 @@ namespace engine::gui {
 			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteSize>("AbsoluteSize"));
 			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteRotation>("AbsoluteRotation"));
 
+			Classes::Computed(
+				guiBase2d, LocalizationScopeField<&LocalizationScope::AutoLocalize>("AutoLocalize")
+			);
+			Classes::Computed(
+				guiBase2d,
+				LocalizationScopeField<&LocalizationScope::RootLocalizationTable>("RootLocalizationTable")
+			);
+
 			// The authored geometry.
 			Classes::Property<&Element::Position>(guiObject, "Position");
 			Classes::Property<&Element::Size>(guiObject, "Size");
@@ -2390,6 +2439,8 @@ namespace engine::gui {
 
 			for (const std::string_view property : {"AbsolutePosition", "AbsoluteSize", "AbsoluteRotation"})
 				TagProperty(guiBase2d, property, "Layout");
+			for (const std::string_view property : {"AutoLocalize", "RootLocalizationTable"})
+				TagProperty(guiBase2d, property, "Localization");
 			for (const ClassId owner : {guiObject}) {
 				for (const std::string_view property :
 					 {"Visible",

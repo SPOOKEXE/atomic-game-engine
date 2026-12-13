@@ -423,6 +423,11 @@ rather than what an author does. The ones with a reason worth knowing:
 - **`PointerInteraction`** is the same one row per world for the hover and the
   press, so it is excluded for the same reason.
 
+`LocalizationCache` is a resource that holds the catalogue `WorldLocalization`
+built from the world's `LocalizationTable`s. Each world builds its own, so it
+neither crosses nor saves. The tables and the viewer's locale belong to `scene`,
+which this module names and never links.
+
 `LoadedImages` is a resource with a container in it and cannot cross. It says
 which images *this machine's* textures hold: the client and Studio fill it
 through `RefreshLoadedImages`, and a headless server answers that nothing is

@@ -13,6 +13,7 @@
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
@@ -451,7 +452,7 @@ namespace engine::scene {
 			std::string_view Parent;
 		};
 
-		constexpr std::array<ServiceDesc, 16> SERVICES{{
+		constexpr std::array<ServiceDesc, 17> SERVICES{{
 			// **Workspace first, and the order matters.** These are created in
 			// this order and the explorer draws roots in creation order, so
 			// this is the order an author sees - Workspace at the top, exactly
@@ -519,6 +520,11 @@ namespace engine::scene {
 			// authority builds and drives them; a client may list the outfits
 			// and read who drives a body. See `script/src/CharacterMethods.hpp`.
 			{"CharacterService", ServiceScope::Shared, {}},
+
+			// **`Shared`: the tables under it are what every client translates
+			// its interface with.** The locale it answers is each viewer's own.
+			// See `Localization.hpp`.
+			{"LocalizationService", ServiceScope::Shared, {}},
 		}};
 
 		// `workspace.CurrentCamera`: a reference over the `ActiveCamera` resource.
@@ -1393,6 +1399,8 @@ namespace engine::scene {
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
+			RegisterLocalizationProperties(player);
+
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
 			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);
 			Classes::Document(terrain, TERRAIN_PROPERTY_DOCS);
@@ -1587,7 +1595,7 @@ namespace engine::scene {
 	}
 
 	namespace {
-		std::array<ClassId, 13> ClientVisibleServiceClasses() {
+		std::array<ClassId, 14> ClientVisibleServiceClasses() {
 			return {
 				Classes::Find(core::Name("Workspace")),
 				Classes::Find(core::Name("Lighting")),
@@ -1598,6 +1606,7 @@ namespace engine::scene {
 				Classes::Find(core::Name("Players")),
 				Classes::Find(core::Name("Teams")),
 				Classes::Find(core::Name("ChatService")),
+				Classes::Find(core::Name("LocalizationService")),
 				// Roblox replicates it, and its `CharacterController` is the module
 				// a predicting client binds.
 				Classes::Find(core::Name("StarterPlayer")),
@@ -1608,7 +1617,7 @@ namespace engine::scene {
 		}
 
 		bool
-		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 13> &allowed) {
+		ServiceVisibleToClients(const Store &store, Entity service, const std::array<ClassId, 14> &allowed) {
 			if (std::find(allowed.begin(), allowed.end(), store.ClassOf(service)) == allowed.end())
 				return false;
 
@@ -1646,7 +1655,7 @@ namespace engine::scene {
 			Entity instance,
 			Entity parent,
 			bool parentReplicated,
-			const std::array<ClassId, 13> &allowed
+			const std::array<ClassId, 14> &allowed
 		) {
 			const ClassId klass = store.ClassOf(instance);
 			const ecs::ClassInfo &described = Classes::Describe(klass);

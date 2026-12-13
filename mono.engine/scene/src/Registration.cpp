@@ -11,6 +11,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/LevelOfDetail.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -2494,6 +2495,12 @@ namespace engine::scene {
 		 "Resource: the `Player` this host is looking through, or null on a server. It backs the "
 		 "`Players.LocalPlayer` property.",
 		 true},
+		{"scene.LocalizationSource",
+		 "On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`."},
+		{"scene.LocalizationViewer",
+		 "On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in "
+		 "and the one the operating system asked for. Never saved or sent.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -2533,6 +2540,9 @@ namespace engine::scene {
 		{"scene.PlayerIdentity",
 		 "On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead "
 		 "of the instance name, and this player's own respawn delay."},
+		{"scene.PlayerLocale",
+		 "On a `Player`: the locale that person's client reported, checked by the server. Other clients are "
+		 "not told."},
 		{"scene.PlayerNetworkComponent",
 		 "On a `Player`: extra artificial one-way latency in milliseconds, so a host can test under a "
 		 "worse connection than the one it actually has."},
@@ -3822,6 +3832,8 @@ namespace engine::scene {
 		RegisterMeshDeformerComponents();
 		// Every ClothLattice's live settings, read each step.
 		RegisterClothTuningComponents();
+		// Appended for the same reason: who reads in which language.
+		RegisterLocalizationComponents();
 		// Appended for the same reason: the uses of held tools.
 		RegisterToolActivationComponents();
 		// Appended for the same reason.

@@ -664,7 +664,6 @@ namespace studio {
 		GuiLists.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
-		GuiLocalizations.resize(1 + extras);
 		ViewportPresentations.resize(1 + extras);
 		ViewportParticleVisibility.resize(1 + extras);
 		GuiRouters.resize(1 + extras);
@@ -4986,8 +4985,6 @@ namespace studio {
 			world = {};
 		for (auto &list : GuiLists)
 			list = {};
-		for (auto &cache : GuiLocalizations)
-			cache = {};
 		for (auto &presentation : ViewportPresentations)
 			presentation.Reset();
 		for (auto &visibility : ViewportParticleVisibility)
@@ -7392,7 +7389,6 @@ namespace studio {
 				AdornmentRouters[index].Forget();
 				GuiRouterWorlds[index] = {};
 				GuiLists[index] = {};
-				GuiLocalizations[index] = {};
 			}
 			if (showing || routing || presented) {
 				Overlays[index].Presented = false;

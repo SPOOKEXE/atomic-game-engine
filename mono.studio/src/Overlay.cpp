@@ -21,6 +21,7 @@
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
@@ -3063,11 +3064,9 @@ namespace studio {
 					sizeof(value)
 				);
 			}
-			if (index < GuiLocalizations.size()) {
-				request.Catalogue = GuiLocalizations[index].Refresh(store);
-				request.Locale = editablePreview.Locale.data();
-				request.StudioMissingLocalizationMarker = true;
-			}
+			request.Catalogue = &engine::gui::WorldLocalization(store);
+			request.Locale = editablePreview.Locale.data();
+			request.StudioMissingLocalizationMarker = true;
 			if (const auto *local = store.Resource<engine::scene::LocalPlayer>(); local != nullptr) {
 				request.Viewer = local->Instance;
 			}

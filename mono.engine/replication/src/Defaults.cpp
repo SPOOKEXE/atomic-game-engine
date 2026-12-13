@@ -262,6 +262,7 @@ namespace engine::replication {
 			   component == "script.Program" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
+			   component == "scene.LocalizationSource" ||
 			   component == "scene.GpuParticleField" || component == "scene.WeatherAcceptedDefinition" ||
 			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
@@ -304,6 +305,12 @@ namespace engine::replication {
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
 			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
 			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
+			return true;
+		}
+
+		// Which language somebody reads in: a viewer's own choice, and what their
+		// client told the server about it. Nobody else is told either.
+		if (component == "scene.LocalizationViewer" || component == "scene.PlayerLocale") {
 			return true;
 		}
 
@@ -509,7 +516,7 @@ namespace engine::replication {
 			component == "gui.BindingDependency" || component == "gui.VirtualFocusState" ||
 			component == "gui.VirtualAnchorState" || component == "gui.PresentationState" ||
 			component == "gui.ResolvedStyle" || component == "gui.VideoPlayback" ||
-			component == "gui.VideoEvents") {
+			component == "gui.VideoEvents" || component == "gui.LocalizationCache") {
 			return true;
 		}
 

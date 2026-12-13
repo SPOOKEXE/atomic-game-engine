@@ -750,10 +750,8 @@ namespace engine::scene {
 	// variant large enough for every possible value.
 	//
 	// **A `LocalizationTable` here holds its CSV and does not resolve
-	// anything.** Translation lookup is a service with a locale, a fallback
-	// chain and a runtime API, and none of that is a file mapping - what this
-	// buys is that the file survives a sync and a save, in the instance Roblox
-	// would have put it in, ready for whoever writes the service.
+	// anything.** `gui::WorldLocalization` reads every table into the world's
+	// catalogue, and this module never parses one.
 	//
 	// @since v0.12
 	struct TextContent {

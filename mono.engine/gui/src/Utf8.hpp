@@ -1,6 +1,7 @@
 #pragma once
 
-// The two conversions between a caret and a byte string.
+// The two conversions between a caret and a byte string, and the check that a
+// byte string is UTF-8 at all.
 //
 // `Entry::CursorPosition` is a one-based grapheme index and `Label::Text` is
 // UTF-8 bytes, so every caret operation crosses between the two. Both halves
@@ -18,6 +19,21 @@
 #include <utf8proc.h>
 
 namespace engine::gui {
+
+	// Whether every byte belongs to a well-formed scalar.
+	inline bool ValidUtf8(std::string_view text) {
+		for (size_t offset = 0; offset < text.size();) {
+			utf8proc_int32_t codepoint = 0;
+			const utf8proc_ssize_t consumed = utf8proc_iterate(
+				reinterpret_cast<const utf8proc_uint8_t *>(text.data() + offset),
+				static_cast<utf8proc_ssize_t>(text.size() - offset),
+				&codepoint
+			);
+			if (consumed <= 0) return false;
+			offset += static_cast<size_t>(consumed);
+		}
+		return true;
+	}
 
 	// How many user-visible graphemes a UTF-8 string holds.
 	inline size_t Characters(std::string_view text) {

@@ -176,7 +176,6 @@ namespace engine::imagegraph {
 
 namespace engine::gui {
 	class Router;
-	struct LocalizationCache;
 	struct GuiEvent;
 	class Compiled;
 }
@@ -5173,9 +5172,6 @@ namespace studio {
 		// `gui::Compiled` is for. A fresh one per frame would compute a
 		// signature, find nothing to compare it against and rebuild every time.
 		std::vector<engine::gui::Compiled> GuiLists;
-
-		// Per-viewport locale caches used while compiling game UI.
-		std::vector<engine::gui::LocalizationCache> GuiLocalizations;
 
 		// The retained scene, game UI, host UI, and geometry signatures for each
 		// viewport. A turn in the round robin can update one image without

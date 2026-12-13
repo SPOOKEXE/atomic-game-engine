@@ -45,6 +45,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Typing.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -4757,7 +4758,7 @@ namespace client {
 			Universe_->Enter(interfaceWorld, [&](engine::ecs::Store &store) {
 				if (!BundledFontsAttempted && WantsInterfaceFonts(store)) LoadBundledInterfaceFonts();
 				request.Fonts = Interface.FontPackageForCompile();
-				request.Catalogue = InterfaceLocalization.Refresh(store);
+				request.Catalogue = &engine::gui::WorldLocalization(store);
 				request.Locale = Settings.Locale;
 				// **Before the layout, and that order is the whole of it.** A
 				// `SurfaceGui` sized in pixels-per-stud and a `BillboardGui`

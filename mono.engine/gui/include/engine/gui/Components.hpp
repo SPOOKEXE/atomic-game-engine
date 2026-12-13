@@ -323,6 +323,25 @@ namespace engine::gui {
 		std::string OpenTypeFeatures;
 	};
 
+	// How the text under one element finds its translation when no label names a
+	// key.
+	//
+	// Present only where an author changed one of the two, so an element without
+	// a row means `AutoLocalize` on and no table of its own.
+	//
+	// @since v0.27
+	struct LocalizationScope {
+		// A `LocalizationTable` searched before the world's own, for everything
+		// under this element, or null.
+		ecs::Entity RootLocalizationTable;
+
+		// Whether text under this element is looked up by what it says. A label
+		// with a `LocalizationKey` is translated either way.
+		bool AutoLocalize = true;
+		// Keeps the saved row free of uninitialised bytes.
+		uint8_t Reserved[7] = {};
+	};
+
 	// One bounded typed value supplied to a localized label message.
 	//
 	// A name is stable authored data. String values are bounded before they

@@ -18,12 +18,18 @@ namespace engine::gui::detail {
 	};
 
 	// The shaping an instance authored, or the defaults where it has no row.
-	inline ResolvedShaping ShapingOf(const ecs::Store &store, ecs::Entity instance) {
+	//
+	// @param rightToLeft Whether the text shown is a right-to-left translation,
+	//                    which an automatic direction then follows even when the
+	//                    text starts with a Latin word or a number.
+	inline ResolvedShaping ShapingOf(const ecs::Store &store, ecs::Entity instance, bool rightToLeft) {
 		ResolvedShaping out;
 		if (const LabelShaping *shaping = store.Get<LabelShaping>(instance); shaping != nullptr) {
 			out.Direction = shaping->Direction;
 			out.Features = ParseTextFeatures(shaping->OpenTypeFeatures);
 		}
+		if (rightToLeft && out.Direction == TextDirection::Automatic)
+			out.Direction = TextDirection::RightToLeft;
 		return out;
 	}
 }

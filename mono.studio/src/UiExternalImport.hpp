@@ -20,10 +20,13 @@ namespace engine::world {
 namespace studio {
 	class CommandLog;
 
-	// Reads one bounded UTF-8 import source. On failure `out` remains unchanged
+	// Reads one UTF-8 import source of at most `maximumBytes`. On failure `out` remains unchanged
 	// and `report` carries a file-local reason.
 	bool ReadUiExternalImportFile(
-		const std::filesystem::path &path, std::string &out, engine::gui::DocumentReport &report
+		const std::filesystem::path &path,
+		std::string &out,
+		engine::gui::DocumentReport &report,
+		size_t maximumBytes
 	);
 
 	// Parses a design-token JSON file, then attaches its canonical theme document

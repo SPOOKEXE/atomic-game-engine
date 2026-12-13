@@ -73,8 +73,10 @@
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Localization.hpp>
+#include <engine/gui/LocalizationDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/gui/TextResolution.hpp>
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/VirtualCollection.hpp>
 #include <engine/testing/Bench.hpp>
@@ -288,6 +290,7 @@ namespace interface_bench {
 	struct HudScenario {
 		Scenario World;
 		Entity Accent;
+		std::vector<Entity> Labels;
 	};
 
 	HudScenario &Hud() {
@@ -301,6 +304,7 @@ namespace interface_bench {
 		Store &store = *made->World.Data;
 		for (size_t index = 0; index < 24; index++) {
 			const Entity label = store.CreateInstance(GuiClass("TextLabel"), "HudLabel");
+			made->Labels.push_back(label);
 			store.SetParent(label, made->World.Root);
 			SetRect(
 				store,
@@ -904,6 +908,31 @@ BENCH("UI · 1 localized label across 4 locales including RTL", 1) {
 
 	Consume(locales.World.List.Rebuild(*locales.World.Data, request));
 	Consume(locales.World.List.Commands().Commands.size());
+}
+
+// The pair a table must not change: the same labels resolved with no catalogue
+// and beside one that holds none of their texts.
+BENCH("UI · 24 labels resolved with no localization table", 24) {
+	const HudScenario &hud = Hud();
+	for (const Entity label : hud.Labels)
+		Consume(ResolveText(*hud.World.Data, label, Require(hud.World.Data->Get<Label>(label)), {}));
+}
+
+BENCH("UI · 24 labels resolved beside a table without their texts, 4,096 messages", 24) {
+	static const LocalizationCatalogue catalogue = [] {
+		LocalizationDocument document;
+		for (size_t index = 0; index < 4096; index++)
+			Require(document.SetRow({}, "Message " + std::to_string(index)));
+		LocalizationCatalogue made;
+		Require(made.Add(document, "en"));
+		return made;
+	}();
+	const HudScenario &hud = Hud();
+	TextResolutionRequest request;
+	request.Catalogue = &catalogue;
+	request.Locale = "fr";
+	for (const Entity label : hud.Labels)
+		Consume(ResolveText(*hud.World.Data, label, Require(hud.World.Data->Get<Label>(label)), request));
 }
 
 BENCH("UI · 24-label display, DPI, safe-area, and accessibility profile changes", 1) {

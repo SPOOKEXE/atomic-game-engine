@@ -12,6 +12,7 @@
 #include <engine/gui/Style.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/gui/VirtualCollection.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1036,6 +1037,13 @@ namespace engine::gui {
 		{"gui.Layer",
 		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
 		 "whether it resets on spawn, and the top-bar inset."},
+		{"gui.LocalizationCache",
+		 "Resource: the message catalogue built from the world's `LocalizationTable`s, and the versions it "
+		 "was built from.",
+		 true},
+		{"gui.LocalizationScope",
+		 "`AutoLocalize` and `RootLocalizationTable`, present only where one of them was changed from its "
+		 "default."},
 		{"gui.Mask",
 		 "`UIMask`: enables a rounded rectangle clip around a `GuiObject` and its subtree, with a radius "
 		 "resolved from the element's extent."},
@@ -1442,6 +1450,12 @@ namespace engine::gui {
 			"gui.PointerInteraction",
 			WriteTransientStates<PointerInteraction>,
 			ReadTransientStates<PointerInteraction>
+		);
+		ecs::Components::Register<LocalizationScope>("gui.LocalizationScope");
+		ecs::Components::Register<LocalizationCache>(
+			"gui.LocalizationCache",
+			WriteTransientStates<LocalizationCache>,
+			ReadTransientStates<LocalizationCache>
 		);
 		ecs::Components::Register<LoadedImages>(
 			"gui.LoadedImages", WriteTransientStates<LoadedImages>, ReadTransientStates<LoadedImages>
