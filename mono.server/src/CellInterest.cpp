@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 
 #include <algorithm>
@@ -98,11 +99,12 @@ namespace server {
 			FollowMoves(store);
 		}
 
+		engine::scene::PortalClosure portals;
 		for (const CellViewer &viewer : viewers) {
 			Standing &standing = Bodies[viewer.Client.Index];
 			if (standing.Generation != viewer.Client.Generation) standing = {viewer.Client.Generation, {}};
 			Sources.clear();
-			engine::scene::AppendCharacterInterest(store, Settings, viewer.Player, Sources);
+			engine::scene::AppendCharacterInterest(store, Settings, viewer.Player, Sources, &portals);
 			if (!Sources.empty()) {
 				standing.Body = Sources;
 				// A body that is gone has stopped moving.
@@ -137,12 +139,18 @@ namespace server {
 			if (!here) Spatial.Forget({entry.first, entry.second.Generation});
 			return !here;
 		});
+		Sources.clear();
+		engine::scene::AppendWindowInterest(store, Settings, Sources, &portals);
+		Spatial.Observe(VISITOR, Sources, false);
 		Spatial.Freeze(tick);
 
 		const engine::replication::SpatialInterestCounters &counted = Spatial.Counters();
 		engine::core::Metrics::SetGauge("server.cells.occupied", static_cast<double>(counted.OccupiedCells));
 		engine::core::Metrics::SetGauge("server.cells.held", static_cast<double>(counted.HeldCells));
 		engine::core::Metrics::SetGauge("server.cells.shortened", static_cast<double>(counted.Shortened));
+		engine::core::Metrics::SetGauge("server.cells.portal.views", portals.Views);
+		engine::core::Metrics::SetGauge("server.cells.portal.arrivals", portals.Arrivals);
+		engine::core::Metrics::SetGauge("server.cells.portal.clipped", portals.Clipped);
 		engine::core::Metrics::Count("server.cells.entered", static_cast<double>(counted.Entered));
 		engine::core::Metrics::Count("server.cells.left", static_cast<double>(counted.Left));
 	}

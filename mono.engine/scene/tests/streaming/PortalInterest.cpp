@@ -103,6 +103,18 @@ TEST_CASE("a mouth in view asks for what is left of the range behind it", "[scen
 	CHECK(mouths.Follow(Eye({0.0f, 0.0f, 500.0f}, 2'000.0f), closure).empty());
 	CHECK(closure.Hidden != 0);
 
+	// Seen from the other world, this one is what is around that mouth.
+	std::vector<InterestSource> window;
+	AppendWindowInterest(mouths.World, StreamingSettings{}, window);
+	REQUIRE(window.size() == 2);
+	CHECK(window[0].Position.Z == -30.0f);
+	CHECK(window[0].EnterRange == StreamingSettings{}.StreamingRange);
+	CHECK(window[1].Name == Name("DoorB"));
+	for (const InterestSource &source : window) {
+		CHECK(source.Kind == InterestKind::Portal);
+		CHECK(source.Class == CellPriority::PortalView);
+	}
+
 	// A listener hears nothing through one.
 	InterestSource ears = Eye({}, 100.0f);
 	ears.Kind = InterestKind::Audio;

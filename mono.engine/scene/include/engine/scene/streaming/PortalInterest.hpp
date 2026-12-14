@@ -70,6 +70,18 @@ namespace engine::scene {
 		PortalClosure *closure = nullptr
 	);
 
+	// Appends what another world sees of this one: the surroundings of every mouth
+	// that leads to one, and what is seen through other mouths from there.
+	//
+	// For whoever looks at this world from outside without a body in it: the
+	// process that draws its side of a window, and a client on its way here.
+	void AppendWindowInterest(
+		const ecs::Store &store,
+		const StreamingSettings &settings,
+		std::vector<world::InterestSource> &out,
+		PortalClosure *closure = nullptr
+	);
+
 	// Whether everything declared around a place is in this world right now, so
 	// a body can be put there. Always true for a world that does not stream, and
 	// scenery is never waited for.

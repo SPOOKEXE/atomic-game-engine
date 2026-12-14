@@ -1,6 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 
 #include <algorithm>
@@ -225,6 +226,33 @@ namespace engine::scene {
 		report->Cycles += closure.Cycles;
 		report->Hidden += closure.Hidden;
 		report->Clipped += closure.Clipped;
+	}
+
+	void AppendWindowInterest(
+		const ecs::Store &store,
+		const StreamingSettings &settings,
+		std::vector<InterestSource> &out,
+		PortalClosure *closure
+	) {
+		std::vector<WormholeRoute> routes;
+		GatherWormholeRoutes(store, routes);
+		const size_t first = out.size();
+		for (const WormholeRoute &route : routes) {
+			InterestSource window;
+			window.Name = store.InstanceNameOf(route.Mouth);
+			window.Kind = InterestKind::Camera;
+			window.Needs = CellNeed::Replication | CellNeed::Presentation;
+			window.Class = CellPriority::PortalView;
+			window.Position = route.MouthFrame.Position;
+			window.NearRange = settings.NearRange;
+			window.EnterRange = settings.StreamingRange;
+			window.LeaveRange = settings.LeaveRange;
+			out.push_back(window);
+		}
+		const size_t last = out.size();
+		AppendPortalInterest(store, settings, first, out, closure);
+		for (size_t index = first; index < last; index++)
+			out[index].Kind = InterestKind::Portal;
 	}
 
 	bool IsRegionLoaded(const ecs::Store &store, const core::Vector3 &at, float reach) {

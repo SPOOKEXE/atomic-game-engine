@@ -44,12 +44,16 @@ namespace server {
 		void Prepare(const engine::ecs::Store &store, std::span<const CellViewer> viewers, uint64_t tick);
 
 		// As `SpatialInterest::Narrow`. Safe on every publishing lane.
+		//
+		// A client with no player is sent what another world's windows show of
+		// this one: it draws them, or it is about to come through.
 		void Narrow(
 			engine::replication::ClientId client,
 			std::span<const engine::ecs::Entity> candidates,
 			std::span<uint8_t> accepted
 		) const {
-			if (Streaming) Spatial.Narrow(client, candidates, accepted);
+			if (Streaming)
+				Spatial.Narrow(Bodies.contains(client.Index) ? client : VISITOR, candidates, accepted);
 		}
 
 		// Whether the world streams at all.
@@ -63,6 +67,9 @@ namespace server {
 		}
 
 	  private:
+		// Stands for every client with no player. No connection is this one.
+		static constexpr engine::replication::ClientId VISITOR{0xFFFF'FFFEu, 1};
+
 		// What a regrouping was made from. Any difference makes another.
 		struct Key {
 			uint64_t Identity = 0;

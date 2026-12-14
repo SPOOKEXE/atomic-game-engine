@@ -15,6 +15,7 @@
 #include <engine/delivery/Client.hpp>
 #include <engine/game/CellStreamer.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -44,8 +45,11 @@ namespace {
 	constexpr int CELLS = 24;
 	constexpr float CELL = 32.0f;
 	// What a range of 48 and a leave range of 64 can hold at once, over cells of
-	// 32, with the one the walker is in.
-	constexpr size_t MOST_AT_ONCE = 7;
+	// 32: those around somebody on the street, and those behind the doorway at
+	// the start of it.
+	constexpr size_t MOST_AT_ONCE = 7 + 5;
+	// The house the doorway opens beside.
+	constexpr int FAR_HOUSE = 16;
 
 	// Walks the first player from one end of the street to the other and back,
 	// and changes a door at the end it is not at.
@@ -142,6 +146,15 @@ end)
 		const Entity spawn =
 			Block(store, "SpawnLocation", "Spawn", global, {16.0f, 0.5f, 16.0f}, {3.0f, 0.5f, 3.0f});
 		(void)spawn;
+		const auto mouth = [&](const char *name, float x) {
+			const Entity made = Make(store, "Wormhole", name, global);
+			store.GetMutable<Transform>(made)->Frame.Position = {x, 4.0f, 26.0f};
+			store.GetMutable<scene::Wormhole>(made)->Size = {1.5f, 1.5f, 1.5f};
+			return made;
+		};
+		const Entity door = mouth("Doorway", 16.0f);
+		store.GetMutable<scene::Wormhole>(door)->Destination =
+			mouth("Beyond", (static_cast<float>(FAR_HOUSE) + 0.5f) * CELL);
 		const Entity trees = Make(store, "Folder", "Trees", workspace);
 		for (int index = 0; index < CELLS; index++) {
 			const float x = (static_cast<float>(index) + 0.5f) * CELL;
@@ -389,8 +402,11 @@ TEST_CASE("a walk through a streamed town shows what is near and no more", "[ser
 	CHECK(walker.SentTrees == 0);
 	CHECK(walker.Cells.Counters().Failed == 0);
 
-	// The one that stayed saw its own end of the street only.
+	// The one that stayed saw its own end of the street, and through the doorway
+	// what is beside its far side.
 	CHECK(waiter.Find({"House0"}) != NULL_ENTITY);
+	CHECK(waiter.Find({"House" + std::to_string(FAR_HOUSE), "Door"}) != NULL_ENTITY);
+	CHECK(waiter.Seen.contains("Tree" + std::to_string(FAR_HOUSE)));
 	CHECK(waiter.MostHouses <= MOST_AT_ONCE);
 	for (const char *far : {"House8", "House23", "Tree8", "Tree23"})
 		CHECK_FALSE(waiter.Seen.contains(far));

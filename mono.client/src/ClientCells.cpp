@@ -5,6 +5,7 @@
 #include <engine/delivery/Client.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 
@@ -68,7 +69,12 @@ namespace client {
 
 				ENGINE_PROFILE_CAT("stream cells", core::ProfileCategory::Assets);
 				view.Sources.clear();
-				scene::AppendViewerInterest(store, settings, false, view.Sources);
+				scene::PortalClosure portals;
+				scene::AppendViewerInterest(store, settings, false, view.Sources, &portals);
+				// The process that draws this world for another one has no camera
+				// and no body in it.
+				if (Settings.PresentationSession != 0)
+					scene::AppendWindowInterest(store, settings, view.Sources, &portals);
 				scene::ExpireStreamingLeases(store);
 				scene::AppendLeaseInterest(store, ecs::NULL_ENTITY, true, view.Sources);
 				const game::CellSource source =
@@ -83,6 +89,9 @@ namespace client {
 				core::Metrics::SetGauge("client.cells.bytes", static_cast<double>(state.ActiveBytes));
 				core::Metrics::SetGauge("client.cells.staged.bytes", static_cast<double>(state.StagedBytes));
 				core::Metrics::SetGauge("client.cells.refused", state.Refused);
+				core::Metrics::SetGauge("client.cells.portal.views", portals.Views);
+				core::Metrics::SetGauge("client.cells.portal.depth", portals.Deepest);
+				core::Metrics::SetGauge("client.cells.portal.clipped", portals.Clipped);
 			});
 		}
 	}
