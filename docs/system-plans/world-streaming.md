@@ -2,10 +2,11 @@
 
 ## Status
 
-Phases 0 to 4 are built: a world can be cut into named cells, baked into
+Phases 0 to 5 are built: a world can be cut into named cells, baked into
 bundles, put back whole before play, sent to each client only where that client
-is, and filled in with scenery each client builds for itself. Phases 5 to 8 and
-the Studio panel are not started. The server still simulates every cell.
+is, filled in with scenery each client builds for itself, and seen or entered
+through a wormhole. Phases 6 to 8 and the Studio panel are not started. The
+server still simulates every cell.
 
 | Part | Where it is |
 |---|---|
@@ -16,6 +17,7 @@ the Studio panel are not started. The server still simulates every cell.
 | Requests, checking, staging, publication, eviction | `game/CellStreamer.hpp` |
 | Which cells each client is sent, shrinking under pressure | `replication/SpatialInterest.hpp`, `mono.server/src/CellInterest.hpp` |
 | Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
+| Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
 | Example | `StreamedTown.luau` |
@@ -53,6 +55,14 @@ Decisions the build made that the sections below leave open:
 - A row with no position, such as a chat member, scores in the middle of the
   distance falloff on the server. Scripts read those rows, and behind a few
   hundred parts of a new cell they arrived after the scripts had looked.
+
+- Seeing a wormhole asks for the cells behind it as `PortalView`, at most three
+  mouths deep and eight views for one source, and a view that would cover less
+  than a 4,096th of the picture is dropped. Standing near a mouth asks for the
+  same cells with their collision.
+- Whoever reaches the far mouth before its ground is there waits in the throat.
+- A world drawn through another world's window takes its interest from the mouth
+  it is seen through, and a connection with no player there is sent those cells.
 
 ### Measured
 
@@ -109,9 +119,6 @@ itself, and a link with real loss. Connection pressure is covered by
 
 What the next phases start from:
 
-- Portals (5): `world::InterestKind::Portal` and `CellPriority::PortalView`
-  exist and nothing emits them. Append sources where `AppendViewerInterest` and
-  `AppendCharacterInterest` are called.
 - Simulation (6): `OpenStreamedWorld` puts back every cell before play. A host
   that loads them as it runs drives a `CellRole::Authority` streamer by `Tick`
   instead, and `world::CellPolicy` needs the simulation policies.
