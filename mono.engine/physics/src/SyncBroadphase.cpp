@@ -780,6 +780,8 @@ namespace engine::physics {
 				(void)WriteEntry(
 					proxy, at, record, shape, baked, entity, *transform, *collider, nullptr, 0.0f
 				);
+				if (staticShapes[at].TouchDisabled != shape.front().TouchDisabled)
+					PipelineInternals::ReportState(*world).RestingHolds = false;
 				if (firstWrite &&
 					!SameEntry(staticRecords[at], staticShapes[at], record.front(), shape.front()))
 					disturbed.push_back(entity);
@@ -885,6 +887,7 @@ namespace engine::physics {
 		sortDisturbed();
 		disturbed.erase(std::unique(disturbed.begin(), disturbed.end()), disturbed.end());
 		PipelineInternals::RecheckTouching(*world) = true;
+		PipelineInternals::ReportState(*world).RestingHolds = false;
 		PipelineInternals::StaticRebuildCount(*world)++;
 		PipelineInternals::StaticStale(*world) = false;
 		PipelineInternals::StaticChangeVersion(*world) = store.ChangeVersion();

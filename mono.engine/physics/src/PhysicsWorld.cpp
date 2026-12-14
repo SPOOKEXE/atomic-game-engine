@@ -175,7 +175,10 @@ namespace engine::physics {
 
 		const bool was = found->Asleep;
 		// The bodies it slept with wake when the next step begins.
-		if (was) (*Solver).Sleep.Disturb(found->Island);
+		if (was) {
+			(*Solver).Sleep.Disturb(found->Island);
+			ReportStream.RestingHolds = false;
+		}
 
 		// **Erased rather than reset in place**, which keeps the list's
 		// invariant trivially: it is sorted by owner and holds only bodies with

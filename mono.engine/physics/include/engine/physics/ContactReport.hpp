@@ -84,6 +84,9 @@ namespace engine::physics {
 		static constexpr uint8_t QUIET_END = 4;
 		// The push was at or over a threshold.
 		static constexpr uint8_t STRUCK = 8;
+		// Neither part moves and one of them sleeps, so no step tests the pair.
+		// True for as long as `ContactReportState::RestingHolds`.
+		static constexpr uint8_t RESTING = 16;
 
 		core::Name MaterialA;
 		core::Name MaterialB;
@@ -111,6 +114,11 @@ namespace engine::physics {
 		// Parallel to the touching pairs of the last step and of this one.
 		std::vector<ContactTouch> Last;
 		std::vector<ContactTouch> Now;
+
+		// Whether nothing has happened that could end a `ContactTouch::RESTING`
+		// pair. Whatever changes the static set, switches a part's touch off or
+		// wakes a sleeper clears it, and the next publish asks every pair again.
+		bool RestingHolds = false;
 
 		// Lets go of an earlier tick's reports.
 		void BeginStep(uint64_t tick) {

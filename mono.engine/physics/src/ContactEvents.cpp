@@ -239,6 +239,13 @@ namespace engine::physics {
 			);
 		};
 
+		// A pair at rest stays as it is, unless something moved one of its parts.
+		const bool holds = stream.RestingHolds && !recheck;
+		const auto rests = [&](size_t at) {
+			return holds && (stream.Last[at].Flags & ContactTouch::RESTING) != 0 &&
+				   (disturbed.empty() || (!wasDisturbed(last[at].A) && !wasDisturbed(last[at].B)));
+		};
+
 		const auto merge = [&](Chunk &chunk, bool final) {
 			chunk.Events.clear();
 			chunk.Now.clear();
@@ -265,8 +272,26 @@ namespace engine::physics {
 					: static_cast<size_t>(
 						  std::lower_bound(last.begin(), last.end(), pairAt(chunk.Begin)) - last.begin()
 					  );
+			// Copies a run of resting pairs as it stands.
+			const auto keep = [&](size_t first, size_t end) {
+				chunk.Now.insert(chunk.Now.end(), last.begin() + first, last.begin() + end);
+				chunk.Touches.insert(
+					chunk.Touches.end(), stream.Last.begin() + first, stream.Last.begin() + end
+				);
+				for (size_t at = first; at < end; at++)
+					chunk.Events.push_back(ContactEvent{last[at].A, last[at].B, ContactPhase::Persisted});
+			};
 			const auto retire = [&](const CandidatePair *limit) {
 				for (; previous < last.size() && (limit == nullptr || last[previous] < *limit); previous++) {
+					const size_t first = previous;
+					while (previous < last.size() && rests(previous) &&
+						   (limit == nullptr || last[previous] < *limit))
+						previous++;
+					if (previous != first) {
+						keep(first, previous);
+						previous--;
+						continue;
+					}
 					const CandidatePair gone = last[previous];
 					const bool touched = !disturbed.empty() && (wasDisturbed(gone.A) || wasDisturbed(gone.B));
 					const Parting parting = PartingOf(store, scope, gone, recheck || touched);
@@ -275,8 +300,13 @@ namespace engine::physics {
 						chunk.Waking.push_back(gone.B);
 					}
 					if (parting == Parting::Together && !touchDisabled(gone.A) && !touchDisabled(gone.B)) {
+						ContactTouch touch = stream.Last[previous];
+						touch.Set(
+							ContactTouch::RESTING,
+							!store.Has<scene::Motion>(gone.A) && !store.Has<scene::Motion>(gone.B)
+						);
 						chunk.Now.push_back(gone);
-						chunk.Touches.push_back(stream.Last[previous]);
+						chunk.Touches.push_back(touch);
 						chunk.Events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Persisted});
 						continue;
 					}
@@ -318,6 +348,7 @@ namespace engine::physics {
 				if (begins) touch = ContactTouch{{}, {}, overlap ? ContactTouch::OVERLAP : uint8_t{0}};
 				const Wants wants = masked ? WantsOf(store, pair) : Wants{};
 				touch.Set(ContactTouch::QUIET_END, !wants.Ended);
+				touch.Set(ContactTouch::RESTING, false);
 
 				if (begins || wants.Persisted || wants.Impulse > 0.0f) {
 					ContactReport report = Measure(world, first, at, impulses.Pair(pair.A, pair.B));
@@ -392,6 +423,7 @@ namespace engine::physics {
 		std::swap(last, now);
 		std::swap(stream.Last, stream.Now);
 
+		stream.RestingHolds = true;
 		WakeAll(store, world, waking);
 		waking.clear();
 		PipelineInternals::RecheckTouching(world) = false;

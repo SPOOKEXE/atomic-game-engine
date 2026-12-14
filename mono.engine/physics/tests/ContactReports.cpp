@@ -17,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.contactreports")
@@ -176,6 +177,77 @@ TEST_CASE("a pair that stops for any reason ends once", "[physics][contactreport
 	for (const Visit &visit : visits)
 		CHECK(visit.Ended == 1);
 	CHECK(solidBegan == 1);
+}
+
+TEST_CASE("sleepers touch until something ends it, and end once", "[physics][contactreports]") {
+	World world;
+	// One box asleep on a floor each, and five things that may happen to it.
+	enum { LEFT_ALONE, SILENCED, FLOOR_GONE, FLOOR_MOVED, LIFTED, STIRRED, COUNT };
+	struct Rest {
+		Entity Floor;
+		Entity Box;
+		size_t Persisted = 0;
+		size_t Ended = 0;
+		size_t Reported = 0;
+	};
+	std::vector<Rest> rests;
+	for (int at = 0; at < COUNT; at++) {
+		const float x = static_cast<float>(at) * 10.0f;
+		rests.push_back(
+			{world.Part({x, -0.5f, 0}, {2, 0.5f, 2}, true),
+			 world.Part({x, 0.499f, 0}, {0.5f, 0.5f, 0.5f}, false)}
+		);
+	}
+	(void)world.Tick();
+	for (const Rest &rest : rests)
+		REQUIRE(physics::SetSleeping(world.Store, rest.Box, true));
+
+	const auto tick = [&](int ticks) {
+		for (int at = 0; at < ticks; at++) {
+			const std::vector<ContactReport> reports = world.Tick();
+			const auto events = world.Physics().Events();
+			CHECK(std::is_sorted(events.begin(), events.end(), [](const auto &a, const auto &b) {
+				return std::pair{a.A.Id, a.B.Id} < std::pair{b.A.Id, b.B.Id};
+			}));
+			for (Rest &rest : rests) {
+				for (const physics::ContactEvent &event : events) {
+					if (event.A != rest.Floor || event.B != rest.Box) continue;
+					rest.Persisted += event.Phase == physics::ContactPhase::Persisted;
+					rest.Ended += event.Phase == physics::ContactPhase::Ended;
+				}
+				for (const ContactReport &report : reports)
+					rest.Reported += report.A == rest.Floor && report.B == rest.Box &&
+									 report.Kind == ContactReportKind::Ended;
+			}
+		}
+	};
+	tick(10);
+	for (const Rest &rest : rests) {
+		CHECK(rest.Persisted == 10);
+		CHECK(physics::Sleeping(world.Store, rest.Box));
+	}
+
+	// Alone in its step: the sleepers' places do not change with it.
+	scene::Collider silent = *world.Store.Get<scene::Collider>(rests[SILENCED].Box);
+	silent.TouchDisabled = true;
+	world.Store.Set(rests[SILENCED].Box, silent);
+	tick(1);
+	CHECK(rests[SILENCED].Ended == 1);
+	world.Store.Set(rests[FLOOR_MOVED].Floor, scene::Transform{core::CFrame{Vector3{30, -50, 0}}});
+	tick(2);
+	CHECK(rests[FLOOR_MOVED].Ended == 1);
+	world.Store.Destroy(rests[FLOOR_GONE].Floor);
+	world.Store.Set(rests[LIFTED].Box, scene::Transform{core::CFrame{Vector3{40, 50, 0}}});
+	REQUIRE(physics::SetSleeping(world.Store, rests[STIRRED].Box, false));
+	tick(10);
+
+	for (int at = 0; at < COUNT; at++) {
+		INFO("case " << at);
+		const bool stays = at == LEFT_ALONE || at == STIRRED;
+		CHECK(rests[at].Ended == (stays ? 0 : 1));
+		CHECK(rests[at].Reported == rests[at].Ended);
+		if (stays) CHECK(rests[at].Persisted == 23);
+	}
 }
 
 TEST_CASE(

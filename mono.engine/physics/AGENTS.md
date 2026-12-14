@@ -591,7 +591,10 @@ decision:
 
 Two consequences a reviewer should hold to. A body that fell asleep on static
 geometry produces no candidate pair at all, so `Publish` reports that contact as
-`Persisted` rather than `Ended` - the box did not leave the floor. And bodies that
+`Persisted` rather than `Ended` - the box did not leave the floor. It works that
+out once per pair (`ContactTouch::RESTING`) and then repeats it without asking,
+until `ContactReportState::RestingHolds` is cleared: refuse a new way to end a
+contact between two bodies at rest that does not clear it. And bodies that
 fell asleep together wake together (`src/Islands.hpp`), in the step that disturbs
 one of them, with the contacts and impulses they were holding each other up with.
 
