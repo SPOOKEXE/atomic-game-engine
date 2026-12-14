@@ -1,16 +1,19 @@
-// Cost of the full-motion conservative advance used by continuous collision.
+// Cost of the full-motion conservative advance used by continuous collision, and
+// of a step of fast bodies under each `CollisionDetection`.
 
 #include "ConvexQuery.hpp"
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Enums.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/testing/Bench.hpp>
@@ -32,7 +35,9 @@ using engine::physics::ShapeInstance;
 using engine::physics::SweepConvexMotion;
 using engine::physics::SweepFastBodies;
 using engine::scene::Collider;
+using engine::scene::CollisionDetection;
 using engine::scene::Motion;
+using engine::scene::RigidBody;
 using engine::scene::ShapeKind;
 using engine::scene::Simulated;
 using engine::scene::Transform;
@@ -133,6 +138,61 @@ namespace continuous_bench {
 			World.GetMutable<Motion>(Early)->Linear = Vector3::Zero;
 		}
 	};
+
+	// Balls that each meet a thin wall of their own half way through the step,
+	// on a grid wide enough that no two of them do.
+	struct Volley {
+		static constexpr size_t BODY_COUNT = 4096;
+		static constexpr size_t SIDE = 64;
+		static constexpr float SPEED = 300.0f;
+
+		Store World{"physics.bench.continuous.volley"};
+		std::vector<Entity> Balls;
+
+		explicit Volley(CollisionDetection mode, ShapeKind shape) {
+			PreparePhysicsWorld(World, 4.0f);
+			Collider wall;
+			wall.Extent = Vector3{0.01f, 0.5f, 0.5f};
+			for (size_t ball = 0; ball < BODY_COUNT; ball++) {
+				const Entity entity = World.Create();
+				const Vector3 at = At(ball);
+				World.Set<Transform>(entity, Transform{CFrame{Vector3{at.X + 2.5f, at.Y, at.Z}}});
+				World.Set<Collider>(entity, wall);
+			}
+			engine::ecs::Scheduler systems;
+			engine::physics::RegisterPhysicsSystems(systems);
+			systems.Tick(World, 1.0f / 60.0f);
+			Collider round;
+			round.Shape = shape;
+			round.Extent = Vector3{0.1f, 0.1f, 0.1f};
+			RigidBody body;
+			body.Detection = mode;
+			for (size_t ball = 0; ball < BODY_COUNT; ball++) {
+				const Entity entity = World.Create();
+				World.Set<Transform>(entity, Transform{CFrame{At(ball)}});
+				World.Set<Motion>(entity, Motion{});
+				World.Set<Collider>(entity, round);
+				World.Set<RigidBody>(entity, body);
+				World.Set<Simulated>(entity, Simulated{});
+				Balls.push_back(entity);
+			}
+		}
+
+		static Vector3 At(size_t ball) {
+			return Vector3{
+				static_cast<float>(ball % SIDE) * 12.0f, 0.0f, static_cast<float>(ball / SIDE) * 3.0f
+			};
+		}
+
+		void Run() {
+			for (size_t ball = 0; ball < BODY_COUNT; ball++) {
+				World.GetMutable<Transform>(Balls[ball])->Frame = CFrame{At(ball)};
+				*World.GetMutable<Motion>(Balls[ball]) = Motion{{SPEED, 0.0f, 0.0f}, {1.0f, 2.0f, 3.0f}};
+			}
+			SweepFastBodies(World);
+			Consume(World.Resource<PhysicsWorld>()->SweptBodies());
+		}
+	};
 }
 
 using namespace continuous_bench;
@@ -177,6 +237,31 @@ BENCH("frozen cascade resweeps", 4) {
 		SweepFastBodies(cascade.World);
 		Consume(cascade.World.Resource<PhysicsWorld>()->SweptBodies());
 	}
+}
+
+BENCH("4096 fast balls at thin walls, discrete", 4) {
+	static Volley volley(CollisionDetection::Discrete, ShapeKind::Sphere);
+	volley.Run();
+}
+
+BENCH("4096 fast balls at thin walls, swept", 4) {
+	static Volley volley(CollisionDetection::Swept, ShapeKind::Sphere);
+	volley.Run();
+}
+
+BENCH("4096 fast balls at thin walls, continuous", 4) {
+	static Volley volley(CollisionDetection::Continuous, ShapeKind::Sphere);
+	volley.Run();
+}
+
+BENCH("4096 fast boxes at thin walls, swept", 4) {
+	static Volley volley(CollisionDetection::Swept, ShapeKind::Box);
+	volley.Run();
+}
+
+BENCH("4096 fast boxes at thin walls, continuous", 4) {
+	static Volley volley(CollisionDetection::Continuous, ShapeKind::Box);
+	volley.Run();
 }
 
 BENCH("duplicate swept-grid gather", 4) {

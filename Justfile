@@ -2949,8 +2949,9 @@ editable-mesh-stream-bench samples="5":
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scene.bench.editablemesh --all --samples {{samples}}
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.render.bench.meshes --all --samples {{samples}}
 
-# Rotational and dynamic-pair time-of-impact walks. Output remains on the
-# terminal and no benchmark file is made.
+# Rotational and dynamic-pair time-of-impact walks, and a volley at thin walls
+# under each collision mode. Output remains on the terminal and no benchmark
+# file is made.
 [group('bench-physics')]
 [doc("Measure continuous collision.")]
 continuous-collision-bench samples="5":
