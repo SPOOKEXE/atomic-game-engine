@@ -1152,7 +1152,13 @@ namespace engine::render {
 		for (size_t index = 0; index < std::min(Input.Lights.size(), MAX_SCENE_LIGHTS); ++index) {
 			Prepared.SceneLightIds[index] = Input.Lights[index].DataFactoryId;
 			Prepared.SceneLightShadows[index] = Input.Lights[index].Shadows;
-			Prepared.SceneLightShadowNear[index] = Input.Lights[index].ShadowNear;
+			const SceneLight &light = Input.Lights[index];
+			// Depth resolves in proportion to the near plane, so a far-reaching lamp
+			// starts further out. Casters before it still land in the map.
+			Prepared.SceneLightShadowNear[index] = std::max(0.05f, light.Range * 0.01f);
+			Prepared.SceneLightHousing[index] = {
+				light.Housing.X, light.Housing.Y, light.Housing.Z, light.HousingReach
+			};
 		}
 	}
 

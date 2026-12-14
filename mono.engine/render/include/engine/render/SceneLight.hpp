@@ -74,10 +74,15 @@ namespace engine::render {
 		// make the same availability decision.
 		bool Shadows = false;
 
-		// Where the light's shadow map starts, in metres. A light inside its own
-		// part (a `LightEmitter` glow) starts past that part so it does not
-		// shadow itself.
+		// Where a traced shadow ray starts, in metres. A light inside its own part
+		// starts past that part so it does not shadow itself.
 		float ShadowNear = 0.05f;
+
+		// The centre of the part the light sits inside, which its shadow maps leave
+		// out, and how near an instance's centre must be to it to be that part.
+		// Zero reach means the light sits in no part.
+		core::Vector3 Housing{};
+		float HousingReach = 0.0f;
 
 		// Interned runtime identity of the authored DataFactoryId, when present.
 		core::Name DataFactoryId = {};

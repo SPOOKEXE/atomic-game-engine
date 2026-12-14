@@ -16,10 +16,7 @@ layout(location = 4) in vec4 inWeights;
 #include "editable-attributes.glsl"
 #include "deformed-mesh.glsl"
 
-layout(set = 1, binding = 0) uniform Light {
-	mat4 ViewProjection;
-}
-light;
+#include "shadow-caster.glsl"
 
 // Where this vertex is in the world.
 layout(location = 0) out vec3 outWorldPosition;
@@ -53,5 +50,5 @@ void main() {
 	outWorldPosition = world.xyz;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = light.ViewProjection * world;
+	gl_Position = CasterPosition(world.xyz, InstancePosition(instance));
 }

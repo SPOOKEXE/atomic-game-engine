@@ -147,6 +147,8 @@ namespace engine::render {
 		std::array<core::Name, MAX_SCENE_LIGHTS> SceneLightIds{};
 		std::array<bool, MAX_SCENE_LIGHTS> SceneLightShadows{};
 		std::array<float, MAX_SCENE_LIGHTS> SceneLightShadowNear{};
+		// `ShadowCasterUniforms::Housing` of each light.
+		std::array<glm::vec4, MAX_SCENE_LIGHTS> SceneLightHousing{};
 		LightingUniforms Lighting;
 		FrameUniforms Frame;
 		PbrUniforms Uniforms;

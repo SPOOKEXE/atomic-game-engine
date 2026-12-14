@@ -1672,6 +1672,23 @@ namespace engine::render {
 		return frame.Batches.size();
 	}
 
+	namespace {
+		// Keeps the part a light sits inside from shadowing it.
+		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
+			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
+			const auto *bounds = store.Get<scene::Bounds>(parent);
+			const auto *placed = store.Get<scene::Transform>(parent);
+			if (bounds == nullptr || placed == nullptr) return;
+			const core::Vector3 &half = bounds->HalfExtent;
+			const core::Vector3 local = placed->Frame.PointToObjectSpace(light.Position);
+			if (std::abs(local.X) > half.X || std::abs(local.Y) > half.Y || std::abs(local.Z) > half.Z)
+				return;
+			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
+			light.Housing = placed->Frame.Position;
+			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
+		}
+	}
+
 	size_t CollectLights(
 		ecs::Store &store,
 		const core::Vector3 &eye,
@@ -1696,13 +1713,13 @@ namespace engine::render {
 			light.Direction = source.Direction;
 			light.ConeCosine = source.ConeCosine;
 			light.Shadows = bulb.Shadows;
+			HouseLight(store, store.ParentOf(entity), light);
 
 			lights.push_back(light);
 		});
 
 		// A light field is also a real point light at its centre, so it lights
-		// fog, clouds, particles and surfaces and casts shadows. Its shadow map
-		// starts past the parent part, which would otherwise hide it entirely.
+		// fog, clouds, particles and surfaces and casts shadows.
 		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
 			scene::ShaderLensState field;
 			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
@@ -1715,8 +1732,7 @@ namespace engine::render {
 				field.Colour.B * field.Strength
 			};
 			light.Shadows = true;
-			if (const auto *bounds = store.Get<scene::Bounds>(store.ParentOf(entity)))
-				light.ShadowNear = bounds->HalfExtent.Magnitude() + 0.05f;
+			HouseLight(store, store.ParentOf(entity), light);
 			lights.push_back(light);
 		});
 

@@ -1022,7 +1022,8 @@ namespace engine::render {
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					const glm::mat4 faceViewProjection =
 						LocalShadowFace(selected, 0, face, Prepared.SceneLightShadowNear[lightRow]);
-					if (!RecordLocalLightShadow(faceViewProjection)) return false;
+					if (!RecordLocalLightShadow(faceViewProjection, Prepared.SceneLightHousing[lightRow]))
+						return false;
 					PbrUniforms localUniforms = Prepared.Uniforms;
 					localUniforms.LightViewProjection = faceViewProjection;
 					localUniforms.Shadow =
@@ -1263,7 +1264,8 @@ namespace engine::render {
 						const glm::mat4 faceViewProjection =
 							LocalShadowFace(selected, 0, face, Prepared.SceneLightShadowNear[lightRow]);
 						if (point) localUniforms.Shadow.z = static_cast<float>(face);
-						if (!RecordLocalLightShadow(faceViewProjection)) return false;
+						if (!RecordLocalLightShadow(faceViewProjection, Prepared.SceneLightHousing[lightRow]))
+							return false;
 						localUniforms.LightViewProjection = faceViewProjection;
 						localUniforms.Shadow.x = 1.0f;
 						localUniforms.Shadow.y = 1.0f / float(SHADOW_RESOLUTION);

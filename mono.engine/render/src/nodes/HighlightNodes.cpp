@@ -255,9 +255,8 @@ namespace engine::render {
 		};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &scissor);
-		SDL_PushGPUVertexUniformData(
-			Live.Command, 0, &Prepared.Matrices.ViewProjection, sizeof(Prepared.Matrices.ViewProjection)
-		);
+		const ShadowCasterUniforms casters{Prepared.Matrices.ViewProjection};
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &casters, sizeof(casters));
 		std::vector<uint8_t> selected(styleOfSlot.size(), 0);
 		const auto drawStyles = [&](gui::HighlightDepthMode mode) {
 			State->BindPipeline(

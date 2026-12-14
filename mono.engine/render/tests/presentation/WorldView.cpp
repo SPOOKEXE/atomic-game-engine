@@ -1170,6 +1170,24 @@ TEST_CASE("a light field is collected as a shadow-casting light past its own par
 	CHECK(lights[0].Colour.G == 2.0f);
 	CHECK(lights[0].Shadows);
 	CHECK(lights[0].ShadowNear > store.Get<scene::Bounds>(anchor)->HalfExtent.Magnitude());
+	CHECK(lights[0].Housing == lights[0].Position);
+	CHECK(lights[0].HousingReach > 0.0f);
+
+	// A lamp on an attachment is housed only while the attachment is in the part.
+	const auto socket = store.CreateInstance(ecs::Classes::Find(core::Name("Attachment")), "socket");
+	REQUIRE(store.SetParent(socket, anchor));
+	const auto lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "lamp");
+	REQUIRE(store.SetParent(lamp, socket));
+	const auto housedAt = [&](core::Vector3 position) {
+		store.GetMutable<scene::Attachment>(socket)->WorldFrame.Position = position;
+		REQUIRE(render::CollectLights(store, {}, lights) == 2);
+		const auto found = std::ranges::find(lights, position, &render::SceneLight::Position);
+		REQUIRE(found != lights.end());
+		return found->HousingReach > 0.0f;
+	};
+	CHECK(housedAt({3.1f, 1.0f, -2.0f}));
+	CHECK_FALSE(housedAt({3.0f, 90.0f, -2.0f}));
+	store.Destroy(lamp);
 
 	emitter.Enabled = false;
 	store.Set(field, emitter);

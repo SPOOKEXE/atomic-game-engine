@@ -4,9 +4,7 @@
 #include "instance.glsl"
 #include "packed-mesh.glsl"
 
-layout(set = 1, binding = 0) uniform Light {
-	mat4 ViewProjection;
-} light;
+#include "shadow-caster.glsl"
 
 layout(location = 0) out vec3 outWorldPosition;
 layout(location = 1) out vec2 outTexCoord;
@@ -30,5 +28,5 @@ void main() {
 	outWorldPosition = world.xyz;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = light.ViewProjection * world;
+	gl_Position = CasterPosition(world.xyz, InstancePosition(instance));
 }

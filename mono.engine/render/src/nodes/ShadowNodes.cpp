@@ -16,9 +16,11 @@
 
 namespace engine::render {
 
-	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection) {
+	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection, const glm::vec4 &housing) {
 		if (!State->EnsureShadow(Prepared.Pipeline->Formats.Shadow)) return false;
-		return RecordCasterDepth(State->ShadowTexture, State->ShadowFormat, viewProjection);
+		return RecordCasterDepth(
+			State->ShadowTexture, State->ShadowFormat, viewProjection, nullptr, true, {}, housing
+		);
 	}
 
 	// A failure leaves the lights without shadows rather than failing the frame.
@@ -64,7 +66,9 @@ namespace engine::render {
 						State->LocalShadowAtlas.Format,
 						LocalShadowFace(Prepared.SceneLights, row, face, Prepared.SceneLightShadowNear[row]),
 						&region,
-						first
+						first,
+						{},
+						Prepared.SceneLightHousing[row]
 					))
 					return false;
 				first = false;
@@ -86,7 +90,8 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		const AtlasQuadrant *region,
 		bool clear,
-		const TargetPipeline &pipeline
+		const TargetPipeline &pipeline,
+		const glm::vec4 &housing
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -117,7 +122,8 @@ namespace engine::render {
 			State->BindInstanceBuffers(pass);
 			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			SDL_PushGPUVertexUniformData(Live.Command, 0, &viewProjection, sizeof(viewProjection));
+			const ShadowCasterUniforms uniforms{viewProjection, housing};
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		}
 		uint64_t triangles = 0;
 		if (Prepared.ReflectedCasters > 0)
@@ -197,9 +203,8 @@ namespace engine::render {
 					State->BindInstanceBuffers(pass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-					SDL_PushGPUVertexUniformData(
-						Live.Command, 0, &Prepared.LightViewProjection, sizeof(Prepared.LightViewProjection)
-					);
+					const ShadowCasterUniforms uniforms{Prepared.LightViewProjection};
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				}
 			}
 

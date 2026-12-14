@@ -146,7 +146,9 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    Direct sun is scaled by `WeatherShadowFactor`, plus a multiple-scattering
    term and a weak back lobe. The view's local lights that reach the layer add
    the same scattering over their range and cone, dimmed by the cloud between
-   and shadowed by the `local-shadows` atlas when the node reads it.
+   and shadowed by the `local-shadows` atlas when the node reads it. The part a
+   lamp sits inside is left out of that lamp's shadow map, so a lamp with a
+   solid housing still lights the cloud around it.
 5. `weather-shadow.comp`: cloud shadow map. A stale ready map is kept one frame
    and rebuilt on the next record of its world, never deferred twice.
    `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`

@@ -64,10 +64,12 @@ namespace {
 		return SDL_CreateGPUComputePipeline(device, &description);
 	}
 
-	std::array<float, 4> ReadCentre(Renderer &renderer, uint32_t extent) {
+	// The middle texel of the light before local shadows, or of the finished `lit`.
+	std::array<float, 4> ReadCentre(Renderer &renderer, uint32_t extent, bool lit = false) {
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
-		auto *texture =
-			static_cast<SDL_GPUTexture *>(renderer.ResourceTexture(core::Name("lighting-baseline"), 0));
+		auto *texture = static_cast<SDL_GPUTexture *>(
+			renderer.ResourceTexture(core::Name(lit ? "lit" : "lighting-baseline"), 0)
+		);
 		REQUIRE(texture);
 		SDL_GPUTransferBufferCreateInfo description{};
 		description.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -103,7 +105,15 @@ namespace {
 		const void *mapped = SDL_MapGPUTransferBuffer(device, transfer.get(), false);
 		REQUIRE(mapped);
 		std::array<float, 4> result;
-		std::memcpy(result.data(), mapped, sizeof(result));
+		if (lit) {
+			std::array<uint32_t, 2> halves;
+			std::memcpy(halves.data(), mapped, sizeof(halves));
+			const glm::vec2 low = glm::unpackHalf2x16(halves[0]);
+			const glm::vec2 high = glm::unpackHalf2x16(halves[1]);
+			result = {low.x, low.y, high.x, high.y};
+		} else {
+			std::memcpy(result.data(), mapped, sizeof(result));
+		}
 		SDL_UnmapGPUTransferBuffer(device, transfer.get());
 		return result;
 	}
@@ -653,6 +663,41 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	OverlayImage overlay;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto direct = ReadCentre(fixture.Render, EXTENT);
+
+	// The part a lamp sits inside does not shut its light in, and any other does.
+	{
+		const auto sunlight = view.Lighting.Direct;
+		view.Lighting.Direct = {};
+		SceneLight lamp;
+		lamp.Position = {0, 0, -1};
+		lamp.Range = 20;
+		lamp.Colour = {9, 9, 9};
+		lamp.Shadows = true;
+		std::array parts{receiver, receiver};
+		// Turned from the camera, so only the shadow map sees it.
+		parts[1].Source = 2;
+		parts[1].CastShadow = true;
+		parts[1].Frame = core::CFrame::Angles(0, 3.14159265f, 0);
+		parts[1].Frame.Position = {0, 0, -1.1f};
+		view.Instances = parts;
+		view.Lights = std::span(&lamp, 1);
+		const auto lit = [&] {
+			REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+			return ReadCentre(fixture.Render, EXTENT, true)[0];
+		};
+		const float shut = lit();
+		lamp.Housing = parts[1].Frame.Position;
+		lamp.HousingReach = .5f;
+		const float housed = lit();
+		lamp.Shadows = false;
+		const float open = lit();
+		CHECK(open > .01f);
+		CHECK(shut < open * .1f);
+		CHECK(housed == Catch::Approx(open).epsilon(.01));
+		view.Instances = std::span(&receiver, 1);
+		view.Lights = {};
+		view.Lighting.Direct = sunlight;
+	}
 
 	// A cloud painted over the whole sky passes what it leaves of the sun. The
 	// weather drawn next replaces its map.

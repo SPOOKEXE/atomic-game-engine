@@ -69,6 +69,14 @@ namespace engine::render {
 		glm::vec4 Count{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
+	// The vertex block every caster depth pass pushes; see `shadow-caster.glsl`.
+	struct ShadowCasterUniforms {
+		glm::mat4 ViewProjection{1.0f};
+		// The centre of a lamp's own part, left out of the map, and how near an
+		// instance's centre must be to it. Zero reach leaves nothing out.
+		glm::vec4 Housing{};
+	};
+
 	// The local shadow atlas: one 256-texel tile per cube face (columns)
 	// and light row (rows), so fog and camera-facing particles can test every
 	// shadow-casting local light. `medium-lighting.glsl` rebuilds each face's
