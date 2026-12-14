@@ -1018,6 +1018,16 @@ namespace engine::script {
 			));
 			JS_FreeValue(Context, payload);
 		}
+		for (const BreakNews &news : TakeBreakNews(Store, signals, BreakCursor)) {
+			JSValue payload = FromScriptValue(Context, news.Record);
+			for (const auto &[name, instance] : news.Instances)
+				if (name != nullptr && Store.Alive(instance))
+					JS_SetPropertyStr(Context, payload, name, MakeJsInstance(Context, instance));
+			note(
+				FireJsSignal(Context, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, &payload, news.Signal)
+			);
+			JS_FreeValue(Context, payload);
+		}
 
 		// Accepted affordance interactions, beside the particle collisions.
 		for (const scene::AffordanceInteraction &interaction :

@@ -20,7 +20,9 @@
 				{"kind":"method","name":"ApplyImpulse","parameters":[{"name":"impulse","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"ApplyImpulseAtPosition","parameters":[{"name":"impulse","type":"Vector3"},{"name":"position","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"BakeAnimation","parameters":[{"name":"duration","type":"number"},{"name":"keyframes","type":"buffer"}],"returns":"boolean"},
+				{"kind":"method","name":"BakePieces","parameters":[{"name":"part","type":"Instance"},{"name":"divisions","type":"Vector3"},{"name":"foundation","type":"Instance?"}],"returns":"number"},
 				{"kind":"method","name":"Break","parameters":[],"returns":"number"},
+				{"kind":"method","name":"BreakPiece","parameters":[{"name":"piece","type":"Instance"}],"returns":"number"},
 				{"kind":"method","name":"BulkMoveTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"placements","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"method","name":"BulkPivotTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"targets","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"event","name":"Changed","type":"ChangedSignal","parameters":[{"name":"property","type":"string"}]},
@@ -3750,6 +3752,14 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "ConstraintBrokeSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(news: ConstraintBroke) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(news: ConstraintBroke) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "ContactSignal",
 			"tags": ["Signal"],
 			"members": [
@@ -4138,11 +4148,28 @@
 			"constants": []
 		},
 		{
+			"name": "PartStressedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(news: PartStressed) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(news: PartStressed) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "PartStruckSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(news: PartStruck) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(news: PartStruck) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "PhysicsService",
 			"members": [
 				{"kind":"property","name":"CollisionGroupCount","type":"number","writable":false},
 				{"kind":"method","name":"CollisionGroupSetCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"},{"name":"collidable","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"CollisionGroupsAreCollidable","parameters":[{"name":"first","type":"string"},{"name":"second","type":"string"}],"returns":"boolean"},
+				{"kind":"event","name":"ConstraintBroke","type":"ConstraintBrokeSignal","parameters":[{"name":"news","type":"ConstraintBroke"}]},
 				{"kind":"event","name":"ContactBegan","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
 				{"kind":"event","name":"ContactEnded","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
 				{"kind":"event","name":"ContactImpact","type":"ContactSignal","parameters":[{"name":"contact","type":"Contact"}]},
@@ -4151,10 +4178,13 @@
 				{"kind":"method","name":"GetCollisionGroups","parameters":[],"returns":"{CollisionGroup}"},
 				{"kind":"method","name":"GetContactEvents","parameters":[{"name":"part","type":"Instance"}],"returns":"ContactEvents"},
 				{"kind":"method","name":"GetContactRules","parameters":[],"returns":"{ContactRule}"},
+				{"kind":"method","name":"GetDestructionLimits","parameters":[],"returns":"DestructionLimits"},
 				{"kind":"method","name":"GetPairFilter","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"}],"returns":"string"},
 				{"kind":"method","name":"GetQueryPassThrough","parameters":[{"name":"part","type":"Instance"}],"returns":"{ Aim: boolean, Camera: boolean }"},
 				{"kind":"method","name":"GetSurface","parameters":[{"name":"name","type":"string"}],"returns":"Surface?"},
 				{"kind":"method","name":"GetSurfaces","parameters":[],"returns":"{Surface}"},
+				{"kind":"event","name":"PartStressed","type":"PartStressedSignal","parameters":[{"name":"news","type":"PartStressed"}]},
+				{"kind":"event","name":"PartStruck","type":"PartStruckSignal","parameters":[{"name":"news","type":"PartStruck"}]},
 				{"kind":"method","name":"PartsAreCollidable","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"RegisterCollisionGroup","parameters":[{"name":"name","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"RemoveContactRule","parameters":[{"name":"rule","type":"ContactRule"}],"returns":"boolean"},
@@ -4162,6 +4192,7 @@
 				{"kind":"method","name":"RenameCollisionGroup","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"SetContactEvents","parameters":[{"name":"part","type":"Instance"},{"name":"events","type":"ContactEvents"}],"returns":"()"},
 				{"kind":"method","name":"SetContactRule","parameters":[{"name":"rule","type":"ContactRule"}],"returns":"()"},
+				{"kind":"method","name":"SetDestructionLimits","parameters":[{"name":"limits","type":"DestructionLimits"}],"returns":"()"},
 				{"kind":"method","name":"SetPartsCollidable","parameters":[{"name":"first","type":"Instance"},{"name":"second","type":"Instance"},{"name":"collidable","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"SetQueryPassThrough","parameters":[{"name":"part","type":"Instance"},{"name":"purposes","type":"{ Aim: boolean?, Camera: boolean? }"}],"returns":"()"},
 				{"kind":"method","name":"SetSurface","parameters":[{"name":"name","type":"string"},{"name":"surface","type":"Surface"}],"returns":"()"},
@@ -6860,6 +6891,17 @@
 			"type": "string"
 		},
 		{
+			"name": "ConstraintBroke",
+			"fields": [
+				{"name":"Constraint","type":"Instance?"},
+				{"name":"Force","type":"number"},
+				{"name":"Part0","type":"Instance?"},
+				{"name":"Part1","type":"Instance?"},
+				{"name":"Tick","type":"number"},
+				{"name":"Torque","type":"number"}
+			]
+		},
+		{
 			"name": "Contact",
 			"fields": [
 				{"name":"Material0","type":"string"},
@@ -7116,6 +7158,15 @@
 				{"name":"Month","type":"number"},
 				{"name":"Second","type":"number"},
 				{"name":"Year","type":"number"}
+			]
+		},
+		{
+			"name": "DestructionLimits",
+			"fields": [
+				{"name":"FallenPieces","type":"number?"},
+				{"name":"GroupLinks","type":"number?"},
+				{"name":"GroupPieces","type":"number?"},
+				{"name":"PiecesPerTick","type":"number?"}
 			]
 		},
 		{
@@ -7533,6 +7584,28 @@
 			"fields": [
 				{"name":"target_position","type":"Vector3"},
 				{"name":"visible","type":"boolean"}
+			]
+		},
+		{
+			"name": "PartStressed",
+			"fields": [
+				{"name":"Force","type":"number"},
+				{"name":"Part","type":"Instance?"},
+				{"name":"Seconds","type":"number"},
+				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "PartStruck",
+			"fields": [
+				{"name":"Direction","type":"Vector3"},
+				{"name":"Energy","type":"number"},
+				{"name":"Impulse","type":"number"},
+				{"name":"Other","type":"Instance?"},
+				{"name":"Part","type":"Instance?"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Speed","type":"number"},
+				{"name":"Tick","type":"number"}
 			]
 		},
 		{

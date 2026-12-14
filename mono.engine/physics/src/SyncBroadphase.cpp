@@ -744,7 +744,9 @@ namespace engine::physics {
 				if (sync - movedAt[proxy.Id] > KINEMATIC_QUIET_SYNCS) quiet++;
 			if (quiet * 4 >= kinematic.size()) change = StaticChange::Rebuild;
 		}
+		std::vector<ecs::Entity> &woken = PipelineInternals::Woken(*world);
 		if (change == StaticChange::None) {
+			woken.clear();
 			return;
 		}
 
@@ -878,12 +880,27 @@ namespace engine::physics {
 				world->CellSizeMeasured()
 			);
 		}
+		const auto byId = [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; };
+		std::sort(woken.begin(), woken.end(), byId);
 		for (const WatchedEntry &was : watched) {
 			const auto slot = staticSlots.find(was.Owner.Id);
-			if (slot != staticSlots.end() &&
-				!SameEntry(was.Record, was.Placed, staticRecords[slot->second], staticShapes[slot->second]))
-				disturbed.push_back(was.Owner);
+			// An anchored part that was let go holds nothing up any more, while a
+			// sleeper leaves the static set by waking.
+			const bool changed =
+				slot == staticSlots.end()
+					? store.Alive(was.Owner) && store.Has<scene::Motion>(was.Owner) &&
+						  !std::binary_search(
+							  woken.begin(),
+							  woken.end(),
+							  PipelineInternals::RestingOwner(*world, was.Owner),
+							  byId
+						  )
+					: !SameEntry(
+						  was.Record, was.Placed, staticRecords[slot->second], staticShapes[slot->second]
+					  );
+			if (changed) disturbed.push_back(was.Owner);
 		}
+		woken.clear();
 		sortDisturbed();
 		disturbed.erase(std::unique(disturbed.begin(), disturbed.end()), disturbed.end());
 		PipelineInternals::RecheckTouching(*world) = true;

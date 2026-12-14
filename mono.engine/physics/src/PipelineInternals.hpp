@@ -386,6 +386,10 @@ namespace engine::physics {
 		}
 
 		// Colliders at rest that were written since the last step.
+		static std::vector<ecs::Entity> &Woken(PhysicsWorld &world) {
+			return world.Woken;
+		}
+
 		static std::vector<ecs::Entity> &Disturbed(PhysicsWorld &world) {
 			return world.Disturbed;
 		}

@@ -2503,6 +2503,11 @@ declare extern type Instance with
 	function SetSpawnSamples(self, samples: buffer): boolean
 	function SetLayer(self, index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean
 	function Break(self): number
+	-- BreakGroup only. Breaks one piece off and lets go what it held up.
+	function BreakPiece(self, piece: Instance): number
+	-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by
+	-- `foundation`. Answers how many were made.
+	function BakePieces(self, part: Instance, divisions: Vector3, foundation: Instance?): number
 	function SetLocalTransparency(self, value: number): ()
 	function GetPortalTransit(self): (number, CFrame, number)
 	function GetRenderCFrame(self): CFrame
@@ -6422,6 +6427,55 @@ declare extern type ContactSignal with
 	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
 end
 
+-- A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+-- `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+-- what that motion held, in joules. A part that is gone reads as nil.
+export type PartStruck = {
+	Part: Instance?,
+	Other: Instance?,
+	Tick: number,
+	Position: Vector3,
+	Direction: Vector3,
+	Impulse: number,
+	Speed: number,
+	Energy: number,
+}
+
+-- A part that carried `Force` newtons for `Seconds`.
+export type PartStressed = { Part: Instance?, Tick: number, Force: number, Seconds: number }
+
+-- What a constraint was carrying when it broke.
+export type ConstraintBroke = {
+	Constraint: Instance?,
+	Part0: Instance?,
+	Part1: Instance?,
+	Tick: number,
+	Force: number,
+	Torque: number,
+}
+
+export type DestructionLimits = {
+	PiecesPerTick: number?,
+	FallenPieces: number?,
+	GroupPieces: number?,
+	GroupLinks: number?,
+}
+
+declare extern type PartStruckSignal with
+	function Connect(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+end
+
+declare extern type PartStressedSignal with
+	function Connect(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+end
+
+declare extern type ConstraintBrokeSignal with
+	function Connect(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+end
+
 -- This world's collision groups, at most 32, its surfaces and its contact rules.
 -- The server sets them: a method that writes them raises on a client, for an
 -- unknown group and for a full table.
@@ -6498,6 +6552,19 @@ declare extern type PhysicsService with
 	read ContactEnded: ContactSignal
 	read ContactPersisted: ContactSignal
 	read ContactImpact: ContactSignal
+
+	-- A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	-- carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	-- if it has one with `AutoBreak`, let it go.
+	read PartStruck: PartStruckSignal
+	read PartStressed: PartStressedSignal
+	-- A constraint went past its `BreakForce` or `BreakTorque`.
+	read ConstraintBroke: ConstraintBrokeSignal
+
+	-- How many pieces this world's BreakGroups let go in one tick and hold fallen
+	-- at once, and how large one may be. A field left out keeps what it was.
+	function SetDestructionLimits(self, limits: DestructionLimits): ()
+	function GetDestructionLimits(self): DestructionLimits
 end
 
 -- What `UserCFrameChanged` calls a handler with.

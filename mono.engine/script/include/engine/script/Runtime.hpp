@@ -39,6 +39,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
+#include <engine/script/BreakSignals.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
@@ -1279,6 +1280,8 @@ namespace engine::script {
 		// The next `scene::CharacterStateEvents` sequence this runtime has not
 		// delivered. The log holds one tick, as the animation log does.
 		uint64_t CharacterStateCursor = 0;
+		// What this runtime has heard of the running tick's breaks.
+		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.
 		scene::StreamingEventCursor StreamingCursor;
 		// The next `scene::TagTable::Changes` sequence this runtime has not

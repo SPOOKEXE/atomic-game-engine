@@ -11,6 +11,7 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/PairFilter.hpp>
+#include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/ContactReporting.hpp>
@@ -397,10 +398,50 @@ namespace engine::script {
 			record.Entries.emplace_back("Aim", ContactBoolean(held != nullptr && held->Aim));
 			call.ReturnValue(record);
 		}
+
+		scene::DestructionLimits DestructionLimitsOf(const ecs::Store &store) {
+			const auto *held = store.Resource<scene::DestructionLimits>();
+			return held == nullptr ? scene::DestructionLimits{} : *held;
+		}
+
+		// `PhysicsService:SetDestructionLimits(limits)`. A field left out keeps
+		// what it was.
+		void SetDestructionLimits(ScriptCall &call) {
+			scene::DestructionLimits limits = DestructionLimitsOf(call.World());
+			Record record(call, 0, "destruction limits");
+			const auto read = [&](const char *field, uint32_t &out, uint32_t most) {
+				float wanted = static_cast<float>(out);
+				record.Read(field, wanted);
+				if (!(wanted >= 0.0f && wanted <= static_cast<float>(most)) || wanted != std::floor(wanted))
+					record.Refuse(
+						std::string(field) + " must be a whole number from 0 to " + std::to_string(most)
+					);
+				out = static_cast<uint32_t>(wanted);
+			};
+			using Limits = scene::DestructionLimits;
+			read("PiecesPerTick", limits.PiecesPerTick, Limits::MAXIMUM_PIECES_PER_TICK);
+			read("FallenPieces", limits.FallenPieces, Limits::MAXIMUM_FALLEN_PIECES);
+			read("GroupPieces", limits.GroupPieces, Limits::MAXIMUM_GROUP_PIECES);
+			read("GroupLinks", limits.GroupLinks, Limits::MAXIMUM_GROUP_LINKS);
+			record.Finish();
+			if (call.World().AdoptOnly()) call.Raise("destruction limits are set by the server");
+			call.World().SetResource(limits);
+		}
+
+		// `PhysicsService:GetDestructionLimits()`.
+		void GetDestructionLimits(ScriptCall &call) {
+			const scene::DestructionLimits limits = DestructionLimitsOf(call.World());
+			ScriptValue record{ValueTag::Map};
+			record.Entries.emplace_back("PiecesPerTick", ContactNumber(limits.PiecesPerTick));
+			record.Entries.emplace_back("FallenPieces", ContactNumber(limits.FallenPieces));
+			record.Entries.emplace_back("GroupPieces", ContactNumber(limits.GroupPieces));
+			record.Entries.emplace_back("GroupLinks", ContactNumber(limits.GroupLinks));
+			call.ReturnValue(record);
+		}
 	}
 
 	std::span<const ServiceMethod> PhysicsContactMethods() {
-		static constexpr std::array<ServiceMethod, 14> METHODS{{
+		static constexpr std::array<ServiceMethod, 16> METHODS{{
 			{"SetSurface", SetSurface},
 			{"RemoveSurface", RemoveSurface},
 			{"GetSurface", GetSurface},
@@ -415,6 +456,8 @@ namespace engine::script {
 			{"GetContactEvents", GetContactEvents},
 			{"SetQueryPassThrough", SetQueryPassThrough},
 			{"GetQueryPassThrough", GetQueryPassThrough},
+			{"SetDestructionLimits", SetDestructionLimits},
+			{"GetDestructionLimits", GetDestructionLimits},
 		}};
 		return METHODS;
 	}

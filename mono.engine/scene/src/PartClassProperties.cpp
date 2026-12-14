@@ -459,6 +459,36 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// One number of a part's `BreakLimits`. Setting the last one back to zero
+	// removes the row, so a part that stands anything carries nothing.
+	template <float BreakLimits::*Member> PropertyDescriptor BreakLimitProperty(const char *name) {
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<BreakLimits>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const BreakLimits *limits = store.Get<BreakLimits>(instance);
+			*static_cast<float *>(out) = limits == nullptr ? 0.0f : limits->*Member;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float wanted = *static_cast<const float *>(value);
+			if (!std::isfinite(wanted) || wanted < 0.0f) return false;
+			const BreakLimits *held = store.Get<BreakLimits>(instance);
+			BreakLimits limits = held == nullptr ? BreakLimits{} : *held;
+			limits.*Member = wanted;
+			if (limits != BreakLimits{})
+				store.Set(instance, limits);
+			else if (held != nullptr)
+				store.Remove<BreakLimits>(instance);
+			return true;
+		};
+		return property;
+	}
+
 	template <size_t Slot, RenderEffectStage Stage>
 	PropertyDescriptor RenderEffectNodeProperty(const char *name) {
 		static_assert(Slot < MAX_RENDER_EFFECT_ATTACHMENTS);
@@ -625,6 +655,12 @@ namespace engine::scene::part_detail {
 		{"CollisionDetection",
 		 "How a fast part is kept from passing through things: Swept stops it there, Continuous bounces it "
 		 "within the step, Discrete does not check."},
+		{"BreakImpulse",
+		 "Push from one other part that breaks this one, in newton seconds over one step; 0 stands any."},
+		{"BreakStress",
+		 "Force from everything touching or jointed to the part that breaks it once held for "
+		 "BreakStressTime, in newtons; 0 stands any."},
+		{"BreakStressTime", "Seconds BreakStress has to last."},
 		{"Mass", "Mass in kilograms, read-only; 0 while anchored."},
 		{"AlphaCutoff", "Texture alpha below which a fragment is cut out, 0 to 1."},
 		{"AlphaMode", "How the colour texture's alpha is used: Overlay, Transparency, TintMask or Opaque."},
@@ -637,6 +673,12 @@ namespace engine::scene::part_detail {
 		{"CastShadow", "Whether the part casts shadows."},
 		{"Locked", "Stops Studio clicks from selecting the part; nothing else changes."},
 		{"CollisionGroup", "Registered collision group that decides which other groups it touches."},
+	};
+
+	constexpr ecs::PropertyDoc BREAK_GROUP_PROPERTY_DOCS[] = {
+		{"AutoBreak", "Whether a piece pushed past its break limits comes off without a script asking."},
+		{"DebrisLifetime", "Seconds a fallen piece stays in the world; 0 keeps it."},
+		{"MaximumDebris", "Fallen pieces the group may have at once; further ones are removed instead."},
 	};
 
 	// Declared on Folder, Model and BasePart, and inherited by everything below.
@@ -1057,6 +1099,15 @@ namespace engine::scene::part_detail {
 			basePart,
 			EnumFieldProperty<RigidBody, &RigidBody::Detection, CollisionDetectionEnum>("CollisionDetection")
 		);
+
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::Impulse>("BreakImpulse"));
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::Stress>("BreakStress"));
+		ecs::Classes::Computed(basePart, BreakLimitProperty<&BreakLimits::StressSeconds>("BreakStressTime"));
+		ecs::Classes::Property<&BreakGroup::Automatic>(classes.breakGroupClass, "AutoBreak");
+		ecs::Classes::ClampedProperty<&BreakGroup::DebrisLifetime, 0.0f, 86400.0f>(
+			classes.breakGroupClass, "DebrisLifetime"
+		);
+		ecs::Classes::Property<&BreakGroup::MaximumDebris>(classes.breakGroupClass, "MaximumDebris");
 
 		ecs::Classes::Computed(basePart, MassProperty());
 
@@ -1488,6 +1539,7 @@ namespace engine::scene::part_detail {
 			ecs::Classes::Document(owner, INHERITED_LOD_PROPERTY_DOCS);
 		}
 		ecs::Classes::Document(classes.part, PART_PROPERTY_DOCS);
+		ecs::Classes::Document(classes.breakGroupClass, BREAK_GROUP_PROPERTY_DOCS);
 		ecs::Classes::Document(vectorField2D, VECTOR_FIELD_2D_PROPERTY_DOCS);
 		ecs::Classes::Document(vectorField3D, VECTOR_FIELD_3D_PROPERTY_DOCS);
 		ecs::Classes::Document(stringValue, STRING_VALUE_PROPERTY_DOCS);

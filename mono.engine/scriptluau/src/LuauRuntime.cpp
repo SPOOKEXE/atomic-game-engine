@@ -1826,6 +1826,15 @@ namespace engine::script {
 					State, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, ContactSignalName(report.Kind)
 				));
 			}
+			for (const BreakNews &news : TakeBreakNews(Store, signals, BreakCursor)) {
+				PushScriptValue(State, news.Record);
+				for (const auto &[name, instance] : news.Instances) {
+					if (name == nullptr || !Store.Alive(instance)) continue;
+					PushInstanceValue(State, instance);
+					lua_setfield(State, -2, name);
+				}
+				note(FireSignal(State, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, news.Signal));
+			}
 		}
 		{
 			// Interactions `AffordanceService:Interact` accepted since the last barrier.

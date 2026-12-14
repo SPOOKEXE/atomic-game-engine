@@ -277,11 +277,11 @@ namespace engine::scene {
 			// under Workspace. `scene::MakeCharacter` is its first caller.
 			const ecs::ClassId modelClass = ecs::Classes::Register("Model", pvInstance, {});
 
-			// A semantic container for structural destruction. It intentionally adds
-			// no component: the hierarchy is the group membership, and a second list
-			// would become stale as soon as an author reparents one piece.
-			const ecs::ClassId breakGroupClass = ecs::Classes::Register("BreakGroup", modelClass, {});
-			(void)breakGroupClass;
+			// A structure that comes apart. The hierarchy is the group's membership,
+			// and its component holds only how it breaks.
+			const std::array breakPolicy{ecs::Components::Of<BreakGroup>()};
+			const ecs::ClassId breakGroupClass =
+				ecs::Classes::Register("BreakGroup", modelClass, breakPolicy);
 
 			// A WorldRoot is a Model whose descendants form a self-contained scene.
 			// Workspace and WorldModel share this ancestry, so `IsA("WorldRoot")`

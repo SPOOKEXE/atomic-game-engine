@@ -2835,6 +2835,55 @@ declare extern type ContactSignal with
 	function Once(self, handler: (contact: Contact) -> ()): RBXScriptConnection
 end
 
+-- A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+-- `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+-- what that motion held, in joules. A part that is gone reads as nil.
+export type PartStruck = {
+	Part: Instance?,
+	Other: Instance?,
+	Tick: number,
+	Position: Vector3,
+	Direction: Vector3,
+	Impulse: number,
+	Speed: number,
+	Energy: number,
+}
+
+-- A part that carried `Force` newtons for `Seconds`.
+export type PartStressed = { Part: Instance?, Tick: number, Force: number, Seconds: number }
+
+-- What a constraint was carrying when it broke.
+export type ConstraintBroke = {
+	Constraint: Instance?,
+	Part0: Instance?,
+	Part1: Instance?,
+	Tick: number,
+	Force: number,
+	Torque: number,
+}
+
+export type DestructionLimits = {
+	PiecesPerTick: number?,
+	FallenPieces: number?,
+	GroupPieces: number?,
+	GroupLinks: number?,
+}
+
+declare extern type PartStruckSignal with
+	function Connect(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStruck) -> ()): RBXScriptConnection
+end
+
+declare extern type PartStressedSignal with
+	function Connect(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: PartStressed) -> ()): RBXScriptConnection
+end
+
+declare extern type ConstraintBrokeSignal with
+	function Connect(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+	function Once(self, handler: (news: ConstraintBroke) -> ()): RBXScriptConnection
+end
+
 -- This world's collision groups, at most 32, its surfaces and its contact rules.
 -- The server sets them: a method that writes them raises on a client, for an
 -- unknown group and for a full table.
@@ -2911,6 +2960,19 @@ declare extern type PhysicsService with
 	read ContactEnded: ContactSignal
 	read ContactPersisted: ContactSignal
 	read ContactImpact: ContactSignal
+
+	-- A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	-- carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	-- if it has one with `AutoBreak`, let it go.
+	read PartStruck: PartStruckSignal
+	read PartStressed: PartStressedSignal
+	-- A constraint went past its `BreakForce` or `BreakTorque`.
+	read ConstraintBroke: ConstraintBrokeSignal
+
+	-- How many pieces this world's BreakGroups let go in one tick and hold fallen
+	-- at once, and how large one may be. A field left out keeps what it was.
+	function SetDestructionLimits(self, limits: DestructionLimits): ()
+	function GetDestructionLimits(self): DestructionLimits
 end
 
 -- What `UserCFrameChanged` calls a handler with.
@@ -3643,6 +3705,12 @@ declare task: {
 				out << "\tfunction SetLayer(self, index: number, colour: Color3, alpha: number, size: "
 					   "number, acceleration: Vector3): boolean\n";
 				out << "\tfunction Break(self): number\n";
+				out << "\t-- BreakGroup only. Breaks one piece off and lets go what it held up.\n";
+				out << "\tfunction BreakPiece(self, piece: Instance): number\n";
+				out << "\t-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by\n";
+				out << "\t-- `foundation`. Answers how many were made.\n";
+				out << "\tfunction BakePieces(self, part: Instance, divisions: Vector3, foundation: "
+					   "Instance?): number\n";
 
 				// **The one door onto `LocalTransparency`, for the same reason
 				// `SetAttribute` is a method rather than a property write.**
@@ -4974,6 +5042,50 @@ declare interface ContactSignal {
 	Once(handler: (contact: Contact) => void): RBXScriptConnection;
 }
 
+// A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+// `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+// what that motion held, in joules. A part that is gone is undefined.
+declare interface PartStruck {
+	Part?: Instance;
+	Other?: Instance;
+	Tick: number;
+	Position: Vector3;
+	Direction: Vector3;
+	Impulse: number;
+	Speed: number;
+	Energy: number;
+}
+
+// A part that carried `Force` newtons for `Seconds`.
+declare interface PartStressed {
+	Part?: Instance;
+	Tick: number;
+	Force: number;
+	Seconds: number;
+}
+
+// What a constraint was carrying when it broke.
+declare interface ConstraintBroke {
+	Constraint?: Instance;
+	Part0?: Instance;
+	Part1?: Instance;
+	Tick: number;
+	Force: number;
+	Torque: number;
+}
+
+declare interface DestructionLimits {
+	PiecesPerTick?: number;
+	FallenPieces?: number;
+	GroupPieces?: number;
+	GroupLinks?: number;
+}
+
+declare interface PhysicsSignal<News> {
+	Connect(handler: (news: News) => void): RBXScriptConnection;
+	Once(handler: (news: News) => void): RBXScriptConnection;
+}
+
 // This world's collision groups, at most 32, its surfaces and its contact rules.
 // The server sets them: a method that writes them throws on a client, for an
 // unknown group and for a full table.
@@ -5050,6 +5162,19 @@ declare interface PhysicsService {
 	readonly ContactEnded: ContactSignal;
 	readonly ContactPersisted: ContactSignal;
 	readonly ContactImpact: ContactSignal;
+
+	// A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	// carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	// if it has one with `AutoBreak`, let it go.
+	readonly PartStruck: PhysicsSignal<PartStruck>;
+	readonly PartStressed: PhysicsSignal<PartStressed>;
+	// A constraint went past its `BreakForce` or `BreakTorque`.
+	readonly ConstraintBroke: PhysicsSignal<ConstraintBroke>;
+
+	// How many pieces this world's BreakGroups let go in one tick and hold fallen
+	// at once, and how large one may be. A field left out keeps what it was.
+	SetDestructionLimits(limits: DestructionLimits): void;
+	GetDestructionLimits(): DestructionLimits;
 }
 
 // What `UserCFrameChanged` calls a handler with.
@@ -6978,6 +7103,11 @@ declare const task: {
 				out << "\tSetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: "
 					   "Vector3): boolean;\n";
 				out << "\tBreak(): number;\n";
+				out << "\t// BreakGroup only. Breaks one piece off and lets go what it held up.\n";
+				out << "\tBreakPiece(piece: Instance): number;\n";
+				out << "\t// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by\n";
+				out << "\t// `foundation`. Answers how many were made.\n";
+				out << "\tBakePieces(part: Instance, divisions: Vector3, foundation?: Instance): number;\n";
 
 				// The one door onto `LocalTransparency`, matching the Luau half
 				// and for the same reason declared there.

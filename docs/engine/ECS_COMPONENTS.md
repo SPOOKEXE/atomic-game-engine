@@ -162,12 +162,13 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
+| `physics.BreakReports` | 136 | 8 | yes | . | . | . | yes | Per-world: this tick's parts that were pushed past their `BreakLimits`, and the force and time each stressed part has behind it. |
 | `physics.JointState` | 120 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
 | `physics.PairExclusions` | 24 | 8 | yes | . | . | . | yes | Resource: pairs of parts that never collide with each other, such as a projectile and whoever fired it. Sorted, bounded, in snapshots and not in world documents. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsRootWorlds` | 48 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
 | `physics.PhysicsWorkBudget` | 184 | 8 | yes | . | . | . | yes | Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload status. |
-| `physics.PhysicsWorld` | 13704 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
+| `physics.PhysicsWorld` | 13736 | 8 | yes | . | . | . | yes | Per-world singleton holding the broadphase grids, collider proxies, contact manifolds and solver arrays that one physics step builds and walks. |
 | `physics.observation-log` | 88 | 8 | yes | . | . | . | yes | Per-world bounded log of what each physics stage did, one record per stage, root and step. Empty until a host turns the physics hook family on. |
 
 ## `playergui`
@@ -216,6 +217,8 @@ state until v0.19.
 | `scene.Bone` | 116 | 4 | yes | yes | . | . | . | One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its inverse bind frame, its resolved world frame, and its palette slot and parent slot. |
 | `scene.BoolValue` | 4 | 1 | yes | yes | . | . | . | The boolean stored by a `BoolValue` instance. |
 | `scene.Bounds` | 12 | 4 | yes | yes | . | . | . | Half the extent of a part on each local axis. Render culling reads it every frame, the broad phase every tick, and the `Size` property writes it. |
+| `scene.BreakGroup` | 12 | 4 | yes | yes | . | . | . | How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it may have and how long they stay. |
+| `scene.BreakLimits` | 12 | 4 | yes | yes | . | . | . | The push from one part and the sustained force from all of them that a part stands before physics reports it broken. Read when a step publishes its contacts. |
 | `scene.CFrameValue` | 28 | 4 | yes | yes | . | . | . | The coordinate frame stored by a `CFrameValue` instance. |
 | `scene.Camera` | 40 | 4 | yes | yes | . | . | . | The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
@@ -266,11 +269,14 @@ state until v0.19.
 | `scene.DeformInertia` | 36 | 4 | yes | yes | . | . | . | How much of the body's motion a deformable feels: world and local inertia, speed limits, a centrifugal share and teleport handling. |
 | `scene.DeformReadback` | 64 | 8 | . | . | . | . | yes | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
+| `scene.DestructionLimits` | 16 | 4 | yes | yes | . | . | yes | Resource: how many pieces a world may let go in one tick and hold at once, and how large one `BreakGroup` may be. |
+| `scene.DestructionState` | 48 | 8 | yes | yes | . | . | yes | Resource: the pieces let go, removed and expired so far, and this tick's share of them. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | yes | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
 | `scene.EditableMesh` | 360 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |
 | `scene.EditableMeshCollision` | 24 | 8 | yes | . | . | . | yes | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick. |
 | `scene.EditableMeshFit` | 24 | 4 | yes | . | . | . | . | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine. |
+| `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
 | `scene.GpuBodyField` | 664 | 8 | yes | . | . | . | . | On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the recent bursts and pushes asked of it. The bodies exist only on the device that draws them. |
@@ -508,4 +514,4 @@ state until v0.19.
 
 ---
 
-419 components registered by the engine, 0 without a description.
+425 components registered by the engine, 0 without a description.

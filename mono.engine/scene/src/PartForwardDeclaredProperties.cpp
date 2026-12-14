@@ -815,7 +815,10 @@ namespace engine::scene::part_detail {
 			  "Elasticity",
 			  "LinearDamping",
 			  "AngularDamping",
-			  "CollisionDetection"})
+			  "CollisionDetection",
+			  "BreakImpulse",
+			  "BreakStress",
+			  "BreakStressTime"})
 			TagProperty(basePart, property, "Physics");
 		for (const std::string_view property :
 			 {"AlphaCutoff", "AlphaMode", "SurfaceColor", "EmissiveTint", "EmissiveStrength"})

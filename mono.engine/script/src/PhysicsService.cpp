@@ -17,6 +17,7 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/script/BreakSignals.hpp>
 #include <engine/script/ContactSignals.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -160,9 +161,12 @@ namespace engine::script {
 		}();
 
 		static constexpr auto SIGNALS = [] {
-			std::array<ServiceSignal, physics::CONTACT_REPORT_KIND_COUNT> signals{};
-			for (size_t at = 0; at < signals.size(); at++)
+			constexpr size_t CONTACTS = physics::CONTACT_REPORT_KIND_COUNT;
+			std::array<ServiceSignal, CONTACTS + BREAK_SIGNALS.size()> signals{};
+			for (size_t at = 0; at < CONTACTS; at++)
 				signals[at] = {CONTACT_SIGNALS[at], SignalKind::PhysicsContact, CONTACT_SIGNALS[at]};
+			for (size_t at = 0; at < BREAK_SIGNALS.size(); at++)
+				signals[CONTACTS + at] = {BREAK_SIGNALS[at], SignalKind::PhysicsContact, BREAK_SIGNALS[at]};
 			return signals;
 		}();
 

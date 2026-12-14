@@ -447,7 +447,8 @@ TEST_CASE("both languages set surfaces, rules and pairs, and hear contacts", "[s
 		// A handler destroying the floor it heard of ends the touch once, with
 		// the floor's name still there to read.
 		world.Run(
-			"game:GetService('PhysicsService').ContactPersisted:Once(function() workspace.Floor:Destroy() end)",
+			"game:GetService('PhysicsService').ContactPersisted:Once(function() workspace.Floor:Destroy() "
+			"end)",
 			"game.GetService('PhysicsService').ContactPersisted.Once(() => {"
 			" workspace.FindFirstChild('Floor').Destroy(); });"
 		);
@@ -467,5 +468,107 @@ TEST_CASE("both languages set surfaces, rules and pairs, and hear contacts", "[s
 										 "SetSurface('a', { Friction: 1 });"
 		));
 		CHECK(world.Scripts->LastError().find("set by the server") != std::string::npos);
+	}
+}
+
+TEST_CASE("both languages bake a wall, break it and hear what struck it", "[scripting][physics]") {
+	for (const auto language : {Language::Luau, Language::JavaScript}) {
+		World world(language);
+		world.Run(
+			R"(
+			local service = game:GetService('PhysicsService')
+			local function part(name, position, size, anchored)
+				local made = Instance.new('Part')
+				made.Name, made.Size, made.Position, made.Anchored = name, size, position, anchored
+				made.Parent = workspace
+				return made
+			end
+			local floor = part('Floor', Vector3.new(0, -0.5, 0), Vector3.new(40, 1, 40), true)
+			local whole = part('Whole', Vector3.new(0, 1, 0), Vector3.new(4, 2, 0.5), true)
+			whole.BreakImpulse = 2
+			local wall = Instance.new('BreakGroup')
+			wall.DebrisLifetime = 30
+			wall.Parent = workspace
+			assert(not pcall(function() wall:BakePieces(whole, Vector3.new(0, 1, 1), floor) end))
+			assert(not pcall(function() wall:BakePieces(whole, Vector3.new(60, 60, 1), floor) end))
+			assert(wall:BakePieces(whole, Vector3.new(4, 2, 1), floor) == 8)
+			assert(not pcall(function() wall:BreakPiece(floor) end))
+
+			service:SetDestructionLimits({ PiecesPerTick = 100 })
+			assert(service:GetDestructionLimits().PiecesPerTick == 100)
+			assert(service:GetDestructionLimits().FallenPieces == 1024)
+			assert(not pcall(function() service:SetDestructionLimits({ PiecesPerTick = 0 / 0 }) end))
+			assert(not pcall(function() service:SetDestructionLimits({ FallenPieces = 1e9 }) end))
+
+			local ball = part('Ball', Vector3.new(0.5, 1.5, 3), Vector3.new(0.5, 0.5, 0.5), false)
+			ball:SetLinearVelocity(Vector3.new(0, 0, -12))
+			service.PartStruck:Connect(function(news)
+				if news.Other ~= ball then return end
+				assert(news.Part.Parent == wall and not news.Part.Anchored)
+				assert(news.Impulse >= 2 and news.Speed > 11 and news.Energy > 10 and news.Direction.Z < -0.9)
+				note('struck')
+			end)
+			local shelf = part('Shelf', Vector3.new(10, 3, 0), Vector3.new(3, 0.5, 3), true)
+			shelf.BreakStress, shelf.BreakStressTime = 1, 0.5
+			part('Weight', Vector3.new(10, 3.76, 0), Vector3.new(1, 1, 1), false)
+			service.PartStressed:Connect(function(news)
+				assert(news.Part == shelf and news.Force >= 1 and news.Seconds >= 0.49 and shelf.Anchored)
+				note('stressed')
+			end)
+			)",
+			R"(
+			const check = (truth, what) => { if (!truth) throw new Error(what); };
+			const refused = (what, body) => {
+				let threw = false;
+				try { body(); } catch (error) { threw = true; }
+				check(threw, what);
+			};
+			const service = game.GetService('PhysicsService');
+			const part = (name, position, size, anchored) => {
+				const made = Instance.new('Part');
+				made.Name = name; made.Size = size; made.Position = position; made.Anchored = anchored;
+				made.Parent = workspace;
+				return made;
+			};
+			const floor = part('Floor', Vector3.new(0, -0.5, 0), Vector3.new(40, 1, 40), true);
+			const whole = part('Whole', Vector3.new(0, 1, 0), Vector3.new(4, 2, 0.5), true);
+			whole.BreakImpulse = 2;
+			const wall = Instance.new('BreakGroup');
+			wall.DebrisLifetime = 30;
+			wall.Parent = workspace;
+			refused('no pieces', () => wall.BakePieces(whole, Vector3.new(0, 1, 1), floor));
+			refused('too many', () => wall.BakePieces(whole, Vector3.new(60, 60, 1), floor));
+			check(wall.BakePieces(whole, Vector3.new(4, 2, 1), floor) === 8, 'baked');
+			refused('not a piece', () => wall.BreakPiece(floor));
+
+			service.SetDestructionLimits({ PiecesPerTick: 100 });
+			check(service.GetDestructionLimits().PiecesPerTick === 100, 'set');
+			check(service.GetDestructionLimits().FallenPieces === 1024, 'kept');
+			refused('not a number', () => service.SetDestructionLimits({ PiecesPerTick: NaN }));
+			refused('too large', () => service.SetDestructionLimits({ FallenPieces: 1e9 }));
+
+			const ball = part('Ball', Vector3.new(0.5, 1.5, 3), Vector3.new(0.5, 0.5, 0.5), false);
+			ball.SetLinearVelocity(Vector3.new(0, 0, -12));
+			service.PartStruck.Connect((news) => {
+				if (news.Other.Name !== 'Ball') return;
+				check(news.Part.Parent.Name === wall.Name && !news.Part.Anchored, 'let go');
+				check(news.Impulse >= 2 && news.Speed > 11 && news.Energy > 10 && news.Direction.Z < -0.9, 'how hard');
+				note('struck');
+			});
+			const shelf = part('Shelf', Vector3.new(10, 3, 0), Vector3.new(3, 0.5, 3), true);
+			shelf.BreakStress = 1; shelf.BreakStressTime = 0.5;
+			part('Weight', Vector3.new(10, 3.76, 0), Vector3.new(1, 1, 1), false);
+			service.PartStressed.Connect((news) => {
+				check(news.Part.Name === 'Shelf' && news.Force >= 1 && news.Seconds >= 0.49 && shelf.Anchored, 'held');
+				note('stressed');
+			});
+			)"
+		);
+		world.Rows.FlushSignals();
+		world.Step(60);
+		INFO(Log(world.Rows));
+		INFO(world.Scripts->LastError());
+		CHECK(Heard(world.Rows, "struck") >= 1);
+		CHECK(Heard(world.Rows, "stressed") == 1);
 	}
 }

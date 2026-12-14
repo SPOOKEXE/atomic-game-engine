@@ -146,6 +146,7 @@ namespace engine::physics {
 		Add(stats.Persistent, VectorBytes(Exclusions));
 		Add(stats.Persistent, VectorBytes(JointedPairs));
 		Add(stats.Persistent, VectorBytes(Disturbed));
+		Add(stats.Persistent, VectorBytes(Woken));
 		return stats;
 	}
 
@@ -178,6 +179,7 @@ namespace engine::physics {
 		if (was) {
 			(*Solver).Sleep.Disturb(found->Island);
 			ReportStream.RestingHolds = false;
+			Woken.push_back(entity);
 		}
 
 		// **Erased rather than reset in place**, which keeps the list's

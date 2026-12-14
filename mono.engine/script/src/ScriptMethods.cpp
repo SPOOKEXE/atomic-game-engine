@@ -2847,8 +2847,7 @@ namespace engine::script {
 			);
 		}
 
-		// `breakGroup:Break()` releases its authored pieces. Damage, health and
-		// debris policy remain outside this low-level structural operation.
+		// `breakGroup:Break()` cuts the whole group loose.
 		void Break(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			const ecs::ClassId breakGroup = ecs::Classes::Find(Name("BreakGroup"));
@@ -2858,13 +2857,53 @@ namespace engine::script {
 			call.ReturnNumber(static_cast<double>(scene::ReleaseBreakGroup(call.World(), call.Subject())));
 		}
 
+		// `breakGroup:BreakPiece(piece)` breaks one piece off, and lets go what it
+		// held up.
+		void BreakPiece(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (!call.World().Has<scene::BreakGroup>(call.Subject()))
+				call.Raise("BreakPiece needs a BreakGroup");
+			const Entity piece = call.AsInstance(0);
+			if (scene::BreakGroupOf(call.World(), piece) != call.Subject())
+				call.Raise("BreakPiece needs a part of this group");
+			const scene::BreakResult result = scene::BreakPieces(call.World(), call.Subject(), {&piece, 1});
+			if (result.Refused) call.Raise("this group holds more pieces or links than the world allows");
+			call.ReturnNumber(static_cast<double>(result.Released));
+		}
+
+		// `breakGroup:BakePieces(part, divisions, foundation)` replaces a box with
+		// a grid of welded pieces.
+		void BakePieces(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (!call.World().Has<scene::BreakGroup>(call.Subject()))
+				call.Raise("BakePieces needs a BreakGroup");
+			const Entity part = call.AsInstance(0);
+			RequireOwnedSubtree(call, part);
+			const core::Vector3 wanted = AsVector3(call, 1, "BakePieces");
+			uint32_t divisions[3] = {};
+			const float along[3] = {wanted.X, wanted.Y, wanted.Z};
+			for (size_t axis = 0; axis < 3; axis++) {
+				if (!(along[axis] >= 1.0f && along[axis] <= float(scene::MAXIMUM_BAKED_PIECES_PER_AXIS)))
+					call.Raise("BakePieces needs 1 to 64 pieces along each axis");
+				divisions[axis] = static_cast<uint32_t>(along[axis]);
+			}
+			const Entity foundation =
+				call.Arguments() > 2 && !call.IsNil(2) ? call.AsInstance(2) : ecs::NULL_ENTITY;
+			const size_t made = scene::BakePieces(call.World(), call.Subject(), part, divisions, foundation);
+			if (made == 0)
+				call.Raise(
+					"BakePieces needs a Block part, a foundation outside the group and at most 512 pieces"
+				);
+			call.ReturnNumber(static_cast<double>(made));
+		}
+
 		// The table both VMs install.
 		//
 		// **Order is install order and nothing depends on it**, unlike the service
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 189> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 191> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -2947,6 +2986,8 @@ namespace engine::script {
 			{"SetAppliedForce", SetAppliedForce},
 			{"SetAppliedTorque", SetAppliedTorque},
 			{"Break", Break},
+			{"BreakPiece", BreakPiece},
+			{"BakePieces", BakePieces},
 
 			{"AddVertex", EditableMeshAddVertex},
 			{"AddTriangle", EditableMeshAddTriangle},

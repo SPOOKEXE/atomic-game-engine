@@ -1199,6 +1199,9 @@ namespace engine::physics {
 		// and the ones resting on them.
 		std::vector<ecs::Entity> Disturbed;
 
+		// The sleepers woken since the static index was last looked at.
+		std::vector<ecs::Entity> Woken;
+
 		// Set when the static set was rebuilt or the exclusions changed, so
 		// `Publish` asks again whether each pair with a sleeper may still touch.
 		bool RecheckTouching = false;

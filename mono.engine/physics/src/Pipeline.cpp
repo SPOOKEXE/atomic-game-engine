@@ -1,5 +1,6 @@
 #include "Assemblies.hpp"
 #include "BodyTargets.hpp"
+#include "BreakReports.hpp"
 #include "Islands.hpp"
 #include "JointsInternal.hpp"
 #include "ObservationInternal.hpp"
@@ -203,6 +204,7 @@ namespace engine::physics {
 			Solve(store, scope);
 			Publish(store, scope);
 			ApplyJointBreaks(store, scope);
+			ReportBreaks(store, scope);
 			ReportWheels(store, scope);
 		}
 	}
@@ -218,6 +220,11 @@ namespace engine::physics {
 		{"physics.JointState",
 		 "Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, "
 		 "captured on the first step it is seen. Only these anchors outlive a step.",
+		 true},
+		{"physics.BreakReports",
+		 "Per-world: this tick's parts that were pushed past their `BreakLimits`, and the force and time "
+		 "each "
+		 "stressed part has behind it.",
 		 true},
 		{"physics.PhysicsWorkBudget",
 		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
@@ -256,6 +263,7 @@ namespace engine::physics {
 		);
 
 		RegisterJointComponents();
+		RegisterBreakReportState();
 		RegisterPhysicsRootWorlds();
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
@@ -279,6 +287,7 @@ namespace engine::physics {
 		store.SetResource(PhysicsClock{});
 		PreparePhysicsObservations(store);
 		(void)PreparedJointStateMutable(store);
+		store.SetResource(BreakReportState{});
 
 		// Declared when the world is built, per `Store::Observe`: observing
 		// later moves every row already carrying the component into an
@@ -429,5 +438,14 @@ namespace engine::physics {
 			FinishRootTicks(roots);
 			FinishPhysicsWorkTick(store);
 		});
+
+		// Pieces come off once every step of the tick has been solved, and before
+		// `Phase::Replication` sends the tick.
+		scheduler.Add(
+			"physics.destruction",
+			ecs::Phase::PostSimulation,
+			ApplyDestruction,
+			ecs::SystemOrder{{}, {"physics.contacts"}}
+		);
 	}
 }

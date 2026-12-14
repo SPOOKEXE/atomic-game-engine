@@ -5,6 +5,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/Chat.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -2529,6 +2530,22 @@ namespace engine::scene {
 		{"scene.ContactReporting",
 		 "Which contact news a part asks for: beginnings and endings, every step between, and pushes over a "
 		 "threshold. Read when a step publishes its contacts."},
+		{"scene.BreakLimits",
+		 "The push from one part and the sustained force from all of them that a part stands before physics "
+		 "reports it broken. Read when a step publishes its contacts."},
+		{"scene.BreakGroup",
+		 "How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it "
+		 "may have and how long they stay."},
+		{"scene.FallenPiece",
+		 "On a piece a `BreakGroup` let go: its group, and the world tick that removes it.",
+		 true},
+		{"scene.DestructionLimits",
+		 "Resource: how many pieces a world may let go in one tick and hold at once, and how large one "
+		 "`BreakGroup` may be.",
+		 true},
+		{"scene.DestructionState",
+		 "Resource: the pieces let go, removed and expired so far, and this tick's share of them.",
+		 true},
 		{"scene.CollisionShapes",
 		 "Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a "
 		 "`Collider::Geometry` field carries.",
@@ -4054,6 +4071,8 @@ namespace engine::scene {
 		RegisterCharacterHoldComponent();
 		RegisterRagdollComponents();
 		RegisterGpuBodyFieldComponent();
+		// Appended for the same reason: structures that come apart.
+		RegisterBreakComponents();
 	}
 
 	void RegisterSceneClasses() {

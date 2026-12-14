@@ -325,6 +325,10 @@ namespace engine::physics {
 				const bool known = previous < last.size() && last[previous] == pair;
 				ContactTouch touch = known ? stream.Last[previous] : ContactTouch{};
 				if (known) previous++;
+				if (!disturbed.empty() && (wasDisturbed(pair.A) || wasDisturbed(pair.B))) {
+					chunk.Waking.push_back(pair.A);
+					chunk.Waking.push_back(pair.B);
+				}
 
 				if (touchDisabled(pair.A) || touchDisabled(pair.B)) {
 					// A pair that was touching when its touch was switched off

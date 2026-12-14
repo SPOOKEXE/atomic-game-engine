@@ -179,12 +179,12 @@ TEST_CASE("the systems land in the phases the plan names", "[physics][pipeline]"
 
 	Scheduler scheduler;
 	RegisterPhysicsSystems(scheduler);
-	REQUIRE(scheduler.SystemCount() == 6);
+	REQUIRE(scheduler.SystemCount() == 7);
 
 	scheduler.Tick(store, TICK);
 
 	const auto &timings = scheduler.Timings();
-	REQUIRE(timings.size() == 6);
+	REQUIRE(timings.size() == 7);
 
 	// **World membership before anything reads it**, so storage is skipped
 	// from the first walk - see `scene/WorldMembership.hpp`.
@@ -200,12 +200,15 @@ TEST_CASE("the systems land in the phases the plan names", "[physics][pipeline]"
 	CHECK(timings[2].RunPhase == Phase::Simulation);
 	CHECK(timings[3].Name == "physics.contacts");
 	CHECK(timings[3].RunPhase == Phase::PostSimulation);
+	// Pieces come off once the tick's last step is solved.
+	CHECK(timings[4].Name == "physics.destruction");
+	CHECK(timings[4].RunPhase == Phase::PostSimulation);
 	// And once more after everything, so a late reparent is read from the
 	// change records rather than paid for with a full walk next tick.
-	CHECK(timings[4].Name == "scene.world-membership.late");
-	CHECK(timings[4].RunPhase == Phase::Replication);
-	CHECK(timings[5].Name == "physics.query-record");
+	CHECK(timings[5].Name == "scene.world-membership.late");
 	CHECK(timings[5].RunPhase == Phase::Replication);
+	CHECK(timings[6].Name == "physics.query-record");
+	CHECK(timings[6].RunPhase == Phase::Replication);
 }
 
 TEST_CASE("a scheduled tick integrates before it indexes", "[physics][pipeline]") {

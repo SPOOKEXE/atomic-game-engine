@@ -523,6 +523,50 @@ declare interface ContactSignal {
 	Once(handler: (contact: Contact) => void): RBXScriptConnection;
 }
 
+// A part struck past its `BreakImpulse`. `Direction` is the way the push went,
+// `Impulse` is in newton seconds, `Speed` is how fast the two met and `Energy` is
+// what that motion held, in joules. A part that is gone is undefined.
+declare interface PartStruck {
+	Part?: Instance;
+	Other?: Instance;
+	Tick: number;
+	Position: Vector3;
+	Direction: Vector3;
+	Impulse: number;
+	Speed: number;
+	Energy: number;
+}
+
+// A part that carried `Force` newtons for `Seconds`.
+declare interface PartStressed {
+	Part?: Instance;
+	Tick: number;
+	Force: number;
+	Seconds: number;
+}
+
+// What a constraint was carrying when it broke.
+declare interface ConstraintBroke {
+	Constraint?: Instance;
+	Part0?: Instance;
+	Part1?: Instance;
+	Tick: number;
+	Force: number;
+	Torque: number;
+}
+
+declare interface DestructionLimits {
+	PiecesPerTick?: number;
+	FallenPieces?: number;
+	GroupPieces?: number;
+	GroupLinks?: number;
+}
+
+declare interface PhysicsSignal<News> {
+	Connect(handler: (news: News) => void): RBXScriptConnection;
+	Once(handler: (news: News) => void): RBXScriptConnection;
+}
+
 // This world's collision groups, at most 32, its surfaces and its contact rules.
 // The server sets them: a method that writes them throws on a client, for an
 // unknown group and for a full table.
@@ -599,6 +643,19 @@ declare interface PhysicsService {
 	readonly ContactEnded: ContactSignal;
 	readonly ContactPersisted: ContactSignal;
 	readonly ContactImpact: ContactSignal;
+
+	// A part with a `BreakImpulse` was struck past it, or one with a `BreakStress`
+	// carried it for its `BreakStressTime`. Fired once, after its `BreakGroup`,
+	// if it has one with `AutoBreak`, let it go.
+	readonly PartStruck: PhysicsSignal<PartStruck>;
+	readonly PartStressed: PhysicsSignal<PartStressed>;
+	// A constraint went past its `BreakForce` or `BreakTorque`.
+	readonly ConstraintBroke: PhysicsSignal<ConstraintBroke>;
+
+	// How many pieces this world's BreakGroups let go in one tick and hold fallen
+	// at once, and how large one may be. A field left out keeps what it was.
+	SetDestructionLimits(limits: DestructionLimits): void;
+	GetDestructionLimits(): DestructionLimits;
 }
 
 // What `UserCFrameChanged` calls a handler with.
@@ -2272,6 +2329,11 @@ declare interface Instance {
 	SetSpawnSamples(samples: ArrayBuffer): boolean;
 	SetLayer(index: number, colour: Color3, alpha: number, size: number, acceleration: Vector3): boolean;
 	Break(): number;
+	// BreakGroup only. Breaks one piece off and lets go what it held up.
+	BreakPiece(piece: Instance): number;
+	// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by
+	// `foundation`. Answers how many were made.
+	BakePieces(part: Instance, divisions: Vector3, foundation?: Instance): number;
 	SetLocalTransparency(value: number): void;
 	GetPortalTransit(): [number, CFrame, number];
 	GetRenderCFrame(): CFrame;

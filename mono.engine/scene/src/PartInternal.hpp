@@ -15,6 +15,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
