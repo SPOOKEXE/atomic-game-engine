@@ -153,6 +153,10 @@ namespace engine::physics {
 			return world.StaticShapes;
 		}
 
+		static const std::vector<PlacedCollider> &StaticShapes(const PhysicsWorld &world) {
+			return world.StaticShapes;
+		}
+
 		static std::vector<spatial::Proxy> &ContinuousProxies(PhysicsWorld &world) {
 			return world.ContinuousProxies;
 		}
@@ -171,6 +175,22 @@ namespace engine::physics {
 
 		static std::vector<StoppedBody> &ContinuousStopped(PhysicsWorld &world) {
 			return world.ContinuousStopped;
+		}
+
+		static std::vector<PlacedBody> &ContinuousPlaced(PhysicsWorld &world) {
+			return world.ContinuousPlaced;
+		}
+
+		static std::vector<SweptContact> &ContinuousContacts(PhysicsWorld &world) {
+			return world.ContinuousContacts;
+		}
+
+		static std::vector<PathTurn> &PathTurns(PhysicsWorld &world) {
+			return world.Turns;
+		}
+
+		static uint64_t &PathTurnTick(PhysicsWorld &world) {
+			return world.TurnTick;
 		}
 
 		static std::vector<float> &ContinuousThresholds(PhysicsWorld &world) {
@@ -455,6 +475,18 @@ namespace engine::physics {
 		// How many bodies the continuous step has clamped.
 		static uint64_t &SweptBodyCount(PhysicsWorld &world) {
 			return world.SweptBodyCount;
+		}
+
+		static uint64_t &SegmentCount(PhysicsWorld &world) {
+			return world.SegmentCount;
+		}
+
+		static uint64_t &SegmentClampCount(PhysicsWorld &world) {
+			return world.SegmentClampCount;
+		}
+
+		static uint64_t &SegmentFallbackCount(PhysicsWorld &world) {
+			return world.SegmentFallbackCount;
 		}
 
 		// The cell size the world was constructed with, for a reader that has

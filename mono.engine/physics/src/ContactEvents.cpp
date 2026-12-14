@@ -109,11 +109,26 @@ namespace engine::physics {
 			return wants;
 		}
 
+		// Adds what the pair's impacts inside the step were. The first one's
+		// place and speed stand for the touch, as the pair has bounced since.
+		void AddSwept(ContactReport &report, const SweptContact &swept) {
+			report.A = swept.A;
+			report.B = swept.B;
+			report.Point = swept.Point;
+			report.Normal = swept.Normal;
+			report.RelativeVelocity = swept.RelativeVelocity;
+			report.MaterialA = swept.MaterialA;
+			report.MaterialB = swept.MaterialB;
+			report.NormalImpulse += swept.NormalImpulse;
+			report.TangentImpulse += swept.TangentImpulse;
+		}
+
 		// Measures a pair from its run of manifolds and its impulses.
 		ContactReport
 		Measure(PhysicsWorld &world, size_t begin, size_t end, std::span<const ContactImpulse> impulses) {
 			const std::span<const ContactManifold> manifolds = world.Manifolds();
 			ContactReport report;
+			if (begin == end) return report;
 			report.A = manifolds[begin].A;
 			report.B = manifolds[begin].B;
 			report.Overlap = manifolds[begin].Trigger;
@@ -173,6 +188,7 @@ namespace engine::physics {
 		};
 		const bool masked = store.Query<const scene::ContactReporting>().Count() != 0;
 		const std::span<const ContactManifold> manifolds = world.Manifolds();
+		const std::span<const SweptContact> swept = world.SweptContacts();
 
 		// The merge of this step's manifolds against last step's touching pairs,
 		// both in pair order, in chunks of manifolds. A chunk starts its cursor
@@ -269,12 +285,12 @@ namespace engine::physics {
 				}
 			};
 
-			for (size_t at = chunk.Begin; at < chunk.End;) {
-				// A pair that touches on several sides is still one touch.
-				const CandidatePair pair = pairAt(at);
-				const size_t first = at;
-				while (at < chunk.End && pairAt(at) == pair)
-					at++;
+			// One touching pair: its run of manifolds, empty for a pair that met
+			// and parted inside the step, and what it did there.
+			const auto touches = [&](const CandidatePair &pair,
+									 size_t first,
+									 size_t at,
+									 const SweptContact *hit) {
 				retire(&pair);
 				const bool known = previous < last.size() && last[previous] == pair;
 				ContactTouch touch = known ? stream.Last[previous] : ContactTouch{};
@@ -287,7 +303,7 @@ namespace engine::physics {
 						chunk.Events.push_back(ContactEvent{pair.A, pair.B, ContactPhase::Ended});
 						end(pair, touch);
 					}
-					continue;
+					return;
 				}
 				chunk.Events.push_back(
 					ContactEvent{pair.A, pair.B, known ? ContactPhase::Persisted : ContactPhase::Began}
@@ -295,7 +311,7 @@ namespace engine::physics {
 
 				// A solid pair that became an overlap, or the other way round,
 				// ends as one and begins as the other.
-				const bool overlap = manifolds[first].Trigger;
+				const bool overlap = first < at && manifolds[first].Trigger;
 				const bool changed = known && overlap != ((touch.Flags & ContactTouch::OVERLAP) != 0);
 				if (changed) end(pair, touch);
 				const bool begins = !known || changed;
@@ -305,6 +321,7 @@ namespace engine::physics {
 
 				if (begins || wants.Persisted || wants.Impulse > 0.0f) {
 					ContactReport report = Measure(world, first, at, impulses.Pair(pair.A, pair.B));
+					if (hit != nullptr) AddSwept(report, *hit);
 					touch.MaterialA = report.MaterialA;
 					touch.MaterialB = report.MaterialB;
 					const auto add = [&](ContactReportKind kind) {
@@ -319,11 +336,36 @@ namespace engine::physics {
 				}
 				chunk.Now.push_back(pair);
 				chunk.Touches.push_back(touch);
+			};
+
+			const SweptContact *hit = swept.data(), *const hitEnd = hit + swept.size();
+			const auto hitPair = [&] { return CandidatePair{hit->A, hit->B}; };
+			if (chunk.Begin != 0)
+				hit = std::lower_bound(
+					hit, hitEnd, pairAt(chunk.Begin), [](const SweptContact &a, const CandidatePair &b) {
+						return CandidatePair{a.A, a.B} < b;
+					}
+				);
+			const auto sweptOnly = [&](const CandidatePair *limit) {
+				for (; hit != hitEnd && (limit == nullptr || hitPair() < *limit); hit++)
+					touches(hitPair(), chunk.End, chunk.End, hit);
+			};
+			for (size_t at = chunk.Begin; at < chunk.End;) {
+				// A pair that touches on several sides is still one touch.
+				const CandidatePair pair = pairAt(at);
+				const size_t first = at;
+				while (at < chunk.End && pairAt(at) == pair)
+					at++;
+				sweptOnly(&pair);
+				const bool struck = hit != hitEnd && hitPair() == pair;
+				touches(pair, first, at, struck ? hit++ : nullptr);
 			}
 			if (final) {
+				sweptOnly(nullptr);
 				retire(nullptr);
 			} else {
 				const CandidatePair limit = pairAt(chunk.End);
+				sweptOnly(&limit);
 				retire(&limit);
 			}
 		};

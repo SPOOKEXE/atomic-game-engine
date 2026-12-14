@@ -94,12 +94,17 @@ namespace engine::physics {
 
 		// Continuous. `SweptBodies` were stopped at an impact. `AdvanceFallbacks` are
 		// impacts placed by the conservative step because the exact sweep did not
-		// settle.
+		// settle. `ImpactSegments` are the impacts of `Continuous` bodies,
+		// `ImpactClamps` the bodies held at their last one because the step ran out
+		// of segments, and `ImpactFallbacks` the pairs left to the plain sweep.
 		SweptBodies,
 		Resweeps,
 		AdvanceFallbacks,
 		DynamicCandidates,
 		InitialEvents,
+		ImpactSegments,
+		ImpactClamps,
+		ImpactFallbacks,
 
 		// BroadPhaseIndex. `TreeActive` is 1 when the dynamic half is a tree and 0
 		// when it is a grid. `EscapedLeaves` is measured only on a tree sync.
@@ -198,7 +203,7 @@ namespace engine::physics {
 	};
 
 	// How many fields there are.
-	inline constexpr size_t PHYSICS_FIELD_COUNT = 77;
+	inline constexpr size_t PHYSICS_FIELD_COUNT = 80;
 
 	// One measured number as a reader outside this process sees it.
 	struct PhysicsFieldInfo {

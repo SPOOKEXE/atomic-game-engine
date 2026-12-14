@@ -83,6 +83,52 @@ namespace engine::physics {
 		float Fraction = 1.0f;
 	};
 
+	// Where the continuous step left one body, or the root of one assembly,
+	// that met something.
+	// @since v0.27
+	struct PlacedBody {
+		ecs::Entity Owner;
+		core::CFrame Frame;
+		core::Vector3 Linear;
+		core::Vector3 Angular;
+		// The share of the step its last velocity carried it for; zero for one
+		// that stopped where it stands.
+		float Carried = 0.0f;
+		// The line every impact of the step pushed it along, or zero when they
+		// did not share one. Across it the body kept its speed the whole step.
+		core::Vector3 Bend;
+	};
+
+	// One impact that stopped or turned a body inside the step. Its end points and
+	// its last velocity say nothing about how it came there, so whatever follows
+	// its path (`StepWormholeRiders`) goes by these.
+	// @since v0.27
+	struct PathTurn {
+		// The body, or the root of its assembly.
+		ecs::Entity Owner;
+		core::Vector3 At;
+		// How fast it came in.
+		core::Vector3 Linear;
+		// Since the first step of the tick began.
+		float Seconds = 0.0f;
+	};
+
+	// One pair the continuous step solved inside the step, as `Publish` reports
+	// it: the first impact's place, and what every impact of the step gave.
+	// @since v0.27
+	struct SweptContact {
+		ecs::Entity A;
+		ecs::Entity B;
+		// From `A` toward `B`.
+		core::Vector3 Normal;
+		core::Vector3 Point;
+		core::Vector3 RelativeVelocity;
+		float NormalImpulse = 0.0f;
+		float TangentImpulse = 0.0f;
+		core::Name MaterialA;
+		core::Name MaterialB;
+	};
+
 	// One part of a rigid assembly.
 	struct RigidNode {
 		// Entity associated with part.
@@ -900,6 +946,50 @@ namespace engine::physics {
 			return SweptBodyCount;
 		}
 
+		// How many impacts were solved inside a step since the world was built,
+		// for bodies whose `CollisionDetection` is `Continuous`.
+		//
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactSegments() const {
+			return SegmentCount;
+		}
+
+		// How many times such a body still had way to go and was held where it
+		// was: its segments were spent, or it left the space it was searched in.
+		//
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactClamps() const {
+			return SegmentClampCount;
+		}
+
+		// How many times such a body was stopped by the sweep instead: it has a
+		// joint, its pair has no impact search, or the search ran out of
+		// advances.
+		//
+		// @return A counter that only increases.
+		// @since v0.27
+		uint64_t ImpactFallbacks() const {
+			return SegmentFallbackCount;
+		}
+
+		// The pairs the last step solved inside the step, in pair order.
+		// @since v0.27
+		std::span<const SweptContact> SweptContacts() const {
+			return ContinuousContacts;
+		}
+
+		// Where the bodies the continuous step stopped or turned in one tick were,
+		// by body and then in order.
+		//
+		// @param tick `Store::Time().Tick` of the tick asked about.
+		// @return The turns, or nothing when the last step was another tick's.
+		// @since v0.27
+		std::span<const PathTurn> PathTurns(uint64_t tick) const {
+			return tick == TurnTick ? std::span<const PathTurn>(Turns) : std::span<const PathTurn>();
+		}
+
 	  private:
 		// Prefix offsets give each narrow-phase batch four disjoint output ranges.
 		struct ContactBatchOffsets {
@@ -971,6 +1061,13 @@ namespace engine::physics {
 		// Bodies the sweep stopped short this step, sorted. The solver reads
 		// their pose as the point of impact rather than the end of the step.
 		std::vector<StoppedBody> ContinuousStopped;
+		// Bodies the continuous step moved itself, and the pairs it solved, both
+		// sorted.
+		std::vector<PlacedBody> ContinuousPlaced;
+		std::vector<SweptContact> ContinuousContacts;
+		// Every turn of the tick `TurnTick`, sorted by body.
+		std::vector<PathTurn> Turns;
+		uint64_t TurnTick = 0;
 		std::vector<float> ContinuousThresholds;
 		std::vector<float> ContinuousReaches;
 		std::vector<float> ContinuousAngularLinearSpeeds;
@@ -1138,6 +1235,10 @@ namespace engine::physics {
 
 		// How many bodies the continuous step has clamped short of a surface.
 		uint64_t SweptBodyCount = 0;
+
+		uint64_t SegmentCount = 0;
+		uint64_t SegmentClampCount = 0;
+		uint64_t SegmentFallbackCount = 0;
 
 		// The systems, the suites and the benchmarks all read the arrays above,
 		// and not one of them is another module. Publishing the storage to reach

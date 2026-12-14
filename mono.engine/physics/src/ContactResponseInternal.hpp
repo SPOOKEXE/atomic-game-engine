@@ -32,6 +32,16 @@ namespace engine::physics {
 		const PlacedCollider &placed
 	);
 
+	// What two surfaces and the rule that names them settle on.
+	//
+	// @param normal From `a` toward `b`.
+	ContactResponse ResponseOf(
+		const CompiledContactRules &rules,
+		const ContactSurface &a,
+		const ContactSurface &b,
+		const core::Vector3 &normal
+	);
+
 	// The same read straight off a part, by the rules the last step compiled.
 	ContactSurface SurfaceOfCollider(const ecs::Store &store, ecs::Entity collider, ecs::Entity root);
 

@@ -121,11 +121,14 @@ namespace engine::physics {
 	// @param beyond Stop once the shapes are known to be further apart than this.
 	//               `Distance` is then a lower bound and the two points are unset,
 	//               so compare `Distance` with `beyond` before reading them.
+	// @param touching The square of the distance below which the shapes count as
+	//               overlapping, and of the least progress worth another step.
 	// @return The separation, or `Overlapping`.
 	ConvexSeparation ClosestPoints(
 		const ShapeInstance &first,
 		const ShapeInstance &second,
-		float beyond = std::numeric_limits<float>::max()
+		float beyond = std::numeric_limits<float>::max(),
+		float touching = CONVEX_EPSILON
 	);
 
 	// The shallowest translation that would separate two overlapping shapes.

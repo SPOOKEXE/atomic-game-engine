@@ -858,6 +858,17 @@ What is still absent:
   step, and a ball pushed into the ball it rested against went through it.
   `tests/Behaviour.cpp` drives a fast ball into resting balls at 30, 60, 144
   and 240 Hz.
+- **Impacts solved inside the step** (`src/ContinuousSegments.cpp`), for a body
+  whose `CollisionDetection` is `Continuous`. Its island runs its events in order
+  of time, then of the pair, on one worker. Each impact is solved with
+  `ResponseOf`, the response a contact of `Solve` gets, and the body goes on for
+  the rest of the step, for `CONTINUOUS_SEGMENTS` impacts at most. Refuse a
+  second restitution or friction rule here, an unbounded walk, and a pair this
+  cannot search that goes unswept: it falls back to the sweep and is counted
+  (`ImpactFallbacks`). The solver moves such a body only for the share of the step
+  it has left (`PlacedBody::Carried`), so what it was given here is not applied
+  twice. Triggers stay discrete. A character stands still here, where
+  `MoveCharacter` put it, and is bounced off like any kinematic body.
 - **Lag-compensation rewind.** `replication::Rewind` keeps a history of
   positions. No query here runs against a past tick.
 - **Cross-platform determinism.** Not promised, and §3.5 says to document it as

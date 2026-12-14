@@ -51,9 +51,13 @@ namespace engine::physics {
 		// The body each one is solved as: its assembly's root, or itself.
 		std::vector<uint32_t> Lead;
 		std::vector<uint8_t> Movable;
-		// Stopped short by the continuous sweep this step, so its pose is the
-		// point of impact rather than the end of its motion.
-		std::vector<uint8_t> Stopped;
+		// The share of the step each body's velocity carried it for before this
+		// pose: one, or zero for one the sweep stopped or this step woke, or the
+		// rest of the step after its last impact for a continuous one.
+		std::vector<float> Spent;
+		// `PlacedBody::Bend` of each body, empty when no impact was solved inside
+		// the step.
+		std::vector<core::Vector3> Bends;
 		// Where the body starts the descent.
 		std::vector<core::Vector3> Start;
 		//@}
@@ -157,7 +161,8 @@ namespace engine::physics {
 			visit(Targets);
 			visit(Lead);
 			visit(Movable);
-			visit(Stopped);
+			visit(Spent);
+			visit(Bends);
 			visit(Start);
 			visit(Solid);
 			visit(ContactEdges);

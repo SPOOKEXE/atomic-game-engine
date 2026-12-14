@@ -237,6 +237,23 @@ namespace engine::physics {
 		return rule == nullptr ? nullptr : &Source.Rules[rule->Order];
 	}
 
+	ContactResponse ResponseOf(
+		const CompiledContactRules &rules,
+		const ContactSurface &a,
+		const ContactSurface &b,
+		const core::Vector3 &normal
+	) {
+		ContactResponse response = CombineSurfaces(a, b, normal);
+		if (const scene::ContactRule *rule = rules.Find(a, b)) {
+			if (rule->Friction.has_value()) {
+				response.StaticFriction = *rule->Friction;
+				response.DynamicFriction = *rule->Friction;
+			}
+			response.Restitution = rule->Restitution.value_or(response.Restitution);
+		}
+		return response;
+	}
+
 	void RefreshContactRules(ecs::Store &store, const PhysicsScope &scope) {
 		static const scene::SurfaceTable NOTHING;
 		const scene::SurfaceTable *authored = store.Resource<scene::SurfaceTable>();
@@ -467,15 +484,7 @@ namespace engine::physics {
 				for (size_t at = begin; at < end; at++) {
 					const ContactSurface &first = state.Surfaces[state.ManifoldSides[at].First];
 					const ContactSurface &second = state.Surfaces[state.ManifoldSides[at].Second];
-					ContactResponse response = CombineSurfaces(first, second, manifolds[at].Normal);
-					if (const scene::ContactRule *rule = rules.Find(first, second)) {
-						if (rule->Friction.has_value()) {
-							response.StaticFriction = *rule->Friction;
-							response.DynamicFriction = *rule->Friction;
-						}
-						response.Restitution = rule->Restitution.value_or(response.Restitution);
-					}
-					state.Responses[at] = response;
+					state.Responses[at] = ResponseOf(rules, first, second, manifolds[at].Normal);
 				}
 			},
 			SURFACE_GRAIN

@@ -637,9 +637,17 @@ namespace engine::physics {
 			held.end()
 		);
 		const float delta = PhysicsStepSeconds(store);
+		const std::vector<PlacedBody> &moved = PipelineInternals::ContinuousPlaced(*scope.World);
 		for (const StoppedBody &body : held) {
 			const RigidAssembly *assembly = set.Find(body.Owner);
-			if (assembly != nullptr && assembly->Movable)
+			// The continuous step already put this one where its impacts left it.
+			const bool placed = std::binary_search(
+				moved.begin(),
+				moved.end(),
+				PlacedBody{.Owner = body.Owner},
+				[](const PlacedBody &a, const PlacedBody &b) { return a.Owner.Id < b.Owner.Id; }
+			);
+			if (assembly != nullptr && assembly->Movable && !placed)
 				welds::Carry(store, *assembly, delta * body.Fraction);
 		}
 		stopped.insert(stopped.end(), held.begin(), held.end());

@@ -210,6 +210,23 @@ namespace engine::physics {
 			if (body.Turns) InertiaTensor(inverse, frame, body.Inertia);
 		}
 
+		// How much of a body's motion was behind it when it reached the pose the
+		// solver reads.
+		struct StepShare {
+			float Spent = 1.0f;
+			// `PlacedBody::Bend`: what lies across it was carried the whole step.
+			core::Vector3 Bend;
+
+			core::Vector3 Of(const core::Vector3 &linear) const {
+				if (Bend == core::Vector3{}) return linear * Spent;
+				return linear - Bend * (Bend.Dot(linear) * (1.0f - Spent));
+			}
+		};
+
+		StepShare ShareOf(const RigidSolverState &state, uint32_t body) {
+			return {state.Spent[body], state.Bends.empty() ? core::Vector3{} : state.Bends[body]};
+		}
+
 		// Builds one contact constraint from its manifold and what its surfaces
 		// agreed on.
 		void PrepareContact(
@@ -218,8 +235,8 @@ namespace engine::physics {
 			const SolverBody &a,
 			const SolverBody &b,
 			const ContactResponse &response,
-			bool stoppedA,
-			bool stoppedB,
+			const StepShare &shareA,
+			const StepShare &shareB,
 			std::span<const ContactImpulse> cached,
 			float impulseScale,
 			float delta,
@@ -237,6 +254,12 @@ namespace engine::physics {
 			c.Mass = !a.Movable ? b.Mass : (!b.Movable ? a.Mass : a.Mass * b.Mass / (a.Mass + b.Mass));
 			const float rate = 1.0f / delta;
 			const float earlier = FindSpeculativeClosingSpeed(cached);
+			// A body the continuous step sent off part way is past anything it has
+			// not reached yet, so a predicted touch counts its step as whole.
+			const StepShare leadA = speculative && shareA.Spent > 0.0f ? StepShare{} : shareA;
+			const StepShare leadB = speculative && shareB.Spent > 0.0f ? StepShare{} : shareB;
+			const core::Vector3 cameA = leadA.Of(a.LinearVelocity), turnedA = a.AngularVelocity * leadA.Spent;
+			const core::Vector3 cameB = leadB.Of(b.LinearVelocity), turnedB = b.AngularVelocity * leadB.Spent;
 			uint32_t claimed = 0;
 			for (size_t i = 0; i < c.Points; i++) {
 				const ContactPoint &point = manifold.Points[i];
@@ -251,8 +274,7 @@ namespace engine::physics {
 				const core::Vector3 vb = b.LinearVelocity + b.AngularVelocity.Cross(rb);
 				// The part of the motion already spent on reaching this pose. A
 				// body the sweep stopped has none: its pose is the impact.
-				const float lead =
-					((stoppedB ? core::Vector3{} : vb) - (stoppedA ? core::Vector3{} : va)).Dot(c.Normal);
+				const float lead = ((cameB + turnedB.Cross(rb)) - (cameA + turnedA.Cross(ra))).Dot(c.Normal);
 				c.Lead[i] = (vb - va).Dot(c.Normal);
 				const float gap = point.Separation > 0.0f ? point.Separation : -point.Penetration;
 				// Overlap from before this step is held, not undone: undoing it
@@ -284,15 +306,13 @@ namespace engine::physics {
 		}
 
 		// One body as a joint sees it.
-		JointEnd EndOf(const SolverBody &body, bool stopped) {
+		JointEnd EndOf(const SolverBody &body, const StepShare &share) {
 			JointEnd end;
 			end.Centre = body.Centre;
 			// A body the sweep stopped stands at its impact, so the joint
 			// measures the rest of the step from there.
-			if (!stopped) {
-				end.Linear = body.LinearVelocity;
-				end.Angular = body.AngularVelocity;
-			}
+			end.Linear = share.Of(body.LinearVelocity);
+			end.Angular = body.AngularVelocity * share.Spent;
 			if (!body.Movable) return end;
 			end.InverseMass = 1.0f / body.Mass;
 			if (body.Turns) InvertSymmetric(body.Inertia, end.InverseInertia);
@@ -704,8 +724,8 @@ namespace engine::physics {
 						JointBlock built[JOINT_BLOCKS];
 						const size_t count = BuildJoint(
 							joint,
-							EndOf(first, state.Stopped[joint.First] != 0),
-							EndOf(second, state.Stopped[joint.Second] != 0),
+							EndOf(first, ShareOf(state, joint.First)),
+							EndOf(second, ShareOf(state, joint.Second)),
 							state.Records[at].Impulse,
 							delta,
 							state.Blocks.Shapes[at],
@@ -890,18 +910,28 @@ namespace engine::physics {
 		{
 			ENGINE_PROFILE_CAT("physics.solve-prepare", core::ProfileCategory::Physics);
 			state.Movable.resize(bodies.size());
-			state.Stopped.assign(bodies.size(), 0);
+			state.Spent.assign(bodies.size(), 1.0f);
 			state.Start.resize(bodies.size());
 			for (size_t index = 0; index < bodies.size(); index++)
 				state.Movable[index] = bodies[index].Movable ? 1 : 0;
 			for (const StoppedBody &stopped : PipelineInternals::ContinuousStopped(*world)) {
 				const auto found = bodyIndex.find(stopped.Owner.Id);
-				if (found != bodyIndex.end()) state.Stopped[found->second] = 1;
+				if (found != bodyIndex.end()) state.Spent[found->second] = 0.0f;
+			}
+			// One that met something on the way moved only this far at the speed it
+			// has now.
+			const std::vector<PlacedBody> &moved = PipelineInternals::ContinuousPlaced(*world);
+			state.Bends.assign(moved.empty() ? 0 : bodies.size(), core::Vector3{});
+			for (const PlacedBody &placed : moved) {
+				const auto found = bodyIndex.find(placed.Owner.Id);
+				if (found == bodyIndex.end()) continue;
+				state.Spent[found->second] = placed.Carried;
+				state.Bends[found->second] = placed.Bend;
 			}
 			// A body woken just now was not moved this step either.
 			for (const ecs::Entity roused : state.Roused) {
 				const auto found = bodyIndex.find(roused.Id);
-				if (found != bodyIndex.end()) state.Stopped[found->second] = 1;
+				if (found != bodyIndex.end()) state.Spent[found->second] = 0.0f;
 			}
 			// A body held by the same push as last step, a resting one above all,
 			// starts where that solve left it. Both lists are sorted by owner.
@@ -1005,8 +1035,8 @@ namespace engine::physics {
 							manifolds.Speculative(source) || manifolds.Source(source) >= responses.size()
 								? plain
 								: responses[manifolds.Source(source)],
-							state.Stopped[first] != 0,
-							state.Stopped[second] != 0,
+							ShareOf(state, first),
+							ShareOf(state, second),
 							cursor.Pair(manifold.A, manifold.B),
 							impulseScale,
 							delta,
@@ -1035,9 +1065,20 @@ namespace engine::physics {
 					for (size_t slot = begin; slot < end; slot++) {
 						const uint32_t index = state.Order.Body[slot];
 						SolverBody &body = bodies[index];
-						if (state.Stopped[index] == 0) {
+						const float spent = state.Spent[index];
+						if (spent == 1.0f) {
 							body.CorrectionLinear = blocks.Velocities[slot].Linear - body.LinearVelocity;
 							body.CorrectionAngular = blocks.Velocities[slot].Angular - body.AngularVelocity;
+						} else if (spent > 0.0f) {
+							// What pushes it out of an overlap is owed whole, and
+							// only the share of the step it moved for is redone.
+							const BlockVelocity &kept = blocks.Kept[slot];
+							const BlockVelocity &pushed = blocks.Velocities[slot];
+							body.CorrectionLinear =
+								pushed.Linear - kept.Linear +
+								ShareOf(state, index).Of(kept.Linear - body.LinearVelocity);
+							body.CorrectionAngular =
+								pushed.Angular - kept.Angular + (kept.Angular - body.AngularVelocity) * spent;
 						}
 						body.LinearVelocity = blocks.Kept[slot].Linear;
 						body.AngularVelocity = blocks.Kept[slot].Angular;

@@ -425,7 +425,8 @@ namespace engine::physics {
 		}
 	}
 
-	ConvexSeparation ClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float beyond) {
+	ConvexSeparation
+	ClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float beyond, float touching) {
 		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second, beyond);
 		ConvexSeparation answer;
 
@@ -459,7 +460,7 @@ namespace engine::physics {
 			// features rather than the nearest. Two unit cubes four metres apart
 			// came out five metres apart, with the witness points on their far
 			// faces.
-			if (closest.MagnitudeSquared() <= CONVEX_EPSILON) {
+			if (closest.MagnitudeSquared() <= touching) {
 				answer.Overlapping = true;
 				return answer;
 			}
@@ -479,7 +480,7 @@ namespace engine::physics {
 			// nearer than the simplex already is, so nothing beyond the current
 			// feature can be closer.
 			const float gained = closest.Dot(closest) - closest.Dot(next.Difference);
-			if (gained <= CONVEX_EPSILON * std::max(1.0f, closest.MagnitudeSquared())) {
+			if (gained <= std::max(touching, CONVEX_EPSILON * closest.MagnitudeSquared())) {
 				break;
 			}
 

@@ -1,4 +1,6 @@
+#include "Assemblies.hpp"
 #include "ContactResponseInternal.hpp"
+#include "ContinuousSegments.hpp"
 #include "ConvexQuery.hpp"
 #include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
@@ -22,6 +24,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -109,6 +112,30 @@ namespace engine::physics {
 		bool KeepsWholeStep(const ContinuousImpactEvent &event) {
 			return std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f) >= 1.0f;
 		}
+
+		// How many steps of this tick ran before the one under way.
+		int32_t StepsDone(const ecs::Store &store) {
+			const PhysicsClock *clock = PhysicsClockOf(store);
+			return clock == nullptr ? 0 : std::max(clock->StepInTick - 1, 0);
+		}
+
+		// How much of the tick's gravity the bodies carry ahead of this step.
+		core::Vector3 GravityAhead(const ecs::Store &store, const core::Vector3 &gravity) {
+			const float spent = static_cast<float>(StepsDone(store)) * PhysicsStepSeconds(store);
+			return gravity * std::max(store.Time().Delta - spent, 0.0f);
+		}
+
+		// Writes what the continuous islands settled on. A body carries its own
+		// pose and velocity; an assembly's members follow its root.
+		void Place(ecs::Store &store, const PhysicsScope &scope, const std::vector<PlacedBody> &placed) {
+			bool assemblies = false;
+			for (const PlacedBody &body : placed) {
+				store.GetMutable<scene::Transform>(body.Owner)->Frame = body.Frame;
+				*store.GetMutable<scene::Motion>(body.Owner) = scene::Motion{body.Linear, body.Angular};
+				assemblies = assemblies || scope.World->RigidAssemblyRoot(body.Owner) != ecs::NULL_ENTITY;
+			}
+			if (assemblies) PlaceAssemblies(store, scope, false);
+		}
 	}
 
 	void SweepFastBodies(ecs::Store &store) {
@@ -129,6 +156,13 @@ namespace engine::physics {
 		RefreshContactRules(store, scope);
 		const bool rulesPass = PipelineInternals::SurfaceState(*world).Rules.CanPass;
 		PipelineInternals::ContinuousStopped(*world).clear();
+		PipelineInternals::ContinuousPlaced(*world).clear();
+		PipelineInternals::ContinuousContacts(*world).clear();
+		const uint64_t tick = store.Time().Tick;
+		if (PipelineInternals::PathTurnTick(*world) != tick || StepsDone(store) == 0) {
+			PipelineInternals::PathTurnTick(*world) = tick;
+			PipelineInternals::PathTurns(*world).clear();
+		}
 		const float delta = PhysicsStepSeconds(store);
 		if (!(delta > 0.0f)) {
 			return;
@@ -295,6 +329,58 @@ namespace engine::physics {
 			});
 		}
 
+		// Empty while every body is `Swept`, and then nothing below looks at it.
+		static thread_local std::vector<SweepMode> ownerModes;
+		std::vector<SweepMode> &modes = ownerModes;
+		ReadSweepModes(store, scope, records, sets, modes);
+		const bool chosen = !modes.empty();
+		if (std::find(modes.begin(), modes.end(), SweepMode::Continuous) != modes.end()) {
+			// What a continuous body may meet includes the characters, which
+			// stand where their own step put them.
+			Scoped(
+				store.Query<const scene::Transform, const scene::Collider>()
+					.With<scene::Simulated>()
+					.With<scene::CharacterRoot>(),
+				scope
+			)
+				.Each([&](ecs::Entity entity,
+						  const scene::Transform &transform,
+						  const scene::Collider &collider) {
+					if ((windowed || sharedRows) &&
+						(PhysicsBodyParked(budget, entity) || !InScopeRow(store, entity, scope)))
+						return;
+					const ShapeInstance standing{
+						transform.Frame,
+						collider.Extent,
+						collider.Shape,
+						baked != nullptr && collider.Shape == scene::ShapeKind::Hull
+							? baked->FindHull(collider.Geometry)
+							: nullptr,
+						nullptr,
+						baked != nullptr && collider.Shape == scene::ShapeKind::Compound
+							? baked->FindCompound(collider.Geometry)
+							: nullptr,
+					};
+					const core::AABB bounds = ShapeReach(standing);
+					const float radius = std::max(
+						(bounds.Minimum - transform.Frame.Position).Magnitude(),
+						(bounds.Maximum - transform.Frame.Position).Magnitude()
+					);
+					proxies.push_back(spatial::Proxy{bodyCount, bounds, collider.Layer});
+					records.push_back(ColliderRecord{entity, collider.Layer, collider.Mask});
+					shapes.push_back(
+						PlacedCollider{standing, collider.Trigger, {}, {}, radius, collider.TouchDisabled}
+					);
+					thresholds.push_back(ThinnestHalfExtent(collider, standing) * CONTINUOUS_MOTION_RATIO);
+					reaches.push_back(0.0f);
+					angularLinearSpeeds.push_back(0.0f);
+					fractions.push_back(1.0f);
+					sets.push_back(FREE);
+					modes.push_back(SweepMode::Character);
+					bodyCount++;
+				});
+		}
+
 		float widestReach = 0.0f;
 		float nextReach = 0.0f;
 		float narrowestThreshold = bodyCount == 0 ? 0.0f : thresholds[0];
@@ -307,7 +393,9 @@ namespace engine::physics {
 				nextReach = reaches[body];
 			}
 			narrowestThreshold = std::min(narrowestThreshold, thresholds[body]);
-			staticSweep = staticSweep || reaches[body] > thresholds[body];
+			staticSweep = staticSweep || reaches[body] > thresholds[body] ||
+						  (chosen && modes[body] == SweepMode::Continuous &&
+						   reaches[body] > std::min(thresholds[body], CONTINUOUS_PAIR_REACH));
 		}
 		const bool dynamicSweep =
 			bodyCount > 1 && widestReach + nextReach > std::min(narrowestThreshold, CONTINUOUS_PAIR_REACH);
@@ -323,6 +411,33 @@ namespace engine::physics {
 		// cost, so they apply either way.
 		const bool limited = PhysicsWorkActive(scope);
 		spatial::HashGrid &movingIndex = PipelineInternals::ContinuousIndex(*world);
+		// A continuous body may turn back or be struck onward, so it is indexed
+		// by everything it could reach: its own motion, and twice the fastest
+		// body's, which is the most one blow from a heavier body gives.
+		for (size_t body = 0; chosen && body < bodyCount; body++) {
+			if (modes[body] != SweepMode::Continuous) continue;
+			const float margin = reaches[body] + 2.0f * widestReach + CONTINUOUS_PAIR_REACH;
+			const core::Vector3 by{margin, margin, margin};
+			proxies[body].Bounds =
+				core::AABB{proxies[body].Bounds.Minimum - by, proxies[body].Bounds.Maximum + by};
+		}
+		const scene::Gravity *gravity = chosen ? store.Resource<scene::Gravity>() : nullptr;
+		const core::Vector3 falling = gravity == nullptr ? core::Vector3::Zero : gravity->Acceleration;
+		const SweepTables tables{
+			store,
+			*world,
+			shapes,
+			records,
+			proxies,
+			thresholds,
+			modes,
+			sets,
+			dynamicSweep ? &movingIndex : nullptr,
+			delta,
+			rulesPass,
+			GravityAhead(store, falling),
+			falling,
+		};
 		if (dynamicSweep) {
 			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
 		}
@@ -335,6 +450,10 @@ namespace engine::physics {
 		std::vector<ContinuousImpactEvent> &events = PipelineInternals::ContinuousEvents(*world);
 		events.clear();
 		events.reserve(bodyCount);
+		static thread_local std::vector<SegmentImpact> ownerImpacts;
+		std::vector<SegmentImpact> &impacts = ownerImpacts;
+		impacts.clear();
+		uint64_t segmentFallbacks = 0;
 		uint64_t advanceFallbacks = 0;
 		uint64_t resweeps = 0;
 
@@ -351,6 +470,8 @@ namespace engine::physics {
 			struct GatherBatch {
 				std::vector<ContinuousImpactEvent> Static;
 				std::vector<ContinuousImpactEvent> Dynamic;
+				std::vector<SegmentImpact> Impacts;
+				uint64_t Unsolved = 0;
 				uint64_t Fallbacks = 0;
 				uint64_t Candidates = 0;
 				uint64_t WholeStep = 0;
@@ -384,6 +505,8 @@ namespace engine::physics {
 				GatherBatch &out = batches[batch];
 				out.Static.clear();
 				out.Dynamic.clear();
+				out.Impacts.clear();
+				out.Unsolved = 0;
 				out.Fallbacks = 0;
 				out.Candidates = 0;
 				out.WholeStep = 0;
@@ -400,6 +523,8 @@ namespace engine::physics {
 					}
 					return true;
 				};
+				SegmentMeter meter{budget, limited};
+				const auto is = [&](size_t body, SweepMode mode) { return chosen && modes[body] == mode; };
 				const auto cast = [&](const spatial::HashGrid &index,
 									  const core::AABB &box,
 									  const core::Vector3 &motion,
@@ -416,6 +541,8 @@ namespace engine::physics {
 					out.Fallbacks += hit.ConservativeFallback ? 1 : 0;
 					if (!hit.Hit) return true;
 					if (!charge(1)) return false;
+					out.Unsolved +=
+						is(first, SweepMode::Jointed) || (dynamic && is(second, SweepMode::Jointed)) ? 1 : 0;
 					const ContinuousImpactEvent event{
 						hit.Fraction,
 						SweepBite(hit, delta),
@@ -436,7 +563,21 @@ namespace engine::physics {
 				const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
 				for (size_t first = begin; first < end; first++) {
 					const PlacedCollider &moving = shapes[first];
-					if (staticSweep && reaches[first] > thresholds[first]) {
+					const bool continuous = is(first, SweepMode::Continuous);
+					const ImpactPath path =
+						continuous ? WholePath(tables, static_cast<uint32_t>(first)) : ImpactPath{};
+					if (continuous && staticSweep) {
+						SegmentImpact impact;
+						if (!FindStaticImpact(
+								tables, static_cast<uint32_t>(first), path, 0.0f, found, meter, impact
+							)) {
+							out.Exhausted = true;
+							return;
+						}
+						if (impact.Impact.Hit || impact.Stops) out.Impacts.push_back(impact);
+					}
+					if (staticSweep && !continuous && !is(first, SweepMode::Discrete) &&
+						reaches[first] > thresholds[first]) {
 						const spatial::QueryResult hits = QueryStatic(
 							*world, found, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
 								return limited ? spatial::OverlapBox(
@@ -517,6 +658,7 @@ namespace engine::physics {
 						const size_t low = first < second ? first : second;
 						const size_t high = first < second ? second : first;
 						const PlacedCollider &other = shapes[second];
+						if (is(second, SweepMode::Character) && !continuous) continue;
 						const bool held = sets[first] != FREE || sets[second] != FREE;
 						if (held && sets[first] == sets[second]) continue;
 						const float relativeReach =
@@ -526,6 +668,25 @@ namespace engine::physics {
 						const float thinnest = std::min(thresholds[first], thresholds[second]);
 						if (relativeReach <= (held ? thinnest : std::min(thinnest, CONTINUOUS_PAIR_REACH)))
 							continue;
+						if (continuous || is(second, SweepMode::Continuous)) {
+							SegmentImpact impact;
+							if (!FindBodyImpact(
+									tables,
+									static_cast<uint32_t>(first),
+									continuous ? path : WholePath(tables, static_cast<uint32_t>(first)),
+									static_cast<uint32_t>(second),
+									WholePath(tables, static_cast<uint32_t>(second)),
+									0.0f,
+									meter,
+									impact
+								)) {
+								out.Exhausted = true;
+								return;
+							}
+							if (impact.Impact.Hit || impact.Stops) out.Impacts.push_back(impact);
+							continue;
+						}
+						if (is(first, SweepMode::Discrete) && is(second, SweepMode::Discrete)) continue;
 						if (!charge(PhysicsPairWork(shapes[low].Shape, shapes[high].Shape, relativeReach)))
 							return;
 						const ConvexSweep hit = SweepConvexMotion(
@@ -564,6 +725,8 @@ namespace engine::physics {
 				advanceFallbacks += batches[batch].Fallbacks;
 				dynamicCandidates += batches[batch].Candidates;
 				wholeStepEvents += batches[batch].WholeStep;
+				segmentFallbacks += batches[batch].Unsolved;
+				impacts.insert(impacts.end(), batches[batch].Impacts.begin(), batches[batch].Impacts.end());
 			}
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				events.insert(events.end(), batches[batch].Dynamic.begin(), batches[batch].Dynamic.end());
@@ -649,9 +812,21 @@ namespace engine::physics {
 			else if (secondRoot < firstRoot)
 				parents[firstRoot] = secondRoot;
 		};
-		if (dynamicSweep && !events.empty()) {
+		// A continuous body may meet anything in its reach, so it is joined with
+		// all of it, and so are the members of one assembly.
+		const auto roams = [&](size_t body) { return chosen && modes[body] == SweepMode::Continuous; };
+		if (dynamicSweep && !(events.empty() && impacts.empty())) {
 			ENGINE_PROFILE_CAT("physics.continuous.islands", core::ProfileCategory::Physics);
 			named.assign(bodyCount, 0);
+			for (size_t body = 0; chosen && body < bodyCount; body++)
+				named[body] = roams(body) ? 1 : 0;
+			for (const SegmentImpact &impact : impacts) {
+				if (!impact.Dynamic) continue;
+				named[impact.First] = 1;
+				named[impact.Second] = 1;
+				join(impact.First, impact.Second);
+			}
+			if (chosen) JoinAssemblies(*world, records, join);
 			for (const ContinuousImpactEvent &event : events) {
 				if (!event.Dynamic) continue;
 				named[event.First] = 1;
@@ -677,7 +852,7 @@ namespace engine::physics {
 						const size_t begin = batch * CONTINUOUS_GATHER_BATCH;
 						const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
 						for (size_t body = begin; body < end; body++) {
-							if (!(reaches[body] > 0.0f)) continue;
+							if (!(reaches[body] > 0.0f) && !roams(body)) continue;
 							// The bounded walk with a budget that cannot run dry
 							// finds what the plain one does and counts what it
 							// charges. A walk charges the same under any mask.
@@ -693,7 +868,7 @@ namespace engine::physics {
 								if (other != body && reaches[other] > 0.0f)
 									moving.push_back(static_cast<uint32_t>(other));
 								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
-								if (reaches[other] > 0.0f || named[other] != 0)
+								if (reaches[other] > 0.0f || named[other] != 0 || roams(body))
 									pairs.emplace_back(
 										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
 									);
@@ -717,6 +892,12 @@ namespace engine::physics {
 			uint64_t Fallbacks = 0;
 			uint64_t Resweeps = 0;
 			bool Exhausted = false;
+
+			// Whether a continuous body is in it, so `RunSegments` runs it.
+			bool Segmented = false;
+			std::vector<uint32_t> Members;
+			std::vector<SegmentImpact> Impacts;
+			SegmentResult Result;
 		};
 		static thread_local std::vector<Island> ownerIslands;
 		static thread_local std::vector<uint32_t> ownerIslandOf;
@@ -726,16 +907,38 @@ namespace engine::physics {
 		{
 			constexpr uint32_t NO_ISLAND = std::numeric_limits<uint32_t>::max();
 			islandOf.assign(bodyCount, NO_ISLAND);
-			for (const ContinuousImpactEvent &event : events) {
-				const uint32_t root = rootOf(event.First);
+			const auto islandAt = [&](uint32_t body) -> Island & {
+				const uint32_t root = rootOf(body);
 				if (islandOf[root] == NO_ISLAND) {
 					islandOf[root] = static_cast<uint32_t>(islandCount);
 					if (islands.size() <= islandCount) islands.emplace_back();
-					islands[islandCount].Root = root;
-					islands[islandCount].Events.clear();
+					Island &island = islands[islandCount];
+					island.Root = root;
+					island.Events.clear();
+					island.Segmented = false;
+					island.Members.clear();
+					island.Impacts.clear();
+					island.Result.Clear();
 					islandCount++;
 				}
-				islands[islandOf[root]].Events.push_back(event);
+				return islands[islandOf[root]];
+			};
+			for (const ContinuousImpactEvent &event : events)
+				islandAt(event.First).Events.push_back(event);
+			for (const SegmentImpact &impact : impacts)
+				islandAt(impact.First).Impacts.push_back(impact);
+			if (chosen) {
+				const auto islandOfBody = [&](size_t body) {
+					return islandOf[rootOf(static_cast<uint32_t>(body))];
+				};
+				for (size_t body = 0; body < bodyCount; body++)
+					if (roams(body) && islandOfBody(body) != NO_ISLAND)
+						islands[islandOfBody(body)].Segmented = true;
+				for (size_t body = 0; body < bodyCount; body++) {
+					const uint32_t island = islandOfBody(body);
+					if (island != NO_ISLAND && islands[island].Segmented)
+						islands[island].Members.push_back(static_cast<uint32_t>(body));
+				}
 			}
 		}
 
@@ -941,13 +1144,36 @@ namespace engine::physics {
 								!owed.Consume(static_cast<size_t>(wholeStepEvents));
 				reservoir.fetch_add(owed.Remaining, std::memory_order_relaxed);
 			}
+			// Which actor of its island each body is part of.
+			static thread_local std::vector<uint32_t> ownerActors;
+			std::vector<uint32_t> &actorOf = ownerActors;
+			if (chosen) actorOf.assign(bodyCount, std::numeric_limits<uint32_t>::max());
 			parallel::Jobs::For(islandCount, 1, [&](size_t begin, size_t end) {
 				const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 				for (size_t index = begin; index < end; index++) {
 					spatial::TraversalBudget budget;
 					budget.Context = &reservoir;
 					budget.Lease = lease;
-					runIsland(islands[index], found, budget);
+					if (islands[index].Segmented) {
+						Island &island = islands[index];
+						SegmentMeter meter{budget, limited};
+						island.Fallbacks = 0;
+						island.Resweeps = 0;
+						RunSegments(
+							tables,
+							island.Members,
+							island.Impacts,
+							island.Events,
+							actorOf,
+							fractions,
+							found,
+							meter,
+							island.Result
+						);
+						island.Exhausted = meter.Exhausted;
+					} else {
+						runIsland(islands[index], found, budget);
+					}
 					// Unspent lease goes back, so the charge below is what was used.
 					if (limited) reservoir.fetch_add(budget.Remaining, std::memory_order_relaxed);
 				}
@@ -974,6 +1200,23 @@ namespace engine::physics {
 				if (sets[body] != FREE) first[sets[body]] = std::min(first[sets[body]], fractions[body]);
 			for (size_t body = 0; body < bodyCount; body++)
 				if (sets[body] != FREE && reaches[body] > 0.0f) fractions[body] = first[sets[body]];
+		}
+
+		std::vector<PlacedBody> &placed = PipelineInternals::ContinuousPlaced(*world);
+		std::vector<SweptContact> &solved = PipelineInternals::ContinuousContacts(*world);
+		std::vector<PathTurn> &turns = PipelineInternals::PathTurns(*world);
+		const size_t turnsBefore = turns.size();
+		uint64_t segments = 0;
+		uint64_t clamped = 0;
+		for (size_t index = 0; index < islandCount; index++) {
+			if (!islands[index].Segmented) continue;
+			const SegmentResult &result = islands[index].Result;
+			placed.insert(placed.end(), result.Placed.begin(), result.Placed.end());
+			solved.insert(solved.end(), result.Contacts.begin(), result.Contacts.end());
+			turns.insert(turns.end(), result.Turns.begin(), result.Turns.end());
+			segments += result.Segments;
+			clamped += result.Clamped;
+			segmentFallbacks += result.Fallbacks;
 		}
 
 		// Apply. Rows are found again through their packed slot, so each row
@@ -1020,11 +1263,46 @@ namespace engine::physics {
 			return a.Owner.Id < b.Owner.Id;
 		});
 
+		if (!placed.empty()) {
+			std::sort(placed.begin(), placed.end(), [](const PlacedBody &a, const PlacedBody &b) {
+				return a.Owner.Id < b.Owner.Id;
+			});
+			MergeSweptContacts(solved);
+			Place(store, scope, placed);
+		}
+		// A stopped body turns too: the solver takes its speed before the tick
+		// is over.
+		for (size_t body = 0; swept > 0 && body < bodyCount; body++) {
+			if (fractions[body] >= 1.0f) continue;
+			const PlacedCollider &shape = shapes[body];
+			const float moved = delta * fractions[body];
+			turns.push_back(
+				{records[body].Owner,
+				 Advanced(shape.Shape.Frame, shape.LinearVelocity, shape.AngularVelocity, moved).Position,
+				 shape.LinearVelocity,
+				 moved}
+			);
+		}
+		if (turns.size() > turnsBefore) {
+			for (size_t turn = turnsBefore; turn < turns.size(); turn++)
+				turns[turn].Seconds += static_cast<float>(StepsDone(store)) * delta;
+			// Stable, so each body's turns stay in the order they happened.
+			std::stable_sort(turns.begin(), turns.end(), [](const PathTurn &a, const PathTurn &b) {
+				return a.Owner.Id < b.Owner.Id;
+			});
+		}
+
 		PipelineInternals::SweptBodyCount(*world) += swept;
+		PipelineInternals::SegmentCount(*world) += segments;
+		PipelineInternals::SegmentClampCount(*world) += clamped;
+		PipelineInternals::SegmentFallbackCount(*world) += segmentFallbacks;
 		observed.Set(PhysicsField::AdvanceFallbacks, advanceFallbacks);
 		observed.Set(PhysicsField::DynamicCandidates, dynamicCandidates);
 		observed.Set(PhysicsField::InitialEvents, initialEvents);
 		observed.Set(PhysicsField::Resweeps, resweeps);
+		observed.Set(PhysicsField::ImpactSegments, segments);
+		observed.Set(PhysicsField::ImpactClamps, clamped);
+		observed.Set(PhysicsField::ImpactFallbacks, segmentFallbacks);
 		observed.Set(PhysicsField::SweptBodies, swept);
 	}
 }
