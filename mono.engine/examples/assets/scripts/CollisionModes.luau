@@ -122,7 +122,7 @@ local function BuildRange(mode: Enum.CollisionDetection, x: number, colour: Colo
 	text.Size = UDim2.new(1, 0, 1, 0)
 	text.BackgroundTransparency = 1
 	text.TextColor3 = Color3.new(1, 1, 1)
-	text.TextSize = 24
+	text.TextSize = 26
 	text.Parent = surface
 
 	local function Value(class: string, name: string): any
@@ -226,5 +226,5 @@ local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("St
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")
 local eye = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the demo camera companion is missing")
 eye:SetAttribute("Name", "RangeCamera")
-eye:SetAttribute("FieldOfView", 60)
-eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 17, 34), Vector3.new(0, 3, -4)))
+eye:SetAttribute("FieldOfView", 38)
+eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 17, 34), Vector3.new(0, 4.5, -4)))
