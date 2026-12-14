@@ -14,7 +14,8 @@
 
 namespace engine::physics {
 
-	// Fills the cluster arrays of `blocks` and each joint's and island's `Direct`.
+	// Fills the cluster arrays of `blocks` and each joint's and island's `Direct`, and
+	// makes room for every cluster's factor.
 	// A set too tangled to be worth it is left to the sweeps.
 	void ClusterJoints(RigidBlocks &blocks);
 

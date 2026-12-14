@@ -89,45 +89,15 @@ TEST_CASE("a link wedged in the post it hangs from does not tear its chain", "[j
 }
 
 TEST_CASE("a net, whose joints close loops, carries a load without stretching", "[joints][clusters]") {
-	constexpr size_t SIDE = 4;
-	physics::testing::ConstraintWorld world(60.0f);
-	std::vector<ecs::Entity> knots;
-	for (size_t z = 0; z < SIDE; z++)
-		for (size_t x = 0; x < SIDE; x++) {
-			// Hung from two corners, with the load in the middle.
-			const bool held = z == 0 && (x == 0 || x == SIDE - 1);
-			const float mass = held ? 0.0f : (x == 2 && z == 2 ? 50.0f : 1.0f);
-			knots.push_back(world.Box({float(x), 0.0f, float(z)}, {0.2f, 0.2f, 0.2f}, mass));
-		}
-	std::vector<ecs::Entity> joints;
-	const auto tie = [&](ecs::Entity from, ecs::Entity to, const core::Vector3 &along) {
-		joints.push_back(world.Join(
-			"BallSocketConstraint",
-			world.Attach(from, core::CFrame(along * 0.5f)),
-			world.Attach(to, core::CFrame(along * -0.5f)),
-			[](scene::Constraint &) {}
-		));
-	};
-	for (size_t z = 0; z < SIDE; z++)
-		for (size_t x = 0; x < SIDE; x++) {
-			const ecs::Entity knot = knots[z * SIDE + x];
-			if (x + 1 < SIDE) tie(knot, knots[z * SIDE + x + 1], core::Vector3::XAxis);
-			if (z + 1 < SIDE) tie(knot, knots[(z + 1) * SIDE + x], core::Vector3::ZAxis);
-		}
-	float worst = 0.0f;
-	for (int step = 0; step < 240; step++) {
-		world.Step(9.81f);
-		for (const ecs::Entity joint : joints) {
-			const scene::Constraint &row = *world.Store.Get<scene::Constraint>(joint);
-			worst = std::max(
-				worst,
-				(physics::testing::ChainEnd(world.Store, row.Attachment0) -
-				 physics::testing::ChainEnd(world.Store, row.Attachment1))
-					.Magnitude()
-			);
-		}
+	for (const size_t side : {size_t(4), size_t(12)}) {
+		INFO(side << " by " << side);
+		physics::testing::ChainScene scene = physics::testing::BuildNet(side, 50.0f, 60.0);
+		const physics::testing::ChainQuality quality = physics::testing::InspectChain(scene, 60.0, 4.0);
+		REQUIRE(quality.Finite);
+		CHECK(quality.WorstGap < (side == 4 ? 0.002f : 0.02f));
+		CHECK(quality.MeanGap < 1e-4);
+		CHECK(quality.EnergyEnd < quality.EnergyStart);
 	}
-	CHECK(worst < 0.002f);
 }
 
 TEST_CASE("warm starts carry over a change of physics rate", "[joints][clusters]") {

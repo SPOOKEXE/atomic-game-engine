@@ -259,11 +259,35 @@ namespace engine::physics {
 	};
 
 	// Bodies joints connect, solved as one system: a range of
-	// `RigidBlocks::ClusterBodies`, and how many blocks couple them.
+	// `RigidBlocks::ClusterBodies`, and one of `RigidBlocks::Couplings`.
 	struct JointCluster {
 		uint32_t First = 0;
 		uint32_t Count = 0;
+		uint32_t FirstBlock = 0;
 		uint32_t Blocks = 0;
+	};
+
+	// The unknowns of one body: its linear and its angular velocity.
+	inline constexpr size_t CLUSTER_UNKNOWNS = 6;
+
+	// What holds one body of a cluster, or couples two by the earlier one's rows.
+	struct ClusterMatrix {
+		double At[CLUSTER_UNKNOWNS][CLUSTER_UNKNOWNS];
+	};
+
+	// What else a body's equations had in them when its cluster was last
+	// factored: all that may stiffen between two sweeps, in kilograms and in
+	// kilogram square metres.
+	struct ClusterHold {
+		float Linear = 0.0f;
+		float Angular = 0.0f;
+	};
+
+	// A joint's rows when its cluster was last factored.
+	struct ClusterRows {
+		float Linear[3][JointBlock::LANES];
+		float AngularA[3][JointBlock::LANES];
+		float AngularB[3][JointBlock::LANES];
 	};
 
 	// Which cluster a body is in, counted from one, or zero, and where.
@@ -305,6 +329,18 @@ namespace engine::physics {
 		std::vector<ClusterPlace> Clustered;
 		// Ranges of `Clusters` no two of which touch.
 		std::vector<BlockWave> ClusterWaves;
+		//@}
+		// Each cluster's factor, kept from one sweep to the next while it still
+		// stands for the bodies' equations, and what it was made from.
+		//@{
+		// Per cluster, whether there is one.
+		std::vector<uint8_t> Factored;
+		// Per entry of `ClusterBodies`.
+		std::vector<ClusterMatrix> Owns;
+		std::vector<ClusterHold> Holds;
+		std::vector<ClusterMatrix> Couplings;
+		// Per joint.
+		std::vector<ClusterRows> Rows;
 		//@}
 		BlockTimes Times;
 	};

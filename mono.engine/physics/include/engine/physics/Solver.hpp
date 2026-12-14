@@ -58,6 +58,19 @@ namespace engine::physics {
 	// this stiff would hold each where the other stood a sweep ago.
 	inline constexpr float SOLVER_CLUSTER_STIFFNESS = 1e4f;
 
+	// How far a cluster's equations may move before they are factored again: the
+	// share of its own size a joint's directions and levers may change by, and the
+	// share by which everything else that holds a body may stiffen or give. A sweep
+	// answers with the factor it has, and the next starts from what that missed.
+	//
+	// A turn is missed by its square times `SOLVER_CLUSTER_STIFFNESS`, one part in a
+	// hundred here. At ten times this turn a chain wedged in its post came apart,
+	// and at thirty every chain did.
+	//@{
+	inline constexpr float SOLVER_FACTOR_TURN = 1e-3f;
+	inline constexpr float SOLVER_FACTOR_HOLD = 0.25f;
+	//@}
+
 	// Visits after a body's velocity is decided, which only move it. They take up
 	// overlap and joint error left over from earlier steps, so doing it adds no
 	// speed to anything.

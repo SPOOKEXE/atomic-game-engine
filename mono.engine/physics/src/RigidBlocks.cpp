@@ -1,5 +1,6 @@
 #include "RigidBlocks.hpp"
 
+#include "ClusterFactor.hpp"
 #include "JointClusters.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -350,21 +351,8 @@ namespace engine::physics {
 								  };
 		}
 
-		// The same for a body of a joint cluster. In doubles: a held joint is ten
-		// thousand times stiffer than the mass it holds, and what a long chain
-		// does as a whole is what is left when the two cancel.
-		struct Member {
-			double Own[6][6];
-			double Push[6];
-		};
-
-		// What couples two bodies of a cluster, by the later one's rows.
-		struct Coupling {
-			double Shared[6][6];
-		};
-
 		// What a contact adds between the two bodies it is on.
-		void Couple(const ContactBlock &c, bool second, Coupling &out) {
+		void Couple(const ContactBlock &c, bool second, ClusterMatrix &out) {
 			const float (&mine)[3][LANES] = second ? c.LeverB : c.LeverA;
 			const float (&theirs)[3][LANES] = second ? c.LeverA : c.LeverB;
 			for (size_t lane = 0; lane < LANES; lane++) {
@@ -380,11 +368,11 @@ namespace engine::physics {
 				};
 				for (size_t row = 0; row < 6; row++)
 					for (size_t column = 0; column < 6; column++)
-						out.Shared[row][column] -= k * (a[row][0] * b[column][0] + a[row][1] * b[column][1] +
-														a[row][2] * b[column][2]);
+						out.At[row][column] -= k * (a[row][0] * b[column][0] + a[row][1] * b[column][1] +
+													a[row][2] * b[column][2]);
 			}
 			for (size_t axis = 3; axis < 6; axis++)
-				out.Shared[axis][axis] -= c.Rolling > 0.0f ? c.RollingPenalty : 0.0f;
+				out.At[axis][axis] -= c.Rolling > 0.0f ? c.RollingPenalty : 0.0f;
 		}
 
 		const ClusterLink *LinkTo(const RigidBlocks &p, const ClusterBody &from, uint32_t place) {
@@ -393,19 +381,94 @@ namespace engine::physics {
 			return nullptr;
 		}
 
-		// Adds everything touching one body of a cluster to its own equations, and
-		// to its couplings with the bodies after it.
+		// What may stiffen of a body's equations from one sweep to the next: its
+		// contacts, the rows that can let go, and the pushes that turn with it. The
+		// rows that always hold are as stiff throughout.
+		ClusterHold HoldOf(const RigidBlocks &p, uint32_t body) {
+			const BlockInertia &own = p.Inertias[body];
+			ClusterHold hold{own.Mass, own.Inertia[0] + own.Inertia[1] + own.Inertia[2]};
+			for (uint32_t at = p.TouchStart[body]; at < p.TouchStart[body + 1]; at++) {
+				const BlockTouch touch = p.Touching[at];
+				const bool second = (touch.Code & BlockTouch::SECOND) != 0;
+				if ((touch.Code & BlockTouch::JOINT) == 0) {
+					hold.Linear += Sum(p.Contacts[touch.Index()].Penalty);
+					continue;
+				}
+				const JointBlock &j = p.Joints[touch.Index()];
+				const float (&swing)[6] = j.Swing[second ? 1 : 0];
+				hold.Angular += swing[0] + swing[1] + swing[2];
+				bool firm = true;
+				for (size_t lane = 0; lane < j.Rows; lane++)
+					firm = firm && FirmRow(j, lane);
+				if (firm) continue;
+				float impulse[LANES], stiffness[LANES];
+				Respond(j, p.Velocities[j.A], p.Velocities[j.B], impulse, stiffness);
+				const float (&arm)[3][LANES] = second ? j.AngularB : j.AngularA;
+				for (size_t lane = 0; lane < j.Rows; lane++) {
+					if (FirmRow(j, lane)) continue;
+					const Vector3 along{j.Linear[0][lane], j.Linear[1][lane], j.Linear[2][lane]};
+					const Vector3 turn{arm[0][lane], arm[1][lane], arm[2][lane]};
+					hold.Linear += stiffness[lane] * along.MagnitudeSquared();
+					hold.Angular += stiffness[lane] * turn.MagnitudeSquared();
+				}
+			}
+			return hold;
+		}
+
+		// Whether directions moved by no more than a share of their own size.
+		bool Steady(const float (&now)[3][LANES], const float (&then)[3][LANES]) {
+			float moved = 0.0f, size = 0.0f;
+			for (size_t axis = 0; axis < 3; axis++)
+				for (size_t lane = 0; lane < LANES; lane++) {
+					const float change = now[axis][lane] - then[axis][lane];
+					moved += change * change;
+					size += then[axis][lane] * then[axis][lane];
+				}
+			return moved <= SOLVER_FACTOR_TURN * SOLVER_FACTOR_TURN * size;
+		}
+
+		// Whether a cluster's factor still stands for its bodies' equations. One a
+		// little out of date only answers a little wrong, and the next sweep starts
+		// from what is left.
+		bool Stands(const RigidBlocks &p, const JointCluster &cluster) {
+			for (uint32_t place = cluster.First; place < cluster.First + cluster.Count; place++) {
+				const uint32_t body = p.ClusterBodies[place].Body;
+				const ClusterHold then = p.Holds[place], now = HoldOf(p, body);
+				if (!(std::abs(now.Linear - then.Linear) <= SOLVER_FACTOR_HOLD * then.Linear)) return false;
+				if (!(std::abs(now.Angular - then.Angular) <= SOLVER_FACTOR_HOLD * then.Angular))
+					return false;
+				for (uint32_t at = p.TouchStart[body]; at < p.TouchStart[body + 1]; at++) {
+					const BlockTouch touch = p.Touching[at];
+					if ((touch.Code & BlockTouch::JOINT) == 0) continue;
+					const JointBlock &j = p.Joints[touch.Index()];
+					const ClusterRows &rows = p.Rows[touch.Index()];
+					const bool second = (touch.Code & BlockTouch::SECOND) != 0;
+					if (second ? !Steady(j.AngularB, rows.AngularB)
+							   : !Steady(j.AngularA, rows.AngularA) || !Steady(j.Linear, rows.Linear))
+						return false;
+				}
+			}
+			return true;
+		}
+
+		// Adds up everything pushing on one body of a cluster. With `Matrix`, its
+		// own equations and its couplings with the bodies after it as well.
+		template <bool Matrix>
 		void Gather(
-			const RigidBlocks &p,
+			RigidBlocks &p,
 			const JointCluster &cluster,
 			const ClusterBody &member,
-			Member &out,
-			std::vector<Coupling> &couplings
+			double (&out)[CLUSTER_UNKNOWNS],
+			ClusterMatrix &matrix,
+			ClusterMatrix *couplings
 		) {
 			const uint32_t body = member.Body;
 			const BlockInertia &own = p.Inertias[body];
 			const BlockVelocity &v = p.Velocities[body];
-			out = Member{};
+			for (double &push : out)
+				push = 0.0;
+			if constexpr (Matrix) matrix = ClusterMatrix{};
+			double (&to)[CLUSTER_UNKNOWNS][CLUSTER_UNKNOWNS] = matrix.At;
 			System s{};
 			// A contact between two bodies of the cluster no joint couples: both
 			// answer it in full at once. Twice as stiff, neither goes further than
@@ -422,28 +485,38 @@ namespace engine::physics {
 					Response response;
 					Respond(contact, a, b, response);
 					const uint32_t other = second ? contact.A : contact.B;
-					const bool inside = other < movable && p.Clustered[other].Cluster == here.Cluster;
 					const ClusterLink *mine = nullptr, *theirs = nullptr;
-					if (inside) {
-						const uint32_t place = p.Clustered[other].Place;
-						mine = LinkTo(p, member, place);
-						theirs = LinkTo(p, p.ClusterBodies[cluster.First + place], here.Place);
+					bool inside = false;
+					if constexpr (Matrix) {
+						inside = other < movable && p.Clustered[other].Cluster == here.Cluster;
+						if (inside) {
+							const uint32_t place = p.Clustered[other].Place;
+							mine = LinkTo(p, member, place);
+							theirs = LinkTo(p, p.ClusterBodies[cluster.First + place], here.Place);
+						}
 					}
-					System &to = inside && mine == nullptr && theirs == nullptr ? within : s;
-					Accumulate(contact, second, response, to);
-					if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, to);
+					System &sum = inside && mine == nullptr && theirs == nullptr ? within : s;
+					Accumulate(contact, second, response, sum);
+					if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, sum);
 					if (mine != nullptr) Couple(contact, second, couplings[mine->Block]);
 					continue;
 				}
 				const JointBlock &j = p.Joints[touch.Index()];
 				float impulse[LANES], stiffness[LANES];
 				Respond(j, p.Velocities[j.A], p.Velocities[j.B], impulse, stiffness);
-				const uint32_t other = second ? j.A : j.B;
-				const ClusterLink *link =
-					other < movable ? LinkTo(p, member, p.Clustered[other].Place) : nullptr;
 				const float (&mine)[3][LANES] = second ? j.AngularB : j.AngularA;
-				const float (&theirs)[3][LANES] = second ? j.AngularA : j.AngularB;
 				const double sign = second ? 1.0 : -1.0;
+				const ClusterLink *link = nullptr;
+				if constexpr (Matrix) {
+					const uint32_t other = second ? j.A : j.B;
+					link = other < movable ? LinkTo(p, member, p.Clustered[other].Place) : nullptr;
+					ClusterRows &rows = p.Rows[touch.Index()];
+					std::copy_n(&mine[0][0], 3 * LANES, second ? &rows.AngularB[0][0] : &rows.AngularA[0][0]);
+					if (!second) std::copy_n(&j.Linear[0][0], 3 * LANES, &rows.Linear[0][0]);
+					for (size_t axis = 0; axis < 6; axis++)
+						s.Aa[axis] += j.Swing[second ? 1 : 0][axis];
+				}
+				const float (&theirs)[3][LANES] = second ? j.AngularA : j.AngularB;
 				for (size_t lane = 0; lane < j.Rows; lane++) {
 					const double row[6] = {
 						j.Linear[0][lane],
@@ -453,15 +526,18 @@ namespace engine::physics {
 						mine[1][lane],
 						mine[2][lane],
 					};
-					const double k = stiffness[lane], push = sign * double(impulse[lane]);
+					const double push = sign * double(impulse[lane]);
+					for (size_t a = 0; a < 6; a++)
+						out[a] += push * row[a];
+					if constexpr (!Matrix) continue;
+					const double k = stiffness[lane];
 					for (size_t a = 0; a < 6; a++) {
-						out.Push[a] += push * row[a];
 						const double scaled = k * row[a];
 						for (size_t b = 0; b <= a; b++)
-							out.Own[a][b] += scaled * row[b];
+							to[a][b] += scaled * row[b];
 					}
 					if (link == nullptr) continue;
-					double (&shared)[6][6] = couplings[link->Block].Shared;
+					double (&shared)[CLUSTER_UNKNOWNS][CLUSTER_UNKNOWNS] = couplings[link->Block].At;
 					const double across[6] = {
 						row[0], row[1], row[2], theirs[0][lane], theirs[1][lane], theirs[2][lane]
 					};
@@ -469,24 +545,26 @@ namespace engine::physics {
 						for (size_t b = 0; b < 6; b++)
 							shared[a][b] -= k * row[a] * across[b];
 				}
-				for (size_t at = 0; at < 6; at++)
-					s.Aa[at] += j.Swing[second ? 1 : 0][at];
-			}
-			for (size_t at = 0; at < 6; at++) {
-				s.Ll[at] += 2.0f * within.Ll[at];
-				s.Aa[at] += 2.0f * within.Aa[at];
-			}
-			for (size_t at = 0; at < 9; at++)
-				s.Al[at] += 2.0f * within.Al[at];
-			for (size_t axis = 0; axis < 3; axis++) {
-				s.Linear[axis] += within.Linear[axis];
-				s.Angular[axis] += within.Angular[axis];
 			}
 			const Vector3 lag = own.TargetLinear - v.Linear, spin = own.TargetAngular - v.Angular;
 			const float (&in)[6] = own.Inertia;
 			const double turn[3][3] = {{in[0], in[3], in[4]}, {in[3], in[1], in[5]}, {in[4], in[5], in[2]}};
 			const double wanted[3] = {spin.X, spin.Y, spin.Z};
 			const double moving[3] = {lag.X, lag.Y, lag.Z};
+			for (size_t a = 0; a < 3; a++) {
+				out[a] += own.Mass * moving[a] + (s.Linear[a] + within.Linear[a]);
+				out[3 + a] += s.Angular[a] + within.Angular[a];
+				for (size_t b = 0; b < 3; b++)
+					out[3 + a] += turn[a][b] * wanted[b];
+				if (!own.Turns) out[3 + a] = 0.0;
+			}
+			if constexpr (!Matrix) return;
+			for (size_t at = 0; at < 6; at++) {
+				s.Ll[at] += 2.0f * within.Ll[at];
+				s.Aa[at] += 2.0f * within.Aa[at];
+			}
+			for (size_t at = 0; at < 9; at++)
+				s.Al[at] += 2.0f * within.Al[at];
 			const float (&ll)[6] = s.Ll;
 			const float (&aa)[6] = s.Aa;
 			const double linear[3][3] = {{ll[0], ll[3], ll[4]}, {ll[3], ll[1], ll[5]}, {ll[4], ll[5], ll[2]}};
@@ -494,130 +572,53 @@ namespace engine::physics {
 				{aa[0], aa[3], aa[4]}, {aa[3], aa[1], aa[5]}, {aa[4], aa[5], aa[2]}
 			};
 			for (size_t a = 0; a < 3; a++) {
-				out.Own[a][a] += own.Mass;
-				out.Push[a] += own.Mass * moving[a] + s.Linear[a];
-				out.Push[3 + a] += s.Angular[a];
+				to[a][a] += own.Mass;
 				for (size_t b = 0; b < 3; b++) {
 					if (b <= a) {
-						out.Own[a][b] += linear[a][b];
-						out.Own[3 + a][3 + b] += turn[a][b] + angular[a][b];
+						to[a][b] += linear[a][b];
+						to[3 + a][3 + b] += turn[a][b] + angular[a][b];
 					}
-					out.Own[3 + a][b] += s.Al[a * 3 + b];
-					out.Push[3 + a] += turn[a][b] * wanted[b];
+					to[3 + a][b] += s.Al[a * 3 + b];
 				}
 			}
 			if (own.Turns) return;
 			for (size_t a = 3; a < 6; a++) {
 				for (size_t b = 0; b <= a; b++)
-					out.Own[a][b] = a == b ? 1.0 : 0.0;
+					to[a][b] = a == b ? 1.0 : 0.0;
 				for (uint32_t at = member.FirstLink; at < member.FirstLink + member.LinkCount; at++)
-					for (double &shared : couplings[p.ClusterLinks[at].Block].Shared[a])
+					for (double &shared : couplings[p.ClusterLinks[at].Block].At[a])
 						shared = 0.0;
-				out.Push[a] = 0.0;
 			}
 		}
 
-		// `target -= a^T b`. A row of the target stays in registers while all six
-		// products of it are taken off.
-		void Subtract(const Coupling &a, const Coupling &b, double (&__restrict target)[6][6]) {
-			for (size_t row = 0; row < 6; row++) {
-				double kept[6];
-				for (size_t column = 0; column < 6; column++)
-					kept[column] = target[row][column];
-				for (size_t k = 0; k < 6; k++) {
-					const double factor = a.Shared[k][row];
-					for (size_t column = 0; column < 6; column++)
-						kept[column] -= factor * b.Shared[k][column];
-				}
-				for (size_t column = 0; column < 6; column++)
-					target[row][column] = kept[column];
-			}
-		}
-
-		// Solves one cluster exactly for the present stiffnesses: each body out of
-		// those after it, then back.
-		void SolveCluster(RigidBlocks &p, const JointCluster &cluster) {
-			static thread_local std::vector<Member> ownedMembers;
-			static thread_local std::vector<Coupling> ownedCouplings;
-			std::vector<Member> &members = ownedMembers;
-			std::vector<Coupling> &couplings = ownedCouplings;
+		// Solves one cluster exactly for the stiffnesses its factor stands for.
+		void SolveCluster(RigidBlocks &p, uint32_t index) {
+			static thread_local std::vector<double> owned;
+			const JointCluster &cluster = p.Clusters[index];
 			const uint32_t count = cluster.Count;
-			if (members.size() < count) members.resize(count);
-			couplings.assign(cluster.Blocks, Coupling{});
-			const ClusterBody *bodies = p.ClusterBodies.data() + cluster.First;
-			for (uint32_t at = 0; at < count; at++)
-				Gather(p, cluster, bodies[at], members[at], couplings);
-			for (uint32_t at = 0; at < count; at++) {
-				Member &own = members[at];
-				const ClusterLink *links = p.ClusterLinks.data() + bodies[at].FirstLink;
-				const uint32_t linkCount = bodies[at].LinkCount;
-				// A Cholesky factor in place, its diagonal inverted.
-				for (size_t column = 0; column < 6; column++) {
-					double pivot = own.Own[column][column];
-					for (size_t k = 0; k < column; k++)
-						pivot -= own.Own[column][k] * own.Own[column][k];
-					const double inverse = pivot > 0.0 ? 1.0 / std::sqrt(pivot) : 0.0;
-					own.Own[column][column] = inverse;
-					for (size_t row = column + 1; row < 6; row++) {
-						double value = own.Own[row][column];
-						for (size_t k = 0; k < column; k++)
-							value -= own.Own[row][k] * own.Own[column][k];
-						own.Own[row][column] = value * inverse;
-					}
+			if (owned.size() < count * CLUSTER_UNKNOWNS) owned.resize(count * CLUSTER_UNKNOWNS);
+			double (*push)[CLUSTER_UNKNOWNS] = reinterpret_cast<double (*)[CLUSTER_UNKNOWNS]>(owned.data());
+			ClusterMatrix *own = p.Owns.data() + cluster.First;
+			ClusterMatrix *couplings = p.Couplings.data() + cluster.FirstBlock;
+			const ClusterShape shape{
+				p.ClusterBodies.data() + cluster.First, p.ClusterLinks.data(), p.ClusterFills.data(), count
+			};
+			if (p.Factored[index] != 0 && Stands(p, cluster)) {
+				for (uint32_t at = 0; at < count; at++)
+					Gather<false>(p, cluster, shape.Bodies[at], push[at], own[at], couplings);
+			} else {
+				std::fill_n(couplings, cluster.Blocks, ClusterMatrix{});
+				for (uint32_t at = 0; at < count; at++) {
+					p.Holds[cluster.First + at] = HoldOf(p, shape.Bodies[at].Body);
+					Gather<true>(p, cluster, shape.Bodies[at], push[at], own[at], couplings);
 				}
-				for (size_t row = 0; row < 6; row++) {
-					for (size_t k = 0; k < row; k++)
-						own.Push[row] -= own.Own[row][k] * own.Push[k];
-					own.Push[row] *= own.Own[row][row];
-				}
-				// What hangs on the later bodies, in terms of it.
-				const uint32_t *fill = p.ClusterFills.data() + bodies[at].FirstFill;
-				for (uint32_t a = 0; a < linkCount; a++) {
-					Coupling &shared = couplings[links[a].Block];
-					for (size_t row = 0; row < 6; row++) {
-						double kept[6];
-						for (size_t column = 0; column < 6; column++)
-							kept[column] = shared.Shared[row][column];
-						for (size_t k = 0; k < row; k++)
-							for (size_t column = 0; column < 6; column++)
-								kept[column] -= own.Own[row][k] * shared.Shared[k][column];
-						for (size_t column = 0; column < 6; column++)
-							shared.Shared[row][column] = kept[column] * own.Own[row][row];
-					}
-				}
-				for (uint32_t a = 0; a < linkCount; a++) {
-					const Coupling &shared = couplings[links[a].Block];
-					Member &later = members[links[a].Place];
-					double push[6];
-					for (size_t row = 0; row < 6; row++)
-						push[row] = later.Push[row];
-					for (size_t k = 0; k < 6; k++)
-						for (size_t row = 0; row < 6; row++)
-							push[row] -= shared.Shared[k][row] * own.Push[k];
-					for (size_t row = 0; row < 6; row++)
-						later.Push[row] = push[row];
-					Subtract(shared, shared, later.Own);
-					for (uint32_t b = a + 1; b < linkCount; b++)
-						Subtract(shared, couplings[links[b].Block], couplings[*fill++].Shared);
-				}
+				FactorCluster(shape, own, couplings);
+				p.Factored[index] = 1;
 			}
-			for (uint32_t at = count; at-- > 0;) {
-				Member &own = members[at];
-				double (&x)[6] = own.Push;
-				for (uint32_t link = bodies[at].FirstLink; link < bodies[at].FirstLink + bodies[at].LinkCount;
-					 link++) {
-					const Coupling &shared = couplings[p.ClusterLinks[link].Block];
-					const double (&later)[6] = members[p.ClusterLinks[link].Place].Push;
-					for (size_t row = 0; row < 6; row++)
-						for (size_t column = 0; column < 6; column++)
-							x[row] -= shared.Shared[row][column] * later[column];
-				}
-				for (size_t row = 6; row-- > 0;) {
-					for (size_t k = row + 1; k < 6; k++)
-						x[row] -= own.Own[k][row] * x[k];
-					x[row] *= own.Own[row][row];
-				}
-				BlockVelocity &v = p.Velocities[bodies[at].Body];
+			SolveFactored(shape, own, couplings, push);
+			for (uint32_t at = 0; at < count; at++) {
+				const double (&x)[CLUSTER_UNKNOWNS] = push[at];
+				BlockVelocity &v = p.Velocities[shape.Bodies[at].Body];
 				v.Linear = v.Linear + Vector3{float(x[0]), float(x[1]), float(x[2])};
 				v.Angular = v.Angular + Vector3{float(x[3]), float(x[4]), float(x[5])};
 			}
@@ -854,7 +855,7 @@ namespace engine::physics {
 				break;
 			case Work::Clusters:
 				for (uint32_t at = begin; at < end; at++)
-					SolveCluster(p, p.Clusters[at]);
+					SolveCluster(p, at);
 				break;
 			case Work::Bodies:
 				for (uint32_t at = begin; at < end; at++)

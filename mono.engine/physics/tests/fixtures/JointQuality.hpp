@@ -1,6 +1,7 @@
 #pragma once
 
-// A chain hung from a fixed post, and how well its joints held.
+// A chain hung from a fixed post, a net hung by two corners, and how well their
+// joints held.
 //
 // The links start level and fall, so the chain whips through the fastest motion
 // a joint sees and then swings. A heavy last link is a wrecking ball: the hard
@@ -52,6 +53,58 @@ namespace engine::physics::testing {
 		bool Finite = true;
 	};
 
+	// Builds the parts and joints of a jointed scene.
+	struct ChainBuilder {
+		ChainScene &Scene;
+		ecs::Entity Workspace;
+
+		explicit ChainBuilder(ChainScene &scene, double rate) : Scene(scene) {
+			scene::RegisterSceneClasses();
+			scene.Store = std::make_unique<ecs::Store>("physics.joint-quality");
+			Workspace = scene::InstallServices(*scene.Store);
+			PreparePhysicsWorld(*scene.Store, 4.0f);
+			SetPhysicsTickRate(*scene.Store, rate);
+		}
+
+		ecs::Entity
+		Part(const core::Vector3 &position, const core::Vector3 &extent, float mass, bool anchored) {
+			ecs::Store &store = *Scene.Store;
+			const ecs::Entity entity = store.CreateInstance(scene::PartClass(), "Link");
+			store.SetParent(entity, Workspace);
+			store.Set(entity, scene::Transform{core::CFrame(position)});
+			scene::Collider collider = *store.Get<scene::Collider>(entity);
+			collider.Extent = extent;
+			store.Set(entity, collider);
+			scene::RigidBody body = *store.Get<scene::RigidBody>(entity);
+			body.Mass = mass;
+			store.Set(entity, body);
+			if (anchored) return entity;
+			store.Set(entity, scene::Simulated{});
+			store.Set(entity, scene::Motion{});
+			Scene.Links.push_back(entity);
+			Scene.Masses.push_back(mass);
+			return entity;
+		}
+
+		ecs::Entity Attach(ecs::Entity owner, const core::Vector3 &at) {
+			const ecs::Entity attachment = Scene.Store->CreateInstance(scene::AttachmentClass(), "End");
+			Scene.Store->SetParent(attachment, owner);
+			Scene.Store->Set(attachment, scene::Attachment{core::CFrame(at), {}});
+			return attachment;
+		}
+
+		void Join(const char *kind, ecs::Entity first, ecs::Entity second) {
+			ecs::Store &store = *Scene.Store;
+			const ecs::Entity joint = store.CreateInstance(ecs::Classes::Find(core::Name(kind)), "Joint");
+			store.SetParent(joint, Workspace);
+			scene::Constraint row = *store.Get<scene::Constraint>(joint);
+			row.Attachment0 = first;
+			row.Attachment1 = second;
+			store.Set(joint, row);
+			Scene.Joints.push_back(joint);
+		}
+	};
+
 	// @param links    Links of one kilogram, a metre apart.
 	// @param lastMass What the last one weighs.
 	// @param rate     Physics steps per second.
@@ -65,52 +118,48 @@ namespace engine::physics::testing {
 		bool wedged = false,
 		const char *kind = "BallSocketConstraint"
 	) {
-		scene::RegisterSceneClasses();
 		ChainScene scene;
-		scene.Store = std::make_unique<ecs::Store>("physics.joint-quality");
-		ecs::Store &store = *scene.Store;
-		const ecs::Entity workspace = scene::InstallServices(store);
-		PreparePhysicsWorld(store, 4.0f);
-		SetPhysicsTickRate(store, rate);
-		const auto part = [&](const core::Vector3 &position, float mass, bool anchored) {
-			const ecs::Entity entity = store.CreateInstance(scene::PartClass(), "Link");
-			store.SetParent(entity, workspace);
-			store.Set(entity, scene::Transform{core::CFrame(position)});
-			scene::Collider collider = *store.Get<scene::Collider>(entity);
-			collider.Extent = core::Vector3{0.3f, 0.1f, 0.1f};
-			if (mass > 10.0f) collider.Extent = core::Vector3{0.45f, 0.45f, 0.45f};
-			if (anchored && !wedged) collider.Extent = core::Vector3{0.1f, 0.1f, 0.1f};
-			store.Set(entity, collider);
-			scene::RigidBody body = *store.Get<scene::RigidBody>(entity);
-			body.Mass = mass;
-			store.Set(entity, body);
-			if (!anchored) {
-				store.Set(entity, scene::Simulated{});
-				store.Set(entity, scene::Motion{});
-			}
-			return entity;
-		};
-		const auto attach = [&](ecs::Entity owner, float x) {
-			const ecs::Entity attachment = store.CreateInstance(scene::AttachmentClass(), "End");
-			store.SetParent(attachment, owner);
-			store.Set(attachment, scene::Attachment{core::CFrame(core::Vector3{x, 0.0f, 0.0f}), {}});
-			return attachment;
-		};
-		ecs::Entity previous = attach(part({0.0f, 0.0f, 0.0f}, 1.0f, true), 0.0f);
+		ChainBuilder build(scene, rate);
+		const core::Vector3 post = wedged ? core::Vector3{0.3f, 0.1f, 0.1f} : core::Vector3{0.1f, 0.1f, 0.1f};
+		ecs::Entity previous = build.Attach(build.Part({}, post, 1.0f, true), {});
 		for (size_t at = 0; at < links; at++) {
 			const float mass = at + 1 == links ? lastMass : 1.0f;
-			const ecs::Entity link = part({float(at) + 0.5f, 0.0f, 0.0f}, mass, false);
-			const ecs::Entity joint = store.CreateInstance(ecs::Classes::Find(core::Name(kind)), "Joint");
-			store.SetParent(joint, workspace);
-			scene::Constraint row = *store.Get<scene::Constraint>(joint);
-			row.Attachment0 = previous;
-			row.Attachment1 = attach(link, -0.5f);
-			store.Set(joint, row);
-			scene.Links.push_back(link);
-			scene.Joints.push_back(joint);
-			scene.Masses.push_back(mass);
-			previous = attach(link, 0.5f);
+			const core::Vector3 extent =
+				mass > 10.0f ? core::Vector3{0.45f, 0.45f, 0.45f} : core::Vector3{0.3f, 0.1f, 0.1f};
+			const ecs::Entity link = build.Part({float(at) + 0.5f, 0.0f, 0.0f}, extent, mass, false);
+			build.Join(kind, previous, build.Attach(link, {-0.5f, 0.0f, 0.0f}));
+			previous = build.Attach(link, {0.5f, 0.0f, 0.0f});
 		}
+		return scene;
+	}
+
+	// A square net of one kilogram knots a metre apart, hung level by two corners.
+	// It falls, folds and swings, so its loops are pulled every way.
+	//
+	// @param side Knots along each edge.
+	// @param load What the knot in the middle weighs.
+	inline ChainScene BuildNet(size_t side, float load, double rate) {
+		ChainScene scene;
+		ChainBuilder build(scene, rate);
+		std::vector<ecs::Entity> knots;
+		for (size_t z = 0; z < side; z++)
+			for (size_t x = 0; x < side; x++)
+				knots.push_back(build.Part(
+					{float(x), 0.0f, float(z)},
+					{0.2f, 0.2f, 0.2f},
+					x == side / 2 && z == side / 2 ? load : 1.0f,
+					z == 0 && (x == 0 || x + 1 == side)
+				));
+		const auto tie = [&](ecs::Entity from, ecs::Entity to, const core::Vector3 &along) {
+			const ecs::Entity first = build.Attach(from, along * 0.5f);
+			build.Join("BallSocketConstraint", first, build.Attach(to, along * -0.5f));
+		};
+		for (size_t z = 0; z < side; z++)
+			for (size_t x = 0; x < side; x++) {
+				const ecs::Entity knot = knots[z * side + x];
+				if (x + 1 < side) tie(knot, knots[z * side + x + 1], core::Vector3::XAxis);
+				if (z + 1 < side) tie(knot, knots[(z + 1) * side + x], core::Vector3::ZAxis);
+			}
 		return scene;
 	}
 

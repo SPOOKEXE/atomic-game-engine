@@ -422,6 +422,10 @@ What a reviewer should hold a change to:
   it: a limit, a rope or a capped actuator has a bound, and the sweep finds it.
   A contact on such a body never pushes harder than its own mass asks while it
   recovers depth, or a link wedged into its support would gain energy from it.
+- **A cluster keeps its factor from one sweep to the next** while its rows have
+  hardly turned and what else holds its bodies has hardly changed (`Stands`).
+  Refuse anything that stiffens or gives during a solve and that `HoldOf` does not
+  count, or the sweeps answer with a factor that no longer stands for the bodies.
 - **A joint's standing gap is no part of its geometry.** The rows of a joint found
   open hold the gap still and the settling sweeps close it (`JointShape::Gap`, and
   the turn `BuildJoint` takes out of a hinge). Rows that reach across the gap do

@@ -154,14 +154,15 @@ namespace engine::physics {
 
 		// What a body's orientation is turned by after `seconds`, as `Advanced`
 		// turns it.
-		glm::quat Turned(const Vector3 &angular, float seconds) {
+		inline glm::quat Turned(const Vector3 &angular, float seconds) {
 			const Vector3 half = angular * (0.5f * seconds);
 			return glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
 		}
 
-		Vector3 Rotate(const glm::quat &turn, const Vector3 &v) {
-			const glm::vec3 turned = turn * glm::vec3(v.X, v.Y, v.Z);
-			return Vector3{turned.x, turned.y, turned.z};
+		inline Vector3 Rotate(const glm::quat &turn, const Vector3 &v) {
+			const Vector3 axis{turn.x, turn.y, turn.z};
+			const Vector3 across = axis.Cross(v);
+			return v + (across * turn.w + axis.Cross(across)) * 2.0f;
 		}
 
 		// The joint after `seconds` at the two velocities. `turned` is whether any

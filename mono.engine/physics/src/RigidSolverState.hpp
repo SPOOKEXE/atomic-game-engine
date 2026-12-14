@@ -135,6 +135,11 @@ namespace engine::physics {
 			visit(Blocks.Clusters);
 			visit(Blocks.Clustered);
 			visit(Blocks.ClusterWaves);
+			visit(Blocks.Factored);
+			visit(Blocks.Owns);
+			visit(Blocks.Holds);
+			visit(Blocks.Couplings);
+			visit(Blocks.Rows);
 			visit(Order.Slot);
 			visit(Order.Body);
 			visit(Order.Contacts);

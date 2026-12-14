@@ -310,36 +310,44 @@ bodies of one set to the narrow phase. Stopped alone, a link of a whipping chain
 tore its joints open by a whole step's motion.
 
 The scenes of `tests/fixtures/JointQuality.hpp` (`just physics-rigid-quality
-only=chain`), `bench` preset, one thread, ten simulated seconds at 60 Hz unless the
-row says otherwise, fastest of five runs taken in turn on one machine. `gap` is how
-far a joint opened. The impulse solver ran its joints in a pass after the contacts.
+only=chain` and `only=net`), `bench` preset, one thread, ten simulated seconds at
+60 Hz unless the row says otherwise, fastest of five runs taken in turn on one
+machine. `gap` is how far a joint opened. The impulse solver ran its joints in a
+pass after the contacts.
 
 | Links of 1 kg | Solver | worst gap | mean gap | energy gained | ms per step |
 |---|---|---|---|---|---|
-| Chain of 8 | impulses | 0.21 m | 8.3 mm | 40 J | 0.04 |
-| | AVBD | 0 | 0 | 0 | 0.06 |
-| Chain of 32 | impulses | 2.5 m | 42 mm | 3,431 J | 0.10 |
-| | AVBD | 0 | 0 | 0 | 0.16 |
-| Chain of 128 | impulses | 11 m | 0.43 m | 278 kJ | 0.38 |
-| | AVBD | 0 | 0 | 0 | 0.63 |
-| 32, the last 100 kg | impulses | 7.0 m | 0.54 m | 231 kJ | 0.10 |
-| | AVBD | 0 | 0 | 10 J | 0.15 |
-| 16, the last 1,000 kg, 30 Hz | impulses | 301 m | 11 m | 1.3 MJ | 0.05 |
-| | AVBD | 2.2 mm | 0.75 mm | 0 | 0.08 |
-| 16, the last 1,000 kg | impulses | 327 m | 12 m | 5.8 MJ | 0.06 |
-| | AVBD | 0.4 mm | 0.13 mm | 36 J | 0.08 |
-| 16, the last 1,000 kg, 120 Hz | impulses | 6.2 m | 0.89 m | 2.0 MJ | 0.05 |
-| | AVBD | 0.1 mm | 0.02 mm | 1,508 J | 0.08 |
-| Net of 4 by 4, 50 kg in it | impulses | 0.39 m | 52 mm | | 0.07 |
-| | AVBD | 0.4 mm | 0.01 mm | | 0.18 |
-| Net of 8 by 8, 50 kg in it | impulses | 1.0 m | 44 mm | | 0.25 |
-| | AVBD | 0.5 mm | 0.01 mm | | 0.97 |
-| Net of 12 by 12, 50 kg in it | impulses | 2.7 m | 60 mm | | 0.65 |
-| | AVBD | 6.7 mm | 0.03 mm | | 3.8 |
+| Chain of 8 | impulses | 0.21 m | 8.3 mm | 40 J | 0.027 |
+| | AVBD | 0 | 0 | 0 | 0.030 |
+| Chain of 32 | impulses | 2.5 m | 42 mm | 3,431 J | 0.079 |
+| | AVBD | 0.06 mm | 0 | 0 | 0.092 |
+| Chain of 128 | impulses | 11 m | 0.43 m | 278 kJ | 0.30 |
+| | AVBD | 0 | 0 | 0 | 0.35 |
+| 32, the last 100 kg | impulses | 7.0 m | 0.54 m | 231 kJ | 0.085 |
+| | AVBD | 0 | 0 | 10 J | 0.094 |
+| 16, the last 1,000 kg, 30 Hz | impulses | 301 m | 11 m | 1.3 MJ | 0.045 |
+| | AVBD | 2.2 mm | 0.75 mm | 0 | 0.053 |
+| 16, the last 1,000 kg | impulses | 327 m | 12 m | 5.8 MJ | 0.048 |
+| | AVBD | 0.4 mm | 0.13 mm | 36 J | 0.050 |
+| 16, the last 1,000 kg, 120 Hz | impulses | 6.2 m | 0.89 m | 2.0 MJ | 0.044 |
+| | AVBD | 0.1 mm | 0.02 mm | 1,508 J | 0.047 |
+| Net of 4 by 4, 50 kg in it | impulses | 0.39 m | 52 mm | | 0.06 |
+| | AVBD | 0.4 mm | 0.01 mm | | 0.09 |
+| Net of 8 by 8, 50 kg in it | impulses | 1.0 m | 44 mm | | 0.22 |
+| | AVBD | 0.5 mm | 0.01 mm | | 0.52 |
+| Net of 12 by 12, 50 kg in it | impulses | 2.7 m | 60 mm | | 0.56 |
+| | AVBD | 1.1 mm | 0.02 mm | | 1.6 |
 
 A gap of 0 is under 0.05 mm. The last chain began with 153 kJ, so what it gained is
-one percent of that. A chain costs about 1.6 times what it did and a large net up to
-six times, for joints that hold.
+one percent of that. A chain costs 5 to 20 percent more than it did and a net two to
+three times as much, for joints that hold.
+
+Factoring is the largest part of a net's cost, at 4,400 products of six by six blocks
+a sweep for the net of twelve by twelve, so a cluster keeps its factor while it still
+stands (`SOLVER_FACTOR_TURN`). That, kernels that stay in registers and levers worked
+out without the angles no row reads took that net from 3.5 to 1.6 ms and the chain of
+128 from 0.53 to 0.35. What is left of the difference is the sweeps: knots that touch
+as the net folds need all fifteen, and a net with no contacts needs five.
 
 ### Motors, servos, and limits
 

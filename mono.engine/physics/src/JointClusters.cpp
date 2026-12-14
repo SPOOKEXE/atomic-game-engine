@@ -31,6 +31,8 @@ namespace engine::physics {
 			std::array<std::vector<uint32_t>, SOLVER_CLUSTER_FRONT + 1> Waiting;
 			std::array<size_t, SOLVER_CLUSTER_FRONT + 1> Next{};
 			uint32_t Blocks = 0;
+			// Couplings of the clusters already found.
+			uint32_t FirstBlock = 0;
 			std::vector<uint32_t> Colour;
 			std::vector<uint32_t> Taken;
 			std::vector<uint32_t> Sizes;
@@ -151,7 +153,8 @@ namespace engine::physics {
 					static_cast<uint32_t>(p.Clusters.size()) + 1, static_cast<uint32_t>(at - firstBody)
 				};
 			}
-			p.Clusters.push_back({static_cast<uint32_t>(firstBody), count, work.Blocks});
+			p.Clusters.push_back({static_cast<uint32_t>(firstBody), count, work.FirstBlock, work.Blocks});
+			work.FirstBlock += work.Blocks;
 			return true;
 		}
 
@@ -217,6 +220,7 @@ namespace engine::physics {
 		p.ClusterWaves.clear();
 		p.Clustered.assign(movable, {});
 		if (p.Joints.empty()) return;
+		work.FirstBlock = 0;
 		work.Node.assign(movable, clusters::WAITING);
 		for (BlockIsland &island : p.Islands) {
 			if (island.JointCount == 0) continue;
@@ -237,5 +241,10 @@ namespace engine::physics {
 			}
 			clusters::Colour(p, island, firstCluster, work);
 		}
+		p.Factored.assign(p.Clusters.size(), 0);
+		p.Owns.resize(p.ClusterBodies.size());
+		p.Holds.resize(p.ClusterBodies.size());
+		p.Couplings.resize(work.FirstBlock);
+		p.Rows.resize(p.Clusters.empty() ? 0 : p.Joints.size());
 	}
 }
