@@ -5190,6 +5190,34 @@ declare extern type StreamingCell extends Instance with
 	ReachMinimum: Vector3
 end
 
+declare extern type VehicleController extends Instance with
+	BrakeTorque: number
+	Chassis: Instance
+	CoastTorque: number
+	DriveTorque: number
+	Enabled: boolean
+	HandbrakeTorque: number
+	MaxSpeed: number
+	ReverseSpeed: number
+	read Speed: number
+	SteerSpeed: number
+end
+
+declare extern type WheelConstraint extends Constraint with
+	BrakeShare: number
+	read Compression: number
+	DriveShare: number
+	read Ground: Instance
+	read Grounded: boolean
+	HandbrakeShare: number
+	read Load: number
+	MaxSteerAngle: number
+	read SlipAngle: number
+	read SlipRatio: number
+	read SpinSpeed: number
+	read SteerAngle: number
+end
+
 declare extern type GpuBodyField extends PVInstance with
 	AngularDamping: number
 	Bounds: Vector3
@@ -6924,6 +6952,8 @@ type CreatableInstances = {
 	ChatChannel: ChatChannel,
 	ChatMember: ChatMember,
 	StreamingCell: StreamingCell,
+	VehicleController: VehicleController,
+	WheelConstraint: WheelConstraint,
 	GpuBodyField: GpuBodyField,
 }
 

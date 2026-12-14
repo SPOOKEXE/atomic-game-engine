@@ -83,6 +83,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -4044,6 +4045,8 @@ namespace engine::scene {
 		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
 		// Appended for the same reason: streaming cells and what is in them.
 		RegisterStreamingComponents();
+		// Appended for the same reason: vehicles, their wheels and who drives them.
+		RegisterVehicleComponents();
 		RegisterGpuBodyFieldComponent();
 	}
 

@@ -111,6 +111,10 @@ namespace registration_test {
 		"scene.StarsEffect",
 		"scene.LightEmitter",
 		"scene.LODHider",
+		"scene.VehicleController",
+		"scene.VehicleWheel",
+		"scene.WheelState",
+		"scene.VehicleIntent",
 	};
 }
 
@@ -211,6 +215,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"JointInstance",
 		"Weld",
 		"WeldConstraint",
+		"WheelConstraint",
+		"VehicleController",
 		"Service",
 		"Workspace",
 		"Lighting",

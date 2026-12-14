@@ -180,6 +180,10 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// answer to which eye the world is seen through, and the two would fight
 	// every frame.
 	CHECK(LocalToTheClient("scene.ActiveCamera"));
+	CHECK(LocalToTheClient("scene.VehicleIntent"));
+	CHECK(LocalToTheClient("scene.WheelState"));
+	CHECK_FALSE(LocalToTheClient("scene.VehicleController"));
+	CHECK_FALSE(LocalToTheClient("scene.VehicleWheel"));
 	CHECK(LocalToTheClient("scene.LocalMoveIntent"));
 	CHECK(LocalToTheClient("scene.RenderPose"));
 

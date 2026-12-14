@@ -1,6 +1,7 @@
 #include "JointRows.hpp"
 
 #include "JointsInternal.hpp"
+#include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/ecs/Components.hpp>
@@ -446,6 +447,8 @@ namespace engine::physics {
 		std::sort(joints.begin(), joints.end(), [](const ActiveJoint &a, const ActiveJoint &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});
+
+		AimWheels(store, scope, joints);
 
 		// World frames are carried for joints still pinned to the world and
 		// captured for new ones, from where `Attachment0` is now.

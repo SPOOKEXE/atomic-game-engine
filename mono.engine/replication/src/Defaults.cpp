@@ -344,7 +344,13 @@ namespace engine::replication {
 		// `game::MoveInput` and the authority writes the row under the player's
 		// lease, so a replicated row would be a second, later copy of what the
 		// client already said - and the lease inside it is the authority's.
-		if (component == "scene.CharacterIntent") {
+		if (component == "scene.CharacterIntent" || component == "scene.VehicleIntent") {
+			return true;
+		}
+
+		// What physics found a wheel doing, rewritten every step. The wheel's own
+		// transform is what a client draws.
+		if (component == "scene.WheelState") {
 			return true;
 		}
 

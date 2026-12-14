@@ -162,7 +162,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `physics.JointState` | 96 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
+| `physics.JointState` | 120 | 8 | yes | . | . | . | yes | Per-world joint solver state: the world frame each joint with no `Attachment1` is pinned to, captured on the first step it is seen. Only these anchors outlive a step. |
 | `physics.PairExclusions` | 24 | 8 | yes | . | . | . | yes | Resource: pairs of parts that never collide with each other, such as a projectile and whoever fired it. Sorted, bounded, in snapshots and not in world documents. |
 | `physics.PhysicsClock` | 56 | 8 | yes | . | yes | . | yes | Per-world singleton physics clock: the step rate, simulated time owed but not yet spent, the running step's length, and which step of the tick it is. |
 | `physics.PhysicsRootWorlds` | 48 | 8 | yes | . | . | . | yes | Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, contacts, solver arrays, joint anchors and work budget, apart from Workspace's. |
@@ -408,6 +408,9 @@ state until v0.19.
 | `scene.Vector3Value` | 12 | 4 | yes | yes | . | . | . | The vector stored by a `Vector3Value` instance. |
 | `scene.VectorField2D` | 32 | 4 | yes | yes | . | . | . | A planar vector field over its local XZ plane: constant, radial and tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor. |
 | `scene.VectorField3D` | 52 | 4 | yes | yes | . | . | . | A three-dimensional vector field: constant, radial and axis-directed tangential flow, optionally bounded and faded, that descendants select as their nearest field ancestor. |
+| `scene.VehicleController` | 40 | 8 | yes | yes | . | . | . | On a `VehicleController`: which part is the chassis, and the speeds, torques and steering rate its wheels are driven with. |
+| `scene.VehicleIntent` | 40 | 8 | yes | yes | . | . | yes | The steering, throttle, brake and handbrake a vehicle acts on, and the driver lease that may write them. Not sent to clients and not in a place file. |
+| `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
 | `scene.ViewEye` | 40 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame used during presentation without changing the camera's authored transform. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
@@ -422,6 +425,7 @@ state until v0.19.
 | `scene.WeatherVortex` | 108 | 4 | yes | yes | . | . | . | An analytic tornado, as a child of a `WeatherCompute`: core and influence radius, height, peak speeds, pressure drop, moisture, debris, and where its foot stands and moves on the layer's clock. Its wind, pressure and cloud are computed from these wherever they are read. |
 | `scene.WeatherWorldPause` | 1 | 1 | yes | . | . | . | yes | Local world suspension control shared by weather-clock updates. |
 | `scene.WeldConstraint` | 24 | 8 | yes | yes | . | . | . | A direct rigid link between two parts whose initial relative frame is captured by the physics world. |
+| `scene.WheelState` | 64 | 8 | yes | yes | . | . | yes | What physics last found of a wheel: what it stands on, how far it is turned, how fast it rolls, what its suspension carries and how much it slips. Not sent to clients. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
@@ -498,4 +502,4 @@ state until v0.19.
 
 ---
 
-387 components registered by the engine, 0 without a description.
+413 components registered by the engine, 0 without a description.

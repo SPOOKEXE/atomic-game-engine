@@ -6,6 +6,7 @@
 #include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
+#include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -180,6 +181,7 @@ namespace engine::physics {
 			AimKinematics(store, scope);
 			ApplyPersistentLoads(store, scope);
 			BeginAssemblies(store, scope);
+			DriveVehicles(store, scope);
 			RefreshJointedPairs(store, scope);
 			RouseIslands(store, scope);
 			IntegrateMotion(store, scope);
@@ -201,6 +203,7 @@ namespace engine::physics {
 			Solve(store, scope);
 			Publish(store, scope);
 			ApplyJointBreaks(store, scope);
+			ReportWheels(store, scope);
 		}
 	}
 

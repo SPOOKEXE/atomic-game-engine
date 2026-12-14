@@ -4795,6 +4795,34 @@ declare interface StreamingCell extends Instance {
 	ReachMinimum: Vector3;
 }
 
+declare interface VehicleController extends Instance {
+	BrakeTorque: number;
+	Chassis: Instance;
+	CoastTorque: number;
+	DriveTorque: number;
+	Enabled: boolean;
+	HandbrakeTorque: number;
+	MaxSpeed: number;
+	ReverseSpeed: number;
+	readonly Speed: number;
+	SteerSpeed: number;
+}
+
+declare interface WheelConstraint extends Constraint {
+	BrakeShare: number;
+	readonly Compression: number;
+	DriveShare: number;
+	readonly Ground: Instance;
+	readonly Grounded: boolean;
+	HandbrakeShare: number;
+	readonly Load: number;
+	MaxSteerAngle: number;
+	readonly SlipAngle: number;
+	readonly SlipRatio: number;
+	readonly SpinSpeed: number;
+	readonly SteerAngle: number;
+}
+
 declare interface GpuBodyField extends PVInstance {
 	AngularDamping: number;
 	Bounds: Vector3;
@@ -6293,6 +6321,8 @@ declare const Instance: {
 		(className: "ChatChannel", parent?: Instance): ChatChannel;
 		(className: "ChatMember", parent?: Instance): ChatMember;
 		(className: "StreamingCell", parent?: Instance): StreamingCell;
+		(className: "VehicleController", parent?: Instance): VehicleController;
+		(className: "WheelConstraint", parent?: Instance): WheelConstraint;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 	};
 };
