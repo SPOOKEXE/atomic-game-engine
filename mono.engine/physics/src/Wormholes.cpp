@@ -2,6 +2,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/Components.hpp>
@@ -437,6 +438,46 @@ namespace engine::physics {
 				}
 			}
 			return best;
+		}
+
+		// Where a simulated body's path over the tick enters a mouth first. One
+		// that bounced inside a step flew from turn to turn, so it can have gone
+		// in and come back out between two end points that both lie outside.
+		struct PathEntry {
+			Capture At;
+			// Its velocity there, and where that leg of the path led.
+			Vector3 Linear;
+			Vector3 Toward;
+		};
+
+		PathEntry FirstEntryOf(
+			const std::vector<Pair> &pairs,
+			std::span<const PathTurn> turns,
+			ecs::Entity entity,
+			const Vector3 &from,
+			const Vector3 &to,
+			const Vector3 &linear,
+			double seconds
+		) {
+			Vector3 start = from;
+			double spent = 0.0;
+			auto turn =
+				std::lower_bound(turns.begin(), turns.end(), entity, [](const PathTurn &a, ecs::Entity b) {
+					return a.Owner.Id < b.Id;
+				});
+			const auto leg = [&](const Vector3 &end, double until, const Vector3 &speed) {
+				PathEntry entry{FirstCaptureOf(pairs, start, end), speed, end};
+				entry.At.Fraction = spent + (until - spent) * entry.At.Fraction;
+				start = end;
+				spent = until;
+				return entry;
+			};
+			for (; turn != turns.end() && turn->Owner == entity; ++turn) {
+				const double until = seconds > 0.0 ? std::clamp(turn->Seconds / seconds, spent, 1.0) : spent;
+				const PathEntry entry = leg(turn->At, until, turn->Linear);
+				if (entry.At.Into != nullptr) return entry;
+			}
+			return leg(to, 1.0, linear);
 		}
 
 		// The mouth an owner-moved thing (a part a script moves, a camera)
@@ -1030,6 +1071,10 @@ namespace engine::physics {
 				moved.push_back({entity, before.Frame, now.Frame});
 			}
 		);
+		const PhysicsWorld *physics =
+			HasPhysicsWorld(store) ? PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
+		const std::span<const PathTurn> turns =
+			physics != nullptr ? physics->PathTurns(store.Time().Tick) : std::span<const PathTurn>();
 		size_t captured = 0;
 		for (const Candidate &candidate : moved) {
 			const ecs::Entity entity = candidate.Entity;
@@ -1037,17 +1082,20 @@ namespace engine::physics {
 				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
 				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity))
 				continue;
-			const Capture capture = FirstCaptureOf(pairs, candidate.From.Position, candidate.To.Position);
+			const scene::Motion *motion = store.Get<scene::Motion>(entity);
+			if (motion == nullptr || !store.Has<scene::Simulated>(entity)) continue;
+			const PathEntry path = FirstEntryOf(
+				pairs, turns, entity, candidate.From.Position, candidate.To.Position, motion->Linear, seconds
+			);
+			const Capture &capture = path.At;
 			if (capture.Into == nullptr) continue;
-			if (!store.Has<scene::Simulated>(entity) || !store.Has<scene::Motion>(entity)) continue;
-			const scene::Motion &motion = *store.Get<scene::Motion>(entity);
 			// Relative to the entry mouth, which may itself be moving.
 			const MouthMotion &entry = capture.Into->Motion[IndexOf(capture.Side)];
 			const Vector3 entryPoint = capture.At;
 			const Vector3 relative =
-				motion.Linear - CarriedVelocity(entry, FrameOf(*capture.Into, capture.Side), entryPoint);
+				path.Linear - CarriedVelocity(entry, FrameOf(*capture.Into, capture.Side), entryPoint);
 			const double speed = relative.Magnitude();
-			const Vector3 heading = speed > 0.0 ? relative : candidate.To.Position - candidate.From.Position;
+			const Vector3 heading = speed > 0.0 ? relative : path.Toward - candidate.From.Position;
 			auto started = StartRider(capture, entryPoint, heading, speed);
 			if (!started) continue;
 			scene::WormholeRider stored;

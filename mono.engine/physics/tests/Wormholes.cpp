@@ -283,6 +283,40 @@ TEST_CASE(
 	CHECK((motion->Linear - velocity).Magnitude() < 1e-3f * velocity.Magnitude());
 }
 
+TEST_CASE("A body that bounces back out of a mouth inside one step still went in", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	for (const auto mode :
+		 {engine::scene::CollisionDetection::Swept, engine::scene::CollisionDetection::Continuous}) {
+		INFO("mode " << int(mode));
+		Throat throat(SHAPES[1], rate);
+		engine::scene::PartDesc desc;
+		desc.Frame = CFrame{{0.0f, 0.0f, 1.0f}};
+		desc.Size = Vector3{4.0f, 4.0f, 0.1f};
+		const Entity wall = engine::scene::MakePart(throat.World, desc);
+		engine::scene::PhysicsProperties lively;
+		lively.Friction = 0.0f;
+		lively.Elasticity = 1.0f;
+		lively.Custom = true;
+		throat.World.Set(wall, lively);
+		throat.Tick();
+		const Vector3 velocity{0.0f, 0.0f, 600.0f};
+		const Entity ball = throat.Ball({0.0f, 0.0f, -1.0f}, velocity);
+		throat.World.Set(ball, lively);
+		engine::scene::RigidBody body;
+		body.Detection = mode;
+		throat.World.Set(ball, body);
+		throat.Run(4.0 / 30.0);
+		CHECK_FALSE(throat.World.Has<WormholeRider>(ball));
+		CHECK(throat.At(ball).X > 50.0f);
+		CHECK(throat.At(ball).Z > 0.5f);
+		CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+		const auto *motion = throat.World.Get<engine::scene::Motion>(ball);
+		REQUIRE(motion != nullptr);
+		CHECK((motion->Linear - velocity).Magnitude() < 1e-3f * velocity.Magnitude());
+	}
+}
+
 TEST_CASE("A body that hits a doorway's frame bounces and never rides", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);
