@@ -88,6 +88,7 @@
 #include <vector>
 
 namespace engine::render {
+	struct BodyDevice;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -3641,6 +3642,8 @@ namespace engine::render {
 		// What geometry rays trace against and the pictures traced with them, made on
 		// first use; see raytrace/RayScene.hpp.
 		std::shared_ptr<RayTraceState> Rays;
+		// The device bodies of every world drawn; see bodies/BodyField.hpp.
+		std::shared_ptr<BodyDevice> Bodies;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 

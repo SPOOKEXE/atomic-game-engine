@@ -1,0 +1,62 @@
+#version 450
+
+// Contacts between spheres and capsules.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-narrow.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 7, std430) readonly buffer Pairs { uvec2 rows[]; } pairs;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= min(counters.words[COUNT_ROUND_PAIRS], body.Limits.w / 2u)) return;
+	Solid a = SolidOfActive(pairs.rows[index].x), b = SolidOf(pairs.rows[index].y);
+	if (b.Index != BODY_NONE && b.Slot < a.Slot) {
+		Solid held = a;
+		a = b;
+		b = held;
+	}
+	vec4 sizeA = shapes.rows[a.Shape].Size * a.Scale, sizeB = shapes.rows[b.Shape].Size * b.Scale;
+	// Each core runs from its centre by plus or minus its half.
+	vec3 halfA = Rotate(a.Rotation, vec3(0.0, sizeA.y, 0.0)), halfB = Rotate(b.Rotation, vec3(0.0, sizeB.y, 0.0));
+	vec3 apart = b.Position - a.Position;
+	float aa = dot(halfA, halfA), bb = dot(halfB, halfB), ab = dot(halfA, halfB);
+	float toA = dot(apart, halfA), toB = dot(apart, halfB);
+	float s = 0.0, t = 0.0;
+	if (aa > 0.0 && bb > 0.0) {
+		float across = aa * bb - ab * ab;
+		if (across > 1e-4 * aa * bb) s = clamp((toA * bb - toB * ab) / across, -1.0, 1.0);
+		t = clamp((s * ab - toB) / bb, -1.0, 1.0);
+		s = clamp((t * ab + toA) / aa, -1.0, 1.0);
+	} else if (aa > 0.0)
+		s = clamp(toA / aa, -1.0, 1.0);
+	else if (bb > 0.0)
+		t = clamp(-toB / bb, -1.0, 1.0);
+
+	vec3 between = apart + t * halfB - s * halfA;
+	float gap = length(between);
+	vec3 normal = gap > 1e-5 ? between / gap : vec3(0.0, 1.0, 0.0);
+	float radii = sizeA.x + sizeB.x;
+	vec4 points[4];
+	uint count = 0u;
+	if (aa > 0.0 && bb > 0.0 && ab * ab > 0.95 * aa * bb) {
+		// Side by side: one point at each end of the length they share.
+		float first = (toA - abs(ab)) / aa, last = (toA + abs(ab)) / aa;
+		first = max(first, -1.0);
+		last = min(last, 1.0);
+		if (last - first > 0.05) {
+			for (uint at = 0u; at < 2u; at++) {
+				float along = at == 0u ? first : last;
+				vec3 core = along * halfA;
+				float other = clamp((dot(core, halfB) - toB) / bb, -1.0, 1.0);
+				float here = dot(apart + other * halfB - core, normal) - radii;
+				points[count++] = vec4(core + normal * (sizeA.x + 0.5 * here), here);
+			}
+		}
+	}
+	if (count == 0u) {
+		gap -= radii;
+		points[count++] = vec4(s * halfA + normal * (sizeA.x + 0.5 * gap), gap);
+	}
+	EmitPair(a, b, normal, count, points);
+}

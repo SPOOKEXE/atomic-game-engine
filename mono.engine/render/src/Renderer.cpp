@@ -2,6 +2,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -1094,6 +1095,7 @@ namespace engine::render {
 		}
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
+		ReleaseBodies(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1191,6 +1193,7 @@ namespace engine::render {
 			return resident.Id == world && resident.Name == name;
 		};
 		ForgetRays(*State, world, name);
+		ForgetBodies(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

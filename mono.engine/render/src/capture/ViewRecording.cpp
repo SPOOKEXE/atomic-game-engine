@@ -7,6 +7,7 @@
 // a value to forget to publish.
 
 #include "DisplayColour.hpp"
+#include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "portal/WormholeLens.hpp"
@@ -439,6 +440,11 @@ namespace engine::render {
 				Prepared.Instances = State->DrawableNear;
 			}
 		}
+
+		bool bodiesChanged = false;
+		Prepared.Instances =
+			AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
+		Prepared.Damage.Objects = Prepared.Damage.Objects || bodiesChanged;
 	}
 
 	bool ViewPreparation::AcceptSurfaces() {
@@ -1195,6 +1201,12 @@ namespace engine::render {
 		// exists for, stated in that header in the same words.
 		Prepared.ParticleCount = 0;
 		Prepared.RibbonCount = 0;
+		CullBodies(
+			*State,
+			Live.Command,
+			Prepared.BehaviourMatrices.ViewProjection,
+			Input.VisibilityCameraFrame.Position
+		);
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Render);
 			State->Recorder.BeginStage();

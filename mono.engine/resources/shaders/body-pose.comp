@@ -1,0 +1,56 @@
+#version 450
+
+// Writes each body as the instance row the mesh shaders draw, between the last
+// two steps by `Extra[0].x`.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#define BODY_SHAPES_BINDING 0
+#include "body-shapes.glsl"
+#include "body-active.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } states;
+layout(set = 0, binding = 2, std430) readonly buffer ActiveOf { uint words[]; } activeOf;
+layout(set = 0, binding = 3, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+// `GpuInstance` in InstancePacking.hpp. The last word, which no mesh shader
+// reads, is the body's shape and one, or zero for no body.
+struct BodyRow {
+	vec3 Position;
+	uint Colour;
+	vec4 Rotation;
+	vec3 Scale;
+	uint Appearance;
+	uint SurfaceColour, Emission, FeatureEnable, FeatureDisable;
+	uint ObjectLabel, SemanticLabel, PartLabel, Shape;
+};
+layout(set = 1, binding = 0, std430) buffer Rows { BodyRow rows[]; } rows;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+
+void main() {
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= body.Limits.x) return;
+	if (!BodyAlive(slot)) {
+		rows.rows[slot].Shape = 0u;
+		return;
+	}
+	BodyState s = LoadBody(slot);
+	uint index = activeOf.words[slot];
+	float between = body.Extra[0].x;
+	if (index != BODY_NONE && bodies.rows[index].Info.x == slot) {
+		vec4 from = bodies.rows[index].Rotation;
+		s.Position = mix(bodies.rows[index].Position.xyz, s.Position, between);
+		s.Rotation = normalize(mix(dot(from, s.Rotation) < 0.0 ? -from : from, s.Rotation, between));
+	}
+	BodyRow row;
+	row.Position = body.Origin.xyz + Rotate(body.Turn, s.Position);
+	row.Rotation = normalize(Multiply(body.Turn, s.Rotation));
+	row.Scale = vec3(s.Scale);
+	row.Colour = packUnorm4x8(vec4(shapes.rows[s.Shape].Look.xyz, 1.0));
+	row.Appearance = floatBitsToUint(body.Extra[0].y);
+	row.SurfaceColour = 0xFFFFFFFFu;
+	row.Emission = 0x00FFFFFFu;
+	row.FeatureEnable = row.FeatureDisable = 0u;
+	row.ObjectLabel = row.SemanticLabel = row.PartLabel = 0u;
+	row.Shape = s.Shape + 1u;
+	rows.rows[slot] = row;
+}

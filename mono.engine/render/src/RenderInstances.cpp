@@ -10,6 +10,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
@@ -826,6 +827,45 @@ namespace engine::render {
 			const uint32_t lodIndex = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
 			const bool lod =
 				Lod.Ready && lodIndex < LodFrame.Draws.size() && LodFrame.Draws[lodIndex].Slot == slot;
+			if (const BodyDevice::Carrier *const bodies = Bodies ? Bodies->CarrierAt(slot) : nullptr) {
+				// Counts come from the device, so like a level of detail these wait
+				// until both occlusion phases are done.
+				if (indirect != nullptr) {
+					argument += DrawArgumentCount(*SlotMesh[slot]);
+					slotRun++;
+					slot++;
+					continue;
+				}
+				BindInstanceBuffers(
+					pass,
+					bodies->Field->DrawIndices(),
+					bodies->Field->DrawRows(),
+					bodies->Field->DrawSkins()
+				);
+				// Scene slots serve shadows, mirrors and captures, whose eyes are not
+				// the camera's.
+				const bool camera = slot >= SceneInstances.size();
+				for (uint32_t level = 0; level < BODY_DRAW_LEVELS; ++level) {
+					const MeshEntry &mesh = bodies->Field->DrawMesh(*this, bodies->Shape, level);
+					uint32_t materialSamplerCount = 11;
+					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false)) continue;
+					emit(
+						mesh.Whole,
+						SlotTexture[slot],
+						{1.0f, 1.0f, 1.0f, 1.0f},
+						slot,
+						1,
+						lighting == nullptr,
+						materialSamplerCount,
+						bodies->Field->DrawArguments(),
+						BodyField::DrawList(camera, bodies->Shape, level),
+						false
+					);
+				}
+				BindInstanceBuffers(pass);
+				slot++;
+				continue;
+			}
 			if (selection == SlotSelection::LodOnly && !lod) {
 				slot++;
 				continue;

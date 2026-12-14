@@ -1,0 +1,65 @@
+#version 450
+
+// Gives each body a colour none of the simulated bodies it touches has, so the
+// solver can move all of one colour at once. Each round a body that shares its
+// colour with a neighbour of greater priority picks another at random. Colours
+// start as last step's, so most rounds find little to do. The last round sends
+// what still clashes to the colour solved by halves, and counts each colour.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 1, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 2, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 3, std430) readonly buffer Before { uint words[]; } before;
+layout(set = 1, binding = 0, std430) buffer After { uint words[]; } after;
+layout(set = 1, binding = 1, std430) buffer SlotColours { uint words[]; } slotColours;
+layout(set = 1, binding = 2, std430) buffer Counters { uint words[]; } counters;
+
+const uint LEFT_OVER = BODY_COLOURS - 1u;
+
+uint ColourOf(uint index) {
+	return body.Step.y == 0u ? bodies.rows[index].Info.w >> ACTIVE_COLOUR_SHIFT : before.words[index];
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	uint rounds = uint(body.Extra[0].x);
+	uint slot = bodies.rows[index].Info.x, mine = ColourOf(index), rank = Scramble(slot);
+	bool clash = mine >= LEFT_OVER;
+	uint taken = 0u;
+	uint end = adjacency.words[index];
+	for (uint at = index == 0u ? 0u : adjacency.words[index - 1u]; at < end; at++) {
+		uvec2 ends = contacts.rows[adjacency.words[body.Limits.y + 1u + at]].Info.xy;
+		uint other = ends.x == index ? ends.y : ends.x;
+		if (other == BODY_NONE) continue;
+		uint colour = ColourOf(other);
+		taken |= 1u << colour;
+		// Scrambling loses nothing, so no two slots rank the same.
+		if (colour == mine && Scramble(bodies.rows[other].Info.x) > rank) clash = true;
+	}
+	if (body.Step.y + 1u < rounds) {
+		if (clash) {
+			uint room = ~taken & ((1u << LEFT_OVER) - 1u);
+			// A wide choice parts a new heap quickly and a narrow one then keeps
+			// the colours few.
+			uint skip = Scramble(slot ^ body.Step.y * 0x9E3779B9u ^ body.Step.x) & (body.Step.y < 4u ? 3u : 1u);
+			mine = room == 0u ? LEFT_OVER : uint(findLSB(room));
+			while (skip-- > 0u && (room & (room - 1u)) != 0u) {
+				room &= room - 1u;
+				mine = uint(findLSB(room));
+			}
+		}
+	} else {
+		if (clash) {
+			mine = LEFT_OVER;
+			atomicAdd(counters.words[TOTAL_UNCOLOURED], 1u);
+		}
+		slotColours.words[slot] = mine;
+		atomicAdd(counters.words[COUNT_COLOURS + mine], 1u);
+	}
+	after.words[index] = mine;
+}

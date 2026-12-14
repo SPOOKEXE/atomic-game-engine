@@ -1,0 +1,42 @@
+#version 450
+
+// Takes what each contact's springs gave into the impulse it keeps, and stiffens
+// them to match.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 1, std430) readonly buffer Motions { BodyMotion rows[]; } motions;
+layout(set = 0, binding = 2, std430) readonly buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 0, std430) buffer Impulses { BodyImpulse rows[]; } impulses;
+
+const float MOST_IMPULSE = 1.0e7;
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row >= min(counters.words[COUNT_MANIFOLDS], body.Limits.z)) return;
+	BodyContact c = contacts.rows[row];
+	BodyImpulse i = impulses.rows[row];
+	vec3 av = motions.rows[c.Info.x].Linear.xyz, aw = motions.rows[c.Info.x].Angular.xyz;
+	vec3 bv = vec3(0.0), bw = vec3(0.0);
+	if (c.Info.y != BODY_NONE) {
+		bv = motions.rows[c.Info.y].Linear.xyz;
+		bw = motions.rows[c.Info.y].Angular.xyz;
+	}
+	vec3 s, t;
+	TangentsOf(c.Normal.xyz, s, t);
+	uint count = c.Info.w & 7u;
+	for (uint p = 0u; p < count; p++) {
+		vec3 ra = c.Points[p].xyz, rb = ra + c.Offset.xyz;
+		vec3 past = bv + cross(bw, rb) - av - cross(aw, ra);
+		vec3 f = PointImpulse(c, i, p, vec3(dot(past, c.Normal.xyz), dot(past, s), dot(past, t)), false);
+		f = clamp(f, -MOST_IMPULSE, MOST_IMPULSE);
+		i.Normal[p] = f.x;
+		i.First[p] = f.y;
+		i.Second[p] = f.z;
+		i.Penalty[p] = max(i.Penalty[p], c.Normal.w + length(f) / c.Surface.z);
+	}
+	impulses.rows[row] = i;
+}

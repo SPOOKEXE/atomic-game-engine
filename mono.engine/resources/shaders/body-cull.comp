@@ -1,0 +1,30 @@
+#version 450
+
+// Counts the bodies of each list, and in a second pass files them.
+#extension GL_GOOGLE_include_directive : require
+#include "body-cull.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Rows { uvec4 words[]; } rows;
+// Each list's count, then where its next body goes.
+layout(set = 1, binding = 0, std430) buffer Lists { uint words[]; } lists;
+layout(set = 1, binding = 1, std430) buffer Indices { uint slots[]; } indices;
+
+void File(uint list, uint slot) {
+	uint at = atomicAdd(lists.words[list], 1u);
+	if (draw.Counts.y == 1u) indices.slots[at] = slot;
+}
+
+void main() {
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= draw.Counts.x) return;
+	uint shape = rows.words[slot * 5u + 4u].w;
+	if (shape == 0u) return;
+	shape--;
+	vec3 at = uintBitsToFloat(rows.words[slot * 5u].xyz);
+	float radius = draw.Radii[shape >> 2u][shape & 3u] * uintBitsToFloat(rows.words[slot * 5u + 2u].x);
+	uint level = distance(at, draw.Eye.xyz) > draw.Eye.w * radius ? 1u : 0u;
+	File(shape * BODY_LEVELS + level, slot);
+	for (uint plane = 0u; plane < 6u; plane++)
+		if (dot(draw.Planes[plane].xyz, at) + draw.Planes[plane].w < -radius) return;
+	File((8u + shape) * BODY_LEVELS + level, slot);
+}

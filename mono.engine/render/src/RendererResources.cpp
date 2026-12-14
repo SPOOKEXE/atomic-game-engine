@@ -5,6 +5,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -520,7 +521,10 @@ namespace engine::render {
 	}
 
 	uint64_t Renderer::TextureAnimationSignature(double seconds) const {
-		return State == nullptr ? 0 : State->Textures.AnimationSignature(seconds);
+		if (State == nullptr) return 0;
+		const uint64_t textures = State->Textures.AnimationSignature(seconds);
+		const uint64_t bodies = BodyMotionSignature(*State, seconds);
+		return bodies == 0 ? textures : scene::MixSignature(textures, bodies);
 	}
 
 	uint64_t Renderer::ResourceRevision() const {

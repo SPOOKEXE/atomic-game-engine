@@ -14,6 +14,7 @@
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SceneTarget.hpp>
 #include <engine/render/SurfaceView.hpp>
+#include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/Components.hpp>
@@ -496,6 +497,9 @@ namespace engine::render {
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
 		std::optional<GpuParticleFieldView> GpuParticles;
+		// Borrowed: the world's fields of device bodies, stepped by
+		// `ParticleDelta` on the same terms.
+		std::span<const GpuBodyFieldView> Bodies;
 		std::span<const SceneLight> Lights;
 		//@}
 

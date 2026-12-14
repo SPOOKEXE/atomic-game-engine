@@ -721,7 +721,8 @@ namespace engine::render {
 		//
 		// This lets a presentation scheduler distinguish a still visual state from
 		// one whose pixels changed only because a resident flipbook advanced.
-		// Static textures contribute nothing.
+		// Static textures contribute nothing. Device bodies on the move change it
+		// too, as no other input says they moved.
 		//
 		// @since v0.19
 		uint64_t TextureAnimationSignature(double seconds) const;

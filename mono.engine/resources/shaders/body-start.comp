@@ -1,0 +1,36 @@
+#version 450
+
+// Where the solver starts from. A body held up starts with the speed it had,
+// since the impulses from last step already answer gravity.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 1, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 2, std430) readonly buffer Impulses { BodyImpulse rows[]; } impulses;
+layout(set = 0, binding = 3, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 4, std430) readonly buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 0, std430) buffer Motions { BodyMotion rows[]; } motions;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	ActiveBody b = bodies.rows[index];
+	vec3 pull = body.Gravity.xyz * body.Half.w, push = vec3(0.0);
+	uint end = adjacency.words[index];
+	for (uint at = index == 0u ? 0u : adjacency.words[index - 1u]; at < end; at++) {
+		uint row = adjacency.words[body.Limits.y + 1u + at];
+		vec3 normal = contacts.rows[row].Normal.xyz, first, second;
+		TangentsOf(normal, first, second);
+		vec3 sum = vec3(
+			dot(impulses.rows[row].Normal, vec4(1.0)), dot(impulses.rows[row].First, vec4(1.0)),
+			dot(impulses.rows[row].Second, vec4(1.0))
+		);
+		vec3 total = normal * sum.x + first * sum.y + second * sum.z;
+		push += contacts.rows[row].Info.x == index ? -total : total;
+	}
+	if (dot(push, pull) <= -0.5 * b.Position.w * dot(pull, pull) && dot(pull, pull) > 0.0)
+		motions.rows[index] = BodyMotion(b.Linear, b.Angular);
+}

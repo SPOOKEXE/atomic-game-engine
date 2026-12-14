@@ -1,0 +1,11 @@
+#version 450
+
+// Writes `Step.y` copies of `Extra[0].x`, as bits, to a buffer.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+layout(local_size_x = 256) in;
+layout(set = 1, binding = 0, std430) buffer Words { uint words[]; } target;
+
+void main() {
+	if (gl_GlobalInvocationID.x < body.Step.y) target.words[gl_GlobalInvocationID.x] = floatBitsToUint(body.Extra[0].x);
+}

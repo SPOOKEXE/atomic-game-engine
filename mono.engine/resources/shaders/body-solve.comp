@@ -1,0 +1,83 @@
+#version 450
+
+// Moves every body of one colour to where its own inertia and its contacts
+// balance, with the bodies round it held still. Each contact point is a spring
+// against relative speed on top of the impulse it has gathered, so one body is a
+// six by six system, solved exactly by taking the linear half out first.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-contact.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 1, std430) readonly buffer Contacts { BodyContact rows[]; } contacts;
+layout(set = 0, binding = 2, std430) readonly buffer Impulses { BodyImpulse rows[]; } impulses;
+layout(set = 0, binding = 3, std430) readonly buffer Adjacency { uint words[]; } adjacency;
+layout(set = 0, binding = 4, std430) readonly buffer Order { uint words[]; } order;
+layout(set = 0, binding = 5, std430) readonly buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 0, std430) buffer Motions { BodyMotion rows[]; } motions;
+
+void main() {
+	uint colour = body.Step.y;
+	uint place = gl_GlobalInvocationID.x + (colour == 0u ? 0u : counters.words[COLOUR_STARTS + colour - 1u]);
+	if (place >= counters.words[COLOUR_STARTS + colour]) return;
+	uint index = order.words[place];
+	uint at = index == 0u ? 0u : adjacency.words[index - 1u], end = adjacency.words[index];
+	if (at == end) return;
+	bool settling = (body.Step.w & BODY_SETTLING) != 0u;
+	ActiveBody b = bodies.rows[index];
+	vec3 v = motions.rows[index].Linear.xyz, w = motions.rows[index].Angular.xyz;
+
+	// What the body still lacks, and the springs' part of the system: their sum,
+	// their first moment and their second.
+	vec3 push = b.Position.w * (b.Target.xyz - v), turn = TimesInertia(b, b.Spin.xyz - w);
+	float stiff = 0.0;
+	vec3 moment = vec3(0.0), squares = b.Inertia.xyz, products = b.Products.xyz;
+	for (; at < end; at++) {
+		uint row = adjacency.words[body.Limits.y + 1u + at];
+		BodyContact c = contacts.rows[row];
+		BodyImpulse i = impulses.rows[row];
+		bool first = c.Info.x == index;
+		uint other = first ? c.Info.y : c.Info.x;
+		vec3 ov = vec3(0.0), ow = vec3(0.0);
+		if (other != BODY_NONE) {
+			ov = motions.rows[other].Linear.xyz;
+			ow = motions.rows[other].Angular.xyz;
+		}
+		vec3 s, t;
+		TangentsOf(c.Normal.xyz, s, t);
+		uint count = c.Info.w & 7u;
+		for (uint p = 0u; p < count; p++) {
+			vec3 ra = c.Points[p].xyz, rb = ra + c.Offset.xyz;
+			vec3 mine = first ? ra : rb, theirs = first ? rb : ra;
+			vec3 past = v + cross(w, mine) - ov - cross(ow, theirs);
+			if (first) past = -past;
+			vec3 f = PointImpulse(c, i, p, vec3(dot(past, c.Normal.xyz), dot(past, s), dot(past, t)), settling);
+			vec3 force = c.Normal.xyz * f.x + s * f.y + t * f.z;
+			if (first) force = -force;
+			push += force;
+			turn += cross(mine, force);
+			float k = i.Penalty[p];
+			stiff += k;
+			moment += k * mine;
+			vec3 r2 = mine * mine;
+			squares += k * vec3(r2.y + r2.z, r2.x + r2.z, r2.x + r2.y);
+			products -= k * vec3(mine.x * mine.y, mine.x * mine.z, mine.y * mine.z);
+		}
+	}
+	float whole = 1.0 / (b.Position.w + stiff);
+	turn -= cross(moment, push) * whole;
+	vec3 m2 = moment * moment * whole;
+	squares -= vec3(m2.y + m2.z, m2.x + m2.z, m2.x + m2.y);
+	products += whole * vec3(moment.x * moment.y, moment.x * moment.z, moment.y * moment.z);
+
+	vec3 x = vec3(squares.x, products.x, products.y), y = vec3(products.x, squares.y, products.z),
+		 z = vec3(products.y, products.z, squares.z);
+	vec3 yz = cross(y, z);
+	float volume = dot(x, yz);
+	vec3 dw = volume > 1e-30 ? (yz * turn.x + cross(z, x) * turn.y + cross(x, y) * turn.z) / volume : vec3(0.0);
+	vec3 dv = (push - cross(dw, moment)) * whole;
+	// Bodies left without a colour of their own move at once with a neighbour.
+	float part = colour == BODY_COLOURS - 1u ? 0.5 : 1.0;
+	motions.rows[index] = BodyMotion(vec4(v + dv * part, 0.0), vec4(w + dw * part, 0.0));
+}
