@@ -517,15 +517,21 @@ namespace engine::physics {
 			}
 		}
 
-		// `target -= a^T b`, for the lower half only when `half`.
-		void Subtract(const Coupling &a, const Coupling &b, double (&target)[6][6], bool half) {
-			for (size_t k = 0; k < 6; k++)
-				for (size_t row = 0; row < 6; row++) {
+		// `target -= a^T b`. A row of the target stays in registers while all six
+		// products of it are taken off.
+		void Subtract(const Coupling &a, const Coupling &b, double (&__restrict target)[6][6]) {
+			for (size_t row = 0; row < 6; row++) {
+				double kept[6];
+				for (size_t column = 0; column < 6; column++)
+					kept[column] = target[row][column];
+				for (size_t k = 0; k < 6; k++) {
 					const double factor = a.Shared[k][row];
-					const size_t columns = half ? row + 1 : 6;
-					for (size_t column = 0; column < columns; column++)
-						target[row][column] -= factor * b.Shared[k][column];
+					for (size_t column = 0; column < 6; column++)
+						kept[column] -= factor * b.Shared[k][column];
 				}
+				for (size_t column = 0; column < 6; column++)
+					target[row][column] = kept[column];
+			}
 		}
 
 		// Solves one cluster exactly for the present stiffnesses: each body out of
@@ -569,22 +575,30 @@ namespace engine::physics {
 				for (uint32_t a = 0; a < linkCount; a++) {
 					Coupling &shared = couplings[links[a].Block];
 					for (size_t row = 0; row < 6; row++) {
+						double kept[6];
+						for (size_t column = 0; column < 6; column++)
+							kept[column] = shared.Shared[row][column];
 						for (size_t k = 0; k < row; k++)
 							for (size_t column = 0; column < 6; column++)
-								shared.Shared[row][column] -= own.Own[row][k] * shared.Shared[k][column];
+								kept[column] -= own.Own[row][k] * shared.Shared[k][column];
 						for (size_t column = 0; column < 6; column++)
-							shared.Shared[row][column] *= own.Own[row][row];
+							shared.Shared[row][column] = kept[column] * own.Own[row][row];
 					}
 				}
 				for (uint32_t a = 0; a < linkCount; a++) {
 					const Coupling &shared = couplings[links[a].Block];
 					Member &later = members[links[a].Place];
+					double push[6];
+					for (size_t row = 0; row < 6; row++)
+						push[row] = later.Push[row];
 					for (size_t k = 0; k < 6; k++)
 						for (size_t row = 0; row < 6; row++)
-							later.Push[row] -= shared.Shared[k][row] * own.Push[k];
-					Subtract(shared, shared, later.Own, true);
+							push[row] -= shared.Shared[k][row] * own.Push[k];
+					for (size_t row = 0; row < 6; row++)
+						later.Push[row] = push[row];
+					Subtract(shared, shared, later.Own);
 					for (uint32_t b = a + 1; b < linkCount; b++)
-						Subtract(shared, couplings[links[b].Block], couplings[*fill++].Shared, false);
+						Subtract(shared, couplings[links[b].Block], couplings[*fill++].Shared);
 				}
 			}
 			for (uint32_t at = count; at-- > 0;) {

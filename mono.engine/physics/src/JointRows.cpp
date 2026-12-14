@@ -163,24 +163,40 @@ namespace engine::physics {
 			return Vector3{turned.x, turned.y, turned.z};
 		}
 
-		// The joint after `seconds` at the two velocities.
+		// The joint after `seconds` at the two velocities. `turned` is whether any
+		// row reads the two frames' orientations: one that does not, like a ball
+		// socket's, needs only where the two ends are.
 		struct Pose {
 			Vector3 LeverA;
 			Vector3 LeverB;
 			Vector3 Apart;
 			Errors At;
 
-			Pose(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, float seconds) {
+			Pose(
+				const JointShape &shape,
+				const BlockVelocity &a,
+				const BlockVelocity &b,
+				float seconds,
+				bool turned
+			) {
 				const glm::quat turnA = Turned(a.Angular, seconds), turnB = Turned(b.Angular, seconds);
 				LeverA = Rotate(turnA, shape.LeverA);
 				LeverB = Rotate(turnB, shape.LeverB);
 				Apart = shape.Apart + (b.Linear - a.Linear) * seconds;
-				At = Measure(
-					shape,
-					glm::normalize(turnA * shape.TurnA),
-					glm::normalize(turnB * shape.TurnB),
-					Apart + LeverB - LeverA
-				);
+				const Vector3 separation = Apart + LeverB - LeverA;
+				if (turned) {
+					At = Measure(
+						shape,
+						glm::normalize(turnA * shape.TurnA),
+						glm::normalize(turnB * shape.TurnB),
+						separation
+					);
+					return;
+				}
+				At.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+				At.Separation = separation;
+				for (size_t axis = 0; axis < 3; axis++)
+					At.Linear[axis] = Component(separation, axis);
 			}
 		};
 
@@ -482,17 +498,20 @@ namespace engine::physics {
 	void
 	AimJoint(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, JointBlock &block) {
 		using core::Vector3;
-		const rows::Pose end(shape, a, b, shape.Delta);
-		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM);
+		const auto turns = [&block](size_t lane) { return block.Row[lane] / 3 % 2 != 0; };
+		bool turned = shape.Follows;
+		for (size_t lane = 0; lane < block.Rows; lane++)
+			turned = turned || turns(lane);
+		const rows::Pose end(shape, a, b, shape.Delta, turned);
+		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM, turned);
 		// Both levers reach the second anchor, so the pair's push on each other
 		// passes through one point and turns nothing as a whole.
 		const Vector3 reach = aim.LeverA + aim.At.Separation - shape.Gap;
 		for (size_t lane = 0; lane < block.Rows; lane++) {
-			const size_t slot = block.Row[lane], axis = slot % 3;
-			const bool turns = slot / 3 % 2 != 0;
+			const size_t axis = block.Row[lane] % 3;
 			Vector3 along, turnA, turnB;
 			float error = 0.0f;
-			if (turns) {
+			if (turns(lane)) {
 				turnA = turnB = aim.At.Axes[axis];
 				// Measured from where the step began, so an angle passing the half
 				// turn does not read as a whole one back.
