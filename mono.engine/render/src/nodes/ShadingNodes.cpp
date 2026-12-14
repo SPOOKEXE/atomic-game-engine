@@ -13,6 +13,7 @@
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 
 #include <engine/core/Log.hpp>
@@ -891,8 +892,7 @@ namespace engine::render {
 			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("weather-shadow"));
 		const auto cloudGeneration = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
 		const auto &weatherEnvironment = Prepared.CurrentLighting.EnvironmentState;
-		if (cloudShadowPort != node->ReadPorts.end() && weatherEnvironment.HasWeatherCompute &&
-			weatherEnvironment.Weather.Enabled && weatherEnvironment.Weather.ShadowsEnabled &&
+		if (cloudShadowPort != node->ReadPorts.end() && CloudCastsShadow(weatherEnvironment) &&
 			cloudGeneration != nullptr) {
 			const auto *shadowLighting = cloudGeneration->Shadows.LightingFor(Live.Command);
 			const auto shadowMap =
@@ -1340,6 +1340,11 @@ namespace engine::render {
 		auto *pages = GraphBuffer(context.Writes[0], context, true);
 		auto *previousPages = GraphBuffer(context.Writes[1], context, true);
 		if (!pages || !previousPages) return RefuseWeather();
+		// This weather replaces the shadow map a painted cloud left.
+		std::erase_if(State->WeatherGenerations, [this](const WeatherGpuGeneration &generation) {
+			return generation.World == Input.World && generation.Pipeline == Prepared.Pipeline->Name &&
+				   generation.Pages == nullptr;
+		});
 		auto found = std::find_if(
 			State->WeatherGenerations.begin(),
 			State->WeatherGenerations.end(),
@@ -1478,7 +1483,11 @@ namespace engine::render {
 		if (context.Writes.size() != 1 || context.Reads.size() != 1) return false;
 		auto inputs = WeatherInputs();
 		if (!State->Caps.HasCompute || !State->WeatherFieldCompute || !inputs) {
-			State->ForgetWeatherWorld(Input.World);
+			// A painted cloud keeps the generation that holds its shadow map.
+			const auto *held = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+			if (!DomeCloudCastsShadow(Prepared.CurrentLighting.EnvironmentState) ||
+				(held != nullptr && held->Pages != nullptr))
+				State->ForgetWeatherWorld(Input.World);
 			return true;
 		}
 		auto *pages = GraphBuffer(context.Reads[0], context, false);

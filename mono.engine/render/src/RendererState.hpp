@@ -777,6 +777,7 @@ namespace engine::render {
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherShadowCompute = nullptr;
+		SDL_GPUComputePipeline *DomeCloudShadowCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherSummaryCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherRaysCompute = nullptr;
 		// Bakes a world's field into `WeatherBake`; see weather-bake.comp.
@@ -808,6 +809,7 @@ namespace engine::render {
 		SDL_GPUComputePipeline *WeatherPrecipitationCompute = nullptr;
 		std::vector<WeatherGpuGeneration> WeatherGenerations;
 		// The resident weather field a pipeline keeps for one world, or null.
+		// A cloud painted on the sky keeps one with no pages, for its shadow map.
 		// Every pass that reads a world's field finds it here.
 		WeatherGpuGeneration *WeatherFieldOf(uint64_t world, core::Name pipeline) {
 			for (WeatherGpuGeneration &generation : WeatherGenerations)

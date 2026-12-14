@@ -80,6 +80,19 @@ namespace engine::render {
 		}
 	};
 
+	// Places the map of any cloud layer: its cascades around the views, in the
+	// layer's base plane along the sunlight, and how the lighting reads them. Uses
+	// only the shadow settings, cell size and vertical band of `controls`, and
+	// leaves `Signature` to the caller. `look` is as `BuildWeatherShadowPlan` takes it.
+	[[nodiscard]] WeatherShadowPlan PlaceCloudShadow(
+		const scene::WeatherCompute &controls,
+		core::Vector3 sunDirection,
+		std::span<const WeatherResidencyView> views,
+		const WeatherLook &look = {}
+	);
+	// Folds where the map lies and how it is lit.
+	[[nodiscard]] uint64_t FoldCloudShadowPlacement(uint64_t signature, const WeatherShadowPlan &plan);
+
 	// appearanceDensity is the inherited density multiplied by clamped cosmetic cover.
 	// look is the drawing cloud's `WeatherLook`, so shadows follow the drawn body;
 	// one with an empty drawn band (the default) draws the weather's own band.

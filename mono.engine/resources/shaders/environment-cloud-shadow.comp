@@ -1,0 +1,58 @@
+#version 450
+
+// The sun shadow of a `CloudCompute` drawn on the sky, in the atlas layout
+// `weather-shadow.comp` writes and `WeatherShadowFactor` reads. A receiver's
+// texel holds the opacity the sky draws over the sun, slid across the ground so
+// the cloud passes over the world instead of following the viewer.
+
+#extension GL_GOOGLE_include_directive : require
+#include "environment-clouds.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D opticalDepthImage;
+
+// `DomeCloudShadowUniforms`.
+layout(set = 2, binding = 0) uniform Pass {
+	vec4 Regions[4];
+	vec4 Controls;
+	vec4 ToSun;
+	vec4 Receiver;
+	// Cell size, detail, height and thickness.
+	vec4 Shape;
+	// Cover, density and the X/Z wind in cells.
+	vec4 Look;
+	// x: ground metres one noise cell spans.
+	vec4 Scale;
+	// Texels along a cascade, cascades, march steps and seed.
+	uvec4 Quality;
+	// x: `CloudComputeShader`.
+	uvec4 Shader;
+} pass;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, imageSize(opticalDepthImage)))) return;
+	uint cascade = uint(pixel.y) / pass.Quality.x;
+	if (cascade >= pass.Quality.y) {
+		imageStore(opticalDepthImage, pixel, vec4(0.0));
+		return;
+	}
+	vec2 uv = (vec2(pixel.x, pixel.y % int(pass.Quality.x)) + 0.5) / float(pass.Quality.x);
+	vec4 region = pass.Regions[cascade];
+	// Regions lie on the cloud's base. Follow the sunlight down to height zero.
+	vec2 ground = region.xy + (uv * 2.0 - 1.0) * region.z -
+		pass.ToSun.xz * (pass.Controls.y / pass.ToSun.y);
+	float alpha = DomeCloudAlpha(
+		pass.ToSun.xyz,
+		pass.Look.zw + ground / pass.Scale.x,
+		pass.Shape,
+		pass.Look.xy,
+		pass.Quality.z,
+		pass.Quality.w,
+		pass.Shader.x
+	);
+	// The four height bands share the depth, so a receiver inside the layer keeps part of it.
+	float opticalDepth = -log(max(1.0 - alpha, 1e-4));
+	imageStore(opticalDepthImage, pixel, vec4(opticalDepth * 0.25));
+}

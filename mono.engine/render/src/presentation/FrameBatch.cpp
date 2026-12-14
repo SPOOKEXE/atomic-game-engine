@@ -4,6 +4,7 @@
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/FramePreparation.hpp"
+#include "weather/DomeCloudShadows.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -72,6 +73,7 @@ namespace engine::render {
 		WeatherLevels(std::span<const WeatherGpuGeneration> generations) {
 			std::vector<PipelineRecorder::WorldLevels> worlds;
 			for (const auto &generation : generations) {
+				if (generation.Pages == nullptr) continue;
 				auto found = std::find_if(worlds.begin(), worlds.end(), [&](const auto &world) {
 					return world.World == generation.World;
 				});
@@ -403,7 +405,9 @@ namespace engine::render {
 		for (const View &view : views) {
 			const auto &environment =
 				view.OverrideLighting ? view.Lighting.EnvironmentState : previousLighting.EnvironmentState;
-			if (!environment.HasWeatherCompute || !environment.Weather.Enabled) continue;
+			if ((!environment.HasWeatherCompute || !environment.Weather.Enabled) &&
+				!DomeCloudCastsShadow(environment))
+				continue;
 			const uint32_t viewHeight =
 				view.Target && view.Target->IsValid() ? view.Target->Height : std::max(height, 1u);
 			const float projection =

@@ -18,7 +18,7 @@ back to the consumer's own behaviour, so nothing goes blank.
 |---|---|---|
 | `WeatherCompute` | Field source: seeded procedural field or stateful solver, canonical clock, events, checkpoints. `Domain` is `Bounded` or `Horizon` (`HorizonDistanceMetres`, default 16 km). Without a `CloudCompute` sourcing it, it draws itself with its own shadow settings | `mono.engine/scene/include/engine/scene/environment/WeatherCompute.hpp`, `mono.engine/scene/src/environment/WeatherCompute.cpp` |
 | `CloudCompute.Source` (`CloudSource`) | Draws a weather field volumetrically with its own look (shader preset, colour, cover, density). Without a source it shell-marches its own noise into the sky. `CloudCompute` is the only cloud class; `Clouds` and `CloudProcedural` documents load as it | `mono.engine/scene/include/engine/scene/environment/Atmosphere.hpp` |
-| `CloudShadows` | Child of the cloud that draws the weather (a `CloudCompute` with a `Source`, or the `WeatherCompute` itself). Sun transmittance from the parent's density; `Enabled = false` turns cloud shadows off. Clouds also light their own body with it | `Atmosphere.hpp`, `mono.engine/render/src/weather/WeatherShadows.cpp` |
+| `CloudShadows` | Child of the drawn cloud. Sun transmittance from the parent's density; `Enabled = false` turns cloud shadows off. Weather clouds also light their own body with it. A `CloudCompute` without a source casts the opacity it paints over the sun, as a layer 2 km up that stays put while the viewer moves | `Atmosphere.hpp`, `mono.engine/render/src/weather/WeatherShadows.cpp`, `mono.engine/render/src/weather/DomeCloudShadows.cpp` |
 | `Volume.Source` (`VolumeSource`) | `SourceChannel` (Fog, Humidity, Condensate, Rain, Debris) and `SourceScale`. `weather.volumes` samples the source at the volume centre each tick into `VolumeFieldSample`; `ResolveVolumes` scales the authored density by it. With a `WeatherVortex` source the volume follows the tornado's foot and the shader evaluates its condensation or debris at every step. Not saved or replicated | `mono.engine/scene/include/engine/scene/Volume.hpp` |
 | `GpuParticleField.Source` (`GpuParticleSource`) | Cosmetic rain, snow and hail look: three styles, population cap, rate scale. Weather decides where and how fast it falls, with roof occlusion and wind. Also takes packed spawn samples (`SetSpawnSamples`) for non-weather effects | `mono.engine/scene/include/engine/scene/environment/GpuParticleField.hpp`, `mono.engine/resources/shaders/gpu-particle-field.*` |
 | `PhysicalParticleField` (`PhysicalParticleSource`) | Gameplay particles: Q16 fixed point on server and client, spawns a pure function of seed, tick and weather sampled once per clock second (`weather::QueryWeatherAt`). Segment raycasts against anchored parts only. Response Bounce, Stick or Die. `OnParticleCollision` in Luau and JavaScript, capped by `MaxEventsPerStep`. Nothing replicates; late joiners replay the last lifetime silently | `mono.engine/scene/include/engine/scene/environment/PhysicalParticleField.hpp`, `mono.engine/game/src/PhysicalParticles.cpp` (`particles.physical`) |
@@ -144,14 +144,18 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    `weather-profile.glsl` shapes Cumulus, Stratus, Storm and Voxel bodies and
    `ProfileErode` detail.
    Direct sun is scaled by `WeatherShadowFactor`, plus a multiple-scattering
-   term and a weak back lobe.
+   term and a weak back lobe. The view's local lights that reach the layer add
+   the same scattering over their range and cone, dimmed by the cloud between
+   and shadowed by the `local-shadows` atlas when the node reads it.
 5. `weather-shadow.comp`: cloud shadow map. A stale ready map is kept one frame
    and rebuilt on the next record of its world, never deferred twice.
+   `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`
+   painted on the sky, from the noise `environment-clouds.glsl` shares with it.
 6. `weather-temporal.comp`, `weather-reconstruct.comp`: depth-aware temporal
    reconstruction. Camera cuts, travel over 32 m, preset and shadow toggles
    reset history. Exact-neutral samples preserve the scene bit for bit.
 7. `weather-fallback.frag`: bounded fragment clouds for Tier B, missing graph
-   products or refused compute.
+   products or refused compute. Local lights reach them unshadowed.
 
 Portal and mirror captures use stored depth, their own camera, bank-owned
 scratch, the generation's clock and no shared temporal history.

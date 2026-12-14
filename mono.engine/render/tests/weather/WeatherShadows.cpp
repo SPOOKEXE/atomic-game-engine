@@ -2,6 +2,7 @@
 
 #include "../RenderFixture.hpp"
 #include "resources/ShaderBinary.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherGpu.hpp"
 
 #include <engine/assets/Mesh.hpp>
@@ -209,6 +210,39 @@ TEST_CASE(
 	REQUIRE(low.Enabled);
 	CHECK(low.Lighting.Receiver.w > 0);
 	CHECK(low.Lighting.Receiver.w < 1);
+}
+
+TEST_CASE(
+	"a cloud painted on the sky plans a map that resolves and follows it", "[render][weather][shadows]"
+) {
+	scene::Environment environment;
+	environment.HasClouds = true;
+	environment.CloudVolume.CellSize = 1.5f;
+	environment.CloudLayer.WindSpeed = 10;
+	const std::array views{ViewAt({0, 5, 0})};
+	const core::Vector3 sun{-.3f, -.9f, 0};
+	const auto planned = [&] { return BuildDomeCloudShadowPlan(environment, sun, views); };
+	const auto first = planned();
+	REQUIRE(first.Map.Enabled);
+	// The finest texel is at most half a noise cell.
+	const float texel = first.Map.Lighting.Regions[0].z * 2 / float(first.Map.Resolution);
+	CHECK(texel <= first.Uniforms.Scale.x * .5f);
+	CHECK(first.Map.Lighting.Controls.y < DOME_CLOUD_ALTITUDE_METRES);
+	CHECK(first.Map.Lighting.Controls.z > DOME_CLOUD_ALTITUDE_METRES);
+	// The wind moves the shadow only once the move would show.
+	environment.CloudTime = 1;
+	CHECK(planned().Map.Signature == first.Map.Signature);
+	environment.CloudTime = 600;
+	CHECK(planned().Map.Signature != first.Map.Signature);
+	environment.CloudTime = 0;
+	environment.CloudLayer.Cover = .9f;
+	CHECK(planned().Map.Signature != first.Map.Signature);
+
+	environment.CloudLayer.Enabled = false;
+	CHECK_FALSE(planned().Map.Enabled);
+	environment.CloudLayer.Enabled = true;
+	environment.Weather.ShadowsEnabled = false;
+	CHECK_FALSE(planned().Map.Enabled);
 }
 
 TEST_CASE("weather shadows only publish maps from accepted commands", "[render][weather][shadows]") {
@@ -619,6 +653,27 @@ static void CheckShadowsAttenuateSunlight(test::FixtureDevice &fixture) {
 	OverlayImage overlay;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto direct = ReadCentre(fixture.Render, EXTENT);
+
+	// A cloud painted over the whole sky passes what it leaves of the sun. The
+	// weather drawn next replaces its map.
+	const auto weatherEnvironment = environment;
+	environment.HasWeatherCompute = false;
+	environment.CloudLayer.Density = .6f;
+	controls.ShadowDistanceMetres = 8192;
+	controls.ShadowsEnabled = true;
+	for (int frame = 0; frame < 2; ++frame) {
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		const auto painted = ReadCentre(fixture.Render, EXTENT);
+		for (uint32_t channel = 0; channel < 3; ++channel)
+			CHECK(painted[channel] == Catch::Approx(direct[channel] * .4f).epsilon(.01));
+	}
+	controls.ShadowsEnabled = false;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	CHECK(ReadCentre(fixture.Render, EXTENT)[0] == Catch::Approx(direct[0]).margin(.00001));
+	controls.ShadowsEnabled = true;
+	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	environment = weatherEnvironment;
+
 	controls.ShadowsEnabled = true;
 	REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	const auto shadowed = ReadCentre(fixture.Render, EXTENT);

@@ -553,7 +553,8 @@ namespace engine::render {
 			  &WeatherPrecipitationCompute,
 			  &WeatherTemporalCompute,
 			  &WeatherReconstructCompute,
-			  &WeatherShadowCompute}) {
+			  &WeatherShadowCompute,
+			  &DomeCloudShadowCompute}) {
 			if (*pipeline) SDL_ReleaseGPUComputePipeline(Device, *pipeline);
 			*pipeline = nullptr;
 		}

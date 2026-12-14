@@ -1,6 +1,7 @@
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherShadows.hpp"
 
 #include <algorithm>
@@ -17,12 +18,19 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const float effectiveDensity =
 			environment.CloudLayer.Density * std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f);
-		auto found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const bool painted = DomeCloudCastsShadow(environment);
+		auto *found = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		if (found == nullptr && painted && State->Caps.HasCompute) {
+			found = &State->WeatherGenerations.emplace_back();
+			found->World = Input.World;
+			found->Pipeline = Prepared.Pipeline->Name;
+		}
 		if (found == nullptr) return true;
-		const auto *inputs = found->InputsFor(Live.Command);
-		if (!State->Caps.HasCompute || !environment.HasWeatherCompute || !controls.Enabled ||
-			!controls.ShadowsEnabled || !(effectiveDensity > 0) || !inputs ||
-			inputs->Uniforms.Phase.z == UINT32_MAX || (!inputs->Stateful && found->FieldWords == 0)) {
+		const auto *inputs = painted ? nullptr : found->InputsFor(Live.Command);
+		const bool resident = environment.HasWeatherCompute && controls.Enabled && controls.ShadowsEnabled &&
+							  effectiveDensity > 0 && inputs && inputs->Uniforms.Phase.z != UINT32_MAX &&
+							  (inputs->Stateful || found->FieldWords != 0);
+		if (!State->Caps.HasCompute || (!painted && !resident)) {
 			found->Shadows = {};
 			return true;
 		}
@@ -40,15 +48,20 @@ namespace engine::render {
 			view.View.CameraPositionMetres = Input.CameraFrame.Position;
 			views[viewCount++] = view;
 		}
-		const WeatherShadowPlan plan = BuildWeatherShadowPlan(
-			controls,
-			*inputs,
-			{State->Sun.x, State->Sun.y, State->Sun.z},
-			effectiveDensity,
-			scene::MixSignature(environment.Clock.Epoch, environment.WeatherHistoryRevision),
-			std::span(views).first(viewCount),
-			WeatherLookOf(environment, controls)
-		);
+		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
+		const auto receivers = std::span(views).first(viewCount);
+		const DomeCloudShadowPlan dome = BuildDomeCloudShadowPlan(environment, sun, receivers);
+		const WeatherShadowPlan plan =
+			painted ? dome.Map
+					: BuildWeatherShadowPlan(
+						  controls,
+						  *inputs,
+						  sun,
+						  effectiveDensity,
+						  scene::MixSignature(environment.Clock.Epoch, environment.WeatherHistoryRevision),
+						  receivers,
+						  WeatherLookOf(environment, controls)
+					  );
 		if (!plan.Enabled) {
 			found->Shadows = {};
 			return true;
@@ -104,15 +117,18 @@ namespace engine::render {
 			return true;
 		}
 		found->Shadows.Deferred = false;
-		auto *cells = GraphBuffer(context.Reads[0], context, false);
-		auto *pages = GraphBuffer(context.Reads[1], context, false);
-		if (!cells || !pages || cells != found->Cells || pages != found->Pages) {
+		auto *cells = painted ? nullptr : GraphBuffer(context.Reads[0], context, false);
+		auto *pages = painted ? nullptr : GraphBuffer(context.Reads[1], context, false);
+		if (!painted && (!cells || !pages || cells != found->Cells || pages != found->Pages)) {
 			Count(RenderCounter::WeatherShadowMissingFields, 1);
 			return retainCompatible();
 		}
-		if (!State->WeatherShadowCompute)
-			State->WeatherShadowCompute = State->LoadComputePipeline("weather-shadow.comp", 0, 3, 1, 0, 8, 8);
-		if (!State->WeatherShadowCompute) {
+		SDL_GPUComputePipeline *&pipeline =
+			painted ? State->DomeCloudShadowCompute : State->WeatherShadowCompute;
+		if (!pipeline)
+			pipeline = painted ? State->LoadComputePipeline("environment-cloud-shadow.comp", 0, 0, 1, 0, 8, 8)
+							   : State->LoadComputePipeline("weather-shadow.comp", 0, 3, 1, 0, 8, 8);
+		if (!pipeline) {
 			Count(RenderCounter::WeatherShadowPipelineRefusals, 1);
 			return retainCompatible();
 		}
@@ -130,18 +146,20 @@ namespace engine::render {
 			return retainCompatible();
 		}
 		EnterNamedPass(context.Name);
-		if (!RecordWeatherShadows(
-				Live.Command,
-				State->WeatherShadowCompute,
-				cells,
-				pages,
-				target.Texture,
-				plan,
-				*inputs,
-				controls,
-				effectiveDensity,
-				found->Clock.Buffer
-			)) {
+		const bool recorded = painted ? RecordDomeCloudShadows(Live.Command, pipeline, target.Texture, dome)
+									  : RecordWeatherShadows(
+											Live.Command,
+											pipeline,
+											cells,
+											pages,
+											target.Texture,
+											plan,
+											*inputs,
+											controls,
+											effectiveDensity,
+											found->Clock.Buffer
+										);
+		if (!recorded) {
 			// A refused pass may have cycled the target. Never certify that backing as the old map.
 			found->Shadows = {};
 			Count(RenderCounter::WeatherShadowRecordRefusals, 1);

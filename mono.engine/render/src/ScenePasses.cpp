@@ -17,6 +17,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
 
@@ -643,8 +644,7 @@ namespace engine::render {
 			Prepared.DrawCamera.RenderFeatures.Disable & scene::ALL_RENDER_FEATURES,
 		};
 		const auto &environment = worldLighting.EnvironmentState;
-		if (environment.HasWeatherCompute && environment.Weather.Enabled &&
-			environment.Weather.ShadowsEnabled && GraphEnabled(core::Name("weather-shadow-map"))) {
+		if (CloudCastsShadow(environment) && GraphEnabled(core::Name("weather-shadow-map"))) {
 			// A later world producer may publish the map after these view controls were built.
 			lighting.CloudShadow.Receiver.w = -1;
 			const auto generation = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);

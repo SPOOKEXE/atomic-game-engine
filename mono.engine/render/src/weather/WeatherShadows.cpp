@@ -44,20 +44,17 @@ namespace engine::render {
 		static_assert(sizeof(WeatherShadowMapUniforms) == 512);
 	}
 
-	WeatherShadowPlan BuildWeatherShadowPlan(
+	WeatherShadowPlan PlaceCloudShadow(
 		const scene::WeatherCompute &controls,
-		const WeatherGpuInputs &inputs,
 		core::Vector3 sunDirection,
-		float appearanceDensity,
-		uint64_t timelineRevision,
 		std::span<const WeatherResidencyView> views,
 		const WeatherLook &look
 	) {
 		WeatherShadowPlan plan;
 		plan.Look = look;
 		plan.Look.Vertical = DrawnVertical(look, controls);
-		if (!controls.Enabled || !controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
-			!(controls.ShadowDistanceMetres > 0) || !(appearanceDensity > 0) || views.empty())
+		if (!controls.ShadowsEnabled || !(controls.ShadowStrength > 0) ||
+			!(controls.ShadowDistanceMetres > 0) || views.empty())
 			return plan;
 		const float length = sunDirection.Magnitude();
 		if (!(length > 0) || !std::isfinite(length)) return plan;
@@ -135,6 +132,33 @@ namespace engine::render {
 			 controls.BaseHeightMetres + controls.ThicknessMetres + padding,
 			 outer.y + outer.z + std::max(0.0f, toSun.Z * heightTravel) + padding}
 		};
+		plan.Enabled = true;
+		return plan;
+	}
+
+	uint64_t FoldCloudShadowPlacement(uint64_t signature, const WeatherShadowPlan &plan) {
+		signature = scene::MixSignature(signature, plan.Resolution);
+		for (const auto &region : plan.Lighting.Regions)
+			for (uint32_t lane = 0; lane < 4; ++lane)
+				signature = Mix(signature, region[lane]);
+		for (const auto vector : {plan.Lighting.Controls, plan.Lighting.ToSun, plan.Lighting.Receiver})
+			for (uint32_t lane = 0; lane < 4; ++lane)
+				signature = Mix(signature, vector[lane]);
+		return signature;
+	}
+
+	WeatherShadowPlan BuildWeatherShadowPlan(
+		const scene::WeatherCompute &controls,
+		const WeatherGpuInputs &inputs,
+		core::Vector3 sunDirection,
+		float appearanceDensity,
+		uint64_t timelineRevision,
+		std::span<const WeatherResidencyView> views,
+		const WeatherLook &look
+	) {
+		WeatherShadowPlan plan = PlaceCloudShadow(controls, sunDirection, views, look);
+		plan.Enabled = plan.Enabled && controls.Enabled && appearanceDensity > 0;
+		if (!plan.Enabled) return plan;
 		const uint64_t interval = std::max<uint64_t>(
 			1, uint64_t(std::ceil(std::max(controls.ShadowUpdateSeconds, 0.0f) * controls.TickRate))
 		);
@@ -147,7 +171,6 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, inputs.Compiled.Definition.LayerKey);
 		signature = scene::MixSignature(signature, inputs.Time.Revision);
 		signature = scene::MixSignature(signature, inputs.Time.PhaseTick / interval);
-		signature = scene::MixSignature(signature, plan.Resolution);
 		signature = Mix(signature, appearanceDensity);
 		// The look's drift is motion, refreshed with the field's own.
 		signature = scene::MixSignature(signature, look.Profile);
@@ -158,14 +181,7 @@ namespace engine::render {
 			signature = Mix(signature, plan.Look.Vertical[lane]);
 		signature = Mix(signature, controls.CondensateScale);
 		signature = Mix(signature, controls.LodError);
-		for (const auto &region : plan.Lighting.Regions)
-			for (uint32_t lane = 0; lane < 4; ++lane)
-				signature = Mix(signature, region[lane]);
-		for (const auto vector : {plan.Lighting.Controls, plan.Lighting.ToSun, plan.Lighting.Receiver})
-			for (uint32_t lane = 0; lane < 4; ++lane)
-				signature = Mix(signature, vector[lane]);
-		plan.Signature = signature;
-		plan.Enabled = true;
+		plan.Signature = FoldCloudShadowPlacement(signature, plan);
 		return plan;
 	}
 

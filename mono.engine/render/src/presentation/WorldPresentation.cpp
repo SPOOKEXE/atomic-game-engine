@@ -3,6 +3,7 @@
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
 #include "presentation/PresentationSourceRows.hpp"
+#include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -655,13 +656,6 @@ namespace engine::render {
 			return signature;
 		}
 
-		bool WeatherShadowLayerPresent(const scene::Environment &environment) {
-			const auto &weather = environment.Weather;
-			return environment.HasWeatherCompute && weather.Enabled && environment.HasClouds &&
-				   weather.ShadowsEnabled && weather.ShadowStrength > 0 && weather.ShadowDistanceMetres > 0 &&
-				   environment.CloudLayer.Density > 0 && environment.CloudLayer.Cover > 0;
-		}
-
 		uint64_t FoldWeatherState(uint64_t signature, const scene::Environment &environment) {
 			const auto &controls = environment.Weather;
 			signature = FoldPresentation(signature, environment.CloudProvider.Id);
@@ -803,7 +797,7 @@ namespace engine::render {
 			 environment.Textures.Left.IsValid() || environment.Textures.Right.IsValid() ||
 			 environment.Textures.Up.IsValid() || environment.Textures.Down.IsValid());
 		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 ||
-			   WeatherShadowLayerPresent(environment);
+			   CloudCastsShadow(environment);
 	}
 
 	uint64_t
@@ -954,7 +948,7 @@ namespace engine::render {
 		// of them must not redraw an identical scene.
 		const scene::Environment &environment = lighting.EnvironmentState;
 		const EnvironmentUniformModes environmentModes = EnvironmentModesOf(environment);
-		const bool weatherShadows = WeatherShadowLayerPresent(environment);
+		const bool cloudShadows = CloudCastsShadow(environment);
 		if (!EnvironmentLayerPresent(lighting)) {
 			environmentSignature = 0;
 		} else {
@@ -1003,8 +997,8 @@ namespace engine::render {
 						FoldPresentationObject(environmentSignature, environment.CloudVolume);
 				}
 			}
-			if (environmentModes.Clouds == 3 || weatherShadows) {
-				if (weatherShadows) {
+			if (environmentModes.Clouds == 3 || cloudShadows) {
+				if (cloudShadows) {
 					environmentSignature =
 						FoldPresentationObject(environmentSignature, environment.CloudLayer.Density);
 					environmentSignature =

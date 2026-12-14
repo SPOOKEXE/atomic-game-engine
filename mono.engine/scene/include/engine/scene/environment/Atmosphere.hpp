@@ -267,9 +267,10 @@ namespace engine::scene {
 	};
 
 	// Sun shadows cast by a cloud body, authored on a `CloudShadows` child of
-	// a `CloudCompute`. Present, it replaces the shadow settings of the weather
+	// the drawn cloud. Present, it replaces the shadow settings of the weather
 	// the cloud draws; with `Enabled` false the clouds cast no shadow. Absent,
-	// the weather's own shadow settings apply, as before.
+	// the weather's own shadow settings apply, or these defaults when the cloud
+	// draws no weather.
 	//
 	// @since v0.26
 	struct CloudShadows {
@@ -333,6 +334,8 @@ namespace engine::scene {
 		AtmosphereProcedural AirCompute;
 		Clouds CloudLayer;
 		CloudCompute CloudVolume;
+		// The drawn weather. Its shadow settings also hold for a cloud without
+		// weather, which leaves the rest at their defaults and `Enabled` false.
 		WeatherCompute Weather;
 		WeatherClock Clock;
 		// Local timeline corrections invalidate retained weather histories.

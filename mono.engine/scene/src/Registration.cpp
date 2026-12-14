@@ -2456,10 +2456,9 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the cloud that draws a weather field (a "
-		 "linked `CloudCompute` or the `WeatherCompute` itself): strength, distance, resolution, "
-		 "cascades and update rate. Present, it replaces the drawn weather's own shadow settings; "
-		 "disabled, clouds cast no shadow."},
+		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
+		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
+		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
