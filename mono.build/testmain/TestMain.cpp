@@ -16,9 +16,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -173,6 +177,41 @@ namespace {
 			return flattened;
 		}
 	};
+
+	// A temporary directory of this process's own, for as long as it runs.
+	//
+	// Tests name their files under `temp_directory_path`, and two copies of one
+	// suite may run at once: two checkouts, or two presets. Without this one copy
+	// deletes or rewrites what the other is reading. Programs a test starts
+	// inherit it.
+	class PrivateTemporaryDirectory {
+	  public:
+		PrivateTemporaryDirectory() {
+			std::random_device random;
+			std::error_code failed;
+			const std::filesystem::path shared = std::filesystem::temp_directory_path(failed);
+			if (failed) return;
+			const uint64_t drawn = (static_cast<uint64_t>(random()) << 32) | random();
+			// Short, because a socket path has about a hundred characters.
+			const std::filesystem::path own = shared / ("mono-test-" + std::to_string(drawn));
+			if (!std::filesystem::create_directory(own, failed)) return;
+			Path = own;
+#ifdef _WIN32
+			(void)_putenv_s("TMP", Path.string().c_str());
+#else
+			(void)setenv("TMPDIR", Path.c_str(), 1);
+#endif
+		}
+		~PrivateTemporaryDirectory() {
+			std::error_code ignored;
+			if (!Path.empty()) std::filesystem::remove_all(Path, ignored);
+		}
+		PrivateTemporaryDirectory(const PrivateTemporaryDirectory &) = delete;
+		PrivateTemporaryDirectory &operator=(const PrivateTemporaryDirectory &) = delete;
+
+	  private:
+		std::filesystem::path Path;
+	};
 }
 
 CATCH_REGISTER_LISTENER(SelectionListener)
@@ -213,5 +252,6 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	const PrivateTemporaryDirectory temporary;
 	return Catch::Session().run(argc, argv);
 }
