@@ -10,6 +10,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
@@ -1082,6 +1083,8 @@ namespace engine::physics {
 				store.Has<scene::Wormhole>(entity) || store.Has<scene::WormholeFramePiece>(entity) ||
 				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity))
 				continue;
+			// A seat or a ragdoll takes its character through with it.
+			if (store.Has<scene::CharacterHold>(entity)) continue;
 			const scene::Motion *motion = store.Get<scene::Motion>(entity);
 			if (motion == nullptr || !store.Has<scene::Simulated>(entity)) continue;
 			const PathEntry path = FirstEntryOf(

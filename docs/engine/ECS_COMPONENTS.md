@@ -338,6 +338,10 @@ state until v0.19.
 | `scene.PreviousTransform` | 28 | 4 | yes | yes | . | . | yes | Where `Transform::Frame` stood when the current tick began. The presentation pass blends between the two so drawing stays smooth between ticks. |
 | `scene.PublishedCatalogue` | 24 | 8 | yes | . | . | . | yes | Resource: the published mesh names in manifest order, as the content pump saw them. It backs `ContentService:GetPublishedMeshes`. |
 | `scene.QueryPassThrough` | 2 | 1 | yes | yes | . | . | . | Which kinds of query go straight through a part that still collides: a camera's, an aim's, or both. |
+| `scene.RagdollBody` | 48 | 8 | yes | yes | . | . | . | On each body of a limp character: its controller, the bone it turns and where it sits on it. |
+| `scene.RagdollController` | 24 | 4 | yes | yes | . | . | . | On a `RagdollController`: whether its character is limp, is asked to be, or waits for room to get up, and when a limp one gets up by itself. |
+| `scene.RagdollLimb` | 84 | 4 | yes | . | . | . | . | On a `RagdollLimb`: the bone one limb moves, the bone it hangs from, its shape, share of the mass, joint limits and self-collision group. Saved by name. |
+| `scene.RagdollPose` | 88 | 4 | yes | yes | . | . | . | On a bone a limb turns, where the character is drawn: the limb's place, the animated pose under it and how much of each shows. |
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
@@ -504,4 +508,4 @@ state until v0.19.
 
 ---
 
-415 components registered by the engine, 0 without a description.
+419 components registered by the engine, 0 without a description.

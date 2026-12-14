@@ -5230,6 +5230,33 @@ declare extern type Seat extends Attachment with
 	Vehicle: Instance
 end
 
+declare extern type RagdollController extends Instance with
+	Active: boolean
+	AutoRecover: boolean
+	read Blocked: boolean
+	Enabled: boolean
+	read Limp: boolean
+	Mass: number
+	MinimumTime: number
+	RestSpeed: number
+	read Revision: number
+end
+
+declare extern type RagdollLimb extends Instance with
+	read Bone: string
+	write Bone: string?
+	read Group: string
+	write Group: string?
+	LowerAngles: Vector3
+	MassShare: number
+	Offset: CFrame
+	read ParentBone: string
+	write ParentBone: string?
+	Shape: Enum_ShapeKind
+	Size: Vector3
+	UpperAngles: Vector3
+end
+
 declare extern type GpuBodyField extends PVInstance with
 	AngularDamping: number
 	Bounds: Vector3
@@ -6967,6 +6994,8 @@ type CreatableInstances = {
 	VehicleController: VehicleController,
 	WheelConstraint: WheelConstraint,
 	Seat: Seat,
+	RagdollController: RagdollController,
+	RagdollLimb: RagdollLimb,
 	GpuBodyField: GpuBodyField,
 }
 

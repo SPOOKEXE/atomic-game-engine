@@ -4835,6 +4835,30 @@ declare interface Seat extends Attachment {
 	Vehicle: Instance;
 }
 
+declare interface RagdollController extends Instance {
+	Active: boolean;
+	AutoRecover: boolean;
+	readonly Blocked: boolean;
+	Enabled: boolean;
+	readonly Limp: boolean;
+	Mass: number;
+	MinimumTime: number;
+	RestSpeed: number;
+	readonly Revision: number;
+}
+
+declare interface RagdollLimb extends Instance {
+	Bone: string;
+	Group: string;
+	LowerAngles: Vector3;
+	MassShare: number;
+	Offset: CFrame;
+	ParentBone: string;
+	Shape: Enum.ShapeKind;
+	Size: Vector3;
+	UpperAngles: Vector3;
+}
+
 declare interface GpuBodyField extends PVInstance {
 	AngularDamping: number;
 	Bounds: Vector3;
@@ -6336,6 +6360,8 @@ declare const Instance: {
 		(className: "VehicleController", parent?: Instance): VehicleController;
 		(className: "WheelConstraint", parent?: Instance): WheelConstraint;
 		(className: "Seat", parent?: Instance): Seat;
+		(className: "RagdollController", parent?: Instance): RagdollController;
+		(className: "RagdollLimb", parent?: Instance): RagdollLimb;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 	};
 };

@@ -348,6 +348,12 @@ namespace engine::replication {
 			return true;
 		}
 
+		// How a viewer blends between a clip and a limp body. The bodies cross and
+		// each viewer poses from them.
+		if (component == "scene.RagdollPose") {
+			return true;
+		}
+
 		// What physics found a wheel doing, rewritten every step. The wheel's own
 		// transform is what a client draws.
 		if (component == "scene.WheelState") {

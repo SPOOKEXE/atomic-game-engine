@@ -117,6 +117,10 @@ namespace registration_test {
 		"scene.VehicleIntent",
 		"scene.Seat",
 		"scene.CharacterHold",
+		"scene.RagdollController",
+		"scene.RagdollLimb",
+		"scene.RagdollBody",
+		"scene.RagdollPose",
 	};
 }
 
@@ -220,6 +224,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 		"WheelConstraint",
 		"VehicleController",
 		"Seat",
+		"RagdollController",
+		"RagdollLimb",
 		"Service",
 		"Workspace",
 		"Lighting",

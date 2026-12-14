@@ -21,6 +21,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -1415,6 +1416,7 @@ namespace engine::scene {
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
 			RegisterSeatClass();
+			RegisterRagdollClasses();
 			RegisterGpuBodyFieldClass();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);

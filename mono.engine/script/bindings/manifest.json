@@ -5979,6 +5979,50 @@
 			]
 		},
 		{
+			"name": "RagdollController",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.RagdollController"],
+			"properties": [
+				{"name": "Active", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "AutoRecover", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "Blocked", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.RagdollController"], "writes": []},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "Limp", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.RagdollController"], "writes": []},
+				{"name": "Mass", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "MinimumTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "RestSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollController"], "writes": ["scene.RagdollController"]},
+				{"name": "Revision", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.RagdollController"], "writes": []}
+			]
+		},
+		{
+			"name": "RagdollLimb",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.RagdollLimb"],
+			"properties": [
+				{"name": "Bone", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Group", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "LowerAngles", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "MassShare", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Offset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ParentBone", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Shape", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ShapeKind", "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "Size", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]},
+				{"name": "UpperAngles", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.RagdollLimb"], "writes": ["scene.RagdollLimb"]}
+			]
+		},
+		{
 			"name": "GpuBodyField",
 			"parent": "PVInstance",
 			"constructible": true,

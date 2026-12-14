@@ -36,6 +36,10 @@ namespace engine::physics {
 		// id.
 		std::span<const ecs::Entity> Ignore;
 
+		// The height over `From` to try first, in metres: what it takes to have the
+		// feet on the ground when `From` is lower than a standing middle.
+		float Lift = 0.0f;
+
 		// Whether to look beside `From` before above it.
 		bool Aside = false;
 	};
@@ -54,7 +58,8 @@ namespace engine::physics {
 	size_t CarrySeated(ecs::Store &store);
 
 	// Lets go of every character whose seat no longer has it, beside the seat and
-	// at its speed. One with nowhere to stand stays held and is tried again.
+	// at its speed, and of one whose ragdoll is gone. One with nowhere to stand
+	// stays held and is tried again.
 	//
 	// @return How many were let go.
 	size_t ReleaseHeldCharacters(ecs::Store &store);

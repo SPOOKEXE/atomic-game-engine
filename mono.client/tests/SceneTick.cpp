@@ -1342,9 +1342,10 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// the camera script places the eye. Clip timelines, root motion and terrain
 	// streaming precede simulation, and the character controller's tier, step
 	// and animate run beside the script runtime. Seats are settled before that
-	// step and carry who sits in them after physics. The physics hooks close
-	// each tick's query record last.
-	REQUIRE(timings.size() == 53);
+	// step and carry who sits in them after physics, and so are ragdolls, whose
+	// bones are posed before collection. The physics hooks close each tick's
+	// query record last.
+	REQUIRE(timings.size() == 56);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

@@ -24,12 +24,14 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
@@ -70,7 +72,8 @@ namespace {
 		store.Each<const Humanoid>([&](engine::ecs::Entity row, const Humanoid &humanoid) {
 			const engine::ecs::Entity root =
 				humanoid.RootPart == engine::ecs::NULL_ENTITY ? row : humanoid.RootPart;
-			if (store.Has<engine::scene::CharacterRoot>(root) && store.Has<engine::scene::Simulated>(root))
+			if (store.Has<engine::scene::CharacterRoot>(root) && store.Has<engine::scene::Simulated>(root) &&
+				!store.Has<engine::scene::CharacterHold>(root))
 				walkers.emplace_back(row, root);
 		});
 		const float delta = static_cast<float>(store.Time().Delta);
@@ -866,6 +869,25 @@ namespace {
 			engine::scene::MakePart(throat.World, floor), engine::scene::WorkspaceOf(throat.World)
 		);
 	}
+}
+
+TEST_CASE("A seated character goes through with its seat and never by itself", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	Throat throat({"tall door", WormholeShape::Box, {3.0f, 4.0f, 0.05f}}, rate, 0.001f, 0.0f, true);
+	const Walker walker = PlaceWalker(throat, {0.0f, 0.0f, -20.0f});
+	const Entity carrier = throat.Ball({0.0f, 0.0f, -4.0f}, {0.0f, 1.0f, 30.0f});
+	REQUIRE(throat.World.SetParent(carrier, engine::scene::WorkspaceOf(throat.World)));
+	const Entity seat = throat.World.CreateInstance(engine::ecs::Classes::Find(Name("Seat")), "Seat");
+	REQUIRE(throat.World.SetParent(seat, carrier));
+	REQUIRE(engine::scene::Sit(throat.World, seat, walker.Humanoid));
+	for (int tick = 0; tick < throat.TicksIn(0.4); ++tick) {
+		throat.Tick();
+		CHECK_FALSE(throat.World.Has<WormholeRider>(walker.Root));
+	}
+	CHECK(throat.At(carrier).X > 50.0f);
+	CHECK((throat.At(walker.Root) - throat.At(carrier)).Magnitude() < 2.0f);
+	CHECK(engine::scene::SeatOf(throat.World, walker.Humanoid) == seat);
 }
 
 // A wall doorway 8 tall on a flush floor: the character runs at it and jumps

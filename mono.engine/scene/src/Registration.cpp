@@ -42,6 +42,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
@@ -4051,6 +4052,7 @@ namespace engine::scene {
 		// Appended for the same reason: seats, and what carries a character.
 		RegisterSeatComponent();
 		RegisterCharacterHoldComponent();
+		RegisterRagdollComponents();
 		RegisterGpuBodyFieldComponent();
 	}
 

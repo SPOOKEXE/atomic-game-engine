@@ -4,6 +4,7 @@
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/HeldCharacters.hpp>
+#include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
@@ -45,8 +46,25 @@ namespace engine::physics {
 			LinkCharacters(store);
 		});
 
-		// Who is in which seat is settled before anybody walks or any wheel is
-		// driven: up first, so that a character back on its feet steps this tick.
+		// Who is limp and who is in which seat is settled before anybody walks or any
+		// wheel is driven: up first, so that a character back on its feet steps this
+		// tick. Ragdolls before seats, since going limp takes a character out of one.
+		scheduler.Add(
+			"character.ragdolls",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)StepRagdolls(store);
+			},
+			ecs::SystemOrder{{"character.seats"}, {"character.link"}, {"character.step"}}
+		);
+		scheduler.Add(
+			"character.ragdolls.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarryRagdolls(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
 		scheduler.Add(
 			"character.seats",
 			ecs::Phase::PreSimulation,

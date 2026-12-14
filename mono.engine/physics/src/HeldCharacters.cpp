@@ -7,6 +7,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 
 #include <algorithm>
@@ -57,15 +58,26 @@ namespace engine::physics {
 			scene::CharacterHold Hold;
 		};
 
-		std::vector<Held> HeldBy(ecs::Store &store, scene::HoldKind kind) {
+		std::vector<Held> HeldCharacters(ecs::Store &store) {
 			std::vector<Held> held;
 			store.Each<const scene::CharacterHold>([&](Entity root, const scene::CharacterHold &hold) {
-				if (hold.Kind == kind) held.push_back({root, hold});
+				held.push_back({root, hold});
 			});
 			std::sort(held.begin(), held.end(), [](const Held &a, const Held &b) {
 				return ById(a.Root, b.Root);
 			});
 			return held;
+		}
+
+		// Whether whoever took the character still has it.
+		bool StillHeld(const ecs::Store &store, const scene::CharacterHold &hold) {
+			if (hold.Kind == scene::HoldKind::Seat) {
+				const scene::Seat *seat = store.Get<scene::Seat>(hold.By);
+				return seat != nullptr && seat->Occupant == hold.Humanoid;
+			}
+			const auto *ragdoll = store.Get<scene::RagdollController>(hold.By);
+			return ragdoll != nullptr && ragdoll->Limp &&
+				   scene::RagdollHumanoid(store, hold.By) == hold.Humanoid;
 		}
 	}
 
@@ -107,7 +119,7 @@ namespace engine::physics {
 		};
 		const auto ring = [&](float radius) -> std::optional<CFrame> {
 			for (size_t level = 0; level < HEIGHTS; level++) {
-				const float height = static_cast<float>(level) * HEIGHT_STEP;
+				const float height = search.Lift + static_cast<float>(level) * HEIGHT_STEP;
 				// The left first, then round both ways from there.
 				for (size_t step = 0; step < (radius > 0.0f ? RING_DIRECTIONS : 1); step++) {
 					const float turn =
@@ -130,9 +142,8 @@ namespace engine::physics {
 		ENGINE_PROFILE_CAT("character.seats.carry", core::ProfileCategory::Physics);
 		static const core::Name SEATED(scene::SEATED_STATE);
 		size_t placed = 0;
-		for (const Held &held : HeldBy(store, scene::HoldKind::Seat)) {
-			const scene::Seat *seat = store.Get<scene::Seat>(held.Hold.By);
-			if (seat == nullptr || seat->Occupant != held.Hold.Humanoid) continue;
+		for (const Held &held : HeldCharacters(store)) {
+			if (held.Hold.Kind != scene::HoldKind::Seat || !StillHeld(store, held.Hold)) continue;
 			const Entity part = store.ParentOf(held.Hold.By);
 			const CFrame at = scene::SeatedFrame(store, held.Hold.By);
 			store.Set(held.Root, scene::Transform{at});
@@ -156,12 +167,12 @@ namespace engine::physics {
 	size_t ReleaseHeldCharacters(ecs::Store &store) {
 		if (store.AdoptOnly()) return 0;
 		size_t released = 0;
-		for (const Held &held : HeldBy(store, scene::HoldKind::Seat)) {
-			const scene::Seat *seat = store.Get<scene::Seat>(held.Hold.By);
-			if (seat != nullptr && seat->Occupant == held.Hold.Humanoid) continue;
+		for (const Held &held : HeldCharacters(store)) {
+			if (StillHeld(store, held.Hold)) continue;
 			const auto *placed = store.Get<scene::Transform>(held.Root);
 			if (placed == nullptr) continue;
-			const Entity part = seat == nullptr ? ecs::NULL_ENTITY : store.ParentOf(held.Hold.By);
+			const Entity part =
+				store.Has<scene::Seat>(held.Hold.By) ? store.ParentOf(held.Hold.By) : ecs::NULL_ENTITY;
 			std::vector<Entity> through = scene::ConstrainedAssembly(store, part);
 			if (through.empty() && part != ecs::NULL_ENTITY) through.push_back(part);
 			StandingSearch search;
