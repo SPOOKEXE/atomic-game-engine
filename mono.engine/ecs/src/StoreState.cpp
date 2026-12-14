@@ -313,17 +313,8 @@ namespace engine::ecs {
 		}
 	}
 
-	void DestroyEntity(StoreState &state, Entity entity) {
+	void ShelveEntity(StoreState &state, Entity entity) {
 		const EntityId id = EntityId::Of(entity);
-		if (!state.Directory.Alive(id.Index, id.Generation)) {
-			return;
-		}
-
-		if (state.DeferDepth > 0) {
-			state.Commands.push_back(Command{Command::Kind::Destroy, entity, ComponentId{}, nullptr});
-			return;
-		}
-
 		// **Attributes go with the row, because entity ids are reused.** The
 		// table is keyed by id and a freed slot is handed straight to the next
 		// `Create`, so an entry left behind surfaces as somebody else's attribute
@@ -361,6 +352,21 @@ namespace engine::ecs {
 			state.NamesByIndex.erase(named);
 		}
 
+		state.Directory.Relocate(id.Index, EntityLocation{});
+	}
+
+	void DestroyEntity(StoreState &state, Entity entity) {
+		const EntityId id = EntityId::Of(entity);
+		if (!state.Directory.Alive(id.Index, id.Generation)) {
+			return;
+		}
+
+		if (state.DeferDepth > 0) {
+			state.Commands.push_back(Command{Command::Kind::Destroy, entity, ComponentId{}, nullptr});
+			return;
+		}
+
+		ShelveEntity(state, entity);
 		state.Directory.Free(id.Index);
 	}
 

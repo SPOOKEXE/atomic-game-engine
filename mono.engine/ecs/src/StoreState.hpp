@@ -577,6 +577,10 @@ namespace engine::ecs {
 	// @param entity The generation to destroy. A stale handle does nothing.
 	void DestroyEntity(StoreState &state, Entity entity);
 
+	// Takes an entity's row, attributes and name away and keeps its handle, so
+	// nothing else is ever created under it. The other half of `DestroyEntity`.
+	void ShelveEntity(StoreState &state, Entity entity);
+
 	// Reports whether a handle names a live entity at the generation it was
 	// issued with.
 	//

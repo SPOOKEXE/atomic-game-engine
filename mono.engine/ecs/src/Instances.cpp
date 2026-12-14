@@ -1356,6 +1356,18 @@ namespace engine::ecs {
 		DestroyEntity(state, instance);
 	}
 
+	void AnnounceRemoval(StoreState &state, Entity instance) {
+		NotifyRemoving(state, instance, ParentOf(state, instance), NULL_ENTITY, true);
+	}
+
+	void ShelveInstances(StoreState &state, std::span<const Entity> nodes) {
+		const SilentRemovalGuard guard(state);
+		for (auto node = nodes.rbegin(); node != nodes.rend(); ++node) {
+			SetParent(state, *node, NULL_ENTITY);
+			ShelveEntity(state, *node);
+		}
+	}
+
 	void DestroyInstance(StoreState &state, Entity instance) {
 		if (!IsEntityAlive(state, instance)) return;
 

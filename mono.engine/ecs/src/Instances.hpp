@@ -270,6 +270,15 @@ namespace engine::ecs {
 	// @param instance The root of the subtree to destroy.
 	void DestroyInstance(StoreState &state, Entity instance);
 
+	// Announces that an instance and its subtree are leaving the world.
+	void AnnounceRemoval(StoreState &state, Entity instance);
+
+	// Takes whole subtrees out of the world without another announcement and
+	// keeps their handles.
+	//
+	// @param nodes Every instance of the subtrees, parents before children.
+	void ShelveInstances(StoreState &state, std::span<const Entity> nodes);
+
 	// Validates after removal notifications and before the subtree is destroyed.
 	bool DestroyInstancePrepared(
 		StoreState &state,

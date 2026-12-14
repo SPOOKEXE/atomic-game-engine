@@ -1335,6 +1335,36 @@ namespace engine::ecs {
 		// @param instance The root of the subtree to destroy.
 		void DestroyInstance(Entity instance);
 
+		// Takes subtrees out of the world and writes them, so `Unshelve` can put
+		// them back under the same handles.
+		//
+		// The removal is announced as a destroy is. A shelved handle stays
+		// alive and has no row, so nothing else is created under it, and a
+		// snapshot keeps that. What is written holds every component that can
+		// be saved, the attributes, the tree and each root's place in it.
+		//
+		// Refused, with nothing taken out, while writes are deferred, for a
+		// root that is not an instance, or when a subtree holds a predicted,
+		// protected or named entity or a component that cannot be saved.
+		//
+		// @param roots  The subtrees. None may be inside another.
+		// @param writer Where they are written.
+		// @return `false` when refused.
+		bool Shelve(std::span<const Entity> roots, core::ByteWriter &writer);
+
+		// Puts back what `Shelve` took out, under the same handles.
+		//
+		// The whole of it is checked first, and a refusal changes nothing. A
+		// root whose parent has gone comes back without one.
+		//
+		// @param reader What `Shelve` wrote.
+		// @param roots  Receives the subtree roots, in the order they were given.
+		// @return `false` for damaged bytes, or a handle that is not shelved here.
+		bool Unshelve(core::ByteReader &reader, std::vector<Entity> &roots);
+
+		// Frees the handle of every shelved entity named. Others are left alone.
+		void DiscardShelved(std::span<const Entity> shelved);
+
 		// Destroys an instance on behalf of whoever is authoring the world.
 		//
 		// **The same call with the protection applied**, and the split is the
