@@ -40,10 +40,11 @@ namespace engine::replication {
 			return {2, true};
 		case MessageKind::Applied:
 			return {3, true};
-		case MessageKind::User:
-			return {4, true};
 		case MessageKind::Identify:
-			return {5, true};
+		case MessageKind::User:
+			// Together, because streams are not ordered against each other and
+			// what a client says has to be read after the proof of who it is.
+			return {4, true};
 
 		case MessageKind::Delta:
 			return {8, false};

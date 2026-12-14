@@ -3676,6 +3676,10 @@ namespace server {
 			reserved != TeleportReservations.end() &&
 			(reserved->second.Client.empty() || (key && key->ToHex() == reserved->second.Client));
 		if (reserved == TeleportReservations.end() || !keyMatches || Players.contains(client.Index)) {
+			const char *why = reserved == TeleportReservations.end() ? "no arrival holds its token"
+							  : !keyMatches							 ? "the arrival is for another key"
+																	 : "it already has a player";
+			ENGINE_WARN("server: refused a teleport claim from client {}: {}", client.Index, why);
 			ReplyToAdmission(client, game::EncodePortalSession(response));
 			return;
 		}

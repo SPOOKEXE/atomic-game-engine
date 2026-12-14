@@ -372,6 +372,36 @@ TEST_CASE("a client proves an identity over QUIC", "[replication][quic]") {
 	CHECK(pair.Replica.Get<Spot>(marker) != nullptr);
 }
 
+TEST_CASE("what a client says is read after the proof of who it is", "[replication][quic]") {
+	// The proof and the message are queued in one tick, and either may be lost
+	// and sent again.
+	const std::optional<engine::assets::SigningKey> key = engine::assets::SigningKey::FromSeed(Seed());
+	REQUIRE(key.has_value());
+	for (uint64_t seed = 1; seed <= 12; ++seed) {
+		CAPTURE(seed);
+		LossSettings bad;
+		bad.LossChance = 0.2f;
+		bad.ReorderChance = 0.2f;
+		bad.Seed = seed;
+		Pair pair(bad);
+		ConnectorSettings connecting;
+		connecting.ClientIdentity = &key.value();
+		pair.Client =
+			std::make_unique<Connector>(*pair.ClientWire, pair.ServerWire->Local(), pair.Now, connecting);
+		std::vector<bool> known;
+		pair.Server->OnUserMessage([&](ClientId client, std::span<const std::byte>) {
+			known.push_back(pair.Server->IdentityOf(client).has_value());
+		});
+		bool said = false;
+		for (uint64_t tick = 1; tick <= 1'200 && known.empty(); ++tick) {
+			pair.Tick(tick);
+			said = said || pair.Client->SendUser(Bytes("it is me"), pair.Now);
+		}
+		REQUIRE(known.size() == 1);
+		CHECK(known.front());
+	}
+}
+
 // --- over a link that loses things ------------------------------------------
 
 TEST_CASE("a world replicates over QUIC across a lossy link", "[replication][quic]") {
