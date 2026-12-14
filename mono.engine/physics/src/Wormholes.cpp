@@ -14,6 +14,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -361,22 +362,37 @@ namespace engine::physics {
 			return pair.State.RemoteSide == IndexOf(side);
 		}
 
+		// Whether nothing may leave through a side: its mouth is a stand-in, or
+		// the cells around it are not loaded yet (`scene::IsRegionLoaded`).
+		bool Shut(const ecs::Store &store, const Pair &pair, MouthSide side) {
+			return Remote(pair, side) || !scene::IsRegionLoaded(
+											 store,
+											 FrameOf(pair, side).Position,
+											 pair.State.LensRadius + scene::PORTAL_ARRIVAL_MARGIN
+										 );
+		}
+
 		// Advances a rider by `seconds`. A rider that would leave through a
-		// stand-in is the far world's to finish, so it stops inside the throat
-		// instead: at the longest halving of `seconds` that keeps it in, which
-		// takes it at least half way to the far edge each tick and so across
-		// w = 0 however short the throat and however long the tick. It then
-		// waits there for its handoff to seal. The returned step never leaves
-		// through a stand-in.
+		// stand-in is the far world's to finish, and one that would leave into
+		// cells that are not here would fall out of the world, so either stops
+		// inside the throat: at the longest halving of `seconds` that keeps it
+		// in, which takes it at least half way to the far edge each tick and so
+		// across w = 0 however short the throat and however long the tick. It
+		// then waits there for its handoff to seal, or for the cells. The
+		// returned step never leaves through a side that is shut.
 		wormhole::RiderStep AdvanceHeld(
-			const Pair &pair, wormhole::WormholeRider &rider, wormhole::RiderAxes &axes, double seconds
+			const ecs::Store &store,
+			const Pair &pair,
+			wormhole::WormholeRider &rider,
+			wormhole::RiderAxes &axes,
+			double seconds
 		) {
 			const wormhole::WormholeRider before = rider;
 			const wormhole::RiderAxes axesBefore = axes;
 			const wormhole::MarchSettings settings = wormhole::RiderSettings(pair.Shape);
 			const wormhole::RiderStep step =
 				wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
-			if (!step.Left || !Remote(pair, step.LeftSide)) return step;
+			if (!step.Left || !Shut(store, pair, step.LeftSide)) return step;
 			rider = before;
 			axes = axesBefore;
 			double part = seconds;
@@ -947,7 +963,7 @@ namespace engine::physics {
 						rider.Speed = 0.0;
 				}
 			}
-			const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
+			const wormhole::RiderStep step = AdvanceHeld(store, *pair, rider, axes, seconds);
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *pair);
 			if (step.Lost) {
@@ -1050,7 +1066,7 @@ namespace engine::physics {
 			wormhole::WormholeRider rider = started->first;
 			wormhole::RiderAxes axes = started->second;
 			const wormhole::RiderStep step =
-				AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+				AdvanceHeld(store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *capture.Into);
 			++captured;
@@ -1471,7 +1487,7 @@ namespace engine::physics {
 			rider.Speed = input * walkSpeed;
 		else
 			rider.Speed = 0.0;
-		const wormhole::RiderStep step = AdvanceHeld(*pair, rider, axes, seconds);
+		const wormhole::RiderStep step = AdvanceHeld(store, *pair, rider, axes, seconds);
 		return SettlePredicted(throat, stored, *pair, rider, axes, step, frame, linear);
 	}
 
@@ -1505,7 +1521,7 @@ namespace engine::physics {
 		wormhole::WormholeRider rider = started->first;
 		wormhole::RiderAxes axes = started->second;
 		const wormhole::RiderStep step =
-			AdvanceHeld(*capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+			AdvanceHeld(store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
 		// A capture whose first step is lost stays a rider, as on the authority,
 		// and the next step decides.
 		wormhole::RiderStep settled = step;

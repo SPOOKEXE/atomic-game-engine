@@ -5,6 +5,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/Postbox.hpp>
@@ -140,7 +141,8 @@ namespace engine::scene {
 		const ecs::Store &store,
 		const StreamingSettings &settings,
 		bool preview,
-		std::vector<world::InterestSource> &out
+		std::vector<world::InterestSource> &out,
+		PortalClosure *portals
 	) {
 		using world::CellNeed;
 		const ActiveCamera *active = store.Resource<ActiveCamera>();
@@ -169,6 +171,7 @@ namespace engine::scene {
 				const float horizontal = vertical * StreamingClamp(active->AspectRatio, 0.01f, 100.0f, 1.0f);
 				camera.ConeCosine = 1.0f / std::sqrt(1.0f + vertical * vertical + horizontal * horizontal);
 			}
+			const size_t first = out.size();
 			out.push_back(camera);
 
 			world::InterestSource ears;
@@ -180,16 +183,18 @@ namespace engine::scene {
 			ears.EnterRange = settings.AudioRange;
 			ears.LeaveRange = settings.AudioRange * 1.25f;
 			if (!preview) out.push_back(ears);
+			AppendPortalInterest(store, settings, first, out, portals);
 		}
 		if (const LocalPlayer *local = store.Resource<LocalPlayer>())
-			AppendCharacterInterest(store, settings, local->Instance, out);
+			AppendCharacterInterest(store, settings, local->Instance, out, portals);
 	}
 
 	void AppendCharacterInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,
 		ecs::Entity player,
-		std::vector<world::InterestSource> &out
+		std::vector<world::InterestSource> &out,
+		PortalClosure *portals
 	) {
 		if (!store.Alive(player)) return;
 		const auto *rig = store.Get<Character>(CharacterOf(store, player));
@@ -210,5 +215,6 @@ namespace engine::scene {
 		body.EnterRange = settings.StreamingRange;
 		body.LeaveRange = settings.LeaveRange;
 		out.push_back(body);
+		AppendPortalInterest(store, settings, out.size() - 1, out, portals);
 	}
 }

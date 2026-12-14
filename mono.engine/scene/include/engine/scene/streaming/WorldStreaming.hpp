@@ -279,23 +279,30 @@ namespace engine::scene {
 	// is a service's business. Only these may be in a `PresentationOnly` cell.
 	bool IsSceneryOnly(const ecs::Store &store, ecs::Entity root);
 
-	// Appends what the local viewer asks for: the live camera, its ears, and the
-	// local character.
+	struct PortalClosure;
+
+	// Appends what the local viewer asks for: the live camera, its ears, the
+	// local character, and what any of them sees or is about to reach through a
+	// wormhole.
 	//
 	// @param preview True for a Studio viewport, whose camera is never urgent.
+	// @param portals What following mouths came to, added to.
 	void AppendViewerInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,
 		bool preview,
-		std::vector<world::InterestSource> &out
+		std::vector<world::InterestSource> &out,
+		PortalClosure *portals = nullptr
 	);
 
-	// Appends what one player's character asks for. Nothing without a body.
+	// Appends what one player's character asks for, and the same through
+	// wormholes. Nothing without a body.
 	void AppendCharacterInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,
 		ecs::Entity player,
-		std::vector<world::InterestSource> &out
+		std::vector<world::InterestSource> &out,
+		PortalClosure *portals = nullptr
 	);
 
 	// The components above. Called by `RegisterSceneComponents`.

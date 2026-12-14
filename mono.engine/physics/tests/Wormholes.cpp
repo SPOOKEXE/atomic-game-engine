@@ -29,6 +29,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
@@ -945,4 +946,36 @@ TEST_CASE(
 		CHECK(eye.Position.Z > 0.5f);
 		CHECK((eye.LookVector() - look).Magnitude() < 1e-3f);
 	}
+}
+
+TEST_CASE("Nothing comes out of a mouth whose cells are not loaded", "[physics][wormhole][streaming]") {
+	using namespace engine::scene;
+	using engine::world::CellState;
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	Throat throat(SHAPES[2], rate, 0.15f, 0.05f, true);
+	Store &store = throat.World;
+	const Entity service = WorldStreamingServiceOf(store);
+	store.GetMutable<StreamingSettings>(service)->Enabled = true;
+	store.GetMutable<StreamingSettings>(service)->CellSize = {50.0f, 50.0f, 50.0f};
+	const Entity row = store.CreateInstance(StreamingCellClass(), "Far");
+	REQUIRE(store.SetParent(row, service));
+	store.GetMutable<StreamingCellDeclaration>(row)->Coordinate = {2, 0, 0};
+	store.Set(row, CellResidency{});
+
+	const Entity ball = throat.Ball({0.0f, 0.0f, -0.6f}, {0.0f, 0.0f, 8.0f});
+	REQUIRE(store.SetParent(ball, WorkspaceOf(store)));
+	throat.Run(1.5);
+	REQUIRE(store.Has<WormholeRider>(ball));
+	CHECK(store.Get<WormholeRider>(ball)->AuthoritySide == 1);
+
+	CellResidency loaded;
+	for (const CellState to :
+		 {CellState::Requested, CellState::Preparing, CellState::Staged, CellState::Active})
+		REQUIRE(loaded.Life.Advance(to));
+	store.Set(row, loaded);
+	throat.Run(0.5);
+	CHECK_FALSE(store.Has<WormholeRider>(ball));
+	CHECK(throat.At(ball).X > 50.0f);
+	CHECK(throat.At(ball).Z > 0.5f);
 }

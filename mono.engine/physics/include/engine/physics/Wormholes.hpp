@@ -31,6 +31,9 @@
 // A camera arm through a stand-in asks its host to cast the far piece in the
 // far world (`AskWormholeArm`, `ServeWormholeFarCasts`).
 //
+// Streamed worlds: a rider that would come out where the cells around the far
+// mouth are not loaded waits in the throat until they are.
+//
 // Observers: the authority publishes each body rider as `scene::WormholeRiding`;
 // a replica adopts one for a body it predicts (simulates, owns through
 // `NetworkOwner`, or drives as its local character) and has no rider for.
