@@ -5202,16 +5202,24 @@ declare extern type StreamingCell extends Instance with
 end
 
 declare extern type VehicleController extends Instance with
+	read Brake: number
 	BrakeTorque: number
 	Chassis: Instance
 	CoastTorque: number
 	DriveTorque: number
+	read Driver: string
 	Enabled: boolean
+	read Handbrake: boolean
 	HandbrakeTorque: number
 	MaxSpeed: number
 	ReverseSpeed: number
 	read Speed: number
 	SteerSpeed: number
+	read Steering: number
+	read Throttle: number
+	-- Server only. Takes the wheel when nobody has it; false while somebody else drives. The controls stand until the next call.
+	function Drive(self, steering: number, throttle: number, brake: number?, handbrake: boolean?): boolean
+	function StopDriving(self): boolean
 end
 
 declare extern type WheelConstraint extends Constraint with

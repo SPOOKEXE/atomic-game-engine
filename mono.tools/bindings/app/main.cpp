@@ -4186,6 +4186,13 @@ declare task: {
 				out << "\tfunction SetTeleportData(self, data: any): ()\n";
 				out << "\tfunction GetTeleportData(self): any\n";
 			}
+			if (name == "VehicleController") {
+				out << "\t-- Server only. Takes the wheel when nobody has it; false while somebody else "
+					   "drives. The controls stand until the next call.\n";
+				out << "\tfunction Drive(self, steering: number, throttle: number, brake: number?, "
+					   "handbrake: boolean?): boolean\n";
+				out << "\tfunction StopDriving(self): boolean\n";
+			}
 			if (name == "GpuBodyField") {
 				const std::string shapeOptions =
 					"options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, "
@@ -7464,6 +7471,13 @@ declare const task: {
 			if (name == "TeleportOptions") {
 				out << "\tSetTeleportData(data: unknown): void;\n";
 				out << "\tGetTeleportData(): unknown;\n";
+			}
+			if (name == "VehicleController") {
+				out << "\t// Server only. Takes the wheel when nobody has it; false while somebody else "
+					   "drives. The controls stand until the next call.\n";
+				out << "\tDrive(steering: number, throttle: number, brake?: number, handbrake?: boolean): "
+					   "boolean;\n";
+				out << "\tStopDriving(): boolean;\n";
 			}
 			if (name == "GpuBodyField") {
 				const std::string shapeOptions =

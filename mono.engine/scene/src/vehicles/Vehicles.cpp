@@ -14,6 +14,8 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <type_traits>
+#include <utility>
 
 namespace engine::scene {
 
@@ -58,6 +60,12 @@ namespace engine::scene {
 			{"CoastTorque", "Torque that slows every wheel while there is no throttle, in newton metres."},
 			{"SteerSpeed", "How fast the wheels turn to the steering asked for, in degrees per second."},
 			{"Speed", "Read-only: forward speed of the chassis, in metres per second; negative in reverse."},
+			{"Steering", "Read-only, on the server: the steering asked for, -1 left to 1 right."},
+			{"Throttle", "Read-only, on the server: the throttle asked for, -1 reverse to 1 forwards."},
+			{"Brake", "Read-only, on the server: the brake asked for, 0 to 1."},
+			{"Handbrake", "Read-only, on the server: whether the handbrake is pulled."},
+			{"Driver",
+			 "Read-only, on the server: who has the wheel: None, Player, Script, Bot or Replay."},
 		};
 
 		constexpr ecs::PropertyDoc WHEEL_DOCS[] = {
@@ -86,6 +94,7 @@ namespace engine::scene {
 		template <class Value> constexpr ecs::PropertyType TYPE_OF = ecs::PropertyType::Float;
 		template <> constexpr ecs::PropertyType TYPE_OF<bool> = ecs::PropertyType::Bool;
 		template <> constexpr ecs::PropertyType TYPE_OF<ecs::Entity> = ecs::PropertyType::Reference;
+		template <> constexpr ecs::PropertyType TYPE_OF<core::Name> = ecs::PropertyType::Name;
 
 		// A property of `Row` read by `Read`, and written by `Write` unless that is
 		// null.
@@ -138,6 +147,23 @@ namespace engine::scene {
 			return RowProperty<Row, float, [](const Row &row) { return row.*Member * Scale.Value(); }>(name);
 		}
 
+		// What the driver of a controller asks for now.
+		template <auto Member> PropertyDescriptor AskedProperty(std::string_view name) {
+			using Value = std::remove_cvref_t<decltype(std::declval<VehicleCommand>().*Member)>;
+			PropertyDescriptor property =
+				RowProperty<VehicleController, Value, [](const VehicleController &) { return Value{}; }>(
+					name
+				);
+			property.Reads = &ComponentSet::Intern(
+				{Components::Of<VehicleController>(), Components::Of<VehicleIntent>()}
+			);
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
+				*static_cast<Value *>(out) = VehicleCommandOf(store, instance).*Member;
+				return store.Has<VehicleController>(instance);
+			};
+			return property;
+		}
+
 		// The row to write, made on first use. Refused on a replica and for
 		// anything that is not a vehicle controller.
 		VehicleIntent *WritableIntent(ecs::Store &store, ecs::Entity controller) {
@@ -167,6 +193,14 @@ namespace engine::scene {
 		if (intent == nullptr || !LeaseOpen(*intent, kind, holder)) return 0;
 		WriteCommand(*intent, {});
 		return MoveLease(store, *intent, kind, holder);
+	}
+
+	uint32_t ImplicitVehicleScriptDriver(ecs::Store &store, ecs::Entity controller) {
+		if (store.AdoptOnly()) return 0;
+		const VehicleIntent *held = store.Get<VehicleIntent>(controller);
+		if (held != nullptr && held->Kind == DriverKind::Script && held->Holder == ecs::NULL_ENTITY)
+			return held->Generation;
+		return AcquireVehicleDriver(store, controller, DriverKind::Script, ecs::NULL_ENTITY);
 	}
 
 	uint32_t GrantVehicleDriver(ecs::Store &store, ecs::Entity controller, ecs::Entity player) {
@@ -252,6 +286,20 @@ namespace engine::scene {
 			return store.Has<VehicleController>(instance);
 		};
 		Classes::Computed(controller, speed);
+		Classes::Computed(controller, AskedProperty<&VehicleCommand::Steering>("Steering"));
+		Classes::Computed(controller, AskedProperty<&VehicleCommand::Throttle>("Throttle"));
+		Classes::Computed(controller, AskedProperty<&VehicleCommand::Brake>("Brake"));
+		Classes::Computed(controller, AskedProperty<&VehicleCommand::Handbrake>("Handbrake"));
+		PropertyDescriptor driver =
+			RowProperty<Controller, core::Name, [](const Controller &) { return core::Name(); }>("Driver");
+		driver.Reads =
+			&ComponentSet::Intern({Components::Of<VehicleController>(), Components::Of<VehicleIntent>()});
+		driver.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
+			*static_cast<core::Name *>(out) =
+				core::Name(DescribeDriverKind(VehicleDriverOf(store, instance)));
+			return store.Has<VehicleController>(instance);
+		};
+		Classes::Computed(controller, driver);
 		TagDeclaredProperties(controller, core::Name("Physics"));
 		Classes::Document(controller, CONTROLLER_DOCS);
 

@@ -4864,16 +4864,24 @@ declare interface StreamingCell extends Instance {
 }
 
 declare interface VehicleController extends Instance {
+	readonly Brake: number;
 	BrakeTorque: number;
 	Chassis: Instance;
 	CoastTorque: number;
 	DriveTorque: number;
+	readonly Driver: string;
 	Enabled: boolean;
+	readonly Handbrake: boolean;
 	HandbrakeTorque: number;
 	MaxSpeed: number;
 	ReverseSpeed: number;
 	readonly Speed: number;
 	SteerSpeed: number;
+	readonly Steering: number;
+	readonly Throttle: number;
+	// Server only. Takes the wheel when nobody has it; false while somebody else drives. The controls stand until the next call.
+	Drive(steering: number, throttle: number, brake?: number, handbrake?: boolean): boolean;
+	StopDriving(): boolean;
 }
 
 declare interface WheelConstraint extends Constraint {

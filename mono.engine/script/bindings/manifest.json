@@ -5894,12 +5894,15 @@
 			"constructible": true,
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.VehicleController"],
 			"properties": [
+				{"name": "Brake", "type": "float", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.VehicleController", "scene.VehicleIntent"], "writes": []},
 				{"name": "BrakeTorque", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "Chassis", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "CoastTorque", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "DriveTorque", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
+				{"name": "Driver", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.VehicleController", "scene.VehicleIntent"], "writes": []},
 				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
+				{"name": "Handbrake", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.VehicleController", "scene.VehicleIntent"], "writes": []},
 				{"name": "HandbrakeTorque", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "MaxSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
@@ -5908,7 +5911,9 @@
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "ReverseSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
 				{"name": "Speed", "type": "float", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.VehicleController"], "writes": []},
-				{"name": "SteerSpeed", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]}
+				{"name": "SteerSpeed", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.VehicleController"], "writes": ["scene.VehicleController"]},
+				{"name": "Steering", "type": "float", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.VehicleController", "scene.VehicleIntent"], "writes": []},
+				{"name": "Throttle", "type": "float", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.VehicleController", "scene.VehicleIntent"], "writes": []}
 			]
 		},
 		{

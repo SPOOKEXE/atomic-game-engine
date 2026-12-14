@@ -61,6 +61,7 @@
 #include "MeshTrackerMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
+#include "VehicleMethods.hpp"
 #include "WeatherMethods.hpp"
 #include "WetnessMethods.hpp"
 
@@ -3130,6 +3131,8 @@ namespace engine::script {
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			const std::span<const InstanceMethod> bodies = BodyFieldInstanceMethods();
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
+			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
+			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			return rows;
 		}();
 		return ALL;

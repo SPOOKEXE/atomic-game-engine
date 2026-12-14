@@ -3450,16 +3450,23 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Brake","type":"number","writable":false,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"BrakeTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Chassis","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"CoastTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"Drive","parameters":[{"name":"steering","type":"number"},{"name":"throttle","type":"number"},{"name":"brake","type":"number?"},{"name":"handbrake","type":"boolean?"}],"returns":"boolean"},
 				{"kind":"property","name":"DriveTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Driver","type":"string","writable":false,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Handbrake","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"HandbrakeTorque","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaxSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ReverseSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Speed","type":"number","writable":false,"valueType":"float","storage":"computed"},
-				{"kind":"property","name":"SteerSpeed","type":"number","writable":true,"valueType":"float","storage":"computed"}
+				{"kind":"property","name":"SteerSpeed","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"Steering","type":"number","writable":false,"valueType":"float","storage":"computed"},
+				{"kind":"method","name":"StopDriving","parameters":[],"returns":"boolean"},
+				{"kind":"property","name":"Throttle","type":"number","writable":false,"valueType":"float","storage":"computed"}
 			]
 		},
 		{

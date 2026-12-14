@@ -186,6 +186,13 @@ namespace engine::scene {
 	uint32_t
 	AcquireVehicleDriver(ecs::Store &store, ecs::Entity controller, DriverKind kind, ecs::Entity holder);
 
+	// The lease a script's `Drive` writes through: the `Script` lease nobody else
+	// holds, or a new one when the vehicle has no driver.
+	//
+	// @return The generation to write with, or zero when another driver holds it or
+	//         this is a replica.
+	uint32_t ImplicitVehicleScriptDriver(ecs::Store &store, ecs::Entity controller);
+
 	// Gives the lease back and lets go of the controls. A stale or unknown
 	// generation does nothing.
 	//
