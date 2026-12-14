@@ -416,6 +416,10 @@ namespace engine::replication {
 		Ownership = std::move(predicate);
 	}
 
+	void Authority::SetSubmittable(std::vector<core::Name> components) {
+		Submittable = std::move(components);
+	}
+
 	void Authority::SetPriorityRefinement(std::function<float(ClientId, ecs::Entity, float)> refine) {
 		Refinement = std::move(refine);
 	}
@@ -4145,6 +4149,10 @@ namespace engine::replication {
 			// no business knowing about, let alone setting, and owning an entity
 			// does not grant a name.
 			if (!Replicated(component)) {
+				return false;
+			}
+			if (Submittable &&
+				std::find(Submittable->begin(), Submittable->end(), component) == Submittable->end()) {
 				return false;
 			}
 			return Ownership && Ownership(client, entity, store);

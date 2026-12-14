@@ -193,6 +193,19 @@ TEST_CASE("owning an entity does not grant a component", "[replication][ownershi
 
 	CHECK(server.World.Get<Hidden>(mine)->Value == 7);
 	CHECK(server.Authority_.Stats().Unowned == 1);
+
+	// Nor does being sent one, once the host has said which may come back.
+	server.World.Set<Spot>(mine, Spot{1.0f});
+	const std::array<float, 1> values{5.0f};
+	server.Authority_.SetSubmittable({Name("ownership_test.Hidden")});
+	REQUIRE(server.Receive(SpotsFor(entities, values, 2)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Get<Spot>(mine)->X == 1.0f);
+	CHECK(server.Authority_.Stats().Unowned == 2);
+	server.Authority_.SetSubmittable({Name("ownership_test.Spot")});
+	REQUIRE(server.Receive(SpotsFor(entities, values, 3)));
+	REQUIRE(server.Apply() == ApplyStatus::Ok);
+	CHECK(server.World.Get<Spot>(mine)->X == 5.0f);
 }
 
 TEST_CASE("a submission older than the last one is refused", "[replication][ownership]") {

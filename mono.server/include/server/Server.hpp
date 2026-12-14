@@ -18,6 +18,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/physics/OwnedState.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
@@ -1357,6 +1358,8 @@ namespace server {
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
 		std::unique_ptr<engine::replication::Listener> Replication;
+		// Judges what clients say about the bodies they own in the primary world.
+		engine::physics::OwnedStateGuard OwnedState;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;
 		std::unique_ptr<ObservationSink> Observations;
 

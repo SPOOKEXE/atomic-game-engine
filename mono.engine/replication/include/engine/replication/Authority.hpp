@@ -478,6 +478,14 @@ namespace engine::replication {
 		// @since v0.13
 		void SetOwnership(std::function<bool(ClientId, ecs::Entity, const ecs::Store &)> predicate);
 
+		// Narrows what an owner may write to these components. Owning a body
+		// means saying where it is and how it moves, not how heavy it is. A value
+		// for any other component is dropped and counted in
+		// `Statistics::Unowned`. Never called means every replicated component.
+		//
+		// @since v0.27
+		void SetSubmittable(std::vector<core::Name> components);
+
 		// State a client sent for entities it owns, awaiting application.
 		//
 		// **Handed back rather than applied**, exactly like `Inputs`: this
@@ -1965,6 +1973,8 @@ namespace engine::replication {
 		// Empty refuses everything, which is the safe half of the default. See
 		// `SetOwnership`.
 		std::function<bool(ClientId, ecs::Entity, const ecs::Store &)> Ownership;
+		// Absent allows every replicated component. See `SetSubmittable`.
+		std::optional<std::vector<core::Name>> Submittable;
 		std::vector<core::Name> Components;
 		core::Name ObservationWorld;
 		core::Name ObservationAuthority;

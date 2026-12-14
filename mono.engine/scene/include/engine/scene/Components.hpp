@@ -310,12 +310,11 @@ namespace engine::scene {
 	// host maps the one to the other, which is the same direction every other
 	// authority decision travels. It is also what Roblox does.
 	//
-	// **What this does *not* yet do**: nothing reads it. Physics still integrates
-	// every body on the server and `Authority` still sends every replicated
-	// component to every interested client, exactly as before. It is here first
-	// so ownership is expressible and observable before it is load-bearing -
-	// making it load-bearing means a client→server state path, and that is a wire
-	// change with a trust decision inside it rather than a component.
+	// **What it grants**: the owner may send the body's `Transform` and `Motion`,
+	// which the server checks before they stand (`physics::OwnedStateGuard`).
+	// Physics still integrates every body on the server and `Authority` still
+	// sends every replicated component to every interested client. Written with
+	// `SetNetworkOwner`, which hands over a whole constrained assembly.
 	//
 	// An `ecs::Entity` needs no hand-written serialiser: it is a directory index
 	// and a snapshot restores the directory exactly, which is the same reason

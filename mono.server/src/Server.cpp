@@ -2502,8 +2502,17 @@ namespace server {
 
 			// The world it was handed, not one this looks up: `ApplySubmitted`
 			// runs inside a world the host has already entered.
-			return engine::scene::NetworkOwnerOf(store, entity) == found->second.Instance;
+			//
+			// A character is moved from its player's intent, so its owner has no
+			// place to claim for it.
+			return engine::scene::NetworkOwnerOf(store, entity) == found->second.Instance &&
+				   !store.Has<engine::scene::CharacterRoot>(entity);
 		});
+		// An owner says where its bodies are and how they move, and nothing else
+		// about them. `OwnedState` judges what it says.
+		Replication->Authority().SetSubmittable(
+			{engine::core::Name("scene.Transform"), engine::core::Name("scene.Motion")}
+		);
 
 		// **What a client may be *shown*, which until v0.15 was everything.**
 		// `ServiceComponent::Scope` had said since v0.7 that
@@ -3891,11 +3900,17 @@ namespace server {
 				// from last tick's value and send the owner's own state back to it
 				// one tick stale, which is a client fighting its own echo.
 				//
-				// What gets through is `Authority::SetOwnership`'s business - see
-				// the predicate in `BeginListening`. A world where nothing has been
-				// handed over, which is every world this repository ships, sees an
-				// empty loop.
+				// Who may write is `Authority::SetOwnership`'s business - see the
+				// predicate in `BeginListening` - and what they may say is
+				// `OwnedState`'s, which puts an implausible assembly back where the
+				// server had it. A world where nothing has been handed over sees
+				// empty loops.
+				(void)OwnedState.Begin(store);
 				Replication->ApplyOwnedState(store);
+				if (const auto judged = OwnedState.Check(store); judged.Revoked != 0)
+					ENGINE_WARN(
+						"server: took {} owned assemblies back after too many corrections", judged.Revoked
+					);
 
 				// Before `ClearChanges`, which the world does at the start of its
 				// next tick - the bits are the delta source and reading them after
