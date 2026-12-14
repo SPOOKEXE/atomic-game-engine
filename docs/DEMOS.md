@@ -18,6 +18,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 |---|---|
 | `Rings`, `Playground`, `Slide`, `Workshop` | First scenes: scripted parts, a character world, a physics park, meshes and images made in Luau. |
 | `ContactRules` | What parts touch and who hears of it: a conveyor, a hazard trigger, balls that ignore their launcher, a one-way platform and batched queries. |
+| `CollisionModes` | `CollisionDetection` side by side: the same fast shots at a thin pane, and a ball that rallies twice a step, as `Discrete`, `Swept` and `Continuous`. |
 | `Materials`, `Environment`, `Particles`, `Planet`, `Terrain`, `Magic` | Authored materials, sky and fog, emitters, procedural planets, endless terrain, spells that dig into it. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
