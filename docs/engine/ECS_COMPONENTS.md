@@ -228,6 +228,7 @@ state until v0.19.
 | `scene.CharacterChanges` | 24 | 8 | yes | . | . | . | yes | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals. |
 | `scene.CharacterFidelity` | 40 | 8 | yes | yes | . | . | yes | On a `Humanoid`: the simulation tier `character.tier` gave it, why, its tick interval, its last step tick and what promotes it (importance, a promotion deadline, last health and state revision). Snapshot only; never replicated or carried through a portal. |
 | `scene.CharacterFidelitySettings` | 24 | 4 | yes | yes | . | . | yes | World resource: the viewer distances, hysteresis and promotion time `character.tier` tiers characters by, and whether tiers are on. Written by `CharacterService:SetFidelitySettings`. |
+| `scene.CharacterHold` | 32 | 8 | yes | yes | . | . | . | On the root of a character a seat or a ragdoll carries: who holds it and the collision mask its capsule gets back. Its controller does not step while the row is there. |
 | `scene.CharacterIntent` | 56 | 8 | yes | yes | . | . | yes | On a `Humanoid`: what its driver asks for (move, facing, latched jump) and the driver lease (kind, holder, generation). The step consumes it; runtime only and never replicated. |
 | `scene.CharacterLimb` | 48 | 8 | yes | yes | . | . | yes | On a rig limb, an equipped tool's handle or a worn accessory's handle: which root part it hangs off, the optional bone it follows, and its rest pose in that bone's (or root's) frame, posed every frame. |
 | `scene.CharacterOutfit` | 4 | 4 | yes | . | . | . | . | On a character `Model`, or `StarterPlayer` for new spawns: the name of the built-in outfit preset it wears. Saved and replicated as text. |
@@ -349,6 +350,7 @@ state until v0.19.
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | yes | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | yes | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
 | `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
+| `scene.Seat` | 24 | 8 | yes | yes | . | . | . | On a `Seat`: the humanoid in it, the vehicle it drives and the occupant's lease on that vehicle. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | yes | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
@@ -502,4 +504,4 @@ state until v0.19.
 
 ---
 
-413 components registered by the engine, 0 without a description.
+415 components registered by the engine, 0 without a description.

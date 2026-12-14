@@ -169,6 +169,15 @@ namespace engine::scene {
 		return MoveLease(store, *intent, kind, holder);
 	}
 
+	uint32_t GrantVehicleDriver(ecs::Store &store, ecs::Entity controller, ecs::Entity player) {
+		VehicleIntent *intent = WritableIntent(store, controller);
+		if (intent == nullptr || (intent->Kind == DriverKind::Player && intent->Holder != player &&
+								  store.Alive(intent->Holder)))
+			return 0;
+		WriteCommand(*intent, {});
+		return MoveLease(store, *intent, DriverKind::Player, player);
+	}
+
 	bool ReleaseVehicleDriver(ecs::Store &store, ecs::Entity controller, uint32_t generation) {
 		if (store.AdoptOnly() || generation == 0) return false;
 		VehicleIntent *intent = store.GetMutable<VehicleIntent>(controller);

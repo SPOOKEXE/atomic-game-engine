@@ -3,8 +3,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/HeldCharacters.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 
 namespace engine::physics {
 
@@ -42,6 +44,28 @@ namespace engine::physics {
 			// `RemoveCharacter` by hand were the only reason it ever happened.
 			LinkCharacters(store);
 		});
+
+		// Who is in which seat is settled before anybody walks or any wheel is
+		// driven: up first, so that a character back on its feet steps this tick.
+		scheduler.Add(
+			"character.seats",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				ENGINE_PROFILE_CAT("character.seats", core::ProfileCategory::Physics);
+				if (IsPhysicsPaused(store)) return;
+				(void)scene::DriveSeats(store);
+				(void)ReleaseHeldCharacters(store);
+			},
+			ecs::SystemOrder{{}, {"character.link"}, {"character.step"}, {"character-control"}}
+		);
+		scheduler.Add(
+			"character.seats.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarrySeated(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
 
 		// Wormhole riders, doorway frames and the eye through a throat.
 		RegisterWormholeSystems(scheduler);

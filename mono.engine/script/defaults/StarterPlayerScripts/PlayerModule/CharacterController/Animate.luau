@@ -22,9 +22,10 @@
 -- Default graph: a StateMachine over ctx.State with states Idle, Move
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
 -- forward, and WalkBackward, StrafeLeft and StrafeRight at both walk and run
--- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb
--- and Dead (no clip, every track fades out); an "UpperBody" layer at Action
--- priority holding the "Action" slot, masked to `Animate.UpperBody`; and a
+-- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb,
+-- Sit and Dead (no clip, every track fades out; a ragdoll uses it too); an
+-- "UpperBody" layer at Action priority holding the "Action" slot, masked to
+-- `Animate.UpperBody`; and a
 -- "FullBody" layer at Override priority holding the "FullBody" slot. Facing
 -- comes from ctx, so a character facing one way and moving another (shift
 -- lock, first person) strafes or backpedals.
@@ -108,10 +109,13 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 				Fall = G.Clip("Fall", { Looped = true }),
 				Land = G.Clip("Land"),
 				Climb = G.Clip("Climb", { Looped = true, SpeedParameter = "ClimbSpeed", ReferenceSpeed = 8 }),
+				Sit = G.Clip("Sit", { Looped = true }),
 				Dead = G.Empty(),
 			},
 			Transitions = {
 				{ From = "*", To = "Dead", When = onState("Dead"), Duration = 0.2 },
+				{ From = "*", To = "Sit", When = onState("Seated"), Duration = 0.2 },
+				{ From = "*", To = "Dead", When = onState("Ragdoll"), Duration = 0.1 },
 				{ From = "*", To = "Jump", When = onState("Jumping"), Duration = 0.1 },
 				{ From = "*", To = "Fall", When = onState("Freefall"), Duration = 0.2 },
 				{ From = "*", To = "Climb", When = onState("Climbing"), Duration = 0.2 },

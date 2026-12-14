@@ -12,6 +12,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -370,8 +371,10 @@ namespace engine::script {
 			// A rider parked in a wormhole throat is moved by the throat. Its
 			// ticks there are not owed: the first step out covers one tick,
 			// not every tick it rode.
-			if (!store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) {
-				if (store.Has<scene::WormholeRider>(root)) riding.push_back(row);
+			// So is one a seat or its ragdoll carries.
+			const bool held = store.Has<scene::CharacterHold>(root);
+			if (held || !store.Has<scene::Simulated>(root) || !store.Has<scene::Collider>(root)) {
+				if (held || store.Has<scene::WormholeRider>(root)) riding.push_back(row);
 				return;
 			}
 			Due character{row, root};

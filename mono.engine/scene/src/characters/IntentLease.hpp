@@ -54,4 +54,10 @@ namespace engine::scene {
 	// Drops `player`'s `Player` lease on `humanoid` and writes neutral intent.
 	// Does nothing when another driver holds it.
 	void RevokePlayerDriver(ecs::Store &store, ecs::Entity humanoid, ecs::Entity player);
+
+	// Takes the vehicle `controller` for `player`, who sits in its driver's seat,
+	// from any driver but another player.
+	//
+	// @return The new generation, or zero when refused.
+	uint32_t GrantVehicleDriver(ecs::Store &store, ecs::Entity controller, ecs::Entity player);
 }

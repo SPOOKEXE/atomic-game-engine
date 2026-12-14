@@ -28,6 +28,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -358,6 +359,23 @@ TEST_CASE(
 	CHECK(prediction->Frame.Position == baseline.Position);
 	CHECK(prediction->AuthorityTick == 1);
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
+}
+
+TEST_CASE("a character that is carried is not predicted until it is let go", "[client][prediction]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	const auto predicting = [&](uint64_t tick) {
+		client::ReconcileLocalPlayerPrediction(store, tick, {});
+		return client::PresentedPlayerPrediction(store).has_value();
+	};
+	REQUIRE(predicting(1));
+	store.Set(root, engine::scene::CharacterHold{});
+	CHECK_FALSE(predicting(2));
+	client::PredictLocalPlayerMove(store, {.Direction = {1, 0, 0}}, 1.0f / 60);
+	CHECK_FALSE(client::PresentedPlayerPrediction(store).has_value());
+	store.Remove<engine::scene::CharacterHold>(root);
+	CHECK(predicting(3));
 }
 
 TEST_CASE("prediction correction shares one bounded body and drawn root", "[client][prediction][camera]") {

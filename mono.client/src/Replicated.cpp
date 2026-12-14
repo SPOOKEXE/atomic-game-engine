@@ -33,6 +33,7 @@
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -1172,6 +1173,14 @@ namespace client {
 			prediction = {};
 			return;
 		}
+		// Carried by a seat or a ragdoll, it goes where the authority says.
+		if (store.Has<engine::scene::CharacterHold>(rig->Root)) {
+			if (prediction.Active)
+				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
+					buffer->Predict(engine::ecs::NULL_ENTITY);
+			prediction = {};
+			return;
+		}
 
 		if (prediction.Active && prediction.AuthorityTick >= tick && prediction.Player == local->Instance &&
 			prediction.Root == rig->Root) {
@@ -1260,9 +1269,28 @@ namespace client {
 		return PredictionPresentationFrame(store, *prediction);
 	}
 
+	namespace {
+		// Keeps this client's own tracks on its character moving while a seat or a
+		// ragdoll carries it: they are drawn in place of the authority's.
+		void AnimateHeldLocalPlayer(Store &store, float delta) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			if (local == nullptr) return;
+			const auto *rig =
+				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, local->Instance));
+			if (rig == nullptr || !store.Has<engine::scene::CharacterHold>(rig->Root)) return;
+			const auto *frame = store.Get<Transform>(rig->Root);
+			const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
+			const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid);
+			if (frame == nullptr || humanoid == nullptr || state == nullptr) return;
+			const engine::script::PredictedCharacter carried{frame->Frame, {}, {}, *humanoid, *state};
+			(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, carried, delta);
+		}
+	}
+
 	void PredictLocalPlayerMove(Store &store, const engine::game::MoveInput &move, float delta) {
 		auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
 		if (prediction == nullptr || !prediction->Active) {
+			AnimateHeldLocalPlayer(store, delta);
 			return;
 		}
 		if (!AdvanceLocalPlayerPrediction(*prediction, move, delta, &store)) return;
@@ -1546,8 +1574,11 @@ namespace client {
 			KeepAgreeingThroat(store, *previous, prediction);
 			RetainPositionCorrection(*previous, prediction);
 		}
+		// A carried character's input is acknowledged and its pose is not predicted.
+		if (store.Has<engine::scene::CharacterHold>(sample.Root)) prediction.Active = false;
 		store.SetResource(prediction);
-		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>()) buffer->Predict(prediction.Root);
+		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
+			buffer->Predict(prediction.Active ? prediction.Root : engine::ecs::NULL_ENTITY);
 		native->AppliedPoseTick = sample.Motion.DestinationTick;
 		native->AppliedInputTick = sample.Motion.InputTick;
 		native->Clock = *clock;

@@ -1,0 +1,61 @@
+#pragma once
+
+// Carries seated characters and puts held ones back on their feet.
+//
+// `scene::CharacterHold` says a character is carried and `scene::Seat` by what.
+// Physics carries it, because the seat's part has moved only once the step is
+// over, and finds it a place to stand, because that takes queries.
+//
+// @tier L8 · shared
+
+#include <engine/core/types/CFrame.hpp>
+#include <engine/ecs/Entity.hpp>
+
+#include <cstddef>
+#include <optional>
+#include <span>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::physics {
+
+	// How to look for a place to stand.
+	//
+	// @since v0.27
+	struct StandingSearch {
+		// The middle of the capsule to start from. Only its heading is kept.
+		core::CFrame From;
+
+		// What the way there may pass through but nobody may stand in, such as the
+		// car somebody gets out of. Sorted by id.
+		std::span<const ecs::Entity> Through;
+
+		// What does not count at all, such as the character's own limbs. Sorted by
+		// id.
+		std::span<const ecs::Entity> Ignore;
+
+		// Whether to look beside `From` before above it.
+		bool Aside = false;
+	};
+
+	// The nearest place the capsule of `root` fits upright, within about four
+	// metres of `search.From` and with nothing solid between the two, as the
+	// capsule's middle. The capsule is the one it has when nothing holds it.
+	//
+	// @return Nothing when there is no room, or the world was never prepared.
+	std::optional<core::CFrame>
+	FindStandingFrame(const ecs::Store &store, ecs::Entity root, const StandingSearch &search);
+
+	// Puts every seated character where its seat is, at its speed. After a step.
+	//
+	// @return How many were placed.
+	size_t CarrySeated(ecs::Store &store);
+
+	// Lets go of every character whose seat no longer has it, beside the seat and
+	// at its speed. One with nowhere to stand stays held and is tried again.
+	//
+	// @return How many were let go.
+	size_t ReleaseHeldCharacters(ecs::Store &store);
+}

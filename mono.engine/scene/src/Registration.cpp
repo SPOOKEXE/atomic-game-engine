@@ -32,6 +32,7 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -83,6 +84,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
@@ -4046,6 +4048,9 @@ namespace engine::scene {
 		RegisterStreamingComponents();
 		// Appended for the same reason: vehicles, their wheels and who drives them.
 		RegisterVehicleComponents();
+		// Appended for the same reason: seats, and what carries a character.
+		RegisterSeatComponent();
+		RegisterCharacterHoldComponent();
 		RegisterGpuBodyFieldComponent();
 	}
 

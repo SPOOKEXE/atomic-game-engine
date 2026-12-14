@@ -2738,6 +2738,9 @@ declare extern type BasePart extends PVInstance with
 	AutoLodLevels: number
 	AutoLodStrategy: Enum_AutoMeshLODStrategy
 	AutoLodTargetQuadArea: number
+	BreakImpulse: number
+	BreakStress: number
+	BreakStressTime: number
 	CanCollide: boolean
 	CanQuery: boolean
 	CanTouch: boolean
@@ -2806,6 +2809,9 @@ declare extern type Model extends PVInstance with
 end
 
 declare extern type BreakGroup extends Model with
+	AutoBreak: boolean
+	DebrisLifetime: number
+	MaximumDebris: number
 end
 
 declare extern type WorldRoot extends Model with
@@ -5218,6 +5224,12 @@ declare extern type WheelConstraint extends Constraint with
 	read SteerAngle: number
 end
 
+declare extern type Seat extends Attachment with
+	Enabled: boolean
+	Occupant: Instance
+	Vehicle: Instance
+end
+
 declare extern type GpuBodyField extends PVInstance with
 	AngularDamping: number
 	Bounds: Vector3
@@ -6954,6 +6966,7 @@ type CreatableInstances = {
 	StreamingCell: StreamingCell,
 	VehicleController: VehicleController,
 	WheelConstraint: WheelConstraint,
+	Seat: Seat,
 	GpuBodyField: GpuBodyField,
 }
 

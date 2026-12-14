@@ -28,6 +28,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
@@ -1413,6 +1414,7 @@ namespace engine::scene {
 			RegisterLocalizationProperties(player);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
+			RegisterSeatClass();
 			RegisterGpuBodyFieldClass();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);

@@ -2504,6 +2504,9 @@ declare interface BasePart extends PVInstance {
 	AutoLodLevels: number;
 	AutoLodStrategy: Enum.AutoMeshLODStrategy;
 	AutoLodTargetQuadArea: number;
+	BreakImpulse: number;
+	BreakStress: number;
+	BreakStressTime: number;
 	CanCollide: boolean;
 	CanQuery: boolean;
 	CanTouch: boolean;
@@ -2567,6 +2570,9 @@ declare interface Model extends PVInstance {
 }
 
 declare interface BreakGroup extends Model {
+	AutoBreak: boolean;
+	DebrisLifetime: number;
+	MaximumDebris: number;
 }
 
 declare interface WorldRoot extends Model {
@@ -4823,6 +4829,12 @@ declare interface WheelConstraint extends Constraint {
 	readonly SteerAngle: number;
 }
 
+declare interface Seat extends Attachment {
+	Enabled: boolean;
+	Occupant: Instance;
+	Vehicle: Instance;
+}
+
 declare interface GpuBodyField extends PVInstance {
 	AngularDamping: number;
 	Bounds: Vector3;
@@ -6323,6 +6335,7 @@ declare const Instance: {
 		(className: "StreamingCell", parent?: Instance): StreamingCell;
 		(className: "VehicleController", parent?: Instance): VehicleController;
 		(className: "WheelConstraint", parent?: Instance): WheelConstraint;
+		(className: "Seat", parent?: Instance): Seat;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 	};
 };

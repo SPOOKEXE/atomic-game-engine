@@ -1,0 +1,180 @@
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/HeldCharacters.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Query.hpp>
+#include <engine/scene/Ownership.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace engine::physics {
+
+	namespace {
+		using core::CFrame;
+		using core::Vector3;
+		using ecs::Entity;
+
+		// Where a place to stand is looked for, in metres from the start: rings of
+		// eight, at heights of half a metre.
+		constexpr std::array<float, 4> RINGS{0.0f, 1.5f, 2.75f, 4.0f};
+		constexpr size_t RING_DIRECTIONS = 8;
+		constexpr size_t HEIGHTS = 8;
+		constexpr float HEIGHT_STEP = 0.5f;
+
+		// Kept between the capsule and what it stands beside, in metres.
+		constexpr float CLEARANCE = 0.02f;
+
+		bool ById(Entity a, Entity b) {
+			return a.Id < b.Id;
+		}
+
+		// `frame` upright, with its heading. One that points straight up or down
+		// faces the way its top does.
+		CFrame Upright(const CFrame &frame) {
+			Vector3 ahead = frame.LookVector();
+			if (ahead.X * ahead.X + ahead.Z * ahead.Z < 1e-4f) ahead = frame.UpVector();
+			const float yaw = std::atan2(-ahead.X, -ahead.Z);
+			return CFrame(frame.Position) * CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, yaw);
+		}
+
+		// The velocity of the point `at` of the part `part`.
+		Vector3 VelocityAt(const ecs::Store &store, Entity part, const Vector3 &at) {
+			const auto *placed = store.Get<scene::Transform>(part);
+			if (placed == nullptr) return Vector3::Zero;
+			return LinearVelocity(store, part) +
+				   AngularVelocity(store, part).Cross(at - placed->Frame.Position);
+		}
+
+		struct Held {
+			Entity Root;
+			scene::CharacterHold Hold;
+		};
+
+		std::vector<Held> HeldBy(ecs::Store &store, scene::HoldKind kind) {
+			std::vector<Held> held;
+			store.Each<const scene::CharacterHold>([&](Entity root, const scene::CharacterHold &hold) {
+				if (hold.Kind == kind) held.push_back({root, hold});
+			});
+			std::sort(held.begin(), held.end(), [](const Held &a, const Held &b) {
+				return ById(a.Root, b.Root);
+			});
+			return held;
+		}
+	}
+
+	std::optional<CFrame>
+	FindStandingFrame(const ecs::Store &store, Entity root, const StandingSearch &search) {
+		const scene::Collider *collider = store.Get<scene::Collider>(root);
+		if (collider == nullptr || !store.HasResource<PhysicsWorld>()) return std::nullopt;
+		scene::Collider capsule = *collider;
+		if (const auto *hold = store.Get<scene::CharacterHold>(root)) capsule.Mask = hold->Mask;
+		if (capsule.Shape == scene::ShapeKind::Capsule) {
+			capsule.Extent.X += CLEARANCE;
+			capsule.Extent.Z += CLEARANCE;
+		}
+
+		PhysicsQueryParams standing;
+		standing.Mask = capsule.Mask;
+		standing.Triggers = QueryTriggers::Exclude;
+		std::vector<Entity> ignored(search.Ignore.begin(), search.Ignore.end());
+		ignored.push_back(root);
+		std::sort(ignored.begin(), ignored.end(), ById);
+		standing.Ignore = ignored;
+
+		PhysicsQueryParams way = standing;
+		std::vector<Entity> passed = ignored;
+		passed.insert(passed.end(), search.Through.begin(), search.Through.end());
+		std::sort(passed.begin(), passed.end(), ById);
+		way.Ignore = passed;
+
+		const CFrame start = Upright(search.From);
+		const auto fits = [&](const Vector3 &offset) -> std::optional<CFrame> {
+			const CFrame at = start * CFrame(offset);
+			std::array<Entity, 1> found{};
+			if (OverlapShape(store, capsule, at, standing, found).Written != 0) return std::nullopt;
+			const Vector3 gone = at.Position - start.Position;
+			const float far = gone.Magnitude();
+			if (far > 0.0f && Raycast(store, core::Ray{start.Position, gone * (1.0f / far)}, far, way))
+				return std::nullopt;
+			return at;
+		};
+		const auto ring = [&](float radius) -> std::optional<CFrame> {
+			for (size_t level = 0; level < HEIGHTS; level++) {
+				const float height = static_cast<float>(level) * HEIGHT_STEP;
+				// The left first, then round both ways from there.
+				for (size_t step = 0; step < (radius > 0.0f ? RING_DIRECTIONS : 1); step++) {
+					const float turn =
+						static_cast<float>(step % 2 == 0 ? step / 2 : RING_DIRECTIONS - step / 2 - 1);
+					const float angle = turn * 2.0f * 3.14159265f / static_cast<float>(RING_DIRECTIONS);
+					if (const auto at = fits({-radius * std::cos(angle), height, -radius * std::sin(angle)}))
+						return at;
+				}
+			}
+			return std::nullopt;
+		};
+		for (const float radius : RINGS)
+			if (!search.Aside || radius > 0.0f)
+				if (const auto at = ring(radius)) return at;
+		return search.Aside ? ring(0.0f) : std::nullopt;
+	}
+
+	size_t CarrySeated(ecs::Store &store) {
+		if (store.AdoptOnly()) return 0;
+		ENGINE_PROFILE_CAT("character.seats.carry", core::ProfileCategory::Physics);
+		static const core::Name SEATED(scene::SEATED_STATE);
+		size_t placed = 0;
+		for (const Held &held : HeldBy(store, scene::HoldKind::Seat)) {
+			const scene::Seat *seat = store.Get<scene::Seat>(held.Hold.By);
+			if (seat == nullptr || seat->Occupant != held.Hold.Humanoid) continue;
+			const Entity part = store.ParentOf(held.Hold.By);
+			const CFrame at = scene::SeatedFrame(store, held.Hold.By);
+			store.Set(held.Root, scene::Transform{at});
+			store.Set(
+				held.Root, scene::Motion{VelocityAt(store, part, at.Position), AngularVelocity(store, part)}
+			);
+			const auto *state = store.Get<scene::CharacterState>(held.Hold.Humanoid);
+			scene::CommitCharacterState(
+				store,
+				held.Hold.Humanoid,
+				SEATED,
+				store.Time().Delta,
+				state == nullptr ? 0 : state->RequestCount,
+				0.0f
+			);
+			placed++;
+		}
+		return placed;
+	}
+
+	size_t ReleaseHeldCharacters(ecs::Store &store) {
+		if (store.AdoptOnly()) return 0;
+		size_t released = 0;
+		for (const Held &held : HeldBy(store, scene::HoldKind::Seat)) {
+			const scene::Seat *seat = store.Get<scene::Seat>(held.Hold.By);
+			if (seat != nullptr && seat->Occupant == held.Hold.Humanoid) continue;
+			const auto *placed = store.Get<scene::Transform>(held.Root);
+			if (placed == nullptr) continue;
+			const Entity part = seat == nullptr ? ecs::NULL_ENTITY : store.ParentOf(held.Hold.By);
+			std::vector<Entity> through = scene::ConstrainedAssembly(store, part);
+			if (through.empty() && part != ecs::NULL_ENTITY) through.push_back(part);
+			StandingSearch search;
+			search.From = placed->Frame;
+			search.Through = through;
+			search.Aside = part != ecs::NULL_ENTITY;
+			const auto at = FindStandingFrame(store, held.Root, search);
+			if (!at) continue;
+			released +=
+				scene::ReleaseCharacter(store, held.Hold.Humanoid, *at, VelocityAt(store, part, at->Position))
+					? 1
+					: 0;
+		}
+		return released;
+	}
+}
