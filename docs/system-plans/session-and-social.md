@@ -133,6 +133,8 @@ answers on the `teleport-handoff` bus channel with its address, port and
 identity. The source forwards that to the client as `game::TeleportHandoff`. The
 client drops its session, dials the destination, and presents the token in a
 `game::TeleportClaim`. The token is single use and bound to the client's key.
+The destination then tells the source, which drops a client that kept its old
+session as well, so nobody plays in two places.
 
 A route names its destination's machine, and a teleport handoff and a portal
 session message follow one rule. The destination stamps its own public address.

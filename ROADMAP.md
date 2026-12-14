@@ -120,6 +120,13 @@ RENDERING:
 - [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
 - [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 
+PIPELINES:
+- [_] [asset-pipelines](docs/system-plans/asset-pipelines.md)
+- [_] [network-sim-and-multiplayer](docs/system-plans/network-sim-and-multiplayer.md)
+- [_] [native-water-and-fluid-sim](docs/system-plans/native-water-and-fluid-sim.md)
+- [_] [distributed-world-sim](docs/system-plans/distributed-world-sim.md).
+- [_] [character-addons](docs/system-plans/characters/new-addons.md)
+
 ### v0.29
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
