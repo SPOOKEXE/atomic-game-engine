@@ -1,8 +1,10 @@
 #include "weather/WeatherGpu.hpp"
 
+#include "RenderTypes.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "weather/WeatherFallback.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -501,7 +503,8 @@ namespace engine::render {
 		SDL_GPUBuffer *clock,
 		SDL_GPUTexture *sunShadow,
 		SDL_GPUTexture *baked,
-		std::span<SDL_GPUTexture *const> detail
+		std::span<SDL_GPUTexture *const> detail,
+		const WeatherLocalLights &local
 	) {
 		ENGINE_PROFILE_CAT("weather volume rays", core::ProfileCategory::Render);
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !depth ||
@@ -522,7 +525,7 @@ namespace engine::render {
 		// The bake texture fills the 3D bindings even when `BakeVoxels.w` is
 		// zero and the march reads the field everywhere; a clipmap level
 		// without its texture is switched off.
-		SDL_GPUTextureSamplerBinding images[3 + WeatherBake::DETAIL_LEVELS]{
+		SDL_GPUTextureSamplerBinding images[4 + WeatherBake::DETAIL_LEVELS]{
 			{depth, sampler}, {sunShadow ? sunShadow : depth, sampler}, {baked, sampler}
 		};
 		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
@@ -530,6 +533,10 @@ namespace engine::render {
 			if (!texture) resolved.DetailVoxels[level] = {};
 			images[3 + level] = {texture ? texture : baked, sampler};
 		}
+		// The depth image stands in for a missing atlas, which `Atlas.x` then hides.
+		const bool shadowed = local.Shadows != nullptr && local.Atlas.texture != nullptr;
+		images[3 + WeatherBake::DETAIL_LEVELS] =
+			shadowed ? local.Atlas : SDL_GPUTextureSamplerBinding{depth, sampler};
 		SDL_BindGPUComputeSamplers(pass, 0, images, uint32_t(std::size(images)));
 		SDL_GPUBuffer *buffers[5]{cells, summaries, pages, previousPages, clock ? clock : pages};
 		SDL_BindGPUComputeStorageBuffers(pass, 0, buffers, 5);
@@ -539,11 +546,26 @@ namespace engine::render {
 			resolved.Field.Phase = {0, 0, 1, resolved.Field.Phase.w};
 		}
 		SDL_PushGPUComputeUniformData(command, 0, &resolved, sizeof(resolved));
+		const LightUniforms lights = local.Lights != nullptr ? *local.Lights : LightUniforms{};
+		const LocalShadowUniforms shadows = shadowed ? *local.Shadows : LocalShadowUniforms{};
+		SDL_PushGPUComputeUniformData(command, 1, &lights, sizeof(lights));
+		SDL_PushGPUComputeUniformData(command, 2, &shadows, sizeof(shadows));
 		SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
 		SDL_EndGPUComputePass(pass);
 		Count(RenderCounter::WeatherRayDispatches, 1);
 		Count(RenderCounter::WeatherRayPixels, uint64_t(width) * height);
 		return true;
+	}
+
+	bool LocalLightsReachClouds(const LightUniforms &lights, const scene::Environment &environment) {
+		if (!VisibleWeatherMedium(environment)) return false;
+		const WeatherLook look = WeatherLookOf(environment, environment.Weather);
+		for (int index = 0; index < int(lights.Count.x); ++index) {
+			const glm::vec4 &light = lights.Position[index];
+			if (light.w > 0 && light.y + light.w > look.Vertical.z && light.y - light.w < look.Vertical.w)
+				return true;
+		}
+		return false;
 	}
 
 	SDL_GPUSamplerCreateInfo WeatherSamplerInfo() {

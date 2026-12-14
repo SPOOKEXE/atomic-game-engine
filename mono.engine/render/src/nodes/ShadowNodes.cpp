@@ -23,7 +23,10 @@ namespace engine::render {
 
 	// A failure leaves the lights without shadows rather than failing the frame.
 	bool ViewRecording::RecordNodeLocalShadows(const graph::RunContext &context) {
-		const bool sampled = Prepared.ParticleCount > 0 || (GraphEnabled(core::Name("fog")) && FogDraws());
+		const bool sampled =
+			Prepared.ParticleCount > 0 || (GraphEnabled(core::Name("fog")) && FogDraws()) ||
+			(GraphEnabled(core::Name("weather-integrate")) &&
+			 LocalLightsReachClouds(Prepared.SceneLights, Prepared.CurrentLighting.EnvironmentState));
 		if (!sampled || !Prepared.HaveInstances || Prepared.SceneCount == 0) return true;
 		ENGINE_PROFILE_CAT("local shadows", core::ProfileCategory::Render);
 		if (!RecordLocalShadowAtlas(context.Name)) {

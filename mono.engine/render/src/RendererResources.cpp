@@ -1106,7 +1106,7 @@ namespace engine::render {
 		variant.WeatherClouds = ContentCompute(State->Device, State->Binary, name, spirv[3], 4);
 		variant.LayerSpirV.assign(spirv[4].begin(), spirv[4].end());
 		// The fallback is a full-screen pass over `overlay.vert`, like a lens.
-		if (SDL_GPUShader *fallback = ContentFragment(State->Device, State->Binary, name, spirv[5], 9, 2)) {
+		if (SDL_GPUShader *fallback = ContentFragment(State->Device, State->Binary, name, spirv[5], 9, 3)) {
 			if (SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0)) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;

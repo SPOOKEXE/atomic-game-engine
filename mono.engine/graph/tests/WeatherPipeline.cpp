@@ -110,7 +110,8 @@ TEST_CASE("weather pages feed world work and each view's integration", "[graph][
 									 Name("field"),
 									 Name("summary"),
 									 Name("pages"),
-									 Name("previous-pages")
+									 Name("previous-pages"),
+									 Name("local-shadows")
 								 })
 	);
 	CHECK(graph.FindResourceDesc(residency->Writes.front())->Name == Name("weather-pages"));

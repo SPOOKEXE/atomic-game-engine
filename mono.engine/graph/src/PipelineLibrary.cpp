@@ -55,6 +55,7 @@ reads "weather-field" "field"
 reads "weather-summary" "summary"
 reads "weather-pages" "pages"
 reads "weather-previous-pages" "previous-pages"
+reads "local-shadows" "local-shadows"
 writes "weather-clouds" "clouds"
 writes "weather-cloud-depth" "cloud-depth"
 resource "weather-cloud-history" texture RGBA16F divisor=2 external=yes lifetime=external

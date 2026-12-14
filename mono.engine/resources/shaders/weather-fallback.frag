@@ -31,6 +31,8 @@ layout(set = 3, binding = 1) uniform Fallback {
 	vec4 Sun, Direct, Ambient;
 	uvec4 Modes;
 } fallback;
+#define MEDIUM_LIGHTS_BINDING 2
+#include "medium-lighting.glsl"
 const float PI = 3.14159265358979323846;
 
 uint Hash(uint value) {
@@ -154,6 +156,7 @@ void main() {
 		if (!(leave > enter)) { outColour = colour; return; }
 		float stepMetres = (leave - enter) * .25;
 		float density = 0;
+		vec3 localLight = vec3(0);
 		uint style = (fallback.Modes.w >> 8) & 255u;
 		for (int sampleIndex = 0; sampleIndex < 4; ++sampleIndex) {
 			vec3 point = pass.Eye.xyz + direction * (enter + (float(sampleIndex) + .5) * stepMetres);
@@ -164,11 +167,20 @@ void main() {
 			float detail = max(fallback.Minimum.w, 0);
 			float noise = (Noise(point) * .5 + detail * (Noise(point * 2) * .25 + Noise(point * 4) * .125)) /
 				(.5 + detail * .375);
-			density += smoothstep(1 - fallback.CloudPattern.x, 1, noise);
+			float sampled = smoothstep(1 - fallback.CloudPattern.x, 1, noise);
+			density += sampled;
+			if (sampled <= 0) continue;
+			float start = enter + float(sampleIndex) * stepMetres;
+			for (int index = 0; index < min(int(mediumLights.Count.x), MAX_LIGHTS); ++index) {
+				float at;
+				localLight += sampled * mediumLights.Colour[index].rgb *
+					MediumLightSegment(index, pass.Eye.xyz, direction, start, start + stepMetres, at);
+			}
 		}
 		float opacity = 1 - exp(-density * stepMetres * fallback.CloudColourExtinction.w);
 		float sunlight = max(-fallback.Sun.y, 0);
-		vec3 litCloud = fallback.CloudColourExtinction.rgb * (fallback.Ambient.rgb + fallback.Direct.rgb * sunlight * .35);
+		vec3 litCloud = fallback.CloudColourExtinction.rgb * (fallback.Ambient.rgb + fallback.Direct.rgb * sunlight * .35 +
+			localLight / max(density, 1e-4) * .35);
 		if (style == 2u) litCloud *= .55;
 		// An authored `Content` hook sees the cloud's colour and opacity.
 		vec4 hooked = ApplyContentHook(vec4(litCloud, clamp(opacity, 0, 1)), direction.xz, pass.Eye.xyz, direction, 0.0);

@@ -147,6 +147,21 @@ namespace engine::render {
 	// around the eye, inside the coarse box.
 	void PlanWeatherBake(WeatherRayUniforms &uniforms);
 
+	struct LightUniforms;
+	struct LocalShadowUniforms;
+
+	// The view's local lights as the cloud march reads them. Null lights leave
+	// the clouds to the sun and sky, and a null atlas leaves the lights unshadowed.
+	struct WeatherLocalLights {
+		const LightUniforms *Lights = nullptr;
+		const LocalShadowUniforms *Shadows = nullptr;
+		SDL_GPUTextureSamplerBinding Atlas{};
+	};
+
+	// Whether any light in `lights` reaches the layer `environment`'s cloud draws.
+	[[nodiscard]] bool
+	LocalLightsReachClouds(const LightUniforms &lights, const scene::Environment &environment);
+
 	struct WeatherGpuLighting {
 		glm::vec4 Direction;
 		glm::vec4 Direct;
@@ -278,7 +293,8 @@ namespace engine::render {
 		SDL_GPUBuffer *clock = nullptr,
 		SDL_GPUTexture *sunShadow = nullptr,
 		SDL_GPUTexture *baked = nullptr,
-		std::span<SDL_GPUTexture *const> detail = {}
+		std::span<SDL_GPUTexture *const> detail = {},
+		const WeatherLocalLights &local = {}
 	);
 	// Writes the box `uniforms.BakeOrigin`/`BakeVoxels` describe into `baked`.
 	[[nodiscard]] bool RecordWeatherBake(

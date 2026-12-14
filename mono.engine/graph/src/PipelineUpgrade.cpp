@@ -164,10 +164,12 @@ namespace engine::graph {
 			return {.Kind = EditKind::Writes, .Target = resource, .Key = core::Name(port)};
 		}
 
-		// The first pass that sampled the shadows of local lights drew them.
+		// The first pass that sampled the shadows of local lights drew them. Version 3
+		// clouds took no local light, so their node is wired here as well.
 		void SplitLocalShadows(Upgrade &upgrade) {
 			std::vector<SavedNode> readers;
-			for (const char *kind : {"surface-capture", "fog", "transparent", "transparent-layer"})
+			for (const char *kind :
+				 {"surface-capture", "fog", "transparent", "transparent-layer", "weather-integrate"})
 				for (const SavedNode &node : upgrade.NodesOf(kind))
 					readers.push_back(node);
 			const std::vector<SavedNode> worlds = upgrade.NodesOf("world");

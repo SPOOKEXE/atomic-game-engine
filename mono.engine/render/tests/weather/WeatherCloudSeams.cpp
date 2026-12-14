@@ -1,6 +1,7 @@
 // Real-device coverage of the volume consumer across storage and topology changes.
 
 #include "../RenderFixture.hpp"
+#include "RenderTypes.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherGpu.hpp"
 
@@ -8,6 +9,7 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <glm/packing.hpp>
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include <fstream>
 #include <memory>
 #include <span>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.weathercloudseams")
@@ -76,7 +79,7 @@ namespace {
 			info.num_readonly_storage_buffers = reads;
 			info.num_readwrite_storage_textures = textureWrites;
 			info.num_readwrite_storage_buffers = bufferWrites;
-			info.num_uniform_buffers = 1;
+			info.num_uniform_buffers = std::string_view(name) == "weather-clouds.comp" ? 3 : 1;
 			info.threadcount_x = threadsX;
 			info.threadcount_y = threadsY;
 			info.threadcount_z = 1;
@@ -86,7 +89,7 @@ namespace {
 		void Initialise() {
 			Pipelines[0] = Pipeline("weather-generate.comp", 0, 2, 0, 1, 64, 1);
 			Pipelines[1] = Pipeline("weather-summary.comp", 0, 3, 0, 1, 64, 1);
-			Pipelines[2] = Pipeline("weather-clouds.comp", 6, 5, 2, 0, 8, 8);
+			Pipelines[2] = Pipeline("weather-clouds.comp", 7, 5, 2, 0, 8, 8);
 			Pipelines[3] = Pipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
 			Pipelines[4] = Pipeline("weather-detail.comp", 1, 0, 1, 0, 8, 8);
 			REQUIRE(EnsureWeatherBake(Device, Bake));
@@ -229,7 +232,8 @@ namespace {
 		float transition = 1,
 		bool denseReference = false,
 		bool bake = false,
-		bool detail = false
+		bool detail = false,
+		const WeatherLocalLights &local = {}
 	) {
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
@@ -291,7 +295,8 @@ namespace {
 			nullptr,
 			nullptr,
 			gpu.Bake.Texture,
-			detail ? std::span<SDL_GPUTexture *const>(gpu.Bake.Detail) : std::span<SDL_GPUTexture *const>{}
+			detail ? std::span<SDL_GPUTexture *const>(gpu.Bake.Detail) : std::span<SDL_GPUTexture *const>{},
+			local
 		));
 		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
 		return gpu.ReadImage();
@@ -786,6 +791,120 @@ static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
 	}
 }
 
+// At night a lamp brightens the cloud around it in its own colour, the cloud
+// shades its far side, and a caster in front of the lamp shades the cloud.
+static void CheckLocalLightsShadeClouds(test::FixtureDevice &fixture) {
+	CloudDevice gpu{static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)};
+	gpu.Initialise();
+	scene::WeatherCompute controls;
+	controls.Seed = 38172;
+	controls.CellSizeMetres = 1;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 16;
+	controls.ExtentMetres = {32, 16, 32};
+	controls.Coverage = 1;
+	controls.CondensateScale = .0003f;
+	controls.VapourMixingRatio = controls.VapourScale;
+	controls.BaseTemperatureCelsius = -50;
+	controls.TemperatureVariationCelsius = controls.PressureVariationHectopascals = 0;
+	controls.TurbulenceMetresPerSecond = controls.ShearMetresPerSecond = controls.LiftMetresPerSecond = 0;
+	controls.WindMetresPerSecond = {};
+	controls.FrontContrast = controls.GrowthRate = 0;
+	controls.FeatureCells = 4;
+	const auto compiled = weather::Compile(controls);
+	REQUIRE(compiled);
+	const auto time = weather::ResolveTime(weather::InitialAnchor(compiled->Definition), 251);
+	REQUIRE(time);
+	WeatherGpuGrid grid;
+	grid.Origin = {-16, 0, -16};
+	grid.Dimensions = {33, 17, 33};
+	grid.BrickDimensions = {5, 3, 5};
+	grid.CellCount = 33 * 17 * 33;
+	grid.BrickCount = 75;
+	scene::Camera camera;
+	camera.NearPlane = .1f;
+	camera.FarPlane = 100;
+	camera.FieldOfViewRadians = .55f;
+	const auto matrices = scene::ResolveCamera(core::CFrame::LookAt({0, 8, 24}, {0, 8, 0}), camera, 1);
+	WeatherRayUniforms rays{};
+	rays.InverseViewProjection = glm::inverse(matrices.ViewProjection);
+	rays.Eye = {0, 8, 24, 0};
+	rays.Minimum = {-16, 0, -16, 1};
+	rays.Maximum = {16, 16, 16, 100};
+	rays.Sun = {0, -1, 0, 0};
+	rays.Quality = {64, std::bit_cast<uint32_t>(controls.LodError), 0, std::bit_cast<uint32_t>(1.0f)};
+	rays.Field = WeatherUniformsOf(compiled->Definition, *time, grid);
+	const auto pages = Pages(0, false);
+	const float extinction = weather::ExtinctionPerMetre(controls.CondensateScale);
+	// Scattered light over a band of rows, of which row zero is the top.
+	const auto lit = [&](const WeatherLocalLights &local, uint32_t from = 0, uint32_t to = EXTENT) {
+		const auto image = RenderClouds(gpu, rays, pages, {}, 1, true, false, false, local);
+		glm::vec3 total{};
+		for (size_t pixel = size_t(from) * EXTENT; pixel < size_t(to) * EXTENT; ++pixel)
+			total += glm::vec3(image[pixel]);
+		return total;
+	};
+	LightUniforms lights{};
+	lights.Count.x = 1;
+	lights.Position[0] = {0, 8, 10, 30};
+	lights.Colour[0] = {40, 20, 0, 0};
+	lights.Direction[0].w = -1;
+	LocalShadowUniforms shadows{};
+	WeatherLocalLights local{&lights, &shadows, {}};
+	rays.ColourExtinction = {1, 1, 1, extinction};
+	CHECK(lit({}) == glm::vec3(0));
+	const glm::vec3 lamp = lit(local);
+	REQUIRE(lamp.x > 1);
+	CHECK(lamp.y == Catch::Approx(lamp.x * .5f).epsilon(.01));
+	CHECK(lamp.z == 0);
+
+	// Out of reach, and a spot pointed away from the cloud.
+	lights.Position[0] = {0, 80, 10, 30};
+	CHECK(lit(local) == glm::vec3(0));
+	lights.Position[0] = {0, 17, 0, 60};
+	lights.Direction[0] = {0, 1, 0, .8f};
+	CHECK(lit(local) == glm::vec3(0));
+	lights.Direction[0] = {0, -1, 0, .8f};
+	const float spot = lit(local).x;
+	CHECK(spot > 0);
+	lights.Direction[0] = {0, 0, 0, -1};
+	CHECK(lit(local).x > spot);
+
+	// A lamp over the cloud: the thicker the cloud, the darker its underside is
+	// beside its top, because the light crosses the cloud to reach it.
+	lights.Position[0] = {0, 40, 0, 200};
+	const auto topOverBottom = [&] { return lit(local, 0, 11).x / lit(local, 22, EXTENT).x; };
+	rays.ColourExtinction.w = extinction * .05f;
+	const float thin = topOverBottom();
+	rays.ColourExtinction.w = extinction * 10;
+	const float thick = topOverBottom();
+	INFO("top over bottom: thin=" << thin << " thick=" << thick);
+	CHECK(thick > thin * 1.25f);
+
+	// An atlas cleared to the near plane is a caster right in front of the lamp.
+	rays.ColourExtinction.w = extinction;
+	auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
+	REQUIRE(command);
+	SDL_GPUTextureCreateInfo atlasInfo{};
+	atlasInfo.type = SDL_GPU_TEXTURETYPE_2D;
+	atlasInfo.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+	atlasInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+	atlasInfo.width = atlasInfo.height = 16;
+	atlasInfo.layer_count_or_depth = atlasInfo.num_levels = 1;
+	const auto release = [&gpu](SDL_GPUTexture *texture) { gpu::ReleaseTexture(gpu.Device, texture); };
+	std::unique_ptr<SDL_GPUTexture, decltype(release)> atlas(
+		gpu::CreateTexture(gpu.Device, &atlasInfo), release
+	);
+	REQUIRE(atlas);
+	Clear(command, atlas.get(), {0, 0, 0, 1});
+	REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+	shadows.Atlas = {1, 1.0f / 16, 1.0f / 16 / 16, 0};
+	local.Atlas = {atlas.get(), gpu.Sampler};
+	CHECK(lit(local).x > 0);
+	shadows.Near[0] = {.1f, 1, 0, 0};
+	CHECK(lit(local) == glm::vec3(0));
+}
+
 TEST_CASE(
 	"weather clouds stay sharp and smooth across page seams, voxel borders and long layers",
 	"[render][gpu][weather][cloud-seams][.]"
@@ -797,4 +916,10 @@ TEST_CASE(
 	CheckBakedCloudsSmooth(fixture);
 	CheckDetailIgnoresStaleVoxels(fixture);
 	CheckBakesMatchCanonical(fixture);
+}
+
+TEST_CASE("local lights brighten weather clouds and are shadowed", "[render][gpu][weather][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckLocalLightsShadeClouds(fixture);
 }

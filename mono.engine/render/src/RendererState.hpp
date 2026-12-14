@@ -3689,7 +3689,8 @@ namespace engine::render {
 			uint32_t writeStorageTextures,
 			uint32_t writeStorageBuffers,
 			uint32_t threadsX,
-			uint32_t threadsY
+			uint32_t threadsY,
+			uint32_t uniformBuffers = 1
 		) const;
 
 		// Non-owning, valid only within the joined startup compilation scope.

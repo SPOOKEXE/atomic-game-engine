@@ -200,6 +200,7 @@ namespace engine::render {
 		const auto &passUniforms = captureUniforms ? *captureUniforms : Prepared.Uniforms;
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &fallback, sizeof(fallback));
+		SDL_PushGPUFragmentUniformData(Live.Command, 2, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
 		const SDL_GPUViewport viewport{0, 0, float(target.Width), float(target.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(target.Width), int(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);

@@ -10,7 +10,7 @@
 #ifdef WEATHER_BAKE
 #define WEATHER_BUFFER_BASE 0
 #else
-#define WEATHER_BUFFER_BASE 6
+#define WEATHER_BUFFER_BASE 7
 #endif
 #define WEATHER_CLOCK_BINDING (WEATHER_BUFFER_BASE + 4)
 #include "weather-clock.glsl"
@@ -86,6 +86,14 @@ layout(set = 2, binding = 0) uniform Pass {
 #define WEATHER_SHADOW_SAMPLER_BINDING 1
 #define weatherShadow pass.SunShadow
 #include "weather-shadow-lighting.glsl"
+
+// The view's local lights and the atlas of what casts in front of them.
+#define MEDIUM_UNIFORM_SET 2
+#define MEDIUM_SAMPLER_SET 0
+#define MEDIUM_LIGHTS_BINDING 1
+#define MEDIUM_SHADOW_BINDING 2
+#define MEDIUM_SHADOW_SAMPLER 6
+#include "medium-lighting.glsl"
 #endif
 
 WeatherField effectiveField;
@@ -414,6 +422,63 @@ float CoarseDensity(uint profile, vec3 world) {
 	return ProfileDetail(profile, density, world, pass.Minimum.w, pass.Minimum.w);
 }
 
+// The finished density the march draws at a canonical point: the finest level
+// that holds it, blended into the next one out, and the coarse path past the last.
+float CloudDensityAt(uint profile, vec3 world) {
+	vec2 levels[3];
+	uint used = 0u;
+	for (; used < 3u; ++used) {
+		levels[used] = DetailSample(used, world);
+		if (levels[used].y >= 1.0) break;
+	}
+	float density = used == 3u ? CoarseDensity(profile, world) : levels[used].x;
+	for (uint level = min(used, 3u); level > 0u; --level)
+		density = mix(density, levels[level - 1u].x, levels[level - 1u].y);
+	return density;
+}
+
+// The share of a local light that crosses the cloud between a drawn point and
+// the lamp, over the part of the way that is inside the layer.
+float LocalCloudTransmittance(uint profile, vec3 point, vec3 lamp) {
+	const uint LOCAL_SHADOW_STEPS = 4u;
+	vec3 offset = lamp - point;
+	float span = length(offset);
+	if (span < 1e-3) return 1.0;
+	vec3 toLamp = offset / span * vec3(1.0, pass.Vertical.x, 1.0);
+	vec3 origin = vec3(point.x, point.y * pass.Vertical.x + pass.Vertical.y, point.z);
+	float enter;
+	float exit;
+	if (!Interval(origin, toLamp, span, enter, exit)) return 1.0;
+	float stepLength = (exit - enter) / float(LOCAL_SHADOW_STEPS);
+	float total = 0.0;
+	for (uint index = 0u; index < LOCAL_SHADOW_STEPS; ++index)
+		total += CloudDensityAt(profile, origin + toLamp * (enter + (float(index) + 0.5) * stepLength));
+	return exp(-pass.ColourExtinction.w * total * stepLength);
+}
+
+// What the lights in `reaching` scatter to the eye from one step of the march,
+// by the same single and multiple scattering terms the sun uses.
+vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end) {
+	vec3 total = vec3(0.0);
+	while (reaching != 0u) {
+		int index = findLSB(reaching);
+		reaching &= reaching - 1u;
+		float at;
+		float falloff = MediumLightSegment(index, pass.Eye.xyz, ray, start, end, at);
+		if (falloff <= 0.0) continue;
+		vec3 point = pass.Eye.xyz + ray * at;
+		float visibility = MediumShadowVisibility(index, point);
+		if (visibility <= 0.0) continue;
+		vec3 lamp = mediumLights.Position[index].xyz;
+		float transmittance = LocalCloudTransmittance(profile, point, lamp);
+		float cosine = dot(ray, lamp - point) / max(length(lamp - point), 1e-4);
+		float phase = mix(CloudPhase(0.6, cosine), CloudPhase(-0.3, cosine), 0.35);
+		total += mediumLights.Colour[index].rgb * falloff * visibility *
+			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)));
+	}
+	return total;
+}
+
 // Radical inverse of `index` in `base`: the Halton sequence.
 float Halton(uint index, uint base) {
 	float result = 0.0;
@@ -505,6 +570,13 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
+	// Only the lights that reach this ray inside the layer are looked at per step.
+	uint reaching = 0u;
+	for (int index = 0; index < min(int(mediumLights.Count.x), MAX_LIGHTS); ++index) {
+		float lightEnter = enter;
+		float lightExit = exit;
+		if (MediumLightInterval(index, pass.Eye.xyz, ray, lightEnter, lightExit)) reaching |= 1u << uint(index);
+	}
 	float segmentStart = enter;
 	for (uint index = 0u; index < steps + 8u && segmentStart < exit; ++index) {
 		// The square curve's step length here, rounded up to a power of two
@@ -521,19 +593,10 @@ void main() {
 		float segmentEnd = min(max((plane - axisEye) / axisDirection, segmentStart + 1e-3), exit);
 		float stepLength = segmentEnd - segmentStart;
 		float distance = segmentStart + 0.5 * stepLength;
+		float stepStart = segmentStart;
 		segmentStart = segmentEnd;
 		vec3 world = canonicalEye + canonicalRay * distance;
-		// The finest level that holds the sample, blended into the next one
-		// out, and the coarse path past the last.
-		vec2 levels[3];
-		uint used = 0u;
-		for (; used < 3u; ++used) {
-			levels[used] = DetailSample(used, world);
-			if (levels[used].y >= 1.0) break;
-		}
-		float density = used == 3u ? CoarseDensity(profile, world) : levels[used].x;
-		for (uint level = min(used, 3u); level > 0u; --level)
-			density = mix(density, levels[level - 1u].x, levels[level - 1u].y);
+		float density = CloudDensityAt(profile, world);
 		if (!(density > 0.0)) continue;
 		float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
 		float stepTransmittance = exp(-pass.ColourExtinction.w * density * stepLength);
@@ -541,6 +604,8 @@ void main() {
 		// The shadow map covers the drawn band, so it is read at the drawn position.
 		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
+		if (reaching != 0u)
+			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd);
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;
 		opacityWeight += contribution;

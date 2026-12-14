@@ -237,7 +237,8 @@ namespace engine::render {
 					resident ? found->Clock.Buffer : nullptr,
 					sunShadow,
 					bake.Texture,
-					bake.Detail
+					bake.Detail,
+					{&Prepared.SceneLights, &State->LocalShadowReads, State->LocalShadowAtlasBinding()}
 				))
 				return false;
 			WeatherReconstructionUniforms reconstruction;

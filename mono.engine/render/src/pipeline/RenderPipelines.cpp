@@ -104,7 +104,8 @@ namespace engine::render {
 		uint32_t writeStorageTextures,
 		uint32_t writeStorageBuffers,
 		uint32_t threadsX,
-		uint32_t threadsY
+		uint32_t threadsY,
+		uint32_t uniformBuffers
 	) const {
 		if (Compilation) Compilation->Operation(name);
 		const auto path = resources::Shader(name, Binary.Form);
@@ -123,7 +124,7 @@ namespace engine::render {
 		info.num_readonly_storage_buffers = readStorageBuffers;
 		info.num_readwrite_storage_textures = writeStorageTextures;
 		info.num_readwrite_storage_buffers = writeStorageBuffers;
-		info.num_uniform_buffers = 1;
+		info.num_uniform_buffers = uniformBuffers;
 		info.threadcount_x = threadsX;
 		info.threadcount_y = threadsY;
 		info.threadcount_z = 1;
@@ -345,7 +346,7 @@ namespace engine::render {
 			LoadShader("deferred-lighting.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
-			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2);
+			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 3);
 		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 4, 1);
 		SDL_GPUShader *bloomFragment = LoadShader("bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		SDL_GPUShader *depthOfFieldFragment = LoadShader("dof.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -1295,7 +1296,7 @@ namespace engine::render {
 			WeatherClockCompute = LoadComputePipeline("weather-clock.comp", 0, 0, 0, 1, 1, 1);
 			WeatherFieldCompute = LoadComputePipeline("weather-generate.comp", 0, 2, 0, 1, 64, 1);
 			WeatherSummaryCompute = LoadComputePipeline("weather-summary.comp", 0, 3, 0, 1, 64, 1);
-			WeatherRaysCompute = LoadComputePipeline("weather-clouds.comp", 6, 5, 2, 0, 8, 8);
+			WeatherRaysCompute = LoadComputePipeline("weather-clouds.comp", 7, 5, 2, 0, 8, 8, 3);
 			WeatherBakeCompute = LoadComputePipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
 			WeatherDetailCompute = LoadComputePipeline("weather-detail.comp", 1, 0, 1, 0, 8, 8);
 			WeatherTemporalCompute = LoadComputePipeline("weather-temporal.comp", 4, 0, 1, 0, 8, 8);

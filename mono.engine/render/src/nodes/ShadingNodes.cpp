@@ -1749,7 +1749,8 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeWeatherIntegrate(const graph::RunContext &context) {
-		if (context.Reads.size() != 6 || context.Writes.size() != 2) return false;
+		// The atlas of local light shadows is an optional seventh read.
+		if (context.Reads.size() < 6 || context.Reads.size() > 7 || context.Writes.size() != 2) return false;
 		const auto inputs = WeatherInputs();
 		if (Live.WeatherFallbackApplied || !State->Caps.HasCompute || !State->WeatherRaysCompute || !inputs ||
 			!VisibleWeatherMedium(Prepared.CurrentLighting.EnvironmentState))
@@ -1842,6 +1843,7 @@ namespace engine::render {
 		Result.ComputeDispatches += RecordWeatherDetails(
 			Live.Command, State->WeatherDetailCompute, generation->Bake, State->WeatherSampler, uniforms
 		);
+		ReadLocalShadows(context);
 		if (!RecordWeatherRays(
 				Live.Command,
 				State->WeatherRaysCompute,
@@ -1859,7 +1861,8 @@ namespace engine::render {
 				generation->Clock.Buffer,
 				sunShadow,
 				generation->Bake.Texture,
-				generation->Bake.Detail
+				generation->Bake.Detail,
+				{&Prepared.SceneLights, &State->LocalShadowReads, State->LocalShadowAtlasBinding()}
 			))
 			return true;
 		++Result.ComputeDispatches;
