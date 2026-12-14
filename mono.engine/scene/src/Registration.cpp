@@ -68,6 +68,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
@@ -2599,6 +2600,9 @@ namespace engine::scene {
 		 "Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates "
 		 "them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.",
 		 true},
+		{"scene.GpuBodyField",
+		 "On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the recent "
+		 "bursts and pushes asked of it. The bodies exist only on the device that draws them."},
 		{"scene.GpuParticleField",
 		 "Authored configuration for a generic device-local particle field, including spawn samples, "
 		 "bounds, velocity response, visual layers and styles; live particle positions stay on the GPU."},
@@ -4040,6 +4044,7 @@ namespace engine::scene {
 		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
 		// Appended for the same reason: streaming cells and what is in them.
 		RegisterStreamingComponents();
+		RegisterGpuBodyFieldComponent();
 	}
 
 	void RegisterSceneClasses() {

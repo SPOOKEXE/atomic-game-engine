@@ -348,6 +348,7 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.ShaderSource"));
 	CHECK(engine::replication::CannotBeSigned("scene.ImageGraph"));
 	CHECK(engine::replication::CannotBeSigned("scene.GpuParticleField"));
+	CHECK(engine::replication::CannotBeSigned("scene.GpuBodyField"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
@@ -634,6 +635,7 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.TextContent" || component.Name == "scene.ShaderSource" ||
 			 component.Name == "scene.EditableMesh" || component.Name == "scene.EditableImage" ||
 			 component.Name == "scene.ImageGraph" || component.Name == "scene.GpuParticleField" ||
+			 component.Name == "scene.GpuBodyField" ||
 			 component.Name == "scene.WeatherClock" || component.Name == "scene.WeatherAcceptedDefinition" ||
 			 component.Name == "weather.Events" || component.Name == "weather.RuntimeState" ||
 			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||

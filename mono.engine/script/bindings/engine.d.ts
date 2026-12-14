@@ -4795,6 +4795,31 @@ declare interface StreamingCell extends Instance {
 	ReachMinimum: Vector3;
 }
 
+declare interface GpuBodyField extends PVInstance {
+	AngularDamping: number;
+	Bounds: Vector3;
+	CanSleep: boolean;
+	CastShadow: boolean;
+	CollideWithWorld: boolean;
+	Enabled: boolean;
+	Friction: number;
+	FullPrecision: boolean;
+	GravityScale: number;
+	Iterations: number;
+	LinearDamping: number;
+	MaxBodies: number;
+	readonly RefusedCommands: number;
+	Restitution: number;
+	SolidBounds: boolean;
+	// Shape slots are 0 to 7 and sizes are full sizes in metres.
+	SetShape(index: number, kind: "Sphere" | "Box" | "Capsule" | "None", size: Vector3, options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; EventMask?: number; Events?: number; ImpulseThreshold?: number }): boolean;
+	SetHull(index: number, points: Vector3[], options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; EventMask?: number; Events?: number; ImpulseThreshold?: number }): boolean;
+	Spawn(index: number, frame: CFrame, velocity?: Vector3, angularVelocity?: Vector3, lifetime?: number): boolean;
+	Burst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; Seed?: number }): boolean;
+	Impulse(position: Vector3, radius: number, speed: number): boolean;
+	ClearBodies(): boolean;
+}
+
 // --- the bus services ------------------------------------------------------
 
 // Every word `script::DescribeStatus` can hand back, generated from that
@@ -6268,5 +6293,6 @@ declare const Instance: {
 		(className: "ChatChannel", parent?: Instance): ChatChannel;
 		(className: "ChatMember", parent?: Instance): ChatMember;
 		(className: "StreamingCell", parent?: Instance): StreamingCell;
+		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
 	};
 };

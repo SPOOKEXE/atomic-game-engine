@@ -5866,6 +5866,40 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
 			]
+		},
+		{
+			"name": "GpuBodyField",
+			"parent": "PVInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.GpuBodyField", "scene.Pivot", "scene.Transform"],
+			"properties": [
+				{"name": "AngularDamping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Bounds", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "CanSleep", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "CastShadow", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "CollideWithWorld", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Definition", "type": "String", "kind": "computed", "bytes": 32, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Friction", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "FullPrecision", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "GravityScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Iterations", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "LinearDamping", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "MaxBodies", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "RefusedCommands", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": []},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Restitution", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "SolidBounds", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.GpuBodyField"], "writes": ["scene.GpuBodyField"]},
+				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]}
+			]
 		}
 	],
 	"enums": [

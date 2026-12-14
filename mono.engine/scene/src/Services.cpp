@@ -24,6 +24,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -1410,6 +1411,7 @@ namespace engine::scene {
 
 			RegisterLocalizationProperties(player);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
+			RegisterGpuBodyFieldClass();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
 			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);

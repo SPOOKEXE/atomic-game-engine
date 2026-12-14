@@ -5190,6 +5190,31 @@ declare extern type StreamingCell extends Instance with
 	ReachMinimum: Vector3
 end
 
+declare extern type GpuBodyField extends PVInstance with
+	AngularDamping: number
+	Bounds: Vector3
+	CanSleep: boolean
+	CastShadow: boolean
+	CollideWithWorld: boolean
+	Enabled: boolean
+	Friction: number
+	FullPrecision: boolean
+	GravityScale: number
+	Iterations: number
+	LinearDamping: number
+	MaxBodies: number
+	read RefusedCommands: number
+	Restitution: number
+	SolidBounds: boolean
+	-- Shape slots are 0 to 7 and sizes are full sizes in metres.
+	function SetShape(self, index: number, kind: "Sphere" | "Box" | "Capsule" | "None", size: Vector3, options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, EventMask: number?, Events: number?, ImpulseThreshold: number? }?): boolean
+	function SetHull(self, index: number, points: { Vector3 }, options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, EventMask: number?, Events: number?, ImpulseThreshold: number? }?): boolean
+	function Spawn(self, index: number, frame: CFrame, velocity: Vector3?, angularVelocity: Vector3?, lifetime: number?): boolean
+	function Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: number?, Seed: number? }?): boolean
+	function Impulse(self, position: Vector3, radius: number, speed: number): boolean
+	function ClearBodies(self): boolean
+end
+
 -- --- the bus services ------------------------------------------------------
 
 -- Every word `script::DescribeStatus` can hand back, generated from that
@@ -6899,6 +6924,7 @@ type CreatableInstances = {
 	ChatChannel: ChatChannel,
 	ChatMember: ChatMember,
 	StreamingCell: StreamingCell,
+	GpuBodyField: GpuBodyField,
 }
 
 type DataModel = {

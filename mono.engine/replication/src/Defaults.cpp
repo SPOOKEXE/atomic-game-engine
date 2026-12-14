@@ -263,6 +263,7 @@ namespace engine::replication {
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
+			   component == "scene.GpuBodyField" ||
 			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
 			   component == "weather.StatefulCheckpoint";
 	}

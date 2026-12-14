@@ -52,6 +52,7 @@
 // @tier L9 · shared
 
 #include "AnimationMethods.hpp"
+#include "BodyFieldMethods.hpp"
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
@@ -3086,6 +3087,8 @@ namespace engine::script {
 			rows.insert(rows.end(), streaming.begin(), streaming.end());
 			const std::span<const InstanceMethod> teleport = TeleportInstanceMethods();
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
+			const std::span<const InstanceMethod> bodies = BodyFieldInstanceMethods();
+			rows.insert(rows.end(), bodies.begin(), bodies.end());
 			return rows;
 		}();
 		return ALL;

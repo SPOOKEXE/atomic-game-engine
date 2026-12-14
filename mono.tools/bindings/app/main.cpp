@@ -4118,6 +4118,24 @@ declare task: {
 				out << "\tfunction SetTeleportData(self, data: any): ()\n";
 				out << "\tfunction GetTeleportData(self): any\n";
 			}
+			if (name == "GpuBodyField") {
+				const std::string shapeOptions =
+					"options: { Color: Color3?, Density: number?, MinimumScale: number?, Layer: number?, "
+					"EventMask: number?, Events: number?, ImpulseThreshold: number? }?";
+				out << "\t-- Shape slots are 0 to 7 and sizes are full sizes in metres.\n";
+				out << "\tfunction SetShape(self, index: number, kind: \"Sphere\" | \"Box\" | \"Capsule\" | "
+					   "\"None\", size: Vector3, "
+					<< shapeOptions << "): boolean\n";
+				out << "\tfunction SetHull(self, index: number, points: { Vector3 }, " << shapeOptions
+					<< "): boolean\n";
+				out << "\tfunction Spawn(self, index: number, frame: CFrame, velocity: Vector3?, "
+					   "angularVelocity: Vector3?, lifetime: number?): boolean\n";
+				out << "\tfunction Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: "
+					   "number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: "
+					   "number?, Seed: number? }?): boolean\n";
+				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): boolean\n";
+				out << "\tfunction ClearBodies(self): boolean\n";
+			}
 			if (name == "WorldStreamingService") {
 				out << "\tCellActivated: CellRevisionSignal\n";
 				out << "\tCellDeactivated: CellRevisionSignal\n";
@@ -7316,6 +7334,23 @@ declare const task: {
 			if (name == "TeleportOptions") {
 				out << "\tSetTeleportData(data: unknown): void;\n";
 				out << "\tGetTeleportData(): unknown;\n";
+			}
+			if (name == "GpuBodyField") {
+				const std::string shapeOptions =
+					"options?: { Color?: Color3; Density?: number; MinimumScale?: number; Layer?: number; "
+					"EventMask?: number; Events?: number; ImpulseThreshold?: number }";
+				out << "\t// Shape slots are 0 to 7 and sizes are full sizes in metres.\n";
+				out << "\tSetShape(index: number, kind: \"Sphere\" | \"Box\" | \"Capsule\" | \"None\", size: "
+					   "Vector3, "
+					<< shapeOptions << "): boolean;\n";
+				out << "\tSetHull(index: number, points: Vector3[], " << shapeOptions << "): boolean;\n";
+				out << "\tSpawn(index: number, frame: CFrame, velocity?: Vector3, angularVelocity?: Vector3, "
+					   "lifetime?: number): boolean;\n";
+				out << "\tBurst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; "
+					   "Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; "
+					   "Seed?: number }): boolean;\n";
+				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
+				out << "\tClearBodies(): boolean;\n";
 			}
 			if (name == "WorldStreamingService") {
 				out << "\treadonly CellActivated: CellRevisionSignal;\n";
