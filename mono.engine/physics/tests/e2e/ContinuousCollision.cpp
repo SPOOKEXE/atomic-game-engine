@@ -3,10 +3,10 @@
 //
 // One world holds every course at once, each on its own lane: a projectile at
 // a 1 cm wall, a spinning plate at a 1 cm wall, a spinning bar that sweeps
-// across a resting ball, a 1 cm lift that rises under one, a ball jammed
-// between two close walls, and a ball through a doorway with a wall close
-// behind it. It runs once for every mode, and the `Continuous` run once more on
-// workers, which has to give the same bytes.
+// across a resting ball, a 1 cm lift that rises under one, a 1 cm shutter that
+// races a projectile head on, a ball jammed between two close walls, and a ball
+// through a doorway with a wall close behind it. It runs once for every mode, and the `Continuous` run once
+// more on workers, which has to give the same bytes.
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -64,13 +64,15 @@ namespace {
 		Store World{"physics.e2e.continuous"};
 		Scheduler Systems;
 		CollisionDetection Mode;
-		Entity Shot, Plate, Batted, Bar, Lifted, Lift, Jammed, Traveller;
+		Entity Shot, Plate, Batted, Bar, Lifted, Lift, Met, Shutter, Jammed, Traveller;
 		std::vector<Entity> Bodies;
 		// The furthest the two that fly at a wall ever were past it.
 		float ShotPast = -100.0f;
 		float PlatePast = -100.0f;
 		// Whether the lift ever was above the ball it carries.
 		bool Dropped = false;
+		// Whether the projectile ever was behind the shutter that meets it.
+		bool Slipped = false;
 
 		Entity
 		Part(const Vector3 &at, const Vector3 &size, ShapeKind shape = ShapeKind::Box, float bounce = 0.5f) {
@@ -150,6 +152,10 @@ namespace {
 			Lift =
 				Mover({0.0f, -0.5f, 3.0f * LANE}, {2.0f, 2.0f * HALF_WALL, 2.0f}, {{0.0f, 90.0f, 0.0f}, {}});
 			Lifted = Body({0.0f, 0.0f, 3.0f * LANE}, ball, ShapeKind::Sphere, {});
+			Shutter = Mover(
+				{12.0f, 0.0f, 6.0f * LANE}, {2.0f * HALF_WALL, 2.0f, 2.0f}, {{-300.0f, 0.0f, 0.0f}, {}}
+			);
+			Met = Body({0.0f, 0.0f, 6.0f * LANE}, ball, ShapeKind::Sphere, {{900.0f, 0.0f, 0.0f}, {}});
 			Jammed = Body({0.0f, 0.0f, 4.0f * LANE}, ball, ShapeKind::Sphere, {{900.0f, 0.0f, 0.0f}, {}});
 			World.GetMutable<engine::scene::PhysicsProperties>(Jammed)->Elasticity = 1.0f;
 			Traveller =
@@ -166,6 +172,7 @@ namespace {
 				ShotPast = std::max(ShotPast, At(Shot).X - 10.0f);
 				PlatePast = std::max(PlatePast, At(Plate).X - 10.0f);
 				Dropped = Dropped || At(Lifted).Y < At(Lift).Y;
+				Slipped = Slipped || At(Met).X > At(Shutter).X;
 			}
 		}
 
@@ -197,8 +204,9 @@ TEST_CASE("fast and thin things meet inside a step in every course", "[physics][
 		course.Run();
 		const PhysicsWorld &physics = *course.World.Resource<PhysicsWorld>();
 
-		// The lift is swept whatever it meets, so no mode falls through it.
+		// A mover is swept whatever it meets, so no mode passes one.
 		CHECK_FALSE(course.Dropped);
+		CHECK_FALSE(course.Slipped);
 
 		// The control: with nothing checked between two steps these all pass
 		// through.
@@ -218,6 +226,8 @@ TEST_CASE("fast and thin things meet inside a step in every course", "[physics][
 			continue;
 		}
 		CHECK(course.World.Get<Motion>(course.Lifted)->Linear.Y > 85.0f);
+		// Turned round at the shutter's speed and half of what they closed at.
+		CHECK(course.World.Get<Motion>(course.Met)->Linear.X < -850.0f);
 		CHECK(course.World.Get<Motion>(course.Batted)->Linear.Magnitude() > 50.0f);
 
 		// The jammed ball asks for hundreds of impacts and gets its share a step.
