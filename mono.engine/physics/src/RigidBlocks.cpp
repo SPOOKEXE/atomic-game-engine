@@ -4,6 +4,7 @@
 #include "JointClusters.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/core/math/Four.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Solver.hpp>
 
@@ -20,6 +21,7 @@
 namespace engine::physics {
 
 	namespace blocks {
+		using core::Four;
 		using core::Vector3;
 
 		constexpr size_t LANES = ContactBlock::LANES;
@@ -43,60 +45,59 @@ namespace engine::physics {
 			float Angular[3];
 		};
 
-		float Sum(const float (&v)[LANES]) {
+		// The small functions of the sweeps are `static`: code for a shared library
+		// is not worked into its callers otherwise.
+		static float Sum(const float (&v)[LANES]) {
 			return (v[0] + v[1]) + (v[2] + v[3]);
 		}
 
 		// Each lane's impulse at the present velocities.
 		struct Response {
-			float Normal[LANES];
-			float First[LANES];
-			float Second[LANES];
+			Four Normal;
+			Four First;
+			Four Second;
 		};
 
-		void Respond(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b, Response &out) {
-			const float dx = b.Linear.X - a.Linear.X;
-			const float dy = b.Linear.Y - a.Linear.Y;
-			const float dz = b.Linear.Z - a.Linear.Z;
-			const float nx = c.Normal.X, ny = c.Normal.Y, nz = c.Normal.Z;
-			const float sx = c.Tangent[0].X, sy = c.Tangent[0].Y, sz = c.Tangent[0].Z;
-			const float tx = c.Tangent[1].X, ty = c.Tangent[1].Y, tz = c.Tangent[1].Z;
-			const float statics = c.StaticFriction, dynamics = c.DynamicFriction;
-			const float driftS = c.TangentBias[0], driftT = c.TangentBias[1];
-			const float share = c.Mass / static_cast<float>(std::max(c.Points, 1u));
-			for (size_t i = 0; i < LANES; i++) {
-				const float vx = dx + (b.Angular.Y * c.LeverB[2][i] - b.Angular.Z * c.LeverB[1][i]) -
-								 (a.Angular.Y * c.LeverA[2][i] - a.Angular.Z * c.LeverA[1][i]);
-				const float vy = dy + (b.Angular.Z * c.LeverB[0][i] - b.Angular.X * c.LeverB[2][i]) -
-								 (a.Angular.Z * c.LeverA[0][i] - a.Angular.X * c.LeverA[2][i]);
-				const float vz = dz + (b.Angular.X * c.LeverB[1][i] - b.Angular.Y * c.LeverB[0][i]) -
-								 (a.Angular.X * c.LeverA[1][i] - a.Angular.Y * c.LeverA[0][i]);
-				const float k = c.Penalty[i];
-				const float normal = c.NormalImpulse[i] - k * (nx * vx + ny * vy + nz * vz + c.NormalBias[i]);
-				const float pushed = normal > 0.0f ? normal : 0.0f;
-				const float slipS = sx * vx + sy * vy + sz * vz + driftS;
-				const float slipT = tx * vx + ty * vy + tz * vz + driftT;
-				// Whether static friction could stop the slide is asked of the
-				// mass here. Asked of the penalty, which is stiffer, a pair
-				// that began to slip would never be held again.
-				const float stopS = c.TangentImpulse[0][i] - share * slipS;
-				const float stopT = c.TangentImpulse[1][i] - share * slipT;
-				const float hold = statics * pushed;
-				const float most = stopS * stopS + stopT * stopT > hold * hold ? dynamics * pushed : hold;
-				const float first = c.TangentImpulse[0][i] - k * slipS;
-				const float second = c.TangentImpulse[1][i] - k * slipT;
-				const float squared = first * first + second * second;
-				const float length = std::sqrt(squared + TINY_SQUARED);
-				const float scale = squared > most * most ? most / length : 1.0f;
-				out.Normal[i] = pushed;
-				out.First[i] = first * scale;
-				out.Second[i] = second * scale;
-			}
+		static Response Respond(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b) {
+			const auto all = [](float v) { return Four::Of(v); };
+			const auto row = [](const float (&v)[LANES]) { return Four::Load(v); };
+			const Vector3 apart = b.Linear - a.Linear;
+			const Four ax = all(a.Angular.X), ay = all(a.Angular.Y), az = all(a.Angular.Z);
+			const Four bx = all(b.Angular.X), by = all(b.Angular.Y), bz = all(b.Angular.Z);
+			const Four lx = row(c.LeverA[0]), ly = row(c.LeverA[1]), lz = row(c.LeverA[2]);
+			const Four mx = row(c.LeverB[0]), my = row(c.LeverB[1]), mz = row(c.LeverB[2]);
+			const Four vx = all(apart.X) + (by * mz - bz * my) - (ay * lz - az * ly);
+			const Four vy = all(apart.Y) + (bz * mx - bx * mz) - (az * lx - ax * lz);
+			const Four vz = all(apart.Z) + (bx * my - by * mx) - (ax * ly - ay * lx);
+			const auto along = [&](const Vector3 &to) {
+				return all(to.X) * vx + all(to.Y) * vy + all(to.Z) * vz;
+			};
+			const Four zero = all(0.0f), k = row(c.Penalty);
+			const Four wanted = row(c.NormalImpulse) - k * (along(c.Normal) + row(c.NormalBias));
+			const Four normal = Four::WhereOver(wanted, zero, wanted, zero);
+			const Four slipS = along(c.Tangent[0]) + all(c.TangentBias[0]);
+			const Four slipT = along(c.Tangent[1]) + all(c.TangentBias[1]);
+			const Four heldS = row(c.TangentImpulse[0]), heldT = row(c.TangentImpulse[1]);
+			// Whether static friction could stop the slide is asked of the mass
+			// here. Asked of the penalty, which is stiffer, a pair that began to
+			// slip would never be held again.
+			const Four share = all(c.Mass / static_cast<float>(std::max(c.Points, 1u)));
+			const Four stopS = heldS - share * slipS, stopT = heldT - share * slipT;
+			const Four hold = all(c.StaticFriction) * normal;
+			const Four most = Four::WhereOver(
+				stopS * stopS + stopT * stopT, hold * hold, all(c.DynamicFriction) * normal, hold
+			);
+			const Four first = heldS - k * slipS, second = heldT - k * slipT;
+			const Four squared = first * first + second * second;
+			const Four length = Four::Sqrt(squared + all(TINY_SQUARED));
+			const Four scale = Four::WhereOver(squared, most * most, most / length, all(1.0f));
+			return {normal, first * scale, second * scale};
 		}
 
 		// The angular impulse on B that resists the pair rolling or spinning,
 		// given the total normal impulse.
-		Vector3 Roll(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b, float pressed) {
+		static Vector3
+		Roll(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b, float pressed) {
 			const Vector3 wanted = c.RollingImpulse - (b.Angular - a.Angular) * c.RollingPenalty;
 			const float most = c.Rolling * pressed;
 			const float length = std::sqrt(wanted.MagnitudeSquared() + TINY_SQUARED);
@@ -107,58 +108,50 @@ namespace engine::physics {
 		// the same in all three directions and stays when a point is open or
 		// sliding: leaving it out lets a light body dive through a point that
 		// closes again within the same iteration.
-		void Accumulate(const ContactBlock &c, bool second, const Response &r, System &s) {
+		static void Accumulate(const ContactBlock &c, bool second, const Response &r, System &s) {
 			const float (&lever)[3][LANES] = second ? c.LeverB : c.LeverA;
+			const Four rx = Four::Load(lever[0]), ry = Four::Load(lever[1]), rz = Four::Load(lever[2]);
+			const auto push = [&](float normal, float first, float other) {
+				return Four::Of(normal) * r.Normal + Four::Of(first) * r.First + Four::Of(other) * r.Second;
+			};
+			const Four fx = push(c.Normal.X, c.Tangent[0].X, c.Tangent[1].X);
+			const Four fy = push(c.Normal.Y, c.Tangent[0].Y, c.Tangent[1].Y);
+			const Four fz = push(c.Normal.Z, c.Tangent[0].Z, c.Tangent[1].Z);
+			const Four k = Four::Load(c.Penalty);
+			const Four kx = k * rx, ky = k * ry, kz = k * rz;
+			const Four xx = kx * rx, yy = ky * ry, zz = kz * rz;
+			// Four sums at a time: the pushes, the stiffness with its arms, and the
+			// angular block.
+			float forces[LANES], arms[LANES], turns[LANES], rest[LANES];
+			Four::Sums(fx, fy, fz, ry * fz - rz * fy).Store(forces);
+			Four::Sums(k, kx, ky, kz).Store(arms);
+			Four::Sums(yy + zz, xx + zz, xx + yy, kx * ry).Store(turns);
+			Four::Sums(rz * fx - rx * fz, rx * fy - ry * fx, kx * rz, ky * rz).Store(rest);
 			const float sign = second ? 1.0f : -1.0f;
-			const float nx = c.Normal.X, ny = c.Normal.Y, nz = c.Normal.Z;
-			const float sx = c.Tangent[0].X, sy = c.Tangent[0].Y, sz = c.Tangent[0].Z;
-			const float tx = c.Tangent[1].X, ty = c.Tangent[1].Y, tz = c.Tangent[1].Z;
-			float push[6][LANES];
-			float arm[3][LANES];
-			float aa[6][LANES];
-			for (size_t i = 0; i < LANES; i++) {
-				const float rx = lever[0][i], ry = lever[1][i], rz = lever[2][i];
-				const float fx = nx * r.Normal[i] + sx * r.First[i] + tx * r.Second[i];
-				const float fy = ny * r.Normal[i] + sy * r.First[i] + ty * r.Second[i];
-				const float fz = nz * r.Normal[i] + sz * r.First[i] + tz * r.Second[i];
-				push[0][i] = fx;
-				push[1][i] = fy;
-				push[2][i] = fz;
-				push[3][i] = ry * fz - rz * fy;
-				push[4][i] = rz * fx - rx * fz;
-				push[5][i] = rx * fy - ry * fx;
-				const float k = c.Penalty[i];
-				const float kx = k * rx, ky = k * ry, kz = k * rz;
-				arm[0][i] = kx;
-				arm[1][i] = ky;
-				arm[2][i] = kz;
-				aa[0][i] = ky * ry + kz * rz;
-				aa[1][i] = kx * rx + kz * rz;
-				aa[2][i] = kx * rx + ky * ry;
-				aa[3][i] = -kx * ry;
-				aa[4][i] = -kx * rz;
-				aa[5][i] = -ky * rz;
-			}
-			for (size_t axis = 0; axis < 3; axis++) {
-				s.Linear[axis] += sign * Sum(push[axis]);
-				s.Angular[axis] += sign * Sum(push[3 + axis]);
-			}
-			const float stiffness = Sum(c.Penalty);
-			s.Ll[0] += stiffness;
-			s.Ll[1] += stiffness;
-			s.Ll[2] += stiffness;
-			const float ax = Sum(arm[0]), ay = Sum(arm[1]), az = Sum(arm[2]);
-			s.Al[1] -= az;
-			s.Al[2] += ay;
-			s.Al[3] += az;
-			s.Al[5] -= ax;
-			s.Al[6] -= ay;
-			s.Al[7] += ax;
-			for (size_t at = 0; at < 6; at++)
-				s.Aa[at] += Sum(aa[at]);
+			s.Linear[0] += sign * forces[0];
+			s.Linear[1] += sign * forces[1];
+			s.Linear[2] += sign * forces[2];
+			s.Angular[0] += sign * forces[3];
+			s.Angular[1] += sign * rest[0];
+			s.Angular[2] += sign * rest[1];
+			s.Ll[0] += arms[0];
+			s.Ll[1] += arms[0];
+			s.Ll[2] += arms[0];
+			s.Al[1] -= arms[3];
+			s.Al[2] += arms[2];
+			s.Al[3] += arms[3];
+			s.Al[5] -= arms[1];
+			s.Al[6] -= arms[2];
+			s.Al[7] += arms[1];
+			s.Aa[0] += turns[0];
+			s.Aa[1] += turns[1];
+			s.Aa[2] += turns[2];
+			s.Aa[3] -= turns[3];
+			s.Aa[4] -= rest[2];
+			s.Aa[5] -= rest[3];
 		}
 
-		void AccumulateRoll(
+		static void AccumulateRoll(
 			const ContactBlock &c,
 			bool second,
 			const Response &r,
@@ -166,7 +159,9 @@ namespace engine::physics {
 			const BlockVelocity &b,
 			System &s
 		) {
-			const Vector3 turn = Roll(c, a, b, Sum(r.Normal)) * (second ? 1.0f : -1.0f);
+			float normal[LANES];
+			r.Normal.Store(normal);
+			const Vector3 turn = Roll(c, a, b, Sum(normal)) * (second ? 1.0f : -1.0f);
 			s.Angular[0] += turn.X;
 			s.Angular[1] += turn.Y;
 			s.Angular[2] += turn.Z;
@@ -176,7 +171,7 @@ namespace engine::physics {
 		}
 
 		// How far each lane is from its target at the given velocities.
-		void
+		static void
 		Measure(const JointBlock &j, const BlockVelocity &a, const BlockVelocity &b, float (&out)[LANES]) {
 			const float dx = b.Linear.X - a.Linear.X;
 			const float dy = b.Linear.Y - a.Linear.Y;
@@ -191,7 +186,7 @@ namespace engine::physics {
 		// Each lane's impulse and how stiff it is at the present velocities. A
 		// row held at a two sided cap gives the stiffness that would put it
 		// there, so a motor at its limit does not hold its body still.
-		void Respond(
+		static void Respond(
 			const JointBlock &j,
 			const BlockVelocity &a,
 			const BlockVelocity &b,
@@ -210,7 +205,7 @@ namespace engine::physics {
 			}
 		}
 
-		void Accumulate(
+		static void Accumulate(
 			const JointBlock &j,
 			bool second,
 			const float (&impulse)[LANES],
@@ -271,6 +266,16 @@ namespace engine::physics {
 				s.Al[at] += Sum(al[at]);
 		}
 
+		// `InvertSymmetric` of a block as stiff every way, to the same bit. Contacts
+		// make no other kind.
+		static void InvertEven(float stiffness, float (&out)[6]) {
+			const float scale = stiffness > 0.0f ? 1.0f / stiffness : 0.0f;
+			const float one = stiffness * scale, squared = one * one;
+			const float cubed = one * squared;
+			out[0] = out[1] = out[2] = squared * (cubed > 0.0f ? scale / cubed : 0.0f);
+			out[3] = out[4] = out[5] = 0.0f;
+		}
+
 		void SolveBody(RigidBlocks &p, uint32_t body) {
 			if (p.Clustered[body].Cluster != 0) return;
 			const BlockInertia &own = p.Inertias[body];
@@ -287,10 +292,12 @@ namespace engine::physics {
 				 in[3] * spin.X + in[1] * spin.Y + in[5] * spin.Z,
 				 in[4] * spin.X + in[5] * spin.Y + in[2] * spin.Z},
 			};
+			bool even = true;
 			for (uint32_t at = p.TouchStart[body]; at < p.TouchStart[body + 1]; at++) {
 				const BlockTouch touch = p.Touching[at];
 				const bool second = (touch.Code & BlockTouch::SECOND) != 0;
 				if ((touch.Code & BlockTouch::JOINT) != 0) {
+					even = false;
 					const JointBlock &joint = p.Joints[touch.Index()];
 					float impulse[LANES], stiffness[LANES];
 					Respond(joint, p.Velocities[joint.A], p.Velocities[joint.B], impulse, stiffness);
@@ -299,15 +306,17 @@ namespace engine::physics {
 				}
 				const ContactBlock &contact = p.Contacts[touch.Index()];
 				const BlockVelocity &a = p.Velocities[contact.A], &b = p.Velocities[contact.B];
-				Response response;
-				Respond(contact, a, b, response);
+				const Response response = Respond(contact, a, b);
 				Accumulate(contact, second, response, s);
 				if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, s);
 			}
 
 			// Eliminate the linear half, then solve the angular complement.
 			float li[6];
-			InvertSymmetric(s.Ll, li);
+			if (even)
+				InvertEven(s.Ll[0], li);
+			else
+				InvertSymmetric(s.Ll, li);
 			const float (&f)[3] = s.Linear;
 			const float ix = li[0] * f[0] + li[3] * f[1] + li[4] * f[2];
 			const float iy = li[3] * f[0] + li[1] * f[1] + li[5] * f[2];
@@ -482,8 +491,7 @@ namespace engine::physics {
 				if ((touch.Code & BlockTouch::JOINT) == 0) {
 					const ContactBlock &contact = p.Contacts[touch.Index()];
 					const BlockVelocity &a = p.Velocities[contact.A], &b = p.Velocities[contact.B];
-					Response response;
-					Respond(contact, a, b, response);
+					const Response response = Respond(contact, a, b);
 					const uint32_t other = second ? contact.A : contact.B;
 					const ClusterLink *mine = nullptr, *theirs = nullptr;
 					bool inside = false;
@@ -748,16 +756,19 @@ namespace engine::physics {
 
 		void UpdateContact(RigidBlocks &p, uint32_t index) {
 			ContactBlock &c = p.Contacts[index];
-			Response r;
-			Respond(c, p.Velocities[c.A], p.Velocities[c.B], r);
+			const Response r = Respond(c, p.Velocities[c.A], p.Velocities[c.B]);
+			float normal[LANES], first[LANES], second[LANES];
+			r.Normal.Store(normal);
+			r.First.Store(first);
+			r.Second.Store(second);
 			for (size_t i = 0; i < c.Points; i++) {
-				c.NormalImpulse[i] = Bounded(r.Normal[i], c.Mass, c.LoadSpeed);
-				c.TangentImpulse[0][i] = r.First[i];
-				c.TangentImpulse[1][i] = r.Second[i];
+				c.NormalImpulse[i] = Bounded(normal[i], c.Mass, c.LoadSpeed);
+				c.TangentImpulse[0][i] = first[i];
+				c.TangentImpulse[1][i] = second[i];
 				c.Penalty[i] = std::max(c.Penalty[i], PenaltyFor(c.Mass, c.NormalImpulse[i], c.LoadSpeed));
 			}
 			if (c.Rolling > 0.0f) {
-				c.RollingImpulse = Roll(c, p.Velocities[c.A], p.Velocities[c.B], Sum(r.Normal));
+				c.RollingImpulse = Roll(c, p.Velocities[c.A], p.Velocities[c.B], Sum(normal));
 				c.RollingPenalty = Sum(c.Penalty) * c.RollingArm;
 			}
 		}

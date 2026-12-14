@@ -66,31 +66,44 @@ How this version differs from the paper, each for a measured reason:
   the velocities are kept, so it moves bodies and adds no speed.
 
 `rigid-quality` scenes, `bench` preset, 24 threads, 300 tick replay. The two
-builds took turns on a busy machine (load about 30), and each time is the best of
-four runs. `gained` is mechanical energy that appeared from nothing. The old build
-does not report it. When both solvers last ran from one binary it gained 3.1 J in
-the 16 high stacks and 48,300 J under the 1000 kg box.
+builds took turns on a machine with a load of 14 to 21, and each time is the best
+of eight runs, of four for the three flat scenes. `gained` adds up every step on
+which the bodies' height and speed together held more energy than the step before.
+The old build does not report it. When both solvers last ran from one binary it
+gained 3.1 J in the 16 high stacks and 48,300 J under the 1000 kg box.
 
 | Scene | Solver | p50 ms | p95 ms | deepest overlap | drift | late mean speed | asleep | gained J |
 |---|---|---|---|---|---|---|---|---|
-| 256 boxes in 16 high stacks | impulses, 16 | 0.250 | 0.615 | 8.6 mm | 75 mm | 0 | 97% | |
-| | AVBD, 15 | 0.031 | 0.781 | 0.7 mm | 0 | 0 | 100% | 9.4 |
-| 1000 kg box on 1 kg stacks | impulses, 16 | 0.99 | 3.17 | 15 mm | 444 mm | 0.085 m/s | 62% | |
-| | AVBD, 15 | 0.032 | 1.43 | 1.6 mm | 0 | 0 | 100% | 2,847 |
-| Stacks thrown at a wall | impulses, 16 | 1.19 | 3.03 | 10 mm | | 1.25 m/s | 2% | |
-| | AVBD, 15 | 0.95 | 4.50 | 5.6 mm | | 0.031 m/s | 24% | 26 |
-| 2,000 boxes, 8 high | impulses, 16 | 0.154 | 0.186 | 2.2 mm | 10 mm | 0 | 100% | |
-| | AVBD, 15 | 0.229 | 0.397 | 0.5 mm | 0 | 0 | 100% | |
-| 8,192 boxes, 8 high | impulses, 16 | 0.70 | 3.98 | 2.7 mm | 11 mm | 0 | 100% | |
-| | AVBD, 15 | 0.96 | 1.97 | 0.5 mm | 0 | 0 | 100% | |
-| 20,000 boxes, 8 high | impulses, 16 | 1.63 | 8.30 | 2.7 mm | 11 mm | 0 | 100% | |
-| | AVBD, 15 | 2.53 | 3.26 | 0.5 mm | 0 | 0 | 100% | |
+| 256 boxes in 16 high stacks | impulses, 16 | 0.171 | 0.442 | 8.6 mm | 75 mm | 0 | 100% | |
+| | AVBD, 15 | 0.003 | 0.293 | 0.7 mm | 0 | 0 | 100% | 9.4 |
+| 1000 kg box on 1 kg stacks | impulses, 16 | 0.796 | 0.922 | 88 mm | 464 mm | 0.071 m/s | 67% | |
+| | AVBD, 15 | 0.004 | 0.375 | 1.6 mm | 0 | 0 | 100% | 2,847 |
+| Stacks thrown at a wall | impulses, 16 | 0.873 | 1.193 | 7.2 mm | | 0.759 m/s | 8% | |
+| | AVBD, 15 | 0.441 | 0.667 | 7.5 mm | | 0.019 m/s | 43% | 33 |
+| 2,000 boxes, 8 high | impulses, 16 | 0.086 | 0.110 | 2.2 mm | 10 mm | 0 | 100% | |
+| | AVBD, 15 | 0.013 | 0.022 | 0.5 mm | 0 | 0 | 100% | |
+| 8,192 boxes, 8 high | impulses, 16 | 0.429 | 2.237 | 2.7 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 0.051 | 0.081 | 0.5 mm | 0 | 0 | 100% | |
+| 20,000 boxes, 8 high | impulses, 16 | 1.097 | 5.484 | 2.7 mm | 11 mm | 0 | 100% | |
+| | AVBD, 15 | 0.124 | 0.192 | 0.5 mm | 0 | 0 | 100% | |
 
-A median with everything asleep is not solver time. With 20,000 boxes at rest the
-solve stage takes about 0.07 ms in both builds, and nearly all the rest is the
-contact event merge in `Publish`, which grew when reports gained points and
-materials. The p95 is the awake cost. It is about half of the old one or less for
-large piles and the heavy load, and higher for small piles and the wall impact.
+A median with everything asleep is not solver time, it is the rest of the step. A
+contact between two bodies at rest is asked about once and then kept, so what is
+left of it is its event: 6,220 of them take 12 us, and 404 us when each was asked
+again every step.
+
+Four contact points are worked at once, in the same order as one by one, so the
+answer is the same to the bit. On one thread the solve stage of the wall impact
+takes 0.35 ms a step that way and 0.57 ms one point at a time.
+
+The 1000 kg box makes no energy. The total never rises above where it began, and
+ends 3,527 J below. The load reaches the ground through 15 boxes of 1 kg over five
+steps, in which the heavy box sinks 34 mm and gives up 5,128 J. Then it comes back
+up at 0.21 m/s at most, twice, which is 2,350 J of the 2,847, and the rest is
+overlap being taken up without speed. It is what fifteen iterations leave undone:
+30 gain 512 J and 60 gain 63 J, for two and four times the solve. Starting a
+struck contact from less than last step's impulse made it worse, 3,800 to 9,800 J,
+and so did rows twice as stiff (10,700 J) or half as stiff (4,000 J).
 
 The same two solvers in whole `release` servers, interleaved, best of four runs.
 The old server is the build from before this work, so the difference also holds
