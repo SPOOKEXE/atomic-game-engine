@@ -1,9 +1,14 @@
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -138,4 +143,56 @@ TEST_CASE("device bodies are drawn, shaded and shadowed as parts are", "[render]
 	// And a world that has no such field any more draws none.
 	view.Bodies = {};
 	CHECK(Differing(bare, pictures.Take(view, 2, "gone.bmp"), 12) == 0);
+}
+
+TEST_CASE("a world's body fields reach its view, copied again only when asked for more", "[render][bodies]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("body-fields");
+	store.SetResource(scene::Gravity{{0.0f, -3.0f, 0.0f}});
+	const auto place = [&](const char *name, core::Vector3 at) {
+		const ecs::Entity made = store.CreateInstance(ecs::Classes::Find(core::Name("GpuBodyField")), name);
+		store.Set(made, scene::Transform{core::CFrame(at)});
+		return made;
+	};
+	const ecs::Entity first = place("First", {1.0f, 0.0f, 0.0f}),
+					  second = place("Second", {2.0f, 0.0f, 0.0f});
+	std::vector<GpuBodyFieldView> fields;
+	CollectGpuBodyFields(store, fields);
+	REQUIRE(fields.size() == 2);
+	CHECK(fields[0].Source == first);
+	CHECK(fields[1].Frame.Position == core::Vector3{2.0f, 0.0f, 0.0f});
+	CHECK(fields[1].Gravity == core::Vector3{0.0f, -3.0f, 0.0f});
+
+	View view;
+	view.WorldName = core::Name("body-fields");
+	const auto signature = [&] {
+		view.Bodies = fields;
+		return ScenePresentationSignature(view, {});
+	};
+	const uint64_t still = signature();
+	const uint64_t revision = fields[0].DefinitionRevision;
+	fields[0].Field.Friction = 0.123f;
+	CollectGpuBodyFields(store, fields);
+	CHECK(fields[0].DefinitionRevision == revision);
+	CHECK(fields[0].Field.Friction == 0.123f);
+	CHECK(signature() == still);
+
+	scene::GpuBodyShape ball;
+	ball.Kind = scene::GpuBodyShapeKind::Sphere;
+	REQUIRE(scene::SetGpuBodyShape(store, second, 0, ball));
+	scene::GpuBodyCommand burst;
+	burst.Count = 8;
+	REQUIRE(scene::BurstGpuBodies(store, second, burst));
+	CollectGpuBodyFields(store, fields);
+	CHECK(fields[0].DefinitionRevision != revision);
+	CHECK(fields[0].Field.Friction != 0.123f);
+	CHECK(fields[1].Field.Commands.size() == 1);
+	CHECK(signature() != still);
+
+	auto off = *store.Get<scene::GpuBodyField>(first);
+	off.Enabled = false;
+	store.Set(first, off);
+	CollectGpuBodyFields(store, fields);
+	REQUIRE(fields.size() == 1);
+	CHECK(fields[0].Source == second);
 }

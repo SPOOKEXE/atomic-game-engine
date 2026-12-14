@@ -163,6 +163,8 @@ namespace engine::render {
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;
+		// The world's fields of device bodies, copied the same way.
+		std::vector<GpuBodyFieldView> Bodies;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{

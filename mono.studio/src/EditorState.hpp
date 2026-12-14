@@ -149,6 +149,8 @@ namespace studio {
 		studio::RenderPipelineFrames RenderPipelineFrames{Renderer};
 		std::vector<engine::render::SurfaceView> Surfaces;
 		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
+		// Each drawn world's device bodies, kept so a quiet field is copied once.
+		std::unordered_map<engine::core::Name, std::vector<engine::render::GpuBodyFieldView>> BodyFields;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;

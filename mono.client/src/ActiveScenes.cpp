@@ -72,6 +72,9 @@ namespace client {
 	void BindDisplayedSceneFields(const ActiveScene *scene, engine::render::View &view) {
 		view.GpuParticles =
 			scene == nullptr || scene->Frame == nullptr ? std::nullopt : scene->Frame->GpuParticles;
+		view.Bodies = scene == nullptr || scene->Frame == nullptr
+						  ? std::span<const engine::render::GpuBodyFieldView>{}
+						  : scene->Frame->Bodies;
 		if (scene == nullptr) return;
 		// The weather's falling rain and what it wets, as the scene's camera
 		// layers bound them; the particles are borrowed from those layers,

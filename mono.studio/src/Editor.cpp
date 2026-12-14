@@ -3686,6 +3686,9 @@ namespace studio {
 			view.ParticleWorldName = layers.IsValid() ? Universe->NameOf(layers) : engine::core::Name{};
 			if (layers.IsValid() && !Universe->IsRemote(layers)) {
 				Universe->Enter(layers, [&](Store &store) {
+					auto &bodies = State->BodyFields[view.ParticleWorldName];
+					engine::render::CollectGpuBodyFields(store, bodies);
+					view.Bodies = bodies;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;

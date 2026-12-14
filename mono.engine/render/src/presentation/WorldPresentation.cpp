@@ -887,7 +887,8 @@ namespace engine::render {
 		uint64_t &objects = signatures.Objects;
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
 		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
-								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0;
+								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
+								 !view.Bodies.empty();
 		if (objectLayer) {
 			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
@@ -907,6 +908,14 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
 			// Deformer springs and filters move on the world clock alone.
 			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
+			// What was asked of them. `Renderer::TextureAnimationSignature` says
+			// whether they are still moving.
+			for (const GpuBodyFieldView &bodies : view.Bodies) {
+				objects = FoldPresentation(objects, bodies.Source.Id);
+				objects = FoldPresentation(objects, bodies.DefinitionRevision);
+				objects = FoldCFrame(objects, bodies.Frame);
+				objects = FoldPresentationObject(objects, bodies.Gravity);
+			}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
 			objects = FoldGroundGrid(objects, view.Grid);

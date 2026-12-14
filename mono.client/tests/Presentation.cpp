@@ -303,14 +303,18 @@ TEST_CASE(
 	particles.Field.Seed = 73;
 	particles.Frame = core::CFrame(Vector3{12, 0, -8});
 	activeScene.Frame->GpuParticles = particles;
+	activeScene.Frame->Bodies.emplace_back().Source = ecs::Entity{5};
 	render::View view;
 	client::BindDisplayedSceneFields(&activeScene, view);
 	REQUIRE(view.GpuParticles.has_value());
 	CHECK(view.GpuParticles->Field.Seed == 73);
 	CHECK(view.GpuParticles->Frame.Position == Vector3{12, 0, -8});
+	REQUIRE(view.Bodies.size() == 1);
+	CHECK(view.Bodies.front().Source == ecs::Entity{5});
 
 	client::BindDisplayedSceneFields(nullptr, view);
 	CHECK_FALSE(view.GpuParticles.has_value());
+	CHECK(view.Bodies.empty());
 }
 
 TEST_CASE(

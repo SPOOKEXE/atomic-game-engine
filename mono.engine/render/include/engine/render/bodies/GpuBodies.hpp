@@ -18,6 +18,10 @@
 #include <span>
 #include <vector>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::render {
 	class Renderer;
 
@@ -97,6 +101,10 @@ namespace engine::render {
 	bool StepGpuBodies(
 		Renderer &renderer, const GpuBodyWorld &world, std::span<const GpuBodyFieldView> fields, float seconds
 	);
+
+	// Copies out the fields a world has, in the store's order, taking a definition
+	// again only when one changed. `fields` is the list this filled last time.
+	void CollectGpuBodyFields(ecs::Store &store, std::vector<GpuBodyFieldView> &fields);
 
 	// The last report that reached the host, without waiting for the device.
 	GpuBodyReport GpuBodyReportOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field);
