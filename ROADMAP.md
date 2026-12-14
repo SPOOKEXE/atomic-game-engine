@@ -247,3 +247,227 @@ ENGINE+TOOLS:
 
 MISC:
 - [_] concept idea: setup a public mcp repository in python, add .mcp.json in project folder that loads it, it watches forums channels in the discord server for new/existing bugs. agent writes a message in the channel stating you're fixing it, other agents work on other bugs. agents can write that "this bug is a big rewrite" in the channel too which could be helpful. as a custom plugin? maybe just consider as a separate project.
+
+### Future Roadmap Ideas
+
+#### Native scripting interoperability and RPC
+
+A unified cross-language communication system.
+- Direct Luau ↔ TypeScript/JavaScript communication.
+- Shared native object references.
+- Zero-copy buffer sharing where possible.
+- Typed message passing between runtimes.
+- Async function calls across language boundaries.
+- Automatic binding generation.
+- Safe object lifetime management.
+- Cross-language event subscriptions.
+
+You already have multiple scripting languages. Making them behave like parts of one cohesive programming environment could be valuable.
+
+#### Deterministic simulation and rollback
+
+A general-purpose deterministic simulation mode.
+- Deterministic random number generation.
+- Fixed-point arithmetic options.
+- Stable ECS iteration and execution ordering.
+- Deterministic physics execution.
+- Simulation snapshots.
+- State restoration.
+- Rollback and resimulation.
+- Deterministic execution across supported platforms.
+This is different from ordinary recording and replay: the objective is reproducing simulation state reliably, including after restoring an earlier point.
+
+#### Time-domain system
+
+A native system for managing multiple independent clocks.
+
+```luau
+local clock = TimeService:CreateDomain({
+    Name = "SlowMotion",
+    Scale = 0.25,
+    Pausable = true
+})
+
+clock:SetScale(0.5)
+clock:Pause()
+clock:Resume()
+```
+
+Potential capabilities:
+- Independent world clocks.
+- Entity-specific time dilation.
+- Time scaling.
+- Pause domains.
+- Fixed-step simulation domains.
+- Real-time versus game-time timers.
+- Clock synchronisation.
+- Time-dependent simulation scheduling.
+This would be useful for slow motion, accelerated simulations, tactical games, replay systems and time manipulation mechanics.
+
+#### Native compute framework
+
+A general-purpose GPU compute system that isn't tied exclusively to rendering.
+- Compute workload graphs.
+- GPU buffer abstractions.
+- Asynchronous compute execution.
+- CPU/GPU workload scheduling.
+- Synchronisation and resource dependencies.
+- Compute graph debugging.
+- GPU readback management.
+- Script-accessible compute dispatch.
+- Multiple backend implementations.
+This could provide a reusable foundation for simulation workloads, procedural computation and GPU-based gameplay systems.
+
+#### Automated gameplay testing framework
+
+Separate from the existing engine benchmark and performance testing systems.
+
+Give game developers a native test framework:
+
+```luau
+describe("Inventory", function()
+
+    it("removes an item after consumption", function()
+        local inventory = Inventory.new()
+
+        inventory:AddItem("Potion", 1)
+        inventory:ConsumeItem("Potion")
+
+        expect(inventory:Count("Potion")):to.equal(0)
+    end)
+
+end)
+```
+
+Additional capabilities:
+- Integration tests.
+- World fixture generation.
+- Automated player simulation.
+- Scripted gameplay scenarios.
+- Headless simulation.
+- Screenshot comparisons.
+- Deterministic test seeds.
+- Test coverage reporting.
+- CI integration.
+This would make Atomic useful for testing complete games, not just the engine itself.
+
+#### Crash reporting and runtime diagnostics
+
+A complete system for understanding failures in deployed games.
+- Native crash dumps.
+- Automatic symbolication.
+- Script stack traces.
+- Entity and component context.
+- GPU device-loss reports.
+- Memory allocation failure reports.
+- Per-platform crash categorisation.
+- Optional anonymous crash telemetry.
+- Reproduction metadata.
+- Crash clustering.
+It should be possible to determine whether a crash originated in C++, Luau, TypeScript, rendering, physics or another subsystem.
+
+#### Native editor extensibility SDK
+
+Your plugin system is already on the roadmap, but you could go further with a formal SDK.
+- Stable plugin API.
+- Plugin lifecycle management.
+- Extensible editor panels.
+- Custom inspectors.
+- Custom asset importers.
+- Custom property types.
+- Custom graph nodes.
+- Editor commands and menus.
+- Plugin dependency management.
+- Version compatibility and permissions.
+The goal would be to let third parties build substantial Studio extensions without modifying the engine itself.
+
+#### International text rendering and typography
+
+This is particularly relevant because your roadmap explicitly notes that the shipped fonts currently lack Arabic and Chinese glyphs.
+
+I'd build a proper typography subsystem.
+- Unicode text shaping.
+- Bidirectional text.
+- Arabic joining.
+- Indic script shaping.
+- CJK font support.
+- Automatic font fallback.
+- Emoji rendering.
+- Variable fonts.
+- Dynamic glyph atlas management.
+- IME composition support.
+This should be a foundation used by both Studio and runtime UI.
+
+#### Procedural sky and astronomical system
+
+- Astronomical sun and moon positions.
+- Accurate celestial coordinate calculations.
+- Planetary orbital simulation.
+- Moon phases.
+- Star catalogues.
+- Constellations.
+- Atmospheric scattering.
+- Eclipse calculations.
+- Multiple celestial bodies.
+- Planet and moon illumination.
+
+Make these programmable via scripting or have some built-in features like weather system.
+
+#### Advanced screen-space interaction system
+
+A reusable framework for interactions between the rendered image and gameplay.
+- Screen-space object selection.
+- GPU-driven picking.
+- Selection buffers.
+- Object highlighting.
+- Outline generation.
+- Interaction masks.
+- Depth-aware UI.
+- World-space interaction queries.
+- Per-pixel material identification.
+Useful for editors, tactical games, construction games and simulation interfaces.
+
+#### Cross-platform online services abstraction
+
+Separate from your matchmaking and social systems.
+
+Provide common APIs for platform services:
+- Achievements.
+- Leaderboards.
+- Player statistics.
+- Rich presence.
+- User authentication.
+- Downloadable content entitlements.
+- Platform overlays.
+- Cloud-connected platform identities.
+Use replaceable provider adapters so games don't depend on any one storefront or platform.
+
+#### Accessibility framework
+
+A native engine-level accessibility layer.
+- Screen reader semantics.
+- Keyboard and controller focus navigation.
+- Dynamic UI scaling.
+- High-contrast rendering.
+- Colour-vision accessibility modes.
+- Reduced-motion support.
+- Subtitle and caption infrastructure.
+- Customisable interaction timings.
+- Accessibility validation tools.
+It should be available to game developers through both Studio and Luau APIs.
+
+#### Augmented reality and spatial computing
+
+<img src="https://images.openai.com/static-rsc-4/wI1G1kxUM_r0LXngfdMPSY-Z-G-w6F83rD2PzYzjLXj8H_kFU8OXT1vCcj1my3gHgv9MxuGnDGa-hVIlC2OFXLEG42snVNR0COCxrwGHx7AYalN3_X7K6rXSWWH_F3I-lnA8Wi-AGAAYMxWY09xQlRI-Av6G8Fc3aD38GxLEMyfU9FzK0OxtK0pru9DIVkA5?purpose=fullsize">
+<img src="https://images.openai.com/static-rsc-4/qE-XOkMIxocnRhFTEtfNvYNwS47_EqQ1s55aWuarF2T5HitSssUbXEjDdfq7--mLlregSi9G93kTuaTvMBPhafYHM9zqfi399bVejyAVW2RviJ_pj_uVaRSLKmhPg51RVTDh1JZMruh2r5bZuDZz04ylJF7XURErriK-c_ieUUz7q3Ueq740v9fatyiXbQ89?purpose=fullsize">
+<img src="https://images.openai.com/static-rsc-4/suyQE4t0fSYgMOcHoBtn_fJMQzTMVEPyuD5yQEgEMK9dLlnP09tE5_1nZHCTZ0DmFk-uK_NGCiRcABEDkwKrLpnLKZSrLRCu0J0IiLO5enF4Ls6Fcxs4gQO9Z2FBHOVKi91jC5kg5ZkYNc2flDJlf66lZ3X8HugrJr-bki6YwNQWz9xRkGPuBcAszf0_YDfP?purpose=fullsize">
+
+- Plane detection.
+- Spatial anchors.
+- Real-world mesh reconstruction.
+- Environmental occlusion.
+- Passthrough rendering.
+- Real-world lighting estimation.
+- Room understanding.
+- Persistent spatial coordinates.
+- Real-to-virtual physics interaction.
