@@ -314,20 +314,17 @@ example world.
 
 ### P03. Complete fast-body collision and batched world queries
 
-P2. The query half is done: exact first-hit and all-hit casts for every convex
-shape and compounds, overlaps, nearest points, one filter for C++ and scripts,
-explicit truncation, and batches of rays, casts and overlaps that answer exactly
-what the single calls answer. `just batch-query-bench` compares the two.
+Done. Exact first-hit and all-hit casts for every convex shape and compounds,
+overlaps, nearest points, one filter for C++ and scripts, explicit truncation, and
+batches of rays, casts and overlaps that answer exactly what the single calls answer.
+`just batch-query-bench` compares the two.
 
-What is left is fast bodies, planned in the physics plan under "Continuous
-collision detection". Sweeps and CCD counters already exist. Add exact
-time-of-impact cases where the current conservative path is insufficient, and
-configurable body modes. Choose cases from a failing projectile or vehicle scene.
-Do not replace the collision system on an unmeasured suspicion.
-
-Prove a small fast projectile crossing a thin moving blocker and a rotating body.
-Record missed contacts, solver cost and candidate counts. Keep authoritative
-results within the tick contract.
+`BasePart.CollisionDetection` sets how a body is checked between steps: `Discrete`,
+`Swept` (the default) or `Continuous`, which solves impacts where they happen inside
+the step. `physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
+a thin moving blocker and a rotating body, and the `CollisionModes` example world
+shows the three side by side. Missed contacts and costs are in
+"Continuous collision detection" in the [physics plan](../system-plans/physics-expansion.md).
 
 ### P04. Vehicles and physical character rigs
 

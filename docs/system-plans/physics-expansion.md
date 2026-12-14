@@ -29,7 +29,7 @@ paths. Expansion starts by wiring and generalizing them.
 | `scene::PhysicsProperties`, `scene::Surface`, and `SurfaceTable` | Density, friction, and elasticity | Done: combine modes, static friction, rolling resistance, conveyors and contact rules live in `SurfaceTable` |
 | `physics::PhysicsWorld` | Per-world broadphase, manifolds, solver rows, sleeping, CCD counters, and rigid assemblies | Own transient joint rows, islands, break reports, query snapshots, and diagnostic counters |
 | `IntegrateMotion`, `BroadPhase`, `NarrowPhase`, `Solve`, and `Publish` | Fixed-tick contact pipeline | Fold general constraints and lifecycle events into the same ordered step |
-| `SweepFastBodies` | Conservative fast-body sweep before broadphase sync | Grow into configurable CCD modes with an exact time-of-impact path where needed |
+| `SweepFastBodies` | Conservative fast-body sweep before broadphase sync | Done: `Discrete`, `Swept` and `Continuous`, see [Continuous collision detection](#continuous-collision-detection) |
 | `scene::Constraint` | Authored generic six-axis joint | Solve it with the contacts and preserve its one-component, many-class model |
 | `scene::JointInstance` and `scene::WeldConstraint` | Legacy welds and rigid assembly projection | Migrate their runtime work into the common constraint and assembly preparation path |
 | `physics::Raycast`, overlap queries, and `ShapeCast` | Allocation-free exact queries over current indexes | Done: `PhysicsQueryParams`, exact casts, all-hit and nearest-point queries, batches |
@@ -497,34 +497,77 @@ decided.
 
 ### Modes
 
-Expose an authored CCD mode on dynamic bodies or colliders:
+`BasePart.CollisionDetection` (`scene::RigidBody::Detection`) says how a dynamic
+body is checked between two steps. It is saved, replicated, shown in Studio's
+properties, and reachable from Luau and JavaScript:
 
-- `Discrete` uses ordinary overlap detection.
-- `Swept` uses the current conservative fast-body sweep and clamps motion before
-  broadphase synchronization.
-- `Continuous` computes a bounded first time of impact for supported convex
-  pairs and advances the body through the remaining step in ordered segments.
+- `Swept`, the default and what an older save reads as: the conservative sweep
+  holds the body at what it would have passed, and the solver bounces it in the
+  same step from there.
+- `Discrete`: only overlaps at the end of the step. What meets it may still be
+  swept, so a swept platform does not pass through it.
+- `Continuous`: each impact is solved at the moment it happens and the body goes
+  on through the rest of the step. Opt-in, for small, fast or fast-spinning bodies.
 
-`Swept` remains the safe default for fast character capsules and common
-projectiles until the exact path proves its cost. `Continuous` is opt-in for
-small, fast bodies where conservative clamping causes visible errors.
+Kinematic bodies are always swept. A character's root stands where its own step put
+it, and only `Continuous` bodies are checked against it. Triggers report what
+overlaps them at the end of a step.
 
 ### Time-of-impact rules
 
-Continuous casting supports convex primitive and hull pairs first. Mesh and
-heightfield targets use their accelerated triangle candidate path. Unsupported
-pairs fall back to conservative sweep and report a diagnostic counter, never to
-discrete tunnelling.
+`src/TimeOfImpact` finds the first impact of two moving shapes by conservative
+advancement along a held axis, with rotation bounded. It covers sphere, capsule,
+cylinder, box, hull and compound pairs. A mesh, which is what terrain collides as,
+is met through the triangles its own tree gives for the path, from either side. A pair it cannot
+search (a mesh against a mesh), a body with a joint and an advance that does not
+settle go to the conservative sweep and count in `ImpactFallbacks`.
 
-Each body has a bounded number of impact segments per step. Candidate impacts
-sort by fraction, then ordered entity pair. After each impact, solve the contact,
-advance the remaining fraction, and repeat until the segment budget or minimum
-motion threshold is reached. Exhausting the budget clamps remaining motion and
-increments a visible counter.
+`src/ContinuousSegments` runs each island's impacts on one worker, in order of time
+and then of the pair:
 
-CCD never creates a hidden higher-rate simulation. It operates within one fixed
-step, joins before publish, and emits the same contact transition ordering as a
-discrete contact.
+- one response for both paths: `ResponseOf` gives an impact the friction,
+  restitution, conveyor and one-way answer a contact of `Solve` gets
+- at most `CONTINUOUS_SEGMENTS` (8) impacts a body a step, and none once less than
+  `CONTINUOUS_MINIMUM_MOTION` (1 mm) of the way is left
+- a body still under way after its last one is held there and counts in
+  `ImpactClamps`
+- a weld assembly moves and turns as one body; what joints connect stays with the
+  sweep and stops as one set
+
+Everything runs inside the one fixed step and joins before `SyncBroadphase`. The
+pairs solved are kept as `SweptContact`, and `Publish` reports them with the
+ordinary contacts: one began, persisted or ended transition a pair, in pair order,
+with the impulse of every impact of the step.
+
+`PhysicsWorld::PathTurns` keeps where each body was stopped or turned. A wormhole
+follows it, so a ball that flies in, hits a wall behind the mouth and is back
+outside by the end of the step still went in.
+
+### What it costs
+
+400 planks (1.6 by 0.08 by 0.5 m, 217 m/s, spinning at 100 rad/s) at panes 10 cm
+thick, four steps, how many stood behind their pane after each:
+
+| Mode | Behind the pane | Stopped by the sweep | Impacts solved |
+|---|---|---|---|
+| `Discrete` | 265, 317, 332, 336 | 0 | 0 |
+| `Swept` | 0, 0, 5, 10 | 982 | 0 |
+| `Continuous` | 0, 0, 0, 0 | 0 | 1,068 |
+
+The few `Swept` loses had already hit: they tumble on while still touching the pane,
+where the sweep lets a contact sink a little each step.
+
+The continuous step alone for 4,096 bodies that each meet a wall of their own
+(`just continuous-collision-bench`, `bench`, Ryzen 9 9900X, 23 workers, median of six
+runs on a shared machine): balls 195 us swept and 366 us continuous, boxes 202 and
+405. Solving an impact inside the step costs about as much again as the sweep.
+
+A world that leaves every body on `Swept` pays nothing for the modes. Instructions
+per step on one worker, before and after they were added: 4,000 boxes in stacks 60.1
+and 58.8 million, 4,000 fast bodies 110.1 and 110.3, and 16,000 settled bodies 271.3
+and 269.4.
+
+`CollisionModes.luau` fires the same shots at the same pane under all three modes.
 
 ## Vehicles
 
@@ -922,13 +965,12 @@ field.
 
 ### Phase 4: continuous collision
 
-- expose discrete, swept, and continuous modes
-- implement bounded convex time of impact
-- accelerate mesh and heightfield candidate lookup where profiles require it
-- add fallback and exhausted-budget counters
+- done: discrete, swept and continuous modes, authored, saved and replicated
+- done: bounded time of impact for convex and compound pairs, and against meshes
+- done: fallback and exhausted-budget counters, in the step's record too
 
-Acceptance requires projectile, rotating obstacle, thin-wall, moving-platform,
-and portal-seam cases without tunnelling or unbounded work.
+Accepted by `tests/e2e/ContinuousCollision.cpp`: projectile, rotating obstacle,
+thin wall, moving platform and portal seam, without tunnelling or unbounded work.
 
 ### Phase 5: vehicles and ragdolls
 
