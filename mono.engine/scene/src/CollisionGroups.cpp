@@ -119,6 +119,10 @@ namespace engine::scene {
 		return CollisionGroupStatus::Ok;
 	}
 
+	void ReplaceCollisionGroups(ecs::Store &store, const CollisionGroups &groups) {
+		Apply(store, groups);
+	}
+
 	CollisionGroupStatus
 	SetCollisionGroup(const CollisionGroups &groups, Collider &collider, core::Name group) {
 		const uint32_t index = groups.IndexOf(group);

@@ -790,7 +790,8 @@ not added.
 
 Studio adds editing and diagnostics over the same ECS rows:
 
-- named collision-group matrix editor under Physics settings
+- done: collision groups and their matrix, surfaces and contact rules, in the Physics
+  Settings panel
 - constraint creation tools and attachment gizmos
 - axis, limit, target, motor, and break-threshold handles
 - collider shape, centre of mass, inertia, and assembly-root overlays
@@ -892,11 +893,12 @@ lag in wake or break state.
 
 ### Phase 3: collision policy and queries
 
-Done except the Studio matrix. The `ContactRules` example world shows it, and
+Done. The `ContactRules` example world shows it, and
 `examples/tests/e2e/ContactRules.cpp` drives that world.
 
 - done: stable named collision groups
-- add the Studio matrix over `scene::CollisionGroups`
+- done: the Studio matrix over `scene::CollisionGroups`, in Physics Settings with the
+  surfaces and the contact rules
 - done: constraint endpoint collision policy (`Constraint::DisableCollisions`)
 - done: exact cast and overlap families
 - done: bounded script filters and all-hit ordering

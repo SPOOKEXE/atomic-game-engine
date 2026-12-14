@@ -688,10 +688,11 @@ namespace studio {
 		});
 
 		for (const Command &command : commands) {
-			// Procedural authority, rendering profile and attribute history are
+			// Procedural authority, rendering profile, attribute and physics table history are
 			// edits local to this editor and not part of the peer protocol.
 			if (command.Kind == CommandKind::ProceduralAuthority ||
-				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute) {
+				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
+				command.Kind == CommandKind::WorldPhysics) {
 				continue;
 			}
 			if (!command.World.IsValid()) {

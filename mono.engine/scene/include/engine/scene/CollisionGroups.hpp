@@ -75,6 +75,11 @@ namespace engine::scene {
 		ecs::Store &store, std::string_view first, std::string_view second, bool collidable
 	);
 
+	// Puts a whole table in place, indexes included, and updates the colliders of
+	// every group that changed. Members of a group the new table lacks move to
+	// `Default`. For restoring a copy this world held before, as an undo does.
+	void ReplaceCollisionGroups(ecs::Store &store, const spatial::CollisionGroups &groups);
+
 	// Puts a collider in a group: its layer, and the mask the matrix gives it.
 	CollisionGroupStatus
 	SetCollisionGroup(const spatial::CollisionGroups &groups, Collider &collider, core::Name group);

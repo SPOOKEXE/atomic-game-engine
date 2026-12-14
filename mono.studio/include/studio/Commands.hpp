@@ -68,6 +68,9 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Document.hpp>
+#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/spatial/CollisionGroups.hpp>
+#include <engine/spatial/LayerMask.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <cstddef>
@@ -147,6 +150,23 @@ namespace studio {
 		// `Before`/`After` hold its values, `Opaque` for absent. Local to this
 		// editor and not part of the peer protocol.
 		Attribute,
+
+		// The world's collision groups, surfaces or contact rules changed. Local
+		// to this editor and not part of the peer protocol.
+		WorldPhysics,
+	};
+
+	// A world's collision groups, surfaces and contact rules, as one value.
+	//
+	// @since v0.27
+	struct WorldPhysicsTables {
+		engine::spatial::CollisionGroups Groups;
+		engine::scene::SurfaceTable Surfaces;
+
+		// Reads both from an entered world.
+		static WorldPhysicsTables Of(const engine::ecs::Store &store);
+
+		bool operator==(const WorldPhysicsTables &) const = default;
 	};
 
 	// What to do with a recording that has finished.
@@ -319,6 +339,22 @@ namespace studio {
 		engine::core::Name ProfileName;
 		std::string ProfileBefore;
 		std::string ProfileAfter;
+
+		// `WorldPhysics`: both tables on each side, and the colliders a removed
+		// group gave up. Held by pointer so other kinds do not carry the size.
+		struct PhysicsEdit {
+			// A collider the edit moved out of its group, and its bits before.
+			struct Member {
+				EditId Instance;
+				engine::spatial::LayerMask Layer;
+				engine::spatial::LayerMask Mask;
+			};
+			WorldPhysicsTables Before;
+			WorldPhysicsTables After;
+			std::vector<Member> Moved;
+		};
+		// Set for `WorldPhysics` only.
+		std::shared_ptr<const PhysicsEdit> Physics;
 
 		// The world name before the rename.
 		engine::core::Name WorldNameBefore;
@@ -610,6 +646,24 @@ namespace studio {
 			std::vector<std::byte> before,
 			std::vector<std::byte> after,
 			std::string description
+		);
+
+		// Runs an edit of the world's collision groups, surfaces or contact rules
+		// and records it when it changed them.
+		//
+		// Undo puts both tables back and returns the colliders of a removed group
+		// to it, with the bits they had.
+		//
+		// @param store       The world's store, already entered.
+		// @param world       Which scene.
+		// @param description What to call it in the Edit menu.
+		// @param edit        Changes the tables through `scene`.
+		// @return Whether anything changed.
+		bool EditWorldPhysics(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			std::string description,
+			const std::function<void(engine::ecs::Store &)> &edit
 		);
 
 		// Records one canonical procedural authority replacement. Empty before

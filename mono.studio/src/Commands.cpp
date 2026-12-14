@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Document.hpp>
+#include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
@@ -1191,6 +1192,50 @@ namespace studio {
 		Push(std::move(command));
 	}
 
+	WorldPhysicsTables WorldPhysicsTables::Of(const Store &store) {
+		WorldPhysicsTables tables;
+		tables.Groups = engine::scene::CollisionGroupsOf(store);
+		if (const auto *surfaces = store.Resource<engine::scene::SurfaceTable>()) tables.Surfaces = *surfaces;
+		return tables;
+	}
+
+	bool CommandLog::EditWorldPhysics(
+		Store &store, WorldId world, std::string description, const std::function<void(Store &)> &edit
+	) {
+		using engine::scene::Collider;
+		using engine::spatial::LayerMask;
+		const WorldPhysicsTables before = WorldPhysicsTables::Of(store);
+		struct Held {
+			Entity Owner;
+			LayerMask Layer;
+			LayerMask Mask;
+		};
+		std::vector<Held> held;
+		store.Each<const Collider>([&](Entity owner, const Collider &collider) {
+			held.push_back({owner, collider.Layer, collider.Mask});
+		});
+		edit(store);
+		WorldPhysicsTables after = WorldPhysicsTables::Of(store);
+		if (before == after) return false;
+
+		auto physics = std::make_shared<Command::PhysicsEdit>();
+		for (const Held &was : held) {
+			const Collider *collider = store.Alive(was.Owner) ? store.Get<Collider>(was.Owner) : nullptr;
+			if (collider != nullptr && collider->Layer != was.Layer)
+				physics->Moved.push_back({Track(world, was.Owner), was.Layer, was.Mask});
+		}
+		physics->Before = before;
+		physics->After = std::move(after);
+
+		Command command;
+		command.Kind = CommandKind::WorldPhysics;
+		command.World = world;
+		command.Physics = std::move(physics);
+		command.Description = std::move(description);
+		Push(std::move(command));
+		return true;
+	}
+
 	void CommandLog::RecordRenderingProfile(
 		WorldId world,
 		engine::core::Name profile,
@@ -1590,6 +1635,28 @@ namespace studio {
 				return;
 			}
 
+			case CommandKind::WorldPhysics: {
+				if (command.Physics == nullptr) return;
+				const WorldPhysicsTables &tables =
+					forward ? command.Physics->After : command.Physics->Before;
+				engine::scene::ReplaceCollisionGroups(store, tables.Groups);
+				const auto *surfaces = store.Resource<engine::scene::SurfaceTable>();
+				if ((surfaces != nullptr ? *surfaces : engine::scene::SurfaceTable{}) != tables.Surfaces)
+					store.SetResource(tables.Surfaces);
+				if (!forward) {
+					for (const auto &member : command.Physics->Moved) {
+						const Entity owner = ResolveInWorld(member.Instance, command.World);
+						if (owner == NULL_ENTITY || !store.Alive(owner)) continue;
+						auto *collider = store.GetMutable<engine::scene::Collider>(owner);
+						if (collider == nullptr) continue;
+						collider->Layer = member.Layer;
+						collider->Mask = member.Mask;
+					}
+				}
+				landed = true;
+				return;
+			}
+
 			case CommandKind::RenameWorld:
 			case CommandKind::RenderingProfile:
 				return;
@@ -1671,10 +1738,11 @@ namespace studio {
 		std::vector<Command> &publication, const Command &command, bool forward
 	) {
 		// World renames, UI component edits, procedural authority, rendering
-		// profiles and attributes are not part of the peer protocol.
+		// profiles, attributes and physics tables are not part of the peer protocol.
 		if (Universe == nullptr || !command.World.IsValid() || command.Kind == CommandKind::RenameWorld ||
 			command.Kind == CommandKind::UiComponent || command.Kind == CommandKind::ProceduralAuthority ||
-			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute)
+			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
+			command.Kind == CommandKind::WorldPhysics)
 			return;
 		const auto subjectPath = [&](Command &published) {
 			published.PublicationSubject.clear();

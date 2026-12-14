@@ -205,6 +205,7 @@ namespace studio::frame_graph_detail {
 namespace studio {
 
 	struct ComponentPanelProbe;
+	struct PhysicsPanelProbe;
 	struct UiAuthoringProbe;
 	struct ToolsProbe;
 	struct ViewportCameraProbe;
@@ -1082,6 +1083,7 @@ namespace studio {
 
 	  private:
 		friend struct ComponentPanelProbe;
+		friend struct PhysicsPanelProbe;
 		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
@@ -1491,6 +1493,9 @@ namespace studio {
 
 		// The docked setup panel for durable script data.
 		void DrawDataStores();
+
+		// The active world's collision groups, surfaces and contact rules.
+		void DrawPhysicsSettings();
 
 		// The localization table of the active world, as messages by locales.
 		void DrawLocalizationTables();
@@ -6586,6 +6591,7 @@ namespace studio {
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
+		bool ShowPhysicsSettings = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;
 		int FocusOutput = 0;

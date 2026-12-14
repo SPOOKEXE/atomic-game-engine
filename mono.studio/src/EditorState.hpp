@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include "LocalizationPanel.hpp"
+#include "PhysicsSettings.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
@@ -197,6 +198,7 @@ namespace studio {
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
+		PhysicsSettingsPanel PhysicsSettings;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.
 		RenderPipelineWorkspace RenderPipelines;

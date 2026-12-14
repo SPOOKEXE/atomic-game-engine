@@ -296,10 +296,10 @@ adding a vehicle solver and a ragdoll solver.
 
 ### P02. Contact policies and complete physical events
 
-Done, except a Studio editor for the matrix. A world's collision groups and their
-matrix, its surfaces with a combine mode per coefficient, and its contact rules
-are set from scripts through `PhysicsService` or read from the world document, and
-they save and replicate by name. Pair exclusions let a projectile ignore its
+Done. A world's collision groups and their matrix, its surfaces with a combine mode
+per coefficient, and its contact rules are set from scripts through
+`PhysicsService`, from Studio's Physics Settings panel, or read from the world
+document, and they save and replicate by name. Pair exclusions let a projectile ignore its
 owner. Each part chooses which contact news it makes, and the reports carry the
 point, normal, relative velocity, impulses and material names through one bounded
 queue to `Touched`, `TouchEnded` and the four `PhysicsService` signals. A group
