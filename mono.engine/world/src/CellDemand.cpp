@@ -61,6 +61,22 @@ namespace engine::world {
 		return "?";
 	}
 
+	const char *Describe(CellSimulation simulation) {
+		switch (simulation) {
+		case CellSimulation::Automatic:
+			return "automatic";
+		case CellSimulation::AlwaysSimulate:
+			return "always simulate";
+		case CellSimulation::SuspendWhenEmpty:
+			return "suspend when empty";
+		case CellSimulation::PersistAndUnload:
+			return "persist and unload";
+		case CellSimulation::OfflineAdvance:
+			return "offline advance";
+		}
+		return "?";
+	}
+
 	const char *Describe(InterestKind kind) {
 		switch (kind) {
 		case InterestKind::AlwaysLoaded:

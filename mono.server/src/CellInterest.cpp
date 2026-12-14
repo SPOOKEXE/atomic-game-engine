@@ -4,7 +4,6 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Teams.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -115,16 +114,7 @@ namespace server {
 			} else {
 				// Nobody has seen this player yet, so the world around the spawn
 				// is what it will need first.
-				engine::world::InterestSource spawn;
-				spawn.Name = store.InstanceNameOf(viewer.Player);
-				spawn.Kind = engine::world::InterestKind::Character;
-				spawn.Needs = engine::world::CellNeed::Replication;
-				spawn.Class = engine::world::CellPriority::JoinCritical;
-				spawn.Position = engine::scene::FindSpawn(store, viewer.Player).Position;
-				spawn.NearRange = Settings.NearRange;
-				spawn.EnterRange = Settings.StreamingRange;
-				spawn.LeaveRange = Settings.LeaveRange;
-				Sources.push_back(spawn);
+				engine::scene::AppendSpawnInterest(store, Settings, viewer.Player, Sources);
 			}
 			engine::scene::AppendLeaseInterest(store, viewer.Player, false, Sources);
 			engine::scene::AppendLeaseInterest(store, NULL_ENTITY, false, Sources);

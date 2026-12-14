@@ -1039,3 +1039,17 @@ every row on a steady presentation: that makes a resident scene cost linear CPU
 time merely to prove that nothing changed. Revisions catch additions and
 writes; counts catch removals. The slower walk and stale-row sweep have their own
 profiling spans and should be absent from a steady-world trace.
+
+## A row with `Suspended` is in the world and does not move
+
+`StepCellSimulation` puts `Suspended` on the rows of a subtree whose streaming
+cell rests, before anything in the tick simulates. The row keeps its velocity,
+its clip times and its script's waits, and goes on from them.
+
+**A walk that moves, animates or runs rows leaves these out**, and so does one
+that only adds to them: gravity on a resting body is velocity it sets off with
+later. Queries, contacts against running bodies and drawing keep them.
+
+A stored cell is different. `ecs::Store::Shelve` took its rows, so its handles
+are alive and have no class. `IsRegionLoaded` is how to ask before relying on
+ground being there.

@@ -5,6 +5,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Codec.hpp>
@@ -73,9 +74,18 @@ namespace engine::script {
 			return call.Role().Server && !call.World().AdoptOnly();
 		}
 
+		scene::CellRing RingOf(const ecs::Store &store, const world::CellCoordinate &cell) {
+			const auto *activities = store.Resource<scene::CellActivities>();
+			const scene::CellActivity *activity = activities == nullptr ? nullptr : activities->Find(cell);
+			return activity == nullptr ? scene::CellRing::Running : activity->Ring;
+		}
+
 		// What a cell is doing here. The world's own host holds every cell, so
-		// one its streamer has never touched is there.
-		world::CellState StateHere(const ecs::Store &store, const scene::CellResidency *residency) {
+		// one its streamer has never touched is there unless it was put away.
+		world::CellState StateHere(
+			const ecs::Store &store, const world::CellCoordinate &cell, const scene::CellResidency *residency
+		) {
+			if (RingOf(store, cell) == scene::CellRing::Stored) return world::CellState::Absent;
 			if (residency != nullptr && residency->Life.Revision != 0) return residency->Life.State;
 			return store.AdoptOnly() ? world::CellState::Absent : world::CellState::Active;
 		}
@@ -140,8 +150,9 @@ namespace engine::script {
 			ScriptValue record(ValueTag::Map);
 			record.Entries = {
 				{"Name", StreamingText(name)},
-				{"State", StreamingText(world::Describe(StateHere(store, held)))},
+				{"State", StreamingText(world::Describe(StateHere(store, cell.Coordinate, held)))},
 				{"Policy", StreamingText(world::Describe(cell.Policy))},
+				{"Simulation", StreamingText(scene::Describe(RingOf(store, cell.Coordinate)))},
 				{"Revision", StreamingNumber(static_cast<double>(residency.Life.Revision))},
 				{"Wanted", StreamingFlag(residency.Demand != 0)},
 				{"Priority", StreamingText(world::Describe(residency.Class))},
@@ -243,9 +254,9 @@ namespace engine::script {
 			size_t wanted = 0;
 			size_t failed = 0;
 			double bytes = 0.0;
-			EachCell(store, [&](Entity row, const scene::StreamingCellDeclaration &) {
+			EachCell(store, [&](Entity row, const scene::StreamingCellDeclaration &cell) {
 				const auto *held = store.Get<scene::CellResidency>(row);
-				const world::CellState state = StateHere(store, held);
+				const world::CellState state = StateHere(store, cell.Coordinate, held);
 				declared++;
 				active += state == world::CellState::Active || state == world::CellState::Cooling;
 				failed += state == world::CellState::Failed;
@@ -253,6 +264,13 @@ namespace engine::script {
 				wanted += held->Demand != 0;
 				bytes += static_cast<double>(held->Bytes);
 			});
+			size_t resting = 0, stored = 0;
+			if (const auto *activities = store.Resource<scene::CellActivities>()) {
+				for (const scene::CellActivity &cell : activities->Cells) {
+					resting += cell.Ring == scene::CellRing::Resting;
+					stored += cell.Ring == scene::CellRing::Stored;
+				}
+			}
 			const auto *events = store.Resource<scene::StreamingEvents>();
 			const auto *leases = store.Resource<scene::StreamingLeases>();
 			ScriptValue record(ValueTag::Map);
@@ -263,6 +281,8 @@ namespace engine::script {
 				{"Wanted", StreamingNumber(static_cast<double>(wanted))},
 				{"Failed", StreamingNumber(static_cast<double>(failed))},
 				{"Bytes", StreamingNumber(bytes)},
+				{"Resting", StreamingNumber(static_cast<double>(resting))},
+				{"Stored", StreamingNumber(static_cast<double>(stored))},
 				{"Leases",
 				 StreamingNumber(leases == nullptr ? 0.0 : static_cast<double>(leases->Leases.size()))},
 				{"UnderPressure", StreamingFlag(events != nullptr && events->UnderPressure)},

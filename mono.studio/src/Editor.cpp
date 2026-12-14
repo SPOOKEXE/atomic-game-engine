@@ -69,6 +69,7 @@
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -4233,6 +4234,7 @@ namespace studio {
 		// replicated in. A body handed to a player who then leaves would
 		// otherwise be owned by a dead entity for the rest of the session.
 		engine::scene::RegisterOwnershipSystem(systems);
+		engine::scene::RegisterCellSimulationSystem(systems, true);
 
 		// **The teleport admitter is not registered here, and that is the
 		// correction.** It belongs to every world whether or not scripts run -

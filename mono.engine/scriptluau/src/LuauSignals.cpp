@@ -1,6 +1,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/InstanceShim.hpp>
 
@@ -430,6 +431,8 @@ namespace engine::script {
 			if (owner != ecs::NULL_ENTITY && !context.World->Alive(owner)) {
 				return;
 			}
+			// A script in a cell that rests hears nothing until it runs again.
+			if (context.World->Has<scene::Suspended>(owner)) return;
 			const LuauContext::HandlerThread handler = AcquireHandlerThread(state, owner);
 			lua_State *thread = handler.Thread;
 			lua_getref(thread, retained->second.Registry);

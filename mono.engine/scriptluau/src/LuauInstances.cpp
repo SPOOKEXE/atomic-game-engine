@@ -13,6 +13,8 @@
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/world/CellGrid.hpp>
+#include <engine/world/CellState.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -222,6 +224,8 @@ namespace engine::script {
 			{"CellActivated", SignalKind::CellActivated},
 			{"CellDeactivated", SignalKind::CellDeactivated},
 			{"CellFailed", SignalKind::CellFailed},
+			{"CellResumed", SignalKind::CellResumed},
+			{"CellSuspended", SignalKind::CellSuspended},
 			{"CharacterAdded", SignalKind::CharacterAdded},
 			{"CharacterRemoving", SignalKind::CharacterRemoving},
 			{"CharacterRosterChanged", SignalKind::CharacterRosterChanged},
@@ -1243,6 +1247,15 @@ namespace engine::script {
 			if (event.Kind == scene::StreamingEventKind::Failed) {
 				lua_pushstring(state, world::Describe(event.Failure));
 				fire(SignalKind::CellFailed, 2);
+				continue;
+			}
+			if (event.Kind == scene::StreamingEventKind::Suspended) {
+				fire(SignalKind::CellSuspended, 1);
+				continue;
+			}
+			if (event.Kind == scene::StreamingEventKind::Resumed) {
+				lua_pushnumber(state, scene::SecondsAway(*context.World, event));
+				fire(SignalKind::CellResumed, 2);
 				continue;
 			}
 			lua_pushnumber(state, static_cast<double>(event.Revision));

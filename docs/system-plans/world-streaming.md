@@ -5,8 +5,10 @@
 Phases 0 to 5 are built: a world can be cut into named cells, baked into
 bundles, put back whole before play, sent to each client only where that client
 is, filled in with scenery each client builds for itself, and seen or entered
-through a wormhole. Phases 6 to 8 and the Studio panel are not started. The
-server still simulates every cell.
+through a wormhole. Phase 6 is under way: a cell can stop simulating while
+nobody is near it, and leave the world while nobody is in range. What has left is
+kept in memory and in the world's own save, not yet in the DataStore. Phases 7
+and 8 and the Studio panel are not started.
 
 | Part | Where it is |
 |---|---|
@@ -18,6 +20,7 @@ server still simulates every cell.
 | Which cells each client is sent, shrinking under pressure | `replication/SpatialInterest.hpp`, `mono.server/src/CellInterest.hpp` |
 | Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
 | Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
+| Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
 | Example | `StreamedTown.luau` |
@@ -63,6 +66,25 @@ Decisions the build made that the sections below leave open:
 - Whoever reaches the far mouth before its ground is there waits in the throat.
 - A world drawn through another world's window takes its interest from the mouth
   it is seen through, and a connection with no player there is sent those cells.
+
+- The server simulates every cell unless `WorldStreamingService.Simulation` or a
+  cell's own `Simulation` says otherwise, so a game gets this by asking for it.
+- Within `SimulationRange` of a player, a lease or a window into the world a cell
+  runs. Further out it rests: bodies, characters, animations and scripts stop
+  where they are and stay solid, visible and in queries. Past `LeaveRange` and
+  `GraceSeconds`, a cell with `PersistAndUnload` or `OfflineAdvance` leaves the
+  world and comes back under the same handles. A player's own character never
+  rests, and subtrees joined by a weld or a joint rest together.
+- The step runs before anything that simulates, every fourth tick, and reads only
+  the world. That is what makes it replay.
+- A moving body about to reach a stored cell brings it back in the same tick, so
+  nothing falls through ground that is not there.
+- A resting script's `task.wait` takes up where it stopped. A script that left
+  with its cell starts again from the top when it returns. Waits on a tween, on
+  `WaitForChild` or on an answer from outside run on, and cloth, soft bodies and
+  particles do not rest.
+- `CellSuspended` and `CellResumed(cell, seconds)` tell a game when, and how long
+  a cell was away. Nothing is caught up unless the game does it there.
 
 ### Measured
 
@@ -119,9 +141,9 @@ itself, and a link with real loss. Connection pressure is covered by
 
 What the next phases start from:
 
-- Simulation (6): `OpenStreamedWorld` puts back every cell before play. A host
-  that loads them as it runs drives a `CellRole::Authority` streamer by `Tick`
-  instead, and `world::CellPolicy` needs the simulation policies.
+- Simulation (6): `CellActivity::Contents` is the cell as `ecs::Store::Shelve`
+  wrote it, which only the world that wrote it can read. A DataStore record needs
+  names instead of handles.
 - Travel (7): `CellPriority::Travel` and a server lease with a `Player` already
   load a destination ahead of an arrival, which is what `StreamedTown.luau` does.
 - One path (8): a world without `Enabled` skips all of this. Making it one

@@ -60,6 +60,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -868,6 +869,7 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
+		engine::scene::RegisterCellSimulationSystem(scheduler, true);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);

@@ -3329,12 +3329,14 @@
 				{"kind":"event","name":"CellActivated","type":"CellRevisionSignal","parameters":[{"name":"cell","type":"string"},{"name":"revision","type":"number"}]},
 				{"kind":"event","name":"CellDeactivated","type":"CellRevisionSignal","parameters":[{"name":"cell","type":"string"},{"name":"revision","type":"number"}]},
 				{"kind":"event","name":"CellFailed","type":"CellFailedSignal","parameters":[{"name":"cell","type":"string"},{"name":"reason","type":"string"}]},
+				{"kind":"event","name":"CellResumed","type":"CellResumedSignal","parameters":[{"name":"cell","type":"string"},{"name":"seconds","type":"number"}]},
 				{"kind":"property","name":"CellSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"event","name":"CellSuspended","type":"CellSignal","parameters":[{"name":"cell","type":"string"}]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"method","name":"GetCellInfo","parameters":[{"name":"name","type":"string"}],"returns":"{ Attempts: number, Bytes: number, Distance: number, Failure: string, Instances: number, Name: string, Policy: string, Priority: string, Revision: number, State: string, Wanted: boolean }?"},
+				{"kind":"method","name":"GetCellInfo","parameters":[{"name":"name","type":"string"}],"returns":"{ Attempts: number, Bytes: number, Distance: number, Failure: string, Instances: number, Name: string, Policy: string, Priority: string, Revision: number, Simulation: string, State: string, Wanted: boolean }?"},
 				{"kind":"method","name":"GetCellName","parameters":[{"name":"position","type":"Vector3"}],"returns":"string?"},
 				{"kind":"method","name":"GetCellsInRegion","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"}],"returns":"{string}"},
-				{"kind":"method","name":"GetStreamingStatistics","parameters":[],"returns":"{ Active: number, Bytes: number, Declared: number, Enabled: boolean, Failed: number, Leases: number, UnderPressure: boolean, Wanted: number }"},
+				{"kind":"method","name":"GetStreamingStatistics","parameters":[],"returns":"{ Active: number, Bytes: number, Declared: number, Enabled: boolean, Failed: number, Leases: number, Resting: number, Stored: number, UnderPressure: boolean, Wanted: number }"},
 				{"kind":"property","name":"GraceSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LeaveRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LookaheadSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3343,6 +3345,8 @@
 				{"kind":"property","name":"NearRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"ReleaseRegion","parameters":[{"name":"lease","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"RequestRegion","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"seconds","type":"number"},{"name":"options","type":"{ Player: Player?, Priority: (\"gameplay\" | \"speculative\" | \"travel\")?, Purpose: string? }?"}],"returns":"number?"},
+				{"kind":"property","name":"Simulation","type":"Enum.StreamingCellSimulation","writable":true,"valueType":"Enum.StreamingCellSimulation","storage":"computed"},
+				{"kind":"property","name":"SimulationRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"StagingBudget","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"StreamingRange","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
@@ -3442,7 +3446,8 @@
 				{"kind":"property","name":"Policy","type":"Enum.StreamingCellPolicy","writable":true,"valueType":"Enum.StreamingCellPolicy","storage":"computed"},
 				{"kind":"property","name":"PriorityBias","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ReachMaximum","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
-				{"kind":"property","name":"ReachMinimum","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"}
+				{"kind":"property","name":"ReachMinimum","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"Simulation","type":"Enum.StreamingCellSimulation","writable":true,"valueType":"Enum.StreamingCellSimulation","storage":"computed"}
 			]
 		},
 		{
@@ -3661,11 +3666,27 @@
 			]
 		},
 		{
+			"name": "CellResumedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(cell: string, seconds: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(cell: string, seconds: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "CellRevisionSignal",
 			"tags": ["Signal"],
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(cell: string, revision: number) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(cell: string, revision: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "CellSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(cell: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(cell: string) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -5711,6 +5732,16 @@
 				{"name":"Streamed","value":0},
 				{"name":"AlwaysLoaded","value":1},
 				{"name":"PresentationOnly","value":2}
+			]
+		},
+		{
+			"name": "StreamingCellSimulation",
+			"items": [
+				{"name":"Automatic","value":0},
+				{"name":"AlwaysSimulate","value":1},
+				{"name":"SuspendWhenEmpty","value":2},
+				{"name":"PersistAndUnload","value":3},
+				{"name":"OfflineAdvance","value":4}
 			]
 		},
 		{

@@ -134,6 +134,10 @@ namespace engine::scene {
 		}
 	}
 
+	double SecondsAway(const ecs::Store &store, const StreamingEvent &event) {
+		return static_cast<double>(event.Away) * static_cast<double>(store.Time().Delta);
+	}
+
 	void PublishStreamingEvents(ecs::Store &store, std::vector<StreamingEvent> events, bool underPressure) {
 		const auto *held = store.Resource<StreamingEvents>();
 		if (events.empty() && (held == nullptr ? !underPressure : held->UnderPressure == underPressure))

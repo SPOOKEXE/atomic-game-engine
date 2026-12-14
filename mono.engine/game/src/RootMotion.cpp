@@ -14,6 +14,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -236,7 +237,7 @@ namespace engine::game {
 		std::vector<RigMove> moves;
 		// Root motion moves exactly the rigs the pose evaluator samples: one in
 		// Workspace or a ViewportFrame moves, a template in storage holds still.
-		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each(
+		store.Query<const scene::Animator>().Without<scene::Unpresented, scene::Suspended>().Each(
 			[&](ecs::Entity animator, const scene::Animator &driver) {
 				if (!driver.RootMotion || !(driver.RootMotionWeight > 0.0f)) {
 					return;

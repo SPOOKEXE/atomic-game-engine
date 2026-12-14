@@ -56,15 +56,41 @@ namespace engine::scene {
 			return found;
 		}
 
+		// What an instance under Workspace, or under something that only holds
+		// others, is to streaming.
+		enum class StreamPlace : uint8_t {
+			// Always loaded, with everything in it.
+			Outside,
+			// Always loaded, and each child is looked at on its own.
+			Holder,
+			// The root of a subtree that comes and goes.
+			Root,
+		};
+
+		StreamPlace StreamPlaceOf(const ecs::Store &store, ecs::Entity instance) {
+			static const ecs::ClassId placedClass = ecs::Classes::Find(core::Name("PVInstance"));
+			static const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+			static const ecs::ClassId cameraClass = ecs::Classes::Find(core::Name("Camera"));
+			static const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
+			const StreamingMode mode = ModeOf(store, instance);
+			if (mode == StreamingMode::AlwaysLoaded || store.Has<ecs::ClientLocal>(instance) ||
+				ecs::Classes::Describe(store.ClassOf(instance)).RuntimeLocal ||
+				store.IsA(instance, cameraClass) || store.IsA(instance, terrainClass))
+				return StreamPlace::Outside;
+			if (mode == StreamingMode::Children || store.IsA(instance, folderClass))
+				return StreamPlace::Holder;
+			return store.IsA(instance, placedClass) ? StreamPlace::Root : StreamPlace::Outside;
+		}
+
+		ecs::Entity StreamedWorkspaceOf(const ecs::Store &store) {
+			static const ecs::ClassId workspaceClass = ecs::Classes::Find(core::Name("Workspace"));
+			return ServiceOf(store, workspaceClass);
+		}
+
 		// Calls `body` for each subtree root that may have a home cell, in tree
 		// order, and for characters, which have a place and never a home.
 		template <class Body> void EachStreamableRoot(const ecs::Store &store, Body &&body) {
-			const ecs::ClassId workspaceClass = ecs::Classes::Find(core::Name("Workspace"));
-			const ecs::ClassId placedClass = ecs::Classes::Find(core::Name("PVInstance"));
-			const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
-			const ecs::ClassId cameraClass = ecs::Classes::Find(core::Name("Camera"));
-			const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
-			const ecs::Entity workspace = ServiceOf(store, workspaceClass);
+			const ecs::Entity workspace = StreamedWorkspaceOf(store);
 			if (workspace == ecs::NULL_ENTITY) return;
 
 			std::vector<ecs::Entity> open{workspace};
@@ -78,16 +104,9 @@ namespace engine::scene {
 				// order.
 				const size_t first = open.size();
 				for (const ecs::Entity child : children) {
-					const StreamingMode mode = ModeOf(store, child);
-					if (mode == StreamingMode::AlwaysLoaded || store.Has<ecs::ClientLocal>(child) ||
-						ecs::Classes::Describe(store.ClassOf(child)).RuntimeLocal ||
-						store.IsA(child, cameraClass) || store.IsA(child, terrainClass))
-						continue;
-					if (mode == StreamingMode::Children || store.IsA(child, folderClass)) {
-						open.push_back(child);
-						continue;
-					}
-					if (store.IsA(child, placedClass)) body(child, IsCharacterModel(store, child));
+					const StreamPlace place = StreamPlaceOf(store, child);
+					if (place == StreamPlace::Holder) open.push_back(child);
+					if (place == StreamPlace::Root) body(child, IsCharacterModel(store, child));
 				}
 				std::reverse(open.begin() + static_cast<std::ptrdiff_t>(first), open.end());
 			}
@@ -244,6 +263,7 @@ namespace engine::scene {
 				// A cell an author has touched keeps its settings while it is
 				// empty.
 				const bool untouched = cell.Policy == world::CellPolicy::Streamed &&
+									   cell.Simulation == world::CellSimulation::Automatic &&
 									   cell.PriorityBias == 0.0f && cell.Placeholder == ecs::NULL_ENTITY;
 				if (untouched && store.DestroyAuthored(row))
 					report.Removed++;
@@ -329,6 +349,22 @@ namespace engine::scene {
 	ecs::Entity CellRootOf(const ecs::Store &store, ecs::Entity instance) {
 		for (ecs::Entity at = instance; at != ecs::NULL_ENTITY; at = store.ParentOf(at))
 			if (store.Has<CellMember>(at)) return at;
+		return ecs::NULL_ENTITY;
+	}
+
+	ecs::Entity StreamedRootOf(const ecs::Store &store, ecs::Entity instance) {
+		const ecs::Entity workspace = StreamedWorkspaceOf(store);
+		if (workspace == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
+		std::vector<ecs::Entity> chain;
+		ecs::Entity at = instance;
+		for (; at != ecs::NULL_ENTITY && at != workspace; at = store.ParentOf(at))
+			chain.push_back(at);
+		if (at != workspace) return ecs::NULL_ENTITY;
+		for (auto link = chain.rbegin(); link != chain.rend(); ++link) {
+			const StreamPlace place = StreamPlaceOf(store, *link);
+			if (place == StreamPlace::Root) return *link;
+			if (place == StreamPlace::Outside) return ecs::NULL_ENTITY;
+		}
 		return ecs::NULL_ENTITY;
 	}
 

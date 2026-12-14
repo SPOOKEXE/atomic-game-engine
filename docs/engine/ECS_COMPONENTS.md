@@ -224,6 +224,7 @@ state until v0.19.
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
+| `scene.CellActivities` | 24 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
 | `scene.CellCoverage` | 24 | 4 | yes | yes | . | . | . | On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the cell is loaded for a viewer who can only see the far end. |
 | `scene.CellMember` | 12 | 4 | yes | yes | . | . | . | On the root of an authored subtree: the streaming cell its pivot was authored in. Written by `AssignCells` from authored placements and not moved as the subtree moves. |
 | `scene.CellResidency` | 64 | 8 | yes | . | yes | . | yes | On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and last failure. Never saved or sent. |
@@ -366,6 +367,7 @@ state until v0.19.
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
+| `scene.SimulatedSubtrees` | 280 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
 | `scene.SkinContact` | 56 | 4 | yes | . | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
 | `scene.SkinContactLog` | 32 | 8 | . | . | . | . | yes | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
@@ -386,7 +388,7 @@ state until v0.19.
 | `scene.StreamingEvents` | 40 | 8 | yes | . | . | . | yes | Resource: cells that appeared, went or failed at the last publication barriers, read by each script runtime with a cursor. Never saved. |
 | `scene.StreamingLeases` | 32 | 8 | yes | . | . | . | yes | Resource: regions scripts asked to keep loaded, each with an owner and an expiry tick. |
 | `scene.StreamingOverride` | 1 | 1 | yes | yes | . | . | . | On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded with each child placed on its own. |
-| `scene.StreamingSettings` | 60 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load and leave ranges and the budgets. |
+| `scene.StreamingSettings` | 64 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
 | `scene.SurfaceAppearance` | 252 | 4 | yes | . | yes | . | . | The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. `ResolveMaterials` writes it and the PBR paths read it. |
@@ -399,6 +401,7 @@ state until v0.19.
 | `scene.SurfaceWetnessDrops` | 32 | 8 | yes | . | . | . | yes | The drop list a script last gave a SurfaceWetness with SetDrops, drawn as the RainDrops layer draws its own; never saved or sent. |
 | `scene.SurfaceWetnessReading` | 48 | 8 | yes | . | . | . | yes | The SurfaceWetness state as the renderer last read it back: means and a coarse grid for GetWetness; never saved or sent. |
 | `scene.SurfaceWetnessStrokes` | 900 | 4 | yes | . | . | . | yes | This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by serial; never saved or sent. |
+| `scene.Suspended` | 0 | 1 | . | . | . | . | . | Tag on a body, character, animation or script in a streaming cell that rests: physics, animation and the script runtimes leave it as it is. Never sent. |
 | `scene.TagTable` | 56 | 8 | yes | . | . | . | yes | Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` sets. A mask means nothing without the table beside it. |
 | `scene.Tags` | 4 | 4 | yes | yes | . | . | yes | One bit per registered tag, named by the world's `TagTable`. Read by tag-filtered surface cameras and by every `CollectionService:GetTagged` call. |
 | `scene.Team` | 12 | 4 | yes | yes | . | . | . | On a `Team` instance: the side's colour, which is the thing spawn pads are matched against. Deliberately nothing else. |
@@ -514,4 +517,4 @@ state until v0.19.
 
 ---
 
-425 components registered by the engine, 0 without a description.
+428 components registered by the engine, 0 without a description.

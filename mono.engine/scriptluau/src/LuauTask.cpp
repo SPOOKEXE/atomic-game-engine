@@ -1,6 +1,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <cmath>
 #include <limits>
@@ -429,6 +430,12 @@ namespace engine::script {
 		// beat - so the deferred pass sees everything the delayed one did. The
 		// other order would make `task.defer` mean "before some of this tick"
 		// depending on what else was scheduled.
+		if (context.Tasks.Holds() || scene::AnythingRests(*context.World))
+			context.Tasks.Hold(context.Clock.Now(*context.World), [&](CallbackRef reference) {
+				const auto found = context.RetainedValues.find(reference);
+				return found != context.RetainedValues.end() &&
+					   context.World->Has<scene::Suspended>(found->second.Source);
+			});
 		context.Tasks.Advance(context.Clock.Now(*context.World), resume);
 		context.Tasks.DrainDeferred(resume);
 		return firstError;

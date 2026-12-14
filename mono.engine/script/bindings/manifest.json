@@ -5654,6 +5654,8 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]},
+				{"name": "Simulation", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingCellSimulation", "reads": ["scene.StreamingSettings"], "writes": ["scene.StreamingSettings"]},
+				{"name": "SimulationRange", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.StreamingSettings"], "writes": ["scene.StreamingSettings"]},
 				{"name": "StagingBudget", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.StreamingSettings"], "writes": ["scene.StreamingSettings"]},
 				{"name": "StreamingRange", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.StreamingSettings"], "writes": ["scene.StreamingSettings"]}
 			]
@@ -5885,7 +5887,8 @@
 				{"name": "ReachMaximum", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.StreamingCellDeclaration"], "writes": ["scene.StreamingCellDeclaration"]},
 				{"name": "ReachMinimum", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.StreamingCellDeclaration"], "writes": ["scene.StreamingCellDeclaration"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
-				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Simulation", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingCellSimulation", "reads": ["scene.StreamingCellDeclaration"], "writes": ["scene.StreamingCellDeclaration"]}
 			]
 		},
 		{
@@ -6153,6 +6156,7 @@
 		{"name": "SplineKind", "members": ["Linear", "CatmullRom", "Bezier", "BSpline"]},
 		{"name": "StartCorner", "members": ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]},
 		{"name": "StreamingCellPolicy", "members": ["Streamed", "AlwaysLoaded", "PresentationOnly"]},
+		{"name": "StreamingCellSimulation", "members": ["Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "PersistAndUnload", "OfflineAdvance"]},
 		{"name": "StreamingMode", "members": ["Automatic", "AlwaysLoaded", "Children"]},
 		{"name": "StrokeSizingMode", "members": ["FixedSize", "ScaledSize"]},
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},

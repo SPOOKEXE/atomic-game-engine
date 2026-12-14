@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
@@ -46,6 +47,8 @@ namespace engine::scene {
 			StreamingClamp(settings.StreamingRange, 0.0f, RANGE, defaults.StreamingRange);
 		settings.LeaveRange =
 			StreamingClamp(settings.LeaveRange, settings.StreamingRange, RANGE, settings.StreamingRange);
+		settings.SimulationRange =
+			StreamingClamp(settings.SimulationRange, 0.0f, RANGE, defaults.SimulationRange);
 		settings.AudioRange = StreamingClamp(settings.AudioRange, 0.0f, RANGE, defaults.AudioRange);
 		settings.LookaheadSeconds =
 			StreamingClamp(settings.LookaheadSeconds, 0.0f, 10.0f, defaults.LookaheadSeconds);
@@ -216,5 +219,23 @@ namespace engine::scene {
 		body.LeaveRange = settings.LeaveRange;
 		out.push_back(body);
 		AppendPortalInterest(store, settings, out.size() - 1, out, portals);
+	}
+
+	void AppendSpawnInterest(
+		const ecs::Store &store,
+		const StreamingSettings &settings,
+		ecs::Entity player,
+		std::vector<world::InterestSource> &out
+	) {
+		world::InterestSource spawn;
+		spawn.Name = store.InstanceNameOf(player);
+		spawn.Kind = world::InterestKind::Character;
+		spawn.Needs = world::CellNeed::Replication;
+		spawn.Class = world::CellPriority::JoinCritical;
+		spawn.Position = FindSpawn(store, player).Position;
+		spawn.NearRange = settings.NearRange;
+		spawn.EnterRange = settings.StreamingRange;
+		spawn.LeaveRange = settings.LeaveRange;
+		out.push_back(spawn);
 	}
 }

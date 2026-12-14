@@ -2,6 +2,7 @@
 #include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 
 #include <algorithm>
@@ -264,11 +265,15 @@ namespace engine::scene {
 		// Somewhere no cell can be has nothing to wait for.
 		if (!span) return true;
 		bool loaded = true;
+		const auto *activities = store.Resource<CellActivities>();
 		store.EachChild(WorldStreamingServiceOf(store), [&](ecs::Entity row) {
 			if (!loaded) return;
 			const auto *cell = store.Get<StreamingCellDeclaration>(row);
 			const auto *state = store.Get<CellResidency>(row);
-			if (cell == nullptr || state == nullptr) return;
+			const CellActivity *activity =
+				activities == nullptr || cell == nullptr ? nullptr : activities->Find(cell->Coordinate);
+			const bool stored = activity != nullptr && activity->Ring == CellRing::Stored;
+			if (cell == nullptr || (state == nullptr && !stored)) return;
 			if (cell->Policy == world::CellPolicy::PresentationOnly) return;
 			const bool reaches = cell->Reach.Contains(cell->Coordinate);
 			const world::CellSpan touched =
@@ -277,8 +282,8 @@ namespace engine::scene {
 							  touched.Minimum.Y <= span->Maximum.Y && touched.Maximum.Y >= span->Minimum.Y &&
 							  touched.Minimum.Z <= span->Maximum.Z && touched.Maximum.Z >= span->Minimum.Z;
 			if (!here) return;
-			loaded = state->Life.State == world::CellState::Active ||
-					 state->Life.State == world::CellState::Cooling;
+			loaded = !stored && (state == nullptr || state->Life.State == world::CellState::Active ||
+								 state->Life.State == world::CellState::Cooling);
 		});
 		return loaded;
 	}

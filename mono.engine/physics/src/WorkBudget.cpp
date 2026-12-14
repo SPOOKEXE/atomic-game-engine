@@ -15,6 +15,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -259,7 +260,7 @@ namespace engine::physics {
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
 			store.Query<const scene::Humanoid>()
-				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
 				.Each([&](ecs::Entity row, const scene::Humanoid &humanoid) {
 					const ecs::Entity body = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 					if (store.Has<scene::Motion>(body)) pinned.push_back(body.Id);
@@ -280,9 +281,12 @@ namespace engine::physics {
 			ids.clear();
 			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
-			// Bodies in storage are never integrated, so they take no quota.
+			// Bodies in storage are never integrated, so they take no quota. Those
+			// in a resting cell take none either and are parked.
+			budget.Windowed =
+				store.Query<const scene::Motion, const scene::Suspended>().Count() != 0;
 			store.Query<const scene::Motion, const scene::Transform>()
-				.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
+				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
 				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
 					const core::Vector3 &at = transform.Frame.Position;
 					const auto cell = [edge](float value) {
@@ -391,12 +395,22 @@ namespace engine::physics {
 				static thread_local std::vector<uint64_t> ids;
 				ids.clear();
 				ids.reserve(count);
+				// A weld between two anchored parts is not solved, so it takes no
+				// place from one that is.
+				const auto weld = [&](ecs::Entity row, ecs::Entity part0, ecs::Entity part1) {
+					if (store.Has<scene::Simulated>(part0) || store.Has<scene::Simulated>(part1))
+						ids.push_back(row.Id);
+				};
 				store.Query<const scene::JointInstance>()
 					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::JointInstance &) { ids.push_back(row.Id); });
+					.Each([&](ecs::Entity row, const scene::JointInstance &joint) {
+						weld(row, joint.Part0, joint.Part1);
+					});
 				store.Query<const scene::WeldConstraint>()
 					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::WeldConstraint &) { ids.push_back(row.Id); });
+					.Each([&](ecs::Entity row, const scene::WeldConstraint &joint) {
+						weld(row, joint.Part0, joint.Part1);
+					});
 				store.Query<const scene::Constraint>()
 					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 					.Each([&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); });

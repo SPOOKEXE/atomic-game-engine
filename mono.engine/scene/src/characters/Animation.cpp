@@ -6,6 +6,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <array>
@@ -539,8 +540,8 @@ namespace engine::scene {
 		// A replica keeps the authority's received heads and moves only its own.
 		const bool localOnly = store.AdoptOnly();
 		// A track under a rig in storage holds still: Roblox plays tracks only
-		// on rigs it shows (Workspace and ViewportFrames).
-		store.Query<const AnimationTrack>().Without<Unpresented>().Each([&](ecs::Entity entity,
+		// on rigs it shows (Workspace and ViewportFrames). So does one that rests.
+		store.Query<const AnimationTrack>().Without<Unpresented, Suspended>().Each([&](ecs::Entity entity,
 																			const AnimationTrack &track) {
 			if (localOnly && !LocalAnimationTrack(store, entity)) return;
 			const ClipTimeline *timeline =

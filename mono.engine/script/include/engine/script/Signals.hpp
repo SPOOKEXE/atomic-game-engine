@@ -515,15 +515,18 @@ namespace engine::script {
 		VideoEnded,
 		//@}
 
-		// `WorldStreamingService`'s four, fired on the service at the barrier from
+		// `WorldStreamingService`'s six, fired on the service at the barrier from
 		// `scene::StreamingEvents`. The first two take the cell's name and its
-		// revision, `CellFailed` its name and why, and `BudgetPressureChanged`
-		// whether a budget keeps wanted cells out.
+		// revision, `CellFailed` its name and why, `CellSuspended` its name,
+		// `CellResumed` its name and how many seconds it stood still, and
+		// `BudgetPressureChanged` whether a budget keeps wanted cells out.
 		//@{
 		CellActivated,
 		CellDeactivated,
 		CellFailed,
 		BudgetPressureChanged,
+		CellSuspended,
+		CellResumed,
 		//@}
 	};
 

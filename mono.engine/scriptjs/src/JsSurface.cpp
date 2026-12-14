@@ -43,6 +43,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Capabilities.hpp>
@@ -52,6 +53,8 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Subtree.hpp>
+#include <engine/world/CellGrid.hpp>
+#include <engine/world/CellState.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <cmath>
@@ -580,7 +583,9 @@ namespace engine::script {
 
 		JSValue MathRandom(JSContext *context, JSValueConst, int, JSValueConst *) {
 			JsContext &bound = JsOf(context);
-			return JS_NewFloat64(context, core::Random::Float(bound.RandomDraws++, RandomSeedOf(*bound.World)));
+			return JS_NewFloat64(
+				context, core::Random::Float(bound.RandomDraws++, RandomSeedOf(*bound.World))
+			);
 		}
 
 		int64_t LocalOffsetMillis(JSContext *context) {
@@ -1284,6 +1289,10 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
+			// A script in a cell that rests hears nothing until it runs again.
+			if (const auto slot = static_cast<size_t>(connection.Callback);
+				slot < bound.Callables.size() && bound.World->Has<scene::Suspended>(bound.Callables[slot].Source))
+				return;
 
 			JSValue result = InvokeJsCallback(context, connection.Callback, count, arguments);
 
@@ -1656,6 +1665,16 @@ namespace engine::script {
 		};
 		for (const scene::StreamingEvent &event : news.Events) {
 			const std::string cell = world::CellNameOf(place, event.Coordinate);
+			if (event.Kind == scene::StreamingEventKind::Suspended ||
+				event.Kind == scene::StreamingEventKind::Resumed) {
+				const bool resumed = event.Kind == scene::StreamingEventKind::Resumed;
+				JSValue about[2] = {
+					JS_NewStringLen(context, cell.data(), cell.size()),
+					JS_NewFloat64(context, scene::SecondsAway(*bound.World, event))
+				};
+				fire(resumed ? SignalKind::CellResumed : SignalKind::CellSuspended, resumed ? 2 : 1, about);
+				continue;
+			}
 			const bool refused = event.Kind == scene::StreamingEventKind::Failed;
 			JSValue arguments[2] = {
 				JS_NewStringLen(context, cell.data(), cell.size()),
@@ -1842,6 +1861,12 @@ namespace engine::script {
 
 		// Delayed work first, then deferred - the same order the Luau side
 		// uses, so a world scripted in either language sees one sequence.
+		if (bound.Tasks.Holds() || scene::AnythingRests(*bound.World))
+			bound.Tasks.Hold(bound.Clock.Now(*bound.World), [&](CallbackRef reference) {
+				const auto slot = static_cast<size_t>(reference);
+				return slot < bound.Callables.size() &&
+					   bound.World->Has<scene::Suspended>(bound.Callables[slot].Source);
+			});
 		bound.Tasks.Advance(bound.Clock.Now(*bound.World), resume);
 		bound.Tasks.DrainDeferred(resume);
 		return firstError;
@@ -1941,6 +1966,8 @@ namespace engine::script {
 			JS_CGETSET_DEF("CellActivated", InstanceTreeSignal<SignalKind::CellActivated>, nullptr),
 			JS_CGETSET_DEF("CellDeactivated", InstanceTreeSignal<SignalKind::CellDeactivated>, nullptr),
 			JS_CGETSET_DEF("CellFailed", InstanceTreeSignal<SignalKind::CellFailed>, nullptr),
+			JS_CGETSET_DEF("CellSuspended", InstanceTreeSignal<SignalKind::CellSuspended>, nullptr),
+			JS_CGETSET_DEF("CellResumed", InstanceTreeSignal<SignalKind::CellResumed>, nullptr),
 			JS_CGETSET_DEF(
 				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
 			),

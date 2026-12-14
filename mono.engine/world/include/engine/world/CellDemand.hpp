@@ -37,6 +37,26 @@ namespace engine::world {
 	// Returns a stable, human-readable name for a policy.
 	const char *Describe(CellPolicy policy);
 
+	// What the authority does with a cell that nothing is near. Being near is a
+	// distance to whoever plays the world, never a frame rate or a clock.
+	enum class CellSimulation : uint8_t {
+		// Whatever the world says. For a world, the same as `AlwaysSimulate`.
+		Automatic,
+		// It runs like the rest of the world.
+		AlwaysSimulate,
+		// It stands still and stays loaded, and goes on from where it stopped.
+		SuspendWhenEmpty,
+		// As above, and nobody in range at all takes it out of the world until
+		// somebody is. What changed in it is kept across a restart.
+		PersistAndUnload,
+		// As above, and the game is told how long it was away, so it can work
+		// out what would have happened.
+		OfflineAdvance,
+	};
+
+	// Returns a stable, human-readable name for a simulation policy.
+	const char *Describe(CellSimulation simulation);
+
 	// Who is asking for a cell. One demand can have several reasons.
 	enum class InterestKind : uint8_t {
 		AlwaysLoaded,

@@ -88,6 +88,10 @@ namespace engine::scene {
 		Deactivated,
 		Activated,
 		Failed,
+		// The authority stopped simulating it. See `CellSimulation.hpp`.
+		Suspended,
+		// The authority simulates it again.
+		Resumed,
 	};
 
 	// One thing that happened at a publication barrier.
@@ -100,7 +104,12 @@ namespace engine::scene {
 		world::CellFailure Failure = world::CellFailure::None;
 		// The cell's revision after it happened.
 		uint64_t Revision = 0;
+		// Ticks it stood still, when it resumed.
+		uint64_t Away = 0;
 	};
+
+	// How long a resumed cell stood still, in seconds of simulation.
+	double SecondsAway(const ecs::Store &store, const StreamingEvent &event);
 
 	// Resource: what the last barriers did, read by each script runtime with a
 	// cursor. Never saved.

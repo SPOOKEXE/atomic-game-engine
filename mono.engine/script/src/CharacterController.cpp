@@ -21,6 +21,7 @@
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -359,10 +360,13 @@ namespace engine::script {
 		const uint64_t tick = store.Time().Tick;
 		std::vector<Due> due;
 		std::vector<ecs::Entity> riding;
+		// One in a resting cell stands still, and its ticks there are not owed.
+		store.Query<const scene::Humanoid, const scene::Suspended>().Each(
+			[&](ecs::Entity row, const scene::Humanoid &, const scene::Suspended &) { riding.push_back(row); }
+		);
 		// A character in storage (a template rig under ReplicatedStorage,
 		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
-		store.Query<scene::Humanoid>().Without<scene::OutsideWorld>().Each([&](ecs::Entity row,
-																			   scene::Humanoid &humanoid) {
+		const auto consider = [&](ecs::Entity row, scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
 			// held inside its ceiling here, as every engine write is.
 			(void)scene::ClampHealth(humanoid);
@@ -384,7 +388,8 @@ namespace engine::script {
 				character.Tier = fidelity->Tier;
 			}
 			due.push_back(character);
-		});
+		};
+		store.Query<scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
 
 		for (const ecs::Entity row : riding)
 			if (scene::CharacterFidelity *fidelity = store.GetMutable<scene::CharacterFidelity>(row))
@@ -469,8 +474,8 @@ namespace engine::script {
 		const uint64_t tick = store.Time().Tick;
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
 		// Only characters in Workspace animate, as Roblox runs `Animate` only
-		// there; a template rig in storage costs nothing.
-		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+		// there; a template rig in storage costs nothing. Nor does one that rests.
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(
 			[&](ecs::Entity row, const scene::Humanoid &humanoid) {
 				if (!humanoid.Enabled) return;
 				CharacterAnimateFrame frame;

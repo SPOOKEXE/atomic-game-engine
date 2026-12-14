@@ -5,6 +5,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 
@@ -28,6 +29,9 @@ namespace engine::scene {
 		constexpr std::array<std::string_view, 3> CELL_POLICIES{
 			"Streamed", "AlwaysLoaded", "PresentationOnly"
 		};
+		constexpr std::array<std::string_view, 5> CELL_SIMULATIONS{
+			"Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "PersistAndUnload", "OfflineAdvance"
+		};
 		constexpr std::array<std::string_view, 3> STREAMING_MODES{"Automatic", "AlwaysLoaded", "Children"};
 
 		constexpr ecs::PropertyDoc STREAMING_SERVICE_PROPERTY_DOCS[] = {
@@ -36,6 +40,12 @@ namespace engine::scene {
 			{"NearRange", "Cells this close to a viewer are loaded before anything else, in metres."},
 			{"StreamingRange", "Distance at which a cell is loaded, in metres."},
 			{"LeaveRange", "Distance to which a loaded cell is kept, in metres. At least `StreamingRange`."},
+			{"SimulationRange",
+			 "Distance to anybody within which a cell is simulated, in metres. Counts for cells whose "
+			 "`Simulation` lets them rest."},
+			{"Simulation",
+			 "What a cell does while nobody is within `SimulationRange`, for every cell that leaves its own on "
+			 "`Automatic`. `Automatic` here is `AlwaysSimulate`."},
 			{"AudioRange", "Distance at which the listener asks for cells, in metres."},
 			{"LookaheadSeconds", "How far ahead a moving viewer is followed, in seconds."},
 			{"GraceSeconds", "How long a cell nobody wants stays loaded, in seconds."},
@@ -49,6 +59,12 @@ namespace engine::scene {
 			{"Policy",
 			 "`Streamed` loads the cell near a viewer. `AlwaysLoaded` never lets it go. "
 			 "`PresentationOnly` is scenery that each client builds from its own copy of the bundle."},
+			{"Simulation",
+			 "What the cell does while nobody is within `SimulationRange`. `Automatic` takes the service's. "
+			 "`AlwaysSimulate` keeps it going. `SuspendWhenEmpty` stops its bodies, characters, animations and "
+			 "scripts where they are. `PersistAndUnload` also takes the cell out of the world once nobody is in "
+			 "range, and keeps what changed in it. `OfflineAdvance` is that, and `CellResumed` says how long it "
+			 "was away."},
 			{"PriorityBias", "Moves the cell within its priority class. Larger loads first."},
 			{"Bundle", "Content name of the cell's baked bundle. Written by a bake."},
 			{"BundleRoot", "Content root of that bundle, as 64 lowercase hex characters. Written by a bake."},
@@ -155,6 +171,21 @@ namespace engine::scene {
 			return property;
 		}
 
+		template <class Component> PropertyDescriptor SimulationProperty() {
+			PropertyDescriptor property = StreamingField<
+				Component,
+				core::Name,
+				[](const Component &row) {
+					return core::Name(CELL_SIMULATIONS[std::min<size_t>(static_cast<size_t>(row.Simulation), 4)]
+					);
+				},
+				[](Component &row, const core::Name &value) {
+					return ParseMember(CELL_SIMULATIONS, value, row.Simulation);
+				}>("Simulation", PropertyType::Enum);
+			property.EnumName = core::Name("StreamingCellSimulation");
+			return property;
+		}
+
 		PropertyDescriptor BundleRootProperty() {
 			return StreamingField<
 				StreamingCellDeclaration,
@@ -239,7 +270,9 @@ namespace engine::scene {
 				(void)reader.ReadRaw(numbers.data(), numbers.size());
 				const size_t enabled = offsetof(StreamingSettings, Enabled);
 				const size_t bundles = offsetof(StreamingSettings, SceneryFromBundles);
-				if (numbers[enabled] > std::byte{1} || numbers[bundles] > std::byte{1}) {
+				const size_t simulation = offsetof(StreamingSettings, Simulation);
+				if (numbers[enabled] > std::byte{1} || numbers[bundles] > std::byte{1} ||
+					numbers[simulation] > std::byte{CELL_SIMULATIONS.size() - 1}) {
 					reader.Fail();
 					return;
 				}
@@ -270,6 +303,7 @@ namespace engine::scene {
 				WriteCoordinate(writer, cell.Reach.Minimum);
 				WriteCoordinate(writer, cell.Reach.Maximum);
 				writer.WriteUInt8(static_cast<uint8_t>(cell.Policy));
+				writer.WriteUInt8(static_cast<uint8_t>(cell.Simulation));
 				writer.WriteFloat(cell.PriorityBias);
 				writer.WriteName(cell.Bundle);
 				writer.WriteRaw(cell.Root.data(), cell.Root.size());
@@ -286,11 +320,14 @@ namespace engine::scene {
 				cell.Reach.Maximum = ReadCoordinate(reader);
 				const uint8_t policy = reader.ReadUInt8();
 				cell.Policy = static_cast<world::CellPolicy>(policy);
+				const uint8_t simulation = reader.ReadUInt8();
+				cell.Simulation = static_cast<world::CellSimulation>(simulation);
 				cell.PriorityBias = reader.ReadFloat();
 				cell.Bundle = reader.ReadName();
 				(void)reader.ReadRaw(cell.Root.data(), cell.Root.size());
 				cell.Placeholder.Id = reader.ReadUInt64();
 				if (policy > static_cast<uint8_t>(world::CellPolicy::PresentationOnly) ||
+					simulation >= CELL_SIMULATIONS.size() ||
 					!std::isfinite(cell.PriorityBias) || !world::IsValid(cell.Coordinate) ||
 					!world::IsValid(cell.Reach.Minimum) || !world::IsValid(cell.Reach.Maximum))
 					reader.Fail();
@@ -299,7 +336,7 @@ namespace engine::scene {
 	}
 
 	void RegisterStreamingComponents() {
-		static_assert(sizeof(StreamingSettings) == 60, "StreamingSettings holds no padding");
+		static_assert(sizeof(StreamingSettings) == 64, "StreamingSettings holds no padding");
 		Components::Register<StreamingSettings>("scene.StreamingSettings", WriteSettings, ReadSettings);
 		Components::Register<StreamingCellDeclaration>(
 			"scene.StreamingCellDeclaration", WriteDeclarations, ReadDeclarations
@@ -319,11 +356,13 @@ namespace engine::scene {
 			}
 		);
 		RegisterStreamingLeaseComponents();
+		RegisterCellSimulationComponents();
 	}
 
 	ecs::ClassId StreamingCellClass() {
 		static const ecs::ClassId cell = [] {
 			ecs::EnumTable::Register("StreamingCellPolicy", CELL_POLICIES);
+			ecs::EnumTable::Register("StreamingCellSimulation", CELL_SIMULATIONS);
 			const ecs::ClassId id = Classes::Register(
 				"StreamingCell",
 				Classes::RegisterInstanceRoot(),
@@ -350,6 +389,7 @@ namespace engine::scene {
 				id, StreamingCoordinate<[](auto &row) -> auto & { return row.Reach.Maximum; }>("ReachMaximum")
 			);
 			Classes::Computed(id, CellPolicyProperty());
+			Classes::Computed(id, SimulationProperty<Cell>());
 			Classes::ClampedProperty<&Cell::PriorityBias, -1'000.0f, 1'000.0f>(id, "PriorityBias");
 			Classes::Property<&Cell::Bundle>(id, "Bundle");
 			Classes::Computed(id, BundleRootProperty());
@@ -381,6 +421,7 @@ namespace engine::scene {
 		Classes::ClampedProperty<&Settings::NearRange, 0.0f, RANGE>(service, "NearRange");
 		Classes::ClampedProperty<&Settings::StreamingRange, 0.0f, RANGE>(service, "StreamingRange");
 		Classes::ClampedProperty<&Settings::LeaveRange, 0.0f, RANGE>(service, "LeaveRange");
+		Classes::ClampedProperty<&Settings::SimulationRange, 0.0f, RANGE>(service, "SimulationRange");
 		Classes::ClampedProperty<&Settings::AudioRange, 0.0f, RANGE>(service, "AudioRange");
 		Classes::ClampedProperty<&Settings::LookaheadSeconds, 0.0f, 10.0f>(service, "LookaheadSeconds");
 		Classes::ClampedProperty<&Settings::GraceSeconds, 0.0f, 600.0f>(service, "GraceSeconds");
@@ -399,6 +440,7 @@ namespace engine::scene {
 		Classes::Computed(
 			service, StreamingCount<&Settings::StagingBudgetMegabytes, 1, 1'024>("StagingBudget")
 		);
+		Classes::Computed(service, SimulationProperty<Settings>());
 		TagDeclaredProperties(service, core::Name("Streaming"));
 		Classes::Document(service, STREAMING_SERVICE_PROPERTY_DOCS);
 

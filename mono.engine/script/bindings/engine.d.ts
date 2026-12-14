@@ -898,6 +898,7 @@ declare namespace Enum {
 	interface SplineKind extends EnumItem { readonly __enum: "SplineKind"; }
 	interface StartCorner extends EnumItem { readonly __enum: "StartCorner"; }
 	interface StreamingCellPolicy extends EnumItem { readonly __enum: "StreamingCellPolicy"; }
+	interface StreamingCellSimulation extends EnumItem { readonly __enum: "StreamingCellSimulation"; }
 	interface StreamingMode extends EnumItem { readonly __enum: "StreamingMode"; }
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
@@ -1555,6 +1556,13 @@ declare namespace Enum {
 		readonly Streamed: StreamingCellPolicy;
 		readonly AlwaysLoaded: StreamingCellPolicy;
 		readonly PresentationOnly: StreamingCellPolicy;
+	};
+	const StreamingCellSimulation: {
+		readonly Automatic: StreamingCellSimulation;
+		readonly AlwaysSimulate: StreamingCellSimulation;
+		readonly SuspendWhenEmpty: StreamingCellSimulation;
+		readonly PersistAndUnload: StreamingCellSimulation;
+		readonly OfflineAdvance: StreamingCellSimulation;
 	};
 	const StreamingMode: {
 		readonly Automatic: StreamingMode;
@@ -4778,18 +4786,22 @@ declare interface WorldStreamingService extends Service {
 	MaxActiveCells: number;
 	MemoryBudget: number;
 	NearRange: number;
+	Simulation: Enum.StreamingCellSimulation;
+	SimulationRange: number;
 	StagingBudget: number;
 	StreamingRange: number;
 	readonly CellActivated: CellRevisionSignal;
 	readonly CellDeactivated: CellRevisionSignal;
 	readonly CellFailed: CellFailedSignal;
+	readonly CellSuspended: CellSignal;
+	readonly CellResumed: CellResumedSignal;
 	readonly BudgetPressureChanged: StateActiveSignal;
 	GetCellName(position: Vector3): string | undefined;
 	GetCellsInRegion(centre: Vector3, size: Vector3): string[];
-	GetCellInfo(name: string): { Name: string; State: string; Policy: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; Distance: number; Bytes: number; Instances: number } | undefined;
+	GetCellInfo(name: string): { Name: string; State: string; Policy: string; Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; Distance: number; Bytes: number; Instances: number } | undefined;
 	RequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { Purpose?: string; Player?: Player; Priority?: "gameplay" | "travel" | "speculative" }): number | undefined;
 	ReleaseRegion(lease: number): boolean;
-	GetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; Wanted: number; Failed: number; Bytes: number; Leases: number; UnderPressure: boolean };
+	GetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; Leases: number; UnderPressure: boolean };
 }
 
 declare interface Player extends Instance {
@@ -4861,6 +4873,7 @@ declare interface StreamingCell extends Instance {
 	PriorityBias: number;
 	ReachMaximum: Vector3;
 	ReachMinimum: Vector3;
+	Simulation: Enum.StreamingCellSimulation;
 }
 
 declare interface VehicleController extends Instance {
@@ -5892,6 +5905,16 @@ declare interface StateChangedSignal {
 declare interface CellRevisionSignal {
 	Connect(handler: (cell: string, revision: number) => void): RBXScriptConnection;
 	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+}
+
+declare interface CellSignal {
+	Connect(handler: (cell: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string) => void): RBXScriptConnection;
+}
+
+declare interface CellResumedSignal {
+	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
 }
 
 declare interface CellFailedSignal {

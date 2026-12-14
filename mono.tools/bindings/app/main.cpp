@@ -1204,6 +1204,19 @@ declare extern type CellRevisionSignal with
 	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.CellSuspended`, called with the cell.
+declare extern type CellSignal with
+	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.CellResumed`, called with the cell and how many seconds
+-- of simulation it stood still.
+declare extern type CellResumedSignal with
+	function Connect(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellFailed`, called with the cell and why.
 declare extern type CellFailedSignal with
 	function Connect(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
@@ -4215,19 +4228,21 @@ declare task: {
 				out << "\tCellActivated: CellRevisionSignal\n";
 				out << "\tCellDeactivated: CellRevisionSignal\n";
 				out << "\tCellFailed: CellFailedSignal\n";
+				out << "\tCellSuspended: CellSignal\n";
+				out << "\tCellResumed: CellResumedSignal\n";
 				out << "\tBudgetPressureChanged: StateActiveSignal\n";
 				out << "\tfunction GetCellName(self, position: Vector3): string?\n";
 				out << "\tfunction GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }\n";
 				out << "\tfunction GetCellInfo(self, name: string): { Name: string, State: string, Policy: "
-					   "string, Revision: number, Wanted: boolean, Priority: string, Failure: string, "
-					   "Attempts: number, Distance: number, Bytes: number, Instances: number }?\n";
+					   "string, Simulation: string, Revision: number, Wanted: boolean, Priority: string, "
+					   "Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: number }?\n";
 				out << "\tfunction RequestRegion(self, centre: Vector3, size: Vector3, seconds: number, "
 					   "options: { Purpose: string?, Player: Player?, Priority: (\"gameplay\" | \"travel\" | "
 					   "\"speculative\")? }?): number?\n";
 				out << "\tfunction ReleaseRegion(self, lease: number): boolean\n";
 				out << "\tfunction GetStreamingStatistics(self): { Enabled: boolean, Declared: number, "
-					   "Active: number, Wanted: number, Failed: number, Bytes: number, Leases: number, "
-					   "UnderPressure: boolean }\n";
+					   "Active: number, Wanted: number, Failed: number, Bytes: number, Resting: number, "
+					   "Stored: number, Leases: number, UnderPressure: boolean }\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tfunction CreateCharacter(self, options: { Name: string?, CFrame: CFrame?, Outfit: "
@@ -6573,6 +6588,16 @@ declare interface CellRevisionSignal {
 	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
 }
 
+declare interface CellSignal {
+	Connect(handler: (cell: string) => void): RBXScriptConnection;
+	Once(handler: (cell: string) => void): RBXScriptConnection;
+}
+
+declare interface CellResumedSignal {
+	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
+}
+
 declare interface CellFailedSignal {
 	Connect(handler: (cell: string, reason: string) => void): RBXScriptConnection;
 	Once(handler: (cell: string, reason: string) => void): RBXScriptConnection;
@@ -7500,19 +7525,21 @@ declare const task: {
 				out << "\treadonly CellActivated: CellRevisionSignal;\n";
 				out << "\treadonly CellDeactivated: CellRevisionSignal;\n";
 				out << "\treadonly CellFailed: CellFailedSignal;\n";
+				out << "\treadonly CellSuspended: CellSignal;\n";
+				out << "\treadonly CellResumed: CellResumedSignal;\n";
 				out << "\treadonly BudgetPressureChanged: StateActiveSignal;\n";
 				out << "\tGetCellName(position: Vector3): string | undefined;\n";
 				out << "\tGetCellsInRegion(centre: Vector3, size: Vector3): string[];\n";
-				out << "\tGetCellInfo(name: string): { Name: string; State: string; Policy: string; Revision: "
-					   "number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; "
+				out << "\tGetCellInfo(name: string): { Name: string; State: string; Policy: string; "
+					   "Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; "
 					   "Distance: number; Bytes: number; Instances: number } | undefined;\n";
 				out << "\tRequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { Purpose?: "
 					   "string; Player?: Player; Priority?: \"gameplay\" | \"travel\" | \"speculative\" }): "
 					   "number | undefined;\n";
 				out << "\tReleaseRegion(lease: number): boolean;\n";
 				out << "\tGetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; "
-					   "Wanted: number; Failed: number; Bytes: number; Leases: number; UnderPressure: boolean "
-					   "};\n";
+					   "Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; Leases: "
+					   "number; UnderPressure: boolean };\n";
 			}
 			if (name == "CharacterService") {
 				out << "\tCreateCharacter(options?: { Name?: string; CFrame?: CFrame; Outfit?: string; "

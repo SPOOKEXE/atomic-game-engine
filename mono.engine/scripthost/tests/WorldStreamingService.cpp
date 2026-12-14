@@ -4,14 +4,17 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/script/Instances.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -255,4 +258,130 @@ streaming.BudgetPressureChanged.Connect((active) => note(String(active)));
 	scene::PublishStreamingEvents(store, {{{3, 0, 0}, StreamingEventKind::Activated, {}, 7}}, false);
 	beat();
 	CHECK(Heard(store) == expected + "+Harbour/cell/3/0/0@7;false;");
+}
+
+TEST_CASE("a script in a resting cell is paused, and one put away starts again", "[scripting][streaming]") {
+	const bool luau = GENERATE(true, false);
+	const bool stored = GENERATE(false, true);
+	Store store("Town");
+	BuildRow(store);
+	const Entity service = scene::WorldStreamingServiceOf(store);
+	scene::StreamingSettings settings = *store.Get<scene::StreamingSettings>(service);
+	settings.GraceSeconds = 0.1f;
+	settings.Simulation =
+		stored ? world::CellSimulation::OfflineAdvance : world::CellSimulation::SuspendWhenEmpty;
+	store.Set(service, settings);
+	Entity block;
+	store.EachChild(scene::WorkspaceOf(store), [&](Entity child) {
+		if (const auto *member = store.Get<scene::CellMember>(child);
+			member != nullptr && member->Home.X == 2)
+			block = child;
+	});
+	REQUIRE(block != engine::ecs::NULL_ENTITY);
+	const std::string path = luau ? "clock.luau" : "clock.js";
+	const Entity script = engine::script::MakeScript(store, path, "Clock", false);
+	REQUIRE(store.SetParent(script, block));
+	store.Set(
+		script,
+		engine::script::Program{
+			Name(path),
+			luau ? R"(
+local starts = workspace:GetAttribute('Starts') or 0
+workspace:SetAttribute('Starts', starts + 1)
+local beats, waits = 0, 0
+game:GetService('RunService').Heartbeat:Connect(function()
+	beats += 1
+	workspace:SetAttribute('Beats', beats)
+end)
+while true do
+	task.wait(10 / 60)
+	waits += 1
+	workspace:SetAttribute('Waits', waits)
+end
+)"
+				 : R"(
+const starts = workspace.GetAttribute('Starts') ?? 0;
+workspace.SetAttribute('Starts', starts + 1);
+let beats = 0, waits = 0;
+game.GetService('RunService').Heartbeat.Connect(() => workspace.SetAttribute('Beats', ++beats));
+(async () => {
+	for (;;) {
+		await task.wait(10 / 60);
+		workspace.SetAttribute('Waits', ++waits);
+	}
+})();
+)"
+		}
+	);
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
+	const auto runtime =
+		engine::script::MakeRuntime(store, luau ? Language::Luau : Language::JavaScript, limits);
+	REQUIRE(runtime != nullptr);
+	MustRun(
+		*runtime,
+		luau ? R"(
+local streaming = game:GetService('WorldStreamingService')
+local heard = ''
+local function note(text) heard ..= text .. ';' workspace:SetAttribute('Heard', heard) end
+streaming.CellSuspended:Connect(function(cell) note('zz ' .. cell) end)
+streaming.CellResumed:Connect(function(cell, seconds) note('up ' .. cell .. ' ' .. math.round(seconds * 60)) end)
+)"
+			 : R"(
+const streaming = game.GetService('WorldStreamingService');
+let heard = '';
+const note = (text) => { heard += text + ';'; workspace.SetAttribute('Heard', heard); };
+streaming.CellSuspended.Connect((cell) => note('zz ' + cell));
+streaming.CellResumed.Connect((cell, seconds) => note('up ' + cell + ' ' + Math.round(seconds * 60)));
+)"
+	);
+	engine::ecs::Scheduler systems;
+	scene::RegisterCellSimulationSystem(systems, false);
+	const auto run = [&](int ticks) {
+		for (int tick = 0; tick < ticks; tick++) {
+			systems.Tick(store, 1.0f / 60.0f);
+			(void)runtime->UpdateScripts();
+			REQUIRE(runtime->LastError().empty());
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		}
+	};
+	const auto count = [&](const char *name) {
+		engine::ecs::AttributeValue value;
+		return engine::ecs::GetAttribute(store, scene::WorkspaceOf(store), Name(name), value)
+				   ? static_cast<int>(value.Double)
+				   : 0;
+	};
+	const auto visit = [&] {
+		scene::StreamingLease lease;
+		lease.Centre = {25.0f, 5.0f, 5.0f};
+		lease.HalfExtent = {1.0f, 1.0f, 1.0f};
+		return scene::TakeStreamingLease(store, lease, 600.0f);
+	};
+	uint32_t lease = visit();
+	run(24);
+	const int beats = count("Beats");
+	CHECK(beats >= 20);
+	const int waits = count("Waits");
+	CHECK(waits == 2);
+	REQUIRE(scene::ReleaseStreamingLease(store, lease, engine::ecs::NULL_ENTITY));
+	run(4);
+	const int stopped = count("Beats");
+	run(96);
+	CHECK(count("Beats") == stopped);
+	CHECK(count("Waits") == waits);
+	CHECK(store.ClassOf(script).IsValid() == !stored);
+	// Nobody is anywhere, so every cell rests.
+	const std::string rested = "zz Town/cell/0/0/0;zz Town/cell/1/0/0;zz Town/cell/2/0/0;";
+	CHECK(Heard(store) == rested);
+
+	lease = visit();
+	run(4);
+	CHECK(count("Starts") == (stored ? 2 : 1));
+	CHECK(Heard(store) == rested + "up Town/cell/2/0/0 100;");
+	run(16);
+	if (!stored) {
+		// The wait it was in took up where it stopped.
+		CHECK(count("Beats") - stopped <= 20);
+		CHECK(count("Waits") == (24 + (count("Beats") - beats)) / 10);
+	}
 }

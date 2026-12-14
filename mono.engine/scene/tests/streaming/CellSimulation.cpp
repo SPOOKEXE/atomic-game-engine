@@ -1,0 +1,276 @@
+// Which cells run, which stand still, and which are out of the world.
+
+#include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <string_view>
+#include <vector>
+
+TEST_SUITE_ID("engine.scene.cellsimulation")
+TEST_DEPENDS("engine.scene.worldstreaming")
+
+using engine::core::ByteReader;
+using engine::core::ByteWriter;
+using engine::core::CFrame;
+using engine::core::Name;
+using engine::core::Vector3;
+using engine::ecs::Classes;
+using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
+using engine::ecs::Store;
+using engine::world::CellCoordinate;
+using namespace engine::scene;
+
+namespace {
+	constexpr float STEP = 1.0f / 60.0f;
+
+	// Cells of ten metres, run within fifteen metres of a lease and kept within
+	// forty.
+	struct RestingWorld {
+		Store World{"Town"};
+		engine::ecs::Scheduler Systems;
+		Entity Workspace;
+		Entity Service;
+
+		explicit RestingWorld(std::string_view simulation) {
+			RegisterSceneComponents();
+			RegisterSceneClasses();
+			Workspace = InstallServices(World);
+			Service = WorldStreamingServiceOf(World);
+			Set(Service, "CellSize", Vector3{10.0f, 10.0f, 10.0f});
+			Set(Service, "SimulationRange", 15.0f);
+			Set(Service, "StreamingRange", 30.0f);
+			Set(Service, "LeaveRange", 40.0f);
+			Set(Service, "GraceSeconds", 0.5f);
+			Set(Service, "Simulation", Name(simulation));
+			Set(Service, "Enabled", true);
+			RegisterCellSimulationSystem(Systems, true);
+		}
+
+		template <class T> void Set(Entity instance, std::string_view property, const T &value) {
+			REQUIRE(World.SetProperty(instance, Name(property), &value, sizeof(T)));
+		}
+		Entity Part(std::string_view name, const Vector3 &at, bool loose, Entity parent = NULL_ENTITY) {
+			const Entity part = World.CreateInstance(Classes::Find(Name("Part")), name);
+			REQUIRE(World.SetParent(part, parent == NULL_ENTITY ? Workspace : parent));
+			Set(part, "Position", at);
+			Set(part, "Anchored", !loose);
+			return part;
+		}
+		// A source with the ranges of somebody playing, which a lease has none of.
+		Entity Watch(const Vector3 &at) {
+			const Entity camera = World.CreateInstance(Classes::Find(Name("Camera")), "eye");
+			REQUIRE(World.SetParent(camera, Workspace));
+			ActiveCamera active;
+			active.Entity = camera;
+			World.SetResource(active);
+			Look(camera, at);
+			return camera;
+		}
+		void Look(Entity camera, const Vector3 &at) {
+			World.Set(camera, Transform{CFrame(at)});
+		}
+		uint32_t Lease(const Vector3 &at, float seconds) {
+			StreamingLease lease;
+			lease.Centre = at;
+			lease.HalfExtent = {1.0f, 1.0f, 1.0f};
+			return TakeStreamingLease(World, lease, seconds);
+		}
+		void Run(int ticks) {
+			for (int tick = 0; tick < ticks; tick++)
+				Systems.Tick(World, STEP);
+		}
+		bool Rests(Entity instance) const {
+			return World.Has<Suspended>(instance);
+		}
+		const CellActivity *At(const CellCoordinate &cell) const {
+			const auto *all = World.Resource<CellActivities>();
+			return all == nullptr ? nullptr : all->Find(cell);
+		}
+	};
+
+	std::vector<std::byte> Saved(const Store &store) {
+		ByteWriter writer;
+		REQUIRE(store.Save(writer));
+		const auto bytes = writer.Bytes();
+		return {bytes.begin(), bytes.end()};
+	}
+}
+
+TEST_CASE(
+	"a cell rests while nobody is near and goes on when somebody is", "[scene][streaming][simulation]"
+) {
+	RestingWorld town("SuspendWhenEmpty");
+	Store &store = town.World;
+	const Entity near = town.Part("near", {5.0f, 5.0f, 5.0f}, true);
+	const Entity far = town.Part("far", {105.0f, 5.0f, 5.0f}, true);
+	const Entity house = town.Part("house", {108.0f, 5.0f, 5.0f}, false);
+	const Entity car = store.CreateInstance(Classes::Find(Name("Model")), "car");
+	REQUIRE(store.SetParent(car, town.Workspace));
+	const Entity wheel = town.Part("wheel", {205.0f, 5.0f, 5.0f}, true, car);
+	const Entity hull = town.Part("hull", {206.0f, 5.0f, 5.0f}, true, car);
+	(void)DeclareCells(store);
+	const Entity eye = town.Watch({5.0f, 5.0f, 5.0f});
+	town.Run(5);
+	CHECK_FALSE(town.Rests(near));
+	CHECK(town.Rests(far));
+	CHECK_FALSE(town.Rests(house));
+	CHECK(town.Rests(wheel));
+	CHECK(town.Rests(hull));
+	// It stays in the world, and what rests is said to nobody as an event when
+	// it never ran.
+	CHECK(store.ParentOf(far) == town.Workspace);
+	CHECK(town.At({10, 0, 0})->Ring == CellRing::Resting);
+
+	StreamingEventCursor cursor;
+	(void)TakeStreamingNews(store, cursor);
+
+	// A cell is kept running a little further out than it starts.
+	town.Look(eye, {77.0f, 5.0f, 5.0f});
+	town.Run(8);
+	CHECK(town.Rests(far));
+	town.Look(eye, {86.0f, 5.0f, 5.0f});
+	town.Run(8);
+	CHECK_FALSE(town.Rests(far));
+	CHECK(town.Rests(near));
+	town.Look(eye, {83.0f, 5.0f, 5.0f});
+	town.Run(8);
+	CHECK_FALSE(town.Rests(far));
+	bool woke = false;
+	for (const StreamingEvent &event : TakeStreamingNews(store, cursor).Events)
+		if (event.Kind == StreamingEventKind::Resumed && event.Coordinate == CellCoordinate{10, 0, 0}) {
+			woke = true;
+			CHECK(SecondsAway(store, event) > 0.1);
+		}
+	CHECK(woke);
+
+	// A weld makes two subtrees one, whichever cell each is in.
+	const Entity weld = store.CreateInstance(Classes::Find(Name("WeldConstraint")), "weld");
+	REQUIRE(store.SetParent(weld, hull));
+	WeldConstraint held;
+	held.Part0 = hull;
+	held.Part1 = far;
+	store.Set(weld, held);
+	town.Run(8);
+	CHECK_FALSE(town.Rests(wheel));
+	store.DestroyInstance(weld);
+	town.Run(8);
+	CHECK(town.Rests(wheel));
+
+	// Moved by hand into a running cell, it runs. A copy of something resting
+	// does not start out resting.
+	store.Set(wheel, Transform{CFrame(Vector3{84.0f, 5.0f, 5.0f})});
+	town.Run(4);
+	CHECK_FALSE(town.Rests(wheel));
+	const Entity copy = store.CloneInstance(near);
+	town.Run(4);
+	CHECK_FALSE(town.Rests(copy));
+
+	// The same world from a save rests and wakes the same.
+	Store again("Town");
+	const std::vector<std::byte> saved = Saved(store);
+	ByteReader reader(saved);
+	REQUIRE(again.Load(reader));
+	engine::ecs::Scheduler systems;
+	RegisterCellSimulationSystem(systems, true);
+	for (int tick = 0; tick < 12; tick++)
+		systems.Tick(again, STEP);
+	town.Run(12);
+	CHECK(Saved(again) == Saved(store));
+
+	// Nothing may rest any more, so nothing does.
+	town.Set(town.Service, "Simulation", Name("AlwaysSimulate"));
+	town.Run(4);
+	CHECK_FALSE(town.Rests(near));
+	CHECK_FALSE(store.HasResource<CellActivities>());
+}
+
+TEST_CASE("a cell nobody is in range of leaves the world and comes back", "[scene][streaming][simulation]") {
+	RestingWorld town("PersistAndUnload");
+	Store &store = town.World;
+	const Entity near = town.Part("near", {5.0f, 5.0f, 5.0f}, true);
+	const Entity crate = town.Part("crate", {105.0f, 5.0f, 5.0f}, true);
+	const Entity floor = town.Part("floor", {105.0f, 1.0f, 5.0f}, false);
+	const Entity kept = town.Part("kept", {205.0f, 1.0f, 5.0f}, false);
+	(void)DeclareCells(store);
+	for (const Entity row : [&] {
+			 std::vector<Entity> rows;
+			 store.EachChild(town.Service, [&](Entity child) { rows.push_back(child); });
+			 return rows;
+		 }())
+		if (store.Get<StreamingCellDeclaration>(row)->Coordinate == CellCoordinate{20, 0, 0})
+			town.Set(row, "Simulation", Name("SuspendWhenEmpty"));
+	const Entity eye = town.Watch({5.0f, 5.0f, 5.0f});
+	town.Run(16);
+	CHECK(store.ClassOf(crate).IsValid());
+	town.Run(40);
+	CHECK(town.At({10, 0, 0})->Ring == CellRing::Stored);
+	CHECK(town.At({10, 0, 0})->Instances == 2);
+	for (const Entity gone : {crate, floor}) {
+		CHECK(store.Alive(gone));
+		CHECK_FALSE(store.ClassOf(gone).IsValid());
+	}
+	CHECK(store.ClassOf(kept).IsValid());
+	CHECK_FALSE(IsRegionLoaded(store, {105.0f, 5.0f, 5.0f}, 1.0f));
+	CHECK(IsRegionLoaded(store, {205.0f, 5.0f, 5.0f}, 1.0f));
+
+	// The save holds it, and a world loaded from that gives it back.
+	const std::vector<std::byte> saved = Saved(store);
+	Store again("Town");
+	ByteReader reader(saved);
+	REQUIRE(again.Load(reader));
+	WakeEveryCell(again);
+	CHECK(again.InstanceNameOf(crate) == Name("crate"));
+	CHECK_FALSE(again.Has<Suspended>(crate));
+
+	// Something flying at it finds it there, still resting.
+	store.Set(near, Transform{CFrame(Vector3{90.0f, 5.0f, 5.0f})});
+	Motion flying;
+	flying.Linear = {120.0f, 0.0f, 0.0f};
+	store.Set(near, flying);
+	town.Look(eye, {75.0f, 5.0f, 5.0f});
+	town.Run(4);
+	CHECK(store.ParentOf(crate) == town.Workspace);
+	CHECK(store.Get<Transform>(crate)->Frame.Position == Vector3{105.0f, 5.0f, 5.0f});
+	CHECK(town.Rests(crate));
+	CHECK(store.Has<CellMember>(floor));
+
+	// Somebody coming close has it running.
+	town.Look(eye, {100.0f, 5.0f, 5.0f});
+	town.Run(4);
+	CHECK_FALSE(town.Rests(crate));
+	CHECK(town.At({10, 0, 0})->Ring == CellRing::Running);
+
+	// A lease is enough to bring a cell back.
+	town.Look(eye, {5.0f, 5.0f, 5.0f});
+	store.Set(near, Transform{CFrame(Vector3{5.0f, 5.0f, 5.0f})});
+	store.Set(near, Motion{});
+	town.Run(60);
+	REQUIRE(town.At({10, 0, 0})->Ring == CellRing::Stored);
+	REQUIRE(town.Lease({105.0f, 5.0f, 5.0f}, 1.0f) != 0);
+	town.Run(4);
+	CHECK_FALSE(town.Rests(crate));
+	// And is gone with the lease.
+	town.Run(100);
+	CHECK(town.At({10, 0, 0})->Ring == CellRing::Stored);
+	CHECK(store.Resource<StreamingLeases>()->Leases.empty());
+
+	// Switching streaming off puts everything back.
+	town.Set(town.Service, "Enabled", false);
+	town.Run(4);
+	CHECK(store.ParentOf(crate) == town.Workspace);
+	CHECK_FALSE(town.Rests(crate));
+}

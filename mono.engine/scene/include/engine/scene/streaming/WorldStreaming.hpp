@@ -49,6 +49,9 @@ namespace engine::scene {
 		float StreamingRange = 512.0f;
 		// A loaded cell is kept to this distance, in metres.
 		float LeaveRange = 640.0f;
+		// A cell this close to anybody is simulated, in metres. Counts for cells
+		// whose simulation policy lets them rest.
+		float SimulationRange = 128.0f;
 		// How far an audio listener asks for cells, in metres.
 		float AudioRange = 128.0f;
 		// How far ahead a moving viewer is followed, in seconds.
@@ -68,8 +71,10 @@ namespace engine::scene {
 		// Whether viewers build `PresentationOnly` cells from their bundles. The
 		// host decides it when it starts; nothing authors it.
 		bool SceneryFromBundles = false;
+		// What a cell that nothing is near does, unless it says so itself.
+		world::CellSimulation Simulation = world::CellSimulation::Automatic;
 		// Explicit padding, so a snapshot carries no unwritten bytes.
-		uint8_t Reserved[2] = {};
+		uint8_t Reserved = 0;
 		// The place this world is, which every cell name starts with. The host
 		// writes it when it starts; invalid means the world's own name. A
 		// client's copy of a world has a name of its own.
@@ -84,6 +89,8 @@ namespace engine::scene {
 		world::CellSpan Reach;
 		// When it is loaded.
 		world::CellPolicy Policy = world::CellPolicy::Streamed;
+		// What its contents do while nothing is near.
+		world::CellSimulation Simulation = world::CellSimulation::Automatic;
 		// Nudges it inside its priority class. Larger goes first.
 		float PriorityBias = 0.0f;
 		// The published bundle holding its contents, or empty before a bake.
@@ -267,6 +274,10 @@ namespace engine::scene {
 	// always loaded.
 	ecs::Entity CellRootOf(const ecs::Store &store, ecs::Entity instance);
 
+	// The subtree root an instance comes and goes with: the first placed instance
+	// below Workspace and its folders. Null when it is always loaded.
+	ecs::Entity StreamedRootOf(const ecs::Store &store, ecs::Entity instance);
+
 	// Where an authored subtree is held for choosing its cell: the pivot of a
 	// part or a placed model, and the middle of a model still at the origin.
 	core::Vector3 StreamingPivotOf(const ecs::Store &store, ecs::Entity root);
@@ -303,6 +314,15 @@ namespace engine::scene {
 		ecs::Entity player,
 		std::vector<world::InterestSource> &out,
 		PortalClosure *portals = nullptr
+	);
+
+	// Appends the cells around the spawn of a player nobody has seen yet, which is
+	// what they will need first.
+	void AppendSpawnInterest(
+		const ecs::Store &store,
+		const StreamingSettings &settings,
+		ecs::Entity player,
+		std::vector<world::InterestSource> &out
 	);
 
 	// The components above. Called by `RegisterSceneComponents`.

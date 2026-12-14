@@ -3,6 +3,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 namespace engine::scene {
 
@@ -37,9 +38,9 @@ namespace engine::scene {
 				// `With` rather than naming it in the `Query<>` row, because it is a
 				// tag: there is nothing to hand the callback, and a parameter for an
 				// empty struct would be a parameter every reader has to look up.
-				// Never a body in storage: it is not integrated, so velocity
-				// added here would only pile up until a clone into Workspace
-				// set off with it.
+				// Never a body in storage or in a resting cell: neither is
+				// integrated, so velocity added here would only pile up until
+				// it set off with all of it.
 				const auto fall = [acceleration, delta](ecs::Entity, Motion &motion, const RigidBody &body) {
 					// Dynamic only. A static or kinematic body is moved by
 					// whatever owns it, and accelerating it here would fight
@@ -49,7 +50,10 @@ namespace engine::scene {
 					}
 					motion.Linear = motion.Linear + acceleration * delta;
 				};
-				store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld>().Each(fall);
+				store.Query<Motion, const RigidBody>()
+					.With<Simulated>()
+					.Without<OutsideWorld, Suspended>()
+					.Each(fall);
 				// Bodies in a physics-enabled ViewportFrame fall under the same
 				// gravity in their own physics world. The world's gravity is
 				// read-only configuration every root shares. A frame inside

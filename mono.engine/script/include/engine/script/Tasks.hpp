@@ -175,6 +175,20 @@ namespace engine::script {
 		// @param resume Called with each thread to run.
 		void DrainDeferred(const std::function<void(CallbackRef)> &resume);
 
+		// Puts aside every resume of a script that rests, with the time it still
+		// had to go, and takes back those of scripts that rest no more. Called
+		// before `Advance`, so a script in a resting cell is paused rather than
+		// late: what it waited for before counts, and the rest does not.
+		//
+		// @param tick  What `Advance` is about to be called with.
+		// @param rests Whether a thread belongs to a script that rests.
+		void Hold(uint64_t tick, const std::function<bool(CallbackRef)> &rests);
+
+		// Whether any resume is put aside.
+		bool Holds() const {
+			return !Held.empty();
+		}
+
 		// Forgets a scheduled resume.
 		//
 		// `task.cancel`. The thread is **not** released here: only the VM knows
@@ -188,7 +202,7 @@ namespace engine::script {
 		//
 		// @return The count of scheduled and deferred threads.
 		size_t Pending() const {
-			return Waiting.size() + Deferred.size();
+			return Waiting.size() + Deferred.size() + Held.size();
 		}
 
 		// Empties both queues and reports every thread to release.
@@ -215,6 +229,9 @@ namespace engine::script {
 		// recording should depend on.
 		std::vector<Wait> Waiting;
 		std::vector<CallbackRef> Deferred;
+		// Put aside by `Hold`, in the order they were. `ResumeAt` counts from when
+		// they come back.
+		std::vector<Wait> Held;
 		uint64_t NextSequence = 1;
 	};
 }

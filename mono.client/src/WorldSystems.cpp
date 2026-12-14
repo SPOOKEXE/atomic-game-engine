@@ -12,6 +12,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/weather/Clock.hpp>
 
 namespace client {
@@ -34,6 +35,7 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
+		engine::scene::RegisterCellSimulationSystem(systems, true);
 		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

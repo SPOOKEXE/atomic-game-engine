@@ -2694,6 +2694,9 @@ namespace engine::scene {
 		 "On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in "
 		 "and the one the operating system asked for. Never saved or sent.",
 		 true},
+		{"scene.CellActivities",
+		 "Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests "
+		 "or is out of the world, and the contents of those that are out. Never sent."},
 		{"scene.CellCoverage",
 		 "On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the "
 		 "cell is loaded for a viewer who can only see the far end."},
@@ -2703,6 +2706,10 @@ namespace engine::scene {
 		{"scene.CellResidency",
 		 "On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and "
 		 "last failure. Never saved or sent.",
+		 true},
+		{"scene.SimulatedSubtrees",
+		 "Resource: the subtrees that simulate, which of them joints connect, and the cell list they are "
+		 "checked against. Derived from the tree. Never saved or sent.",
 		 true},
 		{"scene.StreamingCellDeclaration",
 		 "On a `StreamingCell`: its grid position, policy, priority and placeholder, the cells its contents "
@@ -2718,7 +2725,11 @@ namespace engine::scene {
 		 "On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded "
 		 "with each child placed on its own."},
 		{"scene.StreamingSettings",
-		 "On `WorldStreamingService`: the cell size, the load and leave ranges and the budgets."},
+		 "On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do "
+		 "and the budgets."},
+		{"scene.Suspended",
+		 "Tag on a body, character, animation or script in a streaming cell that rests: physics, animation "
+		 "and the script runtimes leave it as it is. Never sent."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
