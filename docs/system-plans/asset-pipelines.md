@@ -1,3 +1,4 @@
+# Asset pipelines plan
 
 Build a unified system that takes raw assets and turns them into optimised, deployable engine resources.
 

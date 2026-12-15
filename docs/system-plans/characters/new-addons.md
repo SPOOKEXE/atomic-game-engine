@@ -1,3 +1,4 @@
+# Character addons plan
 
 Motion matching and advanced animation
 

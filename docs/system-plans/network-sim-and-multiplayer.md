@@ -1,3 +1,4 @@
+# Network simulation plan
 
 You already have replication, multiple transports, distributed hosting and character prediction. I'd add a proper network testing environment.
 
