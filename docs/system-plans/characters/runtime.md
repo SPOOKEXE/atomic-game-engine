@@ -616,7 +616,8 @@ Built in v0.27.0, as "Character ragdolls" in the
 goes limp rather than a masked part of it: a bone with no limb keeps what the
 animator last gave it. The character is held through `CharacterHold`, the same
 hold a seat uses, and the limbs are written back to the bones by
-`scene::PoseRagdolls` on each viewer.
+`scene::PoseRagdolls` on each viewer. A player's character starts its fall from
+the pose its own client last reported.
 
 ### Swim and seat
 

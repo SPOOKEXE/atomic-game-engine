@@ -622,10 +622,29 @@ claimed assembly before the step: speed, acceleration, divergence from where the
 server had it, and joints pulled apart. A bad claim is put back whole; too many
 in a row, or a player who no longer drives, and the server takes the car back.
 
-`VehicleIntent` and `WheelState` are not replicated. A client sees the car's
-bodies move and reads zeros for the wheel state. A client that owns a car does
-not yet simulate it locally: what it may send is judged, but nothing in the
-client writes it. The raycast-wheel mode is not built.
+A client simulates what its player owns and nothing else. After each move it
+sends, `physics::StepOwned` steps those bodies alone against everything else held
+still, with the same solver and the keys of that move, and the client sends the
+rows they end with. The car and the driver on it are drawn from that step, so
+steering answers on the next frame. A row that comes back is the client's own
+claim when it lies within a metre of where the client had that body in its last 64
+steps, and is ignored; any other is the server overruling it, and the whole
+assembly takes the server's rows. A character's root is never stepped this way:
+the server places it from its player's intent.
+
+`VehicleIntent` and `WheelState` are not replicated. A client that does not own
+the car sees its bodies move and reads zeros for the wheel state.
+
+Raycast wheels stay out. No release profile asks for them: 64 cars on physical
+wheels step in 58 us driving and 14 us parked (`just vehicle-ragdoll-bench`).
+
+Two things this plan does not ask for, so nothing does them:
+
+- Buoyancy. A boat is a controller that pushes ordinary bodies, and fluids are a
+  non-goal here. It wants a query for the water volume a body is in first.
+- Braking a car whose driver gets out. The controls go neutral, so it coasts,
+  slowed by `CoastTorque` at every wheel. A game that wants it parked raises that
+  or holds the handbrake with `VehicleController:Drive`.
 
 `DrivingRange.luau` has a car to walk up to and drive, and one a script drives
 round a circle.
@@ -678,8 +697,20 @@ stays down and `Blocked`, and looks again every 15 ticks. A dead character stays
 limp.
 
 The limbs replicate as ordinary parts. Every viewer poses the rig from them in
-`pose-ragdolls`, blending in and out over 0.25 s. The server poses nothing, so a
-character that goes limp on the server does so from its rest pose.
+`pose-ragdolls`, blending in and out over 0.25 s. The server plays no
+animation, so a player's client reports where it has the limbs of its own
+character, ten times a second while there is an enabled controller
+(`game/LimbPose.hpp`, 28 bytes a limb). `physics::ReportLimbPose` keeps the last
+report if it names each limb once, with finite frames within a metre of the limbs'
+reach. A character that goes limp starts from a report under half a second old,
+and from the pose its rig has on the server without one: an NPC, or a player whose
+client stopped reporting, falls from rest. Only the pose is believed. Where the
+body is and how it moves are the server's.
+
+A limb may start at its stops or past them, which then widen to hold it. Its three
+angles are read off one turn, so bending about one axis changes what is read about
+another, and a stop's push follows the turn that changes its own angle
+(`TwistDirection` in `physics/src/JointRows.cpp`).
 
 ## Triggers and contact events
 
@@ -1104,9 +1135,9 @@ Done, as in [Vehicles](#vehicles) and [Character ragdolls](#character-ragdolls).
 Accepted by `physics/tests/Vehicles.cpp` ("the same intent drives the same car
 whoever writes it"), `physics/tests/HeldCharacters.cpp` for a seated driver of
 each kind, and `server/tests/e2e/DriveCar.cpp`: a player on another machine walks
-to `DrivingRange`'s car, drives it with the keys that walk, is not believed when
-it claims the car is elsewhere, and is seen by a second player to fall limp and
-get up.
+to `DrivingRange`'s car, drives it with the keys that walk, turns it by stepping
+it on its own machine, is not believed when it claims the car is elsewhere, and is
+seen by a second player to fall limp from the pose it reported and get up.
 
 `just vehicle-ragdoll-bench` (`bench`, Ryzen 9 9900X, 23 workers, median of six
 runs on a loaded machine), one step at 60 Hz:
@@ -1196,7 +1227,7 @@ and what it joins. Open: the Studio views were checked headless only.
 
 ### Vehicles and ragdolls
 
-All in `physics/tests/{Vehicles,Ragdolls,HeldCharacters,OwnedState,RigChecks}.cpp`.
+All in `physics/tests/{Vehicles,Ragdolls,HeldCharacters,OwnedState,OwnedStep,RigChecks}.cpp`.
 
 - suspension settles under known chassis mass
 - steering, motor, and brake inputs are fixed-tick deterministic
