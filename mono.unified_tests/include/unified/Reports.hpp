@@ -7,9 +7,7 @@
 // a `cdn::PublishReport` is the one `cdn::Publish` returns. That is deliberate
 // and it is the whole design: a field renamed on the other side breaks this
 // build, where a hand-copied mirror of it would keep compiling and keep
-// reporting a number nothing produces any more. This module has already been
-// bitten by exactly that - `AGENTS.md`'s note about the duplicated component
-// list is the same lesson from the other direction.
+// reporting a number nothing produces any more.
 //
 // **A module cannot check its own seams and this is the reason the file
 // exists.** `server`'s suite can say the relay counted eight chunks out.
