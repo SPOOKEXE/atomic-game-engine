@@ -49,7 +49,7 @@ PHYSICS:
 - [x] P02 contact policies and physical events: collision groups, surfaces and contact rules from scripts, the world document or Studio Physics Settings, with bounded contact reports. See `ContactRules` and [the physics plan](docs/system-plans/physics-expansion.md).
 - [x] P03 fast bodies and batched world queries: parts choose `Discrete`, `Swept` or `Continuous` collision, continuous hits are solved inside the step in time order, and batches of rays, casts and overlaps answer what single calls answer. See `CollisionModes` and [the physics plan](docs/system-plans/physics-expansion.md).
 - [x] R08 (real geometry ray queries and reference path tracing), in compute shaders: SDL_GPU has no hardware ray tracing. [What it does, costs and leaves out](docs/future-work/MISSING_ENGINE_FTRES.md#r08-real-geometry-ray-queries-and-reference-path-tracing)
-- [_] Physics expansion (docs/system-plans/physics-expansion.md)
+- [x] Physics expansion: joints, motors, breaks, islands, contact rules, continuous collision, vehicles, ragdolls, destruction and the Studio physics tools. [What it does, costs and leaves out](docs/system-plans/physics-expansion.md).
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
 - [_] World / scene management (docs/system-plans/world-streaming.md)
 - [x] [Augmented Vertex Block Descent](https://graphics.cs.utah.edu/research/projects/avbd/) is the physics solver: contacts, joints, motors, breaks and welded assemblies are solved together, and islands sleep whole. Measurements against the old solver are in the [physics plan](docs/system-plans/physics-expansion.md#solver-decision).
