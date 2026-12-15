@@ -545,22 +545,33 @@ namespace studio {
 			const BuiltinClassSubstitution *Substitution = nullptr;
 		};
 
+		// The engine class of the source's name, then the author's mapping, then a
+		// built-in substitution. A native class that is not a part gives way to a
+		// mapping or substitution that is one: Roblox's `Seat` is a part, and the
+		// engine's is the place on a part somebody sits.
 		ClassResolution ResolveClass(const ClassTable &mappings, std::string_view source) {
+			const engine::ecs::ClassId basePart = engine::ecs::Classes::Find(engine::core::Name("BasePart"));
+			const auto part = [&](engine::ecs::ClassId id) {
+				return basePart.IsValid() && id.IsValid() && engine::ecs::Classes::IsA(id, basePart);
+			};
 			const engine::ecs::ClassId native =
 				engine::ecs::Classes::Find(engine::core::Name(std::string(source)));
-			if (native.IsValid()) {
+			const auto mapped = mappings.find(std::string(source));
+			const BuiltinClassSubstitution *substitution = BuiltinSubstitution(source);
+			const engine::ecs::ClassId target =
+				substitution == nullptr
+					? engine::ecs::ClassId{}
+					: engine::ecs::Classes::Find(engine::core::Name(std::string(substitution->Target)));
+			if (native.IsValid() &&
+				(part(native) || !(mapped != mappings.end() ? part(mapped->second) : part(target)))) {
 				return {native};
 			}
-			const auto mapped = mappings.find(std::string(source));
 			if (mapped != mappings.end()) {
 				return {mapped->second};
 			}
-			const BuiltinClassSubstitution *substitution = BuiltinSubstitution(source);
 			if (substitution == nullptr) {
 				return {FolderClass()};
 			}
-			const engine::ecs::ClassId target =
-				engine::ecs::Classes::Find(engine::core::Name(std::string(substitution->Target)));
 			return target.IsValid() ? ClassResolution{target, substitution} : ClassResolution{FolderClass()};
 		}
 
