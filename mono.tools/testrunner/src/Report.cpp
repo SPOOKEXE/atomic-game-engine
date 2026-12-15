@@ -210,9 +210,16 @@ namespace testrunner {
 			if (tally.Skipped > 0) {
 				text << ", " << tally.Skipped << " skipped";
 			}
-			text << " across " << tally.Suites << " suite(s) in " << FormatDuration(tally.Microseconds)
-				 << '.';
+			text << " across " << tally.Suites << " suite(s), " << FormatDuration(tally.Microseconds)
+				 << " summed over suites.";
 			return text.str();
+		}
+
+		// What a person waited, beside the sum above. Empty when it is unknown.
+		std::string WallSentence(const RunReport &run) {
+			if (run.WallMicroseconds == 0) return "";
+			return "Wall time " + FormatDuration(run.WallMicroseconds) + " with " +
+				   std::to_string(run.Workers) + " worker(s).";
 		}
 	}
 
@@ -608,7 +615,7 @@ namespace testrunner {
 	// The documents
 	// -----------------------------------------------------------------------
 
-	std::string RenderMarkdown(const std::vector<SuiteReport> &suites) {
+	std::string RenderMarkdown(const std::vector<SuiteReport> &suites, const RunReport &run) {
 		const auto ordered = Ordered(suites);
 		const Tally overall = TallyOf(ordered);
 
@@ -616,6 +623,7 @@ namespace testrunner {
 		page << "# Test results\n\n";
 		page << (overall.Green() ? "**All suites green.** " : "**Failing.** ");
 		page << Sentence(overall) << "\n\n";
+		if (const auto wall = WallSentence(run); !wall.empty()) page << wall << "\n\n";
 		page << overall.SuitesGreen << " of " << overall.Suites << " suite(s) green. " << overall.SuitesRan
 			 << " ran; " << (overall.Suites - overall.SuitesRan - overall.SuitesWithoutSlowCases)
 			 << " were unchanged and carried forward from the cascade cache.";
@@ -667,7 +675,7 @@ namespace testrunner {
 		return page.str();
 	}
 
-	std::string RenderHtml(const std::vector<SuiteReport> &suites) {
+	std::string RenderHtml(const std::vector<SuiteReport> &suites, const RunReport &run) {
 		const auto ordered = Ordered(suites);
 		const Tally overall = TallyOf(ordered);
 
@@ -758,6 +766,7 @@ namespace testrunner {
 		page << "<div class=\"bar" << (overall.Green() ? "" : " bad")
 			 << "\"><span style=\"width:" << overall.Percent() << "%\"></span></div>\n";
 		page << "<p>" << Sentence(overall) << "</p>\n";
+		if (const auto wall = WallSentence(run); !wall.empty()) page << "<p>" << wall << "</p>\n";
 		page << "<p>" << overall.SuitesGreen << " of " << overall.Suites << " suite(s) green &middot; "
 			 << overall.SuitesRan << " ran &middot; "
 			 << (overall.Suites - overall.SuitesRan - overall.SuitesWithoutSlowCases)
@@ -768,7 +777,8 @@ namespace testrunner {
 
 		if (overall.Microseconds > 0) {
 			page << "<h2>Where the time went</h2>\n";
-			page << "<p>Width is wall-clock. Sections are the identifier, one component at a time; the "
+			page << "<p>Width is time summed over suites. Sections are the identifier, one component at a "
+					"time; the "
 					"bottom row is individual cases. Hover a box and the full reading appears along the "
 					"bottom of the window.</p>\n";
 			page << "<div class=\"flame\">";
@@ -839,18 +849,19 @@ namespace testrunner {
 		return page.str();
 	}
 
-	bool WriteReports(const fs::path &directory, const std::vector<SuiteReport> &suites) {
+	bool
+	WriteReports(const fs::path &directory, const std::vector<SuiteReport> &suites, const RunReport &run) {
 		std::error_code error;
 		fs::create_directories(directory, error);
 
 		bool written = true;
 
 		std::ofstream markdown(directory / "test-output.md", std::ios::trunc);
-		markdown << RenderMarkdown(suites);
+		markdown << RenderMarkdown(suites, run);
 		written = written && markdown.good();
 
 		std::ofstream html(directory / "test-output.html", std::ios::trunc);
-		html << RenderHtml(suites);
+		html << RenderHtml(suites, run);
 		written = written && html.good();
 
 		return written;

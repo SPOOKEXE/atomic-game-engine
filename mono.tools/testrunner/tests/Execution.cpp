@@ -6,6 +6,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -248,6 +249,46 @@ TEST_CASE("scenario groups preserve selection binary and tier boundaries", "[exe
 	CHECK(groups[0] == std::vector<const testrunner::Suite *>{&first, &second});
 	CHECK(testrunner::PlanSuiteGroups({&second})[0].size() == 1);
 	CHECK(testrunner::PlanSuiteGroups({}).empty());
+}
+
+TEST_CASE("the longest groups run first, and source size stands in for a missing time", "[execution]") {
+	const testrunner::ReportScratchDirectory scratch(fs::current_path());
+	REQUIRE_FALSE(scratch.Path().empty());
+	const auto make = [&](const char *id, size_t bytes) {
+		testrunner::Suite suite;
+		suite.Id = id;
+		suite.Source = scratch.Path() / (std::string(id) + ".cpp");
+		std::ofstream(suite.Source) << std::string(bytes, ' ');
+		return suite;
+	};
+	const auto small = make("small", 10);
+	const auto large = make("large", 1000);
+	const auto twin = make("twin", 10);
+	const auto medium = make("medium", 100);
+	using Groups = std::vector<std::vector<const testrunner::Suite *>>;
+
+	// Nothing known: size alone, with equal sizes in the order they came.
+	Groups cold{{&small}, {&large}, {&twin}, {&medium}};
+	testrunner::OrderLongestFirst(cold, {});
+	CHECK(cold == Groups{{&large}, {&medium}, {&small}, {&twin}});
+
+	// Measured times beat size, and a shared process costs the sum of its members.
+	std::map<std::string, testrunner::CacheEntry> cache;
+	cache["small"].Microseconds = 600;
+	cache["large"].Microseconds = 1000;
+	cache["twin"].Microseconds = 600;
+	cache["medium"].Microseconds = 900;
+	Groups warm{{&medium}, {&large}, {&small, &twin}};
+	testrunner::OrderLongestFirst(warm, cache);
+	CHECK(warm == Groups{{&small, &twin}, {&large}, {&medium}});
+
+	// The known suites set the rate: 1050 us for 1010 bytes puts the unseen 100
+	// bytes near 104 us, between the two.
+	cache.erase("medium");
+	cache["twin"].Microseconds = 50;
+	Groups mixed{{&twin}, {&medium}, {&large}};
+	testrunner::OrderLongestFirst(mixed, cache);
+	CHECK(mixed == Groups{{&large}, {&medium}, {&twin}});
 }
 
 TEST_CASE("a shared child keeps passing and failing source suites distinct", "[execution][scenario]") {

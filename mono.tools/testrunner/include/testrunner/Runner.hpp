@@ -171,7 +171,10 @@ namespace testrunner {
 	// Read back out of Ninja's dependency database. CMake tells the compiler to
 	// write .d files and then hands them to Ninja, which consumes and deletes
 	// them; `ninja -t deps` is the supported way to get the data afterwards.
-	DependencyClosures ReadDependencyClosures(const std::filesystem::path &build);
+	//
+	// @param build A configured build directory.
+	// @param jobs  Ninja processes to run at once. Zero uses one.
+	DependencyClosures ReadDependencyClosures(const std::filesystem::path &build, size_t jobs = 8);
 
 	// suite id -> signature. Cycles and unknown dependencies are reported and
 	// broken rather than allowed to recurse.
@@ -234,6 +237,19 @@ namespace testrunner {
 	// line per suite, so that a diff of it is readable and a human can delete a
 	// line by hand.
 	std::map<std::string, CacheEntry> LoadCache(const std::filesystem::path &path);
+
+	// Puts the groups expected to take longest first, so that the last worker is
+	// not left alone with a long one. Equal costs keep their order.
+	//
+	// A suite the cache has not seen is estimated from the size of its source, at
+	// the rate the known suites of this run show. Size tracks cost closely enough
+	// that a run without a cache ends within a second or two of a run with one.
+	//
+	// @param groups What PlanSuiteGroups returned, reordered in place.
+	// @param cache  What earlier runs measured.
+	void OrderLongestFirst(
+		std::vector<std::vector<const Suite *>> &groups, const std::map<std::string, CacheEntry> &cache
+	);
 
 	// Writes the cache back, replacing whatever was there.
 	//

@@ -23,6 +23,7 @@ namespace fs = std::filesystem;
 using namespace testrunner;
 
 int main(int argc, char **argv) {
+	const auto started = std::chrono::steady_clock::now();
 	engine::core::Arguments arguments("testrunner", "Runs the test suites a change could have affected.");
 
 	arguments.Value("build", "DIR", "A configured build directory");
@@ -81,10 +82,15 @@ int main(int argc, char **argv) {
 	// A run that skips or isolates [slow] cases proves only part of each suite,
 	// so it keeps its own cache. Sharing one would let `just test` treat a suite
 	// whose slow cases never ran as already passed.
-	const fs::path cachePath = arguments.Get("cache")	 ? fs::path(std::string(*arguments.Get("cache")))
-							   : slow == SlowCases::Skip ? fs::path(".cache/smart-tests-skip-slow.txt")
-							   : slow == SlowCases::Only ? fs::path(".cache/smart-tests-slow-only.txt")
-														 : fs::path(".cache/smart-tests.txt");
+	//
+	// So does a run with GPU cases. Its signatures never match a run without them,
+	// and its durations would put the long GPU suites last the next time.
+	std::string cacheName = "smart-tests";
+	if (arguments.Has("gpu-tests")) cacheName += "-gpu";
+	if (slow == SlowCases::Skip) cacheName += "-skip-slow";
+	if (slow == SlowCases::Only) cacheName += "-slow-only";
+	const fs::path cachePath = arguments.Get("cache") ? fs::path(std::string(*arguments.Get("cache")))
+													  : fs::path(".cache") / (cacheName + ".txt");
 
 	// Beside the cache rather than inside the build tree, and for the same
 	// reason: it is one document about the repository, not one per preset
@@ -114,7 +120,7 @@ int main(int argc, char **argv) {
 
 	std::vector<std::string> warnings;
 	// Release dependency storage after hashing so it does not compete with child tests.
-	auto signatures = ComputeSignatures(suites, ReadDependencyClosures(buildDirectory), warnings);
+	auto signatures = ComputeSignatures(suites, ReadDependencyClosures(buildDirectory, jobs), warnings);
 #if defined(__GLIBC__)
 	// Ask glibc to release free pages once before child tests share the memory budget.
 	(void)malloc_trim(0);
@@ -208,16 +214,6 @@ int main(int argc, char **argv) {
 	std::map<std::string, SuiteReport> reports;
 	unsigned long long totalMicroseconds = 0;
 
-	// Cached durations put known long suites first, reducing the final idle tail.
-	// Unknown and equal-cost suites retain their discovery order.
-	std::stable_sort(stale.begin(), stale.end(), [&](const Suite *left, const Suite *right) {
-		const auto duration = [&](const Suite *suite) {
-			const auto previous = cache.find(suite->Id);
-			return previous == cache.end() ? 0ULL : previous->second.Microseconds;
-		};
-		return duration(left) > duration(right);
-	});
-
 	// Each worker reuses its slot only within this invocation's directory.
 	const auto scratchFor = [&scratch](size_t slot) {
 		return scratch.Path() / ("worker-" + std::to_string(slot) + ".tsv");
@@ -229,7 +225,8 @@ int main(int argc, char **argv) {
 		bool Ok = false;
 	};
 
-	const auto groups = PlanSuiteGroups(stale);
+	auto groups = PlanSuiteGroups(stale);
+	OrderLongestFirst(groups, cache);
 	std::map<const Suite *, size_t> suiteIndices;
 	for (size_t index = 0; index < stale.size(); index++)
 		suiteIndices[stale[index]] = index;
@@ -334,6 +331,13 @@ int main(int argc, char **argv) {
 		}
 	}
 
+	RunReport run;
+	run.Workers = width;
+	run.WallMicroseconds = static_cast<unsigned long long>(
+		std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started)
+			.count()
+	);
+
 	// Failure details, cache entries and documents stay in suite order. Live
 	// progress above already named each passing suite when it completed.
 	std::vector<std::string> failed;
@@ -412,7 +416,7 @@ int main(int argc, char **argv) {
 			everything.push_back(std::move(report));
 		}
 
-		if (WriteReports(reportDirectory, everything)) {
+		if (WriteReports(reportDirectory, everything, run)) {
 			std::cout << "report  " << (reportDirectory / "test-output.md").string() << '\n';
 			std::cout << "report  " << (reportDirectory / "test-output.html").string() << '\n';
 		} else {
@@ -432,7 +436,8 @@ int main(int argc, char **argv) {
 	// No duration when nothing ran. "0 µs" is true and reads as a broken clock.
 	std::cout << '\n' << stale.size() << " run, " << skipped.size() << " skipped, 0 failed";
 	if (!stale.empty()) {
-		std::cout << " in " << FormatDuration(totalMicroseconds);
+		std::cout << " in " << FormatDuration(run.WallMicroseconds) << " wall with " << run.Workers
+				  << " worker(s), " << FormatDuration(totalMicroseconds) << " summed over suites";
 	}
 	std::cout << '\n';
 	return 0;

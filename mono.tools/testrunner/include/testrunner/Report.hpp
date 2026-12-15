@@ -134,6 +134,17 @@ namespace testrunner {
 		}
 	};
 
+	// How long the runner itself took, which no sum over suites can say: suites
+	// overlap, so their total is several times what a person waited.
+	struct RunReport {
+		// From the start of the runner to the end of the last suite, discovery
+		// included. Zero when unknown, and the documents then leave it out.
+		unsigned long long WallMicroseconds = 0;
+
+		// Suites that could run at once.
+		size_t Workers = 0;
+	};
+
 	// Reads what `--reporter mono::out=PATH` wrote.
 	//
 	// Fills the counts and Cases and leaves Id, Ran, Passed and Microseconds
@@ -170,13 +181,13 @@ namespace testrunner {
 	// that learned the same thing produce the same bytes. There is deliberately
 	// no timestamp: a document that changes every run is a document whose diff
 	// says nothing.
-	std::string RenderMarkdown(const std::vector<SuiteReport> &suites);
+	std::string RenderMarkdown(const std::vector<SuiteReport> &suites, const RunReport &run = {});
 
 	// test-output.html - the same numbers, for a person rather than a diff.
 	//
 	// One self-contained file. A report that needs a network to render is a
 	// report that does not render on the machine that produced it.
-	std::string RenderHtml(const std::vector<SuiteReport> &suites);
+	std::string RenderHtml(const std::vector<SuiteReport> &suites, const RunReport &run = {});
 
 	// Writes <directory>/test-output.md and <directory>/test-output.html,
 	// creating the directory if it is not there.
@@ -184,5 +195,9 @@ namespace testrunner {
 	// @return False if either file could not be written. A report that failed
 	//         to save costs a person a document and nothing else, so it is not
 	//         a reason to fail the tests.
-	bool WriteReports(const std::filesystem::path &directory, const std::vector<SuiteReport> &suites);
+	bool WriteReports(
+		const std::filesystem::path &directory,
+		const std::vector<SuiteReport> &suites,
+		const RunReport &run = {}
+	);
 }

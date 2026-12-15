@@ -13,6 +13,7 @@
 #include <testrunner/Report.hpp>
 #include <testrunner/Runner.hpp>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 namespace testrunner {
@@ -124,8 +125,50 @@ namespace testrunner {
 			return sources;
 		}
 
-		std::string HashFile(const fs::path &path, std::map<fs::path, std::string> &cache) {
-			const auto existing = cache.find(path);
+		// Runs body(0) to body(count - 1) on at most jobs threads and waits for all
+		// of them. Rethrows the failure of the lowest index, so an error does not
+		// depend on which thread was first.
+		template <typename Body> void ForEachIndex(size_t count, size_t jobs, const Body &body) {
+			std::vector<std::exception_ptr> failures(count);
+			std::atomic<size_t> next{0};
+			const auto work = [&] {
+				for (size_t index = next++; index < count; index = next++) {
+					try {
+						body(index);
+					} catch (...) {
+						failures[index] = std::current_exception();
+					}
+				}
+			};
+
+			const size_t width = std::min(std::max(jobs, size_t{1}), count);
+			if (width <= 1) {
+				work();
+			} else {
+				std::vector<std::thread> workers;
+				workers.reserve(width);
+				// Joins what did start when a later thread cannot.
+				struct JoinOnExit {
+					std::vector<std::thread> &Workers;
+					~JoinOnExit() {
+						for (auto &worker : Workers)
+							worker.join();
+					}
+				} join{workers};
+				for (size_t slot = 0; slot < width; slot++)
+					workers.emplace_back(work);
+			}
+
+			for (const auto &failure : failures)
+				if (failure) std::rethrow_exception(failure);
+		}
+
+		// Digests by path text. Comparing `fs::path` walks its components, which
+		// dominates a run that looks up every header of every suite.
+		using FileHashes = std::unordered_map<std::string, std::string>;
+
+		const std::string &HashFile(const fs::path &path, FileHashes &cache) {
+			const auto existing = cache.find(path.string());
 			if (existing != cache.end()) {
 				return existing->second;
 			}
@@ -144,9 +187,7 @@ namespace testrunner {
 				}
 			}
 
-			auto digest = hash.Hex();
-			cache.emplace(path, digest);
-			return digest;
+			return cache.emplace(path.string(), hash.Hex()).first->second;
 		}
 	}
 
@@ -231,46 +272,13 @@ namespace testrunner {
 	}
 
 	std::vector<Suite> ReadSuites(const std::vector<fs::path> &binaries, const fs::path &build, size_t jobs) {
-		if (binaries.empty()) return {};
-
 		std::vector<std::vector<Suite>> registries(binaries.size());
-		std::vector<std::exception_ptr> failures(binaries.size());
-		std::atomic<size_t> next{0};
-		const auto read = [&] {
-			for (size_t index = next++; index < binaries.size(); index = next++) {
-				try {
-					registries[index] = ReadSuites(binaries[index], build);
-				} catch (...) {
-					// Return discovery and filesystem/allocation failures after joining.
-					failures[index] = std::current_exception();
-				}
-			}
-		};
-
-		const size_t width = std::min(std::max(jobs, size_t{1}), binaries.size());
-		if (width == 1) {
-			read();
-		} else {
-			// Tracy's startup calibration makes serial discovery expensive. Overlap
-			// binary discovery without changing profiling or suite isolation.
-			std::vector<std::thread> workers;
-			workers.reserve(width);
-			struct JoinOnExit {
-				std::vector<std::thread> &Workers;
-				~JoinOnExit() {
-					for (auto &worker : Workers) {
-						if (worker.joinable()) worker.join();
-					}
-				}
-			} join{workers};
-			for (size_t slot = 0; slot < width; slot++)
-				workers.emplace_back(read);
-		}
+		ForEachIndex(binaries.size(), jobs, [&](size_t index) {
+			registries[index] = ReadSuites(binaries[index], build);
+		});
 
 		std::vector<Suite> suites;
-		for (size_t index = 0; index < binaries.size(); index++) {
-			if (failures[index]) std::rethrow_exception(failures[index]);
-			auto &registry = registries[index];
+		for (auto &registry : registries) {
 			suites.insert(
 				suites.end(),
 				std::make_move_iterator(registry.begin()),
@@ -516,7 +524,7 @@ namespace testrunner {
 		return reports;
 	}
 
-	DependencyClosures ReadDependencyClosures(const fs::path &build) {
+	DependencyClosures ReadDependencyClosures(const fs::path &build, size_t jobs) {
 		DependencyClosures closures;
 
 		std::error_code error;
@@ -536,7 +544,7 @@ namespace testrunner {
 		std::istringstream lines(dumped.Output);
 		std::string line;
 		std::vector<fs::path> current;
-		std::map<fs::path, fs::path> normalisedPaths;
+		std::unordered_map<std::string, fs::path> normalisedPaths;
 		bool collecting = false;
 
 		auto flush = [&] {
@@ -570,15 +578,9 @@ namespace testrunner {
 			}
 
 			// Ninja prints paths relative to the build directory.
-			fs::path rawPath = build / line.substr(start);
-			const auto cached = normalisedPaths.find(rawPath);
-			if (cached != normalisedPaths.end()) {
-				current.push_back(cached->second);
-			} else {
-				fs::path normalisedPath = Normalise(rawPath);
-				normalisedPaths.emplace(std::move(rawPath), normalisedPath);
-				current.push_back(std::move(normalisedPath));
-			}
+			const auto [entry, unseen] = normalisedPaths.try_emplace(line.substr(start));
+			if (unseen) entry->second = Normalise(build / entry->first);
+			current.push_back(entry->second);
 		}
 		flush();
 
@@ -604,8 +606,13 @@ namespace testrunner {
 		auto binaries = FindBinaries(build, "tests");
 		const auto benchmarks = FindBinaries(build, "bench");
 		binaries.insert(binaries.end(), benchmarks.begin(), benchmarks.end());
-		for (const auto &binary : binaries) {
-			const auto binaryInputs = inputsFor(fs::relative(binary, build).generic_string());
+		std::vector<std::set<fs::path>> inputsOf(binaries.size());
+		ForEachIndex(binaries.size(), jobs, [&](size_t index) {
+			inputsOf[index] = inputsFor(fs::relative(binaries[index], build).generic_string());
+		});
+		for (size_t index = 0; index < binaries.size(); index++) {
+			const auto &binary = binaries[index];
+			const auto &binaryInputs = inputsOf[index];
 			std::set<fs::path> common;
 			for (const auto &source : harnessSources) {
 				if (!binaryInputs.contains(source)) continue;
@@ -631,7 +638,7 @@ namespace testrunner {
 			byId[suite.Id] = &suite;
 		}
 
-		std::map<fs::path, std::string> fileHashes;
+		FileHashes fileHashes;
 		std::map<std::string, std::string> signatures;
 		std::set<std::string> visiting;
 
@@ -813,6 +820,46 @@ namespace testrunner {
 		}
 
 		return versionSeen ? cache : std::map<std::string, CacheEntry>{};
+	}
+
+	void OrderLongestFirst(
+		std::vector<std::vector<const Suite *>> &groups, const std::map<std::string, CacheEntry> &cache
+	) {
+		const auto sizeOf = [](const Suite &suite) {
+			std::error_code error;
+			const auto size = fs::file_size(suite.Source, error);
+			return error ? 0.0 : static_cast<double>(size);
+		};
+
+		double knownMicroseconds = 0.0;
+		double knownBytes = 0.0;
+		for (const auto &group : groups) {
+			for (const Suite *suite : group) {
+				const auto previous = cache.find(suite->Id);
+				if (previous == cache.end()) continue;
+				knownMicroseconds += static_cast<double>(previous->second.Microseconds);
+				knownBytes += sizeOf(*suite);
+			}
+		}
+		const double rate =
+			knownMicroseconds > 0.0 && knownBytes > 0.0 ? knownMicroseconds / knownBytes : 1.0;
+
+		std::vector<std::pair<double, std::vector<const Suite *>>> costed;
+		costed.reserve(groups.size());
+		for (auto &group : groups) {
+			double cost = 0.0;
+			for (const Suite *suite : group) {
+				const auto previous = cache.find(suite->Id);
+				cost += previous == cache.end() ? sizeOf(*suite) * rate
+												: static_cast<double>(previous->second.Microseconds);
+			}
+			costed.emplace_back(cost, std::move(group));
+		}
+		std::stable_sort(costed.begin(), costed.end(), [](const auto &left, const auto &right) {
+			return left.first > right.first;
+		});
+		for (size_t index = 0; index < groups.size(); index++)
+			groups[index] = std::move(costed[index].second);
 	}
 
 	bool SaveCache(const fs::path &path, const std::map<std::string, CacheEntry> &cache) {
