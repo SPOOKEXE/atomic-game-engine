@@ -7,10 +7,12 @@
 #include <engine/replication/Submission.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Wire.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -139,6 +141,73 @@ TEST_CASE("a position and the origin it is relative to arrive together", "[repli
 		CHECK(wire.Client.Get<scene::Transform>(part) != nullptr);
 }
 
+TEST_CASE("what is far from the origin arrives where it is", "[replication][world-origin]") {
+	scene::RegisterSceneComponents();
+	const float loss = GENERATE(0.0f, 0.3f);
+	const bool poses = GENERATE(true, false);
+	CAPTURE(loss, poses);
+	net::LossSettings lossy;
+	lossy.LossChance = loss;
+	replication_wire::Wire wire({}, {}, lossy);
+	wire.Replica_.SetAcceptPoses(poses);
+	wire.Authority_.Replicate(Name("scene.Transform"), replication::ChangeDetection::Observed);
+	wire.Authority_.Replicate(Name("world.WorldOrigin"), replication::ChangeDetection::Observed, true);
+	wire.Server.Observe<scene::Transform>();
+	wire.Server.Observe<world::WorldOrigin>();
+	const auto add = [&](const core::Vector3 &at) {
+		const Entity part = wire.Server.Create();
+		wire.Server.Set(part, scene::Transform{core::CFrame(at)});
+		return part;
+	};
+	// Two that are out there before anybody joins, and one that stays near.
+	const Entity still = add({3000.25f, -2500.5f, 7.0f});
+	const Entity corner = add({-60'000.0f, 12.0f, 2049.0f});
+	const Entity near = add({10.0f, 1.0f, 0.0f});
+	const Entity walker = add({1990.0f, 1.0f, -30.0f});
+	REQUIRE(wire.Join());
+
+	const auto held = [&](Entity part) { return wire.Client.Get<scene::Transform>(part)->Frame.Position; };
+	const auto truth = [&](Entity part) { return wire.Server.Get<scene::Transform>(part)->Frame.Position; };
+	REQUIRE(wire.Client.Get<scene::Transform>(still) != nullptr);
+	CHECK(held(still) == core::Vector3{3000.25f, -2500.5f, 7.0f});
+	CHECK(held(corner) == core::Vector3{-60'000.0f, 12.0f, 2049.0f});
+
+	// Over the edge of the grid and home again, twice, with another in step
+	// beside the origin. Nothing the client shows is ever off the walked line.
+	const float slack = scene::WIRE_POSITION_ERROR_METRES;
+	float worst = 0.0f;
+	float farthest = 0.0f;
+	const auto walk = [&](int tick) {
+		const float x = 2000.0f + 1100.0f * std::sin(static_cast<float>(tick) * 0.05f);
+		wire.Server.Set(walker, scene::Transform{core::CFrame(core::Vector3{x, 1.0f, -30.0f})});
+		wire.Server.Set(near, scene::Transform{core::CFrame(core::Vector3{x - 2000.0f, 1.0f, 0.0f})});
+	};
+	for (int tick = 0; tick < 250; tick++) {
+		walk(tick);
+		wire.Tick();
+		if (loss == 0.0f && tick > 4) worst = std::max(worst, std::abs(held(walker).X - truth(walker).X));
+		worst = std::max(worst, std::abs(held(walker).Z + 30.0f));
+		farthest = std::max(farthest, held(walker).X);
+	}
+	CHECK(worst <= slack);
+	CHECK(farthest > 3050.0f);
+	// It stops out there, and the last place sent is the one held.
+	walk(32);
+	for (int tick = 0; tick < 60; tick++)
+		wire.Tick();
+	CHECK(truth(walker).X > 3000.0f);
+	CHECK(held(walker) == truth(walker));
+	CHECK(std::abs(held(near).X - truth(near).X) <= slack);
+
+	// The origin goes out to it, and what was near is the far one.
+	REQUIRE(world::ShiftWorldOrigin(wire.Server, {4, 0, 0}));
+	for (int tick = 0; tick < 60; tick++)
+		wire.Tick();
+	CHECK(truth(near).X < -scene::WIRE_POSITION_HALF_EXTENT_METRES);
+	for (const Entity part : {still, corner, near, walker})
+		CHECK((held(part) - truth(part)).Magnitude() <= 2.0f * slack);
+}
+
 TEST_CASE("a claim from before the origin moved is where its sender meant", "[replication][world-origin]") {
 	scene::RegisterSceneComponents();
 	const std::array<Name, 2> state{Name("scene.Transform"), Name("scene.Motion")};
@@ -181,16 +250,24 @@ TEST_CASE("a claim from before the origin moved is where its sender meant", "[re
 	CHECK(std::abs(place().X - 4.0) < 0.01);
 	CHECK(std::abs(place().Z) < 0.01);
 
+	// A claim from 3 km away is 3 km away.
+	const core::Vector3 home = owner.Get<scene::Transform>(body)->Frame.Position;
+	owner.Set(body, scene::Transform{core::CFrame(home + core::Vector3{3000.0f, 0.0f, 0.0f})});
+	REQUIRE(claim(3));
+	CHECK(std::abs(place().X - 3004.0) < 0.01);
+	owner.Set(body, scene::Transform{core::CFrame(home)});
+	REQUIRE(claim(4));
+
 	// Steps of another size name a world that is not this one.
 	const uint64_t refused = authority.Stats().Refused;
-	REQUIRE(claim(3, [](replication::Delta &delta) { delta.Origin.Step = 32.0f; }));
+	REQUIRE(claim(5, [](replication::Delta &delta) { delta.Origin.Step = 32.0f; }));
 	CHECK(authority.Stats().Refused == refused + 1);
 	CHECK(std::abs(place().X - 4.0) < 0.01);
 
 	// An origin no world has is not a message.
 	for (const float step : {12.0f, 0.0f, std::numeric_limits<float>::quiet_NaN()})
-		CHECK_FALSE(claim(4, [step](replication::Delta &delta) { delta.Origin.Step = step; }));
-	CHECK_FALSE(claim(4, [](replication::Delta &delta) {
+		CHECK_FALSE(claim(6, [step](replication::Delta &delta) { delta.Origin.Step = step; }));
+	CHECK_FALSE(claim(6, [](replication::Delta &delta) {
 		delta.Origin.Steps[1] = std::numeric_limits<int64_t>::min();
 	}));
 }

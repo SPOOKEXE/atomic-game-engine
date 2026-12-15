@@ -2733,7 +2733,7 @@ namespace engine::replication {
 						EncodePose(descriptor, value, encoded);
 						code = &encoded;
 					}
-					pose = OfferPose(lane, client, entity, *code, values);
+					if (HasPoseCode(*code)) pose = OfferPose(lane, client, entity, *code, values);
 				}
 				if (pose == NO_POSE && !removed && descriptor.Size > 0) {
 					if (crossing.Attributes) {
@@ -2921,13 +2921,14 @@ namespace engine::replication {
 		lane.Stats.Offered += lane.Candidates.size();
 	}
 
-	bool Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
+	void Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
 		static thread_local core::ByteWriter encoded;
 		encoded.Clear();
 		descriptor.Wire.Write(encoded, value, 1);
-		if (encoded.Bytes().size() != POSE_CODE_BYTES) return false;
-		std::memcpy(code.data(), encoded.Bytes().data(), POSE_CODE_BYTES);
-		return true;
+		if (encoded.Bytes().size() == POSE_CODE_BYTES)
+			std::memcpy(code.data(), encoded.Bytes().data(), POSE_CODE_BYTES);
+		else
+			code = NO_POSE_CODE;
 	}
 
 	uint32_t Authority::OfferPose(

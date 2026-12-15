@@ -123,7 +123,8 @@ namespace engine::replication {
 	// address (`game::TeleportHandoff::Address`, `game::PortalSessionMessage::Address`).
 	// Version 20 gives every snapshot chunk and delta, in both directions, the
 	// origin its positions are relative to (`Delta::Origin`).
-	inline constexpr uint16_t PROTOCOL_VERSION = 20;
+	// Version 21 sends a position outside the grid of `scene/Wire.hpp` as floats.
+	inline constexpr uint16_t PROTOCOL_VERSION = 21;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.

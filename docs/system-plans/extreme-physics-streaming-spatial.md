@@ -110,8 +110,10 @@ decides; a replica follows.
 origin its positions are relative to, so the two cannot be applied apart. A
 replica moves to that origin before it writes a row. The server moves what a
 client claims from the client's origin to its own. A position crosses as 16 bits
-an axis over 2,048 m either side of the origin and is clamped past that, as it
-was before origins moved.
+an axis over 2,048 m either side of the origin. One past that on any axis
+crosses as three floats, marked by the one code the grid never uses: 18 bytes a
+row for 10, exact, and outside the pose lane. So nothing is clamped, and only
+what is out there pays.
 
 **Render.** Draws `Transform` as it is. The camera stays within
 `RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.

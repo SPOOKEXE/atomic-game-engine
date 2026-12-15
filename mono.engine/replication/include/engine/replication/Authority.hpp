@@ -1926,10 +1926,9 @@ namespace engine::replication {
 			Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
 		) const;
 
-		// One value's pose code through its wire form.
-		//
-		// @return `false` when the wire form is not `POSE_CODE_BYTES` long.
-		static bool EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
+		// One value's pose code through its wire form, or `NO_POSE_CODE` when
+		// this value's is longer than `POSE_CODE_BYTES`.
+		static void EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
 
 		// Builds every slot's `Crossing::Rows` from what its detector named, and
 		// the pose slot's codes beside them, or copies that slot from a `shared`

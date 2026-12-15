@@ -174,6 +174,8 @@ namespace engine::replication {
 				}
 			}
 
+			if (!HasPoseCode(code)) return false;
+
 			if (kind == PoseKind::Bind) {
 				// The sender hands out the lowest free slot, so a table grows a
 				// little at a time; a binding far past the end is refused.

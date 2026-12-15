@@ -68,7 +68,7 @@ namespace engine::ecs {
 		// rather than only for the ones an encoder would have produced.
 		void (*Read)(core::ByteReader &reader, void *destination, size_t count) = nullptr;
 
-		// Bytes one value occupies in that form. Zero when there is none.
+		// Bytes one value takes; a rare value may take more when its first bytes say so. Zero: no form.
 		uint32_t Size = 0;
 
 		// Whether this format is usable.

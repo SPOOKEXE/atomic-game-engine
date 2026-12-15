@@ -35,12 +35,15 @@ namespace engine::scene {
 		static_assert(WIRE_TRANSFORM_BYTES == 3 * sizeof(int16_t) + sizeof(uint32_t));
 		static_assert(WIRE_MOTION_BYTES == 6 * sizeof(int16_t));
 
+		// The first axis code of a wide position. `Encode` never makes it.
+		constexpr int16_t WIDE_POSITION = INT16_MIN;
+		static_assert(WIRE_STEPS < -static_cast<int32_t>(WIDE_POSITION));
+		static_assert(WIRE_TRANSFORM_WIDE_BYTES == sizeof(int16_t) + 3 * sizeof(float) + sizeof(uint32_t));
+
 		// One axis, onto the grid.
 		//
-		// **Clamped rather than wrapped**, for the reason `Wire.hpp` gives: an
-		// entity outside the stated extent piles up against a wall somebody can
-		// see, where a wrapped one appears at the far side of the world and is
-		// indistinguishable from a teleport the server meant.
+		// **Clamped rather than wrapped**: a speed past its grid is the fastest
+		// the grid holds and never one the other way.
 		//
 		// A non-finite input returns the origin. It is a bug upstream either
 		// way, but `std::lround` of a NaN produces an unspecified value and a
@@ -68,8 +71,7 @@ namespace engine::scene {
 		//
 		// **The code is clamped here too, and that is not belt and braces.**
 		// The encoder never emits -32768, so a decode that trusted its input
-		// would put a hostile peer's entity a step outside the extent this
-		// module states everything is inside.
+		// would hand back a value a step outside the grid.
 		float Decode(int16_t code, float scale) {
 			return static_cast<float>(std::clamp<int32_t>(code, -WIRE_STEPS, WIRE_STEPS)) / scale;
 		}
@@ -160,13 +162,34 @@ namespace engine::scene {
 			frame.QuaternionW = components[3] / length;
 		}
 
+		bool OnGrid(const core::Vector3 &position) {
+			const auto inside = [](float value) {
+				// A value that is not finite is written as zero, which is on it.
+				return !std::isfinite(value) || std::abs(value) <= WIRE_POSITION_HALF_EXTENT_METRES;
+			};
+			return inside(position.X) && inside(position.Y) && inside(position.Z);
+		}
+
+		// One axis of a wide position, for either end.
+		float WideAxis(float value) {
+			if (!std::isfinite(value)) return 0.0f;
+			return std::clamp(value, -WIRE_POSITION_LIMIT_METRES, WIRE_POSITION_LIMIT_METRES);
+		}
+
 		void WriteTransforms(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *transforms = static_cast<const Transform *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const core::CFrame &frame = transforms[index].Frame;
-				writer.WriteInt16(Encode(frame.Position.X, POSITION_SCALE));
-				writer.WriteInt16(Encode(frame.Position.Y, POSITION_SCALE));
-				writer.WriteInt16(Encode(frame.Position.Z, POSITION_SCALE));
+				if (OnGrid(frame.Position)) {
+					writer.WriteInt16(Encode(frame.Position.X, POSITION_SCALE));
+					writer.WriteInt16(Encode(frame.Position.Y, POSITION_SCALE));
+					writer.WriteInt16(Encode(frame.Position.Z, POSITION_SCALE));
+				} else {
+					writer.WriteInt16(WIDE_POSITION);
+					writer.WriteFloat(WideAxis(frame.Position.X));
+					writer.WriteFloat(WideAxis(frame.Position.Y));
+					writer.WriteFloat(WideAxis(frame.Position.Z));
+				}
 				writer.WriteUInt32(PackRotation(frame));
 			}
 		}
@@ -175,9 +198,16 @@ namespace engine::scene {
 			auto *transforms = static_cast<Transform *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				core::CFrame &frame = transforms[index].Frame;
-				frame.Position.X = Decode(reader.ReadInt16(), POSITION_SCALE);
-				frame.Position.Y = Decode(reader.ReadInt16(), POSITION_SCALE);
-				frame.Position.Z = Decode(reader.ReadInt16(), POSITION_SCALE);
+				const int16_t first = reader.ReadInt16();
+				if (first != WIDE_POSITION) {
+					frame.Position.X = Decode(first, POSITION_SCALE);
+					frame.Position.Y = Decode(reader.ReadInt16(), POSITION_SCALE);
+					frame.Position.Z = Decode(reader.ReadInt16(), POSITION_SCALE);
+				} else {
+					frame.Position.X = WideAxis(reader.ReadFloat());
+					frame.Position.Y = WideAxis(reader.ReadFloat());
+					frame.Position.Z = WideAxis(reader.ReadFloat());
+				}
 				UnpackRotation(reader.ReadUInt32(), frame);
 			}
 		}
