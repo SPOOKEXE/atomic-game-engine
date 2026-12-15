@@ -29,8 +29,10 @@ namespace engine::scene {
 		bool IsHome() const {
 			return Shard == 0;
 		}
-		bool Owns(const world::CellUnit &cell) const {
-			return Table.OwnerOf(cell).Shard == Shard;
+		// @param cell  What `space.OwnerOf` said of a position.
+		// @param space This world's, from `StreamingSpaceOf`.
+		bool Owns(const world::CellUnit &cell, const world::CellSpace &space) const {
+			return Table.OwnerOf(cell, space).Shard == Shard;
 		}
 	};
 

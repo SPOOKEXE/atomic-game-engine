@@ -9,6 +9,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
@@ -170,4 +171,52 @@ TEST_CASE("a world that cannot be split says why and is left as it was", "[game]
 	CHECK(game::OpenWorldShard(joined.World, table, 1, error).has_value());
 	Town whole;
 	CHECK_FALSE(game::OpenWorldShard(whole.World, table, 2, error).has_value());
+}
+
+TEST_CASE("a box over the cut is in the shard its centre is in, with all that is in it", "[game][shards]") {
+	// The box takes both bodies, and the weld between them crosses nothing.
+	const auto build = [](Town &town) {
+		const Entity box = town.Make("StreamingRegion", "house", town.Workspace);
+		town.Set(box, "Position", Vector3{1.0f, 5.0f, 5.0f});
+		town.Set(box, "Size", Vector3{18.0f, 10.0f, 10.0f});
+		town.Set(box, "Group", true);
+		const Entity weld = town.Make("WeldConstraint", "hinge", town.Workspace);
+		town.Set(weld, "Part0", town.West);
+		town.Set(weld, "Part1", town.East);
+		(void)scene::AssignCells(town.World);
+	};
+	Town home, other;
+	build(home);
+	build(other);
+	CellTable table = HalvesOf("Town");
+	REQUIRE(table.PlaceGroups(scene::StreamingSpaceOf(home.World)));
+	std::string error;
+	const auto first = game::OpenWorldShard(home.World, table, 0, error);
+	const auto second = game::OpenWorldShard(other.World, table, 1, error);
+	INFO(error);
+	REQUIRE(first.has_value());
+	REQUIRE(second.has_value());
+	CHECK(*first == *second);
+	CHECK_FALSE(home.World.Alive(home.West));
+	CHECK_FALSE(home.World.Alive(home.East));
+	REQUIRE(other.World.Alive(other.West));
+	REQUIRE(other.World.Alive(other.East));
+	for (int tick = 0; tick < 4; tick++)
+		other.Systems.Tick(other.World, 1.0f / 60.0f);
+	CHECK_FALSE(other.Rests(other.West));
+	CHECK_FALSE(other.Rests(other.East));
+
+	// A box a script makes is owned by where its centre is.
+	Town late;
+	REQUIRE(game::OpenWorldShard(late.World, HalvesOf("Town"), 0, error).has_value());
+	for (const float middle : {1.0f, -1.0f}) {
+		const Entity box = late.Make("StreamingRegion", "tent", late.Workspace);
+		late.Set(box, "Position", Vector3{middle, 5.0f, 5.0f});
+		late.Set(box, "Size", Vector3{18.0f, 10.0f, 10.0f});
+		late.Set(box, "Group", true);
+		for (int tick = 0; tick < 4; tick++)
+			late.Systems.Tick(late.World, 1.0f / 60.0f);
+		CHECK(late.Rests(late.West) == (middle > 0.0f));
+		late.World.DestroyInstance(box);
+	}
 }

@@ -48,7 +48,7 @@ signal when it moves.
 | Handing a body over | `script/PortalTransfer.hpp` | Offer, Ready, Commit, Done. Fence, body identity, journal, exact-once input |
 | Handing a client over | `game/PortalSession.hpp`, `mono.client/src/ClientPortal.cpp` | A second connection warmed early, one-use capability, prediction carried across |
 | Cells | `world/CellGrid.hpp`, `scene/streaming/` | Stable names, ownership by subtree, resting and stored cells |
-| A cell as bytes | `ecs::Store::Shelve`, `game/CellRecord.hpp` | Shelve keeps everything, and only the same store reads it back. A record works anywhere and has no velocities |
+| A cell as bytes | `ecs::Store::Shelve`, `world/CellSpill.hpp` | Keeps everything, velocities and handles too. Only the same store reads it back today |
 | Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
@@ -57,8 +57,8 @@ Gaps found while reading:
 - A restored world can hold a body that had already left for another world.
   `mono.server/AGENTS.md` says so.
 - A transfer carries one subtree: 128 nodes, 256 KB, 16 active for each world.
-- Driver and hosts poll with 1 ms sleeps at every phase, so a tick pays that
-  several times before any work.
+- Driver and hosts polled with 1 ms sleeps at every phase, so a tick paid that
+  several times before any work. Slice 1a closed this.
 - A `RecordedBarrier` holds bus envelopes and a clock sample. It does not hold
   what tick exchange delivered.
 
@@ -74,10 +74,10 @@ hosts exit when it dies, so there is no vote to run.
 | A body | One shard. `BodyKey` is its name across shards |
 | Always-loaded content and services | The **home shard**, which keeps the world's own name |
 
-A **unit** is what is owned and what moves: one cell, or a group of cells that a
-game marked as a box to keep together. A group never has two owners and is never
-moved in part. Groups come from the streaming service. Slice 1a has units of one
-cell only.
+A **unit** is what is owned and what moves: one cell of the grid, or a group, a
+box or ball a game marked to keep together. A group is a cell of its own
+(`world/CellSpace.hpp`). It never has two owners and is never moved in part. It
+starts in the shard its centre is in, wherever else it reaches.
 
 A host crash changes no cell's shard. The shard starts again on another host.
 
@@ -289,7 +289,7 @@ right:
 - A receiver checks the whole message before it touches the world: counts,
   lengths, finite numbers, component names, hashes.
 - Set for each shard, with hard ceilings: transfers and log bytes in flight, cell
-  bytes (64 MB, as a record has), ghosts for each tick, and shards in a world (64).
+  bytes (64 MB), ghosts for each tick, and shards in a world (64).
 - Over a ghost limit, the far ones are dropped first and counted. Over any other
   limit, the work waits.
 - A client gets no new message. Its capability is still made by the host and
@@ -305,6 +305,10 @@ another game.
 
 - **Closed borders.** A body that gets into a cell of another shard stops there with
   its velocity kept, and so does its script. Nothing is handed over.
+- **Groups.** The driver reads the groups of the world when it starts, gives each to
+  the shard its centre is in, and sends that with the table. One over a cut is whole on
+  one side. Moving its region later does not change its owner. A group a script makes
+  later belongs to the shard its centre is in at the time.
 - **Home shard.** Scripts outside cells run there only. What is always loaded stands
   still in the copies the others hold.
 - **Refused at start, with the reason:** `--listen`, recording and replay, a world that
@@ -345,6 +349,9 @@ Left open here, to settle before players or crossings:
   that checkpoint. Nothing outside the shard holds one in 1a. Slice 2a has to skip
   past them.
 - A script on another shard than home reads `Town~1` as its place.
+- A region a script makes at run time exists only in the shard that made it, and two
+  shards can give such groups the same number. One that takes the number of a
+  destroyed region also takes its owner. Slice 2a has to number them apart.
 
 ## Phases
 

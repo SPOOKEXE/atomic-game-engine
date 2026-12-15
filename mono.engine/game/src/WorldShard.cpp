@@ -4,6 +4,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
@@ -48,12 +49,13 @@ namespace engine::game {
 		}
 
 		// The joint or weld that would hold two shards together, or null.
-		Entity CrossingJoint(ecs::Store &store, const world::CellTable &table) {
+		Entity
+		CrossingJoint(ecs::Store &store, const world::CellTable &table, const world::CellSpace &space) {
 			Entity found;
 			// What is in no cell is the home shard's.
 			const auto shardOf = [&](Entity part) {
 				const auto *member = store.Get<scene::CellMember>(scene::CellRootOf(store, part));
-				return member == nullptr ? 0u : table.OwnerOf(member->Home).Shard;
+				return member == nullptr ? 0u : table.OwnerOf(member->Home, space).Shard;
 			};
 			const auto look = [&](Entity joint, Entity a, Entity b) {
 				if (found != NULL_ENTITY || !store.Alive(a) || !store.Alive(b)) return;
@@ -75,9 +77,8 @@ namespace engine::game {
 		}
 	}
 
-	std::optional<uint64_t> OpenWorldShard(
-		ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error
-	) {
+	std::optional<uint64_t>
+	OpenWorldShard(ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error) {
 		error.clear();
 		if (shard >= table.ShardCount()) {
 			error = "the cell table has no such shard";
@@ -104,7 +105,8 @@ namespace engine::game {
 			error = "the origin of a split world may not move, so its OriginDistance has to be zero";
 			return std::nullopt;
 		}
-		if (const Entity joint = CrossingJoint(store, table); joint != NULL_ENTITY) {
+		const world::CellSpace space = scene::StreamingSpaceOf(store);
+		if (const Entity joint = CrossingJoint(store, table, space); joint != NULL_ENTITY) {
 			error = "'" + std::string(store.InstanceNameOf(joint).Text()) +
 					"' joins parts in cells of two shards, so move a part or the cut";
 			return std::nullopt;
@@ -119,7 +121,7 @@ namespace engine::game {
 
 		std::vector<Entity> leaving;
 		store.Each<const scene::CellMember>([&](Entity root, const scene::CellMember &member) {
-			if (table.OwnerOf(member.Home).Shard != shard) leaving.push_back(root);
+			if (table.OwnerOf(member.Home, space).Shard != shard) leaving.push_back(root);
 		});
 		for (const Entity root : leaving)
 			store.DestroyInstance(root);
@@ -129,7 +131,8 @@ namespace engine::game {
 			// keeps its place here for what is in the cells.
 			std::vector<Entity> elsewhere;
 			store.Each<const script::LuaSourceContainer>([&](Entity row, const script::LuaSourceContainer &) {
-				if (store.ClassOf(row) == script::ScriptClass() && scene::CellRootOf(store, row) == NULL_ENTITY)
+				if (store.ClassOf(row) == script::ScriptClass() &&
+					scene::CellRootOf(store, row) == NULL_ENTITY)
 					elsewhere.push_back(row);
 			});
 			for (const Entity row : elsewhere)

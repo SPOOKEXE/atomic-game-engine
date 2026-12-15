@@ -443,8 +443,8 @@ namespace engine::scene {
 
 			// Whether another shard simulates what is in a cell. What is in no
 			// cell is the home shard's.
-			static bool IsForeign(const WorldShard &shard, const CellCoordinate &cell) {
-				return cell == NOWHERE ? !shard.IsHome() : !shard.Owns(cell);
+			bool IsForeign(const WorldShard &shard, const CellCoordinate &cell) const {
+				return cell == NOWHERE ? !shard.IsHome() : !shard.Owns(cell, Space);
 			}
 
 			bool Runs(const CellCoordinate &cell) const {

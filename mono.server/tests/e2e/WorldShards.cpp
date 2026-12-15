@@ -15,6 +15,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/testing/Suite.hpp>
@@ -123,8 +124,26 @@ end)
 		return cell < 0 ? "west" + std::to_string(-cell) : "east" + std::to_string(cell);
 	}
 
+	// A box that is a cell of its own, over the cut, with a crate on each side of it.
+	struct House {
+		std::string Name;
+		// Which half its centre is in.
+		const char *Where;
+		float Middle;
+		float Row;
+
+		std::string Crate(bool east) const {
+			return Name + (east ? "_east" : "_west");
+		}
+	};
+	const std::vector<House> HOUSES{{"barn", "_home", -2.0f, 50.0f}, {"vault", "_other", 2.0f, 90.0f}};
+
+	const char *OtherThan(const std::string &where) {
+		return where == "_home" ? "_other" : "_home";
+	}
+
 	// A lobby, and a town of eight cells in a row with a crate in each. The last
-	// crate before the border flies over it.
+	// crate before the border flies over it. The houses stand beside them.
 	std::filesystem::path SaveTown(const char *file, bool joined = false) {
 		scene::RegisterSceneClasses();
 		(void)script::ScriptClass();
@@ -139,21 +158,36 @@ end)
 			Put(store, streaming, "Enabled", true);
 			Script(store, workspace, "main.luau", MAIN);
 			std::vector<Entity> crates;
-			for (int cell = -4; cell < 4; cell++) {
-				const float middle = static_cast<float>(cell) * 20.0f + 10.0f;
+			const auto crate = [&](const std::string &name, float x, float z, float wide, double speed) {
 				const Entity floor = Make(store, "Part", "floor", workspace);
-				Put(store, floor, "Size", Vector3{18.0f, 1.0f, 18.0f});
-				Put(store, floor, "Position", Vector3{middle, 2.0f, 10.0f});
+				Put(store, floor, "Size", Vector3{wide, 1.0f, 18.0f});
+				Put(store, floor, "Position", Vector3{x, 2.0f, z});
 				Put(store, floor, "Anchored", true);
-				crates.push_back(Make(store, "Part", CrateName(cell), workspace));
+				crates.push_back(Make(store, "Part", name, workspace));
 				Put(store, crates.back(), "Size", Vector3{2.0f, 2.0f, 2.0f});
-				Put(store, crates.back(), "Position", Vector3{middle, 12.0f, 10.0f});
+				Put(store, crates.back(), "Position", Vector3{x, 12.0f, z});
 				Put(store, crates.back(), "Anchored", false);
 				ecs::AttributeValue push;
 				push.Type = ecs::PropertyType::Double;
-				push.Double = cell == -1 ? 15.0 : 1.0 + cell * 0.25;
+				push.Double = speed;
 				REQUIRE(ecs::SetAttribute(store, crates.back(), Name("Push"), push));
 				Script(store, crates.back(), "crate.luau", CRATE);
+			};
+			for (int cell = -4; cell < 4; cell++)
+				crate(
+					CrateName(cell),
+					static_cast<float>(cell) * 20.0f + 10.0f,
+					10.0f,
+					18.0f,
+					cell == -1 ? 15.0 : 1.0 + cell * 0.25
+				);
+			for (const House &house : HOUSES) {
+				const Entity box = Make(store, "StreamingRegion", house.Name, workspace);
+				Put(store, box, "Position", Vector3{house.Middle, 10.0f, house.Row});
+				Put(store, box, "Size", Vector3{30.0f, 20.0f, 20.0f});
+				Put(store, box, "Group", true);
+				crate(house.Crate(false), -7.0f, house.Row, 10.0f, 0.5);
+				crate(house.Crate(true), 7.0f, house.Row, 10.0f, -0.5);
 			}
 			if (joined) {
 				const Entity rope = Make(store, "WeldConstraint", "rope", workspace);
@@ -190,7 +224,11 @@ end)
 
 		bool AllReached(double ticks) {
 			for (int cell = -4; cell < 4; cell++)
-				if (cell != -1 && Heard(CrateName(cell) + (cell < 0 ? "_home" : "_other")) < ticks) return false;
+				if (cell != -1 && Heard(CrateName(cell) + (cell < 0 ? "_home" : "_other")) < ticks)
+					return false;
+			for (const House &house : HOUSES)
+				for (const bool east : {false, true})
+					if (Heard(house.Crate(east) + house.Where) < ticks) return false;
 			return Heard("main_home") >= ticks;
 		}
 
@@ -200,6 +238,11 @@ end)
 				INFO(CrateName(cell));
 				CHECK(Heard(CrateName(cell) + (cell < 0 ? "_other" : "_home")) == 0.0);
 			}
+			for (const House &house : HOUSES)
+				for (const bool east : {false, true}) {
+					INFO(house.Crate(east));
+					CHECK(Heard(house.Crate(east) + OtherThan(house.Where)) == 0.0);
+				}
 			CHECK(Heard("main_other") == 0.0);
 			// It left its half on the way, and stopped there with its script.
 			CHECK(Heard("west1_home") == 30.0);
@@ -210,6 +253,11 @@ end)
 			std::map<std::string, std::pair<double, double>> places;
 			for (int cell = -4; cell < 4; cell++)
 				places[CrateName(cell)] = {Heard(CrateName(cell) + "_X"), Heard(CrateName(cell) + "_Y")};
+			for (const House &house : HOUSES)
+				for (const bool east : {false, true})
+					places[house.Crate(east)] = {
+						Heard(house.Crate(east) + "_X"), Heard(house.Crate(east) + "_Y")
+					};
 			return places;
 		}
 	};
@@ -247,21 +295,27 @@ end)
 		std::map<uint64_t, std::string> inCells[2], outside[2];
 		for (int half = 0; half < 2; half++)
 			REQUIRE(
-				town.Driver.Worlds().Enter(
-					town.Driver.Worlds().Find(shards[half].World),
-					[&](Store &store) {
-						store.EachEntity([&](Entity row) {
-							if (Store::HandleBlockOf(row) != 0 || !store.ClassOf(row).IsValid()) return;
-							auto &list =
-								scene::CellRootOf(store, row) != ecs::NULL_ENTITY ? inCells[half] : outside[half];
-							list.emplace(row.Id, std::string(store.InstanceNameOf(row).Text()));
-						});
-					}
-				) == world::WorldStatus::Ok
+				town.Driver.Worlds().Enter(town.Driver.Worlds().Find(shards[half].World), [&](Store &store) {
+					store.EachEntity([&](Entity row) {
+						if (Store::HandleBlockOf(row) != 0 || !store.ClassOf(row).IsValid()) return;
+						auto &list =
+							scene::CellRootOf(store, row) != ecs::NULL_ENTITY ? inCells[half] : outside[half];
+						list.emplace(row.Id, std::string(store.InstanceNameOf(row).Text()));
+					});
+				}) == world::WorldStatus::Ok
 			);
-		// A floor, a crate and a script in each of four cells.
-		CHECK(inCells[0].size() == 12);
-		CHECK(inCells[1].size() == 12);
+		// A floor, a crate and a script in each of four cells, and two of each in
+		// the house that is whole on this side.
+		CHECK(inCells[0].size() == 18);
+		CHECK(inCells[1].size() == 18);
+		for (const House &house : HOUSES)
+			for (const bool east : {false, true}) {
+				INFO(house.Crate(east));
+				const int half = house.Where == std::string("_home") ? 0 : 1;
+				const auto named = [&](const auto &row) { return row.second == house.Crate(east); };
+				CHECK(std::ranges::count_if(inCells[half], named) == 1);
+				CHECK(std::ranges::count_if(inCells[1 - half], named) == 0);
+			}
 		for (const auto &[handle, name] : inCells[0]) {
 			CHECK_FALSE(inCells[1].contains(handle));
 			CHECK_FALSE(outside[1].contains(handle));
@@ -280,6 +334,12 @@ TEST_CASE("half a town on each of two threads or hosts is the same town", "[serv
 	// Fell on its floor.
 	CHECK(threads.at("east0").second > 2.0);
 	CHECK(threads.at("east0").second < 5.0);
+	// Each on its own side of the cut, whoever has the house.
+	for (const House &house : HOUSES) {
+		CHECK(threads.at(house.Crate(false)).first < 0.0);
+		CHECK(threads.at(house.Crate(true)).first > 0.0);
+		CHECK(threads.at(house.Crate(true)).second < 5.0);
+	}
 
 	Town town;
 	server::Options options = SplitOptions(game);

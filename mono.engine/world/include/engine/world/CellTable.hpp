@@ -7,7 +7,8 @@
 // world's own name, the others are `Town~1`, `Town~2` and so on.
 //
 // **Only the driver writes a table.** It starts as a fixed split along one axis,
-// and every cell that was moved since is listed with its new owner. A move raises
+// with every group region whole on the side its centre is on, and every cell that
+// was moved since is listed with its new owner. A move raises
 // the cell's epoch and the table's revision, so a message about an older owner can
 // be told from a current one. Hosts are given a copy with the tick that needs it.
 //
@@ -15,6 +16,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/world/CellGrid.hpp>
+#include <engine/world/CellSpace.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -37,7 +39,8 @@ namespace engine::world {
 		inline constexpr size_t MOVED = 32'768;
 	}
 
-	// What is owned and moves as a whole. One cell.
+	// What is owned and moves as a whole: one cell of the grid, or a group region's
+	// own (`GroupCell`).
 	using CellUnit = CellCoordinate;
 
 	// Where a world is cut before anything has moved.
@@ -102,8 +105,20 @@ namespace engine::world {
 		// The shard a world is, or nothing when it is none of this table's.
 		std::optional<uint32_t> ShardOf(core::Name world) const;
 
-		// Who owns a unit. Every cell has an owner, with or without contents.
+		// Gives every group of the world a shard: the one its centre is in. Once,
+		// before the table is handed out, so a group stays where it is put when a
+		// script moves its region.
+		//
+		// @return False for a table that was changed already.
+		bool PlaceGroups(const CellSpace &space);
+
+		// Who owns a unit. Every cell has an owner, with or without contents. A
+		// group that was never placed is the home shard's.
 		CellOwner OwnerOf(const CellUnit &unit) const;
+
+		// The same in one world, where a group that was made since has the owner of
+		// the place its centre is at.
+		CellOwner OwnerOf(const CellUnit &unit, const CellSpace &space) const;
 
 		// Gives a unit to another shard.
 		//
@@ -126,11 +141,21 @@ namespace engine::world {
 			bool operator==(const Entry &) const = default;
 		};
 
+		struct GroupHome {
+			CellUnit Unit;
+			uint32_t Shard = 0;
+			bool operator==(const GroupHome &) const = default;
+		};
+
+		const GroupHome *HomeOf(const CellUnit &group) const;
+		const Entry *MovedEntryOf(const CellUnit &unit) const;
 		uint32_t SplitOwnerOf(const CellUnit &unit) const;
 
 		core::Name World_;
 		CellSplit Split_;
 		uint64_t Revision_ = 0;
+		// Where the split put each group, by coordinate.
+		std::vector<GroupHome> Groups_;
 		// Units that have moved, by coordinate.
 		std::vector<Entry> Moved_;
 	};

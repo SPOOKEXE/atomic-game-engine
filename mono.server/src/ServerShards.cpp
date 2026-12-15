@@ -7,10 +7,12 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/WorldShard.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/script/Teleport.hpp>
 
 #include <algorithm>
 #include <server/Server.hpp>
+#include <vector>
 
 namespace server {
 	using namespace engine;
@@ -63,9 +65,7 @@ namespace server {
 		// the same handle. The world as the project opened it may not.
 		SplitDocument = whole.IsValid() ? game::WriteWorldDocument(Worlds(), whole, error) : std::string();
 		if (SplitDocument.empty()) {
-			ENGINE_ERROR(
-				"--split-world: '{}' is not a world of the game. {}", Split->World().Text(), error
-			);
+			ENGINE_ERROR("--split-world: '{}' is not a world of the game. {}", Split->World().Text(), error);
 			return false;
 		}
 		const std::vector<std::string> &named = IsHost() ? Settings.HostWorlds : Settings.RemoteWorlds;
@@ -87,25 +87,32 @@ namespace server {
 		return true;
 	}
 
-	bool Server::CheckShardWorlds() {
+	bool Server::DistributeShards() {
 		if (!Split || IsHost()) return true;
+		std::vector<world::WorldId> here;
+		for (const world::WorldId id : Worlds().Worlds())
+			if (!Worlds().IsRemote(id) && IsShard(Worlds().NameOf(id))) here.push_back(id);
+		// With every shard on a host, one is built here to look at and dropped.
+		const bool trial = here.empty();
+		if (trial) {
+			std::string error;
+			here.push_back(game::ReadWorldDocument(Worlds(), SplitDocument, Split->World(), error));
+			if (!here.front().IsValid() || !OpenCells(here.front())) {
+				ENGINE_ERROR("shard '{}' could not be built: {}", Split->World().Text(), error);
+				return false;
+			}
+			PrepareProjectWorld(here.front());
+		}
+		// All of them were read from one document, so any one has every group.
+		(void)Worlds().Enter(here.front(), [this](ecs::Store &store) {
+			(void)Split->PlaceGroups(scene::StreamingSpaceOf(store));
+		});
 		// Told now and once, where a host would be started again for it forever.
-		bool built = false;
-		for (const world::WorldId id : Worlds().Worlds()) {
-			if (Worlds().IsRemote(id) || !IsShard(Worlds().NameOf(id))) continue;
-			if (!OpenShard(id, *Split)) return false;
-			built = true;
-		}
-		if (built) return true;
-		std::string error;
-		const world::WorldId trial = game::ReadWorldDocument(Worlds(), SplitDocument, Split->World(), error);
-		if (!trial.IsValid() || !OpenCells(trial)) {
-			ENGINE_ERROR("shard '{}' could not be built: {}", Split->World().Text(), error);
-			return false;
-		}
-		PrepareProjectWorld(trial);
-		const bool opened = OpenShard(trial, *Split).has_value();
-		return Worlds().Destroy(trial) == world::WorldStatus::Ok && opened;
+		const bool opened = std::ranges::all_of(here, [this](const world::WorldId id) {
+			return OpenShard(id, *Split).has_value();
+		});
+		if (trial && Worlds().Destroy(here.front()) != world::WorldStatus::Ok) return false;
+		return opened && Driver_->Distribute(*Split, ShardOpening());
 	}
 
 	std::optional<uint64_t> Server::OpenShard(world::WorldId world, const world::CellTable &table) {

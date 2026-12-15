@@ -1083,7 +1083,6 @@ namespace server {
 		}
 
 		Driver_ = std::make_unique<engine::world::Driver>(driver);
-		if (Split && !IsHost()) (void)Driver_->Distribute(*Split, ShardOpening());
 		if (!IsHost() && Settings.ReservedServers > 0)
 			Driver_->SetWorldProvider(
 				[this](engine::core::Name wanted) -> std::optional<engine::world::WorldSettings> {
@@ -1795,7 +1794,7 @@ namespace server {
 			if (!OpenCells(id)) return false;
 			PrepareProjectWorld(id);
 		}
-		if (!CheckShardWorlds()) return false;
+		if (!DistributeShards()) return false;
 
 		ENGINE_INFO(
 			"hosting '{}' - {} world(s), serving '{}'",

@@ -5,6 +5,7 @@
 #include <charconv>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace engine::world {
 
@@ -84,21 +85,53 @@ namespace engine::world {
 		return shard;
 	}
 
+	const CellTable::GroupHome *CellTable::HomeOf(const CellUnit &group) const {
+		const auto at = std::ranges::lower_bound(Groups_, group, {}, &GroupHome::Unit);
+		return at != Groups_.end() && at->Unit == group ? &*at : nullptr;
+	}
+
+	const CellTable::Entry *CellTable::MovedEntryOf(const CellUnit &unit) const {
+		const auto at = std::ranges::lower_bound(Moved_, unit, {}, &Entry::Unit);
+		return at != Moved_.end() && at->Unit == unit ? &*at : nullptr;
+	}
+
 	uint32_t CellTable::SplitOwnerOf(const CellUnit &unit) const {
+		if (IsGroup(unit)) {
+			// Off the grid, so its coordinate says nothing about the cuts.
+			const GroupHome *home = HomeOf(unit);
+			return home == nullptr ? 0 : home->Shard;
+		}
 		const int32_t along = Split_.Axis == 0 ? unit.X : Split_.Axis == 1 ? unit.Y : unit.Z;
 		return static_cast<uint32_t>(
 			std::upper_bound(Split_.Cuts.begin(), Split_.Cuts.end(), along) - Split_.Cuts.begin()
 		);
 	}
 
+	bool CellTable::PlaceGroups(const CellSpace &space) {
+		if (Revision_ != 1 || !Groups_.empty()) return false;
+		std::vector<GroupHome> homes;
+		for (const CellGroup &group : space.Groups()) {
+			if (homes.size() == cell_limits::REGIONS) break;
+			const CellUnit unit = GroupCell(group.Number);
+			homes.push_back({unit, OwnerOf(unit, space).Shard});
+		}
+		std::ranges::sort(homes, {}, &GroupHome::Unit);
+		Groups_ = std::move(homes);
+		return true;
+	}
+
 	CellOwner CellTable::OwnerOf(const CellUnit &unit) const {
-		const auto at = std::lower_bound(
-			Moved_.begin(), Moved_.end(), unit, [](const Entry &entry, const CellUnit &wanted) {
-				return entry.Unit < wanted;
-			}
-		);
-		if (at != Moved_.end() && at->Unit == unit) return at->Owner;
-		return {SplitOwnerOf(unit), 0};
+		const Entry *moved = MovedEntryOf(unit);
+		return moved != nullptr ? moved->Owner : CellOwner{SplitOwnerOf(unit), 0};
+	}
+
+	CellOwner CellTable::OwnerOf(const CellUnit &unit, const CellSpace &space) const {
+		if (IsGroup(unit) && HomeOf(unit) == nullptr && MovedEntryOf(unit) == nullptr)
+			if (const CellGroup *group = space.GroupOf(unit))
+				// Of the grid and not of the space, whose answer may be a group.
+				if (const auto centre = space.Grid().CoordinateOf(group->Volume.Frame.Position))
+					return OwnerOf(*centre);
+		return OwnerOf(unit);
 	}
 
 	CellMove CellTable::Move(const CellUnit &unit, uint64_t expected, uint32_t shard) {
@@ -129,6 +162,11 @@ namespace engine::world {
 		writer.WriteUInt32(static_cast<uint32_t>(Split_.Cuts.size()));
 		for (const int32_t cut : Split_.Cuts)
 			writer.WriteInt32(cut);
+		writer.WriteUInt32(static_cast<uint32_t>(Groups_.size()));
+		for (const GroupHome &group : Groups_) {
+			writer.WriteUInt32(static_cast<uint32_t>(group.Unit.Y));
+			writer.WriteUInt32(group.Shard);
+		}
 		writer.WriteUInt32(static_cast<uint32_t>(Moved_.size()));
 		for (const Entry &entry : Moved_) {
 			writer.WriteInt32(entry.Unit.X);
@@ -149,6 +187,18 @@ namespace engine::world {
 		if (reader.Failed() || cuts >= cell_table_limits::SHARDS) return std::nullopt;
 		for (uint32_t at = 0; at < cuts; at++)
 			split.Cuts.push_back(reader.ReadInt32());
+		const uint32_t groups = reader.ReadUInt32();
+		if (reader.Failed() || groups > cell_limits::REGIONS) return std::nullopt;
+		std::vector<GroupHome> homes;
+		for (uint32_t at = 0; at < groups; at++) {
+			const uint32_t number = reader.ReadUInt32();
+			const uint32_t shard = reader.ReadUInt32();
+			if (reader.Failed() || number == 0 || number > cell_limits::REGION_NUMBER || shard > cuts ||
+				(!homes.empty() && !(homes.back().Unit < GroupCell(number)))) {
+				return std::nullopt;
+			}
+			homes.push_back({GroupCell(number), shard});
+		}
 		const uint32_t moved = reader.ReadUInt32();
 		if (reader.Failed() || moved > cell_table_limits::MOVED || moved > reader.Remaining() / ENTRY_BYTES)
 			return std::nullopt;
@@ -156,6 +206,7 @@ namespace engine::world {
 		// Each entry took at least one move to make.
 		if (!table || revision == 0 || revision - 1 < moved) return std::nullopt;
 		table->Revision_ = revision;
+		table->Groups_ = std::move(homes);
 		table->Moved_.reserve(moved);
 		for (uint32_t at = 0; at < moved; at++) {
 			Entry entry;

@@ -194,6 +194,10 @@ when it has no table for it, or when a shard it runs is missing.
 - Every shard answers with a digest of what it loaded. One that differs is closed,
   because the same handle would name two things.
 - While one shard has no host, the others go on ticking.
+- A group's coordinate is a number and says nothing about where it is, so a split
+  never reads it. `CellTable::PlaceGroups` gives each group the shard its centre is
+  in before the table is handed out. Ask with the world's `CellSpace`, which also
+  answers for a group made since.
 
 ## A checkpoint is opaque, whole and bounded
 

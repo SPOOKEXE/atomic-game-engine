@@ -981,8 +981,9 @@ namespace server {
 		std::string PlaceOf(engine::core::Name world) const;
 		// Builds the shards this process runs beside the worlds of the project.
 		bool MakeShardWorlds();
-		// Finds out on the driver whether the world can be split at all.
-		bool CheckShardWorlds();
+		// On the driver: gives every group region a shard, finds out whether the
+		// world can be split at all, and hands the table to `Driver_`.
+		bool DistributeShards();
 		// Makes a prepared world the shard its name says it is.
 		//
 		// @return The digest of what it loaded, or nothing when it is refused.
@@ -1561,7 +1562,8 @@ namespace server {
 		std::string ContentIdentity;
 
 		// Who owns which cell of the world that is split, as it starts, and the
-		// document every shard of it is read from.
+		// document every shard of it is read from. A host has the names and the cuts
+		// from it, and its table from the driver.
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
 
