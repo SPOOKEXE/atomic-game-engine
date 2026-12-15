@@ -148,6 +148,35 @@ TEST_CASE("what a sleeper leans on wakes it by leaving", "[physics][sleep]") {
 	}
 }
 
+TEST_CASE("a crowd that has gone to sleep gives back the memory it moved in", "[physics][sleep][memory]") {
+	Yard yard(60.0f);
+	(void)yard.Box({200, -0.5f, 0}, {80, 0.5f, 80}, 0.0f);
+	std::vector<ecs::Entity> boxes;
+	for (int at = 0; at < 4900; at++)
+		boxes.push_back(yard.Box(
+			{130.0f + 2.0f * static_cast<float>(at % 70), 0.5f, -70.0f + 2.0f * static_cast<float>(at / 70)},
+			HALF,
+			1.0f
+		));
+	yard.Step(10.0f);
+	yard.Step(10.0f);
+	const size_t busy = yard.Physics().MemoryStats().Total().RetainedBytes;
+	yard.Settle();
+	for (int step = 0; step < 480; step++)
+		yard.Step(10.0f);
+	const physics::PhysicsMemoryBytes quiet = yard.Physics().MemoryStats().Total();
+	CHECK(quiet.RetainedBytes < busy - busy / 5);
+	CHECK(quiet.RetainedBytes < quiet.LiveBytes * 2);
+
+	// And all of it wakes and lies down again as if nothing had been cut.
+	for (const ecs::Entity box : boxes)
+		REQUIRE(physics::SetSleeping(yard.Store, box, false));
+	yard.Step(10.0f);
+	CHECK(yard.Awake(boxes) == boxes.size());
+	yard.Settle();
+	CHECK(yard.Frame(boxes.back()).Position.Y == Approx(0.5f).margin(0.02f));
+}
+
 TEST_CASE("sleeping sets keep their bodies and contacts through joins and renumbering", "[physics][sleep]") {
 	// The table against a plain one that names each set by one of its bodies.
 	struct Plain {

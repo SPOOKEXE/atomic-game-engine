@@ -1,4 +1,6 @@
 #include "CompoundContact.hpp"
+#include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -390,13 +392,13 @@ namespace engine::physics {
 		// each time the number left out changes.
 		void AdmitJoints(ecs::Store &store, uint64_t limit) {
 			// Joints in storage are never solved, so they never take a place
-			// under the cap from a joint in Workspace.
-			const uint64_t count = store.Query<const scene::JointInstance>()
-									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-									   .Count() +
-								   store.Query<const scene::WeldConstraint>()
-									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-									   .Count() +
+			// under the cap from a joint in Workspace. A weld between two anchored
+			// parts is not solved either.
+			static const LiveWelds NONE;
+			PhysicsWorld *world = PreparedWorldMutable(store);
+			if (world != nullptr) PipelineInternals::Solver(*world).Welds.Sync(store);
+			const LiveWelds &welds = world == nullptr ? NONE : PipelineInternals::Solver(*world).Welds;
+			const uint64_t count = welds.Joints().size() + welds.Constraints().size() +
 								   store.Query<const scene::Constraint>()
 									   .Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 									   .Count();
@@ -406,22 +408,9 @@ namespace engine::physics {
 				static thread_local std::vector<uint64_t> ids;
 				ids.clear();
 				ids.reserve(count);
-				// A weld between two anchored parts is not solved, so it takes no
-				// place from one that is.
-				const auto weld = [&](ecs::Entity row, ecs::Entity part0, ecs::Entity part1) {
-					if (store.Has<scene::Simulated>(part0) || store.Has<scene::Simulated>(part1))
+				for (const auto rows : {welds.Joints(), welds.Constraints()})
+					for (const ecs::Entity row : rows)
 						ids.push_back(row.Id);
-				};
-				store.Query<const scene::JointInstance>()
-					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::JointInstance &joint) {
-						weld(row, joint.Part0, joint.Part1);
-					});
-				store.Query<const scene::WeldConstraint>()
-					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
-					.Each([&](ecs::Entity row, const scene::WeldConstraint &joint) {
-						weld(row, joint.Part0, joint.Part1);
-					});
 				store.Query<const scene::Constraint>()
 					.Without<scene::OutsideWorld, scene::PhysicsRootMember>()
 					.Each([&](ecs::Entity row, const scene::Constraint &) { ids.push_back(row.Id); });

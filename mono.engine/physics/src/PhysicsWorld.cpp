@@ -44,6 +44,20 @@ namespace engine::physics {
 			return {live, retained};
 		}
 
+		// Cuts a buffer that holds under half of what it has room for to what it
+		// holds. Small ones are left alone.
+		//@{
+		template <class Value> void CutSpare(std::vector<Value> &values) {
+			constexpr size_t WORTH_CUTTING = size_t{1} << 16;
+			if (values.capacity() / 2 > values.size() && values.capacity() * sizeof(Value) > WORTH_CUTTING)
+				values.shrink_to_fit();
+		}
+		template <class Value> void CutSpare(std::vector<std::vector<Value>> &values) {
+			for (std::vector<Value> &value : values)
+				CutSpare(value);
+		}
+		//@}
+
 		void Add(PhysicsMemoryBytes &total, PhysicsMemoryBytes part) {
 			total.LiveBytes += part.LiveBytes;
 			total.RetainedBytes += part.RetainedBytes;
@@ -71,8 +85,88 @@ namespace engine::physics {
 	RigidSolverStorage &RigidSolverStorage::operator=(RigidSolverStorage &&other) noexcept = default;
 	RigidSolverStorage::~RigidSolverStorage() = default;
 
+	template <class World, class Visit> void PhysicsWorld::EachBuffer(World &world, Visit &&visit) {
+		constexpr auto BUFFERS = &PhysicsMemoryStats::BroadphaseBuffers;
+		visit(BUFFERS, world.DynamicBounds);
+		visit(BUFFERS, world.SpeculativeBounds);
+		visit(BUFFERS, world.PreviousDynamicBounds);
+		visit(BUFFERS, world.PreviousDynamicOwners);
+		visit(BUFFERS, world.DynamicProxies);
+		visit(BUFFERS, world.DynamicRecords);
+		visit(BUFFERS, world.StaticRecords);
+		visit(BUFFERS, world.DynamicShapes);
+		visit(BUFFERS, world.StaticShapes);
+		visit(BUFFERS, world.StaticPlaces);
+		visit(BUFFERS, world.VacantStatics);
+		visit(BUFFERS, world.PairList);
+		visit(BUFFERS, world.PairSourceList);
+		visit(BUFFERS, world.SourcedPairList);
+		visit(BUFFERS, world.SourcedPairSortScratch);
+		visit(BUFFERS, world.SourcedPairBatches);
+		visit(BUFFERS, world.SourcedPairOverflow);
+		visit(BUFFERS, world.CandidateBuffer);
+		visit(BUFFERS, world.ContinuousProxies);
+		visit(BUFFERS, world.ContinuousRecords);
+		visit(BUFFERS, world.ContinuousShapes);
+		visit(BUFFERS, world.ContinuousFractions);
+		visit(BUFFERS, world.ContinuousStopNormals);
+		visit(BUFFERS, world.ContinuousThresholds);
+		visit(BUFFERS, world.ContinuousReaches);
+		visit(BUFFERS, world.ContinuousAngularLinearSpeeds);
+		visit(BUFFERS, world.ContinuousEvents);
+		visit(BUFFERS, world.ContinuousPlaced);
+		visit(BUFFERS, world.ContinuousContacts);
+		visit(BUFFERS, world.Turns);
+
+		constexpr auto SOLVER = &PhysicsMemoryStats::Solver;
+		visit(SOLVER, world.ManifoldList);
+		visit(SOLVER, world.ManifoldBatches);
+		visit(SOLVER, world.ManifoldBatchOffsets);
+		visit(SOLVER, world.SpeculativeManifolds);
+		visit(SOLVER, world.SpeculativeManifoldBatches);
+		visit(SOLVER, world.SolverManifoldOrder);
+		visit(SOLVER, world.BodyList);
+		visit(SOLVER, world.SolverBodyLoaded);
+		visit(SOLVER, world.BodyOwners);
+		visit(SOLVER, world.BodyOwnerSortScratch);
+		visit(SOLVER, world.ManifoldBodies);
+
+		constexpr auto PERSISTENT = &PhysicsMemoryStats::Persistent;
+		visit(PERSISTENT, world.EventList);
+		visit(PERSISTENT, world.PersistentManifolds);
+		visit(PERSISTENT, world.PersistentNext);
+		visit(PERSISTENT, world.PersistentManifoldBatches);
+		visit(PERSISTENT, world.PersistentCandidates);
+		visit(PERSISTENT, world.PersistentCandidateNext);
+		visit(PERSISTENT, world.PersistentCandidateBatches);
+		visit(PERSISTENT, world.PersistentManifoldBatchStats);
+		visit(PERSISTENT, world.ImpulseCache);
+		visit(PERSISTENT, world.ImpulseNext);
+		visit(PERSISTENT, world.RestingList);
+		visit(PERSISTENT, world.RestingNext);
+		visit(PERSISTENT, world.WeldPoses);
+		visit(PERSISTENT, world.WeldPosesNext);
+		visit(PERSISTENT, world.RigidEdges);
+		visit(PERSISTENT, world.RigidNodes);
+		visit(PERSISTENT, world.TouchingLast);
+		visit(PERSISTENT, world.TouchingNow);
+		visit(PERSISTENT, world.Exclusions);
+		visit(PERSISTENT, world.JointedPairs);
+		visit(PERSISTENT, world.Disturbed);
+		visit(PERSISTENT, world.Woken);
+	}
+
 	PhysicsMemoryStats PhysicsWorld::MemoryStats() const {
 		PhysicsMemoryStats stats{};
+
+		EachBuffer(
+			*this, [&]<class Value>(PhysicsMemoryBytes PhysicsMemoryStats::*group, const Value &buffer) {
+				if constexpr (requires { buffer.front().front(); })
+					Add(stats.*group, NestedVectorBytes(buffer));
+				else
+					Add(stats.*group, VectorBytes(buffer));
+			}
+		);
 
 		const spatial::HashGridStats dynamicGrid = DynamicIndex.Stats();
 		stats.DynamicGrid = {dynamicGrid.LiveBytes, dynamicGrid.RetainedBytes};
@@ -83,71 +177,15 @@ namespace engine::physics {
 		const spatial::DynamicBvhStats dynamicTree = DynamicTree.Stats();
 		stats.DynamicTree = {dynamicTree.LiveBytes, dynamicTree.RetainedBytes};
 
-		Add(stats.BroadphaseBuffers, VectorBytes(DynamicBounds));
-		Add(stats.BroadphaseBuffers, VectorBytes(SpeculativeBounds));
-		Add(stats.BroadphaseBuffers, VectorBytes(PreviousDynamicBounds));
-		Add(stats.BroadphaseBuffers, VectorBytes(PreviousDynamicOwners));
-		Add(stats.BroadphaseBuffers, VectorBytes(DynamicProxies));
-		Add(stats.BroadphaseBuffers, VectorBytes(DynamicRecords));
-		Add(stats.BroadphaseBuffers, VectorBytes(StaticRecords));
-		Add(stats.BroadphaseBuffers, VectorBytes(DynamicShapes));
-		Add(stats.BroadphaseBuffers, VectorBytes(StaticShapes));
-		Add(stats.BroadphaseBuffers, VectorBytes(StaticPlaces));
-		Add(stats.BroadphaseBuffers, VectorBytes(VacantStatics));
 		Add(stats.BroadphaseBuffers, {StaticSlots.RetainedBytes(), StaticSlots.RetainedBytes()});
 		Add(stats.BroadphaseBuffers, {LooseStatics.RetainedBytes(), LooseStatics.RetainedBytes()});
-		Add(stats.BroadphaseBuffers, VectorBytes(PairList));
-		Add(stats.BroadphaseBuffers, VectorBytes(PairSourceList));
-		Add(stats.BroadphaseBuffers, VectorBytes(SourcedPairList));
-		Add(stats.BroadphaseBuffers, VectorBytes(SourcedPairSortScratch));
-		Add(stats.BroadphaseBuffers, NestedVectorBytes(SourcedPairBatches));
-		Add(stats.BroadphaseBuffers, VectorBytes(SourcedPairOverflow));
-		Add(stats.BroadphaseBuffers, VectorBytes(CandidateBuffer));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousProxies));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousRecords));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousShapes));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousFractions));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousStopNormals));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousThresholds));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousReaches));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousAngularLinearSpeeds));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousEvents));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousPlaced));
-		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousContacts));
-		Add(stats.BroadphaseBuffers, VectorBytes(Turns));
 
-		Add(stats.Solver, VectorBytes(ManifoldList));
-		Add(stats.Solver, NestedVectorBytes(ManifoldBatches));
-		Add(stats.Solver, VectorBytes(ManifoldBatchOffsets));
-		Add(stats.Solver, VectorBytes(SpeculativeManifolds));
-		Add(stats.Solver, NestedVectorBytes(SpeculativeManifoldBatches));
-		Add(stats.Solver, VectorBytes(SolverManifoldOrder));
-		Add(stats.Solver, VectorBytes(BodyList));
 		Add(stats.Solver, UnorderedMapBytes(BodyIndexByOwner));
-		Add(stats.Solver, VectorBytes(SolverBodyLoaded));
-		Add(stats.Solver, VectorBytes(BodyOwners));
-		Add(stats.Solver, VectorBytes(BodyOwnerSortScratch));
-		Add(stats.Solver, VectorBytes(ManifoldBodies));
-		(*Solver).EachArray([&](const auto &array) { Add(stats.Solver, VectorBytes(array)); });
+		RigidSolverState::EachArray(*Solver, [&](const auto &array) {
+			Add(stats.Solver, VectorBytes(array));
+		});
 
-		Add(stats.Persistent, VectorBytes(EventList));
-		Add(stats.Persistent, VectorBytes(PersistentManifolds));
-		Add(stats.Persistent, VectorBytes(PersistentNext));
-		Add(stats.Persistent, NestedVectorBytes(PersistentManifoldBatches));
-		Add(stats.Persistent, VectorBytes(PersistentCandidates));
-		Add(stats.Persistent, VectorBytes(PersistentCandidateNext));
-		Add(stats.Persistent, NestedVectorBytes(PersistentCandidateBatches));
-		Add(stats.Persistent, VectorBytes(PersistentManifoldBatchStats));
-		Add(stats.Persistent, VectorBytes(ImpulseCache));
-		Add(stats.Persistent, VectorBytes(ImpulseNext));
-		Add(stats.Persistent, VectorBytes(RestingList));
-		Add(stats.Persistent, VectorBytes(RestingNext));
-		Add(stats.Persistent, VectorBytes(WeldPoses));
-		Add(stats.Persistent, VectorBytes(WeldPosesNext));
-		Add(stats.Persistent, VectorBytes(RigidEdges));
-		Add(stats.Persistent, VectorBytes(RigidNodes));
-		Add(stats.Persistent, VectorBytes(TouchingLast));
-		Add(stats.Persistent, VectorBytes(TouchingNow));
+		Add(stats.Persistent, {(*Solver).Welds.RetainedBytes(), (*Solver).Welds.RetainedBytes()});
 		const SleepGroups &sleep = (*Solver).Sleep;
 		Add(stats.Persistent,
 			{sleep.Slots.Size() * (sizeof(uint64_t) + sizeof(uint32_t)), sleep.Slots.RetainedBytes()});
@@ -158,11 +196,28 @@ namespace engine::physics {
 		Add(stats.Persistent, {rest.Pairs.LiveBytes(), rest.Pairs.RetainedBytes()});
 		Add(stats.Persistent, VectorBytes(rest.Touches));
 		Add(stats.Persistent, VectorBytes(rest.Released));
-		Add(stats.Persistent, VectorBytes(Exclusions));
-		Add(stats.Persistent, VectorBytes(JointedPairs));
-		Add(stats.Persistent, VectorBytes(Disturbed));
-		Add(stats.Persistent, VectorBytes(Woken));
 		return stats;
+	}
+
+	void PhysicsWorld::ReleaseSpare() {
+		constexpr uint32_t STEPS_COMPARED = 120;
+		constexpr size_t SMALL_WORLD = 4096;
+		RigidSolverState &solver = *Solver;
+		solver.BusyLately = std::max({solver.BusyLately, DynamicRecords.size(), ManifoldList.size()});
+		solver.GrownFor = std::max(solver.GrownFor, solver.BusyLately);
+		if (++solver.SinceCompared < STEPS_COMPARED) return;
+		const bool idle = solver.GrownFor > SMALL_WORLD && solver.BusyLately < solver.GrownFor / 2;
+		if (idle) {
+			EachBuffer(*this, [](auto, auto &buffer) { CutSpare(buffer); });
+			RigidSolverState::EachArray(solver, [](auto &array) { CutSpare(array); });
+			DynamicIndex.ReleaseSpare();
+			ContinuousIndex.ReleaseSpare();
+			DynamicTree.ReleaseSpare();
+			BodyIndexByOwner.rehash(0);
+			solver.GrownFor = solver.BusyLately;
+		}
+		solver.BusyLately = 0;
+		solver.SinceCompared = 0;
 	}
 
 	ecs::Entity PhysicsWorld::RestingOwner(ecs::Entity entity) const {

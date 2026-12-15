@@ -222,15 +222,6 @@ namespace engine::physics {
 		const float deltaSeconds = PhysicsStepSeconds(store);
 		const PhysicsWorkBudget *window = scope.Budget;
 
-		// Sized to the widest possible answer, which is every proxy in one
-		// index, so no query can overflow and no query has to be retried. One
-		// resize on the tick a world grows and none after it.
-		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
-		const size_t widest = std::max(dynamicRecords.size(), staticRecords.size());
-		if (candidates.size() < widest) {
-			candidates.resize(widest);
-		}
-
 		// The queries themselves, separate from the sync that built the
 		// index and from the narrow phase that consumes the pairs. This is
 		// the part that scales with how *clustered* a scene is rather than
@@ -336,12 +327,15 @@ namespace engine::physics {
 			}
 
 			// A dense or deliberately adversarial patch may exceed the stack
-			// scratch. Retry only those batches on the caller with storage wide
-			// enough for every proxy, preserving the old no-overflow contract.
+			// scratch. Only those batches are run again, on the caller, with storage
+			// wide enough for every proxy of one index.
+			std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
 			for (size_t batch = 0; batch < batchCount; batch++) {
 				if (overflowed[batch] == 0) {
 					continue;
 				}
+				const size_t widest = std::max(dynamicRecords.size(), staticRecords.size());
+				if (candidates.size() < widest) candidates.resize(widest);
 				const size_t begin = batch * BROADPHASE_BATCH_SIZE;
 				const size_t end = std::min(begin + BROADPHASE_BATCH_SIZE, dynamicRecords.size());
 				auto budget = localBudget();

@@ -109,6 +109,9 @@ namespace engine::spatial {
 		// Returns topology and traversal counters for the current tree.
 		DynamicBvhStats Stats() const;
 
+		// Cuts the storage to what the tree holds.
+		void ReleaseSpare();
+
 		// Visits every exact unordered leaf pair once. BroadPhase uses this
 		// instead of issuing one root query for each moving proxy; its final radix
 		// sort remains responsible for public pair order.

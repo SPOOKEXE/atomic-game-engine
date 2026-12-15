@@ -236,5 +236,6 @@ namespace engine::physics {
 		}
 
 		PublishContactEvents(store, scope);
+		world->ReleaseSpare();
 	}
 }

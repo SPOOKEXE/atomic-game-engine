@@ -434,6 +434,13 @@ namespace engine::spatial {
 		};
 	}
 
+	void DynamicBvh::ReleaseSpare() {
+		// Freed nodes keep their places, so `Nodes` is cut to the highest in use.
+		const auto cut = [](auto &...values) { (values.shrink_to_fit(), ...); };
+		cut(Proxies, Nodes, LeafNodes, BuildOrder, BuildKeys, FreeNodes, CandidatePairs, PairScratch);
+		cut(EscapedProxyIndices, EscapedProxyFlags);
+	}
+
 	void DynamicBvh::PublishMetrics() const {
 		const DynamicBvhStats stats = Stats();
 		core::Metrics::SetGauge("spatial.bvh.proxies", static_cast<double>(stats.ProxyCount));

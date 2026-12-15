@@ -333,10 +333,13 @@ namespace engine::physics {
 		// Without the first two, `Store::Changed` is always false and
 		// `SyncBroadphase` would decide the static geometry never moved - an
 		// index describing where the world used to be, and no diagnostic.
-		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper.
+		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper, and
+		// `LiveWelds` the last two.
 		store.Observe<scene::Transform>();
 		store.Observe<scene::Collider>();
 		store.Observe<scene::RigidBody>();
+		store.Observe<scene::JointInstance>();
+		store.Observe<scene::WeldConstraint>();
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {

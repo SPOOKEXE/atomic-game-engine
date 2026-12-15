@@ -388,6 +388,10 @@ namespace engine::spatial {
 		// @since v0.22
 		HashGridStats Stats() const;
 
+		// Cuts the storage to what the grid holds. The next rebuild of a larger
+		// one allocates again.
+		void ReleaseSpare();
+
 	  private:
 		// The cells one proxy covers, inclusive at both ends.
 		struct CellRange {

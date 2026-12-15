@@ -46,11 +46,13 @@ namespace engine::scene {
 			}
 			Places.Set(entity.Id, fresh);
 			EditableMoved = EditableMoved || now.Editable;
+			CompoundOwnersMoved = CompoundOwnersMoved || now.Compound;
 			if (now.Compound) Use(now.Geometry, true);
 			return;
 		}
 		const Row was = Rows[place];
 		EditableMoved = EditableMoved || was.Editable != now.Editable;
+		CompoundOwnersMoved = CompoundOwnersMoved || was.Compound != now.Compound;
 		if (was.Compound != now.Compound || was.Geometry != now.Geometry) {
 			if (now.Compound) Use(now.Geometry, true);
 			if (was.Compound) Use(was.Geometry, false);
@@ -62,14 +64,14 @@ namespace engine::scene {
 	}
 
 	void ShapedColliders::Relist() {
-		if (EditableMoved) {
-			EditableList.clear();
+		const auto list = [this](std::vector<ecs::Entity> &owners, bool Row::*listed) {
+			owners.clear();
 			for (const Row &row : Rows)
-				if (row.Editable) EditableList.push_back(row.Owner);
-			std::sort(EditableList.begin(), EditableList.end(), [](ecs::Entity a, ecs::Entity b) {
-				return a.Id < b.Id;
-			});
-		}
+				if (row.*listed) owners.push_back(row.Owner);
+			std::ranges::sort(owners, {}, &ecs::Entity::Id);
+		};
+		if (EditableMoved) list(EditableList, &Row::Editable);
+		if (CompoundOwnersMoved) list(CompoundOwnerList, &Row::Compound);
 		if (CompoundsMoved) {
 			CompoundList.clear();
 			for (const auto &[name, uses] : Uses)
@@ -78,7 +80,7 @@ namespace engine::scene {
 			// interned first.
 			std::ranges::sort(CompoundList, {}, &core::Name::Text);
 		}
-		EditableMoved = CompoundsMoved = false;
+		EditableMoved = CompoundsMoved = CompoundOwnersMoved = false;
 	}
 
 	void ShapedColliders::Sync(ecs::Store &store) {
@@ -98,7 +100,7 @@ namespace engine::scene {
 				});
 		} else {
 			*this = ShapedColliders{};
-			EditableMoved = CompoundsMoved = true;
+			EditableMoved = CompoundsMoved = CompoundOwnersMoved = true;
 			store.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity entity,
 																		   const Collider &collider) {
 				if (collider.Geometry.IsValid()) Look(store, entity);

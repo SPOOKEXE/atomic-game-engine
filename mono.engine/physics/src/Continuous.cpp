@@ -30,9 +30,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <span>
 #include <tuple>
 #include <vector>
@@ -56,10 +58,15 @@ namespace engine::physics {
 		// bodies starts a nested dispatch, so a thread never needs two at once.
 		// One buffer instead of three holds worker scratch at 25 MiB rather than
 		// 60 MiB with 100,000 bodies on 24 threads (StressPhysics, dev).
+		// Not cleared, so only the part a query has written is ever in memory.
 		std::span<uint64_t> WorkerFoundScratch(size_t width) {
-			static thread_local std::vector<uint64_t> found;
-			if (found.size() < width) found.resize(width);
-			return found;
+			static thread_local std::unique_ptr<uint64_t[]> found;
+			static thread_local size_t held = 0;
+			if (held < width) {
+				held = std::bit_ceil(width);
+				found = std::make_unique_for_overwrite<uint64_t[]>(held);
+			}
+			return {found.get(), held};
 		}
 
 		// Bodies per gather batch: enough to amortise a dispatch, small enough
@@ -444,11 +451,8 @@ namespace engine::physics {
 		if (dynamicSweep) {
 			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
 		}
-		std::vector<uint64_t> &candidates = PipelineInternals::CandidateBuffer(*world);
-		const size_t widest = std::max(bodyCount, staticRecords.size());
-		if (candidates.size() < widest) {
-			candidates.resize(widest);
-		}
+		// Every proxy of one index, so no query can overflow.
+		const size_t candidateWidth = std::max(bodyCount, staticRecords.size());
 
 		std::vector<ContinuousImpactEvent> &events = PipelineInternals::ContinuousEvents(*world);
 		events.clear();
@@ -706,7 +710,6 @@ namespace engine::physics {
 					}
 				}
 			};
-			const size_t candidateWidth = candidates.size();
 			parallel::Jobs::For(
 				batchCount,
 				1,
@@ -842,7 +845,6 @@ namespace engine::physics {
 			walkCost.resize(bodyCount);
 			listStart.resize(bodyCount);
 			listCount.resize(bodyCount);
-			const size_t candidateWidth = candidates.size();
 			parallel::Jobs::For(
 				overlapBatches,
 				1,
@@ -964,7 +966,6 @@ namespace engine::physics {
 				}
 				return 0;
 			};
-			const size_t candidateWidth = candidates.size();
 
 			const auto runIsland = [&](Island &island,
 									   std::span<uint64_t> found,

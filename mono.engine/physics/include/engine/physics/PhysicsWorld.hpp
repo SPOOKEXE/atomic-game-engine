@@ -792,6 +792,12 @@ namespace engine::physics {
 		// @since v0.22
 		PhysicsMemoryStats MemoryStats() const;
 
+		// Gives back the memory a busier time needed. Called after every step: when
+		// the bodies and contacts of the last few seconds are under half of what
+		// the buffers grew for, each one is cut to what it holds. No answer of a
+		// step or a query depends on it.
+		void ReleaseSpare();
+
 		// Whether a body is asleep, and therefore out of the dynamic set. Parts
 		// welded together sleep and wake as one, so any of them answers for all.
 		//
@@ -1263,6 +1269,10 @@ namespace engine::physics {
 		// directory is for. `spatial::HashGrid` does the same with
 		// `GridInternals` and for the same reason.
 		friend struct PipelineInternals;
+
+		// Calls `visit` with every buffer of this world and which total of
+		// `PhysicsMemoryStats` it belongs to.
+		template <class World, class Visit> static void EachBuffer(World &world, Visit &&visit);
 	};
 
 	// The physics world of one physics root (`scene::PhysicsRoot`).

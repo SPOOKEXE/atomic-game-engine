@@ -28,16 +28,21 @@ namespace {
 	void CheckAgainstWalk(Store &store) {
 		std::vector<Entity> editable;
 		std::set<std::string_view> compounds;
+		std::vector<Entity> owners;
 		store.Query<const Collider>().Without<OutsideWorld>().Each([&](Entity entity, const Collider &row) {
 			if (!row.Geometry.IsValid()) return;
 			const bool shaped = row.Shape == ShapeKind::Mesh || row.Shape == ShapeKind::Hull ||
 								row.Shape == ShapeKind::Compound;
 			if (shaped && row.Geometry.Text().starts_with("editable-mesh://")) editable.push_back(entity);
-			if (row.Shape == ShapeKind::Compound) compounds.insert(row.Geometry.Text());
+			if (row.Shape != ShapeKind::Compound) return;
+			compounds.insert(row.Geometry.Text());
+			owners.push_back(entity);
 		});
 		std::ranges::sort(editable, {}, &Entity::Id);
+		std::ranges::sort(owners, {}, &Entity::Id);
 		const ShapedColliders &kept = ShapedCollidersOf(store);
 		CHECK(std::ranges::equal(kept.Editable(), editable));
+		CHECK(std::ranges::equal(kept.CompoundOwners(), owners));
 		CHECK(std::ranges::equal(kept.Compounds(), compounds, {}, &Name::Text));
 	}
 

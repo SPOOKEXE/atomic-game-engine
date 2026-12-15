@@ -43,6 +43,11 @@ namespace engine::scene {
 			return CompoundList;
 		}
 
+		// The colliders with the shape of a compound, sorted by entity.
+		std::span<const ecs::Entity> CompoundOwners() const {
+			return CompoundOwnerList;
+		}
+
 		// Brings the lists up to date. The whole world is read the first time,
 		// after a load, and in a world where nobody observes `Collider`.
 		void Sync(ecs::Store &store);
@@ -62,12 +67,14 @@ namespace engine::scene {
 
 		std::vector<ecs::Entity> EditableList;
 		std::vector<core::Name> CompoundList;
+		std::vector<ecs::Entity> CompoundOwnerList;
 		std::vector<Row> Rows;
 		std::vector<uint32_t> Vacant;
 		core::IdMap Places;
 		// How many colliders want each compound.
 		std::unordered_map<core::Name, uint32_t> Uses;
 		bool EditableMoved = false;
+		bool CompoundOwnersMoved = false;
 		bool CompoundsMoved = false;
 		// Whether the world has been read whole, so changes are enough.
 		bool Gathered = false;

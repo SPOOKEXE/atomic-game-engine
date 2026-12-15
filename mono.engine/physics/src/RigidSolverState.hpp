@@ -9,6 +9,7 @@
 #include "BodyTargets.hpp"
 #include "Islands.hpp"
 #include "JointRows.hpp"
+#include "LiveWelds.hpp"
 #include "RestingTouches.hpp"
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
@@ -41,6 +42,8 @@ namespace engine::physics {
 
 		// Parts welded together, found at the start of the step.
 		AssemblySet Assemblies;
+		// The welds that hold something that can move.
+		LiveWelds Welds;
 		// The parts given a velocity since then, by id; see `SpreadVelocity`.
 		std::vector<ecs::Entity> Launched;
 
@@ -126,78 +129,85 @@ namespace engine::physics {
 		// the rate changes.
 		float LastDelta = 0.0f;
 
-		// Calls `visit` with every array, for `MemoryStats`.
-		template <class Visit> void EachArray(Visit &&visit) const {
-			visit(Blocks.Velocities);
-			visit(Blocks.Inertias);
-			visit(Blocks.Kept);
-			visit(Blocks.Struck);
-			visit(Blocks.Contacts);
-			visit(Blocks.Joints);
-			visit(Blocks.TouchStart);
-			visit(Blocks.Touching);
-			visit(Blocks.Waves);
-			visit(Blocks.Islands);
-			visit(Blocks.Shapes);
-			visit(Blocks.ClusterBodies);
-			visit(Blocks.ClusterLinks);
-			visit(Blocks.ClusterFills);
-			visit(Blocks.Clusters);
-			visit(Blocks.Clustered);
-			visit(Blocks.ClusterWaves);
-			visit(Blocks.Factored);
-			visit(Blocks.Owns);
-			visit(Blocks.Holds);
-			visit(Blocks.Couplings);
-			visit(Blocks.Rows);
-			visit(Order.Slot);
-			visit(Order.Body);
-			visit(Order.Contacts);
-			visit(Order.Joints);
-			visit(Order.Island);
-			visit(Order.Parent);
-			visit(Order.Degree);
-			visit(Order.Neighbours);
-			visit(Order.Colour);
-			visit(Order.Count);
-			visit(Order.Scratch);
-			visit(Assemblies.List);
-			visit(Assemblies.Members);
-			visit(Launched);
-			visit(Targets);
-			visit(Lead);
-			visit(Movable);
-			visit(Spent);
-			visit(Bends);
-			visit(Across);
-			visit(Start);
-			visit(Solid);
-			visit(ContactEdges);
-			visit(Joints);
-			visit(JointActive);
-			visit(Packs);
-			visit(PackEdges);
-			visit(PackJoint);
-			visit(Jointed);
-			visit(Records);
-			visit(RecordsNext);
-			visit(Breaks);
-			visit(Sleep.Merged);
-			visit(Sleep.Delta);
-			visit(Sleep.Waking);
-			visit(Sleep.BodiesOf);
-			visit(Sleep.ContactsOf);
-			visit(Sleep.Bodies);
-			visit(Sleep.NextBody);
-			visit(Sleep.VacantBodies);
-			visit(Sleep.Contacts);
-			visit(Sleep.Points);
-			visit(Roused);
-			visit(Sleeping);
-			visit(Held);
-			visit(IslandRest);
-			visit(IslandGroup);
-			visit(ImpulseStart);
+		// The most bodies or contacts of any step lately, how many the arrays have
+		// grown for, and the steps since that was compared. See
+		// `PhysicsWorld::ReleaseSpare`.
+		size_t BusyLately = 0;
+		size_t GrownFor = 0;
+		uint32_t SinceCompared = 0;
+
+		// Calls `visit` with every array, for `MemoryStats` and `ReleaseSpare`.
+		template <class State, class Visit> static void EachArray(State &state, Visit &&visit) {
+			visit(state.Blocks.Velocities);
+			visit(state.Blocks.Inertias);
+			visit(state.Blocks.Kept);
+			visit(state.Blocks.Struck);
+			visit(state.Blocks.Contacts);
+			visit(state.Blocks.Joints);
+			visit(state.Blocks.TouchStart);
+			visit(state.Blocks.Touching);
+			visit(state.Blocks.Waves);
+			visit(state.Blocks.Islands);
+			visit(state.Blocks.Shapes);
+			visit(state.Blocks.ClusterBodies);
+			visit(state.Blocks.ClusterLinks);
+			visit(state.Blocks.ClusterFills);
+			visit(state.Blocks.Clusters);
+			visit(state.Blocks.Clustered);
+			visit(state.Blocks.ClusterWaves);
+			visit(state.Blocks.Factored);
+			visit(state.Blocks.Owns);
+			visit(state.Blocks.Holds);
+			visit(state.Blocks.Couplings);
+			visit(state.Blocks.Rows);
+			visit(state.Order.Slot);
+			visit(state.Order.Body);
+			visit(state.Order.Contacts);
+			visit(state.Order.Joints);
+			visit(state.Order.Island);
+			visit(state.Order.Parent);
+			visit(state.Order.Degree);
+			visit(state.Order.Neighbours);
+			visit(state.Order.Colour);
+			visit(state.Order.Count);
+			visit(state.Order.Scratch);
+			visit(state.Assemblies.List);
+			visit(state.Assemblies.Members);
+			visit(state.Launched);
+			visit(state.Targets);
+			visit(state.Lead);
+			visit(state.Movable);
+			visit(state.Spent);
+			visit(state.Bends);
+			visit(state.Across);
+			visit(state.Start);
+			visit(state.Solid);
+			visit(state.ContactEdges);
+			visit(state.Joints);
+			visit(state.JointActive);
+			visit(state.Packs);
+			visit(state.PackEdges);
+			visit(state.PackJoint);
+			visit(state.Jointed);
+			visit(state.Records);
+			visit(state.RecordsNext);
+			visit(state.Breaks);
+			visit(state.Sleep.Merged);
+			visit(state.Sleep.Delta);
+			visit(state.Sleep.Waking);
+			visit(state.Sleep.BodiesOf);
+			visit(state.Sleep.ContactsOf);
+			visit(state.Sleep.Bodies);
+			visit(state.Sleep.NextBody);
+			visit(state.Sleep.VacantBodies);
+			visit(state.Sleep.Contacts);
+			visit(state.Sleep.Points);
+			visit(state.Roused);
+			visit(state.Sleeping);
+			visit(state.Held);
+			visit(state.IslandRest);
+			visit(state.IslandGroup);
+			visit(state.ImpulseStart);
 		}
 	};
 }

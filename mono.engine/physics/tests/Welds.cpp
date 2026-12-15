@@ -1,6 +1,7 @@
 // Rigid assemblies built from both direct WeldConstraints and legacy Welds,
 // and the joint cap they share.
 
+#include "LiveWelds.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/ecs/Classes.hpp>
@@ -21,8 +22,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <random>
 #include <stdexcept>
+#include <vector>
 
 TEST_SUITE_ID("engine.physics.welds")
 
@@ -450,4 +454,76 @@ TEST_CASE(
 	CHECK(
 		world.Store.Get<scene::Transform>(bricks[11])->Frame.Position.X == Catch::Approx(1.0f).margin(0.1f)
 	);
+}
+
+TEST_CASE("the kept list of live welds is what a walk of every weld finds", "[physics][welds]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("welds.live");
+	physics::PreparePhysicsWorld(store);
+	std::mt19937 random{0x3E1D};
+	const auto below = [&](size_t count) { return random() % count; };
+	std::vector<ecs::Entity> parts, rows;
+	for (int at = 0; at < 40; at++)
+		parts.push_back(store.Create());
+	const auto toggle = [&]<class Tag>(ecs::Entity entity, Tag tag) {
+		if (store.Has<Tag>(entity))
+			store.Remove<Tag>(entity);
+		else
+			store.Set(entity, tag);
+	};
+	const auto part = [&] { return below(12) == 0 ? ecs::NULL_ENTITY : parts[below(parts.size())]; };
+	physics::LiveWelds live;
+	const auto check = [&] {
+		std::vector<ecs::Entity> joints, constraints;
+		const auto moves = [&](const auto &row) {
+			return row.Part0 != ecs::NULL_ENTITY && row.Part1 != ecs::NULL_ENTITY &&
+				   (store.Has<scene::Simulated>(row.Part0) || store.Has<scene::Simulated>(row.Part1));
+		};
+		store.Query<const scene::JointInstance>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity row, const scene::JointInstance &joint) {
+				if (moves(joint)) joints.push_back(row);
+			}
+		);
+		store.Query<const scene::WeldConstraint>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity row, const scene::WeldConstraint &weld) {
+				if (moves(weld)) constraints.push_back(row);
+			}
+		);
+		std::ranges::sort(joints, {}, &ecs::Entity::Id);
+		std::ranges::sort(constraints, {}, &ecs::Entity::Id);
+		live.Sync(store);
+		CHECK(std::ranges::equal(live.Joints(), joints));
+		CHECK(std::ranges::equal(live.Constraints(), constraints));
+	};
+	for (int step = 0; step < 1'500; step++) {
+		const size_t action = below(10);
+		if (action < 3 || rows.empty()) {
+			rows.push_back(store.Create());
+			if (below(2) == 0) store.Set(rows.back(), scene::JointInstance{.Part0 = part(), .Part1 = part()});
+			if (below(2) == 0)
+				store.Set(rows.back(), scene::WeldConstraint{.Part0 = part(), .Part1 = part()});
+		} else if (action < 5) {
+			toggle(parts[below(parts.size())], scene::Simulated{});
+		} else if (action == 5) {
+			const ecs::Entity row = rows[below(rows.size())];
+			if (store.Has<scene::WeldConstraint>(row))
+				store.GetMutable<scene::WeldConstraint>(row)->Part1 = part();
+		} else if (action == 6) {
+			toggle(rows[below(rows.size())], scene::OutsideWorld{});
+		} else if (action == 7) {
+			toggle(rows[below(rows.size())], scene::JointInstance{.Part0 = part(), .Part1 = part()});
+		} else if (action == 8) {
+			const size_t at = below(rows.size());
+			store.Destroy(rows[at]);
+			rows.erase(rows.begin() + std::ptrdiff_t(at));
+		} else {
+			const size_t at = below(parts.size());
+			store.Destroy(parts[at]);
+			parts[at] = store.Create();
+		}
+		if (below(6) == 0) store.ClearChanges();
+		if (below(3) == 0) check();
+	}
+	CHECK(live.Joints().size() > 20);
+	CHECK(live.Constraints().size() > 20);
 }

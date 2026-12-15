@@ -22,10 +22,10 @@ namespace engine::spatial {
 		// turn every query into a scan of the whole index.
 		constexpr size_t MINIMUM_BUCKET_COUNT = 64;
 
-		// The most it ever has. Four megabytes of bucket offsets, which is
-		// where a wider table stops paying for itself against the cost of
-		// touching it.
-		constexpr size_t MAXIMUM_BUCKET_COUNT = size_t{1} << 20;
+		// The most it ever has: sixteen megabytes of bucket offsets, reached by a
+		// grid of two million entries. The radix path sorts twenty bits of bucket
+		// and its scratch cap keeps it well under that many.
+		constexpr size_t MAXIMUM_BUCKET_COUNT = size_t{1} << 22;
 
 		// A promoted level only pays when its cells separate candidates. The
 		// distributed promoted benchmark stays sparse at this limit, while the
@@ -131,6 +131,18 @@ namespace engine::spatial {
 			add(total, bytes(level.Entries, level.Entries.size()));
 		}
 		return total;
+	}
+
+	void HashGrid::ReleaseSpare() {
+		ParallelBucketScratch.clear();
+		ParallelEntryScratch.clear();
+		ParallelKeys.clear();
+		ParallelKeyScratch.clear();
+		const auto cut = [](auto &...values) { (values.shrink_to_fit(), ...); };
+		cut(Proxies, Ranges, BucketStart, Entries, Oversized);
+		cut(ParallelBucketScratch, ParallelEntryScratch, ParallelKeys, ParallelKeyScratch);
+		for (LevelStorage &level : CoarseLevels)
+			cut(level.BucketStart, level.Entries);
 	}
 
 	bool HashGrid::Refit(size_t index, const core::AABB &bounds) {

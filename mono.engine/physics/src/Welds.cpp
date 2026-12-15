@@ -1,6 +1,7 @@
 #include "Assemblies.hpp"
 #include "Inertia.hpp"
 #include "JointsInternal.hpp"
+#include "LiveWelds.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
@@ -22,11 +23,13 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -356,6 +359,21 @@ namespace engine::physics {
 			return linear + angular.Cross(offset);
 		}
 
+		// Calls `visit` with each weld of the root: those in `live` for Workspace,
+		// every row for any other.
+		template <class Joint, class Visit>
+		void
+		EachWeld(ecs::Store &store, const PhysicsScope &scope, std::span<const Entity> live, Visit &&visit) {
+			if (scope.Primary) {
+				for (const Entity owner : live)
+					visit(owner, *store.Get<Joint>(owner));
+				return;
+			}
+			Scoped(store.Query<const Joint>(), scope).Each([&](Entity owner, const Joint &joint) {
+				if (InScopeRow(store, owner, scope)) visit(owner, joint);
+			});
+		}
+
 		// @param changed Filled with the roots whose members are not last step's.
 		void Gather(ecs::Store &store, const PhysicsScope &scope, std::vector<Entity> &changed) {
 			PhysicsWorld *world = scope.World;
@@ -367,10 +385,12 @@ namespace engine::physics {
 			edges.clear();
 			nextPoses.clear();
 
-			// Only this root's joints; see `scene/WorldMembership.hpp`.
-			Scoped(store.Query<const scene::JointInstance>(), scope)
-				.Each([&](Entity owner, const scene::JointInstance &joint) {
-					if (!InScopeRow(store, owner, scope)) return;
+			// Only this root's joints; see `scene/WorldMembership.hpp`. Workspace's
+			// come from the list of those that hold something that can move.
+			LiveWelds &live = PipelineInternals::Solver(*world).Welds;
+			if (scope.Primary) live.Sync(store);
+			EachWeld<scene::JointInstance>(
+				store, scope, live.Joints(), [&](Entity owner, const scene::JointInstance &joint) {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					if (!joint.Enabled || Still(store, joint.Part0, joint.Part1) ||
 						!PhysicsJointAdmitted(store, scope, owner) ||
@@ -380,11 +400,11 @@ namespace engine::physics {
 					edges.push_back(
 						RigidEdge{owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()}
 					);
-				});
+				}
+			);
 
-			Scoped(store.Query<const scene::WeldConstraint>(), scope)
-				.Each([&](Entity owner, const scene::WeldConstraint &joint) {
-					if (!InScopeRow(store, owner, scope)) return;
+			EachWeld<scene::WeldConstraint>(
+				store, scope, live.Constraints(), [&](Entity owner, const scene::WeldConstraint &joint) {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					if (Still(store, joint.Part0, joint.Part1) ||
 						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld")) {
@@ -413,7 +433,8 @@ namespace engine::physics {
 					if (joint.Enabled && PhysicsJointAdmitted(store, scope, owner)) {
 						edges.push_back(RigidEdge{owner, joint.Part0, joint.Part1, pose.Part0ToPart1});
 					}
-				});
+				}
+			);
 
 			std::sort(nextPoses.begin(), nextPoses.end(), [](const WeldPose &a, const WeldPose &b) {
 				return a.Owner.Id < b.Owner.Id;
@@ -427,20 +448,17 @@ namespace engine::physics {
 			std::vector<Entity> alone;
 			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 			if (shapes != nullptr && shapes->CompoundCount() != 0) {
-				Scoped(
-					store.Query<const scene::Collider, const scene::RigidBody>().With<scene::Simulated>(),
-					scope
-				)
-					.Each([&](Entity part, const scene::Collider &collider, const scene::RigidBody &body) {
-						if (collider.Shape != scene::ShapeKind::Compound ||
-							body.Kind != scene::BodyKind::Dynamic ||
-							CompoundOf(collider, shapes) == nullptr || !InScopeRow(store, part, scope) ||
-							store.Has<scene::CharacterRoot>(part) ||
-							store.Get<scene::Transform>(part) == nullptr)
-							return;
-						ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-						alone.push_back(part);
-					});
+				const std::span<const Entity> owners = scene::ShapedCollidersOf(store).CompoundOwners();
+				for (const Entity part : owners) {
+					const auto *body = store.Get<scene::RigidBody>(part);
+					if (body == nullptr || body->Kind != scene::BodyKind::Dynamic ||
+						!store.Has<scene::Simulated>(part) || store.Has<scene::CharacterRoot>(part) ||
+						store.Get<scene::Transform>(part) == nullptr || !InScope(store, part, scope) ||
+						CompoundOf(*store.Get<scene::Collider>(part), shapes) == nullptr)
+						continue;
+					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+					alone.push_back(part);
+				}
 			}
 
 			std::vector<RigidNode> before;
