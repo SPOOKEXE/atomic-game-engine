@@ -122,6 +122,27 @@ TEST_CASE("a cell bundle has one encoding and comes back whole", "[assets][cell]
 	// A group region's own cell is off the grid, and nothing else that far is.
 	const std::array<int32_t, 3> group{CellBundle::GROUP_AXIS, 3, 0};
 	CHECK(assets::CellBundleName("Town", group) == "cells/Town/group_3.acell");
+
+	// Eight cells are downloaded together, a group alone, and nothing else is a block.
+	const auto blockOf = [](const std::array<int32_t, 3> &cell) {
+		return assets::CellBundleBlock(assets::CellBundleName("Town", cell));
+	};
+	CHECK(blockOf({0, 0, 0}) == "cells/Town/0_0_0");
+	CHECK(blockOf({1, 1, 1}) == blockOf({0, 0, 0}));
+	CHECK(blockOf({-1, 0, 0}) == "cells/Town/-1_0_0");
+	CHECK(blockOf({-2, 1, 0}) == blockOf({-1, 0, 0}));
+	CHECK(blockOf({2, 0, 0}) != blockOf({0, 0, 0}));
+	CHECK(blockOf(group) == "cells/Town/group_3");
+	for (const char *name :
+		 {"",
+		  "0_0_0.acell",
+		  "cells/0_0_0.acell",
+		  "cells/Town/0_0.acell",
+		  "cells/Town/0_0_0_0.acell",
+		  "cells/Town/a_0_0.acell",
+		  "cells/Town/99999999999_0_0.acell",
+		  "cells/Town/0_0_0.amesh"})
+		CHECK(assets::CellBundleBlock(name).empty());
 	town.Coordinate = group;
 	CHECK(town.Validate() == CellBundleStatus::Malformed);
 	for (assets::CellRoot &root : town.Roots)

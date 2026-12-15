@@ -196,4 +196,14 @@ namespace engine::assets {
 	//
 	// @return The name, `cells/<world>/<x>_<y>_<z>.acell`, or `group_<number>.acell` there.
 	std::string CellBundleName(std::string_view world, const std::array<int32_t, 3> &coordinate);
+
+	// Which cells are downloaded together: the eight of one block of two by two by
+	// two. A group is a block of its own.
+	//
+	// Alone, the cells around a viewer would be a round trip each. All of a world
+	// together, the first of them would bring the rest.
+	//
+	// @param name What `CellBundleName` made.
+	// @return The block's name, or empty for any other name.
+	std::string CellBundleBlock(std::string_view name);
 }

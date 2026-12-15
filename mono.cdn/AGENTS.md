@@ -260,6 +260,11 @@ for it. Packing smallest-first would fill whole groups with tiny assets and
 strand the large ones alone - every group then pathological in one direction or
 the other.
 
+**`GroupCandidate::Alone` keeps an affinity out of that packing**, and streaming
+cells are published with it. Their affinity is the block of two by two by two
+cells `assets::CellBundleBlock` names and not their folder: in one group, the
+first cell somebody stands near would bring the whole world.
+
 **Grouping is deterministic.** Two origins that group the same content
 differently prepare and cache different bundles for it, and nothing anywhere
 reports that they have stopped sharing. That is why clusters come out of a

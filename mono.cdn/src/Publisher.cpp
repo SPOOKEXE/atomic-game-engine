@@ -1,4 +1,5 @@
 #include <engine/assets/AssetKind.hpp>
+#include <engine/assets/CellBundle.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
@@ -188,11 +189,15 @@ namespace cdn {
 
 			const ContentHash root = manifest.AddAsset(name, engine::assets::KindOfName(name), chunks);
 
+			const std::string block = form == engine::assets::ContentForm::ACell
+										  ? engine::assets::CellBundleBlock(name)
+										  : std::string{};
 			candidates.push_back(
 				GroupCandidate{
 					.Root = root,
 					.Bytes = static_cast<uint64_t>(bytes->size()),
-					.Affinity = AffinityOf(name),
+					.Affinity = AffinityOf(block.empty() ? name : block + "/"),
+					.Alone = !block.empty(),
 					.Priority = 0,
 				}
 			);

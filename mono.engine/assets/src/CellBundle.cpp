@@ -2,8 +2,10 @@
 #include <engine/core/Bytes.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -380,5 +382,25 @@ namespace engine::assets {
 		name.append("_").append(std::to_string(coordinate[2]));
 		name.append(".acell");
 		return name;
+	}
+
+	std::string CellBundleBlock(std::string_view name) {
+		const size_t slash = name.find_last_of('/');
+		if (!name.starts_with("cells/") || !name.ends_with(".acell") || slash < 6) return {};
+		name.remove_suffix(std::string_view(".acell").size());
+		std::string_view place = name.substr(slash + 1);
+		if (place.starts_with("group_")) return std::string(name);
+		std::string block(name.substr(0, slash));
+		for (int axis = 0; axis < 3; axis++) {
+			int32_t at = 0;
+			const auto [end, failed] = std::from_chars(place.data(), place.data() + place.size(), at);
+			if (failed != std::errc{}) return {};
+			place.remove_prefix(static_cast<size_t>(end - place.data()));
+			if (axis < 2 ? !place.starts_with('_') : !place.empty()) return {};
+			if (axis < 2) place.remove_prefix(1);
+			// Rounds down on both sides of the origin.
+			block.append(axis == 0 ? "/" : "_").append(std::to_string(at >> 1));
+		}
+		return block;
 	}
 }

@@ -3345,6 +3345,15 @@ portal-interest-bench samples="31":
     cmake --build --preset bench --target bench_scene
     ./.cache/build/bench/bench/bench_scene --suite engine.scene.bench.portalinterest --samples {{samples}}
 
+# How long a viewer waits for the cells around it: from a store, from the disk
+# cache, and when they had not been let go yet.
+[group('bench')]
+[doc("Measure streaming cells from a cold and a warm cache.")]
+cell-cache-bench:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_unified_tests
+    ./.cache/build/bench/bench/bench_unified_tests --suite unified.bench.cellcache --samples 1 --warmup-samples 0
+
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]
 [doc("Compare synchronous descendant-removal fan-out at several hierarchy depths.")]
