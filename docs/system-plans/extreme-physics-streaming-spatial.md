@@ -76,12 +76,22 @@ physics, and each owner of world-space state moves its own:
 
 | Owner | What moves |
 |---|---|
-| scene | `Transform`, `PreviousTransform`, attachments pinned to nothing, streaming leases |
-| physics | Warm-start contact points; the static index rebuilds; nothing wakes and no contact is lost |
+| scene | `Transform`, `PreviousTransform`, attachments pinned to nothing, streaming leases, wetness strokes, wormhole riders, physical particles, stored cells |
+| physics | Warm-start contact points, joints pinned to the world; the static index rebuilds; nothing wakes and no contact is lost |
+| effects | Particles on the CPU and the points of every trail |
+| deform | Cloth, soft bodies with their tissue, strands, and the body surfaces they press on |
+| script | Placement tweens, and where a character last saw its target |
+| replication, client | Snapshot history, and the local player's prediction |
+| render | Particles on the device: one compute pass adds the move to every row before anything is born |
 | world | `CellGrid` adds the origin in double, so a cell keeps its coordinate and name across a shift |
 
 An owner registers its part once with `world::RegisterOriginShift`. State that
-is rebuilt from `Transform` each tick needs nothing. `scene::FollowWorldOrigin`
+is rebuilt from `Transform` each tick needs nothing. What nobody can move
+registers a hold with `world::RegisterOriginHold`: while a world has one, its
+origin stays, and the log says which feature holds it. The holds are weather, a
+device body field, a far model outside the world and a wormhole to another
+world. A row a shift leaves more than 4,096 m behind keeps its place in double
+(`world::FarPlace`), so a trip out and home gives it back to the bit. `scene::FollowWorldOrigin`
 runs as `scene.world-origin`, which every host that registers the cell
 simulation gets.
 
@@ -93,16 +103,21 @@ camera when there are none. Leases spread wider than `RebaseDistance` leave the
 origin where it is and say so in `WorldOrigin::Spread`. Only the authority
 decides; a replica follows.
 
-**Wire.** `world.WorldOrigin` crosses as a world resource. A replica that
-receives a new origin shifts its own world first, then applies the rows that
-came with it, so a row that was not resent is still right and a resent one
-agrees. The authority resends each moved `Transform` once.
+**Wire.** Every delta and every chunk of a snapshot, both ways, starts with the
+origin its positions are relative to, so the two cannot be applied apart. A
+replica moves to that origin before it writes a row. The server moves what a
+client claims from the client's origin to its own. A position crosses as 16 bits
+an axis over 2,048 m either side of the origin and is clamped past that, as it
+was before origins moved.
 
 **Render.** Draws `Transform` as it is. The camera stays within
 `RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.
 
-**Saves and cells.** The origin is saved with the world. A cell stored in
-memory records the origin it left under and comes back moved by the difference.
+**Saves and cells.** The origin is saved with the world, in a world document
+too. A cell stored in memory, a baked bundle and a cell record each say which
+origin they are relative to and come back moved by the difference. A file made
+at the world's zero has the bytes it had before: the origin is in version 2 of
+both formats, which is written only away from zero.
 
 **The test.** `physics/tests/e2e/WorldOrigin.cpp`: a crate pushed at 18 m/s
 slides into a wall beside a sleeping stack, once at zero and once 1,000 km out
@@ -113,19 +128,19 @@ and end. The same scene in plain float drifts 0.46 m, so the test can tell.
 `world/tests/WorldOrigin.cpp` checks the shift, the codec and cell names, and
 `physics/tests/e2e/SimulationRings.cpp` brings a stored pile back after a shift.
 
-**Not done yet.**
+**Known limits.**
 
-- Cell bundles and cell records do not carry the origin, so a world that bakes
-  or records cells while its origin is away from zero puts them back off by
-  the difference. Both formats need a version with the origin in it.
-- A world-pinned joint (`Part1` null) is solved against world zero, which a
-  shift moves. Particle fields, wetness strokes, soft bodies and wormhole riders
-  keep world positions of their own and have no part in a shift yet.
-- A shift's rows and its origin are assumed to reach a replica in the same
-  delta. Nothing in `Authority` enforces it; rows that arrived first would move
-  twice.
+- The origin of a replica is its host's. A replica that uses a held feature of
+  its own, such as weather only it shows, is warned in the log and moved anyway.
+- An emitter's `NoiseStrength` pushes by position, so its swirls jump to another
+  part of the pattern when the origin moves. The particles stay where they are.
+- A model stored outside the world holds the origin once a move would leave it
+  more than 4,096 m away.
+- `replication::Rewind` has no users yet and is not moved. Whoever uses it has to
+  register its part.
 
-**Left for a decision.**
+**Left for a decision.** Until it is made, a world has one origin, and what
+scripts see is unchanged: positions relative to it.
 
 - Players farther apart than `RebaseDistance` in one world. One origin cannot
   serve both. An origin for each island would give `Transform` two meanings in

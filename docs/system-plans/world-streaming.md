@@ -8,8 +8,8 @@ is, filled in with scenery each client builds for itself, and seen or entered
 through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
 near it, leave the world while nobody is in range, and be as it was after the
 server restarts. Phase 7 is built where travel meets cells, and phase 8 found
-nothing left to remove. The Studio panel is built in part; what it lacks is
-listed under it below.
+nothing left to remove. The Studio panel is built; its limits are listed under
+it below.
 
 | Part | Where it is |
 |---|---|
@@ -139,11 +139,33 @@ Decisions the build made that the sections below leave open:
   many arrive together and where it passes `MaximumActiveCells`. Picking a cell
   selects its members, and the overlay draws the nearest 512 cells coloured by
   what they do.
-- The panel does not have: split and merge (the grid is even, so only the cell
-  size changes, and that needs a bake), a rebake button apart from publishing,
-  portal and recursion-cost preview, hot-swap diagnostics, import and export
-  progress, or pinning the revision of a cell being edited. Studio holds whole
-  worlds and never evicts, so nothing it edits can be lost to eviction.
+- Split halves `CellSize` and Merge doubles it, because the grid is even. A
+  cell's policy, simulation, priority and placeholder go to all eight cells it
+  becomes, so a split and a merge give back what was there. A merge of cells set
+  differently is refused. It is one undo step, and a world that was baked is
+  baked again after it.
+- Rebake reads the tree once and then writes every cell's bundle over several
+  frames, with progress and Cancel. Publishing uses the same baker and always
+  bakes all. A bake writes nothing until every cell is encoded: files first,
+  then the rows' names. One refused cell keeps every last good bundle, and the
+  panel names each refused cell and why. Compare does the same without writing,
+  and marks each cell same, edited, new, emptied or refused. An edit in the
+  middle ends a bake.
+- A cell's row keeps its baked root until a whole bake succeeds, so editing a
+  cell never changes what is published. In a running world whose cells may rest,
+  the cells of the selection (16 at most) are leased, so none is rested or stored
+  under an edit. A cell that failed to load shows why, how often it was tried and
+  when it is tried again.
+- Wormhole cost says what wormholes add along the recorded path, or at the eye:
+  far sides seen and arrived at, how deep, loops, and cells and instances wanted
+  only because of a mouth. A path is looked at in 256 places at most. Validate
+  names mouths that lead nowhere or to a world that is not there.
+- Importing a world file loads its cells on the thread that prepares it, in the
+  progress window, and can be cancelled. An export's window counts cell bundles.
+- Limits: opening or importing a whole game has no progress window, so its cells
+  are waited for with the editor still. A resize that would pass 65,536 cells or
+  leave the 4 m to 16,384 m edge range is refused. Studio holds whole worlds and
+  never evicts, so nothing it edits can be lost to eviction.
 
 ### Migrating a world
 
@@ -156,8 +178,8 @@ Decisions the build made that the sections below leave open:
 4. Choose `Simulation` for the world and for cells that differ:
    `SuspendWhenEmpty` for most, `PersistAndUnload` for large ones nobody visits
    often, `OfflineAdvance` where scripts catch up through `CellResumed`.
-5. Publish. Publishing bakes the cells, and the server checks the bundles
-   against its world at start.
+5. Compare, and put right any cell it refuses. Then Publish. Publishing bakes
+   the cells, and the server checks the bundles against its world at start.
 6. Record a path through the busiest part and read Budget against
    `MaximumActiveCells` and the memory budget.
 
