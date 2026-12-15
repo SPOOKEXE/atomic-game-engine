@@ -284,6 +284,33 @@ TEST_CASE("a deliberately diverged replica is found and repaired", "[replication
 	REQUIRE(pair.Authority_.Stats().DisputesRefused == 0);
 }
 
+TEST_CASE("a slice cut to fit its message is audited whole all the same", "[replication][audit]") {
+	// Room for one group of the two the settings ask for. The rest of the slice
+	// has to be what the next audit starts with, or a world that does not change
+	// has the same entities left out of every sweep.
+	AuthoritySettings settings = Pair::Enabled();
+	settings.ChunkBytes = 260;
+	settings.Audit.EveryTicks = 1;
+	Pair pair(settings);
+
+	std::vector<Entity> entities;
+	for (int index = 0; index < 80; index++) {
+		entities.push_back(pair.Server.Create());
+		pair.Server.Set<Spot>(entities.back(), Spot{static_cast<float>(index), 0.0f});
+	}
+	REQUIRE(pair.Join(256));
+	pair.Run(16);
+	REQUIRE(pair.Groups == 1);
+
+	for (const Entity entity : entities)
+		pair.Client.GetMutable<Spot>(entity)->X = -1.0f;
+	pair.Run(60);
+	for (size_t index = 0; index < entities.size(); index++) {
+		INFO("entity " << index);
+		CHECK(pair.Client.Get<Spot>(entities[index])->X == static_cast<float>(index));
+	}
+}
+
 TEST_CASE("an entity missing from a replica is found too", "[replication][audit]") {
 	// The lost creation, which is the other half of the class this catches:
 	// the server is certain the client holds something it has never had, and

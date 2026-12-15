@@ -2416,6 +2416,9 @@ namespace engine::replication {
 		// capped for one level up.
 		std::vector<std::byte> encoded = Encode(signatures);
 		while (!signatures.Groups.empty() && encoded.size() > Settings_.ChunkBytes) {
+			// What is cut is where the next slice starts. Stepped over, it would
+			// be cut from every sweep of a world that does not change.
+			client.AuditCursor = signatures.Groups.back().Entities.front().Id;
 			signatures.Groups.pop_back();
 			encoded = Encode(signatures);
 		}

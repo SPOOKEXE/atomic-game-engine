@@ -291,10 +291,26 @@ the honest bound on that case is the one this module already has:
 hold never lets `Applied` move. `Statistics::Disputed` is the number that says
 whether any of this is happening.
 
+**A slice cut to fit its message is where the next one starts.** Two groups of
+long entity lists can pass `ChunkBytes`, so the last one is dropped, and the
+cursor goes back to it. A cursor left past it would skip the same entities on
+every sweep of a world at rest.
+
 **It is off by default and `mono.server` turns it on.** A quiet world sends
 nothing is a property this file states two sections down, and anti-entropy is
 exactly the thing that has to speak on a world at rest. Those cannot both hold,
 so which one a host wants is the host's to say.
+
+## A child waits for its parent by number, not by age
+
+`ecs.Hierarchy` crosses as a parent's handle, and rows are ranked by value rather
+than by tree, so a child's row can arrive whole ticks before its parent has a
+node to be linked under. That tick is acknowledged, so the authority does not
+send the row again. The replica therefore keeps the pair in `Waiting_` until the
+parent can be linked, the child is sent elsewhere, or either of them is
+destroyed. The list is bounded by a count and never by a number of messages: one
+tick can come in more messages than any such limit. `Statistics::Waiting` is how
+many wait now and `Orphaned` how many were given up.
 
 ## Time is passed in, never read
 

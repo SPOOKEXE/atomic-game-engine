@@ -2220,6 +2220,95 @@ TEST_CASE("an entity held too long is shown anyway", "[replication]") {
 	CHECK(pair.Client.ParentOf(child) == room);
 }
 
+// The bandwidth budget orders rows by what they are worth and not by the tree, so
+// a child's parent can arrive a whole tick before the parent's own row does. That
+// tick is acknowledged, so nobody sends the child's again.
+TEST_CASE("a child waits for a parent whose own row comes in a later tick", "[replication]") {
+	Pair pair;
+	const Entity room = pair.Server.Create();
+	pair.Server.Set<Spot>(room, Spot{1.0f, 0.0f});
+	REQUIRE(pair.Join());
+	pair.Client.Set<engine::ecs::Hierarchy>(room, engine::ecs::Hierarchy{});
+
+	const Entity model = pair.Server.Create();
+	const Entity child = pair.Server.Create();
+	uint64_t tick = pair.Now + 1;
+	const auto receive = [&](const std::vector<std::byte> &message) {
+		REQUIRE(pair.Replica_.Receive(pair.Client, message) == ApplyStatus::Ok);
+	};
+	const auto parent = [&](Entity entity, Entity under) {
+		receive(replication_test::ParentPart(tick++, 0, true, entity, under));
+	};
+	receive(replication_test::Spawn(tick, model));
+	receive(replication_test::Spawn(tick, child));
+
+	// One part, and more parts than an arrival is held for.
+	const uint16_t parts = GENERATE(as<uint16_t>{}, 1, 32);
+	for (uint16_t part = 0; part < parts; part++) {
+		const bool names = part == parts / 8;
+		receive(
+			replication_test::ParentPart(
+				tick, part, part + 1 == parts, names ? child : Entity{}, names ? model : Entity{}
+			)
+		);
+	}
+	tick++;
+	CHECK(pair.Replica_.Applied() == tick - 1);
+	CHECK(pair.Client.ParentOf(child) == Entity{});
+	CHECK(pair.Replica_.Stats().Waiting == 1);
+
+	SECTION("and goes under it then") {
+		parent(Entity{}, Entity{});
+		CHECK(pair.Client.ParentOf(child) == Entity{});
+		parent(model, room);
+		CHECK(pair.Client.ParentOf(model) == room);
+		CHECK(pair.Client.ParentOf(child) == model);
+	}
+	SECTION("unless it has been sent somewhere else since") {
+		parent(child, room);
+		CHECK(pair.Client.ParentOf(child) == room);
+		parent(model, room);
+		CHECK(pair.Client.ParentOf(child) == room);
+	}
+	SECTION("or one of the two is gone") {
+		engine::replication::Structure structure;
+		structure.Tick = tick;
+		structure.Destroyed.push_back(GENERATE(true, false) ? model : child);
+		engine::core::ByteWriter message;
+		WriteMessage(message, structure);
+		receive({message.Bytes().begin(), message.Bytes().end()});
+	}
+	CHECK(pair.Replica_.Stats().Waiting == 0);
+	CHECK(pair.Replica_.Stats().Orphaned == 0);
+}
+
+TEST_CASE("an arrival moved before its tick is whole goes where it was moved", "[replication]") {
+	Pair pair;
+	const Entity first = pair.Server.Create();
+	const Entity second = pair.Server.Create();
+	for (const Entity entity : {first, second})
+		pair.Server.Set<Spot>(entity, Spot{});
+	REQUIRE(pair.Join());
+	for (const Entity entity : {first, second})
+		pair.Client.Set<engine::ecs::Hierarchy>(entity, engine::ecs::Hierarchy{});
+
+	const Entity child = pair.Server.Create();
+	const uint64_t tick = pair.Now + 1;
+	const Entity moved = GENERATE(true, false) ? second : Entity{};
+	for (const std::vector<std::byte> &message :
+		 {replication_test::Spawn(tick, child),
+		  replication_test::ParentPart(tick, 0, false, child, first),
+		  replication_test::ParentPart(tick + 1, 0, false, child, moved)})
+		REQUIRE(pair.Replica_.Receive(pair.Client, message) == ApplyStatus::Ok);
+	CHECK(pair.Client.ParentOf(child) == Entity{});
+	REQUIRE(
+		pair.Replica_.Receive(
+			pair.Client, replication_test::ParentPart(tick + 1, 1, true, Entity{}, Entity{})
+		) == ApplyStatus::Ok
+	);
+	CHECK(pair.Client.ParentOf(child) == moved);
+}
+
 TEST_CASE(
 	"input consumption uses the client clock and is carried by complete updates", "[replication][input-clock]"
 ) {

@@ -72,14 +72,20 @@ namespace engine::replication {
 		// **Not a failure and not to be dropped.** `ecs.Hierarchy` crosses as a
 		// parent handle and nothing else, and a child's may arrive in the same
 		// delta that creates its parent or one before it - so "the parent is not
-		// here" is an ordinary tick. `Replica` keeps these and retries them,
-		// bounded by `HOLD_DELTAS`, which is the bound it already holds an
-		// arriving entity for.
+		// here" is an ordinary tick. The sender has been told the row arrived
+		// and does not send it again, so `Replica` keeps these until the parent
+		// can be linked.
 		//
 		// Empty on almost every delta: it costs a vector nobody allocates into.
 		//
 		// @since v0.18
 		std::vector<DeferredParent> Deferred;
+
+		// The entities whose parent this delta did settle, be it to none. What
+		// was kept for one of them from an earlier delta is out of date.
+		//
+		// @since v0.27
+		std::vector<ecs::Entity> Linked;
 	};
 
 	// Writes a delta's component values into a world.

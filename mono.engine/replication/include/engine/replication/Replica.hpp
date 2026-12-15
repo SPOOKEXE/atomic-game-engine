@@ -37,6 +37,7 @@
 
 namespace engine::replication {
 	class ReplicationObservations;
+	struct WriteOutcome;
 
 	// Why a message was refused.
 	//
@@ -274,19 +275,21 @@ namespace engine::replication {
 			// link delivering more late than useful.
 			uint64_t Stale = 0;
 
-			// Parents named by a delta that never turned up.
+			// Children waiting now for a parent that cannot be linked yet.
 			//
-			// **A number that should stay at zero.** `ecs.Hierarchy` crosses as
-			// a parent handle and the tree is rebuilt from it, so a parent that
-			// has not arrived within `HOLD_DELTAS` leaves its child unparented
-			// - visible in the wrong place rather than invisible, which is the
-			// better of the two, but wrong either way. A figure that climbs
-			// means the sender is emitting children of rows this replica is not
-			// being sent: an interest filter that admits one half of a pair, or
-			// two builds that disagree about what is replicated.
+			// `ecs.Hierarchy` crosses as a parent handle and the tree is rebuilt
+			// from it, and a child's row may come ticks before its parent's own.
+			// It is out of the tree until then. A figure that does not go back
+			// to zero means the sender is emitting children of rows this replica
+			// is not being sent: an interest filter that admits one half of a
+			// pair, or two builds that disagree about what is replicated.
 			//
-			// Also counted when the wait list is full, which is the same fault
-			// arriving faster.
+			// @since v0.27
+			uint64_t Waiting = 0;
+
+			// Children given up on because `MAXIMUM_DEFERRED` were waiting. Each
+			// is a root the sender never made one. **A number that should stay
+			// at zero.**
 			//
 			// @since v0.18
 			uint64_t Orphaned = 0;
@@ -406,6 +409,17 @@ namespace engine::replication {
 		void ReleaseArrivals(ecs::Store &store);
 		//@}
 
+		// Keeps what a delta said about parents: a child it settled is no longer
+		// waiting, an arrival goes where it was last sent, and one whose parent
+		// could not be linked waits for it.
+		void TakeParents(const WriteOutcome &outcome);
+
+		// Puts `child` in the list of those waiting for a parent.
+		void WaitForParent(ecs::Entity child, ecs::Entity parent);
+
+		// Links every waiting child whose parent is in the tree by now.
+		void LinkWaiting(ecs::Store &store);
+
 		// One entity waiting for the rest of its tick.
 		struct Arrival {
 			ecs::Entity Entity;
@@ -428,14 +442,12 @@ namespace engine::replication {
 		// nothing says it happened.
 		static constexpr uint64_t HOLD_DELTAS = 8;
 
-		// The most entities that may be waiting at once.
+		// The most entities that may be waiting for a parent at once.
 		//
-		// **A bound on the list as well as on each entry's age**, because the
-		// two fail differently: an entry ages out because its tick never
-		// completed, and the list grows because many of them did not. A sender
-		// emitting parents this replica will never have - an interest filter
-		// that hides them, a build that disagrees - would otherwise be a vector
-		// that only grows.
+		// They wait by number and not by age, because the row is acknowledged
+		// and will not come again. A sender emitting parents this replica will
+		// never have - an interest filter that hides them, a build that
+		// disagrees - would otherwise be a vector that only grows.
 		//
 		// Generous against what a real tick carries: a delta names a few
 		// hundred rows and almost none of them defer.
@@ -471,6 +483,10 @@ namespace engine::replication {
 		// Entities created and not yet shown. A vector rather than a map: a
 		// tick's spawns are a handful, and this is walked whole or not at all.
 		std::vector<Arrival> Arriving_;
+
+		// Entities whose parent was named before it could be linked, each once.
+		// The child, then the parent.
+		std::vector<std::pair<ecs::Entity, ecs::Entity>> Waiting_;
 		Parts Counting;
 		core::Name ObservationWorld;
 		core::Name ObservationAuthority;

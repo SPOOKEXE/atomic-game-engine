@@ -89,7 +89,10 @@ namespace engine::replication {
 				} else if (resource) {
 					store.RemoveResourceById(id);
 				} else if (store.Alive(entity)) {
-					if (id == hierarchy) (void)store.SetParent(entity, ecs::NULL_ENTITY);
+					if (id == hierarchy) {
+						(void)store.SetParent(entity, ecs::NULL_ENTITY);
+						outcome.Linked.push_back(entity);
+					}
 					store.RemoveComponent(entity, id);
 				} else {
 					outcome.Whole = false;
@@ -222,7 +225,9 @@ namespace engine::replication {
 					// is not here: one that is here but has no node yet, and one
 					// that is already below this row. Asking it and keeping
 					// what it would not take covers every reason at once.
-					if (!store.SetParent(entity, node->Parent) && node->Parent != ecs::NULL_ENTITY) {
+					if (store.SetParent(entity, node->Parent) || node->Parent == ecs::NULL_ENTITY) {
+						outcome.Linked.push_back(entity);
+					} else {
 						outcome.Deferred.push_back(DeferredParent{entity, node->Parent});
 					}
 				} else {
