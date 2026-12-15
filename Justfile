@@ -2990,6 +2990,16 @@ continuous-collision-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.continuous --all --samples {{samples}}
 
+# Sixty-four cars driving on four floor materials and parked, and sixty-four
+# characters limp and standing. Output remains on the terminal and no benchmark
+# file is made.
+[group('bench-physics')]
+[doc("Measure vehicles and ragdolls.")]
+vehicle-ragdoll-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_physics
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.vehicles --all --samples {{samples}}
+
 [group('bench-physics')]
 [doc("Measure dynamic BVH work.")]
 dynamic-bvh-bench samples="5":
