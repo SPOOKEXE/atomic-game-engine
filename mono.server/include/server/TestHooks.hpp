@@ -1,6 +1,6 @@
 #pragma once
 
-// The server's `test.*` hooks, armed by the `--test-*` flags of a build that has
+// The server's test hooks, armed by the `--test-` flags of a build that has
 // them. `docs/hooks.toml` lists both, and `just hooks-check` holds it to this file.
 
 #include <engine/core/TestHook.hpp>
