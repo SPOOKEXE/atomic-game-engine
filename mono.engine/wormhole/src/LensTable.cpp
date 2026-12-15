@@ -52,10 +52,20 @@ namespace engine::wormhole {
 			const double u = (l + profile.HalfLength) / profile.Spacing;
 			const long index = static_cast<long>(std::floor(u));
 			const double t = u - static_cast<double>(index);
-			const double a = At(profile, index - 1).Radius;
-			const double b = At(profile, index).Radius;
-			const double c = At(profile, index + 1).Radius;
-			const double d = At(profile, index + 2).Radius;
+			// Four samples in a row, from the profile itself unless they run past an end.
+			std::array<double, 4> ends;
+			const double *samples = nullptr;
+			if (index >= 1 && index + 2 < static_cast<long>(profile.Radius.size())) {
+				samples = &profile.Radius[static_cast<size_t>(index - 1)];
+			} else {
+				for (long offset = 0; offset < 4; ++offset)
+					ends[static_cast<size_t>(offset)] = At(profile, index - 1 + offset).Radius;
+				samples = ends.data();
+			}
+			const double a = samples[0];
+			const double b = samples[1];
+			const double c = samples[2];
+			const double d = samples[3];
 			const double linear = -a + c;
 			const double square = 2.0 * a - 5.0 * b + 4.0 * c - d;
 			const double cube = -a + 3.0 * b - 3.0 * c + d;
@@ -65,29 +75,16 @@ namespace engine::wormhole {
 			};
 		}
 
-		struct ReducedState {
-			double L = 0.0;
+		// The rates of momentum and angle along the geodesic of
+		// dl^2 + rho(l)^2 dphi^2 with impact b. The rate of l is the momentum.
+		struct GeodesicRate {
 			double Momentum = 0.0;
 			double Angle = 0.0;
 		};
 
-		// The geodesic equations of dl^2 + rho(l)^2 dphi^2 with impact b.
-		ReducedState Derivative(const LensProfile &profile, const ReducedState &state, double impact) {
-			const auto [radius, slope] = RadiusAt(profile, state.L);
-			const double inverse = 1.0 / radius;
-			return {
-				state.Momentum,
-				impact * impact * slope * inverse * inverse * inverse,
-				impact * inverse * inverse,
-			};
-		}
-
-		ReducedState Add(const ReducedState &state, const ReducedState &rate, double step) {
-			return {
-				state.L + rate.L * step,
-				state.Momentum + rate.Momentum * step,
-				state.Angle + rate.Angle * step
-			};
+		GeodesicRate RateAt(const RadiusSlope &at, double impact) {
+			const double inverse = 1.0 / at.Radius;
+			return {impact * impact * at.Slope * inverse * inverse * inverse, impact * inverse * inverse};
 		}
 
 		// Any unit vector perpendicular to `axis`.
@@ -309,45 +306,52 @@ namespace engine::wormhole {
 
 	LensSample TraceLens(const LensProfile &profile, double lensRadius, double l, double theta) {
 		const double impact = ProfilePoint(profile, l).X * std::sin(theta);
-		ReducedState state{l, std::cos(theta), 0.0};
+		double position = l;
+		double momentum = std::cos(theta);
+		double turned = 0.0;
 		const double halfLength = profile.HalfLength;
 		const double curvedStep = CURVED_STEP_SAMPLES * profile.Spacing;
 		double travelled = 0.0;
 		for (int iteration = 0; iteration < TRACE_STEP_LIMIT; ++iteration) {
-			if (std::abs(state.L) >= halfLength - 1e-12 * halfLength && state.L * state.Momentum > 0.0) {
+			if (std::abs(position) >= halfLength - 1e-12 * halfLength && position * momentum > 0.0) {
 				// Out on a flat sheet. The direction angle is the Cartesian one and
 				// holds along the straight line; back the overshoot off to the lens.
-				const double sign = state.L > 0.0 ? 1.0 : -1.0;
-				const double radius = ProfilePoint(profile, state.L).X;
-				const double direction = state.Angle + std::atan2(impact / radius, sign * state.Momentum);
-				const double cosine = std::cos(direction - state.Angle);
+				const double sign = position > 0.0 ? 1.0 : -1.0;
+				const double radius = ProfilePoint(profile, position).X;
+				const double direction = turned + std::atan2(impact / radius, sign * momentum);
+				const double cosine = std::cos(direction - turned);
 				const double along = radius * cosine;
 				const double back =
 					along -
 					std::sqrt(std::max(along * along - (radius * radius - lensRadius * lensRadius), 0.0));
 				const double px = radius - back * cosine;
-				const double py = -back * std::sin(direction - state.Angle);
-				return {sign, direction, state.Angle + std::atan2(py, px), travelled - back};
+				const double py = -back * std::sin(direction - turned);
+				return {sign, direction, turned + std::atan2(py, px), travelled - back};
 			}
-			if (std::abs(state.Angle) > TURN_LIMIT * 2.0 * std::numbers::pi) {
+			if (std::abs(turned) > TURN_LIMIT * 2.0 * std::numbers::pi) {
 				break;
 			}
-			const double beyond = std::abs(state.L) - profile.FlatLength;
+			const RadiusSlope here = RadiusAt(profile, position);
+			const double beyond = std::abs(position) - profile.FlatLength;
 			const double length =
-				beyond > 0.0
-					? std::max(std::min(0.25 * beyond, 0.05 * ProfilePoint(profile, state.L).X), curvedStep)
-					: curvedStep;
-			const ReducedState k1 = Derivative(profile, state, impact);
-			const ReducedState k2 = Derivative(profile, Add(state, k1, 0.5 * length), impact);
-			const ReducedState k3 = Derivative(profile, Add(state, k2, 0.5 * length), impact);
-			const ReducedState k4 = Derivative(profile, Add(state, k3, length), impact);
-			state.L += length / 6.0 * (k1.L + 2.0 * k2.L + 2.0 * k3.L + k4.L);
-			state.Momentum +=
-				length / 6.0 * (k1.Momentum + 2.0 * k2.Momentum + 2.0 * k3.Momentum + k4.Momentum);
-			state.Angle += length / 6.0 * (k1.Angle + 2.0 * k2.Angle + 2.0 * k3.Angle + k4.Angle);
+				beyond > 0.0 ? std::max(std::min(0.25 * beyond, 0.05 * here.Radius), curvedStep) : curvedStep;
+			// One RK4 step: the position's rates are the momenta m1 to m4.
+			const double half = 0.5 * length;
+			const double m1 = momentum;
+			const GeodesicRate k1 = RateAt(here, impact);
+			const double m2 = momentum + k1.Momentum * half;
+			const GeodesicRate k2 = RateAt(RadiusAt(profile, position + m1 * half), impact);
+			const double m3 = momentum + k2.Momentum * half;
+			const GeodesicRate k3 = RateAt(RadiusAt(profile, position + m2 * half), impact);
+			const double m4 = momentum + k3.Momentum * length;
+			const GeodesicRate k4 = RateAt(RadiusAt(profile, position + m3 * length), impact);
+			const double sixth = length / 6.0;
+			position += sixth * (m1 + 2.0 * m2 + 2.0 * m3 + m4);
+			momentum += sixth * (k1.Momentum + 2.0 * k2.Momentum + 2.0 * k3.Momentum + k4.Momentum);
+			turned += sixth * (k1.Angle + 2.0 * k2.Angle + 2.0 * k3.Angle + k4.Angle);
 			travelled += length;
 		}
-		return {0.0, 0.0, state.Angle, travelled};
+		return {0.0, 0.0, turned, travelled};
 	}
 
 	std::optional<LensTable> BakeLensTable(
@@ -373,14 +377,21 @@ namespace engine::wormhole {
 		table.AngleSamples = angleSamples;
 		table.Samples.resize(static_cast<size_t>(lengthSamples) * static_cast<size_t>(angleSamples));
 		const double halfLength = table.Profile.FlatLength;
-		for (int angle = 0; angle < angleSamples; ++angle) {
+		// The mouth is the same from both sides, so the ray from -l at pi - theta is
+		// the mirror image of the one from l at theta, and both sample grids hold the
+		// mirrored points: only the first half of the angles is traced.
+		for (int angle = 0; angle < (angleSamples + 1) / 2; ++angle) {
 			if (cancel != nullptr && cancel->load(std::memory_order_relaxed)) return std::nullopt;
 			const double v = static_cast<double>(angle) / (angleSamples - 1);
 			for (int length = 0; length < lengthSamples; ++length) {
 				const double l = -halfLength + 2.0 * halfLength * length / (lengthSamples - 1);
 				const double theta = AngleFromCoordinate(table.Profile, l, v);
-				table.Samples[static_cast<size_t>(angle) * lengthSamples + length] =
-					TraceLens(table.Profile, lensRadius, l, theta);
+				const LensSample sample = TraceLens(table.Profile, lensRadius, l, theta);
+				const size_t index = static_cast<size_t>(angle) * lengthSamples + length;
+				table.Samples[index] = sample;
+				LensSample &mirrored = table.Samples[table.Samples.size() - 1 - index];
+				mirrored = sample;
+				mirrored.Side = -sample.Side;
 			}
 		}
 		return table;
