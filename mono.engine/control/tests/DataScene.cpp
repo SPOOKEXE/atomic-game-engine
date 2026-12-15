@@ -908,6 +908,9 @@ TEST_CASE(
 		joint.Part0 = unlabelledAssemblyRoot;
 		joint.Part1 = assemblyLeaf;
 		store.Set<engine::scene::JointInstance>(assemblyLeaf, joint);
+		// An assembly needs a part that can move: a weld between two anchored
+		// parts holds nothing and is not solved.
+		store.Set<engine::scene::Simulated>(unlabelledAssemblyRoot, {});
 
 		engine::scene::ControllerState controllers;
 		controllers.Slots[0].Connected = true;
