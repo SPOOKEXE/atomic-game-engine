@@ -9,7 +9,10 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
 #include <glm/packing.hpp>
+#include <glm/vector_relational.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -27,11 +30,12 @@ namespace engine::render {
 		};
 		constexpr std::array<BodyKernelRow, size_t(BodyKernel::Count)> BODY_KERNELS{{
 			{"body-clear.comp", 0, 1, 256},		 {"body-begin.comp", 0, 1, 1},
-			{"body-spawn.comp", 1, 2, 64},		 {"body-mark.comp", 0, 4, 64},
+			{"body-spawn.comp", 1, 2, 64},		 {"body-mark.comp", 1, 4, 64},
 			{"body-scan.comp", 0, 2, 256},		 {"body-gather.comp", 4, 6, 64},
 			{"body-sort.comp", 5, 2, 64},		 {"body-pairs.comp", 5, 2, 64},
 			{"body-args.comp", 0, 2, 1},		 {"body-narrow-round.comp", 8, 3, 64},
 			{"body-narrow-hull.comp", 8, 3, 64}, {"body-narrow-bounds.comp", 7, 3, 64},
+			{"body-world-pairs.comp", 7, 2, 64}, {"body-narrow-world.comp", 8, 3, 64},
 			{"body-adjacency.comp", 2, 1, 64},	 {"body-colour.comp", 4, 3, 64},
 			{"body-order.comp", 1, 2, 64},		 {"body-start.comp", 5, 1, 64},
 			{"body-solve.comp", 6, 1, 64},		 {"body-dual.comp", 3, 1, 64},
@@ -49,12 +53,16 @@ namespace engine::render {
 		constexpr uint32_t BODY_SETTLE_SWEEPS = 2;
 		// Rows of the argument buffer, as `body-args.comp` fills it.
 		constexpr uint32_t ARGUMENTS_ACTIVE = 0, ARGUMENTS_ROUND = 1, ARGUMENTS_HULL = 2,
-						   ARGUMENTS_CONTACTS = 3, ARGUMENTS_COLOURS = 8, ARGUMENT_ROWS = 20;
+						   ARGUMENTS_CONTACTS = 3, ARGUMENTS_WORLD = 4, ARGUMENTS_COLOURS = 8,
+						   ARGUMENT_ROWS = 20;
 		// Contacts and pairs kept for each body simulated. A heap of boxes has
 		// about four of the first and seven of the second.
 		constexpr uint32_t CONTACTS_PER_BODY = 5, PAIRS_PER_BODY = 16;
 		constexpr uint32_t BODY_CONTACT_BYTES = 144, BODY_IMPULSE_BYTES = 64, BODY_ACTIVE_BYTES = 144,
 						   BODY_MOTION_BYTES = 32, BODY_SORTED_BYTES = 32;
+		// Pairs with the world kept for each body simulated, as `body-world.glsl`
+		// has them, and boxes of the world one step wakes bodies in.
+		constexpr uint32_t WORLD_PAIRS_PER_BODY = 4, BODY_WORLD_PAIR_BYTES = 64, MOST_WAKE_BOXES = 32;
 		constexpr uint32_t PACKED_STATE_WORDS = 8, FULL_STATE_WORDS = 16;
 		// Pushes one step applies; the rest wait for the next.
 		constexpr size_t PUSHES_PER_STEP = 4;
@@ -111,6 +119,10 @@ namespace engine::render {
 			return (BodyGroups(std::max(Capacity + 1, TableSize), BODY_SCAN_BLOCK) + 1) * 4;
 		case Pairs:
 			return MostPairs * 8;
+		case WakeBoxes:
+			return MOST_WAKE_BOXES * 32;
+		case WorldPairs:
+			return MostActive * WORLD_PAIRS_PER_BODY * BODY_WORLD_PAIR_BYTES;
 		case Order:
 		case Colours:
 		case ColoursOther:
@@ -133,6 +145,12 @@ namespace engine::render {
 		case DrawCommands:
 			return DrawList(true, scene::MAX_GPU_BODY_SHAPES, 0) *
 				   uint32_t(sizeof(SDL_GPUIndexedIndirectDrawCommand));
+		case WorldNodes:
+		case WorldInstances:
+		case WorldMeshNodes:
+		case WorldTriangles:
+		case WorldColliders:
+		case WorldShapes:
 		case BufferCount:
 			break;
 		}
@@ -142,8 +160,12 @@ namespace engine::render {
 	void BodyField::Release(RendererAccess::Impl &state) {
 		SDL_GPUDevice *const device = state.Device;
 		DropMeshes(state);
-		for (SDL_GPUBuffer *&buffer : Buffers)
-			if (buffer != nullptr) gpu::ReleaseBuffer(device, std::exchange(buffer, nullptr));
+		for (uint32_t slot = 0; slot < BufferCount; ++slot) {
+			SDL_GPUBuffer *const buffer = std::exchange(Buffers[slot], nullptr);
+			if (buffer != nullptr && slot < BORROWED_BUFFERS) gpu::ReleaseBuffer(device, buffer);
+		}
+		Touching = false;
+		Waking.clear();
 		for (PendingReport &report : Pending) {
 			if (report.Fence != nullptr) SDL_ReleaseGPUFence(device, report.Fence);
 			if (report.Readback != nullptr) gpu::ReleaseTransferBuffer(device, report.Readback);
@@ -222,6 +244,86 @@ namespace engine::render {
 			SDL_EndGPUCopyPass(copy);
 			ShapesDirty = false;
 		}
+		if (staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, staging);
+	}
+
+	bool BodyField::Meet(RendererAccess::Impl &state, const BodyWorld *world) {
+		const bool touching = world != nullptr;
+		// Bodies asleep on what has gone fall, and ones in the air land.
+		if (touching != Touching) {
+			WakeDue = true;
+			Disturbed = Steps + 1;
+		}
+		Touching = touching;
+		Last.Obstacles = touching ? world->Count : 0;
+		if (!touching) {
+			for (uint32_t slot = BORROWED_BUFFERS; slot < BufferCount; ++slot)
+				Buffers[slot] = nullptr;
+			Waking.clear();
+			return true;
+		}
+		if (Buffers[WorldPairs] == nullptr && !CreateBuffers(state, WorldPairs, WorldPairs + 1)) return false;
+		for (uint32_t at = 0; at < world->Buffers.size(); ++at)
+			Buffers[BORROWED_BUFFERS + at] = world->Buffers[at];
+		WorldFastest = world->Fastest;
+		// The field's box in the world, and the boxes that meet it.
+		const glm::mat3 turn = glm::mat3_cast(Frame.Rotation());
+		const glm::vec3 centre = BodyVector(Frame.Position), half = BodyVector(HalfExtent);
+		const glm::vec3 reach =
+			glm::abs(turn[0]) * half.x + glm::abs(turn[1]) * half.y + glm::abs(turn[2]) * half.z;
+		for (const BodyWake &wake : world->Wakes) {
+			if (glm::any(glm::greaterThan(wake.Low, centre + reach)) ||
+				glm::any(glm::lessThan(wake.High, centre - reach)))
+				continue;
+			Waking.push_back(wake);
+			Disturbed = Steps + 1;
+		}
+		// Past the most one step takes, the rest wake as one box round them.
+		if (Waking.size() > MOST_WAKE_BOXES) {
+			BodyWake &last = Waking[MOST_WAKE_BOXES - 1];
+			for (size_t at = MOST_WAKE_BOXES; at < Waking.size(); ++at) {
+				last.Low = glm::min(last.Low, Waking[at].Low);
+				last.High = glm::max(last.High, Waking[at].High);
+			}
+			Waking.resize(MOST_WAKE_BOXES);
+		}
+		return true;
+	}
+
+	void BodyField::UploadWakes(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		// Into the field's frame, each grown by the widest cell so a body whose
+		// centre is just outside still wakes.
+		std::array<glm::vec4, MOST_WAKE_BOXES * 2> rows{};
+		const glm::quat back = glm::conjugate(Frame.Rotation());
+		const glm::mat3 turn = glm::mat3_cast(back);
+		const glm::vec3 origin = BodyVector(Frame.Position);
+		const uint32_t count = uint32_t(std::min<size_t>(Waking.size(), MOST_WAKE_BOXES));
+		for (uint32_t at = 0; at < count; ++at) {
+			const glm::vec3 middle = back * ((Waking[at].Low + Waking[at].High) * 0.5f - origin);
+			const glm::vec3 half = (Waking[at].High - Waking[at].Low) * 0.5f;
+			const glm::vec3 reach = glm::abs(turn[0]) * half.x + glm::abs(turn[1]) * half.y +
+									glm::abs(turn[2]) * half.z + glm::vec3(LargestCell);
+			rows[at * 2] = glm::vec4(middle - reach, 0.0f);
+			rows[at * 2 + 1] = glm::vec4(middle + reach, 0.0f);
+		}
+		Waking.clear();
+		SDL_GPUTransferBufferCreateInfo info{};
+		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		info.size = count * 32;
+		SDL_GPUTransferBuffer *const staging = gpu::CreateTransferBuffer(state.Device, &info);
+		void *const mapped =
+			staging != nullptr ? SDL_MapGPUTransferBuffer(state.Device, staging, false) : nullptr;
+		if (mapped != nullptr) {
+			std::memcpy(mapped, rows.data(), count * 32);
+			SDL_UnmapGPUTransferBuffer(state.Device, staging);
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUTransferBufferLocation from{staging, 0};
+			const SDL_GPUBufferRegion to{Buffers[WakeBoxes], 0, count * 32};
+			gpu::UploadBuffer(copy, &from, &to, false, "device bodies");
+			SDL_EndGPUCopyPass(copy);
+			WakeBoxCount = count;
+		} else
+			WakeDue = true;
 		if (staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, staging);
 	}
 
@@ -390,7 +492,7 @@ namespace engine::render {
 		if (NextBody >= uint64_t(Capacity) * 2) NextBody = Capacity + NextBody % Capacity;
 		if (made > 0 || retired > 0) Disturbed = Steps;
 
-		uniforms.Levels = {LevelMask, first, retired, 0};
+		uniforms.Levels = {LevelMask, first, retired, std::exchange(WakeBoxCount, 0u)};
 		uint32_t pushes = 0;
 		const glm::quat back = glm::conjugate(Frame.Rotation());
 		for (; pushes < PUSHES_PER_STEP && !Pushes.empty(); ++pushes) {
@@ -410,8 +512,13 @@ namespace engine::render {
 		Run(recording, BodyKernel::Begin, {}, {Counters}, 1);
 		uniforms.Step[1] = pushes;
 		uniforms.Step[3] = flags | once;
-		Run(recording, BodyKernel::Mark, {}, {States, Wakes, Flags, Counters}, BodyGroups(Capacity + 1));
+		Run(recording,
+			BodyKernel::Mark,
+			{WakeBoxes},
+			{States, Wakes, Flags, Counters},
+			BodyGroups(Capacity + 1));
 		uniforms.Step[3] = flags;
+		uniforms.Levels[3] = 0;
 		Scan(recording, Flags, Capacity + 1);
 
 		// The grid.
@@ -437,6 +544,22 @@ namespace engine::render {
 			{Pairs, Counters},
 			ARGUMENTS_ACTIVE
 		);
+		if (Touching) {
+			uniforms.Extra[0].x = WorldFastest;
+			RunIndirect(
+				recording,
+				BodyKernel::WorldPairs,
+				{Bodies,
+				 Then(ActiveOf),
+				 WorldNodes,
+				 WorldInstances,
+				 WorldMeshNodes,
+				 WorldTriangles,
+				 WorldColliders},
+				{WorldPairs, Counters},
+				ARGUMENTS_ACTIVE
+			);
+		}
 		arguments();
 		const std::initializer_list<Slot> solids = {
 			Shapes,
@@ -458,6 +581,21 @@ namespace engine::render {
 				{Shapes, Bodies, States, Then(ActiveOf), Then(Adjacency), Then(Contacts), Then(Impulses)},
 				found,
 				ARGUMENTS_ACTIVE
+			);
+		if (Touching)
+			RunIndirect(
+				recording,
+				BodyKernel::NarrowWorld,
+				{Shapes,
+				 Bodies,
+				 Then(Adjacency),
+				 Then(Contacts),
+				 Then(Impulses),
+				 WorldPairs,
+				 WorldColliders,
+				 WorldShapes},
+				found,
+				ARGUMENTS_WORLD
 			);
 		arguments();
 
@@ -539,7 +677,8 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		std::span<SDL_GPUComputePipeline *const> kernels,
 		const GpuBodyFieldView &view,
-		float seconds
+		float seconds,
+		const BodyWorld *world
 	) {
 		Harvest(state.Device);
 		const bool changed = Buffers[0] == nullptr || view.DefinitionRevision != DefinitionRevision ||
@@ -586,6 +725,7 @@ namespace engine::render {
 		}
 		Frame = view.Frame;
 		Gravity = view.Gravity;
+		if (!Meet(state, Definition.CollideWithWorld ? world : nullptr)) return false;
 		if (!std::isfinite(seconds) || seconds <= 0.0f) return true;
 
 		Owed += std::min(seconds, 1.0f);
@@ -611,6 +751,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
 		if (ShapesDirty) UploadShapes(state, command);
+		if (!Waking.empty()) UploadWakes(state, command);
 		Recording recording{command, kernels, {}};
 		for (uint32_t step = 0; step < due; ++step)
 			RecordStep(recording, GPU_BODY_STEP_SECONDS);
@@ -658,19 +799,24 @@ namespace engine::render {
 				Last.LostPairs = totals.LostPairs;
 				Last.LostContacts = totals.LostContacts;
 				Last.LostCells = totals.LostCells;
+				Last.LostWorld = totals.LostWorld;
+				Last.WorldPairs = totals.WorldPairs;
 				Last.Left = totals.Left;
 				// Said again each time the losses double, so a field that keeps
 				// overflowing is not a line a frame.
-				const uint64_t lost = uint64_t(Last.LostPairs) + Last.LostContacts + Last.LostCells;
+				const uint64_t lost =
+					uint64_t(Last.LostPairs) + Last.LostContacts + Last.LostCells + Last.LostWorld;
 				if (lost > WarnedLost * 2) {
 					WarnedLost = lost;
 					ENGINE_WARN(
-						"device bodies: a field of {} bodies has turned away {} pairs, {} contacts and {} "
-						"cell searches; give it fewer bodies awake at once or a larger cell",
+						"device bodies: a field of {} bodies has turned away {} pairs, {} contacts, {} "
+						"cell searches and {} pairs with the world; give it fewer bodies awake at once or a "
+						"larger cell",
 						Last.Alive,
 						Last.LostPairs,
 						Last.LostContacts,
-						Last.LostCells
+						Last.LostCells,
+						Last.LostWorld
 					);
 				}
 			}
@@ -792,12 +938,16 @@ namespace engine::render {
 	}
 
 	bool StepGpuBodies(
-		Renderer &renderer, const GpuBodyWorld &world, std::span<const GpuBodyFieldView> fields, float seconds
+		Renderer &renderer,
+		const GpuBodyWorld &world,
+		std::span<const GpuBodyFieldView> fields,
+		float seconds,
+		const GpuBodyObstacles *obstacles
 	) {
 		RendererAccess::RequireOwningThread(renderer, "StepGpuBodies");
 		const auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return false;
-		return StepBodies(*State, world, fields, seconds, false);
+		return StepBodies(*State, world, fields, seconds, false, obstacles);
 	}
 
 	bool StepBodies(
@@ -805,7 +955,8 @@ namespace engine::render {
 		const GpuBodyWorld &world,
 		std::span<const GpuBodyFieldView> fields,
 		float seconds,
-		bool onceAFrame
+		bool onceAFrame,
+		const GpuBodyObstacles *obstacles
 	) {
 		if (state.Bodies == nullptr) {
 			if (fields.empty()) return true;
@@ -829,6 +980,30 @@ namespace engine::render {
 		if (fields.empty()) return true;
 		if (!LoadBodyKernels(state, device)) return false;
 		bool good = fields.size() <= MAXIMUM_GPU_BODY_FIELDS;
+
+		// The world's colliders, brought up to date once for all its fields.
+		const BodyWorld *colliders = nullptr;
+		const bool meets =
+			obstacles != nullptr && std::ranges::any_of(fields, [](const GpuBodyFieldView &view) {
+				return view.Field.Enabled && view.Field.CollideWithWorld;
+			});
+		if (!meets)
+			std::erase_if(device.Worlds, [&](BodyDevice::HeldWorld &held) {
+				if (!(held.World == world)) return false;
+				held.Colliders->Release(state);
+				return true;
+			});
+		else {
+			auto held = std::ranges::find(device.Worlds, world, &BodyDevice::HeldWorld::World);
+			if (held == device.Worlds.end()) {
+				device.Worlds.push_back({world, std::make_unique<BodyWorld>()});
+				held = std::prev(device.Worlds.end());
+			}
+			if (held->Colliders->Sync(state, world, *obstacles))
+				colliders = held->Colliders.get();
+			else
+				good = false;
+		}
 		for (const GpuBodyFieldView &view : fields.first(std::min(fields.size(), MAXIMUM_GPU_BODY_FIELDS))) {
 			if (!view.Field.Enabled) continue;
 			auto held = std::ranges::find_if(device.Fields, [&](const BodyDevice::Held &candidate) {
@@ -838,7 +1013,7 @@ namespace engine::render {
 				device.Fields.push_back({world, view.Source, std::make_unique<BodyField>()});
 				held = std::prev(device.Fields.end());
 			}
-			good = held->Field->Advance(state, device.Kernels, view, seconds) && good;
+			good = held->Field->Advance(state, device.Kernels, view, seconds, colliders) && good;
 		}
 		return good;
 	}
@@ -865,12 +1040,19 @@ namespace engine::render {
 			held.Field->Release(state);
 			return true;
 		});
+		std::erase_if(state.Bodies->Worlds, [&](BodyDevice::HeldWorld &held) {
+			if (!(held.World == GpuBodyWorld{world, name})) return false;
+			held.Colliders->Release(state);
+			return true;
+		});
 	}
 
 	void ReleaseBodies(RendererAccess::Impl &state) {
 		if (state.Bodies == nullptr) return;
 		for (BodyDevice::Held &held : state.Bodies->Fields)
 			held.Field->Release(state);
+		for (BodyDevice::HeldWorld &held : state.Bodies->Worlds)
+			held.Colliders->Release(state);
 		for (SDL_GPUComputePipeline *pipeline : state.Bodies->Kernels)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		state.Bodies.reset();

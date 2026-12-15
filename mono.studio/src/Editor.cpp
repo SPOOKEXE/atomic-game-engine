@@ -3690,6 +3690,9 @@ namespace studio {
 					auto &bodies = State->BodyFields[view.ParticleWorldName];
 					engine::render::CollectGpuBodyFields(store, bodies);
 					view.Bodies = bodies;
+					auto &obstacles = State->BodyObstacles[view.ParticleWorldName];
+					engine::render::CollectGpuBodyObstacles(store, bodies, obstacles);
+					view.BodyObstacles = &obstacles;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;

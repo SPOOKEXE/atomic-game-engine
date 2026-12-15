@@ -12,9 +12,11 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Enums.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -34,6 +36,61 @@ namespace engine::render {
 		ecs::Entity Source = ecs::NULL_ENTITY;
 		// Changes whenever `Field` does.
 		uint64_t DefinitionRevision = 0;
+	};
+
+	// The corners of a collider's baked shape, in its own space. A hull's are its
+	// points alone; a mesh has three indices a triangle.
+	struct GpuBodyGeometry {
+		std::vector<core::Vector3> Points;
+		std::vector<uint32_t> Indices;
+	};
+
+	// One of the world's colliders that bodies rest on, as the last tick left it.
+	struct GpuBodyObstacle {
+		ecs::Entity Source = ecs::NULL_ENTITY;
+		// Which hull of a compound, or zero.
+		uint32_t Part = 0;
+		// `Box`, `Sphere`, `Cylinder`, `Capsule`, `Hull` or `Mesh`; a compound is a
+		// hull for each part.
+		scene::ShapeKind Shape = scene::ShapeKind::Box;
+		core::CFrame Frame;
+		// `Collider::Extent`. Not read for a hull or a mesh.
+		core::Vector3 Extent;
+		// How fast it moves and turns, in the world's axes. An anchored part moved
+		// by a script moves as fast as it went between the last two ticks.
+		core::Vector3 Linear;
+		core::Vector3 Angular;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+		uint32_t Layer = 1;
+		// A hull's or a mesh's corners, shared by every row of the same shape.
+		std::shared_ptr<const GpuBodyGeometry> Geometry;
+	};
+
+	// Most colliders one world hands its bodies.
+	inline constexpr uint32_t MAXIMUM_GPU_BODY_OBSTACLES = 16'384;
+
+	// The colliders inside any field of a world that collides with the world.
+	struct GpuBodyObstacles {
+		// By source, then part.
+		std::vector<GpuBodyObstacle> Rows;
+		// Changes whenever a row does.
+		uint64_t Revision = 0;
+		// Colliders turned away past `MAXIMUM_GPU_BODY_OBSTACLES`, this time.
+		uint32_t Refused = 0;
+
+		// What the last collection read, so a quiet one reads nothing.
+		//@{
+		uint64_t Tick = ~0ull;
+		uint64_t Changes = 0;
+		uint64_t Regions = 0;
+		struct Held {
+			const void *Shape = nullptr;
+			size_t Size = 0;
+			std::shared_ptr<const GpuBodyGeometry> Geometry;
+		};
+		std::vector<Held> Shapes;
+		//@}
 	};
 
 	// The world a field belongs to.
@@ -69,6 +126,12 @@ namespace engine::render {
 		//@}
 		// Commands missed because more came than the field lists.
 		uint32_t MissedCommands = 0;
+		// The world's colliders the field was given, pairs of a body and one of
+		// them in the last step, and since it was made the pairs a full buffer
+		// turned away.
+		uint32_t Obstacles = 0;
+		uint32_t WorldPairs = 0;
+		uint32_t LostWorld = 0;
 		// Simulated time thrown away because frames came too slowly.
 		double DroppedSeconds = 0.0;
 		// Device bytes of one body at rest, and of everything the field holds.
@@ -98,13 +161,25 @@ namespace engine::render {
 
 	// Advances a world's fields by `seconds` in command buffers of its own,
 	// and lets go of fields no longer listed. False when a field was refused.
+	// Fields that collide with the world rest on `obstacles`.
 	bool StepGpuBodies(
-		Renderer &renderer, const GpuBodyWorld &world, std::span<const GpuBodyFieldView> fields, float seconds
+		Renderer &renderer,
+		const GpuBodyWorld &world,
+		std::span<const GpuBodyFieldView> fields,
+		float seconds,
+		const GpuBodyObstacles *obstacles = nullptr
 	);
 
 	// Copies out the fields a world has, in the store's order, taking a definition
 	// again only when one changed. `fields` is the list this filled last time.
 	void CollectGpuBodyFields(ecs::Store &store, std::vector<GpuBodyFieldView> &fields);
+
+	// Copies out the solid colliders inside the fields that collide with the
+	// world, reading the world again only when a tick has written to it.
+	// `obstacles` is the list this filled last time.
+	void CollectGpuBodyObstacles(
+		ecs::Store &store, std::span<const GpuBodyFieldView> fields, GpuBodyObstacles &obstacles
+	);
 
 	// The last report that reached the host, without waiting for the device.
 	GpuBodyReport GpuBodyReportOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field);

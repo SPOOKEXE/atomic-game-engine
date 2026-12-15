@@ -165,6 +165,8 @@ namespace engine::render {
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// The world's fields of device bodies, copied the same way.
 		std::vector<GpuBodyFieldView> Bodies;
+		// The colliders those fields meet.
+		GpuBodyObstacles BodyObstacles;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{

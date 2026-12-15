@@ -1,10 +1,12 @@
 #version 450
 
-// Decides which bodies this step simulates: the ones awake, woken, pushed or
-// about to be removed.
+// Decides which bodies this step simulates: the ones awake, woken, pushed, in a
+// box where the world's colliders changed, or about to be removed.
 #extension GL_GOOGLE_include_directive : require
 #include "body-common.glsl"
 layout(local_size_x = 64) in;
+// Low and high corners, `body.Levels.w` of them.
+layout(set = 0, binding = 0, std430) readonly buffer WakeBoxes { vec4 rows[]; } wakeBoxes;
 layout(set = 1, binding = 0, std430) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1, std430) buffer Wakes { uint words[]; } wakes;
 layout(set = 1, binding = 2, std430) buffer Flags { uint words[]; } flags;
@@ -62,7 +64,11 @@ void main() {
 			s.Timer = 0u;
 			changed = true;
 		}
-		if (s.Asleep && (dying || wakes.words[slot] != 0u || push != vec3(0.0) ||
+		bool moved = false;
+		for (uint box = 0u; box < body.Levels.w && s.Asleep; box++)
+			moved = moved || all(greaterThanEqual(s.Position, wakeBoxes.rows[box * 2u].xyz)) &&
+								 all(lessThanEqual(s.Position, wakeBoxes.rows[box * 2u + 1u].xyz));
+		if (s.Asleep && (dying || moved || wakes.words[slot] != 0u || push != vec3(0.0) ||
 						 (body.Step.w & (BODY_CAN_SLEEP | BODY_WAKE_ALL)) != BODY_CAN_SLEEP)) {
 			s.Asleep = false;
 			s.Timer = TIMER_WOKEN;

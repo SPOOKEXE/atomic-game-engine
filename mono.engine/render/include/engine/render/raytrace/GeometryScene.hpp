@@ -60,6 +60,9 @@ namespace engine::render {
 		inline constexpr uint32_t BOUNCE_BLENDED = 1u << 4;
 		inline constexpr uint32_t SHADOW_BLENDED = 1u << 5;
 		inline constexpr uint32_t EVERYTHING = (1u << 6) - 1;
+		// The world's colliders as device bodies meet them. Past `EVERYTHING`, so
+		// no ray of a picture sees one.
+		inline constexpr uint32_t COLLIDES = 1u << 6;
 	}
 
 	// A mesh's geometry, in its own space.

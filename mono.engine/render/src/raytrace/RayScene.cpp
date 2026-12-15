@@ -928,32 +928,42 @@ namespace engine::render {
 		return *state.Rays;
 	}
 
-	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view) {
-		constexpr size_t MOST_WORLDS = 3;
-		RayTraceState &rays = RaysOf(state);
-		const uint64_t eye = view.EyeRig != 0 ? view.EyeRig : view.EyeHiddenRows.empty() ? 0 : ~0ull;
-		const uint64_t now = ++rays.Uses;
-		for (RayTraceState::World &world : rays.Worlds)
-			if (world.Id == view.World && world.Name == view.WorldName && world.Eye == eye) {
-				if (world.Scene->Lost) {
-					world.Scene->Release(state.Device);
-					world.Scene = std::make_unique<RayScene>();
-					world.Scene->Serial = now;
+	namespace {
+		RayScene &RaySceneOf(RendererAccess::Impl &state, uint64_t id, core::Name name, uint64_t eye) {
+			constexpr size_t MOST_WORLDS = 3;
+			RayTraceState &rays = RaysOf(state);
+			const uint64_t now = ++rays.Uses;
+			for (RayTraceState::World &world : rays.Worlds)
+				if (world.Id == id && world.Name == name && world.Eye == eye) {
+					if (world.Scene->Lost) {
+						world.Scene->Release(state.Device);
+						world.Scene = std::make_unique<RayScene>();
+						world.Scene->Serial = now;
+					}
+					world.LastUsed = now;
+					return *world.Scene;
 				}
-				world.LastUsed = now;
-				return *world.Scene;
+			if (rays.Worlds.size() >= MOST_WORLDS) {
+				const auto oldest =
+					std::min_element(rays.Worlds.begin(), rays.Worlds.end(), [](const auto &a, const auto &b) {
+						return a.LastUsed < b.LastUsed;
+					});
+				oldest->Scene->Release(state.Device);
+				rays.Worlds.erase(oldest);
 			}
-		if (rays.Worlds.size() >= MOST_WORLDS) {
-			const auto oldest =
-				std::min_element(rays.Worlds.begin(), rays.Worlds.end(), [](const auto &a, const auto &b) {
-					return a.LastUsed < b.LastUsed;
-				});
-			oldest->Scene->Release(state.Device);
-			rays.Worlds.erase(oldest);
+			rays.Worlds.push_back({id, eye, now, name, std::make_unique<RayScene>()});
+			rays.Worlds.back().Scene->Serial = now;
+			return *rays.Worlds.back().Scene;
 		}
-		rays.Worlds.push_back({view.World, eye, now, view.WorldName, std::make_unique<RayScene>()});
-		rays.Worlds.back().Scene->Serial = now;
-		return *rays.Worlds.back().Scene;
+	}
+
+	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view) {
+		const uint64_t eye = view.EyeRig != 0 ? view.EyeRig : view.EyeHiddenRows.empty() ? 0 : ~0ull;
+		return RaySceneOf(state, view.World, view.WorldName, eye);
+	}
+
+	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name) {
+		return RaySceneOf(state, world, name, 0);
 	}
 
 	void ForgetRays(RendererAccess::Impl &state, uint64_t world, core::Name name) {

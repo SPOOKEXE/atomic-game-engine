@@ -500,6 +500,8 @@ namespace engine::render {
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.
 		std::span<const GpuBodyFieldView> Bodies;
+		// Borrowed: the colliders those fields meet, or none.
+		const GpuBodyObstacles *BodyObstacles = nullptr;
 		std::span<const SceneLight> Lights;
 		//@}
 

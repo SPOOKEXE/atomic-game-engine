@@ -237,7 +237,7 @@ namespace engine::render {
 		const float share = AtRest() ? 1.0f : std::clamp(Owed / GPU_BODY_STEP_SECONDS, 0.0f, 1.0f);
 		if (PosedSteps != 0 && PosedSteps == Steps && PosedShare == share && SameFrame(PosedFrame, Frame))
 			return true;
-		if (Buffers[InstanceRows] == nullptr && !CreateBuffers(state, InstanceRows, BufferCount))
+		if (Buffers[InstanceRows] == nullptr && !CreateBuffers(state, InstanceRows, DRAW_BUFFERS_END))
 			return false;
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
@@ -330,7 +330,7 @@ namespace engine::render {
 		if (state.Bodies == nullptr && view.Bodies.empty()) return rows;
 		ENGINE_PROFILE_CAT("device body rows", core::ProfileCategory::Render);
 		const GpuBodyWorld world = BodyWorldOf(view);
-		StepBodies(state, world, view.Bodies, view.ParticleDelta, true);
+		StepBodies(state, world, view.Bodies, view.ParticleDelta, true, view.BodyObstacles);
 		if (state.Bodies == nullptr) return rows;
 		BodyDevice &device = *state.Bodies;
 		device.Carriers.clear();

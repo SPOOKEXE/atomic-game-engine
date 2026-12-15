@@ -49,7 +49,7 @@ vec3 PointImpulse(BodyContact c, BodyImpulse i, uint at, vec3 along, bool settli
 	float k = i.Penalty[at];
 	float bias = c.Points[at].w - (settling ? c.Recover[at] : 0.0);
 	float normal = max(i.Normal[at] - k * (along.x + bias), 0.0);
-	vec2 slide = vec2(i.First[at], i.Second[at]) - k * (along.yz - c.Surface.xy);
+	vec2 slide = vec2(i.First[at], i.Second[at]) - k * (along.yz + c.Surface.xy);
 	float most = c.Surface.w * normal, size = length(slide);
 	if (size > most) slide *= most / max(size, 1e-12);
 	return vec3(normal, slide);

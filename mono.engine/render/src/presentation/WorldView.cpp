@@ -381,6 +381,7 @@ namespace engine::render {
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		view.Bodies = frame.Bodies;
+		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
 		view.RainMillimetresPerHour = 0.0f;
@@ -519,6 +520,7 @@ namespace engine::render {
 			});
 		if (!fieldCollected) frame.GpuParticles.reset();
 		CollectGpuBodyFields(store, frame.Bodies);
+		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);

@@ -143,6 +143,12 @@ namespace engine::render {
 		// Binds the six storage buffers `ray-scene.glsl` declares.
 		void Bind(SDL_GPUComputePass *pass) const;
 
+		// The trees' four buffers, in `Bind`'s order, for passes that lay out
+		// their bindings their own way.
+		std::array<SDL_GPUBuffer *, 4> TreeBuffers() const {
+			return {InstanceNodes.Handle, Instances.Handle, MeshNodes.Handle, Triangles.Handle};
+		}
+
 		void Release(SDL_GPUDevice *device);
 
 		// What each geometry slot stands for now. The list is never written again,
@@ -316,6 +322,8 @@ namespace engine::render {
 	// body has one of its own. Worlds seen longest ago give theirs up when there
 	// are more than a few.
 	RayScene &RaySceneFor(RendererAccess::Impl &state, const View &view);
+	// The scene of a world as an eye that hides nothing sees it.
+	RayScene &RaySceneFor(RendererAccess::Impl &state, uint64_t world, core::Name name);
 
 	// Gives back what rays hold of one world, and everything before the device goes.
 	void ForgetRays(RendererAccess::Impl &state, uint64_t world, core::Name name);

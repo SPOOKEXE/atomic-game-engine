@@ -824,3 +824,14 @@ allocation. Validate this in a steady scene with the release preset, the cache
 counters, `FrameResult` traffic counters and GPU heap statistics together. A
 high hit rate with upload bytes or logical GPU memory still growing is a bug,
 not a successful cache.
+
+## Device bodies meet the world through R08's scene, and decide nothing
+
+A `GpuBodyField` is simulated in `src/bodies/`; a fixed tick never reads
+anything it reports. The colliders its bodies rest on live in the same
+`GeometryScene` R08 traces, not in a second structure: `BodyWorld` adds one
+instance a collider, marked `ray_mask::COLLIDES`, and keeps a row for it by
+instance slot. That bit is outside `ray_mask::EVERYTHING`, so no picture ray may
+ask for it, and `RayScene` must never remove an instance it did not add. A
+scene replaced for any reason gets a new `Serial`, which is how `BodyWorld`
+knows to add its colliders again.

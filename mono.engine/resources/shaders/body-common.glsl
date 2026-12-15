@@ -29,7 +29,8 @@ layout(set = 2, binding = 0, std140) uniform BodyUniforms {
 	vec4 Gravity;
 	// Restitution, linear and angular damping, the largest cell edge.
 	vec4 Tuning;
-	// Bits of the cell levels in use, slots being retired (first and count).
+	// Bits of the cell levels in use, slots being retired (first and count), and
+	// the boxes `body-mark.comp` wakes bodies in.
 	uvec4 Levels;
 	// The field in the world.
 	vec4 Origin;
@@ -60,6 +61,7 @@ const uint TOTAL_UNCOLOURED = 55u;
 const uint TOTAL_WAITING = 56u;
 const uint TOTAL_LOST_CELLS = 57u;
 const uint TOTAL_WORLD_LOST = 58u;
+const uint TOTAL_WORLD_PAIRS = 59u;
 // The box round every body, as 16 bits an axis of the field's.
 const uint BOUNDS_LOW = 64u;
 const uint BOUNDS_HIGH = 67u;

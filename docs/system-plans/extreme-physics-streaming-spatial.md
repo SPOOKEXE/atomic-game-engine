@@ -30,6 +30,12 @@ the gameplay world; gameplay bodies do not feel device bodies.
 | X8 hydration rings | Full simulation near an interest source, static and query-only further out, nothing beyond. Driven by the interest sources of [world streaming](world-streaming.md) | Bodies cross rings without popping, sinking or losing contact events |
 | X9 camera-relative space | Transforms leave the CPU relative to the eye, so far-out worlds do not shake | A scene 1,000 km from the origin renders and simulates like one at the origin |
 
+### Where the slices stand
+
+| Slice | State |
+|---|---|
+| X3 | Landed. Boxes, spheres, cylinders, capsules, baked hulls, compounds and meshes inside a field that collides with the world go to the device as one R08 instance each, rows sent only when they change. Each body finds its colliders through the R08 trees, then its contacts; a moved collider wakes what sleeps near it, and a moving one carries what rests on it. `render/tests/bodies/WorldBodies.cpp` rests 200 boxes on a floor, a ball, a ramp and a hull, 160 bodies in a rippled mesh bowl, and 9 boxes on a sliding platform, none deeper than 3 cm |
+
 ### Changed from the notes
 
 - **Continuous collision on the CPU keeps exact sweeps.** Speculative contacts

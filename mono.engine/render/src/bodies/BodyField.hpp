@@ -15,6 +15,7 @@
 // nothing is read back to run a step.
 
 #include "BodyShapes.hpp"
+#include "BodyWorld.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 
@@ -47,6 +48,8 @@ namespace engine::render {
 		NarrowRound,
 		NarrowHull,
 		NarrowBounds,
+		WorldPairs,
+		NarrowWorld,
 		Adjacency,
 		Colour,
 		Order,
@@ -78,7 +81,7 @@ namespace engine::render {
 	// Counters of `body-common.glsl` from `TOTAL_ALIVE`, in its order.
 	struct BodyTotals {
 		uint32_t Alive, Awake, Pairs, Contacts, LostPairs, LostContacts, Left, Uncoloured, Waiting, LostCells,
-			LostWorld;
+			LostWorld, WorldPairs;
 	};
 	// The bits of `Step.w` in `body-common.glsl`.
 	inline constexpr uint32_t BODY_SOLID_BOUNDS = 1;
@@ -118,7 +121,8 @@ namespace engine::render {
 			RendererAccess::Impl &state,
 			std::span<SDL_GPUComputePipeline *const> kernels,
 			const GpuBodyFieldView &view,
-			float seconds
+			float seconds,
+			const BodyWorld *world = nullptr
 		);
 
 		// Takes in what has come back, without waiting.
@@ -190,6 +194,8 @@ namespace engine::render {
 			Blocks,
 			Pairs,
 			Order,
+			// Boxes of the world where colliders changed this step.
+			WakeBoxes,
 			// Two of each, for this step and the one before.
 			ActiveOf,
 			ActiveOfOther,
@@ -206,9 +212,21 @@ namespace engine::render {
 			DrawSlots,
 			DrawLists,
 			DrawCommands,
+			// Made when the field first meets the world.
+			WorldPairs,
+			// The world's, from `BodyWorld`, borrowed for a step: its trees,
+			// collider rows and shapes.
+			WorldNodes,
+			WorldInstances,
+			WorldMeshNodes,
+			WorldTriangles,
+			WorldColliders,
+			WorldShapes,
 			BufferCount,
 		};
 		static constexpr uint32_t SIMULATION_BUFFERS = InstanceRows;
+		static constexpr uint32_t DRAW_BUFFERS_END = WorldPairs;
+		static constexpr uint32_t BORROWED_BUFFERS = WorldNodes;
 
 		struct PendingReport {
 			SDL_GPUFence *Fence = nullptr;
@@ -239,6 +257,9 @@ namespace engine::render {
 		void DropMeshes(RendererAccess::Impl &state);
 		void UploadShapes(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		void TakeCommands();
+		// Lends the world's buffers for the steps to come, or takes them back.
+		bool Meet(RendererAccess::Impl &state, const BodyWorld *world);
+		void UploadWakes(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		void RecordStep(Recording &recording, float seconds);
 
 		// One pass over `groups` work groups, or over the indirect row `row`.
@@ -320,6 +341,15 @@ namespace engine::render {
 		// What was lost when that was last logged.
 		uint64_t WarnedLost = 0;
 
+		// The world's colliders: whether this step meets them, how fast the
+		// fastest moves, and the boxes where they changed still to wake bodies in.
+		//@{
+		bool Touching = false;
+		float WorldFastest = 0.0f;
+		std::vector<BodyWake> Waking;
+		uint32_t WakeBoxCount = 0;
+		//@}
+
 		// Drawing.
 		//@{
 		std::array<std::array<core::Name, BODY_DRAW_LEVELS>, scene::MAX_GPU_BODY_SHAPES> Meshes{};
@@ -343,6 +373,13 @@ namespace engine::render {
 		bool Tried = false;
 		bool Ready = false;
 		std::vector<Held> Fields;
+
+		// The world's colliders, for each world with a field that meets them.
+		struct HeldWorld {
+			GpuBodyWorld World;
+			std::unique_ptr<BodyWorld> Colliders;
+		};
+		std::vector<HeldWorld> Worlds;
 
 		// The renderer frame a world's fields were last stepped in.
 		struct SteppedWorld {
@@ -379,7 +416,8 @@ namespace engine::render {
 		const GpuBodyWorld &world,
 		std::span<const GpuBodyFieldView> fields,
 		float seconds,
-		bool onceAFrame
+		bool onceAFrame,
+		const GpuBodyObstacles *obstacles = nullptr
 	);
 
 	// Steps the fields of a view's world, once a renderer frame, and answers the

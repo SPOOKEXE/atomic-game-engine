@@ -1,0 +1,145 @@
+#version 450
+
+// Finds the world's colliders each simulated body may touch this step, through
+// R08's trees: the instance tree to a collider, and a mesh's own tree to its
+// triangles.
+#extension GL_GOOGLE_include_directive : require
+#include "body-common.glsl"
+#include "body-active.glsl"
+#include "body-world.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+layout(set = 0, binding = 1, std430) readonly buffer OldActiveOf { uint words[]; } oldActiveOf;
+layout(set = 0, binding = 2, std430) readonly buffer InstanceNodes { WorldNode rows[]; } instanceNodes;
+layout(set = 0, binding = 3, std430) readonly buffer Instances { WorldInstance rows[]; } instances;
+layout(set = 0, binding = 4, std430) readonly buffer MeshNodes { WorldNode rows[]; } meshNodes;
+layout(set = 0, binding = 5, std430) readonly buffer Triangles { WorldTriangle rows[]; } triangles;
+layout(set = 0, binding = 6, std430) readonly buffer Colliders { WorldCollider rows[]; } colliders;
+layout(set = 1, binding = 0, std430) buffer Pairs { WorldPair rows[]; } pairs;
+layout(set = 1, binding = 1, std430) buffer Counters { uint words[]; } counters;
+
+const int STACK = 48;
+
+bool BallMeetsBox(vec3 centre, float radius, vec3 low, vec3 high) {
+	vec3 out_ = max(max(low - centre, centre - high), vec3(0.0));
+	return dot(out_, out_) <= radius * radius;
+}
+
+// The point of a triangle nearest `p`.
+vec3 NearestOnTriangle(vec3 p, vec3 a, vec3 b, vec3 c) {
+	vec3 ab = b - a, ac = c - a, ap = p - a;
+	float d1 = dot(ab, ap), d2 = dot(ac, ap);
+	if (d1 <= 0.0 && d2 <= 0.0) return a;
+	vec3 bp = p - b;
+	float d3 = dot(ab, bp), d4 = dot(ac, bp);
+	if (d3 >= 0.0 && d4 <= d3) return b;
+	float vc = d1 * d4 - d3 * d2;
+	if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) return a + ab * (d1 / (d1 - d3));
+	vec3 cp = p - c;
+	float d5 = dot(ab, cp), d6 = dot(ac, cp);
+	if (d6 >= 0.0 && d5 <= d6) return c;
+	float vb = d5 * d2 - d1 * d6;
+	if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) return a + ac * (d2 / (d2 - d6));
+	float va = d3 * d6 - d5 * d4;
+	if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+	float scale = 1.0 / (va + vb + vc);
+	return a + ab * (vb * scale) + ac * (vc * scale);
+}
+
+uint index;
+uint found = 0u;
+uint before = BODY_NONE;
+
+void Emit(uint collider, uint triangle, vec3 a, vec3 b, vec3 c, uint run) {
+	if (found >= WORLD_PAIRS_OF_ONE) {
+		atomicAdd(counters.words[TOTAL_WORLD_LOST], 1u);
+		return;
+	}
+	found++;
+	uint at = atomicAdd(counters.words[COUNT_WORLD_PAIRS], 1u);
+	if (at >= body.Limits.y * WORLD_PAIRS_PER_BODY) {
+		atomicAdd(counters.words[TOTAL_WORLD_LOST], 1u);
+		return;
+	}
+	pairs.rows[at] = WorldPair(uvec4(index, collider, triangle, before), vec4(a, uintBitsToFloat(run)), vec4(b, 0.0), vec4(c, 0.0));
+}
+
+void main() {
+	index = gl_GlobalInvocationID.x;
+	if (index >= counters.words[COUNT_ACTIVE]) return;
+	ActiveBody b = bodies.rows[index];
+	before = oldActiveOf.words[b.Info.x];
+	// Everything the body or a collider's surface could cover this step.
+	const float NEAR = 0.01;
+	float reach = b.Spin.w + b.Target.w + NEAR + body.Half.w * body.Extra[0].x;
+	vec3 centre = WorldPoint(b.Position.xyz);
+
+	uint stack[STACK];
+	int depth = 0;
+	if (!BallMeetsBox(centre, reach, instanceNodes.rows[0].Low.xyz, instanceNodes.rows[0].High.xyz)) return;
+	uint at = 0u;
+	while (true) {
+		WorldNode node = instanceNodes.rows[at];
+		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+		if (count == 0u) {
+			WorldNode left = instanceNodes.rows[first], right = instanceNodes.rows[first + 1u];
+			bool inLeft = BallMeetsBox(centre, reach, left.Low.xyz, left.High.xyz);
+			bool inRight = BallMeetsBox(centre, reach, right.Low.xyz, right.High.xyz);
+			if (inLeft || inRight) {
+				if (inLeft && inRight && depth < STACK) stack[depth++] = first + 1u;
+				at = inLeft ? first : first + 1u;
+				continue;
+			}
+		} else if ((instances.rows[first].Where.z & COLLIDES) != 0u) {
+			WorldInstance instance = instances.rows[first];
+			WorldCollider collider = colliders.rows[first];
+			if (collider.Info.x != COLLIDER_MESH && collider.Info.x != COLLIDER_NONE) {
+				Emit(first, 0u, vec3(0.0), vec3(0.0), vec3(0.0), 0u);
+			} else if (collider.Info.x == COLLIDER_MESH) {
+				// Into the mesh's own space, which stretches the ball no further
+				// than its longest row.
+				vec3 offset = centre - instance.Position.xyz, from;
+				float stretch = 0.0;
+				for (int axis = 0; axis < 3; ++axis) {
+					from[axis] = dot(instance.Rows[axis].xyz, offset) + instance.Rows[axis].w;
+					stretch = max(stretch, length(instance.Rows[axis].xyz));
+				}
+				float inner = reach * stretch;
+				uint root = floatBitsToUint(instance.Position.w);
+				uint innerStack[STACK];
+				int innerDepth = 0;
+				uint here = root;
+				bool going = BallMeetsBox(from, inner, meshNodes.rows[root].Low.xyz, meshNodes.rows[root].High.xyz);
+				while (going) {
+					WorldNode mesh = meshNodes.rows[here];
+					uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = floatBitsToUint(mesh.High.w);
+					if (meshCount == 0u) {
+						uint leftNode = root + meshFirst;
+						bool inLeft = BallMeetsBox(from, inner, meshNodes.rows[leftNode].Low.xyz, meshNodes.rows[leftNode].High.xyz);
+						bool inRight = BallMeetsBox(from, inner, meshNodes.rows[leftNode + 1u].Low.xyz, meshNodes.rows[leftNode + 1u].High.xyz);
+						if (inLeft || inRight) {
+							if (inLeft && inRight && innerDepth < STACK) innerStack[innerDepth++] = leftNode + 1u;
+							here = inLeft ? leftNode : leftNode + 1u;
+							continue;
+						}
+					}
+					for (uint item = 0u; item < meshCount; ++item) {
+						uint row = instance.Where.x + meshFirst + item;
+						WorldTriangle t = triangles.rows[row];
+						vec3 near = NearestOnTriangle(from, t.A.xyz, t.B.xyz, t.C.xyz);
+						if (distance(near, from) > inner) continue;
+						// Mesh colliders are in their part's own space, unstretched.
+						vec3 a = FieldPoint(collider.Position.xyz + Rotate(collider.Rotation, t.A.xyz));
+						vec3 bb = FieldPoint(collider.Position.xyz + Rotate(collider.Rotation, t.B.xyz));
+						vec3 c = FieldPoint(collider.Position.xyz + Rotate(collider.Rotation, t.C.xyz));
+						Emit(first, row + 1u, a, bb, c, floatBitsToUint(t.B.w));
+					}
+					going = innerDepth > 0;
+					if (going) here = innerStack[--innerDepth];
+				}
+			}
+		}
+		if (depth == 0) break;
+		at = stack[--depth];
+	}
+}

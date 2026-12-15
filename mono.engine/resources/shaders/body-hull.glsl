@@ -90,15 +90,18 @@ void LoadBodyHull(uint shape, float scale) {
 }
 
 #ifdef BODY_WORLD_SHAPES_BINDING
-// A shape of the world's stretched by `scale` along its own axes.
+// A shape of the world's stretched by `scale` along its own axes, which are the
+// authored ones rather than a body's principal axes.
 void LoadWorldHull(uint shape, vec3 scale) {
 	topoFrom = TOPO_WORLD;
 	topoShape = shape;
 	uint points = worldShapes.rows[shape].PointCount, faces = worldShapes.rows[shape].FaceCount;
+	vec4 turn = worldShapes.rows[shape].Turn;
+	vec3 centre = worldShapes.rows[shape].Centre.xyz;
 	for (uint at = 0u; at < points; at++)
-		hullPoints[at] = worldShapes.rows[shape].Points[at].xyz * scale;
+		hullPoints[at] = (Rotate(turn, worldShapes.rows[shape].Points[at].xyz) + centre) * scale;
 	for (uint face = 0u; face < faces; face++) {
-		vec3 n = normalize(worldShapes.rows[shape].Planes[face].xyz / scale);
+		vec3 n = normalize(Rotate(turn, worldShapes.rows[shape].Planes[face].xyz) / scale);
 		uint first = TopoLoopCorner(worldShapes.rows[shape].Faces[face] & 0xFFFFu);
 		hullPlanes[face] = vec4(n, dot(n, hullPoints[first]));
 	}
