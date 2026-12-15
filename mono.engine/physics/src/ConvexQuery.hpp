@@ -254,6 +254,12 @@ namespace engine::physics {
 	ConvexSweep
 	SweepConvex(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed);
 
+	// The same for two boxes, at the surfaces themselves and not a skin before them:
+	// boxes that pass a hair apart do not meet. For a query, which is told where
+	// things are, and not for motion, which has to stop short of them.
+	ConvexSweep
+	SweepBoxesExact(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed);
+
 	// The first moment two convex shapes meet while both translate and rotate.
 	//
 	// Angular reach is bounded by each shape's farthest point from its origin.

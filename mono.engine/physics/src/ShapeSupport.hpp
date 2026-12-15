@@ -143,7 +143,10 @@ namespace engine::physics {
 	// @return The same direction in `frame`'s local axes.
 	core::Vector3 ToLocalVector(const core::CFrame &frame, const core::Vector3 &vector);
 
-	// How many triangles of one mesh a single query may examine.
+	// A box in a frame's own axes, around the same box in the world's.
+	core::AABB ToLocalBounds(const core::CFrame &frame, const core::AABB &world);
+
+	// How many triangles of one mesh a single contact may examine.
 	//
 	// **A limit and not a budget**: a body resting on terrain touches four, a
 	// body teleported inside a mountain touches thousands, and the second must
@@ -152,9 +155,8 @@ namespace engine::physics {
 	// index - so the answer is a function of the mesh rather than of the order a
 	// walk happened to take.
 	//
-	// Shared by the contact path and the sweep, because it is the same argument
-	// about the same mesh and two numbers would be two answers to "why did it
-	// stop at sixty-four".
+	// The contact path only. A sweep has one answer, the first touch, and walks
+	// as many triangles as it takes to find it: `collision::SweepTriangles`.
 	inline constexpr size_t MAXIMUM_MESH_TRIANGLES = 64;
 
 	// The world-space box a shape reaches, whatever kind it is.

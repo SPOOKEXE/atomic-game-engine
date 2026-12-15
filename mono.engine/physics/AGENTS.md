@@ -708,7 +708,12 @@ own mask or exclude list.
 **Casts stop at the surface.** `ShapeCast` narrows the swept bound through the
 index and then finds the first touch of the two shapes themselves. It reports
 the point, normal and distance, and `StartsInside` for a shape that began in
-contact. `ColliderHit::Approximate` marks the one case that is not exact.
+contact. `ColliderHit::Approximate` marks the one case that is not exact. There
+is no skin on a cast: shapes that stay a tenth of a millimetre apart miss. A
+sweep over a mesh, here and in `SweepConvex`, walks the triangles along the path
+with `collision::SweepTriangles` until the first touch, so no count of triangles
+cuts it short. Only the contact path stops at `MAXIMUM_MESH_TRIANGLES`, and it
+logs when it does.
 
 **A batch is its single queries.** `RaycastBatch`, `RaycastAllBatch`,
 `ShapeCastBatch` and `OverlapBatch` run the single query per entry over jobs,

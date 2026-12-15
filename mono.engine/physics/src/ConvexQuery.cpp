@@ -6,6 +6,7 @@
 
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/collision/TriangleSweep.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Integrate.hpp>
 
@@ -794,7 +795,8 @@ namespace engine::physics {
 			const ShapeInstance &second,
 			const core::Vector3 &secondLinear,
 			float seconds,
-			bool permitSeparatingContact
+			bool permitSeparatingContact,
+			float skin = SWEEP_SKIN
 		) {
 			ConvexSweep answer;
 			if (!(seconds > 0.0f) || !std::isfinite(seconds)) return answer;
@@ -807,6 +809,10 @@ namespace engine::physics {
 					   std::abs(dot(shape.Axis[1], axis)) * shape.Extent.Y +
 					   std::abs(dot(shape.Axis[2], axis)) * shape.Extent.Z;
 			};
+			// Without a skin to swallow it, the rounding of a path along a face would
+			// end in that face some way ahead.
+			const double level =
+				skin > 0.0f ? 0.0 : CONVEX_EPSILON * (firstLinear - secondLinear).Magnitude();
 			std::array<core::Vector3, 15> axes;
 			size_t count = 0;
 			for (size_t axis = 0; axis < 3; axis++) {
@@ -849,8 +855,8 @@ namespace engine::physics {
 					nearestGap = gap;
 					initialNormal = normal;
 				}
-				const double paddedReach = reach + SWEEP_SKIN;
-				if (speed == 0) {
+				const double paddedReach = reach + skin;
+				if (std::abs(speed) <= level) {
 					if (std::abs(offset) > paddedReach) return answer;
 					continue;
 				}
@@ -1184,6 +1190,64 @@ namespace engine::physics {
 			return answer;
 		}
 
+		// The earliest of `sweep(triangle, index)` over the triangles of a mesh that
+		// `moving` may meet. The walk goes along the path and ends where the hit it
+		// holds comes first, so there is no limit on how many are near the path.
+		//
+		// **Ties broken by triangle index**, for the reason `SweepFastBodies`
+		// gives about entity ids: two triangles sharing an edge answer the same
+		// fraction for a body arriving at that edge, and which of them a walk
+		// reached first is a property of the mesh's build rather than of the
+		// scene. The lower index is the one that is the same on two runs.
+		//
+		// @param travel Where `moving` goes, in metres.
+		// @param turn   How far outside its own box it may reach by turning.
+		template <class Sweep>
+		ConvexSweep FirstTriangle(
+			const ShapeInstance &moving,
+			const core::Vector3 &travel,
+			float turn,
+			const ShapeInstance &mesh,
+			Sweep &&sweep
+		) {
+			ConvexSweep answer;
+			if (mesh.Mesh == nullptr) return answer;
+			// The distance search calls a millimetre a touch.
+			constexpr float TOUCHING = 0.0015f;
+			const float grow = turn + TOUCHING;
+			const core::Vector3 room{grow, grow, grow};
+			core::AABB box = ShapeReach(moving);
+			box = core::AABB{box.Minimum - room, box.Maximum + room};
+			const float length = travel.Magnitude();
+			const core::Vector3 direction = length > 0.0f ? travel / length : core::Vector3::Zero;
+
+			// Reused across the walk, so its three points are allocated once.
+			collision::ConvexHull triangle;
+			uint32_t nearest = 0;
+			collision::SweepTriangles(
+				*mesh.Mesh,
+				ToLocalBounds(mesh.Frame, box),
+				ToLocalVector(mesh.Frame, direction),
+				length,
+				[&](uint32_t index, float) {
+					FillTriangleHull(*mesh.Mesh, index, triangle);
+					const ConvexSweep hit = sweep(
+						ShapeInstance{
+							mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
+						},
+						index
+					);
+					if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
+									(hit.Fraction == answer.Fraction && index < nearest))) {
+						answer = hit;
+						nearest = index;
+					}
+					return answer.Hit ? answer.Fraction * length : length;
+				}
+			);
+			return answer;
+		}
+
 		// The sweep against a triangle mesh, one triangle at a time.
 		//
 		// **A soup is not convex, so the walk above has no answer for one.**
@@ -1195,107 +1259,44 @@ namespace engine::physics {
 		// could not stop a walk at a mountainside, on any world whose ground is
 		// a mesh.
 		//
-		// **The same shape of answer the contact path already gives.**
-		// `MeshPair` gathers the triangles a body's box overlaps and pairs
-		// against each as a three-point hull; this gathers the triangles the
-		// *swept* box overlaps and sweeps against each. One gather, one convex
-		// query per triangle, and the earliest hit wins.
-		//
-		// **Ties broken by triangle index**, for the reason `SweepFastBodies`
-		// gives about entity ids: two triangles sharing an edge answer the same
-		// fraction for a body arriving at that edge, and which of them a walk
-		// reached first is a property of the mesh's build rather than of the
-		// scene. The lower index is the one that is the same on two runs.
+		// **The same shape of answer the contact path already gives**: each
+		// triangle is a three-point hull, one convex query each, and the
+		// earliest hit wins. See `FirstTriangle` for which triangles.
 		ConvexSweep
 		SweepMeshShape(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &mesh) {
-			ConvexSweep answer;
-			if (mesh.Mesh == nullptr) {
-				return answer;
-			}
+			return FirstTriangle(
+				moving, motion, 0.0f, mesh, [&](const ShapeInstance &placed, uint32_t index) {
+					ConvexSweep hit = SweepConvexOnly(moving, motion, placed);
+					if (!hit.Hit) return hit;
 
-			// The whole of the motion, not just where it starts: a body that
-			// crosses six triangles in one step has to be tested against all
-			// six, and a gather around the starting pose alone would find the
-			// ones it is already standing on.
-			core::CFrame ended = moving.Frame;
-			ended.Position = moving.Frame.Position + motion;
-			const ShapeInstance arrived{ended, moving.Extent, moving.Shape, moving.Hull, moving.Mesh};
-
-			const core::AABB world = ShapeReach(moving).Union(ShapeReach(arrived));
-			const core::Vector3 corners[8] = {
-				core::Vector3{world.Minimum.X, world.Minimum.Y, world.Minimum.Z},
-				core::Vector3{world.Maximum.X, world.Minimum.Y, world.Minimum.Z},
-				core::Vector3{world.Minimum.X, world.Maximum.Y, world.Minimum.Z},
-				core::Vector3{world.Maximum.X, world.Maximum.Y, world.Minimum.Z},
-				core::Vector3{world.Minimum.X, world.Minimum.Y, world.Maximum.Z},
-				core::Vector3{world.Maximum.X, world.Minimum.Y, world.Maximum.Z},
-				core::Vector3{world.Minimum.X, world.Maximum.Y, world.Maximum.Z},
-				core::Vector3{world.Maximum.X, world.Maximum.Y, world.Maximum.Z},
-			};
-
-			// Into the mesh's own space, because its triangles are in that space
-			// and moving one box there is cheaper than moving every triangle out
-			// of it - `MeshPair` makes the same trade for the same reason.
-			core::AABB local;
-			for (size_t index = 0; index < 8; index++) {
-				const core::Vector3 point = ToLocalPoint(mesh.Frame, corners[index]);
-				const core::AABB one{point, point};
-				local = index == 0 ? one : local.Union(one);
-			}
-
-			std::array<uint32_t, MAXIMUM_MESH_TRIANGLES> reached{};
-			const size_t count = collision::OverlapTriangles(*mesh.Mesh, local, reached);
-
-			// Reused across the walk, so a body over sixty triangles allocates
-			// its three points once rather than sixty times.
-			collision::ConvexHull triangle;
-			uint32_t nearest = 0;
-
-			for (size_t at = 0; at < count; at++) {
-				FillTriangleHull(*mesh.Mesh, reached[at], triangle);
-				const ShapeInstance placed{
-					mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
-				};
-
-				ConvexSweep hit = SweepConvexOnly(moving, motion, placed);
-				if (!hit.Hit) {
-					continue;
+					// **The triangle's own plane, not the direction between the two
+					// closest points.** A body that is already touching the mesh -
+					// which for a character walking on terrain is every tick - gives
+					// a separation of nothing, and the general sweep answers that
+					// with the reverse of the motion, because between two convex
+					// shapes there is nothing better to say. Against a soup there
+					// is: a triangle is a plane and its normal is the direction the
+					// surface pushes.
+					//
+					// What the made-up normal cost was a character walking three
+					// studs from its spawn and stopping against what looked like a
+					// vertical wall - the ground it was standing on, reported as
+					// `(-1, 0, 0)` because that is where it had come from.
+					//
+					// **Flipped to face the approach**, so a soup resists whichever
+					// side a body arrives from. A one-sided rule would let anything
+					// under a floor rise through it, and a heightfield's underside
+					// is where a body that has already gone wrong ends up.
+					const core::math::Triangle corners = mesh.Mesh->TriangleAt(index);
+					const core::Vector3 plane =
+						mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
+					if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
+						const core::Vector3 outward = plane.Unit();
+						hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+					}
+					return hit;
 				}
-
-				// **The triangle's own plane, not the direction between the two
-				// closest points.** A body that is already touching the mesh -
-				// which for a character walking on terrain is every tick - gives
-				// a separation of nothing, and the general sweep answers that
-				// with the reverse of the motion, because between two convex
-				// shapes there is nothing better to say. Against a soup there
-				// is: a triangle is a plane and its normal is the direction the
-				// surface pushes.
-				//
-				// What the made-up normal cost was a character walking three
-				// studs from its spawn and stopping against what looked like a
-				// vertical wall - the ground it was standing on, reported as
-				// `(-1, 0, 0)` because that is where it had come from.
-				//
-				// **Flipped to face the approach**, so a soup resists whichever
-				// side a body arrives from. A one-sided rule would let anything
-				// under a floor rise through it, and a heightfield's underside
-				// is where a body that has already gone wrong ends up.
-				const core::math::Triangle corners = mesh.Mesh->TriangleAt(reached[at]);
-				const core::Vector3 plane =
-					mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
-				if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
-					const core::Vector3 outward = plane.Unit();
-					hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
-				}
-
-				if (!answer.Hit || hit.Fraction < answer.Fraction ||
-					(hit.Fraction == answer.Fraction && reached[at] < nearest)) {
-					answer = hit;
-					nearest = reached[at];
-				}
-			}
-
-			return answer;
+			);
 		}
 
 		// The earliest of the sweeps between the pieces of two shapes, at least
@@ -1377,6 +1378,11 @@ namespace engine::physics {
 		return SweepConvexOnly(moving, motion, fixed);
 	}
 
+	ConvexSweep
+	SweepBoxesExact(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &fixed) {
+		return SweepBoxesTranslating(moving, motion, fixed, core::Vector3::Zero, 1.0f, false, 0.0f);
+	}
+
 	ConvexSweep SweepConvexMotion(
 		const ShapeInstance &first,
 		const core::Vector3 &firstLinear,
@@ -1391,8 +1397,7 @@ namespace engine::physics {
 			// Where `first` goes as `second` sees it, with room for both turns.
 			const core::Vector3 travel = (firstLinear - secondLinear) * std::max(seconds, 0.0f);
 			const float turn = (firstAngular.Magnitude() * MaximumRadius(first) +
-								secondAngular.Magnitude() *
-									(MaximumRadius(second) + travel.Magnitude())) *
+								secondAngular.Magnitude() * (MaximumRadius(second) + travel.Magnitude())) *
 							   std::max(seconds, 0.0f);
 			return SweepPieces(
 				first,
@@ -1438,55 +1443,23 @@ namespace engine::physics {
 			return answer;
 		}
 
-		const core::CFrame ended = Advanced(first.Frame, firstLinear, firstAngular, seconds);
-		const ShapeInstance arrived{ended, first.Extent, first.Shape, first.Hull, first.Mesh};
-		core::AABB world = ShapeReach(first).Union(ShapeReach(arrived));
-		const float angularReach = firstAngular.Magnitude() * MaximumRadius(first) * seconds;
-		const core::Vector3 margin{angularReach, angularReach, angularReach};
-		world = core::AABB{world.Minimum - margin, world.Maximum + margin};
-
-		const core::Vector3 corners[8] = {
-			{world.Minimum.X, world.Minimum.Y, world.Minimum.Z},
-			{world.Maximum.X, world.Minimum.Y, world.Minimum.Z},
-			{world.Minimum.X, world.Maximum.Y, world.Minimum.Z},
-			{world.Maximum.X, world.Maximum.Y, world.Minimum.Z},
-			{world.Minimum.X, world.Minimum.Y, world.Maximum.Z},
-			{world.Maximum.X, world.Minimum.Y, world.Maximum.Z},
-			{world.Minimum.X, world.Maximum.Y, world.Maximum.Z},
-			{world.Maximum.X, world.Maximum.Y, world.Maximum.Z},
-		};
-		core::AABB local;
-		for (size_t index = 0; index < 8; index++) {
-			const core::Vector3 point = ToLocalPoint(second.Frame, corners[index]);
-			const core::AABB one{point, point};
-			local = index == 0 ? one : local.Union(one);
-		}
-
-		std::array<uint32_t, MAXIMUM_MESH_TRIANGLES> reached{};
-		const size_t count = collision::OverlapTriangles(*second.Mesh, local, reached);
-		collision::ConvexHull triangle;
-		uint32_t nearest = 0;
-		for (size_t at = 0; at < count; at++) {
-			FillTriangleHull(*second.Mesh, reached[at], triangle);
-			const ShapeInstance placed{
-				second.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
-			};
-			const ConvexSweep hit = SweepConvexMotionOnly(
-				first,
-				firstLinear,
-				firstAngular,
-				placed,
-				core::Vector3::Zero,
-				core::Vector3::Zero,
-				seconds,
-				permitSeparatingContact
-			);
-			if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
-							(hit.Fraction == answer.Fraction && reached[at] < nearest))) {
-				answer = hit;
-				nearest = reached[at];
+		return FirstTriangle(
+			first,
+			firstLinear * std::max(seconds, 0.0f),
+			firstAngular.Magnitude() * MaximumRadius(first) * std::max(seconds, 0.0f),
+			second,
+			[&](const ShapeInstance &placed, uint32_t) {
+				return SweepConvexMotionOnly(
+					first,
+					firstLinear,
+					firstAngular,
+					placed,
+					core::Vector3::Zero,
+					core::Vector3::Zero,
+					seconds,
+					permitSeparatingContact
+				);
 			}
-		}
-		return answer;
+		);
 	}
 }

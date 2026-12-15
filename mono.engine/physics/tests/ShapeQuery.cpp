@@ -226,6 +226,105 @@ TEST_CASE("every solid lands on every shape where their surfaces meet", "[physic
 	);
 }
 
+TEST_CASE("a cast that only just meets or misses says which, and where", "[physics][query][shapequery]") {
+	// Distance from a point to each solid, worked here in doubles. A ball past a
+	// solid and that solid past the ball are the same path seen from either.
+	const Vector3 half{0.7f, 0.9f, 0.5f};
+	const auto away = [&](ShapeKind kind, double x, double y, double z) {
+		const double up = std::max(std::abs(y) - double(half.Y), 0.0);
+		switch (kind) {
+		case ShapeKind::Sphere:
+			return std::sqrt(x * x + y * y + z * z) - double(half.X);
+		case ShapeKind::Capsule:
+			return std::sqrt(x * x + up * up + z * z) - double(half.X);
+		case ShapeKind::Cylinder: {
+			const double out = std::max(std::hypot(x, z) - double(half.X), 0.0);
+			return std::hypot(out, up);
+		}
+		default: {
+			const Vector3 box = kind == ShapeKind::Hull ? Vector3{0.5f, 0.5f, 0.5f} : half;
+			const double dx = std::max(std::abs(x) - double(box.X), 0.0);
+			const double dy = std::max(std::abs(y) - double(box.Y), 0.0);
+			const double dz = std::max(std::abs(z) - double(box.Z), 0.0);
+			return std::sqrt(dx * dx + dy * dy + dz * dz);
+		}
+		}
+	};
+	Random random{71};
+	size_t wrong = 0, early = 0, late = 0, hits = 0, misses = 0;
+	for (const ShapeKind kind : SOLIDS) {
+		for (int turn = 0; turn < 120; turn++) {
+			const CFrame frame =
+				CFrame{Vector3{random.Next(-20, 20), random.Next(-5, 5), random.Next(-20, 20)}} *
+				CFrame::Angles(random.Next(-3, 3), random.Next(-3, 3), random.Next(-3, 3));
+			const Vector3 direction =
+				Vector3{random.Next(-1, 1), random.Next(-1, 1), random.Next(-1, 1)}.Unit();
+			const Vector3 side =
+				direction.Cross({random.Next(-1, 1), random.Next(-1, 1), random.Next(-1, 1)}).Unit();
+			const Vector3 start = side * random.Next(0.2f, 1.2f) - direction * random.Next(4, 12);
+			constexpr float LENGTH = 24.0f;
+			const auto gap = [&](double t) {
+				return away(
+					kind,
+					double(start.X) + double(direction.X) * t,
+					double(start.Y) + double(direction.Y) * t,
+					double(start.Z) + double(direction.Z) * t
+				);
+			};
+			// How near the path comes, which is convex along it.
+			double low = 0, high = LENGTH;
+			for (int step = 0; step < 200; step++) {
+				const double left = low + (high - low) / 3, right = high - (high - low) / 3;
+				(gap(left) < gap(right) ? high : low) = gap(left) < gap(right) ? right : left;
+			}
+			const double nearest = gap(low);
+			if (nearest < 0.05) continue;
+
+			// The radius that misses, or meets, by this much.
+			const float by = random.Next(0.0001f, 0.004f) * (turn % 2 == 0 ? 1.0f : -1.0f);
+			const float radius = float(nearest) + by;
+			const scene::Collider ball = Shape(ShapeKind::Sphere, {radius, radius, radius});
+			for (const bool swapped : {false, true}) {
+				World world;
+				// The solid at rest with the ball moving, or the other way round.
+				const scene::Collider solid = Shape(kind, half);
+				const CFrame at{frame.PointToWorldSpace(start)};
+				(void)world.Put(swapped ? ball : solid, swapped ? at : frame);
+				world.Index();
+				const Vector3 motion = frame.VectorToWorldSpace(direction) * LENGTH;
+				const auto hit = swapped ? physics::ShapeCast(world.Store, solid, frame, motion * -1.0f)
+										 : physics::ShapeCast(world.Store, ball, at, motion);
+				if (hit.has_value() != (by > 0.0f)) {
+					wrong++;
+					continue;
+				}
+				(hit ? hits : misses)++;
+				if (!hit) continue;
+				// Where it stops the surfaces meet, and it stops the first time.
+				if (gap(hit->Distance) - double(radius) > 0.0001) early++;
+				if (gap(hit->Distance) - double(radius) < -0.0001) late++;
+				if (double(hit->Distance) > low + 0.001) late++;
+			}
+		}
+	}
+	CHECK(wrong == 0);
+	CHECK(early == 0);
+	CHECK(late == 0);
+	CHECK(hits > 100);
+	CHECK(misses > 100);
+
+	// Two crates a fifth of a millimetre from meeting, and the same from missing.
+	for (const float apart : {0.0002f, -0.0002f}) {
+		World world;
+		(void)world.Put(Shape(ShapeKind::Box), CFrame{});
+		world.Index();
+		const auto hit = physics::ShapeCast(
+			world.Store, Shape(ShapeKind::Box), CFrame{Vector3{-5, 1 + apart, 0}}, {10, 0, 0}
+		);
+		CHECK(hit.has_value() == (apart < 0.0f));
+	}
+}
+
 TEST_CASE("one filter means the same to every query", "[physics][query][shapequery]") {
 	World world;
 	REQUIRE(scene::RegisterCollisionGroup(world.Store, "Ghost") == scene::CollisionGroupStatus::Ok);

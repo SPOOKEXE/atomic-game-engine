@@ -690,6 +690,41 @@ namespace engine::physics {
 		return earliest;
 	}
 
+	ImpactTime FirstTouch(
+		const ShapeInstance &moving,
+		const core::Vector3 &direction,
+		float distance,
+		const ShapeInstance &fixed
+	) {
+		ImpactTime answer;
+		// Worked beside the moving shape, where a float is finest.
+		const core::Vector3 origin = moving.Frame.Position;
+		const Piece first = PieceOn(ImpactPath{.Shape = moving}, moving, origin);
+		const Piece second = PieceOn(ImpactPath{.Shape = fixed}, fixed, origin);
+		ShapeInstance placed = first.Core;
+		Parting parting;
+		for (size_t advance = 0; advance < IMPACT_ADVANCES; advance++) {
+			placed.Frame.Position = first.Core.Frame.Position + direction * answer.Seconds;
+			parting = PartingOf(first, placed, second, second.Core, parting);
+			// The plane this far off parts the pair, and stays while they do not
+			// close on it.
+			const float closing = -direction.Dot(parting.Normal);
+			if (closing <= CONVEX_EPSILON) return answer;
+			answer.Normal = parting.Normal;
+			answer.Position = parting.Position + origin;
+			answer.Gap = parting.Gap;
+			const float next = answer.Seconds + std::max(parting.Gap, 0.0f) / closing;
+			if (next > distance) return answer;
+			const bool stuck = !(next > answer.Seconds);
+			answer.Hit = parting.Gap <= FIRST_TOUCH || stuck;
+			answer.Seconds = next;
+			if (answer.Hit) return answer;
+		}
+		answer.Hit = true;
+		answer.Unresolved = true;
+		return answer;
+	}
+
 	ImpactContacts ContactsAt(const ImpactPath &first, const ImpactPath &second, const ImpactTime &impact) {
 		ImpactContacts contacts;
 		ShapeInstance placed = first.At(impact.Seconds);

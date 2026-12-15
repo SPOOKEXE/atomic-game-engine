@@ -7,10 +7,12 @@
 #include "PipelineInternals.hpp"
 #include "QueryInternal.hpp"
 #include "ShapeSupport.hpp"
+#include "TimeOfImpact.hpp"
 
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/collision/TriangleSweep.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Raycast.hpp>
 #include <engine/core/math/Triangles.hpp>
@@ -31,10 +33,20 @@ namespace engine::physics {
 		// batch of them is worth splitting sooner.
 		constexpr size_t SHAPE_QUERY_GRAIN = 8;
 
-		// The most pieces one sweep over a mesh is cut into. Each piece gathers
-		// only the triangles near it, where one box around a long diagonal
-		// sweep would gather half the terrain.
-		constexpr size_t MAXIMUM_MESH_PIECES = 256;
+		// How early a sweep onto one collider begins before the two bounds meet, in
+		// metres and for the rounding of a long path, so the pair starts apart.
+		constexpr float PATH_ROUNDING = 1.0f / 65536.0f;
+		constexpr float PATH_APART = 0.005f;
+		float BeginBefore(float entry) {
+			return std::max(entry - entry * PATH_ROUNDING - PATH_APART, 0.0f);
+		}
+
+		// The volume moved along its path, turned as it was.
+		ShapeInstance Moved(const ShapeInstance &moving, const core::Vector3 &by) {
+			core::CFrame frame = moving.Frame;
+			frame.Position = frame.Position + by;
+			return ShapeInstance{frame, moving.Extent, moving.Shape, moving.Hull, nullptr, moving.Compound};
+		}
 
 		bool Finite(const core::Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
@@ -46,31 +58,16 @@ namespace engine::physics {
 			return Finite(frame.Position) && std::isfinite(norm) && std::abs(norm - 1.0f) < 1e-3f;
 		}
 
-		// A box in a frame's own space, around the same box in the world's.
-		core::AABB ToLocalBounds(const core::CFrame &frame, const core::AABB &world) {
-			const core::Vector3 half = world.Size() * 0.5f;
-			const core::Vector3 x = ToLocalVector(frame, core::Vector3{half.X, 0.0f, 0.0f});
-			const core::Vector3 y = ToLocalVector(frame, core::Vector3{0.0f, half.Y, 0.0f});
-			const core::Vector3 z = ToLocalVector(frame, core::Vector3{0.0f, 0.0f, half.Z});
-			return core::AABB::FromCentre(
-				ToLocalPoint(frame, world.Centre()),
-				core::Vector3{
-					std::abs(x.X) + std::abs(y.X) + std::abs(z.X),
-					std::abs(x.Y) + std::abs(y.Y) + std::abs(z.Y),
-					std::abs(x.Z) + std::abs(y.Z) + std::abs(z.Z),
-				}
-			);
-		}
-
 		// Every triangle whose bound meets `box`, ascending, however many.
 		std::span<const uint32_t> TrianglesIn(const collision::TriangleMesh &mesh, const core::AABB &box) {
-			static thread_local std::vector<uint32_t> found(MAXIMUM_MESH_TRIANGLES);
-			for (;;) {
-				const size_t count = collision::OverlapTriangles(mesh, box, found);
-				if (count < found.size() || count >= mesh.TriangleCount())
-					return std::span<const uint32_t>{found}.first(count);
-				found.resize(found.size() * 2);
+			// Seldom more than this, and then room for the whole mesh.
+			static thread_local std::vector<uint32_t> found(1024);
+			size_t count = collision::OverlapTriangles(mesh, box, found);
+			if (count == found.size() && count < mesh.TriangleCount()) {
+				found.resize(mesh.TriangleCount());
+				count = collision::OverlapTriangles(mesh, box, found);
 			}
+			return std::span<const uint32_t>{found}.first(count);
 		}
 
 		// The geometry a collider carries, resolved for a shape that is not in
@@ -167,54 +164,6 @@ namespace engine::physics {
 			return landing;
 		}
 
-		// Conservative advancement: no part of the pair can close faster than
-		// its nearest points do, so moving by that much never steps past the
-		// contact. Once the gap is a couple of millimetres the nearest points
-		// say where it closes, which is finer than stopping at the gap
-		// `ClosestPoints` can still tell from none.
-		Landing AdvanceOnto(
-			const ShapeInstance &moving,
-			const core::Vector3 &direction,
-			float distance,
-			const ShapeInstance &fixed
-		) {
-			constexpr size_t ADVANCES = 64;
-			constexpr float CLOSE = 0.002f;
-			Landing landing;
-			float covered = 0.0f;
-			for (size_t advance = 0; advance < ADVANCES; advance++) {
-				core::CFrame frame = moving.Frame;
-				frame.Position = moving.Frame.Position + direction * covered;
-				const ConvexSeparation gap = ClosestPoints(
-					ShapeInstance{frame, moving.Extent, moving.Shape, moving.Hull, nullptr}, fixed
-				);
-				if (gap.Overlapping) {
-					// Nearer than the search can measure. Anything earlier than
-					// this has been left behind with a known normal.
-					if (advance == 0) return PressOn(moving, direction, distance, fixed);
-					landing.Hit = true;
-					landing.Distance = covered;
-					return landing;
-				}
-				const core::Vector3 toward = (gap.OnSecond - gap.OnFirst).Unit();
-				const float closing = direction.Dot(toward);
-				if (closing <= CONVEX_EPSILON) return Landing{};
-				covered += gap.Distance / closing;
-				if (covered > distance) return Landing{};
-				landing.Position = gap.OnSecond;
-				landing.Normal = -toward;
-				if (gap.Distance <= CLOSE) {
-					landing.Hit = true;
-					landing.Distance = covered;
-					return landing;
-				}
-			}
-			landing.Hit = true;
-			landing.Distance = covered;
-			landing.Approximate = true;
-			return landing;
-		}
-
 		// Where one convex piece first meets another.
 		Landing SweepOntoPiece(
 			const ShapeInstance &moving,
@@ -229,17 +178,11 @@ namespace engine::physics {
 				landing.StartsInside = true;
 				return landing;
 			}
-			if (moving.Shape != scene::ShapeKind::Box || fixed.Shape != scene::ShapeKind::Box)
-				return AdvanceOnto(moving, direction, distance, fixed);
-			const ConvexSweep hit = SweepConvexMotion(
-				moving,
-				direction * distance,
-				core::Vector3::Zero,
-				fixed,
-				core::Vector3::Zero,
-				core::Vector3::Zero,
-				1.0f
-			);
+			if (moving.Shape != scene::ShapeKind::Box || fixed.Shape != scene::ShapeKind::Box) {
+				const ImpactTime met = FirstTouch(moving, direction, distance, fixed);
+				return Landing{met.Hit, met.Seconds, met.Position, met.Normal, false, met.Unresolved};
+			}
+			const ConvexSweep hit = SweepBoxesExact(moving, direction * distance, fixed);
 			if (hit.Hit && hit.Fraction == 0.0f) return PressOn(moving, direction, distance, fixed);
 			return Landing{hit.Hit, hit.Fraction * distance, hit.Position, hit.Normal, false, false};
 		}
@@ -265,62 +208,43 @@ namespace engine::physics {
 			return best;
 		}
 
-		// The same against a triangle soup, a stretch of the path at a time.
-		// The lowest triangle wins a tie, as it does in the contact sweep.
+		// The same against a triangle soup. The lowest triangle wins a tie, as it
+		// does in the contact sweep.
 		Landing SweepOntoMesh(
 			const ShapeInstance &moving,
 			const core::Vector3 &direction,
 			float distance,
 			const ShapeInstance &mesh
 		) {
-			const core::AABB reach = ShapeReach(moving);
-			const core::Vector3 size = reach.Size();
-			const float stretch = std::max(
-				4.0f * std::max({size.X, size.Y, size.Z, 0.25f}),
-				distance / static_cast<float>(MAXIMUM_MESH_PIECES)
-			);
-			const auto pieces = static_cast<size_t>(
-				std::clamp(std::ceil(distance / stretch), 1.0f, static_cast<float>(MAXIMUM_MESH_PIECES))
-			);
-			const float length = distance / static_cast<float>(pieces);
-			const core::Vector3 localDirection = ToLocalVector(mesh.Frame, direction);
-			const core::math::raycast::Reciprocal reciprocal{localDirection};
+			const core::Vector3 room{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN};
+			const core::AABB start = ToLocalBounds(mesh.Frame, ShapeReach(moving));
 			collision::ConvexHull triangle;
-
-			for (size_t piece = 0; piece < pieces; piece++) {
-				const float begin = length * static_cast<float>(piece);
-				core::CFrame frame = moving.Frame;
-				frame.Position = moving.Frame.Position + direction * begin;
-				const ShapeInstance here{
-					frame, moving.Extent, moving.Shape, moving.Hull, nullptr, moving.Compound
-				};
-				const core::AABB start = ToLocalBounds(mesh.Frame, ShapeReach(here));
-				const core::Vector3 travel = localDirection * length;
-				const core::AABB swept =
-					start.Union(core::AABB{start.Minimum + travel, start.Maximum + travel});
-				const core::Vector3 half = start.Size() * 0.5f;
-
-				Landing best;
-				for (const uint32_t index : TrianglesIn(*mesh.Mesh, swept)) {
-					// The index's own bound first: most triangles near a
-					// diagonal stretch are beside it rather than on it.
-					const core::AABB &bound = mesh.Mesh->TriangleBounds[index];
-					const auto window = core::math::raycast::BoxWindow(
-						{start.Centre(), localDirection},
-						reciprocal,
-						core::AABB{
-							bound.Minimum - half - core::Vector3{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN},
-							bound.Maximum + half + core::Vector3{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN}
-						},
-						best.Hit ? best.Distance : length
-					);
-					if (!window.Touched) continue;
+			Landing best;
+			uint32_t nearest = 0;
+			collision::SweepTriangles(
+				*mesh.Mesh,
+				core::AABB{start.Minimum - room, start.Maximum + room},
+				ToLocalVector(mesh.Frame, direction),
+				distance,
+				[&](uint32_t index, float entry) {
+					const float reach = best.Hit ? best.Distance : distance;
+					const float begin = BeginBefore(entry);
 					FillTriangleHull(*mesh.Mesh, index, triangle);
 					const ShapeInstance placed{
 						mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
 					};
-					Landing hit = SweepOntoConvex(here, direction, length, placed);
-					if (!hit.Hit || (best.Hit && hit.Distance >= best.Distance)) continue;
+					Landing hit = SweepOntoConvex(
+						Moved(moving, direction * begin),
+						direction,
+						std::max(reach - begin, SWEEP_SKIN),
+						placed
+					);
+					if (!hit.Hit) return reach;
+					hit.Distance += begin;
+					hit.StartsInside = hit.StartsInside && begin == 0.0f;
+					if (best.Hit &&
+						(hit.Distance > best.Distance || (hit.Distance == best.Distance && index > nearest)))
+						return reach;
 					// The plane of the triangle, facing the approach: a soup has
 					// no inside for the gap between two shapes to point out of.
 					const auto corners = mesh.Mesh->TriangleAt(index);
@@ -331,14 +255,11 @@ namespace engine::physics {
 						hit.Normal = outward.Dot(direction) > 0.0f ? outward * -1.0f : outward;
 					}
 					best = hit;
+					nearest = index;
+					return best.Distance;
 				}
-				if (best.Hit) {
-					best.StartsInside = best.StartsInside && piece == 0;
-					best.Distance += begin;
-					return best;
-				}
-			}
-			return Landing{};
+			);
+			return best;
 		}
 
 		// One collider a sweep may meet, with the part of the path its
@@ -385,18 +306,10 @@ namespace engine::physics {
 				if (approach.Entry > reach) break;
 				// Begun beside the collider rather than at the far end of the
 				// path, so a long cast keeps a short one's precision.
-				// A few millimetres early, so the pair starts apart.
-				constexpr float ENTRY_ROUNDING_MARGIN = 1.0f / 65536.0f;
-				constexpr float APART = 0.005f;
-				const float begin =
-					std::max(approach.Entry - approach.Entry * ENTRY_ROUNDING_MARGIN - APART, 0.0f);
+				const float begin = BeginBefore(approach.Entry);
 				const float end =
-					std::min(distance, approach.Exit + approach.Exit * ENTRY_ROUNDING_MARGIN + APART);
-				core::CFrame frame = moving.Frame;
-				frame.Position = moving.Frame.Position + direction * begin;
-				const ShapeInstance here{
-					frame, moving.Extent, moving.Shape, moving.Hull, nullptr, moving.Compound
-				};
+					std::min(distance, approach.Exit + approach.Exit * PATH_ROUNDING + PATH_APART);
+				const ShapeInstance here = Moved(moving, direction * begin);
 				const ShapeInstance &fixed = approach.Collider->Shape;
 				const float length = std::max(end - begin, SWEEP_SKIN);
 				const Landing landing = fixed.Shape == scene::ShapeKind::Mesh
@@ -688,8 +601,9 @@ namespace engine::physics {
 	bool ShapesTouch(const ShapeInstance &convex, const ShapeInstance &other) {
 		if (other.Shape != scene::ShapeKind::Mesh) return ContactBetween(convex, other).Touching;
 		collision::ConvexHull triangle;
-		for (const uint32_t index :
-			 TrianglesIn(*other.Mesh, ToLocalBounds(other.Frame, ShapeReach(convex)))) {
+		const core::AABB near = ToLocalBounds(other.Frame, ShapeReach(convex));
+		const std::span<const uint32_t> reached = TrianglesIn(*other.Mesh, near);
+		for (const uint32_t index : reached) {
 			FillTriangleHull(*other.Mesh, index, triangle);
 			const ShapeInstance placed{
 				other.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr

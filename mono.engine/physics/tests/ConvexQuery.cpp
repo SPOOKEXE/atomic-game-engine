@@ -644,3 +644,103 @@ TEST_CASE("a sweep against a mesh takes the earliest triangle", "[convexquery]")
 	REQUIRE(hit.Hit);
 	CHECK(hit.Fraction == Approx(3.5f / 20.0f).margin(3e-3f));
 }
+
+TEST_CASE("the furthest point of a cylinder is on it, looking almost along its axis", "[convexquery]") {
+	// Nearly all of such a direction's sideways part is rounding.
+	ShapeInstance tube{
+		CFrame{Vector3{1, 2, 3}} * CFrame::Angles(0.4f, 1.1f, -0.7f),
+		Vector3{0.7f, 0.9f, 0},
+		ShapeKind::Cylinder
+	};
+	const Vector3 axis = tube.Frame.VectorToWorldSpace(Vector3::YAxis);
+	float highest = 0.0f;
+	for (int turn = 0; turn < 4000; turn++) {
+		const float tilt = 1e-7f * float(turn % 100);
+		const Vector3 aside{std::sin(float(turn)), std::cos(float(turn)), std::sin(2.0f * float(turn))};
+		const Vector3 at = SupportPoint(tube, (axis + aside * tilt).Unit()) - tube.Frame.Position;
+		highest = std::max(highest, std::abs(at.Dot(axis) - 0.9f));
+	}
+	CHECK(highest < 1e-5f);
+}
+
+TEST_CASE("a sweep over a fine mesh stops where the first of all its triangles is", "[convexquery]") {
+	// Rolling ground of small triangles, then a wall, which is what a file lists
+	// last. Each way of sweeping has to answer as every triangle asked alone.
+	std::vector<Vector3> points;
+	std::vector<uint32_t> indices;
+	constexpr int SIDE = 48;
+	for (int z = 0; z <= SIDE; z++)
+		for (int x = 0; x <= SIDE; x++)
+			points.push_back(
+				{0.25f * float(x) - 6.0f,
+				 0.3f * std::sin(float(x) * 0.4f) * std::cos(float(z) * 0.3f),
+				 0.25f * float(z) - 6.0f}
+			);
+	const auto at = [](int x, int z) { return static_cast<uint32_t>(z * (SIDE + 1) + x); };
+	for (int z = 0; z < SIDE; z++)
+		for (int x = 0; x < SIDE; x++)
+			for (const uint32_t index :
+				 {at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)})
+				indices.push_back(index);
+	const auto base = static_cast<uint32_t>(points.size());
+	for (const Vector3 &corner : {Vector3{5, -1, -6}, {5, 6, -6}, {5, -1, 6}, {5, 6, 6}})
+		points.push_back(corner);
+	for (const uint32_t index : {0u, 1u, 2u, 2u, 1u, 3u})
+		indices.push_back(base + index);
+	const engine::collision::TriangleMesh mesh = engine::collision::BuildTriangleMesh(points, indices);
+	const CFrame turned = CFrame{Vector3{3, 1, -2}} * CFrame::Angles(0.2f, 0.9f, -0.1f);
+	const ShapeInstance ground{turned, Vector3::Zero, ShapeKind::Mesh, nullptr, &mesh};
+
+	std::vector<engine::collision::TriangleMesh> alone;
+	for (size_t index = 0; index < mesh.TriangleCount(); index++) {
+		const auto corners = mesh.TriangleAt(index);
+		const std::vector<Vector3> three{corners.A, corners.B, corners.C};
+		const std::vector<uint32_t> order{0, 1, 2};
+		alone.push_back(engine::collision::BuildTriangleMesh(three, order));
+	}
+	const auto first = [&](auto &&sweep) {
+		ConvexSweep best;
+		for (const engine::collision::TriangleMesh &one : alone) {
+			const ConvexSweep hit =
+				sweep(ShapeInstance{turned, Vector3::Zero, ShapeKind::Mesh, nullptr, &one});
+			if (hit.Hit && (!best.Hit || hit.Fraction < best.Fraction)) best = hit;
+		}
+		return best;
+	};
+	const auto same = [](const ConvexSweep &one, const ConvexSweep &other) {
+		return one.Hit == other.Hit && (!one.Hit || (one.Fraction == other.Fraction));
+	};
+
+	// Along the ground and into the wall at its end.
+	const auto placed = [&](const Vector3 &local) { return turned.PointToWorldSpace(local); };
+	const auto along = [&](const Vector3 &local) { return turned.VectorToWorldSpace(local); };
+	const ConvexSweep wall = SweepConvex(Sphere(placed({-5, 1.2f, 0}), 0.5f), along({12, 0, 0}), ground);
+	REQUIRE(wall.Hit);
+	CHECK(wall.Fraction == Approx(9.5f / 12.0f).margin(1e-3f));
+
+	uint32_t seed = 9;
+	const auto between = [&](float low, float high) {
+		seed = seed * 1664525u + 1013904223u;
+		return low + (high - low) * float(seed >> 8) / float(1u << 24);
+	};
+	int landed = 0;
+	for (int turn = 0; turn < 60; turn++) {
+		CAPTURE(turn);
+		const Vector3 from{between(-6, 4), between(0.9f, 3), between(-5, 5)};
+		const Vector3 motion{between(-8, 8), between(-4, 1), between(-8, 8)};
+		const CFrame tilt = CFrame::Angles(between(-1, 1), between(-1, 1), between(-1, 1));
+		const ShapeInstance moving =
+			turn % 2 == 0 ? Sphere(placed(from), 0.5f) : Box(placed(from), {0.6f, 0.3f, 0.4f}, tilt);
+		const Vector3 spin{between(-2, 2), between(-2, 2), between(-2, 2)};
+		const auto straight = [&](const ShapeInstance &fixed) {
+			return SweepConvex(moving, along(motion), fixed);
+		};
+		const auto turning = [&](const ShapeInstance &fixed) {
+			return SweepConvexMotion(moving, along(motion), spin, fixed, {}, {}, 1.0f);
+		};
+		CHECK(same(straight(ground), first(straight)));
+		CHECK(same(turning(ground), first(turning)));
+		landed += straight(ground).Hit;
+	}
+	CHECK(landed > 20);
+}

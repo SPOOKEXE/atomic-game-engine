@@ -226,6 +226,21 @@ namespace engine::physics {
 		return core::Vector3{local.x, local.y, local.z};
 	}
 
+	core::AABB ToLocalBounds(const core::CFrame &frame, const core::AABB &world) {
+		const core::Vector3 half = world.Size() * 0.5f;
+		const core::Vector3 x = ToLocalVector(frame, core::Vector3{half.X, 0.0f, 0.0f});
+		const core::Vector3 y = ToLocalVector(frame, core::Vector3{0.0f, half.Y, 0.0f});
+		const core::Vector3 z = ToLocalVector(frame, core::Vector3{0.0f, 0.0f, half.Z});
+		return core::AABB::FromCentre(
+			ToLocalPoint(frame, world.Centre()),
+			core::Vector3{
+				std::abs(x.X) + std::abs(y.X) + std::abs(z.X),
+				std::abs(x.Y) + std::abs(y.Y) + std::abs(z.Y),
+				std::abs(x.Z) + std::abs(y.Z) + std::abs(z.Z),
+			}
+		);
+	}
+
 	float ProjectionRadius(const ShapeInstance &shape, const core::Vector3 &axis) {
 		// **A hull and a mesh never reach here, and that is a routing rule
 		// rather than an omission.** The expression this feeds -
@@ -328,7 +343,10 @@ namespace engine::physics {
 		case scene::ShapeKind::Cylinder: {
 			const core::Vector3 axis = BarrelAxis(shape);
 			const float along = direction.Dot(axis);
-			const core::Vector3 radial = direction - axis * along;
+			core::Vector3 radial = direction - axis * along;
+			// Beside the axis most of what is left is rounding, some of it along the
+			// axis, which would lift the point off the cap. Taken out again.
+			radial = radial - axis * radial.Dot(axis);
 			const float across = radial.Magnitude();
 			const core::Vector3 outward = across > RADIAL_EPSILON ? radial / across : core::Vector3::Zero;
 			const float sign = along >= 0.0f ? 1.0f : -1.0f;

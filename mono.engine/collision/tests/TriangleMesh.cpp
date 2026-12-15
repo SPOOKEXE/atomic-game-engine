@@ -1,4 +1,5 @@
 #include <engine/collision/TriangleMesh.hpp>
+#include <engine/collision/TriangleSweep.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -17,10 +18,10 @@ TEST_DEPENDS("engine.core.types.aabb")
 using Catch::Approx;
 using engine::collision::BuildTriangleMesh;
 using engine::collision::OverlapTriangles;
-using engine::core::math::Triangle;
 using engine::collision::TriangleMesh;
 using engine::core::AABB;
 using engine::core::Vector3;
+using engine::core::math::Triangle;
 
 namespace {
 	// A flat grid of quads on the XZ plane, `side` quads on an edge, each one
@@ -183,6 +184,46 @@ TEST_CASE("hierarchy overlap matches a complete bounds scan", "[trianglemesh]") 
 	const size_t written = OverlapTriangles(mesh, query, found);
 	found.resize(written);
 	CHECK(found == expected);
+}
+
+TEST_CASE("a sweep visits what its path meets and nothing past where it is told to stop", "[trianglemesh]") {
+	const TriangleMesh mesh = Ground(40);
+	const AABB box = Around(Vector3{2.5f, 0.5f, 3.5f}, 0.3f);
+	const auto sweep = [&](const Vector3 &direction, float distance, auto &&visit) {
+		std::vector<uint32_t> met;
+		engine::collision::SweepTriangles(mesh, box, direction, distance, [&](uint32_t index, float entry) {
+			met.push_back(index);
+			return visit(entry);
+		});
+		std::ranges::sort(met);
+		return met;
+	};
+	// Level above the ground, down onto it, and standing still in it.
+	CHECK(sweep(Vector3::XAxis, 30.0f, [](float) { return 30.0f; }).empty());
+	const Vector3 slant = Vector3{0.95f, -0.02f, 0.3f}.Unit();
+	const auto all = sweep(slant, 30.0f, [](float) { return 30.0f; });
+	std::vector<uint32_t> expected;
+	for (uint32_t index = 0; index < mesh.TriangleCount(); index++) {
+		const auto window = engine::core::math::raycast::BoxWindow(
+			{box.Centre(), slant},
+			engine::core::math::raycast::Reciprocal{slant},
+			AABB{
+				mesh.TriangleBounds[index].Minimum - box.Size() * 0.5f,
+				mesh.TriangleBounds[index].Maximum + box.Size() * 0.5f
+			},
+			30.0f
+		);
+		if (window.Touched) expected.push_back(index);
+	}
+	CHECK(expected.size() > 64);
+	CHECK(all == expected);
+	// The first one ends the walk, but for those that begin at the same place.
+	float nearest = 30.0f;
+	const auto few = sweep(slant, 30.0f, [&](float entry) { return nearest = std::min(nearest, entry); });
+	CHECK(few.size() >= 1);
+	CHECK(few.size() < 12);
+	CHECK(sweep(slant, 1.0f, [](float) { return 1.0f; }).empty());
+	CHECK(sweep(Vector3::Zero, 0.0f, [](float) { return 0.0f; }).empty());
 }
 
 TEST_CASE("an empty mesh answers nothing rather than reading past its arrays", "[trianglemesh]") {

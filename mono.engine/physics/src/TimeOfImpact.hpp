@@ -39,12 +39,12 @@ namespace engine::physics {
 	// A shape carried along one segment of its step.
 	struct ImpactPath {
 		// Placed where the segment starts.
-		ShapeInstance Shape;
+		ShapeInstance Shape{};
 
 		// The point it turns about at the start, and how that point moves.
-		core::Vector3 Centre;
-		core::Vector3 Linear;
-		core::Vector3 Angular;
+		core::Vector3 Centre{};
+		core::Vector3 Linear{};
+		core::Vector3 Angular{};
 
 		// When the segment starts, in seconds into the step.
 		float Start = 0.0f;
@@ -128,6 +128,22 @@ namespace engine::physics {
 	ImpactTime TimeOfImpact(
 		const ImpactPath &first, const ImpactPath &second, float begin, float end, const ImpactRest &rest
 	);
+
+	// Where a convex shape moving in a straight line first touches one that stands
+	// still, with no skin and nothing allowed for rest. Shapes whose surfaces come
+	// within `FIRST_TOUCH` of each other on the way count as touching.
+	//
+	// A pair that already touches is the caller's to settle: one that starts inside
+	// is answered at zero or not at all, by which way it goes.
+	//
+	// @param direction Of unit length. `Seconds` of the answer is metres along it.
+	ImpactTime FirstTouch(
+		const ShapeInstance &moving,
+		const core::Vector3 &direction,
+		float distance,
+		const ShapeInstance &fixed
+	);
+	inline constexpr float FIRST_TOUCH = 1e-5f;
 
 	// Where the two shapes press on each other at an impact.
 	struct ImpactContacts {
