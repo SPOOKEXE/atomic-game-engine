@@ -62,7 +62,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `graph.PipelineSet` | 48 | 8 | . | . | . | . | yes | Per-world singleton holding the named render pipeline documents a game file carried. A legacy load path: `game` reads it once and then removes it. |
+| `graph.PipelineSet` | 56 | 8 | . | . | . | . | yes | Per-world singleton holding the named render pipeline documents a game file carried. A legacy load path: `game` reads it once and then removes it. |
 
 ## `gui`
 
@@ -257,8 +257,8 @@ state until v0.19.
 | `scene.CloudSource` | 8 | 8 | yes | . | . | . | . | On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every `Clouds` and `CloudCompute` property laid over the field as presentation relative to the default cloud. That weather then stops drawing itself; unset, each cloud draws its own volume. |
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
 | `scene.Collider` | 28 | 4 | yes | . | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
-| `scene.CollisionShapes` | 48 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.CollisionGroups` | 256 | 4 | yes | . | . | . | yes | Resource: the world's collision groups, at most thirty-two, and the matrix of which pairs meet. The index is the bit `Collider::Layer` holds. |
+| `scene.CollisionShapes` | 72 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | yes | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
 | `scene.Constraint` | 136 | 8 | yes | . | . | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, the drive target, stiffness, damping and force caps, a motor or servo on its X axis, and the load that breaks it. Each Roblox constraint class is a prototype of this one row. |

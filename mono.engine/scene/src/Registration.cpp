@@ -3802,9 +3802,8 @@ namespace engine::scene {
 			"scene.RenderEffects", WriteRenderEffects, ReadRenderEffects
 		);
 
-		// **The generated form, because a `Constraint` is two handles, a `CFrame`,
-		// six enum bytes and eight floats.** No name, so the object representation
-		// is the format.
+		// **Its own codec, so a save from before the actuators and break loads
+		// still opens.**
 		//
 		// **It crosses, and it has to.** A joint is authored scene content and the
 		// solver runs on both ends: a client simulating its own replica with no
@@ -4080,8 +4079,6 @@ namespace engine::scene {
 		RegisterMeshDeformerComponents();
 		// Every ClothLattice's live settings, read each step.
 		RegisterClothTuningComponents();
-		// Appended for the same reason: who reads in which language.
-		RegisterLocalizationComponents();
 		// Appended for the same reason: the uses of held tools.
 		RegisterToolActivationComponents();
 		// Appended for the same reason.
@@ -4090,8 +4087,11 @@ namespace engine::scene {
 		);
 		// Appended for the same reason; explicit padding keeps the generated form deterministic.
 		ecs::Components::Register<WeatherVortex>("scene.WeatherVortex");
+
 		ecs::Components::Register<ContactReporting>("scene.ContactReporting");
 		ecs::Components::Register<QueryPassThrough>("scene.QueryPassThrough");
+		// Appended for the same reason: who reads in which language.
+		RegisterLocalizationComponents();
 		// Appended for the same reason: streaming cells and what is in them.
 		RegisterStreamingComponents();
 		// Appended for the same reason: vehicles, their wheels and who drives them.
