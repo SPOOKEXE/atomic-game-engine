@@ -338,6 +338,7 @@ namespace discord {
 			// say out loud; the second is one activity Discord did not like,
 			// and the socket is still good.
 			if (Where != LinkState::Ready) {
+				ENGINE_WARN("discord: {}", said);
 				Drop(nowSeconds, said);
 			} else {
 				Fault = said;
