@@ -514,6 +514,7 @@ state until v0.19.
 | `world.ServerClock` | 16 | 8 | yes | yes | . | . | yes | The authority's Unix time at tick zero and its tick delta, replicated so a client reads the server's date. Rewritten only when the tick rate changes. |
 | `world.TickExchangeEndpoints` | 24 | 8 | yes | . | . | . | yes | Named tick-exchange channels opened by this world, with incarnations retained across snapshots to reject stale deliveries. |
 | `world.WallClock` | 24 | 8 | yes | . | . | . | yes | Per-world anchor to real time: the Unix time and UTC offset read once at creation, and the os.clock() sample of the current tick, which snapshots leave out. |
+| `world.WorldOrigin` | 40 | 8 | yes | . | . | . | yes | The whole steps the world's zero sits from the true zero, the step, and how far the streaming leases or camera may get before it follows them. Every `Transform` is relative to it. |
 
 ---
 

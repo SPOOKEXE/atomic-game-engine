@@ -3,6 +3,7 @@
 #include <engine/world/Postbox.hpp>
 #include <engine/world/TickExchange.hpp>
 #include <engine/world/WallClock.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <utility>
 
@@ -144,6 +145,10 @@ namespace engine::world {
 		 "The authority's Unix time at tick zero and its tick delta, replicated so a client reads the "
 		 "server's date. Rewritten only when the tick rate changes.",
 		 true},
+		{"world.WorldOrigin",
+		 "The whole steps the world's zero sits from the true zero, the step, and how far the streaming "
+		 "leases or camera may get before it follows them. Every `Transform` is relative to it.",
+		 true},
 		{"world.WallClock",
 		 "Per-world anchor to real time: the Unix time and UTC offset read once at creation, and the "
 		 "os.clock() sample of the current tick, which snapshots leave out.",
@@ -155,6 +160,7 @@ namespace engine::world {
 
 		RegisterTickExchangeComponents();
 		RegisterWallClockTypes();
+		RegisterWorldOriginTypes();
 		ecs::Components::Register<Outbox>("world.Outbox", WriteEnvelopes, ReadEnvelopes);
 		ecs::Components::Register<Inbox>("world.Inbox", WriteDeliveries, ReadDeliveries);
 		ecs::Components::Register<BusBudget>("world.BusBudget");

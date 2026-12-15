@@ -18,20 +18,22 @@ namespace engine::world {
 		// The face between cell `index - 1` and cell `index`. Every comparison
 		// goes through this one expression, so a position and a box agree about
 		// which side of a face they are on.
-		float FaceAt(int32_t index, float edge) {
-			return static_cast<float>(static_cast<double>(index) * static_cast<double>(edge));
+		// `origin` is where positions are measured from, so the face is
+		// relative to it.
+		float FaceAt(int32_t index, float edge, double origin) {
+			return static_cast<float>(static_cast<double>(index) * static_cast<double>(edge) - origin);
 		}
 
-		int32_t AxisOf(float position, float edge) {
-			double index = std::floor(static_cast<double>(position) / static_cast<double>(edge));
+		int32_t AxisOf(float position, float edge, double origin) {
+			double index = std::floor((static_cast<double>(position) + origin) / static_cast<double>(edge));
 			const double limit = static_cast<double>(cell_limits::COORDINATE) + 1.0;
 			index = std::clamp(index, -limit, limit);
 			int32_t cell = static_cast<int32_t>(index);
 			// A face is stored rounded to float, so the division alone can land
 			// one cell off at it.
-			while (cell > -cell_limits::COORDINATE - 1 && position < FaceAt(cell, edge))
+			while (cell > -cell_limits::COORDINATE - 1 && position < FaceAt(cell, edge, origin))
 				cell--;
-			while (cell < cell_limits::COORDINATE + 1 && position >= FaceAt(cell + 1, edge))
+			while (cell < cell_limits::COORDINATE + 1 && position >= FaceAt(cell + 1, edge, origin))
 				cell++;
 			return cell;
 		}
@@ -72,13 +74,16 @@ namespace engine::world {
 			return std::isfinite(value) && value >= cell_limits::MINIMUM_EDGE &&
 				   value <= cell_limits::MAXIMUM_EDGE;
 		};
-		return edge(Size.X) && edge(Size.Y) && edge(Size.Z);
+		return edge(Size.X) && edge(Size.Y) && edge(Size.Z) && std::isfinite(Origin[0]) &&
+			   std::isfinite(Origin[1]) && std::isfinite(Origin[2]);
 	}
 
 	std::optional<CellCoordinate> CellGrid::CoordinateOf(const core::Vector3 &position) const {
 		if (!IsValid() || !Finite(position)) return std::nullopt;
 		const CellCoordinate coordinate{
-			AxisOf(position.X, Size.X), AxisOf(position.Y, Size.Y), AxisOf(position.Z, Size.Z)
+			AxisOf(position.X, Size.X, Origin[0]),
+			AxisOf(position.Y, Size.Y, Origin[1]),
+			AxisOf(position.Z, Size.Z, Origin[2])
 		};
 		if (!world::IsValid(coordinate)) return std::nullopt;
 		return coordinate;
@@ -86,10 +91,12 @@ namespace engine::world {
 
 	core::AABB CellGrid::BoundsOf(const CellCoordinate &coordinate) const {
 		return {
-			{FaceAt(coordinate.X, Size.X), FaceAt(coordinate.Y, Size.Y), FaceAt(coordinate.Z, Size.Z)},
-			{FaceAt(coordinate.X + 1, Size.X),
-			 FaceAt(coordinate.Y + 1, Size.Y),
-			 FaceAt(coordinate.Z + 1, Size.Z)}
+			{FaceAt(coordinate.X, Size.X, Origin[0]),
+			 FaceAt(coordinate.Y, Size.Y, Origin[1]),
+			 FaceAt(coordinate.Z, Size.Z, Origin[2])},
+			{FaceAt(coordinate.X + 1, Size.X, Origin[0]),
+			 FaceAt(coordinate.Y + 1, Size.Y, Origin[1]),
+			 FaceAt(coordinate.Z + 1, Size.Z, Origin[2])}
 		};
 	}
 
@@ -99,18 +106,18 @@ namespace engine::world {
 		};
 		// A maximum sitting exactly on a face touches no volume beyond it. A flat
 		// box keeps the cell its minimum is in.
-		const auto last = [&](float minimum, float maximum, float edge) {
-			const int32_t low = AxisOf(minimum, edge);
-			const int32_t high = AxisOf(maximum, edge);
-			return high > low && maximum == FaceAt(high, edge) ? high - 1 : high;
+		const auto last = [&](float minimum, float maximum, float edge, double origin) {
+			const int32_t low = AxisOf(minimum, edge, origin);
+			const int32_t high = AxisOf(maximum, edge, origin);
+			return high > low && maximum == FaceAt(high, edge, origin) ? high - 1 : high;
 		};
 		return {
-			{clamped(AxisOf(bounds.Minimum.X, Size.X)),
-			 clamped(AxisOf(bounds.Minimum.Y, Size.Y)),
-			 clamped(AxisOf(bounds.Minimum.Z, Size.Z))},
-			{clamped(last(bounds.Minimum.X, bounds.Maximum.X, Size.X)),
-			 clamped(last(bounds.Minimum.Y, bounds.Maximum.Y, Size.Y)),
-			 clamped(last(bounds.Minimum.Z, bounds.Maximum.Z, Size.Z))}
+			{clamped(AxisOf(bounds.Minimum.X, Size.X, Origin[0])),
+			 clamped(AxisOf(bounds.Minimum.Y, Size.Y, Origin[1])),
+			 clamped(AxisOf(bounds.Minimum.Z, Size.Z, Origin[2]))},
+			{clamped(last(bounds.Minimum.X, bounds.Maximum.X, Size.X, Origin[0])),
+			 clamped(last(bounds.Minimum.Y, bounds.Maximum.Y, Size.Y, Origin[1])),
+			 clamped(last(bounds.Minimum.Z, bounds.Maximum.Z, Size.Z, Origin[2]))}
 		};
 	}
 

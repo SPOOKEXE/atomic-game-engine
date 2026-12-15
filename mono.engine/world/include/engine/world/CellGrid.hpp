@@ -14,6 +14,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -87,7 +88,13 @@ namespace engine::world {
 		// Cell edge on each axis, in metres.
 		core::Vector3 Size{256.0f, 256.0f, 256.0f};
 
-		// Whether every edge is finite and inside the hard limits.
+		// Where the positions handed in are measured from, in metres from the
+		// world's true zero: the world origin (`scene::WorldOrigin`). In double,
+		// so a cell keeps its coordinate and its name when the origin moves.
+		std::array<double, 3> Origin{};
+
+		// Whether every edge is finite and inside the hard limits, and the
+		// origin finite.
 		bool IsValid() const;
 
 		// The cell holding a position. A position on a shared face belongs to
@@ -96,7 +103,7 @@ namespace engine::world {
 		// @return Nothing for a non-finite position or one past the last cell.
 		std::optional<CellCoordinate> CoordinateOf(const core::Vector3 &position) const;
 
-		// The world-space box of one cell.
+		// The box of one cell, relative to `Origin`.
 		core::AABB BoundsOf(const CellCoordinate &coordinate) const;
 
 		// Every cell a box touches. A box ending exactly on a face does not
