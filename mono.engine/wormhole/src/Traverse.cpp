@@ -12,7 +12,7 @@ namespace engine::wormhole {
 		constexpr int TRACE_ITERATIONS = 512;
 		using detail::Floor;
 		using detail::OnFlatSheet;
-		using detail::STEP_HALVINGS;
+		using detail::PlacedState;
 		using detail::Tangent;
 
 		// The opening's half size in the plane: the radius of the largest circle in it.
@@ -30,6 +30,17 @@ namespace engine::wormhole {
 		// Half the capture slab's thickness along Z.
 		double SlabHalfDepth(const WormholeShape &shape) {
 			return Floor(shape.Size.Z) + EffectiveSoftness(shape);
+		}
+		// Projects the axes onto the tangent space of `normal` and squares them up.
+		void ProjectAxes(const Double4 &normal, RiderAxes &axes) {
+			for (size_t index = 0; index < 3; ++index) {
+				Double4 axis = Tangent(axes.Axes[index], normal);
+				for (size_t before = 0; before < index; ++before)
+					axis = axis - axes.Axes[before] * axis.Dot(axes.Axes[before]);
+				const double length = axis.Length();
+				// A collapsed axis keeps its old value; the next substep re-projects it.
+				if (length > 1e-12) axes.Axes[index] = axis * (1.0 / length);
+			}
 		}
 
 	}
@@ -144,15 +155,7 @@ namespace engine::wormhole {
 	}
 
 	void TransportAxes(const WormholeShape &shape, const SurfaceState &state, RiderAxes &axes) {
-		const Double4 normal = SurfaceNormal(shape, state.Position);
-		for (size_t index = 0; index < 3; ++index) {
-			Double4 axis = Tangent(axes.Axes[index], normal);
-			for (size_t before = 0; before < index; ++before)
-				axis = axis - axes.Axes[before] * axis.Dot(axes.Axes[before]);
-			const double length = axis.Length();
-			// A collapsed axis keeps its old value; the next substep re-projects it.
-			if (length > 1e-12) axes.Axes[index] = axis * (1.0 / length);
-		}
+		ProjectAxes(SurfaceNormal(shape, state.Position), axes);
 	}
 
 	Double4 AlongAxes(const RiderAxes &axes, Double3 local) {
@@ -179,7 +182,7 @@ namespace engine::wormhole {
 	}
 
 	RiderStep AdvanceOrientedRider(
-		const WormholeShape &shape,
+		const WormholeShape &authored,
 		WormholeRider &rider,
 		RiderAxes &axes,
 		double seconds,
@@ -191,8 +194,10 @@ namespace engine::wormhole {
 			return result;
 		}
 		const double total = rider.Speed * seconds;
+		const detail::ResolvedShape shape = detail::Resolve(authored);
+		PlacedState placed = detail::Place(shape, rider.State);
 		double travelled = 0.0;
-		const double finish = total - 1e-12 * FeatureLength(shape);
+		const double finish = total - 1e-12 * shape.Feature;
 		const auto leave = [&] {
 			result.Left = true;
 			result.LeftSide = SideOf(rider.State.Position);
@@ -204,32 +209,29 @@ namespace engine::wormhole {
 		// and the segment test captures it again if it turns round.
 		const auto escaped = [&] {
 			return OnFlatSheet(shape, rider.State) &&
-				   CaptureDistance(shape, rider.State.Position.Spatial()) > 1e-9 * FeatureLength(shape);
+				   CaptureDistance(authored, rider.State.Position.Spatial()) > 1e-9 * shape.Feature;
 		};
 		while (travelled < finish) {
 			if (result.Substeps >= settings.MaximumSteps) {
 				result.Lost = true;
 				break;
 			}
-			double length = std::min(StepLength(shape, rider.State, settings), total - travelled);
-			std::optional<SurfaceState> next = Step(shape, rider.State, length);
-			for (int halving = 0; !next && halving < STEP_HALVINGS; ++halving) {
-				length *= 0.5;
-				next = Step(shape, rider.State, length);
-			}
+			double length = std::min(detail::StepLength(shape, rider.State, settings), total - travelled);
+			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
 			if (!next) {
 				result.Lost = true;
 				break;
 			}
 			const double before = rider.State.Position.W;
-			const double after = next->Position.W;
+			const double after = next->State.Position.W;
 			if (!result.CrossedCentre && (before < 0.0) != (after < 0.0)) {
 				result.CrossedCentre = true;
 				const double fraction = before / (before - after);
 				result.CrossingSeconds = (travelled + fraction * length) / rider.Speed;
 			}
-			rider.State = *next;
-			TransportAxes(shape, rider.State, axes);
+			placed = *next;
+			rider.State = placed.State;
+			ProjectAxes(placed.Normal, axes);
 			travelled += length;
 			++result.Substeps;
 			if (escaped()) {

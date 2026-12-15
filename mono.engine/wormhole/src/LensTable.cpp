@@ -41,6 +41,30 @@ namespace engine::wormhole {
 			return {profile.Radius[static_cast<size_t>(index)], profile.W[static_cast<size_t>(index)]};
 		}
 
+		struct RadiusSlope {
+			double Radius = 0.0;
+			double Slope = 0.0;
+		};
+
+		// `ProfilePoint(l).X` and `ProfileTangent(l).X` from one lookup. A bake
+		// asks for both at every stage of every step.
+		RadiusSlope RadiusAt(const LensProfile &profile, double l) {
+			const double u = (l + profile.HalfLength) / profile.Spacing;
+			const long index = static_cast<long>(std::floor(u));
+			const double t = u - static_cast<double>(index);
+			const double a = At(profile, index - 1).Radius;
+			const double b = At(profile, index).Radius;
+			const double c = At(profile, index + 1).Radius;
+			const double d = At(profile, index + 2).Radius;
+			const double linear = -a + c;
+			const double square = 2.0 * a - 5.0 * b + 4.0 * c - d;
+			const double cube = -a + 3.0 * b - 3.0 * c + d;
+			return {
+				0.5 * (2.0 * b + linear * t + square * t * t + cube * t * t * t),
+				0.5 * (linear + 2.0 * square * t + 3.0 * cube * t * t) / profile.Spacing,
+			};
+		}
+
 		struct ReducedState {
 			double L = 0.0;
 			double Momentum = 0.0;
@@ -49,8 +73,7 @@ namespace engine::wormhole {
 
 		// The geodesic equations of dl^2 + rho(l)^2 dphi^2 with impact b.
 		ReducedState Derivative(const LensProfile &profile, const ReducedState &state, double impact) {
-			const double radius = ProfilePoint(profile, state.L).X;
-			const double slope = ProfileTangent(profile, state.L).X;
+			const auto [radius, slope] = RadiusAt(profile, state.L);
 			const double inverse = 1.0 / radius;
 			return {
 				state.Momentum,
@@ -202,11 +225,20 @@ namespace engine::wormhole {
 			const double dw = point.W - profile.W[index];
 			return dr * dr + dw * dw;
 		};
+		// Neighbouring samples are at most one spacing apart, so a sample this much
+		// farther than the nearest so far rules out the ones right after it. The
+		// half sample taken off covers the spacing's rounding.
 		size_t nearest = 0;
-		for (size_t index = 1; index < count; ++index) {
+		double nearestDistance = std::sqrt(distance(0));
+		for (size_t index = 1; index < count;) {
+			const double away = std::sqrt(distance(index));
 			if (distance(index) < distance(nearest)) {
 				nearest = index;
+				nearestDistance = away;
 			}
+			const double ruledOut = (away - nearestDistance) / profile.Spacing - 0.5;
+			if (!(ruledOut < static_cast<double>(count))) break;
+			index += 1 + static_cast<size_t>(std::max(ruledOut, 0.0));
 		}
 		// Past either lens boundary the profile runs straight out in rho.
 		if (nearest == 0 && radius > profile.Radius.front()) {
@@ -301,9 +333,10 @@ namespace engine::wormhole {
 				break;
 			}
 			const double beyond = std::abs(state.L) - profile.FlatLength;
-			const double radius = ProfilePoint(profile, state.L).X;
 			const double length =
-				beyond > 0.0 ? std::max(std::min(0.25 * beyond, 0.05 * radius), curvedStep) : curvedStep;
+				beyond > 0.0
+					? std::max(std::min(0.25 * beyond, 0.05 * ProfilePoint(profile, state.L).X), curvedStep)
+					: curvedStep;
 			const ReducedState k1 = Derivative(profile, state, impact);
 			const ReducedState k2 = Derivative(profile, Add(state, k1, 0.5 * length), impact);
 			const ReducedState k3 = Derivative(profile, Add(state, k2, 0.5 * length), impact);

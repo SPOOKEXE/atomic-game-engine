@@ -55,7 +55,8 @@ namespace engine::wormhole {
 
 	// Render parity: the step cap and step bounds the lens shader will use.
 	MarchSettings RenderSettings(const WormholeShape &shape);
-	// The reference: about ten times finer than RenderSettings, with a large cap.
+	// The reference: about ten times finer than RenderSettings. The cap is three
+	// times the longest march measured that leaves; past it a ray orbits the throat.
 	MarchSettings ReferenceSettings(const WormholeShape &shape);
 	// Riders: steps five times finer than RenderSettings in the throat (a rider is
 	// one point, not a pixel), capped at 4096 substeps per AdvanceRider call.

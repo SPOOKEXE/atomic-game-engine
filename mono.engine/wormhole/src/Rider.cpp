@@ -8,8 +8,8 @@
 namespace engine::wormhole {
 
 	namespace {
+		using detail::PlacedState;
 		using detail::SETTLE_ITERATIONS;
-		using detail::STEP_HALVINGS;
 	}
 
 	std::optional<WormholeRider>
@@ -24,48 +24,47 @@ namespace engine::wormhole {
 	}
 
 	RiderStep AdvanceRider(
-		const WormholeShape &shape,
+		const WormholeShape &authored,
 		double authoredLens,
 		WormholeRider &rider,
 		double seconds,
 		const MarchSettings &settings
 	) {
-		const double lensRadius = LensBound(shape, authoredLens);
+		const double lensRadius = LensBound(authored, authoredLens);
 		RiderStep result;
 		result.W = rider.State.Position.W;
 		if (!(rider.Speed > 0.0) || !(seconds > 0.0)) {
 			return result;
 		}
 		const double total = rider.Speed * seconds;
+		const detail::ResolvedShape shape = detail::Resolve(authored);
+		PlacedState placed = detail::Place(shape, rider.State);
 		double travelled = 0.0;
 		// Stop a rounding hair short rather than take a step of 1e-18.
-		const double finish = total - 1e-12 * FeatureLength(shape);
+		const double finish = total - 1e-12 * shape.Feature;
 		while (travelled < finish) {
 			if (result.Substeps >= settings.MaximumSteps) {
 				result.Lost = true;
 				break;
 			}
-			double length = std::min(StepLength(shape, rider.State, settings), total - travelled);
-			std::optional<SurfaceState> next = Step(shape, rider.State, length);
-			for (int halving = 0; !next && halving < STEP_HALVINGS; ++halving) {
-				length *= 0.5;
-				next = Step(shape, rider.State, length);
-			}
+			double length = std::min(detail::StepLength(shape, rider.State, settings), total - travelled);
+			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
 			if (!next) {
 				result.Lost = true;
 				break;
 			}
 			const double before = rider.State.Position.W;
-			const double after = next->Position.W;
+			const double after = next->State.Position.W;
 			if (!result.CrossedCentre && (before < 0.0) != (after < 0.0)) {
 				result.CrossedCentre = true;
 				const double fraction = before / (before - after);
 				result.CrossingSeconds = (travelled + fraction * length) / rider.Speed;
 			}
-			rider.State = *next;
+			placed = *next;
+			rider.State = placed.State;
 			travelled += length;
 			++result.Substeps;
-			if (HasLeftLens(shape, lensRadius, rider.State)) {
+			if (detail::HasLeftLens(shape, lensRadius, rider.State)) {
 				result.Left = true;
 				result.LeftSide = SideOf(rider.State.Position);
 				result.Position = rider.State.Position.Spatial();
@@ -78,12 +77,13 @@ namespace engine::wormhole {
 		return result;
 	}
 
-	bool RescaleRider(WormholeRider &rider, const WormholeShape &from, const WormholeShape &to) {
+	bool RescaleRider(WormholeRider &rider, const WormholeShape &from, const WormholeShape &target) {
+		const detail::ResolvedShape to = detail::Resolve(target);
 		const double fraction = rider.State.Position.W / EffectiveDepth(from);
 		Double4 position = rider.State.Position;
-		position.W = fraction * EffectiveDepth(to);
-		const double tolerance = 1e-13 * FeatureLength(to);
-		const double probe = 1e-6 * FeatureLength(to);
+		position.W = fraction * to.Depth;
+		const double tolerance = 1e-13 * to.Feature;
+		const double probe = 1e-6 * to.Feature;
 		// Newton in XYZ only, so w keeps its fraction. Inside the throat the wall
 		// at this w comes first (the full field there can be the flat sheet's,
 		// with no XYZ gradient), then the full field settles the rim blend.
@@ -114,13 +114,13 @@ namespace engine::wormhole {
 			return true;
 		};
 		const bool onSheet = std::abs(fraction) >= 1.0;
-		if (!onSheet && !settle([&](Double4 point) { return ThroatDistance(to, point); })) {
+		if (!onSheet && !settle([&](Double4 point) { return detail::ThroatDistance(to, point); })) {
 			return false;
 		}
-		if (!settle([&](Double4 point) { return SurfaceDistance(to, point); })) {
+		if (!settle([&](Double4 point) { return detail::SurfaceDistance(to, point); })) {
 			return false;
 		}
-		const Double4 normal = SurfaceNormal(to, position);
+		const Double4 normal = detail::SurfaceNormal(to, position);
 		const Double4 tangent = rider.State.Direction - normal * rider.State.Direction.Dot(normal);
 		if (!(tangent.Length() > 1e-12)) {
 			return false;
