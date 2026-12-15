@@ -248,39 +248,72 @@ TEST_CASE(
 	CHECK(ResolveMaterials(store) == 0);
 }
 
-TEST_CASE("maps authored on a part survive the pass", "[scene][materials]") {
-	Store store = Fresh("materials.authored");
+TEST_CASE("what a material gives is never in a save, and a load resolves it again", "[scene][materials]") {
+	Store store = Fresh("materials.saved");
+	const Entity brick = Make(store, "Material", "Brick");
+	MaterialRef &ref = *store.GetMutable<MaterialRef>(brick);
+	ref.ColourMap = Name("brick");
+	ref.Shader = Name("toon");
+	ref.Thickness = 4.0f;
+	const Entity part = Make(store, "Part", "Wall");
+	REQUIRE(Bind(store, part, brick));
+	store.GetMutable<SurfaceAppearance>(part)->EmissiveStrength = 2.0f;
 
-	// Authoring `BasePart.ColorMap` directly still works. The pass visits
-	// `MaterialRef` rows, so a part without one is never touched - which keeps
-	// the direct path and the material path from fighting over the same field
-	// every tick.
-	const Entity painted = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Painted");
-	REQUIRE(painted != NULL_ENTITY);
-	const Name authored("textures/hand_painted.atex");
-	store.GetMutable<SurfaceAppearance>(painted)->ColourMap = authored;
-	CHECK(ResolveMaterials(store) == 0);
-	CHECK(store.Get<SurfaceAppearance>(painted)->ColourMap == authored);
-
-	// A shader-only material sets the shader and leaves the part's maps alone.
-	const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "Terrain");
-	REQUIRE(part != NULL_ENTITY);
-	SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(part);
-	REQUIRE(appearance != nullptr);
-	appearance->ColourMap = Name("textures/procedural_lut.atex");
-	appearance->NormalMap = Name("textures/procedural_normal.atex");
-
-	const Entity material = Dress(store, part, Name{});
-	MaterialRef *reference = store.GetMutable<MaterialRef>(material);
-	REQUIRE(reference != nullptr);
-	reference->Shader = Name("PlanetSurface");
-
+	engine::core::ByteWriter after;
+	const auto bytesOf = [&] {
+		const auto id = engine::ecs::Components::Of<SurfaceAppearance>();
+		engine::core::ByteWriter row;
+		engine::ecs::Components::Describe(id).Write(row, store.GetComponent(part, id), 1);
+		return std::vector<std::byte>(row.Bytes().begin(), row.Bytes().end());
+	};
+	const auto unresolved = bytesOf();
 	REQUIRE(ResolveMaterials(store) == 1);
-	appearance = store.GetMutable<SurfaceAppearance>(part);
-	CHECK(appearance->ColourMap == Name("textures/procedural_lut.atex"));
-	CHECK(appearance->NormalMap == Name("textures/procedural_normal.atex"));
-	CHECK(appearance->Shader == Name("PlanetSurface"));
-	CHECK(store.Get<SurfaceAppearance>(painted)->ColourMap == authored);
+	REQUIRE(ColourOf(store, part) == Name("brick"));
+	CHECK(bytesOf() == unresolved);
+
+	REQUIRE(store.Save(after));
+	Store loaded = Fresh("materials.loaded");
+	engine::core::ByteReader reader(after.Bytes());
+	REQUIRE(loaded.Load(reader));
+	CHECK_FALSE(ColourOf(loaded, part).IsValid());
+	CHECK(loaded.Get<SurfaceAppearance>(part)->EmissiveStrength == 2.0f);
+	SyncMaterials(loaded);
+	CHECK(*loaded.Get<SurfaceAppearance>(part) == *store.Get<SurfaceAppearance>(part));
+}
+
+TEST_CASE("one part's look is worked out without writing a row", "[scene][materials]") {
+	Store store = Fresh("materials.read");
+	const Entity brick = Make(store, "Material", "Brick");
+	store.GetMutable<MaterialRef>(brick)->ColourMap = Name("brick");
+	const Entity part = Make(store, "Part", "Wall");
+	REQUIRE(Bind(store, part, brick));
+	store.GetMutable<SurfaceAppearance>(part)->EmissiveStrength = 2.0f;
+	const auto look = [&] { return engine::scene::ResolvedAppearance(store, part); };
+	CHECK(look().ColourMap == Name("brick"));
+	CHECK(look().EmissiveStrength == 2.0f);
+	CHECK_FALSE(ColourOf(store, part).IsValid());
+
+	// A row resolved earlier is not trusted either.
+	ResolveMaterials(store);
+	store.GetMutable<MaterialRef>(brick)->ColourMap = Name("tile");
+	CHECK(look().ColourMap == Name("tile"));
+	REQUIRE(Bind(store, part, NULL_ENTITY));
+	CHECK_FALSE(look().ColourMap.IsValid());
+	CHECK(ColourOf(store, part) == Name("brick"));
+}
+
+TEST_CASE("a copied part that drops its material is cleared", "[scene][materials]") {
+	Store store = Fresh("materials.copied");
+	const Entity brick = Make(store, "Material", "Brick");
+	store.GetMutable<MaterialRef>(brick)->ColourMap = Name("brick");
+	const Entity part = Make(store, "Part", "Wall");
+	REQUIRE(Bind(store, part, brick));
+	ResolveMaterials(store);
+	const Entity copy = store.CloneInstance(part);
+	REQUIRE(Bind(store, copy, NULL_ENTITY));
+	CHECK(ResolveMaterials(store) == 1);
+	CHECK_FALSE(ColourOf(store, copy).IsValid());
+	CHECK(ColourOf(store, part) == Name("brick"));
 }
 
 TEST_CASE("shader values come from the asset, then the material, then the part", "[scene][materials]") {

@@ -11,7 +11,7 @@ source = "runtime registries"
 ["reference"."counts"]
 components = 430
 classes = 230
-properties = 4259
+properties = 4206
 enums = 121
 functions = 274
 
@@ -2903,7 +2903,7 @@ described = false
 ["components"."scene.MaterialCatalogue"]
 name = "scene.MaterialCatalogue"
 kind = "Data"
-size = 96
+size = 80
 alignment = 8
 trivial = false
 serialisable = true
@@ -11213,7 +11213,7 @@ name = "ClothLattice"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.ClothLattice", "scene.ClothLatticeTuning"]
-property_count = 33
+property_count = 28
 
 ["classes"."ClothLattice"."properties"."Parent"]
 name = "Parent"
@@ -11528,66 +11528,6 @@ scriptable = true
 nullable = false
 reads = ["scene.Visual"]
 writes = ["scene.Visual"]
-
-["classes"."ClothLattice"."properties"."TextureID"]
-name = "TextureID"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."ClothLattice"."properties"."NormalMap"]
-name = "NormalMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."ClothLattice"."properties"."RoughnessMap"]
-name = "RoughnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."ClothLattice"."properties"."MetalnessMap"]
-name = "MetalnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."ClothLattice"."properties"."EmissiveMap"]
-name = "EmissiveMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
 
 ["classes"."ClothLattice"."properties"."EmissiveStrength"]
 name = "EmissiveStrength"
@@ -24080,7 +24020,7 @@ name = "MeshPart"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 106
+property_count = 90
 
 ["classes"."MeshPart"."properties"."Parent"]
 name = "Parent"
@@ -24858,150 +24798,6 @@ nullable = false
 reads = ["scene.Visual"]
 writes = ["scene.Visual"]
 
-["classes"."MeshPart"."properties"."TextureID"]
-name = "TextureID"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."NormalMap"]
-name = "NormalMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."RoughnessMap"]
-name = "RoughnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."MetalnessMap"]
-name = "MetalnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."OcclusionMap"]
-name = "OcclusionMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."HeightMap"]
-name = "HeightMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."EmissiveMap"]
-name = "EmissiveMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."PackedPbrMap"]
-name = "PackedPbrMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."SpecularFactor"]
-name = "SpecularFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."TransmissionFactor"]
-name = "TransmissionFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."IndexOfRefraction"]
-name = "IndexOfRefraction"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."Thickness"]
-name = "Thickness"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
 ["classes"."MeshPart"."properties"."MaterialTexture0"]
 name = "MaterialTexture0"
 type = "Name"
@@ -25030,54 +24826,6 @@ writes = ["scene.SurfaceAppearance"]
 name = "MaterialParameters"
 type = "String"
 value_size = 32
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."PackedRoughnessChannel"]
-name = "PackedRoughnessChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."PackedOcclusionChannel"]
-name = "PackedOcclusionChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."PackedHeightChannel"]
-name = "PackedHeightChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."MeshPart"."properties"."PackedMetalnessChannel"]
-name = "PackedMetalnessChannel"
-type = "Int32"
-value_size = 4
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -36902,7 +36650,7 @@ name = "SkinnedMeshPart"
 creatable = true
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.Skeleton"]
-property_count = 108
+property_count = 92
 
 ["classes"."SkinnedMeshPart"."properties"."Parent"]
 name = "Parent"
@@ -37680,150 +37428,6 @@ nullable = false
 reads = ["scene.Visual"]
 writes = ["scene.Visual"]
 
-["classes"."SkinnedMeshPart"."properties"."TextureID"]
-name = "TextureID"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."NormalMap"]
-name = "NormalMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."RoughnessMap"]
-name = "RoughnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."MetalnessMap"]
-name = "MetalnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."OcclusionMap"]
-name = "OcclusionMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."HeightMap"]
-name = "HeightMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."EmissiveMap"]
-name = "EmissiveMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."PackedPbrMap"]
-name = "PackedPbrMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."SpecularFactor"]
-name = "SpecularFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."TransmissionFactor"]
-name = "TransmissionFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."IndexOfRefraction"]
-name = "IndexOfRefraction"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."Thickness"]
-name = "Thickness"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
 ["classes"."SkinnedMeshPart"."properties"."MaterialTexture0"]
 name = "MaterialTexture0"
 type = "Name"
@@ -37852,54 +37456,6 @@ writes = ["scene.SurfaceAppearance"]
 name = "MaterialParameters"
 type = "String"
 value_size = 32
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."PackedRoughnessChannel"]
-name = "PackedRoughnessChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."PackedOcclusionChannel"]
-name = "PackedOcclusionChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."PackedHeightChannel"]
-name = "PackedHeightChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."SkinnedMeshPart"."properties"."PackedMetalnessChannel"]
-name = "PackedMetalnessChannel"
-type = "Int32"
-value_size = 4
 kind = "Field"
 writable = true
 predicted_writable = false
@@ -44410,7 +43966,7 @@ name = "TerrainChunk"
 creatable = false
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.EditableMesh", "scene.EditableMeshFit", "scene.TerrainChunk"]
-property_count = 106
+property_count = 90
 
 ["classes"."TerrainChunk"."properties"."Parent"]
 name = "Parent"
@@ -45188,150 +44744,6 @@ nullable = false
 reads = ["scene.Visual"]
 writes = ["scene.Visual"]
 
-["classes"."TerrainChunk"."properties"."TextureID"]
-name = "TextureID"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."NormalMap"]
-name = "NormalMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."RoughnessMap"]
-name = "RoughnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."MetalnessMap"]
-name = "MetalnessMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."OcclusionMap"]
-name = "OcclusionMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."HeightMap"]
-name = "HeightMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."EmissiveMap"]
-name = "EmissiveMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."PackedPbrMap"]
-name = "PackedPbrMap"
-type = "Name"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."SpecularFactor"]
-name = "SpecularFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."TransmissionFactor"]
-name = "TransmissionFactor"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."IndexOfRefraction"]
-name = "IndexOfRefraction"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."Thickness"]
-name = "Thickness"
-type = "Float"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
 ["classes"."TerrainChunk"."properties"."MaterialTexture0"]
 name = "MaterialTexture0"
 type = "Name"
@@ -45360,54 +44772,6 @@ writes = ["scene.SurfaceAppearance"]
 name = "MaterialParameters"
 type = "String"
 value_size = 32
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."PackedRoughnessChannel"]
-name = "PackedRoughnessChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."PackedOcclusionChannel"]
-name = "PackedOcclusionChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."PackedHeightChannel"]
-name = "PackedHeightChannel"
-type = "Int32"
-value_size = 4
-kind = "Field"
-writable = true
-predicted_writable = false
-scriptable = true
-nullable = false
-reads = ["scene.SurfaceAppearance"]
-writes = ["scene.SurfaceAppearance"]
-
-["classes"."TerrainChunk"."properties"."PackedMetalnessChannel"]
-name = "PackedMetalnessChannel"
-type = "Int32"
-value_size = 4
 kind = "Field"
 writable = true
 predicted_writable = false

@@ -7,7 +7,7 @@
 //
 // - `udim://<prefix>` names tiles `<prefix>.1001` to `<prefix>.1020`.
 // - `udim:1001=<content>|1002=<content>|...` names each tile explicitly, which
-//   is what `MeshPart:SetTileTextures` writes.
+//   is what `Material:SetTileTextures` writes.
 //
 // The renderer draws such a slot once per tile, and tile 1001 + u + 10 * v
 // covers UV [u, u + 1) x [v, v + 1).

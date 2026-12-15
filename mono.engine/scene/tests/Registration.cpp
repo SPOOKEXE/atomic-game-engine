@@ -276,8 +276,8 @@ TEST_CASE("built-in scene properties have inspector groups", "[scene][registrati
 	};
 	CHECK(tagOf("MeshPart", "CustomLod1MeshId") == Name("LOD"));
 	CHECK(tagOf("MeshPart", "AutoLodStrategy") == Name("LOD"));
-	CHECK(tagOf("MeshPart", "PackedRoughnessChannel") == Name("PBR"));
-	CHECK(tagOf("MeshPart", "TransmissionFactor") == Name("PBR"));
+	CHECK(tagOf("Material", "PackedRoughnessChannel") == Name("PBR"));
+	CHECK(tagOf("Material", "TransmissionFactor") == Name("PBR"));
 	CHECK(tagOf("BasePart", "CanCollide") == Name("Physics"));
 	CHECK(tagOf("BasePart", "Anchored") == Name("Physics"));
 	CHECK(tagOf("Lighting", "ClockTime") == Name("Lighting"));

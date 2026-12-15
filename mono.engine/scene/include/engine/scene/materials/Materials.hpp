@@ -32,16 +32,14 @@
 // instance's own value wins where it was set, then the `.amat` asset's, then the
 // default. A value equal to the property's default is not set.
 //
-// **A part wearing nothing is not visited**, so what `MeshPart.TextureID` and the
-// other map properties wrote stays. A `Material` with a shader and nothing else
-// also leaves those maps alone.
+// **A part that stops wearing one is cleared**, however it stopped: its row is
+// marked `Dressed`, and a marked row nothing dresses goes back to the default.
 //
-// **A part that stops wearing one is cleared by a difference between two
-// passes.** A destruction hook would miss a `Material` that was moved, a part
-// that was pointed elsewhere and a row that left a living instance.
+// **What it writes is derived**, so it is never saved or sent: each host resolves
+// its own from the `Material` it holds.
 //
 // The pass compares before it writes: a `SurfaceAppearance` write redraws the
-// part, asks for its content again and crosses the wire.
+// part and asks for its content again.
 //
 // ## Nothing here reads a material file
 //
@@ -59,7 +57,6 @@
 #include <array>
 #include <cstddef>
 #include <unordered_map>
-#include <vector>
 
 namespace engine::ecs {
 	struct PropertyDescriptor;
@@ -67,6 +64,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct SurfaceAppearance;
 
 	// What a world knows about the materials its parts name.
 	//
@@ -167,16 +165,8 @@ namespace engine::scene {
 		// Moves when `RecordMaterial` changes what a name resolves to.
 		uint64_t Revision = 0;
 
-		// A part wearing a `Material` after the last pass. The handle keeps its
-		// generation, so a recycled index is never cleared by mistake.
-		struct WornPart {
-			ecs::Entity Part;
-			// Its maps came from the material, and so go with it.
-			bool Mapped = false;
-			bool operator==(const WornPart &) const = default;
-		};
-		// In walk order, which repeats while nothing moves.
-		std::vector<WornPart> Worn;
+		// How many parts wore a `Material` when `SyncMaterials` last resolved.
+		size_t Worn = 0;
 
 		// What `SyncMaterials` last resolved from. Zero is never.
 		uint64_t Stamp = 0;
@@ -243,14 +233,21 @@ namespace engine::scene {
 	// Writes what every `Material` comes to into the `SurfaceAppearance` of the
 	// parts wearing it, then composes their layers. Writes only rows that differ.
 	//
-	// **Call it on any host before reading a `SurfaceAppearance` that nothing
-	// presents**: a server resolves here, on demand, before a glTF export, a data
-	// capture or a surface read. It looks at every `Material` each time; a host
-	// that draws calls `SyncMaterials` once a frame instead.
+	// It looks at every `Material` each time: a host that draws calls
+	// `SyncMaterials` once a frame instead, and one that only reads a part's look
+	// calls `ResolvedAppearance`, which writes nothing.
 	//
 	// @param store The world.
 	// @return How many parts wear a `Material`.
 	size_t ResolveMaterials(ecs::Store &store);
+
+	// The `SurfaceAppearance` of `part` with what its `Material` comes to now,
+	// whether or not anything has resolved this world: what a server export, a
+	// data capture or a surface read uses. `Shader` is the `Material`'s own, under
+	// any layers; `HasMaterialLayers` says whether there are some.
+	//
+	// @return A default row for an entity that has none.
+	SurfaceAppearance ResolvedAppearance(const ecs::Store &store, ecs::Entity part);
 
 	// `ResolveMaterials`, skipped while nothing it reads has moved. The first call
 	// starts change tracking on those components. A `SurfaceAppearance` that

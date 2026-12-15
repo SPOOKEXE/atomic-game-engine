@@ -379,22 +379,6 @@ namespace engine::scene {
 		}
 	}
 
-	namespace {
-		void ClearOpacities(
-			const LayeredShaders &shaders, const LayeredShaders::Held &held, SurfaceAppearance &appearance
-		) {
-			const auto found = shaders.Surfaces.find(held.Shader.Id());
-			if (!held.Shader.IsValid() || found == shaders.Surfaces.end()) return;
-			const MaterialLayout layout = ParseMaterialLayout(found->second.Source);
-			for (size_t index = 0; index < held.Opacities.size() && index < held.Written.size(); ++index) {
-				const MaterialParameter *parameter = layout.Find(held.Opacities[index]);
-				if (parameter != nullptr &&
-					appearance.MaterialParameters[parameter->Offset] == held.Written[index])
-					SetMaterialParameter(appearance, *parameter, nullptr, 0);
-			}
-		}
-	}
-
 	std::string BakedBase(std::string_view base) {
 		// The base's own Surface stays, renamed, for the frames before the bake.
 		static const std::regex surface(R"((\bvoid\s+)Surface(\s*\())");
@@ -428,6 +412,15 @@ namespace engine::scene {
 	ecs::ClassId MaterialLayerClass() {
 		static const ecs::ClassId layer = RegisterMaterialLayerClass();
 		return layer;
+	}
+
+	bool HasMaterialLayers(const ecs::Store &store, ecs::Entity part) {
+		bool found = false;
+		store.EachChild(part, [&](ecs::Entity child) {
+			const auto *layer = store.Get<MaterialLayer>(child);
+			found = found || (layer != nullptr && layer->Enabled && layer->Shader.IsValid());
+		});
+		return found;
 	}
 
 	void ResolveMaterialLayers(ecs::Store &store) {
@@ -482,14 +475,7 @@ namespace engine::scene {
 				continue;
 			}
 			const ecs::Entity part{entry->first};
-			if (const auto *appearance = store.Get<SurfaceAppearance>(part)) {
-				SurfaceAppearance next = *appearance;
-				ClearOpacities(*held, entry->second, next);
-				if (next.Shader == entry->second.Shader)
-					next.Shader = MaterialShaderOf(store, MaterialOf(store, part));
-				next.BakedTexture = core::Name{};
-				settle(part, next);
-			}
+			if (store.Has<SurfaceAppearance>(part)) settle(part, ResolvedAppearance(store, part));
 			release(entry->second.Shader);
 			if (entry->second.BakeShader.IsValid()) release(entry->second.BakeShader);
 			entry = held->Parts.erase(entry);
@@ -511,7 +497,9 @@ namespace engine::scene {
 		std::unordered_map<uint64_t, core::Name> plain;
 		for (auto &[id, rows] : parts) {
 			const ecs::Entity part{id};
-			SurfaceAppearance next = *store.Get<SurfaceAppearance>(part);
+			// The look under the layers; their shader and opacities go on top.
+			SurfaceAppearance next = ResolvedAppearance(store, part);
+			next.Dressed = true;
 			// Ties go by entity, which is creation order, never by walk order.
 			std::sort(rows.begin(), rows.end(), [](const Row &left, const Row &right) {
 				return left.Layer.Order != right.Layer.Order ? left.Layer.Order < right.Layer.Order
@@ -569,7 +557,6 @@ namespace engine::scene {
 			const bool layerless = rows.empty();
 			const auto composedAlready = layerless ? plain.find(signature) : plain.end();
 			if (!known && composedAlready != plain.end()) {
-				ClearOpacities(*held, state, next);
 				++held->Surfaces[composedAlready->second.Id()].Uses;
 				if (state.Shader.IsValid()) release(state.Shader);
 				if (state.BakeShader.IsValid()) release(state.BakeShader);
@@ -633,17 +620,14 @@ namespace engine::scene {
 				++surface.Uses;
 				surface.Source = std::move(composed.Source);
 				surface.Reporter = baseText.Found || rows.empty() ? baseText.Source : rows.front().Entity;
-				// The old stack's opacities may sit where the new one's values go.
-				ClearOpacities(*held, state, next);
 				if (state.Shader.IsValid()) release(state.Shader);
 				if (state.BakeShader.IsValid()) release(state.BakeShader);
-				state = {signature, shader, std::move(composed.Opacities), {}, {}, {}, 0, 0};
+				state = {signature, shader, std::move(composed.Opacities), {}, {}, 0, 0};
 				state.BakeShader = bakeShader;
 				state.BakeOutput = baking ? core::Name("bake/" + std::to_string(id)) : core::Name{};
 			}
 			if (layerless) plain.emplace(signature, state.Shader);
 			next.Shader = state.Shader;
-			next.BakedTexture = core::Name{};
 			if (state.BakeShader.IsValid()) {
 				// After the base's own textures, which keep their slots.
 				const size_t slot = ParseMaterialLayout(baseText.Code).Textures.size();
@@ -684,12 +668,12 @@ namespace engine::scene {
 				continue;
 			}
 			const MaterialLayout layout = ParseMaterialLayout(found->second.Source);
-			state.Written.assign(state.Opacities.size(), 0.0f);
 			for (size_t index = 0; index < rows.size() && index < state.Opacities.size(); ++index) {
-				state.Written[index] = rows[index].Layer.Opacity;
 				const MaterialParameter *parameter = layout.Find(state.Opacities[index]);
-				if (parameter != nullptr)
-					SetMaterialParameter(next, *parameter, &rows[index].Layer.Opacity, 1);
+				if (parameter == nullptr) continue;
+				next.SharedParameters[parameter->Offset] = rows[index].Layer.Opacity;
+				next.SharedParameterMask =
+					static_cast<uint16_t>(next.SharedParameterMask | 1u << parameter->Offset);
 			}
 			settle(part, next);
 		}

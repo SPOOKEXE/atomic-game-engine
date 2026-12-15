@@ -1929,23 +1929,25 @@ namespace engine::script {
 				}
 				entries.emplace_back("surface_material", Map(std::move(material)));
 			}
-			if (const auto *appearance = store.Get<scene::SurfaceAppearance>(entity); appearance != nullptr) {
+			if (store.Has<scene::SurfaceAppearance>(entity)) {
+				// Worked out here, as nothing resolves a server's rows.
+				const scene::SurfaceAppearance appearance = scene::ResolvedAppearance(store, entity);
 				entries.emplace_back(
 					"pbr",
 					Map({
-						{"base_color_map", String(appearance->ColourMap.Text())},
-						{"normal_map", String(appearance->NormalMap.Text())},
-						{"roughness_map", String(appearance->RoughnessMap.Text())},
-						{"metalness_map", String(appearance->MetalnessMap.Text())},
-						{"emissive_map", String(appearance->EmissiveMap.Text())},
-						{"base_color", Colour(appearance->Colour)},
-						{"emissive_tint", Colour(appearance->EmissiveTint)},
-						{"emissive_strength", Number(appearance->EmissiveStrength)},
-						{"specular_factor", Number(appearance->SpecularFactor)},
-						{"transmission_factor", Number(appearance->TransmissionFactor)},
-						{"index_of_refraction", Number(appearance->IndexOfRefraction)},
-						{"thickness_metres", Number(appearance->Thickness)},
-						{"alpha_cutoff", Number(appearance->AlphaCutoff)},
+						{"base_color_map", String(appearance.ColourMap.Text())},
+						{"normal_map", String(appearance.NormalMap.Text())},
+						{"roughness_map", String(appearance.RoughnessMap.Text())},
+						{"metalness_map", String(appearance.MetalnessMap.Text())},
+						{"emissive_map", String(appearance.EmissiveMap.Text())},
+						{"base_color", Colour(appearance.Colour)},
+						{"emissive_tint", Colour(appearance.EmissiveTint)},
+						{"emissive_strength", Number(appearance.EmissiveStrength)},
+						{"specular_factor", Number(appearance.SpecularFactor)},
+						{"transmission_factor", Number(appearance.TransmissionFactor)},
+						{"index_of_refraction", Number(appearance.IndexOfRefraction)},
+						{"thickness_metres", Number(appearance.Thickness)},
+						{"alpha_cutoff", Number(appearance.AlphaCutoff)},
 					})
 				);
 			}
@@ -2810,8 +2812,6 @@ namespace engine::script {
 		std::sort(selected.begin(), selected.end(), [](const auto &left, const auto &right) {
 			return left.second < right.second;
 		});
-		// `pbr` reads the resolved look, which a server works out only when asked.
-		(void)scene::ResolveMaterials(store);
 		const physics::PhysicsWorld *physicsWorld = nullptr;
 		if (ecs::Components::Find(core::Name("physics.PhysicsWorld")).IsValid())
 			physicsWorld = store.Resource<physics::PhysicsWorld>();

@@ -22,7 +22,7 @@ call `Enter` from a tree node.
   twice is safe. Do not branch on the file's version.
 - Within a world a move is `SetParent`. Across worlds an entity means nothing, so `MoveInstanceToWorld` writes the
   subtree out, rebuilds it, and destroys the original last. The handle changes: repoint the selection and close script
-  tabs inside the moved subtree.
+  tabs inside the moved subtree. A Material the subtree wears from outside is matched or copied by `AdmitMaterial`.
 - The class picker walks `ecs::Classes`, and the Demos menu lists what `examples::DemosLoader` found. Neither names
   entries by hand. `DrawExampleSceneItems` is the only drawer of demo rows. The worlds a new place opens with are a
   separate list. Keep stress scenes out of it.

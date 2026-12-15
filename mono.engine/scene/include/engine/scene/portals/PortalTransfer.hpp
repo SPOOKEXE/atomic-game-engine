@@ -1,8 +1,8 @@
 #pragma once
 
 // A bounded copy of an actual character or movable part subtree, including
-// owned animation definitions. Packet-local names replace source-world handles;
-// component bytes use the registered lossless same-build codecs.
+// owned animation definitions and the Materials its parts wear. Packet-local names replace source-world
+// handles; component bytes use the registered lossless same-build codecs.
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/ComponentId.hpp>
@@ -151,7 +151,10 @@ namespace engine::scene {
 	// arriving player's `PlayerScripts` is filled from this world's
 	// `StarterPlayerScripts`, as a join fills it. A stored streaming cell under
 	// the arrival is put back first. Cell rows never cross: this world's
-	// streaming places what arrives.
+	// streaming places what arrives. A Material the body's parts are bound to
+	// that the body does not hold crosses beside it: the parts are bound to an
+	// equal one under this world's `ReplicatedStorage`, which gains one if it has
+	// none.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	);

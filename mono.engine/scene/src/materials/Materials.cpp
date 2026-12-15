@@ -15,7 +15,6 @@
 #include <iterator>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace engine::scene {
 
@@ -145,118 +144,80 @@ namespace engine::scene {
 			body(&Row::Thickness, &Ref::Thickness, &Maps::Thickness);
 		}
 
-		// What one `Material` comes to. Only the derived fields of `Row` are read,
-		// and its maps only when `Mapped`. The default is a part wearing none.
-		struct Look {
-			SurfaceAppearance Row{};
-			bool Mapped = true;
-		};
-
-		Look LookOf(const ecs::Store &store, const MaterialCatalogue *catalogue, ecs::Entity entity) {
+		// What one `Material` gives: only the derived fields are read. The default
+		// is a part wearing none.
+		SurfaceAppearance
+		LookOf(const ecs::Store &store, const MaterialCatalogue *catalogue, ecs::Entity entity) {
 			const MaterialRef &material = *store.Get<MaterialRef>(entity);
 			const MaterialMaps asset =
 				catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material.Asset);
 			const MaterialRef unset;
-			Look look;
-			// A shader with no asset and no maps of its own leaves the part's.
-			look.Mapped = material.Asset.IsValid() || !material.Shader.IsValid();
+			SurfaceAppearance look;
+			look.Dressed = true;
 			EachMap([&](auto row, auto own, auto shared) {
-				const bool set = !(material.*own == unset.*own);
-				look.Row.*row = set ? material.*own : asset.*shared;
-				look.Mapped = look.Mapped || set;
+				look.*row = material.*own == unset.*own ? asset.*shared : material.*own;
 			});
-			look.Row.Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
-			look.Row.Effect = ContentEffectOf(store, entity);
-			look.Row.SharedTexture0 =
+			look.Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
+			look.Effect = ContentEffectOf(store, entity);
+			look.SharedTexture0 =
 				material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
-			look.Row.SharedTexture1 =
+			look.SharedTexture1 =
 				material.MaterialTexture1.IsValid() ? material.MaterialTexture1 : asset.Texture1;
 			for (size_t index = 0; index < asset.Parameters.size(); ++index)
-				look.Row.SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
-													   ? material.Parameters[index]
-													   : asset.Parameters[index];
-			look.Row.SharedParameterMask =
-				static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
+				look.SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
+												   ? material.Parameters[index]
+												   : asset.Parameters[index];
+			look.SharedParameterMask = static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
 			return look;
 		}
 
-		// Gives `part` a look, writing only when its row differs.
+		bool SameLook(const SurfaceAppearance &row, const SurfaceAppearance &look) {
+			bool same = row.Dressed == look.Dressed && row.Shader == look.Shader &&
+						row.Effect == look.Effect && row.SharedTexture0 == look.SharedTexture0 &&
+						row.SharedTexture1 == look.SharedTexture1 &&
+						row.SharedParameterMask == look.SharedParameterMask &&
+						row.BakedTexture == look.BakedTexture && row.BakedSlot == look.BakedSlot &&
+						std::ranges::equal(row.SharedParameters, look.SharedParameters);
+			EachMap([&](auto field, auto, auto) { same = same && row.*field == look.*field; });
+			return same;
+		}
+
+		void CopyLook(SurfaceAppearance &to, const SurfaceAppearance &look) {
+			EachMap([&](auto field, auto, auto) { to.*field = look.*field; });
+			to.Dressed = look.Dressed;
+			to.Shader = look.Shader;
+			to.Effect = look.Effect;
+			to.SharedTexture0 = look.SharedTexture0;
+			to.SharedTexture1 = look.SharedTexture1;
+			std::ranges::copy(look.SharedParameters, std::begin(to.SharedParameters));
+			to.SharedParameterMask = look.SharedParameterMask;
+			to.BakedTexture = look.BakedTexture;
+			to.BakedSlot = look.BakedSlot;
+		}
+
+		// Gives `part` a look, writing only when its row differs. A part with a
+		// layer stack is left to `ResolveMaterialLayers`, which starts from the same
+		// look, so the row is not written twice.
 		void Wear(
 			ecs::Store &store,
 			const LayeredShaders *layered,
 			ecs::Entity part,
 			const SurfaceAppearance &row,
-			const Look &look
+			const SurfaceAppearance &look
 		) {
-			// A composed stack keeps its shader here: `ResolveMaterialLayers`
-			// decides it, and writing the base back would redraw the part twice.
-			core::Name shader = look.Row.Shader;
-			if (layered != nullptr && !layered->Parts.empty()) {
-				const auto held = layered->Parts.find(part.Id);
-				if (held != layered->Parts.end() && held->second.Shader == row.Shader) shader = row.Shader;
-			}
-			bool worn = row.Shader == shader && row.Effect == look.Row.Effect &&
-						row.SharedTexture0 == look.Row.SharedTexture0 &&
-						row.SharedTexture1 == look.Row.SharedTexture1 &&
-						row.SharedParameterMask == look.Row.SharedParameterMask &&
-						std::ranges::equal(row.SharedParameters, look.Row.SharedParameters);
-			if (look.Mapped)
-				EachMap([&](auto field, auto, auto) { worn = worn && row.*field == look.Row.*field; });
-			if (worn) return;
-
-			SurfaceAppearance &to = *store.GetMutableImmediate<SurfaceAppearance>(part);
-			if (look.Mapped) EachMap([&](auto field, auto, auto) { to.*field = look.Row.*field; });
-			to.Shader = shader;
-			to.Effect = look.Row.Effect;
-			to.SharedTexture0 = look.Row.SharedTexture0;
-			to.SharedTexture1 = look.Row.SharedTexture1;
-			std::ranges::copy(look.Row.SharedParameters, std::begin(to.SharedParameters));
-			to.SharedParameterMask = look.Row.SharedParameterMask;
-		}
-
-		// Clears the parts `before` names that no longer wear a `Material`, and the
-		// maps of those that still do but whose `Material` stopped giving any.
-		void Undress(
-			ecs::Store &store,
-			const LayeredShaders *layered,
-			std::vector<MaterialCatalogue::WornPart> before,
-			std::vector<MaterialCatalogue::WornPart> now
-		) {
-			const auto earlier = [](const auto &left, const auto &right) {
-				return left.Part.Id < right.Part.Id;
-			};
-			std::ranges::sort(before, earlier);
-			std::ranges::sort(now, earlier);
-			auto still = now.begin();
-			for (const MaterialCatalogue::WornPart &previous : before) {
-				while (still != now.end() && earlier(*still, previous))
-					++still;
-				const bool wearing = still != now.end() && still->Part == previous.Part;
-				if (wearing && (still->Mapped || !previous.Mapped)) continue;
-				// Null for a part that has gone or no longer draws.
-				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(previous.Part);
-				if (row == nullptr) continue;
-				// A look that never gave maps leaves the part's own.
-				Look bare{.Mapped = previous.Mapped};
-				if (wearing) {
-					bare.Row = *row;
-					const SurfaceAppearance unset;
-					EachMap([&](auto field, auto, auto) { bare.Row.*field = unset.*field; });
-				}
-				Wear(store, layered, previous.Part, *row, bare);
-			}
+			if (layered != nullptr && layered->Parts.contains(part.Id)) return;
+			if (!SameLook(row, look)) CopyLook(*store.GetMutableImmediate<SurfaceAppearance>(part), look);
 		}
 
 		size_t ResolveBaseMaterials(ecs::Store &store) {
 			const MaterialCatalogue *known = store.Resource<MaterialCatalogue>();
 			const LayeredShaders *layered = store.Resource<LayeredShaders>();
-			std::vector<MaterialCatalogue::WornPart> worn;
-			if (known != nullptr) worn.reserve(known->Worn.size());
+			size_t worn = 0;
 
 			// The parts pointed at a `Material`, each shared one worked out once.
-			std::unordered_map<uint64_t, Look> looks;
+			std::unordered_map<uint64_t, SurfaceAppearance> looks;
 			ecs::Entity last = ecs::NULL_ENTITY;
-			const Look *look = nullptr;
+			const SurfaceAppearance *look = nullptr;
 			store.Each<const MaterialBinding, const SurfaceAppearance>(
 				[&](ecs::Entity part, const MaterialBinding &binding, const SurfaceAppearance &row) {
 					if (look == nullptr || binding.Material != last) {
@@ -266,7 +227,7 @@ namespace engine::scene {
 						last = binding.Material;
 						look = &held->second;
 					}
-					worn.push_back({part, look->Mapped});
+					worn++;
 					Wear(store, layered, part, row, *look);
 				}
 			);
@@ -278,20 +239,26 @@ namespace engine::scene {
 				if (part == ecs::NULL_ENTITY) return;
 				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
 				if (row == nullptr || MaterialOf(store, part) != entity) return;
-				const Look own = LookOf(store, known, entity);
-				worn.push_back({part, own.Mapped});
-				Wear(store, layered, part, *row, own);
+				worn++;
+				Wear(store, layered, part, *row, LookOf(store, known, entity));
 			});
 
-			const size_t resolved = worn.size();
-			// A world that never had a material does not acquire a catalogue here.
-			if (known == nullptr && worn.empty()) return 0;
-			MaterialCatalogue &catalogue = MaterialsOf(store);
-			if (worn != catalogue.Worn) {
-				Undress(store, layered, catalogue.Worn, worn);
-				catalogue.Worn = std::move(worn);
-			}
-			return resolved;
+			// More dressed rows than parts wearing something means some stopped.
+			// The mark is on the row, so a copy of a part is found too.
+			size_t dressed = 0;
+			store.Each<const SurfaceAppearance>([&](ecs::Entity, const SurfaceAppearance &row) {
+				dressed += row.Dressed ? 1 : 0;
+			});
+			size_t expected = worn;
+			if (layered != nullptr)
+				for (const auto &[part, held] : layered->Parts)
+					if (MaterialOf(store, ecs::Entity{part}) == ecs::NULL_ENTITY) expected++;
+			if (dressed != expected)
+				store.Each<const SurfaceAppearance>([&](ecs::Entity part, const SurfaceAppearance &row) {
+					if (row.Dressed && MaterialOf(store, part) == ecs::NULL_ENTITY)
+						Wear(store, layered, part, row, {});
+				});
+			return worn;
 		}
 
 		uint64_t FoldStamp(uint64_t hash, uint64_t value) {
@@ -328,6 +295,18 @@ namespace engine::scene {
 		}
 	}
 
+	SurfaceAppearance ResolvedAppearance(const ecs::Store &store, ecs::Entity part) {
+		const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
+		if (row == nullptr) return {};
+		SurfaceAppearance out = *row;
+		const ecs::Entity material = MaterialOf(store, part);
+		if (material != ecs::NULL_ENTITY)
+			CopyLook(out, LookOf(store, store.Resource<MaterialCatalogue>(), material));
+		else if (row->Dressed)
+			CopyLook(out, {});
+		return out;
+	}
+
 	size_t ResolveMaterials(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("resolve materials", engine::core::ProfileCategory::ECS);
 		const size_t resolved = ResolveBaseMaterials(store);
@@ -340,11 +319,12 @@ namespace engine::scene {
 			store.CountMatching<MaterialLayer>() == 0)
 			return 0;
 		MaterialCatalogue &catalogue = MaterialsOf(store);
-		if (catalogue.Stamp == StampOf(store, catalogue)) return catalogue.Worn.size();
+		if (catalogue.Stamp == StampOf(store, catalogue)) return catalogue.Worn;
 		const size_t resolved = ResolveMaterials(store);
 		// After the pass, so its own writes do not bring it back.
 		MaterialCatalogue &settled = MaterialsOf(store);
 		settled.Stamp = StampOf(store, settled);
+		settled.Worn = resolved;
 		return resolved;
 	}
 

@@ -7,7 +7,7 @@
 //   void Layer(SurfaceInput i, inout SurfaceOutput o)
 //
 // where `o` arrives as the surface so far. The layers of a part, sorted by
-// `Order`, are composed with its `Material`'s shader (or the part's own maps)
+// `Order`, are composed with its `Material`'s shader (or the engine's, over its maps)
 // into one generated surface, so the whole stack is one draw. A `Material` with
 // `Keywords` goes the same way, with `#define`s for the switches its shader
 // declares with `#pragma keyword NAME`. Parts with the
@@ -98,7 +98,7 @@ namespace engine::scene {
 	};
 
 	// Composes layers, already in order, over a surface's source. An empty base
-	// is the part's own maps. `keywords` are the base's declared switches to turn
+	// is the engine's surface over the Material's maps. `keywords` are the base's declared switches to turn
 	// on, joined by commas.
 	// With `constantOpacity`, every opacity is written in, as a bake needs.
 	LayeredSurface ComposeLayers(
@@ -143,9 +143,6 @@ namespace engine::scene {
 			uint64_t Signature = 0;
 			core::Name Shader;
 			std::vector<std::string> Opacities;
-			// The opacities last written, so a float a script has since set is not
-			// mistaken for one.
-			std::vector<float> Written;
 			// The baked prefix, when the stack is longer than the live limit.
 			core::Name BakeShader;
 			core::Name BakeOutput;
@@ -157,6 +154,9 @@ namespace engine::scene {
 
 	// The `MaterialLayer` class id.
 	ecs::ClassId MaterialLayerClass();
+
+	// Whether an enabled `MaterialLayer` draws over `part`'s surface.
+	bool HasMaterialLayers(const ecs::Store &store, ecs::Entity part);
 
 	// Composes every part that has layers and writes its shader and opacities.
 	// Part of `ResolveMaterials`, after each part's base shader is known.

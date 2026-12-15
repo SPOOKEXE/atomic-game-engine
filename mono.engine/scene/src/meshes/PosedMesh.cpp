@@ -14,6 +14,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
@@ -310,16 +311,18 @@ namespace engine::scene {
 				c = Color3(c.R * visual->Tint.R, c.G * visual->Tint.G, c.B * visual->Tint.B);
 				shown *= 1.0f - visual->Transparency;
 			}
-			if (const SurfaceAppearance *surface = store.Get<SurfaceAppearance>(r.Part)) {
-				c = Color3(c.R * surface->Colour.R, c.G * surface->Colour.G, c.B * surface->Colour.B);
-				if (const auto texel = Texel(store, surface->ColourMap, point.UV)) {
+			if (store.Has<SurfaceAppearance>(r.Part)) {
+				// Worked out here, as nothing resolves a server's rows.
+				const SurfaceAppearance surface = ResolvedAppearance(store, r.Part);
+				c = Color3(c.R * surface.Colour.R, c.G * surface.Colour.G, c.B * surface.Colour.B);
+				if (const auto texel = Texel(store, surface.ColourMap, point.UV)) {
 					c = Color3(c.R * (*texel)[0], c.G * (*texel)[1], c.B * (*texel)[2]);
 					shown *= (*texel)[3];
 				}
-				if (const auto texel = Texel(store, surface->RoughnessMap, point.UV))
-					point.Roughness = Channel(*texel, surface->RoughnessChannel);
-				if (const auto texel = Texel(store, surface->MetalnessMap, point.UV))
-					point.Metalness = Channel(*texel, surface->MetalnessChannel);
+				if (const auto texel = Texel(store, surface.RoughnessMap, point.UV))
+					point.Roughness = Channel(*texel, surface.RoughnessChannel);
+				if (const auto texel = Texel(store, surface.MetalnessMap, point.UV))
+					point.Metalness = Channel(*texel, surface.MetalnessChannel);
 			}
 			point.Color = c;
 			point.Transparency = std::clamp(1.0f - shown, 0.0f, 1.0f);

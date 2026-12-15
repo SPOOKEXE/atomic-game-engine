@@ -755,8 +755,12 @@ namespace engine::deform {
 				// resolve every material again.
 				const scene::SurfaceAppearance *from = store.Get<scene::SurfaceAppearance>(look);
 				const scene::SurfaceAppearance *held = store.Get<scene::SurfaceAppearance>(body);
-				if (from != nullptr && held != nullptr && !(*held == *from))
-					*store.GetMutable<scene::SurfaceAppearance>(body) = *from;
+				if (from != nullptr && held != nullptr) {
+					scene::SurfaceAppearance copied = *from;
+					// A copy, which no Material of this body's own dressed.
+					copied.Dressed = false;
+					if (*held != copied) *store.GetMutable<scene::SurfaceAppearance>(body) = copied;
+				}
 			}
 			const auto &topology = state.Topology;
 			std::vector<Vector3> positions = DrawnPositions(state);

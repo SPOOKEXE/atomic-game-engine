@@ -89,13 +89,14 @@ TEST_CASE("opacity moves a parameter and not the shader", "[scene][material]") {
 	world.Module("paint", PAINT);
 	const auto layer = world.Layer("paint", 0);
 	const core::Name before = world.Shader();
-	const auto values = [&] {
-		return FormatMaterialParameters(*world.Store.Get<SurfaceAppearance>(world.Part));
-	};
-	CHECK(values() == "0=1");
+	const auto row = [&] { return *world.Store.Get<SurfaceAppearance>(world.Part); };
+	CHECK(row().SharedParameterMask == 1);
+	CHECK(row().SharedParameters[0] == 1.0f);
 	world.Store.GetMutable<MaterialLayer>(layer)->Opacity = 0.25f;
 	CHECK(world.Shader() == before);
-	CHECK(values() == "0=0.25");
+	CHECK(row().SharedParameters[0] == 0.25f);
+	// The part's own values are the author's and stay empty.
+	CHECK(FormatMaterialParameters(row()).empty());
 }
 
 TEST_CASE("equal stacks share a shader and an edited module makes a new one", "[scene][material]") {
@@ -173,7 +174,10 @@ TEST_CASE("a base that arrives under layers moves their opacities out of its flo
 		0
 	));
 	// Float 0 is the base's now and unset; the opacity is after it.
-	CHECK(FormatMaterialParameters(*world.Store.Get<SurfaceAppearance>(world.Part)) == "3=1");
+	const auto *row = world.Store.Get<SurfaceAppearance>(world.Part);
+	CHECK(FormatMaterialParameters(*row).empty());
+	CHECK(row->SharedParameterMask == 0b1000);
+	CHECK(row->SharedParameters[3] == 1.0f);
 }
 
 TEST_CASE("a material's keywords make a variant and only declared ones", "[scene][material]") {
@@ -205,18 +209,6 @@ TEST_CASE("masks read the coordinates they name", "[scene][material]") {
 	CHECK(composed("masks.b@attribute2").Source.find("i.Attributes[2].xy).b") != std::string::npos);
 	CHECK_FALSE(composed("masks.g@attribute4").Error.empty());
 	CHECK_FALSE(composed("masks.g@nowhere").Error.empty());
-}
-
-TEST_CASE("removing a shader-only material leaves the part's own maps", "[scene][material]") {
-	World world;
-	world.Store.GetMutable<SurfaceAppearance>(world.Part)->ColourMap = core::Name("skin.png");
-	const auto material = world.Store.CreateInstance(MaterialClass(), "Material");
-	world.Store.GetMutable<MaterialRef>(material)->Shader = core::Name("toon");
-	REQUIRE(world.Store.SetParent(material, world.Part));
-	CHECK(world.Shader() == core::Name("toon"));
-	world.Store.Destroy(material);
-	CHECK_FALSE(world.Shader().IsValid());
-	CHECK(world.Store.Get<SurfaceAppearance>(world.Part)->ColourMap == core::Name("skin.png"));
 }
 
 TEST_CASE("a stack past the live limit bakes everything under the top seven", "[scene][material]") {

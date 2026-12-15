@@ -279,7 +279,7 @@ TEST_CASE(
 		CHECK_FALSE(row->Document.empty());
 		const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(InScene(store, partName));
 		REQUIRE(appearance != nullptr);
-		CHECK(appearance->ColourMap == engine::scene::ImageGraphContentName(store, graph, Name("TextureID")));
+		CHECK(appearance->ColourMap == engine::scene::ImageGraphContentName(store, graph, Name("ColorMap")));
 		CHECK(
 			appearance->EmissiveMap == engine::scene::ImageGraphContentName(store, graph, Name("EmissiveMap"))
 		);

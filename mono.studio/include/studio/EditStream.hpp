@@ -136,7 +136,7 @@ namespace studio {
 			// The document item holding the reference. Zero for a single node.
 			uint32_t Item = 0;
 			// The saved script component the property is a field of, if any.
-			std::string Component;
+			std::string Component{};
 		};
 		// References the document itself cannot carry.
 		std::vector<DocumentReference> DocumentReferences;

@@ -41,6 +41,9 @@ namespace material_replication_test {
 		engine::replication::ClientId Handle;
 		uint64_t Now = 0;
 
+		// Whether the server resolves before each publish, as an export may.
+		bool ServerResolves = false;
+
 		Pair() {
 			for (const auto &component : engine::replication::DefaultReplicatedComponents())
 				Authority.Replicate(Name(component.Name), component.Detection, component.Resource);
@@ -50,6 +53,7 @@ namespace material_replication_test {
 		// Ticks with a client that resolves every frame, as a drawing one does.
 		void Settle() {
 			for (int tick = 0; tick < 48; tick++) {
+				if (ServerResolves) engine::scene::ResolveMaterials(Server);
 				Authority.Publish(Server, ++Now);
 				for (const auto &message : Authority.Outgoing(Handle))
 					Replica.Receive(Client, message);
@@ -111,5 +115,39 @@ TEST_CASE("a client draws the material its server pointed a part at", "[replicat
 	server.Remove<MaterialBinding>(part);
 	link.Settle();
 	CHECK_FALSE(link.Client.Has<MaterialBinding>(part));
+	CHECK_FALSE(link.Drawn(part).ColourMap.IsValid());
+}
+
+TEST_CASE("what a server resolved neither reaches nor lingers on a client", "[replication][materials]") {
+	material_replication_test::Pair link;
+	Store &server = link.Server;
+	const Entity brick = server.CreateInstance(engine::scene::MaterialClass(), "Brick");
+	server.GetMutable<MaterialRef>(brick)->ColourMap = Name("brick");
+	const Entity part = server.CreateInstance(engine::scene::PartClass(), "Wall");
+	server.Set(part, MaterialBinding{brick});
+	engine::scene::ResolveMaterials(server);
+	REQUIRE(server.Get<SurfaceAppearance>(part)->ColourMap == Name("brick"));
+
+	// Unbound after the resolve, so the server's row is stale, then joined late.
+	server.Remove<MaterialBinding>(part);
+	link.Settle();
+	CHECK_FALSE(link.Drawn(part).ColourMap.IsValid());
+
+	// Neither does a stale row travel with a later write to the same part.
+	server.GetMutable<SurfaceAppearance>(part)->EmissiveStrength = 2.0f;
+	link.Settle();
+	CHECK(link.Drawn(part).EmissiveStrength == 2.0f);
+	CHECK_FALSE(link.Drawn(part).ColourMap.IsValid());
+
+	link.ServerResolves = true;
+	server.Set(part, MaterialBinding{brick});
+	link.Settle();
+	CHECK(link.Drawn(part).ColourMap == Name("brick"));
+	server.GetMutable<SurfaceAppearance>(part)->EmissiveStrength = 3.0f;
+	link.Settle();
+	CHECK(link.Drawn(part).EmissiveStrength == 3.0f);
+	CHECK(link.Drawn(part).ColourMap == Name("brick"));
+	server.Remove<MaterialBinding>(part);
+	link.Settle();
 	CHECK_FALSE(link.Drawn(part).ColourMap.IsValid());
 }

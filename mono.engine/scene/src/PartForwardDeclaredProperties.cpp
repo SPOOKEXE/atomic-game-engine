@@ -811,24 +811,6 @@ namespace engine::scene::part_detail {
 		TagProperty(basePart, "ResampleMode", "Rendering");
 		TagProperty(basePart, "MaterialInstance", "Material");
 
-		for (const std::string_view property :
-			 {"TextureID",
-			  "NormalMap",
-			  "RoughnessMap",
-			  "MetalnessMap",
-			  "OcclusionMap",
-			  "HeightMap",
-			  "EmissiveMap",
-			  "PackedPbrMap",
-			  "SpecularFactor",
-			  "TransmissionFactor",
-			  "IndexOfRefraction",
-			  "Thickness",
-			  "PackedRoughnessChannel",
-			  "PackedOcclusionChannel",
-			  "PackedHeightChannel",
-			  "PackedMetalnessChannel"})
-			TagProperty(meshPart, property, "PBR");
 		for (const std::string_view property : {"MaterialTexture0", "MaterialTexture1", "MaterialParameters"})
 			TagProperty(meshPart, property, "Material");
 		TagProperty(part, "Shape", "Geometry");

@@ -23,7 +23,11 @@
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
@@ -109,6 +113,10 @@ namespace engine::scene {
 			Visual,
 			PhysicsProperties,
 			SurfaceAppearance,
+			MaterialRef,
+			MaterialBinding,
+			MaterialLayer,
+			ContentEffect,
 			AuthoredAffordance,
 			Character,
 			CharacterLimb,
@@ -151,7 +159,9 @@ namespace engine::scene {
 			} else if constexpr (std::is_same_v<T, CharacterLimb>) {
 				visit(value.Root);
 				visit(value.Bone);
-			} else if constexpr (std::is_same_v<T, Humanoid>)
+			} else if constexpr (std::is_same_v<T, MaterialBinding>)
+				visit(value.Material);
+			else if constexpr (std::is_same_v<T, Humanoid>)
 				visit(value.RootPart);
 			else if constexpr (std::is_same_v<T, CharacterIntent>)
 				visit(value.Holder);
@@ -205,6 +215,12 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, Visual>)
 				return Finite(value.Tint.R) && Finite(value.Tint.G) && Finite(value.Tint.B) &&
 					   Finite(value.Transparency) && value.Surface == -1;
+			else if constexpr (std::is_same_v<T, MaterialRef>)
+				return Finite(value.SpecularFactor) && Finite(value.TransmissionFactor) &&
+					   Finite(value.IndexOfRefraction) && Finite(value.Thickness) &&
+					   std::ranges::all_of(value.Parameters, [](float held) { return Finite(held); });
+			else if constexpr (std::is_same_v<T, MaterialLayer>)
+				return Finite(value.Opacity);
 			else if constexpr (std::is_same_v<T, StreamingOverride>)
 				return value.Mode <= StreamingMode::Children;
 			else if constexpr (std::is_same_v<T, PlayerIdentity>)
@@ -504,6 +520,19 @@ namespace engine::scene {
 			return found == node.Components.end() ? nullptr : &*found;
 		}
 
+		// A Material the body's parts are bound to and that no part of it holds.
+		// It is the one node with no parent beside the body's own roots.
+		bool SharedMaterial(const PortalNodeCopy &node) {
+			return node.Parent.empty() && node.Class == "Material";
+		}
+
+		// Where a shared Material sits decides who is shown it, so these stay behind.
+		void KeepSharedRows(std::vector<PortalComponentCopy> &rows) {
+			std::erase_if(rows, [](const PortalComponentCopy &row) {
+				return row.Type == "ecs.Replicate" || row.Type == "ecs.WithholdDescendants";
+			});
+		}
+
 		bool CoherentAccessories(const PortalBodyCopy &body) {
 			for (const auto &node : body.Nodes) {
 				const auto *points = Component(node, "scene.Accessory");
@@ -704,6 +733,162 @@ namespace engine::scene {
 	}
 
 	namespace {
+		// Copies every row of one entity, sorted by type. `key` names an entity the
+		// body holds, or nothing for one outside it.
+		template <class Key>
+		bool CaptureRows(
+			const ecs::Store &store,
+			Entity entity,
+			const Key &key,
+			std::span<const ecs::ComponentId> localComponents,
+			std::vector<PortalComponentCopy> &components,
+			std::string &failure
+		) {
+			for (const auto id : store.ComponentsOf(entity)) {
+				if (StructuralOrDerived(id) ||
+					std::ranges::find(localComponents, id) != localComponents.end())
+					continue;
+				// A binding whose Material has gone draws as no binding.
+				if (id == ecs::Components::Assigned<MaterialBinding>() &&
+					!store.Has<MaterialRef>(store.Get<MaterialBinding>(entity)->Material))
+					continue;
+				const auto &descriptor = ecs::Components::Describe(id);
+				PortalComponentCopy copy;
+				copy.Type = std::string(descriptor.Name.Text());
+				if (id == ecs::Components::Assigned<Tags>()) {
+					const uint32_t mask = store.Get<Tags>(entity)->Mask;
+					const auto *table = store.Resource<TagTable>();
+					const std::vector<core::Name> names =
+						table == nullptr ? std::vector<core::Name>{} : table->Describe(mask);
+					if (names.size() != static_cast<size_t>(std::popcount(mask))) {
+						failure = "portal transfer refuses a tag with no name";
+						return false;
+					}
+					ByteWriter writer;
+					writer.WriteUInt32(static_cast<uint32_t>(names.size()));
+					for (const core::Name &name : names)
+						writer.WriteString(name.Text());
+					copy.Bytes = OwnedPortalBytes(writer);
+					components.push_back(std::move(copy));
+					continue;
+				}
+				if (CarriedTypeOf(copy.Type)) {
+					ByteWriter writer;
+					descriptor.Write(writer, store.GetComponent(entity, id), 1);
+					copy.Bytes = OwnedPortalBytes(writer);
+					bool known = false;
+					if (!CheckCarried(copy, known) || copy.Bytes.size() > MAXIMUM_COMPONENT_BYTES) {
+						failure = "portal transfer refuses a value of " + copy.Type;
+						return false;
+					}
+					components.push_back(std::move(copy));
+					continue;
+				}
+				bool valid = true;
+				const bool supported = Dispatch(copy.Type, [&]<class T> {
+					T value{};
+					if constexpr (!std::is_empty_v<T>) {
+						const auto *source = store.Get<T>(entity);
+						valid = source && Valid(*source);
+						if (!valid) return;
+						value = *source;
+					}
+					// The support is the source world's; the destination finds its own.
+					if constexpr (std::is_same_v<T, Humanoid>) value.GroundEntity = NULL_ENTITY;
+					References(value, [&](Entity &reference) {
+						const std::string target = reference == NULL_ENTITY ? std::string() : key(reference);
+						if (reference != NULL_ENTITY && target.empty()) valid = false;
+						copy.References.push_back(target);
+						reference = NULL_ENTITY;
+					});
+					if (valid) {
+						ByteWriter writer;
+						if (descriptor.Size != 0) descriptor.Write(writer, &value, 1);
+						copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
+					}
+				});
+				if (!supported || !valid) {
+					failure = "portal transfer refuses unsupported component, value or external reference: " +
+							  copy.Type;
+					return false;
+				}
+				components.push_back(std::move(copy));
+			}
+			// Attributes travel with the instance they are on, sorted by name.
+			if (std::vector<core::Name> names = ecs::AttributeNames(store, entity); !names.empty()) {
+				std::sort(names.begin(), names.end(), [](const core::Name &a, const core::Name &b) {
+					return a.Text() < b.Text();
+				});
+				ByteWriter writer;
+				writer.WriteUInt32(static_cast<uint32_t>(names.size()));
+				for (const core::Name &name : names) {
+					ecs::AttributeValue value;
+					(void)ecs::GetAttribute(store, entity, name, value);
+					writer.WriteString(name.Text());
+					ecs::WriteAttributeValue(writer, value);
+				}
+				PortalComponentCopy copy;
+				copy.Type = std::string(ATTRIBUTES);
+				copy.Bytes = OwnedPortalBytes(writer);
+				bool known = false;
+				if (names.size() > MAXIMUM_ATTRIBUTES || copy.Bytes.size() > MAXIMUM_ATTRIBUTE_BYTES ||
+					!CheckCarried(copy, known)) {
+					failure = "portal transfer refuses attributes past their bound or of a kind that "
+							  "cannot cross";
+					return false;
+				}
+				components.push_back(std::move(copy));
+			}
+			// A throat rider's collider is parked on its rider; the copy
+			// carries it as an ordinary row so the class stays whole.
+			if (const auto *rider = store.Get<WormholeRider>(entity);
+				rider && rider->HadCollider && !store.Has<Collider>(entity)) {
+				PortalComponentCopy copy;
+				copy.Type = "scene.Collider";
+				ByteWriter writer;
+				ecs::Components::Describe(ecs::Components::Of<Collider>()).Write(writer, &rider->Parked, 1);
+				copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
+				components.push_back(std::move(copy));
+			}
+			std::sort(components.begin(), components.end(), [](const auto &left, const auto &right) {
+				return left.Type < right.Type;
+			});
+			return true;
+		}
+
+		// A Material this world's `ReplicatedStorage` already holds that is the same
+		// as `node`, so bodies that come and go do not pile up copies.
+		Entity EqualMaterial(ecs::Store &store, Entity storage, const PortalNodeCopy &node) {
+			Entity found = NULL_ENTITY;
+			store.Each<const MaterialRef>([&](Entity entity, const MaterialRef &) {
+				if (found != NULL_ENTITY || store.InstanceNameOf(entity).Text() != node.Name) return;
+				Entity at = store.ParentOf(entity);
+				for (; at != NULL_ENTITY && at != storage; at = store.ParentOf(at)) {
+					const auto *shown = store.Get<ecs::Replicate>(at);
+					if (store.Has<ecs::WithholdDescendants>(at) || (shown != nullptr && !shown->Replicates))
+						return;
+				}
+				if (at == NULL_ENTITY) return;
+				if (const auto *shown = store.Get<ecs::Replicate>(entity); shown && !shown->Replicates)
+					return;
+				std::vector<PortalComponentCopy> rows;
+				std::string ignored;
+				if (!CaptureRows(store, entity, [](Entity) { return std::string(); }, {}, rows, ignored))
+					return;
+				KeepSharedRows(rows);
+				const bool same = std::ranges::equal(
+					rows,
+					node.Components,
+					[](const PortalComponentCopy &left, const PortalComponentCopy &right) {
+						return left.Type == right.Type && left.Bytes == right.Bytes &&
+							   left.References == right.References;
+					}
+				);
+				if (same) found = entity;
+			});
+			return found;
+		}
+
 		bool CaptureBody(
 			const ecs::Store &store,
 			Entity subject,
@@ -790,6 +975,26 @@ namespace engine::scene {
 					return false;
 				}
 			}
+			// A Material kept outside the body crosses beside it, once however many
+			// of the parts wear it.
+			for (size_t index = 0, count = entities.size(); index < count; ++index) {
+				const auto *binding = store.Get<MaterialBinding>(entities[index]);
+				if (binding == nullptr || !store.Has<MaterialRef>(binding->Material) ||
+					std::ranges::find(entities, binding->Material) != entities.end())
+					continue;
+				if (entities.size() >= MAXIMUM_PORTAL_NODES) {
+					failure = "portal body's materials exceed its node bound";
+					return false;
+				}
+				body.Nodes.push_back(
+					{"material/" + std::to_string(index),
+					 "",
+					 "Material",
+					 std::string(store.InstanceNameOf(binding->Material).Text()),
+					 {}}
+				);
+				entities.push_back(binding->Material);
+			}
 			const auto key = [&](Entity entity) -> std::string {
 				const auto found = std::find(entities.begin(), entities.end(), entity);
 				return found == entities.end()
@@ -806,115 +1011,9 @@ namespace engine::scene {
 			body.RootSleeping = !store.Has<Motion>(root);
 			for (size_t index = 0; index < entities.size(); ++index) {
 				const Entity entity = entities[index];
-				for (const auto id : store.ComponentsOf(entity)) {
-					if (StructuralOrDerived(id) ||
-						std::ranges::find(localComponents, id) != localComponents.end())
-						continue;
-					const auto &descriptor = ecs::Components::Describe(id);
-					PortalComponentCopy copy;
-					copy.Type = std::string(descriptor.Name.Text());
-					if (id == ecs::Components::Assigned<Tags>()) {
-						const uint32_t mask = store.Get<Tags>(entity)->Mask;
-						const auto *table = store.Resource<TagTable>();
-						const std::vector<core::Name> names =
-							table == nullptr ? std::vector<core::Name>{} : table->Describe(mask);
-						if (names.size() != static_cast<size_t>(std::popcount(mask))) {
-							failure = "portal transfer refuses a tag with no name";
-							return false;
-						}
-						ByteWriter writer;
-						writer.WriteUInt32(static_cast<uint32_t>(names.size()));
-						for (const core::Name &name : names)
-							writer.WriteString(name.Text());
-						copy.Bytes = OwnedPortalBytes(writer);
-						body.Nodes[index].Components.push_back(std::move(copy));
-						continue;
-					}
-					if (CarriedTypeOf(copy.Type)) {
-						ByteWriter writer;
-						descriptor.Write(writer, store.GetComponent(entity, id), 1);
-						copy.Bytes = OwnedPortalBytes(writer);
-						bool known = false;
-						if (!CheckCarried(copy, known) || copy.Bytes.size() > MAXIMUM_COMPONENT_BYTES) {
-							failure = "portal transfer refuses a value of " + copy.Type;
-							return false;
-						}
-						body.Nodes[index].Components.push_back(std::move(copy));
-						continue;
-					}
-					bool valid = true;
-					const bool supported = Dispatch(copy.Type, [&]<class T> {
-						T value{};
-						if constexpr (!std::is_empty_v<T>) {
-							const auto *source = store.Get<T>(entity);
-							valid = source && Valid(*source);
-							if (!valid) return;
-							value = *source;
-						}
-						// The support is the source world's; the destination finds its own.
-						if constexpr (std::is_same_v<T, Humanoid>) value.GroundEntity = NULL_ENTITY;
-						References(value, [&](Entity &reference) {
-							const std::string target =
-								reference == NULL_ENTITY ? std::string() : key(reference);
-							if (reference != NULL_ENTITY && target.empty()) valid = false;
-							copy.References.push_back(target);
-							reference = NULL_ENTITY;
-						});
-						if (valid) {
-							ByteWriter writer;
-							if (descriptor.Size != 0) descriptor.Write(writer, &value, 1);
-							copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
-						}
-					});
-					if (!supported || !valid) {
-						failure =
-							"portal transfer refuses unsupported component, value or external reference: " +
-							copy.Type;
-						return false;
-					}
-					body.Nodes[index].Components.push_back(std::move(copy));
-				}
-				// Attributes travel with the instance they are on, sorted by name.
-				if (std::vector<core::Name> names = ecs::AttributeNames(store, entity); !names.empty()) {
-					std::sort(names.begin(), names.end(), [](const core::Name &a, const core::Name &b) {
-						return a.Text() < b.Text();
-					});
-					ByteWriter writer;
-					writer.WriteUInt32(static_cast<uint32_t>(names.size()));
-					for (const core::Name &name : names) {
-						ecs::AttributeValue value;
-						(void)ecs::GetAttribute(store, entity, name, value);
-						writer.WriteString(name.Text());
-						ecs::WriteAttributeValue(writer, value);
-					}
-					PortalComponentCopy copy;
-					copy.Type = std::string(ATTRIBUTES);
-					copy.Bytes = OwnedPortalBytes(writer);
-					bool known = false;
-					if (names.size() > MAXIMUM_ATTRIBUTES || copy.Bytes.size() > MAXIMUM_ATTRIBUTE_BYTES ||
-						!CheckCarried(copy, known)) {
-						failure = "portal transfer refuses attributes past their bound or of a kind that "
-								  "cannot cross";
-						return false;
-					}
-					body.Nodes[index].Components.push_back(std::move(copy));
-				}
-				// A throat rider's collider is parked on its rider; the copy
-				// carries it as an ordinary row so the class stays whole.
-				if (const auto *rider = store.Get<WormholeRider>(entity);
-					rider && rider->HadCollider && !store.Has<Collider>(entity)) {
-					PortalComponentCopy copy;
-					copy.Type = "scene.Collider";
-					ByteWriter writer;
-					ecs::Components::Describe(ecs::Components::Of<Collider>())
-						.Write(writer, &rider->Parked, 1);
-					copy.Bytes.assign(writer.Bytes().begin(), writer.Bytes().end());
-					body.Nodes[index].Components.push_back(std::move(copy));
-				}
-				auto &components = body.Nodes[index].Components;
-				std::sort(components.begin(), components.end(), [](const auto &left, const auto &right) {
-					return left.Type < right.Type;
-				});
+				if (!CaptureRows(store, entity, key, localComponents, body.Nodes[index].Components, failure))
+					return false;
+				if (SharedMaterial(body.Nodes[index])) KeepSharedRows(body.Nodes[index].Components);
 			}
 			if (!ValidatePortalBody(body, failure)) return false;
 			out = std::move(body);
@@ -999,7 +1098,7 @@ namespace engine::scene {
 			}
 			const auto *parent = node.Parent.empty() ? nullptr : Find(body, node.Parent);
 			if ((!node.Parent.empty() && (parent == nullptr || parent >= &node)) ||
-				(node.Parent.empty() &&
+				(node.Parent.empty() && !SharedMaterial(node) &&
 				 (player ? node.Key != body.Player && node.Key != body.Character : node.Key != body.Root))) {
 				failure = "portal rig parent must precede its child";
 				return false;
@@ -1252,16 +1351,27 @@ namespace engine::scene {
 			}
 			classes.push_back(klass);
 		}
+		const Entity storage = ServiceOf(store, FindClass("ReplicatedStorage"));
 		std::vector<Entity> made;
+		// Which of `made` were already here.
+		std::vector<bool> reused;
 		const auto resolve = [&](std::string_view key) -> Entity {
 			const auto *node = Find(body, key);
 			return node == nullptr ? NULL_ENTITY : made[static_cast<size_t>(node - body.Nodes.data())];
 		};
 		const auto rollback = [&] {
-			for (const auto entity : made)
-				if (store.Alive(entity)) store.DestroyInstance(entity);
+			for (size_t index = 0; index < made.size(); ++index)
+				if (!reused[index] && store.Alive(made[index])) store.DestroyInstance(made[index]);
 		};
 		for (size_t index = 0; index < body.Nodes.size(); ++index) {
+			const Entity held = SharedMaterial(body.Nodes[index])
+									? EqualMaterial(store, storage, body.Nodes[index])
+									: NULL_ENTITY;
+			reused.push_back(held != NULL_ENTITY);
+			if (held != NULL_ENTITY) {
+				made.push_back(held);
+				continue;
+			}
 			const Entity entity = store.CreateInstance(classes[index], body.Nodes[index].Name);
 			if (entity == NULL_ENTITY) {
 				rollback();
@@ -1271,6 +1381,7 @@ namespace engine::scene {
 			made.push_back(entity);
 		}
 		for (size_t index = 0; index < body.Nodes.size(); ++index) {
+			if (reused[index]) continue;
 			const auto &node = body.Nodes[index];
 			const Entity entity = made[index];
 			std::vector<ecs::ComponentId> defaults(
@@ -1294,7 +1405,10 @@ namespace engine::scene {
 					return false;
 				}
 			}
-			if (!node.Parent.empty()) store.SetParent(entity, resolve(node.Parent));
+			if (!node.Parent.empty())
+				store.SetParent(entity, resolve(node.Parent));
+			else if (SharedMaterial(node))
+				store.SetParent(entity, storage != NULL_ENTITY ? storage : WorkspaceOf(store));
 		}
 		// The source segment has already been consumed, including its destination
 		// suffix. Replaying it here can immediately enter a reciprocal portal.

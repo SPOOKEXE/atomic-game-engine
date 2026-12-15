@@ -7,7 +7,6 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
-#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -132,9 +131,6 @@ namespace engine::script {
 	void MeshRaycast(ScriptCall &call) {
 		const ecs::Entity part = RequireMesh(call, "RaycastMesh");
 		const float limit = call.IsNil(2) ? INFINITY : float(call.AsNumber(2));
-		// The colour at the hit comes from the part's Material, which a server
-		// resolves only when asked. Cheap while nothing moved.
-		(void)scene::SyncMaterials(call.World());
 		const auto hit =
 			scene::RaycastMesh(call.World(), part, VectorArgument(call, 0), VectorArgument(call, 1), limit);
 		if (!hit) {

@@ -87,7 +87,7 @@ namespace engine::scene {
 		// twenty submeshes each naming its own sheet, and no single field on an
 		// instance can say that. So the mesh carries a texture per run and this
 		// replaces it for the whole instance when it is set - which is exactly
-		// what Roblox's `MeshPart.TextureID` does to an imported mesh, and
+		// what a `Material`'s `ColorMap` does to an imported mesh, and
 		// exactly what a recoloured variant of one model needs.
 		//
 		// From `SurfaceAppearance::ColourMap`. Invalid means the submeshes

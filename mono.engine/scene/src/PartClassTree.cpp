@@ -314,14 +314,13 @@ namespace engine::scene {
 
 			// **A `MeshPart` is a `BasePart` whose mesh came from somewhere
 			// else**, and that is the whole of the difference. It adds no
-			// component: `Visual::Mesh` already names a mesh and
-			// `SurfaceAppearance::ColourMap` already names a texture, both on
-			// `BasePart`, because a plain `Part` may name a built-in and a
-			// texture just as legitimately.
+			// component: `Visual::Mesh` already names a mesh, on `BasePart`,
+			// because a plain `Part` may name a built-in just as legitimately.
+			// Its textures are a `Material`'s, as any part's are.
 			//
 			// So what the class is *for* is the vocabulary. A script written
 			// against Roblox says `Instance.new("MeshPart")` and reads
-			// `.MeshId` and `.TextureID`, and a class tree that made it say
+			// `.MeshId`, and a class tree that made it say
 			// `Part` and `.Mesh` would be a migration nobody asked for -
 			// `scene/AGENTS.md`'s argument for keeping the tree Roblox's,
 			// applied to the class v0.9 exists to add.

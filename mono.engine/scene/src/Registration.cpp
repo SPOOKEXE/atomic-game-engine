@@ -1975,50 +1975,30 @@ namespace engine::scene {
 			}
 		}
 
+		// Only what a part authors: the fields a `Material` gives are worked out
+		// by whoever reads the row. An earlier row opened with a name, whose
+		// length is never the mark.
+		constexpr uint32_t APPEARANCE_ROW_MARK = 0xFFFFFFFFu;
+
 		void WriteSurfaceAppearances(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *appearances = static_cast<const SurfaceAppearance *>(source);
 			for (size_t index = 0; index < count; index++) {
-				writer.WriteName(appearances[index].ColourMap);
-
-				// **Written the day they are added**, which is the lesson
-				// `WriteVisuals` records: a field that travels a release later
-				// than the struct it is in is a world that loads with the field
-				// silently empty and nothing saying so.
-				writer.WriteName(appearances[index].NormalMap);
-				writer.WriteName(appearances[index].RoughnessMap);
-				writer.WriteName(appearances[index].OcclusionMap);
-				writer.WriteName(appearances[index].HeightMap);
-				writer.WriteName(appearances[index].EmissiveMap);
-				writer.WriteName(appearances[index].Shader);
-
-				writer.WriteFloat(appearances[index].AlphaCutoff);
-				writer.WriteUInt8(static_cast<uint8_t>(appearances[index].Mode));
-
-				// Appended so prior field offsets never move.
-				writer.WriteName(appearances[index].MetalnessMap);
-				writer.WriteFloat(appearances[index].Colour.R);
-				writer.WriteFloat(appearances[index].Colour.G);
-				writer.WriteFloat(appearances[index].Colour.B);
-				writer.WriteFloat(appearances[index].EmissiveTint.R);
-				writer.WriteFloat(appearances[index].EmissiveTint.G);
-				writer.WriteFloat(appearances[index].EmissiveTint.B);
-				writer.WriteFloat(appearances[index].EmissiveStrength);
-				writer.WriteUInt8(static_cast<uint8_t>(appearances[index].Resample));
-				writer.WriteName(appearances[index].PackedPbrMap);
-				writer.WriteUInt8(appearances[index].RoughnessChannel);
-				writer.WriteUInt8(appearances[index].OcclusionChannel);
-				writer.WriteUInt8(appearances[index].HeightChannel);
-				writer.WriteUInt8(appearances[index].MetalnessChannel);
-				writer.WriteFloat(appearances[index].SpecularFactor);
-				writer.WriteFloat(appearances[index].TransmissionFactor);
-				writer.WriteFloat(appearances[index].IndexOfRefraction);
-				writer.WriteFloat(appearances[index].Thickness);
-				writer.WriteName(appearances[index].MaterialTexture0);
-				writer.WriteName(appearances[index].MaterialTexture1);
-				writer.WriteUInt16(appearances[index].MaterialParameterMask);
-				for (const float value : appearances[index].MaterialParameters)
+				const SurfaceAppearance &row = appearances[index];
+				writer.WriteUInt32(APPEARANCE_ROW_MARK);
+				writer.WriteFloat(row.AlphaCutoff);
+				writer.WriteUInt8(static_cast<uint8_t>(row.Mode));
+				for (const core::Color3 &colour : {row.Colour, row.EmissiveTint}) {
+					writer.WriteFloat(colour.R);
+					writer.WriteFloat(colour.G);
+					writer.WriteFloat(colour.B);
+				}
+				writer.WriteFloat(row.EmissiveStrength);
+				writer.WriteUInt8(static_cast<uint8_t>(row.Resample));
+				writer.WriteName(row.MaterialTexture0);
+				writer.WriteName(row.MaterialTexture1);
+				writer.WriteUInt16(row.MaterialParameterMask);
+				for (const float value : row.MaterialParameters)
 					writer.WriteFloat(value);
-				writer.WriteUInt8(static_cast<uint8_t>(appearances[index].Effect));
 			}
 		}
 
@@ -2110,55 +2090,46 @@ namespace engine::scene {
 		void ReadSurfaceAppearances(core::ByteReader &reader, void *destination, size_t count) {
 			auto *appearances = static_cast<SurfaceAppearance *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				appearances[index].ColourMap = reader.ReadName();
-				appearances[index].NormalMap = reader.ReadName();
-				appearances[index].RoughnessMap = reader.ReadName();
-				appearances[index].OcclusionMap = reader.ReadName();
-				appearances[index].HeightMap = reader.ReadName();
-				appearances[index].EmissiveMap = reader.ReadName();
-				appearances[index].Shader = reader.ReadName();
-				appearances[index].AlphaCutoff = reader.ReadFloat();
-
+				SurfaceAppearance &row = appearances[index];
+				row = {};
+				const uint32_t first = reader.ReadUInt32();
+				const bool marked = first == APPEARANCE_ROW_MARK;
+				const auto skipNames = [&reader](int names) {
+					for (int name = 0; name < names; ++name)
+						(void)reader.ReadString();
+				};
+				if (!marked) {
+					// The colour map's text, five more maps and the shader.
+					(void)reader.ReadRawView(first);
+					skipNames(6);
+				}
+				row.AlphaCutoff = reader.ReadFloat();
+				// Range-checked before the cast: an out-of-range byte is a value
+				// no switch handles.
 				const uint8_t mode = reader.ReadUInt8();
-
-				// Range-checked before the cast, for `assets::Texture::Read`'s
-				// reason: a cast of an out-of-range byte produces a value no
-				// switch handles, and every consumer downstream then reads
-				// something the type says cannot exist.
-				appearances[index].Mode = mode <= static_cast<uint8_t>(AlphaMode::Opaque)
-											  ? static_cast<AlphaMode>(mode)
-											  : AlphaMode::Opaque;
-				appearances[index].MetalnessMap = reader.ReadName();
-				appearances[index].Colour = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				appearances[index].EmissiveTint = {
-					reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()
-				};
-				appearances[index].EmissiveStrength = reader.ReadFloat();
+				row.Mode = mode <= static_cast<uint8_t>(AlphaMode::Opaque) ? static_cast<AlphaMode>(mode)
+																		   : AlphaMode::Opaque;
+				// Metalness.
+				if (!marked) skipNames(1);
+				row.Colour = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+				row.EmissiveTint = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+				row.EmissiveStrength = reader.ReadFloat();
 				const uint8_t resample = reader.ReadUInt8();
-				appearances[index].Resample = resample <= static_cast<uint8_t>(SurfaceResampleMode::Pixelated)
-												  ? static_cast<SurfaceResampleMode>(resample)
-												  : SurfaceResampleMode::Default;
-				appearances[index].PackedPbrMap = reader.ReadName();
-				auto channel = [&reader]() {
-					const uint8_t value = reader.ReadUInt8();
-					return value <= 3 || value == 255 ? value : uint8_t{255};
-				};
-				appearances[index].RoughnessChannel = channel();
-				appearances[index].OcclusionChannel = channel();
-				appearances[index].HeightChannel = channel();
-				appearances[index].MetalnessChannel = channel();
-				appearances[index].SpecularFactor = reader.ReadFloat();
-				appearances[index].TransmissionFactor = reader.ReadFloat();
-				appearances[index].IndexOfRefraction = reader.ReadFloat();
-				appearances[index].Thickness = reader.ReadFloat();
-				appearances[index].MaterialTexture0 = reader.ReadName();
-				appearances[index].MaterialTexture1 = reader.ReadName();
-				appearances[index].MaterialParameterMask = reader.ReadUInt16();
-				for (float &value : appearances[index].MaterialParameters)
+				row.Resample = resample <= static_cast<uint8_t>(SurfaceResampleMode::Pixelated)
+								   ? static_cast<SurfaceResampleMode>(resample)
+								   : SurfaceResampleMode::Default;
+				if (!marked) {
+					// The packed map, its four channels and the four factors.
+					skipNames(1);
+					(void)reader.ReadRawView(4 + 4 * sizeof(float));
+				}
+				row.MaterialTexture0 = reader.ReadName();
+				row.MaterialTexture1 = reader.ReadName();
+				row.MaterialParameterMask = reader.ReadUInt16();
+				for (float &value : row.MaterialParameters)
 					value = reader.ReadFloat();
-				const uint8_t effect = reader.ReadUInt8();
-				appearances[index].Effect =
-					effect < SURFACE_EFFECT_COUNT ? static_cast<SurfaceEffect>(effect) : SurfaceEffect::None;
+				// The effect.
+				if (!marked) (void)reader.ReadUInt8();
 			}
 		}
 
@@ -3051,8 +3022,9 @@ namespace engine::scene {
 		 "sky on the faces it misses.",
 		 true},
 		{"scene.SurfaceAppearance",
-		 "The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. "
-		 "`ResolveMaterials` writes it and the PBR paths read it."},
+		 "How a drawable's surface is rendered: the tint, emission, alpha and shader values a part "
+		 "authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, "
+		 "which are never saved or sent."},
 		{"scene.SurfaceBounces",
 		 "Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set "
 		 "through the `workspace.SurfaceBounces` property.",

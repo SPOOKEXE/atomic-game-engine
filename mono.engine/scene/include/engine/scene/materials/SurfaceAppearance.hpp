@@ -32,22 +32,15 @@ namespace engine::scene {
 	// what that shape cannot express. A dense column of mostly-invalid names is
 	// sixteen bytes an entity and no branches.
 	//
-	// **The data maps are here now, and the rule they were held back by is
-	// the reason they could arrive.** They were deliberately absent rather than
-	// declared and ignored, because a field nothing reads is half a feature
-	// somebody would reasonably assume worked. v0.11's G-buffer is the pass that
-	// samples them, so they are declared and read on the same change.
-	//
 	// @since v0.9
 	struct SurfaceAppearance {
+		// **Derived, down to `Thickness`**: what the part's `Material` gives.
+		// `ResolveMaterials` writes these and no codec carries them, so every
+		// host works them out from the `Material` it holds.
+
 		// The texture sampled for base colour, multiplied by `Visual::Tint` and
-		// by the submesh's own base colour.
-		//
-		// A name, for `Visual::Mesh`'s reason: a texture reference has to
-		// survive a save file and a wire. An invalid name means the submesh's
-		// own texture is used, and a submesh with none draws its base colour
-		// flat - which is how an untextured import looks right rather than
-		// black.
+		// by the submesh's own base colour. An invalid name means the submesh's
+		// own texture is used, and a submesh with none draws its base colour flat.
 		core::Name ColourMap = {};
 
 		// The surface's other maps, sampled by the G-buffer pass.
@@ -114,8 +107,7 @@ namespace engine::scene {
 		// authored in one place and the draw-list pass reads one column - the
 		// same arrangement, and the same reason, as `ColourMap`.
 		//
-		// **A name and not a handle**, rule 4: it survives a save file and a
-		// wire, and it may name a `ShaderScript` in this world or a built-in
+		// **A name and not a handle**: it may name a `ShaderScript` in this world or a built-in
 		// this engine ships. Which of those it is, is `render::ShaderLibrary`'s
 		// question and not one a headless host can answer.
 		//
@@ -151,8 +143,9 @@ namespace engine::scene {
 		// @since v0.26
 		SurfaceEffect Effect = SurfaceEffect::None;
 
-		// Explicit padding, for the reason every other `Reserved` gives.
-		uint8_t Reserved[1] = {};
+		// **Derived**: the fields above marked so were written for this row, by its
+		// `Material` or its layers, and go back to their defaults with them.
+		bool Dressed = false;
 
 		// Lets a pass that derives fields compare before it writes.
 		bool operator==(const SurfaceAppearance &) const = default;

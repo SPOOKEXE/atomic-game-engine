@@ -14,8 +14,10 @@ check catches a link to `render` and cannot catch a GPU layout written here.
 
 - `MaterialOf` says which Material a part wears: its `MaterialInstance`, else
   its last Material child. A frame calls `SyncMaterials`, which returns at once
-  when nothing moved. Code that reads the resolved look outside a frame, on a
-  server or before an export, calls `ResolveMaterials` first.
+  when nothing moved. Code that reads a look outside a frame, on a server or
+  for an export, calls `ResolvedAppearance`, which writes nothing.
+- What resolution writes into `SurfaceAppearance` is never saved or sent. A new
+  derived field stays out of `WriteSurfaceAppearances`.
 - `Visual::Mesh`, `Surface::Material` and a collider's geometry are
   `core::Name`, because they cross a save file and a wire.
 - Nothing that reaches `world::ViewChannel` holds a pointer.

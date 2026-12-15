@@ -1966,13 +1966,19 @@ namespace studio {
 		// @param rebuilt  Optional output pairing each moved source instance with
 		//                 its rebuilt instance in `target`.
 		// @param announce Whether to select the result and report the move.
+		// @param moving   Other roots moving in the same gesture. A Material under
+		//                 one of them arrives with it and is not copied here.
+		//
+		// A Material the subtree wears but does not hold stays behind, and the
+		// rebuilt instances bind to an equal one in `target` (`AdmitMaterial`).
 		bool MoveInstanceToWorld(
 			WorldId source,
 			Entity instance,
 			WorldId target,
 			Entity parent,
 			std::vector<std::pair<Entity, Entity>> *rebuilt = nullptr,
-			bool announce = true
+			bool announce = true,
+			std::span<const Entity> moving = {}
 		);
 
 		// Moves several roots of one world into another as one gesture.

@@ -84,7 +84,7 @@ Four owners, one direction, each fed by the one before.
 1. **Asset**: `assets/Material.hpp`, the `.amat` file. The published set of maps and factors. Nothing at run time writes it.
 2. **Authoring**: a `Material` instance. One that many parts share sits in `ReplicatedStorage`; one for a single part can be its child. There is no `MaterialService`. Every map (colour, normal, occlusion, roughness, metalness, emissive, height, specular, transmission, thickness), every packed channel choice and every factor is a property here and nowhere else.
 3. **Choice**: `MaterialInstance` on the part (`MaterialBinding`). Which `Material`, nothing about it. A part that names none wears its `Material` child, else the default.
-4. **Resolved row**: `SurfaceAppearance`. Resolution writes its maps, channels, factors and shader from the three above. The part writes only what is its own: `SurfaceColor`, `AlphaMode`, `AlphaCutoff`, `EmissiveTint`, `EmissiveStrength`, `ResampleMode`, and its shader overrides `MaterialTexture0`, `MaterialTexture1` and `MaterialParameters`. The renderer reads this and only this. A host that draws resolves once a frame; a server resolves on demand, before an export or a capture.
+4. **Resolved row**: `SurfaceAppearance`. Resolution writes its maps, channels, factors and shader from the three above. The part writes only what is its own: `SurfaceColor`, `AlphaMode`, `AlphaCutoff`, `EmissiveTint`, `EmissiveStrength`, `ResampleMode`, and its shader overrides `MaterialTexture0`, `MaterialTexture1` and `MaterialParameters`. The renderer reads this and only this. What resolution writes is never saved or sent. A host that draws resolves once a frame; an export, a capture or a surface read works out one part with `ResolvedAppearance` and writes nothing.
 
 An own map on the `Material` wins, else the asset's. An own factor that differs from the default wins, else the asset's. An empty `ColorMap` in both leaves the mesh's own textures.
 
@@ -101,7 +101,7 @@ Each leaves the tree building and is one or two commits.
 - [x] 5. `GltfService` becomes the `Gltf` global.
 - [x] 6. `scene/lod/`, `scene/meshes/Skinning.hpp`, `scene/materials/`: header moves only, with their sources and tests, and `MaterialRef` in a header of its own.
 - [x] 7. Split `scene/meshes/PosedMesh.hpp` out of `MeshTracker`; move the mesh queries onto `MeshPart`.
-- [ ] 8. Move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map. Last, alone, and the only large step.
+- [x] 8. Move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map. Last, alone, and the only large step.
 
 ## 6. Copies that stay
 

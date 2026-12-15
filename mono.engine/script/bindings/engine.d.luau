@@ -2686,7 +2686,7 @@ declare extern type Instance with
 	-- CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's
 	-- RGBA8; nil when a graph source cannot resolve in this world.
 	function ReadImage(self, output: string?): buffer?
-	-- MeshPart UDIM set for one texture slot; nil or {} clears it.
+	-- Material UDIM set for one texture slot such as ColorMap; nil or {} clears it.
 	function SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()
 	-- A value the part's shader declares with #pragma parameter; nil restores its default.
 	function SetMaterialParameter(self, name: string, value: (number | Vector2 | Vector3 | Color3 | Rect)?): ()
@@ -2922,11 +2922,6 @@ declare extern type MeshPart extends BasePart with
 	write CustomLodBillboardTexture: string?
 	CustomLodLevels: number
 	CustomLodTargetQuadArea: number
-	read EmissiveMap: string
-	write EmissiveMap: string?
-	read HeightMap: string
-	write HeightMap: string?
-	IndexOfRefraction: number
 	read Lod1MeshId: string
 	write Lod1MeshId: string?
 	Lod1Ratio: number
@@ -2946,25 +2941,6 @@ declare extern type MeshPart extends BasePart with
 	write MaterialTexture1: string?
 	read MeshId: string
 	write MeshId: string?
-	read MetalnessMap: string
-	write MetalnessMap: string?
-	read NormalMap: string
-	write NormalMap: string?
-	read OcclusionMap: string
-	write OcclusionMap: string?
-	PackedHeightChannel: number
-	PackedMetalnessChannel: number
-	PackedOcclusionChannel: number
-	read PackedPbrMap: string
-	write PackedPbrMap: string?
-	PackedRoughnessChannel: number
-	read RoughnessMap: string
-	write RoughnessMap: string?
-	SpecularFactor: number
-	read TextureID: string
-	write TextureID: string?
-	Thickness: number
-	TransmissionFactor: number
 	read TrianglesCount: number
 end
 
@@ -3589,27 +3565,17 @@ declare extern type ClothLattice extends Instance with
 	Color: Color3
 	Columns: number
 	Elasticity: number
-	read EmissiveMap: string
-	write EmissiveMap: string?
 	EmissiveStrength: number
 	Height: number
 	Mass: number
 	MaterialInstance: Material?
-	read MetalnessMap: string
-	write MetalnessMap: string?
-	read NormalMap: string
-	write NormalMap: string?
 	Rigidity: number
-	read RoughnessMap: string
-	write RoughnessMap: string?
 	Rows: number
 	ShearStrength: number
 	SpringDamping: number
 	StretchMode: Enum_ClothStretchMode
 	StretchStrength: number
 	TearStretch: number
-	read TextureID: string
-	write TextureID: string?
 	TextureScale: number
 	Transparency: number
 	UVMode: Enum_ClothUVMode
@@ -5618,7 +5584,7 @@ declare extern type ContentService with
 	-- The sheets a mesh's own submeshes name, in submesh order.
 	--
 	-- **What a model is wearing, which nothing else can answer.** A `MeshPart`
-	-- naming no `TextureID` shows whatever each submesh recorded at bake time,
+	-- wearing no `ColorMap` shows whatever each submesh recorded at bake time,
 	-- and those names live inside the mesh file - so swapping a character's
 	-- outfit meant guessing, with no way to learn the current sheet and no name
 	-- to put back.
@@ -5629,7 +5595,7 @@ declare extern type ContentService with
 	-- none, and for a mesh this world has not been told about - the same two
 	-- answers `GetTriangleCount` folds into zero, for the same reason.
 	--
-	-- `TextureID` overrides *every* run at once, so naming one of several is a
+	-- A `Material`'s `ColorMap` overrides *every* run at once, so naming one of several is a
 	-- character wearing one sheet all over.
 	function GetMeshTextures(self, mesh: string): { string }
 

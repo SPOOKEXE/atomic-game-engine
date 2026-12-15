@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/ui/Fonts.hpp>
@@ -24,6 +25,7 @@
 #include <studio/Complete.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
+#include <studio/PartMaterials.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -1244,7 +1246,8 @@ namespace studio {
 		WorldId target,
 		engine::ecs::Entity parent,
 		std::vector<std::pair<Entity, Entity>> *rebuiltInstances,
-		bool announce
+		bool announce,
+		std::span<const Entity> moving
 	) {
 		if (rebuiltInstances != nullptr) rebuiltInstances->clear();
 		if (!source.IsValid() || !target.IsValid() || source == target) {
@@ -1362,6 +1365,13 @@ namespace studio {
 			return result;
 		};
 		std::vector<AdditionalProperty> originalAdditionalProperties;
+		// A reference from the subtree to a Material that stays in `source`.
+		struct WornMaterial {
+			uint32_t OwnerLocalId = 0;
+			Name Property;
+			std::string Document;
+		};
+		std::vector<WornMaterial> wornMaterials;
 		Entity sourceParent = NULL_ENTITY;
 		Universe->Enter(source, [&](Store &store) {
 			if (!store.Alive(instance)) {
@@ -1397,6 +1407,25 @@ namespace studio {
 			if (const auto *cache = store.Resource<engine::script::SourceCache>()) sourceCache = *cache;
 			document = engine::game::WriteInstanceDocument(store, instance, &sourceIdentities);
 			originalAdditionalProperties = additionalProperties(store, sourceIdentities);
+			std::unordered_map<uint64_t, std::string> materialDocuments;
+			for (const auto &property : originalAdditionalProperties) {
+				const Entity material = property.Reference;
+				if (material == NULL_ENTITY || !store.Alive(material) ||
+					!store.IsA(material, engine::scene::MaterialClass()))
+					continue;
+				const auto moves = [&](Entity root) {
+					return material == root || store.IsDescendantOf(material, root);
+				};
+				if (moves(instance) || std::any_of(moving.begin(), moving.end(), moves)) continue;
+				auto [text, added] = materialDocuments.try_emplace(material.Id);
+				if (added) text->second = engine::game::WriteInstanceDocument(store, material);
+				const auto owner =
+					std::find_if(sourceIdentities.begin(), sourceIdentities.end(), [&](const auto &row) {
+						return row.Instance == property.Instance;
+					});
+				if (owner != sourceIdentities.end() && !text->second.empty())
+					wornMaterials.push_back({owner->LocalId, property.Property, text->second});
+			}
 			size_t subtreeCount = 1;
 			store.EachDescendant(instance, [&](Entity) { ++subtreeCount; });
 			omittedInstance = sourceIdentities.size() != subtreeCount;
@@ -1902,6 +1931,25 @@ namespace studio {
 					engine::core::LogLevel::Error);
 			return false;
 		}
+		// Bound after the removal, so a move that is refused leaves no Material
+		// behind in the target.
+		if (!wornMaterials.empty())
+			Universe->Enter(target, [&](Store &store) {
+				std::unordered_map<std::string_view, Entity> admitted;
+				for (const WornMaterial &worn : wornMaterials) {
+					auto [material, added] = admitted.try_emplace(worn.Document, NULL_ENTITY);
+					if (added) material->second = AdmitMaterial(store, worn.Document);
+					const auto owner = std::find_if(
+						rebuiltIdentities.begin(), rebuiltIdentities.end(), [&](const auto &row) {
+							return row.LocalId == worn.OwnerLocalId;
+						}
+					);
+					if (material->second == NULL_ENTITY || owner == rebuiltIdentities.end() ||
+						!store.Alive(owner->Instance) ||
+						!store.RestoreReference(owner->Instance, worn.Property, material->second))
+						Say("a moved instance could not keep its Material", engine::core::LogLevel::Warning);
+				}
+			});
 		for (size_t index = Scripts.size(); index > 0; --index) {
 			const OpenScript &tab = Scripts[index - 1];
 			if (tab.World != source) continue;
@@ -2057,7 +2105,7 @@ namespace studio {
 				);
 			});
 			std::vector<std::pair<Entity, Entity>> rebuilt;
-			if (!MoveInstanceToWorld(source, roots[index], target, parent, &rebuilt, false)) break;
+			if (!MoveInstanceToWorld(source, roots[index], target, parent, &rebuilt, false, roots)) break;
 			++movedCount;
 			for (const auto &[from, copy] : rebuilt)
 				copies[from.Id] = copy;

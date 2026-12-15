@@ -7,7 +7,7 @@
 //                 gravity, wind, substep count and collision setting
 //   ClothLattice  a grid of particles laid in its CFrame's XY plane; drawn as
 //                 its own EditableMesh, two triangles a cell, with Color,
-//                 Transparency and its SurfaceAppearance's maps
+//                 Transparency and its Material's maps
 //   ClothSeam     joins an edge of one lattice to an edge of another
 //   ClothAnchor   under a lattice: holds a point, an edge, a corner or the
 //                 whole lattice to its Target (a part, attachment, bone or

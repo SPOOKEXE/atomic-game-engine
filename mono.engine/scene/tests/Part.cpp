@@ -434,42 +434,10 @@ TEST_CASE("a MeshPart is a BasePart with Roblox's mesh and surface vocabulary", 
 	REQUIRE(store.Get<engine::scene::SurfaceAppearance>(part) != nullptr);
 	REQUIRE(store.Get<engine::scene::Tags>(part) != nullptr);
 
-	for (const auto &[property, value] : std::array<std::pair<const char *, const char *>, 10>{{
-			 {"MeshId", "props/fox.amesh"},
-			 {"TextureID", "props/fox.atex"},
-			 {"NormalMap", "props/fox_normal.atex"},
-			 {"RoughnessMap", "props/fox_roughness.atex"},
-			 {"MetalnessMap", "props/fox_metalness.atex"},
-			 {"OcclusionMap", "props/fox_occlusion.atex"},
-			 {"HeightMap", "props/fox_height.atex"},
-			 {"EmissiveMap", "props/fox_emissive.atex"},
-			 {"PackedPbrMap", "props/fox_orm.atex"},
-			 {"ResampleMode", "Pixelated"},
-		 }}) {
-		INFO(property);
-		REQUIRE(Write(store, part, property, Name(value)));
-		CHECK(Read<Name>(store, part, property) == Name(value));
-	}
-
-	// A packed channel is an RGBA index or 255 for none.
-	REQUIRE(Write(store, part, "PackedRoughnessChannel", int32_t{2}));
-	REQUIRE(Write(store, part, "PackedHeightChannel", int32_t{255}));
-	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
-	CHECK(Read<int32_t>(store, part, "PackedHeightChannel") == 255);
-	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{4}));
-	CHECK_FALSE(Write(store, part, "PackedRoughnessChannel", int32_t{-1}));
-	CHECK(Read<int32_t>(store, part, "PackedRoughnessChannel") == 2);
-
-	// The PBR factors refuse values outside their physical range.
-	REQUIRE(Write(store, part, "SpecularFactor", 0.35f));
-	REQUIRE(Write(store, part, "IndexOfRefraction", 2.4f));
-	CHECK(Read<float>(store, part, "SpecularFactor") == 0.35f);
-	CHECK(Read<float>(store, part, "IndexOfRefraction") == 2.4f);
-	CHECK_FALSE(Write(store, part, "SpecularFactor", 1.1f));
-	CHECK_FALSE(Write(store, part, "TransmissionFactor", -0.1f));
-	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 0.99f));
-	CHECK_FALSE(Write(store, part, "IndexOfRefraction", 3.01f));
-	CHECK_FALSE(Write(store, part, "Thickness", -0.1f));
+	REQUIRE(Write(store, part, "MeshId", Name("props/fox.amesh")));
+	CHECK(Read<Name>(store, part, "MeshId") == Name("props/fox.amesh"));
+	REQUIRE(Write(store, part, "ResampleMode", Name("Pixelated")));
+	CHECK(Read<Name>(store, part, "ResampleMode") == Name("Pixelated"));
 
 	// AlphaMode is an enum, so a misspelling is refused. AlphaCutoff clamps:
 	// outside zero to one a surface is entirely there or entirely gone.
@@ -490,6 +458,45 @@ TEST_CASE("a MeshPart is a BasePart with Roblox's mesh and surface vocabulary", 
 	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
 }
 
+TEST_CASE("a Material holds the maps and bounded factors of a surface", "[scene][part]") {
+	Store store("material_vocabulary");
+	const Entity material = MakeInstance(store, "Material", "Fur");
+	for (const auto &[property, value] : std::array<std::pair<const char *, const char *>, 8>{{
+			 {"ColorMap", "props/fox.atex"},
+			 {"NormalMap", "props/fox_normal.atex"},
+			 {"RoughnessMap", "props/fox_roughness.atex"},
+			 {"MetalnessMap", "props/fox_metalness.atex"},
+			 {"OcclusionMap", "props/fox_occlusion.atex"},
+			 {"HeightMap", "props/fox_height.atex"},
+			 {"EmissiveMap", "props/fox_emissive.atex"},
+			 {"PackedPbrMap", "props/fox_orm.atex"},
+		 }}) {
+		INFO(property);
+		REQUIRE(Write(store, material, property, Name(value)));
+		CHECK(Read<Name>(store, material, property) == Name(value));
+	}
+
+	// A packed channel is an RGBA index or 255 for none.
+	REQUIRE(Write(store, material, "PackedRoughnessChannel", int32_t{2}));
+	REQUIRE(Write(store, material, "PackedHeightChannel", int32_t{255}));
+	CHECK(Read<int32_t>(store, material, "PackedRoughnessChannel") == 2);
+	CHECK(Read<int32_t>(store, material, "PackedHeightChannel") == 255);
+	CHECK_FALSE(Write(store, material, "PackedRoughnessChannel", int32_t{4}));
+	CHECK_FALSE(Write(store, material, "PackedRoughnessChannel", int32_t{-1}));
+	CHECK(Read<int32_t>(store, material, "PackedRoughnessChannel") == 2);
+
+	// The PBR factors refuse values outside their physical range.
+	REQUIRE(Write(store, material, "SpecularFactor", 0.35f));
+	REQUIRE(Write(store, material, "IndexOfRefraction", 2.4f));
+	CHECK(Read<float>(store, material, "SpecularFactor") == 0.35f);
+	CHECK(Read<float>(store, material, "IndexOfRefraction") == 2.4f);
+	CHECK_FALSE(Write(store, material, "SpecularFactor", 1.1f));
+	CHECK_FALSE(Write(store, material, "TransmissionFactor", -0.1f));
+	CHECK_FALSE(Write(store, material, "IndexOfRefraction", 0.99f));
+	CHECK_FALSE(Write(store, material, "IndexOfRefraction", 3.01f));
+	CHECK_FALSE(Write(store, material, "Thickness", -0.1f));
+}
+
 TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
 	// A `Part` is one of the built-in shapes, so a mesh reference on it would
 	// be a property that does nothing. It is textured by a `Material` under it.
@@ -500,7 +507,6 @@ TEST_CASE("a plain Part names no mesh and no texture", "[scene][part]") {
 	CHECK_FALSE(store.GetProperty(part, Name("Mesh"), &unused, sizeof(unused)));
 	CHECK_FALSE(store.GetProperty(part, Name("MeshId"), &unused, sizeof(unused)));
 	CHECK_FALSE(store.GetProperty(part, Name("ColorMap"), &unused, sizeof(unused)));
-	CHECK_FALSE(store.GetProperty(part, Name("TextureID"), &unused, sizeof(unused)));
 
 	// The storage stays dense for the renderer, and the alpha pair stays
 	// because a `Material` texture's alpha still has to be interpreted.

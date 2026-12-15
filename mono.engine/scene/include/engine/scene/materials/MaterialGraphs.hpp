@@ -12,7 +12,7 @@
 //   parameter vec3 edge = 1, 0.45, 0.1
 //   texture pattern
 //   keyword GLOW
-//   base default                       # start from the part's own maps
+//   base default                       # start from the Material's maps
 //   node n = noise uv 12
 //   node cut = step amount n
 //   node rim = sub 1 (smoothstep amount (add amount 0.06) n)

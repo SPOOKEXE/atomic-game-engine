@@ -100,11 +100,11 @@ namespace studio {
 	std::vector<std::string>
 	ImageComposerSlots(const engine::ecs::Store &store, std::span<const engine::ecs::Entity> instances) {
 		using namespace engine;
-		const auto add = [](std::vector<std::string> &slots, ecs::ClassId klass, bool mapsOnly, bool noMaps) {
+		const auto add = [](std::vector<std::string> &slots, ecs::ClassId klass, bool mapsOnly) {
 			for (const auto &field : ecs::Classes::Describe(klass).Properties)
 				if (field.Writable && field.Type == ecs::PropertyType::Name &&
 					ContentKindOfProperty(klass, field.Spelling) == assets::AssetKind::Texture &&
-					!(IsMaterialMap(field.Spelling) ? noMaps : mapsOnly))
+					(!mapsOnly || IsMaterialMap(field.Spelling)))
 					slots.emplace_back(field.Spelling);
 		};
 		std::vector<std::string> common;
@@ -112,10 +112,9 @@ namespace studio {
 		for (const auto instance : instances) {
 			const auto klass = store.ClassOf(instance);
 			if (!klass.IsValid()) return {};
-			const bool wears = WearsMaterial(store, instance);
 			std::vector<std::string> slots;
-			if (wears) add(slots, scene::MaterialClass(), true, false);
-			add(slots, klass, false, wears);
+			if (WearsMaterial(store, instance)) add(slots, scene::MaterialClass(), true);
+			add(slots, klass, false);
 			if (first)
 				common = std::move(slots);
 			else

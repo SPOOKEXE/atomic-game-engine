@@ -311,7 +311,7 @@ state until v0.19.
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
 | `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |
 | `scene.MaterialBinding` | 8 | 8 | yes | yes | . | . | . | On a drawable pointed at a shared `Material` with `MaterialInstance`: which one. It wins over a `Material` child, and a part that was never pointed at one has no row. |
-| `scene.MaterialCatalogue` | 96 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
+| `scene.MaterialCatalogue` | 80 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
 | `scene.MaterialLayer` | 20 | 4 | yes | . | . | . | . | On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it reads, and how it blends over the layers below it. |
 | `scene.MaterialRef` | 140 | 4 | yes | . | yes | . | . | On a `Material` instance: the material asset it names, its own maps, channels and factors over that asset's, and the shader that draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
 | `scene.MeshCatalogue` | 280 | 8 | yes | . | . | . | yes | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`. |
@@ -399,7 +399,7 @@ state until v0.19.
 | `scene.StreamingSettings` | 68 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
-| `scene.SurfaceAppearance` | 252 | 4 | yes | . | yes | . | . | The seven texture maps, shader name, alpha mode and cutoff a drawable is rendered with. `ResolveMaterials` writes it and the PBR paths read it. |
+| `scene.SurfaceAppearance` | 252 | 4 | yes | . | yes | . | . | How a drawable's surface is rendered: the tint, emission, alpha and shader values a part authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, which are never saved or sent. |
 | `scene.SurfaceBounces` | 4 | 4 | yes | . | . | . | yes | Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set through the `workspace.SurfaceBounces` property. |
 | `scene.SurfaceCamera` | 24 | 4 | yes | yes | . | . | . | Authored camera subtype for a mirror pane: render-texture size, redraw cap, tag filter, post-grade, projection face and surface slot; unlike a plain Camera, it is not a viewer-local runtime class. |
 | `scene.SurfaceLens` | 40 | 4 | yes | yes | . | . | yes | The off-axis frustum and oblique clip plane `AimSurfaceCameras` fits to a mirror every frame. Derived from where the local eye stands, never authored. |

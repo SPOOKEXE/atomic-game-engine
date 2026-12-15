@@ -6,6 +6,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/GltfSceneExport.hpp>
@@ -228,8 +229,6 @@ namespace engine::script {
 		const GltfTextureSource &textureSource,
 		bool extractOnly
 	) {
-		// A server resolves materials only when somebody reads them.
-		(void)scene::ResolveMaterials(store);
 		GltfSceneExport captured;
 		captured.Tick = store.Time().Tick;
 		std::vector<std::pair<ecs::Entity, std::string>> selected;
@@ -421,7 +420,9 @@ namespace engine::script {
 				captured.Unavailable.push_back({id, "appearance", "visual_transparency_invalid"});
 				continue;
 			}
-			const auto *surface = store.Get<scene::SurfaceAppearance>(entity);
+			// Worked out here, as nothing resolves a server's rows.
+			const scene::SurfaceAppearance look = scene::ResolvedAppearance(store, entity);
+			const auto *surface = store.Has<scene::SurfaceAppearance>(entity) ? &look : nullptr;
 			if (!Finite(visual->Tint) || (surface != nullptr && !Finite(surface->Colour))) {
 				captured.Unavailable.push_back({id, "appearance", "material_colour_invalid"});
 				continue;
@@ -436,7 +437,8 @@ namespace engine::script {
 				);
 				if (!extractOnly) continue;
 			}
-			if (surface != nullptr && (surface->HeightMap.IsValid() || surface->Shader.IsValid())) {
+			if (surface != nullptr && (surface->HeightMap.IsValid() || surface->Shader.IsValid() ||
+									   scene::HasMaterialLayers(store, entity))) {
 				captured.Unavailable.push_back(
 					{id,
 					 "appearance",

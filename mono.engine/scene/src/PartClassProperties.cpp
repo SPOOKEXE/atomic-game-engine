@@ -761,26 +761,9 @@ namespace engine::scene::part_detail {
 
 	constexpr ecs::PropertyDoc MESH_PART_PROPERTY_DOCS[] = {
 		{"MeshId", "Published mesh asset drawn; empty draws the default cube."},
-		{"TextureID", "Base colour texture multiplied by Color; empty uses the mesh's own."},
-		{"NormalMap", "Normal map texture; empty uses the mesh's normals."},
-		{"RoughnessMap", "Roughness texture; empty uses a constant."},
-		{"MetalnessMap", "Metalness texture; empty uses a constant."},
-		{"OcclusionMap", "Ambient occlusion texture; empty uses a constant."},
-		{"HeightMap", "Height texture used for a bounded parallax offset; empty keeps the plain UVs."},
-		{"EmissiveMap", "Texture of the light the surface gives off; empty gives off none."},
-		{"PackedPbrMap",
-		 "One texture holding several PBR channels, picked by the Packed*Channel properties."},
-		{"SpecularFactor", "Specular reflection strength, 0 to 1."},
-		{"TransmissionFactor", "How much light passes through the surface, 0 to 1."},
-		{"IndexOfRefraction", "How much light bends passing through the surface, 1 to 3."},
-		{"Thickness", "Thickness of the volume light passes through, 0 to 1000."},
 		{"MaterialTexture0", "First texture slot an authored shader declares."},
 		{"MaterialTexture1", "Second texture slot an authored shader declares."},
 		{"MaterialParameters", "Shader values set on this part, as index=value pairs joined by semicolons."},
-		{"PackedRoughnessChannel", "PackedPbrMap channel holding roughness, 0 to 3, or 255 for none."},
-		{"PackedOcclusionChannel", "PackedPbrMap channel holding occlusion, 0 to 3, or 255 for none."},
-		{"PackedHeightChannel", "PackedPbrMap channel holding height, 0 to 3, or 255 for none."},
-		{"PackedMetalnessChannel", "PackedPbrMap channel holding metalness, 0 to 3, or 255 for none."},
 		{"Lod1MeshId", "Authored mesh for LOD level 1; empty uses the automatic one."},
 		{"Lod2MeshId", "Authored mesh for LOD level 2; empty uses the automatic one."},
 		{"Lod3MeshId", "Authored mesh for LOD level 3; empty uses the automatic one."},
@@ -1167,9 +1150,8 @@ namespace engine::scene::part_detail {
 		// shared by any of them: a `Part` is one of six built-in shapes and
 		// naming a mesh on it is a property that does nothing. Offering it
 		// is worse than not having it - an author sets it, the part does not
-		// change, and nothing says the class was the wrong one. Both are
-		// declared on `MeshPart` below, under the names that class actually
-		// shows.
+		// change, and nothing says the class was the wrong one. `MeshId` is on
+		// `MeshPart` below, and the maps are a `Material`'s.
 		//
 		// **The storage is unchanged and stays on `BasePart`.**
 		// `SurfaceAppearance`'s own comment carries why: `client::
@@ -1180,7 +1162,7 @@ namespace engine::scene::part_detail {
 		// would be a join per row per frame. What moved is the *vocabulary*,
 		// which is what a properties panel and a script see.
 		//
-		// A `Part` is textured by a `Material` instance under it, which is
+		// Every part is textured by the `Material` it wears, which is
 		// what `scene/Materials.hpp` is for.
 
 		// **The alpha pair stays on `BasePart`, and the asymmetry is
@@ -1268,51 +1250,17 @@ namespace engine::scene::part_detail {
 		// **Roblox's names, and since v0.10 the only names.** These were
 		// aliases of `BasePart.Mesh` and `BasePart.ColorMap`; those are gone
 		// - see the note where they used to be declared - so a mesh
-		// reference and its sheet are named on the one class that has
-		// either. One spelling rather than two also ends the trap
+		// reference is named on the one class that has one, and its maps on
+		// the `Material` it wears. One spelling rather than two also ends the trap
 		// `studio/Assets.hpp` warned about, where an alias missing from the
 		// picker's table gave a plain text field on the name people use.
 		//
 		// They still project the components `BasePart` holds, which is a
 		// storage decision and not a vocabulary one.
 		ecs::Classes::Property<&Visual::Mesh>(meshPart, "MeshId");
-		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(meshPart, "TextureID");
-		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(meshPart, "NormalMap");
-		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(meshPart, "RoughnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(meshPart, "MetalnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::OcclusionMap>(meshPart, "OcclusionMap");
-		ecs::Classes::Property<&SurfaceAppearance::HeightMap>(meshPart, "HeightMap");
-		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(meshPart, "EmissiveMap");
-		ecs::Classes::Property<&SurfaceAppearance::PackedPbrMap>(meshPart, "PackedPbrMap");
-		ecs::Classes::Computed(
-			meshPart, BoundedSurfaceFactorProperty<&SurfaceAppearance::SpecularFactor>("SpecularFactor")
-		);
-		ecs::Classes::Computed(
-			meshPart,
-			BoundedSurfaceFactorProperty<&SurfaceAppearance::TransmissionFactor>("TransmissionFactor")
-		);
-		ecs::Classes::Computed(
-			meshPart,
-			BoundedSurfaceFactorProperty<&SurfaceAppearance::IndexOfRefraction, 1, 3>("IndexOfRefraction")
-		);
-		ecs::Classes::Computed(
-			meshPart, BoundedSurfaceFactorProperty<&SurfaceAppearance::Thickness, 0, 1000>("Thickness")
-		);
 		ecs::Classes::Property<&SurfaceAppearance::MaterialTexture0>(meshPart, "MaterialTexture0");
 		ecs::Classes::Property<&SurfaceAppearance::MaterialTexture1>(meshPart, "MaterialTexture1");
 		ecs::Classes::Computed(meshPart, MaterialParametersProperty());
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::RoughnessChannel>("PackedRoughnessChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::OcclusionChannel>("PackedOcclusionChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::HeightChannel>("PackedHeightChannel")
-		);
-		ecs::Classes::Computed(
-			meshPart, PackedPbrChannelProperty<&SurfaceAppearance::MetalnessChannel>("PackedMetalnessChannel")
-		);
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 1>("Lod1MeshId"));
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 2>("Lod2MeshId"));
 		ecs::Classes::Computed(meshPart, LodMeshProperty<LODCustom, 3>("Lod3MeshId"));
@@ -1469,7 +1417,7 @@ namespace engine::scene::part_detail {
 
 		// The material's one. **`MaterialId` rather than `Material`**, which
 		// is this tree's spelling for "a name that is an asset" - `MeshId`,
-		// `SoundId`, `TextureID` - and is what puts the studio's content
+		// `SoundId` - and is what puts the studio's content
 		// picker on it rather than a bare text field, through
 		// `studio::ContentKindOfProperty`. Calling it `Material` on a class
 		// called `Material` would also read as a self-reference at every call

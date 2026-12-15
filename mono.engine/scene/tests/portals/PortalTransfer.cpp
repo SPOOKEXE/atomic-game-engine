@@ -5,6 +5,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Ownership.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -12,6 +13,9 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
@@ -587,4 +591,79 @@ TEST_CASE(
 		REQUIRE(AddTag(full, tagged, Name("t" + std::to_string(tag))));
 	CHECK_FALSE(AdmitPortalBody(full, decoded, arrival, failure));
 	CHECK(full.FindFirstChild(WorkspaceOf(full), "crate") == engine::ecs::NULL_ENTITY);
+}
+
+TEST_CASE("a moved body keeps the look of a Material that stays behind", "[scene][portal-transfer]") {
+	RegisterSceneClasses();
+	engine::ecs::Store source("source"), destination("destination");
+	InstallServices(source);
+	InstallServices(destination);
+	const auto storageOf = [](engine::ecs::Store &store) {
+		return ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage")));
+	};
+	const auto brick = source.CreateInstance(MaterialClass(), "Brick");
+	source.GetMutable<MaterialRef>(brick)->ColourMap = engine::core::Name("brick");
+	source.GetMutable<MaterialRef>(brick)->Thickness = 4.0f;
+	source.SetParent(brick, storageOf(source));
+	const auto crate = [&](const char *name) {
+		const auto part = source.CreateInstance(PartClass(), name);
+		source.SetParent(part, WorkspaceOf(source));
+		const auto lid = source.CreateInstance(PartClass(), "Lid");
+		source.SetParent(lid, part);
+		source.Remove<Motion>(lid);
+		source.Remove<Simulated>(lid);
+		source.Set(part, MaterialBinding{brick});
+		source.Set(lid, MaterialBinding{brick});
+		return part;
+	};
+	const auto move = [](engine::ecs::Store &from, engine::ecs::Entity part, engine::ecs::Store &to) {
+		PortalBodyCopy body, decoded;
+		PortalBodyArrival arrived;
+		std::string failure;
+		const bool captured = CapturePortalObject(from, part, body, failure);
+		INFO(failure);
+		REQUIRE(captured);
+		engine::core::ByteWriter writer;
+		REQUIRE(WritePortalBody(writer, body));
+		engine::core::ByteReader reader(writer.Bytes());
+		REQUIRE(ReadPortalBody(reader, decoded));
+		const bool admitted = AdmitPortalBody(to, decoded, arrived, failure);
+		INFO(failure);
+		REQUIRE(admitted);
+		return arrived.Root;
+	};
+	const auto first = move(source, crate("First"), destination);
+	const auto worn = MaterialOf(destination, first);
+	REQUIRE(worn != engine::ecs::NULL_ENTITY);
+	CHECK(destination.ParentOf(worn) == storageOf(destination));
+	CHECK(MaterialOf(destination, destination.FindFirstChild(first, "Lid")) == worn);
+	CHECK(ResolvedAppearance(destination, first).ColourMap == engine::core::Name("brick"));
+	CHECK(ResolvedAppearance(destination, first).Thickness == 4.0f);
+
+	// The next one wears the same, and going home finds the original.
+	const auto second = move(source, crate("Second"), destination);
+	CHECK(MaterialOf(destination, second) == worn);
+	CHECK(destination.CountMatching<MaterialRef>() == 1);
+	CHECK(MaterialOf(source, move(destination, second, source)) == brick);
+	CHECK(source.CountMatching<MaterialRef>() == 1);
+
+	// One that has since been changed here is another Material.
+	destination.GetMutable<MaterialRef>(worn)->ColourMap = engine::core::Name("tile");
+	const auto third = move(source, crate("Third"), destination);
+	CHECK(MaterialOf(destination, third) != worn);
+	CHECK(ResolvedAppearance(destination, third).ColourMap == engine::core::Name("brick"));
+	CHECK(destination.CountMatching<MaterialRef>() == 2);
+
+	// A binding to a Material that has gone crosses as none, and one held by the
+	// body itself moves with it.
+	const auto own = crate("Own");
+	const auto gone = source.CreateInstance(MaterialClass(), "Gone");
+	source.Set(source.FindFirstChild(own, "Lid"), MaterialBinding{gone});
+	source.DestroyInstance(gone);
+	const auto held = source.CreateInstance(MaterialClass(), "Held");
+	source.SetParent(held, own);
+	source.Set(own, MaterialBinding{held});
+	const auto fourth = move(source, own, destination);
+	CHECK(destination.ParentOf(MaterialOf(destination, fourth)) == fourth);
+	CHECK(MaterialOf(destination, destination.FindFirstChild(fourth, "Lid")) == engine::ecs::NULL_ENTITY);
 }

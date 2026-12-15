@@ -1044,7 +1044,7 @@ namespace engine::render {
 			} else {
 				for (size_t index = 0; index < mesh->Runs.size(); index++) {
 					// **The instance's texture wins when it has one.** That is
-					// what `MeshPart.TextureID` means: an imported mesh's own
+					// what a `Material`'s `ColorMap` means: an imported mesh's own
 					// per-material sheets are the default, and a part may
 					// replace all of them at once.
 					emit(

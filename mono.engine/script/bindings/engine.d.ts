@@ -2471,7 +2471,7 @@ declare interface Instance {
 	ClearCache(): void;
 	/** CPU-evaluated texels of an ImageGraph output in its format, or an EditableImage's RGBA8; null when a graph source cannot resolve in this world. */
 	ReadImage(output?: string): ArrayBuffer | null;
-	/** MeshPart UDIM set for one texture slot; null or {} clears it. */
+	/** Material UDIM set for one texture slot such as ColorMap; null or {} clears it. */
 	SetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;
 	/** A value the part's shader declares with #pragma parameter; null restores its default. */
 	SetMaterialParameter(name: string, value: number | Vector2 | Vector3 | Color3 | Rect | null): void;
@@ -2692,9 +2692,6 @@ declare interface MeshPart extends BasePart {
 	CustomLodBillboardTexture: string;
 	CustomLodLevels: number;
 	CustomLodTargetQuadArea: number;
-	EmissiveMap: string;
-	HeightMap: string;
-	IndexOfRefraction: number;
 	Lod1MeshId: string;
 	Lod1Ratio: number;
 	Lod2MeshId: string;
@@ -2707,19 +2704,6 @@ declare interface MeshPart extends BasePart {
 	MaterialTexture0: string;
 	MaterialTexture1: string;
 	MeshId: string;
-	MetalnessMap: string;
-	NormalMap: string;
-	OcclusionMap: string;
-	PackedHeightChannel: number;
-	PackedMetalnessChannel: number;
-	PackedOcclusionChannel: number;
-	PackedPbrMap: string;
-	PackedRoughnessChannel: number;
-	RoughnessMap: string;
-	SpecularFactor: number;
-	TextureID: string;
-	Thickness: number;
-	TransmissionFactor: number;
 	readonly TrianglesCount: number;
 }
 
@@ -3312,22 +3296,17 @@ declare interface ClothLattice extends Instance {
 	Color: Color3;
 	Columns: number;
 	Elasticity: number;
-	EmissiveMap: string;
 	EmissiveStrength: number;
 	Height: number;
 	Mass: number;
 	MaterialInstance: Material | null;
-	MetalnessMap: string;
-	NormalMap: string;
 	Rigidity: number;
-	RoughnessMap: string;
 	Rows: number;
 	ShearStrength: number;
 	SpringDamping: number;
 	StretchMode: Enum.ClothStretchMode;
 	StretchStrength: number;
 	TearStretch: number;
-	TextureID: string;
 	TextureScale: number;
 	Transparency: number;
 	UVMode: Enum.ClothUVMode;

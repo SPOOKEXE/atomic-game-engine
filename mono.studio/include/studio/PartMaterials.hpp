@@ -7,6 +7,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 
+#include <string>
 #include <string_view>
 
 namespace studio {
@@ -27,4 +28,12 @@ namespace studio {
 	};
 	// Finds the folder, or makes it.
 	PartMaterialsFolder EnsurePartMaterialsFolder(engine::ecs::Store &store);
+
+	// Finds a Material under ReplicatedStorage whose document is `document`, or
+	// rebuilds it into `PartMaterials`. A part moved from another world binds to
+	// the result, so moving many parts leaves one Material.
+	//
+	// @param document A Material written by `game::WriteInstanceDocument`.
+	// @return The Material, or a null entity when it could not be rebuilt.
+	engine::ecs::Entity AdmitMaterial(engine::ecs::Store &store, const std::string &document);
 }

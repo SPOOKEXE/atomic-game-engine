@@ -245,30 +245,13 @@ namespace engine::scene {
 		);
 		ecs::Classes::Property<&Visual::Tint>(lattice, "Color");
 		ecs::Classes::ClampedProperty<&Visual::Transparency, 0.0f, 1.0f>(lattice, "Transparency");
-		// A MeshPart's maps under a MeshPart's names, so an image, an
-		// ImageGraph output or a material's maps texture a lattice the same way.
-		ecs::Classes::Property<&SurfaceAppearance::ColourMap>(lattice, "TextureID");
-		ecs::Classes::Property<&SurfaceAppearance::NormalMap>(lattice, "NormalMap");
-		ecs::Classes::Property<&SurfaceAppearance::RoughnessMap>(lattice, "RoughnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::MetalnessMap>(lattice, "MetalnessMap");
-		ecs::Classes::Property<&SurfaceAppearance::EmissiveMap>(lattice, "EmissiveMap");
 		ecs::Classes::ClampedProperty<&SurfaceAppearance::EmissiveStrength, 0.0f, 16.0f>(
 			lattice, "EmissiveStrength"
 		);
 		ecs::Classes::Computed(lattice, MaterialInstanceProperty());
 		TagDeclaredProperties(lattice, core::Name("Physics"));
 		for (const std::string_view property :
-			 {"Color",
-			  "Transparency",
-			  "UVMode",
-			  "TextureScale",
-			  "TextureID",
-			  "NormalMap",
-			  "RoughnessMap",
-			  "MetalnessMap",
-			  "EmissiveMap",
-			  "EmissiveStrength",
-			  "MaterialInstance"})
+			 {"Color", "Transparency", "UVMode", "TextureScale", "EmissiveStrength", "MaterialInstance"})
 			TagProperty(lattice, property, "Appearance");
 
 		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
@@ -305,12 +288,7 @@ namespace engine::scene {
 			 "Rest keeps each particle's grid UV so the image stretches with the cloth; Unrolled maps it by "
 			 "where the particle lies along the sheet, so the image keeps its size as the cloth grows."},
 			{"TextureScale", "Metres of cloth one image repeat covers with UVMode Unrolled."},
-			{"TextureID", "Colour image drawn on the cloth."},
-			{"NormalMap", "Normal image drawn on the cloth."},
-			{"RoughnessMap", "Roughness image drawn on the cloth."},
-			{"MetalnessMap", "Metalness image drawn on the cloth."},
-			{"EmissiveMap", "Image whose colour the cloth gives off as light."},
-			{"EmissiveStrength", "How brightly EmissiveMap glows, 0 to 16."},
+			{"EmissiveStrength", "How brightly the Material's EmissiveMap glows, 0 to 16."},
 			{"MaterialInstance", "The Material the cloth is drawn with; empty uses a Material child."},
 		};
 		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);

@@ -152,8 +152,8 @@ namespace engine::scene {
 
 		// The sheets a mesh's own submeshes name, keyed the same way.
 		//
-		// **What a script cannot otherwise find out.** A `MeshPart` naming no
-		// `TextureID` wears whatever each submesh recorded at bake time, and
+		// **What a script cannot otherwise find out.** A `MeshPart` wearing no
+		// `ColorMap` shows whatever each submesh recorded at bake time, and
 		// those names live *inside* the mesh file - so an author who wants to
 		// swap a model's sheet has no way to learn what it is wearing, and no
 		// name to put back. Recorded here at intake, where the file is open and

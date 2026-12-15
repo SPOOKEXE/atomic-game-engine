@@ -1,7 +1,9 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/materials/Materials.hpp>
 
 #include <algorithm>
 #include <studio/PartMaterials.hpp>
@@ -41,5 +43,19 @@ namespace studio {
 			store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "PartMaterials");
 		if (folder != NULL_ENTITY && storage != NULL_ENTITY) store.SetParent(folder, storage);
 		return {folder, folder != NULL_ENTITY};
+	}
+
+	Entity AdmitMaterial(engine::ecs::Store &store, const std::string &document) {
+		const PartMaterialsFolder folder = EnsurePartMaterialsFolder(store);
+		const Entity storage = store.FindFirstRoot("ReplicatedStorage");
+		Entity found = NULL_ENTITY;
+		store.EachDescendant(storage != NULL_ENTITY ? storage : folder.Folder, [&](Entity entity) {
+			if (found == NULL_ENTITY && store.IsA(entity, engine::scene::MaterialClass()) &&
+				engine::game::WriteInstanceDocument(store, entity) == document)
+				found = entity;
+		});
+		if (found != NULL_ENTITY) return found;
+		std::string error;
+		return engine::game::ReadInstanceDocument(store, document, folder.Folder, error);
 	}
 }
