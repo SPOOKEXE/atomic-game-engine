@@ -119,9 +119,9 @@ Work through these, and name the file and symbol for anything you raise:
 - **Tests.** Every new or changed public header, against the suite that covers
   it in that module's own `tests/`. A new test file with no `TEST_SUITE_ID` is
   invisible to the cascade and will be skipped forever. The deliberate
-  exceptions are in `AGENTS.md`: shared suites for small value types, handles
-  covered where they are used, and `Renderer.hpp`, which needs a GPU and is
-  checked by running the client. Do not propose a mock renderer.
+  exceptions are in `docs/TESTING.md`: handles covered where they are used, a
+  program's own headers covered by the loop that drives them, and GPU work, which
+  `[gpu]` cases cover. Do not propose a mock renderer.
 - **The server staying headless.** Anything that could pull render, input or a
   shader into the `server` tier. The property is "does not contain one", not
   "does not start one".

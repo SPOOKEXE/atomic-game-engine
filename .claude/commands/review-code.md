@@ -119,10 +119,9 @@ Coverage as a number is not the question. These are:
   `TEST_DEPENDS` is quieter and just as bad: the suite stops re-running when the
   thing under it changes.
 - **Is there a suite at all?** One file per public header is the default. The
-  three deliberate exceptions are in `AGENTS.md` - a behaviourless handle
+  three deliberate exceptions are in `docs/TESTING.md` - a behaviourless handle
   covered where it is used, a program's own headers covered by the loop that
-  drives them, and `Renderer.hpp`, which needs a GPU and is checked by running
-  the client. **Do not add a mock renderer to close that gap on paper.**
+  drives them, and GPU work, which `[gpu]` cases cover. **Do not add a mock renderer to close that gap on paper.**
   Anything else with no suite is a gap; write it.
 
 Two things you may not do to make a test easier: widen a public header, and
