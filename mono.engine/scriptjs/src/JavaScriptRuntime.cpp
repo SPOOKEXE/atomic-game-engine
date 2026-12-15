@@ -991,7 +991,39 @@ namespace engine::script {
 			}
 		}
 
-		// Particle collisions, beside the teleport replies for the Luau side's reason.
+		// **The world's own timed work first, exactly where the Luau side puts
+		// it** - see `LuauRuntime::Heartbeat`, which carries the whole argument:
+		// a tween and a deadline are not resumes, and everything the rest of the
+		// barrier delivers should see the world they already moved.
+		note(PumpJsTweens(Context, delta));
+		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
+
+		// **Input first, and that ordering is the useful one** - the same place
+		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's
+		// handler writes properties, and those writes should reach their
+		// listeners on *this* barrier rather than the next.
+		//
+		// **It is handed this beat's interface events even though it dispatches
+		// none of them**, which is what `gameProcessedEvent` is: a click the 2D
+		// tree consumed has to arrive at `InputBegan` marked. They are still
+		// queued at this point and are drained below.
+		note(PumpJsInput(Context, PendingGuiEvents));
+
+		{
+			std::vector<core::Name> actions;
+			actions.swap(PendingSettingsMenuActions);
+			for (const core::Name &action : actions) {
+				const std::string_view name = action.Text();
+				JSValue argument = JS_NewStringLen(Context, name.data(), name.size());
+				note(FireJsSignal(
+					Context, SignalKind::SettingsMenuAction, ecs::NULL_ENTITY, 1, &argument, action
+				));
+				JS_FreeValue(Context, argument);
+			}
+		}
+
+		// Collisions the particle step logged, then everything else the previous
+		// tick recorded, in the order the Luau side delivers it.
 		for (const scene::ParticleCollision &collision :
 			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
 			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
@@ -1073,37 +1105,6 @@ namespace engine::script {
 										: SignalKind::TextChatMessageReceived;
 			note(FireJsSignal(Context, kind, chat, 1, &payload));
 			JS_FreeValue(Context, payload);
-		}
-
-		// **The world's own timed work first, exactly where the Luau side puts
-		// it** - see `LuauRuntime::Heartbeat`, which carries the whole argument:
-		// a tween and a deadline are not resumes, and everything the rest of the
-		// barrier delivers should see the world they already moved.
-		note(PumpJsTweens(Context, delta));
-		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
-
-		// **Input first, and that ordering is the useful one** - the same place
-		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's
-		// handler writes properties, and those writes should reach their
-		// listeners on *this* barrier rather than the next.
-		//
-		// **It is handed this beat's interface events even though it dispatches
-		// none of them**, which is what `gameProcessedEvent` is: a click the 2D
-		// tree consumed has to arrive at `InputBegan` marked. They are still
-		// queued at this point and are drained below.
-		note(PumpJsInput(Context, PendingGuiEvents));
-
-		{
-			std::vector<core::Name> actions;
-			actions.swap(PendingSettingsMenuActions);
-			for (const core::Name &action : actions) {
-				const std::string_view name = action.Text();
-				JSValue argument = JS_NewStringLen(Context, name.data(), name.size());
-				note(FireJsSignal(
-					Context, SignalKind::SettingsMenuAction, ecs::NULL_ENTITY, 1, &argument, action
-				));
-				JS_FreeValue(Context, argument);
-			}
 		}
 
 		note(PumpJsChanges(Context));

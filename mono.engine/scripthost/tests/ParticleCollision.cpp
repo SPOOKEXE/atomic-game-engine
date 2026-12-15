@@ -7,6 +7,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 TEST_SUITE_ID("engine.scripthost.particlecollision")
@@ -89,5 +90,48 @@ field.OnParticleCollision.Connect((hit) => {
 		INFO(runtime->LastError());
 		REQUIRE(ecs::GetAttribute(store, workspace, core::Name("Hits"), hits));
 		CHECK(hits.Double == 2);
+	}
+}
+
+TEST_CASE("A collision handler sees the tween of its own tick in both VMs", "[script][particles]") {
+	scene::RegisterSceneClasses();
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		ecs::Store store("script.particles");
+		scene::InstallServices(store);
+		const auto workspace = scene::ServiceOf(store, ecs::Classes::Find(core::Name("Workspace")));
+		const auto field =
+			store.CreateInstance(ecs::Classes::Find(core::Name("PhysicalParticleField")), "Hail");
+		const auto roof = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Roof");
+		REQUIRE(store.SetParent(field, workspace));
+		REQUIRE(store.SetParent(roof, workspace));
+
+		const auto runtime = script::MakeRuntime(store, language);
+		const bool ran = runtime->Run(
+			language == script::Language::Luau ? R"(
+local roof = workspace:FindFirstChild('Roof')
+game:GetService('TweenService'):Create(roof, TweenInfo.new(1, Enum.EasingStyle.Linear), { Transparency = 1 }):Play()
+workspace:FindFirstChild('Hail').OnParticleCollision:Connect(function()
+	workspace:SetAttribute('Seen', roof.Transparency)
+end)
+)"
+											   : R"(
+const roof = workspace.FindFirstChild('Roof');
+game.GetService('TweenService').Create(roof, TweenInfo.new(1, Enum.EasingStyle.Linear), { Transparency: 1 }).Play();
+workspace.FindFirstChild('Hail').OnParticleCollision.Connect(() => {
+	workspace.SetAttribute('Seen', roof.Transparency);
+});
+)",
+			"particles"
+		);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		// The first beat only takes the place in the log to read from.
+		REQUIRE(runtime->Heartbeat(0.25f));
+		scene::LogParticleCollision(store, Hit(field, roof));
+		REQUIRE(runtime->Heartbeat(0.25f));
+		INFO(runtime->LastError());
+		ecs::AttributeValue seen;
+		REQUIRE(ecs::GetAttribute(store, workspace, core::Name("Seen"), seen));
+		CHECK(seen.Double == Catch::Approx(0.5));
 	}
 }
