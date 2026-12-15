@@ -107,8 +107,12 @@ namespace engine::physics {
 		// Adds one contact's pull on a body, and its stiffness. The stiffness is
 		// the same in all three directions and stays when a point is open or
 		// sliding: leaving it out lets a light body dive through a point that
-		// closes again within the same iteration.
-		static void Accumulate(const ContactBlock &c, bool second, const Response &r, System &s) {
+		// closes again within the same iteration. With `exact`, a slick contact
+		// is stiff along its normal only: stiff across, a ball on a slick floor
+		// would turn a wall's push into spin and lift. Returns whether the
+		// stiffness was the same in all three directions.
+		static bool
+		Accumulate(const ContactBlock &c, bool second, const Response &r, System &s, bool exact) {
 			const float (&lever)[3][LANES] = second ? c.LeverB : c.LeverA;
 			const Four rx = Four::Load(lever[0]), ry = Four::Load(lever[1]), rz = Four::Load(lever[2]);
 			const auto push = [&](float normal, float first, float other) {
@@ -117,7 +121,9 @@ namespace engine::physics {
 			const Four fx = push(c.Normal.X, c.Tangent[0].X, c.Tangent[1].X);
 			const Four fy = push(c.Normal.Y, c.Tangent[0].Y, c.Tangent[1].Y);
 			const Four fz = push(c.Normal.Z, c.Tangent[0].Z, c.Tangent[1].Z);
-			const Four k = Four::Load(c.Penalty);
+			const bool slick = exact && c.Slick;
+			const Four penalty = Four::Load(c.Penalty);
+			const Four k = slick ? Four::Of(0.0f) : penalty;
 			const Four kx = k * rx, ky = k * ry, kz = k * rz;
 			const Four xx = kx * rx, yy = ky * ry, zz = kz * rz;
 			// Four sums at a time: the pushes, the stiffness with its arms, and the
@@ -149,6 +155,35 @@ namespace engine::physics {
 			s.Aa[3] -= turns[3];
 			s.Aa[4] -= rest[2];
 			s.Aa[5] -= rest[3];
+			if (!slick) return true;
+
+			// One row along the normal on each lane, turning by lever cross normal.
+			const Vector3 n = c.Normal;
+			const Four cx = ry * Four::Of(n.Z) - rz * Four::Of(n.Y);
+			const Four cy = rz * Four::Of(n.X) - rx * Four::Of(n.Z);
+			const Four cz = rx * Four::Of(n.Y) - ry * Four::Of(n.X);
+			const Four px = penalty * cx, py = penalty * cy, pz = penalty * cz;
+			float along[LANES], turn[LANES], across[LANES];
+			Four::Sums(penalty, px, py, pz).Store(along);
+			Four::Sums(px * cx, py * cy, pz * cz, px * cy).Store(turn);
+			Four::Sums(px * cz, py * cz, Four::Of(0.0f), Four::Of(0.0f)).Store(across);
+			const float normal[3] = {n.X, n.Y, n.Z};
+			s.Ll[0] += along[0] * n.X * n.X;
+			s.Ll[1] += along[0] * n.Y * n.Y;
+			s.Ll[2] += along[0] * n.Z * n.Z;
+			s.Ll[3] += along[0] * n.X * n.Y;
+			s.Ll[4] += along[0] * n.X * n.Z;
+			s.Ll[5] += along[0] * n.Y * n.Z;
+			for (size_t row = 0; row < 3; row++)
+				for (size_t column = 0; column < 3; column++)
+					s.Al[row * 3 + column] += along[1 + row] * normal[column];
+			s.Aa[0] += turn[0];
+			s.Aa[1] += turn[1];
+			s.Aa[2] += turn[2];
+			s.Aa[3] += turn[3];
+			s.Aa[4] += across[0];
+			s.Aa[5] += across[1];
+			return along[0] == 0.0f;
 		}
 
 		static void AccumulateRoll(
@@ -307,7 +342,7 @@ namespace engine::physics {
 				const ContactBlock &contact = p.Contacts[touch.Index()];
 				const BlockVelocity &a = p.Velocities[contact.A], &b = p.Velocities[contact.B];
 				const Response response = Respond(contact, a, b);
-				Accumulate(contact, second, response, s);
+				even = Accumulate(contact, second, response, s, true) && even;
 				if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, s);
 			}
 
@@ -504,7 +539,9 @@ namespace engine::physics {
 						}
 					}
 					System &sum = inside && mine == nullptr && theirs == nullptr ? within : s;
-					Accumulate(contact, second, response, sum);
+					// A cluster keeps its factor while its stiffness holds, and
+					// `Couple` is as stiff every way.
+					Accumulate(contact, second, response, sum, false);
 					if (contact.Rolling > 0.0f) AccumulateRoll(contact, second, response, a, b, sum);
 					if (mine != nullptr) Couple(contact, second, couplings[mine->Block]);
 					continue;

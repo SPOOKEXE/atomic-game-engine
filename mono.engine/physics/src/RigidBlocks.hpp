@@ -60,6 +60,8 @@ namespace engine::physics {
 		core::Vector3 Tangent[2];
 		float StaticFriction = 0.0f;
 		float DynamicFriction = 0.0f;
+		// A touch with no friction at all: nothing holds it across its surface.
+		bool Slick = false;
 		// The mass the pair presents, which every penalty starts from.
 		float Mass = 0.0f;
 		// Lever arms from each body's centre to each point.

@@ -247,6 +247,7 @@ namespace engine::physics {
 			ContactTangentBasis(manifold.Normal, c.Tangent[0], c.Tangent[1]);
 			c.StaticFriction = response.StaticFriction;
 			c.DynamicFriction = response.DynamicFriction;
+			c.Slick = !speculative && c.StaticFriction == 0.0f && c.DynamicFriction == 0.0f;
 			c.Rolling = response.RollingResistance;
 			for (size_t axis = 0; axis < 2; axis++)
 				c.TangentBias[axis] = -response.TangentVelocity.Dot(c.Tangent[axis]);
