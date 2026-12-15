@@ -3156,95 +3156,182 @@ entry.Parent = script.Parent
 	editor.Runs.clear();
 }
 
+// One editor with two panels, taken through every way a panel presents its
+// camera. The stereo device comes last, because it stays selected.
 TEST_CASE(
-	"authored field of view reaches each viewport render projection",
-	"[studio][viewports][camera][render][gpu]"
+	"each viewport renders its own lens, inspection eye, level of detail and headset",
+	"[studio][viewports][camera][device][lod][render][gpu]"
 ) {
+	using namespace engine;
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 2));
-	studio::ViewportCameraProbe::ShowSecondWorld(editor);
 
-	// The panels show different worlds, so each projects its own world camera.
-	studio::ViewportCameraProbe::Present(editor, 0);
-	studio::ViewportCameraProbe::Present(editor, 1);
-	studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.61f);
-	studio::ViewportCameraProbe::SetFieldOfView(editor, 1, 1.19f);
+	{
+		INFO("authored field of view reaches each viewport render projection");
+		studio::ViewportCameraProbe::ShowSecondWorld(editor);
 
-	studio::ViewportCameraProbe::Present(editor, 0);
-	studio::ViewportCameraProbe::Present(editor, 1);
+		// The panels show different worlds, so each projects its own world camera.
+		studio::ViewportCameraProbe::Present(editor, 0);
+		studio::ViewportCameraProbe::Present(editor, 1);
+		studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 0.61f);
+		studio::ViewportCameraProbe::SetFieldOfView(editor, 1, 1.19f);
 
-	REQUIRE(
-		studio::ViewportCameraProbe::ViewerWorld(editor, 0) !=
-		studio::ViewportCameraProbe::ViewerWorld(editor, 1)
-	);
-	CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
-	CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 1) == 1.19f);
-}
+		studio::ViewportCameraProbe::Present(editor, 0);
+		studio::ViewportCameraProbe::Present(editor, 1);
 
-TEST_CASE(
-	"a stereo headset panel renders both eyes in one submission", "[studio][viewports][device][render][gpu]"
-) {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 0));
-	studio::DeviceEmulation &device = editor.PanelPreview(0).Device;
-	device.Select(*studio::FindDevicePreset("vr-pc"));
-	REQUIRE(device.StereoActive());
+		REQUIRE(
+			studio::ViewportCameraProbe::ViewerWorld(editor, 0) !=
+			studio::ViewportCameraProbe::ViewerWorld(editor, 1)
+		);
+		CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
+		CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 1) == 1.19f);
+	}
 
-	// What the panel draw sizes each frame: one eye's picture, twice.
-	studio::ViewportCameraProbe::SetMainTarget(editor, 90, 100);
-	device.RightEye = {90, 100};
-	for (int frame = 0; frame < 4; frame++)
+	{
+		INFO("overlay projection stays with the camera that made its texture");
+		studio::ViewportCameraProbe::Present(editor, 0);
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 100.0f, 50.0f, 800.0f, 400.0f, 1600, 800);
+
+		const studio::PanelProjection recorded = studio::ViewportCameraProbe::Projection(editor, 0);
+		glm::vec2 recordedPoint{};
+		REQUIRE(recorded.WorldToPanel({1.0f, 0.0f, -10.0f}, recordedPoint));
+		CHECK(recorded.ImageMin.x == 100.0f);
+		CHECK(recorded.ImageMin.y == 50.0f);
+		CHECK(recorded.ImageSize.x == 800.0f);
+		CHECK(recorded.ImageSize.y == 400.0f);
+		CHECK(recorded.RenderSize.x == 1600.0f);
+		CHECK(recorded.RenderSize.y == 800.0f);
+
+		studio::ViewportCameraProbe::SetViewerCamera(
+			editor, 0, engine::core::CFrame(engine::core::Vector3{4.0f, 0.0f, 0.0f}), 0.61f
+		);
+		const studio::PanelProjection overlay = studio::ViewportCameraProbe::Projection(editor, 0);
+		glm::vec2 overlayPoint{};
+		REQUIRE(overlay.WorldToPanel({1.0f, 0.0f, -10.0f}, overlayPoint));
+
+		CHECK(overlay.Eye == recorded.Eye);
+		CHECK(overlayPoint.x == recordedPoint.x);
+		CHECK(overlayPoint.y == recordedPoint.y);
+	}
+
+	{
+		INFO("frustum lock freezes camera behavior while preserving free inspection projection");
+		studio::ViewportCameraProbe::Present(editor, 0);
+		const auto authored = studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0);
+
+		const engine::core::CFrame locked(
+			engine::core::Vector3{2.0f, 3.0f, 4.0f}, engine::core::CFrame::Angles(0.2f, 0.4f, 0.1f).Rotation()
+		);
+		const engine::core::CFrame inspection(
+			engine::core::Vector3{9.0f, 8.0f, 7.0f},
+			engine::core::CFrame::Angles(-0.3f, 1.1f, 0.0f).Rotation()
+		);
+		studio::ViewportCameraProbe::SetInspectionFrame(editor, inspection);
+		editor.MainViewportDiagnostics.LockFrustum(locked);
 		studio::ViewportCameraProbe::Present(editor, 0);
 
-	const engine::render::SceneExtent left = studio::ViewportCameraProbe::Drawn(editor, 0);
-	const engine::render::SceneExtent right =
-		studio::ViewportCameraProbe::Drawn(editor, studio::RightEyeSlot(0));
-	CHECK(left.DrawnWidth == 90);
-	CHECK(left.DrawnHeight == 100);
-	CHECK(right.DrawnWidth == 90);
-	CHECK(right.DrawnHeight == 100);
-}
+		const engine::core::CFrame rendered = studio::ViewportCameraProbe::PresentedFrame(editor, 0);
+		CHECK(rendered.Position == inspection.Position);
+		CHECK(rendered.LookVector() == inspection.LookVector());
+		const engine::core::CFrame behaviour = studio::ViewportCameraProbe::ViewerFrame(editor, 0);
+		CHECK(behaviour.Position == locked.Position);
+		CHECK(behaviour.LookVector() == locked.LookVector());
+		CHECK(studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0).Position == authored.Position);
 
-TEST_CASE(
-	"frustum lock freezes camera behavior while preserving free inspection projection",
-	"[studio][viewports][camera][render][gpu]"
-) {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	studio::ViewportCameraProbe::Present(editor, 0);
-	const auto authored = studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0);
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 40.0f, 20.0f, 800.0f, 400.0f, 1600, 800);
+		const studio::PanelProjection projection = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(projection.Eye == inspection.Position);
 
-	const engine::core::CFrame locked(
-		engine::core::Vector3{2.0f, 3.0f, 4.0f}, engine::core::CFrame::Angles(0.2f, 0.4f, 0.1f).Rotation()
-	);
-	const engine::core::CFrame inspection(
-		engine::core::Vector3{9.0f, 8.0f, 7.0f}, engine::core::CFrame::Angles(-0.3f, 1.1f, 0.0f).Rotation()
-	);
-	studio::ViewportCameraProbe::SetInspectionFrame(editor, inspection);
-	editor.MainViewportDiagnostics.LockFrustum(locked);
-	studio::ViewportCameraProbe::Present(editor, 0);
+		const engine::core::CFrame unlocked(
+			engine::core::Vector3{-5.0f, 1.0f, 12.0f},
+			engine::core::CFrame::Angles(0.1f, -0.7f, 0.0f).Rotation()
+		);
+		studio::ViewportCameraProbe::SetInspectionFrame(editor, unlocked);
+		editor.MainViewportDiagnostics.FrustumLocked = false;
+		studio::ViewportCameraProbe::Present(editor, 0);
+		CHECK(studio::ViewportCameraProbe::PresentedFrame(editor, 0).Position == unlocked.Position);
+		CHECK(studio::ViewportCameraProbe::ViewerFrame(editor, 0).Position == unlocked.Position);
+		CHECK(studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0).Position == authored.Position);
+	}
 
-	const engine::core::CFrame rendered = studio::ViewportCameraProbe::PresentedFrame(editor, 0);
-	CHECK(rendered.Position == inspection.Position);
-	CHECK(rendered.LookVector() == inspection.LookVector());
-	const engine::core::CFrame behaviour = studio::ViewportCameraProbe::ViewerFrame(editor, 0);
-	CHECK(behaviour.Position == locked.Position);
-	CHECK(behaviour.LookVector() == locked.LookVector());
-	CHECK(studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0).Position == authored.Position);
+	{
+		INFO("changing the LOD distance preferences reaches the next viewport frame");
+		editor.WorldTarget = {96, 96};
 
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 40.0f, 20.0f, 800.0f, 400.0f, 1600, 800);
-	const studio::PanelProjection projection = studio::ViewportCameraProbe::Projection(editor, 0);
-	CHECK(projection.Eye == inspection.Position);
+		// Level zero is a two-triangle quad and every coarser level one triangle,
+		// so the frame's triangle count names the level drawn.
+		const auto mesh = [](bool quad) {
+			assets::MeshData data;
+			data.Vertices = {
+				{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
+				{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
+				{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}},
+				{{-0.5f, 0.5f, 0}, {0, 0, 1}, {0, 0}},
+			};
+			data.Indices = quad ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : std::vector<uint32_t>{0, 1, 3};
+			data.ComputeBounds();
+			return data;
+		};
+		const std::array names = {
+			core::Name("studio.lod-prefs.quad"),
+			core::Name("studio.lod-prefs.1"),
+			core::Name("studio.lod-prefs.2"),
+			core::Name("studio.lod-prefs.3"),
+		};
+		REQUIRE(editor.Renderer.AddMesh(names[0], mesh(true)));
+		for (size_t level = 1; level < names.size(); ++level)
+			REQUIRE(editor.Renderer.AddMesh(names[level], mesh(false)));
 
-	const engine::core::CFrame unlocked(
-		engine::core::Vector3{-5.0f, 1.0f, 12.0f}, engine::core::CFrame::Angles(0.1f, -0.7f, 0.0f).Rotation()
-	);
-	studio::ViewportCameraProbe::SetInspectionFrame(editor, unlocked);
-	editor.MainViewportDiagnostics.FrustumLocked = false;
-	studio::ViewportCameraProbe::Present(editor, 0);
-	CHECK(studio::ViewportCameraProbe::PresentedFrame(editor, 0).Position == unlocked.Position);
-	CHECK(studio::ViewportCameraProbe::ViewerFrame(editor, 0).Position == unlocked.Position);
-	CHECK(studio::ViewportCameraProbe::AuthoredCameraFrame(editor, 0).Position == authored.Position);
+		editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+			const ecs::Entity part = store.CreateInstance(scene::PartClass(), "LodPart");
+			store.SetParent(part, scene::WorkspaceOf(store));
+			store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3{0.0f, 0.0f, -4.0f});
+			store.GetMutable<scene::Bounds>(part)->HalfExtent = {1.0f, 1.0f, 0.01f};
+			store.GetMutable<scene::Visual>(part)->Mesh = names[0];
+			scene::LODCustom custom;
+			for (size_t level = 1; level < names.size(); ++level)
+				custom.Meshes[level - 1] = names[level];
+			custom.TargetQuadArea = 1.0f;
+			store.Set(part, custom);
+		});
+		studio::ViewportCameraProbe::SetInspectionFrame(editor, core::CFrame{});
+
+		studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
+		studio::ViewportCameraProbe::Present(editor, 0);
+		studio::ViewportCameraProbe::Present(editor, 0);
+		const uint64_t nearby = studio::ViewportCameraProbe::PresentedTriangles(editor);
+
+		studio::ViewportCameraProbe::SetLodDistances(editor, {1.0f, 2.0f, 3.0f});
+		studio::ViewportCameraProbe::Present(editor, 0);
+		const uint64_t distant = studio::ViewportCameraProbe::PresentedTriangles(editor);
+		INFO("nearby " << nearby << " distant " << distant);
+		CHECK(distant + 1 == nearby);
+
+		studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
+		studio::ViewportCameraProbe::Present(editor, 0);
+		CHECK(studio::ViewportCameraProbe::PresentedTriangles(editor) == nearby);
+	}
+
+	{
+		INFO("a stereo headset panel renders both eyes in one submission");
+		studio::DeviceEmulation &device = editor.PanelPreview(0).Device;
+		device.Select(*studio::FindDevicePreset("vr-pc"));
+		REQUIRE(device.StereoActive());
+
+		// What the panel draw sizes each frame: one eye's picture, twice.
+		studio::ViewportCameraProbe::SetMainTarget(editor, 90, 100);
+		device.RightEye = {90, 100};
+		for (int frame = 0; frame < 4; frame++)
+			studio::ViewportCameraProbe::Present(editor, 0);
+
+		const engine::render::SceneExtent left = studio::ViewportCameraProbe::Drawn(editor, 0);
+		const engine::render::SceneExtent right =
+			studio::ViewportCameraProbe::Drawn(editor, studio::RightEyeSlot(0));
+		CHECK(left.DrawnWidth == 90);
+		CHECK(left.DrawnHeight == 100);
+		CHECK(right.DrawnWidth == 90);
+		CHECK(right.DrawnHeight == 100);
+	}
 }
 
 TEST_CASE(
@@ -3331,31 +3418,11 @@ TEST_CASE(
 	CHECK(ordinary.CameraFrame.QuaternionW == unlocked.QuaternionW);
 }
 
+// One editor taken through Play, Stop, a reopened game, and a second Play with
+// two characters.
 TEST_CASE(
-	"staged engine textures are resident in Studio and its Play client",
-	"[studio][viewports][content][render][gpu]"
-) {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	CHECK(studio::ViewportCameraProbe::HasPackagedFlipbook(editor));
-
-	const engine::scene::FlipbookFacts author = studio::ViewportCameraProbe::Flipbook(editor, editor.Active);
-	CHECK(author.Side == 8);
-	CHECK(author.Frames == 64);
-	CHECK(author.FrameRate > 23.0f);
-	CHECK(author.FrameRate < 25.0f);
-
-	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
-	const engine::scene::FlipbookFacts client = studio::ViewportCameraProbe::Flipbook(editor, replica);
-	CHECK(client.Side == 8);
-	CHECK(client.Frames == 64);
-	CHECK(client.FrameRate > 23.0f);
-	CHECK(client.FrameRate < 25.0f);
-}
-
-TEST_CASE(
-	"Studio first person hides only the displayed player's body",
-	"[studio][viewports][camera][first-person-body][gpu][.]"
+	"Play shows the client's content, camera and bodies, and leaving it refocuses Worlds",
+	"[studio][viewports][content][camera][first-person-body][worlds][render][gpu]"
 ) {
 	using namespace engine;
 	const SavedGameScratch scratch;
@@ -3368,161 +3435,168 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto authority = editor.Universe->Create({.Name = core::Name("FirstPersonBody")});
-	editor.PrepareWorldIn(authority);
-	editor.Universe->Enter(authority, [&](ecs::Store &store) {
-		const auto observer = scene::AddPlayer(store, "observer", false, 91);
-		REQUIRE(observer != ecs::NULL_ENTITY);
-		const auto model = scene::LoadCharacter(store, observer);
-		const auto *character = store.Get<scene::Character>(model);
-		REQUIRE(character != nullptr);
-		store.Set(character->Root, scene::Transform{core::CFrame(core::Vector3{0, 0, -3})});
-	});
-	studio::ViewportCameraProbe::Show(editor, authority);
+	CHECK(studio::ViewportCameraProbe::HasPackagedFlipbook(editor));
+
+	const engine::scene::FlipbookFacts author = studio::ViewportCameraProbe::Flipbook(editor, editor.Active);
+	CHECK(author.Side == 8);
+	CHECK(author.Frames == 64);
+	CHECK(author.FrameRate > 23.0f);
+	CHECK(author.FrameRate < 25.0f);
+
+	const WorldId authored = editor.Active;
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
-	studio::ViewportCameraProbe::TickPlay(editor);
-	studio::ViewportCameraProbe::Show(editor, replica);
-	std::vector<uint64_t> body;
-	std::vector<uint64_t> otherBody;
-	// Places the eye where the default camera script would: on the drawn head in
-	// first person (zero), `distance` behind it otherwise, looking down a little.
-	const auto setDistance = [&](float distance) {
-		editor.Universe->Enter(replica, [&](ecs::Store &store) {
-			const auto *local = store.Resource<scene::LocalPlayer>();
-			REQUIRE(local != nullptr);
-			const auto *character = store.Get<scene::Character>(scene::CharacterOf(store, local->Instance));
+	const engine::scene::FlipbookFacts client = studio::ViewportCameraProbe::Flipbook(editor, replica);
+	CHECK(client.Side == 8);
+	CHECK(client.Frames == 64);
+	CHECK(client.FrameRate > 23.0f);
+	CHECK(client.FrameRate < 25.0f);
+
+	{
+		INFO("a replica viewport retains its local camera field of view");
+		studio::ViewportCameraProbe::Show(editor, replica);
+
+		// Presenting a client view creates an authority viewer for its surface
+		// cameras. Its lens must not replace the replica's runtime camera lens when
+		// the authority is the visual world.
+		studio::ViewportCameraProbe::Present(editor, 0);
+		studio::ViewportCameraProbe::SetReplicaFieldOfView(editor, replica, 0.61f);
+		studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 1.19f);
+
+		studio::ViewportCameraProbe::Present(editor, 0);
+
+		CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
+		CHECK(studio::ViewportCameraProbe::PresentedWorld(editor, 0) == replica);
+
+		// The client image remains on screen until its next round-robin turn. Its
+		// overlay must keep the replica camera that produced that image, even after
+		// the live replica camera has moved and changed its lens.
+		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 40.0f, 20.0f, 800.0f, 400.0f, 1600, 800);
+		const studio::PanelProjection recorded = studio::ViewportCameraProbe::Projection(editor, 0);
+		glm::vec2 recordedPoint{};
+		REQUIRE(recorded.WorldToPanel({1.0f, 0.0f, -10.0f}, recordedPoint));
+
+		studio::ViewportCameraProbe::SetReplicaCamera(
+			editor, replica, engine::core::CFrame(engine::core::Vector3{4.0f, 0.0f, 0.0f}), 1.19f
+		);
+		const studio::PanelProjection overlay = studio::ViewportCameraProbe::Projection(editor, 0);
+		glm::vec2 overlayPoint{};
+		REQUIRE(overlay.WorldToPanel({1.0f, 0.0f, -10.0f}, overlayPoint));
+		CHECK(overlay.Eye == recorded.Eye);
+		CHECK(overlayPoint.x == recordedPoint.x);
+		CHECK(overlayPoint.y == recordedPoint.y);
+	}
+
+	{
+		INFO("stopping the last Play run refocuses Worlds");
+		studio::ViewportCameraProbe::Show(editor, authored);
+		CHECK_FALSE(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+	}
+
+	{
+		INFO("opening a saved game refocuses Worlds after Live Instances");
+		const std::filesystem::path game = scratch.Root / "worlds.agame";
+		REQUIRE(editor.SaveGame(game));
+
+		studio::ViewportCameraProbe::LeaveLiveInstancesSelected(editor);
+		REQUIRE(editor.OpenGame(game));
+		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+	}
+
+	{
+		INFO("Studio first person hides only the displayed player's body");
+		const auto authority = editor.Universe->Create({.Name = core::Name("FirstPersonBody")});
+		editor.PrepareWorldIn(authority);
+		editor.Universe->Enter(authority, [&](ecs::Store &store) {
+			const auto observer = scene::AddPlayer(store, "observer", false, 91);
+			REQUIRE(observer != ecs::NULL_ENTITY);
+			const auto model = scene::LoadCharacter(store, observer);
+			const auto *character = store.Get<scene::Character>(model);
 			REQUIRE(character != nullptr);
+			store.Set(character->Root, scene::Transform{core::CFrame(core::Vector3{0, 0, -3})});
+		});
+		studio::ViewportCameraProbe::Show(editor, authority);
+		const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
+		studio::ViewportCameraProbe::TickPlay(editor);
+		studio::ViewportCameraProbe::Show(editor, replica);
+		std::vector<uint64_t> body;
+		std::vector<uint64_t> otherBody;
+		// Places the eye where the default camera script would: on the drawn head in
+		// first person (zero), `distance` behind it otherwise, looking down a little.
+		const auto setDistance = [&](float distance) {
+			editor.Universe->Enter(replica, [&](ecs::Store &store) {
+				const auto *local = store.Resource<scene::LocalPlayer>();
+				REQUIRE(local != nullptr);
+				const auto *character =
+					store.Get<scene::Character>(scene::CharacterOf(store, local->Instance));
+				REQUIRE(character != nullptr);
+				const auto *active = store.Resource<scene::ActiveCamera>();
+				REQUIRE(active != nullptr);
+				store.GetMutable<scene::CameraSubject>(active->Entity)->Target = character->Humanoid;
+				// Scriptable, so a running camera script leaves this placement alone.
+				store.GetMutable<scene::Camera>(active->Entity)->Type = scene::CameraType::Scriptable;
+				REQUIRE(scene::CameraSubjectRoot(store, active->Entity) == character->Root);
+				core::CFrame root;
+				REQUIRE(scene::RenderFrameOf(store, character->Root, root));
+				const core::CFrame orientation = core::CFrame::Angles(-.8f, 0, 0);
+				const core::Vector3 head = root.Position + root.UpVector() * 1.5f;
+				store.Set(
+					active->Entity,
+					scene::Transform{
+						core::CFrame(head - orientation.LookVector() * distance, orientation.Rotation())
+					}
+				);
+			});
+		};
+		setDistance(5);
+		const auto classic = studio::ViewportCameraProbe::BodyVisibility(editor);
+		REQUIRE(classic.Valid);
+		editor.Universe->Enter(replica, [&](const ecs::Store &store) {
 			const auto *active = store.Resource<scene::ActiveCamera>();
 			REQUIRE(active != nullptr);
-			store.GetMutable<scene::CameraSubject>(active->Entity)->Target = character->Humanoid;
-			// Scriptable, so a running camera script leaves this placement alone.
-			store.GetMutable<scene::Camera>(active->Entity)->Type = scene::CameraType::Scriptable;
-			REQUIRE(scene::CameraSubjectRoot(store, active->Entity) == character->Root);
-			core::CFrame root;
-			REQUIRE(scene::RenderFrameOf(store, character->Root, root));
-			const core::CFrame orientation = core::CFrame::Angles(-.8f, 0, 0);
-			const core::Vector3 head = root.Position + root.UpVector() * 1.5f;
-			store.Set(
-				active->Entity,
-				scene::Transform{
-					core::CFrame(head - orientation.LookVector() * distance, orientation.Rotation())
-				}
-			);
+			const auto root = scene::CameraSubjectRoot(store, active->Entity);
+			REQUIRE(root != ecs::NULL_ENTITY);
+			const auto *drawn = store.Resource<render::DrawList>();
+			REQUIRE(drawn != nullptr);
+			const auto observer = store.FindFirstChild(scene::PlayersOf(store), "observer");
+			const auto *other = store.Get<scene::Character>(scene::CharacterOf(store, observer));
+			REQUIRE(other != nullptr);
+			for (const auto &row : drawn->Instances) {
+				if (row.Variant != 0) continue;
+				if (row.Rig == root.Id || row.Source == root.Id) body.push_back(row.Source);
+				if (row.Rig == other->Root.Id || row.Source == other->Root.Id)
+					otherBody.push_back(row.Source);
+			}
 		});
-	};
-	setDistance(5);
-	const auto classic = studio::ViewportCameraProbe::BodyVisibility(editor);
-	REQUIRE(classic.Valid);
-	editor.Universe->Enter(replica, [&](const ecs::Store &store) {
-		const auto *active = store.Resource<scene::ActiveCamera>();
-		REQUIRE(active != nullptr);
-		const auto root = scene::CameraSubjectRoot(store, active->Entity);
-		REQUIRE(root != ecs::NULL_ENTITY);
-		const auto *drawn = store.Resource<render::DrawList>();
-		REQUIRE(drawn != nullptr);
-		const auto observer = store.FindFirstChild(scene::PlayersOf(store), "observer");
-		const auto *other = store.Get<scene::Character>(scene::CharacterOf(store, observer));
-		REQUIRE(other != nullptr);
-		for (const auto &row : drawn->Instances) {
-			if (row.Variant != 0) continue;
-			if (row.Rig == root.Id || row.Source == root.Id) body.push_back(row.Source);
-			if (row.Rig == other->Root.Id || row.Source == other->Root.Id) otherBody.push_back(row.Source);
-		}
-	});
-	REQUIRE_FALSE(body.empty());
-	REQUIRE_FALSE(otherBody.empty());
-	const auto submittedBody = [&](const render::VisibilitySnapshot &snapshot,
-								   const std::vector<uint64_t> &entities) {
-		size_t count = 0;
-		for (const auto &row : snapshot.Observations) {
-			if (std::find(entities.begin(), entities.end(), row.Entity) == entities.end()) continue;
-			if (row.State == render::VisibilityState::SubmittedOpaqueOrMasked ||
-				row.State == render::VisibilityState::SubmittedBlended ||
-				row.State == render::VisibilityState::GpuIndirectCandidate)
-				++count;
-		}
-		return count;
-	};
-	CHECK(submittedBody(classic, body) > 0);
-	setDistance(0);
-	const auto first = studio::ViewportCameraProbe::BodyVisibility(editor);
-	REQUIRE(first.Valid);
-	CHECK(submittedBody(first, body) == 0);
-	CHECK(submittedBody(first, otherBody) > 0);
-	setDistance(5);
-	const auto restored = studio::ViewportCameraProbe::BodyVisibility(editor);
-	REQUIRE(restored.Valid);
-	CHECK(submittedBody(restored, body) > 0);
-}
-
-TEST_CASE(
-	"overlay projection stays with the camera that made its texture",
-	"[studio][viewports][camera][render][gpu]"
-) {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	studio::ViewportCameraProbe::Present(editor, 0);
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 100.0f, 50.0f, 800.0f, 400.0f, 1600, 800);
-
-	const studio::PanelProjection recorded = studio::ViewportCameraProbe::Projection(editor, 0);
-	glm::vec2 recordedPoint{};
-	REQUIRE(recorded.WorldToPanel({1.0f, 0.0f, -10.0f}, recordedPoint));
-	CHECK(recorded.ImageMin.x == 100.0f);
-	CHECK(recorded.ImageMin.y == 50.0f);
-	CHECK(recorded.ImageSize.x == 800.0f);
-	CHECK(recorded.ImageSize.y == 400.0f);
-	CHECK(recorded.RenderSize.x == 1600.0f);
-	CHECK(recorded.RenderSize.y == 800.0f);
-
-	studio::ViewportCameraProbe::SetViewerCamera(
-		editor, 0, engine::core::CFrame(engine::core::Vector3{4.0f, 0.0f, 0.0f}), 0.61f
-	);
-	const studio::PanelProjection overlay = studio::ViewportCameraProbe::Projection(editor, 0);
-	glm::vec2 overlayPoint{};
-	REQUIRE(overlay.WorldToPanel({1.0f, 0.0f, -10.0f}, overlayPoint));
-
-	CHECK(overlay.Eye == recorded.Eye);
-	CHECK(overlayPoint.x == recordedPoint.x);
-	CHECK(overlayPoint.y == recordedPoint.y);
-}
-
-TEST_CASE(
-	"a replica viewport retains its local camera field of view", "[studio][viewports][camera][render][gpu]"
-) {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
-	studio::ViewportCameraProbe::Show(editor, replica);
-
-	// Presenting a client view creates an authority viewer for its surface
-	// cameras. Its lens must not replace the replica's runtime camera lens when
-	// the authority is the visual world.
-	studio::ViewportCameraProbe::Present(editor, 0);
-	studio::ViewportCameraProbe::SetReplicaFieldOfView(editor, replica, 0.61f);
-	studio::ViewportCameraProbe::SetFieldOfView(editor, 0, 1.19f);
-
-	studio::ViewportCameraProbe::Present(editor, 0);
-
-	CHECK(studio::ViewportCameraProbe::PresentedFieldOfView(editor, 0) == 0.61f);
-	CHECK(studio::ViewportCameraProbe::PresentedWorld(editor, 0) == replica);
-
-	// The client image remains on screen until its next round-robin turn. Its
-	// overlay must keep the replica camera that produced that image, even after
-	// the live replica camera has moved and changed its lens.
-	studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 40.0f, 20.0f, 800.0f, 400.0f, 1600, 800);
-	const studio::PanelProjection recorded = studio::ViewportCameraProbe::Projection(editor, 0);
-	glm::vec2 recordedPoint{};
-	REQUIRE(recorded.WorldToPanel({1.0f, 0.0f, -10.0f}, recordedPoint));
-
-	studio::ViewportCameraProbe::SetReplicaCamera(
-		editor, replica, engine::core::CFrame(engine::core::Vector3{4.0f, 0.0f, 0.0f}), 1.19f
-	);
-	const studio::PanelProjection overlay = studio::ViewportCameraProbe::Projection(editor, 0);
-	glm::vec2 overlayPoint{};
-	REQUIRE(overlay.WorldToPanel({1.0f, 0.0f, -10.0f}, overlayPoint));
-	CHECK(overlay.Eye == recorded.Eye);
-	CHECK(overlayPoint.x == recordedPoint.x);
-	CHECK(overlayPoint.y == recordedPoint.y);
+		REQUIRE_FALSE(body.empty());
+		REQUIRE_FALSE(otherBody.empty());
+		const auto submittedBody = [&](const render::VisibilitySnapshot &snapshot,
+									   const std::vector<uint64_t> &entities) {
+			size_t count = 0;
+			for (const auto &row : snapshot.Observations) {
+				if (std::find(entities.begin(), entities.end(), row.Entity) == entities.end()) continue;
+				if (row.State == render::VisibilityState::SubmittedOpaqueOrMasked ||
+					row.State == render::VisibilityState::SubmittedBlended ||
+					row.State == render::VisibilityState::GpuIndirectCandidate)
+					++count;
+			}
+			return count;
+		};
+		CHECK(submittedBody(classic, body) > 0);
+		setDistance(0);
+		const auto first = studio::ViewportCameraProbe::BodyVisibility(editor);
+		REQUIRE(first.Valid);
+		CHECK(submittedBody(first, body) == 0);
+		CHECK(submittedBody(first, otherBody) > 0);
+		setDistance(5);
+		const auto restored = studio::ViewportCameraProbe::BodyVisibility(editor);
+		REQUIRE(restored.Valid);
+		CHECK(submittedBody(restored, body) > 0);
+	}
 }
 
 TEST_CASE(
@@ -3698,20 +3772,6 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("opening a saved game refocuses Worlds after Live Instances", "[studio][viewports][worlds][gpu]") {
-	SavedGameScratch scratch;
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const std::filesystem::path game = scratch.Root / "worlds.agame";
-	REQUIRE(editor.SaveGame(game));
-
-	studio::ViewportCameraProbe::LeaveLiveInstancesSelected(editor);
-	REQUIRE(editor.OpenGame(game));
-	CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-
-	editor.Shutdown();
-}
-
 TEST_CASE(
 	"Studio demo import mounts a portable client camera companion", "[studio][viewports][demo-camera][gpu]"
 ) {
@@ -3838,20 +3898,6 @@ TEST_CASE(
 	editor.Shutdown();
 }
 
-TEST_CASE("stopping the last Play run refocuses Worlds", "[studio][viewports][worlds][gpu]") {
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	REQUIRE(studio::ViewportCameraProbe::StartPlay(editor).IsValid());
-	CHECK_FALSE(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-
-	studio::ViewportCameraProbe::Stop(editor);
-	CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-	studio::ViewportCameraProbe::Stop(editor);
-	CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-
-	editor.Shutdown();
-}
-
 TEST_CASE(
 	"repeated Play restores authored content after viewport camera handles remint",
 	"[studio][viewports][camera][worlds][gpu]"
@@ -3943,7 +3989,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"Studio imported procedural demos run in their authored VM and stop cleanly",
+	"Studio runs imported demos in their authored VM and refuses a mixed script world",
 	"[studio][scripts][language][gpu]"
 ) {
 	using namespace engine;
@@ -3955,61 +4001,45 @@ TEST_CASE(
 		}
 	} restore;
 	studio::SetConfigRoot(scratch.Root);
-	for (const std::string_view file : {"ForestVillage.luau", "ForestVillage.js"}) {
-		DYNAMIC_SECTION(file) {
-			studio::Editor editor;
-			REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-			const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, file);
-			REQUIRE(demo.has_value());
-			REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
-			const auto language = script::LanguageOf(file);
-			editor.Universe->Enter(editor.Active, [&](const ecs::Store &store) {
-				const auto service = store.FindFirstRoot("ServerScriptService");
-				const auto instance = store.FindFirstChild(service, "ForestVillageScene");
-				REQUIRE(instance != ecs::NULL_ENTITY);
-				CHECK(script::ActiveLanguageOf(store, instance) == language);
-				CHECK(
-					script::ActiveSourceOf(store, instance) ==
-					core::Name(std::string("examples/scripts/") + std::string(file))
-				);
-			});
-			for (size_t run = 0; run < 2; ++run) {
-				REQUIRE(studio::ViewportCameraProbe::StartServer(editor));
-				REQUIRE(editor.Runs.size() == 1);
-				REQUIRE(editor.Runs.front().Runtime != nullptr);
-				CHECK(editor.Runs.front().Runtime->Which() == language);
-				CHECK(editor.Runs.front().Runtime->LastError().empty());
-				editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
-					const auto *published = store.Resource<script::ProceduralPublished>();
-					REQUIRE(published != nullptr);
-					CHECK(published->Regions.size() == 2);
-					CHECK(store.CountMatching<script::ProceduralSceneRegion>() == 2);
-				});
-				studio::ViewportCameraProbe::Stop(editor);
-				CHECK(editor.Runs.empty());
-				editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
-					CHECK(store.CountMatching<script::ProceduralSceneRegion>() == 0);
-				});
-			}
-		}
-	}
-}
-
-TEST_CASE("Studio refuses a mixed script world before recording a run", "[studio][scripts][language][gpu]") {
-	using namespace engine;
-	const SavedGameScratch scratch;
-	struct ConfigRestore {
-		std::filesystem::path Previous = studio::ConfigRoot();
-		~ConfigRestore() {
-			studio::SetConfigRoot(Previous);
-		}
-	} restore;
-	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "ForestVillage.js");
-	REQUIRE(demo.has_value());
-	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	for (const std::string_view file : {"ForestVillage.luau", "ForestVillage.js"}) {
+		INFO(file);
+		const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, file);
+		REQUIRE(demo.has_value());
+		REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+		const auto language = script::LanguageOf(file);
+		editor.Universe->Enter(editor.Active, [&](const ecs::Store &store) {
+			const auto service = store.FindFirstRoot("ServerScriptService");
+			const auto instance = store.FindFirstChild(service, "ForestVillageScene");
+			REQUIRE(instance != ecs::NULL_ENTITY);
+			CHECK(script::ActiveLanguageOf(store, instance) == language);
+			CHECK(
+				script::ActiveSourceOf(store, instance) ==
+				core::Name(std::string("examples/scripts/") + std::string(file))
+			);
+		});
+		for (size_t run = 0; run < 2; ++run) {
+			REQUIRE(studio::ViewportCameraProbe::StartServer(editor));
+			REQUIRE(editor.Runs.size() == 1);
+			REQUIRE(editor.Runs.front().Runtime != nullptr);
+			CHECK(editor.Runs.front().Runtime->Which() == language);
+			CHECK(editor.Runs.front().Runtime->LastError().empty());
+			editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+				const auto *published = store.Resource<script::ProceduralPublished>();
+				REQUIRE(published != nullptr);
+				CHECK(published->Regions.size() == 2);
+				CHECK(store.CountMatching<script::ProceduralSceneRegion>() == 2);
+			});
+			studio::ViewportCameraProbe::Stop(editor);
+			CHECK(editor.Runs.empty());
+			editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+				CHECK(store.CountMatching<script::ProceduralSceneRegion>() == 0);
+			});
+		}
+	}
+
+	// The JavaScript demo world is still active. A Luau script in it makes it mixed.
 	size_t cameras = 0;
 	editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
 		const auto extra = script::MakeScript(store, "mixed-extra.luau", "MixedExtra");
@@ -4033,7 +4063,7 @@ TEST_CASE("Studio refuses a mixed script world before recording a run", "[studio
 }
 
 TEST_CASE(
-	"Studio reopening a game retains the procedural image through its referencing interface frame",
+	"reopening and refreshing retain each procedural image until its interface frame is replaced",
 	"[studio][procedural][preview-lifetime][gpu]"
 ) {
 	using namespace engine;
@@ -4047,104 +4077,97 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto image = studio::ViewportCameraProbe::CaptureProceduralPreview(editor);
-	void *const handle = editor.Renderer.TextureHandle(image);
-	REQUIRE(handle != nullptr);
-	const auto path = scratch.Root / "procedural-preview.agame";
-	REQUIRE(studio::ViewportCameraProbe::Save(editor, path));
 
-	editor.Interface.Begin(1.0f / 60.0f);
-	studio::ViewportCameraProbe::DrawProceduralPreview(editor);
-	// The modal opens after panels have emitted images, before this frame records.
-	REQUIRE(studio::ViewportCameraProbe::Open(editor, path));
-	CHECK(editor.Renderer.TextureHandle(image) == handle);
-	CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
-	REQUIRE(studio::ViewportCameraProbe::Open(editor, path));
-	CHECK(editor.Renderer.TextureHandle(image) == handle);
-	CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
-	editor.Interface.End();
-	const auto referencesImage = [texture = ImTextureRef(handle)._TexID] {
+	{
+		INFO("Studio reopening a game retains the procedural image through its referencing interface frame");
+		const auto image = studio::ViewportCameraProbe::CaptureProceduralPreview(editor);
+		void *const handle = editor.Renderer.TextureHandle(image);
+		REQUIRE(handle != nullptr);
+		const auto path = scratch.Root / "procedural-preview.agame";
+		REQUIRE(studio::ViewportCameraProbe::Save(editor, path));
+
+		editor.Interface.Begin(1.0f / 60.0f);
+		studio::ViewportCameraProbe::DrawProceduralPreview(editor);
+		// The modal opens after panels have emitted images, before this frame records.
+		REQUIRE(studio::ViewportCameraProbe::Open(editor, path));
+		CHECK(editor.Renderer.TextureHandle(image) == handle);
+		CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
+		REQUIRE(studio::ViewportCameraProbe::Open(editor, path));
+		CHECK(editor.Renderer.TextureHandle(image) == handle);
+		CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
+		editor.Interface.End();
+		const auto referencesImage = [texture = ImTextureRef(handle)._TexID] {
+			const auto *draw = ImGui::GetDrawData();
+			if (!draw) return false;
+			for (int index = 0; index < draw->CmdListsCount; ++index)
+				for (const auto &command : draw->CmdLists[index]->CmdBuffer)
+					if (command.ElemCount && command.TexRef._TexData == nullptr &&
+						command.TexRef._TexID == texture)
+						return true;
+			return false;
+		};
+		REQUIRE(referencesImage());
+		studio::ViewportCameraProbe::Present(editor, 0);
+		CHECK(editor.Renderer.TextureHandle(image) == handle);
+
+		// A full replacement frame retires the old image after every interface consumer.
+		studio::ViewportCameraProbe::PresentFrame(editor);
+		CHECK_FALSE(referencesImage());
+		CHECK(editor.Renderer.TextureHandle(image) == nullptr);
+		CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
+	}
+
+	{
+		INFO(
+			"Studio refresh and reopen retain both procedural images until replacement interface presentation"
+		);
+		const auto first = studio::ViewportCameraProbe::CaptureProceduralPreview(editor);
+		void *const firstHandle = editor.Renderer.TextureHandle(first);
+		REQUIRE(firstHandle != nullptr);
+		const auto path = scratch.Root / "procedural-refresh.agame";
+		REQUIRE(studio::ViewportCameraProbe::Save(editor, path));
+
+		editor.Interface.Begin(1.0f / 60.0f);
+		studio::ViewportCameraProbe::DrawProceduralPreview(editor);
+		editor.Interface.End();
+		const auto second = studio::ViewportCameraProbe::RefreshProceduralPreview(editor);
+		CHECK(second != first);
+		void *const secondHandle = editor.Renderer.TextureHandle(second);
+		REQUIRE(secondHandle != nullptr);
+		CHECK(secondHandle != firstHandle);
+		CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
+		CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
+		const auto lastGood = studio::ViewportCameraProbe::ProceduralImageState(editor);
+		CHECK_FALSE(studio::ViewportCameraProbe::TryRefreshProceduralPreview(editor));
+		CHECK(studio::ViewportCameraProbe::ProceduralImageState(editor) == lastGood);
+		CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
+		CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
+		bool referencesFirst = false;
 		const auto *draw = ImGui::GetDrawData();
-		if (!draw) return false;
+		REQUIRE(draw != nullptr);
 		for (int index = 0; index < draw->CmdListsCount; ++index)
 			for (const auto &command : draw->CmdLists[index]->CmdBuffer)
 				if (command.ElemCount && command.TexRef._TexData == nullptr &&
-					command.TexRef._TexID == texture)
-					return true;
-		return false;
-	};
-	REQUIRE(referencesImage());
-	studio::ViewportCameraProbe::Present(editor, 0);
-	CHECK(editor.Renderer.TextureHandle(image) == handle);
+					command.TexRef._TexID == ImTextureRef(firstHandle)._TexID)
+					referencesFirst = true;
+		REQUIRE(referencesFirst);
 
-	// A full replacement frame retires the old image after every interface consumer.
-	studio::ViewportCameraProbe::PresentFrame(editor);
-	CHECK_FALSE(referencesImage());
-	CHECK(editor.Renderer.TextureHandle(image) == nullptr);
-	CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, image));
-}
+		// Platform windows still consume the earlier frame after the preview capture.
+		CHECK(studio::ViewportCameraProbe::Open(editor, path));
+		CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
+		CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, second));
+		CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
+		CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
+		CHECK(studio::ViewportCameraProbe::Open(editor, path));
+		CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
+		CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
 
-TEST_CASE(
-	"Studio refresh and reopen retain both procedural images until replacement interface presentation",
-	"[studio][procedural][preview-lifetime][gpu]"
-) {
-	using namespace engine;
-	const SavedGameScratch scratch;
-	struct ConfigRestore {
-		std::filesystem::path Previous = studio::ConfigRoot();
-		~ConfigRestore() {
-			studio::SetConfigRoot(Previous);
-		}
-	} restore;
-	studio::SetConfigRoot(scratch.Root);
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto first = studio::ViewportCameraProbe::CaptureProceduralPreview(editor);
-	void *const firstHandle = editor.Renderer.TextureHandle(first);
-	REQUIRE(firstHandle != nullptr);
-	const auto path = scratch.Root / "procedural-refresh.agame";
-	REQUIRE(studio::ViewportCameraProbe::Save(editor, path));
-
-	editor.Interface.Begin(1.0f / 60.0f);
-	studio::ViewportCameraProbe::DrawProceduralPreview(editor);
-	editor.Interface.End();
-	const auto second = studio::ViewportCameraProbe::RefreshProceduralPreview(editor);
-	CHECK(second != first);
-	void *const secondHandle = editor.Renderer.TextureHandle(second);
-	REQUIRE(secondHandle != nullptr);
-	CHECK(secondHandle != firstHandle);
-	CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
-	CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
-	const auto lastGood = studio::ViewportCameraProbe::ProceduralImageState(editor);
-	CHECK_FALSE(studio::ViewportCameraProbe::TryRefreshProceduralPreview(editor));
-	CHECK(studio::ViewportCameraProbe::ProceduralImageState(editor) == lastGood);
-	CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
-	CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
-	bool referencesFirst = false;
-	const auto *draw = ImGui::GetDrawData();
-	REQUIRE(draw != nullptr);
-	for (int index = 0; index < draw->CmdListsCount; ++index)
-		for (const auto &command : draw->CmdLists[index]->CmdBuffer)
-			if (command.ElemCount && command.TexRef._TexData == nullptr &&
-				command.TexRef._TexID == ImTextureRef(firstHandle)._TexID)
-				referencesFirst = true;
-	REQUIRE(referencesFirst);
-
-	// Platform windows still consume the earlier frame after the preview capture.
-	CHECK(studio::ViewportCameraProbe::Open(editor, path));
-	CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
-	CHECK(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, second));
-	CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
-	CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
-	CHECK(studio::ViewportCameraProbe::Open(editor, path));
-	CHECK(editor.Renderer.TextureHandle(first) == firstHandle);
-	CHECK(editor.Renderer.TextureHandle(second) == secondHandle);
-
-	studio::ViewportCameraProbe::PresentFrame(editor);
-	CHECK(editor.Renderer.TextureHandle(first) == nullptr);
-	CHECK(editor.Renderer.TextureHandle(second) == nullptr);
-	CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
-	CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, second));
+		studio::ViewportCameraProbe::PresentFrame(editor);
+		CHECK(editor.Renderer.TextureHandle(first) == nullptr);
+		CHECK(editor.Renderer.TextureHandle(second) == nullptr);
+		CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, first));
+		CHECK_FALSE(studio::ViewportCameraProbe::RetiredProceduralTexture(editor, second));
+	}
 }
 
 TEST_CASE(
@@ -5101,67 +5124,4 @@ TEST_CASE("Weather demo Play keeps retained resident slots valid", "[studio][vie
 		studio::ViewportCameraProbe::TickPlay(editor);
 		studio::ViewportCameraProbe::PresentFrame(editor);
 	}
-}
-
-TEST_CASE(
-	"changing the LOD distance preferences reaches the next viewport frame",
-	"[studio][viewports][lod][render][gpu]"
-) {
-	using namespace engine;
-	studio::Editor editor;
-	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	editor.WorldTarget = {96, 96};
-
-	// Level zero is a two-triangle quad and every coarser level one triangle,
-	// so the frame's triangle count names the level drawn.
-	const auto mesh = [](bool quad) {
-		assets::MeshData data;
-		data.Vertices = {
-			{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
-			{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
-			{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}},
-			{{-0.5f, 0.5f, 0}, {0, 0, 1}, {0, 0}},
-		};
-		data.Indices = quad ? std::vector<uint32_t>{0, 1, 2, 0, 2, 3} : std::vector<uint32_t>{0, 1, 3};
-		data.ComputeBounds();
-		return data;
-	};
-	const std::array names = {
-		core::Name("studio.lod-prefs.quad"),
-		core::Name("studio.lod-prefs.1"),
-		core::Name("studio.lod-prefs.2"),
-		core::Name("studio.lod-prefs.3"),
-	};
-	REQUIRE(editor.Renderer.AddMesh(names[0], mesh(true)));
-	for (size_t level = 1; level < names.size(); ++level)
-		REQUIRE(editor.Renderer.AddMesh(names[level], mesh(false)));
-
-	editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
-		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "LodPart");
-		store.SetParent(part, scene::WorkspaceOf(store));
-		store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3{0.0f, 0.0f, -4.0f});
-		store.GetMutable<scene::Bounds>(part)->HalfExtent = {1.0f, 1.0f, 0.01f};
-		store.GetMutable<scene::Visual>(part)->Mesh = names[0];
-		scene::LODCustom custom;
-		for (size_t level = 1; level < names.size(); ++level)
-			custom.Meshes[level - 1] = names[level];
-		custom.TargetQuadArea = 1.0f;
-		store.Set(part, custom);
-	});
-	studio::ViewportCameraProbe::SetInspectionFrame(editor, core::CFrame{});
-
-	studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
-	studio::ViewportCameraProbe::Present(editor, 0);
-	studio::ViewportCameraProbe::Present(editor, 0);
-	const uint64_t nearby = studio::ViewportCameraProbe::PresentedTriangles(editor);
-
-	studio::ViewportCameraProbe::SetLodDistances(editor, {1.0f, 2.0f, 3.0f});
-	studio::ViewportCameraProbe::Present(editor, 0);
-	const uint64_t distant = studio::ViewportCameraProbe::PresentedTriangles(editor);
-	INFO("nearby " << nearby << " distant " << distant);
-	CHECK(distant + 1 == nearby);
-
-	studio::ViewportCameraProbe::SetLodDistances(editor, {30.0f, 60.0f, 120.0f});
-	studio::ViewportCameraProbe::Present(editor, 0);
-	CHECK(studio::ViewportCameraProbe::PresentedTriangles(editor) == nearby);
 }
