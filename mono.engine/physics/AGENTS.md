@@ -767,7 +767,9 @@ entry when it stops being one, logging both. A snapshot carries none of it.
 Sleep is a body's `Motion` taken away plus a record in its root's world, so a
 body whose root changes (moved between roots, or its frame toggled off and on)
 gets its `Motion` back from `SyncWorldMembership` and arrives awake. Without
-that it would sit in the new world as static geometry.
+that it would sit in the new world as static geometry. The frames share one list
+of what changed among the still colliders (`TakeRootStatics`), taken once before
+each step and filtered by each root.
 
 **Every stage takes a `PhysicsScope`.** The scope names the root and points at
 that root's state. A stage narrows each walk with `Scoped` (per archetype) and,

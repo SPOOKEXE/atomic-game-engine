@@ -341,9 +341,8 @@ TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physi
 	CHECK(framed->Owner == inside);
 
 	std::array<ecs::Entity, 4> found{};
-	const auto overlap = physics::OverlapBox(
-		world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), {}, found
-	);
+	const auto overlap =
+		physics::OverlapBox(world.Store, core::AABB::FromCentre({0, 0, 0}, {5, 5, 5}), {}, found);
 	REQUIRE(overlap.Written == 1);
 	CHECK(found[0] == floor);
 
@@ -352,6 +351,67 @@ TEST_CASE("a raycast hits only the colliders of the root it asks", "[game][physi
 	);
 	REQUIRE(framedOverlap.Written == 1);
 	CHECK(found[0] == inside);
+}
+
+TEST_CASE("a wall of a physics root is found where a script put it after the step", "[game][physics-roots]") {
+	Simulation world;
+	const ecs::Entity frame = ViewportFrame(world.Store, world.Gui);
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	const ecs::Entity wall = world.Part(frame, {0, 0, 0}, {4, 4, 4}, false);
+	const ecs::Entity spare = world.Part(frame, {-40, 0, 0}, {4, 4, 4}, false);
+	const ecs::Entity other = ViewportFrame(world.Store, world.Gui);
+	REQUIRE(SetPhysicsEnabled(world.Store, other, true));
+	const ecs::Entity beside = world.Part(other, {0, 0, 0}, {4, 4, 4}, false);
+	const auto found = [&](ecs::Entity root, float x) {
+		const auto hit = physics::Raycast(world.Store, {{x, 50, 0}, {0, -1, 0}}, 100.0f, {.Root = root});
+		return hit ? hit->Owner : ecs::NULL_ENTITY;
+	};
+	world.Run(3);
+	REQUIRE(found(frame, 0) == wall);
+
+	// As a script's heartbeat and the host run: after the step, with the change
+	// marks cleared before the next one.
+	const auto put = [&](ecs::Entity part, float x) {
+		world.Store.Set(part, scene::Transform{core::CFrame{core::Vector3{x, 0, 0}}});
+		world.Store.ClearChanges();
+		world.Run(1);
+	};
+	put(wall, 20);
+	CHECK(found(frame, 20) == wall);
+	CHECK(found(frame, 0) == ecs::NULL_ENTITY);
+	CHECK(found(other, 0) == beside);
+
+	// One wall gone and one come in the same gap leaves the count as it was.
+	world.Store.Destroy(spare);
+	const ecs::Entity fresh = world.Part(frame, {40, 0, 0}, {4, 4, 4}, false);
+	world.Store.ClearChanges();
+	world.Run(1);
+	CHECK(found(frame, 40) == fresh);
+	CHECK(found(frame, -40) == ecs::NULL_ENTITY);
+
+	// Given to the other frame and back in the gap, it belongs where it is.
+	const auto give = [&](ecs::Entity to) {
+		REQUIRE(world.Store.SetParent(wall, to));
+		world.Store.ClearChanges();
+		world.Run(1);
+	};
+	give(other);
+	CHECK(found(other, 20) == wall);
+	CHECK(found(frame, 20) == ecs::NULL_ENTITY);
+	give(frame);
+	CHECK(found(other, 20) == ecs::NULL_ENTITY);
+	CHECK(found(frame, 20) == wall);
+
+	// A frame switched off and on again has missed nothing.
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, false));
+	REQUIRE(SetPhysicsEnabled(world.Store, other, false));
+	put(wall, 60);
+	REQUIRE(SetPhysicsEnabled(world.Store, frame, true));
+	world.Run(2);
+	CHECK(found(frame, 60) == wall);
+	put(wall, 80);
+	CHECK(found(frame, 80) == wall);
+	CHECK(found(frame, 60) == ecs::NULL_ENTITY);
 }
 
 TEST_CASE("a weld or joint between two physics roots is refused", "[game][physics-roots]") {

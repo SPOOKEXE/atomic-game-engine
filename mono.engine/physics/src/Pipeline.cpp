@@ -7,6 +7,7 @@
 #include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
+#include "StaticColliders.hpp"
 #include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -170,7 +171,8 @@ namespace engine::physics {
 			if (worlds == nullptr) return;
 			for (auto &[id, state] : worlds->Roots) {
 				if (state.Failed) continue;
-				const PhysicsScope scope = RootScope(ecs::Entity(id), state);
+				PhysicsScope scope = RootScope(ecs::Entity(id), state);
+				scope.Changed = &worlds->Changed;
 				try {
 					half(scope);
 				} catch (const std::runtime_error &error) {
@@ -428,6 +430,7 @@ namespace engine::physics {
 			PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
 			if (roots == nullptr) return;
 			BeginRootTicks(store, *roots);
+			TakeRootStatics(store, *roots);
 			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
 		});
 
@@ -472,6 +475,7 @@ namespace engine::physics {
 			while (BeginPhysicsStep(store)) {
 				StepIntegration(store, PrimaryScope(store));
 				StepContacts(store, PrimaryScope(store));
+				if (roots != nullptr) TakeRootStatics(store, *roots);
 				EachRoot(roots, [&](const PhysicsScope &scope) {
 					StepIntegration(store, scope);
 					StepContacts(store, scope);

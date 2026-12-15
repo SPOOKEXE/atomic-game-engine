@@ -352,12 +352,19 @@ namespace engine::physics {
 			return !MembersHold(editor);
 		}
 
-		// The journal is Workspace's. A `ViewportFrame` root notices a collider
-		// that came or went by the count alone.
-		bool TakeChanges(ecs::Store &store, const PhysicsScope &scope, std::vector<ecs::Entity> &changed) {
-			changed.clear();
-			if (!scope.Primary) return true;
-			static const core::Name reader("physics.statics");
+		// The names the journal knows Workspace and all of the frames by.
+		const core::Name &WorkspaceReader() {
+			static const core::Name name("physics.statics");
+			return name;
+		}
+		const core::Name &RootsReader() {
+			static const core::Name name("physics.roots.statics");
+			return name;
+		}
+
+		// Writes made since the last step and cleared by the host before this
+		// one, a script's or a listener's, are in the list too.
+		bool TakeListed(ecs::Store &store, const core::Name &reader, std::vector<ecs::Entity> &changed) {
 			const std::array subjects{
 				ecs::Components::Of<scene::Transform>(),
 				ecs::Components::Of<scene::Collider>(),
@@ -365,12 +372,38 @@ namespace engine::physics {
 				ecs::Components::Of<scene::OutsideWorld>(),
 				ecs::Components::Of<scene::PhysicsRootMember>(),
 			};
-			// Writes made since the last step and cleared by the host before this
-			// one, a script's or a listener's, are in the list too.
 			return ecs::TakeMembership(
 				store, reader, subjects, changed, std::span(subjects).first(2), subjects[2]
 			);
 		}
+
+		// Whether `changed` holds all that happened to this root's colliders.
+		bool TakeChanges(Editor &editor, std::vector<ecs::Entity> &changed) {
+			changed.clear();
+			if (editor.Scope.Primary) return TakeListed(editor.Store, WorkspaceReader(), changed);
+			if (editor.Scope.Changed == nullptr) return false;
+			// Most of the list is Workspace's or another frame's.
+			for (const ecs::Entity entity : *editor.Scope.Changed)
+				if (editor.Slots.Contains(entity.Id) || InScope(editor.Store, entity, editor.Scope))
+					changed.push_back(entity);
+			return true;
+		}
+	}
+
+	void TakeRootStatics(ecs::Store &store, PhysicsRootWorlds &roots) {
+		if (statics::TakeListed(store, statics::RootsReader(), roots.Changed)) {
+			statics::SortUnique(roots.Changed);
+			return;
+		}
+		for (auto &[id, state] : roots.Roots)
+			PipelineInternals::StaticStale(state.World) = true;
+	}
+
+	void ForgetRootStatics(ecs::Store &store) {
+		if (auto *journal = store.ResourceMutable<ecs::MembershipJournal>())
+			std::erase_if(journal->Readers, [](const ecs::MembershipJournal::Reader &reader) {
+				return reader.Name == statics::RootsReader();
+			});
 	}
 
 	bool ClientLocalForPhysics(ecs::Store &store, const PhysicsScope &scope, ecs::Entity entity) {
@@ -396,7 +429,7 @@ namespace engine::physics {
 		statics::SortUnique(woken);
 
 		static thread_local std::vector<ecs::Entity> changed;
-		bool whole = !statics::TakeChanges(store, scope, changed) || PipelineInternals::StaticStale(world);
+		bool whole = !statics::TakeChanges(editor, changed) || PipelineInternals::StaticStale(world);
 		// What was taken is lost if a work limit ends this step half way, and the
 		// next one then has to look at everything.
 		PipelineInternals::StaticStale(world) = true;

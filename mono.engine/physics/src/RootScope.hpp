@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <map>
+#include <vector>
 
 namespace engine::physics {
 
@@ -53,6 +54,8 @@ namespace engine::physics {
 	// @since v0.26
 	struct PhysicsRootWorlds {
 		std::map<uint64_t, PhysicsRootState> Roots;
+		// What `TakeRootStatics` took for the step, for all of the roots.
+		std::vector<ecs::Entity> Changed;
 	};
 
 	inline constexpr const char *PHYSICS_ROOT_WORLDS_COMPONENT = "physics.PhysicsRootWorlds";
@@ -81,6 +84,10 @@ namespace engine::physics {
 		PhysicsWorkBudget *Budget = nullptr;
 		// Its joint anchors, or null when joints have nowhere to keep them.
 		JointState *Joints = nullptr;
+		// A ViewportFrame root's: the rows that may have become, stopped being or
+		// moved as a still collider of any world since the step before. Null
+		// sends the root to look at every row.
+		const std::vector<ecs::Entity> *Changed = nullptr;
 	};
 
 	// The primary root's scope: the store's own resources.

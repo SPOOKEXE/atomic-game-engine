@@ -59,4 +59,12 @@ namespace engine::physics {
 		size_t expected,
 		const scene::CollisionShapes *baked
 	);
+
+	// Takes what changed under the ViewportFrame roots since their last step, in
+	// one list for all of them, so a world full of frames keeps one. Called once
+	// before each step they take.
+	void TakeRootStatics(ecs::Store &store, PhysicsRootWorlds &roots);
+
+	// Stops the store keeping that list, for a world whose last root is gone.
+	void ForgetRootStatics(ecs::Store &store);
 }
