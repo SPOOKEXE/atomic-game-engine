@@ -46,7 +46,8 @@ namespace engine::world {
 	//
 	// The values of a component with no serialisation are not in it. The log
 	// names each such component, because two runs may differ there and still have
-	// one fingerprint.
+	// one fingerprint. The Unix time each world was made at is in it, so two
+	// runs made apart agree only when one was restored from the other.
 	//
 	// Costs one full save, so it is for the end of a run rather than each tick.
 	//

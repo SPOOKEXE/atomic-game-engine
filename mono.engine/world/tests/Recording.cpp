@@ -553,6 +553,11 @@ TEST_CASE("a run holding what cannot be saved still has its end checked", "[worl
 		Universe universe;
 		const WorldId id = universe.Create(Named("rec.unsaved"));
 		Build(universe, id, "rec.topic");
+		// Runs are made milliseconds apart, and what a world saves holds the
+		// time it was made.
+		universe.Enter(id, [](Store &store) {
+			store.SetResource(engine::world::WallClock{.UnixEpoch = 1'700'000'000.0});
+		});
 		Recorder recorder;
 		REQUIRE(recorder.Begin(universe));
 		universe.Tick(1.0f / 60.0f);
