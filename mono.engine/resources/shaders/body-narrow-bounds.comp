@@ -43,6 +43,6 @@ void main() {
 		uint count = ClosePoints(points), left = 0u;
 		for (uint at = 0u; at < count; at++)
 			if (points[at].w < most) kept[left++] = vec4(points[at].xyz + normal * 0.5 * points[at].w, points[at].w);
-		EmitContact(a, wall, WORLD_KEY | side, normal, left, kept, vec3(0.0), body.Gravity.w, body.Tuning.x);
+		EmitContact(a, wall, WORLD_KEY | side, 0u, normal, left, kept, vec3(0.0), body.Gravity.w, body.Tuning.x);
 	}
 }

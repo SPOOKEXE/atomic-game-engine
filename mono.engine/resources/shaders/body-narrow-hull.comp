@@ -1,18 +1,13 @@
 #version 450
 
-// Contacts where at least one side is a box or a hull. Two hulls are parted by
-// the best of their face normals and edge pairs, and a face contact is cut to
-// the four points that hold it up.
+// Contacts where at least one side is a box or a hull.
 #extension GL_GOOGLE_include_directive : require
 #include "body-common.glsl"
 #include "body-narrow.glsl"
 #include "body-hull.glsl"
+#include "body-hulls.glsl"
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 7, std430) readonly buffer Pairs { uvec2 rows[]; } pairs;
-
-// B in A's space.
-vec3 pointsB[BODY_HULL_POINTS];
-vec4 planesB[BODY_HULL_FACES];
 
 void RoundAgainstHull(Solid a, Solid b, bool hullIsA) {
 	Solid hull = hullIsA ? a : b, ball = hullIsA ? b : a;
@@ -22,20 +17,14 @@ void RoundAgainstHull(Solid a, Solid b, bool hullIsA) {
 	vec3 normal;
 	vec4 points[4];
 	float most = NEAR + body.Half.w * (length(a.Target) + length(b.Target) + a.Spin + b.Spin);
-	uint count = RoundOnHull(hull.Shape, hull.Scale, to - along, 2.0 * along, size.x, most, normal, points);
+	LoadBodyHull(hull.Shape, hull.Scale);
+	uint count = RoundOnHull(to - along, 2.0 * along, size.x, most, ~0u, normal, points);
 	if (count == 0u) return;
 	vec3 shift = hull.Position - a.Position;
 	for (uint at = 0u; at < count; at++)
 		points[at].xyz = Rotate(hull.Rotation, points[at].xyz + normal * 0.5 * points[at].w) + shift;
 	normal = Rotate(hull.Rotation, hullIsA ? normal : -normal);
 	EmitPair(a, b, normal, count, points);
-}
-
-vec3 CornerOf(bool ofB, uint shape, float scale, uint face, uint at) {
-	uint span = shapes.rows[shape].Faces[face];
-	uint count = span >> 16u;
-	uint corner = LoopCorner(shape, (span & 0xFFFFu) + (at >= count ? at - count : at));
-	return ofB ? pointsB[corner] : shapes.rows[shape].Points[corner].xyz * scale;
 }
 
 void main() {
@@ -53,164 +42,14 @@ void main() {
 		RoundAgainstHull(a, b, roundB);
 		return;
 	}
-
 	float most = NEAR + body.Half.w * (length(a.Target) + length(b.Target) + a.Spin + b.Spin);
-	vec4 turn = Multiply(Conjugate(a.Rotation), b.Rotation);
-	vec3 shift = RotateBack(a.Rotation, b.Position - a.Position);
-	uint pointsOfA = shapes.rows[a.Shape].PointCount, pointsOfB = shapes.rows[b.Shape].PointCount;
-	uint facesOfA = shapes.rows[a.Shape].FaceCount, facesOfB = shapes.rows[b.Shape].FaceCount;
-	for (uint at = 0u; at < pointsOfB; at++)
-		pointsB[at] = Rotate(turn, shapes.rows[b.Shape].Points[at].xyz * b.Scale) + shift;
-
-	float bestA = -1e30, bestB = -1e30;
-	uint faceA = 0u, faceB = 0u;
-	for (uint face = 0u; face < facesOfA; face++) {
-		vec4 plane = shapes.rows[a.Shape].Planes[face];
-		float least = 1e30;
-		for (uint at = 0u; at < pointsOfB; at++)
-			least = min(least, dot(plane.xyz, pointsB[at]));
-		least -= plane.w * a.Scale;
-		if (least > bestA) {
-			bestA = least;
-			faceA = face;
-		}
-	}
-	if (bestA > most) return;
-	for (uint face = 0u; face < facesOfB; face++) {
-		vec4 plane = shapes.rows[b.Shape].Planes[face];
-		vec3 n = Rotate(turn, plane.xyz);
-		plane = vec4(n, plane.w * b.Scale + dot(n, shift));
-		planesB[face] = plane;
-		float least = 1e30;
-		for (uint at = 0u; at < pointsOfA; at++)
-			least = min(least, dot(n, shapes.rows[a.Shape].Points[at].xyz));
-		least = least * a.Scale - plane.w;
-		if (least > bestB) {
-			bestB = least;
-			faceB = face;
-		}
-	}
-	if (bestB > most) return;
-
-	float bestEdge = -1e30;
-	vec3 edgeNormal = vec3(0.0), edgeA = vec3(0.0), edgeB = vec3(0.0), alongA = vec3(0.0), alongB = vec3(0.0);
-	uint edgesOfA = shapes.rows[a.Shape].EdgeCount, edgesOfB = shapes.rows[b.Shape].EdgeCount;
-	for (uint one = 0u; one < edgesOfA; one++) {
-		uint word = shapes.rows[a.Shape].Edges[one];
-		vec3 n0 = shapes.rows[a.Shape].Planes[word >> 16u & 0xFFu].xyz;
-		vec3 n1 = shapes.rows[a.Shape].Planes[word >> 24u].xyz;
-		vec3 p = shapes.rows[a.Shape].Points[word & 0xFFu].xyz * a.Scale;
-		vec3 d = shapes.rows[a.Shape].Points[word >> 8u & 0xFFu].xyz * a.Scale - p;
-		vec3 arcA = cross(n1, n0);
-		for (uint two = 0u; two < edgesOfB; two++) {
-			uint other = shapes.rows[b.Shape].Edges[two];
-			vec3 m0 = -planesB[other >> 16u & 0xFFu].xyz, m1 = -planesB[other >> 24u].xyz;
-			// The pair only bounds the sum of both solids where the arcs of
-			// its faces cross on the ball of normals.
-			float c0 = dot(m0, arcA), c1 = dot(m1, arcA);
-			if (c0 * c1 >= 0.0) continue;
-			vec3 arcB = cross(m1, m0);
-			float d0 = dot(n0, arcB), d1 = dot(n1, arcB);
-			if (d0 * d1 >= 0.0 || c0 * d1 <= 0.0) continue;
-			vec3 q = pointsB[other & 0xFFu], e = pointsB[other >> 8u & 0xFFu] - q;
-			vec3 n = cross(d, e);
-			float size = dot(n, n);
-			if (size < 1e-5 * dot(d, d) * dot(e, e)) continue;
-			n /= sqrt(size);
-			if (dot(n, p) < 0.0) n = -n;
-			float apart = dot(n, q - p);
-			if (apart > bestEdge) {
-				bestEdge = apart;
-				edgeNormal = n;
-				edgeA = p;
-				edgeB = q;
-				alongA = d;
-				alongB = e;
-			}
-		}
-	}
-	if (bestEdge > most) return;
-
+	LoadBodyHull(b.Shape, b.Scale);
 	vec3 normal;
 	vec4 points[4];
-	uint count;
-	// Faces win ties, for the points they bring.
-	if (bestEdge > max(bestA, bestB) + 0.002) {
-		float dd = dot(alongA, alongA), ee = dot(alongB, alongB), de = dot(alongA, alongB);
-		vec3 r = edgeA - edgeB;
-		float dr = dot(alongA, r), er = dot(alongB, r);
-		float s = clamp((de * er - dr * ee) / max(dd * ee - de * de, 1e-12), 0.0, 1.0);
-		float t = clamp((s * de + er) / ee, 0.0, 1.0);
-		normal = edgeNormal;
-		points[0] = vec4(0.5 * (edgeA + s * alongA + edgeB + t * alongB), bestEdge);
-		count = 1u;
-	} else {
-		bool onB = bestB > bestA + 0.001;
-		uint holder = onB ? b.Shape : a.Shape, comer = onB ? a.Shape : b.Shape;
-		float holderScale = onB ? b.Scale : a.Scale, comerScale = onB ? a.Scale : b.Scale;
-		uint face = onB ? faceB : faceA;
-		vec4 plane = onB ? planesB[face] : vec4(shapes.rows[holder].Planes[face].xyz, shapes.rows[holder].Planes[face].w * a.Scale);
-		uint facing = 0u;
-		float least = 1e30;
-		for (uint at = 0u; at < (onB ? facesOfA : facesOfB); at++) {
-			float with = dot(plane.xyz, onB ? shapes.rows[comer].Planes[at].xyz : planesB[at].xyz);
-			if (with < least) {
-				least = with;
-				facing = at;
-			}
-		}
-		vec4 other = onB ? vec4(shapes.rows[comer].Planes[facing].xyz, shapes.rows[comer].Planes[facing].w * a.Scale) : planesB[facing];
-		uint sides = shapes.rows[holder].Faces[face] >> 16u, corners = shapes.rows[comer].Faces[facing] >> 16u;
-		vec3 from = CornerOf(onB, holder, holderScale, face, 0u);
-		vec3 u = normalize(CornerOf(onB, holder, holderScale, face, 1u) - from);
-		OpenPoints(u, cross(plane.xyz, u));
-		// Corners of the far face that lie over the near one, and where its
-		// edges cross the near one's sides.
-		vec4 lowest = vec4(0.0, 0.0, 0.0, 1e30);
-		vec3 q0 = CornerOf(!onB, comer, comerScale, facing, 0u);
-		for (uint at = 0u; at < corners; at++) {
-			vec3 q1 = CornerOf(!onB, comer, comerScale, facing, at + 1u);
-			bool over = true;
-			vec3 r0 = from;
-			for (uint side = 0u; side < sides; side++) {
-				vec3 r1 = CornerOf(onB, holder, holderScale, face, side + 1u);
-				vec3 edge = r1 - r0, out_ = cross(edge, plane.xyz);
-				float s0 = dot(out_, q0 - r0), s1 = dot(out_, q1 - r0);
-				if (s0 > 0.0) over = false;
-				if (s0 * s1 < 0.0) {
-					vec3 p = mix(q0, q1, s0 / (s0 - s1));
-					float along = dot(p - r0, edge);
-					if (along >= 0.0 && along <= dot(edge, edge)) OfferPoint(vec4(p, dot(plane.xyz, p) - plane.w));
-				}
-				r0 = r1;
-			}
-			float height = dot(plane.xyz, q0) - plane.w;
-			if (over) OfferPoint(vec4(q0, height));
-			if (height < lowest.w) lowest = vec4(q0, height);
-			q0 = q1;
-		}
-		// Corners of the near face that lie under the far one.
-		if (least < -0.05) {
-			vec3 r = from;
-			for (uint side = 0u; side < sides; side++) {
-				vec3 p = r + plane.xyz * ((other.w - dot(other.xyz, r)) / least);
-				bool under = true;
-				vec3 c0 = CornerOf(!onB, comer, comerScale, facing, 0u);
-				for (uint at = 0u; at < corners; at++) {
-					vec3 c1 = CornerOf(!onB, comer, comerScale, facing, at + 1u);
-					if (dot(cross(c1 - c0, other.xyz), p - c0) > 0.0) under = false;
-					c0 = c1;
-				}
-				if (under) OfferPoint(vec4(p, dot(plane.xyz, p) - plane.w));
-				r = CornerOf(onB, holder, holderScale, face, side + 1u);
-			}
-		}
-		count = ClosePoints(points);
-		if (count == 0u && max(bestA, bestB) < 0.0) points[count++] = lowest;
-		for (uint at = 0u; at < count; at++)
-			points[at].xyz -= plane.xyz * 0.5 * points[at].w;
-		normal = onB ? -plane.xyz : plane.xyz;
-	}
+	uint count = HullsMeet(
+		a, Multiply(Conjugate(a.Rotation), b.Rotation), RotateBack(a.Rotation, b.Position - a.Position), most, ~0u,
+		normal, points
+	);
 	for (uint at = 0u; at < count; at++)
 		points[at].xyz = Rotate(a.Rotation, points[at].xyz);
 	EmitPair(a, b, Rotate(a.Rotation, normal), count, points);

@@ -10,8 +10,13 @@ const uint CONTACT_WORLD = 16u;
 const uint CONTACT_TOUCHED = 32u;
 // Found again in the step after.
 const uint CONTACT_KEPT = 64u;
-// Set in the partner key of a contact with something that is not a body.
+// Set in the partner key of a contact with something that is not a body, and
+// with it for one of the world's colliders, whose slot is below.
 const uint WORLD_KEY = 0x80000000u;
+const uint COLLIDER_KEY = 0x40000000u;
+// Bits of `Info.w` from here up tell apart contacts with one partner: which
+// triangle of a mesh, plus one.
+const uint CONTACT_FEATURE_SHIFT = 8u;
 
 struct BodyContact {
 	// w the mass the pair has along any direction, lever arms aside.

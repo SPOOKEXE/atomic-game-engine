@@ -1,21 +1,34 @@
-// What both narrow phases share: the two solids of a pair, choosing four points
+// What every narrow phase shares: the two solids of a pair, choosing four points
 // out of many, and writing a contact with the impulses it had last step.
+//
+// Define `BODY_NARROW_WORLD` for the pass against the world, which finds each
+// body's index of last step in its pair rather than in a table, and binds no
+// state.
 #define BODY_SHAPES_BINDING 0
 #include "body-shapes.glsl"
 #include "body-active.glsl"
 #include "body-contact.glsl"
 layout(set = 0, binding = 1, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
+#ifdef BODY_NARROW_WORLD
+// The step before: whose contacts are whose, and those.
+layout(set = 0, binding = 2, std430) readonly buffer OldAdjacency { uint words[]; } oldAdjacency;
+layout(set = 0, binding = 3, std430) readonly buffer OldContacts { BodyContact rows[]; } oldContacts;
+layout(set = 0, binding = 4, std430) readonly buffer OldImpulses { BodyImpulse rows[]; } oldImpulses;
+// A's active index last step, which the pair brings.
+uint oldIndexOfA = BODY_NONE;
+#else
 layout(set = 0, binding = 2, std430) readonly buffer States { uint words[]; } states;
 // The step before: its active indices, whose contacts are whose, and those.
 layout(set = 0, binding = 3, std430) readonly buffer OldActiveOf { uint words[]; } oldActiveOf;
 layout(set = 0, binding = 4, std430) readonly buffer OldAdjacency { uint words[]; } oldAdjacency;
 layout(set = 0, binding = 5, std430) readonly buffer OldContacts { BodyContact rows[]; } oldContacts;
 layout(set = 0, binding = 6, std430) readonly buffer OldImpulses { BodyImpulse rows[]; } oldImpulses;
+#define BODY_STATE_WORDS states.words
+#include "body-state.glsl"
+#endif
 layout(set = 1, binding = 0, std430) buffer Contacts { BodyContact rows[]; } contacts;
 layout(set = 1, binding = 1, std430) buffer Impulses { BodyImpulse rows[]; } impulses;
 layout(set = 1, binding = 2, std430) buffer Counters { uint words[]; } counters;
-#define BODY_STATE_WORDS states.words
-#include "body-state.glsl"
 
 // Points closer than this to one of last step's take over its impulse.
 const float SAME_POINT = 0.02;
@@ -44,6 +57,7 @@ Solid SolidOfActive(uint index) {
 	);
 }
 
+#ifndef BODY_NARROW_WORLD
 Solid SolidOf(uint partner) {
 	if ((partner & 0x80000000u) == 0u) return SolidOfActive(partner);
 	uint slot = partner & 0x7FFFFFFFu;
@@ -52,6 +66,7 @@ Solid SolidOf(uint partner) {
 		s.Position, s.Rotation, s.Scale, 0.0, s.Shape, slot, BODY_NONE, vec3(0.0), vec3(0.0), vec3(0.0), 0.0
 	);
 }
+#endif
 
 // --- choosing points --------------------------------------------------------
 
@@ -108,18 +123,22 @@ uint ClosePoints(out vec4 points[4]) {
 // --- writing a contact ------------------------------------------------------
 
 // Last step's contact between the same two, or `BODY_NONE`. `turned` is set when
-// A was B then.
-uint FindOld(Solid a, uint key, out bool turned) {
+// A was B then. `feature` tells apart the triangles of one mesh.
+uint FindOld(Solid a, uint key, uint feature, out bool turned) {
 	turned = false;
+#ifdef BODY_NARROW_WORLD
+	uint mine = oldIndexOfA, theirs = BODY_NONE;
+#else
 	uint mine = oldActiveOf.words[a.Slot];
 	uint theirs = (key & WORLD_KEY) != 0u ? BODY_NONE : oldActiveOf.words[key];
+#endif
 	uint from = mine != BODY_NONE ? mine : theirs;
 	if (from == BODY_NONE) return BODY_NONE;
 	uint end = oldAdjacency.words[from];
 	for (uint at = from == 0u ? 0u : oldAdjacency.words[from - 1u]; at < end; at++) {
 		uint row = oldAdjacency.words[body.Limits.y + 1u + at];
 		uvec4 info = oldContacts.rows[row].Info;
-		if (info.x == mine && info.z == key) return row;
+		if (info.x == mine && info.z == key && info.w >> CONTACT_FEATURE_SHIFT == feature) return row;
 		if (theirs != BODY_NONE && info.x == theirs && info.z == a.Slot) {
 			turned = true;
 			return row;
@@ -131,8 +150,8 @@ uint FindOld(Solid a, uint key, out bool turned) {
 // `points` are from A's centre with the gap in w. `surface` is how fast the
 // world moves where it is touched.
 void EmitContact(
-	Solid a, Solid b, uint key, vec3 normal, uint count, vec4 points[4], vec3 surface, float friction,
-	float restitution
+	Solid a, Solid b, uint key, uint feature, vec3 normal, uint count, vec4 points[4], vec3 surface,
+	float friction, float restitution
 ) {
 	if (count == 0u) return;
 	uint at = atomicAdd(counters.words[COUNT_MANIFOLDS], 1u);
@@ -151,7 +170,7 @@ void EmitContact(
 	c.Recover = vec4(0.0);
 
 	bool turned;
-	uint old = FindOld(a, key, turned);
+	uint old = FindOld(a, key, feature, turned);
 	uint flags = 0u, before = 0u;
 	float remembered = 0.0;
 	vec3 oldFirst = vec3(0.0), oldSecond = vec3(0.0), shift = vec3(0.0);
@@ -210,7 +229,7 @@ void EmitContact(
 	for (uint p = 0u; p < count; p++)
 		i.Penalty[p] = mass + length(vec3(i.Normal[p], i.First[p], i.Second[p])) / give;
 	c.Normal = vec4(normal, mass);
-	c.Info = uvec4(a.Index, b.Index, key, count | flags | (world ? CONTACT_WORLD : 0u));
+	c.Info = uvec4(a.Index, b.Index, key, count | flags | (world ? CONTACT_WORLD : 0u) | feature << CONTACT_FEATURE_SHIFT);
 	c.Surface = vec4(dot(surface, first), dot(surface, second), give, friction);
 	c.Offset = vec4(offset, met ? 0.0 : bounce);
 	if (world)
@@ -232,5 +251,5 @@ void EmitPair(Solid a, Solid b, vec3 normal, uint count, vec4 points[4]) {
 	uint kept = 0u;
 	for (uint at = 0u; at < count; at++)
 		if (points[at].w < most) points[kept++] = points[at];
-	EmitContact(a, b, b.Slot, normal, kept, points, vec3(0.0), body.Gravity.w, body.Tuning.x);
+	EmitContact(a, b, b.Slot, 0u, normal, kept, points, vec3(0.0), body.Gravity.w, body.Tuning.x);
 }
