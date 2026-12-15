@@ -119,6 +119,11 @@ client or Studio, at the end, and report the check as skipped if they decline.
 
 ## CHATGPT MODEL RULES
 
-Plan with `gpt-6.1-sol` at xhigh reasoning. Review read-only with it first, then
-implement with it at low or medium. Use Luna subagents for quick edits. Keep
-tasks and context focused.
+Plan with `frontier models` at high reasoning. Review read-only with it first, then
+implement with it at low or medium. Use cheaper subagents for quick edits, or use medium frontier models for implementation work.
+Keep tasks and context focused.
+
+At current time:
+- Claude Opus 5.5 is fantastic all purpose but slightly expensive.
+- Claude Fable 5.2 is frontier but basically should not be used, and is very expensive.
+- ChatGPT Astra 6.3 is frontier intelligence for price.
