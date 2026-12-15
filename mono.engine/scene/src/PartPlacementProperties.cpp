@@ -535,8 +535,7 @@ namespace engine::scene::part_detail {
 		// setter above runs.
 		property.PrepareDocument = [](ecs::Store &store, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
-			return !name.IsValid() ||
-				   RegisterCollisionGroup(store, name.Text()) == CollisionGroupStatus::Ok;
+			return !name.IsValid() || RegisterCollisionGroup(store, name.Text()) == CollisionGroupStatus::Ok;
 		};
 		return property;
 	}
