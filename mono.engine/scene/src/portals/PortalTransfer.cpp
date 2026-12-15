@@ -830,7 +830,7 @@ namespace engine::scene {
 						body.Nodes[index].Components.push_back(std::move(copy));
 						continue;
 					}
-					if (const CarriedType *carried = CarriedTypeOf(copy.Type)) {
+					if (CarriedTypeOf(copy.Type)) {
 						ByteWriter writer;
 						descriptor.Write(writer, store.GetComponent(entity, id), 1);
 						copy.Bytes = OwnedPortalBytes(writer);

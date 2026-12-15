@@ -357,19 +357,19 @@ namespace engine::scene {
 			const world::CellSpace &Space = Regions.Space;
 			const world::CellGrid &Grid = Regions.Space.Grid();
 			const uint64_t Tick = Store.Time().Tick;
-			std::vector<world::InterestSource> Sources;
-			std::vector<StreamingEvent> Events;
+			std::vector<world::InterestSource> Sources{};
+			std::vector<StreamingEvent> Events{};
 			// The cell each subtree is in, in their order.
-			std::vector<CellCoordinate> Cells;
+			std::vector<CellCoordinate> Cells{};
 			// Cells a moving body is about to touch.
-			std::vector<CellSpan> Touched;
+			std::vector<CellSpan> Touched{};
 			// Groups the middle of a moving body is about to be in.
-			std::vector<CellCoordinate> TouchedGroups;
+			std::vector<CellCoordinate> TouchedGroups{};
 			// What the regions ask for.
-			std::vector<world::CellHold> Holds;
+			std::vector<world::CellHold> Holds{};
 			// The entries somebody may be near, and those a moving body may touch.
-			std::vector<uint8_t> Near;
-			std::vector<uint8_t> Reached;
+			std::vector<uint8_t> Near{};
+			std::vector<uint8_t> Reached{};
 
 			const StreamingCellDeclaration *DeclarationOf(const CellCoordinate &cell) const {
 				const auto at = Subtrees.Index.ByCoordinate.Find(cell);

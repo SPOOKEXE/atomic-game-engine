@@ -55,13 +55,13 @@ namespace engine::physics {
 		ecs::Entity Player;
 		// The bodies stepped last tick, in id order, and the rows the step left.
 		//@{
-		std::vector<ecs::Entity> Bodies;
-		std::vector<scene::Transform> Placed;
-		std::vector<scene::Motion> Moving;
+		std::vector<ecs::Entity> Bodies{};
+		std::vector<scene::Transform> Placed{};
+		std::vector<scene::Motion> Moving{};
 		//@}
 		// Where each body was after each of the last `Filled` steps: body `b`
 		// of step `s` is at `b * OWNED_HISTORY + s % OWNED_HISTORY`.
-		std::vector<core::Vector3> History;
+		std::vector<core::Vector3> History{};
 		size_t Steps = 0;
 		size_t Filled = 0;
 		// Times the server's rows replaced the client's.

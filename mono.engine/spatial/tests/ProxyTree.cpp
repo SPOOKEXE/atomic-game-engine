@@ -111,7 +111,7 @@ TEST_CASE("a tree edited a proxy at a time agrees with a grid built over the res
 		grid.Rebuild(all);
 		for (int ask = 0; ask < 20; ask++) {
 			const AABB volume = box();
-			const LayerMask mask{1u + random() % 7};
+			const LayerMask mask{uint32_t(1 + random() % 7)};
 			CHECK(Overlapping(tree, volume, mask) == Overlapping(grid, volume, mask));
 			const Vector3 motion = ask == 0 ? Vector3{} : point();
 			CHECK(Swept(tree, volume, motion) == Swept(grid, volume, motion));

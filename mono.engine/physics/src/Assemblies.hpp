@@ -35,7 +35,7 @@ namespace engine::physics {
 		// The part in the root's frame.
 		core::CFrame Local;
 		// The part's own centre of mass in the root's frame.
-		core::Vector3 Centre;
+		core::Vector3 Centre{};
 		// Kilograms, and the moments in the root's axes about the part's own
 		// centre: xx, yy, zz, xy, xz, yz. Zero for a part that is not dynamic.
 		float Mass = 0.0f;

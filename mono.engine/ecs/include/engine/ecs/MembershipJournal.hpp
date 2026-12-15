@@ -46,12 +46,12 @@ namespace engine::ecs {
 		// One cache and what it has not heard about yet.
 		struct Reader {
 			core::Name Name;
-			std::vector<ComponentId> Subjects;
+			std::vector<ComponentId> Subjects{};
 			// Components whose cleared writes are kept, and the one whose rows are
 			// left out of that, invalid for none.
-			std::vector<ComponentId> Written;
-			ComponentId Without;
-			std::vector<Entity> Unread;
+			std::vector<ComponentId> Written{};
+			ComponentId Without{};
+			std::vector<Entity> Unread{};
 			bool Lost = true;
 
 			// Lists an entity, or gives the list up when it is full.

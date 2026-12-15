@@ -293,7 +293,7 @@ namespace engine::world {
 		uint32_t Capacity = 1;
 
 		// Where clients reach it, without a port. Empty for this machine.
-		std::string Address;
+		std::string Address{};
 	};
 
 	// Spawns hosts, watches them, and restarts the ones that die.

@@ -72,9 +72,9 @@ namespace engine::scene {
 		uint32_t Instances = 0;
 		// Those instances, as `ecs::Store::Shelve` writes them. Empty unless
 		// stored and not in `Spilled`.
-		std::vector<std::byte> Contents;
+		std::vector<std::byte> Contents{};
 		// The same bytes when the host's spill has them, or null.
-		std::shared_ptr<world::SpilledCell> Spilled;
+		std::shared_ptr<world::SpilledCell> Spilled{};
 		// Where the world's zero was when they were stored, in metres from
 		// the true zero (`world::WorldOrigin`). They move by the difference
 		// when they come back.
@@ -108,7 +108,7 @@ namespace engine::scene {
 		bool Viewed = false;
 		// Where the cells of this run of the world go when they leave it, or null
 		// to keep them in memory.
-		std::shared_ptr<world::CellSpill> Spill;
+		std::shared_ptr<world::CellSpill> Spill{};
 	};
 
 	// Ticks between two looks at who is near what.

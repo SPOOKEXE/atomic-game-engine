@@ -95,8 +95,8 @@ namespace engine::deform::detail {
 	// other uses `.X`.
 	struct Dual {
 		float Penalty = 0.0f;
-		Vector3 Lambda;
-		Vector3 Error;
+		Vector3 Lambda{};
+		Vector3 Error{};
 		// This substep's, for every sweep to read: the link's mass over h^2
 		// and the compliance it is held with (none for one held hard).
 		float Unit = 0.0f;

@@ -85,7 +85,7 @@ namespace engine::physics {
 		float Fraction = 1.0f;
 		// The way the fixed thing that stopped it pushes it, or zero when a
 		// movable body or what it is held to stopped it.
-		core::Vector3 Normal;
+		core::Vector3 Normal{};
 	};
 
 	// Where the continuous step left one body, or the root of one assembly,
@@ -93,15 +93,15 @@ namespace engine::physics {
 	// @since v0.27
 	struct PlacedBody {
 		ecs::Entity Owner;
-		core::CFrame Frame;
-		core::Vector3 Linear;
-		core::Vector3 Angular;
+		core::CFrame Frame{};
+		core::Vector3 Linear{};
+		core::Vector3 Angular{};
 		// The share of the step its last velocity carried it for; zero for one
 		// that stopped where it stands.
 		float Carried = 0.0f;
 		// The line every impact of the step pushed it along, or zero when they
 		// did not share one. Across it the body kept its speed the whole step.
-		core::Vector3 Bend;
+		core::Vector3 Bend{};
 	};
 
 	// One impact that stopped or turned a body inside the step. Its end points and
@@ -141,7 +141,7 @@ namespace engine::physics {
 		// The part that leads its assembly.
 		ecs::Entity Root;
 		// The part in the root's frame.
-		core::CFrame Frame;
+		core::CFrame Frame{};
 	};
 
 	// What the broad phase remembers about one collider, beside its box.
@@ -644,8 +644,8 @@ namespace engine::physics {
 		// how much of it that solve's constraints made. They choose where the
 		// next solve starts, see `SOLVER_STEADY_FRACTION`.
 		//@{
-		core::Vector3 LastLinear;
-		core::Vector3 LastChange;
+		core::Vector3 LastLinear{};
+		core::Vector3 LastChange{};
 		//@}
 
 		// Orders by entity, so the list is a sorted array and carrying it from

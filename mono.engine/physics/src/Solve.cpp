@@ -220,7 +220,7 @@ namespace engine::physics {
 			float Spent = 1.0f;
 			// `PlacedBody::Bend`, or the way a hit that stopped the body pushes it.
 			// What lies across it was carried for `Across` of the step.
-			core::Vector3 Bend;
+			core::Vector3 Bend{};
 			float Across = 1.0f;
 
 			core::Vector3 Of(const core::Vector3 &linear) const {

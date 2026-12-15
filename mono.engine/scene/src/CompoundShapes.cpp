@@ -82,8 +82,8 @@ namespace engine::scene {
 
 		struct CompoundBuild {
 			core::Name Name;
-			std::span<const core::Vector3> Vertices;
-			std::span<const uint32_t> Indices;
+			std::span<const core::Vector3> Vertices{};
+			std::span<const uint32_t> Indices{};
 			// Delivered content is worth keeping; a mesh a script edits is not.
 			bool Keep = false;
 			collision::CompoundHull Shape{};

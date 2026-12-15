@@ -75,7 +75,7 @@ namespace engine::scene {
 
 		// Coulomb friction before sliding starts. Absent means the same as
 		// `Friction`; a value below it is raised to it when a pair resolves.
-		std::optional<float> StaticFriction;
+		std::optional<float> StaticFriction{};
 
 		// The resisting torque per newton of normal force, in metres: the
 		// distance a wheel's contact is pushed ahead of its axle.
@@ -88,7 +88,7 @@ namespace engine::scene {
 		// How fast this surface moves under what rests on it, in metres per
 		// second in the part's own frame. The part itself stays where it is, so
 		// this is a conveyor. Only the component along the contact is used.
-		core::Vector3 SurfaceVelocity;
+		core::Vector3 SurfaceVelocity{};
 
 		bool operator==(const SurfaceProperties &) const = default;
 	};
@@ -138,9 +138,9 @@ namespace engine::scene {
 		core::Name Second;
 
 		// Replaces both the static and the dynamic friction of the pair.
-		std::optional<float> Friction;
+		std::optional<float> Friction{};
 
-		std::optional<float> Restitution;
+		std::optional<float> Restitution{};
 
 		// `false` makes the pair pass through each other: no push and no event.
 		bool Enabled = true;

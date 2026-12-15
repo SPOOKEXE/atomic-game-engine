@@ -56,10 +56,10 @@ namespace engine::scene {
 		core::Vector3 Size{1.0f, 1.0f, 1.0f};
 
 		// What it feels like, naming a row in the world's `SurfaceTable`.
-		core::Name Material;
+		core::Name Material{};
 
 		// What it looks like, naming a mesh a presentation module resolves.
-		core::Name Mesh;
+		core::Name Mesh{};
 
 		// Which `BasePart` class to mint, or an invalid id for a plain `Part`.
 		//
@@ -71,7 +71,7 @@ namespace engine::scene {
 		// `BasePart` is refused rather than half-built.
 		//
 		// @since v0.15
-		ecs::ClassId Class;
+		ecs::ClassId Class{};
 
 		// What it collides as.
 		ShapeKind Shape = ShapeKind::Box;

@@ -253,9 +253,9 @@ namespace engine::scene {
 		// Second connected part entity.
 		ecs::Entity Part1;
 		// Joint frame expressed in Part0 local space.
-		core::CFrame C0;
+		core::CFrame C0{};
 		// Joint frame expressed in Part1 local space.
-		core::CFrame C1;
+		core::CFrame C1{};
 		// Whether the joint participates in constraint resolution.
 		bool Enabled = true;
 		// Explicit padding retained for the fixed joint record layout.

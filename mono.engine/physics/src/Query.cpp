@@ -234,15 +234,6 @@ namespace engine::physics {
 			};
 		}
 
-		bool Append(std::span<ecs::Entity> found, ecs::Entity entity, spatial::QueryResult &result) {
-			if (result.Written == found.size()) {
-				result.Overflowed = true;
-				return false;
-			}
-			found[result.Written++] = entity;
-			return true;
-		}
-
 		bool PrimitiveContainsPoint(const ShapeInstance &shape, const core::Vector3 &point) {
 			const core::Vector3 local = shape.Frame.PointToObjectSpace(point);
 			const double x = local.X;

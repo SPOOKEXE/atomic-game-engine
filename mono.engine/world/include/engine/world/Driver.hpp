@@ -341,7 +341,7 @@ namespace engine::world {
 		// A world given to `Start`, and what became of the hosts it had.
 		struct PlacedWorld {
 			core::Name Name;
-			core::Name Host;
+			core::Name Host{};
 
 			// Which run of the host it was given to.
 			uint32_t ProcessIndex = 0;
@@ -361,7 +361,7 @@ namespace engine::world {
 			bool Announced = false;
 
 			// The hosts that could not build it, by process index.
-			std::vector<uint32_t> Refused;
+			std::vector<uint32_t> Refused{};
 		};
 
 		// One shard, and which run of which host its grant is for.

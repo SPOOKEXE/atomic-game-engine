@@ -350,6 +350,11 @@ if(MSVC)
 	# missing one.
 else()
 	set(MONO_COMPILE_OPTIONS -Wall -Wextra -Wpedantic)
+	# GCC takes a `.cpp` inside a unity file for a header, and warns that its
+	# unnamed-namespace types could differ between files. They cannot.
+	if(MONO_UNITY_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+		list(APPEND MONO_COMPILE_OPTIONS -Wno-subobject-linkage)
+	endif()
 	if(MONO_WERROR)
 		list(APPEND MONO_COMPILE_OPTIONS -Werror)
 	endif()

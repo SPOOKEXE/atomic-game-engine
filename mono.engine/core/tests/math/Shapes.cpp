@@ -23,7 +23,7 @@ TEST_CASE("packed floats read back as shapes", "[math][shapes]") {
 	CHECK(triangles[0].B == Vector3{3, 4, 5});
 	CHECK(triangles[1].C == Vector3{15, 16, 17});
 	math::Sphere sphere;
-	std::memcpy(&sphere, words + 1, sizeof(sphere));
+	std::memcpy(static_cast<void *>(&sphere), words + 1, sizeof(sphere));
 	CHECK(sphere.Centre == Vector3{1, 2, 3});
 	CHECK(sphere.Radius == 4.0f);
 	math::Plane plane;

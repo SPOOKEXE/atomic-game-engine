@@ -37,7 +37,7 @@ namespace engine::physics {
 			double kept[N];
 			for (size_t column = 0; column < N; column++)
 				kept[column] = shared.At[ROW][column];
-			const auto take = [&](size_t k) {
+			[[maybe_unused]] const auto take = [&](size_t k) {
 				const double factor = own.At[ROW][k];
 				for (size_t column = 0; column < N; column++)
 					kept[column] -= factor * shared.At[k][column];
