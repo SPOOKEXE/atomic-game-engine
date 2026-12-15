@@ -38,6 +38,7 @@ state until v0.19.
 | `ecs.InstanceClass` | 4 | 4 | yes | . | . | . | yes | Which registered class an entity was created as, so `ClassName` and `:IsA` are a column read rather than a lookup in a side index. |
 | `ecs.InstanceName` | 4 | 4 | yes | . | . | . | yes | An instance's name, interned, so a thousand parts called "Part" cost one string and comparing two names is an integer compare. Names are not unique. |
 | `ecs.InstanceProjection` | 16 | 8 | yes | . | yes | . | yes | Viewer-local source identity for a projected instance, used to remap reads between a canonical row and its local copy; restored metadata is inactive until rebuilt. |
+| `ecs.MembershipJournal` | 24 | 8 | yes | . | . | . | yes | Per-world singleton listing, for each cache that reads it, the entities that gained or lost one of the components it is built from; bounded, and empty in a save. |
 | `ecs.NotArchivable` | 0 | 1 | . | . | . | . | yes | A tag meaning this instance is left out of a save. `Archivable` is `!Has<NotArchivable>`, which is the same fact read the cheap way round. |
 | `ecs.Replicate` | 1 | 1 | yes | yes | . | . | yes | Present on an instance under a client-visible service, kept current by `scene::SyncReplicate`; `Replicates` is the author's `Instance.Replicates`, and false keeps the instance and its subtree on the server. |
 | `ecs.WithholdDescendants` | 0 | 1 | . | . | . | . | yes | A tag meaning `Instance.ReplicateDescendants` is false: the instance replicates and `scene::SyncReplicate` places everything under it as not shown, so clients forget the subtree. The author's alone, kept wherever the instance moves. |
@@ -520,4 +521,4 @@ state until v0.19.
 
 ---
 
-431 components registered by the engine, 0 without a description.
+432 components registered by the engine, 0 without a description.

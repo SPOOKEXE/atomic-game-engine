@@ -116,6 +116,7 @@ namespace engine::ecs {
 			// the entity it visited, so leaving it would make the promoted row
 			// answer to a handle the directory says is dead.
 			state.Tables[where.Archetype].Rename(where.Row, authoritative);
+			NoteRenamed(state, predicted, authoritative);
 		}
 
 		RelinkTree(state, predicted, authoritative);
