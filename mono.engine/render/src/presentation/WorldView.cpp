@@ -373,6 +373,7 @@ namespace engine::render {
 		view.ParticleResidentRevision = frame.Particles.ResidentRevision;
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
+		view.ParticleOrigin = frame.Particles.Origin;
 		view.ParticleBlocks = frame.Particles.BlockCount;
 		view.GpuParticles = frame.GpuParticles;
 		if (view.GpuParticles)
@@ -515,6 +516,7 @@ namespace engine::render {
 					packet.Shader = scene::ContentShaderOf(store, instance);
 					packet.DefinitionRevision = fieldDefinitionRevision;
 					packet.Seconds = time.Elapsed;
+					packet.Origin = world::WorldOriginOf(store);
 					fieldCollected = true;
 				}
 			});

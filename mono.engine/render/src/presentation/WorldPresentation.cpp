@@ -1569,7 +1569,10 @@ namespace engine::render {
 		const uint64_t sourceRevision = system == nullptr ? 0 : system->PresentationRevision;
 		const uint64_t sourceLayoutRevision = system == nullptr ? 0 : system->LayoutRevision;
 		const uint64_t sourceResidentRevision = system == nullptr ? 0 : system->ResidentRevision;
-		if (frame.SourceWorld == sourceWorld && frame.SourceRevision == sourceRevision &&
+		const world::WorldOrigin origin = world::WorldOriginOf(store);
+		const bool moved = world::MoveBetween(frame.Origin, origin) != core::Vector3{};
+		frame.Origin = origin;
+		if (!moved && frame.SourceWorld == sourceWorld && frame.SourceRevision == sourceRevision &&
 			frame.SourceLayoutRevision == sourceLayoutRevision &&
 			frame.SourceResidentRevision == sourceResidentRevision &&
 			frame.SourceSelection == selection.Name && frame.SourceSelectionRevision == selection.Revision) {

@@ -468,6 +468,7 @@ namespace engine::render {
 				view.ParticleBlocks = state.WorldFrame.Particles.BlockCount;
 				view.ParticlePool = state.WorldFrame.Particles.Pool;
 				view.ParticleDelta = index == 0 ? frameSeconds : 0;
+				view.ParticleOrigin = state.WorldFrame.Particles.Origin;
 				view.RibbonVertices = state.Frames[index].Camera.Ribbons.Vertices;
 				view.RibbonRuns = state.Frames[index].Camera.Ribbons.Runs;
 				view.SurfaceBudget = View::SurfaceCaptureBudget{job.Request.RecursionDepth, job.LocalPixels};

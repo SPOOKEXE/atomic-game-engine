@@ -164,6 +164,7 @@ namespace engine::render {
 		// `static_assert`s below are what makes a change to the C++ side fail to
 		// build instead of failing to look right.
 		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
+		constexpr uint32_t PARTICLE_STATE_POSITION_WORD = 10;
 		constexpr uint32_t PARTICLE_EMITTER_WORDS = 5;
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
@@ -257,6 +258,10 @@ namespace engine::render {
 		// drawing from a table that does not describe them yet.
 		constexpr uint32_t PARTICLE_UPDATE_BUDGET = 2048;
 
+		static_assert(
+			offsetof(effects::ParticleState, Position) == PARTICLE_STATE_POSITION_WORD * sizeof(uint32_t),
+			"particle-move.comp is told which word a position starts at"
+		);
 		static_assert(
 			sizeof(effects::ParticleState) == PARTICLE_STATE_WORDS * sizeof(uint32_t),
 			"the state's width is the shader's stride"
@@ -854,7 +859,7 @@ namespace engine::render {
 				}
 			}
 		}
-		for (SDL_GPUComputePipeline **pipeline : {&ParticleStep, &ParticleEmit, &ParticleScatter}) {
+		for (SDL_GPUComputePipeline **pipeline : {&ParticleStep, &ParticleEmit, &ParticleScatter, &ParticleMove}) {
 			if (*pipeline != nullptr) {
 				SDL_ReleaseGPUComputePipeline(Device, *pipeline);
 				*pipeline = nullptr;
@@ -862,6 +867,44 @@ namespace engine::render {
 		}
 		ParticleWorlds.clear();
 		ActiveParticleWorld = nullptr;
+	}
+
+	bool Renderer::Impl::MoveResidentRows(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUBuffer *rows,
+		const std::array<uint32_t, 3> &layout,
+		const core::Vector3 &delta
+	) {
+		if (ParticleMove == nullptr) return false;
+		SDL_GPUStorageBufferReadWriteBinding output{};
+		output.buffer = rows;
+		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
+		if (pass == nullptr) {
+			ENGINE_ERROR("particle move: SDL_BeginGPUComputePass: {}", SDL_GetError());
+			return false;
+		}
+		SDL_BindGPUComputePipeline(pass, ParticleMove);
+		struct {
+			float Delta[4];
+			uint32_t Layout[4];
+		} const move{{delta.X, delta.Y, delta.Z, 0.0f}, {layout[0], layout[1], layout[2], 0}};
+		SDL_PushGPUComputeUniformData(command, 0, &move, sizeof(move));
+		// The widest dispatch a device must take on one axis.
+		constexpr uint32_t WIDEST = 65'535;
+		const uint32_t groups = ParticleWorkgroups(layout[0]);
+		SDL_DispatchGPUCompute(pass, std::min(groups, WIDEST), (groups + WIDEST - 1) / WIDEST, 1);
+		SDL_EndGPUComputePass(pass);
+		return true;
+	}
+
+	void Renderer::Impl::MoveParticleBounds(const world::WorldOrigin &origin) {
+		const auto moved = world::MoveBetween(ActiveParticleWorld->BoundsOrigin, origin);
+		ActiveParticleWorld->BoundsOrigin = origin;
+		if (!moved || *moved == core::Vector3{}) return;
+		for (ParticleCullRecord &record : ActiveParticleWorld->Pool.CullRecords) {
+			record.Bounds.Minimum = record.Bounds.Minimum + *moved;
+			record.Bounds.Maximum = record.Bounds.Maximum + *moved;
+		}
 	}
 
 	Renderer::Impl::ParticleDispatch
@@ -949,6 +992,22 @@ namespace engine::render {
 			);
 			SDL_EndGPUCopyPass(copy);
 		}
+
+		// Before anything is born under the new origin.
+		const world::WorldOrigin &origin = ActiveParticleWorld->BoundsOrigin;
+		if (const auto moved = world::MoveBetween(ActiveParticleWorld->PendingOrigin, origin);
+			moved && *moved != core::Vector3{}) {
+			if (!MoveResidentRows(
+					command,
+					Particles.States,
+					{Particles.Slots, PARTICLE_STATE_WORDS, PARTICLE_STATE_POSITION_WORD},
+					*moved
+				))
+				return {false, dispatches};
+			ActiveParticleWorld->SubmissionPending = true;
+			dispatches++;
+		}
+		ActiveParticleWorld->PendingOrigin = origin;
 
 		// One pass per scatter, because there is no barrier inside a compute pass
 		// and each writes a table the step then reads.
@@ -1251,7 +1310,9 @@ namespace engine::render {
 		// that dispatch. Revision-only refresh left static emitters frozen forever.
 		const bool refresh = rebuildLayout || ActiveParticleWorld->ResidentRefreshPending ||
 							 ActiveParticleWorld->PreparedRevision != view.ParticleRevision ||
-							 view.ParticleDelta > 0.0f;
+							 view.ParticleDelta > 0.0f ||
+							 world::MoveBetween(ActiveParticleWorld->Origin, view.ParticleOrigin) !=
+								 core::Vector3{};
 		if (!refresh) {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkUpdates = 0;
@@ -1264,6 +1325,7 @@ namespace engine::render {
 		}
 		const bool refreshResident =
 			rebuildLayout || ActiveParticleWorld->ResidentRefreshPending ||
+			world::MoveBetween(ActiveParticleWorld->BoundsOrigin, view.ParticleOrigin) != core::Vector3{} ||
 			ActiveParticleWorld->PreparedResidentRevision != view.ParticleResidentRevision;
 
 		if (rebuildLayout) {
@@ -1415,6 +1477,8 @@ namespace engine::render {
 			ParticleGroups.clear();
 			ParticleSpans.clear();
 		}
+
+		MoveParticleBounds(view.ParticleOrigin);
 
 		uint32_t written = rebuildLayout ? 0 : ActiveParticleWorld->PreparedCount;
 		uint32_t emitters = rebuildLayout ? 0 : Particles.EmitWorkItems;
@@ -2190,6 +2254,16 @@ namespace engine::render {
 			state.PreparedFrame = FrameCounter;
 			return {};
 		}
+		// Weather packets leave their origin at zero: weather keeps a world's still.
+		if (const auto moved = world::MoveBetween(state.Origin, source.Origin);
+			moved && *moved != core::Vector3{} && !state.ResetPending) {
+			// Two vec4 a particle, its place first.
+			if (!MoveResidentRows(command, state.States, {state.ActiveCount, 8, 0}, *moved))
+				return {};
+			state.SubmissionPending = true;
+			++prepared.Dispatches;
+		}
+		state.Origin = source.Origin;
 		const auto turn = source.Frame.Rotation();
 		const auto fieldTurn = source.ForceField.Frame.Rotation();
 		const auto vector = [](core::Vector3 value, float w) {

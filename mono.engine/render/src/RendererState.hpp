@@ -2165,6 +2165,8 @@ namespace engine::render {
 		SDL_GPUComputePipeline *ParticleStep = nullptr;
 		SDL_GPUComputePipeline *ParticleEmit = nullptr;
 		SDL_GPUComputePipeline *ParticleScatter = nullptr;
+		// Moves a resident pool with its world's origin.
+		SDL_GPUComputePipeline *ParticleMove = nullptr;
 
 		// Authored initial conditions seed device-local state. Only a bounded draw
 		// cohort crosses the raster pipeline; the full requested population stays
@@ -2208,6 +2210,9 @@ namespace engine::render {
 			ecs::Entity DefinitionSource = ecs::NULL_ENTITY;
 			uint64_t DefinitionRevision = 0;
 			bool DefinitionValid = false;
+			// The origin the resident particles are relative to. A command that
+			// is not submitted starts the population over.
+			world::WorldOrigin Origin;
 		};
 		std::vector<GpuParticleFieldWorld> GpuParticleFieldWorlds;
 		GpuParticleFieldWorld *ActiveGpuParticleFieldWorld = nullptr;
@@ -2544,6 +2549,15 @@ namespace engine::render {
 			bool StateInitialisationPending = false;
 			//@}
 
+			// The origin the resident particles are relative to, the one they
+			// will be when the recorded command is submitted, and the one the
+			// host's cull bounds are.
+			//@{
+			world::WorldOrigin Origin;
+			world::WorldOrigin PendingOrigin;
+			world::WorldOrigin BoundsOrigin;
+			//@}
+
 			// Written by this world's compute step and read as its vertex stream.
 			// There is no transfer buffer: these rows never live on the host.
 			SDL_GPUBuffer *Buffer = nullptr;
@@ -2592,6 +2606,20 @@ namespace engine::render {
 			uint32_t Count = 0;
 		};
 		ParticleDispatch DispatchParticles(SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+
+		// Records the pass that moves the position in every row of a pool.
+		//
+		// @param layout Rows, words in a row, and the word a position starts at.
+		// @return False when the device refused it, with nothing recorded.
+		bool MoveResidentRows(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUBuffer *rows,
+			const std::array<uint32_t, 3> &layout,
+			const core::Vector3 &delta
+		);
+
+		// Moves the active world's host cull bounds to `origin`.
+		void MoveParticleBounds(const world::WorldOrigin &origin);
 
 		void ReleaseParticlePool();
 
@@ -2902,7 +2930,9 @@ namespace engine::render {
 				}
 				if (submitted) {
 					world.CarriedDelta = 0.0f;
+					world.Origin = world.PendingOrigin;
 				} else {
+					world.PendingOrigin = world.Origin;
 					world.PreparedRevisionValid = false;
 					world.CarriedDelta = world.PendingDelta;
 					if (world.StateInitialisationPending) {

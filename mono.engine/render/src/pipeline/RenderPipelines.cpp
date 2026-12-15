@@ -1288,6 +1288,7 @@ namespace engine::render {
 			ParticleStep = LoadComputePipeline("particle-step.comp", 0, 4, 0, 2, 64, 1);
 			ParticleEmit = LoadComputePipeline("particle-emission.comp", 0, 2, 0, 2, 64, 1);
 			ParticleScatter = LoadComputePipeline("particle-scatter.comp", 0, 1, 0, 1, 64, 1);
+			ParticleMove = LoadComputePipeline("particle-move.comp", 0, 0, 0, 1, 64, 1);
 			GpuParticleFieldStep = LoadComputePipeline("gpu-particle-field.comp", 1, 2, 0, 2, 256, 1);
 			beginGroup(ShaderGroup::EnvironmentCompute);
 			EnvironmentSkyCompute = LoadComputePipeline("environment.comp", 6, 0, 1, 0, 8, 8);

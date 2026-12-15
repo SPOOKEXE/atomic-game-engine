@@ -24,6 +24,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <glm/mat4x4.hpp>
 
@@ -189,6 +190,8 @@ namespace engine::render {
 		uint64_t DefinitionRevision = 0;
 		// Source-world time keeps retained images current while device positions advance.
 		double Seconds = 0;
+		// The origin `Frame` and the particles are relative to. They move with it.
+		world::WorldOrigin Origin;
 		// The source's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 		// The source's `Content` hook shader, or invalid for the engine's.
@@ -475,6 +478,10 @@ namespace engine::render {
 		// own different pools and each may advance once. Zero draws the last
 		// prepared state, which is also what a paused view wants.
 		float ParticleDelta = 0.0f;
+
+		// The origin the blocks in `Particles` are relative to. The resident
+		// particles move when it does.
+		world::WorldOrigin ParticleOrigin;
 
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.

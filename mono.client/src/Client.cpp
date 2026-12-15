@@ -5298,6 +5298,7 @@ namespace client {
 			view.ParticleResidentRevision = particles.ResidentRevision;
 			view.ParticlePool = particles.Pool;
 			view.ParticleBlocks = particles.BlockCount;
+			view.ParticleOrigin = particles.Origin;
 		}
 		// The collected scene packet owns the storm's device-local field request.
 		// Omitting it here leaves the normal game view with only authored puffs.

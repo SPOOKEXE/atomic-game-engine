@@ -15,7 +15,6 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
-#include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -449,9 +448,8 @@ namespace engine::scene {
 		// Clouds and rain are a function of the place, so moving the numbers
 		// would move the weather.
 		(void)world::RegisterOriginHold("weather", HasRow<WeatherCompute>);
-		// Their state is on the device, where no shift reaches.
+		// Its state is on the device, where no shift reaches.
 		(void)world::RegisterOriginHold("a device body field", HasRow<GpuBodyField>);
-		(void)world::RegisterOriginHold("a device particle field", HasRow<GpuParticleField>);
 		(void)world::RegisterOriginHold("a far model outside the world", StoredModelIsFar);
 		(void)world::RegisterOriginHold("a wormhole to another world", HasMouthToAnotherWorld);
 	}

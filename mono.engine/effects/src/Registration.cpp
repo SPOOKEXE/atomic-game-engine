@@ -10,6 +10,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <array>
 #include <string_view>
@@ -260,8 +261,28 @@ namespace engine::effects {
 	}
 
 	namespace {
+		// Moves live particles and recorded trail points with a world's origin.
+		// An emitter's own frame and the ribbons are worked out again from the
+		// instances, which the scene moves.
+		void ShiftEffects(ecs::Store &store, const core::Vector3 &delta) {
+			if (auto *particles = store.ResourceMutable<ParticleSystem>()) {
+				for (ParticleState &state : particles->States)
+					state.Position = state.Position + delta;
+				for (ParticleInstance &instance : particles->Instances)
+					instance.Position = instance.Position + delta;
+			}
+			store.Each<Trail>([&](ecs::Entity entity, Trail &trail) {
+				if (scene::HasOwnSpace(store, entity)) return;
+				for (size_t point = 0; point < TRAIL_POINTS; point++) {
+					trail.Top[point] = trail.Top[point] + delta;
+					trail.Bottom[point] = trail.Bottom[point] + delta;
+				}
+			});
+		}
+
 		void RegisterEffectComponentsOnce() {
 			scene::RegisterSceneComponents();
+			(void)world::RegisterOriginShift("effects", ShiftEffects);
 
 			ecs::Components::Register<ParticleEmitter>(
 				"effects.ParticleEmitter", WriteEmitters, ReadEmitters

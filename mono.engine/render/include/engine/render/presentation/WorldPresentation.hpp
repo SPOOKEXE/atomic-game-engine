@@ -21,6 +21,7 @@
 #include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -220,6 +221,9 @@ namespace engine::render {
 
 		// Number of blocks the world has allocated.
 		uint32_t BlockCount = 0;
+
+		// The world's origin the blocks are relative to.
+		world::WorldOrigin Origin;
 
 		// Monotonically identifies the collected presentation state.
 		uint64_t Revision = 0;

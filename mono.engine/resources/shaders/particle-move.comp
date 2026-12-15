@@ -1,0 +1,31 @@
+#version 450
+
+// Moves every row's position in a resident pool when its world's origin moves.
+//
+// Positions on the device are relative to the world's origin like the rest of
+// the world, and no host copy of them exists. Runs before a frame's births, so
+// that a newborn, placed under the new origin, is not moved. Free rows move too:
+// nothing reads a place in one.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 1, binding = 0) buffer Rows { uint words[]; } rows;
+
+layout(set = 2, binding = 0) uniform Move {
+	// xyz: metres to add.
+	vec4 Delta;
+	// x: how many rows. y: words in a row. z: the word its position starts at.
+	uvec4 Layout;
+} move_;
+
+void main() {
+	uint row = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 64u * 65535u;
+	if (row >= move_.Layout.x) {
+		return;
+	}
+	uint at = row * move_.Layout.y + move_.Layout.z;
+	for (uint axis = 0u; axis < 3u; axis++) {
+		float moved = uintBitsToFloat(rows.words[at + axis]) + move_.Delta[axis];
+		rows.words[at + axis] = floatBitsToUint(moved);
+	}
+}
