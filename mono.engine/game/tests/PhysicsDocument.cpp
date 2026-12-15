@@ -73,6 +73,11 @@ TEST_CASE("contact policy is saved by name and loads without the rows it cannot 
 		const auto part = store.CreateInstance(PartClass(), "Arrow");
 		const Name group("Projectiles");
 		REQUIRE(store.SetProperty(part, Name("CollisionGroup"), &group, sizeof(group)));
+		// A character's limbs stand in no group at all.
+		Collider *limb = store.GetMutable<Collider>(store.CreateInstance(PartClass(), "Limb"));
+		REQUIRE(limb != nullptr);
+		limb->Layer = engine::spatial::LayerMask::None();
+		limb->Mask = engine::spatial::LayerMask::None();
 
 		SurfaceProperties belt{.Friction = 0.7f, .Restitution = 0.125f, .StaticFriction = 0.9f};
 		belt.RollingResistance = 0.01f;
@@ -95,6 +100,10 @@ TEST_CASE("contact policy is saved by name and loads without the rows it cannot 
 		REQUIRE(arrow != nullptr);
 		CHECK(CollisionGroupOf(store, *arrow) == Name("Projectiles"));
 		CHECK(arrow->Mask == groups.MaskFor(groups.IndexOf(Name("Projectiles"))));
+		const Collider *limb = store.Get<Collider>(store.FindFirstRoot("Limb"));
+		REQUIRE(limb != nullptr);
+		CHECK(limb->Layer == engine::spatial::LayerMask::None());
+		CHECK(limb->Mask == engine::spatial::LayerMask::None());
 		REQUIRE(store.Resource<SurfaceTable>() != nullptr);
 		CHECK(*store.Resource<SurfaceTable>() == surfaces);
 	};

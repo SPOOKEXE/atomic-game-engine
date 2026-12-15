@@ -479,7 +479,8 @@ namespace engine::scene::part_detail {
 	//
 	// A **name** crosses, never the index: which bit a group holds depends on
 	// the order this world registered its groups in. `scene/CollisionGroups.hpp`
-	// is the world's table.
+	// is the world's table. The empty name is a part in no group, such as a
+	// character's limb: it meets nothing, and it has to survive a save.
 	PropertyDescriptor CollisionGroupProperty() {
 		PropertyDescriptor property;
 		property.Name = core::Name("CollisionGroup");
@@ -501,6 +502,16 @@ namespace engine::scene::part_detail {
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
+			if (!name.IsValid()) {
+				Collider *collider = store.GetMutable<Collider>(instance);
+				if (collider == nullptr) {
+					return false;
+				}
+				collider->Layer = spatial::LayerMask::None();
+				collider->Mask = spatial::LayerMask::None();
+				return true;
+			}
+
 			const spatial::CollisionGroups &groups = CollisionGroupsOf(store);
 			if (groups.IndexOf(name) == spatial::NO_GROUP) {
 				// Refused rather than defaulted. A typo that silently put a
@@ -524,7 +535,8 @@ namespace engine::scene::part_detail {
 		// setter above runs.
 		property.PrepareDocument = [](ecs::Store &store, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
-			return name.IsValid() && RegisterCollisionGroup(store, name.Text()) == CollisionGroupStatus::Ok;
+			return !name.IsValid() ||
+				   RegisterCollisionGroup(store, name.Text()) == CollisionGroupStatus::Ok;
 		};
 		return property;
 	}
