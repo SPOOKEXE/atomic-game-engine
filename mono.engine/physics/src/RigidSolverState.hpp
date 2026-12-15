@@ -55,9 +55,12 @@ namespace engine::physics {
 		// pose: one, or zero for one the sweep stopped or this step woke, or the
 		// rest of the step after its last impact for a continuous one.
 		std::vector<float> Spent;
-		// `PlacedBody::Bend` of each body, empty when no impact was solved inside
-		// the step.
+		// `PlacedBody::Bend` of each body, or `StoppedBody::Normal` of one the
+		// solve moves across it; empty when neither happened this step.
 		std::vector<core::Vector3> Bends;
+		// The share of the step each body was carried across its bend: one, or
+		// for one a hit stopped, the share before the hit.
+		std::vector<float> Across;
 		// Where the body starts the descent.
 		std::vector<core::Vector3> Start;
 		//@}
@@ -163,6 +166,7 @@ namespace engine::physics {
 			visit(Movable);
 			visit(Spent);
 			visit(Bends);
+			visit(Across);
 			visit(Start);
 			visit(Solid);
 			visit(ContactEdges);

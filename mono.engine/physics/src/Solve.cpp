@@ -210,21 +210,28 @@ namespace engine::physics {
 			if (body.Turns) InertiaTensor(inverse, frame, body.Inertia);
 		}
 
+		// A contact holds a body across a hit when the cosine between their
+		// normals is below this.
+		constexpr float ACROSS_HIT = 0.5f;
+
 		// How much of a body's motion was behind it when it reached the pose the
 		// solver reads.
 		struct StepShare {
 			float Spent = 1.0f;
-			// `PlacedBody::Bend`: what lies across it was carried the whole step.
+			// `PlacedBody::Bend`, or the way a hit that stopped the body pushes it.
+			// What lies across it was carried for `Across` of the step.
 			core::Vector3 Bend;
+			float Across = 1.0f;
 
 			core::Vector3 Of(const core::Vector3 &linear) const {
 				if (Bend == core::Vector3{}) return linear * Spent;
-				return linear - Bend * (Bend.Dot(linear) * (1.0f - Spent));
+				return linear * Across - Bend * (Bend.Dot(linear) * (Across - Spent));
 			}
 		};
 
 		StepShare ShareOf(const RigidSolverState &state, uint32_t body) {
-			return {state.Spent[body], state.Bends.empty() ? core::Vector3{} : state.Bends[body]};
+			if (state.Bends.empty()) return {state.Spent[body]};
+			return {state.Spent[body], state.Bends[body], state.Across[body]};
 		}
 
 		// Builds one contact constraint from its manifold and what its surfaces
@@ -918,19 +925,61 @@ namespace engine::physics {
 			state.Start.resize(bodies.size());
 			for (size_t index = 0; index < bodies.size(); index++)
 				state.Movable[index] = bodies[index].Movable ? 1 : 0;
-			for (const StoppedBody &stopped : PipelineInternals::ContinuousStopped(*world)) {
+			// One the sweep stopped stands at its impact.
+			const std::vector<StoppedBody> &stops = PipelineInternals::ContinuousStopped(*world);
+			const std::vector<PlacedBody> &moved = PipelineInternals::ContinuousPlaced(*world);
+			const bool hit = std::any_of(stops.begin(), stops.end(), [](const StoppedBody &s) {
+				return s.Normal != core::Vector3{};
+			});
+			const bool bent = !moved.empty() || hit;
+			state.Bends.assign(bent ? bodies.size() : 0, core::Vector3{});
+			state.Across.assign(bent ? bodies.size() : 0, 1.0f);
+			for (const StoppedBody &stopped : stops) {
 				const auto found = bodyIndex.find(stopped.Owner.Id);
-				if (found != bodyIndex.end()) state.Spent[found->second] = 0.0f;
+				if (found == bodyIndex.end()) continue;
+				state.Spent[found->second] = 0.0f;
+				if (hit) state.Bends[found->second] = stopped.Normal;
+			}
+			// One a fixed hit stopped came its share of the step across the hit
+			// at the speed it had, and sank into what else holds it, a floor
+			// under it, on the way: the solve redoes that share. One nothing else
+			// fixed holds has nothing to give back. One among movable bodies
+			// stays at its impact: the solve puts those where they stand against
+			// each other, and a settling heap that stops its own parts every
+			// step, moved again, never comes to rest.
+			if (hit) {
+				std::vector<uint8_t> held(bodies.size(), 0), crowded(bodies.size(), 0);
+				for (size_t at = 0; at < manifolds.size(); at++) {
+					const uint32_t first = lead[located[at].first], second = lead[located[at].second];
+					if (manifolds[at].Trigger || manifolds[at].PointCount == 0 || first == second) continue;
+					if (bodies[first].Movable && bodies[second].Movable) {
+						crowded[first] = crowded[second] = 1;
+						continue;
+					}
+					const uint32_t body = bodies[first].Movable ? first : second;
+					if (std::abs(manifolds[at].Normal.Dot(state.Bends[body])) < ACROSS_HIT) held[body] = 1;
+				}
+				for (const JointedBody &jointed : state.Jointed) {
+					const auto found = bodyIndex.find(jointed.Body.Id);
+					if (found != bodyIndex.end()) crowded[found->second] = 1;
+				}
+				for (const StoppedBody &stopped : stops) {
+					const auto found = bodyIndex.find(stopped.Owner.Id);
+					if (found == bodyIndex.end() || stopped.Normal == core::Vector3{}) continue;
+					if (held[found->second] != 0 && crowded[found->second] == 0)
+						state.Across[found->second] = stopped.Fraction;
+					else
+						state.Bends[found->second] = core::Vector3{};
+				}
 			}
 			// One that met something on the way moved only this far at the speed it
 			// has now.
-			const std::vector<PlacedBody> &moved = PipelineInternals::ContinuousPlaced(*world);
-			state.Bends.assign(moved.empty() ? 0 : bodies.size(), core::Vector3{});
 			for (const PlacedBody &placed : moved) {
 				const auto found = bodyIndex.find(placed.Owner.Id);
 				if (found == bodyIndex.end()) continue;
 				state.Spent[found->second] = placed.Carried;
 				state.Bends[found->second] = placed.Bend;
+				state.Across[found->second] = 1.0f;
 			}
 			// A body woken just now was not moved this step either.
 			for (const ecs::Entity roused : state.Roused) {
@@ -1069,10 +1118,18 @@ namespace engine::physics {
 					for (size_t slot = begin; slot < end; slot++) {
 						const uint32_t index = state.Order.Body[slot];
 						SolverBody &body = bodies[index];
-						const float spent = state.Spent[index];
+						const StepShare share = ShareOf(state, index);
+						const float spent = share.Spent;
 						if (spent == 1.0f) {
 							body.CorrectionLinear = blocks.Velocities[slot].Linear - body.LinearVelocity;
 							body.CorrectionAngular = blocks.Velocities[slot].Angular - body.AngularVelocity;
+						} else if (spent == 0.0f && share.Across > 0.0f && share.Across < 1.0f) {
+							// One a fixed hit stopped stays at its impact along the
+							// hit. Across it, what pushes it out of an overlap is owed
+							// whole, and the share of the step it came is redone.
+							const core::Vector3 owed = blocks.Velocities[slot].Linear - blocks.Kept[slot].Linear +
+													   share.Of(blocks.Kept[slot].Linear - body.LinearVelocity);
+							body.CorrectionLinear = owed - share.Bend * share.Bend.Dot(owed);
 						} else if (spent > 0.0f) {
 							// What pushes it out of an overlap is owed whole, and
 							// only the share of the step it moved for is redone.
@@ -1080,7 +1137,7 @@ namespace engine::physics {
 							const BlockVelocity &pushed = blocks.Velocities[slot];
 							body.CorrectionLinear =
 								pushed.Linear - kept.Linear +
-								ShareOf(state, index).Of(kept.Linear - body.LinearVelocity);
+								share.Of(kept.Linear - body.LinearVelocity);
 							body.CorrectionAngular =
 								pushed.Angular - kept.Angular + (kept.Angular - body.AngularVelocity) * spent;
 						}

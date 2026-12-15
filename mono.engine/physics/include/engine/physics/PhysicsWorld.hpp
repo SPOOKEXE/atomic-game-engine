@@ -81,6 +81,9 @@ namespace engine::physics {
 	struct StoppedBody {
 		ecs::Entity Owner;
 		float Fraction = 1.0f;
+		// The way the fixed thing that stopped it pushes it, or zero when a
+		// movable body or what it is held to stopped it.
+		core::Vector3 Normal;
 	};
 
 	// Where the continuous step left one body, or the root of one assembly,
@@ -179,6 +182,8 @@ namespace engine::physics {
 		bool Dynamic = false;
 		// Whether reswept.
 		bool Reswept = false;
+		// The way the hit pushes `First`, from `Second` toward it.
+		core::Vector3 Normal;
 	};
 
 	// Two colliders whose world boxes overlap, and which the layer masks admit.
@@ -1064,6 +1069,8 @@ namespace engine::physics {
 		std::vector<ColliderRecord> ContinuousRecords;
 		std::vector<PlacedCollider> ContinuousShapes;
 		std::vector<float> ContinuousFractions;
+		// Per swept body, `StoppedBody::Normal`.
+		std::vector<core::Vector3> ContinuousStopNormals;
 		// Bodies the sweep stopped short this step, sorted. The solver reads
 		// their pose as the point of impact rather than the end of the step.
 		std::vector<StoppedBody> ContinuousStopped;

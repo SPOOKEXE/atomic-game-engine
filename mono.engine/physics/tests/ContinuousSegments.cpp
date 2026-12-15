@@ -704,7 +704,8 @@ TEST_CASE("a rally along the floor keeps its speed and its height", "[physics][c
 
 // Each step the sweep stops the ball at a wall it then bounces off, with the
 // floor under it sliding by at 240 m/s. However much friction there is, the
-// wall's push neither lifts the ball nor gives it energy.
+// wall's push neither lifts the ball nor gives it energy, and what the ball
+// sank into the floor on its way to the wall is given back.
 TEST_CASE("a swept ball on a floor bounces off walls without lift or gain", "[physics][ccd]") {
 	for (const float friction : {0.0f, 0.25f, 0.5f, 0.75f, 0.9f, 1.0f}) {
 		INFO("friction " << friction);
@@ -730,6 +731,7 @@ TEST_CASE("a swept ball on a floor bounces off walls without lift or gain", "[ph
 		};
 		const float start = energy();
 		float most = 0.0f, slowest = 1000.0f, lifted = 0.0f, spun = 0.0f, furthest = 0.0f, highest = 0.0f;
+		float lowest = 1.0f;
 		for (int step = 0; step < 60; step++) {
 			world.Rows.GetMutable<Motion>(ball)->Linear.Y -= 9.81f / 60.0f;
 			world.Run(1);
@@ -741,6 +743,7 @@ TEST_CASE("a swept ball on a floor bounces off walls without lift or gain", "[ph
 			spun = std::max(spun, moving.Angular.Magnitude());
 			furthest = std::max(furthest, std::abs(at.X - 16.0f));
 			highest = std::max(highest, at.Y);
+			lowest = std::min(lowest, at.Y);
 		}
 		CHECK(most < start * 1.0001f);
 		CHECK(slowest > 235.0f);
@@ -750,5 +753,8 @@ TEST_CASE("a swept ball on a floor bounces off walls without lift or gain", "[ph
 		// The sweep stops it within a millimetre or two of each wall.
 		CHECK(furthest < 1.002f);
 		CHECK(highest < 0.2005f);
+		// Above a half, the wall's grip on the ball and the floor's on its
+		// slide wedge it down faster than the solve can hold it up.
+		if (friction <= 0.5f) CHECK(lowest > 0.199f);
 	}
 }

@@ -103,6 +103,7 @@ namespace engine::physics {
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousRecords));
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousShapes));
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousFractions));
+		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousStopNormals));
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousThresholds));
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousReaches));
 		Add(stats.BroadphaseBuffers, VectorBytes(ContinuousAngularLinearSpeeds));

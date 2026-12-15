@@ -173,6 +173,7 @@ namespace engine::physics {
 		std::vector<ColliderRecord> &records = PipelineInternals::ContinuousRecords(*world);
 		std::vector<PlacedCollider> &shapes = PipelineInternals::ContinuousShapes(*world);
 		std::vector<float> &fractions = PipelineInternals::ContinuousFractions(*world);
+		std::vector<core::Vector3> &stopNormals = PipelineInternals::ContinuousStopNormals(*world);
 		std::vector<float> &thresholds = PipelineInternals::ContinuousThresholds(*world);
 		std::vector<float> &reaches = PipelineInternals::ContinuousReaches(*world);
 		std::vector<float> &angularLinearSpeeds = PipelineInternals::ContinuousAngularLinearSpeeds(*world);
@@ -239,6 +240,7 @@ namespace engine::physics {
 		records.resize(bodyCount);
 		shapes.resize(bodyCount);
 		fractions.assign(bodyCount, 1.0f);
+		stopNormals.assign(bodyCount, core::Vector3{});
 		thresholds.resize(bodyCount);
 		reaches.resize(bodyCount);
 		angularLinearSpeeds.resize(bodyCount);
@@ -375,6 +377,7 @@ namespace engine::physics {
 					reaches.push_back(0.0f);
 					angularLinearSpeeds.push_back(0.0f);
 					fractions.push_back(1.0f);
+					stopNormals.push_back(core::Vector3{});
 					sets.push_back(FREE);
 					modes.push_back(SweepMode::Character);
 					bodyCount++;
@@ -549,7 +552,8 @@ namespace engine::physics {
 						static_cast<uint32_t>(first),
 						static_cast<uint32_t>(second),
 						dynamic,
-						false
+						false,
+						hit.Normal
 					};
 					if (KeepsWholeStep(event)) {
 						out.WholeStep++;
@@ -1049,6 +1053,7 @@ namespace engine::physics {
 							static_cast<uint32_t>(fixedIndex),
 							true,
 							true,
+							hit.Normal
 						};
 						if (KeepsWholeStep(event)) return charge(1);
 						heap.push_back(event);
@@ -1104,6 +1109,7 @@ namespace engine::physics {
 					if (!event.Dynamic) {
 						if (fractions[first] >= 1.0f) {
 							fractions[first] = std::clamp(event.Fraction + event.BiteFraction, 0.0f, 1.0f);
+							stopNormals[first] = event.Normal;
 							if (!scheduleAgainstFrozen(first)) return;
 						}
 						continue;
@@ -1198,8 +1204,11 @@ namespace engine::physics {
 			first.assign(jointed.size(), 1.0f);
 			for (size_t body = 0; body < bodyCount; body++)
 				if (sets[body] != FREE) first[sets[body]] = std::min(first[sets[body]], fractions[body]);
-			for (size_t body = 0; body < bodyCount; body++)
-				if (sets[body] != FREE && reaches[body] > 0.0f) fractions[body] = first[sets[body]];
+			for (size_t body = 0; body < bodyCount; body++) {
+				if (sets[body] == FREE || !(reaches[body] > 0.0f)) continue;
+				if (fractions[body] != first[sets[body]]) stopNormals[body] = core::Vector3{};
+				fractions[body] = first[sets[body]];
+			}
 		}
 
 		std::vector<PlacedBody> &placed = PipelineInternals::ContinuousPlaced(*world);
@@ -1246,7 +1255,7 @@ namespace engine::physics {
 					for (size_t row = 0; row < rows; row++) {
 						const uint32_t body = slots[first + row];
 						if (body == PARKED || fractions[body] >= 1.0f) continue;
-						stopped[body] = StoppedBody{entities[row], fractions[body]};
+						stopped[body] = StoppedBody{entities[row], fractions[body], stopNormals[body]};
 						transforms[row].Frame = Advanced(
 							shapes[body].Shape.Frame,
 							shapes[body].LinearVelocity,

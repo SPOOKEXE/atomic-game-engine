@@ -173,6 +173,10 @@ namespace engine::physics {
 			return world.ContinuousFractions;
 		}
 
+		static std::vector<core::Vector3> &ContinuousStopNormals(PhysicsWorld &world) {
+			return world.ContinuousStopNormals;
+		}
+
 		static std::vector<StoppedBody> &ContinuousStopped(PhysicsWorld &world) {
 			return world.ContinuousStopped;
 		}
