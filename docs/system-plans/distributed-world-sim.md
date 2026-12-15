@@ -3,8 +3,9 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is being built in v0.27, the rest is v0.28.** "What
-exists" was read in the code. The rest is proposed unless it says otherwise.
+**Status: approved. Slice 1a is built in v0.27, the rest is v0.28.** "What slice 1a
+does" and "What exists" describe the code. The rest is proposed unless it says
+otherwise.
 
 ## The idea
 
@@ -130,8 +131,7 @@ paged, so a range costs page slots and not rows. All shards must load the world
 file with the same handles. The first version loads all of it, then drops
 cells it does not own.
 
-This is the riskiest assumption here, so slice 1a proves it. If it fails, this
-plan changes before anything rests on it.
+This was the riskiest assumption here. "What slice 1a does" has what it costs.
 
 ## Moving one cell
 
@@ -295,13 +295,64 @@ right:
 - A client gets no new message. Its capability is still made by the host and
   used once.
 
+## What slice 1a does
+
+`--split-world Town=x:0` on a server runs the world `Town` of a saved game as two
+worlds, cut before cell 0 on the X axis. More cuts make more shards, as in
+`Town=z:-4,12`. A shard named by `--remote-world` runs on a host, and the others on
+threads of the driver. A host that joins needs the same flag, or it is refused as
+another game.
+
+- **Closed borders.** A body that gets into a cell of another shard stops there with
+  its velocity kept, and so does its script. Nothing is handed over.
+- **Home shard.** Scripts outside cells run there only. What is always loaded stands
+  still in the copies the others hold.
+- **Refused at start, with the reason:** `--listen`, recording and replay, a world that
+  does not stream, one whose origin may move, and a joint or weld between two shards
+  where either part can move.
+- **Opening.** Every shard loads the whole world, answers with a digest of its handles
+  and drops what it does not own. Scripts start after that, in its first tick.
+
+Measured in the `bench` preset on one machine that was busy with other work:
+
+| Cost | Before | Now | Limit |
+|---|---|---|---|
+| Empty coordinated tick, 2 hosts | 5.9 ms | 0.11 ms | 2 ms |
+| 4 hosts | 6.4 ms | 0.12 ms | 2 ms |
+| 8 hosts | 6.1 ms | 0.24 ms | 2 ms |
+
+Before is 1 ms sleeps between looks at the link. Now both ends wait on the link.
+`just shard-tick-bench` runs it. Two machines on a network were not measured: each
+phase adds a round trip.
+
+| Handles, 100,000 entities | Before | Now, one range | Now, split |
+|---|---|---|---|
+| 1,000,000 lookups | 12.03 ms | 8.14 ms | 9.56 ms |
+| 100,000 spawns and destroys | 3.75 ms | 3.34 ms | 3.33 ms |
+| Save | 1.95 ms | 1.94 ms | 1.49 ms |
+| Join | 7.04 ms | 6.73 ms | 6.62 ms |
+
+A split store is faster than the engine was on every row, and its snapshot is as large.
+Against an ordinary store of the same build a bare lookup is 9 to 17 percent slower,
+about 1 ns, which is over the 2 percent limit. The other rows are within it.
+`just handle-range-bench` runs it.
+
+Left open here, to settle before players or crossings:
+
+- A host that hears nothing from its driver for 2 seconds does not stop serving
+  clients yet, as it has none. This belongs to 1b.
+- A shard that comes back from a checkpoint may mint handles its dead run minted after
+  that checkpoint. Nothing outside the shard holds one in 1a. Slice 2a has to skip
+  past them.
+- A script on another shard than home reads `Town~1` as its place.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
 
 | Slice | What it adds | The test that proves it |
 |---|---|---|
-| **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `world` e2e: two host processes run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
+| **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `server` e2e: two threads, and then two host processes, run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
 | 1b | Players are sent to the shard that owns their spawn | `mono.server`: kill a host with players on it, they return to a whole world |
 | 2a | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
 | 2b | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
@@ -310,9 +361,6 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
 | 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
 | 6 | Load balancing | Below |
-
-Slice 1a needs no physics, client or script work. If handle ranges fail there,
-this plan changes before anything rests on it.
 
 ### Load balancing, last
 
@@ -329,7 +377,7 @@ Stop and rethink when a limit is passed. The limits are proposals.
 
 | Cost | Why | Limit |
 |---|---|---|
-| Empty coordinated tick, 2, 4 and 8 hosts on one network | Five phases of 1 ms polling could take a third of a 16.7 ms tick. Waiting on the link instead of sleeping is likely the first fix | 2 ms |
+| Empty coordinated tick, 2, 4 and 8 hosts on one network | Every tick pays it, and each phase is a round trip | 2 ms |
 | Ghost bytes and time for 1,000 moving bodies at a border | All goes through the driver. At about 60 bytes a body, 1 MB is about 17,000 | 1 ms |
 | Sparse handle ranges in lookups, snapshots and join size | Every entity operation uses the directory | 2 percent |
 | Loading the whole world on every shard | Memory and start time | Report only |
