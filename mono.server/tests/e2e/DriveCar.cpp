@@ -10,11 +10,13 @@
 
 #include "../fixtures/ReplicationRemote.hpp"
 
+#include <engine/game/LimbPose.hpp>
 #include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/Submission.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
@@ -208,13 +210,43 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 	CHECK((at(second) - claimed).Magnitude() > 60.0f);
 	CHECK(farthest < 60.0f);
 
-	// Out with the jump, and down: the second player sees the limbs hang.
+	// Out with the jump, and down: the second player sees the limbs hang, from the
+	// pose this player's animation had, which is a raised arm and which no other
+	// machine can know but by its report.
+	const Entity arm = [&] {
+		for (const scene::RagdollLimbUse &limb :
+			 scene::RagdollLimbs(first.World, RagdollOf(first, first.Mine)))
+			if (first.World.InstanceNameOf(limb.Bone).Text() == "RightShoulder") return limb.Bone;
+		return engine::ecs::NULL_ENTITY;
+	}();
+	REQUIRE(arm != engine::ecs::NULL_ENTITY);
+	first.World.GetMutable<scene::Bone>(arm)->Transform = CFrame::FromAxisAngle({1, 0, 0}, 3.0f);
+	const auto report = [&] {
+		const auto pose = engine::game::ReadLimbPose(first.World, first.Mine);
+		if (!pose.empty()) (void)first.Link->SendUser(engine::game::EncodeLimbPose(pose), first.Now);
+	};
+	for (int tick = 0; tick < 30; tick++) {
+		report();
+		first.Walk({});
+		first.Tick();
+		second.Tick();
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
 	REQUIRE(pressing({}, true, [&] {
+		report();
 		const Entity ragdoll = RagdollOf(second, first.Mine);
 		return ragdoll != engine::ecs::NULL_ENTITY &&
 			   second.World.Get<scene::RagdollController>(ragdoll)->Limp &&
 			   scene::RagdollBodies(second.World, ragdoll).size() == scene::R6RagdollLimbs().size();
 	}));
+	Vector3 armUp, rootUp;
+	for (const Entity body : scene::RagdollBodies(second.World, RagdollOf(second, first.Mine))) {
+		const Vector3 up = second.World.Get<Transform>(body)->Frame.UpVector();
+		const Entity bone = second.World.Get<scene::RagdollBody>(body)->Bone;
+		if (bone == arm) armUp = up;
+		if (bone == scene::RagdollLimbs(second.World, RagdollOf(second, first.Mine))[0].Bone) rootUp = up;
+	}
+	CHECK(armUp.Dot(rootUp) < -0.5f);
 	CHECK(first.World.Get<scene::Seat>(seat)->Occupant == engine::ecs::NULL_ENTITY);
 	// A bystander may be down as well.
 	CHECK(scene::PoseRagdolls(second.World) >= scene::R6RagdollLimbs().size());

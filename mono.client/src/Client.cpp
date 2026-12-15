@@ -32,6 +32,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/game/LimbPose.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
@@ -414,7 +415,7 @@ namespace client {
 			return false;
 		}
 		Input.EnablePresentationInput();
-		SubmittedMoveTick = 0;
+		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
 		if (!std::isfinite(Settings.InterfaceScale) || Settings.InterfaceScale <= 0.0f ||
 			!std::isfinite(Settings.TextScale) || Settings.TextScale <= 0.0f) {
@@ -2603,6 +2604,7 @@ namespace client {
 				PredictLocalPlayerMove(store, move, store.Time().Delta);
 			});
 			SubmitOwned(move, tick, nowSeconds);
+			SubmitLimbPose(tick, nowSeconds);
 
 			// **Cleared once the tap is actually on the wire**, and not when it
 			// was read. A submission that failed has not told the server
@@ -2638,6 +2640,17 @@ namespace client {
 			claim = engine::replication::BuildSubmission(store, tick, stepped, state);
 		});
 		if (!claim.Components.empty()) (void)Connection->SubmitState(claim, nowSeconds);
+	}
+
+	void Client::SubmitLimbPose(uint64_t tick, double nowSeconds) {
+		if (tick < SubmittedPoseTick + engine::game::LIMB_POSE_TICKS) return;
+		std::vector<engine::physics::LimbPose> pose;
+		Universe_->Enter(Replicated, [&pose](engine::ecs::Store &store) {
+			if (const auto *local = store.Resource<engine::scene::LocalPlayer>())
+				pose = engine::game::ReadLimbPose(store, local->Instance);
+		});
+		if (!pose.empty() && Connection->SendUser(engine::game::EncodeLimbPose(pose), nowSeconds))
+			SubmittedPoseTick = tick;
 	}
 
 	void Client::PollServer(double nowSeconds, bool presentationReady) {

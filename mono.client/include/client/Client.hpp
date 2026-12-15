@@ -531,6 +531,11 @@ namespace client {
 		// just sent, and sends the server where that left it, stamped `tick`.
 		void SubmitOwned(const engine::game::MoveInput &move, uint64_t tick, double nowSeconds);
 
+		// Every `game::LIMB_POSE_TICKS` input ticks, tells the server where this
+		// machine's animation has the local character's limbs, which is the pose
+		// a fall there starts from.
+		void SubmitLimbPose(uint64_t tick, double nowSeconds);
+
 		// Gathers what the F4 panel shows, and moves the rate window on.
 		//
 		// **Not `const`, and not idempotent.** A byte *rate* is a derivative and
@@ -1338,6 +1343,7 @@ namespace client {
 		// One input timeline survives replica replacement. The epochs map the
 		// current replica's clock without changing that world's simulation time.
 		uint64_t SubmittedMoveTick = 0;
+		uint64_t SubmittedPoseTick = 0;
 		std::array<float, 3> CapturedSubmittedMoveDirection{};
 		uint64_t InputLocalEpoch = 0;
 		uint64_t InputSequenceEpoch = 0;

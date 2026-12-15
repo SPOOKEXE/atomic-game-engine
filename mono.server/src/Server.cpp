@@ -30,6 +30,7 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/Content.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/game/LimbPose.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
@@ -47,6 +48,7 @@
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Priority.hpp>
@@ -2373,6 +2375,19 @@ namespace server {
 					Worlds().Enter(
 						PrimaryWorld, [sender = assigned->second.Instance, &use](engine::ecs::Store &store) {
 							(void)engine::scene::AcceptToolActivation(store, sender, use);
+						}
+					);
+					return;
+				}
+				if (std::vector<engine::physics::LimbPose> pose; engine::game::DecodeLimbPose(payload, pose)) {
+					const auto assigned = Players.find(client.Index);
+					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+					Worlds().Enter(
+						PrimaryWorld, [player = assigned->second.Instance, &pose](engine::ecs::Store &store) {
+							const auto *rig = store.Get<engine::scene::Character>(
+								engine::scene::CharacterOf(store, player)
+							);
+							if (rig != nullptr) (void)engine::physics::ReportLimbPose(store, rig->Humanoid, pose);
 						}
 					);
 					return;
