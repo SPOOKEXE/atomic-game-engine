@@ -160,6 +160,9 @@ local fallen = Count("Fallen")
 local risen = Count("Risen")
 
 local function LetFall(model: Model)
+	if people[model] ~= nil then
+		return
+	end
 	local ragdoll = Instance.new("RagdollController")
 	ragdoll.Name = "Ragdoll"
 	ragdoll.MinimumTime = 2
