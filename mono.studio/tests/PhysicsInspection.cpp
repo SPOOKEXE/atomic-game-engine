@@ -6,6 +6,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/BreakGroup.hpp>
@@ -15,9 +16,12 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -183,4 +187,118 @@ TEST_CASE("the profiler reads contacts, joints, destruction and problems", "[stu
 	CHECK_FALSE(Says(ValidatePhysics(world), engine::ecs::NULL_ENTITY, "collision groups"));
 	REQUIRE(RegisterCollisionGroup(world, "Last") == CollisionGroupStatus::Ok);
 	CHECK(Says(ValidatePhysics(world), engine::ecs::NULL_ENTITY, "all 32 collision groups are taken"));
+}
+
+TEST_CASE("the overlay draws contacts, joints, mass and sleep, and limit handles drag", "[studio][physics]") {
+	Yard yard;
+	Store &world = yard.World;
+	yard.Box("Floor", {0, -0.5f, 0}, {40, 1, 40}, true);
+	const Entity crate = yard.Box("Crate", {0, 0.5f, 0}, {1, 1, 1}, false);
+	const Entity beam = yard.Box("Beam", {6, 6, 0}, {1, 1, 1}, true);
+	const Entity slider = yard.Box("Slider", {6, 4, 0}, {1, 1, 1}, false);
+	const Entity top = yard.Make("Attachment", "Top", beam);
+	const Entity bottom = yard.Make("Attachment", "Bottom", slider);
+	const Entity joint = yard.Make("BallSocketConstraint", "Joint", beam);
+	{
+		Constraint *held = world.GetMutable<Constraint>(joint);
+		held->Attachment0 = top;
+		held->Attachment1 = bottom;
+		held->Linear[1] = ConstraintMotion::Limited;
+		held->LinearLower[1] = -3;
+		held->LinearUpper[1] = 0;
+		held->Angular[2] = ConstraintMotion::Limited;
+		held->AngularLower[2] = -0.5f;
+		held->AngularUpper[2] = 0.5f;
+	}
+	yard.Run(10);
+
+	const auto count = [&](PhysicsOverlayWants wants, float reach = 100.0f, size_t limit = 100000) {
+		return PhysicsOverlayLines(world, wants, {0, 2, 10}, reach, limit).size();
+	};
+	// A resting box has four corners on the floor: a mark and a normal each.
+	CHECK(count({.Contacts = true}) >= 4 * 4);
+	// Three axes, the line between the ends, the linear limit, and the arc.
+	CHECK(count({.Joints = true}) == 3 + 1 + 1 + 2 + 12);
+	CHECK(count({.Mass = true}) == 3 * 2);
+	CHECK(count({.Contacts = true, .Joints = true}, 0.5f) == 0);
+	CHECK(count({.Contacts = true, .Joints = true, .Mass = true, .Sleep = true}, 100.0f, 7) == 7);
+	// Asleep, the crate is outlined as a box in its sleeping set's colour.
+	yard.Run(300);
+	CHECK(world.Resource<engine::physics::PhysicsWorld>()->Sleeping(crate));
+	CHECK(count({.Sleep = true}) >= 12);
+
+	const engine::core::CFrame frame = ResolveAttachment(world, top);
+	const std::vector<LimitHandle> handles = LimitHandles(*world.Get<Constraint>(joint), frame);
+	REQUIRE(handles.size() == 4);
+	CHECK(handles[0].Axis == 1);
+	CHECK_FALSE(handles[0].Angular);
+	CHECK(handles[0].Position.Y == Catch::Approx(frame.Position.Y - 3.0f));
+	CHECK(handles[1].Position.Y == Catch::Approx(frame.Position.Y));
+	CHECK(handles[3].Angular);
+	CHECK(handles[3].Upper);
+	CHECK(handles[3].Value == Catch::Approx(0.5f));
+
+	// Forty pixels along a direction that spans twenty is two of its units.
+	CHECK(LimitDragDelta(40.0f, 20.0f) == Catch::Approx(2.0f));
+	CHECK(LimitDragDelta(40.0f, 0.5f) == 0.0f);
+	const Constraint before = *world.Get<Constraint>(joint);
+	const auto lowered = WithLimit(before, handles[1], -1.0f);
+	REQUIRE(lowered.has_value());
+	CHECK(lowered->LinearUpper[1] == -1.0f);
+	// An end never passes the other, and an angle stays within a turn.
+	CHECK(WithLimit(before, handles[1], -9.0f)->LinearUpper[1] == -3.0f);
+	CHECK(WithLimit(before, handles[3], 9.0f)->AngularUpper[2] == Catch::Approx(3.14159265f));
+	CHECK_FALSE(WithLimit(before, handles[0], std::numeric_limits<float>::quiet_NaN()).has_value());
+}
+
+TEST_CASE(
+	"before play it finds rigid loops, unswept shapes and ragdoll limbs that meet", "[studio][physics]"
+) {
+	Yard yard;
+	Store &world = yard.World;
+	const Entity a = yard.Box("A", {0, 1, 0}, {1, 1, 1}, false);
+	const Entity b = yard.Box("B", {2, 1, 0}, {1, 1, 1}, false);
+	const Entity c = yard.Box("C", {4, 1, 0}, {1, 1, 1}, false);
+	const auto weld = [&](Entity first, Entity second, float x) {
+		const Entity made = yard.Make("Weld", "Weld", first);
+		world.Set(made, JointInstance{first, second, engine::core::CFrame{Vector3{x, 0, 0}}, {}});
+		return made;
+	};
+	const Entity first = weld(a, b, 2);
+	const Entity second = weld(b, c, 2);
+	CHECK(ValidatePhysics(world).empty());
+	// The loop is told of once, at whichever of its welds is reached last.
+	const Entity wrong = weld(a, c, 5);
+	const std::vector<PhysicsProblem> loop = ValidatePhysics(world);
+	REQUIRE(loop.size() == 1);
+	CHECK((loop[0].Instance == first || loop[0].Instance == second || loop[0].Instance == wrong));
+	CHECK(loop[0].Text.find("closes a loop") != std::string::npos);
+
+	const Entity rock = yard.Box("Rock", {0, 5, 0}, {1, 1, 1}, false);
+	world.GetMutable<Collider>(rock)->Shape = ShapeKind::Mesh;
+	CHECK(Says(ValidatePhysics(world), rock, "moving mesh"));
+	world.GetMutable<RigidBody>(rock)->Detection = CollisionDetection::Discrete;
+	CHECK_FALSE(Says(ValidatePhysics(world), rock, ""));
+	world.GetMutable<Collider>(rock)->Shape = ShapeKind::Hull;
+	world.GetMutable<RigidBody>(rock)->Detection = CollisionDetection::Continuous;
+	CHECK(Says(ValidatePhysics(world), rock, "not baked"));
+
+	CharacterDesc person;
+	person.Frame = engine::core::CFrame(Vector3{10, 0, 0});
+	const Entity model = MakeCharacter(world, person);
+	const Entity controller = yard.Make("RagdollController", "Ragdoll", model);
+	CHECK_FALSE(Says(ValidatePhysics(world), controller, ""));
+	std::vector<Entity> limbs;
+	for (const RagdollLimb &limb : R6RagdollLimbs()) {
+		const Entity made = yard.Make("RagdollLimb", "Limb", controller);
+		world.Set(made, limb);
+		limbs.push_back(made);
+	}
+	CHECK_FALSE(Says(ValidatePhysics(world), controller, ""));
+	RagdollLimb *last = world.GetMutable<RagdollLimb>(limbs.back());
+	last->Size = {4, 4, 4};
+	last->Group = Name();
+	CHECK(Says(ValidatePhysics(world), controller, "overlap at rest"));
+	last->Bone = Name("NoSuchBone");
+	CHECK(Says(ValidatePhysics(world), controller, "1 limbs are left out"));
 }

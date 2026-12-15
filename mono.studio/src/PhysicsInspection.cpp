@@ -3,20 +3,180 @@
 #include <engine/physics/BreakReport.hpp>
 #include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/characters/Ragdoll.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <optional>
 #include <studio/PhysicsInspection.hpp>
 
 namespace studio {
 	using engine::ecs::Entity;
 
 	namespace {
+		using engine::core::CFrame;
+		using engine::core::Vector3;
+
 		// A force cap that does not hold anything back.
 		constexpr float UNBOUNDED_FORCE = 1.0e9f;
+
+		// How far two routes to one part may disagree and still be one pose.
+		constexpr float CYCLE_DISTANCE = 1.0e-3f;
+		constexpr float CYCLE_ANGLE = 1.0e-3f;
+
+		// Lengths of what the overlay draws, in metres.
+		constexpr float NORMAL_LENGTH = 0.4f;
+		constexpr float MARK = 0.08f;
+		constexpr float AXIS_LENGTH = 0.5f;
+		constexpr float ARC_RADIUS = 0.6f;
+
+		constexpr uint32_t Colour(int red, int green, int blue, int alpha = 230) {
+			return static_cast<uint32_t>(alpha) << 24 | static_cast<uint32_t>(blue) << 16 |
+				   static_cast<uint32_t>(green) << 8 | static_cast<uint32_t>(red);
+		}
+
+		constexpr uint32_t CONTACT = Colour(255, 150, 40);
+		constexpr uint32_t TRIGGER = Colour(60, 220, 255);
+		constexpr uint32_t LIMIT = Colour(240, 90, 240);
+		constexpr uint32_t JOINT = Colour(255, 255, 255);
+		constexpr uint32_t IDLE = Colour(130, 130, 130);
+		constexpr uint32_t BROKEN = Colour(255, 60, 60);
+		constexpr uint32_t MASS = Colour(255, 230, 40);
+		constexpr uint32_t AWAKE = Colour(80, 255, 120);
+		constexpr uint32_t AXES[3] = {Colour(255, 70, 70), Colour(70, 255, 70), Colour(80, 130, 255)};
+
+		// A stable colour for one sleeping set.
+		uint32_t IslandColour(uint32_t island) {
+			uint32_t mixed = island * 2654435761u;
+			mixed ^= mixed >> 15;
+			const int red = 90 + static_cast<int>(mixed & 0x7Fu);
+			const int green = 90 + static_cast<int>((mixed >> 8) & 0x7Fu);
+			const int blue = 140 + static_cast<int>((mixed >> 16) & 0x73u);
+			return Colour(red, green, blue, 200);
+		}
+
+		Vector3 Unit(int axis) {
+			return axis == 0 ? Vector3::XAxis : axis == 1 ? Vector3::YAxis : Vector3::ZAxis;
+		}
+
+		// The direction an angle about `axis` is measured from: the next axis
+		// round.
+		Vector3 Reference(int axis) {
+			return Unit((axis + 1) % 3);
+		}
+
+		bool Agrees(const CFrame &first, const CFrame &second) {
+			if ((first.Position - second.Position).Magnitude() > CYCLE_DISTANCE) return false;
+			const float same = std::abs(glm::dot(first.Rotation(), second.Rotation()));
+			return 2.0f * std::acos(std::min(same, 1.0f)) <= CYCLE_ANGLE;
+		}
+
+		// Whether two boxes overlap, by their separating axes.
+		bool BoxesOverlap(const CFrame &a, const Vector3 &halfA, const CFrame &b, const Vector3 &halfB) {
+			const Vector3 axesA[3] = {a.RightVector(), a.UpVector(), a.VectorToWorldSpace(Vector3::ZAxis)};
+			const Vector3 axesB[3] = {b.RightVector(), b.UpVector(), b.VectorToWorldSpace(Vector3::ZAxis)};
+			const float extentA[3] = {halfA.X, halfA.Y, halfA.Z};
+			const float extentB[3] = {halfB.X, halfB.Y, halfB.Z};
+			const Vector3 between = b.Position - a.Position;
+			const auto separates = [&](const Vector3 &axis) {
+				if (axis.Dot(axis) < 1.0e-8f) return false;
+				float reach = 0.0f;
+				for (int at = 0; at < 3; at++)
+					reach += extentA[at] * std::abs(axesA[at].Dot(axis)) +
+							 extentB[at] * std::abs(axesB[at].Dot(axis));
+				return std::abs(between.Dot(axis)) > reach;
+			};
+			for (int first = 0; first < 3; first++) {
+				if (separates(axesA[first]) || separates(axesB[first])) return false;
+				for (int second = 0; second < 3; second++)
+					if (separates(axesA[first].Cross(axesB[second]))) return false;
+			}
+			return true;
+		}
+
+		// Welds and legacy joints that close a loop at another pose than the
+		// rest of the loop holds. A `WeldConstraint` holds the pose its parts
+		// have, so only a `JointInstance` can disagree before play.
+		void FindRigidCycles(engine::ecs::Store &store, const std::function<void(Entity, std::string)> &add) {
+			struct Edge {
+				Entity Owner, A, B;
+				CFrame AToB;
+			};
+			std::vector<Edge> edges;
+			store.Each<const engine::scene::JointInstance>([&](Entity owner,
+															   const engine::scene::JointInstance &joint) {
+				if (joint.Enabled && store.Alive(joint.Part0) && store.Alive(joint.Part1) &&
+					joint.Part0 != joint.Part1)
+					edges.push_back({owner, joint.Part0, joint.Part1, joint.C0 * joint.C1.Inverse()});
+			});
+			if (edges.empty()) return;
+			store.Each<const engine::scene::WeldConstraint>([&](Entity owner,
+																const engine::scene::WeldConstraint &weld) {
+				const auto *first =
+					store.Alive(weld.Part0) ? store.Get<engine::scene::Transform>(weld.Part0) : nullptr;
+				const auto *second =
+					store.Alive(weld.Part1) ? store.Get<engine::scene::Transform>(weld.Part1) : nullptr;
+				if (weld.Enabled && first != nullptr && second != nullptr && weld.Part0 != weld.Part1)
+					edges.push_back(
+						{owner, weld.Part0, weld.Part1, first->Frame.ToObjectSpace(second->Frame)}
+					);
+			});
+			std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
+				return a.Owner.Id < b.Owner.Id;
+			});
+			std::vector<Entity> parts;
+			for (const Edge &edge : edges) {
+				parts.push_back(edge.A);
+				parts.push_back(edge.B);
+			}
+			std::sort(parts.begin(), parts.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+			parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
+			const auto index = [&](Entity part) {
+				return static_cast<size_t>(
+					std::lower_bound(
+						parts.begin(), parts.end(), part, [](Entity a, Entity b) { return a.Id < b.Id; }
+					) -
+					parts.begin()
+				);
+			};
+			std::vector<std::vector<size_t>> links(parts.size());
+			for (size_t at = 0; at < edges.size(); at++) {
+				links[index(edges[at].A)].push_back(at);
+				links[index(edges[at].B)].push_back(at);
+			}
+			std::vector<std::optional<CFrame>> placed(parts.size());
+			std::vector<uint8_t> used(edges.size(), 0);
+			for (size_t first = 0; first < parts.size(); first++) {
+				if (placed[first]) continue;
+				placed[first] = CFrame{};
+				std::vector<size_t> queue{first};
+				for (size_t at = 0; at < queue.size(); at++) {
+					const size_t node = queue[at];
+					for (const size_t link : links[node]) {
+						if (used[link] != 0) continue;
+						used[link] = 1;
+						const Edge &edge = edges[link];
+						const bool forward = index(edge.A) == node;
+						const size_t other = forward ? index(edge.B) : index(edge.A);
+						const CFrame frame = *placed[node] * (forward ? edge.AToB : edge.AToB.Inverse());
+						if (!placed[other]) {
+							placed[other] = frame;
+							queue.push_back(other);
+						} else if (!Agrees(*placed[other], frame)) {
+							add(edge.Owner,
+								"closes a loop of welds at another pose than the loop holds; physics turns "
+								"the loop off");
+						}
+					}
+				}
+			}
+		}
 	}
 
 	std::vector<ContactRow> InspectContacts(const engine::ecs::Store &store, size_t limit, size_t &total) {
@@ -132,6 +292,64 @@ namespace studio {
 				add(owner, "weld joins a part to itself");
 		});
 
+		FindRigidCycles(store, add);
+
+		// What continuous collision does not sweep: a moving triangle mesh, and a
+		// hull whose name finds no baked shape. Both are swept as their bounds.
+		const engine::scene::CollisionShapes *shapes = engine::scene::CollisionShapesOf(store);
+		store.Query<const engine::scene::Collider, const engine::scene::RigidBody>()
+			.With<engine::scene::Simulated>()
+			.Each([&](Entity part,
+					  const engine::scene::Collider &collider,
+					  const engine::scene::RigidBody &body) {
+				if (body.Detection == engine::scene::CollisionDetection::Discrete) return;
+				using engine::scene::ShapeKind;
+				const bool unbaked =
+					(collider.Shape == ShapeKind::Hull &&
+					 (shapes == nullptr || shapes->FindHull(collider.Geometry) == nullptr)) ||
+					(collider.Shape == ShapeKind::Compound &&
+					 (shapes == nullptr || shapes->FindCompound(collider.Geometry) == nullptr));
+				if (collider.Shape == ShapeKind::Mesh)
+					add(part,
+						"a moving mesh is swept as its bounds; use a hull or set CollisionDetection to "
+						"Discrete");
+				else if (unbaked)
+					add(part, "its hull is not baked, so it is swept as its bounds");
+			});
+
+		// Limbs left out, and limbs that meet at rest without sharing a group,
+		// which push each other apart the moment the character goes limp.
+		store.Each<const engine::scene::RagdollController>([&](Entity controller,
+															   const engine::scene::RagdollController &) {
+			size_t authored = 0;
+			store.EachChild(controller, [&](Entity child) {
+				authored += store.Has<engine::scene::RagdollLimb>(child) ? 1 : 0;
+			});
+			const std::vector<engine::scene::RagdollLimbUse> limbs =
+				engine::scene::RagdollLimbs(store, controller);
+			if (authored != 0 && limbs.size() < authored)
+				add(controller,
+					std::to_string(authored - limbs.size()) +
+						" limbs are left out: their bone is not in the rig or they hang from a limb that is "
+						"not there");
+			for (size_t first = 0; first < limbs.size(); first++)
+				for (size_t second = first + 1; second < limbs.size(); second++) {
+					const engine::scene::RagdollLimb &a = limbs[first].Limb, &b = limbs[second].Limb;
+					if (limbs[second].Parent == first || limbs[first].Parent == second ||
+						(a.Group.IsValid() && a.Group == b.Group))
+						continue;
+					const CFrame placeA = engine::scene::RestInRig(store, limbs[first].Bone) * a.Offset;
+					const CFrame placeB = engine::scene::RestInRig(store, limbs[second].Bone) * b.Offset;
+					if (BoxesOverlap(placeA, a.Size * 0.45f, placeB, b.Size * 0.45f))
+						add(
+							controller,
+							std::string("limbs ") + std::string(a.Bone.Text()) + " and " +
+								std::string(b.Bone.Text()) +
+								" overlap at rest and are in no shared group, so they collide as it goes limp"
+						);
+				}
+		});
+
 		store.Each<const engine::scene::BreakLimits>([&](Entity part,
 														 const engine::scene::BreakLimits &limits) {
 			if (!std::isfinite(limits.Impulse) || !std::isfinite(limits.Stress) ||
@@ -161,5 +379,163 @@ namespace studio {
 			}
 		);
 		return problems;
+	}
+
+	std::vector<OverlayLine> PhysicsOverlayLines(
+		engine::ecs::Store &store,
+		const PhysicsOverlayWants &wants,
+		const Vector3 &eye,
+		float reach,
+		size_t limit
+	) {
+		std::vector<OverlayLine> lines;
+		const auto *world = store.Resource<engine::physics::PhysicsWorld>();
+		const auto near = [&](const Vector3 &at) { return (at - eye).Magnitude() <= reach; };
+		const auto line = [&](const Vector3 &from, const Vector3 &to, uint32_t colour) {
+			if (lines.size() < limit) lines.push_back({from, to, colour});
+		};
+		const auto cross = [&](const Vector3 &at, float size, uint32_t colour) {
+			for (int axis = 0; axis < 3; axis++)
+				line(at - Unit(axis) * size, at + Unit(axis) * size, colour);
+		};
+
+		if (wants.Contacts && world != nullptr)
+			for (const engine::physics::ContactManifold &manifold : world->Manifolds())
+				for (uint8_t at = 0; at < manifold.PointCount; at++) {
+					const Vector3 point = manifold.Points[at].Position;
+					if (!near(point)) continue;
+					const uint32_t colour = manifold.Trigger ? TRIGGER : CONTACT;
+					cross(point, MARK, colour);
+					line(point, point + manifold.Normal * NORMAL_LENGTH, colour);
+				}
+
+		if (wants.Joints) {
+			store.Each<const engine::scene::Constraint>([&](Entity owner,
+															const engine::scene::Constraint &joint) {
+				if (joint.Attachment0 == engine::ecs::NULL_ENTITY || !store.Alive(joint.Attachment0)) return;
+				const CFrame frame = engine::scene::ResolveAttachment(store, joint.Attachment0);
+				if (!near(frame.Position)) return;
+				const engine::physics::JointLoad load = engine::physics::JointLoadOf(store, owner);
+				const uint32_t state = joint.Broken ? BROKEN : load.Active ? JOINT : IDLE;
+				if (joint.Attachment1 != engine::ecs::NULL_ENTITY && store.Alive(joint.Attachment1))
+					line(
+						frame.Position,
+						engine::scene::ResolveAttachment(store, joint.Attachment1).Position,
+						state
+					);
+				for (int axis = 0; axis < 3; axis++)
+					line(
+						frame.Position,
+						frame.Position + frame.VectorToWorldSpace(Unit(axis)) * AXIS_LENGTH,
+						AXES[axis]
+					);
+				for (int axis = 0; axis < 3; axis++) {
+					if (joint.Linear[axis] == engine::scene::ConstraintMotion::Limited) {
+						const Vector3 along = frame.VectorToWorldSpace(Unit(axis));
+						line(
+							frame.Position + along * joint.LinearLower[axis],
+							frame.Position + along * joint.LinearUpper[axis],
+							LIMIT
+						);
+					}
+					if (joint.Angular[axis] == engine::scene::ConstraintMotion::Limited) {
+						constexpr int STEPS = 12;
+						const float lower = joint.AngularLower[axis], upper = joint.AngularUpper[axis];
+						const auto at = [&](float angle) {
+							return frame.Position + frame.VectorToWorldSpace(
+														CFrame::FromAxisAngle(Unit(axis), angle)
+															.VectorToWorldSpace(Reference(axis))
+													) * ARC_RADIUS;
+						};
+						line(frame.Position, at(lower), LIMIT);
+						line(frame.Position, at(upper), LIMIT);
+						for (int step = 0; step < STEPS; step++)
+							line(
+								at(lower + (upper - lower) * step / STEPS),
+								at(lower + (upper - lower) * (step + 1) / STEPS),
+								LIMIT
+							);
+					}
+				}
+			});
+			store.Each<const engine::scene::WeldConstraint>([&](Entity,
+																const engine::scene::WeldConstraint &weld) {
+				const auto *first =
+					store.Alive(weld.Part0) ? store.Get<engine::scene::Transform>(weld.Part0) : nullptr;
+				const auto *second =
+					store.Alive(weld.Part1) ? store.Get<engine::scene::Transform>(weld.Part1) : nullptr;
+				if (first == nullptr || second == nullptr || !near(first->Frame.Position)) return;
+				line(first->Frame.Position, second->Frame.Position, weld.Enabled ? JOINT : IDLE);
+			});
+		}
+
+		if (wants.Mass && world != nullptr)
+			for (const engine::physics::SolverBody &body : world->Bodies())
+				if (body.Movable && near(body.Centre))
+					cross(body.Centre, body.Assembly ? 0.25f : 0.15f, MASS);
+
+		if (wants.Sleep && world != nullptr)
+			for (const engine::physics::RestingBody &body : world->RestingBodies()) {
+				const auto *placed =
+					store.Alive(body.Owner) ? store.Get<engine::scene::Transform>(body.Owner) : nullptr;
+				const auto *shape =
+					placed == nullptr ? nullptr : store.Get<engine::scene::Collider>(body.Owner);
+				if (shape == nullptr || !near(placed->Frame.Position)) continue;
+				const uint32_t colour = body.Asleep ? IslandColour(body.Island) : AWAKE;
+				Vector3 corners[8];
+				for (int at = 0; at < 8; at++)
+					corners[at] = placed->Frame.PointToWorldSpace(
+						{(at & 1) ? shape->Extent.X : -shape->Extent.X,
+						 (at & 2) ? shape->Extent.Y : -shape->Extent.Y,
+						 (at & 4) ? shape->Extent.Z : -shape->Extent.Z}
+					);
+				for (int at = 0; at < 8; at++)
+					for (int bit = 1; bit < 8; bit <<= 1)
+						if ((at & bit) == 0) line(corners[at], corners[at | bit], colour);
+			}
+		return lines;
+	}
+
+	std::vector<LimitHandle> LimitHandles(const engine::scene::Constraint &joint, const CFrame &frame) {
+		std::vector<LimitHandle> handles;
+		for (uint8_t axis = 0; axis < 3; axis++) {
+			if (joint.Linear[axis] == engine::scene::ConstraintMotion::Limited) {
+				const Vector3 along = frame.VectorToWorldSpace(Unit(axis));
+				for (const bool upper : {false, true}) {
+					const float value = upper ? joint.LinearUpper[axis] : joint.LinearLower[axis];
+					handles.push_back({axis, false, upper, frame.Position + along * value, along, value});
+				}
+			}
+			if (joint.Angular[axis] == engine::scene::ConstraintMotion::Limited)
+				for (const bool upper : {false, true}) {
+					const float value = upper ? joint.AngularUpper[axis] : joint.AngularLower[axis];
+					const CFrame turn = CFrame::FromAxisAngle(Unit(axis), value);
+					const Vector3 out = frame.VectorToWorldSpace(turn.VectorToWorldSpace(Reference(axis)));
+					const Vector3 round = frame.VectorToWorldSpace(Unit(axis)).Cross(out);
+					// One radian of the limit moves the handle `ARC_RADIUS` metres.
+					handles.push_back(
+						{axis, true, upper, frame.Position + out * ARC_RADIUS, round * ARC_RADIUS, value}
+					);
+				}
+		}
+		return handles;
+	}
+
+	float LimitDragDelta(float along, float unit) {
+		return std::abs(unit) < 1.0f ? 0.0f : along / unit;
+	}
+
+	std::optional<engine::scene::Constraint>
+	WithLimit(const engine::scene::Constraint &joint, const LimitHandle &handle, float value) {
+		if (!std::isfinite(value) || handle.Axis >= 3) return std::nullopt;
+		engine::scene::Constraint edited = joint;
+		float *lower = handle.Angular ? edited.AngularLower : edited.LinearLower;
+		float *upper = handle.Angular ? edited.AngularUpper : edited.LinearUpper;
+		if (handle.Angular) value = std::clamp(value, -3.14159265f, 3.14159265f);
+		if (handle.Upper)
+			upper[handle.Axis] = std::max(value, lower[handle.Axis]);
+		else
+			lower[handle.Axis] = std::min(value, upper[handle.Axis]);
+		return edited;
 	}
 }

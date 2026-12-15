@@ -375,6 +375,10 @@ namespace studio {
 		view("Lock Camera Direction", "Keep the camera facing one way while it moves", &DirectionLocked);
 		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
 		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
+		view("Contact Points", "Show where bodies touch and which way they push", &ShowPhysicsContacts);
+		view("Joints and Limits", "Show joints, their axes and limits, and drag a selected one's limits", &ShowPhysicsJoints);
+		view("Centres of Mass", "Mark where each body turns about", &ShowPhysicsMass);
+		view("Sleep and Islands", "Outline bodies green while awake and by sleeping set while asleep", &ShowPhysicsSleep);
 		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);
 		view("Character Tiers", "Label each character with its simulation tier", &ShowCharacterTiers);
 		view("LOD Debug Radii", "Draw the distances levels of detail switch at", &ShowLodDebugRadii);

@@ -827,7 +827,9 @@ namespace studio {
 				slot.List->PushClipRect(
 					ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), true
 				);
-				if (DrawGizmo(index, panel) && index == PendingPick.Viewport) {
+				const bool onGizmo = DrawGizmo(index, panel);
+				const bool onLimit = DrawLimitHandles(index, panel);
+				if ((onGizmo || onLimit) && index == PendingPick.Viewport) {
 					overHandle = true;
 				}
 				DrawDirectionGizmo(index, panel);
@@ -955,6 +957,10 @@ namespace studio {
 					Universe->Enter(ViewportWorld(index), [&](Store &store) {
 						DrawActiveLodLabels(store, list, panel, behaviour, distanceBands);
 					});
+				}
+				{
+					ENGINE_PROFILE_CAT("physics overlay", engine::core::ProfileCategory::Render);
+					DrawPhysicsOverlay(index, panel);
 				}
 				if (ShowCharacterTiers && Universe != nullptr) {
 					// Rows first, from the world that decides them, then the

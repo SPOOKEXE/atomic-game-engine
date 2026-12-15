@@ -5986,6 +5986,34 @@ namespace studio {
 		// @since v0.17
 		bool ShowColliders = false;
 
+		// The viewport physics overlay, each part off by default: contact points
+		// and normals, joints with their axes and limits, centres of mass, and
+		// bodies awake or asleep by sleeping set. See `PhysicsOverlay.cpp`.
+		//@{
+		bool ShowPhysicsContacts = false;
+		bool ShowPhysicsJoints = false;
+		bool ShowPhysicsMass = false;
+		bool ShowPhysicsSleep = false;
+		//@}
+
+		// Draws the physics overlay into one viewport.
+		void DrawPhysicsOverlay(size_t viewport, const PanelProjection &panel);
+
+		// Draws the limit handles of the one selected constraint while joints are
+		// shown, and drags them. Whether the pointer is on one or dragging it.
+		bool DrawLimitHandles(size_t viewport, const PanelProjection &panel);
+
+		// The limit handle being dragged: which, the limit and pointer where the
+		// drag began, and the constraint's bytes then for undo.
+		struct LimitHandleDrag {
+			Entity Joint;
+			int Handle = -1;
+			float From = 0.0f;
+			float Mouse[2] = {};
+			std::vector<std::byte> Before;
+		};
+		LimitHandleDrag LimitDrag;
+
 		// Whether the viewport labels visible mesh instances with their selected
 		// level of detail.
 		bool ShowActiveLod = false;

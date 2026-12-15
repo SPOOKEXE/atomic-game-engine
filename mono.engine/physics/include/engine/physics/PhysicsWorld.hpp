@@ -801,6 +801,12 @@ namespace engine::physics {
 		//         drives down.
 		size_t SleepingBodies() const;
 
+		// Every body the sleep pass tracks, by entity id: whether it is asleep
+		// and the sleeping set it wakes with. For debug views.
+		std::span<const RestingBody> RestingBodies() const {
+			return RestingList;
+		}
+
 		// Takes a body out of the resting set, so the next tick simulates it.
 		//
 		// **The verb that was missing, and a character controller is what

@@ -214,6 +214,11 @@ namespace studio {
 		}
 		// Off by default, see `ShowColliders`.
 		toggle("View", "Viewport Diagnostics", "Collider Outlines", &ShowColliders);
+		// Off by default, see `ShowPhysicsContacts`.
+		toggle("View", "Viewport Diagnostics", "Contact Points", &ShowPhysicsContacts);
+		toggle("View", "Viewport Diagnostics", "Joints and Limits", &ShowPhysicsJoints);
+		toggle("View", "Viewport Diagnostics", "Centres of Mass", &ShowPhysicsMass);
+		toggle("View", "Viewport Diagnostics", "Sleep and Islands", &ShowPhysicsSleep);
 		run({.Menu = "View", .Label = "Collider Shape", .Section = "Viewport Diagnostics", .Draw = [this] {
 				 DrawColliderShapeMenu();
 			 }});
