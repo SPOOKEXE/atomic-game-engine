@@ -1561,7 +1561,7 @@ declare namespace Enum {
 		readonly Automatic: StreamingCellSimulation;
 		readonly AlwaysSimulate: StreamingCellSimulation;
 		readonly SuspendWhenEmpty: StreamingCellSimulation;
-		readonly PersistAndUnload: StreamingCellSimulation;
+		readonly UnloadWhenEmpty: StreamingCellSimulation;
 		readonly OfflineAdvance: StreamingCellSimulation;
 	};
 	const StreamingMode: {

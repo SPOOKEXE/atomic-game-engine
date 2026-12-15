@@ -32,7 +32,7 @@ namespace engine::scene {
 			"Streamed", "AlwaysLoaded", "PresentationOnly"
 		};
 		constexpr std::array<std::string_view, 5> CELL_SIMULATIONS{
-			"Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "PersistAndUnload", "OfflineAdvance"
+			"Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "UnloadWhenEmpty", "OfflineAdvance"
 		};
 		constexpr std::array<std::string_view, 3> STREAMING_MODES{"Automatic", "AlwaysLoaded", "Children"};
 
@@ -68,7 +68,7 @@ namespace engine::scene {
 			{"Simulation",
 			 "What the cell does while nobody is within `SimulationRange`. `Automatic` takes the service's. "
 			 "`AlwaysSimulate` keeps it going. `SuspendWhenEmpty` stops its bodies, characters, animations and "
-			 "scripts where they are. `PersistAndUnload` also takes the cell out of the world once nobody is in "
+			 "scripts where they are. `UnloadWhenEmpty` also takes the cell out of the world once nobody is in "
 			 "range, and keeps what changed in it. `OfflineAdvance` is that, and `CellResumed` says how long it "
 			 "was away."},
 			{"PriorityBias", "Moves the cell within its priority class. Larger loads first."},

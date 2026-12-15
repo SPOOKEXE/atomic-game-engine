@@ -6157,7 +6157,7 @@
 		{"name": "SplineKind", "members": ["Linear", "CatmullRom", "Bezier", "BSpline"]},
 		{"name": "StartCorner", "members": ["TopLeft", "TopRight", "BottomLeft", "BottomRight"]},
 		{"name": "StreamingCellPolicy", "members": ["Streamed", "AlwaysLoaded", "PresentationOnly"]},
-		{"name": "StreamingCellSimulation", "members": ["Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "PersistAndUnload", "OfflineAdvance"]},
+		{"name": "StreamingCellSimulation", "members": ["Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "UnloadWhenEmpty", "OfflineAdvance"]},
 		{"name": "StreamingMode", "members": ["Automatic", "AlwaysLoaded", "Children"]},
 		{"name": "StrokeSizingMode", "members": ["FixedSize", "ScaledSize"]},
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},

@@ -143,6 +143,15 @@ int main(int argc, char **argv) {
 		"SECONDS",
 		"Keep a copy of every hosted world this often, to start it from if its host dies (default 0: none)"
 	);
+	arguments.Value(
+		"cell-spill-directory",
+		"PATH",
+		"Put streaming cells nobody is near here while the server runs (default: this machine's place for "
+		"large temporary files)"
+	);
+	arguments.Value(
+		"cell-spill-megabytes", "N", "Most disk those cells may take for each world (default 8192)"
+	);
 	arguments.Flag("await-grants", "Start a supervised host without worlds; a driver passes this");
 	arguments.Value("host-program", "PATH", "The program a host runs (default: this one)");
 	arguments.Value(
@@ -424,6 +433,11 @@ int main(int argc, char **argv) {
 	options.SpawnHostsAfterSeconds =
 		arguments.GetNumber("spawn-hosts-after", options.SpawnHostsAfterSeconds);
 	options.CheckpointSeconds = arguments.GetNumber("checkpoint-seconds", options.CheckpointSeconds);
+	if (const auto root = arguments.Get("cell-spill-directory"))
+		options.CellSpill.Root = std::filesystem::path(*root);
+	options.CellSpill.MaximumBytes = engine::world::CellSpillBytes(arguments.GetInteger(
+		"cell-spill-megabytes", static_cast<int64_t>(options.CellSpill.MaximumBytes >> 20)
+	));
 	options.AwaitGrants = arguments.Has("await-grants");
 	options.ReservedServers = static_cast<uint32_t>(
 		std::max<int64_t>(0, arguments.GetInteger("reserved-servers", options.ReservedServers))

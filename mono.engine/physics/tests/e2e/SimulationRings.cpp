@@ -120,11 +120,11 @@ namespace {
 }
 
 TEST_CASE("a pile goes on from where its cell stopped", "[physics][streaming][simulation]") {
-	for (const std::string_view simulation : {"SuspendWhenEmpty", "PersistAndUnload"}) {
+	for (const std::string_view simulation : {"SuspendWhenEmpty", "UnloadWhenEmpty"}) {
 		INFO(simulation);
 		RingWorld always(simulation);
 		RingWorld world(simulation);
-		const bool stores = simulation == "PersistAndUnload";
+		const bool stores = simulation == "UnloadWhenEmpty";
 		// Stopped with the crate in the air, with the pile settling, and once
 		// everything is asleep.
 		for (const int ran : {40, 24, 400}) {

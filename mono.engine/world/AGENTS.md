@@ -211,6 +211,23 @@ physics caches, and anything on the host's own disk. A resource that must not
 come back on another host is ended when the world is restored, as
 `script::AbandonPortalTransfers` does for transfers the old host had open.
 
+## A spill belongs to one run of one world
+
+`CellSpill` holds cells that left the world while it runs, in a directory this
+process made and holds a lock in. It is not a save: no other run reads it, it is
+deleted when the world closes, and a start deletes one a crash left.
+
+**`Put` never loses bytes.** They stay in memory until the file is complete, and
+a full or failing disk hands them back through `Failed` or a null answer, so the
+caller puts the cell back in the world.
+
+**Only a leftover it can prove is deleted.** The name, the lock file, a lock
+nobody holds, and nothing inside but what a spill writes. A path from a game, a
+world file or a script never reaches this class.
+
+A checkpoint does hold what was spilled: the bytes are read back when the world
+is written, because another host cannot open this one's disk.
+
 ## Two kinds of failure, and they are not the same
 
 | | Caught | Blast radius |

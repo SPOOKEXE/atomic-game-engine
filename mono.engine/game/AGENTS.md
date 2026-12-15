@@ -153,13 +153,3 @@ does not carry. It captures a resting body with zero velocity rather than
 nothing: a client on pose acknowledgements confirms input only through these
 samples, and a player standing still would otherwise grow its unconfirmed input
 for as long as it waited.
-
-
-## A cell record names, it never holds a handle
-
-`CellRecord` is read by a later process, so everything in it is a name: a
-subtree's origin (its authored path, or `#<serial>` for one the game made) and
-a path below that. What a record does not name is as the world file has it, and
-something is gone only when a record lists it in `Removed`. `CellLedger` decides
-which cell's record speaks for each subtree; a change there has to keep both
-rules, or a restart duplicates or loses things.

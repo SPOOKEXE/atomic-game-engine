@@ -6,8 +6,8 @@ Phases 0 to 5 are built: a world can be cut into named cells, baked into
 bundles, put back whole before play, sent to each client only where that client
 is, filled in with scenery each client builds for itself, and seen or entered
 through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
-near it, leave the world while nobody is in range, and be as it was after the
-server restarts. Phase 7 is built where travel meets cells, and phase 8 found
+near it, and leave the world for the disk while nobody is in range. Nothing of
+that outlives the run: a world that starts again starts from its file. Phase 7 is built where travel meets cells, and phase 8 found
 nothing left to remove. The Studio panel is built; its limits are listed under
 it below.
 
@@ -22,7 +22,7 @@ it below.
 | Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
 | Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
 | Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
-| What a cell keeps between runs of a server | `game/CellRecord.hpp`, `mono.server/src/CellRecords.cpp` |
+| Where the cells that left the world are, for one run of it | `world/CellSpill.hpp`, `parallel/FileLock.hpp` |
 | Travel into a streamed world | `scene/portals/PortalTransfer.hpp`, `ReadyCellAt` |
 | A world origin that follows the players, cells named across a move, and what scripts see of it (X9) | `world/WorldOrigin.hpp`, `scene/streaming/WorldOrigin.hpp` |
 | World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
@@ -77,7 +77,7 @@ Decisions the build made that the sections below leave open:
 - Within `SimulationRange` of a player, a lease or a window into the world a cell
   runs. Further out it rests: bodies, characters, animations and scripts stop
   where they are and stay solid, visible and in queries. Past `LeaveRange` and
-  `GraceSeconds`, a cell with `PersistAndUnload` or `OfflineAdvance` leaves the
+  `GraceSeconds`, a cell with `UnloadWhenEmpty` or `OfflineAdvance` leaves the
   world and comes back under the same handles. A player's own character never
   rests, and subtrees joined by a weld or a joint rest together.
 - The step runs before anything that simulates, every fourth tick, and reads only
@@ -91,20 +91,29 @@ Decisions the build made that the sections below leave open:
 - `CellSuspended` and `CellResumed(cell, seconds)` tell a game when a cell stops
   and starts. `seconds` is how long an `OfflineAdvance` cell stood still and zero
   for any other. Nothing is caught up unless the game does it there.
-- A cell is written down when it leaves the world and when the server stops, as
-  the difference from the world file: each subtree that is new or not as
-  authored, whole, and each authored one that is gone. They go to the
-  `world-cells` DataStore beside the scripts' one, through the same route, and
-  are laid over the world file at the next start before any script runs.
-- A subtree keeps its name in records wherever it goes: its authored path, or
-  `#<n>` for one the game made. Two records may name it after it changed cells,
-  and the later revision wins. What a record does not name is as the world file
-  has it, so an update to the game reaches everything nobody changed.
-- Kept is what a world file can say. Velocities, running scripts and anything
-  in a player's backpack or hands are not. A record that cannot be read is left
-  where it is and its cell stays loaded, so it is never written over.
-- A world on a supervised host keeps its stored cells in memory and in its
-  checkpoints, not in records.
+- A cell that leaves the world is held as the bytes `ecs::Store::Shelve` writes,
+  which keep everything the rows hold, velocities too, and the handles. A host
+  gives them to a `world::CellSpill`: a directory made by this run and deleted
+  when the world closes. No other run reads it, and it is not a save. What a game
+  has to keep goes through DataStore, written by the game.
+- The directory is `atomic-cell-spill-<pid>-<nonce>` under the one
+  `server.cell-spill-directory` names, or `/var/tmp`. A run holds a lock on a
+  file in it for as long as it lives. The first world a process starts looks for
+  directories with that name whose lock nobody holds, holding nothing but what a
+  spill writes and no links, and deletes those. Nothing else is ever deleted, and
+  no path in a game, a world file or a script reaches it.
+- Writing is off the world thread, and a cell is in memory until its file is
+  complete. A cell 1.25 times its leave range away is read ahead the same way. If
+  it is needed sooner it is read at once on the world thread, so what the world
+  does never depends on the disk.
+- `server.cell-spill-megabytes` is how much one world may write, 8,192 unless it
+  says otherwise. A cell that does not fit, or that the disk refuses, stays
+  loaded or comes back, the log says why, and nothing is tried for 30 seconds.
+- A checkpoint and a snapshot read stored cells back and hold them, so a world
+  restored on another host goes on with everything. A hosted world has its spill
+  on its host.
+- A live run whose disk refused a write keeps a cell that its replay, with a
+  working disk, lets go. That is the one way the two can differ.
 
 - Travel is the portal transfer that was there before this plan:
   `script/PortalTransfer.hpp` prepares, commits, waits for the destination's
@@ -184,7 +193,7 @@ Decisions the build made that the sections below leave open:
    box) under an instance set to `AlwaysLoaded`, or select it and use
    Selection always loaded.
 4. Choose `Simulation` for the world and for cells that differ:
-   `SuspendWhenEmpty` for most, `PersistAndUnload` for large ones nobody visits
+   `SuspendWhenEmpty` for most, `UnloadWhenEmpty` for large ones nobody visits
    often, `OfflineAdvance` where scripts catch up through `CellResumed`.
 5. Compare, and put right any cell it refuses. Then Publish. Publishing bakes
    the cells, and the server checks the bundles against its world at start.
@@ -252,9 +261,7 @@ so the leaving rows spread by more than their median:
 |---|---|
 | 1,024 cells resting, nobody near | 0.18 ms |
 | A lease walking 4 m a step, cells waking and resting | 0.22 ms |
-| The same, 88 cells leaving and coming back in memory | 0.49 ms |
-| The same, written to records | 0.52 ms |
-| `RecordCell`, one cell of 16 instances, for each instance | 0.017 ms |
+| The same, 88 cells leaving and coming back | 0.49 ms |
 
 Not measured for phases 6 to 8: a cross-process travel into a stored cell.
 
@@ -700,7 +707,8 @@ one of:
 
 - `AlwaysSimulate` for global or time-sensitive gameplay;
 - `SuspendWhenEmpty` for state that may pause exactly while no source needs it;
-- `PersistAndUnload` for state serialized at a known tick and restored later;
+- `UnloadWhenEmpty` for state taken out at a known tick and put back later in the
+  same run;
 - `OfflineAdvance` only for a system that provides a deterministic closed-form
   catch-up operation.
 
@@ -725,8 +733,8 @@ of overlapping cells. Fast motion expands the query by swept bounds so an
 entity cannot skip the destination safety cell.
 
 Persistent runtime entities have stable gameplay identities independent from
-authored bundle-local names. Their rows are saved through the chosen DataStore
-backend before a `PersistAndUnload` cell is released.
+authored bundle-local names. They leave the world with the cell they are in and
+come back with it. What has to outlive the run the game writes to a DataStore.
 
 ## Replication integration
 
@@ -1118,17 +1126,19 @@ resolution rules.
 
 ### Runtime state
 
-Runtime mutations are keyed by universe, world, cell, and stable gameplay
-identity in the configured DataStore. The record contains a schema version,
-saved simulation tick, source bundle revision, and game-owned component data.
+Runtime state belongs to one run of a world. A start, a restart and a travel to a
+fresh server begin from the authored world file, and nothing the engine wrote
+while the last run was up is read.
 
-Loading a cell applies runtime mutations to the authored base in a scratch
-description before publication. Deleted authored entities use explicit
-tombstones. Silence never means deletion.
+Within a run, a cell that leaves the world is written whole to the run's spill
+and read back when it is needed, under the same handles. The spill has no format
+of its own to migrate: its bytes are `Shelve`'s, and only the process that wrote
+them reads them. It is gone when the world closes, and the next start deletes one
+a crash left.
 
-Writes are transactional per cell revision. A host crash during eviction leaves
-either the previous durable record or the new complete one. It cannot leave
-half the entities persisted and half discarded.
+A game that keeps something between runs, such as a player's house or an opened
+chest, writes it to a DataStore under a name of its own and applies it when the
+world starts.
 
 ### Versioning and migration
 
@@ -1167,8 +1177,8 @@ On failure:
 - an absent presentation cell uses an explicit placeholder or nothing;
 - an absent collision cell blocks traversal according to host policy;
 - a travel destination refuses prepare before source authority is released;
-- failed persistence pins the live simulation cell and raises operator-visible
-  pressure;
+- a full or failing spill disk keeps the cell in the world, or puts it back, and
+  says so in the log;
 - a device-loss rebuild requests current active visual cells from existing
   decoded or content residency, not from a shadow scene copy.
 
@@ -1314,12 +1324,12 @@ Current non-Euclidean portal tests remain valid.
 
 - add explicit cell simulation policies;
 - preload simulation dependencies before recorded activation ticks;
-- persist and unload eligible runtime entities transactionally;
+- take eligible cells out to the spill, and lose none when the disk fails;
 - add deterministic restore and optional game-owned offline advance;
 - integrate physics, navigation, scripts, and bots at one activation barrier.
 
-Gate: replay reproduces activation ticks and gameplay state. Failure to persist
-never destroys live authority.
+Gate: replay reproduces activation ticks and gameplay state. A disk that refuses
+a cell never destroys live authority.
 
 ### Phase 7: seamless travel
 
@@ -1401,10 +1411,10 @@ Gate: there is one load path, one replication path, and one portal path.
 
 ### Persistence tests
 
-- cell runtime state overlays the matching authored revision;
-- explicit tombstones survive unload and reload;
-- interrupted persistence leaves the prior durable record valid;
-- failed persistence pins the live cell;
+- a restarted world is the authored one;
+- a spill left by a crash is deleted at the next start, and nothing else is;
+- a cell comes back from the disk under its handles with its velocities;
+- a full spill or a failed write leaves every cell in the world or in memory;
 - save, export, import, package, and universe discovery preserve cell references;
 - migration failure leaves old bundle roots and project files intact.
 
@@ -1473,7 +1483,8 @@ The first implementation does not include:
 - an infinite procedural universe with no authored or bounded cell catalogue;
 - peer-to-peer authority migration;
 - transparent shared-memory access between worlds or processes;
-- client-authoritative cell activation, collision, travel, or persistence;
+- client-authoritative cell activation, collision or travel;
+- keeping a world's changes over a restart;
 - automatic simulation of unloaded time for arbitrary scripts;
 - a second renderer for portals or streamed cells;
 - a second asset cache, replication protocol, ECS, or package format;
@@ -1489,8 +1500,8 @@ The first implementation does not include:
 - Grid cells are the first spatial index. Add irregular regions only after a
   measured authored case needs them.
 - Client presentation streaming ships before server simulation streaming.
-- Static bundle content and dynamic persistent state remain separate inputs to
-  one staged ECS publication.
+- The engine keeps nothing of a running world past that run. Only a game's own
+  DataStore writes outlive it.
 - Interest loss and authoritative destruction are distinct replication events.
 - Cross-world portals are presentation windows until an explicit handoff
   commits.

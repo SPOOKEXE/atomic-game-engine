@@ -5,6 +5,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/world/CellSpill.hpp>
 
 #include <cstdint>
 
@@ -83,7 +84,13 @@ namespace server {
 	// @param scheduler        Its scheduler.
 	// @param physicsTickRate  Physics steps per second from the world's
 	//                         settings, or zero to follow its tick rate.
+	// @param spill            Where the streaming cells nobody is near go while
+	//                         this run of the world lasts.
 	// @since v0.13
-	void
-	PrepareSimulation(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler, double physicsTickRate);
+	void PrepareSimulation(
+		engine::ecs::Store &store,
+		engine::ecs::Scheduler &scheduler,
+		double physicsTickRate,
+		const engine::world::CellSpillSettings &spill = {}
+	);
 }

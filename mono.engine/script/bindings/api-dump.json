@@ -5753,7 +5753,7 @@
 				{"name":"Automatic","value":0},
 				{"name":"AlwaysSimulate","value":1},
 				{"name":"SuspendWhenEmpty","value":2},
-				{"name":"PersistAndUnload","value":3},
+				{"name":"UnloadWhenEmpty","value":3},
 				{"name":"OfflineAdvance","value":4}
 			]
 		},

@@ -22,6 +22,7 @@
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/CellSpill.hpp>
 #include <engine/world/Checkpoint.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/DataStore.hpp>
@@ -83,10 +84,6 @@ namespace server {
 }
 
 namespace server {
-
-	// The DataStore that holds what streaming cells kept between runs, beside
-	// the one scripts use, so neither can read or overwrite the other.
-	inline constexpr std::string_view CELL_RECORDS_STORE = "world-cells";
 
 	// Which way this server gives its clients content.
 	//
@@ -409,6 +406,10 @@ namespace server {
 		// so a script that builds part of the world has to look for what is
 		// already there.
 		double CheckpointSeconds = 0.0;
+
+		// Where the streaming cells nobody is near are put while this process
+		// runs, and how much of them. Nothing there outlives the run.
+		engine::world::CellSpillSettings CellSpill;
 
 		// The driver to join as a host, as `host:port`. The driver decides the
 		// rates and which worlds this process gets.
@@ -994,14 +995,6 @@ namespace server {
 
 		// Writes only when the driver-owned records changed since the last flush.
 		bool FlushDataStore();
-		// Reads what the worlds this process runs kept of their streaming cells,
-		// and lays it over each. After `LoadDataStore`, before any script runs.
-		bool OpenCellRecords();
-		// Saves the cell records the worlds wrote since the last call, when there
-		// are any.
-		//
-		// @param stopping Write every cell that may leave the world down first.
-		bool FlushCellRecords(bool stopping);
 		// Durably records sealed portal decisions between world ticks before Commit.
 		bool FlushPortalTransferDecisions();
 
@@ -1261,11 +1254,6 @@ namespace server {
 		// store through `Driver`, so no per-world persistence copy can diverge.
 		std::unique_ptr<engine::world::DataStoreRouter> DataStorePersistence;
 		std::vector<engine::world::SharedStoreEntry> PersistedDataStore;
-		// What the streaming cells of every world kept, in `CELL_RECORDS_STORE`
-		// through the same route, sorted by key. Absent unless that route is.
-		std::vector<engine::world::SharedStoreEntry> CellRecordImage;
-		bool CellRecordsReady = false;
-		bool CellRecordsChanged = false;
 		std::vector<PortalJournalRecord> DurablePortalTransferDecisions;
 		bool DataStoreReady = false;
 

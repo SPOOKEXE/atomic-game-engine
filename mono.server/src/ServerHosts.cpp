@@ -308,7 +308,7 @@ namespace server {
 		const double physicsTickRate = Worlds().SettingsOf(id).PhysicsTickRate;
 		return Worlds().Enter(id, [&](ecs::Store &store, ecs::Scheduler &systems) {
 			RegisterServerDiagnostics(systems);
-			PrepareSimulation(store, systems, physicsTickRate);
+			PrepareSimulation(store, systems, physicsTickRate, Settings.CellSpill);
 			InstallCollisionShapes(store);
 			script::AbandonPortalTransfers(store);
 			RemovePlayers(store);

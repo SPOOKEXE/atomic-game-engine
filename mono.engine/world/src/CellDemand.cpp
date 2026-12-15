@@ -69,7 +69,7 @@ namespace engine::world {
 			return "always simulate";
 		case CellSimulation::SuspendWhenEmpty:
 			return "suspend when empty";
-		case CellSimulation::PersistAndUnload:
+		case CellSimulation::UnloadWhenEmpty:
 			return "persist and unload";
 		case CellSimulation::OfflineAdvance:
 			return "offline advance";

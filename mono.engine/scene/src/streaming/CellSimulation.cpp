@@ -35,10 +35,14 @@ namespace engine::scene {
 		// world's origin went while they were away.
 		//
 		// @return False when they could not be read back, which loses them.
-		bool Unstore(ecs::Store &store, const CellActivity &activity) {
-			core::ByteReader reader(activity.Contents);
+		bool Unstore(ecs::Store &store, CellActivity &activity) {
+			std::vector<std::byte> bytes = std::exchange(activity.Contents, {});
+			const std::shared_ptr<world::SpilledCell> spilled = std::exchange(activity.Spilled, nullptr);
+			activity.Instances = 0;
+			const bool read = spilled == nullptr || spilled->Read(bytes);
+			core::ByteReader reader(bytes);
 			std::vector<ecs::Entity> roots;
-			if (!store.Unshelve(reader, roots)) {
+			if (!read || !store.Unshelve(reader, roots)) {
 				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
 				return false;
 			}
@@ -56,6 +60,8 @@ namespace engine::scene {
 		constexpr float LEAVE_SIMULATION = 1.25f;
 		// Metres added around a moving body before a stored cell is put back.
 		constexpr float STORED_MARGIN = 4.0f;
+		// How much further than it is put back a spilled cell is read ahead.
+		constexpr float READ_AHEAD = 1.25f;
 
 		// One subtree with rows that simulate.
 		struct SimulatedSubtree {
@@ -234,30 +240,6 @@ namespace engine::scene {
 																		 : CellSpan{cell, cell};
 		}
 
-		// The streamed subtrees in each of `cells`, players' own and scenery left
-		// out, by where they stand now.
-		std::vector<std::vector<Entity>> ContentsOf(
-			const ecs::Store &store, const world::CellGrid &grid, std::span<const CellCoordinate> cells
-		) {
-			std::vector<std::vector<Entity>> out(cells.size());
-			std::vector<StreamedSubtree> streamed;
-			CollectStreamedSubtrees(store, streamed);
-			std::vector<Entity> played;
-			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
-			store.EachChild(ServiceOf(store, players), [&](Entity player) {
-				if (store.IsA(player, PlayerClass())) played.push_back(CharacterOf(store, player));
-			});
-			for (const StreamedSubtree &subtree : streamed) {
-				if (subtree.Withheld || std::find(played.begin(), played.end(), subtree.Root) != played.end())
-					continue;
-				const std::optional<CellCoordinate> cell = grid.CoordinateOf(subtree.Pivot);
-				if (!cell) continue;
-				const auto at = std::find(cells.begin(), cells.end(), *cell);
-				if (at != cells.end()) out[static_cast<size_t>(at - cells.begin())].push_back(subtree.Root);
-			}
-			return out;
-		}
-
 		// One step over one world.
 		struct CellStep {
 			ecs::Store &Store;
@@ -364,6 +346,7 @@ namespace engine::scene {
 					const bool running = activity.Ring == CellRing::Running;
 					bool near = false;
 					bool wanted = false;
+					bool soon = false;
 					for (const world::InterestSource &source : Sources) {
 						const float range = running ? std::min(
 														  Settings.SimulationRange * LEAVE_SIMULATION,
@@ -371,9 +354,17 @@ namespace engine::scene {
 													  )
 													: std::min(Settings.SimulationRange, source.EnterRange);
 						near = near || DistanceTo(cell, source) <= range;
-						wanted = wanted ||
-								 DistanceTo(all, source) <= std::max(source.EnterRange, source.LeaveRange);
+						const float distance = DistanceTo(all, source);
+						const float reached = std::max(source.EnterRange, source.LeaveRange);
+						wanted = wanted || distance <= reached;
+						soon = soon || distance <= reached * READ_AHEAD;
 						if (near && wanted) break;
+					}
+					if (activity.Spilled != nullptr) {
+						if (soon)
+							activity.Spilled->ReadAhead();
+						else
+							activity.Spilled->Cool();
 					}
 					if (wanted || near) activity.WantedTick = Tick;
 					if (activity.Ring == CellRing::Stored || near == running) continue;
@@ -440,13 +431,12 @@ namespace engine::scene {
 			void PutBack(CellActivity &activity) {
 				(void)Unstore(Store, activity);
 				activity.Ring = CellRing::Resting;
-				activity.Instances = 0;
-				activity.Contents = {};
 				activity.WantedTick = Tick;
 				Say(activity, StreamingEventKind::Activated);
 			}
 
-			// Puts back the stored cells somebody or something is about to reach.
+			// Puts back the stored cells somebody or something is about to reach,
+			// and those the disk did not take.
 			//
 			// @return Whether the world changed.
 			bool Restore() {
@@ -454,7 +444,8 @@ namespace engine::scene {
 				int32_t budget = Settings.ActivationsPerTick;
 				for (CellActivity &activity : Activities.Cells) {
 					if (activity.Ring != CellRing::Stored) continue;
-					const bool urgent = IsTouched(activity) || IsClose(activity) ||
+					const bool unwritten = activity.Spilled != nullptr && activity.Spilled->Failed();
+					const bool urgent = unwritten || IsTouched(activity) || IsClose(activity) ||
 										!MayStore(SimulationOf(Settings, DeclarationOf(activity.Coordinate)));
 					if (!urgent && (activity.WantedTick != Tick || budget <= 0)) continue;
 					budget--;
@@ -525,10 +516,30 @@ namespace engine::scene {
 				});
 			}
 
+			// Hands a stored cell's bytes to the host's spill.
+			//
+			// @return False when it does not take them. They are still here then.
+			bool Spill(CellActivity &activity) {
+				if (Host.Spill == nullptr) return true;
+				activity.Spilled = Host.Spill->Put(activity.Contents);
+				if (activity.Spilled == nullptr) return false;
+				activity.Contents = {};
+				return true;
+			}
+
+			// Cells read back from a save are in memory until the disk has them.
+			void SpillLoaded() {
+				if (Host.Spill == nullptr) return;
+				Host.Spill->Poll();
+				for (CellActivity &activity : Activities.Cells)
+					if (!activity.Contents.empty() && (!Host.Spill->Accepts() || !Spill(activity))) return;
+			}
+
 			// Takes out the cells nobody has been in range of for the grace time.
 			void Keep() {
 				const float delta = Store.Time().Delta > 0.0f ? Store.Time().Delta : 1.0f / 60.0f;
 				const auto grace = static_cast<uint64_t>(std::ceil(Settings.GraceSeconds / delta));
+				if (Host.Spill != nullptr && !Host.Spill->Accepts()) return;
 				std::vector<CellActivity *> leaving;
 				for (CellActivity &activity : Activities.Cells) {
 					if (leaving.size() >= static_cast<size_t>(Settings.ActivationsPerTick)) break;
@@ -574,21 +585,12 @@ namespace engine::scene {
 						if (leaving[index]->Coordinate == *cell) roots[index].push_back(subtree.Root);
 				}
 
-				std::vector<std::vector<Entity>> contents;
-				if (Host.Record != nullptr) {
-					std::vector<CellCoordinate> cells;
-					for (const CellActivity *activity : leaving)
-						cells.push_back(activity->Coordinate);
-					contents = ContentsOf(Store, Grid, cells);
-				}
 				for (size_t index = 0; index < leaving.size(); index++) {
 					CellActivity &activity = *leaving[index];
 					// Nothing to take, or something that may not leave: asked again
 					// after the grace time.
 					activity.WantedTick = Tick;
 					if (roots[index].empty()) continue;
-					if (Host.Record != nullptr && !Host.Record(Store, activity.Coordinate, contents[index]))
-						continue;
 					size_t instances = roots[index].size();
 					for (const Entity root : roots[index])
 						Store.EachDescendant(root, [&](Entity) { instances++; });
@@ -605,6 +607,12 @@ namespace engine::scene {
 					activity.Contents.assign(bytes.begin(), bytes.end());
 					const world::WorldPoint origin = world::WorldPointOf(Store, {});
 					activity.Origin = {origin.X, origin.Y, origin.Z};
+					if (!Spill(activity)) {
+						// No room, so it stays. No script ran while it was out.
+						(void)Unstore(Store, activity);
+						activity.Ring = CellRing::Resting;
+						return;
+					}
 					Say(activity, StreamingEventKind::Deactivated);
 				}
 			}
@@ -632,8 +640,14 @@ namespace engine::scene {
 					writer.WriteUInt64(cell.SinceTick);
 					writer.WriteUInt64(cell.WantedTick);
 					writer.WriteUInt32(cell.Instances);
-					writer.WriteUInt32(static_cast<uint32_t>(cell.Contents.size()));
-					writer.WriteRaw(cell.Contents.data(), cell.Contents.size());
+					std::vector<std::byte> read;
+					if (cell.Spilled != nullptr && !cell.Spilled->Read(read))
+						ENGINE_ERROR(
+							"streaming: a stored cell could not be read back and is not in this save"
+						);
+					const std::vector<std::byte> &bytes = cell.Spilled != nullptr ? read : cell.Contents;
+					writer.WriteUInt32(static_cast<uint32_t>(bytes.size()));
+					writer.WriteRaw(bytes.data(), bytes.size());
 					for (const double axis : cell.Origin)
 						writer.WriteDouble(axis);
 				}
@@ -719,7 +733,6 @@ namespace engine::scene {
 		auto *activities = store.ResourceMutable<CellActivities>();
 		const auto *subtrees = store.Resource<SimulatedSubtrees>();
 		if (activities == nullptr || subtrees == nullptr) return false;
-		const StreamingSettings settings = StreamingSettingsOf(store);
 		const std::optional<CellCoordinate> cell = StreamingGridOf(store).CoordinateOf(position);
 		if (!cell) return false;
 		std::vector<StreamingEvent> events;
@@ -731,8 +744,6 @@ namespace engine::scene {
 			if (!ReachOf(declared, activity.Coordinate).Contains(*cell)) continue;
 			(void)Unstore(store, activity);
 			activity.Ring = CellRing::Resting;
-			activity.Instances = 0;
-			activity.Contents = {};
 			activity.WantedTick = store.Time().Tick;
 			if (declared != nullptr)
 				events.push_back(
@@ -746,31 +757,7 @@ namespace engine::scene {
 	}
 
 	bool MayStore(CellSimulation simulation) {
-		return simulation == CellSimulation::PersistAndUnload || simulation == CellSimulation::OfflineAdvance;
-	}
-
-	bool RecordEveryCell(ecs::Store &store, CellRecorder record) {
-		const auto *row = store.Get<StreamingSettings>(WorldStreamingServiceOf(store));
-		if (record == nullptr || row == nullptr || !row->Enabled) return true;
-		const StreamingSettings settings = StreamingSettingsOf(store);
-		StreamingIndex index;
-		BuildStreamingIndex(store, index);
-		const auto *activities = store.Resource<CellActivities>();
-		std::vector<CellCoordinate> cells;
-		for (size_t at = 0; at < index.Rows.size(); at++) {
-			const auto *declared = store.Get<StreamingCellDeclaration>(index.Rows[at]);
-			const CellActivity *activity =
-				activities == nullptr ? nullptr : activities->Find(declared->Coordinate);
-			if (MayStore(SimulationOf(settings, declared)) &&
-				(activity == nullptr || activity->Ring != CellRing::Stored))
-				cells.push_back(declared->Coordinate);
-		}
-		std::sort(cells.begin(), cells.end());
-		const std::vector<std::vector<Entity>> contents = ContentsOf(store, StreamingGridOf(store), cells);
-		bool all = true;
-		for (size_t at = 0; at < cells.size(); at++)
-			all = record(store, cells[at], contents[at]) && all;
-		return all;
+		return simulation == CellSimulation::UnloadWhenEmpty || simulation == CellSimulation::OfflineAdvance;
 	}
 
 	void AppendSimulationInterest(
@@ -851,6 +838,7 @@ namespace engine::scene {
 		}
 		step.Apply();
 		step.Keep();
+		step.SpillLoaded();
 		// Resting and waking rows moved them between tables and changed nothing
 		// the lists are made from. Storing a cell did.
 		if (subtrees.Taken.Parents == KeyOf(store).Parents) subtrees.Taken = KeyOf(store);

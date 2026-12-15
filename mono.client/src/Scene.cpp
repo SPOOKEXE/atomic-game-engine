@@ -77,6 +77,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <string>
@@ -869,7 +870,9 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = true});
+		engine::scene::RegisterCellSimulationSystem(
+			scheduler, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
+		);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);

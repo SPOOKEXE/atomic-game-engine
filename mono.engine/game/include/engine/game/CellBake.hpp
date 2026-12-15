@@ -59,17 +59,7 @@ namespace engine::game {
 
 	// The live instance an authored name means, or null. Walks the path, so it
 	// reads only the siblings on the way.
-	//
-	// @param from Where the path starts, or null for the top of the tree.
-	ecs::Entity
-	FindAuthored(const ecs::Store &store, std::string_view name, ecs::Entity from = ecs::NULL_ENTITY);
-
-	// The authored name of one instance, as `AuthoredNames` gives it, without
-	// naming the whole tree. Reads the siblings on the way up.
-	//
-	// @param below An ancestor the name starts after, or null for all of it.
-	// @return Empty for one no document holds, or one not below `below`.
-	std::string AuthoredNameOf(const ecs::Store &store, ecs::Entity instance, ecs::Entity below);
+	ecs::Entity FindAuthored(const ecs::Store &store, std::string_view name);
 
 	// One cell's encoded bundle.
 	struct BakedCell {

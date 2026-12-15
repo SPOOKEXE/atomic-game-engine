@@ -17,6 +17,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -48,7 +50,9 @@ namespace {
 		Entity Workspace;
 		Entity Service;
 
-		explicit RestingWorld(std::string_view simulation) {
+		explicit RestingWorld(
+			std::string_view simulation, std::shared_ptr<engine::world::CellSpill> spill = nullptr
+		) {
 			RegisterSceneComponents();
 			RegisterSceneClasses();
 			Workspace = InstallServices(World);
@@ -60,7 +64,7 @@ namespace {
 			Set(Service, "GraceSeconds", 0.5f);
 			Set(Service, "Simulation", Name(simulation));
 			Set(Service, "Enabled", true);
-			RegisterCellSimulationSystem(Systems, {.Viewed = true});
+			RegisterCellSimulationSystem(Systems, {.Viewed = true, .Spill = std::move(spill)});
 		}
 
 		template <class T> void Set(Entity instance, std::string_view property, const T &value) {
@@ -219,7 +223,7 @@ TEST_CASE(
 }
 
 TEST_CASE("a cell nobody is in range of leaves the world and comes back", "[scene][streaming][simulation]") {
-	RestingWorld town("PersistAndUnload");
+	RestingWorld town("UnloadWhenEmpty");
 	Store &store = town.World;
 	const Entity near = town.Part("near", {5.0f, 5.0f, 5.0f}, true);
 	const Entity crate = town.Part("crate", {105.0f, 5.0f, 5.0f}, true);
@@ -310,4 +314,108 @@ TEST_CASE("a cell nobody is in range of leaves the world and comes back", "[scen
 	town.Run(4);
 	CHECK(store.ParentOf(crate) == town.Workspace);
 	CHECK_FALSE(town.Rests(crate));
+}
+
+TEST_CASE(
+	"cells go to the disk of their run and none is lost when it fills", "[scene][streaming][simulation]"
+) {
+	namespace fs = std::filesystem;
+	const fs::path root = fs::temp_directory_path() / "atomic-resting-cells";
+	std::error_code ignored;
+	fs::remove_all(root, ignored);
+	fs::create_directories(root);
+	const auto filesIn = [&] {
+		size_t files = 0;
+		for (const fs::directory_entry &entry : fs::recursive_directory_iterator(root))
+			files += entry.path().extension() == ".cell" ? 1 : 0;
+		return files;
+	};
+	const auto fill = [](RestingWorld &town) {
+		std::vector<Entity> crates;
+		for (int cell = 10; cell < 14; cell++) {
+			crates.push_back(town.Part("crate", {static_cast<float>(cell) * 10.0f + 5.0f, 5.0f, 5.0f}, true));
+			Motion moving;
+			moving.Linear = {0.0f, static_cast<float>(cell), 0.0f};
+			town.World.Set(crates.back(), moving);
+		}
+		(void)DeclareCells(town.World);
+		return crates;
+	};
+	const auto out = [](const Store &store, Entity crate) { return !store.ClassOf(crate).IsValid(); };
+	{
+		const auto spill =
+			std::make_shared<engine::world::CellSpill>(engine::world::CellSpillSettings{.Root = root});
+		RestingWorld town("UnloadWhenEmpty", spill);
+		const std::vector<Entity> crates = fill(town);
+		const Entity eye = town.Watch({5.0f, 5.0f, 5.0f});
+		town.Run(60);
+		for (const Entity crate : crates)
+			CHECK(out(town.World, crate));
+		CHECK(filesIn() == 4);
+		CHECK(town.At({10, 0, 0})->Contents.empty());
+		REQUIRE(town.At({10, 0, 0})->Spilled != nullptr);
+
+		// A save holds what is on the disk, and a world loaded from it puts it on
+		// its own.
+		const std::vector<std::byte> saved = Saved(town.World);
+		Store again("Town");
+		ByteReader reader(saved);
+		REQUIRE(again.Load(reader));
+		CHECK_FALSE(again.Resource<CellActivities>()->Find({10, 0, 0})->Contents.empty());
+		engine::ecs::Scheduler systems;
+		RegisterCellSimulationSystem(systems, {.Viewed = true, .Spill = spill});
+		for (int tick = 0; tick < 8; tick++)
+			systems.Tick(again, STEP);
+		CHECK(again.Resource<CellActivities>()->Find({10, 0, 0})->Contents.empty());
+		CHECK(filesIn() == 8);
+		WakeEveryCell(again);
+		for (const Entity crate : crates)
+			CHECK(again.InstanceNameOf(crate) == Name("crate"));
+
+		// Back with the same handle, and as fast as it was.
+		town.Look(eye, {95.0f, 5.0f, 5.0f});
+		town.Run(4);
+		REQUIRE_FALSE(out(town.World, crates[0]));
+		CHECK(town.World.Get<Motion>(crates[0])->Linear == Vector3{0.0f, 10.0f, 0.0f});
+		town.Run(4);
+		CHECK(filesIn() < 4);
+	}
+	// The run is over, and so is everything it put away.
+	CHECK(fs::is_empty(root));
+	{
+		// Room for two of the four.
+		const auto spill = std::make_shared<engine::world::CellSpill>(
+			engine::world::CellSpillSettings{.Root = root, .MaximumBytes = 2'000}
+		);
+		RestingWorld town("UnloadWhenEmpty", spill);
+		const std::vector<Entity> crates = fill(town);
+		(void)town.Watch({5.0f, 5.0f, 5.0f});
+		town.Run(200);
+		size_t gone = 0;
+		for (const Entity crate : crates)
+			gone += out(town.World, crate) ? 1 : 0;
+		INFO(spill->Statistics().Bytes);
+		CHECK(gone > 0);
+		CHECK(gone < crates.size());
+		CHECK(spill->Statistics().Bytes <= 2'000);
+	}
+	{
+		const auto spill =
+			std::make_shared<engine::world::CellSpill>(engine::world::CellSpillSettings{.Root = root});
+		RestingWorld town("UnloadWhenEmpty", spill);
+		const std::vector<Entity> crates = fill(town);
+		(void)town.Watch({5.0f, 5.0f, 5.0f});
+		// One cell is out, so the run has a directory, and then it has not.
+		std::vector<std::byte> first(8);
+		const auto held = spill->Put(first);
+		REQUIRE(held != nullptr);
+		fs::remove_all(spill->Directory(), ignored);
+		town.Run(200);
+		for (const Entity crate : crates) {
+			CHECK_FALSE(out(town.World, crate));
+			CHECK(town.Rests(crate));
+		}
+		CHECK(spill->Statistics().Failures > 0);
+	}
+	fs::remove_all(root, ignored);
 }

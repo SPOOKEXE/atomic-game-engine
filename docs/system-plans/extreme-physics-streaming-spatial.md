@@ -164,7 +164,7 @@ what is out there pays.
 `RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.
 
 **Saves and cells.** The origin is saved with the world, in a world document
-too. A cell stored in memory, a baked bundle and a cell record each say which
+too. A stored cell and a baked bundle each say which
 origin they are relative to and come back moved by the difference. A file made
 at the world's zero has the bytes it had before: the origin is in version 2 of
 both formats, which is written only away from zero.

@@ -434,7 +434,7 @@ namespace server {
 
 	void Server::PrepareFactoryWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 		RegisterServerDiagnostics(scheduler);
-		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate);
+		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate, Settings.CellSpill);
 		InstallCollisionShapes(store);
 		engine::scene::InstallServices(store);
 		engine::gui::InstallGuiServices(store);
@@ -978,6 +978,12 @@ namespace server {
 			driver.Hosts.Arguments.emplace_back("--checkpoint-seconds");
 			driver.Hosts.Arguments.emplace_back(std::to_string(Settings.CheckpointSeconds));
 		}
+		if (!Settings.CellSpill.Root.empty()) {
+			driver.Hosts.Arguments.emplace_back("--cell-spill-directory");
+			driver.Hosts.Arguments.emplace_back(Settings.CellSpill.Root.string());
+		}
+		driver.Hosts.Arguments.emplace_back("--cell-spill-megabytes");
+		driver.Hosts.Arguments.emplace_back(std::to_string(Settings.CellSpill.MaximumBytes >> 20));
 		if (Settings.WallClock >= 0.0) {
 			// Every process pins the same instant, or a federated world would
 			// date its scripts differently from the driver's.
@@ -1259,7 +1265,7 @@ namespace server {
 					into.Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
 						engine::scene::RegisterSceneClasses();
 						RegisterServerDiagnostics(systems);
-						PrepareSimulation(store, systems, physicsTickRate);
+						PrepareSimulation(store, systems, physicsTickRate, Settings.CellSpill);
 						InstallCollisionShapes(store);
 					});
 				});
@@ -1323,7 +1329,7 @@ namespace server {
 			}
 		}
 
-		if (!LoadDataStore() || !OpenCellRecords()) {
+		if (!LoadDataStore()) {
 			return false;
 		}
 
@@ -1419,8 +1425,7 @@ namespace server {
 			);
 		}
 		if (!persistence->AddAdapter(adapterName, std::move(adapter)) ||
-			!persistence->Assign(storeName, adapterName) ||
-			!persistence->Assign(engine::core::Name(CELL_RECORDS_STORE), adapterName)) {
+			!persistence->Assign(storeName, adapterName)) {
 			ENGINE_ERROR("could not configure the DataStore persistence route");
 			return false;
 		}
@@ -1817,7 +1822,7 @@ namespace server {
 				// into an archetype with somewhere to put the change
 				// bits - a structural change, and one that is free on an
 				// empty world and a re-shuffle on a populated one.
-				PrepareSimulation(store, systems, physicsTickRate);
+				PrepareSimulation(store, systems, physicsTickRate, Settings.CellSpill);
 
 				// **Beside the physics, because it is what the physics
 				// resolves a mesh collider through.** See `ContentShapes`.
@@ -1877,7 +1882,7 @@ namespace server {
 		RegisterServerDiagnostics(scheduler);
 		// Both the default Luau field and an explicit game use the server's
 		// physics and character systems. Prepare them before either script runs.
-		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate);
+		PrepareSimulation(store, scheduler, Settings.PhysicsTickRate, Settings.CellSpill);
 		InstallCollisionShapes(store);
 		std::string error;
 		if (Settings.GamePath.empty()) {
@@ -4507,9 +4512,6 @@ namespace server {
 		if (HostExchange) HostExchange->Disconnect();
 		PlayerPresentations.clear();
 		StopPresentationProducer();
-		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushCellRecords(true)) {
-			ENGINE_ERROR("could not write the streaming cells down during shutdown");
-		}
 		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushDataStore()) {
 			ENGINE_ERROR("could not flush the configured DataStore during shutdown");
 		}
@@ -4793,7 +4795,6 @@ namespace server {
 				tickStarted - lastDataStoreFlush >= 1'000'000'000ull) {
 				lastDataStoreFlush = tickStarted;
 				(void)FlushDataStore();
-				(void)FlushCellRecords(false);
 			}
 
 			// A factory starts with no compatibility world. Its control frames are

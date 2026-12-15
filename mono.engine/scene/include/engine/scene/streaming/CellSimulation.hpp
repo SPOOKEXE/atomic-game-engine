@@ -7,7 +7,9 @@
 // runs. Further out, one whose `StreamingCell.Simulation` lets it rests: its
 // bodies, characters, animations and scripts stop where they are, and stay solid
 // and visible. Past `LeaveRange` of everybody, one that may be stored is taken
-// out of the world and put back, under the same handles, when somebody comes.
+// out of the world, onto the disk when the host has a `world::CellSpill`, and put
+// back under the same handles when somebody comes. **That is not a save**: a world
+// that starts again starts from its file.
 //
 // `StepCellSimulation` decides all of it at one point of a tick from the state of
 // the world, so a replay rests and wakes the same cells on the same ticks.
@@ -21,11 +23,12 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
+#include <engine/world/CellSpill.hpp>
 
-#include <cstddef>
 #include <array>
+#include <cstddef>
 #include <cstdint>
-#include <span>
+#include <memory>
 #include <vector>
 
 namespace engine::ecs {
@@ -65,8 +68,10 @@ namespace engine::scene {
 		// Instances taken out of the world with it.
 		uint32_t Instances = 0;
 		// Those instances, as `ecs::Store::Shelve` writes them. Empty unless
-		// stored.
+		// stored and not in `Spilled`.
 		std::vector<std::byte> Contents;
+		// The same bytes when the host's spill has them, or null.
+		std::shared_ptr<world::SpilledCell> Spilled;
 		// Where the world's zero was when they were stored, in metres from
 		// the true zero (`world::WorldOrigin`). They move by the difference
 		// when they come back.
@@ -74,7 +79,8 @@ namespace engine::scene {
 	};
 
 	// Resource: every cell that does not always run and is declared or has
-	// something in it, by coordinate. Saved, so a restored world goes on the same.
+	// something in it, by coordinate. Saved with what is stored, read back from the
+	// spill, so a restored world goes on the same.
 	struct CellActivities {
 		// The cells, sorted by coordinate.
 		std::vector<CellActivity> Cells;
@@ -83,23 +89,14 @@ namespace engine::scene {
 		const CellActivity *Find(const world::CellCoordinate &cell) const;
 	};
 
-	// Writes down everything in a cell before it leaves the world, so another
-	// run can have it back. `game::RecordCell` is one.
-	//
-	// @param roots Every streamed subtree in the cell, players' own left out.
-	// @return Whether the cell may leave. One that may not stays loaded and is
-	//         asked again after the grace time.
-	using CellRecorder =
-		bool (*)(ecs::Store &store, const world::CellCoordinate &cell, std::span<const ecs::Entity> roots);
-
 	// What the process running `StepCellSimulation` adds to it.
 	struct CellSimulationHost {
 		// Whether somebody looks through the world's camera. False on a
 		// dedicated server, where it stands wherever it was authored.
 		bool Viewed = false;
-		// Called before a cell leaves the world, or null to keep it in memory
-		// only.
-		CellRecorder Record = nullptr;
+		// Where the cells of this run of the world go when they leave it, or null
+		// to keep them in memory.
+		std::shared_ptr<world::CellSpill> Spill;
 	};
 
 	// Ticks between two looks at who is near what.
@@ -111,12 +108,6 @@ namespace engine::scene {
 	// Runs before physics. A moving body that is about to reach a stored cell has
 	// it back first, so it never falls through ground that is not there.
 	void StepCellSimulation(ecs::Store &store, const CellSimulationHost &host);
-
-	// Calls `record` for every cell that may leave the world and is in it, as a
-	// server does before it stops.
-	//
-	// @return False when any of them could not be written down.
-	bool RecordEveryCell(ecs::Store &store, CellRecorder record);
 
 	// Puts every stored cell back and wakes everything. For a world about to be
 	// written out as a whole.

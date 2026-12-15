@@ -1737,7 +1737,7 @@ declare Enum: {
 		Automatic: Enum_StreamingCellSimulation,
 		AlwaysSimulate: Enum_StreamingCellSimulation,
 		SuspendWhenEmpty: Enum_StreamingCellSimulation,
-		PersistAndUnload: Enum_StreamingCellSimulation,
+		UnloadWhenEmpty: Enum_StreamingCellSimulation,
 		OfflineAdvance: Enum_StreamingCellSimulation,
 	},
 	StreamingMode: {

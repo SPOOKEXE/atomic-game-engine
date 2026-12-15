@@ -214,6 +214,17 @@ namespace server {
 					defaults.CheckpointSeconds,
 					"Seconds between the copies kept of each hosted world, or 0 for none"
 				);
+				built.Text(
+					"server.cell-spill-directory",
+					defaults.CellSpill.Root.string(),
+					"Where streaming cells nobody is near go while the server runs, or empty for this "
+					"machine's place for large temporary files"
+				);
+				built.Integer(
+					"server.cell-spill-megabytes",
+					static_cast<int64_t>(defaults.CellSpill.MaximumBytes >> 20),
+					"Most disk those cells may take for each world, in mebibytes"
+				);
 				built.Integer(
 					"server.processes",
 					defaults.Processes,
@@ -377,6 +388,8 @@ namespace server {
 		options.GatherHosts = static_cast<uint32_t>(std::max<int64_t>(1, Flag("server.gather-hosts").Integer()));
 		options.SpawnHostsAfterSeconds = Flag("server.spawn-hosts-after").Number();
 		options.CheckpointSeconds = Flag("server.checkpoint-seconds").Number();
+		options.CellSpill.Root = std::filesystem::path(Flag("server.cell-spill-directory").Text());
+		options.CellSpill.MaximumBytes = engine::world::CellSpillBytes(Flag("server.cell-spill-megabytes").Integer());
 		options.Processes = static_cast<uint32_t>(Flag("server.processes").Integer());
 		options.AssetsDirectory = std::filesystem::path(Flag("server.assets-directory").Text());
 		const Flag dataStoreProvider("server.datastore-provider");

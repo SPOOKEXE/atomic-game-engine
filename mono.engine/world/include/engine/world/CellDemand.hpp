@@ -47,8 +47,8 @@ namespace engine::world {
 		// It stands still and stays loaded, and goes on from where it stopped.
 		SuspendWhenEmpty,
 		// As above, and nobody in range at all takes it out of the world until
-		// somebody is. What changed in it is kept across a restart.
-		PersistAndUnload,
+		// somebody is. It comes back as it left, and is gone when the world ends.
+		UnloadWhenEmpty,
 		// As above, and `CellResumed` tells the game how long it was away, so it
 		// can work out what would have happened.
 		OfflineAdvance,

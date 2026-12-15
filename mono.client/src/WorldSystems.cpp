@@ -15,6 +15,8 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/weather/Clock.hpp>
 
+#include <memory>
+
 namespace client {
 	void InstallClientWorldSystems(
 		engine::ecs::Store &store,
@@ -35,7 +37,9 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
-		engine::scene::RegisterCellSimulationSystem(systems, {.Viewed = true});
+		engine::scene::RegisterCellSimulationSystem(
+			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
+		);
 		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

@@ -78,45 +78,8 @@ namespace engine::game {
 		return found == Names.end() ? std::string_view{} : std::string_view(found->second);
 	}
 
-	std::string AuthoredNameOf(const Store &store, Entity instance, Entity below) {
-		std::vector<std::string> segments;
-		for (Entity at = instance; at != below; at = store.ParentOf(at)) {
-			if (at == NULL_ENTITY || !IsAuthored(store, at)) return {};
-			const core::Name name = store.InstanceNameOf(at);
-			const auto *member = store.Get<scene::CellMember>(at);
-			// Siblings with the same text before it, counted as `AuthoredNames` does.
-			uint32_t ordinal = 0;
-			bool found = false;
-			const auto count = [&](Entity sibling) {
-				if (found || !IsAuthored(store, sibling)) return;
-				if (sibling == at) {
-					found = true;
-					return;
-				}
-				const auto *other = store.Get<scene::CellMember>(sibling);
-				if (store.InstanceNameOf(sibling) == name && (member == nullptr) == (other == nullptr) &&
-					(member == nullptr || member->Home == other->Home))
-					ordinal++;
-			};
-			if (const Entity parent = store.ParentOf(at); parent == NULL_ENTITY)
-				store.EachRoot(count);
-			else
-				store.EachChild(parent, count);
-			std::string segment = SegmentStem(store, at);
-			if (ordinal > 0) segment += '#' + std::to_string(ordinal + 1);
-			segments.push_back(std::move(segment));
-		}
-		std::string name;
-		for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment) {
-			if (!name.empty()) name += '/';
-			name += *segment;
-		}
-		return name;
-	}
-
-	Entity FindAuthored(const Store &store, std::string_view name, Entity from) {
-		if (from != NULL_ENTITY && name.empty()) return from;
-		Entity at = from;
+	Entity FindAuthored(const Store &store, std::string_view name) {
+		Entity at = NULL_ENTITY;
 		while (!name.empty()) {
 			const size_t slash = name.find('/');
 			std::string_view segment = name.substr(0, slash);
