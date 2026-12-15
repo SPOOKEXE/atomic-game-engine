@@ -3354,6 +3354,15 @@ cell-cache-bench:
     cmake --build --preset bench --target bench_unified_tests
     ./.cache/build/bench/bench/bench_unified_tests --suite unified.bench.cellcache --samples 1 --warmup-samples 0
 
+# How long a player teleported to another process waits for the ground there, with
+# its cells held and with them on the host's disk.
+[group('bench')]
+[doc("Measure travel between processes into a stored cell.")]
+cell-travel-bench:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.celltravel --samples 1 --warmup-samples 0
+
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]
 [doc("Compare synchronous descendant-removal fan-out at several hierarchy depths.")]
