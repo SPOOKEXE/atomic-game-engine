@@ -15,12 +15,15 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.streaming.worldorigin")
@@ -180,4 +183,70 @@ TEST_CASE("instances written under another origin come back to their place", "[s
 	scene::MoveToWorldOrigin(world.Store, roots, {});
 	CHECK(world.At(part) == Vector3{-1'021.0f, 0.0f, 0.0f});
 	CHECK(world.At(other) == Vector3{-1'019.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE("the origin follows everybody while one origin serves them", "[scene][world-origin]") {
+	OriginScene world;
+	ecs::Store &store = world.Store;
+	const auto stand = [&](const char *name, float x) {
+		const Entity player = scene::AddPlayer(store, name);
+		const Entity body = scene::LoadCharacter(store, player, CFrame(Vector3{x, 5.0f, 0.0f}));
+		REQUIRE(body != ecs::NULL_ENTITY);
+		return store.Get<scene::Character>(body)->Root;
+	};
+	const auto put = [&](Entity root, double x) {
+		store.GetMutable<scene::Transform>(root)->Frame.Position =
+			world::LocalPositionOf(store, world::WorldPoint{x, 5.0, 0.0});
+	};
+	const auto steps = [&] { return world::WorldOriginOf(store).Steps[0]; };
+	const Entity ada = stand("Ada", 0.0f);
+
+	// Nobody asked for it.
+	put(ada, 5'000.0);
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+	CHECK(scene::OriginAdviceOf(store).empty());
+	put(ada, 30'000.0);
+	CHECK(scene::OriginAdviceOf(store).find("30.0 km from the world's origin") != std::string::npos);
+
+	// The author's distance, with less than a step counting as one.
+	const Entity service = scene::WorldStreamingServiceOf(store);
+	const float distance = 10.0f;
+	REQUIRE(store.SetProperty(service, core::Name("OriginDistance"), &distance, sizeof(distance)));
+	put(ada, 1'000.0);
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+	put(ada, 30'000.0);
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == 29);
+	CHECK(scene::OriginAdviceOf(store).empty());
+	CHECK(world::WorldPointOf(store, world.At(ada)).X == 30'000.0);
+
+	// A lease is not a player, so it does not pull.
+	scene::StreamingLease lease;
+	lease.Centre = {-60'000.0f, 0.0f, 0.0f};
+	lease.HalfExtent = {1.0f, 1.0f, 1.0f};
+	REQUIRE(scene::TakeStreamingLease(store, lease, 600.0f) != 0);
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+
+	// Two together take it along. One who stays behind keeps it, and the host
+	// is told that one world is too wide for them.
+	const Entity bea = stand("Bea", 0.0f);
+	put(ada, 60'000.0);
+	put(bea, 63'000.0);
+	CHECK(scene::FollowWorldOrigin(store));
+	CHECK(steps() == 60);
+	CHECK(scene::OriginAdviceOf(store).empty());
+	put(bea, 100'000.0);
+	CHECK_FALSE(scene::FollowWorldOrigin(store));
+	CHECK(world::WorldOriginOf(store).Spread == 20'000.0f);
+	const std::string advice = scene::OriginAdviceOf(store);
+	CHECK(advice.find("players in one world are 40.0 km apart") != std::string::npos);
+	CHECK(advice.find("portal") != std::string::npos);
+
+	// A reader that keeps positions is told once what to add.
+	world::WorldPoint seen = world::WorldPointOf(store, {});
+	CHECK_FALSE(world::OriginMoveSince(store, seen));
+	REQUIRE(ShiftWorldOrigin(store, {2, 0, -1}));
+	REQUIRE(ShiftWorldOrigin(store, {1, 0, 0}));
+	CHECK(world::OriginMoveSince(store, seen) == Vector3{-3'072.0f, 0.0f, 1'024.0f});
+	CHECK_FALSE(world::OriginMoveSince(store, seen));
 }

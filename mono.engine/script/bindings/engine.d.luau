@@ -584,6 +584,13 @@ declare extern type CellRevisionSignal with
 	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.OriginMoved`, called with what to add to a position a
+-- script kept, before anything else runs after the move.
+declare extern type OriginMovedSignal with
+	function Connect(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellSuspended`, called with the cell.
 declare extern type CellSignal with
 	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
@@ -5125,6 +5132,7 @@ declare extern type WorldStreamingService extends Service with
 	MaxActiveCells: number
 	MemoryBudget: number
 	NearRange: number
+	OriginDistance: number
 	Simulation: Enum_StreamingCellSimulation
 	SimulationRange: number
 	StagingBudget: number
@@ -5135,6 +5143,12 @@ declare extern type WorldStreamingService extends Service with
 	CellSuspended: CellSignal
 	CellResumed: CellResumedSignal
 	BudgetPressureChanged: StateActiveSignal
+	OriginMoved: OriginMovedSignal
+	-- Places as plain numbers, which a move of the origin does not change. Save and
+	-- send these rather than a Vector3.
+	function GetOrigin(self): { X: number, Y: number, Z: number }
+	function ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number }
+	function FromAbsolute(self, point: { X: number, Y: number, Z: number }): Vector3
 	function GetCellName(self, position: Vector3): string?
 	function GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }
 	function GetCellInfo(self, name: string): { Name: string, State: string, Policy: string, Simulation: string, Revision: number, Wanted: boolean, Priority: string, Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: number }?

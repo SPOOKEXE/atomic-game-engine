@@ -13,6 +13,7 @@
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/CellGrid.hpp>
 #include <engine/world/CellState.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -289,6 +290,44 @@ namespace engine::script {
 			};
 			call.ReturnValue(record);
 		}
+
+		ScriptValue AbsoluteRecord(const world::WorldPoint &point) {
+			ScriptValue record(ValueTag::Map);
+			record.Entries = {
+				{"X", StreamingNumber(point.X)},
+				{"Y", StreamingNumber(point.Y)},
+				{"Z", StreamingNumber(point.Z)},
+			};
+			return record;
+		}
+
+		void GetOrigin(ScriptCall &call) {
+			RequireStreamingService(call, "GetOrigin");
+			call.ReturnValue(AbsoluteRecord(world::WorldPointOf(call.World(), {})));
+		}
+
+		void ToAbsolute(ScriptCall &call) {
+			RequireStreamingService(call, "ToAbsolute");
+			call.ReturnValue(
+				AbsoluteRecord(world::WorldPointOf(call.World(), ReadPlace(call, 0, "ToAbsolute")))
+			);
+		}
+
+		void FromAbsolute(ScriptCall &call) {
+			RequireStreamingService(call, "FromAbsolute");
+			std::vector<std::string> fields;
+			if (call.Arguments() > 0 && !call.IsNil(0)) call.ReadFieldNames(0, fields);
+			world::WorldPoint point;
+			for (const auto &[name, axis] :
+				 {std::pair{"X", &point.X}, std::pair{"Y", &point.Y}, std::pair{"Z", &point.Z}})
+				if (std::find(fields.begin(), fields.end(), name) == fields.end() ||
+					!call.ReadFieldProperty(0, name, ecs::PropertyType::Double, {}, axis))
+					call.Raise("FromAbsolute needs a table of the numbers X, Y and Z");
+			const core::Vector3 place = world::LocalPositionOf(call.World(), point);
+			if (!std::isfinite(place.X) || !std::isfinite(place.Y) || !std::isfinite(place.Z))
+				call.Raise("FromAbsolute needs finite numbers");
+			call.ReturnVector3(place);
+		}
 	}
 
 	std::span<const InstanceMethod> StreamingInstanceMethods() {
@@ -299,6 +338,9 @@ namespace engine::script {
 			{"RequestRegion", RequestRegion},
 			{"ReleaseRegion", ReleaseRegion},
 			{"GetStreamingStatistics", GetStreamingStatistics},
+			{"GetOrigin", GetOrigin},
+			{"ToAbsolute", ToAbsolute},
+			{"FromAbsolute", FromAbsolute},
 		};
 		return METHODS;
 	}

@@ -51,6 +51,8 @@ namespace engine::scene {
 		settings.SimulationRange =
 			StreamingClamp(settings.SimulationRange, 0.0f, RANGE, defaults.SimulationRange);
 		settings.AudioRange = StreamingClamp(settings.AudioRange, 0.0f, RANGE, defaults.AudioRange);
+		settings.OriginDistance =
+			StreamingClamp(settings.OriginDistance, 0.0f, RANGE, defaults.OriginDistance);
 		settings.LookaheadSeconds =
 			StreamingClamp(settings.LookaheadSeconds, 0.0f, 10.0f, defaults.LookaheadSeconds);
 		settings.GraceSeconds = StreamingClamp(settings.GraceSeconds, 0.0f, 600.0f, defaults.GraceSeconds);

@@ -1204,6 +1204,13 @@ declare extern type CellRevisionSignal with
 	function Once(self, handler: (cell: string, revision: number) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.OriginMoved`, called with what to add to a position a
+-- script kept, before anything else runs after the move.
+declare extern type OriginMovedSignal with
+	function Connect(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellSuspended`, called with the cell.
 declare extern type CellSignal with
 	function Connect(self, handler: (cell: string) -> ()): RBXScriptConnection
@@ -4231,6 +4238,12 @@ declare task: {
 				out << "\tCellSuspended: CellSignal\n";
 				out << "\tCellResumed: CellResumedSignal\n";
 				out << "\tBudgetPressureChanged: StateActiveSignal\n";
+				out << "\tOriginMoved: OriginMovedSignal\n";
+				out << "\t-- Places as plain numbers, which a move of the origin does not change. Save and\n";
+				out << "\t-- send these rather than a Vector3.\n";
+				out << "\tfunction GetOrigin(self): { X: number, Y: number, Z: number }\n";
+				out << "\tfunction ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number }\n";
+				out << "\tfunction FromAbsolute(self, point: { X: number, Y: number, Z: number }): Vector3\n";
 				out << "\tfunction GetCellName(self, position: Vector3): string?\n";
 				out << "\tfunction GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }\n";
 				out << "\tfunction GetCellInfo(self, name: string): { Name: string, State: string, Policy: "
@@ -6588,6 +6601,11 @@ declare interface CellRevisionSignal {
 	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
 }
 
+declare interface OriginMovedSignal {
+	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
+	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
+}
+
 declare interface CellSignal {
 	Connect(handler: (cell: string) => void): RBXScriptConnection;
 	Once(handler: (cell: string) => void): RBXScriptConnection;
@@ -7528,6 +7546,12 @@ declare const task: {
 				out << "\treadonly CellSuspended: CellSignal;\n";
 				out << "\treadonly CellResumed: CellResumedSignal;\n";
 				out << "\treadonly BudgetPressureChanged: StateActiveSignal;\n";
+				out << "\treadonly OriginMoved: OriginMovedSignal;\n";
+				out << "\t// Places as plain numbers, which a move of the origin does not change. Save and\n";
+				out << "\t// send these rather than a Vector3.\n";
+				out << "\tGetOrigin(): { X: number; Y: number; Z: number };\n";
+				out << "\tToAbsolute(position: Vector3): { X: number; Y: number; Z: number };\n";
+				out << "\tFromAbsolute(point: { X: number; Y: number; Z: number }): Vector3;\n";
 				out << "\tGetCellName(position: Vector3): string | undefined;\n";
 				out << "\tGetCellsInRegion(centre: Vector3, size: Vector3): string[];\n";
 				out << "\tGetCellInfo(name: string): { Name: string; State: string; Policy: string; "

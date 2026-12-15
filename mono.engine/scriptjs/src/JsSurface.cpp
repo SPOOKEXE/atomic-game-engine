@@ -1289,9 +1289,11 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
-			// A script in a cell that rests hears nothing until it runs again.
+			// A script in a cell that rests hears nothing until it runs again,
+			// but for a move of the origin, which what it keeps has to follow.
 			if (const auto slot = static_cast<size_t>(connection.Callback);
-				slot < bound.Callables.size() && bound.World->Has<scene::Suspended>(bound.Callables[slot].Source))
+				kind != SignalKind::OriginMoved && slot < bound.Callables.size() &&
+				bound.World->Has<scene::Suspended>(bound.Callables[slot].Source))
 				return;
 
 			JSValue result = InvokeJsCallback(context, connection.Callback, count, arguments);
@@ -1962,12 +1964,13 @@ namespace engine::script {
 			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
 			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
 			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
-			// `WorldStreamingService`'s, fired by the streaming pump.
+			// `WorldStreamingService`'s.
 			JS_CGETSET_DEF("CellActivated", InstanceTreeSignal<SignalKind::CellActivated>, nullptr),
 			JS_CGETSET_DEF("CellDeactivated", InstanceTreeSignal<SignalKind::CellDeactivated>, nullptr),
 			JS_CGETSET_DEF("CellFailed", InstanceTreeSignal<SignalKind::CellFailed>, nullptr),
 			JS_CGETSET_DEF("CellSuspended", InstanceTreeSignal<SignalKind::CellSuspended>, nullptr),
 			JS_CGETSET_DEF("CellResumed", InstanceTreeSignal<SignalKind::CellResumed>, nullptr),
+			JS_CGETSET_DEF("OriginMoved", InstanceTreeSignal<SignalKind::OriginMoved>, nullptr),
 			JS_CGETSET_DEF(
 				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
 			),

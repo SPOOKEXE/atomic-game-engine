@@ -1,9 +1,11 @@
 #include "../deform/SpringBones.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -22,6 +24,7 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -31,6 +34,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -322,38 +326,56 @@ namespace engine::scene {
 			return found;
 		}
 
-		// Where the origin should follow, and how far apart the points it
-		// follows are. Nothing when there is nothing to follow.
-		std::optional<std::pair<WorldPoint, double>>
-		ReferenceOf(const ecs::Store &store, const WorldOrigin &origin) {
+		// Where everybody the origin serves is: see `FollowWorldOrigin`.
+		std::vector<WorldPoint> PointsToFollow(const ecs::Store &store, const WorldOrigin &origin) {
 			std::vector<WorldPoint> points;
-			if (const auto *leases = store.Resource<StreamingLeases>())
-				for (const StreamingLease &lease : leases->Leases)
-					points.push_back(world::WorldPointOf(origin, lease.Centre));
+			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
+			store.EachChild(ServiceOf(store, players), [&](Entity player) {
+				const auto *rig = store.Get<Character>(CharacterOf(store, player));
+				const auto *placed = rig == nullptr ? nullptr : store.Get<Transform>(rig->Root);
+				if (placed != nullptr) points.push_back(world::WorldPointOf(origin, placed->Frame.Position));
+			});
+			if (points.empty())
+				if (const auto *leases = store.Resource<StreamingLeases>())
+					for (const StreamingLease &lease : leases->Leases)
+						points.push_back(world::WorldPointOf(origin, lease.Centre));
 			if (points.empty())
 				if (const auto *active = store.Resource<ActiveCamera>())
 					if (const auto *placement = store.Get<Transform>(active->Entity))
 						points.push_back(world::WorldPointOf(origin, placement->Frame.Position));
-			if (points.empty()) return std::nullopt;
-			WorldPoint centre;
+			std::erase_if(points, [](const WorldPoint &point) {
+				return !std::isfinite(point.X) || !std::isfinite(point.Y) || !std::isfinite(point.Z);
+			});
+			return points;
+		}
+
+		// The larger side of the box around the points, in metres.
+		double WidthOf(std::span<const WorldPoint> points) {
+			if (points.empty()) return 0.0;
+			WorldPoint low = points.front(), high = points.front();
 			for (const WorldPoint &point : points) {
-				centre.X += point.X;
-				centre.Y += point.Y;
-				centre.Z += point.Z;
+				low = {std::min(low.X, point.X), std::min(low.Y, point.Y), std::min(low.Z, point.Z)};
+				high = {std::max(high.X, point.X), std::max(high.Y, point.Y), std::max(high.Z, point.Z)};
 			}
-			const double count = static_cast<double>(points.size());
-			centre = {centre.X / count, centre.Y / count, centre.Z / count};
-			double spread = 0.0;
-			for (const WorldPoint &point : points)
-				spread = std::max(
-					spread,
-					std::max(
-						{std::abs(point.X - centre.X),
-						 std::abs(point.Y - centre.Y),
-						 std::abs(point.Z - centre.Z)}
-					)
-				);
-			return std::pair{centre, spread};
+			return std::max({high.X - low.X, high.Y - low.Y, high.Z - low.Z});
+		}
+
+		double Apart(const WorldPoint &left, const WorldPoint &right) {
+			return std::max(
+				{std::abs(left.X - right.X), std::abs(left.Y - right.Y), std::abs(left.Z - right.Z)}
+			);
+		}
+
+		std::string Kilometres(double metres) {
+			const int64_t tenths = std::llround(std::min(metres, 1e15) / 100.0);
+			return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " km";
+		}
+
+		// How far everybody may get from the origin before it moves, or zero
+		// when it never does.
+		float FollowDistanceOf(const ecs::Store &store, const WorldOrigin &origin) {
+			const float authored = StreamingSettingsOf(store).OriginDistance;
+			return authored > 0.0f ? std::max(authored, origin.Step) : origin.RebaseDistance;
 		}
 	}
 
@@ -397,22 +419,32 @@ namespace engine::scene {
 	bool FollowWorldOrigin(ecs::Store &store) {
 		if (const auto *replica = store.Resource<world::Replica>(); replica != nullptr && replica->Active)
 			return false;
-		auto *held = store.ResourceMutable<WorldOrigin>();
-		if (held == nullptr || held->RebaseDistance == 0.0f || !world::IsValid(*held)) return false;
-		const auto reference = ReferenceOf(store, *held);
-		if (!reference) return false;
-		const auto &[centre, spread] = *reference;
-		if (static_cast<float>(spread) != held->Spread) held->Spread = static_cast<float>(spread);
-		if (spread > held->RebaseDistance) return false;
-
-		const WorldPoint at = world::WorldPointOf(*held, {});
-		const double distance =
-			std::max({std::abs(centre.X - at.X), std::abs(centre.Y - at.Y), std::abs(centre.Z - at.Z)});
-		if (!std::isfinite(distance) || distance <= held->RebaseDistance) return false;
+		WorldOrigin origin = world::WorldOriginOf(store);
+		if (!world::IsValid(origin)) return false;
+		const float limit = FollowDistanceOf(store, origin);
+		if (limit == 0.0f) return false;
+		const std::vector<WorldPoint> points = PointsToFollow(store, origin);
+		if (points.empty()) return false;
+		WorldPoint centre;
+		for (const WorldPoint &point : points)
+			centre = {centre.X + point.X, centre.Y + point.Y, centre.Z + point.Z};
+		const double count = static_cast<double>(points.size());
+		centre = {centre.X / count, centre.Y / count, centre.Z / count};
+		double spread = 0.0;
+		for (const WorldPoint &point : points)
+			spread = std::max(spread, Apart(point, centre));
+		if (static_cast<float>(spread) != origin.Spread) {
+			origin.Spread = static_cast<float>(spread);
+			store.SetResource(origin);
+		}
+		const double distance = Apart(centre, world::WorldPointOf(origin, {}));
+		// A group wider than that moves the origin only where it is nearer all of
+		// them.
+		if (!std::isfinite(distance) || distance <= limit || distance <= spread) return false;
 
 		// To the step nearest the reference, one bounded move at a time.
 		const auto stepsTo = [&](double metres, int64_t from) {
-			const double nearest = std::round(metres / static_cast<double>(held->Step));
+			const double nearest = std::round(metres / static_cast<double>(origin.Step));
 			const double bounded = std::clamp(
 				nearest - static_cast<double>(from),
 				static_cast<double>(-world::MAXIMUM_SHIFT_STEPS),
@@ -421,19 +453,57 @@ namespace engine::scene {
 			return static_cast<int64_t>(bounded);
 		};
 		const std::array<int64_t, 3> steps{
-			stepsTo(centre.X, held->Steps[0]),
-			stepsTo(centre.Y, held->Steps[1]),
-			stepsTo(centre.Z, held->Steps[2])
+			stepsTo(centre.X, origin.Steps[0]),
+			stepsTo(centre.Y, origin.Steps[1]),
+			stepsTo(centre.Z, origin.Steps[2])
 		};
 		return world::ShiftWorldOrigin(store, steps) && steps != std::array<int64_t, 3>{};
 	}
 
+	std::string OriginAdviceFor(std::span<const WorldPoint> points, std::string_view what) {
+		const double width = WidthOf(points);
+		if (!(width > 2.0 * double{world::EXACT_REACH})) return {};
+		return std::string(what) + " in one world are " + Kilometres(width) +
+			   " apart, and one origin serves " + Kilometres(2.0 * double{world::EXACT_REACH}) +
+			   ". Make the far region a world of its own and join them with a portal";
+	}
+
+	std::string OriginAdviceOf(ecs::Store &store) {
+		const WorldOrigin origin = world::WorldOriginOf(store);
+		const std::vector<WorldPoint> points = PointsToFollow(store, origin);
+		if (std::string apart = OriginAdviceFor(points, "players"); !apart.empty()) return apart;
+		const WorldPoint zero = world::WorldPointOf(origin, {});
+		double farthest = 0.0;
+		for (const WorldPoint &point : points)
+			farthest = std::max(farthest, Apart(point, zero));
+		if (farthest <= 2.0 * double{world::EXACT_REACH}) return {};
+		const std::string where = "players are " + Kilometres(farthest) + " from the world's origin, ";
+		if (const std::string_view feature = world::OriginHeldBy(store); !feature.empty())
+			return where + "which " + std::string(feature) +
+				   " keeps where it is. Build this region around its world's zero";
+		if (FollowDistanceOf(store, origin) == 0.0f)
+			return where + "where positions are coarse. Set WorldStreamingService.OriginDistance";
+		return {};
+	}
+
 	void RegisterWorldOriginSystem(ecs::Scheduler &scheduler) {
+		// Ticks between two looks at whether one origin still serves everybody.
+		constexpr uint64_t ADVICE_INTERVAL = 256;
 		// Ahead of the cells and of physics, so the whole tick reads one origin.
+		// `said` only decides what is logged.
 		scheduler.Add(
 			"scene.world-origin",
 			ecs::Phase::PreSimulation,
-			[](ecs::Store &store) { (void)FollowWorldOrigin(store); },
+			[said = false](ecs::Store &store) mutable {
+				(void)FollowWorldOrigin(store);
+				if (store.Time().Tick % ADVICE_INTERVAL != 0) return;
+				const auto *replica = store.Resource<world::Replica>();
+				if (said || (replica != nullptr && replica->Active)) return;
+				const std::string advice = OriginAdviceOf(store);
+				if (advice.empty()) return;
+				ENGINE_WARN("world '{}': {}", store.Name(), advice);
+				said = true;
+			},
 			ecs::SystemOrder{{}, {}, {"scene.cellSimulation", "scene.world-membership"}, {}}
 		);
 	}

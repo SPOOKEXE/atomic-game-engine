@@ -17,10 +17,12 @@
 #include <engine/script/Instances.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <optional>
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.worldstreaming")
@@ -385,4 +387,200 @@ streaming.CellResumed.Connect((cell, seconds) => note('up ' + cell + ' ' + Math.
 		CHECK(count("Beats") - stopped <= 20);
 		CHECK(count("Waits") == (24 + (count("Beats") - beats)) / 10);
 	}
+}
+
+TEST_CASE("a script follows the world's origin", "[scripting][streaming][world-origin]") {
+	const bool luau = GENERATE(true, false);
+	const bool client = GENERATE(false, true);
+	Store store("Town");
+	BuildRow(store);
+	// The second script is in a cell that rests.
+	const Entity block = [&] {
+		Entity found;
+		store.EachChild(scene::WorkspaceOf(store), [&](Entity child) {
+			if (const auto *member = store.Get<scene::CellMember>(child);
+				member != nullptr && member->Home.X == 2)
+				found = child;
+		});
+		return found;
+	}();
+	REQUIRE(block != engine::ecs::NULL_ENTITY);
+	// Each script writes to a folder it made, since a client may write to nothing
+	// else. Nothing rests on a client, so the second script is the server's.
+	const char *const keeper = luau ? R"(
+local board = Instance.new('Folder')
+board.Name = script.Name .. 'Board'
+board.Parent = workspace
+local streaming = game:GetService('WorldStreamingService')
+local kept = Vector3.new(25, 5, 5)
+streaming.OriginMoved:Connect(function(shift)
+	kept += shift
+	board:SetAttribute('Moves', (board:GetAttribute('Moves') or 0) + 1)
+	board:SetAttribute('Kept', kept)
+end)
+)"
+									: R"(
+const board = Instance.new('Folder');
+board.Name = script.Name + 'Board';
+board.Parent = workspace;
+const streaming = game.GetService('WorldStreamingService');
+let kept = Vector3.new(25, 5, 5);
+let moves = 0;
+streaming.OriginMoved.Connect((shift) => {
+	kept = kept.add(shift);
+	board.SetAttribute('Moves', ++moves);
+	board.SetAttribute('Kept', kept);
+});
+)";
+	const auto keep = [&](const char *name, Entity parent) -> Entity {
+		if (client) return engine::ecs::NULL_ENTITY;
+		const std::string path = std::string(name) + (luau ? ".luau" : ".js");
+		const Entity script = engine::script::MakeScript(store, path, name, client);
+		REQUIRE(store.SetParent(script, parent));
+		store.Set(script, engine::script::Program{Name(path), keeper});
+		return script;
+	};
+	const Entity resting = keep("Resting", block);
+	if (!client) store.Set(resting, scene::Suspended{});
+	engine::script::RuntimeLimits limits;
+	limits.Role = client ? engine::script::HostRole::OfClient() : engine::script::HostRole::OfServer();
+	const auto runtime =
+		engine::script::MakeRuntime(store, luau ? Language::Luau : Language::JavaScript, limits);
+	REQUIRE(runtime != nullptr);
+	MustRun(
+		*runtime,
+		luau ? R"(
+local streaming = game:GetService('WorldStreamingService')
+local RunService = game:GetService('RunService')
+local heard = ''
+local board = Instance.new('Folder')
+board.Name = 'Board'
+board.Parent = workspace
+local function note(text) heard ..= text .. ';' board:SetAttribute('Heard', heard) end
+local kept = Vector3.new(5.25, 5, 5)
+local home = streaming:ToAbsolute(kept)
+assert(home.X == 5.25 and home.Y == 5 and home.Z == 5)
+local origin = streaming:GetOrigin()
+assert(origin.X == 0 and origin.Y == 0 and origin.Z == 0)
+streaming.OriginMoved:Connect(function(shift)
+	kept += shift
+	assert(streaming:FromAbsolute(home) == kept, 'kept and absolute agree')
+	note('moved ' .. shift.X .. ' ' .. streaming:GetOrigin().X)
+end)
+RunService.Heartbeat:Connect(function() note('beat ' .. kept.X) end)
+for _, bad in {
+	function() streaming:FromAbsolute() end,
+	function() streaming:FromAbsolute({X = 1, Y = 2}) end,
+	function() streaming:FromAbsolute({X = 1, Y = 2, Z = 'far'}) end,
+	function() streaming:FromAbsolute({X = 1, Y = 2, Z = 0 / 0}) end,
+	function() streaming:FromAbsolute({X = 1, Y = 2, Z = 1e300}) end,
+	function() streaming:ToAbsolute(Vector3.new(1 / 0, 0, 0)) end,
+	function() workspace:GetOrigin() end,
+} do
+	assert(not pcall(bad), 'refused')
+end
+-- Past what a float holds a place is still exact, and near the origin again it
+-- comes back so.
+streaming.CellActivated:Connect(function()
+	local far = streaming:ToAbsolute(Vector3.new(0.25, 0, 0))
+	note('far ' .. string.format('%.2f', far.X) .. ' ' .. streaming:FromAbsolute(far).X)
+end)
+)"
+			 : R"(
+const streaming = game.GetService('WorldStreamingService');
+const check = (ok, why) => { if (!ok) throw new Error(why); };
+let heard = '';
+const board = Instance.new('Folder');
+board.Name = 'Board';
+board.Parent = workspace;
+const note = (text) => { heard += text + ';'; board.SetAttribute('Heard', heard); };
+let kept = Vector3.new(5.25, 5, 5);
+const home = streaming.ToAbsolute(kept);
+check(home.X === 5.25 && home.Y === 5 && home.Z === 5, 'absolute');
+const origin = streaming.GetOrigin();
+check(origin.X === 0 && origin.Y === 0 && origin.Z === 0, 'origin');
+streaming.OriginMoved.Connect((shift) => {
+	kept = kept.add(shift);
+	const now = streaming.FromAbsolute(home);
+	check(now.X === kept.X && now.Z === kept.Z, 'kept and absolute agree');
+	note('moved ' + shift.X + ' ' + streaming.GetOrigin().X);
+});
+game.GetService('RunService').Heartbeat.Connect(() => note('beat ' + kept.X));
+for (const bad of [
+	() => streaming.FromAbsolute(),
+	() => streaming.FromAbsolute({X: 1, Y: 2}),
+	() => streaming.FromAbsolute({X: 1, Y: 2, Z: 'far'}),
+	() => streaming.FromAbsolute({X: 1, Y: 2, Z: NaN}),
+	() => streaming.FromAbsolute({X: 1, Y: 2, Z: 1e300}),
+	() => streaming.ToAbsolute(Vector3.new(Infinity, 0, 0)),
+	() => workspace.GetOrigin(),
+]) {
+	let refused = false;
+	try { bad(); } catch (e) { refused = true; }
+	check(refused, 'refused');
+}
+streaming.CellActivated.Connect(() => {
+	const far = streaming.ToAbsolute(Vector3.new(0.25, 0, 0));
+	note('far ' + far.X.toFixed(2) + ' ' + streaming.FromAbsolute(far).X);
+});
+)"
+	);
+	const auto read = [&](const char *folder,
+						  const char *name) -> std::optional<engine::ecs::AttributeValue> {
+		const Entity at = store.FindFirstChild(scene::WorkspaceOf(store), folder);
+		engine::ecs::AttributeValue value;
+		if (at == engine::ecs::NULL_ENTITY || !engine::ecs::GetAttribute(store, at, Name(name), value))
+			return {};
+		return value;
+	};
+	const auto heard = [&] { return read("Board", "Heard").value_or(engine::ecs::AttributeValue{}).String; };
+	const auto pump = [&] {
+		(void)runtime->UpdateScripts();
+		INFO(runtime->LastError());
+		REQUIRE(runtime->LastError().empty());
+	};
+	const auto beat = [&] {
+		pump();
+		const bool ok = runtime->Heartbeat(1.0f / 60.0f);
+		INFO(runtime->LastError());
+		REQUIRE(ok);
+	};
+	pump();
+	beat();
+	CHECK(heard() == "beat 5.25;");
+
+	// Two moves before one beat are told as one, first of all, to the resting
+	// script as well. One that starts after them is not told.
+	REQUIRE(world::ShiftWorldOrigin(store, {1, 0, 0}));
+	REQUIRE(world::ShiftWorldOrigin(store, {1, 0, 0}));
+	(void)keep("Late", scene::WorkspaceOf(store));
+	beat();
+	const std::string first = "beat 5.25;moved -2048 2048;beat -2042.75;";
+	CHECK(heard() == first);
+	if (!client) {
+		const auto kept = read("RestingBoard", "Kept");
+		REQUIRE(kept);
+		CHECK(kept->Vector3 == Vector3{25.0f - 2'048.0f, 5.0f, 5.0f});
+		CHECK_FALSE(read("LateBoard", "Moves").has_value());
+	}
+
+	// A frame drawn between the move and the beat hears it first too, once.
+	REQUIRE(world::ShiftWorldOrigin(store, {-1, 0, 0}));
+	REQUIRE(runtime->RenderStepped(1.0f / 144.0f));
+	const std::string second = first + "moved 1024 1024;";
+	CHECK(heard() == second);
+	beat();
+	CHECK(heard() == second + "beat -1018.75;");
+	if (!client) {
+		const auto moves = read("RestingBoard", "Moves");
+		REQUIRE(moves);
+		CHECK(moves->Double == 2.0);
+	}
+
+	// Forty million metres out, where a Vector3 of the place would be four
+	// metres apart.
+	REQUIRE(world::ShiftWorldOrigin(store, {40'000, 0, 0}));
+	scene::PublishStreamingEvents(store, {{{0, 0, 0}, scene::StreamingEventKind::Activated}}, false);
+	beat();
+	CHECK(heard().find("far 40961024.25 0.25;") != std::string::npos);
 }

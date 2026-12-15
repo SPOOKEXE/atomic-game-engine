@@ -491,7 +491,12 @@ namespace engine::script {
 		return wanted;
 	}
 
+	void Runtime::DeliverOriginMove() {
+		if (const auto shift = world::OriginMoveSince(Store, HeardOrigin)) FireOriginMoved(*shift);
+	}
+
 	size_t Runtime::UpdateScripts() {
+		DeliverOriginMove();
 		// Everything the selection reads: membership, the Disabled tag and
 		// creation move the layout; a snapshot apply writes parents, classes,
 		// names and projections as values, which move their mutation versions.

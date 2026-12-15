@@ -43,7 +43,7 @@ in the `bench` preset, sleep off unless stated.
 | X4 | Landed. Shapes ask for enter, stay and exit by layer and least push; the device appends to a list of 4,096 that comes back with the report, and what does not fit is counted there, in the log and in `render.device_bodies.lost`. `render/tests/bodies/BodyEvents.cpp` bursts 160 bodies and checks every step's events against the poses that step started from: about 52,000 events and no disagreement, setting aside some 100 pairs within 0.1 mm of a limit. A box is checked against the walls, and against other bodies only to begin before it ends. With every shape of 100,000 bodies asking, a step cost 5.6 ms landing and 12.2 ms piled against 5.6 and 12.7 in silence, on a card a game was using too |
 | X5 | Landed. `QueueGpuCasts` takes up to 65,536 rays or swept balls and answers some frames later, through R08's trees for colliders and the bodies' own cells for bodies. `render/tests/bodies/BodyCasts.cpp` builds the same poses as physics colliders: rays agree within 1 mm, and each ball lies between what physics says for balls 2 mm narrower and 3 mm wider, within 1 cm. 65,536 casts from above into 100,000 settled bodies on the terrain, `bench`, beside a running game and builds: rays 30 million a second against 4.4 million from physics on 24 threads, balls of 0.1 m 18 million against 0.05 million, of 0.5 m 14 million against 0.04 million. Physics sweeps a ball by looking at everything in the box around its whole path |
 | X8 | Landed as the cell simulation of [world streaming](world-streaming.md): cells run near an interest source, rest but stay solid further out, and leave the world past that. `physics/tests/e2e/SimulationRings.cpp` stops a pile three times, once in mid air, and ends within 1 cm of a twin that never stopped; a resting cell gives the same count of contacts begun and ended. A crate thrown into a resting cell waits at the edge with its velocity and lands when somebody comes. Device bodies do not rest: a field runs until its cell leaves the world |
-| X9 | Landed as a world origin that follows; see below. What holds an origin still and what is left to decide is listed there |
+| X9 | Landed as a world origin that follows; see below. What holds an origin still, and what one world is for, is listed there |
 
 ### Changed from the notes
 
@@ -81,9 +81,9 @@ physics, and each owner of world-space state moves its own:
 |---|---|
 | scene | `Transform`, `PreviousTransform`, attachments pinned to nothing, streaming leases, wetness strokes, wormhole riders, physical particles, stored cells |
 | physics | Warm-start contact points, joints pinned to the world; the static index rebuilds; nothing wakes and no contact is lost |
-| effects | Particles on the CPU and the points of every trail |
+| effects | Particles on the CPU, the noise that pushes every particle, and the points of every trail |
 | deform | Cloth, soft bodies with their tissue, strands, and the body surfaces they press on |
-| script | Placement tweens, and where a character last saw its target |
+| script | Placement tweens, and where a character last saw its target. What a script keeps itself follows `OriginMoved` |
 | replication, client | Snapshot history, and the local player's prediction |
 | render | Particles on the device: one compute pass adds the move to every row before anything is born |
 | world | `CellGrid` adds the origin in double, so a cell keeps its coordinate and name across a shift |
@@ -98,13 +98,58 @@ world. A row a shift leaves more than 4,096 m behind keeps its place in double
 runs as `scene.world-origin`, which every host that registers the cell
 simulation gets.
 
-**When it moves.** `WorldOrigin::RebaseDistance` is zero by default, which
-means never, so no world changes until it asks. Otherwise, when the reference is
-farther than that from the origin, the origin moves to the step nearest the
-reference. The reference is the centre of the streaming leases, or the active
-camera when there are none. Leases spread wider than `RebaseDistance` leave the
-origin where it is and say so in `WorldOrigin::Spread`. Only the authority
+**When it moves.** `WorldStreamingService.OriginDistance` is zero by default,
+which means never, so no world changes until its author asks; 2,048 m is a good
+value. Then, when the middle of everybody is farther than that from the origin,
+the origin moves to the step nearest that middle. Everybody is the players'
+characters, or the streaming leases in a world with none, or the active camera
+in a world with neither. When they lie as far from their middle as the middle is
+from the origin, the origin stays, because moving would take it away from
+somebody. `WorldOrigin::Spread` says how far apart they were. Only the authority
 decides; a replica follows.
+
+**One world, one origin.** Decided. Players far apart in one world share its
+origin, and a region too far off is a world of its own, joined by a portal. An
+origin for each island would have given `Transform` two meanings in one store.
+
+- One origin serves 8.2 km: 4,096 m to each side, where a position still holds
+  half a millimetre. Keep everybody who is in the world at one time inside that.
+- The world itself may be far larger when its players travel together, since the
+  origin goes with them. Cells reach 65,536 m of range and any distance in name.
+- Players who part for good, such as two planets or two ends of a continent, get
+  a world for each region. Build each around its own zero, inside those 4,096 m,
+  and put a `Wormhole` with `DestinationWorld` where they meet: a mouth to
+  another world keeps both origins where they are.
+- The host logs a warning once when players in one world are more than 8.2 km
+  apart, or are that far from an origin that cannot follow, and says what to do.
+  Validate in the World Streaming panel says the same of spawns and cells, and
+  when `OriginDistance` is set where something keeps the origin still.
+
+**Scripts.** Decided. A `Vector3` a script reads is relative to the origin, as
+every `Transform` is. `WorldStreamingService` has, in Luau and JavaScript:
+
+- `OriginMoved(shift)`: add `shift` to every position kept in a variable. It
+  fires at the head of the script step of the tick the origin moved on, before
+  any other signal, task or new script, and before a frame's `RenderStepped` and
+  a remote event's handlers. Several moves since the last step are one. A script
+  in a resting cell hears it as well. It comes from the difference between two
+  origins and nothing else, so a replay fires it on the same ticks.
+- `GetOrigin()`, `ToAbsolute(position)` and `FromAbsolute(point)`. An absolute
+  place is a table of the numbers `X`, `Y` and `Z`. They are doubles, so it stays
+  exact where a `Vector3` would be metres apart.
+
+```luau
+local streaming = game:GetService("WorldStreamingService")
+local home = streaming:ToAbsolute(workspace.SpawnLocation.Position) -- save or send this
+local target = Vector3.new(120, 4, 60)
+streaming.OriginMoved:Connect(function(shift)
+	target += shift
+end)
+local back = streaming:FromAbsolute(home) -- where home is now
+```
+
+A client's origin follows the server's a little later, so a position in a remote
+event or a data store goes as an absolute place.
 
 **Wire.** Every delta and every chunk of a snapshot, both ways, starts with the
 origin its positions are relative to, so the two cannot be applied apart. A
@@ -137,24 +182,10 @@ and end. The same scene in plain float drifts 0.46 m, so the test can tell.
 
 - The origin of a replica is its host's. A replica that uses a held feature of
   its own, such as weather only it shows, is warned in the log and moved anyway.
-- An emitter's `NoiseStrength` pushes by position, so its swirls jump to another
-  part of the pattern when the origin moves. The particles stay where they are.
 - A model stored outside the world holds the origin once a move would leave it
   more than 4,096 m away.
 - `replication::Rewind` has no users yet and is not moved. Whoever uses it has to
   register its part.
-
-**Left for a decision.** Until it is made, a world has one origin, and what
-scripts see is unchanged: positions relative to it.
-
-- Players farther apart than `RebaseDistance` in one world. One origin cannot
-  serve both. An origin for each island would give `Transform` two meanings in
-  one store, which every query, joint and script would have to learn. The other
-  way is one world for each far region, joined through `world::Universe` and
-  portals.
-- What scripts see. Relative positions with a signal when the origin moves, or
-  absolute numbers through a conversion. Luau's `Vector3` is float, so absolute
-  vectors 1,000 km out would shake in scripts.
 
 ## Source notes
 

@@ -51,6 +51,7 @@
 #include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -624,6 +625,16 @@ namespace engine::script {
 		// @return How many started on this call.
 		size_t UpdateScripts();
 
+		// Fires `WorldStreamingService.OriginMoved` when the world's origin has
+		// moved since the last call, with what to add to a position kept from
+		// before.
+		//
+		// `UpdateScripts`, `Heartbeat`, `RenderStepped` and a remote event each
+		// call it first, so no script runs with positions of the new origin
+		// before it has been told. A script that starts after a move starts with
+		// the new origin and is not told of it.
+		void DeliverOriginMove();
+
 		// Releases everything one script instance left running in this VM.
 		//
 		// Its signal connections, scheduled tasks, waiting threads and retained
@@ -1165,6 +1176,11 @@ namespace engine::script {
 		}
 
 	  protected:
+		// Calls every `OriginMoved` handler. The default has none.
+		virtual void FireOriginMoved(const core::Vector3 &shift) {
+			(void)shift;
+		}
+
 		// Binds a runtime to the world it builds into and the role it believes
 		// it is on.
 		//
@@ -1284,6 +1300,8 @@ namespace engine::script {
 		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.
 		scene::StreamingEventCursor StreamingCursor;
+		// Where the world's zero was when scripts last heard of it.
+		world::WorldPoint HeardOrigin = world::WorldPointOf(Store, {});
 		// The next `scene::TagTable::Changes` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t TagChangeCursor = 1;

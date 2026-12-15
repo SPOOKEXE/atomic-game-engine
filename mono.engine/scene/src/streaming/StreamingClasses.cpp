@@ -48,6 +48,10 @@ namespace engine::scene {
 			 "What a cell does while nobody is within `SimulationRange`, for every cell that leaves its own on "
 			 "`Automatic`. `Automatic` here is `AlwaysSimulate`."},
 			{"AudioRange", "Distance at which the listener asks for cells, in metres."},
+			{"OriginDistance",
+			 "How far the players may get from the world's origin before the origin moves to them, in "
+			 "metres. Positions stay exact near it. 0 never moves it and anything under 1024 counts as "
+			 "1024. See `OriginMoved`."},
 			{"LookaheadSeconds", "How far ahead a moving viewer is followed, in seconds."},
 			{"GraceSeconds", "How long a cell nobody wants stays loaded, in seconds."},
 			{"MaxActiveCells", "Most cells loaded at once."},
@@ -337,7 +341,7 @@ namespace engine::scene {
 	}
 
 	void RegisterStreamingComponents() {
-		static_assert(sizeof(StreamingSettings) == 64, "StreamingSettings holds no padding");
+		static_assert(sizeof(StreamingSettings) == 68, "StreamingSettings holds no padding");
 		Components::Register<StreamingSettings>("scene.StreamingSettings", WriteSettings, ReadSettings);
 		Components::Register<StreamingCellDeclaration>(
 			"scene.StreamingCellDeclaration", WriteDeclarations, ReadDeclarations
@@ -425,6 +429,7 @@ namespace engine::scene {
 		Classes::ClampedProperty<&Settings::LeaveRange, 0.0f, RANGE>(service, "LeaveRange");
 		Classes::ClampedProperty<&Settings::SimulationRange, 0.0f, RANGE>(service, "SimulationRange");
 		Classes::ClampedProperty<&Settings::AudioRange, 0.0f, RANGE>(service, "AudioRange");
+		Classes::ClampedProperty<&Settings::OriginDistance, 0.0f, RANGE>(service, "OriginDistance");
 		Classes::ClampedProperty<&Settings::LookaheadSeconds, 0.0f, 10.0f>(service, "LookaheadSeconds");
 		Classes::ClampedProperty<&Settings::GraceSeconds, 0.0f, 600.0f>(service, "GraceSeconds");
 		Classes::Computed(

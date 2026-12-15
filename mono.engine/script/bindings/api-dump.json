@@ -3333,9 +3333,11 @@
 				{"kind":"property","name":"CellSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"event","name":"CellSuspended","type":"CellSignal","parameters":[{"name":"cell","type":"string"}]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"FromAbsolute","parameters":[{"name":"point","type":"{ X: number, Y: number, Z: number }"}],"returns":"Vector3"},
 				{"kind":"method","name":"GetCellInfo","parameters":[{"name":"name","type":"string"}],"returns":"{ Attempts: number, Bytes: number, Distance: number, Failure: string, Instances: number, Name: string, Policy: string, Priority: string, Revision: number, Simulation: string, State: string, Wanted: boolean }?"},
 				{"kind":"method","name":"GetCellName","parameters":[{"name":"position","type":"Vector3"}],"returns":"string?"},
 				{"kind":"method","name":"GetCellsInRegion","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"}],"returns":"{string}"},
+				{"kind":"method","name":"GetOrigin","parameters":[],"returns":"{ X: number, Y: number, Z: number }"},
 				{"kind":"method","name":"GetStreamingStatistics","parameters":[],"returns":"{ Active: number, Bytes: number, Declared: number, Enabled: boolean, Failed: number, Leases: number, Resting: number, Stored: number, UnderPressure: boolean, Wanted: number }"},
 				{"kind":"property","name":"GraceSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"LeaveRange","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3343,12 +3345,15 @@
 				{"kind":"property","name":"MaxActiveCells","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"MemoryBudget","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"NearRange","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"OriginDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"event","name":"OriginMoved","type":"OriginMovedSignal","parameters":[{"name":"shift","type":"Vector3"}]},
 				{"kind":"method","name":"ReleaseRegion","parameters":[{"name":"lease","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"RequestRegion","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"seconds","type":"number"},{"name":"options","type":"{ Player: Player?, Priority: (\"gameplay\" | \"speculative\" | \"travel\")?, Purpose: string? }?"}],"returns":"number?"},
 				{"kind":"property","name":"Simulation","type":"Enum.StreamingCellSimulation","writable":true,"valueType":"Enum.StreamingCellSimulation","storage":"computed"},
 				{"kind":"property","name":"SimulationRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"StagingBudget","type":"number","writable":true,"valueType":"int32","storage":"computed"},
-				{"kind":"property","name":"StreamingRange","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"StreamingRange","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"ToAbsolute","parameters":[{"name":"position","type":"Vector3"}],"returns":"{ X: number, Y: number, Z: number }"}
 			]
 		},
 		{
@@ -4174,6 +4179,14 @@
 				{"name":"new","parameters":[{"name":"time","type":"number"},{"name":"value","type":"number"},{"name":"envelope","type":"number?"}],"returns":"NumberSequenceKeypoint"}
 			],
 			"constants": []
+		},
+		{
+			"name": "OriginMovedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(shift: Vector3) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(shift: Vector3) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "PartStressedSignal",

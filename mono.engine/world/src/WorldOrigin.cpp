@@ -179,6 +179,18 @@ namespace engine::world {
 		return core::Vector3{metres[0], metres[1], metres[2]};
 	}
 
+	std::optional<core::Vector3> OriginMoveSince(const ecs::Store &store, WorldPoint &seen) {
+		const WorldPoint now = WorldPointOf(store, {});
+		const core::Vector3 move{
+			static_cast<float>(seen.X - now.X),
+			static_cast<float>(seen.Y - now.Y),
+			static_cast<float>(seen.Z - now.Z)
+		};
+		seen = now;
+		if (move == core::Vector3{}) return std::nullopt;
+		return move;
+	}
+
 	bool RegisterOriginPlace(core::Name component, OriginPlace place) {
 		if (!component.IsValid() || place == nullptr) return false;
 		const std::unique_lock guard(RegistryLock());

@@ -1,7 +1,8 @@
 #pragma once
 
 // `WorldStreamingService`: which streaming cells there are, how far each has
-// got, and asking for a region to be kept loaded.
+// got, asking for a region to be kept loaded, and places that outlast a move of
+// the world's origin.
 //
 // A lease is the caller's side of the world. The server's keeps a region sent
 // to a player, or to everybody; a client's keeps what this client builds for
@@ -26,5 +27,9 @@ namespace engine::script {
 	//   on the server `Player` and `Priority`.
 	// - `ReleaseRegion(lease)` -> boolean: gives one back.
 	// - `GetStreamingStatistics()` -> table: counts for the whole world.
+	// - `GetOrigin()` -> { X, Y, Z }: where position zero is in the world.
+	// - `ToAbsolute(position)` -> { X, Y, Z }: where a position is in the world,
+	//   whatever the origin does next. Plain numbers, so nothing is rounded.
+	// - `FromAbsolute(point)` -> Vector3: the position of such a point now.
 	std::span<const InstanceMethod> StreamingInstanceMethods();
 }

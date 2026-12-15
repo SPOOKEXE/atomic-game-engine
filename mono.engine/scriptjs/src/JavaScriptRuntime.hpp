@@ -41,6 +41,7 @@ namespace engine::script {
 
 		bool Heartbeat(float delta) override;
 		bool RenderStepped(float delta) override;
+		void FireOriginMoved(const core::Vector3 &shift) override;
 		bool DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) override;
 
 		Language Which() const override {

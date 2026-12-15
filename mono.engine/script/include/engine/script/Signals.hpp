@@ -515,7 +515,10 @@ namespace engine::script {
 		VideoEnded,
 		//@}
 
-		// `WorldStreamingService`'s six, fired on the service at the barrier from
+		// `WorldStreamingService`'s seven, fired on the service. `OriginMoved` takes what to
+		// add to a position a script kept, and comes before anything else a script
+		// hears or runs after the move (`Runtime::DeliverOriginMove`), to resting
+		// scripts too. The rest are fired at the barrier from
 		// `scene::StreamingEvents`. The first two take the cell's name and its
 		// revision, `CellFailed` its name and why, `CellSuspended` its name,
 		// `CellResumed` its name and the seconds an `OfflineAdvance` cell is owed, and
@@ -527,6 +530,7 @@ namespace engine::script {
 		BudgetPressureChanged,
 		CellSuspended,
 		CellResumed,
+		OriginMoved,
 		//@}
 	};
 

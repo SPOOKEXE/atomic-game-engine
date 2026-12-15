@@ -11,6 +11,8 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace engine::ecs {
 	class Store;
@@ -19,16 +21,33 @@ namespace engine::ecs {
 
 namespace engine::scene {
 
-	// Moves the origin to the step nearest the reference when the reference
-	// is farther than `RebaseDistance` from it. The reference is the centre
-	// of the streaming leases, or the active camera when there are none. Does
-	// nothing on a replica, which follows its authority.
+	// Moves the origin to the step nearest the middle of everybody when that is
+	// farther from it than `StreamingSettings::OriginDistance`, or than
+	// `world::WorldOrigin::RebaseDistance` in a world whose settings name none.
+	//
+	// Everybody is the players' characters, or the streaming leases when there
+	// are no characters, or the active camera when there are neither. While they
+	// lie as far from their middle as the middle is from the origin, it stays:
+	// moving would take it away from one of them. Does nothing on a replica,
+	// which follows its authority.
 	//
 	// @return Whether the origin moved.
 	bool FollowWorldOrigin(ecs::Store &store);
 
-	// Adds `FollowWorldOrigin` to `PreSimulation`. Register it before the
-	// systems that read positions, so the whole tick sees one origin.
+	// Why one origin does not serve everybody in this world, as a sentence for
+	// its author, or empty when it does. It does while everybody is within
+	// `world::EXACT_REACH` of it.
+	std::string OriginAdviceOf(ecs::Store &store);
+
+	// The same for points an author placed: one origin serves those within
+	// `2 * world::EXACT_REACH` of each other on each axis.
+	//
+	// @param what What the points are, as "players" or "spawns".
+	std::string OriginAdviceFor(std::span<const world::WorldPoint> points, std::string_view what);
+
+	// Adds `FollowWorldOrigin` to `PreSimulation`, and logs `OriginAdviceOf`
+	// once. Register it before the systems that read
+	// positions, so the whole tick sees one origin.
 	void RegisterWorldOriginSystem(ecs::Scheduler &scheduler);
 
 	// Whether an instance is inside a `ViewportFrame`, whose contents have

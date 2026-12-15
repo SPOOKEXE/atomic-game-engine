@@ -10,6 +10,7 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -519,6 +520,7 @@ namespace engine::script {
 	}
 
 	bool JavaScriptRuntime::DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) {
+		DeliverOriginMove();
 		EntryGuard guard(*this);
 		if (!guard) return false;
 		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
@@ -845,6 +847,7 @@ namespace engine::script {
 	}
 
 	bool JavaScriptRuntime::RenderStepped(float delta) {
+		DeliverOriginMove();
 		EntryGuard guard(*this);
 		if (!guard) {
 			return false;
@@ -861,7 +864,21 @@ namespace engine::script {
 		return Error.empty();
 	}
 
+	void JavaScriptRuntime::FireOriginMoved(const core::Vector3 &shift) {
+		EntryGuard guard(*this);
+		const ecs::Entity service = scene::WorldStreamingServiceOf(Store);
+		if (!guard || !JsOf(Context).Signals.Connected(SignalKind::OriginMoved, service)) return;
+		// Its own budget: a move is nobody's beat.
+		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+			budget->Base = budget->Taken;
+		JSValue argument = MakeVector3(Context, shift);
+		Error = FireJsSignal(Context, SignalKind::OriginMoved, service, 1, &argument);
+		JS_FreeValue(Context, argument);
+		(void)DrainJobs();
+	}
+
 	bool JavaScriptRuntime::Heartbeat(float delta) {
+		DeliverOriginMove();
 		EntryGuard guard(*this);
 		if (!guard) {
 			return false;

@@ -11,6 +11,7 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/ContactSignals.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
@@ -995,6 +996,7 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::DeliverRemoteEvent(std::span<const std::byte> bytes, ecs::Entity sender) {
+		DeliverOriginMove();
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) return false;
@@ -1570,7 +1572,19 @@ namespace engine::script {
 		if (instance != ecs::NULL_ENTITY) ReapLuauSources(State, instance);
 	}
 
+	void LuauRuntime::FireOriginMoved(const core::Vector3 &shift) {
+		Runtime::StackGuard guard(*this);
+		const BindingRecordFlush flushBindings{ContextOf(State)};
+		const ecs::Entity service = scene::WorldStreamingServiceOf(Store);
+		if (!guard || !ContextOf(State).Signals.Connected(SignalKind::OriginMoved, service)) return;
+		// Its own budget: a move is nobody's beat.
+		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+		*PushVector3(State) = shift;
+		Error = FireSignal(State, SignalKind::OriginMoved, service, 1);
+	}
+
 	bool LuauRuntime::Heartbeat(float delta) {
+		DeliverOriginMove();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
@@ -2027,6 +2041,7 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::RenderStepped(float delta) {
+		DeliverOriginMove();
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
 		if (!guard) {

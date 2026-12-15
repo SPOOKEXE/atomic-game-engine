@@ -38,6 +38,9 @@ streaming.CellSize = Vector3.new(64, 256, 64)
 streaming.NearRange = 64
 streaming.StreamingRange = 192
 streaming.LeaveRange = 256
+-- A town twice this wide would move the world's origin to its players, so what is
+-- kept below is kept as an absolute place.
+streaming.OriginDistance = 2048
 streaming.Enabled = true
 
 local function block(name: string, size: Vector3, frame: CFrame, colour: Color3, parent: Instance): Part
@@ -119,6 +122,7 @@ local LEAD = 1.5
 local travelling: { [Player]: boolean } = {}
 
 local function pad(name: string, at: Vector3, to: Vector3)
+	local far = streaming:ToAbsolute(to)
 	local plate = block(name, Vector3.new(6, 0.2, 6), CFrame.new(at), Color3.fromRGB(90, 130, 200), ground)
 	plate.Touched:Connect(function(other: Instance)
 		local character = other.Parent
@@ -127,7 +131,7 @@ local function pad(name: string, at: Vector3, to: Vector3)
 			return
 		end
 		travelling[player] = true
-		local lease = streaming:RequestRegion(to, Vector3.new(256, 64, 256), 30, {
+		local lease = streaming:RequestRegion(streaming:FromAbsolute(far), Vector3.new(256, 64, 256), 30, {
 			Purpose = "pad",
 			Player = player,
 			Priority = "travel",
@@ -135,7 +139,7 @@ local function pad(name: string, at: Vector3, to: Vector3)
 		task.wait(LEAD)
 		local root = if player.Character ~= nil then player.Character:FindFirstChild("HumanoidRootPart") else nil
 		if root ~= nil then
-			(root :: BasePart).CFrame = CFrame.new(to + Vector3.new(0, 4, 0))
+			(root :: BasePart).CFrame = CFrame.new(streaming:FromAbsolute(far) + Vector3.new(0, 4, 0))
 		end
 		task.wait(2)
 		if lease ~= nil then

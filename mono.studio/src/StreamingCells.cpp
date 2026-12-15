@@ -3,10 +3,13 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Teams.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/world/CellState.hpp>
 
 #include <algorithm>
@@ -130,6 +133,49 @@ namespace studio {
 		}
 
 		// Names the mouths that open nothing, and those to a world there is not.
+		// Spawns too far apart for one origin, and content it never gets near.
+		void CheckOrigin(
+			const Store &store,
+			const engine::scene::StreamingSettings &settings,
+			const engine::scene::StreamingIndex &index,
+			std::vector<std::string> &issues
+		) {
+			std::vector<engine::world::WorldPoint> spawns;
+			Readable(store).Each<const engine::scene::SpawnLocation, const engine::scene::Transform>(
+				[&](Entity pad,
+					const engine::scene::SpawnLocation &,
+					const engine::scene::Transform &placement) {
+					if (!store.Has<engine::scene::OutsideWorld>(pad))
+						spawns.push_back(engine::world::WorldPointOf(store, placement.Frame.Position));
+				}
+			);
+			if (std::string apart = engine::scene::OriginAdviceFor(spawns, "spawns"); !apart.empty())
+				issues.push_back(std::move(apart));
+			if (settings.OriginDistance > 0.0f) {
+				if (const std::string_view feature = engine::world::OriginHeldBy(Readable(store));
+					!feature.empty())
+					issues.push_back(
+						"OriginDistance does nothing while " + std::string(feature) +
+						" keeps the origin where it is"
+					);
+				return;
+			}
+			double farthest = 0.0;
+			const Vector3 size = settings.CellSize;
+			for (const engine::world::DeclaredCell &cell : index.Cells)
+				farthest = std::max(
+					{farthest,
+					 std::abs((cell.Coordinate.X + 0.5) * size.X),
+					 std::abs((cell.Coordinate.Y + 0.5) * size.Y),
+					 std::abs((cell.Coordinate.Z + 0.5) * size.Z)}
+				);
+			if (farthest > 2.0 * double{engine::world::EXACT_REACH})
+				issues.push_back(
+					"cells reach " + std::to_string(std::llround(farthest / 1'000.0)) +
+					" km from the world's origin, where positions are coarse. Set OriginDistance"
+				);
+		}
+
 		void CheckMouths(
 			const Store &store, const std::function<bool(Name)> &worldExists, std::vector<std::string> &issues
 		) {
@@ -273,6 +319,7 @@ namespace studio {
 				" subtree(s) are in cells nobody declared. Declare cells to stream them"
 			);
 		CheckMouths(store, worldExists, issues);
+		CheckOrigin(store, settings, index, issues);
 		if (!settings.Enabled) return issues;
 		size_t unbaked = 0;
 		for (const Entity row : index.Rows) {

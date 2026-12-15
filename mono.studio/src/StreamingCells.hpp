@@ -84,7 +84,8 @@ namespace studio {
 	// What is wrong with a world's streaming, one line each. Empty when nothing
 	// is. Looks at settings that contradict each other, cells that are declared
 	// twice or past the limit, content with no cell, cells a published world
-	// would need baked, and wormholes that lead nowhere.
+	// would need baked, wormholes that lead nowhere, and spawns or content farther
+	// apart than one world origin serves.
 	//
 	// @param worldExists Whether a wormhole may name that world. Empty asks
 	//                    nobody.

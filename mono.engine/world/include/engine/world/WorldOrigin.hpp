@@ -48,9 +48,8 @@ namespace engine::world {
 		// moves to it, in metres. Zero means never. At least `Step` otherwise,
 		// so a reference on a boundary does not move it back and forth.
 		float RebaseDistance = 0.0f;
-		// How far the reference points lay from their centre at the last
-		// check, in metres. Wider than `RebaseDistance` leaves the origin where
-		// it is: one origin cannot serve all of them.
+		// How far the points the origin follows lay from their middle at the
+		// last check, in metres. See `scene::FollowWorldOrigin`.
 		float Spread = 0.0f;
 		// Shifts so far.
 		uint32_t Shifts = 0;
@@ -101,6 +100,13 @@ namespace engine::world {
 	// @return Nothing when the two are away from zero by different steps, or
 	//         farther apart than `MAXIMUM_SHIFT_STEPS`.
 	std::optional<core::Vector3> MoveBetween(const WorldOrigin &from, const WorldOrigin &to);
+
+	// What to add to a position kept since the last call to have it where it was
+	// in the world. For a reader that keeps positions outside the world.
+	//
+	// @param seen Where the world's zero was at the last call. Updated.
+	// @return Nothing when the origin has not moved.
+	std::optional<core::Vector3> OriginMoveSince(const ecs::Store &store, WorldPoint &seen);
 
 	// Moves the world-space positions in one value of a component.
 	using OriginPlace = void (*)(void *value, const core::Vector3 &delta);

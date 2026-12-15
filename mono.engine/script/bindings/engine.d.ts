@@ -4786,6 +4786,7 @@ declare interface WorldStreamingService extends Service {
 	MaxActiveCells: number;
 	MemoryBudget: number;
 	NearRange: number;
+	OriginDistance: number;
 	Simulation: Enum.StreamingCellSimulation;
 	SimulationRange: number;
 	StagingBudget: number;
@@ -4796,6 +4797,12 @@ declare interface WorldStreamingService extends Service {
 	readonly CellSuspended: CellSignal;
 	readonly CellResumed: CellResumedSignal;
 	readonly BudgetPressureChanged: StateActiveSignal;
+	readonly OriginMoved: OriginMovedSignal;
+	// Places as plain numbers, which a move of the origin does not change. Save and
+	// send these rather than a Vector3.
+	GetOrigin(): { X: number; Y: number; Z: number };
+	ToAbsolute(position: Vector3): { X: number; Y: number; Z: number };
+	FromAbsolute(point: { X: number; Y: number; Z: number }): Vector3;
 	GetCellName(position: Vector3): string | undefined;
 	GetCellsInRegion(centre: Vector3, size: Vector3): string[];
 	GetCellInfo(name: string): { Name: string; State: string; Policy: string; Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; Distance: number; Bytes: number; Instances: number } | undefined;
@@ -5905,6 +5912,11 @@ declare interface StateChangedSignal {
 declare interface CellRevisionSignal {
 	Connect(handler: (cell: string, revision: number) => void): RBXScriptConnection;
 	Once(handler: (cell: string, revision: number) => void): RBXScriptConnection;
+}
+
+declare interface OriginMovedSignal {
+	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
+	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
 }
 
 declare interface CellSignal {

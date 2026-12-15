@@ -54,6 +54,11 @@ namespace engine::scene {
 		float SimulationRange = 128.0f;
 		// How far an audio listener asks for cells, in metres.
 		float AudioRange = 128.0f;
+		// How far the middle of everybody may get from the world's origin before
+		// the origin moves there, in metres. Zero leaves it to
+		// `world::WorldOrigin::RebaseDistance`, and less than one step counts as
+		// one.
+		float OriginDistance = 0.0f;
 		// How far ahead a moving viewer is followed, in seconds.
 		float LookaheadSeconds = 1.5f;
 		// How long a cell nobody wants is kept, in seconds.

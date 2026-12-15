@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Teams.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -436,4 +437,37 @@ TEST_CASE("the wormhole preview counts the cells only a mouth asks for", "[studi
 	issues = studio::ValidateStreaming(store, [](Name name) { return name != Name("Moon"); });
 	CHECK(std::ranges::count(issues, "Here: it leads to world 'Moon', which is not here") == 1);
 	CHECK(studio::PreviewPortalCost(store, path).OtherWorlds == 1);
+}
+
+TEST_CASE("validate says when one world is too wide for one origin", "[studio][streaming]") {
+	Store store("Wide");
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::InstallServices(store);
+	const Entity service = engine::scene::WorldStreamingServiceOf(store);
+	const auto pad = [&](float x) {
+		const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name("SpawnLocation")), "Spawn");
+		REQUIRE(store.SetParent(made, workspace));
+		store.GetMutable<engine::scene::Transform>(made)->Frame.Position = {x, 1.0f, 0.0f};
+		return made;
+	};
+	const auto says = [&](std::string_view part) {
+		return std::ranges::count_if(studio::ValidateStreaming(store), [&](const std::string &issue) {
+			return issue.find(part) != std::string::npos;
+		});
+	};
+	(void)pad(0.0f);
+	const Entity far = pad(6'000.0f);
+	(void)engine::scene::DeclareCells(store);
+	CHECK(says("origin") == 0);
+	store.GetMutable<engine::scene::Transform>(far)->Frame.Position.X = 40'000.0f;
+	(void)engine::scene::DeclareCells(store);
+	CHECK(says("spawns in one world are 40.0 km apart, and one origin serves 8.2 km") == 1);
+	CHECK(says("cells reach 40 km from the world's origin") == 1);
+	store.GetMutable<engine::scene::StreamingSettings>(service)->OriginDistance = 2'048.0f;
+	CHECK(says("cells reach") == 0);
+	CHECK(says("OriginDistance does nothing") == 0);
+	const Entity mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "Gate");
+	store.GetMutable<engine::scene::Wormhole>(mouth)->DestinationWorld = Name("Moon");
+	CHECK(says("OriginDistance does nothing while a wormhole to another world keeps") == 1);
 }
