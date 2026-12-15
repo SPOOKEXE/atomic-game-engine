@@ -330,11 +330,13 @@ namespace engine::physics {
 		// later moves every row already carrying the component into an
 		// archetype that has somewhere to put the bits.
 		//
-		// Without these two, `Store::Changed` is always false and
+		// Without the first two, `Store::Changed` is always false and
 		// `SyncBroadphase` would decide the static geometry never moved - an
 		// index describing where the world used to be, and no diagnostic.
+		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper.
 		store.Observe<scene::Transform>();
 		store.Observe<scene::Collider>();
+		store.Observe<scene::RigidBody>();
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {

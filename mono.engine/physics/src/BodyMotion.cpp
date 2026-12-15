@@ -8,6 +8,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Clock.hpp>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace engine::physics {
@@ -369,6 +371,60 @@ namespace engine::physics {
 		return true;
 	}
 
+	namespace {
+		bool Loaded(const scene::RigidBody &body) {
+			return body.AppliedForce != core::Vector3::Zero || body.AppliedTorque != core::Vector3::Zero;
+		}
+
+		// The sleepers of `scope` whose load may have come or who may have just
+		// fallen asleep under one. A load is an instruction to keep simulating, so
+		// a body with one is awake unless something happened to it, and only those
+		// rows are looked at. Every sleeper, when the world cannot say what
+		// changed.
+		void LoadedSleepers(ecs::Store &store, const PhysicsScope &scope, std::vector<ecs::Entity> &loaded) {
+			loaded.clear();
+			const auto look = [&](ecs::Entity entity, const scene::RigidBody &body) {
+				if (body.Kind == scene::BodyKind::Dynamic && Loaded(body)) loaded.push_back(entity);
+			};
+			static const core::Name reader("physics.loads");
+			const std::array subjects{
+				ecs::Components::Of<scene::RigidBody>(),
+				ecs::Components::Of<scene::Motion>(),
+				ecs::Components::Of<scene::Collider>(),
+				ecs::Components::Of<scene::Simulated>(),
+				ecs::Components::Of<scene::OutsideWorld>(),
+				ecs::Components::Of<scene::PhysicsRootMember>(),
+			};
+			static thread_local std::vector<ecs::Entity> changed;
+			if (scope.Primary && store.Observed<scene::RigidBody>() &&
+				ecs::TakeMembership(
+					store, reader, subjects, changed, std::span(subjects).first(1), subjects[1]
+				)) {
+				store.EachChanged<const scene::RigidBody>([&](ecs::Entity entity, const scene::RigidBody &) {
+					changed.push_back(entity);
+				});
+				ChargePhysicsWork(scope, PhysicsWorkStage::Integration, changed.size());
+				for (const ecs::Entity entity : changed) {
+					if (!store.Alive(entity) || store.Has<scene::Motion>(entity) ||
+						!store.Has<scene::Simulated>(entity) || !store.Has<scene::Collider>(entity) ||
+						!InScope(store, entity, scope))
+						continue;
+					if (const auto *body = store.Get<scene::RigidBody>(entity)) look(entity, *body);
+				}
+			} else {
+				store.Query<const scene::Collider, const scene::RigidBody>()
+					.With<scene::Simulated>()
+					.Without<scene::Motion>()
+					.Each([&](ecs::Entity entity, const scene::Collider &, const scene::RigidBody &body) {
+						if (InScope(store, entity, scope)) look(entity, body);
+					});
+			}
+			// By entity, so the order does not say which way they were found.
+			std::ranges::sort(loaded, {}, &ecs::Entity::Id);
+			loaded.erase(std::unique(loaded.begin(), loaded.end()), loaded.end());
+		}
+	}
+
 	void ApplyPersistentLoads(ecs::Store &store) {
 		ApplyPersistentLoads(store, PrimaryScope(store));
 	}
@@ -396,22 +452,24 @@ namespace engine::physics {
 		// the dynamic set. An active persistent load is an instruction to keep
 		// simulating, so restore that row before this step's integration. The
 		// structural writes stay outside the query that discovers them.
-		std::vector<ecs::Entity> loadedSleepers;
-		Scoped(store.Query<const scene::Collider, const scene::RigidBody>().With<scene::Simulated>(), scope)
-			.Each([&](ecs::Entity entity, const scene::Collider &, const scene::RigidBody &body) {
-				if (!InScopeRow(store, entity, scope)) return;
-				if (body.Kind != scene::BodyKind::Dynamic ||
-					(body.AppliedForce == core::Vector3::Zero && body.AppliedTorque == core::Vector3::Zero)) {
-					return;
-				}
-				world->Wake(entity);
-				if (!store.Has<scene::Motion>(entity)) {
-					loadedSleepers.push_back(entity);
-				}
-			});
+		static thread_local std::vector<ecs::Entity> loadedSleepers;
+		LoadedSleepers(store, scope, loadedSleepers);
 		for (const ecs::Entity entity : loadedSleepers) {
+			world->Wake(entity);
 			store.Set<scene::Motion>(entity, scene::Motion{});
 		}
+		Scoped(
+			store.Query<const scene::Motion, const scene::Collider, const scene::RigidBody>()
+				.With<scene::Simulated>(),
+			scope
+		)
+			.Each([&](ecs::Entity entity,
+					  const scene::Motion &,
+					  const scene::Collider &,
+					  const scene::RigidBody &body) {
+				if (!InScopeRow(store, entity, scope)) return;
+				if (body.Kind == scene::BodyKind::Dynamic && Loaded(body)) world->Wake(entity);
+			});
 
 		const PhysicsWorkBudget *budget = scope.Budget;
 		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);

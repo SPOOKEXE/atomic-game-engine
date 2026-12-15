@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -134,13 +135,42 @@ TEST_CASE("a persistent world load restores a sleeping body's motion", "[physics
 	const Entity part = DynamicPart(store, 2.0f);
 
 	REQUIRE(engine::physics::SetAppliedForce(store, part, Vector3{4.0f, 0.0f, 0.0f}));
+	const Entity other = DynamicPart(store, 2.0f);
+	store.GetMutable<engine::scene::Transform>(other)->Frame.Position = Vector3{0.0f, 40.0f, 0.0f};
 	store.Remove<engine::scene::Motion>(part);
+	store.Remove<engine::scene::Motion>(other);
 
 	engine::ecs::Scheduler scheduler;
 	engine::physics::RegisterPhysicsSystems(scheduler);
-	scheduler.Tick(store, 1.0 / 60.0);
-
+	const auto tick = [&] {
+		store.ClearChanges();
+		scheduler.Tick(store, 1.0 / 60.0);
+	};
+	tick();
 	CHECK(engine::physics::LinearVelocity(store, part).X == Approx(1.0f / 30.0f));
+	CHECK_FALSE(store.Has<engine::scene::Motion>(other));
+
+	// Put to sleep again under the same load, with nothing written to the body.
+	for (int again = 0; again < 2; again++) {
+		store.Remove<engine::scene::Motion>(part);
+		tick();
+		CHECK(engine::physics::LinearVelocity(store, part).X == Approx(1.0f / 30.0f));
+		CHECK_FALSE(store.Has<engine::scene::Motion>(other));
+	}
+
+	// And a load written straight to the row of one that slept all along, after
+	// the step and before the marks are cleared.
+	store.GetMutable<engine::scene::RigidBody>(other)->AppliedForce = Vector3{4.0f, 0.0f, 0.0f};
+	tick();
+	CHECK(engine::physics::LinearVelocity(store, other).X == Approx(1.0f / 30.0f));
+	// A part out of the world sleeps on, and goes when it is put back.
+	store.Set(other, engine::scene::OutsideWorld{});
+	store.Remove<engine::scene::Motion>(other);
+	tick();
+	CHECK_FALSE(store.Has<engine::scene::Motion>(other));
+	store.Remove<engine::scene::OutsideWorld>(other);
+	tick();
+	CHECK(engine::physics::LinearVelocity(store, other).X == Approx(1.0f / 30.0f));
 }
 
 TEST_CASE(

@@ -538,6 +538,8 @@ TEST_CASE("every ecs component is classified rather than left to a prefix", "[re
 			"ecs.InstanceProjection",
 			"ecs.Replicate",
 			"ecs.WithholdDescendants",
+			// What this store's own caches have yet to read.
+			"ecs.MembershipJournal",
 		};
 
 		bool excluded = false;

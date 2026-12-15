@@ -276,7 +276,9 @@ namespace engine::replication {
 			component == "weather.GroundQuery" || component == "weather.StatefulState" ||
 			component == "weather.StatefulInitializationFailure" || component == "weather.EpochHistory")
 			return true;
-		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection") return true;
+		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection" ||
+			component == "ecs.MembershipJournal")
+			return true;
 		// How far this machine has got with loading a streaming cell.
 		if (component == "scene.CellResidency") return true;
 		// And what its own scripts asked of that and have been told.
