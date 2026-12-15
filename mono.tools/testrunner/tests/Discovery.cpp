@@ -86,6 +86,11 @@ TEST_CASE("slow discovery uses the runner's canonical filename tag", "[discovery
 	Catch::TestCaseInfo slow("", {"slow", "[slow]"}, {source.c_str(), 1});
 	const std::array cases{Catch::TestCaseHandle(&slow, nullptr)};
 	CHECK(engine::testing::detail::HasSlowCases(cases, alias.string()));
+	// A compiler may be given a path relative to the build directory.
+	CHECK(engine::testing::detail::HasSlowCases(cases, "Alias.cpp", scratch.Path()));
+	std::ofstream(scratch.Path() / "Plain.cpp").put('\n');
+	CHECK_FALSE(engine::testing::detail::HasSlowCases(cases, "Plain.cpp", scratch.Path()));
+	CHECK(engine::testing::detail::HasSlowCases(cases, "Missing.cpp", scratch.Path()));
 }
 
 TEST_CASE("suite discovery covers the actual unfiltered Catch registry", "[discovery]") {

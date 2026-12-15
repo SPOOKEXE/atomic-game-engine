@@ -238,6 +238,9 @@ int main(int argc, char **argv) {
 		}
 
 		const auto &cases = Catch::getRegistryHub().getTestCaseRegistry().getAllTests();
+		// Test binaries are built into `<build>/tests`.
+		std::error_code error;
+		const auto build = std::filesystem::weakly_canonical(argv[0], error).parent_path().parent_path();
 		for (const auto &suite : engine::testing::Registry::All()) {
 			std::cout << suite.Id << '\t' << suite.File << '\t';
 			for (size_t depth = 0; depth < suite.Depends.size(); depth++) {
@@ -247,7 +250,7 @@ int main(int argc, char **argv) {
 				std::cout << suite.Depends[depth];
 			}
 			std::cout << '\t' << suite.Tier << '\t' << suite.ScenarioGroup
-					  << "\tslow=" << engine::testing::detail::HasSlowCases(cases, suite.File) << '\n';
+					  << "\tslow=" << engine::testing::detail::HasSlowCases(cases, suite.File, build) << '\n';
 		}
 		return 0;
 	}
