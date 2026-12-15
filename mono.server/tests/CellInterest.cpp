@@ -3,7 +3,9 @@
 
 #include "../src/CellInterest.hpp"
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/replication/Authority.hpp>
 #include <engine/scene/Components.hpp>
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -204,4 +207,108 @@ TEST_CASE(
 	CHECK(IsRegionOpen(store, regions.Rows[0], engine::ecs::NULL_ENTITY));
 	look({48.0f, 4.0f, 4.0f});
 	CHECK_FALSE(sent(floor));
+}
+
+TEST_CASE(
+	"what a player is sent follows every change as if the world had been read again", "[server][streaming]"
+) {
+	Street street;
+	Store &store = street.World;
+	const Entity player = AddPlayer(store, "Player1");
+	REQUIRE(
+		LoadCharacter(store, player, CFrame{Vector3{20.5f * 32.0f, 4.0f, 16.0f}}) != engine::ecs::NULL_ENTITY
+	);
+	const ClientId client{0, 1};
+	const std::array viewers{server::CellViewer{client, player, false}};
+	const Entity elsewhere = store.CreateInstance(Classes::Find(Name("Folder")), "Elsewhere");
+	std::vector<Entity> folders{street.Workspace, elsewhere};
+	for (int index = 0; index < 4; index++)
+		folders.push_back(street.Make("Folder", "Folder" + std::to_string(index), {}));
+	std::vector<Entity> things = street.Houses;
+	std::vector<engine::core::ByteWriter> away;
+	const Entity region = street.Make("StreamingRegion", "Cellar", {21.0f * 32.0f, 4.0f, 4.0f});
+	const bool group = true;
+	REQUIRE(store.SetProperty(region, Name("Group"), &group, sizeof(group)));
+	(void)DeclareCells(store);
+
+	server::CellInterest kept;
+	std::mt19937 random(7);
+	const auto any = [&](const std::vector<Entity> &of) { return of[random() % of.size()]; };
+	const auto place = [&] { return Vector3{static_cast<float>(random() % 1'280), 4.0f, 4.0f}; };
+	size_t sent = 0;
+	for (uint64_t step = 1; step <= 400; step++) {
+		CAPTURE(step);
+		std::erase_if(things, [&](Entity thing) { return !store.Alive(thing); });
+		const Entity thing = any(things);
+		switch (random() % 11) {
+		case 0:
+		case 1: {
+			const Entity model = store.CreateInstance(Classes::Find(Name("Model")), "Shed");
+			const Entity part = store.CreateInstance(Classes::Find(Name("Part")), "Plank");
+			REQUIRE(store.SetParent(part, model));
+			store.Set(part, Transform{CFrame{place()}});
+			REQUIRE(store.SetParent(model, any(folders)));
+			things.insert(things.end(), {model, part});
+			break;
+		}
+		case 2:
+			store.Destroy(thing);
+			break;
+		case 3:
+			(void)store.SetParent(thing, any(folders));
+			break;
+		// Into another, which may be inside the first and is refused then.
+		case 4:
+			(void)store.SetParent(thing, any(things));
+			break;
+		case 5:
+			(void)store.SetParent(folders[2 + random() % 4], folders[random() % 2]);
+			break;
+		case 6:
+			if (store.Has<Transform>(thing)) store.GetMutable<Transform>(thing)->Frame.Position = place();
+			break;
+		case 7: {
+			const Name mode(std::array{"Automatic", "AlwaysLoaded", "Children"}[random() % 3]);
+			(void)store.SetProperty(thing, Name("StreamingMode"), &mode, sizeof(mode));
+			break;
+		}
+		case 8: {
+			engine::core::ByteWriter bytes;
+			if (store.ParentOf(thing) == street.Workspace && store.Shelve(std::array{thing}, bytes))
+				away.push_back(std::move(bytes));
+			break;
+		}
+		case 9:
+			if (!away.empty()) {
+				std::vector<Entity> back;
+				engine::core::ByteReader reader(away.back().Bytes());
+				REQUIRE(store.Unshelve(reader, back));
+				away.pop_back();
+				things.insert(things.end(), back.begin(), back.end());
+			}
+			break;
+		case 10:
+			store.GetMutable<Transform>(region)->Frame.Position = place();
+			break;
+		}
+		// Writes that were cleared before anybody looked count too.
+		if (random() % 3 == 0) store.ClearChanges();
+		if (random() % 4 == 0) continue;
+
+		kept.Prepare(store, viewers, step);
+		server::CellInterest read;
+		read.Prepare(store, viewers, step);
+		std::vector<Entity> all;
+		store.Each<const engine::ecs::Hierarchy>([&](Entity entity, const engine::ecs::Hierarchy &) {
+			all.push_back(entity);
+		});
+		std::sort(all.begin(), all.end(), [](Entity left, Entity right) { return left.Id < right.Id; });
+		std::vector<uint8_t> follows(all.size(), 1);
+		std::vector<uint8_t> again(all.size(), 1);
+		kept.Narrow(client, all, follows);
+		read.Narrow(client, all, again);
+		REQUIRE(follows == again);
+		sent += static_cast<size_t>(std::count(again.begin(), again.end(), uint8_t{0}));
+	}
+	CHECK(sent > 0);
 }

@@ -28,6 +28,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -288,6 +290,40 @@ namespace engine::scene {
 	//
 	// @param out Replaced, in tree order.
 	void CollectStreamedSubtrees(const ecs::Store &store, std::vector<StreamedSubtree> &out);
+
+	// What an instance under Workspace, or under something that only holds others,
+	// is to streaming.
+	enum class StreamPlace : uint8_t {
+		// Always loaded, with everything in it.
+		Outside,
+		// Always loaded, and each child is looked at on its own.
+		Holder,
+		// The root of a subtree that comes and goes.
+		Root,
+	};
+
+	// What one instance is, by itself. It says nothing about what it is under:
+	// Workspace holds others, and nothing inside a root or outside is asked.
+	StreamPlace StreamPlaceOf(const ecs::Store &store, ecs::Entity instance);
+
+	// Calls `body` with the root of every subtree that comes and goes, in tree
+	// order. Those in a cell that is always loaded are among them.
+	void EachStreamedRoot(const ecs::Store &store, const std::function<void(ecs::Entity)> &body);
+
+	// Whether a declared cell's contents are sent otherwise than by distance: to
+	// everybody, or to nobody because viewers build them from a bundle.
+	bool IsStreamingException(const StreamingSettings &settings, const StreamingCellDeclaration &cell);
+
+	// The policy of every cell that is one.
+	using StreamingExceptions = std::map<world::CellCoordinate, world::CellPolicy>;
+
+	// Those of a world, from its declarations.
+	StreamingExceptions StreamingExceptionsOf(const ecs::Store &store);
+
+	// What one subtree root is, as `CollectStreamedSubtrees` lists it, or nothing
+	// when its cell is always loaded.
+	std::optional<StreamedSubtree>
+	StreamedSubtreeAt(const ecs::Store &store, ecs::Entity root, const StreamingExceptions &exceptions);
 
 	// The subtree root an instance belongs to a cell through, or null when it is
 	// always loaded.

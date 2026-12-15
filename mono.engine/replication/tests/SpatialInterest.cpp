@@ -20,7 +20,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
+#include <optional>
+#include <random>
 #include <span>
 #include <utility>
 #include <vector>
@@ -576,4 +579,50 @@ TEST_CASE("a group region is sent to whom it is asked for, whatever is in range"
 	street.Interest.Move(1, {41.0f, 8.0f, 32.0f});
 	settle();
 	CHECK(above.Holds(street) == std::vector<uint32_t>{2});
+}
+
+TEST_CASE("which group an entity is in is the same however it was told", "[replication][streaming]") {
+	using engine::replication::SpatialRow;
+	using engine::replication::SpatialRows;
+	std::mt19937 random(3);
+	std::map<uint64_t, uint32_t> expected;
+	std::vector<SpatialRow> first;
+	for (uint64_t entity = 2; entity < 4'000; entity += 2)
+		first.push_back({entity, static_cast<uint32_t>(entity % 7)});
+	std::shuffle(first.begin(), first.end(), random);
+	for (const SpatialRow &row : first)
+		expected[row.Entity] = row.Group;
+	SpatialRows rows;
+	rows.Assign(first);
+
+	// Enough new entities that the short list is merged in more than once.
+	for (int round = 0; round < 6; round++) {
+		for (int change = 0; change < 1'000; change++) {
+			const uint64_t entity = 1 + random() % 8'000;
+			if (random() % 3 == 0) {
+				rows.Erase(entity);
+				expected.erase(entity);
+			} else {
+				rows.Set(entity, static_cast<uint32_t>(change));
+				expected[entity] = static_cast<uint32_t>(change);
+			}
+		}
+		for (const uint64_t stride : {1, 37}) {
+			std::vector<Entity> asked;
+			std::vector<std::pair<size_t, uint32_t>> wanted;
+			for (uint64_t entity = 1; entity < 8'100; entity += stride) {
+				const auto found = expected.find(entity);
+				CHECK(
+					rows.Find(entity) ==
+					(found == expected.end() ? std::nullopt : std::optional(found->second))
+				);
+				if (found != expected.end()) wanted.emplace_back(asked.size(), found->second);
+				asked.push_back(Entity{entity});
+			}
+			std::vector<std::pair<size_t, uint32_t>> matched;
+			rows.Match(asked, [&](size_t index, uint32_t group) { matched.emplace_back(index, group); });
+			std::sort(matched.begin(), matched.end());
+			CHECK(matched == wanted);
+		}
+	}
 }

@@ -127,6 +127,18 @@ TEST_CASE("a span query finds what is declared and nothing else", "[world][strea
 		CHECK(index.Find(declared[position]) == position);
 	CHECK_FALSE(index.Find({100, 0, 0}));
 
+	// Built one at a time and in part taken away again, it is the same index.
+	CellIndex grown;
+	for (uint32_t position = 0; position < declared.size(); ++position)
+		REQUIRE(grown.Insert(declared[position], position));
+	CHECK_FALSE(grown.Insert(declared.front(), 0));
+	CHECK_FALSE(grown.Insert({engine::world::cell_limits::COORDINATE + 1, 0, 0}, 0));
+	for (uint32_t position = 0; position < declared.size(); position += 2)
+		grown.Erase(declared[position]);
+	grown.Erase({100, 0, 0});
+	for (uint32_t position = 0; position < declared.size(); ++position)
+		CHECK(grown.Find(declared[position]) == (position % 2 == 0 ? std::nullopt : std::optional(position)));
+
 	declared.push_back(declared.front());
 	CHECK_FALSE(index.Build(declared));
 	CHECK(index.Size() == 0);

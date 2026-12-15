@@ -114,6 +114,8 @@ namespace engine::world {
 		// so a cell keeps its coordinate and its name when the origin moves.
 		std::array<double, 3> Origin{};
 
+		bool operator==(const CellGrid &) const = default;
+
 		// Whether every edge is finite and inside the hard limits, and the
 		// origin finite.
 		bool IsValid() const;
@@ -171,6 +173,15 @@ namespace engine::world {
 		//         is then empty.
 		bool Build(std::span<const CellCoordinate> coordinates);
 
+		// Adds one cell, whose answer is `position`.
+		//
+		// @return `false` when it is there already, is out of range, or is one too
+		//         many. Nothing is added then.
+		bool Insert(const CellCoordinate &coordinate, uint32_t position);
+
+		// Takes one cell out, if it is there.
+		void Erase(const CellCoordinate &coordinate);
+
 		// The position of one cell, or nothing when it is not declared.
 		std::optional<uint32_t> Find(const CellCoordinate &coordinate) const;
 
@@ -191,6 +202,9 @@ namespace engine::world {
 			CellCoordinate Coordinate;
 			uint32_t Position = 0;
 		};
+		// Where a cell is, or where it would go.
+		std::vector<Entry>::const_iterator At(const CellCoordinate &coordinate) const;
+
 		std::vector<Entry> Ordered;
 	};
 }

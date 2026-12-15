@@ -201,12 +201,29 @@ namespace engine::world {
 		return true;
 	}
 
-	std::optional<uint32_t> CellIndex::Find(const CellCoordinate &coordinate) const {
-		const auto found = std::lower_bound(
+	std::vector<CellIndex::Entry>::const_iterator CellIndex::At(const CellCoordinate &coordinate) const {
+		return std::lower_bound(
 			Ordered.begin(), Ordered.end(), coordinate, [](const Entry &entry, const CellCoordinate &wanted) {
 				return entry.Coordinate < wanted;
 			}
 		);
+	}
+
+	bool CellIndex::Insert(const CellCoordinate &coordinate, uint32_t position) {
+		if (!IsValid(coordinate) || Ordered.size() >= cell_limits::CELLS_PER_WORLD) return false;
+		const auto at = At(coordinate);
+		if (at != Ordered.end() && at->Coordinate == coordinate) return false;
+		Ordered.insert(at, {coordinate, position});
+		return true;
+	}
+
+	void CellIndex::Erase(const CellCoordinate &coordinate) {
+		const auto at = At(coordinate);
+		if (at != Ordered.end() && at->Coordinate == coordinate) Ordered.erase(at);
+	}
+
+	std::optional<uint32_t> CellIndex::Find(const CellCoordinate &coordinate) const {
+		const auto found = At(coordinate);
 		if (found == Ordered.end() || found->Coordinate != coordinate) return std::nullopt;
 		return found->Position;
 	}

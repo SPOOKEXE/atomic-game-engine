@@ -104,6 +104,24 @@ namespace engine::scene {
 			std::vector<std::pair<uint64_t, uint32_t>> Owners;
 			// What simulates and is always loaded, which no cell holds.
 			std::vector<Entity> Lasting;
+
+			// What a step needs to know of each entry of `CellActivities::Cells`
+			// without asking its declaration, and what those entries were made from.
+			struct Roll {
+				uint64_t Declarations = 0;
+				// Cells with something in them that nobody declared.
+				std::vector<CellCoordinate> Undeclared;
+				// Each region's number and load rule.
+				std::vector<std::pair<uint32_t, RegionLoad>> Regions;
+				// The entries by their place in the grid.
+				world::CellIndex ByCoordinate;
+				// Those that cannot be found by their own cell alone: groups, and
+				// cells whose contents reach into others.
+				std::vector<uint32_t> Elsewhere;
+				// Whether each may be taken out of the world.
+				std::vector<uint8_t> MayLeave;
+			};
+			Roll Entries;
 		};
 
 		SimulatedSubtrees::Key KeyOf(const ecs::Store &store) {
@@ -259,11 +277,18 @@ namespace engine::scene {
 			return regions;
 		}
 
+		// How far a source is heading, or nowhere when that is out of all range.
+		core::Vector3 LookaheadOf(const world::InterestSource &source) {
+			const core::Vector3 ahead = source.Velocity * source.HorizonSeconds;
+			return ahead.Dot(ahead) <= world::cell_limits::RANGE * world::cell_limits::RANGE
+					   ? ahead
+					   : core::Vector3{};
+		}
+
 		// Distance from a cell to a source, now or at any point it is heading to.
 		float DistanceTo(const core::AABB &bounds, const world::InterestSource &source) {
 			const core::AABB grown{bounds.Minimum - source.HalfExtent, bounds.Maximum + source.HalfExtent};
-			core::Vector3 ahead = source.Velocity * source.HorizonSeconds;
-			if (!(ahead.Dot(ahead) <= world::cell_limits::RANGE * world::cell_limits::RANGE)) ahead = {};
+			const core::Vector3 ahead = LookaheadOf(source);
 			float nearest = std::numeric_limits<float>::max();
 			for (int step = 0; step <= 4; step++)
 				nearest = std::min(
@@ -342,6 +367,9 @@ namespace engine::scene {
 			std::vector<CellCoordinate> TouchedGroups;
 			// What the regions ask for.
 			std::vector<world::CellHold> Holds;
+			// The entries somebody may be near, and those a moving body may touch.
+			std::vector<uint8_t> Near;
+			std::vector<uint8_t> Reached;
 
 			const StreamingCellDeclaration *DeclarationOf(const CellCoordinate &cell) const {
 				const auto at = Subtrees.Index.ByCoordinate.Find(cell);
@@ -447,13 +475,29 @@ namespace engine::scene {
 				std::vector<CellCoordinate> known;
 				for (const SimulatedSubtree &subtree : Subtrees.Subtrees) {
 					const CellCoordinate cell = CellOf(subtree).value_or(NOWHERE);
-					if (cell != NOWHERE && (known.empty() || known.back() != cell)) known.push_back(cell);
 					Cells.push_back(cell);
+					if (cell != NOWHERE && (known.empty() || known.back() != cell) &&
+						!Subtrees.Index.ByCoordinate.Find(cell))
+						known.push_back(cell);
 				}
+				const auto settle = [&] {
+					std::sort(known.begin(), known.end());
+					known.erase(std::unique(known.begin(), known.end()), known.end());
+				};
+				settle();
+				std::vector<std::pair<uint32_t, RegionLoad>> regions;
+				for (const StreamingRegions::Row &region : Regions.Rows)
+					regions.emplace_back(region.Settings.Number, region.Settings.Load);
+				SimulatedSubtrees::Roll &entries = Subtrees.Entries;
+				if (entries.Declarations == Subtrees.Declarations && entries.Undeclared == known &&
+					entries.Regions == regions && entries.MayLeave.size() == Activities.Cells.size())
+					return;
+				entries.Declarations = Subtrees.Declarations;
+				entries.Undeclared = known;
+				entries.Regions = std::move(regions);
 				for (const world::DeclaredCell &cell : Subtrees.Index.Cells)
 					known.push_back(cell.Coordinate);
-				std::sort(known.begin(), known.end());
-				known.erase(std::unique(known.begin(), known.end()), known.end());
+				settle();
 
 				std::vector<CellActivity> kept;
 				kept.reserve(known.size());
@@ -478,11 +522,63 @@ namespace engine::scene {
 				}
 				keep(nullptr);
 				Activities.Cells = std::move(kept);
+
+				entries.Elsewhere.clear();
+				entries.MayLeave.clear();
+				std::vector<CellCoordinate> places;
+				places.reserve(Activities.Cells.size());
+				for (const CellActivity &activity : Activities.Cells) {
+					const CellCoordinate &cell = activity.Coordinate;
+					const StreamingCellDeclaration *declared = DeclarationOf(cell);
+					if (world::IsGroup(cell) || ReachOf(declared, cell) != CellSpan{cell, cell})
+						entries.Elsewhere.push_back(static_cast<uint32_t>(places.size()));
+					entries.MayLeave.push_back(
+						declared != nullptr && MayStore(SimulationOfCell(cell)) ? 1 : 0
+					);
+					places.push_back(cell);
+				}
+				(void)entries.ByCoordinate.Build(places);
+			}
+
+			// Marks the entries whose cell a box touches.
+			void Mark(const CellSpan &span, std::vector<uint8_t> &marks) const {
+				std::vector<uint32_t> found;
+				(void)Subtrees.Entries.ByCoordinate.Query(span, found, marks.size());
+				for (const uint32_t entry : found)
+					marks[entry] = 1;
+			}
+
+			// Finds the entries anybody is near enough to for `Measure` to ask about
+			// them. It may name one that nobody is near and never misses one.
+			void Survey() {
+				Near.assign(Activities.Cells.size(), 0);
+				for (const uint32_t entry : Subtrees.Entries.Elsewhere)
+					Near[entry] = 1;
+				for (const world::InterestSource &source : Sources) {
+					if (!std::isfinite(source.Position.Dot(source.Position))) continue;
+					const float range = std::max(
+						Settings.SimulationRange * LEAVE_SIMULATION,
+						std::max(source.EnterRange, source.LeaveRange) * READ_AHEAD
+					);
+					const core::Vector3 ahead = LookaheadOf(source);
+					const core::Vector3 margin = source.HalfExtent + core::Vector3{range, range, range};
+					const core::AABB box{source.Position - margin, source.Position + margin};
+					Mark(Grid.ClampedSpanOf(box.Union({box.Minimum + ahead, box.Maximum + ahead})), Near);
+				}
+				for (const world::CellHold &hold : Holds)
+					if (!hold.Group) Mark(Grid.ClampedSpanOf(hold.Volume.Bounds()), Near);
 			}
 
 			// Measures every cell against everybody, and starts or stops it.
 			void Measure() {
-				for (CellActivity &activity : Activities.Cells) {
+				Survey();
+				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
+					CellActivity &activity = Activities.Cells[entry];
+					// Far from everybody and not running: there it stays.
+					if (Near[entry] == 0 && activity.Ring != CellRing::Running) {
+						if (activity.Spilled != nullptr) activity.Spilled->Cool();
+						continue;
+					}
 					if (world::IsGroup(activity.Coordinate)) {
 						MeasureGroup(activity);
 						continue;
@@ -659,9 +755,19 @@ namespace engine::scene {
 			bool Restore() {
 				bool changed = false;
 				int32_t budget = Settings.ActivationsPerTick;
-				for (CellActivity &activity : Activities.Cells) {
+				Reached.assign(Activities.Cells.size(), 0);
+				for (const uint32_t entry : Subtrees.Entries.Elsewhere)
+					Reached[entry] = 1;
+				for (const CellSpan &span : Touched)
+					Mark(span, Reached);
+				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
+					CellActivity &activity = Activities.Cells[entry];
 					if (activity.Ring != CellRing::Stored) continue;
 					const bool unwritten = activity.Spilled != nullptr && activity.Spilled->Failed();
+					// Nobody and nothing is near it.
+					if (!unwritten && Near[entry] == 0 && Reached[entry] == 0 &&
+						Subtrees.Entries.MayLeave[entry] != 0)
+						continue;
 					// Somebody is at the door of a group, so it does not wait its turn.
 					const bool urgent = unwritten || IsTouched(activity) ||
 										!MayStore(SimulationOfCell(activity.Coordinate)) ||
@@ -761,11 +867,11 @@ namespace engine::scene {
 				const auto grace = static_cast<uint64_t>(std::ceil(Settings.GraceSeconds / delta));
 				if (Host.Spill != nullptr && !Host.Spill->Accepts()) return;
 				std::vector<CellActivity *> leaving;
-				for (CellActivity &activity : Activities.Cells) {
+				for (size_t entry = 0; entry < Activities.Cells.size(); entry++) {
+					CellActivity &activity = Activities.Cells[entry];
 					if (leaving.size() >= static_cast<size_t>(Settings.ActivationsPerTick)) break;
 					if (activity.Ring != CellRing::Resting || Tick - activity.WantedTick <= grace) continue;
-					const StreamingCellDeclaration *declared = DeclarationOf(activity.Coordinate);
-					if (declared == nullptr || !MayStore(SimulationOfCell(activity.Coordinate))) continue;
+					if (Subtrees.Entries.MayLeave[entry] == 0) continue;
 					if (IsTouched(activity)) continue;
 					leaving.push_back(&activity);
 				}
@@ -780,30 +886,32 @@ namespace engine::scene {
 				EachPlayedSubtree([&](size_t at) { split[Subtrees.Subtrees[at].Set] = 1; });
 
 				std::vector<std::vector<Entity>> roots(leaving.size());
-				std::vector<StreamedSubtree> streamed;
-				CollectStreamedSubtrees(Store, streamed);
-				for (const StreamedSubtree &subtree : streamed) {
-					if (subtree.Withheld) continue;
+				EachStreamedRoot(Store, [&](Entity root) {
+					const auto *member = Store.Get<CellMember>(root);
 					std::optional<CellCoordinate> cell;
 					const auto at = std::lower_bound(
 						Subtrees.Subtrees.begin(),
 						Subtrees.Subtrees.end(),
-						subtree.Root,
+						root,
 						[](const SimulatedSubtree &other, Entity id) { return other.Root.Id < id.Id; }
 					);
-					if (at != Subtrees.Subtrees.end() && at->Root == subtree.Root) {
-						const auto index = static_cast<size_t>(at - Subtrees.Subtrees.begin());
-						if (split[at->Set] != 0) continue;
-						cell = Cells[index];
-					} else if (const auto *member = Store.Get<CellMember>(subtree.Root)) {
+					if (at != Subtrees.Subtrees.end() && at->Root == root) {
+						if (split[at->Set] != 0) return;
+						cell = Cells[static_cast<size_t>(at - Subtrees.Subtrees.begin())];
+					} else if (member != nullptr) {
 						cell = member->Home;
 					} else {
-						cell = Space.OwnerOf(subtree.Pivot);
+						cell = Space.OwnerOf(StreamingPivotOf(Store, root));
 					}
-					if (!cell) continue;
-					for (size_t index = 0; index < leaving.size(); index++)
-						if (leaving[index]->Coordinate == *cell) roots[index].push_back(subtree.Root);
-				}
+					if (!cell) return;
+					for (size_t index = 0; index < leaving.size(); index++) {
+						if (leaving[index]->Coordinate != *cell) continue;
+						// What is authored in a cell that everybody has goes nowhere.
+						const auto *home = member == nullptr ? nullptr : DeclarationOf(member->Home);
+						if (home == nullptr || !IsStreamingException(Settings, *home))
+							roots[index].push_back(root);
+					}
+				});
 
 				for (size_t index = 0; index < leaving.size(); index++) {
 					CellActivity &activity = *leaving[index];

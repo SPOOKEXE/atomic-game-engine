@@ -20,10 +20,12 @@
 #include <engine/world/CellGrid.hpp>
 #include <engine/world/CellSpace.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -44,7 +46,7 @@ namespace engine::replication {
 
 	// One group of entities that is sent or not sent as a whole.
 	struct SpatialGroup {
-		// The cell it is in.
+		// The cell it is in. One that is not valid is sent to everybody.
 		world::CellCoordinate Home;
 		// Every cell it touches, when that is more than `Home`.
 		world::CellSpan Reach;
@@ -56,8 +58,64 @@ namespace engine::replication {
 	struct SpatialRow {
 		// The entity's handle.
 		uint64_t Entity = 0;
-		// Its position in the group list.
+		// Its position in the group list. A number that names no group is kept as
+		// it is, and the entity is sent to everybody.
 		uint32_t Group = 0;
+	};
+
+	// Which group each entity is in, for a world that changes a little at a time.
+	//
+	// Sorted by entity, with what has come since in a short list of its own that is
+	// merged in when it has grown to a share of the whole. So one new entity costs
+	// the same in a small world and in a large one.
+	class SpatialRows {
+	  public:
+		// Replaces every row. Each entity once, in any order.
+		void Assign(std::vector<SpatialRow> rows);
+
+		// The group an entity is in, or nothing when it has no row.
+		std::optional<uint32_t> Find(uint64_t entity) const;
+
+		// Puts an entity in a group.
+		void Set(uint64_t entity, uint32_t group);
+
+		// Takes an entity's row away, if it has one.
+		void Erase(uint64_t entity);
+
+		// Calls `body` with the position and the group of every entity that has a
+		// row. Safe on any thread while no row changes.
+		//
+		// @param sorted Entities in rising order.
+		template <class Body> void Match(std::span<const ecs::Entity> sorted, Body &&body) const {
+			Walk(Settled, sorted, body);
+			if (!Fresh.empty()) Walk(Fresh, sorted, body);
+		}
+
+	  private:
+		// A row that was taken away and is dropped with the next merge.
+		static constexpr uint32_t GONE = std::numeric_limits<uint32_t>::max();
+
+		// Who asks asks for nearly every row of the settled ones, so the next row is
+		// almost always the one.
+		template <class Body>
+		static void
+		Walk(const std::vector<SpatialRow> &rows, std::span<const ecs::Entity> sorted, Body &&body) {
+			const SpatialRow *row = rows.data();
+			const SpatialRow *const end = row + rows.size();
+			for (size_t index = 0; index < sorted.size(); index++) {
+				const uint64_t entity = sorted[index].Id;
+				if (row != end && row->Entity < entity && ++row != end && row->Entity < entity)
+					row = std::lower_bound(row, end, entity, [](const SpatialRow &left, uint64_t id) {
+						return left.Entity < id;
+					});
+				if (row == end) return;
+				if (row->Entity == entity && row->Group != GONE) body(index, row->Group);
+			}
+		}
+
+		std::vector<SpatialRow> Settled;
+		// Entities `Settled` has no row for.
+		std::vector<SpatialRow> Fresh;
 	};
 
 	// What the last `Freeze` settled, over every client.
@@ -81,11 +139,41 @@ namespace engine::replication {
 		// Replaces what is grouped and where. Clients keep the cells they have.
 		//
 		// @param space Who owns which position. A grid alone is one.
-		// @param rows  Sorted by entity, once each. A row naming no group is
-		//              treated as ungrouped.
+		// @param rows  Each entity once, in any order.
 		void Regroup(
 			const world::CellSpace &space, std::vector<SpatialGroup> groups, std::vector<SpatialRow> rows
 		);
+
+		// Changes who owns which position and moves no group. The grid has to be the
+		// same one.
+		void Respace(const world::CellSpace &space);
+
+		// Adds a group or replaces it. Numbers are the caller's, and are best kept
+		// low and used again.
+		void Put(uint32_t number, const SpatialGroup &group);
+
+		// Takes a group away. Whatever still names it is sent to everybody.
+		void Drop(uint32_t number);
+
+		// Puts an entity in a group, or names none with a number no group has.
+		void Join(ecs::Entity entity, uint32_t group) {
+			Rows.Set(entity.Id, group);
+		}
+
+		// Forgets an entity.
+		void Leave(ecs::Entity entity) {
+			Rows.Erase(entity.Id);
+		}
+
+		// What an entity was joined to, or nothing when it has no row.
+		std::optional<uint32_t> GroupOf(ecs::Entity entity) const {
+			return Rows.Find(entity.Id);
+		}
+
+		// The cell a group is in now. One that is not valid when there is none.
+		world::CellCoordinate HomeOf(uint32_t group) const {
+			return group < Groups.size() ? Groups[group].Home : NO_CELL;
+		}
 
 		// Puts a group where it has moved to.
 		//
@@ -93,6 +181,11 @@ namespace engine::replication {
 		// standing on an edge is not sent and dropped in turns. Going into a group
 		// region counts at once. A position no cell holds leaves it where it was.
 		void Move(uint32_t group, const core::Vector3 &position);
+
+		// Whether a group is one clients build for themselves.
+		bool IsWithheld(uint32_t group) const {
+			return group < Groups.size() && Groups[group].Withheld;
+		}
 
 		// Says what one client is near. Replaces what was said before and holds
 		// until it is said again.
@@ -145,35 +238,46 @@ namespace engine::replication {
 			ecs::Entity Own;
 			// The group `Own` is in, settled by `Freeze`.
 			uint32_t OwnGroup = std::numeric_limits<uint32_t>::max();
-			// Sorted, so a cell list that changed under it can be read again.
+			// Sorted, so cells that were all listed again can be found.
 			std::vector<world::CellCoordinate> Held;
-			// One byte per cell of `Cells`.
+			// One byte per slot of `Cells`.
 			std::vector<uint8_t> Seen;
 			uint32_t Behind = 0;
 			uint32_t Keeping = 0;
 			float Scale = 1.0f;
 		};
 
+		static constexpr world::CellCoordinate NO_CELL{
+			std::numeric_limits<int32_t>::max(),
+			std::numeric_limits<int32_t>::max(),
+			std::numeric_limits<int32_t>::max()
+		};
+
 		const ClientState *Find(ClientId client) const;
-		// Whether a group may be put in a cell. One that may not is sent to
-		// everybody, which is wrong only in being generous.
-		bool HasRoomFor(const world::CellCoordinate &cell) const;
-		void Occupy(const world::CellCoordinate &cell);
-		void Vacate(const world::CellCoordinate &cell);
-		void ListCells();
+		// Counts a group into a cell and out of it. One that cannot have a cell is
+		// sent to everybody, which is wrong only in being generous.
+		uint32_t Occupy(const world::CellCoordinate &cell);
+		void Vacate(uint32_t slot);
+		// Writes down which cells a group touches, or that it touches its own only.
+		void Reach(uint32_t group);
 
 		SpatialPressure Pressure;
 		world::CellSpace Space;
 		std::vector<SpatialGroup> Groups;
-		std::vector<SpatialRow> Rows;
-		// Groups in each cell.
-		std::map<world::CellCoordinate, uint32_t> Occupied;
-		bool CellsMoved = true;
-		// The occupied cells in coordinate order, and what the resolver reads.
+		SpatialRows Rows;
+		// The occupied cells, each in a slot it keeps while anything is in it, and
+		// what the resolver reads. A slot nobody is in is in `Free`, or in `Emptied`
+		// until the next `Freeze`, so one that fills again at once is still seen.
 		std::vector<world::DeclaredCell> Cells;
+		std::vector<uint32_t> GroupsIn;
+		std::vector<uint32_t> Free;
+		std::vector<uint32_t> Emptied;
 		world::CellIndex Index;
+		// The cells of groups that touch more than their own, and whose each is.
 		std::vector<world::CellReach> Reaches;
-		// The cell of each group.
+		std::vector<uint32_t> ReachGroups;
+		std::vector<uint32_t> ReachOf;
+		// The slot of each group's cell.
 		std::vector<uint32_t> CellOf;
 		std::map<uint32_t, ClientState> Clients;
 		world::CellDemandResolver Resolver;

@@ -58,34 +58,25 @@ namespace engine::scene {
 			});
 			return found;
 		}
+	}
 
-		// What an instance under Workspace, or under something that only holds
-		// others, is to streaming.
-		enum class StreamPlace : uint8_t {
-			// Always loaded, with everything in it.
-			Outside,
-			// Always loaded, and each child is looked at on its own.
-			Holder,
-			// The root of a subtree that comes and goes.
-			Root,
-		};
+	StreamPlace StreamPlaceOf(const ecs::Store &store, ecs::Entity instance) {
+		static const ecs::ClassId placedClass = ecs::Classes::Find(core::Name("PVInstance"));
+		static const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
+		static const ecs::ClassId cameraClass = ecs::Classes::Find(core::Name("Camera"));
+		static const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
+		const StreamingMode mode = ModeOf(store, instance);
+		if (mode == StreamingMode::AlwaysLoaded || store.Has<ecs::ClientLocal>(instance) ||
+			ecs::Classes::Describe(store.ClassOf(instance)).RuntimeLocal ||
+			store.IsA(instance, cameraClass) || store.IsA(instance, terrainClass))
+			return StreamPlace::Outside;
+		if (mode == StreamingMode::Children || store.IsA(instance, folderClass) ||
+			store.Has<StreamingRegion>(instance))
+			return StreamPlace::Holder;
+		return store.IsA(instance, placedClass) ? StreamPlace::Root : StreamPlace::Outside;
+	}
 
-		StreamPlace StreamPlaceOf(const ecs::Store &store, ecs::Entity instance) {
-			static const ecs::ClassId placedClass = ecs::Classes::Find(core::Name("PVInstance"));
-			static const ecs::ClassId folderClass = ecs::Classes::Find(core::Name("Folder"));
-			static const ecs::ClassId cameraClass = ecs::Classes::Find(core::Name("Camera"));
-			static const ecs::ClassId terrainClass = ecs::Classes::Find(core::Name("Terrain"));
-			const StreamingMode mode = ModeOf(store, instance);
-			if (mode == StreamingMode::AlwaysLoaded || store.Has<ecs::ClientLocal>(instance) ||
-				ecs::Classes::Describe(store.ClassOf(instance)).RuntimeLocal ||
-				store.IsA(instance, cameraClass) || store.IsA(instance, terrainClass))
-				return StreamPlace::Outside;
-			if (mode == StreamingMode::Children || store.IsA(instance, folderClass) ||
-				store.Has<StreamingRegion>(instance))
-				return StreamPlace::Holder;
-			return store.IsA(instance, placedClass) ? StreamPlace::Root : StreamPlace::Outside;
-		}
-
+	namespace {
 		ecs::Entity StreamedWorkspaceOf(const ecs::Store &store) {
 			static const ecs::ClassId workspaceClass = ecs::Classes::Find(core::Name("Workspace"));
 			return ServiceOf(store, workspaceClass);
@@ -110,7 +101,7 @@ namespace engine::scene {
 				for (const ecs::Entity child : children) {
 					const StreamPlace place = StreamPlaceOf(store, child);
 					if (place == StreamPlace::Holder) open.push_back(child);
-					if (place == StreamPlace::Root) body(child, IsCharacterModel(store, child));
+					if (place == StreamPlace::Root) body(child);
 				}
 				std::reverse(open.begin() + static_cast<std::ptrdiff_t>(first), open.end());
 			}
@@ -128,8 +119,8 @@ namespace engine::scene {
 		PlaceRoots(const ecs::Store &store, const world::CellSpace &space, CellAssignment &report) {
 			const world::CellGrid &grid = space.Grid();
 			std::vector<Placement> placements;
-			EachStreamableRoot(store, [&](ecs::Entity root, bool character) {
-				if (character) return;
+			EachStreamableRoot(store, [&](ecs::Entity root) {
+				if (IsCharacterModel(store, root)) return;
 				const std::optional<CellCoordinate> home = space.OwnerOf(StreamingPivotOf(store, root));
 				if (!home) {
 					report.Unplaced++;
@@ -340,44 +331,63 @@ namespace engine::scene {
 		return report;
 	}
 
-	void CollectStreamedSubtrees(const ecs::Store &store, std::vector<StreamedSubtree> &out) {
-		out.clear();
-		const bool bundles = StreamingSettingsOf(store).SceneryFromBundles;
-		std::map<CellCoordinate, world::CellPolicy> special;
+	void EachStreamedRoot(const ecs::Store &store, const std::function<void(ecs::Entity)> &body) {
+		EachStreamableRoot(store, body);
+	}
+
+	bool IsStreamingException(const StreamingSettings &settings, const StreamingCellDeclaration &cell) {
+		return cell.Policy == world::CellPolicy::AlwaysLoaded ||
+			   (cell.Policy == world::CellPolicy::PresentationOnly && settings.SceneryFromBundles &&
+				cell.IsBaked());
+	}
+
+	StreamingExceptions StreamingExceptionsOf(const ecs::Store &store) {
+		const StreamingSettings settings = StreamingSettingsOf(store);
+		StreamingExceptions exceptions;
 		if (const ecs::Entity service = WorldStreamingServiceOf(store); service != ecs::NULL_ENTITY) {
 			store.EachChild(service, [&](ecs::Entity row) {
 				const auto *cell = store.Get<StreamingCellDeclaration>(row);
-				if (cell == nullptr) return;
-				if (cell->Policy == world::CellPolicy::AlwaysLoaded ||
-					(cell->Policy == world::CellPolicy::PresentationOnly && bundles && cell->IsBaked()))
-					special.emplace(cell->Coordinate, cell->Policy);
+				if (cell != nullptr && IsStreamingException(settings, *cell))
+					exceptions.emplace(cell->Coordinate, cell->Policy);
 			});
 		}
-		EachStreamableRoot(store, [&](ecs::Entity root, bool character) {
-			StreamedSubtree subtree;
-			subtree.Root = root;
-			if (const auto *member = store.Get<CellMember>(root); member != nullptr && !character) {
-				const auto found = special.find(member->Home);
-				if (found != special.end() && found->second == world::CellPolicy::AlwaysLoaded) return;
-				subtree.Withheld = found != special.end();
-				if (const auto *coverage = store.Get<CellCoverage>(root)) subtree.Coverage = coverage->Span;
-			}
-			if (const auto *rig = store.Get<Character>(root);
-				rig != nullptr && store.Has<Transform>(rig->Root)) {
-				subtree.Lead = rig->Root;
-			} else if (store.Has<Bounds>(root) && store.Has<Transform>(root)) {
-				subtree.Lead = root;
-			} else {
-				store.EachDescendant(root, [&](ecs::Entity below) {
-					if (subtree.Lead == ecs::NULL_ENTITY && store.Has<Bounds>(below) &&
-						store.Has<Transform>(below))
-						subtree.Lead = below;
-				});
-			}
-			subtree.Pivot = character && subtree.Lead != ecs::NULL_ENTITY
-								? store.Get<Transform>(subtree.Lead)->Frame.Position
-								: StreamingPivotOf(store, root);
-			out.push_back(subtree);
+		return exceptions;
+	}
+
+	std::optional<StreamedSubtree>
+	StreamedSubtreeAt(const ecs::Store &store, ecs::Entity root, const StreamingExceptions &exceptions) {
+		StreamedSubtree subtree;
+		subtree.Root = root;
+		const bool character = IsCharacterModel(store, root);
+		if (const auto *member = store.Get<CellMember>(root); member != nullptr && !character) {
+			const auto found = exceptions.find(member->Home);
+			if (found != exceptions.end() && found->second == world::CellPolicy::AlwaysLoaded)
+				return std::nullopt;
+			subtree.Withheld = found != exceptions.end();
+			if (const auto *coverage = store.Get<CellCoverage>(root)) subtree.Coverage = coverage->Span;
+		}
+		if (const auto *rig = store.Get<Character>(root); rig != nullptr && store.Has<Transform>(rig->Root)) {
+			subtree.Lead = rig->Root;
+		} else if (store.Has<Bounds>(root) && store.Has<Transform>(root)) {
+			subtree.Lead = root;
+		} else {
+			store.EachDescendant(root, [&](ecs::Entity below) {
+				if (subtree.Lead == ecs::NULL_ENTITY && store.Has<Bounds>(below) &&
+					store.Has<Transform>(below))
+					subtree.Lead = below;
+			});
+		}
+		subtree.Pivot = character && subtree.Lead != ecs::NULL_ENTITY
+							? store.Get<Transform>(subtree.Lead)->Frame.Position
+							: StreamingPivotOf(store, root);
+		return subtree;
+	}
+
+	void CollectStreamedSubtrees(const ecs::Store &store, std::vector<StreamedSubtree> &out) {
+		out.clear();
+		const StreamingExceptions exceptions = StreamingExceptionsOf(store);
+		EachStreamableRoot(store, [&](ecs::Entity root) {
+			if (const auto subtree = StreamedSubtreeAt(store, root, exceptions)) out.push_back(*subtree);
 		});
 	}
 

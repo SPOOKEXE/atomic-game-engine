@@ -26,20 +26,121 @@ namespace engine::replication {
 																					   : nullptr;
 	}
 
-	bool SpatialInterest::HasRoomFor(const world::CellCoordinate &cell) const {
-		return world::IsValid(cell) &&
-			   (Occupied.size() < world::cell_limits::CELLS_PER_WORLD || Occupied.contains(cell));
+	void SpatialRows::Assign(std::vector<SpatialRow> rows) {
+		Settled = std::move(rows);
+		Fresh.clear();
+		const auto byEntity = [](const SpatialRow &left, const SpatialRow &right) {
+			return left.Entity < right.Entity;
+		};
+		if (!std::is_sorted(Settled.begin(), Settled.end(), byEntity))
+			std::sort(Settled.begin(), Settled.end(), byEntity);
 	}
 
-	void SpatialInterest::Occupy(const world::CellCoordinate &cell) {
-		if (Occupied[cell]++ == 0) CellsMoved = true;
+	namespace {
+		// The first row at or past an entity.
+		template <class Rows> auto RowAt(Rows &rows, uint64_t entity) {
+			return std::lower_bound(
+				rows.begin(), rows.end(), entity, [](const SpatialRow &row, uint64_t wanted) {
+					return row.Entity < wanted;
+				}
+			);
+		}
 	}
 
-	void SpatialInterest::Vacate(const world::CellCoordinate &cell) {
-		const auto found = Occupied.find(cell);
-		if (found == Occupied.end() || --found->second != 0) return;
-		Occupied.erase(found);
-		CellsMoved = true;
+	std::optional<uint32_t> SpatialRows::Find(uint64_t entity) const {
+		for (const std::vector<SpatialRow> *rows : {&Settled, &Fresh})
+			if (const auto at = RowAt(*rows, entity); at != rows->end() && at->Entity == entity)
+				return at->Group == GONE ? std::nullopt : std::optional(at->Group);
+		return std::nullopt;
+	}
+
+	void SpatialRows::Set(uint64_t entity, uint32_t group) {
+		if (const auto at = RowAt(Settled, entity); at != Settled.end() && at->Entity == entity) {
+			at->Group = group;
+			return;
+		}
+		const auto at = RowAt(Fresh, entity);
+		if (at != Fresh.end() && at->Entity == entity) {
+			at->Group = group;
+			return;
+		}
+		Fresh.insert(at, {entity, group});
+		if (Fresh.size() < std::max<size_t>(1'024, Settled.size() / 128)) return;
+		std::vector<SpatialRow> merged;
+		merged.reserve(Settled.size() + Fresh.size());
+		const auto keep = [&](const SpatialRow &row) {
+			if (row.Group != GONE) merged.push_back(row);
+		};
+		auto fresh = Fresh.begin();
+		for (const SpatialRow &row : Settled) {
+			for (; fresh != Fresh.end() && fresh->Entity < row.Entity; ++fresh)
+				keep(*fresh);
+			keep(row);
+		}
+		for (; fresh != Fresh.end(); ++fresh)
+			keep(*fresh);
+		Settled = std::move(merged);
+		Fresh.clear();
+	}
+
+	void SpatialRows::Erase(uint64_t entity) {
+		for (std::vector<SpatialRow> *rows : {&Settled, &Fresh})
+			if (const auto at = RowAt(*rows, entity); at != rows->end() && at->Entity == entity)
+				at->Group = GONE;
+	}
+
+	uint32_t SpatialInterest::Occupy(const world::CellCoordinate &cell) {
+		if (!world::IsValid(cell)) return EVERYWHERE;
+		if (const auto slot = Index.Find(cell)) {
+			GroupsIn[*slot]++;
+			return *slot;
+		}
+		const auto emptied = std::find_if(Emptied.begin(), Emptied.end(), [&](uint32_t slot) {
+			return Cells[slot].Coordinate == cell;
+		});
+		const uint32_t slot = emptied != Emptied.end() ? *emptied
+							  : !Free.empty()		   ? Free.back()
+													   : static_cast<uint32_t>(Cells.size());
+		if (!Index.Insert(cell, slot)) return EVERYWHERE;
+		if (emptied != Emptied.end()) {
+			Emptied.erase(emptied);
+		} else if (slot < Cells.size()) {
+			Free.pop_back();
+		} else {
+			Cells.emplace_back();
+			GroupsIn.push_back(0);
+		}
+		Cells[slot].Coordinate = cell;
+		GroupsIn[slot] = 1;
+		return slot;
+	}
+
+	void SpatialInterest::Vacate(uint32_t slot) {
+		if (slot >= Cells.size() || --GroupsIn[slot] != 0) return;
+		Index.Erase(Cells[slot].Coordinate);
+		Emptied.push_back(slot);
+	}
+
+	void SpatialInterest::Reach(uint32_t group) {
+		const SpatialGroup &placed = Groups[group];
+		const bool wide =
+			CellOf[group] < Cells.size() && placed.Reach.Contains(placed.Home) && placed.Reach.Count() > 1;
+		uint32_t &at = ReachOf[group];
+		if (wide) {
+			if (at == EVERYWHERE) {
+				at = static_cast<uint32_t>(Reaches.size());
+				Reaches.emplace_back();
+				ReachGroups.push_back(group);
+			}
+			Reaches[at] = {CellOf[group], placed.Reach};
+		} else if (at != EVERYWHERE) {
+			Reaches[at] = Reaches.back();
+			ReachGroups[at] = ReachGroups.back();
+			ReachOf[ReachGroups[at]] = at;
+			Reaches.pop_back();
+			ReachGroups.pop_back();
+			at = EVERYWHERE;
+		}
 	}
 
 	void SpatialInterest::Regroup(
@@ -47,32 +148,81 @@ namespace engine::replication {
 	) {
 		Space = space;
 		Groups = std::move(groups);
-		Rows = std::move(rows);
-		for (SpatialRow &row : Rows)
-			if (row.Group >= Groups.size()) row.Group = EVERYWHERE;
-		Occupied.clear();
+		Rows.Assign(std::move(rows));
+		Cells.clear();
+		Free.clear();
+		Emptied.clear();
+		Reaches.clear();
+		ReachGroups.clear();
+		CellOf.assign(Groups.size(), EVERYWHERE);
+		ReachOf.assign(Groups.size(), EVERYWHERE);
+
+		std::vector<world::CellCoordinate> occupied;
+		occupied.reserve(Groups.size());
 		for (const SpatialGroup &group : Groups)
-			if (!group.Withheld && HasRoomFor(group.Home)) Occupied[group.Home]++;
-		CellsMoved = true;
+			if (!group.Withheld && world::IsValid(group.Home)) occupied.push_back(group.Home);
+		std::sort(occupied.begin(), occupied.end());
+		occupied.erase(std::unique(occupied.begin(), occupied.end()), occupied.end());
+		if (occupied.size() > world::cell_limits::CELLS_PER_WORLD)
+			occupied.resize(world::cell_limits::CELLS_PER_WORLD);
+		(void)Index.Build(occupied);
+		Cells.reserve(occupied.size());
+		for (const world::CellCoordinate &coordinate : occupied)
+			Cells.push_back({.Coordinate = coordinate});
+		GroupsIn.assign(Cells.size(), 0);
+		for (uint32_t group = 0; group < Groups.size(); group++) {
+			if (Groups[group].Withheld) {
+				CellOf[group] = NOWHERE;
+				continue;
+			}
+			const auto slot = Index.Find(Groups[group].Home);
+			if (!slot) continue;
+			CellOf[group] = *slot;
+			GroupsIn[*slot]++;
+			Reach(group);
+		}
+		for (auto &[number, client] : Clients) {
+			client.Seen.assign(Cells.size(), 0);
+			for (const world::CellCoordinate &held : client.Held)
+				if (const auto slot = Index.Find(held)) client.Seen[*slot] = 1;
+		}
+	}
+
+	void SpatialInterest::Respace(const world::CellSpace &space) {
+		Space = space;
+	}
+
+	void SpatialInterest::Put(uint32_t number, const SpatialGroup &group) {
+		if (number >= NOWHERE) return;
+		if (number >= Groups.size()) {
+			Groups.resize(number + 1, {NO_CELL, {}, false});
+			CellOf.resize(number + 1, EVERYWHERE);
+			ReachOf.resize(number + 1, EVERYWHERE);
+		}
+		const uint32_t before = CellOf[number];
+		// Into the new cell before out of the old one, so staying empties nothing.
+		CellOf[number] = group.Withheld ? NOWHERE : Occupy(group.Home);
+		Vacate(before);
+		Groups[number] = group;
+		Reach(number);
+	}
+
+	void SpatialInterest::Drop(uint32_t number) {
+		if (number < Groups.size()) Put(number, {NO_CELL, {}, false});
 	}
 
 	void SpatialInterest::Move(uint32_t group, const core::Vector3 &position) {
 		if (group >= Groups.size()) return;
-		SpatialGroup &moving = Groups[group];
+		const SpatialGroup &moving = Groups[group];
 		const auto at = Space.OwnerOf(position);
-		if (!at || *at == moving.Home || !HasRoomFor(*at)) return;
-		const core::Vector3 &size = Space.Grid().Size;
-		const float edge =
-			world::IsGroup(moving.Home) ? REGION_EDGE : std::min({size.X, size.Y, size.Z}) * EDGE_SHARE;
-		if (!world::IsGroup(*at) && Space.DistanceTo(moving.Home, position) < edge) return;
-		if (!moving.Withheld) {
-			Vacate(moving.Home);
-			Occupy(*at);
+		if (!at || *at == moving.Home) return;
+		if (world::IsValid(moving.Home)) {
+			const core::Vector3 &size = Space.Grid().Size;
+			const float edge =
+				world::IsGroup(moving.Home) ? REGION_EDGE : std::min({size.X, size.Y, size.Z}) * EDGE_SHARE;
+			if (!world::IsGroup(*at) && Space.DistanceTo(moving.Home, position) < edge) return;
 		}
-		moving.Home = *at;
-		moving.Reach = {*at, *at};
-		if (group < CellOf.size() && !CellsMoved && !moving.Withheld)
-			CellOf[group] = Index.Find(*at).value_or(EVERYWHERE);
+		Put(group, {*at, {*at, *at}, moving.Withheld});
 	}
 
 	void SpatialInterest::Observe(
@@ -106,42 +256,10 @@ namespace engine::replication {
 		if (Find(client) != nullptr) Clients.erase(client.Index);
 	}
 
-	void SpatialInterest::ListCells() {
-		Cells.clear();
-		std::vector<world::CellCoordinate> coordinates;
-		coordinates.reserve(Occupied.size());
-		for (const auto &[coordinate, groups] : Occupied) {
-			Cells.push_back({.Coordinate = coordinate});
-			coordinates.push_back(coordinate);
-		}
-		(void)Index.Build(coordinates);
-		CellOf.assign(Groups.size(), EVERYWHERE);
-		Reaches.clear();
-		for (size_t group = 0; group < Groups.size(); group++) {
-			const SpatialGroup &placed = Groups[group];
-			if (placed.Withheld) {
-				CellOf[group] = NOWHERE;
-				continue;
-			}
-			const auto cell = Index.Find(placed.Home);
-			if (!cell) continue;
-			CellOf[group] = *cell;
-			if (placed.Reach.Contains(placed.Home) && placed.Reach.Count() > 1)
-				Reaches.push_back({*cell, placed.Reach});
-		}
-		for (auto &[slot, client] : Clients) {
-			client.Seen.assign(Cells.size(), 0);
-			for (const world::CellCoordinate &held : client.Held)
-				if (const auto cell = Index.Find(held)) client.Seen[*cell] = 1;
-		}
-		CellsMoved = false;
-	}
-
 	void SpatialInterest::Freeze(uint64_t tick) {
 		ENGINE_PROFILE_CAT("SpatialInterest::Freeze", core::ProfileCategory::Network);
 		Counted = {};
-		if (CellsMoved) ListCells();
-		Counted.OccupiedCells = Cells.size();
+		Counted.OccupiedCells = Index.Size();
 		for (auto &[slot, client] : Clients) {
 			client.Seen.resize(Cells.size(), 0);
 			Scaled.assign(client.Sources.begin(), client.Sources.end());
@@ -163,12 +281,7 @@ namespace engine::replication {
 			Direct.clear();
 			world::AppendReachDemand(Space.Grid(), Reaches, Scaled, client.Seen, tick, Direct);
 			world::AppendHoldDemand(Space, Index, Cells, Reaches, client.Holds, Direct);
-			const auto own = std::lower_bound(
-				Rows.begin(), Rows.end(), client.Own.Id, [](const SpatialRow &left, uint64_t id) {
-					return left.Entity < id;
-				}
-			);
-			client.OwnGroup = own != Rows.end() && own->Entity == client.Own.Id ? own->Group : EVERYWHERE;
+			client.OwnGroup = Rows.Find(client.Own.Id).value_or(EVERYWHERE);
 			(void)Resolver.Resolve(Space.Grid(), Index, Cells, Scaled, Direct, client.Seen, tick, Wanted);
 
 			const size_t before = client.Held.size();
@@ -188,29 +301,32 @@ namespace engine::replication {
 			Counted.Entered += client.Held.size() - kept;
 			Counted.Left += before - kept;
 		}
+		// Nobody has an empty slot marked any more.
+		Free.insert(Free.end(), Emptied.begin(), Emptied.end());
+		Emptied.clear();
 	}
 
 	void SpatialInterest::Narrow(
 		ClientId client, std::span<const ecs::Entity> candidates, std::span<uint8_t> accepted
 	) const {
 		const ClientState *state = Find(client);
-		auto row = Rows.begin();
-		for (size_t index = 0; index < candidates.size() && index < accepted.size(); index++) {
-			const uint64_t entity = candidates[index].Id;
-			if (row != Rows.end() && row->Entity < entity) {
-				// Both lists are sorted and nearly the same, so the next row is
-				// almost always the one.
-				if (++row != Rows.end() && row->Entity < entity)
-					row = std::lower_bound(row, Rows.end(), entity, [](const SpatialRow &left, uint64_t id) {
-						return left.Entity < id;
-					});
+		// Copied out, because a write to `accepted` could be to anything.
+		const uint32_t *const cells = CellOf.data();
+		const size_t groups = CellOf.size();
+		const uint8_t *const seen = state == nullptr ? nullptr : state->Seen.data();
+		const size_t known = state == nullptr ? 0 : state->Seen.size();
+		const uint32_t own = state == nullptr ? EVERYWHERE : state->OwnGroup;
+		uint8_t *const answer = accepted.data();
+		Rows.Match(
+			candidates.first(std::min(candidates.size(), accepted.size())),
+			[=](size_t index, uint32_t group) {
+				if (group >= groups || group == own) return;
+				const uint32_t cell = cells[group];
+				// In no cell, so everybody has it.
+				if (cell == EVERYWHERE) return;
+				if (cell >= known || seen[cell] == 0) answer[index] = 0;
 			}
-			if (row == Rows.end()) return;
-			if (row->Entity != entity || row->Group == EVERYWHERE) continue;
-			const uint32_t cell = CellOf[row->Group];
-			if (cell == EVERYWHERE || (state != nullptr && row->Group == state->OwnGroup)) continue;
-			if (cell == NOWHERE || state == nullptr || state->Seen[cell] == 0) accepted[index] = 0;
-		}
+		);
 	}
 
 	float SpatialInterest::ScaleOf(ClientId client) const {

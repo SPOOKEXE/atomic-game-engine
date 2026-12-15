@@ -47,7 +47,7 @@ namespace server {
 		//
 		// A world that does not stream costs one lookup, and everything in it is
 		// everybody's.
-		void Prepare(const engine::ecs::Store &store, std::span<const CellViewer> viewers, uint64_t tick);
+		void Prepare(engine::ecs::Store &store, std::span<const CellViewer> viewers, uint64_t tick);
 
 		// Says that a player's machine has no group region yet, so they are let into
 		// none before the first publish.
@@ -92,20 +92,45 @@ namespace server {
 		// Stands for every client with no player. No connection is this one.
 		static constexpr engine::replication::ClientId VISITOR{0xFFFF'FFFEu, 1};
 
-		// What a regrouping was made from. Any difference makes another.
+		// What the groups were made from. Any difference makes all of them again.
 		struct Key {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
-			uint64_t Parents = 0;
-			uint64_t Members = 0;
-			uint64_t Coverage = 0;
-			uint64_t Overrides = 0;
 			uint64_t Declarations = 0;
+			engine::ecs::Entity Workspace;
+			engine::world::CellGrid Grid;
 
 			bool operator==(const Key &) const = default;
 		};
 
+		// What an instance under Workspace is joined to when it is in no subtree
+		// that comes and goes: always loaded with everything in it, or holding
+		// others that are looked at on their own.
+		static constexpr uint32_t OUTSIDE = 0xFFFF'FFF0u;
+		static constexpr uint32_t HOLDER = 0xFFFF'FFF1u;
+
+		// Lists in `Changed` what may be grouped otherwise than it was.
+		//
+		// @return `false` when the list is not complete.
+		bool TakeChanges(engine::ecs::Store &store);
+		// Groups everything again.
 		void Regroup(const engine::ecs::Store &store);
+		// Groups again what is in a subtree that something came to, left or was
+		// moved in, and nothing else.
+		void FollowTree(engine::ecs::Store &store);
+		// Finds out what an instance is joined to from what its parent is, and the
+		// same for everything in it when that has changed.
+		//
+		// @param put Keeps the answer.
+		template <class Put>
+		void
+		Settle(const engine::ecs::Store &store, engine::ecs::Entity instance, uint32_t parent, Put &&put);
+		// The group of a subtree root, given one when it has none.
+		uint32_t GroupFor(engine::ecs::Entity root);
+		// Where a group is and what moves it.
+		engine::replication::SpatialGroup Place(const engine::ecs::Store &store, uint32_t group);
+		// Marks a group to be placed again.
+		void Touch(uint32_t group);
+		void Retire(uint32_t group);
 
 		// What somebody stands on in a group, sorted: the parts that collide and
 		// are no bodies.
@@ -125,15 +150,23 @@ namespace server {
 		engine::scene::StreamingRegions Regions;
 		// Whose positions `Spatial` goes by.
 		engine::world::CellSpace Space;
-		// What is in each group region, by its number.
-		std::map<uint32_t, std::vector<engine::ecs::Entity>> Contents;
-		std::vector<engine::scene::StreamedSubtree> Subtrees;
-		// The group each lead moves, and how far its pivot is from the lead.
-		struct Mover {
-			uint32_t Group = 0;
+		// One subtree that comes and goes, by the number `Spatial` has for it.
+		struct Subtree {
+			engine::ecs::Entity Root;
+			// The part that moves it, and how far its pivot is from that.
+			engine::ecs::Entity Lead;
 			engine::core::Vector3 Offset;
+			// Where it was when it was placed.
+			engine::core::Vector3 Pivot;
+			bool Touched = false;
 		};
-		std::unordered_map<uint64_t, Mover> Movers;
+		std::vector<Subtree> Subtrees;
+		std::vector<uint32_t> FreeSubtrees;
+		std::vector<uint32_t> Touched;
+		// The group each lead moves.
+		std::unordered_map<uint64_t, uint32_t> Movers;
+		engine::scene::StreamingExceptions Exceptions;
+		std::vector<engine::ecs::Entity> Changed;
 		uint64_t TransformVersion = 0;
 		// What each client last asked for with a body, so one waiting to respawn
 		// keeps what it was looking at.

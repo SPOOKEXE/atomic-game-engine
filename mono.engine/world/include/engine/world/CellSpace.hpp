@@ -111,8 +111,7 @@ namespace engine::world {
 		}
 
 		bool operator==(const CellSpace &other) const {
-			return Grid_.Size == other.Grid_.Size && Grid_.Origin == other.Grid_.Origin &&
-				   Groups_ == other.Groups_;
+			return Grid_ == other.Grid_ && Groups_ == other.Groups_;
 		}
 
 	  private:

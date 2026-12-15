@@ -99,7 +99,7 @@ namespace spatial_bench {
 			std::sort(rows.begin(), rows.end(), [](const SpatialRow &left, const SpatialRow &right) {
 				return left.Entity < right.Entity;
 			});
-			Interest.Regroup({{CELL, CELL, CELL}}, std::move(groups), std::move(rows));
+			Interest.Regroup(engine::world::CellGrid{{CELL, CELL, CELL}}, std::move(groups), std::move(rows));
 
 			AuthoritySettings settings;
 			settings.JoinsPerTick = 0;
