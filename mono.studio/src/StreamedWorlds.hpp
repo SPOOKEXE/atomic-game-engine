@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -18,12 +19,16 @@
 #include <studio/AssetGrounding.hpp>
 #include <studio/ContentSources.hpp>
 #include <utility>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
 }
 namespace engine::game {
 	class CellBaker;
+}
+namespace engine::delivery {
+	class AssetClient;
 }
 
 namespace studio {
@@ -97,17 +102,46 @@ namespace studio {
 		std::string &error
 	);
 
+	// The names of the bundles partitioned worlds wait for, once each.
+	std::vector<std::string>
+	MissingCellBundles(engine::world::Universe &universe, std::span<const engine::world::WorldId> worlds);
+
+	// Bundles a worker fetched, and the client that knows the rest of the content.
+	struct FetchedCells {
+		std::unique_ptr<engine::delivery::AssetClient> Client;
+		std::map<std::string, std::vector<std::byte>, std::less<>> Bundles;
+
+		FetchedCells();
+		~FetchedCells();
+		FetchedCells(FetchedCells &&) noexcept;
+		FetchedCells &operator=(FetchedCells &&) noexcept;
+	};
+
+	// Waits for bundles and touches no world, so a worker may. One that no source
+	// has is left out, and `RestoreStreamedWorlds` says which cell wanted it.
+	//
+	// @param progress As for `FillStreamedWorld`.
+	// @return False when `progress` gave up.
+	bool FetchCellBundles(
+		std::span<const std::string> names,
+		const ContentSources &content,
+		const std::function<bool(float)> &progress,
+		FetchedCells &out
+	);
+
 	// Puts back the cells that partitioned documents left in bundles, so that the
 	// editor only ever edits and saves whole worlds. Waits for the content, and
 	// does nothing when every world is whole already.
 	//
+	// @param fetched Bundles already here, which are used up, or null.
 	// @return False with `error` set when a cell could not be read. That world is
 	//         then as its document was, and must not be edited.
 	bool RestoreStreamedWorlds(
 		engine::world::Universe &universe,
 		std::span<const engine::world::WorldId> worlds,
 		const ContentSources &content,
-		std::string &error
+		std::string &error,
+		FetchedCells *fetched = nullptr
 	);
 
 	// Puts one world's cells back from the bundles they were left in, and does

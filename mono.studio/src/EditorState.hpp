@@ -199,6 +199,23 @@ namespace studio {
 		};
 		// Reset by Shutdown, which waits for a running import to end.
 		std::unique_ptr<WorldImportTask> WorldImport;
+		// Cell bundles a worker fetches for a game being opened or imported. The
+		// worker touches `Cells` and the atomics until it ends.
+		struct CellWaitTask {
+			const char *Title = "";
+			std::atomic<bool> Cancelled{false};
+			std::atomic<float> Fraction{0.0f};
+			FetchedCells Cells;
+			std::function<void(FetchedCells &)> Then;
+			engine::parallel::Arrival<bool> Fetched{"cell bundles"};
+			engine::parallel::TaskScope Work{
+				"studio.cell-bundles",
+				engine::parallel::TaskLane::Background,
+				engine::core::ProfileCategory::Assets
+			};
+		};
+		// Reset by Shutdown, like the import.
+		std::unique_ptr<CellWaitTask> CellWait;
 		engine::game::GameInfo PendingUniverseOpenInfo;
 		engine::render::ShaderCompiler MaterialPreviewCompiler;
 		// The GPU Traffic panel's copy of `core::GpuTraffic`, refreshed each

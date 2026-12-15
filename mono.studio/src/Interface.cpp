@@ -2903,6 +2903,7 @@ namespace studio {
 
 	void Editor::DrawDialogs() {
 		PumpWorldImport();
+		PumpCellWait();
 		if (PendingDestructiveAction != DestructiveAction::None) {
 			ImGui::OpenPopup("Unsaved Changes");
 			if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -2965,6 +2966,9 @@ namespace studio {
 		}
 		if (WorldImportInProgress()) {
 			ImGui::OpenPopup("Import World Progress");
+		}
+		if (State->CellWait) {
+			ImGui::OpenPopup("###CellWait");
 		}
 		if (AskingImport) {
 			ImGui::OpenPopup("Import World");
@@ -3380,8 +3384,27 @@ namespace studio {
 			ImGui::EndPopup();
 		}
 
+		const std::string waiting =
+			std::string(State->CellWait ? State->CellWait->Title : "") + "###CellWait";
+		ImGui::SetNextWindowSize(ImVec2(engine::ui::Scaled(460.0f), 0.0f), ImGuiCond_Appearing);
+		if (ImGui::BeginPopupModal(
+				waiting.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
+			)) {
+			if (!State->CellWait) {
+				ImGui::CloseCurrentPopup();
+			} else {
+				ImGui::TextUnformatted("loading cell bundles");
+				ImGui::ProgressBar(
+					State->CellWait->Fraction.load(std::memory_order_relaxed), ImVec2(-1.0f, 0.0f)
+				);
+				if (ImGui::Button("Cancel"))
+					State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
+			}
+			ImGui::EndPopup();
+		}
+
 		if (engine::ui::FilePrompt("Import Universe", PathBuffer, "Import", GAME_FILES, true)) {
-			ImportUniverseFile(std::filesystem::path(PathBuffer));
+			BeginImportUniverse(std::filesystem::path(PathBuffer));
 			AskingImportUniverse = false;
 		} else if (!ImGui::IsPopupOpen("Import Universe")) {
 			AskingImportUniverse = false;

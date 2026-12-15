@@ -7,7 +7,9 @@
 #include <engine/game/CellStreamer.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 
 namespace studio {
 
@@ -92,7 +94,120 @@ namespace studio {
 		return true;
 	}
 
+	FetchedCells::FetchedCells() = default;
+	FetchedCells::~FetchedCells() = default;
+	FetchedCells::FetchedCells(FetchedCells &&) noexcept = default;
+	FetchedCells &FetchedCells::operator=(FetchedCells &&) noexcept = default;
+
+	std::vector<std::string>
+	MissingCellBundles(engine::world::Universe &universe, std::span<const engine::world::WorldId> worlds) {
+		std::vector<std::string> names;
+		for (const engine::world::WorldId id : worlds) {
+			if (universe.IsRemote(id)) continue;
+			(void)universe.Enter(id, [&](engine::ecs::Store &store) {
+				if (store.Resource<engine::game::CellPartition>() == nullptr) return;
+				store.Each<const engine::scene::StreamingCellDeclaration>(
+					[&](engine::ecs::Entity, const engine::scene::StreamingCellDeclaration &cell) {
+						if (cell.IsBaked()) names.emplace_back(cell.Bundle.Text());
+					}
+				);
+			});
+		}
+		std::ranges::sort(names);
+		names.erase(std::unique(names.begin(), names.end()), names.end());
+		return names;
+	}
+
+	bool FetchCellBundles(
+		std::span<const std::string> names,
+		const ContentSources &content,
+		const std::function<bool(float)> &progress,
+		FetchedCells &out
+	) {
+		using engine::game::CellFetch;
+		// Requests on their way at once.
+		constexpr size_t WINDOW = 64;
+		out = {};
+		size_t settled = 0;
+		const auto tell = [&] {
+			return progress(
+				names.empty() ? 1.0f : static_cast<float>(settled) / static_cast<float>(names.size())
+			);
+		};
+		if (!tell()) return false;
+		const auto settings = content.ToSettings();
+		if (names.empty() || !settings.IsValid()) return true;
+		out.Client = engine::delivery::MakeAssetClient(settings);
+		engine::game::CellPatience patience;
+		while (!out.Client->Ready()) {
+			if (!tell()) return false;
+			if (!patience.Wait(out.Client->Pump() != 0)) return true;
+		}
+		const engine::game::CellSource source = engine::game::CellSourceOf(*out.Client);
+		std::vector<std::pair<size_t, uint64_t>> flying;
+		size_t next = 0;
+		while (settled < names.size()) {
+			for (; next < names.size() && flying.size() < WINDOW; next++) {
+				if (source.Knows(names[next]))
+					flying.emplace_back(next, source.Request(names[next]));
+				else
+					settled++;
+			}
+			std::erase_if(flying, [&](const std::pair<size_t, uint64_t> &fetch) {
+				const CellFetch state = source.StateOf(fetch.second);
+				if (state == CellFetch::Pending) return false;
+				auto bytes = source.Take(fetch.second);
+				if (state == CellFetch::Ready && bytes)
+					out.Bundles.emplace(names[fetch.first], std::move(*bytes));
+				settled++;
+				return true;
+			});
+			const bool wanted = tell();
+			if (settled < names.size() && (!wanted || !patience.Wait(out.Client->Pump() != 0))) {
+				for (const auto &fetch : flying)
+					source.Cancel(fetch.second);
+				// A silent source leaves the rest out; a caller who gave up is told.
+				return wanted;
+			}
+			if (!wanted) return false;
+		}
+		return true;
+	}
+
 	namespace {
+		// `source` with the bundles in `shelf` in front of it, each handed out once.
+		engine::game::CellSource
+		ShelfBefore(engine::game::CellSource source, FetchedCells &shelf, std::vector<std::string> &asked) {
+			using engine::game::CellFetch;
+			// No client counts this far.
+			constexpr uint64_t SHELF = uint64_t{1} << 63;
+			return {
+				.Knows = [&shelf, knows = std::move(source.Knows)](
+							 std::string_view name
+						 ) { return shelf.Bundles.contains(name) || knows(name); },
+				.Request =
+					[&shelf, &asked, request = std::move(source.Request)](std::string_view name) {
+						if (!shelf.Bundles.contains(name)) return request(name);
+						asked.emplace_back(name);
+						return SHELF | (asked.size() - 1);
+					},
+				.StateOf = [state = std::move(source.StateOf)](
+							   uint64_t id
+						   ) { return (id & SHELF) != 0 ? CellFetch::Ready : state(id); },
+				.Take = [&shelf, &asked, take = std::move(source.Take)](uint64_t id)
+					-> std::optional<std::vector<std::byte>> {
+					if ((id & SHELF) == 0) return take(id);
+					auto node = shelf.Bundles.extract(asked[id & ~SHELF]);
+					if (node.empty()) return std::nullopt;
+					return std::move(node.mapped());
+				},
+				.Cancel =
+					[cancel = std::move(source.Cancel)](uint64_t id) {
+						if ((id & SHELF) == 0) cancel(id);
+					},
+			};
+		}
+
 		// `FillStreamedWorld` over a client several worlds may share, made when
 		// the first one needs it.
 		bool FillWorldCells(
@@ -101,7 +216,8 @@ namespace studio {
 			const ContentSources &content,
 			std::unique_ptr<engine::delivery::AssetClient> &client,
 			const std::function<bool(float)> &progress,
-			std::string &error
+			std::string &error,
+			FetchedCells *fetched = nullptr
 		) {
 			namespace game = engine::game;
 			if (store.Resource<game::CellPartition>() == nullptr) return true;
@@ -128,6 +244,8 @@ namespace studio {
 			while (client != nullptr && !client->Ready() && pump()) {}
 			const bool ready = client != nullptr && client->Ready();
 			game::CellSource source = ready ? game::CellSourceOf(*client) : game::CellSource{};
+			std::vector<std::string> asked;
+			if (ready && fetched != nullptr) source = ShelfBefore(std::move(source), *fetched, asked);
 			if (ready)
 				source.Take = [&, take = std::move(source.Take)](uint64_t request) {
 					auto bytes = take(request);
@@ -158,15 +276,17 @@ namespace studio {
 		engine::world::Universe &universe,
 		std::span<const engine::world::WorldId> worlds,
 		const ContentSources &content,
-		std::string &error
+		std::string &error,
+		FetchedCells *fetched
 	) {
 		std::unique_ptr<engine::delivery::AssetClient> client;
+		if (fetched != nullptr) client = std::move(fetched->Client);
 		for (const engine::world::WorldId id : worlds) {
 			if (universe.IsRemote(id)) continue;
 			const std::string name(universe.NameOf(id).Text());
 			bool whole = true;
 			const auto entered = universe.Enter(id, [&](engine::ecs::Store &store) {
-				whole = FillWorldCells(store, name, content, client, {}, error);
+				whole = FillWorldCells(store, name, content, client, {}, error, fetched);
 			});
 			if (entered != engine::world::WorldStatus::Ok) {
 				error = "the world is busy";

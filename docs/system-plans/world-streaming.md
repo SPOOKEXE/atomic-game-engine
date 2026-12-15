@@ -24,7 +24,7 @@ it below.
 | Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
 | What a cell keeps between runs of a server | `game/CellRecord.hpp`, `mono.server/src/CellRecords.cpp` |
 | Travel into a streamed world | `scene/portals/PortalTransfer.hpp`, `ReadyCellAt` |
-| A world origin that follows the leases, cells named across a move (X9) | `world/WorldOrigin.hpp`, `scene/streaming/WorldOrigin.hpp` |
+| A world origin that follows the players, cells named across a move, and what scripts see of it (X9) | `world/WorldOrigin.hpp`, `scene/streaming/WorldOrigin.hpp` |
 | World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
@@ -163,11 +163,15 @@ Decisions the build made that the sections below leave open:
 - Wormhole cost says what wormholes add along the recorded path, or at the eye:
   far sides seen and arrived at, how deep, loops, and cells and instances wanted
   only because of a mouth. A path is looked at in 256 places at most. Validate
-  names mouths that lead nowhere or to a world that is not there.
+  names mouths that lead nowhere or to a world that is not there, and spawns or
+  cells farther apart than one world origin serves.
 - Importing a world file loads its cells on the thread that prepares it, in the
   progress window, and can be cancelled. An export's window counts cell bundles.
-- Limits: opening or importing a whole game has no progress window, so its cells
-  are waited for with the editor still. A resize that would pass 65,536 cells or
+  Opening a game, opening a universe and importing one fetch the bundles they
+  lack on a thread in the same kind of window, with Cancel, and the world that
+  is open stays until they are in. One with nothing to fetch opens at once, and
+  a game named on the command line is waited for, since there is no window yet.
+- Limits: a resize that would pass 65,536 cells or
   leave the 4 m to 16,384 m edge range is refused. Studio holds whole worlds and
   never evicts, so nothing it edits can be lost to eviction.
 

@@ -1216,6 +1216,8 @@ namespace studio {
 		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
 		WorldImportActive = false;
+		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
+		State->CellWait.reset();
 
 		// **First, and before the universe goes.** A socket thread parked on a
 		// request the frame loop will never pump again would keep the process
@@ -4898,7 +4900,7 @@ namespace studio {
 			if (path.extension() == engine::game::UNIVERSE_EXTENSION)
 				PrepareUniverseOpen(path);
 			else
-				OpenGame(path);
+				BeginOpenGame(path);
 			break;
 		case DestructiveAction::Exit:
 			Running = false;
@@ -5196,32 +5198,126 @@ namespace studio {
 		}
 	}
 
-	bool
-	Editor::OpenGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote) {
+	// A game read from its file and not yet open.
+	struct StagedGame {
+		engine::world::Universe Worlds;
+		engine::game::GameInfo Info;
+		// Where its cells come from: what travels with the file before this
+		// machine's own sources, as its other content does.
+		ContentSources Content;
+		std::filesystem::path Path;
+
+		StagedGame(const engine::world::UniverseSettings &settings, ContentSources content)
+			: Worlds(settings), Content(std::move(content)) {}
+	};
+
+	std::unique_ptr<StagedGame>
+	Editor::StageGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote) {
 		if (WorldLifecycleBlocked()) {
 			Say("cannot open a game during an editor callback", LogLevel::Warning);
-			return false;
+			return nullptr;
 		}
-		engine::world::Universe candidate(Universe->Settings());
-		engine::game::GameInfo info;
+		auto game = std::make_unique<StagedGame>(Universe->Settings(), Content);
+		game->Path = path;
 		std::string error;
-		if (!candidate.ConfigurePresentation(1)) {
+		if (!game->Worlds.ConfigurePresentation(1)) {
 			Say("open failed: could not configure portal image transport", LogLevel::Error);
-			return false;
+			return nullptr;
 		}
-		if (!engine::game::LoadGame(candidate, path, info, error)) {
+		const engine::game::GameInfo &info = game->Info;
+		if (!engine::game::LoadGame(game->Worlds, path, game->Info, error)) {
 			Say("open failed: " + error, LogLevel::Error);
-			return false;
+			return nullptr;
 		}
-		// Cells left in bundles come from what travels with the file before this
-		// machine's own sources, as its other content does.
-		ContentSources packaged = Content;
-		packaged.SetUniverseContent(
+		game->Content.SetUniverseContent(
 			info.Assets,
 			{remote.begin(), remote.end()},
 			info.Assets.empty() && remote.empty() ? std::string{} : info.PublisherKey
 		);
-		if (!RestoreStreamedWorlds(candidate, candidate.Worlds(), packaged, error)) {
+		return game;
+	}
+
+	bool
+	Editor::OpenGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote) {
+		const std::unique_ptr<StagedGame> game = StageGame(path, remote);
+		return game != nullptr && InstallGame(*game);
+	}
+
+	void Editor::BeginOpenGame(
+		const std::filesystem::path &path,
+		std::vector<engine::delivery::Source> remote,
+		std::function<void()> opened
+	) {
+		// Shared because a task's continuation is copied.
+		const std::shared_ptr<StagedGame> game = StageGame(path, remote);
+		if (game == nullptr) return;
+		const auto install = [this, game, opened = std::move(opened)](FetchedCells *cells) {
+			if (InstallGame(*game, cells) && opened) opened();
+		};
+		std::vector<std::string> bundles = MissingCellBundles(game->Worlds, game->Worlds.Worlds());
+		if (bundles.empty()) {
+			install(nullptr);
+			return;
+		}
+		BeginCellWait("Open Game", std::move(bundles), game->Content, [install](FetchedCells &cells) {
+			install(&cells);
+		});
+	}
+
+	void Editor::BeginCellWait(
+		const char *title,
+		std::vector<std::string> bundles,
+		ContentSources content,
+		std::function<void(FetchedCells &)> then
+	) {
+		if (State->CellWait) {
+			Say("another game is still loading its cells", LogLevel::Warning);
+			return;
+		}
+		State->CellWait = std::make_unique<EditorState::CellWaitTask>();
+		EditorState::CellWaitTask &wait = *State->CellWait;
+		wait.Title = title;
+		wait.Then = std::move(then);
+		wait.Fetched = wait.Work.Start(
+			"studio.cell-bundles", [&wait, bundles = std::move(bundles), content = std::move(content)] {
+				return FetchCellBundles(
+					bundles,
+					content,
+					[&wait](float fraction) {
+						wait.Fraction.store(fraction, std::memory_order_relaxed);
+						return !wait.Cancelled.load(std::memory_order_relaxed);
+					},
+					wait.Cells
+				);
+			}
+		);
+	}
+
+	void Editor::PumpCellWait() {
+		if (!State->CellWait) return;
+		State->CellWait->Work.Poll();
+		if (!State->CellWait->Fetched.Ready() || WorldLifecycleBlocked()) return;
+		// Taken first, so that what it opens may wait for cells again.
+		const std::unique_ptr<EditorState::CellWaitTask> wait = std::move(State->CellWait);
+		bool fetched = false;
+		try {
+			fetched = wait->Fetched.Value();
+		} catch (const std::exception &failure) {
+			Say(std::string("loading cells failed: ") + failure.what(), LogLevel::Error);
+			return;
+		}
+		if (fetched)
+			wait->Then(wait->Cells);
+		else
+			Say("cancelled, nothing was loaded", LogLevel::Warning);
+	}
+
+	bool Editor::InstallGame(StagedGame &game, FetchedCells *cells) {
+		engine::world::Universe &candidate = game.Worlds;
+		engine::game::GameInfo &info = game.Info;
+		const std::filesystem::path &path = game.Path;
+		std::string error;
+		if (!RestoreStreamedWorlds(candidate, candidate.Worlds(), game.Content, error, cells)) {
 			Say("open failed: " + error, LogLevel::Error);
 			return false;
 		}
@@ -5361,47 +5457,46 @@ namespace studio {
 				);
 			}
 		}
-		if (!OpenGame(path, sources)) {
-			return;
-		}
-
-		// **One world, with the universe's assets and CDNs around it.** The
-		// others are removed after the whole file loaded, so the kept world
-		// resolves its content exactly as it would beside them. The path is
-		// dropped so Save asks for a new file instead of writing one world
-		// over the universe it came from.
-		if (scope.IsValid()) {
-			std::vector<WorldId> others;
-			WorldId kept;
-			for (const WorldId id : Universe->Worlds()) {
-				if (Universe->NameOf(id) == scope && !kept.IsValid()) {
-					kept = id;
+		const auto opened = [this, scope, assets, sources, allowHttp, publisherKey] {
+			// **One world, with the universe's assets and CDNs around it.** The
+			// others are removed after the whole file loaded, so the kept world
+			// resolves its content exactly as it would beside them. The path is
+			// dropped so Save asks for a new file instead of writing one world
+			// over the universe it came from.
+			if (scope.IsValid()) {
+				std::vector<WorldId> others;
+				WorldId kept;
+				for (const WorldId id : Universe->Worlds()) {
+					if (Universe->NameOf(id) == scope && !kept.IsValid()) {
+						kept = id;
+					} else {
+						others.push_back(id);
+					}
+				}
+				if (kept.IsValid()) {
+					for (const WorldId id : others) {
+						RemoveWorld(id);
+					}
+					Active = kept;
+					SelectionWorld = kept;
+					ClearSelection();
+					if (Commands != nullptr) Commands->Clear();
+					GamePath.clear();
+					Modified = false;
+					Say("opened '" + std::string(Label(scope)) + "' alone; Save As writes it to a new file");
 				} else {
-					others.push_back(id);
+					Say("the universe has no world named '" + std::string(Label(scope)) +
+							"', so every world was opened",
+						LogLevel::Warning);
 				}
 			}
-			if (kept.IsValid()) {
-				for (const WorldId id : others) {
-					RemoveWorld(id);
-				}
-				Active = kept;
-				SelectionWorld = kept;
-				ClearSelection();
-				if (Commands != nullptr) Commands->Clear();
-				GamePath.clear();
-				Modified = false;
-				Say("opened '" + std::string(Label(scope)) + "' alone; Save As writes it to a new file");
-			} else {
-				Say("the universe has no world named '" + std::string(Label(scope)) +
-						"', so every world was opened",
-					LogLevel::Warning);
-			}
-		}
 
-		Content.SetUniverseContent(
-			assets, std::move(sources), (allowHttp || !assets.empty()) ? publisherKey : std::string{}
-		);
-		RebuildContentClients();
+			Content.SetUniverseContent(
+				assets, sources, (allowHttp || !assets.empty()) ? publisherKey : std::string{}
+			);
+			RebuildContentClients();
+		};
+		BeginOpenGame(path, sources, opened);
 	}
 
 	void Editor::SyncRojo(const std::filesystem::path &project) {
@@ -6073,7 +6168,30 @@ namespace studio {
 		Say("imported '" + std::string(Label(Universe->NameOf(imported))) + "'");
 	}
 
-	bool Editor::ImportUniverseFile(const std::filesystem::path &path) {
+	void Editor::BeginImportUniverse(const std::filesystem::path &path) {
+		engine::world::Universe staged;
+		engine::game::GameInfo info;
+		std::string error;
+		// A file that cannot be read is reported by the import itself.
+		const bool read = engine::game::LoadGame(staged, path, info, error);
+		std::vector<std::string> bundles;
+		if (read) bundles = MissingCellBundles(staged, staged.Worlds());
+		if (bundles.empty()) {
+			(void)ImportUniverseFile(path);
+			return;
+		}
+		ContentSources packaged = Content;
+		packaged.SetUniverseContent(
+			info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey
+		);
+		BeginCellWait(
+			"Import Universe", std::move(bundles), std::move(packaged), [this, path](FetchedCells &cells) {
+				(void)ImportUniverseFile(path, &cells);
+			}
+		);
+	}
+
+	bool Editor::ImportUniverseFile(const std::filesystem::path &path, FetchedCells *fetched) {
 		engine::game::GameInfo info;
 		std::string error;
 
@@ -6086,7 +6204,7 @@ namespace studio {
 		std::erase_if(info.Worlds, [&](Name name) {
 			const WorldId world = Universe->Find(name);
 			std::string refused;
-			if (!world.IsValid() || RestoreStreamedWorlds(*Universe, {&world, 1}, packaged, refused))
+			if (!world.IsValid() || RestoreStreamedWorlds(*Universe, {&world, 1}, packaged, refused, fetched))
 				return false;
 			Universe->Destroy(world);
 			imported--;

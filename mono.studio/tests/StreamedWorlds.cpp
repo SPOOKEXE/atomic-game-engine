@@ -24,6 +24,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("studio.streamedworlds")
@@ -87,11 +88,13 @@ TEST_CASE(
 	game::UniverseFileOptions options;
 	options.BakedCells = paths.Baked;
 	REQUIRE(game::SaveUniverse(universe, Name("Game"), {}, folder / "game.auniverse", options, error));
-	const auto open = [&](const studio::ContentSources &content, std::string &document) {
+	const auto open = [&](const studio::ContentSources &content,
+						  std::string &document,
+						  studio::FetchedCells *fetched = nullptr) {
 		engine::world::Universe opened;
 		game::GameInfo info;
 		REQUIRE(game::LoadUniverse(opened, folder / "game.auniverse", info, error));
-		if (!studio::RestoreStreamedWorlds(opened, opened.Worlds(), content, error)) return false;
+		if (!studio::RestoreStreamedWorlds(opened, opened.Worlds(), content, error, fetched)) return false;
 		document = game::WriteWorldDocument(opened, opened.Find(Name("Town")), error);
 		return true;
 	};
@@ -102,6 +105,49 @@ TEST_CASE(
 	content.SetUniverseContent(paths.Processed, {}, signing->Public().ToHex());
 	REQUIRE(open(content, document));
 	CHECK(document == whole);
+
+	// The same from bundles a worker waited for, which says how far it is and can
+	// be told to give up. The sources are gone by the time the world is filled.
+	{
+		engine::world::Universe opened;
+		game::GameInfo info;
+		REQUIRE(game::LoadUniverse(opened, folder / "game.auniverse", info, error));
+		const auto names = studio::MissingCellBundles(opened, opened.Worlds());
+		REQUIRE(names.size() == 4);
+		CHECK(studio::MissingCellBundles(universe, universe.Worlds()).empty());
+		std::vector<float> in;
+		const auto fetch = [&](const studio::ContentSources &from, studio::FetchedCells &out, float until) {
+			in.clear();
+			bool fetched = false;
+			std::thread worker([&] {
+				fetched = studio::FetchCellBundles(
+					names,
+					from,
+					[&](float fraction) {
+						in.push_back(fraction);
+						return fraction < until;
+					},
+					out
+				);
+			});
+			worker.join();
+			return fetched;
+		};
+		studio::FetchedCells cellsHere;
+		CHECK_FALSE(fetch(content, cellsHere, 0.0f));
+		REQUIRE(fetch(content, cellsHere, 2.0f));
+		CHECK(std::ranges::is_sorted(in));
+		CHECK(in.front() == 0.0f);
+		CHECK(in.back() == 1.0f);
+		CHECK(cellsHere.Bundles.size() == 4);
+		std::string filled;
+		REQUIRE(open({}, filled, &cellsHere));
+		CHECK(filled == whole);
+		CHECK(cellsHere.Bundles.empty());
+		// Nobody to ask is no failure here: opening says which cell is missing.
+		REQUIRE(fetch({}, cellsHere, 2.0f));
+		CHECK_FALSE(open({}, filled, &cellsHere));
+	}
 
 	// An import of the world alone fills it where it is prepared, and says how
 	// far it is. A cancel ends the wait.

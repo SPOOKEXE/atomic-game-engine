@@ -12,8 +12,11 @@
 #include "ExternalEditor.hpp"
 #include "ImageComposer.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Signature.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
@@ -32,6 +35,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Instances.hpp>
@@ -46,6 +50,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cdn/LocalPublish.hpp>
+#include <chrono>
 #include <csignal>
 #include <fstream>
 #include <functional>
@@ -66,6 +72,7 @@
 #include <studio/Plugins.hpp>
 #include <studio/RenderPipelineGraph.hpp>
 #include <studio/Termination.hpp>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -462,6 +469,19 @@ namespace studio {
 
 		static void AcceptUniverse(Editor &editor) {
 			editor.AcceptUniverseOpen();
+		}
+
+		static ContentSources &Sources(Editor &editor) {
+			return editor.Content;
+		}
+		static engine::world::Universe &Worlds(Editor &editor) {
+			return *editor.Universe;
+		}
+		static bool WaitingForCells(const Editor &editor) {
+			return editor.State->CellWait != nullptr;
+		}
+		static void CancelCellWait(Editor &editor) {
+			editor.State->CellWait->Cancelled.store(true);
 		}
 
 		static void Discard(Editor &editor) {
@@ -2198,6 +2218,76 @@ TEST_CASE("replacing the game asks before discarding unsaved work", "[studio][to
 		studio::ToolsProbe::AcceptUniverse(editor);
 		CHECK(studio::ToolsProbe::GamePath(editor) == path);
 		CHECK_FALSE(studio::ToolsProbe::HasUnsavedScene(editor));
+	}
+
+	SECTION("a game whose cells are in bundles opens once they are in") {
+		namespace game = engine::game;
+		Context context;
+		TemporaryConfig config;
+		game::RegisterGameClasses();
+		const auto paths = engine::assets::LocalPathsUnder(config.Root / "store");
+		REQUIRE(engine::assets::EnsureLocalStore(paths));
+		engine::world::Universe source;
+		const auto town = source.Create({.Name = Name("Town")});
+		(void)source.Enter(town, [](Store &store) {
+			const Entity workspace = engine::scene::InstallServices(store);
+			const bool on = true;
+			REQUIRE(store.SetProperty(
+				engine::scene::WorldStreamingServiceOf(store), Name("Enabled"), &on, sizeof(on)
+			));
+			const Entity house = store.CreateInstance(engine::scene::PartClass(), "House");
+			REQUIRE(store.SetParent(house, workspace));
+		});
+		size_t cells = 0;
+		std::string error;
+		REQUIRE(studio::BakeStreamedWorlds(source, paths.Baked, cells, error));
+		REQUIRE(cells == 1);
+		const auto signing = engine::assets::SigningKey::FromSeed(std::vector<std::byte>(32, std::byte{7}));
+		REQUIRE(cdn::PublishLocal(paths, *signing, 1).has_value());
+		const auto path = config.Root / "town.auniverse";
+		game::UniverseFileOptions options;
+		options.BakedCells = paths.Baked;
+		REQUIRE(game::SaveUniverse(source, Name("Game"), {}, path, options, error));
+
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		studio::ToolsProbe::SetModified(editor, false);
+		studio::ContentSources &content = studio::ToolsProbe::Sources(editor);
+		content.Sources = {
+			{.Name = "here",
+			 .Kind = engine::delivery::SourceKind::Directory,
+			 .Location = paths.Processed.string(),
+			 .Enabled = true,
+			 .Role = engine::delivery::SourceRole::Read}
+		};
+		content.PublisherKey = signing->Public().ToHex();
+		const auto open = [&](bool cancel) {
+			studio::ToolsProbe::RequestOpen(editor, path);
+			REQUIRE(studio::ToolsProbe::UniversePermissionPending(editor));
+			studio::ToolsProbe::AcceptUniverse(editor);
+			// Nothing is replaced while the window is up.
+			REQUIRE(studio::ToolsProbe::WaitingForCells(editor));
+			CHECK(studio::ToolsProbe::GamePath(editor) != path);
+			if (cancel) studio::ToolsProbe::CancelCellWait(editor);
+			for (int frame = 0; frame < 4'000 && studio::ToolsProbe::WaitingForCells(editor); frame++) {
+				ImGui::NewFrame();
+				studio::ToolsProbe::DrawDialogs(editor);
+				ImGui::Render();
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			REQUIRE_FALSE(studio::ToolsProbe::WaitingForCells(editor));
+		};
+		open(true);
+		CHECK(studio::ToolsProbe::GamePath(editor) != path);
+		open(false);
+		CHECK(studio::ToolsProbe::GamePath(editor) == path);
+		engine::world::Universe &opened = studio::ToolsProbe::Worlds(editor);
+		bool here = false;
+		(void)opened.Enter(opened.Find(Name("Town")), [&](Store &store) {
+			here =
+				store.FindFirstChild(engine::scene::WorkspaceOf(store), "House") != engine::ecs::NULL_ENTITY;
+		});
+		CHECK(here);
 	}
 
 	SECTION("new game palette and shortcut ask before replacing work") {

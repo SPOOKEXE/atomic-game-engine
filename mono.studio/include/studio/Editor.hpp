@@ -212,6 +212,8 @@ namespace studio {
 	struct FactoryPluginProbe;
 	struct PlayedInputAdapter;
 	struct EditorState;
+	struct FetchedCells;
+	struct StagedGame;
 	class PlayLink;
 	class ScriptEditCapture;
 	class ScriptEditWindow;
@@ -3606,6 +3608,37 @@ namespace studio {
 			const std::filesystem::path &path, std::span<const engine::delivery::Source> remote = {}
 		);
 
+		// `OpenGame` for somebody at the window. A game whose cells are in bundles
+		// is opened once a worker has them, behind a progress window that can be
+		// cancelled; any other is open when this returns.
+		//
+		// @param opened Runs after it opened.
+		void BeginOpenGame(
+			const std::filesystem::path &path,
+			std::vector<engine::delivery::Source> remote = {},
+			std::function<void()> opened = {}
+		);
+
+		// Reads a game into a universe of its own and leaves this one as it is.
+		// Null, and said in the log, when it could not be read.
+		std::unique_ptr<StagedGame>
+		StageGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote);
+
+		// Puts a staged game's cells back and makes it the open one.
+		bool InstallGame(StagedGame &game, FetchedCells *cells = nullptr);
+
+		// Has a worker fetch bundles behind the progress window, then runs `then`
+		// on this thread.
+		void BeginCellWait(
+			const char *title,
+			std::vector<std::string> bundles,
+			ContentSources content,
+			std::function<void(FetchedCells &)> then
+		);
+
+		// Ends a finished wait. Nothing may be in a callback of a world then.
+		void PumpCellWait();
+
 		// Reads a multi-file universe into staging and opens its permission
 		// summary without changing the current document.
 		bool PrepareUniverseOpen(const std::filesystem::path &path);
@@ -3687,9 +3720,13 @@ namespace studio {
 		// is what `ImportWorldFile` does one level down. A world whose name is
 		// taken arrives under a suffixed one rather than being refused.
 		//
-		// @param path The `.agame` to read.
+		// @param path    The `.agame` to read.
+		// @param fetched Bundles already here for its cells, or null.
 		// @return `false` when nothing could be imported.
-		bool ImportUniverseFile(const std::filesystem::path &path);
+		bool ImportUniverseFile(const std::filesystem::path &path, FetchedCells *fetched = nullptr);
+
+		// The same, waiting for its cells behind the progress window first.
+		void BeginImportUniverse(const std::filesystem::path &path);
 
 		// Puts the mirror example into a new place, as a script.
 		//
