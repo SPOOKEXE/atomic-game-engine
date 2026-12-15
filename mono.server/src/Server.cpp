@@ -4876,7 +4876,7 @@ namespace server {
 						break;
 					}
 					ENGINE_PROFILE_CAT("host driver phase wait", engine::core::ProfileCategory::Idle);
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					Link->Wait(std::chrono::milliseconds(1));
 				} while (true);
 				if (!linked) {
 					engine::core::FrameGraph::EndFrame();

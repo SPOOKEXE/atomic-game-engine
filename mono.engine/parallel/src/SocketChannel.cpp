@@ -148,6 +148,20 @@ namespace engine::parallel {
 		return Usable();
 	}
 
+	void SocketChannel::Wait(std::chrono::milliseconds most) const {
+		int64_t handle = -1;
+		bool sending = false;
+		{
+			std::lock_guard lock(Guard);
+			Pump();
+			if (Complete() || !Usable()) return;
+			handle = Handle;
+			sending = OutboundRead < Outbound.size();
+		}
+		// Without the guard, so another thread can send meanwhile.
+		platform::SocketWait(handle, sending, static_cast<int>(most.count()));
+	}
+
 	void SocketChannel::Close() {
 		std::lock_guard lock(Guard);
 		if (Handle < 0) {

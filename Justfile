@@ -3301,6 +3301,14 @@ handle-range-bench samples="31":
     cmake --build --preset bench --target bench_ecs
     ./.cache/build/bench/bench/bench_ecs --suite engine.ecs.bench.handleranges --samples {{samples}}
 
+# What a tick of a world split over 2, 4 and 8 host processes costs with nothing in it.
+[group('bench-engine')]
+[doc("What a tick of a world split over 2, 4 and 8 host processes costs with nothing in it.")]
+shard-tick-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
+
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]
 [doc("Compare synchronous descendant-removal fan-out at several hierarchy depths.")]

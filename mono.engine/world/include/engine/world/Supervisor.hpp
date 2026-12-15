@@ -43,6 +43,7 @@
 #include <engine/world/HostLink.hpp>
 #include <engine/world/World.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -486,6 +487,8 @@ namespace engine::world {
 		bool SendTickExchange(core::Name host, const TickExchangeCommand &command);
 		// Transfers the completed exchange result for one host, when available.
 		std::optional<TickExchangeResult> TakeTickExchange(core::Name host);
+		// Waits until that host may have answered. `Pump` then reads the answer.
+		void WaitFor(core::Name host, std::chrono::milliseconds most) const;
 		// Retires an unresponsive phase participant. Poll owns restart policy.
 		void CloseLink(core::Name host);
 		// Returns exchange commands or results refused by link admission.

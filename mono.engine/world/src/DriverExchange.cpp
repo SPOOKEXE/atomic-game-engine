@@ -7,7 +7,6 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <thread>
 
 namespace engine::world {
 	bool Driver::Distribute(const CellTable &table, ShardOpener opener) {
@@ -137,7 +136,7 @@ namespace engine::world {
 				const double elapsed =
 					std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 				Stats.FramesReceived += Supervisor_.Pump(now + elapsed);
-				bool waiting = false;
+				core::Name waiting;
 				for (size_t at = 1; at < participants.size(); ++at) {
 					auto &participant = participants[at];
 					if (!participant.Waiting) continue;
@@ -147,13 +146,14 @@ namespace engine::world {
 						if (requireSuccess && !participant.Result.Success) return false;
 					} else {
 						if (!Supervisor_.StatusOf(participant.Host).Linked) return false;
-						waiting = true;
+						waiting = participant.Host;
 					}
 				}
-				if (!waiting) return true;
+				if (!waiting.IsValid()) return true;
 				if (std::chrono::steady_clock::now() >= until) return false;
 				ENGINE_PROFILE_CAT("host phase wait", core::ProfileCategory::Idle);
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				// On one of them. The answers of the others are read with its own.
+				Supervisor_.WaitFor(waiting, std::chrono::milliseconds(1));
 			}
 		};
 		const auto phase = [&](TickExchangeOperation operation) {

@@ -2,6 +2,9 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -58,6 +61,14 @@ namespace engine::parallel::platform {
 		}
 	}
 
+	void SocketWait(int64_t handle, bool writable, int milliseconds) {
+		pollfd one{};
+		one.fd = static_cast<int>(handle);
+		one.events = static_cast<short>(writable ? POLLIN | POLLOUT : POLLIN);
+		// A signal ends it early, which the caller allows for.
+		(void)::poll(&one, 1, milliseconds);
+	}
+
 	void SocketClose(int64_t handle) {
 		::close(static_cast<int>(handle));
 	}
@@ -71,6 +82,9 @@ namespace engine::parallel::platform {
 		const int on = 1;
 		::setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
+		// Refused by a socket that is not TCP, which never held anything back.
+		const int noDelay = 1;
+		::setsockopt(descriptor, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof(noDelay));
 		const int flags = ::fcntl(descriptor, F_GETFL, 0);
 		if (flags < 0) {
 			return false;

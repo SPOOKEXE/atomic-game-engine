@@ -55,12 +55,21 @@ namespace engine::parallel::platform {
 	//         `SOCKET_BLOCKED`, or `SOCKET_FAILED`.
 	ptrdiff_t SocketReceive(int64_t handle, std::byte *data, size_t size);
 
+	// Waits until the socket can be read, can be written when that is asked for,
+	// has lost its peer, or the time is up.
+	//
+	// @param handle       The socket.
+	// @param writable     Whether room to write ends the wait too.
+	// @param milliseconds The longest to wait.
+	void SocketWait(int64_t handle, bool writable, int milliseconds);
+
 	// Releases a socket handle.
 	//
 	// @param handle The socket, which must be one this process owns.
 	void SocketClose(int64_t handle);
 
-	// Puts a socket into the mode the channel relies on: non-blocking, and
+	// Puts a socket into the mode the channel relies on: non-blocking, sending a
+	// small frame at once where the network would hold it back for company, and
 	// failing rather than raising `SIGPIPE` where that is a socket option
 	// instead of a per-call flag.
 	//

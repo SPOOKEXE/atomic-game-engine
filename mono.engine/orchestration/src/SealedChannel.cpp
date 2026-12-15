@@ -301,6 +301,11 @@ namespace engine::orchestration {
 		return ChannelStatus::Ok;
 	}
 
+	void SealedChannel::Wait(std::chrono::milliseconds most) const {
+		// `Inner` is set once, and waiting under the guard would hold up a sender.
+		if (Live->Inner != nullptr) Live->Inner->Wait(most);
+	}
+
 	size_t SealedChannel::Pending() const {
 		std::lock_guard lock(Live->Guard);
 		return Live->State == SealedState::Established ? Live->Inner->Pending() : 0;

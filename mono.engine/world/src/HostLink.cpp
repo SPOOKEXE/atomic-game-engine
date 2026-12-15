@@ -363,6 +363,10 @@ namespace engine::world {
 		return Channel_ != nullptr && Channel_->Open();
 	}
 
+	void HostLink::Wait(std::chrono::milliseconds most) const {
+		if (Channel_ != nullptr) Channel_->Wait(most);
+	}
+
 	bool HostLink::Send(const HostFrame &frame) {
 		if (Channel_ == nullptr) {
 			return false;

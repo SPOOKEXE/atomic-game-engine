@@ -272,6 +272,21 @@ TEST_CASE("an adopted socket carries frames, and holds a stranger to small ones"
 	REQUIRE(Await(*pair.Local, frame) == ChannelStatus::Ok);
 	REQUIRE(Text(frame) == "back");
 
+	// Waiting ends with the frame and not with the time, and a frame that is here
+	// already is not waited for.
+	const auto began = std::chrono::steady_clock::now();
+	std::thread later([&] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		REQUIRE(pair.Local->Send(Bytes("late")) == ChannelStatus::Ok);
+	});
+	while (adopted->Pending() == 0 && std::chrono::steady_clock::now() - began < std::chrono::seconds(50))
+		adopted->Wait(std::chrono::seconds(60));
+	later.join();
+	adopted->Wait(std::chrono::seconds(60));
+	REQUIRE(adopted->Receive(frame) == ChannelStatus::Ok);
+	REQUIRE(Text(frame) == "late");
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(50));
+
 	// A large frame queued behind a small one is judged by the limits in force
 	// when its turn comes, so widening in between accepts it.
 	ChannelSettings small;
@@ -300,4 +315,6 @@ TEST_CASE("an adopted socket carries frames, and holds a stranger to small ones"
 	REQUIRE(Await(*adopted, frame) == ChannelStatus::Closed);
 	REQUIRE_FALSE(adopted->Open());
 	REQUIRE(frame == large);
+	// Nothing to wait for any more.
+	adopted->Wait(std::chrono::seconds(60));
 }

@@ -63,6 +63,8 @@ namespace engine::parallel {
 
 		bool Open() const override;
 
+		void Wait(std::chrono::milliseconds most) const override;
+
 		void Close() override;
 
 		void LimitInbound(const ChannelSettings &settings) override;

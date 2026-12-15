@@ -107,6 +107,9 @@ namespace engine::orchestration {
 		// @threadsafe
 		parallel::ChannelStatus Receive(std::vector<std::byte> &frame) override;
 
+		// Waits on the channel underneath.
+		void Wait(std::chrono::milliseconds most) const override;
+
 		// Frames waiting, or zero until established.
 		//
 		// @threadsafe

@@ -428,6 +428,10 @@ namespace engine::world {
 		entry->ExchangePending.reset();
 		return result;
 	}
+	void Supervisor::WaitFor(core::Name host, std::chrono::milliseconds most) const {
+		const auto *entry = Find(host);
+		if (entry != nullptr && entry->Link != nullptr) entry->Link->Wait(most);
+	}
 	void Supervisor::CloseLink(core::Name host) {
 		auto *entry = Find(host);
 		if (entry == nullptr || !entry->Link) return;

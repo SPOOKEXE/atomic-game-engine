@@ -28,6 +28,7 @@
 //
 // @tier L2 · shared
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -132,6 +133,16 @@ namespace engine::parallel {
 		// @return `false` once either end has closed.
 		// @threadsafe
 		virtual bool Open() const = 0;
+
+		// Waits until there may be something to receive, the peer is gone, or the
+		// time is up. May return early, so a caller looks again in a loop.
+		//
+		// For the thread that receives, when it has nothing else to do. Nobody may
+		// close this endpoint meanwhile. An endpoint that cannot tell just sleeps
+		// for a millisecond at most.
+		//
+		// @param most How long to wait.
+		virtual void Wait(std::chrono::milliseconds most) const;
 
 		// Closes this endpoint.
 		//

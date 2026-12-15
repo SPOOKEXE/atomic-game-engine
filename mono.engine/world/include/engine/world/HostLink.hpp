@@ -43,6 +43,7 @@
 #include <engine/world/PresentationBus.hpp>
 #include <engine/world/TickExchangeHost.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -286,6 +287,9 @@ namespace engine::world {
 		//
 		// @return `true` while the link can carry anything.
 		bool Connected() const;
+
+		// Waits until the other end may have said something. See `Channel::Wait`.
+		void Wait(std::chrono::milliseconds most) const;
 
 		// Sends a frame.
 		//

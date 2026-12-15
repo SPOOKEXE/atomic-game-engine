@@ -74,11 +74,22 @@ namespace engine::parallel::platform {
 		return WouldBlock(WSAGetLastError()) ? SOCKET_BLOCKED : SOCKET_FAILED;
 	}
 
+	void SocketWait(int64_t handle, bool writable, int milliseconds) {
+		WSAPOLLFD one{};
+		one.fd = Native(handle);
+		one.events = static_cast<SHORT>(writable ? POLLRDNORM | POLLWRNORM : POLLRDNORM);
+		(void)::WSAPoll(&one, 1, milliseconds);
+	}
+
 	void SocketClose(int64_t handle) {
 		::closesocket(Native(handle));
 	}
 
 	bool SocketMakeNonBlocking(int64_t handle) {
+		const BOOL noDelay = TRUE;
+		::setsockopt(
+			Native(handle), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&noDelay), sizeof(noDelay)
+		);
 		u_long enabled = 1;
 		return ::ioctlsocket(Native(handle), FIONBIO, &enabled) == 0;
 	}
