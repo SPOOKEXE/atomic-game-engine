@@ -16,6 +16,7 @@
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
+#include "StreamingPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/game/Game.hpp>
@@ -200,6 +201,7 @@ namespace studio {
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
+		StreamingPanel Streaming;
 		PhysicsSettingsPanel PhysicsSettings;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.

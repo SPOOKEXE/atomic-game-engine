@@ -1499,6 +1499,9 @@ namespace studio {
 
 		// The localization table of the active world, as messages by locales.
 		void DrawLocalizationTables();
+		// The active world's streaming cells: their table, counters, checks, the
+		// edits to declarations and a budget from a recorded path.
+		void DrawWorldStreaming();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -5744,6 +5747,9 @@ namespace studio {
 		// @param panel    Its projection, already resolved.
 		// @since v0.17
 		void DrawColliderOutlines(size_t viewport, const PanelProjection &panel);
+		// The declared cells of the world a viewport shows, coloured by what the
+		// world is doing with each. Drawn while `ShowStreamingCells` is on.
+		void DrawStreamingCells(size_t viewport, const PanelProjection &panel);
 
 		// Points a view at the adornments of the world it shows, plus the lines
 		// this viewport's diagnostics add: the locked camera and light influence.
@@ -6591,6 +6597,8 @@ namespace studio {
 		bool ShowDatasets = false;
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
+		bool ShowWorldStreaming = false;
+		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;

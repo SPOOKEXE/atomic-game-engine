@@ -244,6 +244,10 @@ namespace engine::scene {
 	// an edit. Never on a running world's moved parts.
 	CellAssignment AssignCells(ecs::Store &store);
 
+	// Whether nobody has set anything on a declaration, so `DeclareCells` may
+	// remove it while its cell is empty.
+	bool IsUntouchedCell(const StreamingCellDeclaration &cell);
+
 	// As `AssignCells`, then makes the `StreamingCell` instances match: one for
 	// each occupied cell, and none for an empty one nobody has edited.
 	CellAssignment DeclareCells(ecs::Store &store);

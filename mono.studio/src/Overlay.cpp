@@ -942,6 +942,10 @@ namespace studio {
 					ENGINE_PROFILE_CAT("collider outlines", engine::core::ProfileCategory::Render);
 					DrawColliderOutlines(index, panel);
 				}
+				{
+					ENGINE_PROFILE_CAT("streaming cells", engine::core::ProfileCategory::Render);
+					DrawStreamingCells(index, panel);
+				}
 				const ViewportState *diagnosed = ExtraAt(index);
 				const PanelProjection behaviour = BehaviourProjection(
 					panel, diagnosed != nullptr ? diagnosed->Diagnostics : MainViewportDiagnostics

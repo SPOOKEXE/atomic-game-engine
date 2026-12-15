@@ -7,7 +7,9 @@ bundles, put back whole before play, sent to each client only where that client
 is, filled in with scenery each client builds for itself, and seen or entered
 through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
 near it, leave the world while nobody is in range, and be as it was after the
-server restarts. Phases 7 and 8 and the Studio panel are not started.
+server restarts. Phase 7 is built where travel meets cells, and phase 8 found
+nothing left to remove. The Studio panel is built in part; what it lacks is
+listed under it below.
 
 | Part | Where it is |
 |---|---|
@@ -21,6 +23,8 @@ server restarts. Phases 7 and 8 and the Studio panel are not started.
 | Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
 | Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
 | What a cell keeps between runs of a server | `game/CellRecord.hpp`, `mono.server/src/CellRecords.cpp` |
+| Travel into a streamed world | `scene/portals/PortalTransfer.hpp`, `ReadyCellAt` |
+| World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
 | Example | `StreamedTown.luau` |
@@ -101,6 +105,60 @@ Decisions the build made that the sections below leave open:
 - A world on a supervised host keeps its stored cells in memory and in its
   checkpoints, not in records.
 
+- Travel is the portal transfer that was there before this plan:
+  `script/PortalTransfer.hpp` prepares, commits, waits for the destination's
+  answer, keeps a decision journal and a tombstone, and recovers by asking. Its
+  tests cover duplicate and lost messages and a separate process under loss.
+  What cells add: a body arriving in a stored cell has the cell back before its
+  first step (`ReadyCellAt`), and cell rows (`CellMember`, `CellCoverage`,
+  `Suspended`) never cross, so the destination's own streaming places what
+  arrives. `StreamingMode` crosses as the author set it.
+- What crosses is the fixed list of component types `PortalTransfer.cpp` copies,
+  each owned by `scene`. A game decides what else goes by what it puts under the
+  character or object before it travels. Named tags and attributes are not on
+  the list, so a body that carries them is refused before anything is frozen,
+  and a game cannot add a type of its own.
+- A body that flies or slides from a running cell into a resting one stops at
+  the edge with its velocity kept, and goes on from there when somebody comes.
+- One path (8): a world without `Enabled` is one always-loaded cell. Every
+  check of `Enabled` is that cell's answer given early: everything is sent,
+  nothing rests, nothing is fetched. A partitioned document is read by the one
+  world reader and its cells filled by `CellStreamer`, replication has one
+  interest predicate with cells narrowing it, and portals have one transfer.
+  There was no second path to delete.
+- The World Streaming panel (Windows, Engine) shows every declared cell with
+  its policy, simulation, bundle, state, ring, the reasons it is wanted,
+  members, instances and bytes, and counters for each state. Declare cells and
+  Selection always loaded are recorded, so undo and team edit carry them, and
+  only declarations and properties are edited. Validate lists contradicting
+  ranges, repeated cells, content in undeclared cells, lost placeholders and
+  cells a publish still has to bake. Record path follows the edit camera, and
+  Budget says the most cells and instances a walk along it wants at once, how
+  many arrive together and where it passes `MaximumActiveCells`. Picking a cell
+  selects its members, and the overlay draws the nearest 512 cells coloured by
+  what they do.
+- The panel does not have: split and merge (the grid is even, so only the cell
+  size changes, and that needs a bake), a rebake button apart from publishing,
+  portal and recursion-cost preview, hot-swap diagnostics, import and export
+  progress, or pinning the revision of a cell being edited. Studio holds whole
+  worlds and never evicts, so nothing it edits can be lost to eviction.
+
+### Migrating a world
+
+1. Set `WorldStreamingService.Enabled` and a `CellSize` near the distance a
+   player sees across a room or street, not the view distance.
+2. In the World Streaming panel, Declare cells, then Validate.
+3. Put what every player needs at once (spawns, global scripts' parts, a sky
+   box) under an instance set to `AlwaysLoaded`, or select it and use
+   Selection always loaded.
+4. Choose `Simulation` for the world and for cells that differ:
+   `SuspendWhenEmpty` for most, `PersistAndUnload` for large ones nobody visits
+   often, `OfflineAdvance` where scripts catch up through `CellResumed`.
+5. Publish. Publishing bakes the cells, and the server checks the bundles
+   against its world at start.
+6. Record a path through the busiest part and read Budget against
+   `MaximumActiveCells` and the memory budget.
+
 ### Measured
 
 `bench` preset, Linux, 24 threads, median of 15 at low priority. Other builds
@@ -154,16 +212,8 @@ Not measured: a sparse world with a million entities, portals, device memory by
 itself, and a link with real loss. Connection pressure is covered by
 `replication/tests/SpatialInterest.cpp`, not by a benchmark.
 
-What the next phases start from:
-
-- Travel (7): `CellPriority::Travel` and a server lease with a `Player` already
-  load a destination ahead of an arrival, which is what `StreamedTown.luau` does.
-- One path (8): a world without `Enabled` skips all of this. Making it one
-  always-loaded cell is what removes the second path.
-- Studio panel: `StreamingIndex`, `CellResidency` and the metrics named
-  `client.cells.*`, `server.cells.*` and `replication.bytes.*` are what it would
-  show. `CellRole::Preview` streams for an edit camera and leaves authored
-  instances alone.
+Not measured for phases 6 to 8: the cost of the resting step and of writing
+records, and a cross-process travel into a stored cell.
 
 This document does not introduce a second world model beside `world::Universe`, a
 second asset cache beside `delivery`, or a second replication protocol.

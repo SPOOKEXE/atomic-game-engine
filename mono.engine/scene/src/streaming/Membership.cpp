@@ -224,6 +224,12 @@ namespace engine::scene {
 		return report;
 	}
 
+	bool IsUntouchedCell(const StreamingCellDeclaration &cell) {
+		return cell.Policy == world::CellPolicy::Streamed &&
+			   cell.Simulation == world::CellSimulation::Automatic && cell.PriorityBias == 0.0f &&
+			   cell.Placeholder == ecs::NULL_ENTITY;
+	}
+
 	CellAssignment DeclareCells(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("scene.DeclareCells", core::ProfileCategory::ECS);
 		CellAssignment report;
@@ -262,10 +268,7 @@ namespace engine::scene {
 			if (found == occupied.end()) {
 				// A cell an author has touched keeps its settings while it is
 				// empty.
-				const bool untouched = cell.Policy == world::CellPolicy::Streamed &&
-									   cell.Simulation == world::CellSimulation::Automatic &&
-									   cell.PriorityBias == 0.0f && cell.Placeholder == ecs::NULL_ENTITY;
-				if (untouched && store.DestroyAuthored(row))
+				if (IsUntouchedCell(cell) && store.DestroyAuthored(row))
 					report.Removed++;
 				else
 					declared++;
