@@ -479,7 +479,9 @@ namespace studio {
 					ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg
 			)) {
 			ImGui::TableSetupScrollFreeze(1, 1);
-			ImGui::TableSetupColumn("Cell");
+			// Wide enough for a cell's whole name. Fitted to the first rows shown, it
+			// would cut off the coordinates that tell two cells apart.
+			ImGui::TableSetupColumn("Cell", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 18.0f);
 			ImGui::TableSetupColumn("Policy");
 			ImGui::TableSetupColumn("Simulation");
 			ImGui::TableSetupColumn("Bundle");

@@ -226,6 +226,9 @@ namespace studio {
 						drag.Before = BytesOf(placed);
 					}
 					HandleDrag = std::move(drag);
+					// The press is the handle's, so it neither drags the part behind it
+					// nor opens a selection box.
+					SurfaceGesture = ViewportGesture{};
 				}
 				over = hovered >= 0;
 				return;
