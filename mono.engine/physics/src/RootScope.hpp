@@ -5,8 +5,8 @@
 // A world has one physics scene per physics root (`scene::PhysicsRoot`):
 // Workspace, and each ViewportFrame whose `PhysicsEnabled` is true. Every
 // stage takes a `PhysicsScope` and touches only its root's rows and its root's
-// state, so two roots never read or write each other's data. See the "Physics
-// roots" section of this module's `AGENTS.md`.
+// state, so two roots never read or write each other's data. See "One
+// physics world per physics root" in this module's `AGENTS.md`.
 //
 // **The primary root keeps the resources it always had.** `PhysicsWorld`,
 // `PhysicsWorkBudget` and `JointState` stay store resources, so a world with no

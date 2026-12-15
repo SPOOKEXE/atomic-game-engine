@@ -257,7 +257,6 @@ namespace engine::physics {
 		// The cause was isolated rather than guessed: hoisting the two
 		// `Store::Get` calls out of the dispatched body, and changing nothing
 		// else, dropped worker time to 3.67 ms and wall time to 349 us.
-		// `physics/AGENTS.md` carries the whole finding.
 		//
 		// **So this step no longer looks anything up.** `SyncBroadphase` reads
 		// every collider's `Transform` and `Collider` to build the proxies, and

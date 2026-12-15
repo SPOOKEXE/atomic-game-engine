@@ -5,10 +5,9 @@
 // Two questions, and all six pair functions are built out of them: how far the
 // shape reaches along an axis, and which piece of its surface faces that way.
 //
-// Private, and deliberately so. `AGENTS.md` in this directory lists support
-// mappings under "not here yet, so do not add half of one" precisely because
-// surface with no caller is a maintenance cost with nothing on the other side -
-// they arrive here, in `src/`, with the pair functions that need them.
+// Private, and deliberately so: the pair functions in `src/` are the only
+// callers, and public surface with no caller is a cost with nothing on the
+// other side.
 //
 // **All three shapes are centrally symmetric, and the narrow phase is built on
 // that.** A box, a sphere and a cylinder are each their own reflection through

@@ -5,7 +5,7 @@
 
 // Stopping a body at the wall it would otherwise have gone through.
 //
-// **The gap `AGENTS.md` recorded as deliberately absent until v0.17.** A body
+// A body
 // moving further than its own thickness in one step is on the far side of a thin
 // wall by the time the narrow phase looks, and there is nothing there to find -
 // the contact never existed at any moment the pipeline sampled. `Solver.hpp`'s

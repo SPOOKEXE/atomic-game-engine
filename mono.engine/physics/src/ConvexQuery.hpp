@@ -2,8 +2,7 @@
 
 // How far apart two convex shapes are, and how deep they overlap.
 //
-// **The one thing `AGENTS.md` listed as absent that three features were waiting
-// on.** A distance function between two convex shapes is what a hull collider
+// A distance function between two convex shapes is what a hull collider
 // needs to be tested against anything, what a triangle of a mesh collider needs,
 // and what a time-of-impact sweep is built out of. Written once, here.
 //

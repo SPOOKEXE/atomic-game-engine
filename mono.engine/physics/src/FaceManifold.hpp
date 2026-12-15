@@ -13,8 +13,8 @@
 // other, cut the second against the side planes of the first, and keep the
 // pieces that are actually inside. Every pair uses this - a box face against a
 // box face, a cylinder cap against a box face, two barrels lying side by side -
-// which is what `AGENTS.md` means by the cylinder cases being additions to the
-// box-box machinery rather than a second approach.
+// so the cylinder cases are additions to the box-box machinery rather than a
+// second approach.
 
 #include "ShapeSupport.hpp"
 

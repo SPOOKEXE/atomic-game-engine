@@ -20,8 +20,8 @@
 // "only re-insert what moved" is not a call this module can make - it is a
 // decision about *what to hand to `Rebuild`*. Static geometry gets its own grid
 // and its own rebuild, which happens when the static set changes and not once
-// per tick. `spatial/AGENTS.md` names the second grid as the answer to
-// re-measuring the world every tick, and this is it.
+// per tick. That second grid is what saves re-measuring the
+// world every tick.
 //
 // @tier L8 · shared
 
@@ -932,8 +932,8 @@ namespace engine::physics {
 		//
 		// **The number the second-grid design exists to keep small.** A world
 		// whose static rebuild count climbs with its tick count has static
-		// geometry being re-measured every tick, which is the cost
-		// `spatial/AGENTS.md` says the second grid removes - and it is what the
+		// geometry being re-measured every tick, which is the cost the second
+		// grid removes - and it is what the
 		// suite for this module asserts against.
 		//
 		// @return A counter that only increases.
