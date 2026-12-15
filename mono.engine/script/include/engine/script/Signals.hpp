@@ -518,7 +518,7 @@ namespace engine::script {
 		// `WorldStreamingService`'s six, fired on the service at the barrier from
 		// `scene::StreamingEvents`. The first two take the cell's name and its
 		// revision, `CellFailed` its name and why, `CellSuspended` its name,
-		// `CellResumed` its name and how many seconds it stood still, and
+		// `CellResumed` its name and the seconds an `OfflineAdvance` cell is owed, and
 		// `BudgetPressureChanged` whether a budget keeps wanted cells out.
 		//@{
 		CellActivated,

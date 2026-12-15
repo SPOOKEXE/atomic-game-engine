@@ -590,8 +590,8 @@ declare extern type CellSignal with
 	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
 end
 
--- `WorldStreamingService.CellResumed`, called with the cell and how many seconds
--- of simulation it stood still.
+-- `WorldStreamingService.CellResumed`, called with the cell and the seconds of
+-- simulation it stood still if it is `OfflineAdvance`, else zero.
 declare extern type CellResumedSignal with
 	function Connect(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection
 	function Once(self, handler: (cell: string, seconds: number) -> ()): RBXScriptConnection

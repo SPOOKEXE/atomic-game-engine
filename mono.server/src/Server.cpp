@@ -1321,7 +1321,7 @@ namespace server {
 			}
 		}
 
-		if (!LoadDataStore()) {
+		if (!LoadDataStore() || !OpenCellRecords()) {
 			return false;
 		}
 
@@ -1417,7 +1417,8 @@ namespace server {
 			);
 		}
 		if (!persistence->AddAdapter(adapterName, std::move(adapter)) ||
-			!persistence->Assign(storeName, adapterName)) {
+			!persistence->Assign(storeName, adapterName) ||
+			!persistence->Assign(engine::core::Name(CELL_RECORDS_STORE), adapterName)) {
 			ENGINE_ERROR("could not configure the DataStore persistence route");
 			return false;
 		}
@@ -4491,6 +4492,9 @@ namespace server {
 		if (HostExchange) HostExchange->Disconnect();
 		PlayerPresentations.clear();
 		StopPresentationProducer();
+		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushCellRecords(true)) {
+			ENGINE_ERROR("could not write the streaming cells down during shutdown");
+		}
 		if (Driver_ != nullptr && !Replayer_ && !IsHost() && !FlushDataStore()) {
 			ENGINE_ERROR("could not flush the configured DataStore during shutdown");
 		}
@@ -4774,6 +4778,7 @@ namespace server {
 				tickStarted - lastDataStoreFlush >= 1'000'000'000ull) {
 				lastDataStoreFlush = tickStarted;
 				(void)FlushDataStore();
+				(void)FlushCellRecords(false);
 			}
 
 			// A factory starts with no compatibility world. Its control frames are

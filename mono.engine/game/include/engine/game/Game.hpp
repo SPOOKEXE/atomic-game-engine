@@ -300,6 +300,8 @@ namespace engine::game {
 		// The saved script component `Property` is a field of, when it is not a
 		// property of the instance's class.
 		core::Name Component;
+		// The instance holding it, in the source store.
+		ecs::Entity Holder;
 	};
 
 	// Writes one instance without its children. Document-writable external

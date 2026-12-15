@@ -5,6 +5,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/game/CellRecord.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
@@ -91,7 +92,7 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(scheduler, false);
+		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = false, .Record = engine::game::RecordCell});
 		engine::scene::RegisterTerrainSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);

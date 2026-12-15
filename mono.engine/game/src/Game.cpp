@@ -13,6 +13,7 @@
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/game/CellRecord.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/graph/PipelineDocument.hpp>
@@ -364,7 +365,8 @@ namespace engine::game {
 									{core::Name(field.Spelling),
 									 value.Reference,
 									 numbering.Of(instance),
-									 ecs::Components::Describe(component).Name}
+									 ecs::Components::Describe(component).Name,
+									 instance}
 								);
 							continue;
 						}
@@ -473,7 +475,7 @@ namespace engine::game {
 					if (target == 0) {
 						if (externalReferences != nullptr && value.Reference != NULL_ENTITY) {
 							externalReferences->push_back(
-								{descriptor.Name, value.Reference, numbering.Of(instance), {}}
+								{descriptor.Name, value.Reference, numbering.Of(instance), {}, instance}
 							);
 						}
 						continue;
@@ -1777,6 +1779,10 @@ namespace engine::game {
 		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
 		 "one text block.",
 		 true},
+		{"game.CellLedger",
+		 "What a streamed world keeps of its cells between two runs: the name of every subtree records speak "
+		 "of, which cell's record speaks for each, and the records not yet taken.",
+		 true},
 		{"game.CellPartition",
 		 "What a partitioned world document still owes: the references into and out of the cells that are not "
 		 "loaded. Gone once every baked cell is back.",
@@ -1835,6 +1841,7 @@ namespace engine::game {
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
 		RegisterCellPartition();
+		RegisterCellLedger();
 	}
 
 	std::vector<InstanceDocumentExternalReference>

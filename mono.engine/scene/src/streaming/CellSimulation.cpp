@@ -40,11 +40,6 @@ namespace engine::scene {
 		// Metres added around a moving body before a stored cell is put back.
 		constexpr float STORED_MARGIN = 4.0f;
 
-		bool MayStore(CellSimulation simulation) {
-			return simulation == CellSimulation::PersistAndUnload ||
-				   simulation == CellSimulation::OfflineAdvance;
-		}
-
 		// One subtree with rows that simulate.
 		struct SimulatedSubtree {
 			Entity Root;
@@ -217,11 +212,36 @@ namespace engine::scene {
 																		 : CellSpan{cell, cell};
 		}
 
+		// The streamed subtrees in each of `cells`, players' own and scenery left
+		// out, by where they stand now.
+		std::vector<std::vector<Entity>> ContentsOf(
+			const ecs::Store &store, const world::CellGrid &grid, std::span<const CellCoordinate> cells
+		) {
+			std::vector<std::vector<Entity>> out(cells.size());
+			std::vector<StreamedSubtree> streamed;
+			CollectStreamedSubtrees(store, streamed);
+			std::vector<Entity> played;
+			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
+			store.EachChild(ServiceOf(store, players), [&](Entity player) {
+				if (store.IsA(player, PlayerClass())) played.push_back(CharacterOf(store, player));
+			});
+			for (const StreamedSubtree &subtree : streamed) {
+				if (subtree.Withheld || std::find(played.begin(), played.end(), subtree.Root) != played.end())
+					continue;
+				const std::optional<CellCoordinate> cell = grid.CoordinateOf(subtree.Pivot);
+				if (!cell) continue;
+				const auto at = std::find(cells.begin(), cells.end(), *cell);
+				if (at != cells.end()) out[static_cast<size_t>(at - cells.begin())].push_back(subtree.Root);
+			}
+			return out;
+		}
+
 		// One step over one world.
 		struct CellStep {
 			ecs::Store &Store;
 			SimulatedSubtrees &Subtrees;
 			CellActivities &Activities;
+			const CellSimulationHost &Host;
 			const StreamingSettings Settings;
 			const world::CellGrid Grid;
 			const uint64_t Tick;
@@ -329,9 +349,12 @@ namespace engine::scene {
 					if (wanted || near) activity.WantedTick = Tick;
 					if (activity.Ring == CellRing::Stored || near == running) continue;
 					activity.Ring = near ? CellRing::Running : CellRing::Resting;
+					// Only a cell that is to be caught up is owed the time.
+					const bool owed =
+						near && SimulationOf(Settings, declared) == CellSimulation::OfflineAdvance;
 					Say(activity,
 						near ? StreamingEventKind::Resumed : StreamingEventKind::Suspended,
-						near ? Tick - activity.SinceTick : 0);
+						owed ? Tick - activity.SinceTick : 0);
 					activity.SinceTick = Tick;
 				}
 			}
@@ -517,12 +540,21 @@ namespace engine::scene {
 						if (leaving[index]->Coordinate == *cell) roots[index].push_back(subtree.Root);
 				}
 
+				std::vector<std::vector<Entity>> contents;
+				if (Host.Record != nullptr) {
+					std::vector<CellCoordinate> cells;
+					for (const CellActivity *activity : leaving)
+						cells.push_back(activity->Coordinate);
+					contents = ContentsOf(Store, Grid, cells);
+				}
 				for (size_t index = 0; index < leaving.size(); index++) {
 					CellActivity &activity = *leaving[index];
 					// Nothing to take, or something that may not leave: asked again
 					// after the grace time.
 					activity.WantedTick = Tick;
 					if (roots[index].empty()) continue;
+					if (Host.Record != nullptr && !Host.Record(Store, activity.Coordinate, contents[index]))
+						continue;
 					size_t instances = roots[index].size();
 					for (const Entity root : roots[index])
 						Store.EachDescendant(root, [&](Entity) { instances++; });
@@ -640,6 +672,34 @@ namespace engine::scene {
 		return store.HasResource<CellActivities>() && store.Query<const Suspended>().Count() != 0;
 	}
 
+	bool MayStore(CellSimulation simulation) {
+		return simulation == CellSimulation::PersistAndUnload || simulation == CellSimulation::OfflineAdvance;
+	}
+
+	bool RecordEveryCell(ecs::Store &store, CellRecorder record) {
+		const auto *row = store.Get<StreamingSettings>(WorldStreamingServiceOf(store));
+		if (record == nullptr || row == nullptr || !row->Enabled) return true;
+		const StreamingSettings settings = StreamingSettingsOf(store);
+		StreamingIndex index;
+		BuildStreamingIndex(store, index);
+		const auto *activities = store.Resource<CellActivities>();
+		std::vector<CellCoordinate> cells;
+		for (size_t at = 0; at < index.Rows.size(); at++) {
+			const auto *declared = store.Get<StreamingCellDeclaration>(index.Rows[at]);
+			const CellActivity *activity =
+				activities == nullptr ? nullptr : activities->Find(declared->Coordinate);
+			if (MayStore(SimulationOf(settings, declared)) &&
+				(activity == nullptr || activity->Ring != CellRing::Stored))
+				cells.push_back(declared->Coordinate);
+		}
+		std::sort(cells.begin(), cells.end());
+		const std::vector<std::vector<Entity>> contents =
+			ContentsOf(store, world::CellGrid{settings.CellSize}, cells);
+		bool all = true;
+		for (size_t at = 0; at < cells.size(); at++)
+			all = record(store, cells[at], contents[at]) && all;
+		return all;
+	}
 	void AppendSimulationInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,
@@ -677,7 +737,7 @@ namespace engine::scene {
 			store.Remove<Suspended>(row);
 	}
 
-	void StepCellSimulation(ecs::Store &store, bool viewed) {
+	void StepCellSimulation(ecs::Store &store, const CellSimulationHost &host) {
 		const bool active = store.HasResource<CellActivities>();
 		const auto *row = store.Get<StreamingSettings>(WorldStreamingServiceOf(store));
 		if (!active && (row == nullptr || !row->Enabled)) return;
@@ -708,10 +768,10 @@ namespace engine::scene {
 		CellActivities activities;
 		if (active) activities = std::move(*store.ResourceMutable<CellActivities>());
 		CellStep step{
-			store, subtrees, activities, settings, world::CellGrid{settings.CellSize}, store.Time().Tick
+			store, subtrees, activities, host, settings, world::CellGrid{settings.CellSize}, store.Time().Tick
 		};
 		RefreshSubtrees(store, subtrees);
-		AppendSimulationInterest(store, settings, viewed, step.Sources);
+		AppendSimulationInterest(store, settings, host.Viewed, step.Sources);
 		step.Occupy();
 		step.Measure();
 		step.Follow();
@@ -733,11 +793,11 @@ namespace engine::scene {
 		}
 	}
 
-	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, bool viewed) {
+	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, const CellSimulationHost &host) {
 		scheduler.Add(
 			"scene.cellSimulation",
 			ecs::Phase::PreSimulation,
-			[viewed](ecs::Store &store) { StepCellSimulation(store, viewed); },
+			[host](ecs::Store &store) { StepCellSimulation(store, host); },
 			ecs::SystemOrder{
 				{},
 				{},

@@ -58,7 +58,7 @@ namespace {
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Systems);
 			physics::RegisterPhysicsSystems(Systems);
-			scene::RegisterCellSimulationSystem(Systems, false);
+			scene::RegisterCellSimulationSystem(Systems, {});
 			(void)Part(workspace, {1008.0f, 0.5f, 16.0f}, {30.0f, 1.0f, 30.0f}, true);
 			for (int level = 0; level < 5; level++)
 				Crates.push_back(Part(

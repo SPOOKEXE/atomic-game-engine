@@ -336,7 +336,7 @@ streaming.CellResumed.Connect((cell, seconds) => note('up ' + cell + ' ' + Math.
 )"
 	);
 	engine::ecs::Scheduler systems;
-	scene::RegisterCellSimulationSystem(systems, false);
+	scene::RegisterCellSimulationSystem(systems, {});
 	const auto run = [&](int ticks) {
 		for (int tick = 0; tick < ticks; tick++) {
 			systems.Tick(store, 1.0f / 60.0f);
@@ -377,7 +377,8 @@ streaming.CellResumed.Connect((cell, seconds) => note('up ' + cell + ' ' + Math.
 	lease = visit();
 	run(4);
 	CHECK(count("Starts") == (stored ? 2 : 1));
-	CHECK(Heard(store) == rested + "up Town/cell/2/0/0 100;");
+	// Only a cell that is to be caught up is told how long it stood still.
+	CHECK(Heard(store) == rested + (stored ? "up Town/cell/2/0/0 100;" : "up Town/cell/2/0/0 0;"));
 	run(16);
 	if (!stored) {
 		// The wait it was in took up where it stopped.

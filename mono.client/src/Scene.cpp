@@ -869,7 +869,7 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(scheduler, true);
+		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = true});
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);

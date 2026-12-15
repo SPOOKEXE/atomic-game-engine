@@ -104,11 +104,13 @@ namespace engine::scene {
 		world::CellFailure Failure = world::CellFailure::None;
 		// The cell's revision after it happened.
 		uint64_t Revision = 0;
-		// Ticks it stood still, when it resumed.
+		// Ticks it stood still, when an `OfflineAdvance` cell resumed. Zero for
+		// any other, which is owed nothing.
 		uint64_t Away = 0;
 	};
 
-	// How long a resumed cell stood still, in seconds of simulation.
+	// How long a resumed `OfflineAdvance` cell stood still, in seconds of
+	// simulation. Zero for any other cell.
 	double SecondsAway(const ecs::Store &store, const StreamingEvent &event);
 
 	// Resource: what the last barriers did, read by each script runtime with a

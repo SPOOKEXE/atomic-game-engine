@@ -49,8 +49,8 @@ namespace engine::world {
 		// As above, and nobody in range at all takes it out of the world until
 		// somebody is. What changed in it is kept across a restart.
 		PersistAndUnload,
-		// As above, and the game is told how long it was away, so it can work
-		// out what would have happened.
+		// As above, and `CellResumed` tells the game how long it was away, so it
+		// can work out what would have happened.
 		OfflineAdvance,
 	};
 

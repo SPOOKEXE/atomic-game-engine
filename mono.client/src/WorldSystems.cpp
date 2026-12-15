@@ -35,7 +35,7 @@ namespace client {
 		engine::deform::RegisterSoftBodySystem(systems, true);
 		engine::deform::RegisterStrandSystem(systems, true);
 		engine::scene::RegisterOwnershipSystem(systems);
-		engine::scene::RegisterCellSimulationSystem(systems, true);
+		engine::scene::RegisterCellSimulationSystem(systems, {.Viewed = true});
 		engine::scene::RegisterTerrainSystem(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::game::RegisterWeatherGroundSystem(systems);

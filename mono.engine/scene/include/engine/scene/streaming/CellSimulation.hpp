@@ -24,6 +24,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace engine::ecs {
@@ -77,6 +78,25 @@ namespace engine::scene {
 		const CellActivity *Find(const world::CellCoordinate &cell) const;
 	};
 
+	// Writes down everything in a cell before it leaves the world, so another
+	// run can have it back. `game::RecordCell` is one.
+	//
+	// @param roots Every streamed subtree in the cell, players' own left out.
+	// @return Whether the cell may leave. One that may not stays loaded and is
+	//         asked again after the grace time.
+	using CellRecorder =
+		bool (*)(ecs::Store &store, const world::CellCoordinate &cell, std::span<const ecs::Entity> roots);
+
+	// What the process running `StepCellSimulation` adds to it.
+	struct CellSimulationHost {
+		// Whether somebody looks through the world's camera. False on a
+		// dedicated server, where it stands wherever it was authored.
+		bool Viewed = false;
+		// Called before a cell leaves the world, or null to keep it in memory
+		// only.
+		CellRecorder Record = nullptr;
+	};
+
 	// Ticks between two looks at who is near what.
 	inline constexpr uint64_t CELL_SIMULATION_INTERVAL = 4;
 
@@ -85,9 +105,13 @@ namespace engine::scene {
 	//
 	// Runs before physics. A moving body that is about to reach a stored cell has
 	// it back first, so it never falls through ground that is not there.
+	void StepCellSimulation(ecs::Store &store, const CellSimulationHost &host);
+
+	// Calls `record` for every cell that may leave the world and is in it, as a
+	// server does before it stops.
 	//
-	// @param viewed See `AppendSimulationInterest`.
-	void StepCellSimulation(ecs::Store &store, bool viewed);
+	// @return False when any of them could not be written down.
+	bool RecordEveryCell(ecs::Store &store, CellRecorder record);
 
 	// Puts every stored cell back and wakes everything. For a world about to be
 	// written out as a whole.
@@ -104,12 +128,14 @@ namespace engine::scene {
 	world::CellSimulation
 	SimulationOf(const StreamingSettings &settings, const StreamingCellDeclaration *declared);
 
+	// Whether a cell with this policy leaves the world while nobody is in range.
+	bool MayStore(world::CellSimulation simulation);
+
 	// Appends everybody a cell can be near to: each player's character, or the
 	// spawn of one without a body, every lease, the mouths another world looks in
 	// through, and the camera of a world nobody has joined.
 	//
-	// @param viewed Whether somebody looks through that camera. False on a
-	//               dedicated server, where it stands wherever it was authored.
+	// @param viewed See `CellSimulationHost::Viewed`.
 	void AppendSimulationInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,
@@ -118,9 +144,7 @@ namespace engine::scene {
 	);
 
 	// Adds `StepCellSimulation` ahead of everything that simulates.
-	//
-	// @param viewed See `AppendSimulationInterest`.
-	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, bool viewed);
+	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, const CellSimulationHost &host);
 
 	// The components above. Called by `RegisterStreamingComponents`.
 	void RegisterCellSimulationComponents();

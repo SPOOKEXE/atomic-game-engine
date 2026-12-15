@@ -5,10 +5,9 @@
 Phases 0 to 5 are built: a world can be cut into named cells, baked into
 bundles, put back whole before play, sent to each client only where that client
 is, filled in with scenery each client builds for itself, and seen or entered
-through a wormhole. Phase 6 is under way: a cell can stop simulating while
-nobody is near it, and leave the world while nobody is in range. What has left is
-kept in memory and in the world's own save, not yet in the DataStore. Phases 7
-and 8 and the Studio panel are not started.
+through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
+near it, leave the world while nobody is in range, and be as it was after the
+server restarts. Phases 7 and 8 and the Studio panel are not started.
 
 | Part | Where it is |
 |---|---|
@@ -21,6 +20,7 @@ and 8 and the Studio panel are not started.
 | Client cells and content that goes with them | `mono.client/src/ClientCells.cpp`, `ContentResidency.hpp` |
 | Cells behind a wormhole's mouth | `scene/streaming/PortalInterest.hpp` |
 | Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
+| What a cell keeps between runs of a server | `game/CellRecord.hpp`, `mono.server/src/CellRecords.cpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
 | Example | `StreamedTown.luau` |
@@ -83,8 +83,23 @@ Decisions the build made that the sections below leave open:
   with its cell starts again from the top when it returns. Waits on a tween, on
   `WaitForChild` or on an answer from outside run on, and cloth, soft bodies and
   particles do not rest.
-- `CellSuspended` and `CellResumed(cell, seconds)` tell a game when, and how long
-  a cell was away. Nothing is caught up unless the game does it there.
+- `CellSuspended` and `CellResumed(cell, seconds)` tell a game when a cell stops
+  and starts. `seconds` is how long an `OfflineAdvance` cell stood still and zero
+  for any other. Nothing is caught up unless the game does it there.
+- A cell is written down when it leaves the world and when the server stops, as
+  the difference from the world file: each subtree that is new or not as
+  authored, whole, and each authored one that is gone. They go to the
+  `world-cells` DataStore beside the scripts' one, through the same route, and
+  are laid over the world file at the next start before any script runs.
+- A subtree keeps its name in records wherever it goes: its authored path, or
+  `#<n>` for one the game made. Two records may name it after it changed cells,
+  and the later revision wins. What a record does not name is as the world file
+  has it, so an update to the game reaches everything nobody changed.
+- Kept is what a world file can say. Velocities, running scripts and anything
+  in a player's backpack or hands are not. A record that cannot be read is left
+  where it is and its cell stays loaded, so it is never written over.
+- A world on a supervised host keeps its stored cells in memory and in its
+  checkpoints, not in records.
 
 ### Measured
 
@@ -141,9 +156,6 @@ itself, and a link with real loss. Connection pressure is covered by
 
 What the next phases start from:
 
-- Simulation (6): `CellActivity::Contents` is the cell as `ecs::Store::Shelve`
-  wrote it, which only the world that wrote it can read. A DataStore record needs
-  names instead of handles.
 - Travel (7): `CellPriority::Travel` and a server lease with a `Player` already
   load a destination ahead of an arrival, which is what `StreamedTown.luau` does.
 - One path (8): a world without `Enabled` skips all of this. Making it one

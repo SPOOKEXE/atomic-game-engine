@@ -17,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.cellsimulation")
@@ -57,7 +58,7 @@ namespace {
 			Set(Service, "GraceSeconds", 0.5f);
 			Set(Service, "Simulation", Name(simulation));
 			Set(Service, "Enabled", true);
-			RegisterCellSimulationSystem(Systems, true);
+			RegisterCellSimulationSystem(Systems, {.Viewed = true});
 		}
 
 		template <class T> void Set(Entity instance, std::string_view property, const T &value) {
@@ -153,7 +154,8 @@ TEST_CASE(
 	for (const StreamingEvent &event : TakeStreamingNews(store, cursor).Events)
 		if (event.Kind == StreamingEventKind::Resumed && event.Coordinate == CellCoordinate{10, 0, 0}) {
 			woke = true;
-			CHECK(SecondsAway(store, event) > 0.1);
+			// It is owed nothing.
+			CHECK(SecondsAway(store, event) == 0.0);
 		}
 	CHECK(woke);
 
@@ -185,10 +187,26 @@ TEST_CASE(
 	ByteReader reader(saved);
 	REQUIRE(again.Load(reader));
 	engine::ecs::Scheduler systems;
-	RegisterCellSimulationSystem(systems, true);
-	for (int tick = 0; tick < 12; tick++)
-		systems.Tick(again, STEP);
-	town.Run(12);
+	RegisterCellSimulationSystem(systems, {.Viewed = true});
+	// Somebody walks out and back, and both say the same on the same ticks.
+	using Said = std::tuple<uint64_t, CellCoordinate, StreamingEventKind>;
+	const auto walk = [&](Store &world, const auto &tick) {
+		std::vector<Said> said;
+		StreamingEventCursor heard;
+		(void)TakeStreamingNews(world, heard);
+		for (int step = 0; step < 120; step++) {
+			const float x = 5.0f + 100.0f * static_cast<float>(step < 60 ? step : 120 - step) / 60.0f;
+			world.Set(eye, Transform{CFrame(Vector3{x, 5.0f, 5.0f})});
+			tick();
+			for (const StreamingEvent &event : TakeStreamingNews(world, heard).Events)
+				said.emplace_back(world.Time().Tick, event.Coordinate, event.Kind);
+		}
+		return said;
+	};
+	const std::vector<Said> replayed = walk(again, [&] { systems.Tick(again, STEP); });
+	const std::vector<Said> lived = walk(store, [&] { town.Run(1); });
+	CHECK(replayed.size() >= 4);
+	CHECK(replayed == lived);
 	CHECK(Saved(again) == Saved(store));
 
 	// Nothing may rest any more, so nothing does.
