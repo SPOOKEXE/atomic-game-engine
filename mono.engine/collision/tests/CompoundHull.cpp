@@ -130,7 +130,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a decomposition keeps the hollows of its mesh", "[compoundhull]") {
+TEST_CASE(
+	"a decomposition keeps its mesh's hollows, repeats to the byte and is searched by box", "[compoundhull]"
+) {
 	const Mesh torus = concave_fixture::Torus(1.0f, 0.25f);
 	const Mesh bowl = concave_fixture::Bowl(1.0f, 0.12f);
 	const Mesh corner = concave_fixture::Corner(2.0f, 0.5f, 0.7f);
@@ -180,6 +182,42 @@ TEST_CASE("a decomposition keeps the hollows of its mesh", "[compoundhull]") {
 	CHECK(ell.Mass.Centre.X == Approx(lean).epsilon(0.02));
 	CHECK(ell.Mass.Centre.Y == Approx(lean).epsilon(0.02));
 	CHECK(ell.Mass.Products.X < -0.05f);
+
+	// The same mesh gives the same bytes, and bad triangles among good ones are
+	// dropped and change nothing.
+	CHECK(Words(Build(torus)) == Words(ring));
+	CHECK(Words(Build(bowl)) == Words(dish));
+	constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+	constexpr float ENDLESS = std::numeric_limits<float>::infinity();
+	Mesh dirty = torus;
+	const auto base = static_cast<uint32_t>(dirty.Vertices.size());
+	dirty.Vertices.insert(dirty.Vertices.end(), {{NOT_A_NUMBER, 0, 0}, {0, ENDLESS, 0}, {0, 0, 1e20f}});
+	dirty.Indices.insert(
+		dirty.Indices.end(), {base, 0, 1, base + 1, 1, 2, base + 2, 2, 3, 5, 5, 6, 900000, 1, 2, 4}
+	);
+	CHECK(Words(Build(dirty)) == Words(ring));
+
+	// The hull tree finds exactly the hulls a box reaches.
+	std::array<uint32_t, MAXIMUM_COMPOUND_HULLS> found{};
+	for (int step = 0; step < 64; step++) {
+		const Vector3 middle{
+			float(step % 4) * 0.8f - 1.2f, float((step / 4) % 4) * 0.2f - 0.3f, float(step / 16) * 0.8f - 1.2f
+		};
+		const Vector3 half{0.2f, 0.1f, 0.3f};
+		const AABB box{middle - half, middle + half};
+		std::vector<uint32_t> expected;
+		for (uint32_t hull = 0; hull < ring.Hulls.size(); hull++) {
+			if (ring.Hulls[hull].Bounds.Overlaps(box)) {
+				expected.push_back(hull);
+			}
+		}
+		const size_t count = OverlapHulls(ring, box, found);
+		CHECK(std::vector<uint32_t>(found.begin(), found.begin() + count) == expected);
+	}
+	// The hole is empty.
+	CHECK(OverlapHulls(ring, AABB{{-0.3f, -0.3f, -0.3f}, {0.3f, 0.3f, 0.3f}}, found) == 0);
+	// A short buffer is filled and not overrun.
+	CHECK(OverlapHulls(ring, ring.Bounds, std::span(found).first(3)) == 3);
 }
 
 TEST_CASE("a convex mesh becomes one hull", "[compoundhull]") {
@@ -204,40 +242,7 @@ TEST_CASE("a convex mesh becomes one hull", "[compoundhull]") {
 	}
 }
 
-TEST_CASE("the same mesh gives the same bytes", "[compoundhull]") {
-	for (const Mesh &mesh : {concave_fixture::Torus(1.0f, 0.25f), concave_fixture::Bowl(1.0f, 0.12f)}) {
-		CHECK(Words(Build(mesh)) == Words(Build(mesh)));
-	}
-}
-
-TEST_CASE("the hull tree finds exactly the hulls a box reaches", "[compoundhull]") {
-	const CompoundHull ring = Build(concave_fixture::Torus(1.0f, 0.25f));
-	std::array<uint32_t, MAXIMUM_COMPOUND_HULLS> found{};
-	for (int step = 0; step < 64; step++) {
-		const Vector3 middle{
-			float(step % 4) * 0.8f - 1.2f, float((step / 4) % 4) * 0.2f - 0.3f, float(step / 16) * 0.8f - 1.2f
-		};
-		const Vector3 half{0.2f, 0.1f, 0.3f};
-		const AABB box{middle - half, middle + half};
-		std::vector<uint32_t> expected;
-		for (uint32_t hull = 0; hull < ring.Hulls.size(); hull++) {
-			if (ring.Hulls[hull].Bounds.Overlaps(box)) {
-				expected.push_back(hull);
-			}
-		}
-		const size_t count = OverlapHulls(ring, box, found);
-		CHECK(std::vector<uint32_t>(found.begin(), found.begin() + count) == expected);
-	}
-	// The hole is empty.
-	CHECK(OverlapHulls(ring, AABB{{-0.3f, -0.3f, -0.3f}, {0.3f, 0.3f, 0.3f}}, found) == 0);
-	// A short buffer is filled and not overrun.
-	CHECK(OverlapHulls(ring, ring.Bounds, std::span(found).first(3)) == 3);
-}
-
 TEST_CASE("a hostile mesh decomposes to something bounded", "[compoundhull]") {
-	constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
-	constexpr float ENDLESS = std::numeric_limits<float>::infinity();
-
 	// Nothing usable gives nothing solid.
 	CHECK_FALSE(Build(Mesh{}).Solid());
 	CHECK_FALSE(Build(Mesh{{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1}}).Solid());
@@ -245,20 +250,11 @@ TEST_CASE("a hostile mesh decomposes to something bounded", "[compoundhull]") {
 	CHECK_FALSE(Build(Mesh{{{0, 0, 0}, {1, 1, 1}, {2, 2, 2}}, {0, 1, 2}}).Solid());
 	CHECK_FALSE(Build(Mesh{{{0, 0, 0}, {1e30f, 0, 0}, {0, 1e30f, 0}}, {0, 1, 2}}).Solid());
 
-	// Bad triangles among good ones are dropped and change nothing else.
-	const Mesh torus = concave_fixture::Torus(1.0f, 0.25f);
-	Mesh dirty = torus;
-	const auto base = static_cast<uint32_t>(dirty.Vertices.size());
-	dirty.Vertices.insert(dirty.Vertices.end(), {{NOT_A_NUMBER, 0, 0}, {0, ENDLESS, 0}, {0, 0, 1e20f}});
-	dirty.Indices.insert(
-		dirty.Indices.end(), {base, 0, 1, base + 1, 1, 2, base + 2, 2, 3, 5, 5, 6, 900000, 1, 2, 4}
-	);
-	CHECK(Words(Build(dirty)) == Words(Build(torus)));
-
 	// A sheet, an open bowl, a mesh through itself and a cloud of loose crossing
 	// triangles all stay in bounds and collide.
 	const Mesh sheet{{{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}}, {0, 1, 2, 0, 2, 3}};
 	const Mesh open = concave_fixture::Bowl(1.0f, 0.0f);
+	const Mesh torus = concave_fixture::Torus(1.0f, 0.25f);
 	Mesh crossed = torus;
 	crossed.Append(concave_fixture::Box({0.9f, 0.1f, 0.1f}), {0.3f, 0.05f, 0.0f});
 	crossed.Append(torus, {0.6f, 0.1f, 0.2f});
@@ -273,7 +269,7 @@ TEST_CASE("a hostile mesh decomposes to something bounded", "[compoundhull]") {
 		shards.Vertices.push_back({value[0], value[1], value[2]});
 		shards.Indices.push_back(at);
 	}
-	for (const Mesh *mesh : std::initializer_list<const Mesh *>{&sheet, &open, &crossed, &shards}) {
+	for (const Mesh *mesh : std::initializer_list<const Mesh *>{&sheet, &crossed, &shards}) {
 		const CompoundHull compound = Build(*mesh);
 		REQUIRE(compound.Solid());
 		CheckBounded(compound);
@@ -281,6 +277,8 @@ TEST_CASE("a hostile mesh decomposes to something bounded", "[compoundhull]") {
 
 	// An open bowl still holds its hollow.
 	const CompoundHull dish = Build(open);
+	REQUIRE(dish.Solid());
+	CheckBounded(dish);
 	CHECK(dish.Hulls.size() > 4);
 	for (const ConvexHull &hull : dish.Hulls) {
 		CHECK(OutsideHull(hull, {0.0f, -0.4f, 0.0f}) > 0.1f);

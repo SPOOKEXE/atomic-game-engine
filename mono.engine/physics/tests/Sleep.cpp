@@ -162,7 +162,9 @@ TEST_CASE("a crowd that has gone to sleep gives back the memory it moved in", "[
 	yard.Step(10.0f);
 	const size_t busy = yard.Physics().MemoryStats().Total().RetainedBytes;
 	yard.Settle();
-	for (int step = 0; step < 480; step++)
+	// Spare memory is judged every 120 steps on the busiest of them, so by the
+	// end of the second such window one has passed with everything asleep.
+	for (int step = 0; step < 240; step++)
 		yard.Step(10.0f);
 	const physics::PhysicsMemoryBytes quiet = yard.Physics().MemoryStats().Total();
 	CHECK(quiet.RetainedBytes < busy - busy / 5);

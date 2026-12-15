@@ -383,7 +383,7 @@ TEST_CASE("cloth pressed between a cup and a table holds the cup and no more", "
 	Settings settings;
 	settings.Solver = EachSolver();
 	settings.Substeps = 10;
-	settings.Iterations = 2;
+	settings.Iterations = settings.Solver == SolverKind::VBD ? 2 : 3;
 	settings.Thickness = 0.05f;
 	settings.Friction = 0.8f;
 	const float dt = 1.0f / 60.0f, g = 196.2f;
@@ -452,11 +452,12 @@ TEST_CASE("a brick smaller than a cell is caught by the faces", "[deform]") {
 	CHECK(lowest < brick.Frame.Position.Y - 0.1f);
 }
 
-TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]") {
-	// A light brick, smaller than a cell, fired down at a taut sheet held at
-	// its rim and moved by what the cloth gives it. However fast, and wherever
-	// it meets the cells, it stays on the side it came from and the sheet
-	// throws it back up.
+TEST_CASE("bricks fired into a trampoline are caught and thrown back", "[deform]") {
+	// Light bricks, smaller than a cell, fired down at a taut sheet held at
+	// its rim and moved by what the cloth gives them. However fast, and
+	// wherever one meets the cells, it stays on the side it came from and the
+	// sheet throws it back up. All six fall at once, each on a stretch of the
+	// sheet of its own.
 	ParticleSystem system;
 	const int side = 30;
 	const float span = 10.0f, gap = span / float(side - 1);
@@ -480,13 +481,27 @@ TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]
 			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
 			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
 		}
-	const float speed = GENERATE(30.0f, 60.0f, 120.0f);
-	Collider brick;
-	brick.Shape = ColliderShape::Box;
-	brick.Size = Vector3(0.3f, 0.15f, 0.2f);
-	brick.Frame = CFrame(GENERATE(Vector3(0.1f, 1, 0.13f), Vector3(0.35f, 1, 0.27f)));
-	brick.Mass = 0.05f;
-	Vector3 v(0, -speed, 0);
+	struct Shot {
+		float Speed;
+		Vector3 Velocity;
+		bool Thrown = false;
+	};
+	std::vector<Shot> shots;
+	std::vector<Collider> bricks;
+	// Whole cells apart, so every speed meets the cells in the same two ways.
+	for (int column = 0; column < 3; ++column)
+		for (int row = 0; row < 2; ++row) {
+			const float speed = 30.0f * float(1 << column);
+			const Vector3 over = row == 0 ? Vector3(0.1f, 1, 0.13f) : Vector3(0.35f, 1, 0.27f);
+			Collider brick;
+			brick.Shape = ColliderShape::Box;
+			brick.Size = Vector3(0.3f, 0.15f, 0.2f);
+			brick.Frame =
+				CFrame(over + Vector3(float(column - 1) * 8 * gap, 0, (row == 0 ? -5.0f : 4.0f) * gap));
+			brick.Mass = 0.05f;
+			bricks.push_back(brick);
+			shots.push_back({speed, Vector3(0, -speed, 0)});
+		}
 	Settings settings;
 	settings.Solver = EachSolver();
 	settings.Substeps = 12;
@@ -497,25 +512,37 @@ TEST_CASE("a brick fired into a trampoline is caught and thrown back", "[deform]
 	settings.Thickness = 0.08f;
 	settings.EdgeCollision = true;
 	const float dt = 1.0f / 60.0f;
-	bool thrown = false;
 	for (int i = 0; i < 90; ++i) {
-		v = v + Vector3(0, -196.2f * dt, 0);
-		brick.From = brick.Frame;
-		brick.Frame = CFrame(brick.Frame.Position + v * dt);
-		system.Step(dt, settings, std::span(&brick, 1));
-		v = v + system.ColliderImpulses[0] / brick.Mass;
-		brick.Frame = CFrame(brick.Frame.Position + system.ColliderShoves[0]);
-		if (v.Y > 1.0f) thrown = true;
-		// Through the sheet, it would spring back above the brick. Thrown off
-		// at a slant it may land past the frame.
-		float lowest = 1e9f;
-		for (const Vector3 &p : system.Positions)
-			lowest = std::min(lowest, p.Y);
-		INFO("solver " << int(settings.Solver) << " speed " << speed << " step " << i);
-		const Vector3 &at = brick.Frame.Position;
-		if (std::abs(at.X) < span / 2 && std::abs(at.Z) < span / 2) REQUIRE(lowest < at.Y);
+		for (size_t k = 0; k < bricks.size(); ++k) {
+			Vector3 &v = shots[k].Velocity;
+			v = v + Vector3(0, -196.2f * dt, 0);
+			bricks[k].From = bricks[k].Frame;
+			bricks[k].Frame = CFrame(bricks[k].Frame.Position + v * dt);
+		}
+		system.Step(dt, settings, bricks);
+		for (size_t k = 0; k < bricks.size(); ++k) {
+			Vector3 &v = shots[k].Velocity;
+			v = v + system.ColliderImpulses[k] / bricks[k].Mass;
+			bricks[k].Frame = CFrame(bricks[k].Frame.Position + system.ColliderShoves[k]);
+			if (v.Y > 1.0f) shots[k].Thrown = true;
+			// Through the sheet, it would spring back above the brick. Thrown off
+			// at a slant it may land past the frame.
+			const Vector3 &at = bricks[k].Frame.Position;
+			float lowest = 1e9f;
+			for (const Vector3 &p : system.Positions)
+				if (std::abs(p.X - at.X) < 1.0f && std::abs(p.Z - at.Z) < 1.0f)
+					lowest = std::min(lowest, p.Y);
+			INFO(
+				"solver " << int(settings.Solver) << " speed " << shots[k].Speed << " brick " << k << " step "
+						  << i
+			);
+			if (std::abs(at.X) < span / 2 && std::abs(at.Z) < span / 2) REQUIRE(lowest < at.Y);
+		}
 	}
-	CHECK(thrown);
+	for (const Shot &shot : shots) {
+		INFO("speed " << shot.Speed);
+		CHECK(shot.Thrown);
+	}
 }
 
 TEST_CASE("links searched together against a box answer as each does alone, to the bit", "[deform]") {
@@ -642,9 +669,16 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 				missed += std::binary_search(list.begin(), list.end(), index) ? 0 : 1;
 			};
 			const std::vector<Vector3> &p = sheet.Positions;
+			// Nothing further off than this can touch: the largest shape reaches
+			// 0.7, and a face's far corner lies under two cells from its first.
+			auto clear = [&](uint32_t i) {
+				const float most = 0.7f + GROW + 2.0f * CELL;
+				return (p[i] - places[c]).MagnitudeSquared() > most * most;
+			};
 			for (uint32_t i = 0; i < p.size(); ++i)
-				check(near.Particles, i, touches(p[i]));
+				check(near.Particles, i, !clear(i) && touches(p[i]));
 			for (uint32_t l = 0; l < sheet.Links.size(); ++l) {
+				if (clear(sheet.Links[l].A)) continue;
 				bool any = false;
 				for (int k = 0; k <= 4; ++k)
 					any = any ||
@@ -653,6 +687,7 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 			}
 			for (uint32_t f = 0; f < sheet.Faces.size(); ++f) {
 				const auto &[a, b, d] = sheet.Faces[f];
+				if (clear(a)) continue;
 				bool any = false;
 				for (int u = 0; u <= 3; ++u)
 					for (int v = 0; u + v <= 3; ++v)

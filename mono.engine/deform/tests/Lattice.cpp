@@ -147,7 +147,8 @@ namespace {
 		settings.Substeps = 12;
 		settings.Iterations = 2;
 		settings.Damping = 0.2f;
-		for (int i = 0; i < 300; ++i)
+		// Settled to a hundredth of a stud well before this.
+		for (int i = 0; i < 180; ++i)
 			system.Step(1.0f / 60.0f, settings, {});
 		return system.Positions[lattice.Particle(columns / 2, 0)].Y;
 	}
@@ -379,7 +380,8 @@ TEST_CASE("a spring sheet hangs longer by one over its stretch strength", "[defo
 		settings.Substeps = 12;
 		settings.Iterations = 2;
 		settings.Damping = 0.2f;
-		for (int i = 0; i < 400; ++i)
+		// Settled to a hundredth of its height well before this.
+		for (int i = 0; i < 280; ++i)
 			system.Step(1.0f / 60.0f, settings, {});
 		// How much longer the middle column hangs than its rest.
 		return (system.Positions[lattice.Particle(8, 15)].Y - system.Positions[lattice.Particle(8, 0)].Y) /
