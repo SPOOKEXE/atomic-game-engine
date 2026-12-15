@@ -26,6 +26,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
+#include <thread>
+#include <vector>
 
 TEST_SUITE_ID("engine.deform.clothsystem")
 TEST_DEPENDS("engine.deform.lattice")
@@ -548,20 +551,43 @@ namespace {
 			}
 		}
 
+		// No assertions from here to `Pull`: each table runs on its own thread,
+		// and Catch2 takes results from one.
 		void PullTo(float x) {
-			Write(Puller, "CFrame", core::CFrame(core::Vector3(5 + x, 4.1f, 0)));
+			const core::CFrame at(core::Vector3(5 + x, 4.1f, 0));
+			if (!Store.SetProperty(Puller, core::Name("CFrame"), &at, sizeof(at))) Wild++;
 		}
 		void Run(float seconds, float from, float to) {
 			const int ticks = int(seconds * 60.0f + 0.5f);
 			for (int i = 0; i < ticks; ++i) {
 				PullTo(from + (to - from) * float(i + 1) / float(ticks));
 				Scheduler.Tick(Store, 1.0f / 60.0f);
-				CHECK(Sane());
+				if (!Sane()) Wild++;
 			}
 		}
 		core::Vector3 Cup(size_t k) const {
 			return Store.Get<scene::Transform>(Cups[k])->Frame.Position;
 		}
+		std::array<core::Vector3, 4> Placed() const {
+			return {Cup(0), Cup(1), Cup(2), Cup(3)};
+		}
+		// The whole pull, with the cups read where the test looks at them.
+		void Pull() {
+			Run(1.0f, START, START);
+			Rested = Placed();
+			Run(4.0f, START, 0);
+			Ridden = Placed();
+			// Stood still a moment, so what moves next is the yank's.
+			Run(0.25f, 0, 0);
+			Stood = Placed();
+			// A yank of 9 studs in a tenth of a second: the cloth leaves the cups.
+			Run(0.1f, 0, 9);
+			Run(1.0f, 9, 9);
+			Yanked = Placed();
+		}
+		std::array<core::Vector3, 4> Rested, Ridden, Stood, Yanked;
+		// Ticks that ended with something thrown.
+		int Wild = 0;
 		// Nothing thrown: every cup slow and above the floor, the cloth whole.
 		bool Sane() const {
 			for (const ecs::Entity cup : Cups) {
@@ -583,39 +609,43 @@ namespace {
 TEST_CASE(
 	"cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown", "[deform]"
 ) {
-	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	const bool edge = GENERATE(false, true);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << (edge ? " edge" : " point"));
-	Tablecloth world(solver, edge);
-	world.Run(1.0f, Tablecloth::START, Tablecloth::START);
-	// Resting on the cloth, which rests on the table: the cloth's thickness
-	// twice over the table top (4) and the cup's half, less a tick's fall.
-	for (size_t k = 0; k < 4; ++k) {
-		INFO("cup " << k);
-		CHECK(world.Cup(k).Y > 4.47f);
-		CHECK(world.Cup(k).Y < 4.55f);
+	struct Table {
+		scene::ClothSolver Solver;
+		bool Edge;
+		std::unique_ptr<Tablecloth> World;
+	};
+	std::vector<Table> tables;
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const bool edge : {false, true})
+			tables.push_back({solver, edge, std::make_unique<Tablecloth>(solver, edge)});
+	{
+		std::vector<std::jthread> threads;
+		for (const Table &table : tables)
+			threads.emplace_back([&world = *table.World] {
+				world.Store.BindToCallingThread();
+				world.Pull();
+			});
 	}
-	// A slow pull of 2 studs: the grippy cups ride the cloth along and stay on
-	// it, never ahead of it.
-	world.Run(4.0f, Tablecloth::START, 0);
-	for (size_t k = 0; k < 4; ++k) {
-		INFO("cup " << k);
-		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X > 1.5f);
-		CHECK(world.Cup(k).X - Tablecloth::PLACES[k].X < 2.2f);
-		CHECK(world.Cup(k).Y > 4.47f);
-	}
-	// Stood still a moment, so what moves next is the yank's.
-	world.Run(0.25f, 0, 0);
-	std::array<core::Vector3, 4> stood;
-	for (size_t k = 0; k < 4; ++k)
-		stood[k] = world.Cup(k);
-	// A yank of 9 studs in a tenth of a second: the cloth leaves the cups.
-	world.Run(0.1f, 0, 9);
-	world.Run(1.0f, 9, 9);
-	for (size_t k = 0; k < 4; ++k) {
-		INFO("cup " << k);
-		CHECK(std::abs(world.Cup(k).X - stood[k].X) < 1.5f);
-		CHECK(world.Cup(k).Y > 4.3f);
+	for (const Table &table : tables) {
+		Tablecloth &world = *table.World;
+		world.Store.BindToCallingThread();
+		INFO((table.Solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << (table.Edge ? " edge" : " point"));
+		CHECK(world.Wild == 0);
+		for (size_t k = 0; k < 4; ++k) {
+			INFO("cup " << k);
+			// Resting on the cloth, which rests on the table: the cloth's
+			// thickness twice over the table top (4) and the cup's half, less a
+			// tick's fall.
+			CHECK(world.Rested[k].Y > 4.47f);
+			CHECK(world.Rested[k].Y < 4.55f);
+			// A slow pull of 2 studs: the grippy cups ride the cloth along and
+			// stay on it, never ahead of it.
+			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X > 1.5f);
+			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X < 2.2f);
+			CHECK(world.Ridden[k].Y > 4.47f);
+			CHECK(std::abs(world.Yanked[k].X - world.Stood[k].X) < 1.5f);
+			CHECK(world.Yanked[k].Y > 4.3f);
+		}
 	}
 }
 
