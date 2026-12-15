@@ -1,31 +1,29 @@
 # deform - module invariants
 
-L9, `shared` tier. Deformable bodies: XPBD particle solvers for cloth lattices
-and soft bodies, and the scene systems that step them. Server and client run
-the same code from the same inputs.
+L9, `shared` tier. Cloth, soft bodies and strands: particle solvers (XPBD and
+VBD) and the scene systems that step them. Server and client run the same code
+from the same inputs.
 
-## What it does not depend on, and why
+## Dependencies
 
-- **No `script`, no VM.** Script methods for cloth and soft bodies live in
-  `script` and call down into this module. A solver that called up into a VM
-  could not be stepped by a server with scripting disabled.
-- **No `render`.** This module writes particle positions into scene rows; the
-  renderer reads them like any other mesh data. A solver that uploaded its own
-  buffers would need a GPU to run on a server.
-- **No `assets`.** A lattice is built from numbers and scene rows. Anything
-  that needs a decoded mesh gets it through `scene`'s catalogue.
+- `physics`, for the colliders a particle is pushed out of and the bodies it
+  pushes back.
+- `assets`, only for the built-in primitive meshes. A published mesh arrives
+  through `scene`.
+- No script VM. `script` binds its methods and calls down, so a server without
+  scripting can still step these.
+- No `render`. Particles go into scene rows and the renderer reads them.
 
 ## What a reviewer should refuse
 
-- **Wall-clock time in a step.** The solver advances in fixed substeps from the
-  tick's delta. Two machines given the same inputs must produce the same
-  particles, so no `Clock`, no thread-order-dependent accumulation, and no
-  unordered container iterated into a result.
-- **A constraint solved in an order that depends on memory layout.** Constraint
-  lists are built in a fixed order and kept in it; a parallel solve must colour
-  constraints first, never race on shared particles.
-- **Pinning by overwriting `previous` only.** An anchored particle must have
-  both its position and its previous position set, or it gains velocity the
-  frame it is released.
-- **Raising compliance to hide instability.** Explosions come from too few
-  substeps or a degenerate rest length; fix those.
+- Wall-clock time in a step, or an unordered container walked into a result. The
+  solver takes fixed substeps of the tick's delta.
+- An order that depends on memory layout or on workers. Constraints keep their
+  built order, and a parallel pass colours them first so no two in a colour share
+  a particle.
+- Pinning a particle by its previous position only. Set both, or it gains speed
+  when released.
+- More compliance to hide an explosion. Look for too few substeps or a
+  degenerate rest length.
+
+Measure with `just cloth-solver-bench`.
