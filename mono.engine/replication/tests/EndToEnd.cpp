@@ -26,6 +26,10 @@ using engine::net::Transport;
 
 using namespace replication_wire;
 
+namespace {
+	struct Mark {};
+}
+
 TEST_CASE(
 	"editable image space and pixels survive encrypted snapshot and observed delta",
 	"[replication][editableimage][import]"
@@ -440,6 +444,26 @@ TEST_CASE("movement streams as deltas after the join", "[replication]") {
 		REQUIRE(wire.Client.Get<Spot>(entity)->X == 20.0f);
 	}
 	REQUIRE(wire.Replica_.Stats().Deltas > 0);
+}
+
+TEST_CASE("a tag put on and taken off after the join crosses both ways", "[replication]") {
+	engine::ecs::Components::Register<Mark>("replication.test.Mark");
+	Wire wire;
+	wire.Authority_.Replicate(Name("replication.test.Mark"), engine::replication::ChangeDetection::Signature);
+	const Entity entity = wire.Server.Create();
+	wire.Server.Set<Spot>(entity, Spot{});
+	REQUIRE(wire.Join());
+
+	wire.Server.Set(entity, Mark{});
+	for (int tick = 0; tick < 8; tick++)
+		wire.Tick();
+	REQUIRE(wire.Client.Has<Mark>(entity));
+
+	wire.Server.Remove<Mark>(entity);
+	for (int tick = 0; tick < 8; tick++)
+		wire.Tick();
+	CHECK_FALSE(wire.Client.Has<Mark>(entity));
+	CHECK(wire.Client.Alive(entity));
 }
 
 TEST_CASE("a value no delta message can hold crosses as a staged overlay", "[replication]") {

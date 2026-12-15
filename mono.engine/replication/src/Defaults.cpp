@@ -23,33 +23,19 @@ namespace engine::replication {
 		// `gui.Element` on it, so a client held the shape of an interface and
 		// none of it - which reads as the server having authored nothing.
 		//
-		// **`effects.` was proposed at v0.19 and refused, and the refusal is
-		// worth keeping here because the proposal is a reasonable one to make
-		// twice.** `docs/retired/ARCH_REVIEW.md` §D3 noticed that no particle, beam or
-		// trail ever reaches a client and read that as an omission. It is the
-		// design, and adding the prefix would break joining outright:
+		// **`effects.` stays out on purpose.** The join snapshot carries those rows,
+		// because `Store::Save` writes every component and a replica registers the
+		// module. A delta does not:
 		//
-		// - **A replica does not register the module at all.**
-		//   `client::BuildReplicatedWorld` registers `scene`, `gui`, `script`,
-		//   `client` and `replication` and stops there; effects arrive on a
-		//   `--game` client because the *world loader* registers them.
-		//   `ecs::LoadSnapshot` refuses a whole snapshot that names a component
-		//   the build does not have, so one `ParticleEmitter` in a server world
-		//   would fail every join.
-		// - **The rows would arrive empty if it did.** `Beam::Attachment0`,
-		//   `Trail::Attachment0` and `EmitterSlot::Index` are all deliberately
-		//   dropped by their own writers and cleared by their readers, because a
-		//   handle and a pool index are facts about one process. A replicated
-		//   beam has no endpoints and draws nothing.
-		// - **And it is the three largest rows in the engine.**
-		//   `effects.ParticleEmitter` is 1264 bytes and all of it is trivially
-		//   copyable, so it would take the signature path and be hashed per row
-		//   per tick. `examples/StressParticles.luau` builds 102,400 emitters.
+		// - **The rows would arrive empty.** `Beam::Attachment0`,
+		//   `Trail::Attachment0` and `EmitterSlot::Index` are dropped by their own
+		//   writers, because a handle and a pool index are facts about one process.
+		//   A replicated beam has no endpoints and draws nothing.
+		// - **They are the widest rows in the engine**, trivially copyable, so each
+		//   would take the signature path and be hashed per row per tick.
 		//
-		// A server-spawned effect that a client should see is the *instance*
-		// crossing - `ecs.InstanceClass` already does - and the client rebuilding
-		// the component from its class. That is a feature with a design, not a
-		// prefix.
+		// What crosses is the *instance*, and the client makes the component from its
+		// class.
 		//
 		// A script-declared component never needs a prefix or an entry here. The
 		// `replicated` tag is what shares it: `Authority::DiscoverSchemas` picks
@@ -610,13 +596,7 @@ namespace engine::replication {
 				// applies one layer down. A script the author disabled must not
 				// run on a client either.
 				//
-				// **What a delta cannot say is that a tag was *removed*, and
-				// that is the delta path's shape rather than this rule's.** A
-				// message names rows to write; nothing in it says "this entity
-				// stopped carrying that". A script switched back on mid-session
-				// therefore stays switched off on a client until a snapshot -
-				// which sweeps what it does not mention - reaches it. Sending
-				// the removal is a wire change and wants a caller asking for it.
+				// Taking a tag off crosses as a removal, like any component's.
 				if (type.Size > 0 && !type.Serialisable) {
 					continue;
 				}

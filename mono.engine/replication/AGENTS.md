@@ -64,10 +64,11 @@ world decided it (layout results, keyboard focus, cameras).
   `CannotBeSigned`.
 - Declare a component observed only if every write marks its dirty bit. `Store::EachBatch` gives raw columns and marks
   nothing.
-- A delta cannot say that a tag was removed. The client keeps it until a snapshot.
+- A component or tag that an entity stops carrying crosses as a removal in the delta.
 - World resources reach every client, because interest filters entities. Never replicate the script `SourceCache`: it
   would send server scripts to everybody. `script.Program` is the per-instance row that interest can hide.
-- `effects.` stays local. A replica does not register it, and one unknown component in a snapshot fails the join.
+- `effects.` stays out of the delta. The join snapshot still carries it, so a replica must register it: one unknown
+  component in a snapshot fails the join.
 - `gui.Label` on an entity with `gui.Entry` is left out of the delta and the audit, because a `TextBox` holds what a
   person is typing. The cost: a script's later write to `TextBox.Text` does not reach a joined client.
 - Attributes cross per instance as changes against the revision that client holds, never as the whole table per tick.
