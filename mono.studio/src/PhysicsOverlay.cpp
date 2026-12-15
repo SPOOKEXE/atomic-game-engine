@@ -39,9 +39,17 @@ namespace studio {
 
 	void Editor::DrawPhysicsOverlay(size_t viewport, const PanelProjection &panel) {
 		const PhysicsOverlayWants wants{
-			ShowPhysicsContacts, ShowPhysicsJoints, ShowPhysicsMass, ShowPhysicsSleep
+			ShowPhysicsContacts,
+			ShowPhysicsJoints,
+			ShowPhysicsMass,
+			ShowPhysicsSleep,
+			ShowPhysicsVehicles,
+			ShowPhysicsRagdolls,
 		};
-		if (!(wants.Contacts || wants.Joints || wants.Mass || wants.Sleep) || Universe == nullptr) return;
+		if (!(wants.Contacts || wants.Joints || wants.Mass || wants.Sleep || wants.Vehicles ||
+			  wants.Ragdolls) ||
+			Universe == nullptr)
+			return;
 		ImDrawList *list = Overlays[viewport].List;
 		if (list == nullptr) return;
 		std::vector<OverlayLine> lines;

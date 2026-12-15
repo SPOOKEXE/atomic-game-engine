@@ -37,8 +37,8 @@ namespace engine::physics {
 	// Ragdolls that hang from nothing, limbs that name a bone the rig does not
 	// have or hang from a limb that is not there, limits whose lower end is above
 	// the upper, limbs that overlap where the character stands and would push
-	// apart when it goes limp, and characters with no room to get up where they
-	// are. By controller.
+	// apart when it goes limp, and, in a world physics was prepared for,
+	// characters with no room to get up where they are. By controller.
 	std::vector<RigProblem> CheckRagdolls(ecs::Store &store);
 
 	// What one wheel did in the last step.
@@ -64,6 +64,9 @@ namespace engine::physics {
 	// allows.
 	struct LimbPreview {
 		ecs::Entity Bone;
+		// The bone, where the joint to its parent limb turns.
+		core::CFrame Joint;
+		// The limb's middle.
 		core::CFrame Frame;
 		core::Vector3 Size;
 		scene::ShapeKind Shape = scene::ShapeKind::Box;

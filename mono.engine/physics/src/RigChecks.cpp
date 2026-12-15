@@ -2,6 +2,7 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/HeldCharacters.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/RigChecks.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -142,7 +143,8 @@ namespace engine::physics {
 		for (const scene::RagdollLimbUse &use : scene::RagdollLimbs(store, controller)) {
 			LimbPreview limb;
 			limb.Bone = use.Bone;
-			limb.Frame = scene::ResolveBone(store, use.Bone) * use.Limb.Offset;
+			limb.Joint = scene::ResolveBone(store, use.Bone);
+			limb.Frame = limb.Joint * use.Limb.Offset;
 			limb.Size = use.Limb.Size;
 			limb.Shape = use.Limb.Shape;
 			limb.Parent = limbs.empty() ? 0 : use.Parent;
@@ -215,7 +217,9 @@ namespace engine::physics {
 
 			const Entity root = scene::RootOfHumanoid(store, humanoid);
 			const scene::Transform *placed = store.Get<scene::Transform>(root);
-			if (placed == nullptr || scene::HoldOf(store, humanoid) != nullptr) continue;
+			if (placed == nullptr || scene::HoldOf(store, humanoid) != nullptr ||
+				!store.HasResource<PhysicsWorld>())
+				continue;
 			std::vector<Entity> ignored = scene::RagdollBodies(store, controller);
 			ignored.push_back(root);
 			std::sort(ignored.begin(), ignored.end(), ByEntity);

@@ -5987,13 +5987,16 @@ namespace studio {
 		bool ShowColliders = false;
 
 		// The viewport physics overlay, each part off by default: contact points
-		// and normals, joints with their axes and limits, centres of mass, and
-		// bodies awake or asleep by sleeping set. See `PhysicsOverlay.cpp`.
+		// and normals, joints with their axes and limits, centres of mass, bodies
+		// awake or asleep by sleeping set, wheels on the ground, and the limbs and
+		// limits of ragdolls. See `PhysicsOverlay.cpp`.
 		//@{
 		bool ShowPhysicsContacts = false;
 		bool ShowPhysicsJoints = false;
 		bool ShowPhysicsMass = false;
 		bool ShowPhysicsSleep = false;
+		bool ShowPhysicsVehicles = false;
+		bool ShowPhysicsRagdolls = false;
 		//@}
 
 		// Draws the physics overlay into one viewport.

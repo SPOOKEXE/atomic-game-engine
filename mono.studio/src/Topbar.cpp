@@ -219,6 +219,8 @@ namespace studio {
 		toggle("View", "Viewport Diagnostics", "Joints and Limits", &ShowPhysicsJoints);
 		toggle("View", "Viewport Diagnostics", "Centres of Mass", &ShowPhysicsMass);
 		toggle("View", "Viewport Diagnostics", "Sleep and Islands", &ShowPhysicsSleep);
+		toggle("View", "Viewport Diagnostics", "Wheels", &ShowPhysicsVehicles);
+		toggle("View", "Viewport Diagnostics", "Ragdoll Limbs", &ShowPhysicsRagdolls);
 		run({.Menu = "View", .Label = "Collider Shape", .Section = "Viewport Diagnostics", .Draw = [this] {
 				 DrawColliderShapeMenu();
 			 }});

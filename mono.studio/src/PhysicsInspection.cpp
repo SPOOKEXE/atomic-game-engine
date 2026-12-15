@@ -3,12 +3,14 @@
 #include <engine/physics/BreakReport.hpp>
 #include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/RigChecks.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +51,8 @@ namespace studio {
 		constexpr uint32_t BROKEN = Colour(255, 60, 60);
 		constexpr uint32_t MASS = Colour(255, 230, 40);
 		constexpr uint32_t AWAKE = Colour(80, 255, 120);
+		constexpr uint32_t WHEEL = Colour(60, 200, 255);
+		constexpr uint32_t LIMB = Colour(255, 200, 120);
 		constexpr uint32_t AXES[3] = {Colour(255, 70, 70), Colour(70, 255, 70), Colour(80, 130, 255)};
 
 		// A stable colour for one sleeping set.
@@ -75,29 +79,6 @@ namespace studio {
 			if ((first.Position - second.Position).Magnitude() > CYCLE_DISTANCE) return false;
 			const float same = std::abs(glm::dot(first.Rotation(), second.Rotation()));
 			return 2.0f * std::acos(std::min(same, 1.0f)) <= CYCLE_ANGLE;
-		}
-
-		// Whether two boxes overlap, by their separating axes.
-		bool BoxesOverlap(const CFrame &a, const Vector3 &halfA, const CFrame &b, const Vector3 &halfB) {
-			const Vector3 axesA[3] = {a.RightVector(), a.UpVector(), a.VectorToWorldSpace(Vector3::ZAxis)};
-			const Vector3 axesB[3] = {b.RightVector(), b.UpVector(), b.VectorToWorldSpace(Vector3::ZAxis)};
-			const float extentA[3] = {halfA.X, halfA.Y, halfA.Z};
-			const float extentB[3] = {halfB.X, halfB.Y, halfB.Z};
-			const Vector3 between = b.Position - a.Position;
-			const auto separates = [&](const Vector3 &axis) {
-				if (axis.Dot(axis) < 1.0e-8f) return false;
-				float reach = 0.0f;
-				for (int at = 0; at < 3; at++)
-					reach += extentA[at] * std::abs(axesA[at].Dot(axis)) +
-							 extentB[at] * std::abs(axesB[at].Dot(axis));
-				return std::abs(between.Dot(axis)) > reach;
-			};
-			for (int first = 0; first < 3; first++) {
-				if (separates(axesA[first]) || separates(axesB[first])) return false;
-				for (int second = 0; second < 3; second++)
-					if (separates(axesA[first].Cross(axesB[second]))) return false;
-			}
-			return true;
 		}
 
 		// Welds and legacy joints that close a loop at another pose than the
@@ -317,38 +298,11 @@ namespace studio {
 					add(part, "its hull is not baked, so it is swept as its bounds");
 			});
 
-		// Limbs left out, and limbs that meet at rest without sharing a group,
-		// which push each other apart the moment the character goes limp.
-		store.Each<const engine::scene::RagdollController>([&](Entity controller,
-															   const engine::scene::RagdollController &) {
-			size_t authored = 0;
-			store.EachChild(controller, [&](Entity child) {
-				authored += store.Has<engine::scene::RagdollLimb>(child) ? 1 : 0;
-			});
-			const std::vector<engine::scene::RagdollLimbUse> limbs =
-				engine::scene::RagdollLimbs(store, controller);
-			if (authored != 0 && limbs.size() < authored)
-				add(controller,
-					std::to_string(authored - limbs.size()) +
-						" limbs are left out: their bone is not in the rig or they hang from a limb that is "
-						"not there");
-			for (size_t first = 0; first < limbs.size(); first++)
-				for (size_t second = first + 1; second < limbs.size(); second++) {
-					const engine::scene::RagdollLimb &a = limbs[first].Limb, &b = limbs[second].Limb;
-					if (limbs[second].Parent == first || limbs[first].Parent == second ||
-						(a.Group.IsValid() && a.Group == b.Group))
-						continue;
-					const CFrame placeA = engine::scene::RestInRig(store, limbs[first].Bone) * a.Offset;
-					const CFrame placeB = engine::scene::RestInRig(store, limbs[second].Bone) * b.Offset;
-					if (BoxesOverlap(placeA, a.Size * 0.45f, placeB, b.Size * 0.45f))
-						add(
-							controller,
-							std::string("limbs ") + std::string(a.Bone.Text()) + " and " +
-								std::string(b.Bone.Text()) +
-								" overlap at rest and are in no shared group, so they collide as it goes limp"
-						);
-				}
-		});
+		// Vehicles and ragdolls ask physics, which makes them.
+		for (auto &problem : engine::physics::CheckVehicles(store))
+			add(problem.Instance, std::move(problem.Text));
+		for (auto &problem : engine::physics::CheckRagdolls(store))
+			add(problem.Instance, std::move(problem.Text));
 
 		store.Each<const engine::scene::BreakLimits>([&](Entity part,
 														 const engine::scene::BreakLimits &limits) {
@@ -468,6 +422,75 @@ namespace studio {
 				line(first->Frame.Position, second->Frame.Position, weld.Enabled ? JOINT : IDLE);
 			});
 		}
+
+		// Each wheel down to where it touches, with the ground's normal there, or a
+		// short grey stub in the air.
+		if (wants.Vehicles)
+			for (const engine::physics::WheelRow &row : engine::physics::InspectWheels(store)) {
+				const auto *joint = store.Get<engine::scene::Constraint>(row.Joint);
+				Entity chassis, wheel;
+				if (joint == nullptr || !engine::scene::JointBodies(store, *joint, chassis, wheel) ||
+					!store.Alive(wheel))
+					continue;
+				const Vector3 centre = store.Get<engine::scene::Transform>(wheel)->Frame.Position;
+				if (!near(centre)) continue;
+				const auto *state = store.Get<engine::scene::WheelState>(row.Joint);
+				if (row.Ground == engine::ecs::NULL_ENTITY || state == nullptr) {
+					line(centre, centre - Unit(1) * AXIS_LENGTH, IDLE);
+					continue;
+				}
+				line(centre, state->ContactPoint, row.Vehicle == engine::ecs::NULL_ENTITY ? IDLE : WHEEL);
+				line(state->ContactPoint, state->ContactPoint + state->ContactNormal * NORMAL_LENGTH, WHEEL);
+			}
+
+		// The limbs a standing character would go limp into, and the turns each
+		// joint allows about its three axes.
+		if (wants.Ragdolls)
+			store.Each<const engine::scene::RagdollController>(
+				[&](Entity controller, const engine::scene::RagdollController &row) {
+					if (row.Limp) return;
+					const std::vector<engine::physics::LimbPreview> limbs =
+						engine::physics::PreviewRagdoll(store, controller);
+					if (limbs.empty() || !near(limbs.front().Frame.Position)) return;
+					for (size_t index = 0; index < limbs.size(); index++) {
+						const engine::physics::LimbPreview &limb = limbs[index];
+						const Vector3 half = limb.Size * 0.5f;
+						Vector3 corners[8];
+						for (int at = 0; at < 8; at++)
+							corners[at] = limb.Frame.PointToWorldSpace(
+								{(at & 1) ? half.X : -half.X,
+								 (at & 2) ? half.Y : -half.Y,
+								 (at & 4) ? half.Z : -half.Z}
+							);
+						for (int at = 0; at < 8; at++)
+							for (int bit = 1; bit < 8; bit <<= 1)
+								if ((at & bit) == 0) line(corners[at], corners[at | bit], LIMB);
+						if (index == 0) continue;
+						const CFrame &frame = limb.Joint;
+						const float lower[3] = {limb.LowerAngles.X, limb.LowerAngles.Y, limb.LowerAngles.Z};
+						const float upper[3] = {limb.UpperAngles.X, limb.UpperAngles.Y, limb.UpperAngles.Z};
+						for (int axis = 0; axis < 3; axis++) {
+							constexpr int STEPS = 12;
+							constexpr float RADIANS = 3.14159265f / 180.0f;
+							const float from = lower[axis] * RADIANS, to = upper[axis] * RADIANS;
+							const auto at = [&](float angle) {
+								return frame.Position + frame.VectorToWorldSpace(
+															CFrame::FromAxisAngle(Unit(axis), angle)
+																.VectorToWorldSpace(Reference(axis))
+														) * ARC_RADIUS;
+							};
+							line(frame.Position, at(from), AXES[axis]);
+							line(frame.Position, at(to), AXES[axis]);
+							for (int step = 0; step < STEPS; step++)
+								line(
+									at(from + (to - from) * step / STEPS),
+									at(from + (to - from) * (step + 1) / STEPS),
+									AXES[axis]
+								);
+						}
+					}
+				}
+			);
 
 		if (wants.Mass && world != nullptr)
 			for (const engine::physics::SolverBody &body : world->Bodies())

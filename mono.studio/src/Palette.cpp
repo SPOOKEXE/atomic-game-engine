@@ -379,6 +379,8 @@ namespace studio {
 		view("Joints and Limits", "Show joints, their axes and limits, and drag a selected one's limits", &ShowPhysicsJoints);
 		view("Centres of Mass", "Mark where each body turns about", &ShowPhysicsMass);
 		view("Sleep and Islands", "Outline bodies green while awake and by sleeping set while asleep", &ShowPhysicsSleep);
+		view("Wheels", "Show where each wheel touches the ground", &ShowPhysicsVehicles);
+		view("Ragdoll Limbs", "Show the limbs a character would go limp into and their joint limits", &ShowPhysicsRagdolls);
 		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);
 		view("Character Tiers", "Label each character with its simulation tier", &ShowCharacterTiers);
 		view("LOD Debug Radii", "Draw the distances levels of detail switch at", &ShowLodDebugRadii);

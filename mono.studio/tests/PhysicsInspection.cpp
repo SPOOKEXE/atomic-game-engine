@@ -298,7 +298,37 @@ TEST_CASE(
 	RagdollLimb *last = world.GetMutable<RagdollLimb>(limbs.back());
 	last->Size = {4, 4, 4};
 	last->Group = Name();
-	CHECK(Says(ValidatePhysics(world), controller, "overlap at rest"));
+	CHECK(Says(ValidatePhysics(world), controller, "overlap where it stands"));
 	last->Bone = Name("NoSuchBone");
-	CHECK(Says(ValidatePhysics(world), controller, "1 limbs are left out"));
+	CHECK(Says(ValidatePhysics(world), limbs.back(), "left out"));
+}
+
+TEST_CASE("the overlay draws wheels on the ground and the limbs a ragdoll would make", "[studio][physics]") {
+	Yard yard;
+	Store &world = yard.World;
+	yard.Box("Floor", {0, -0.5f, 0}, {40, 1, 40}, true);
+	const auto count = [&](PhysicsOverlayWants wants) {
+		return PhysicsOverlayLines(world, wants, {0, 2, 10}, 100.0f, 100000).size();
+	};
+
+	// A wheel hung from a chassis no controller drives, held up off the floor.
+	const Entity chassis = yard.Box("Chassis", {0, 3, 0}, {2, 0.5f, 4}, true);
+	const Entity wheel = yard.Box("Wheel", {0, 2, 0}, {0.8f, 0.3f, 0.8f}, false);
+	const Entity axle = yard.Make("WheelConstraint", "Axle", wheel);
+	{
+		Constraint *held = world.GetMutable<Constraint>(axle);
+		held->Attachment0 = yard.Make("Attachment", "Mount", chassis);
+		held->Attachment1 = yard.Make("Attachment", "Hub", wheel);
+	}
+	CHECK(count({.Vehicles = true}) == 1);
+	CHECK(Says(ValidatePhysics(world), axle, "joins no vehicle"));
+
+	// Six limbs of twelve edges, and three limits on each limb but the first.
+	CharacterDesc person;
+	person.Frame = engine::core::CFrame(Vector3{6, 0, 0});
+	const Entity controller = yard.Make("RagdollController", "Ragdoll", MakeCharacter(world, person));
+	const size_t limbs = R6RagdollLimbs().size();
+	CHECK(count({.Ragdolls = true}) == limbs * 12 + (limbs - 1) * 3 * (2 + 12));
+	world.GetMutable<RagdollController>(controller)->Limp = true;
+	CHECK(count({.Ragdolls = true}) == 0);
 }

@@ -88,9 +88,10 @@ namespace studio {
 	// whose lower end is above the upper, motors and servos without a force cap,
 	// welds that close a loop at a different pose than the rest of the loop
 	// holds, continuous collision asked of a shape it is not done for, break
-	// limits that are not finite, break groups over the world's limits, a
-	// ragdoll whose limbs share a collision group that collides with itself,
-	// and a world whose 32 collision groups are all taken.
+	// limits that are not finite, the vehicles and ragdolls
+	// `physics::CheckVehicles` and `physics::CheckRagdolls` find wanting, break
+	// groups over the world's limits, and a world whose 32 collision groups are
+	// all taken.
 	std::vector<PhysicsProblem> ValidatePhysics(engine::ecs::Store &store);
 
 	// What the viewport's physics overlay draws.
@@ -104,6 +105,10 @@ namespace studio {
 		// Bodies outlined green while awake, and in their sleeping set's colour
 		// while asleep.
 		bool Sleep = false;
+		// Each wheel's line to where it touches the ground, and the normal there.
+		bool Vehicles = false;
+		// The limbs a standing ragdoll would make, and its joints' limits.
+		bool Ragdolls = false;
 	};
 
 	// One world-space segment, coloured as imgui's `IM_COL32` packs it.
