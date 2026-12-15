@@ -235,6 +235,11 @@ namespace engine::physics {
 			press(pair.B, limitsB, push.Impulse / delta, false);
 		}
 		rest(nullptr);
+		// And the pairs no step looks at, of the parts that were loaded.
+		const PairLinks &still = PipelineInternals::Solver(world).Rest.Pairs;
+		for (const Load &load : state.Loads)
+			if (still.Holds(load.Part) && store.Alive(load.Part))
+				press(load.Part, LimitsOf(store, load.Part), 0.0f, true);
 		std::sort(state.StruckNext.begin(), state.StruckNext.end());
 		state.Struck.swap(state.StruckNext);
 

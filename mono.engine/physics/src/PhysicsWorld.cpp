@@ -148,6 +148,10 @@ namespace engine::physics {
 		Add(stats.Persistent, VectorBytes(RigidNodes));
 		Add(stats.Persistent, VectorBytes(TouchingLast));
 		Add(stats.Persistent, VectorBytes(TouchingNow));
+		const RestingTouches &rest = (*Solver).Rest;
+		Add(stats.Persistent, {rest.Pairs.LiveBytes(), rest.Pairs.RetainedBytes()});
+		Add(stats.Persistent, VectorBytes(rest.Touches));
+		Add(stats.Persistent, VectorBytes(rest.Released));
 		Add(stats.Persistent, VectorBytes(Exclusions));
 		Add(stats.Persistent, VectorBytes(JointedPairs));
 		Add(stats.Persistent, VectorBytes(Disturbed));
@@ -183,7 +187,7 @@ namespace engine::physics {
 		// The bodies it slept with wake when the next step begins.
 		if (was) {
 			(*Solver).Sleep.Disturb(found->Island);
-			ReportStream.RestingHolds = false;
+			(*Solver).Rest.Released.push_back(part);
 			Woken.push_back(entity);
 		}
 
@@ -208,6 +212,28 @@ namespace engine::physics {
 		}
 		RestingList.insert(found, RestingBody{entity, 0.0f, true});
 		return true;
+	}
+
+	size_t PhysicsWorld::RestingPairs() const {
+		return (*Solver).Rest.Pairs.Size();
+	}
+
+	std::vector<CandidatePair> PhysicsWorld::PairsAtRest() const {
+		const PairLinks &pairs = (*Solver).Rest.Pairs;
+		std::vector<CandidatePair> found;
+		found.reserve(pairs.Size());
+		for (uint32_t slot = 0; slot < pairs.Slots(); slot++)
+			if (pairs.A(slot) != ecs::NULL_ENTITY)
+				found.push_back(CandidatePair{pairs.A(slot), pairs.B(slot)});
+		std::sort(found.begin(), found.end());
+		return found;
+	}
+
+	bool PhysicsWorld::RestsAgainst(ecs::Entity a, ecs::Entity b) const {
+		const PairLinks &pairs = (*Solver).Rest.Pairs;
+		bool found = false;
+		pairs.Each(a, [&](uint32_t slot) { found = found || (pairs.A(slot) == b) || (pairs.B(slot) == b); });
+		return found && a != b;
 	}
 
 	size_t PhysicsWorld::SleepingBodies() const {

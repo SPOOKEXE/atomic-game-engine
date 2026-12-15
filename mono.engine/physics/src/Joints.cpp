@@ -155,8 +155,12 @@ namespace engine::physics {
 		// A pair that may not meet any more is ended and woken where touches are
 		// tracked.
 		PipelineInternals::RecheckTouching(*scope.World) = true;
-		for (const PairExclusion &pair : pairs) {
-			if (std::binary_search(held.begin(), held.end(), pair)) continue;
+		const std::vector<PairExclusion> &now = held, &before = pairs;
+		std::vector<ecs::Entity> &released = PipelineInternals::Solver(*scope.World).Rest.Released;
+		for (const PairExclusion &pair : now)
+			if (!std::binary_search(before.begin(), before.end(), pair)) released.push_back(pair.A);
+		for (const PairExclusion &pair : before) {
+			if (std::binary_search(now.begin(), now.end(), pair)) continue;
 			for (const ecs::Entity part : {pair.A, pair.B})
 				if (store.Alive(part) && scope.World->Sleeping(part)) SetSleeping(store, part, false);
 		}

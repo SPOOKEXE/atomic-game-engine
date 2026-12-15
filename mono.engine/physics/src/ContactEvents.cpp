@@ -3,10 +3,13 @@
 #include "ContactResponseInternal.hpp"
 #include "ImpulseCacheCursor.hpp"
 #include "PairFilterInternal.hpp"
+#include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
@@ -16,8 +19,10 @@
 #include <engine/scene/ContactReporting.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -168,6 +173,72 @@ namespace engine::physics {
 		}
 	}
 
+	void ReleaseRestingTouches(ecs::Store &store, const PhysicsScope &scope) {
+		if (!scope.Primary) return;
+		PhysicsWorld &world = *scope.World;
+		RestingTouches &rest = PipelineInternals::Solver(world).Rest;
+		const std::vector<ecs::Entity> &disturbed = PipelineInternals::Disturbed(world);
+		std::vector<CandidatePair> &last = PipelineInternals::TouchingLast(world);
+		std::vector<ContactTouch> &touches = PipelineInternals::ReportState(world).Last;
+		static const core::Name reader("physics.touches");
+		const std::array subjects{
+			ecs::Components::Of<scene::Transform>(),
+			ecs::Components::Of<scene::Collider>(),
+			ecs::Components::Of<scene::Motion>(),
+			ecs::Components::Of<scene::OutsideWorld>(),
+			ecs::Components::Of<scene::PhysicsRootMember>(),
+		};
+		static thread_local std::vector<ecs::Entity> changed;
+		changed.clear();
+		const bool all = !ecs::TakeMembership(store, reader, subjects, changed) || rest.ReleasedAll;
+		const std::vector<ecs::Entity> &roused = PipelineInternals::Solver(world).Roused;
+		static thread_local std::vector<uint32_t> slots;
+		slots.clear();
+		if (rest.Pairs.Size() != 0) {
+			if (all) {
+				for (uint32_t slot = 0; slot < rest.Pairs.Slots(); slot++)
+					if (rest.Pairs.A(slot) != ecs::NULL_ENTITY) slots.push_back(slot);
+			} else {
+				for (const auto *parts :
+					 {&std::as_const(changed), &disturbed, &std::as_const(rest.Released), &roused})
+					for (const ecs::Entity part : *parts)
+						rest.Pairs.Each(part, [](uint32_t slot) { slots.push_back(slot); });
+			}
+		}
+		rest.Released.clear();
+		rest.ReleasedAll = false;
+		if (slots.empty()) return;
+		const auto pairOf = [&rest](uint32_t slot) {
+			return CandidatePair{rest.Pairs.A(slot), rest.Pairs.B(slot)};
+		};
+		std::sort(slots.begin(), slots.end(), [&](uint32_t a, uint32_t b) { return pairOf(a) < pairOf(b); });
+		slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+		// Merged from the back, in place.
+		size_t held = last.size(), added = slots.size();
+		last.resize(held + added);
+		touches.resize(held + added);
+		while (added > 0) {
+			const size_t to = held + added - 1;
+			const CandidatePair pair = pairOf(slots[added - 1]);
+			if (held > 0 && pair < last[held - 1]) {
+				held--;
+				last[to] = last[held];
+				touches[to] = touches[held];
+			} else {
+				added--;
+				last[to] = pair;
+				touches[to] = rest.Touches[slots[added]];
+			}
+		}
+		if (all) {
+			rest.Pairs.Clear();
+			rest.Touches.clear();
+		} else {
+			for (const uint32_t slot : slots)
+				rest.Pairs.Erase(slot);
+		}
+	}
+
 	void PublishContactEvents(ecs::Store &store, const PhysicsScope &scope) {
 		ENGINE_PROFILE_CAT("physics.publish-events", core::ProfileCategory::Physics);
 		PhysicsWorld &world = *scope.World;
@@ -186,6 +257,8 @@ namespace engine::physics {
 			const auto *collider = store.Get<scene::Collider>(entity);
 			return collider != nullptr && collider->TouchDisabled;
 		};
+		std::vector<ecs::Entity> &disturbed = PipelineInternals::Disturbed(world);
+		RestingTouches &rest = PipelineInternals::Solver(world).Rest;
 		const bool masked = store.Query<const scene::ContactReporting>().Count() != 0;
 		const std::span<const ContactManifold> manifolds = world.Manifolds();
 		const std::span<const SweptContact> swept = world.SweptContacts();
@@ -208,6 +281,9 @@ namespace engine::physics {
 			std::vector<CandidatePair> Now;
 			std::vector<ContactTouch> Touches;
 			std::vector<Pending> Reports;
+			// The pairs that came to rest, and what is kept about each.
+			std::vector<CandidatePair> Still;
+			std::vector<ContactTouch> StillTouches;
 			// Bodies whose sleep this step's changes ended.
 			std::vector<ecs::Entity> Waking;
 		};
@@ -230,7 +306,6 @@ namespace engine::physics {
 		// A disturbed pair that may still meet keeps its touch and wakes, so
 		// the next step's contact says whether it ended.
 		const bool recheck = PipelineInternals::RecheckTouching(world);
-		std::vector<ecs::Entity> &disturbed = PipelineInternals::Disturbed(world);
 		const auto wasDisturbed = [&disturbed](ecs::Entity entity) {
 			return std::binary_search(
 				disturbed.begin(), disturbed.end(), entity, [](ecs::Entity a, ecs::Entity b) {
@@ -239,18 +314,13 @@ namespace engine::physics {
 			);
 		};
 
-		// A pair at rest stays as it is, unless something moved one of its parts.
-		const bool holds = stream.RestingHolds && !recheck;
-		const auto rests = [&](size_t at) {
-			return holds && (stream.Last[at].Flags & ContactTouch::RESTING) != 0 &&
-				   (disturbed.empty() || (!wasDisturbed(last[at].A) && !wasDisturbed(last[at].B)));
-		};
-
 		const auto merge = [&](Chunk &chunk, bool final) {
 			chunk.Events.clear();
 			chunk.Now.clear();
 			chunk.Touches.clear();
 			chunk.Reports.clear();
+			chunk.Still.clear();
+			chunk.StillTouches.clear();
 			chunk.Waking.clear();
 			ImpulseCacheCursor impulses{world.Impulses()};
 
@@ -272,41 +342,21 @@ namespace engine::physics {
 					: static_cast<size_t>(
 						  std::lower_bound(last.begin(), last.end(), pairAt(chunk.Begin)) - last.begin()
 					  );
-			// Copies a run of resting pairs as it stands.
-			const auto keep = [&](size_t first, size_t end) {
-				chunk.Now.insert(chunk.Now.end(), last.begin() + first, last.begin() + end);
-				chunk.Touches.insert(
-					chunk.Touches.end(), stream.Last.begin() + first, stream.Last.begin() + end
-				);
-				for (size_t at = first; at < end; at++)
-					chunk.Events.push_back(ContactEvent{last[at].A, last[at].B, ContactPhase::Persisted});
-			};
 			const auto retire = [&](const CandidatePair *limit) {
 				for (; previous < last.size() && (limit == nullptr || last[previous] < *limit); previous++) {
-					const size_t first = previous;
-					while (previous < last.size() && rests(previous) &&
-						   (limit == nullptr || last[previous] < *limit))
-						previous++;
-					if (previous != first) {
-						keep(first, previous);
-						previous--;
-						continue;
-					}
 					const CandidatePair gone = last[previous];
 					const bool touched = !disturbed.empty() && (wasDisturbed(gone.A) || wasDisturbed(gone.B));
-					const Parting parting = PartingOf(store, scope, gone, recheck || touched);
+					const bool still = !store.Has<scene::Motion>(gone.A) && !store.Has<scene::Motion>(gone.B);
+					const Parting parting = PartingOf(store, scope, gone, recheck || touched || still);
 					if (touched || parting == Parting::Broken) {
 						chunk.Waking.push_back(gone.A);
 						chunk.Waking.push_back(gone.B);
 					}
 					if (parting == Parting::Together && !touchDisabled(gone.A) && !touchDisabled(gone.B)) {
-						ContactTouch touch = stream.Last[previous];
-						touch.Set(
-							ContactTouch::RESTING,
-							!store.Has<scene::Motion>(gone.A) && !store.Has<scene::Motion>(gone.B)
-						);
-						chunk.Now.push_back(gone);
-						chunk.Touches.push_back(touch);
+						const bool stands = still && scope.Primary;
+						(stands ? chunk.Still : chunk.Now).push_back(gone);
+						(stands ? chunk.StillTouches : chunk.Touches).push_back(stream.Last[previous]);
+						if (still) continue;
 						chunk.Events.push_back(ContactEvent{gone.A, gone.B, ContactPhase::Persisted});
 						continue;
 					}
@@ -352,7 +402,6 @@ namespace engine::physics {
 				if (begins) touch = ContactTouch{{}, {}, overlap ? ContactTouch::OVERLAP : uint8_t{0}};
 				const Wants wants = masked ? WantsOf(store, pair) : Wants{};
 				touch.Set(ContactTouch::QUIET_END, !wants.Ended);
-				touch.Set(ContactTouch::RESTING, false);
 
 				if (begins || wants.Persisted || wants.Impulse > 0.0f) {
 					ContactReport report = Measure(world, first, at, impulses.Pair(pair.A, pair.B));
@@ -421,13 +470,14 @@ namespace engine::physics {
 					chunk.Touches[pending.Touch].Set(ContactTouch::UNREPORTED, true);
 			now.insert(now.end(), chunk.Now.begin(), chunk.Now.end());
 			stream.Now.insert(stream.Now.end(), chunk.Touches.begin(), chunk.Touches.end());
+			for (size_t at = 0; at < chunk.Still.size(); at++)
+				rest.Add(chunk.Still[at].A, chunk.Still[at].B, chunk.StillTouches[at]);
 		}
 		for (size_t index = 0; index < chunkCount; index++)
 			waking.insert(waking.end(), chunks[index].Waking.begin(), chunks[index].Waking.end());
 		std::swap(last, now);
 		std::swap(stream.Last, stream.Now);
 
-		stream.RestingHolds = true;
 		WakeAll(store, world, waking);
 		waking.clear();
 		PipelineInternals::RecheckTouching(world) = false;

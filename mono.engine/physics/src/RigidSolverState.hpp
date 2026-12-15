@@ -9,6 +9,7 @@
 #include "BodyTargets.hpp"
 #include "Islands.hpp"
 #include "JointRows.hpp"
+#include "RestingTouches.hpp"
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
 
@@ -102,6 +103,8 @@ namespace engine::physics {
 		SleepGroups Sleep;
 		std::vector<ecs::Entity> Roused;
 		//@}
+		// The touching pairs of which neither part moves.
+		RestingTouches Rest;
 		// Per body, the set it is asleep in, and its velocity once last step's
 		// constraints have held it again.
 		//@{

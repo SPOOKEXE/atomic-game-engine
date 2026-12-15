@@ -442,7 +442,7 @@ namespace engine::physics {
 				}
 			}
 			record.Set(Field::BeganContacts, phases[0]);
-			record.Set(Field::PersistedContacts, phases[1]);
+			record.Set(Field::PersistedContacts, phases[1] + world.RestingPairs());
 			record.Set(Field::EndedContacts, phases[2]);
 		}
 	}

@@ -137,7 +137,9 @@ namespace engine::physics {
 		// The two were not touching last tick and are now.
 		Began,
 
-		// They were touching last tick and still are.
+		// They were touching last tick and still are, and one of them moves. Two
+		// that came to rest together say nothing until something disturbs one of
+		// them; see `PhysicsWorld::RestingPairs`.
 		Persisted,
 
 		// They were touching last tick and are not now.

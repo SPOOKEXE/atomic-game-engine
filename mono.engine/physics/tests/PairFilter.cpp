@@ -174,7 +174,9 @@ TEST_CASE("a change under a sleeping body ends its touch once and wakes it", "[p
 	ecs::Store &store = scene.Store;
 	REQUIRE(physics::Sleeping(store, scene.Crate));
 	REQUIRE(physics::Sleeping(store, scene.OtherCrate));
-	REQUIRE(scene.Events(scene.Crate, physics::ContactPhase::Persisted) == 1);
+	const auto &world = *store.Resource<physics::PhysicsWorld>();
+	REQUIRE(world.RestsAgainst(scene.Crate, scene.Slab));
+	REQUIRE(scene.Events(scene.Crate, physics::ContactPhase::Persisted) == 0);
 
 	switch (change) {
 	case Change::Destroy:
@@ -215,7 +217,11 @@ TEST_CASE("a change under a sleeping body ends its touch once and wakes it", "[p
 		scene.Scheduler.Tick(store, TICK);
 		ended += scene.Events(scene.Crate, physics::ContactPhase::Ended);
 		began += scene.Events(scene.Crate, physics::ContactPhase::Began);
-		CHECK(scene.Events(scene.OtherCrate, physics::ContactPhase::Persisted) == 1);
+		CHECK(
+			scene.Events(scene.OtherCrate, physics::ContactPhase::Persisted) +
+				world.RestsAgainst(scene.OtherCrate, scene.OtherSlab) ==
+			1
+		);
 	}
 	CHECK(ended == 1);
 	CHECK(began == 0);

@@ -2,6 +2,7 @@
 
 #include "ColliderEntry.hpp"
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -157,7 +158,7 @@ namespace engine::physics {
 					proxy, slot, Records, Shapes, Baked, entity, transform, collider, nullptr, 0.0f
 				);
 				if (was.TouchDisabled != Shapes[slot].TouchDisabled)
-					PipelineInternals::ReportState(World).RestingHolds = false;
+					PipelineInternals::Solver(World).Rest.Released.push_back(entity);
 				if (!SameEntry(wasRecord, was, Records[slot], Shapes[slot])) Disturbed.push_back(entity);
 				if (Places[slot] != STATIC_IN_GRID)
 					Loose.Move(Places[slot], proxy);
@@ -210,6 +211,12 @@ namespace engine::physics {
 			for (const CandidatePair &pair : PipelineInternals::TouchingLast(world)) {
 				owners.push_back(pair.A);
 				owners.push_back(pair.B);
+			}
+			const PairLinks &still = PipelineInternals::Solver(world).Rest.Pairs;
+			for (uint32_t slot = 0; slot < still.Slots(); slot++) {
+				if (still.A(slot) == ecs::NULL_ENTITY) continue;
+				owners.push_back(still.A(slot));
+				owners.push_back(still.B(slot));
 			}
 			SortUnique(owners);
 			for (const ecs::Entity owner : owners) {
@@ -404,14 +411,12 @@ namespace engine::physics {
 		if (whole) {
 			statics::GatherAll(editor, expected);
 			PipelineInternals::StaticChangeVersion(world) = store.ChangeVersion();
+			PipelineInternals::Solver(world).Rest.ReleasedAll = true;
 			membership = true;
 		}
 		woken.clear();
 		statics::SortUnique(editor.Disturbed);
-		if (membership) {
-			PipelineInternals::RecheckTouching(world) = true;
-			PipelineInternals::ReportState(world).RestingHolds = false;
-		}
+		if (membership) PipelineInternals::RecheckTouching(world) = true;
 		PipelineInternals::StaticStale(world) = false;
 	}
 }

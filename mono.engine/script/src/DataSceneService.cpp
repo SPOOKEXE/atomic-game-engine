@@ -2292,11 +2292,22 @@ namespace engine::script {
 		ObservationRecords ContactEventRecords(
 			const physics::PhysicsWorld &world, const std::unordered_map<uint64_t, std::string> &ids
 		) {
+			// What rests has no event of its own, and still touches.
+			std::vector<physics::ContactEvent> events;
+			for (const physics::CandidatePair &pair : world.PairsAtRest())
+				events.push_back({pair.A, pair.B, physics::ContactPhase::Persisted});
+			const auto resting = static_cast<std::ptrdiff_t>(events.size());
+			events.insert(events.end(), world.Events().begin(), world.Events().end());
+			std::inplace_merge(
+				events.begin(), events.begin() + resting, events.end(), [](const auto &a, const auto &b) {
+					return a.A.Id != b.A.Id ? a.A.Id < b.A.Id : a.B.Id < b.B.Id;
+				}
+			);
 			std::vector<ScriptValue> records;
-			records.reserve(std::min(world.Events().size(), MAX_DATA_SCENE_ENTITIES));
+			records.reserve(std::min(events.size(), MAX_DATA_SCENE_ENTITIES));
 			size_t omittedUnidentifiedEndpoints = 0;
 			size_t omittedResourceLimit = 0;
-			for (const physics::ContactEvent &event : world.Events()) {
+			for (const physics::ContactEvent &event : events) {
 				const auto first = ids.find(event.A.Id);
 				const auto second = ids.find(event.B.Id);
 				if (first == ids.end() || second == ids.end()) {

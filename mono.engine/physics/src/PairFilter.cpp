@@ -1,4 +1,5 @@
 #include "PairFilterInternal.hpp"
+#include "RigidSolverState.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
@@ -161,6 +162,10 @@ namespace engine::physics {
 			table == nullptr ? std::span<const PairExclusion>{} : std::span{table->Pairs};
 		std::vector<PairExclusion> &held = PipelineInternals::Exclusions(*scope.World);
 		if (std::equal(wanted.begin(), wanted.end(), held.begin(), held.end())) return;
+		// Both are sorted. A pair named only now may be resting together.
+		std::vector<ecs::Entity> &released = PipelineInternals::Solver(*scope.World).Rest.Released;
+		for (const PairExclusion &pair : wanted)
+			if (!std::binary_search(held.begin(), held.end(), pair)) released.push_back(pair.A);
 		held.assign(wanted.begin(), wanted.end());
 		PipelineInternals::RecheckTouching(*scope.World) = true;
 	}

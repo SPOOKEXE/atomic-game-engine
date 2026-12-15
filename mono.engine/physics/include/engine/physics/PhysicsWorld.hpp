@@ -733,7 +733,9 @@ namespace engine::physics {
 		//
 		// Written by `Publish` - one entry per pair that started touching,
 		// kept touching, or stopped. In the same `(min id, max id)` order the
-		// pairs are in, so two runs of a scene deliver them identically.
+		// pairs are in, so two runs of a scene deliver them identically. A pair
+		// of which neither part moves has no entry, or a settled world would
+		// list itself every tick.
 		//
 		// @return The events for this tick.
 		std::span<const ContactEvent> Events() const {
@@ -813,6 +815,16 @@ namespace engine::physics {
 		std::span<const RestingBody> RestingBodies() const {
 			return RestingList;
 		}
+
+		// How many pairs touch and have no event, because neither part moves.
+		size_t RestingPairs() const;
+
+		// Those pairs, in pair order, for a capture that lists everything that
+		// touches. It walks all of them.
+		std::vector<CandidatePair> PairsAtRest() const;
+
+		// Whether two parts are such a pair.
+		bool RestsAgainst(ecs::Entity a, ecs::Entity b) const;
 
 		// Takes a body out of the resting set, so the next tick simulates it.
 		//
@@ -1181,8 +1193,9 @@ namespace engine::physics {
 		std::vector<RigidEdge> RigidEdges;
 		std::vector<RigidNode> RigidNodes;
 
-		// The pairs that were touching last tick, sorted, so `Publish` can say
-		// which began, which persisted and which ended without holding a set.
+		// The pairs that were touching last tick and of which a part moves,
+		// sorted, so `Publish` can say which began, which persisted and which
+		// ended without holding a set.
 		std::vector<CandidatePair> TouchingLast;
 		std::vector<CandidatePair> TouchingNow;
 		ContactReportState ReportStream;
@@ -1204,8 +1217,9 @@ namespace engine::physics {
 		// The sleepers woken since the static index was last looked at.
 		std::vector<ecs::Entity> Woken;
 
-		// Set when the static set was rebuilt or the exclusions changed, so
-		// `Publish` asks again whether each pair with a sleeper may still touch.
+		// Set when the static set or the exclusions changed, so `Publish` asks
+		// again whether each pair with a sleeper may still touch. Pairs at rest
+		// are asked by name; see `RestingTouches`.
 		bool RecheckTouching = false;
 
 		// Where an overlap query writes its candidate ids. One buffer reused by

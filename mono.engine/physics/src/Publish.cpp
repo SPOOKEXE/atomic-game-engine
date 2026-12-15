@@ -94,6 +94,7 @@ namespace engine::physics {
 			return;
 		}
 
+		ReleaseRestingTouches(store, scope);
 		// Reserve publication before any transform, sleep or event mutation,
 		// including retirement of contacts absent from this step's manifolds.
 		ChargePhysicsWork(scope, PhysicsWorkStage::Solver, PipelineInternals::TouchingLast(*world).size());

@@ -186,7 +186,8 @@ TEST_CASE("sleepers touch until something ends it, and end once", "[physics][con
 	struct Rest {
 		Entity Floor;
 		Entity Box;
-		size_t Persisted = 0;
+		// Ticks it was said to touch, as an event or as a pair at rest.
+		size_t Touched = 0;
 		size_t Ended = 0;
 		size_t Reported = 0;
 	};
@@ -210,9 +211,10 @@ TEST_CASE("sleepers touch until something ends it, and end once", "[physics][con
 				return std::pair{a.A.Id, a.B.Id} < std::pair{b.A.Id, b.B.Id};
 			}));
 			for (Rest &rest : rests) {
+				rest.Touched += world.Physics().RestsAgainst(rest.Box, rest.Floor);
 				for (const physics::ContactEvent &event : events) {
 					if (event.A != rest.Floor || event.B != rest.Box) continue;
-					rest.Persisted += event.Phase == physics::ContactPhase::Persisted;
+					rest.Touched += event.Phase == physics::ContactPhase::Persisted;
 					rest.Ended += event.Phase == physics::ContactPhase::Ended;
 				}
 				for (const ContactReport &report : reports)
@@ -223,9 +225,11 @@ TEST_CASE("sleepers touch until something ends it, and end once", "[physics][con
 	};
 	tick(10);
 	for (const Rest &rest : rests) {
-		CHECK(rest.Persisted == 10);
+		CHECK(rest.Touched == 10);
 		CHECK(physics::Sleeping(world.Store, rest.Box));
 	}
+
+	CHECK(world.Physics().RestingPairs() == COUNT);
 
 	// Alone in its step: the sleepers' places do not change with it.
 	scene::Collider silent = *world.Store.Get<scene::Collider>(rests[SILENCED].Box);
@@ -246,7 +250,7 @@ TEST_CASE("sleepers touch until something ends it, and end once", "[physics][con
 		const bool stays = at == LEFT_ALONE || at == STIRRED;
 		CHECK(rests[at].Ended == (stays ? 0 : 1));
 		CHECK(rests[at].Reported == rests[at].Ended);
-		if (stays) CHECK(rests[at].Persisted == 23);
+		if (stays) CHECK(rests[at].Touched == 23);
 	}
 }
 

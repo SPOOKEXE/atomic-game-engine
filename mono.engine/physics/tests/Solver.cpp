@@ -1034,9 +1034,10 @@ TEST_CASE("a sleeping contact is not reported as ended", "[physics][solver]") {
 	REQUIRE(WorldOf(store).Sleeping(crate));
 	CHECK_FALSE(sawEnded);
 
-	// And it keeps saying they are touching, because they are.
-	REQUIRE(WorldOf(store).Events().size() == 1);
-	CHECK(WorldOf(store).Events()[0].Phase == ContactPhase::Persisted);
+	// And it still knows they are touching, because they are, without saying so
+	// every tick.
+	CHECK(WorldOf(store).RestingPairs() == 1);
+	CHECK(WorldOf(store).Events().empty());
 }
 
 TEST_CASE("a kinematic body never sleeps", "[physics][solver]") {
