@@ -40,7 +40,8 @@ namespace server {
 	// build the same worlds.
 	//
 	// @param documents What `WorldDocuments` gave for a project.
-	std::string IdentityOf(const std::map<std::string, std::string> &documents);
+	// @param split     How one of them is split, or empty.
+	std::string IdentityOf(const std::map<std::string, std::string> &documents, std::string_view split = {});
 
 	// The same for a scene script, or for the default scene.
 	//

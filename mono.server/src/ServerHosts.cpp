@@ -137,7 +137,8 @@ namespace server {
 			auto documents = WorldDocuments(scratch);
 			if (!documents) return false;
 			GrantDocuments = std::move(*documents);
-			ContentIdentity = IdentityOf(GrantDocuments);
+			// A host that would cut the world elsewhere is another game too.
+			ContentIdentity = IdentityOf(GrantDocuments, Settings.SplitWorld);
 		} else {
 			const auto identity = IdentityOfScene(Settings.GamePath, Settings.Entities);
 			if (!identity) return false;
@@ -268,7 +269,7 @@ namespace server {
 	}
 
 	bool Server::BuildGrantedWorld(core::Name world) {
-		const std::string place(script::SplitInstanceName(world.Text()).Place);
+		const std::string place = PlaceOf(world);
 		if (HostedProject == nullptr) {
 			const world::WorldId id = Worlds().Create(HostedWorldSettings(world));
 			if (!id.IsValid()) return false;
@@ -341,7 +342,7 @@ namespace server {
 			ENGINE_ERROR("the checkpoint for world '{}' did not arrive whole", world.Text());
 		}
 		id = Worlds().Find(world);
-		if (!built || !StartScriptsOf(id)) {
+		if (!built || (!IsShard(world) && !StartScriptsOf(id))) {
 			std::erase_if(Runtimes, [id](const auto &entry) { return entry.first == id; });
 			if (id.IsValid()) (void)Worlds().Destroy(id);
 			if (known) {

@@ -64,12 +64,13 @@ namespace server {
 		return documents;
 	}
 
-	std::string IdentityOf(const std::map<std::string, std::string> &documents) {
+	std::string IdentityOf(const std::map<std::string, std::string> &documents, std::string_view split) {
 		core::ByteWriter writer;
 		for (const auto &[name, document] : documents) {
 			writer.WriteString(name);
 			writer.WriteString(document);
 		}
+		if (!split.empty()) writer.WriteString(split);
 		return assets::Hasher::Of(writer.Bytes()).ToHex();
 	}
 

@@ -369,6 +369,15 @@ namespace server {
 		// multi-world placement fills this list before the driver starts.
 		std::vector<std::string> RemoteWorlds;
 
+		// A world of the game to run as several, by cell, as `Town=x:0` or
+		// `Town=z:-4,12`. Empty splits none.
+		//
+		// The shards are the worlds `Town`, `Town~1` and so on. One that
+		// `RemoteWorlds` names runs on a host, and the others here on threads of
+		// their own. Experimental: the borders are closed and nobody can join. A
+		// host that joins has to be given the same value.
+		std::string SplitWorld;
+
 		// How many reserved servers may run at once. Each is a host process
 		// started by the first teleport to it, which ends once it has stood
 		// empty for `ReservedServerIdleSeconds`. Zero starts none, and
@@ -964,6 +973,24 @@ namespace server {
 		// Refuses host options that contradict each other or miss the key.
 		bool CheckHostOptions();
 
+		// Reads `Options::SplitWorld` into `Split` and refuses what it excludes.
+		bool CheckSplitOption();
+		// Whether a world is a shard of the one that is split.
+		bool IsShard(engine::core::Name world) const;
+		// The place of the game a world is a copy or a shard of.
+		std::string PlaceOf(engine::core::Name world) const;
+		// Builds the shards this process runs beside the worlds of the project.
+		bool MakeShardWorlds();
+		// Finds out on the driver whether the world can be split at all.
+		bool CheckShardWorlds();
+		// Makes a prepared world the shard its name says it is.
+		//
+		// @return The digest of what it loaded, or nothing when it is refused.
+		std::optional<uint64_t>
+		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table);
+		// What the tick exchange opens shards with. It starts their scripts too.
+		engine::world::ShardOpener ShardOpening();
+
 		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
 		// answers with. Waits up to half a minute for a driver that is not up.
 		//
@@ -1532,6 +1559,11 @@ namespace server {
 		// Identifies the worlds this process would build, so a driver and a host
 		// that loaded different games refuse each other.
 		std::string ContentIdentity;
+
+		// Who owns which cell of the world that is split, as it starts, and the
+		// document every shard of it is read from.
+		std::optional<engine::world::CellTable> Split;
+		std::string SplitDocument;
 
 		// The channel to the driver this process joined, until `Link` takes it.
 		std::unique_ptr<engine::parallel::Channel> JoinedChannel;

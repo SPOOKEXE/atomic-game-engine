@@ -116,6 +116,12 @@ int main(int argc, char **argv) {
 	arguments.Value("world", "NAME", "A world this host was granted (repeatable, host mode only)");
 	arguments.Value("remote-world", "NAME", "Place this world in a supervised host process (repeatable)");
 	arguments.Value(
+		"split-world",
+		"WORLD=AXIS:CELLS",
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
+		"without players)"
+	);
+	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
 	);
 	arguments.Value(
@@ -421,6 +427,7 @@ int main(int argc, char **argv) {
 	for (const std::string_view world : arguments.GetAll("remote-world")) {
 		options.RemoteWorlds.emplace_back(world);
 	}
+	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
 	options.AcceptHostsPort =

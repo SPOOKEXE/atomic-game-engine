@@ -857,7 +857,7 @@ namespace server {
 			return false;
 		}
 		if (Settings.HostTickExchange && !IsHost()) return false;
-		if (!CheckHostOptions()) return false;
+		if (!CheckHostOptions() || !CheckSplitOption()) return false;
 		LocalWorlds = 1;
 		RemoteHosts = 0;
 		AutomaticWorldPlacement = false;
@@ -936,7 +936,7 @@ namespace server {
 		engine::world::DriverSettings driver;
 		driver.Universe = universe;
 		driver.CoordinateHostTicks =
-			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0);
+			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0 || Split);
 		// A listening host is one replication authority and one UDP endpoint.
 		// Keeping one world in it makes the process, physics state, ECS store,
 		// and listener share the same failure and restart boundary.
@@ -1011,6 +1011,10 @@ namespace server {
 			);
 		}
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
+		if (Split) {
+			driver.Hosts.Arguments.emplace_back("--split-world");
+			driver.Hosts.Arguments.emplace_back(Settings.SplitWorld);
+		}
 		if (Settings.ReservedServers > 0) {
 			// A host starts none itself. It needs the count to know that its
 			// scripts may reserve, and the idle time to know when to end.
@@ -1079,6 +1083,7 @@ namespace server {
 		}
 
 		Driver_ = std::make_unique<engine::world::Driver>(driver);
+		if (Split && !IsHost()) (void)Driver_->Distribute(*Split, ShardOpening());
 		if (!IsHost() && Settings.ReservedServers > 0)
 			Driver_->SetWorldProvider(
 				[this](engine::core::Name wanted) -> std::optional<engine::world::WorldSettings> {
@@ -1591,12 +1596,13 @@ namespace server {
 			if (!documents) {
 				return false;
 			}
-			if (Settings.AcceptHostsPort >= 0) ContentIdentity = IdentityOf(*documents);
+			if (Settings.AcceptHostsPort >= 0) ContentIdentity = IdentityOf(*documents, Settings.SplitWorld);
 			if (Settings.AwaitGrants) GrantDocuments = std::move(*documents);
 		}
 		ProjectPlaces.clear();
 		for (const auto id : Worlds().Worlds())
 			ProjectPlaces.emplace_back(Worlds().NameOf(id).Text());
+		if (!MakeShardWorlds()) return false;
 		if (IsHost()) {
 			for (const auto &name : Settings.HostWorlds) {
 				// A reserved server is a copy of the place under a name of its own.
@@ -1789,6 +1795,7 @@ namespace server {
 			if (!OpenCells(id)) return false;
 			PrepareProjectWorld(id);
 		}
+		if (!CheckShardWorlds()) return false;
 
 		ENGINE_INFO(
 			"hosting '{}' - {} world(s), serving '{}'",
@@ -1837,7 +1844,8 @@ namespace server {
 
 	bool Server::StartScripts() {
 		for (const engine::world::WorldId id : Worlds().Worlds()) {
-			if (!Worlds().IsRemote(id) && !StartScriptsOf(id)) {
+			// A shard's start when it is opened, in the first tick it is given.
+			if (!Worlds().IsRemote(id) && !IsShard(Worlds().NameOf(id)) && !StartScriptsOf(id)) {
 				return false;
 			}
 		}
@@ -2717,9 +2725,7 @@ namespace server {
 	}
 
 	bool Server::OpenCells(engine::world::WorldId world) {
-		const std::string place(
-			engine::script::SplitInstanceName(Worlds().NameOf(world).Text()).Place
-		);
+		const std::string place = PlaceOf(Worlds().NameOf(world));
 		engine::delivery::DeliverySettings settings;
 		settings.Sources = ConfiguredContentSources();
 		if (const auto key = engine::assets::PublicKey::FromHex(Settings.ContentPublisherKey))
@@ -4279,6 +4285,7 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
+			if (Split) HostExchange->SetShardOpener(ShardOpening());
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
