@@ -48,6 +48,73 @@ the gameplay world; gameplay bodies do not feel device bodies.
   v0.28 R5 and v0.29 renderer residency items. They are rendering programs with
   their own roadmap rows, and the notes stay here as their source.
 
+### X9 world origin
+
+The slice row says relative to the eye. What is built is relative to a world
+origin that follows the eye and the bodies, which gives the render the same
+small numbers and also gives them to physics, the wire and saves. Positions stay
+float; nothing switches to double.
+
+**One origin a world.** `scene::WorldOrigin` is a resource: a whole number of
+steps on each axis and the step, a power of two in metres (1,024 by default). A
+place in the world is `Steps * Step + Transform`. Every `Transform` is relative
+to it, so everything near the origin has float's full precision: 0.25 mm at
+2 km.
+
+**A shift is exact where it matters.** `ShiftWorldOrigin` moves the origin by
+whole steps and every root-space position the other way. Taking a multiple of a
+power of two away from a float that ends up nearer zero loses no bit, so a body
+near the new origin is where it was to the last bit, and a body far away was
+already imprecise. The shift runs at the `PreSimulation` barrier, before
+physics, and each owner of world-space state moves its own:
+
+| Owner | What moves |
+|---|---|
+| scene | `Transform`, `PreviousTransform`, streaming leases |
+| physics | Warm-start contact points; the static index rebuilds; nothing wakes and no contact is lost |
+| world | `CellGrid` adds the origin in double, so a cell keeps its coordinate and name across a shift |
+
+An owner registers its part once with `RegisterOriginShift`. State that is
+rebuilt from `Transform` each tick needs nothing.
+
+**When it moves.** `WorldOrigin::RebaseDistance` is zero by default, which
+means never, so no world changes until it asks. Otherwise, when the reference is
+farther than that from the origin, the origin moves to the step nearest the
+reference. The reference is the centre of the streaming leases, or the active
+camera when there are none. Leases spread wider than `RebaseDistance` leave the
+origin where it is and say so in `WorldOrigin::Spread`. Only the authority
+decides; a replica follows.
+
+**Wire.** `scene.WorldOrigin` crosses as a world resource. A replica that
+receives a new origin shifts its own world first, then applies the rows that
+came with it, so a row that was not resent is still right and a resent one
+agrees. The authority resends each moved `Transform` once.
+
+**Render.** Draws `Transform` as it is. The camera stays within
+`RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.
+
+**Saves and bundles.** The origin is saved with the world. A cell bundle records
+the origin it was captured under, and admission moves its rows by the
+difference.
+
+**The test.** `physics/tests/e2e/WorldOrigin.cpp`: a box slides down a ramp
+into a wall beside a resting stack, once at the origin and once 1,000 km out
+with the origin following it in 16 m steps, so it crosses many shifts. The two
+paths agree to a millimetre, the stack sleeps through every shift, and the same
+contacts begin and end. The same scene in plain float 1,000 km out is shown to
+fail, so the test can tell.
+
+**Left for a decision.**
+
+- Players farther apart than `RebaseDistance` in one world. One origin cannot
+  serve both. An origin for each island would give `Transform` two meanings in
+  one store, which every query, joint and script would have to learn. The other
+  way is one world for each far region, joined through `world::Universe` and
+  portals.
+- What scripts see. Relative positions with a signal when the origin moves, or
+  absolute numbers through a conversion. Luau's `Vector3` is float, so absolute
+  vectors 1,000 km out would shake in scripts.
+
 ## Source notes
 
 To handle 100,000 3D collisions in real time:
