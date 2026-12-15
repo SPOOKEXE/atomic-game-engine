@@ -848,6 +848,8 @@ namespace engine::script {
 		// the next script barrier has prepared and owner-thread committed it. This
 		// is a deterministic resume source, separate from bus and tree ids because
 		// each queue's counter has an independent meaning.
+		// A data-script package has no later barrier, so there the commit is
+		// immediate and the call returns its result without suspending.
 		virtual void AwaitEditableMesh(scene::EditableMeshGeometry geometry) = 0;
 
 		// Suspends until the compute queue publishes this ticket at a heartbeat.

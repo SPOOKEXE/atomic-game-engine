@@ -18,6 +18,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -223,6 +224,30 @@ TEST_CASE("a data package can set a detached RigKeypoint joint", "[scriptluau][d
 	);
 	CHECK(result.Terminal == engine::script::DataScriptPackageRunResult::State::Completed);
 	CHECK(result.Error.empty());
+}
+
+TEST_CASE(
+	"a data package commits bulk mesh geometry before the call returns", "[scriptluau][data-script-package]"
+) {
+	engine::scene::EditableMeshClass();
+	const auto result = RunFreshPackage(
+		"local mesh = Instance.new('EditableMesh')\n"
+		"local vertices = buffer.create(36)\n"
+		"buffer.writef32(vertices, 12, 1)\n"
+		"buffer.writef32(vertices, 28, 1)\n"
+		"local indices = buffer.create(12)\n"
+		"buffer.writeu32(indices, 4, 1)\n"
+		"buffer.writeu32(indices, 8, 2)\n"
+		"local layout = {VertexCount = 3, Stride = 12, Position = 0}\n"
+		"assert(mesh:SetGeometryFromBuffer(layout, vertices, indices))\n"
+		"assert(mesh.VertexCount == 3 and mesh.TriangleCount == 1)\n"
+		// An index past the last vertex is refused and leaves the mesh as it was.
+		"buffer.writeu32(indices, 8, 9)\n"
+		"assert(not mesh:SetGeometryFromBuffer(layout, vertices, indices))\n"
+		"assert(mesh.VertexCount == 3 and mesh.TriangleCount == 1)\n"
+	);
+	INFO(result.Error);
+	CHECK(result.Terminal == engine::script::DataScriptPackageRunResult::State::Completed);
 }
 
 TEST_CASE("luau package runtime exposes only immutable package data", "[scriptluau][data-script-package]") {

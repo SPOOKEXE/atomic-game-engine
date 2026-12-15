@@ -1077,7 +1077,15 @@ namespace engine::script {
 
 			void AwaitEditableMesh(scene::EditableMeshGeometry geometry) override {
 				if (Context.Package != nullptr) {
-					Raise("data-script packages may not suspend");
+					// A package is one atomic boundary with no later barrier to
+					// resume it, so its mesh commits before the call returns.
+					const scene::EditableMeshCommit result =
+						scene::ReplaceEditableMesh(*Context.World, Self, std::move(geometry));
+					ReturnBoolean(
+						result == scene::EditableMeshCommit::Applied ||
+						result == scene::EditableMeshCommit::Unchanged
+					);
+					return;
 				}
 				const uint64_t ticket =
 					Context.EditableMeshes.Submit(*Context.World, Self, std::move(geometry));
