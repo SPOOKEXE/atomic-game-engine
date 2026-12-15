@@ -341,7 +341,7 @@ namespace engine::physics {
 			return Landing{};
 		}
 
-		// One collider a sweep may meet, with the stretch of the path its
+		// One collider a sweep may meet, with the part of the path its
 		// bounds allow.
 		struct Approach {
 			const QueriedCollider *Collider = nullptr;
@@ -349,34 +349,28 @@ namespace engine::physics {
 			float Exit = 0.0f;
 		};
 
-		// Sweeps a volume and hands `land` each collider it meets, nearest
-		// bounds first. `land` answers how much of the path still matters.
+		// Sweeps a volume over `distance` of a path onto the colliders gathered for
+		// a stretch of it, leaving out those `seen`.
 		template <class OnLanding>
-		void SweepVolume(
-			const ecs::Store &store,
+		void SweepOnto(
 			const ShapeInstance &moving,
-			const core::Vector3 &motion,
-			const PhysicsQueryParams &params,
+			const core::Vector3 &centre,
+			const core::Vector3 &direction,
+			const core::Vector3 &half,
+			float distance,
+			std::span<const QueriedCollider> colliders,
+			std::span<const uint64_t> seen,
+			float &reach,
 			OnLanding &&land
 		) {
-			if (!Askable(moving) || !Finite(motion)) return;
-			const core::AABB start = ShapeReach(moving);
-			static thread_local std::vector<QueriedCollider> colliders;
-			GatherQueried(store, start, motion, params, colliders);
-
-			const float distance = motion.Magnitude();
-			// Standing still finds what the volume is already inside.
-			const core::Vector3 direction = distance > 0.0f ? motion / distance : core::Vector3::Zero;
-			const core::Vector3 half =
-				start.Size() * 0.5f + core::Vector3{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN};
 			const core::math::raycast::Reciprocal reciprocal{direction};
-
 			static thread_local std::vector<Approach> approaches;
 			approaches.clear();
 			for (const QueriedCollider &collider : colliders) {
+				if (std::binary_search(seen.begin(), seen.end(), collider.Owner.Id)) continue;
 				const core::AABB bound = ShapeReach(collider.Shape);
 				const auto window = core::math::raycast::BoxWindow(
-					{start.Centre(), direction},
+					{centre, direction},
 					reciprocal,
 					core::AABB{bound.Minimum - half, bound.Maximum + half},
 					distance
@@ -387,7 +381,6 @@ namespace engine::physics {
 				return a.Entry < b.Entry;
 			});
 
-			float reach = distance;
 			for (const Approach &approach : approaches) {
 				if (approach.Entry > reach) break;
 				// Begun beside the collider rather than at the far end of the
@@ -423,6 +416,64 @@ namespace engine::physics {
 			}
 		}
 
+		// Sweeps a volume and hands `land` each collider it meets. `land` answers
+		// how much of the path still matters.
+		//
+		// With `nearest` the indexes are asked for a short stretch of the path and
+		// then twice as much, until what matters has been walked, so a long cast
+		// that lands early costs a short one. Nearest bounds come first within a
+		// stretch. Otherwise the path is asked for at once.
+		template <bool Nearest, class OnLanding>
+		void SweepVolume(
+			const ecs::Store &store,
+			const ShapeInstance &moving,
+			const core::Vector3 &motion,
+			const PhysicsQueryParams &params,
+			OnLanding &&land
+		) {
+			if (!Askable(moving) || !Finite(motion)) return;
+			const core::AABB start = ShapeReach(moving);
+			static thread_local std::vector<QueriedCollider> colliders;
+			const float distance = motion.Magnitude();
+			// Standing still finds what the volume is already inside.
+			const core::Vector3 direction = distance > 0.0f ? motion / distance : core::Vector3::Zero;
+			const core::Vector3 half =
+				start.Size() * 0.5f + core::Vector3{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN};
+
+			float reach = distance;
+			// The colliders of the stretches before, by entity.
+			static thread_local std::vector<uint64_t> seen;
+			seen.clear();
+			// How early the next stretch begins and how far past the last one an
+			// answer still has to be, against rounding and the skin.
+			const float overlap = 0.05f + distance * (1.0f / 8192.0f);
+			float from = 0.0f;
+			float stretch =
+				Nearest ? std::max({8.0f, start.Size().Magnitude() * 2.0f, overlap * 8.0f}) : distance;
+			for (;;) {
+				const float to = distance - from <= stretch * 1.5f ? distance : from + stretch;
+				if (from == 0.0f && to == distance) {
+					GatherQueried(store, start, motion, params, colliders);
+				} else {
+					const core::Vector3 by = direction * std::max(from - overlap, 0.0f);
+					GatherQueried(
+						store,
+						core::AABB{start.Minimum + by, start.Maximum + by},
+						direction * (to - std::max(from - overlap, 0.0f)),
+						params,
+						colliders
+					);
+				}
+				SweepOnto(moving, start.Centre(), direction, half, distance, colliders, seen, reach, land);
+				if (to >= distance || reach < to - overlap) return;
+				for (const QueriedCollider &collider : colliders)
+					seen.push_back(collider.Owner.Id);
+				std::sort(seen.begin(), seen.end());
+				from = to;
+				stretch *= 2.0f;
+			}
+		}
+
 		bool Sooner(const ColliderHit &a, const ColliderHit &b) {
 			return a.Distance != b.Distance ? a.Distance < b.Distance : a.Owner.Id < b.Owner.Id;
 		}
@@ -435,7 +486,7 @@ namespace engine::physics {
 		) {
 			std::optional<ColliderHit> nearest;
 			const float distance = motion.Magnitude();
-			SweepVolume(store, moving, motion, params, [&](const ColliderHit &hit) {
+			SweepVolume<true>(store, moving, motion, params, [&](const ColliderHit &hit) {
 				if (!nearest || Sooner(hit, *nearest)) nearest = hit;
 				return nearest ? nearest->Distance : distance;
 			});
@@ -718,10 +769,12 @@ namespace engine::physics {
 		static thread_local std::vector<ColliderHit> all;
 		all.clear();
 		const float distance = motion.Magnitude();
-		SweepVolume(store, QueryVolume(store, collider, from), motion, params, [&](const ColliderHit &hit) {
-			all.push_back(hit);
-			return distance;
-		});
+		SweepVolume<false>(
+			store, QueryVolume(store, collider, from), motion, params, [&](const ColliderHit &hit) {
+				all.push_back(hit);
+				return distance;
+			}
+		);
 		spatial::QueryResult result;
 		const size_t room = std::min<size_t>(hits.size(), params.MaximumResults);
 		result.Written = std::min(all.size(), room);

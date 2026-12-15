@@ -449,6 +449,11 @@ TEST_CASE(
 				same = Same(hits[at * 8 + hit], oneHits[hit]);
 			for (size_t each = 0; same && each < over.Written; each++)
 				same = found[at * 8 + each] == oneFound[each];
+			// The nearest of everything on the path, however little of it was walked.
+			const auto passed = physics::ShapeCastAll(
+				world.Store, casts[at].Shape, casts[at].From, casts[at].Motion, params, oneHits
+			);
+			same = same && Same(cast, passed.Written > 0 ? std::optional(oneHits[0]) : std::nullopt);
 			if (!same) FAIL_CHECK("request " << at);
 			landed += cast.has_value();
 			capped += over.Overflowed;
