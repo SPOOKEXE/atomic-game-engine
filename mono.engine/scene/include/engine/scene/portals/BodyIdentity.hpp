@@ -57,9 +57,10 @@ namespace engine::scene {
 		uint64_t NextSequence = 1;
 	};
 
-	// Sets the stable authority namespace before bodies are allocated. A zero
-	// namespace is refused and an authority with allocated keys cannot change
-	// namespaces.
+	// Sets the stable authority namespace. Bodies that were given keys in the
+	// namespace derived from the world's name, which is what a scene script's
+	// characters get before the world listens, move to this one. A zero namespace
+	// is refused, and so is a second one once a first has allocated keys.
 	bool ConfigureBodyIdentityAuthority(ecs::Store &store, uint64_t nameSpace, uint64_t nextSequence = 1);
 	// Mints the next persistent identity from the world's authority.
 	BodyIdentity MintBodyIdentity(ecs::Store &store);

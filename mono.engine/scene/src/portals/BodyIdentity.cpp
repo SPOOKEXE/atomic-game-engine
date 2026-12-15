@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
+#include <vector>
 
 namespace engine::scene {
 	namespace {
@@ -33,8 +35,21 @@ namespace engine::scene {
 			authority->NextSequence = std::max(authority->NextSequence, nextSequence);
 			return true;
 		}
-		if (authority->Namespace != 0 && authority->Namespace != nameSpace && authority->NextSequence != 1)
+		if (authority->Namespace == NamespaceOf(store)) {
+			// Nobody has been told of keys in the derived namespace, so the bodies a
+			// scene made while it was built move to the one the host names.
+			std::vector<std::pair<ecs::Entity, BodyIdentity>> named;
+			store.Each<const BodyIdentity>([&](ecs::Entity body, const BodyIdentity &identity) {
+				if (identity.Key.High == authority->Namespace) named.emplace_back(body, identity);
+			});
+			for (auto &[body, identity] : named) {
+				identity.Key.High = nameSpace;
+				store.Set(body, identity);
+			}
+			nextSequence = std::max(nextSequence, authority->NextSequence);
+		} else if (authority->Namespace != 0 && authority->NextSequence != 1) {
 			return false;
+		}
 		authority->Namespace = nameSpace;
 		authority->NextSequence = nextSequence;
 		return true;
