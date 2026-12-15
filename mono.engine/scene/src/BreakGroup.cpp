@@ -68,6 +68,124 @@ namespace engine::scene {
 			return state;
 		}
 
+		// Writes one limit's line and starts counting again.
+		void WriteRecord(ecs::Store &store, DestructionState &state, DestructionLimit limit) {
+			DestructionRecord &record = state.Limits[static_cast<size_t>(limit)];
+			const DestructionLimits limits = LimitsOf(store);
+			const uint64_t tick = store.Time().Tick;
+			const char *others = record.Others ? " and others" : "";
+			switch (limit) {
+			case DestructionLimit::Changed:
+				ENGINE_INFO(
+					"destruction: limits of world '{}' changed {} time(s) in ticks {} to {}; now "
+					"PiecesPerTick {}, FallenPieces {}, GroupPieces {}, GroupLinks {}",
+					store.Name(),
+					record.Amount,
+					record.First,
+					record.Last,
+					limits.PiecesPerTick,
+					limits.FallenPieces,
+					limits.GroupPieces,
+					limits.GroupLinks
+				);
+				break;
+			case DestructionLimit::GroupSize:
+				ENGINE_WARN(
+					"destruction: GroupPieces {} or GroupLinks {} refused {} break(s) of group {}{} in "
+					"world '{}', ticks {} to {}",
+					limits.GroupPieces,
+					limits.GroupLinks,
+					record.Amount,
+					record.Subject.Id,
+					others,
+					store.Name(),
+					record.First,
+					record.Last
+				);
+				break;
+			case DestructionLimit::FallenPieces:
+				ENGINE_WARN(
+					"destruction: FallenPieces {} removed {} piece(s) of group {}{} in world '{}', ticks "
+					"{} to {}",
+					limits.FallenPieces,
+					record.Amount,
+					record.Subject.Id,
+					others,
+					store.Name(),
+					record.First,
+					record.Last
+				);
+				break;
+			case DestructionLimit::MaximumDebris:
+				ENGINE_WARN(
+					"destruction: MaximumDebris removed {} piece(s) of group {}{} in world '{}', ticks {} "
+					"to {}",
+					record.Amount,
+					record.Subject.Id,
+					others,
+					store.Name(),
+					record.First,
+					record.Last
+				);
+				break;
+			case DestructionLimit::PiecesPerTick:
+				ENGINE_WARN(
+					"destruction: PiecesPerTick {} put off {} piece(s) of group {}{} in world '{}', ticks "
+					"{} to {}",
+					limits.PiecesPerTick,
+					record.Amount,
+					record.Subject.Id,
+					others,
+					store.Name(),
+					record.First,
+					record.Last
+				);
+				break;
+			case DestructionLimit::BreakReports:
+				ENGINE_WARN(
+					"destruction: the break report cap dropped {} report(s) of part {}{} in world '{}', "
+					"ticks {} to {}",
+					record.Amount,
+					record.Subject.Id,
+					others,
+					store.Name(),
+					record.First,
+					record.Last
+				);
+				break;
+			}
+			record = DestructionRecord{};
+			record.Written = tick;
+			record.Told = true;
+			state.Records++;
+		}
+
+		bool IsDue(const ecs::Store &store, const DestructionRecord &record) {
+			if (record.Amount == 0) return false;
+			const uint64_t tick = store.Time().Tick;
+			// A tick before the last line is a world whose clock was set back.
+			if (!record.Told || tick < record.Written) return true;
+			// A step too long or too short to count with is a sixtieth.
+			double step = static_cast<double>(store.Time().Delta);
+			if (!(step >= 1e-4 && step <= 1.0)) step = 1.0 / 60.0;
+			return static_cast<double>(tick - record.Written) * step >= DESTRUCTION_RECORD_SECONDS;
+		}
+
+		// Notices a change of the limits and writes what waited for its time.
+		void SettleRecords(ecs::Store &store) {
+			const auto *state = store.Resource<DestructionState>();
+			const DestructionLimits limits = LimitsOf(store);
+			if (limits != (state == nullptr ? DestructionLimits{} : state->Seen)) {
+				StateOf(store).Seen = limits;
+				RecordDestructionLimit(store, DestructionLimit::Changed, {}, 1);
+				state = store.Resource<DestructionState>();
+			}
+			if (state == nullptr) return;
+			for (size_t at = 0; at < DESTRUCTION_LIMIT_COUNT; at++)
+				if (IsDue(store, state->Limits[at]))
+					WriteRecord(store, StateOf(store), static_cast<DestructionLimit>(at));
+		}
+
 		// Reads the group's pieces and links, or answers false when there are too
 		// many to walk.
 		bool ReadGraph(const ecs::Store &store, Entity group, const DestructionLimits &limits, Graph &graph) {
@@ -142,15 +260,8 @@ namespace engine::scene {
 			const DestructionLimits limits = LimitsOf(store);
 			Graph graph;
 			if (!ReadGraph(store, group, limits, graph)) {
-				if (StateOf(store).Refused++ == 0)
-					ENGINE_WARN(
-						"destruction: group {} in world '{}' has over {} pieces or {} links and does not "
-						"break; further refusals are only counted",
-						group.Id,
-						store.Name(),
-						limits.GroupPieces,
-						limits.GroupLinks
-					);
+				StateOf(store).Refused++;
+				RecordDestructionLimit(store, DestructionLimit::GroupSize, group, 1);
 				result.Refused = true;
 				return result;
 			}
@@ -189,6 +300,7 @@ namespace engine::scene {
 
 			DestructionState &state = StateOf(store);
 			size_t done = 0;
+			size_t overWorld = 0;
 			for (; done < falling.size() && state.TickPieces < limits.PiecesPerTick; done++) {
 				state.TickPieces++;
 				if (inWorld < limits.FallenPieces && inGroup < groupRoom) {
@@ -200,6 +312,7 @@ namespace engine::scene {
 					inGroup++;
 					result.Released++;
 				} else {
+					overWorld += inWorld >= limits.FallenPieces ? 1 : 0;
 					for (Link &link : graph.Links) {
 						const uint32_t at = graph.Find(falling[done]);
 						if (link.A == at || link.B == at) SwitchOff(store, link);
@@ -210,10 +323,31 @@ namespace engine::scene {
 			}
 			state.Released += result.Released;
 			state.Removed += result.Removed;
+			RecordDestructionLimit(store, DestructionLimit::FallenPieces, group, overWorld);
+			RecordDestructionLimit(store, DestructionLimit::MaximumDebris, group, result.Removed - overWorld);
+			// Counted when the wait starts, so a piece that waits long counts once.
+			const bool waited = policy.Unsettled;
 			policy.Unsettled = done < falling.size();
+			if (!waited)
+				RecordDestructionLimit(store, DestructionLimit::PiecesPerTick, group, falling.size() - done);
 			if (policy != *store.Get<BreakGroup>(group)) store.Set(group, policy);
 			return result;
 		}
+	}
+
+	void RecordDestructionLimit(ecs::Store &store, DestructionLimit limit, Entity subject, uint64_t amount) {
+		if (amount == 0) return;
+		DestructionState &state = StateOf(store);
+		DestructionRecord &record = state.Limits[static_cast<size_t>(limit)];
+		const uint64_t tick = store.Time().Tick;
+		if (record.Amount == 0) {
+			record.Subject = subject;
+			record.First = tick;
+		}
+		record.Others = record.Others || record.Subject != subject;
+		record.Amount += amount;
+		record.Last = tick;
+		if (IsDue(store, record)) WriteRecord(store, state, limit);
 	}
 
 	BreakResult BreakPieces(ecs::Store &store, Entity group, std::span<const Entity> pieces) {
@@ -225,6 +359,7 @@ namespace engine::scene {
 	}
 
 	void SettleBreakGroups(ecs::Store &store) {
+		SettleRecords(store);
 		std::vector<Entity> found;
 		store.Each<const BreakGroup>([&](Entity group, const BreakGroup &policy) {
 			if (policy.Unsettled) found.push_back(group);

@@ -19,6 +19,10 @@ namespace engine::physics {
 		std::vector<BreakReport> Reports;
 		uint64_t Tick = 0;
 		uint64_t Dropped = 0;
+		// Of `Dropped`, how many the host has been told of, and the first part
+		// past the cap since then.
+		uint64_t Recorded = 0;
+		ecs::Entity DroppedPart;
 
 		// The force on one part with a stress limit.
 		struct Load {

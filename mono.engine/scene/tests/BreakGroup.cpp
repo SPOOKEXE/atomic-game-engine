@@ -1,3 +1,4 @@
+#include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -9,9 +10,13 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.breakgroup")
@@ -121,6 +126,36 @@ namespace {
 	};
 }
 
+namespace {
+	// The destruction lines the host's log gets while this is attached.
+	struct LimitLines {
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink;
+		LimitLines() {
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					const std::string line(entry.payload.data(), entry.payload.size());
+					if (line.find("destruction: ") != std::string::npos) Lines.push_back(line);
+				}
+			);
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~LimitLines() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+		LimitLines(const LimitLines &) = delete;
+		LimitLines &operator=(const LimitLines &) = delete;
+
+		size_t With(const std::string &text) const {
+			return static_cast<size_t>(
+				std::count_if(Lines.begin(), Lines.end(), [&](const std::string &line) {
+					return line.find(text) != std::string::npos;
+				})
+			);
+		}
+	};
+}
+
 TEST_CASE("a baked wall stands on its floor and loses only what nothing holds", "[scene][breakgroup]") {
 	Wall wall;
 	const Entity corner = wall.At(0, 0);
@@ -210,6 +245,82 @@ TEST_CASE("breaking keeps to the host's limits and the group's own", "[scene][br
 	CHECK(refused(64, 64, 1));
 	large.World.GetMutable<engine::scene::Collider>(part)->Shape = engine::scene::ShapeKind::Sphere;
 	CHECK(refused(2, 2, 2));
+}
+
+TEST_CASE(
+	"a host hears which limit acted, on what, how much and when, and not too often", "[scene][breakgroup]"
+) {
+	using engine::scene::DestructionLimit;
+	LimitLines log;
+	Wall wall;
+	const std::string group = "of group " + std::to_string(wall.Group.Id) + " in";
+	const auto tick = [&] {
+		wall.World.AdvanceTick(1.0f / 60.0f);
+		engine::scene::SettleBreakGroups(wall.World);
+	};
+	const auto limits = [&](engine::scene::DestructionLimits value) { wall.World.SetResource(value); };
+
+	// The defaults are no news, and a world nothing happened in holds no state.
+	tick();
+	CHECK(log.Lines.empty());
+	CHECK(wall.World.Resource<engine::scene::DestructionState>() == nullptr);
+
+	limits({.PiecesPerTick = 5, .FallenPieces = 4});
+	tick();
+	REQUIRE(log.Lines.size() == 1);
+	CHECK(log.With("changed 1 time(s) in ticks 2 to 2; now PiecesPerTick 5, FallenPieces 4") == 1);
+
+	// Twelve pieces: five now and seven put off, then one over the world's four.
+	engine::scene::BreakGroup policy;
+	policy.MaximumDebris = 100;
+	wall.World.Set(wall.Group, policy);
+	(void)engine::scene::ReleaseBreakGroup(wall.World, wall.Group);
+	CHECK(log.With("PiecesPerTick 5 put off 7 piece(s) " + group) == 1);
+	CHECK(log.With("FallenPieces 4 removed 1 piece(s) " + group) == 1);
+	tick();
+	tick();
+	CHECK(log.Lines.size() == 3);
+	CHECK(wall.World.Resource<engine::scene::DestructionState>()->Removed == 8);
+
+	// What fell between two lines is in the next one, with the ticks it took.
+	for (int at = 0; at < 600; at++)
+		tick();
+	CHECK(log.With("FallenPieces 4 removed 7 piece(s) " + group) == 1);
+	CHECK(log.With("ticks 3 to 4") == 1);
+	CHECK(log.Lines.size() == 4);
+
+	// A group's own debris bound is told apart from the world's, and two groups
+	// in one line say so.
+	Wall small;
+	policy.MaximumDebris = 10;
+	small.World.Set(small.Group, policy);
+	(void)engine::scene::ReleaseBreakGroup(small.World, small.Group);
+	CHECK(log.With("MaximumDebris removed 2 piece(s)") == 1);
+	engine::scene::RecordDestructionLimit(small.World, DestructionLimit::MaximumDebris, small.Group, 3);
+	engine::scene::RecordDestructionLimit(small.World, DestructionLimit::MaximumDebris, small.Floor, 4);
+	for (int at = 0; at < 600; at++) {
+		small.World.AdvanceTick(1.0f / 60.0f);
+		engine::scene::SettleBreakGroups(small.World);
+	}
+	CHECK(log.With("removed 7 piece(s) of group " + std::to_string(small.Group.Id) + " and others") == 1);
+
+	// Every limit hit and every limit changed each tick for a minute: at most
+	// one line each in ten seconds, and nothing left out of the count.
+	log.Lines.clear();
+	Wall hostile;
+	for (uint32_t at = 0; at < 3600; at++) {
+		hostile.World.SetResource(engine::scene::DestructionLimits{.GroupPieces = 1 + at % 2});
+		hostile.World.AdvanceTick(1.0f / 60.0f);
+		engine::scene::SettleBreakGroups(hostile.World);
+		for (int again = 0; again < 8; again++)
+			CHECK(hostile.Break({hostile.At(0, 0)}).Refused);
+	}
+	const auto &state = *hostile.World.Resource<engine::scene::DestructionState>();
+	CHECK(log.Lines.size() == state.Records);
+	CHECK(log.With("changed") == 6);
+	CHECK(log.With("refused") == 6);
+	CHECK(log.Lines.size() == 12);
+	CHECK(state.Refused == 3600 * 8);
 }
 
 TEST_CASE("break limits and policy are properties", "[scene][breakgroup]") {

@@ -272,7 +272,7 @@ state until v0.19.
 | `scene.DeformReadback` | 64 | 8 | . | . | . | . | yes | When a script last asked for a part's deformed positions and the positions the presenting side last read back. Not saved. |
 | `scene.DepthOfFieldEffect` | 20 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus distance, focus range and radius. |
 | `scene.DestructionLimits` | 16 | 4 | yes | yes | . | . | yes | Resource: how many pieces a world may let go in one tick and hold at once, and how large one `BreakGroup` may be. |
-| `scene.DestructionState` | 48 | 8 | yes | yes | . | . | yes | Resource: the pieces let go, removed and expired so far, and this tick's share of them. |
+| `scene.DestructionState` | 360 | 8 | yes | yes | . | . | yes | Resource: the pieces let go, removed and expired so far, and this tick's share of them. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | yes | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
 | `scene.EditableMesh` | 360 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |

@@ -1,3 +1,4 @@
+#include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -19,9 +20,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.breakreports")
@@ -87,6 +92,34 @@ namespace {
 
 		size_t Fallen() {
 			return Store.CountMatching<const scene::FallenPiece>();
+		}
+	};
+
+	// The destruction lines the host's log gets while this is attached.
+	struct LimitLines {
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink;
+		LimitLines() {
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					const std::string line(entry.payload.data(), entry.payload.size());
+					if (line.find("destruction: ") != std::string::npos) Lines.push_back(line);
+				}
+			);
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~LimitLines() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+		LimitLines(const LimitLines &) = delete;
+		LimitLines &operator=(const LimitLines &) = delete;
+
+		size_t With(const std::string &text) const {
+			return static_cast<size_t>(
+				std::count_if(Lines.begin(), Lines.end(), [&](const std::string &line) {
+					return line.find(text) != std::string::npos;
+				})
+			);
 		}
 	};
 }
@@ -220,12 +253,45 @@ TEST_CASE(
 	CHECK(one == run(5));
 }
 
+TEST_CASE("break reports past a tick's cap reach the host's log as one line", "[physics][breakreports]") {
+	World world;
+	LimitLines log;
+	// More crates than a tick has reports for, each too weak for its own weight.
+	constexpr int SIDE = 34;
+	static_assert(SIDE * SIDE > static_cast<int>(physics::MAXIMUM_BREAK_REPORTS));
+	const float middle = static_cast<float>(SIDE - 1) * 0.5f;
+	std::vector<Entity> crates;
+	for (int at = 0; at < SIDE * SIDE; at++)
+		crates.push_back(world.Box(
+			{static_cast<float>(at % SIDE) - middle, 0.25f, static_cast<float>(at / SIDE) - middle},
+			{0.5f, 0.5f, 0.5f},
+			1.0f,
+			false
+		));
+	// The body budget grows to take all of them within a few ticks.
+	for (int tick = 0; tick < 5; tick++)
+		(void)world.Tick();
+	for (const Entity crate : crates)
+		world.Store.Set(crate, scene::BreakLimits{0.0f, 1.0f, 0.0f});
+	size_t most = 0;
+	for (int tick = 0; tick < 30; tick++)
+		most = std::max(most, world.Tick().size());
+	CHECK(most == physics::MAXIMUM_BREAK_REPORTS);
+	const uint64_t dropped = physics::DroppedBreakReports(world.Store);
+	CHECK(dropped > 0);
+	REQUIRE(log.Lines.size() == 1);
+	CHECK(log.With("the break report cap dropped ") == 1);
+	CHECK(log.With(" report(s) of part ") == 1);
+}
+
 // A long run of hostile content: a group over its piece limit, limits that are
 // not numbers or below zero, welds to removed parts and to themselves, and
-// rounds of walls shot down and cleared away. Every limit holds each tick, and
-// the world gives back what each round took. Run with `just physics-destruction-soak`.
+// rounds of walls shot down and cleared away. Every limit holds each tick, the
+// host's log gets a bounded number of lines, and the world gives back what each
+// round took. Run with `just physics-destruction-soak`.
 TEST_CASE("destruction stays bounded under hostile content, round after round", "[.][destruction-soak]") {
 	World world;
+	LimitLines log;
 	constexpr scene::DestructionLimits LIMITS{.PiecesPerTick = 16, .FallenPieces = 96, .GroupPieces = 200};
 	world.Store.SetResource(LIMITS);
 	const size_t parts = world.Store.CountMatching<const scene::Transform>();
@@ -259,9 +325,11 @@ TEST_CASE("destruction stays bounded under hostile content, round after round", 
 		const float nan = std::numeric_limits<float>::quiet_NaN();
 		std::vector<Entity> odd;
 		for (const scene::BreakLimits limits :
-			 {scene::BreakLimits{nan, nan, nan}, scene::BreakLimits{-1.0f, -1.0f, -1.0f},
+			 {scene::BreakLimits{nan, nan, nan},
+			  scene::BreakLimits{-1.0f, -1.0f, -1.0f},
 			  scene::BreakLimits{std::numeric_limits<float>::infinity(), nan, -2.0f}}) {
-			const Entity part = world.Box({-12.0f + 3.0f * static_cast<float>(odd.size()), 1, 10}, {2, 2, 2}, 1, true);
+			const Entity part =
+				world.Box({-12.0f + 3.0f * static_cast<float>(odd.size()), 1, 10}, {2, 2, 2}, 1, true);
 			world.Store.Set(part, limits);
 			REQUIRE(world.Store.SetParent(part, wall));
 			odd.push_back(part);
@@ -285,7 +353,8 @@ TEST_CASE("destruction stays bounded under hostile content, round after round", 
 			balls.push_back(ball);
 		}
 		for (int at = 0; at < 3; at++) {
-			const Entity ball = world.Box({-12.0f + 3.0f * static_cast<float>(at), 1, 14}, {0.6f, 0.6f, 0.6f}, 50.0f, false);
+			const Entity ball =
+				world.Box({-12.0f + 3.0f * static_cast<float>(at), 1, 14}, {0.6f, 0.6f, 0.6f}, 50.0f, false);
 			REQUIRE(physics::SetLinearVelocity(world.Store, ball, {0, 0, -25}));
 			balls.push_back(ball);
 		}
@@ -322,4 +391,18 @@ TEST_CASE("destruction stays bounded under hostile content, round after round", 
 		if (round == 2) retained = now;
 		if (round > 2) CHECK(now <= retained + retained / 4);
 	}
+
+	// One line for the host's own limits, and the large group's refusals and
+	// the work put off, each at most once in ten seconds.
+	const auto &state = *world.Store.Resource<scene::DestructionState>();
+	const double seconds = static_cast<double>(world.Store.Time().Tick) * static_cast<double>(TICK);
+	const size_t windows = static_cast<size_t>(seconds / scene::DESTRUCTION_RECORD_SECONDS) + 1;
+	CHECK(log.Lines.size() == state.Records);
+	CHECK(log.With("changed") == 1);
+	CHECK(log.With("refused") >= 2);
+	CHECK(log.With("put off") >= 2);
+	for (const char *limit :
+		 {"refused", "put off", "FallenPieces 96 removed", "MaximumDebris removed", "report cap"})
+		CHECK(log.With(limit) <= windows);
+	CHECK(state.Refused > log.With("refused") * 10);
 }

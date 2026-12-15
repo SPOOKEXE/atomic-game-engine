@@ -105,6 +105,49 @@ namespace engine::scene {
 	inline constexpr uint32_t MAXIMUM_BAKED_PIECES = 512;
 	inline constexpr uint32_t MAXIMUM_BAKED_PIECES_PER_AXIS = 64;
 
+	// A bound on destruction that the host hears about when it acts.
+	//
+	// @since v0.27
+	enum class DestructionLimit : uint8_t {
+		// `DestructionLimits` itself was given other values.
+		Changed,
+		// `GroupPieces` or `GroupLinks` refused a break.
+		GroupSize,
+		// `FallenPieces` removed pieces instead of letting them go.
+		FallenPieces,
+		// A group's own `BreakGroup::MaximumDebris` did.
+		MaximumDebris,
+		// `PiecesPerTick` left pieces for a later tick. They still fall.
+		PiecesPerTick,
+		// A tick had no room for more of physics' break reports.
+		BreakReports,
+	};
+
+	inline constexpr size_t DESTRUCTION_LIMIT_COUNT = 6;
+
+	// World seconds between two log lines about one limit in one world, so a
+	// world writes at most `DESTRUCTION_LIMIT_COUNT` lines in that time whatever
+	// its content does.
+	inline constexpr double DESTRUCTION_RECORD_SECONDS = 10.0;
+
+	// What one limit did since its last log line.
+	struct DestructionRecord {
+		// The group or part the limit acted on first. Null for `Changed`.
+		ecs::Entity Subject;
+		// Pieces, refused breaks, reports or changes.
+		uint64_t Amount = 0;
+		// The ticks it first and last acted.
+		uint64_t First = 0;
+		uint64_t Last = 0;
+		// The tick its last line was written, when `Told`.
+		uint64_t Written = 0;
+		bool Told = false;
+		// Others than `Subject` were acted on too.
+		bool Others = false;
+		// Explicit padding: uninitialised bytes would reach a snapshot.
+		uint8_t Reserved[6] = {};
+	};
+
 	// What one world's destruction has done, as a world resource. Runtime only.
 	//
 	// @since v0.27
@@ -121,8 +164,24 @@ namespace engine::scene {
 		uint64_t Removed = 0;
 		uint64_t Expired = 0;
 		uint64_t Refused = 0;
+		// Log lines written about limits.
+		uint64_t Records = 0;
 		//@}
+		// The limits last seen, to tell when the host changes them.
+		DestructionLimits Seen;
+		// By `DestructionLimit`.
+		DestructionRecord Limits[DESTRUCTION_LIMIT_COUNT];
 	};
+
+	// Counts what a limit did and logs it, at most one line per limit and world
+	// every `DESTRUCTION_RECORD_SECONDS`. What falls between two lines is in the
+	// next one, which `SettleBreakGroups` writes when its time comes. A line
+	// names ids and never names, which content could choose.
+	//
+	// @param subject The group or part it acted on.
+	// @param amount  How much it refused, removed, put off or dropped.
+	void
+	RecordDestructionLimit(ecs::Store &store, DestructionLimit limit, ecs::Entity subject, uint64_t amount);
 
 	// What one `BreakPieces` did.
 	struct BreakResult {
@@ -148,8 +207,9 @@ namespace engine::scene {
 	//         BreakGroup or has no anchored parts.
 	size_t ReleaseBreakGroup(ecs::Store &store, ecs::Entity group);
 
-	// Goes on with every `Unsettled` group and removes the pieces whose time is
-	// up. Run once a tick, on the side that owns the world.
+	// Goes on with every `Unsettled` group, removes the pieces whose time is up,
+	// and logs a change of `DestructionLimits` and the records that are due. Run
+	// once a tick, on the side that owns the world.
 	void SettleBreakGroups(ecs::Store &store);
 
 	// The nearest BreakGroup above `part`, or null.

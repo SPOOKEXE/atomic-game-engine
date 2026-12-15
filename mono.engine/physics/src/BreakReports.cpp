@@ -147,7 +147,7 @@ namespace engine::physics {
 		const float delta = PhysicsStepSeconds(store);
 		const auto admit = [&](BreakReport report) {
 			if (state.Reports.size() == MAXIMUM_BREAK_REPORTS) {
-				state.Dropped++;
+				if (state.Dropped++ == state.Recorded) state.DroppedPart = report.Part;
 				return false;
 			}
 			report.Tick = tick;
@@ -286,6 +286,15 @@ namespace engine::physics {
 	void ApplyDestruction(ecs::Store &store) {
 		if (store.AdoptOnly()) return;
 		scene::SettleBreakGroups(store);
+		if (const BreakReportState *state = StateOf(store);
+			state != nullptr && state->Dropped != state->Recorded) {
+			BreakReportState &told = *store.ResourceMutable<BreakReportState>();
+			const uint64_t dropped = told.Dropped - told.Recorded;
+			told.Recorded = told.Dropped;
+			scene::RecordDestructionLimit(
+				store, scene::DestructionLimit::BreakReports, told.DroppedPart, dropped
+			);
+		}
 		const std::span<const BreakReport> reports = BreakReports(store);
 		if (reports.empty()) return;
 		ENGINE_PROFILE_CAT("physics.destruction", core::ProfileCategory::Physics);

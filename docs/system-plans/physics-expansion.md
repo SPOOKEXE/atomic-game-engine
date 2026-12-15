@@ -853,6 +853,14 @@ dropped count. A piece past a debris limit is removed instead of let go, so the
 hole still opens. Work past the tick's share waits for the next tick. A group
 over its size limit does not break and is counted as refused.
 
+The host's log says when a bound acts: `DestructionLimits` changed, a group too
+large to break, a piece removed by `FallenPieces` or by the group's
+`MaximumDebris`, pieces put off by `PiecesPerTick`, and break reports past the
+cap. A line gives the limit, the id of the first group or part and whether there
+were others, how much was refused, removed, put off or dropped, and the ticks it
+happened in. Each limit writes at most one line per world every ten seconds of
+world time, and the next line carries what fell between. A replica writes none.
+
 Blocked: characters finding a way through a new opening. The engine has no
 navigation system to tell, so this waits for one.
 
@@ -1151,6 +1159,14 @@ runs on a loaded machine), one step at 60 Hz:
 
 ### Phase 6: destruction seam and tooling
 
+Done, with three things left over:
+
+- nobody has looked at the Studio views in a window; they were checked headless
+- `just physics-contact-policy-bench` has only been run on a loaded machine, and
+  its rows varied by more than the differences between them, so no table is given
+- characters do not find a way through a new opening, because the engine has no
+  navigation system to tell
+
 - publish impact and stress reports
 - add bounded breakable-content recipes in the owning gameplay system
 - complete Studio overlays and validation
@@ -1160,24 +1176,22 @@ Acceptance requires hostile-content tests to remain within configured memory,
 event, and simulation budgets.
 
 Done: impact and stress reports, baked breakable content with its bounds, and
-script access, as in "Destruction seam". `just physics-contact-policy-bench`
-measures contact reports and rules; it has only been run on a loaded machine,
-and its rows varied by more than the differences between them, so no table is
-given yet. The Physics Profiler shows contacts, joints, destruction and the
-problem list, including rigid cycles, shapes continuous collision cannot sweep
-and ragdoll limbs that meet. The viewport overlays contacts, joint axes and
-limits, centre of mass, and sleep and islands, and hinge and slider limits have
-drag handles. A collapse gives the same reports, places and turns with 1, 2 and
-5 workers. `just physics-destruction-soak` shoots down twelve rounds of walls
-with a group over its piece limit, limits that are not numbers or below zero,
-and welds to removed parts and to themselves, and checks every destruction
-limit each tick and that memory comes back each round. Constraint handles
-cover limits, target, speed and break loads; attachments move and turn in the
-viewport; Insert > Constraint joins two parts; inertia, assembly roots, CCD,
-triggers, network owners and live contact impulses have viewport modes. Tests
-feed pointer and menu input through the editor: one handle drag and one
-Insert > Constraint are each one undo step, and undo and redo put back the joint
-and what it joins. Open: the Studio views were checked headless only.
+script access, as in "Destruction seam", and the host's log of every destruction
+limit that acts. The Physics Profiler shows contacts, joints, destruction and
+the problem list, including rigid cycles, shapes continuous collision cannot
+sweep and ragdoll limbs that meet. The viewport overlays contacts, joint axes
+and limits, centre of mass, and sleep and islands, and hinge and slider limits
+have drag handles. A collapse gives the same reports, places and turns with 1, 2
+and 5 workers. `just physics-destruction-soak` shoots down twelve rounds of
+walls with a group over its piece limit, limits that are not numbers or below
+zero, and welds to removed parts and to themselves, and checks every destruction
+limit each tick, that the host's log stays within its rate, and that memory
+comes back each round. Constraint handles cover limits, target, speed and break
+loads; attachments move and turn in the viewport; Insert > Constraint joins two
+parts; inertia, assembly roots, CCD, triggers, network owners and live contact
+impulses have viewport modes. Tests feed pointer and menu input through the
+editor: one handle drag and one Insert > Constraint are each one undo step, and
+undo and redo put back the joint and what it joins.
 
 ## Focused test plan
 
