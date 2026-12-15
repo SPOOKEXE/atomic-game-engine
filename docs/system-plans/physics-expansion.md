@@ -822,6 +822,9 @@ dropped count. A piece past a debris limit is removed instead of let go, so the
 hole still opens. Work past the tick's share waits for the next tick. A group
 over its size limit does not break and is counted as refused.
 
+Blocked: characters finding a way through a new opening. The engine has no
+navigation system to tell, so this waits for one.
+
 `Demolition` is the example, and `examples/tests/e2e/Demolition.cpp` drives two
 rounds of it. A save keeps a half-broken wall as it stands
 (`game/tests/PhysicsDocument.cpp`); a client that joins late gets the opening
@@ -942,11 +945,17 @@ Studio adds editing and diagnostics over the same ECS rows:
 - done: the Physics Profiler's Contacts, Joints, Destruction and Problems tabs:
   pairs touching, what each joint carries against its break limits, pieces let
   go and refused, and the problems below; a row selects its instance
+- done: viewport overlays for contact points and normals, joint axes and limits,
+  centre of mass, and sleeping bodies and islands, each a Topbar and palette toggle
+- done: limit handles on hinge and slider constraints; a drag edits the constraint
+  live and one undo step is recorded on release
+- done: the problem list finds rigid weld and joint cycles, moving shapes that
+  continuous collision cannot sweep, and ragdoll limbs that meet at rest without
+  a collision group keeping them apart
 - constraint creation tools and attachment gizmos
-- axis, limit, target, motor, and break-threshold handles
-- collider shape, centre of mass, inertia, and assembly-root overlays
-- sleeping, CCD, trigger, island, and network-owner visual modes
-- live contact points, normals, impulses, and material-pair inspection
+- axis, target, motor, and break-threshold handles
+- inertia, assembly-root, CCD, trigger, and network-owner visual modes
+- live impulses and material-pair inspection in the viewport
 - done: vehicle suspension and wheel-contact diagnostics, the overlay's Wheels
 - done: ragdoll limit preview, the overlay's Ragdoll Limbs, and recovery-volume
   validation in the problem list
@@ -1115,10 +1124,15 @@ script access, as in "Destruction seam". `just physics-contact-policy-bench`
 measures contact reports and rules; it has only been run on a loaded machine,
 and its rows varied by more than the differences between them, so no table is
 given yet. The Physics Profiler shows contacts, joints, destruction and the
-problem list. Open: viewport overlays (contact points, joint axes and limits,
-centre of mass, sleeping and islands), gizmos, and the checks the problem list
-does not make yet: rigid cycles, unsupported continuous-collision shapes and
-ragdoll self-collision.
+problem list, including rigid cycles, shapes continuous collision cannot sweep
+and ragdoll limbs that meet. The viewport overlays contacts, joint axes and
+limits, centre of mass, and sleep and islands, and hinge and slider limits have
+drag handles. A collapse gives the same reports, places and turns with 1, 2 and
+5 workers. `just physics-destruction-soak` shoots down twelve rounds of walls
+with a group over its piece limit, limits that are not numbers or below zero,
+and welds to removed parts and to themselves, and checks every destruction
+limit each tick and that memory comes back each round. Open: axis, target,
+motor and break-threshold handles; the Studio views were checked headless only.
 
 ## Focused test plan
 
