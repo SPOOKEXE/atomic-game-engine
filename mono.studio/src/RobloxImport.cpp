@@ -1034,9 +1034,8 @@ namespace studio {
 				// property rightly refuses unknown names, so declare the imported
 				// name before asking that property to apply it.
 				const std::string &group = mapped.As<std::string>();
-				if (group.empty() ||
-					engine::scene::RegisterCollisionGroup(state.Store, group) !=
-						engine::scene::CollisionGroupStatus::Ok) {
+				if (group.empty() || engine::scene::RegisterCollisionGroup(state.Store, group) !=
+										 engine::scene::CollisionGroupStatus::Ok) {
 					SkipProperty(state, source, property, "collision group is empty or unavailable");
 					return;
 				}

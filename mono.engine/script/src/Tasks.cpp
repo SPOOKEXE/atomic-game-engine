@@ -172,8 +172,9 @@ namespace engine::script {
 			return true;
 		}
 
-		const auto held =
-			std::find_if(Held.begin(), Held.end(), [thread](const Wait &wait) { return wait.Thread == thread; });
+		const auto held = std::find_if(Held.begin(), Held.end(), [thread](const Wait &wait) {
+			return wait.Thread == thread;
+		});
 		if (held != Held.end()) {
 			Held.erase(held);
 			return true;

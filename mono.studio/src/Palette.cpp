@@ -376,15 +376,37 @@ namespace studio {
 		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
 		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
 		view("Contact Points", "Show where bodies touch and which way they push", &ShowPhysicsContacts);
-		view("Contact Impulses", "Show how hard each contact pushes and between which materials", &ShowPhysicsImpulses);
-		view("Joints and Limits", "Show joints, their axes and limits, and drag a selected one's limits", &ShowPhysicsJoints);
+		view(
+			"Contact Impulses",
+			"Show how hard each contact pushes and between which materials",
+			&ShowPhysicsImpulses
+		);
+		view(
+			"Joints and Limits",
+			"Show joints, their axes and limits, and drag a selected one's limits",
+			&ShowPhysicsJoints
+		);
 		view("Centres of Mass", "Mark where each body turns about", &ShowPhysicsMass);
-		view("Sleep and Islands", "Outline bodies green while awake and by sleeping set while asleep", &ShowPhysicsSleep);
+		view(
+			"Sleep and Islands",
+			"Outline bodies green while awake and by sleeping set while asleep",
+			&ShowPhysicsSleep
+		);
 		view("Wheels", "Show where each wheel touches the ground", &ShowPhysicsVehicles);
-		view("Ragdoll Limbs", "Show the limbs a character would go limp into and their joint limits", &ShowPhysicsRagdolls);
-		view("Inertia", "Show how far each body's mass sits from its centre about each axis", &ShowPhysicsInertia);
+		view(
+			"Ragdoll Limbs",
+			"Show the limbs a character would go limp into and their joint limits",
+			&ShowPhysicsRagdolls
+		);
+		view(
+			"Inertia",
+			"Show how far each body's mass sits from its centre about each axis",
+			&ShowPhysicsInertia
+		);
 		view("Assembly Roots", "Link each welded part to the root of its assembly", &ShowPhysicsAssemblies);
-		view("Continuous Collision", "Outline bodies that continuous collision sweeps", &ShowPhysicsContinuous);
+		view(
+			"Continuous Collision", "Outline bodies that continuous collision sweeps", &ShowPhysicsContinuous
+		);
 		view("Triggers", "Outline trigger colliders", &ShowPhysicsTriggers);
 		view("Network Owners", "Outline simulated parts by the player that owns them", &ShowPhysicsOwners);
 		view("Show Active LOD", "Label each mesh with the level of detail it draws", &ShowActiveLod);

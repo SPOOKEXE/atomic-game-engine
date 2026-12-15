@@ -263,9 +263,8 @@ namespace engine::replication {
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
-			   component == "scene.GpuBodyField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "scene.GpuBodyField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -544,8 +543,8 @@ namespace engine::replication {
 			component == "gui.TextCompositionState" || component == "gui.BindingOutput" ||
 			component == "gui.BindingDependency" || component == "gui.VirtualFocusState" ||
 			component == "gui.VirtualAnchorState" || component == "gui.PresentationState" ||
-			component == "gui.ResolvedStyle" || component == "gui.LoadedImages" ||
-			component == "gui.PointerInteraction" || component == "gui.VideoPlayback" ||
+			component == "gui.ResolvedStyle" || component == "gui.PointerInteraction" ||
+			component == "gui.LoadedImages" || component == "gui.VideoPlayback" ||
 			component == "gui.VideoEvents" || component == "gui.LocalizationCache") {
 			return true;
 		}

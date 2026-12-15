@@ -277,6 +277,7 @@ namespace engine::script {
 			ecs::Classes::Register("BindableEvent", instance, {});
 
 			RegisterTeleportClasses();
+
 			RegisterTranslatorClass();
 
 			// --- Studio plugins ----------------------------------------------

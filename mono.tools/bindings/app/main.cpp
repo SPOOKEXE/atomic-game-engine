@@ -3741,7 +3741,8 @@ declare task: {
 				out << "\tfunction Break(self): number\n";
 				out << "\t-- BreakGroup only. Breaks one piece off and lets go what it held up.\n";
 				out << "\tfunction BreakPiece(self, piece: Instance): number\n";
-				out << "\t-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by\n";
+				out << "\t-- BreakGroup only. Replaces a Block part with a grid of welded pieces, held up "
+					   "by\n";
 				out << "\t-- `foundation`. Answers how many were made.\n";
 				out << "\tfunction BakePieces(self, part: Instance, divisions: Vector3, foundation: "
 					   "Instance?): number\n";
@@ -4239,10 +4240,12 @@ declare task: {
 					<< "): boolean\n";
 				out << "\tfunction Spawn(self, index: number, frame: CFrame, velocity: Vector3?, "
 					   "angularVelocity: Vector3?, lifetime: number?): boolean\n";
-				out << "\tfunction Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: "
+				out << "\tfunction Burst(self, count: number, frame: CFrame, size: Vector3, options: { "
+					   "Shape: "
 					   "number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: "
 					   "number?, Seed: number? }?): boolean\n";
-				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): boolean\n";
+				out << "\tfunction Impulse(self, position: Vector3, radius: number, speed: number): "
+					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
 			}
 			if (name == "WorldStreamingService") {
@@ -4271,13 +4274,15 @@ declare task: {
 				out << "\t-- Places as plain numbers, which a move of the origin does not change. Save and\n";
 				out << "\t-- send these rather than a Vector3.\n";
 				out << "\tfunction GetOrigin(self): { X: number, Y: number, Z: number }\n";
-				out << "\tfunction ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number }\n";
+				out << "\tfunction ToAbsolute(self, position: Vector3): { X: number, Y: number, Z: number "
+					   "}\n";
 				out << "\tfunction FromAbsolute(self, point: { X: number, Y: number, Z: number }): Vector3\n";
 				out << "\tfunction GetCellName(self, position: Vector3): string?\n";
 				out << "\tfunction GetCellsInRegion(self, centre: Vector3, size: Vector3): { string }\n";
 				out << "\tfunction GetCellInfo(self, name: string): { Name: string, State: string, Policy: "
 					   "string, Simulation: string, Revision: number, Wanted: boolean, Priority: string, "
-					   "Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: number }?\n";
+					   "Failure: string, Attempts: number, Distance: number, Bytes: number, Instances: "
+					   "number }?\n";
 				out << "\tfunction RequestRegion(self, centre: Vector3, size: Vector3, seconds: number, "
 					   "options: { Purpose: string?, Player: Player?, Priority: (\"gameplay\" | \"travel\" | "
 					   "\"speculative\")? }?): number?\n";
@@ -7194,7 +7199,8 @@ declare const task: {
 				out << "\tBreak(): number;\n";
 				out << "\t// BreakGroup only. Breaks one piece off and lets go what it held up.\n";
 				out << "\tBreakPiece(piece: Instance): number;\n";
-				out << "\t// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up by\n";
+				out << "\t// BreakGroup only. Replaces a Block part with a grid of welded pieces, held up "
+					   "by\n";
 				out << "\t// `foundation`. Answers how many were made.\n";
 				out << "\tBakePieces(part: Instance, divisions: Vector3, foundation?: Instance): number;\n";
 
@@ -7608,14 +7614,17 @@ declare const task: {
 				out << "\tGetCellName(position: Vector3): string | undefined;\n";
 				out << "\tGetCellsInRegion(centre: Vector3, size: Vector3): string[];\n";
 				out << "\tGetCellInfo(name: string): { Name: string; State: string; Policy: string; "
-					   "Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: string; Attempts: number; "
+					   "Simulation: string; Revision: number; Wanted: boolean; Priority: string; Failure: "
+					   "string; Attempts: number; "
 					   "Distance: number; Bytes: number; Instances: number } | undefined;\n";
-				out << "\tRequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { Purpose?: "
+				out << "\tRequestRegion(centre: Vector3, size: Vector3, seconds: number, options?: { "
+					   "Purpose?: "
 					   "string; Player?: Player; Priority?: \"gameplay\" | \"travel\" | \"speculative\" }): "
 					   "number | undefined;\n";
 				out << "\tReleaseRegion(lease: number): boolean;\n";
 				out << "\tGetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; "
-					   "Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; Leases: "
+					   "Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; "
+					   "Leases: "
 					   "number; UnderPressure: boolean };\n";
 			}
 			if (name == "CharacterService") {

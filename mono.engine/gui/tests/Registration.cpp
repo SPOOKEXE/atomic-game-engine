@@ -731,7 +731,9 @@ TEST_CASE("a GUI snapshot retains explicit default visual values", "[gui][regist
 	CHECK(direct->Has(StyleDirectProperty::TextColor));
 }
 
-TEST_CASE("a video frame seeks through TimePosition and reports what it loaded", "[gui][registration][video]") {
+TEST_CASE(
+	"a video frame seeks through TimePosition and reports what it loaded", "[gui][registration][video]"
+) {
 	RegisterGuiClasses();
 	Store store("gui_video_properties");
 	const Entity video = store.CreateInstance(GuiClass("VideoFrame"), "Intro");

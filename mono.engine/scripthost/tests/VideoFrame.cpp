@@ -71,9 +71,7 @@ for (const method of ['Pause', 'Play']) {
 		const std::string once = "Loaded intro;Played intro;DidLoop intro;Paused intro;Ended intro;";
 		CHECK(Log(store) == once);
 
-		MustRun(
-			*runtime, luau ? "workspace.Screen:Pause()" : "workspace.FindFirstChild('Screen').Pause();"
-		);
+		MustRun(*runtime, luau ? "workspace.Screen:Pause()" : "workspace.FindFirstChild('Screen').Pause();");
 		CHECK_FALSE(store.Get<gui::VideoPlaying>(screen)->Playing);
 
 		// Each report is delivered once, and one about a destroyed element never.

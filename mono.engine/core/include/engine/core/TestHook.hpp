@@ -75,7 +75,10 @@ namespace engine::core {
 		std::atomic<bool> IsArmed{false};
 	};
 
-#define ENGINE_TEST_HOOK(variable, name) inline constinit ::engine::core::TestHook variable{name}
+#define ENGINE_TEST_HOOK(variable, name)                                                                     \
+	inline constinit ::engine::core::TestHook variable {                                                     \
+		name                                                                                                 \
+	}
 
 #else
 
@@ -97,7 +100,8 @@ namespace engine::core {
 		}
 	};
 
-#define ENGINE_TEST_HOOK(variable, name) inline constexpr ::engine::core::TestHook variable {}
+#define ENGINE_TEST_HOOK(variable, name)                                                                     \
+	inline constexpr ::engine::core::TestHook variable {}
 
 #endif
 }

@@ -3604,9 +3604,8 @@ namespace studio {
 		// @param remote Remote sources approved for this file, which its streamed
 		//               cells may have to come from.
 		// @return `false` when it could not be read or is not one.
-		bool OpenGame(
-			const std::filesystem::path &path, std::span<const engine::delivery::Source> remote = {}
-		);
+		bool
+		OpenGame(const std::filesystem::path &path, std::span<const engine::delivery::Source> remote = {});
 
 		// `OpenGame` for somebody at the window. A game whose cells are in bundles
 		// is opened once a worker has them, behind a progress window that can be

@@ -1219,7 +1219,8 @@ namespace engine::gui {
 		{"gui.UITheme",
 		 "Authored typed tokens shared by GUI style rules through a collector's theme binding."},
 		{"gui.VideoEvents",
-		 "The latest reports of this viewer's video player, read by scripts for `Loaded`, `Played`, `Paused`, "
+		 "The latest reports of this viewer's video player, read by scripts for `Loaded`, `Played`, "
+		 "`Paused`, "
 		 "`DidLoop` and `Ended`."},
 		{"gui.VideoPlayback",
 		 "Where this viewer is in a `VideoFrame`'s video, with the length and size the video turned out to "

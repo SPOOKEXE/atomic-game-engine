@@ -6,8 +6,8 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
-#include <engine/control/HookRegistry.hpp>
 #include <engine/control/HookClient.hpp>
+#include <engine/control/HookRegistry.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Clock.hpp>
@@ -63,9 +63,9 @@
 
 #include <client/Accessibility.hpp>
 #include <client/Actions.hpp>
-#include <client/ClientLocale.hpp>
 #include <client/ActiveScenes.hpp>
 #include <client/CellView.hpp>
+#include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
 #include <client/DataAudioObservation.hpp>

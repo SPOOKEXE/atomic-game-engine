@@ -982,9 +982,9 @@ TEST_CASE("a neutral method answers the same in both languages", "[scripting][sc
 					"hinge.Parent = part\n"
 					"hinge.AngularActuator = Enum.ActuatorType.Motor\n"
 					"hinge.AngularVelocity = 3\n" +
-					Send(language,
-						 "part",
-						 "ApplyImpulseAtPosition(Vector3.new(0, 0, 2), Vector3.new(1, 0, 0))") +
+					Send(
+						language, "part", "ApplyImpulseAtPosition(Vector3.new(0, 0, 2), Vector3.new(1, 0, 0))"
+					) +
 					Let(language, "pushed", Call(language, "part", "GetAngularVelocity()") + ".Y") +
 					Send(language, "part", "ApplyAngularImpulse(Vector3.new(0, 2, 0))") +
 					Say(language,

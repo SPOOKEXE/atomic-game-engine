@@ -324,8 +324,7 @@ namespace engine::weather {
 		const core::Vector3 wind = sounding.Count != 0
 									   ? scene::SampleSounding(sounding, heightMetres).WindMetresPerSecond
 									   : controls.WindMetresPerSecond;
-		const float headroom =
-			controls.Mode == scene::WeatherMode::Stateful ? SIMULATED_RATE_HEADROOM : 1.0f;
+		const float headroom = controls.Mode == scene::WeatherMode::Stateful ? SIMULATED_RATE_HEADROOM : 1.0f;
 		PrecipitationEmission emission;
 		if (std::isfinite(scale) && scale > 0)
 			emission.BoundMillimetresPerHour =
@@ -367,7 +366,8 @@ namespace engine::weather {
 			layerMask = authored->Layers & scene::GPU_PARTICLE_ALL_LAYERS;
 		}
 		if (!emission.Hail)
-			layerMask = static_cast<uint8_t>(layerMask & ~static_cast<uint8_t>(scene::GpuParticleLayer::Third));
+			layerMask =
+				static_cast<uint8_t>(layerMask & ~static_cast<uint8_t>(scene::GpuParticleLayer::Third));
 		const core::Vector3 extent = field.HalfExtent;
 		field.Layers = 0;
 		const float rate = PopulationMillimetresPerHour(emission, maximumParticles);

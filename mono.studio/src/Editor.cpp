@@ -6057,39 +6057,40 @@ namespace studio {
 				error
 			);
 		};
-		State->WorldImport->Prepared = State->WorldImport->Work.Start("studio.world-import", [this, path, cells] {
-			return engine::game::PrepareWorldImport(
-				path,
-				PreparedWorld,
-				WorldImportError,
-				[this](engine::game::WorldImportPhase phase, float fraction) {
-					ActiveWorldImportPhase.store(phase, std::memory_order_relaxed);
-					float overall = 0.0f;
-					switch (phase) {
-					case engine::game::WorldImportPhase::Read:
-						overall = 0.25f * fraction;
-						break;
-					case engine::game::WorldImportPhase::Decode:
-						overall = 0.25f;
-						break;
-					case engine::game::WorldImportPhase::Build:
-						overall = 0.50f;
-						break;
-					case engine::game::WorldImportPhase::Cells:
-						overall = 0.55f + 0.25f * fraction;
-						break;
-					case engine::game::WorldImportPhase::Encode:
-						overall = 0.80f + 0.15f * fraction;
-						break;
-					case engine::game::WorldImportPhase::Commit:
-						overall = 0.95f;
-						break;
-					}
-					WorldImportFraction.store(overall, std::memory_order_relaxed);
-				},
-				cells
-			);
-		});
+		State->WorldImport->Prepared =
+			State->WorldImport->Work.Start("studio.world-import", [this, path, cells] {
+				return engine::game::PrepareWorldImport(
+					path,
+					PreparedWorld,
+					WorldImportError,
+					[this](engine::game::WorldImportPhase phase, float fraction) {
+						ActiveWorldImportPhase.store(phase, std::memory_order_relaxed);
+						float overall = 0.0f;
+						switch (phase) {
+						case engine::game::WorldImportPhase::Read:
+							overall = 0.25f * fraction;
+							break;
+						case engine::game::WorldImportPhase::Decode:
+							overall = 0.25f;
+							break;
+						case engine::game::WorldImportPhase::Build:
+							overall = 0.50f;
+							break;
+						case engine::game::WorldImportPhase::Cells:
+							overall = 0.55f + 0.25f * fraction;
+							break;
+						case engine::game::WorldImportPhase::Encode:
+							overall = 0.80f + 0.15f * fraction;
+							break;
+						case engine::game::WorldImportPhase::Commit:
+							overall = 0.95f;
+							break;
+						}
+						WorldImportFraction.store(overall, std::memory_order_relaxed);
+					},
+					cells
+				);
+			});
 		Say("import started: " + path.string());
 		return true;
 	}
@@ -6184,9 +6185,7 @@ namespace studio {
 			return;
 		}
 		ContentSources packaged = Content;
-		packaged.SetUniverseContent(
-			info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey
-		);
+		packaged.SetUniverseContent(info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey);
 		BeginCellWait(
 			"Import Universe", std::move(bundles), std::move(packaged), [this, path](FetchedCells &cells) {
 				(void)ImportUniverseFile(path, &cells);
@@ -6201,9 +6200,7 @@ namespace studio {
 		size_t imported = engine::game::ImportUniverse(*Universe, path, info, error);
 		// A world whose cells cannot be read is left out, and the rest stay.
 		ContentSources packaged = Content;
-		packaged.SetUniverseContent(
-			info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey
-		);
+		packaged.SetUniverseContent(info.Assets, {}, info.Assets.empty() ? std::string{} : info.PublisherKey);
 		std::erase_if(info.Worlds, [&](Name name) {
 			const WorldId world = Universe->Find(name);
 			std::string refused;

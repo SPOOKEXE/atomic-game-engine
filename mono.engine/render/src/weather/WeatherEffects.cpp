@@ -198,9 +198,8 @@ namespace engine::render {
 		// The particles that show a weather's precipitation round `centre`: how many, how they look and
 		// the paths left to them by the geometry. Which of them show, as what and how fast is decided on
 		// the device from the weather itself.
-		std::optional<GpuParticleFieldView> CollectPrecipitation(
-			ecs::Store &store, const View &view, core::Vector3 centre, uint64_t &signature
-		) {
+		std::optional<GpuParticleFieldView>
+		CollectPrecipitation(ecs::Store &store, const View &view, core::Vector3 centre, uint64_t &signature) {
 			const auto &environment = view.Lighting.EnvironmentState;
 			const auto &controls = environment.Weather;
 			// An authored field drawing this weather's precipitation supplies its look, layers, seed,

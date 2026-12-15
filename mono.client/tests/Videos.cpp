@@ -50,8 +50,7 @@ namespace {
 
 	LoadedVideo Open() {
 		std::string failure;
-		auto video =
-			client::OpenVideo(std::as_bytes(std::span(engine::video::fixtures::RAMP)), {}, failure);
+		auto video = client::OpenVideo(std::as_bytes(std::span(engine::video::fixtures::RAMP)), {}, failure);
 		REQUIRE(video.has_value());
 		return *video;
 	}

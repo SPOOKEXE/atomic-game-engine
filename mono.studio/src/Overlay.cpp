@@ -23,8 +23,8 @@
 #include <engine/gui/SemanticSnapshotCodec.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
-#include <engine/gui/WorldLocalization.hpp>
 #include <engine/gui/Video.hpp>
+#include <engine/gui/WorldLocalization.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
@@ -2388,8 +2388,9 @@ namespace studio {
 		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
 			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
 			const auto hit = engine::core::math::raycast::Box(ray, {frame, half}, reach);
-			if (!hit.Touched || (nearest && (hit.Distance > nearest->Distance ||
-											 (hit.Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
+			if (!hit.Touched ||
+				(nearest && (hit.Distance > nearest->Distance ||
+							 (hit.Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
 				return reach;
 			}
 			nearest = engine::core::RayHit{proxy.Id, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};

@@ -442,8 +442,7 @@ namespace engine::render {
 		}
 
 		bool bodiesChanged = false;
-		Prepared.Instances =
-			AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
+		Prepared.Instances = AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
 		Prepared.Damage.Objects = Prepared.Damage.Objects || bodiesChanged;
 	}
 

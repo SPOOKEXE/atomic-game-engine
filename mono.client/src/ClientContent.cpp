@@ -762,9 +762,7 @@ namespace client {
 				}
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
 				Videos.Open(
-					name,
-					std::move(asset->Bytes),
-					Sound ? Sound->Format() : engine::audio::AudioFormat{}
+					name, std::move(asset->Bytes), Sound ? Sound->Format() : engine::audio::AudioFormat{}
 				);
 				ContentVideos++;
 			}
@@ -782,7 +780,8 @@ namespace client {
 		if (content.Requested && content.Pending.empty() && !content.Reported && worldHere) {
 			content.Reported = true;
 			ENGINE_INFO(
-				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s), {} sound(s) and {} video(s) "
+				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s), {} sound(s) and {} "
+				"video(s) "
 				"registered",
 				ContentMeshes,
 				ContentTextures,

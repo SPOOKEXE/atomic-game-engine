@@ -88,7 +88,11 @@ namespace engine::parallel::platform {
 	bool SocketMakeNonBlocking(int64_t handle) {
 		const BOOL noDelay = TRUE;
 		::setsockopt(
-			Native(handle), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&noDelay), sizeof(noDelay)
+			Native(handle),
+			IPPROTO_TCP,
+			TCP_NODELAY,
+			reinterpret_cast<const char *>(&noDelay),
+			sizeof(noDelay)
 		);
 		u_long enabled = 1;
 		return ::ioctlsocket(Native(handle), FIONBIO, &enabled) == 0;

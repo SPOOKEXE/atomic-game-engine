@@ -60,7 +60,6 @@ TEST_CASE("both languages write a .glb and read the scene back", "[scripting][gl
 }
 
 TEST_CASE("a malformed scene raises with the reason", "[scripting][gltf]") {
-	const std::string luau =
-		Answer(Language::Luau, "Gltf.Encode({ Meshes = { { Positions = { 1, 2 } } } })");
+	const std::string luau = Answer(Language::Luau, "Gltf.Encode({ Meshes = { { Positions = { 1, 2 } } } })");
 	CHECK(luau.find("Positions") != std::string::npos);
 }

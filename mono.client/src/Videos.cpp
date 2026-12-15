@@ -441,10 +441,9 @@ namespace client {
 
 		// Collected first, because what follows writes to the store.
 		Found.clear();
-		store.Each<const engine::gui::VideoSource>([&](engine::ecs::Entity instance,
-													   const engine::gui::VideoSource &) {
-			Found.push_back(instance);
-		});
+		store.Each<const engine::gui::VideoSource>(
+			[&](engine::ecs::Entity instance, const engine::gui::VideoSource &) { Found.push_back(instance); }
+		);
 		for (const engine::ecs::Entity instance : Found) {
 			AdvanceOne(store, instance, catalogue, seconds, authority);
 		}
@@ -549,7 +548,8 @@ namespace client {
 			// A clock that only now starts has not been running for the last
 			// frame, so the first frame shows the position it starts from.
 			if (player.Running) {
-				player.Position += seconds + std::clamp(player.Drift, -DRIFT_LEAN * seconds, DRIFT_LEAN * seconds);
+				player.Position +=
+					seconds + std::clamp(player.Drift, -DRIFT_LEAN * seconds, DRIFT_LEAN * seconds);
 			} else {
 				player.Jumped = true;
 			}
@@ -642,10 +642,9 @@ namespace client {
 	bool VideoStage::Upload(engine::render::Renderer &renderer, engine::core::Name owner) {
 		const bool dropping = !Dropped.empty();
 		const size_t shown = TakePictures(
-			[&](engine::core::Name texture,
-				uint32_t width,
-				uint32_t height,
-				std::span<const std::byte> pixels) {
+			[&](
+				engine::core::Name texture, uint32_t width, uint32_t height, std::span<const std::byte> pixels
+			) {
 				engine::assets::TextureData shape;
 				shape.Width = width;
 				shape.Height = height;
@@ -710,9 +709,8 @@ namespace client {
 		return Closing.empty();
 	}
 
-	void VideoStage::SyncAudio(
-		const engine::ecs::Store &store, engine::audio::AudioMixer &mixer, double seconds
-	) {
+	void
+	VideoStage::SyncAudio(const engine::ecs::Store &store, engine::audio::AudioMixer &mixer, double seconds) {
 		ENGINE_PROFILE_CAT("client::VideoStage::SyncAudio", engine::core::ProfileCategory::Engine);
 
 		std::erase_if(Closing, [&](const Voice &voice) { return Close(mixer, voice); });
@@ -731,8 +729,7 @@ namespace client {
 			player->Drift = 0.0;
 
 			const engine::audio::SampleBuffer *track = player->Loaded.Sound.get();
-			const double trackStart =
-				track == nullptr ? 0.0 : player->Loaded.Clip->Info().AudioStartSeconds;
+			const double trackStart = track == nullptr ? 0.0 : player->Loaded.Clip->Info().AudioStartSeconds;
 			const bool audible =
 				player->Running && track != nullptr && player->Position < trackStart + track->Seconds();
 			if (!audible) {
@@ -763,7 +760,8 @@ namespace client {
 
 			if (!player->Jumped && ClockStill < CLOCK_STALLED_SECONDS) {
 				const double heard =
-					voice.AtSeconds + (static_cast<double>(clock) - static_cast<double>(voice.AtSample)) / rate;
+					voice.AtSeconds +
+					(static_cast<double>(clock) - static_cast<double>(voice.AtSample)) / rate;
 				const double drift = heard - player->Position;
 				if (std::abs(drift) <= DRIFT_MAXIMUM) {
 					player->Drift = std::abs(drift) < DRIFT_IGNORED ? 0.0 : drift;

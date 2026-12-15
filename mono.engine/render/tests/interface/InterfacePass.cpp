@@ -477,7 +477,10 @@ TEST_CASE(
 	CHECK(clamped->Height == 160);
 }
 
-TEST_CASE("a video texture draws nothing until filled and keeps its handle when refilled", "[render][gpu][interfacepass][.]") {
+TEST_CASE(
+	"a video texture draws nothing until filled and keeps its handle when refilled",
+	"[render][gpu][interfacepass][.]"
+) {
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	gui::RegisterGuiClasses();

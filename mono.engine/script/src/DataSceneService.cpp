@@ -827,9 +827,8 @@ namespace engine::script {
 				!(halfExtent.X > 0.0f) || !(halfExtent.Y > 0.0f) || !(halfExtent.Z > 0.0f))
 				return {"invalid_argument", Map({{"status", String("invalid_obb_query")}})};
 			std::array<ecs::Entity, 64> found;
-			const spatial::QueryResult result = physics::OverlapOrientedBox(
-				store, frame->Frame, halfExtent, {}, found
-			);
+			const spatial::QueryResult result =
+				physics::OverlapOrientedBox(store, frame->Frame, halfExtent, {}, found);
 			return {
 				"ok",
 				QueryIds(store, found, result.Written, result.Overflowed, "physics_exact_oriented_box_query")

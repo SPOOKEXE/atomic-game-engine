@@ -275,7 +275,9 @@ namespace engine::script {
 			if (values != nullptr) {
 				// A script table has no order of its own; columns are added by name.
 				auto texts = values->Entries;
-				std::ranges::sort(texts, {}, [](const auto &entry) -> const std::string & { return entry.first; });
+				std::ranges::sort(texts, {}, [](const auto &entry) -> const std::string & {
+					return entry.first;
+				});
 				for (const auto &[locale, value] : texts) {
 					if (value.Tag != ValueTag::String || !out.AddLocale(locale))
 						Refuse(call, "a localization entry's Values has no text for '" + locale + "'");

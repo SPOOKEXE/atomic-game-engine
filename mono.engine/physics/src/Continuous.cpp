@@ -586,8 +586,8 @@ namespace engine::physics {
 					}
 					if (staticSweep && !continuous && !is(first, SweepMode::Discrete) &&
 						reaches[first] > thresholds[first]) {
-						const spatial::QueryResult hits = QueryStatic(
-							*world, found, [&](const auto &grid, std::span<uint64_t> into) {
+						const spatial::QueryResult hits =
+							QueryStatic(*world, found, [&](const auto &grid, std::span<uint64_t> into) {
 								return limited ? spatial::OverlapBox(
 													 grid,
 													 proxies[first].Bounds,
@@ -598,8 +598,7 @@ namespace engine::physics {
 											   : spatial::OverlapBox(
 													 grid, proxies[first].Bounds, records[first].Mask, into
 												 );
-							}
-						);
+							});
 						if (hits.BudgetExhausted) {
 							out.Exhausted = true;
 							return;

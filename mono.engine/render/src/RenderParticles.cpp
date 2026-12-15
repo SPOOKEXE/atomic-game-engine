@@ -861,7 +861,8 @@ namespace engine::render {
 				}
 			}
 		}
-		for (SDL_GPUComputePipeline **pipeline : {&ParticleStep, &ParticleEmit, &ParticleScatter, &ParticleMove}) {
+		for (SDL_GPUComputePipeline **pipeline :
+			 {&ParticleStep, &ParticleEmit, &ParticleScatter, &ParticleMove}) {
 			if (*pipeline != nullptr) {
 				SDL_ReleaseGPUComputePipeline(Device, *pipeline);
 				*pipeline = nullptr;
@@ -1310,11 +1311,10 @@ namespace engine::render {
 		// `PreparedFrame` above limits this to one dispatch for this world each
 		// renderer frame, while ParticleDelta carries all simulation time owed since
 		// that dispatch. Revision-only refresh left static emitters frozen forever.
-		const bool refresh = rebuildLayout || ActiveParticleWorld->ResidentRefreshPending ||
-							 ActiveParticleWorld->PreparedRevision != view.ParticleRevision ||
-							 view.ParticleDelta > 0.0f ||
-							 world::MoveBetween(ActiveParticleWorld->Origin, view.ParticleOrigin) !=
-								 core::Vector3{};
+		const bool refresh =
+			rebuildLayout || ActiveParticleWorld->ResidentRefreshPending ||
+			ActiveParticleWorld->PreparedRevision != view.ParticleRevision || view.ParticleDelta > 0.0f ||
+			world::MoveBetween(ActiveParticleWorld->Origin, view.ParticleOrigin) != core::Vector3{};
 		if (!refresh) {
 			Particles.WorkUpdates = 0;
 			Particles.EmitWorkUpdates = 0;
@@ -2260,8 +2260,7 @@ namespace engine::render {
 		if (const auto moved = world::MoveBetween(state.Origin, source.Origin);
 			moved && *moved != core::Vector3{} && !state.ResetPending) {
 			// Two vec4 a particle, its place first.
-			if (!MoveResidentRows(command, state.States, {state.ActiveCount, 8, 0}, *moved))
-				return {};
+			if (!MoveResidentRows(command, state.States, {state.ActiveCount, 8, 0}, *moved)) return {};
 			state.SubmissionPending = true;
 			++prepared.Dispatches;
 		}

@@ -1011,8 +1011,7 @@ namespace engine::script {
 
 		// What the physics step published, as the Luau side delivers it.
 		const SignalTable &signals = JsOf(Context).Signals;
-		for (const physics::ContactReport &report :
-			 TakeContactReports(Store, signals, ContactReportCursor)) {
+		for (const physics::ContactReport &report : TakeContactReports(Store, signals, ContactReportCursor)) {
 			if (const SignalKind kind = TouchSignal(report.Kind); kind != SignalKind::PhysicsContact) {
 				for (const auto &[part, other] : {std::pair{report.A, report.B}, {report.B, report.A}}) {
 					if (!signals.Connected(kind, part)) continue;

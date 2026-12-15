@@ -411,10 +411,10 @@ namespace engine::render {
 		const auto format = detail::TextureFormatForUpload(shape.Format);
 		const size_t bytes =
 			format ? size_t(shape.Width) * shape.Height * format->UploadBytesPerPixel : size_t{0};
-		if (Device == nullptr || found == Textures.end() || !format ||
-			found->second.Width != shape.Width || found->second.Height != shape.Height ||
-			found->second.Format != shape.Format || found->second.Bytes != bytes ||
-			found->second.Stream != nullptr || !found->second.SourcePixels.empty() || !shape.Mips.empty() ||
+		if (Device == nullptr || found == Textures.end() || !format || found->second.Width != shape.Width ||
+			found->second.Height != shape.Height || found->second.Format != shape.Format ||
+			found->second.Bytes != bytes || found->second.Stream != nullptr ||
+			!found->second.SourcePixels.empty() || !shape.Mips.empty() ||
 			uint64_t(shape.Width) * shape.Height * assets::BytesPerPixel(shape.Format) != pixels.size()) {
 			return AddBorrowed(name, shape, pixels, owner);
 		}

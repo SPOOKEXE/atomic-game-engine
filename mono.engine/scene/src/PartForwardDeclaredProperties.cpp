@@ -798,26 +798,11 @@ namespace engine::scene::part_detail {
 			  "CastShadow"})
 			TagProperty(basePart, property, "Rendering");
 		for (const std::string_view property :
-			 {"CanCollide",
-			  "CanTouch",
-			  "CanQuery",
-			  "Anchored",
-			  "Kinematic",
-			  "CollisionGroup",
-			  "CollisionShape",
-			  "CollisionGeometry",
-			  "Material",
-			  "SurfaceName",
-			  "Mass",
-			  "CustomPhysicalProperties",
-			  "Density",
-			  "Friction",
-			  "Elasticity",
-			  "LinearDamping",
-			  "AngularDamping",
-			  "CollisionDetection",
-			  "BreakImpulse",
-			  "BreakStress",
+			 {"CanCollide",		"CanTouch",			  "CanQuery",		"Anchored",
+			  "Kinematic",		"CollisionGroup",	  "CollisionShape", "CollisionGeometry",
+			  "Material",		"SurfaceName",		  "Mass",			"CustomPhysicalProperties",
+			  "Density",		"Friction",			  "Elasticity",		"LinearDamping",
+			  "AngularDamping", "CollisionDetection", "BreakImpulse",	"BreakStress",
 			  "BreakStressTime"})
 			TagProperty(basePart, property, "Physics");
 		for (const std::string_view property :

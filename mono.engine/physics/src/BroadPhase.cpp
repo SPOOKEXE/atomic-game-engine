@@ -1,5 +1,5 @@
-#include "ObservationInternal.hpp"
 #include "ContactResponseInternal.hpp"
+#include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
 #include "PairSort.hpp"
 #include "PipelineInternals.hpp"
@@ -138,14 +138,13 @@ namespace engine::physics {
 							continue;
 						}
 
-						if (!PairMeets(world, a, b) ||
-							!PotentiallyClosing(
-								dynamicBounds[index],
-								dynamicBounds[other],
-								dynamicShapes[index],
-								dynamicShapes[other],
-								deltaSeconds
-							)) {
+						if (!PairMeets(world, a, b) || !PotentiallyClosing(
+														   dynamicBounds[index],
+														   dynamicBounds[other],
+														   dynamicShapes[index],
+														   dynamicShapes[other],
+														   deltaSeconds
+													   )) {
 							continue;
 						}
 						output.push_back(Ordered(
@@ -154,12 +153,11 @@ namespace engine::physics {
 					}
 				}
 
-				const spatial::QueryResult anchored = QueryStatic(
-					world, candidates, [&](const auto &grid, std::span<uint64_t> into) {
+				const spatial::QueryResult anchored =
+					QueryStatic(world, candidates, [&](const auto &grid, std::span<uint64_t> into) {
 						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
 									  : spatial::OverlapBox(grid, box, a.Mask, into);
-					}
-				);
+					});
 				if (anchored.BudgetExhausted) return Collection::Aborted;
 				if (anchored.Overflowed) {
 					output.clear();

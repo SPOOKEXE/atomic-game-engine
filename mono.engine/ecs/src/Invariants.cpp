@@ -618,7 +618,8 @@ namespace engine::ecs {
 								if (std::memcmp(bytes + at, &id, sizeof(id)) != 0) continue;
 								fault(
 									"stores a `core::Name` in '" + std::string(type.Name.Text()) +
-									"', which is serialised as its object representation, so a save, a replay "
+									"', which is serialised as its object representation, so a save, a "
+									"replay "
 									"and a delta carry an id only this process knows. Register the component "
 									"with a writer that uses `WriteName`"
 								);

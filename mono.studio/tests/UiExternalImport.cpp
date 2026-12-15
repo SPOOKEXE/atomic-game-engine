@@ -187,9 +187,11 @@ TEST_CASE("external UI imports are one undoable, bounded transaction", "[studio]
 		}
 		std::string text = "keep";
 		engine::gui::DocumentReport report;
-		CHECK_FALSE(studio::ReadUiExternalImportFile(
-			path, text, report, studio::UiDesignImportLimits::HARD_MAXIMUM_BYTES
-		));
+		CHECK_FALSE(
+			studio::ReadUiExternalImportFile(
+				path, text, report, studio::UiDesignImportLimits::HARD_MAXIMUM_BYTES
+			)
+		);
 		CHECK(text == "keep");
 		REQUIRE_FALSE(report.Issues.empty());
 		CHECK(report.Issues.front().Message == "UI import exceeds byte limit");

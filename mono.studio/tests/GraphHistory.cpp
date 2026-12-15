@@ -7,7 +7,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-
 TEST_SUITE_ID("studio.graphhistory")
 TEST_DEPENDS("engine.ang.graph")
 

@@ -317,25 +317,22 @@ TEST_CASE("a wrong argument raises, naming what was expected", "[scripting][math
 	CHECK(Raises(Luau, "math.mesh.subdivide({ Positions = { Vector3.new() }, Indices = { 0, 1, 2 } })"));
 	CHECK(Raises(
 		Luau,
-		"Instance.new('EditableMesh'):SetGeometryFromMesh({ Positions = { Vector3.new() }, Indices = { 0, 0, 1 } })",
+		"Instance.new('EditableMesh'):SetGeometryFromMesh({ Positions = { Vector3.new() }, Indices = { 0, 0, "
+		"1 } })",
 		"Indices"
 	));
 	CHECK(Raises(Luau, "math.raycast.plane(1, 2, 3, 4)"));
 }
 
 TEST_CASE("the groups sit beside Luau's own math and neither can be changed", "[scripting][math]") {
-	CHECK(
-		Answer(Language::Luau, R"(
+	CHECK(Answer(Language::Luau, R"(
 			local changed = pcall(function() (math :: any).mesh.tube = nil end) or pcall(function() (math :: any).extra = 1 end)
 			workspace.Name = `{math.floor(2.5)} {math.clamp(5, 0, 1)} {math.sqrt(16)} {changed}`
-		)") == "2 1 4 false"
-	);
-	CHECK(
-		Answer(Language::JavaScript, R"(
+		)") == "2 1 4 false");
+	CHECK(Answer(Language::JavaScript, R"(
 			"use strict";
 			let changed = true;
 			try { math.mesh.tube = null; } catch { changed = math.mesh.tube === null; }
 			workspace.Name = `${Math.floor(2.5)} ${changed}`;
-		)") == "2 false"
-	);
+		)") == "2 false");
 }

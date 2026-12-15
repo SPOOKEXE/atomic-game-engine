@@ -2140,8 +2140,7 @@ namespace engine::script {
 			geometry.Colours.assign(geometry.Positions.size(), core::Color3(1, 1, 1));
 			geometry.Alphas.assign(geometry.Positions.size(), 0.0f);
 
-			const auto result =
-				scene::ReplaceEditableMesh(call.World(), call.Subject(), std::move(geometry));
+			const auto result = scene::ReplaceEditableMesh(call.World(), call.Subject(), std::move(geometry));
 			const bool ok = result == scene::EditableMeshCommit::Applied ||
 							result == scene::EditableMeshCommit::Unchanged;
 			if (ok) (void)scene::RecalculateEditableMeshNormals(call.World(), call.Subject());

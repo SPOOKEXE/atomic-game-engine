@@ -308,8 +308,7 @@ namespace client {
 
 		// The caller has checked that the queue has room.
 		Voice Open(
-			engine::audio::AudioMixer &mixer,
-			const std::shared_ptr<const engine::audio::SampleBuffer> &track
+			engine::audio::AudioMixer &mixer, const std::shared_ptr<const engine::audio::SampleBuffer> &track
 		);
 
 		// @return False when the queue has no room, and then nothing was posted.

@@ -75,7 +75,8 @@ namespace client {
 		view.Bodies = scene == nullptr || scene->Frame == nullptr
 						  ? std::span<const engine::render::GpuBodyFieldView>{}
 						  : scene->Frame->Bodies;
-		view.BodyObstacles = scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
+		view.BodyObstacles =
+			scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
 		if (scene == nullptr) return;
 		// The weather's falling rain and what it wets, as the scene's camera
 		// layers bound them; the particles are borrowed from those layers,

@@ -1648,8 +1648,7 @@ namespace studio {
 
 			case CommandKind::WorldPhysics: {
 				if (command.Physics == nullptr) return;
-				const WorldPhysicsTables &tables =
-					forward ? command.Physics->After : command.Physics->Before;
+				const WorldPhysicsTables &tables = forward ? command.Physics->After : command.Physics->Before;
 				engine::scene::ReplaceCollisionGroups(store, tables.Groups);
 				const auto *surfaces = store.Resource<engine::scene::SurfaceTable>();
 				if ((surfaces != nullptr ? *surfaces : engine::scene::SurfaceTable{}) != tables.Surfaces)

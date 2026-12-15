@@ -23,8 +23,8 @@ namespace studio {
 		const WorldId focused = ViewportWorld(FocusedViewport);
 		for (size_t index = 0; index <= Extras.size(); ++index) {
 			const WorldId world = ViewportOpen(index) ? ViewportWorld(index) : WorldId{};
-			if (!world.IsValid() || ViewportGuiSourceFor(IsRunning(world), IsReplicaWorld(world)) ==
-										ViewportGuiSource::None) {
+			if (!world.IsValid() ||
+				ViewportGuiSourceFor(IsRunning(world), IsReplicaWorld(world)) == ViewportGuiSource::None) {
 				continue;
 			}
 			const bool playing = IsReplicaWorld(world);

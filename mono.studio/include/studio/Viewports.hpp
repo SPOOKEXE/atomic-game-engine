@@ -29,9 +29,9 @@
 #include <engine/world/World.hpp>
 
 #include <array>
+#include <client/ClientLocale.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <client/ClientLocale.hpp>
 #include <span>
 #include <string>
 #include <string_view>

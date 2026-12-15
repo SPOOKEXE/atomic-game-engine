@@ -541,37 +541,38 @@ namespace engine::scene {
 		const bool localOnly = store.AdoptOnly();
 		// A track under a rig in storage holds still: Roblox plays tracks only
 		// on rigs it shows (Workspace and ViewportFrames). So does one that rests.
-		store.Query<const AnimationTrack>().Without<Unpresented, Suspended>().Each([&](ecs::Entity entity,
-																			const AnimationTrack &track) {
-			if (localOnly && !LocalAnimationTrack(store, entity)) return;
-			const ClipTimeline *timeline =
-				track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;
-			AnimationTrack next = track;
-			if (timeline == nullptr || !(timeline->Duration > 0.0f)) {
-				// Content unknown here: advance unwrapped and let the sampler wrap.
-				if (track.Playing && std::isfinite(track.Speed) && std::isfinite(track.TimePosition)) {
-					const float advanced = track.TimePosition + delta * track.Speed;
-					if (std::isfinite(advanced)) next.TimePosition = advanced;
+		store.Query<const AnimationTrack>().Without<Unpresented, Suspended>().Each(
+			[&](ecs::Entity entity, const AnimationTrack &track) {
+				if (localOnly && !LocalAnimationTrack(store, entity)) return;
+				const ClipTimeline *timeline =
+					track.Clip != ecs::NULL_ENTITY ? ClipTimelineOf(store, track.Clip) : nullptr;
+				AnimationTrack next = track;
+				if (timeline == nullptr || !(timeline->Duration > 0.0f)) {
+					// Content unknown here: advance unwrapped and let the sampler wrap.
+					if (track.Playing && std::isfinite(track.Speed) && std::isfinite(track.TimePosition)) {
+						const float advanced = track.TimePosition + delta * track.Speed;
+						if (std::isfinite(advanced)) next.TimePosition = advanced;
+					}
+					FadeTrack(next, entity, delta, &events);
+					commit(entity, track, next);
+					return;
+				}
+				if (const auto group = SyncGroupOf(store, entity, track)) {
+					const auto key = std::make_pair(group->first.Id, group->second.Id());
+					const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
+					if (added) groups.emplace_back();
+					groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
+					return;
+				}
+				const float from = NormalisedTrackTime(track, timeline->Duration);
+				next.TimePosition = from;
+				if (track.Playing && std::isfinite(track.Speed)) {
+					TravelTrack(next, entity, *timeline, from, from + delta * track.Speed, events);
 				}
 				FadeTrack(next, entity, delta, &events);
 				commit(entity, track, next);
-				return;
 			}
-			if (const auto group = SyncGroupOf(store, entity, track)) {
-				const auto key = std::make_pair(group->first.Id, group->second.Id());
-				const auto [slot, added] = groupIndex.try_emplace(key, groups.size());
-				if (added) groups.emplace_back();
-				groups[slot->second].push_back(SyncGroupMember{entity, track, timeline});
-				return;
-			}
-			const float from = NormalisedTrackTime(track, timeline->Duration);
-			next.TimePosition = from;
-			if (track.Playing && std::isfinite(track.Speed)) {
-				TravelTrack(next, entity, *timeline, from, from + delta * track.Speed, events);
-			}
-			FadeTrack(next, entity, delta, &events);
-			commit(entity, track, next);
-		});
+		);
 
 		for (const std::vector<SyncGroupMember> &members : groups) {
 			const SyncGroupMember &leader = *std::ranges::min_element(members, LeadsGroup);

@@ -91,8 +91,7 @@ namespace engine::script {
 			call.ReturnNil();
 			return;
 		}
-		const auto sample =
-			weather::QueryWeather(store, provider, position, static_cast<float>(ground));
+		const auto sample = weather::QueryWeather(store, provider, position, static_cast<float>(ground));
 		if (!sample) {
 			call.ReturnNil();
 			return;

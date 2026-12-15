@@ -502,10 +502,7 @@ namespace engine::weather {
 
 		// The layer's tornadoes at a tick of its clock.
 		size_t VorticesAt(
-			const ecs::Store &store,
-			ecs::Entity provider,
-			uint64_t tick,
-			std::span<scene::VortexField> output
+			const ecs::Store &store, ecs::Entity provider, uint64_t tick, std::span<scene::VortexField> output
 		) {
 			const auto *clock = store.Get<scene::WeatherClock>(provider);
 			const double seconds = clock ? scene::WeatherSecondsAt(*clock, tick) : 0.0;

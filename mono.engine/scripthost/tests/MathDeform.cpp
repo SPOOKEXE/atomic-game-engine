@@ -148,9 +148,7 @@ TEST_CASE("each deform function matches the Luau loop it replaces exactly", "[sc
 	CHECK(answer == "true true true true");
 }
 
-TEST_CASE(
-	"JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][math]"
-) {
+TEST_CASE("JavaScript solves links over a Float64Array as Luau does over a buffer", "[scripting][math]") {
 	const std::string luau = Answer(Language::Luau, R"(
 		local p = buffer.create(48)
 		buffer.writef64(p, 24, 3)

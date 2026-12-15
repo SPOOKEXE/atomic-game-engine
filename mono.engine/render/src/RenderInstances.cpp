@@ -837,10 +837,7 @@ namespace engine::render {
 					continue;
 				}
 				BindInstanceBuffers(
-					pass,
-					bodies->Field->DrawIndices(),
-					bodies->Field->DrawRows(),
-					bodies->Field->DrawSkins()
+					pass, bodies->Field->DrawIndices(), bodies->Field->DrawRows(), bodies->Field->DrawSkins()
 				);
 				// Scene slots serve shadows, mirrors and captures, whose eyes are not
 				// the camera's.

@@ -347,9 +347,8 @@ namespace engine::scene::part_detail {
 				*static_cast<float *>(out) = 0.0f;
 				return true;
 			}
-			*static_cast<float *>(out) = MassOf(
-				*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store)
-			);
+			*static_cast<float *>(out) =
+				MassOf(*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store));
 			return true;
 		};
 

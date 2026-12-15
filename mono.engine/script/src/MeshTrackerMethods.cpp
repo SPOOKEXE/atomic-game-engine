@@ -131,9 +131,8 @@ namespace engine::script {
 	void MeshRaycast(ScriptCall &call) {
 		const ecs::Entity part = RequireMesh(call, "RaycastMesh");
 		const float limit = call.IsNil(2) ? INFINITY : float(call.AsNumber(2));
-		const auto hit = scene::RaycastMesh(
-			call.World(), part, VectorArgument(call, 0), VectorArgument(call, 1), limit
-		);
+		const auto hit =
+			scene::RaycastMesh(call.World(), part, VectorArgument(call, 0), VectorArgument(call, 1), limit);
 		if (!hit) {
 			call.ReturnNil();
 			return;
