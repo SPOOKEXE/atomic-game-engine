@@ -336,24 +336,27 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 	SceneTarget target{SIDE, SIDE};
 	uint64_t world = 4340;
 
-	for (const int rate : RATES) {
-		CAPTURE(rate);
-		// A frame's change scales with its length, so the noise floor does too.
-		const double floor = FLIGHT_POP_FLOOR * 60.0 / rate;
+	// A frame's change scales with its length, so the noise floor does too.
+	const auto floorAt = [](int rate) { return FLIGHT_POP_FLOOR * 60.0 / rate; };
 
-		View view;
-		view.World = ++world;
-		view.WorldName = core::Name("wormhole.e2e.travel.library");
-		view.Pipeline = device.Pipeline;
-		view.Target = &target;
-		view.Camera.FieldOfViewRadians = 1.2f;
-		view.Camera.NearPlane = 0.02f;
-		view.Camera.FarPlane = 400.0f;
-		view.Instances = std::span(walls);
-		view.OverrideLighting = true;
-		for (const ShapeCase &shapeCase : CASES) {
-			if (std::string_view(shapeCase.Name) == "studio-disc") continue;
-			INFO("library eye through " << shapeCase.Name);
+	View view;
+	view.WorldName = core::Name("wormhole.e2e.travel.library");
+	view.Pipeline = device.Pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.2f;
+	view.Camera.NearPlane = 0.02f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(walls);
+	view.OverrideLighting = true;
+
+	// Shape by shape, so the sphere's flights follow each other and its lens
+	// table, dropped after two idle seconds, is baked once for all of them.
+	for (const ShapeCase &shapeCase : CASES) {
+		const std::string_view name = shapeCase.Name;
+		if (name == "studio-disc") continue;
+		for (const int rate : RATES) {
+			INFO("library eye through " << shapeCase.Name << " at " << rate << " FPS");
+			view.World = ++world;
 			scene::WormholeState pair;
 			pair.FrameB = core::CFrame{core::Vector3{200.0f, 0.0f, 0.0f}};
 			pair.EntityA = 1;
@@ -391,16 +394,14 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			}
 			REQUIRE(rode);
 			CHECK(flight.OnSideB);
-			const double pop = WorstPop(changes, floor);
+			const double pop = WorstPop(changes, floorAt(rate));
 			std::cout << "wormhole flight at " << rate << " FPS " << shapeCase.Name << ": pop=" << pop
 					  << '\n';
 			CHECK(pop <= FLIGHT_POP_RATIO);
 		}
-
-		for (const ShapeCase &shapeCase : CASES) {
-			const std::string_view name = shapeCase.Name;
-			if (name != "sphere" && name != "disc" && name != "box") continue;
-			INFO("Studio eye through " << shapeCase.Name);
+		if (name != "sphere" && name != "disc" && name != "box") continue;
+		for (const int rate : RATES) {
+			INFO("Studio eye through " << shapeCase.Name << " at " << rate << " FPS");
 			CarriedFlight flight(device, shapeCase, ++world);
 			scene::FreeEyeRide ride;
 			const core::Vector3 start{0.0f, 0.05f, -3.0f};
@@ -427,7 +428,7 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			REQUIRE(rode);
 			REQUIRE_FALSE(ride.Rider.has_value());
 			CHECK(eye.Position.X > 150.0f);
-			const double pop = WorstPop(changes, floor);
+			const double pop = WorstPop(changes, floorAt(rate));
 			// Past mouth B, looking away from it: the plain scene from the same pose.
 			const double after = MeanChange(previous, flight.Render(eye, nullptr, false));
 			std::cout << "wormhole studio eye at " << rate << " FPS " << shapeCase.Name << ": pop=" << pop
@@ -438,60 +439,58 @@ TEST_CASE("an eye flown through a mouth draws every frame with no pop", "[render
 			CHECK(pop <= FLIGHT_POP_RATIO);
 			CHECK(after < 0.01);
 		}
+	}
 
-		{
-			INFO("follow camera swept through a box doorway");
-			CarriedFlight flight(device, CASES[2], ++world);
-			// The subject part, and an eye 4 m behind its head along +Z (the
-			// camera script's head is 1.5 m above the root).
-			constexpr float HEAD = 1.5f;
-			constexpr float DISTANCE = 4.0f;
-			scene::PartDesc desc;
-			desc.Frame = core::CFrame{core::Vector3{0.0f, 0.05f - HEAD, -6.0f}};
-			desc.Size = {0.4f, 0.4f, 0.4f};
-			const ecs::Entity subject = scene::MakePart(flight.World, desc);
-			flight.World.SetParent(subject, scene::WorkspaceOf(flight.World));
-			const ecs::Entity camera = flight.World.CreateInstance(scene::CameraClass(), "Eye");
-			flight.World.Set(camera, scene::Transform{});
-			flight.World.Set(camera, scene::CameraSubject{.Target = subject});
-			flight.World.SetResource(scene::ActiveCamera{camera});
+	for (const int rate : RATES) {
+		INFO("follow camera swept through a box doorway at " << rate << " FPS");
+		CarriedFlight flight(device, CASES[2], ++world);
+		// The subject part, and an eye 4 m behind its head along +Z (the
+		// camera script's head is 1.5 m above the root).
+		constexpr float HEAD = 1.5f;
+		constexpr float DISTANCE = 4.0f;
+		scene::PartDesc desc;
+		desc.Frame = core::CFrame{core::Vector3{0.0f, 0.05f - HEAD, -6.0f}};
+		desc.Size = {0.4f, 0.4f, 0.4f};
+		const ecs::Entity subject = scene::MakePart(flight.World, desc);
+		flight.World.SetParent(subject, scene::WorkspaceOf(flight.World));
+		const ecs::Entity camera = flight.World.CreateInstance(scene::CameraClass(), "Eye");
+		flight.World.Set(camera, scene::Transform{});
+		flight.World.Set(camera, scene::CameraSubject{.Target = subject});
+		flight.World.SetResource(scene::ActiveCamera{camera});
+		flight.Reindex();
+		std::vector<glm::vec4> previous;
+		std::vector<double> changes;
+		Defects worst;
+		bool rode = false;
+		bool out = false;
+		for (int frame = 0; frame <= 2 * rate; ++frame) {
+			const core::Vector3 head{0.0f, 0.05f, -6.0f + 2.5f * float(frame) / float(rate)};
+			flight.World.Set(subject, scene::Transform{core::CFrame{head - core::Vector3{0.0f, HEAD, 0.0f}}});
 			flight.Reindex();
-			std::vector<glm::vec4> previous;
-			std::vector<double> changes;
-			Defects worst;
-			bool rode = false;
-			bool out = false;
-			for (int frame = 0; frame <= 2 * rate; ++frame) {
-				const core::Vector3 head{0.0f, 0.05f, -6.0f + 2.5f * float(frame) / float(rate)};
-				flight.World.Set(
-					subject, scene::Transform{core::CFrame{head - core::Vector3{0.0f, HEAD, 0.0f}}}
-				);
-				flight.Reindex();
-				flight.World.Set(
-					camera, scene::Transform{core::CFrame{head + core::Vector3{0.0f, 0.0f, DISTANCE}}}
-				);
-				(void)physics::TraverseWormholeCameras(flight.World);
-				const core::CFrame eye = flight.World.Get<scene::Transform>(camera)->Frame;
-				const bool riding = flight.World.Has<scene::WormholeRider>(camera);
-				rode = rode || riding;
-				out = out || (!riding && eye.Position.X > 150.0f);
-				std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
-				const Defects found = DefectsOf(pixels);
-				worst.Garbage = std::max(worst.Garbage, found.Garbage);
-				worst.Black = std::max(worst.Black, found.Black);
-				if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
-				previous = std::move(pixels);
-			}
-			// The subject never reached the mouth; only the eye went through.
-			CHECK(flight.World.Get<scene::Transform>(subject)->Frame.Position.X < 50.0f);
-			const double pop = WorstPop(changes, floor);
-			std::cout << "wormhole follow sweep at " << rate << " FPS: pop=" << pop
-					  << " garbage=" << worst.Garbage << " black=" << worst.Black << '\n';
-			CHECK(rode);
-			CHECK(out);
-			CHECK(worst.Garbage == 0);
-			CHECK(worst.Black == 0);
-			CHECK(pop <= FLIGHT_POP_RATIO);
+			flight.World.Set(
+				camera, scene::Transform{core::CFrame{head + core::Vector3{0.0f, 0.0f, DISTANCE}}}
+			);
+			(void)physics::TraverseWormholeCameras(flight.World);
+			const core::CFrame eye = flight.World.Get<scene::Transform>(camera)->Frame;
+			const bool riding = flight.World.Has<scene::WormholeRider>(camera);
+			rode = rode || riding;
+			out = out || (!riding && eye.Position.X > 150.0f);
+			std::vector<glm::vec4> pixels = flight.Render(eye, nullptr);
+			const Defects found = DefectsOf(pixels);
+			worst.Garbage = std::max(worst.Garbage, found.Garbage);
+			worst.Black = std::max(worst.Black, found.Black);
+			if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
+			previous = std::move(pixels);
 		}
+		// The subject never reached the mouth; only the eye went through.
+		CHECK(flight.World.Get<scene::Transform>(subject)->Frame.Position.X < 50.0f);
+		const double pop = WorstPop(changes, floorAt(rate));
+		std::cout << "wormhole follow sweep at " << rate << " FPS: pop=" << pop
+				  << " garbage=" << worst.Garbage << " black=" << worst.Black << '\n';
+		CHECK(rode);
+		CHECK(out);
+		CHECK(worst.Garbage == 0);
+		CHECK(worst.Black == 0);
+		CHECK(pop <= FLIGHT_POP_RATIO);
 	}
 }
