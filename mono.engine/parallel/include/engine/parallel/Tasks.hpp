@@ -123,6 +123,7 @@ namespace engine::parallel {
 
 		template <class T> using Stored = std::conditional_t<std::is_void_v<T>, std::monostate, T>;
 
+		// A slot that also holds the value its task produced.
 		template <class T> struct ValueSlot : Slot {
 			using Slot::Slot;
 			std::optional<Stored<T>> Value;
@@ -144,12 +145,15 @@ namespace engine::parallel {
 		bool IsCancelled(const TaskNode &node);
 
 		struct Yielding {};
+
+		// What `co_await` takes to sleep for `Length`. `What` names the wait in reports.
 		struct Pausing {
 			std::chrono::nanoseconds Length;
 			std::string_view What;
 		};
 		struct CheckingCancel {};
 
+		// Waits for a slot. `Check` throws the cancel or the failure it ended with.
 		struct SlotAwaiter {
 			TaskNode *Node;
 			std::shared_ptr<Slot> On;
@@ -166,6 +170,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// Waits for an arrival and reads its value in place.
 		template <class T> struct ArrivalAwaiter : SlotAwaiter {
 			decltype(auto) await_resume() const {
 				Check();
@@ -175,6 +180,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// Waits for an arrival and moves its value out.
 		template <class T> struct ArrivalTakeAwaiter : SlotAwaiter {
 			T await_resume() const {
 				Check();
@@ -184,12 +190,14 @@ namespace engine::parallel {
 			}
 		};
 
+		// Waits for a countdown to reach zero.
 		struct CountdownAwaiter : SlotAwaiter {
 			void await_resume() const {
 				Check();
 			}
 		};
 
+		// Puts the task at the back of the queue.
 		struct YieldAwaiter {
 			TaskNode *Node;
 
@@ -204,6 +212,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// Suspends the task for the length its request asks.
 		struct PauseAwaiter {
 			TaskNode *Node;
 			Pausing Request;
@@ -219,6 +228,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// Never suspends. Throws when the task is cancelled.
 		struct CancelAwaiter {
 			TaskNode *Node;
 
@@ -252,10 +262,12 @@ namespace engine::parallel {
 			}
 		};
 
+		// The part of a `Task` promise that does not depend on its value.
 		struct TaskPromiseBase : PromiseBase {
 			std::coroutine_handle<> Parent;
 			std::exception_ptr Failure;
 
+			// Ends a child by continuing the coroutine that awaited it.
 			struct Final {
 				bool await_ready() const noexcept {
 					return false;
@@ -277,6 +289,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// The promise of a `Task<T>`, holding the value it returns.
 		template <class T> struct TaskPromise : TaskPromiseBase {
 			std::optional<T> Value;
 
@@ -288,6 +301,7 @@ namespace engine::parallel {
 			}
 		};
 
+		// The promise of a task that returns nothing.
 		template <> struct TaskPromise<void> : TaskPromiseBase {
 			Task<void> get_return_object();
 			void return_void() const noexcept {}
@@ -296,6 +310,7 @@ namespace engine::parallel {
 		// The coroutine a scope starts. It owns the callable, so a lambda's
 		// captures live exactly as long as the task.
 		struct Root {
+			// The promise of a root. Nothing awaits it, so it stays suspended at its end.
 			struct promise_type : PromiseBase {
 				Root get_return_object() {
 					return {std::coroutine_handle<promise_type>::from_promise(*this)};
@@ -318,10 +333,13 @@ namespace engine::parallel {
 		// Takes ownership of `root` and queues it.
 		void Launch(ScopeState &scope, std::string_view name, Root root, std::shared_ptr<Slot> result);
 
+		// The value type of a callable that returns `T`, and whether it is a coroutine.
 		template <class T> struct Returned {
 			using Type = T;
 			static constexpr bool IS_TASK = false;
 		};
+
+		// A callable that returns a `Task<T>` has the value type `T`.
 		template <class T> struct Returned<Task<T>> {
 			using Type = T;
 			static constexpr bool IS_TASK = true;
@@ -575,6 +593,7 @@ namespace engine::parallel {
 		// Throws `std::logic_error` naming the arrival that was read too early.
 		[[noreturn]] void ThrowNotReady(const Slot &slot);
 
+		// Runs a child task as part of this one and returns its value.
 		template <class T> struct TaskAwaiter {
 			TaskNode *Node;
 			std::coroutine_handle<TaskPromise<T>> Child;

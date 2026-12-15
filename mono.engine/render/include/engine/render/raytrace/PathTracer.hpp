@@ -38,6 +38,7 @@ namespace engine::render {
 	inline constexpr uint32_t MAXIMUM_REFERENCE_SAMPLES_PER_FRAME = 64;
 	inline constexpr uint32_t MAXIMUM_REFERENCE_SAMPLES = 1u << 20;
 
+	// How the reference path tracer samples a view.
 	struct ReferenceSettings {
 		// Paths per pixel added each frame.
 		uint32_t SamplesPerFrame = 1;

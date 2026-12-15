@@ -28,6 +28,7 @@ namespace studio {
 
 	struct RenderPipelineNames;
 
+	// Where a canvas's nodes are in the flat frame that runs.
 	struct RenderPipelineTrace {
 		// The whole frame. A subgraph with no frame around it runs alone, its inputs
 		// as external resources.

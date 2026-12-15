@@ -19,6 +19,7 @@
 
 namespace engine::core {
 
+	// A flat map from a nonzero 64-bit id to a 32-bit number.
 	class IdMap {
 	  public:
 		// What `Find` answers for an id that is not held.

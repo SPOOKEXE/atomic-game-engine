@@ -89,6 +89,8 @@ namespace engine::render {
 		uint64_t Tick = ~0ull;
 		uint64_t Changes = 0;
 		uint64_t Regions = 0;
+
+		// A shape already turned into geometry, so it is not built twice.
 		struct Held {
 			const void *Shape = nullptr;
 			size_t Size = 0;

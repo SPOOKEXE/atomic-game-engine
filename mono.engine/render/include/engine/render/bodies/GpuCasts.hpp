@@ -43,6 +43,7 @@ namespace engine::render {
 		float Radius = 0.0f;
 	};
 
+	// What a batch of casts may hit.
 	struct GpuCastOptions {
 		// What may stop a cast.
 		bool Bodies = true;

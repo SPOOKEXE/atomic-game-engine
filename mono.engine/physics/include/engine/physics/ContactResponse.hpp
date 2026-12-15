@@ -82,12 +82,14 @@ namespace engine::physics {
 
 	// The surface table and rules, sorted for lookup.
 	struct CompiledContactRules {
+		// One surface by its material id, with where its name falls in text order.
 		struct Row {
 			uint32_t Material = 0;
 			uint32_t TextOrder = 0;
 			scene::SurfaceProperties Properties;
 		};
 
+		// One contact rule with its names turned into ids.
 		struct Rule {
 			scene::ContactMatch Match = scene::ContactMatch::Material;
 			// The two names' process-local ids, low then high. A rule against

@@ -98,6 +98,7 @@ namespace engine::scene {
 
 	// The regions of a world that count, and who owns which position.
 	struct StreamingRegions {
+		// One region: the instance it came from, its settings and its volume.
 		struct Row {
 			ecs::Entity Instance;
 			StreamingRegion Settings;
@@ -184,6 +185,7 @@ namespace engine::scene {
 	// Resource: who is in which region. Saved, so a restored world does not say
 	// again that everybody came in.
 	struct RegionVisits {
+		// One player in one region.
 		struct Visit {
 			uint32_t Region = 0;
 			ecs::Entity Player;

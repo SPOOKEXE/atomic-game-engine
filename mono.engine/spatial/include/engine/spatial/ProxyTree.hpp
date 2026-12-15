@@ -28,6 +28,7 @@
 
 namespace engine::spatial {
 
+	// A box tree that takes inserts, moves and removals one at a time.
 	class ProxyTree {
 	  public:
 		// The room left around a box that has moved out of its place, in metres,

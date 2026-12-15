@@ -52,6 +52,7 @@ namespace engine::core::math {
 		Vector3 Normal;
 	};
 
+	// A ball by its centre and radius.
 	struct Sphere {
 		Vector3 Centre;
 		float Radius = 0.0f;

@@ -15,6 +15,7 @@
 
 namespace engine::scene {
 
+	// The contact news one part asks for.
 	struct ContactReporting {
 		// The smallest push reported as an impact, in newton seconds over one
 		// step. Zero asks for none.

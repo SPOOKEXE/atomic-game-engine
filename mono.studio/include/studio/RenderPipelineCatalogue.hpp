@@ -85,6 +85,7 @@ namespace studio {
 		const engine::graph::PortSpec *Output(std::string_view port) const;
 	};
 
+	// The node types a render pipeline canvas can hold.
 	class RenderPipelineCatalogue {
 	  public:
 		explicit RenderPipelineCatalogue(engine::graph::PipelineSet library = {});

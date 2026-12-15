@@ -26,6 +26,7 @@ namespace engine::script {
 	// How much of each list a runtime has heard, and which tick that list was of.
 	// A runtime may run before physics in its tick or after it.
 	struct BreakNewsCursor {
+		// How far one list was read, and the tick it was of.
 		struct Heard {
 			uint64_t Tick = 0;
 			size_t Count = 0;

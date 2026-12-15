@@ -207,6 +207,7 @@ namespace engine::gui {
 		uint64_t Digest = 0;
 	};
 
+	// One root table and the catalogue built from it.
 	struct LocalizationCatalogue::RootTable {
 		ecs::Entity Table;
 		LocalizationCatalogue Catalogue;

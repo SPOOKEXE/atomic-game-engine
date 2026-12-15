@@ -21,6 +21,7 @@
 
 namespace studio {
 
+	// The nodes the last frame of one pipeline ran, and their times.
 	class RenderPipelineFrames {
 	  public:
 		explicit RenderPipelineFrames(engine::render::Renderer &renderer) : Renderer(renderer) {}
