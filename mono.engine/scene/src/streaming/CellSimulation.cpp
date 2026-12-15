@@ -672,6 +672,39 @@ namespace engine::scene {
 		return store.HasResource<CellActivities>() && store.Query<const Suspended>().Count() != 0;
 	}
 
+	bool ReadyCellAt(ecs::Store &store, const core::Vector3 &position) {
+		auto *activities = store.ResourceMutable<CellActivities>();
+		const auto *subtrees = store.Resource<SimulatedSubtrees>();
+		if (activities == nullptr || subtrees == nullptr) return false;
+		const StreamingSettings settings = StreamingSettingsOf(store);
+		const std::optional<CellCoordinate> cell = world::CellGrid{settings.CellSize}.CoordinateOf(position);
+		if (!cell) return false;
+		std::vector<StreamingEvent> events;
+		for (CellActivity &activity : activities->Cells) {
+			if (activity.Ring != CellRing::Stored) continue;
+			const auto at = subtrees->Index.ByCoordinate.Find(activity.Coordinate);
+			const auto *declared =
+				at ? store.Get<StreamingCellDeclaration>(subtrees->Index.Rows[*at]) : nullptr;
+			if (!ReachOf(declared, activity.Coordinate).Contains(*cell)) continue;
+			core::ByteReader reader(activity.Contents);
+			std::vector<Entity> roots;
+			if (!store.Unshelve(reader, roots))
+				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
+			activity.Ring = CellRing::Resting;
+			activity.Instances = 0;
+			activity.Contents = {};
+			activity.WantedTick = store.Time().Tick;
+			if (declared != nullptr)
+				events.push_back(
+					{activity.Coordinate, StreamingEventKind::Activated, world::CellFailure::None, 0, 0}
+				);
+		}
+		if (events.empty()) return false;
+		const auto *said = store.Resource<StreamingEvents>();
+		PublishStreamingEvents(store, std::move(events), said != nullptr && said->UnderPressure);
+		return true;
+	}
+
 	bool MayStore(CellSimulation simulation) {
 		return simulation == CellSimulation::PersistAndUnload || simulation == CellSimulation::OfflineAdvance;
 	}
@@ -700,6 +733,7 @@ namespace engine::scene {
 			all = record(store, cells[at], contents[at]) && all;
 		return all;
 	}
+
 	void AppendSimulationInterest(
 		const ecs::Store &store,
 		const StreamingSettings &settings,

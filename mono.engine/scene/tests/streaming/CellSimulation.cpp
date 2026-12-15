@@ -9,6 +9,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -16,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -285,6 +287,23 @@ TEST_CASE("a cell nobody is in range of leaves the world and comes back", "[scen
 	town.Run(100);
 	CHECK(town.At({10, 0, 0})->Ring == CellRing::Stored);
 	CHECK(store.Resource<StreamingLeases>()->Leases.empty());
+
+	// A body arriving through a portal lands on the ground there, and none of
+	// the cell rows it had where it left come with it.
+	REQUIRE(store.Has<CellMember>(near));
+	PortalBodyCopy copy;
+	std::string failure;
+	store.Set(near, Transform{CFrame(Vector3{105.0f, 8.0f, 5.0f})});
+	REQUIRE(CapturePortalObject(store, near, copy, failure));
+	store.Set(near, Transform{CFrame(Vector3{5.0f, 5.0f, 5.0f})});
+	PortalBodyArrival arrival;
+	REQUIRE(AdmitPortalBody(store, copy, arrival, failure));
+	CHECK(town.At({10, 0, 0})->Ring == CellRing::Resting);
+	CHECK(store.ParentOf(floor) == town.Workspace);
+	CHECK(IsRegionLoaded(store, {105.0f, 5.0f, 5.0f}, 1.0f));
+	CHECK_FALSE(store.Has<CellMember>(arrival.Root));
+	CHECK(store.Get<Transform>(arrival.Root)->Frame.Position == Vector3{105.0f, 8.0f, 5.0f});
+	store.DestroyInstance(arrival.Root);
 
 	// Switching streaming off puts everything back.
 	town.Set(town.Service, "Enabled", false);

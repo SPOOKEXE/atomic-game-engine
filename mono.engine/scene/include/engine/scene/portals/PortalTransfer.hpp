@@ -130,7 +130,9 @@ namespace engine::scene {
 	bool MapPortalBody(PortalBodyCopy &body, const PortalTransform &through, std::string &failure);
 	// Creates a destination subtree and returns its local entity handles. An
 	// arriving player's `PlayerScripts` is filled from this world's
-	// `StarterPlayerScripts`, as a join fills it.
+	// `StarterPlayerScripts`, as a join fills it. A stored streaming cell under
+	// the arrival is put back first. Cell rows never cross: this world's
+	// streaming places what arrives.
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	);

@@ -26,6 +26,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -125,6 +126,7 @@ namespace engine::scene {
 			Tool,
 			Attachment,
 			Accessory,
+			StreamingOverride,
 			ecs::NotArchivable,
 			ecs::Replicate,
 			ecs::WithholdDescendants>;
@@ -190,6 +192,8 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, Visual>)
 				return Finite(value.Tint.R) && Finite(value.Tint.G) && Finite(value.Tint.B) &&
 					   Finite(value.Transparency) && value.Surface == -1;
+			else if constexpr (std::is_same_v<T, StreamingOverride>)
+				return value.Mode <= StreamingMode::Children;
 			else if constexpr (std::is_same_v<T, Tags>)
 				return value.Mask == 0; // Nonempty masks require the world's tag-name table.
 			else if constexpr (std::is_same_v<T, PlayerIdentity>)
@@ -338,7 +342,12 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<PlayerCharacters>() ||
 				   id == ecs::Components::Assigned<RosterMember>() ||
 				   // The tier is the destination's to decide from its own viewers.
-				   id == ecs::Components::Assigned<CharacterFidelity>();
+				   id == ecs::Components::Assigned<CharacterFidelity>() ||
+				   // Cells are the destination's: its own streaming places and rests
+				   // what arrives.
+				   id == ecs::Components::Assigned<CellMember>() ||
+				   id == ecs::Components::Assigned<CellCoverage>() ||
+				   id == ecs::Components::Assigned<Suspended>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {
@@ -1095,6 +1104,10 @@ namespace engine::scene {
 		PortalBodyArrival arrival{
 			resolve(body.Player), resolve(body.Character), resolve(body.Root), resolve(body.Humanoid)
 		};
+		// A stored cell under the arrival is back before the body's first step,
+		// so it lands on ground.
+		if (const auto *placed = store.Get<Transform>(arrival.Root))
+			(void)ReadyCellAt(store, placed->Frame.Position);
 		if (body.Kind == PortalBodyKind::Object) {
 			store.SetParent(arrival.Root, WorkspaceOf(store));
 			out = arrival;

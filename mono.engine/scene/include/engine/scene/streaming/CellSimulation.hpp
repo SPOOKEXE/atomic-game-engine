@@ -117,6 +117,13 @@ namespace engine::scene {
 	// written out as a whole.
 	void WakeEveryCell(ecs::Store &store);
 
+	// Puts back now every stored cell whose reach holds `position`, so a body
+	// admitted there between two steps lands on ground. The cell comes back
+	// resting, and the next step decides whether it runs.
+	//
+	// @return Whether a cell came back.
+	bool ReadyCellAt(ecs::Store &store, const core::Vector3 &position);
+
 	// Whether anything rests right now, for a caller that would otherwise ask
 	// about each of many rows.
 	bool AnythingRests(ecs::Store &store);

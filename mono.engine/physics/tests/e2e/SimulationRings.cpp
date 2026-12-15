@@ -161,3 +161,61 @@ TEST_CASE("a pile goes on from where its cell stopped", "[physics][streaming][si
 		CHECK(world.Places()[4].Y > 9.0f);
 	}
 }
+
+TEST_CASE(
+	"a crate thrown out of the running ring waits at its edge and lands later",
+	"[physics][streaming][simulation]"
+) {
+	RingWorld world("SuspendWhenEmpty");
+	world.Near(false);
+	world.Set(world.Service, "SimulationRange", 8.0f);
+	scene::StreamingLease lease;
+	lease.Centre = {1000.0f, 8.0f, 16.0f};
+	lease.HalfExtent = {4.0f, 4.0f, 4.0f};
+	world.Lease = scene::TakeStreamingLease(world.Store, lease, 600.0f);
+	const Entity workspace = world.Store.ParentOf(world.Crates.front());
+	(void)world.Part(workspace, {1056.0f, 0.5f, 16.0f}, {64.0f, 1.0f, 30.0f}, true);
+	(void)scene::DeclareCells(world.Store);
+	// The pile is asleep first, so every contact after this is the crate's.
+	world.Run(400);
+	const Entity thrown = world.Part(workspace, {1018.0f, 8.0f, 16.0f}, {2, 2, 2}, false);
+	scene::Motion flying;
+	flying.Linear = {12.0f, 0.0f, 0.0f};
+	world.Store.Set(thrown, flying);
+
+	// It flies, crosses into the resting cell and stops there, with no jump.
+	const auto at = [&] { return world.Store.Get<scene::Transform>(thrown)->Frame.Position; };
+	Vector3 last = at();
+	float step = 0.0f;
+	for (int tick = 0; tick < 60; tick++) {
+		world.Run(1);
+		step = std::max(step, (at() - last).Magnitude());
+		last = at();
+	}
+	CHECK(world.Store.Has<scene::Suspended>(thrown));
+	CHECK(at().X >= 1024.0f);
+	CHECK(at().X < 1024.0f + 12.0f * RING_TICK * static_cast<float>(scene::CELL_SIMULATION_INTERVAL + 1));
+	CHECK(at().Y > 2.5f);
+	CHECK(step < 12.0f * RING_TICK * 2.0f);
+	const Vector3 waiting = at();
+	const size_t began = world.Began;
+	world.Run(120);
+	CHECK(at() == waiting);
+	CHECK(world.Began == began);
+	REQUIRE(world.Store.Has<scene::Motion>(thrown));
+	CHECK(world.Store.Get<scene::Motion>(thrown)->Linear.X > 10.0f);
+
+	// Somebody comes: it goes on as it was going, lands and stays on the floor.
+	REQUIRE(scene::ReleaseStreamingLease(world.Store, world.Lease, ecs::NULL_ENTITY));
+	lease.Centre = waiting;
+	world.Lease = scene::TakeStreamingLease(world.Store, lease, 600.0f);
+	world.Run(static_cast<int>(scene::CELL_SIMULATION_INTERVAL));
+	CHECK_FALSE(world.Store.Has<scene::Suspended>(thrown));
+	last = at();
+	world.Run(1);
+	CHECK((at() - last).X > 12.0f * RING_TICK * 0.8f);
+	world.Run(240);
+	CHECK(world.Began > began);
+	CHECK(at().Y > 1.9f);
+	CHECK(at().Y < 2.5f);
+}
