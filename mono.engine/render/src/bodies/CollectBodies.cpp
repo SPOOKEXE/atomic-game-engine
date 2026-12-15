@@ -1,3 +1,4 @@
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/scene/Components.hpp>
@@ -6,6 +7,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 
 #include <algorithm>
+#include <atomic>
 
 namespace engine::render {
 	void CollectGpuBodyFields(ecs::Store &store, std::vector<GpuBodyFieldView> &fields) {
@@ -19,7 +21,16 @@ namespace engine::render {
 		size_t count = 0;
 		store.Query<const scene::GpuBodyField, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity instance, const scene::GpuBodyField &field, const scene::Transform &transform) {
-				if (!field.Enabled || count >= MAXIMUM_GPU_BODY_FIELDS) return;
+				if (!field.Enabled) return;
+				if (count >= MAXIMUM_GPU_BODY_FIELDS) {
+					static std::atomic<bool> warned{false};
+					if (!warned.exchange(true))
+						ENGINE_WARN(
+							"device bodies: a world has more than {} fields; the rest are not drawn",
+							MAXIMUM_GPU_BODY_FIELDS
+						);
+					return;
+				}
 				if (count == fields.size()) fields.emplace_back();
 				GpuBodyFieldView &view = fields[count++];
 				if (view.Source != instance || view.DefinitionRevision != revision) view.Field = field;

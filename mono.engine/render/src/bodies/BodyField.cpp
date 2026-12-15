@@ -659,6 +659,20 @@ namespace engine::render {
 				Last.LostContacts = totals.LostContacts;
 				Last.LostCells = totals.LostCells;
 				Last.Left = totals.Left;
+				// Said again each time the losses double, so a field that keeps
+				// overflowing is not a line a frame.
+				const uint64_t lost = uint64_t(Last.LostPairs) + Last.LostContacts + Last.LostCells;
+				if (lost > WarnedLost * 2) {
+					WarnedLost = lost;
+					ENGINE_WARN(
+						"device bodies: a field of {} bodies has turned away {} pairs, {} contacts and {} "
+						"cell searches; give it fewer bodies awake at once or a larger cell",
+						Last.Alive,
+						Last.LostPairs,
+						Last.LostContacts,
+						Last.LostCells
+					);
+				}
 			}
 			SDL_ReleaseGPUFence(device, report.Fence);
 			gpu::ReleaseTransferBuffer(device, report.Readback);

@@ -2231,6 +2231,20 @@ gpu-particle-field-bench samples="1":
         exit 1
     fi
 
+# Device bodies: 100,000 piling up packed and in full floats, and a million
+# mostly asleep, each step timed on a headless device.
+[group('bench-render')]
+[doc("Measure GPU device bodies.")]
+gpu-body-field-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.gpu-bodies --samples {{samples}}; then
+        echo "gpu-body-field-bench failed or exceeded its 600s device deadline" >&2
+        exit 1
+    fi
+
 # Trees over real geometry on the CPU, then 65,536-ray batches and the reference
 # path tracer on a headless device.
 [group('bench-render')]

@@ -317,6 +317,8 @@ namespace engine::render {
 		GpuBodyReport Last;
 		// The box round the bodies in the last report, as shares of the field's.
 		std::array<uint32_t, 6> Bounds{};
+		// What was lost when that was last logged.
+		uint64_t WarnedLost = 0;
 
 		// Drawing.
 		//@{
