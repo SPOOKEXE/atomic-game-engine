@@ -8,8 +8,10 @@
 #include <engine/replication/Submission.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WallClock.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <unordered_set>
 
 namespace engine::replication {
@@ -296,6 +298,32 @@ namespace engine::replication {
 		return true;
 	}
 
+	bool Replica::FollowOrigin(ecs::Store &store, const replication::Delta &delta, uint64_t revision) {
+		static const core::Name ORIGIN("world.WorldOrigin");
+		static const bool registered = (world::RegisterWorldOriginTypes(), true);
+		(void)registered;
+		for (const ComponentDelta &component : delta.Components) {
+			if (component.Component != ORIGIN || component.Entities.size() != 1 ||
+				component.Entities.front() != ecs::NULL_ENTITY)
+				continue;
+			if (ResourceTick(ORIGIN) > revision) return true;
+			core::ByteReader reader(component.Values);
+			world::WorldOrigin arriving;
+			ecs::Components::Describe(ecs::Components::Of<world::WorldOrigin>()).Read(reader, &arriving, 1);
+			if (reader.Failed()) return false;
+			const world::WorldOrigin held = world::WorldOriginOf(store);
+			// A new step means a new world, which arrives whole.
+			if (arriving.Step != held.Step) return true;
+			std::array<int64_t, 3> steps{};
+			for (size_t axis = 0; axis < 3; axis++)
+				steps[axis] = arriving.Steps[axis] - held.Steps[axis];
+			// A move one shift cannot make is left to the rows themselves.
+			(void)world::ShiftWorldOrigin(store, steps);
+			return true;
+		}
+		return true;
+	}
+
 	ApplyStatus Replica::Apply(ecs::Store &store, replication::Delta &delta) {
 		ENGINE_PROFILE_CAT("replica.delta", core::ProfileCategory::Network);
 
@@ -322,6 +350,14 @@ namespace engine::replication {
 		// resource values must also respect the reliable channel's accepted tick.
 		bool posesWhole = true;
 		if (!ExpandPoses(delta, revision, posesWhole)) {
+			Stats_.Malformed++;
+			return ApplyStatus::Malformed;
+		}
+
+		// A new origin moves this world before the rows that came with it are
+		// written, so a row that was resent agrees and one that was not is
+		// still right.
+		if (!FollowOrigin(store, delta, revision)) {
 			Stats_.Malformed++;
 			return ApplyStatus::Malformed;
 		}
