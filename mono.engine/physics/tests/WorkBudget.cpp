@@ -160,6 +160,32 @@ TEST_CASE("row admission refuses before any body integrates", "[physics][work-bu
 	CHECK(CopyPhysicsObservationRecords(store).empty());
 }
 
+TEST_CASE("a world of a million still parts opens within the default limits", "[physics][work-budget]") {
+	ecs::Store store("work.million");
+	PreparePhysicsWorld(store);
+	const ecs::Entity body = Drift(store);
+	store.Set(body, scene::Collider{});
+	constexpr int SIDE = 1'000;
+	for (int at = 0; at < SIDE * SIDE; at++) {
+		const ecs::Entity part = store.Create();
+		const core::Vector3 place{3.0f * float(at % SIDE), -5.0f, 3.0f * float(at / SIDE)};
+		store.Set(part, scene::Transform{core::CFrame{place}});
+		store.Set(part, scene::Collider{});
+	}
+	ecs::Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	for (int tick = 0; tick < 3; tick++) {
+		store.ClearChanges();
+		REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	}
+	const PhysicsWorkBudget &budget = *PhysicsWorkBudgetOf(store);
+	CHECK_FALSE(budget.Blocked);
+	// Nothing of a tick goes to what stands still.
+	CHECK(budget.Used < 10'000);
+	CHECK(store.Resource<PhysicsWorld>()->StaticColliders() == size_t(SIDE) * SIDE);
+	CHECK(store.Get<scene::Transform>(body)->Frame.Position.X > 0.0f);
+}
+
 // A region with more moving bodies than the cap simulates a rotating window
 // instead of faulting: each tick moves exactly the cap there, every body gets
 // a turn, a humanoid body is never parked, and the turn survives a checkpoint.

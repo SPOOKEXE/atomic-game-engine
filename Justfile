@@ -2893,6 +2893,15 @@ cell-simulation-bench samples="15":
     cmake --build --preset bench --target bench_game
     ./.cache/build/bench/bench/bench_game --suite engine.game.bench.cellsimulation --samples {{samples}}
 
+# A town of 100,000 and of 1,000,000 parts with 10,000 of them awake: the tick at
+# rest and disturbed, the queries, and the memory a part.
+[group('bench-physics')]
+[doc("Measure a million parts, nearly all still.")]
+million-parts-bench samples="1":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.million-parts --samples {{samples}} --warmup-samples 0
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]
@@ -3308,6 +3317,24 @@ shard-tick-bench samples="31":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
     ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
+
+# What 63 thousand, 250 thousand and a million instances in streaming cells cost a
+# server each tick while its players are in a few of them.
+[group('bench')]
+[doc("Measure streaming in sparse worlds of up to a million instances.")]
+sparse-world-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game bench_server
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.sparseworld --samples {{samples}}
+    ./.cache/build/bench/bench/bench_server --suite server.bench.cellinterest --samples {{samples}}
+
+# Which cells a walking client is missing over a slow link that loses packets.
+[group('bench')]
+[doc("Measure streaming cells over a slow link with loss.")]
+cells-over-link-bench samples="1":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_replication
+    ./.cache/build/bench/bench/bench_replication --suite engine.replication.bench.cellsoverlink --samples {{samples}} --warmup-samples 0
 
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]

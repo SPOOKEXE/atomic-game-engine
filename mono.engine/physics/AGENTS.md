@@ -599,6 +599,14 @@ decision:
   static set. `PhysicsWorld::Sleeping` is the one reader outside the solver and
   exists for a debug view.
 
+The rest of the step keeps the same promise, and a stage that breaks it shows up in
+`just million-parts-bench`. What a stage needs of the still world it keeps in a
+list fed by `ecs::TakeMembership`: the welds that hold something that can move
+(`src/LiveWelds.hpp`), the sleepers a force was put on, the colliders that stand
+for a mesh (`scene/content/ShapedColliders.hpp`). `AdmitPhysicsCount` charges for
+asking how many rows there are, not for the rows. Buffers that grew for a crowd
+are cut back once it sleeps (`PhysicsWorld::ReleaseSpare`).
+
 Two consequences a reviewer should hold to. A body that fell asleep on static
 geometry produces no candidate pair at all, so `Publish` does not report that
 contact as `Ended` - the box did not leave the floor. It asks once whether the

@@ -96,7 +96,7 @@ namespace engine::physics {
 				CloseGaps();
 				// Sized by what it holds and not by the moving half, because walls
 				// and floors are not the size of crates.
-				RebuildPhysicsGridGenerated(
+				RebuildResidentGrid(
 					Scope,
 					Grid,
 					Records.size(),

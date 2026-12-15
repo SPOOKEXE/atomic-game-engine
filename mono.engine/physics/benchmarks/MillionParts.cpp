@@ -81,11 +81,6 @@ namespace {
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Systems);
 			RegisterPhysicsSystems(Systems);
-			PhysicsWorkLimits limits;
-			limits.WorkPerTick = 4'000'000'000;
-			limits.Colliders = 4'000'000;
-			limits.GridEntries = 64'000'000;
-			SetPhysicsWorkLimits(Store, limits);
 
 			const size_t blocks = parts / 4;
 			Side = static_cast<size_t>(std::ceil(std::sqrt(double(blocks))));
@@ -104,7 +99,7 @@ namespace {
 			Parts = blocks * 4;
 			const auto began = TownClock::now();
 			uint32_t ticks = 0;
-			for (; ticks < 240 && World().SleepingBodies() != Resting.size(); ++ticks)
+			for (; ticks < 1200 && World().SleepingBodies() != Resting.size(); ++ticks)
 				Step();
 			Bytes = (Resident() - before) * 1e6;
 			std::printf(

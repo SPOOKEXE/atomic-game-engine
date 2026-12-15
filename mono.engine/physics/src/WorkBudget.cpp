@@ -236,7 +236,9 @@ namespace engine::physics {
 			FailPhysicsWork(
 				store, stage, std::string(what) + "=" + std::to_string(count) + "/" + std::to_string(maximum)
 			);
-		ChargePhysicsWork(store, stage, count);
+		// The rows are counted by the store and not walked, so a world is not
+		// charged each tick for what only stands in it.
+		ChargePhysicsWork(store, stage, count == 0 ? 0 : 1);
 	}
 	namespace {
 		struct RegionHash {
@@ -247,6 +249,10 @@ namespace engine::physics {
 				return static_cast<size_t>(hash);
 			}
 		};
+
+		// What a body in a heap has been seen to cost a tick, in work units, with
+		// something to spare.
+		constexpr uint64_t WORK_PER_ACTIVE_BODY = 160;
 
 		// Bits for the parked test over the sorted `Active`, unless the ids
 		// spread past a few words per active body.
@@ -273,7 +279,7 @@ namespace engine::physics {
 			budget.Active.clear();
 			budget.ActiveBits.clear();
 			if (budget.RegionQuota == 0) budget.RegionQuota = INITIAL_REGION_QUOTA;
-			const uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
+			uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
 			if (perRegion == 0)
 				FailPhysicsWork(store, PhysicsWorkStage::Admission, "moving bodies per region=0");
 			if (!budget.Only.empty()) {
@@ -340,6 +346,29 @@ namespace engine::physics {
 				std::vector<size_t> cursor(starts.begin(), starts.end() - 1);
 				for (size_t at = 0; at < ids.size(); at++)
 					grouped[cursor[regionOf[at]]++] = ids[at];
+			}
+
+			// The quota is each region's and learns from the tick before, and a world
+			// may open with a thousand regions awake. What they simulate together is
+			// kept to what a tick can pay for.
+			const uint64_t affordable = std::max<uint64_t>(
+				{budget.Limits.WorkPerTick / WORK_PER_ACTIVE_BODY, INITIAL_REGION_QUOTA, regions.size()}
+			);
+			const auto simulated = [&](uint64_t quota) {
+				uint64_t total = 0;
+				for (size_t region = 0; region < regions.size(); region++)
+					total += std::min<uint64_t>(starts[region + 1] - starts[region], quota);
+				return total;
+			};
+			if (simulated(perRegion) > affordable) {
+				// The largest quota that keeps to it. One body a region always does.
+				uint64_t fits = 1;
+				uint64_t over = std::min<uint64_t>(perRegion, ids.size());
+				while (over - fits > 1) {
+					const uint64_t middle = fits + (over - fits) / 2;
+					(simulated(middle) > affordable ? over : fits) = middle;
+				}
+				perRegion = fits;
 			}
 
 			for (size_t region = 0; region < regions.size(); region++) {
