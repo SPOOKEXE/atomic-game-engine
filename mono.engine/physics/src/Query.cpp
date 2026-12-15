@@ -52,8 +52,8 @@ namespace engine::physics {
 	namespace {
 		// One index and the records beside it, so the two halves of a world
 		// are one loop rather than two copies of it.
-		// `Statics` is set on the static half only, which also walks the
-		// kinematic grid: see `QueryStatic`.
+		// `Statics` is set on the static half only, which is indexed twice: see
+		// `QueryStatic`.
 		struct Index {
 			const spatial::HashGrid *Grid = nullptr;
 			const spatial::DynamicBvh *Tree = nullptr;
@@ -74,7 +74,7 @@ namespace engine::physics {
 		) {
 			if (index.Statics != nullptr)
 				return QueryStatic(
-					*index.Statics, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+					*index.Statics, candidates, [&](const auto &grid, std::span<uint64_t> into) {
 						return spatial::OverlapBox(grid, box, mask, into);
 					}
 				);
@@ -102,7 +102,7 @@ namespace engine::physics {
 						return StaleStatic(world, proxy.Id) ? reach : visit(proxy, entry, reach);
 					}
 				);
-				spatial::CastRay(PipelineInternals::KinematicIndex(world), ray, maxDistance, mask, visit);
+				spatial::CastRay(PipelineInternals::LooseStatics(world), ray, maxDistance, mask, visit);
 			} else {
 				spatial::CastRay(*index.Grid, ray, maxDistance, mask, visit);
 			}
@@ -117,7 +117,7 @@ namespace engine::physics {
 		) {
 			if (index.Statics != nullptr)
 				return QueryStatic(
-					*index.Statics, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+					*index.Statics, candidates, [&](const auto &grid, std::span<uint64_t> into) {
 						return spatial::ShapeCast(grid, box, motion, mask, into);
 					}
 				);

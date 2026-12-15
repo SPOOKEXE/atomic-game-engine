@@ -543,123 +543,78 @@ TEST_CASE("static geometry that has not moved is not rebuilt", "[physics][broadp
 	CHECK(WorldOf(store).DynamicRebuilds() == 21);
 }
 
-TEST_CASE("moving static geometry moves it to the kinematic grid", "[physics][broadphase]") {
-	Store store("broadphase.staticmoved");
+TEST_CASE("still colliders come, move and go one at a time", "[physics][broadphase]") {
+	// The grid holds what was there when it was built. What changes since is held
+	// beside it, and nothing finds the place a collider has left.
+	Store store("broadphase.staticedits");
 	PreparePhysicsWorld(store, UNIT_CELL);
 
-	Place(store, Placed{"crate", Vector3::Zero});
-	const Entity floor = Place(store, Placed{"floor", Vector3{0.0f, -0.6f, 0.0f}, false});
-
+	const Entity crate = Place(store, Placed{"crate", Vector3::Zero});
+	const Entity wall = Place(store, Placed{"wall", Vector3{8.3f, 0.3f, 0.3f}, false});
+	Place(store, Placed{"other", Vector3{16.3f, 0.3f, 0.3f}, false});
 	Step(store);
-	Step(store);
-	const uint64_t settled = WorldOf(store).StaticRebuilds();
-
-	// Written through `Set`, which is how a loader, an editor or a script moves
-	// an anchored part - and what advances the change stamp the sync reads.
-	store.Set<Transform>(floor, Transform{CFrame{Vector3{0.0f, -20.0f, 0.0f}}});
-	Step(store);
-
-	CHECK(WorldOf(store).StaticRebuilds() == settled);
-	CHECK(WorldOf(store).KinematicColliders() == 1);
-	CHECK(WorldOf(store).Pairs().empty());
-
-	// Back under the crate: the pair comes from the kinematic grid, while the
-	// static grid's stale entry for the same slot is skipped.
-	store.ClearChanges();
-	store.Set<Transform>(floor, Transform{CFrame{Vector3{0.0f, -0.6f, 0.0f}}});
-	Step(store);
-	CHECK(WorldOf(store).StaticRebuilds() == settled);
-	CHECK(WorldOf(store).Pairs().size() == 1);
-}
-
-TEST_CASE("a still mover returns to the static grid", "[physics][broadphase]") {
-	Store store("broadphase.kinematicreturn");
-	PreparePhysicsWorld(store, UNIT_CELL);
-
-	const Entity wall = Place(store, Placed{"wall", Vector3{0.3f, 0.3f, 0.3f}, false});
-	Place(store, Placed{"other", Vector3{8.3f, 0.3f, 0.3f}, false});
-	Step(store);
-	Step(store);
-	const uint64_t settled = WorldOf(store).StaticRebuilds();
-	store.ClearChanges();
-
-	store.Set<Transform>(wall, Transform{CFrame{Vector3{4.3f, 0.3f, 0.3f}}});
-	Step(store);
-	REQUIRE(WorldOf(store).KinematicColliders() == 1);
-
-	// A ray finds the wall where it is now and not where the static grid last
-	// put it.
-	const auto ray = [&](float x) {
-		return engine::physics::Raycast(
+	const uint64_t built = WorldOf(store).StaticRebuilds();
+	const uint64_t patches = WorldOf(store).StaticPatches();
+	const auto step = [&] {
+		Step(store);
+		// A host clears the change marks every tick.
+		store.ClearChanges();
+	};
+	step();
+	const auto under = [&](float x) -> Entity {
+		const auto hit = engine::physics::Raycast(
 			store, engine::core::Ray{Vector3{x, 5.0f, 0.3f}, Vector3{0.0f, -1.0f, 0.0f}}, 20.0f
 		);
+		return hit.has_value() ? hit->Owner : engine::ecs::NULL_ENTITY;
 	};
-	REQUIRE(ray(4.3f).has_value());
-	CHECK(ray(4.3f)->Owner == wall);
-	CHECK_FALSE(ray(0.3f).has_value());
+	const auto place = [&](Entity entity, float x, float y) {
+		store.Set<Transform>(entity, Transform{CFrame{Vector3{x, y, 0.3f}}});
+	};
 
-	for (int tick = 0; tick < 70; tick++) {
-		store.ClearChanges();
-		Step(store);
-	}
-	CHECK(WorldOf(store).KinematicColliders() == 0);
-	CHECK(WorldOf(store).StaticRebuilds() == settled + 1);
-	REQUIRE(ray(4.3f).has_value());
-	CHECK(ray(4.3f)->Owner == wall);
-	CHECK_FALSE(ray(0.3f).has_value());
-}
-
-TEST_CASE("anchored parts moving within their cells are patched, not rebuilt", "[physics][broadphase]") {
-	// A door in a large map: one anchored part moving must not re-measure every
-	// static collider. Within the cells it already covers it is patched in
-	// place; crossing into new cells still rebuilds.
-	Store store("broadphase.staticpatched");
-	PreparePhysicsWorld(store, UNIT_CELL);
-
-	std::vector<Entity> walls;
-	static constexpr std::array<std::string_view, 8> NAMES{"w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"};
-	for (int index = 0; index < 8; index++)
-		walls.push_back(Place(store, Placed{NAMES[index], Vector3{index * 4.0f + 0.3f, 0.3f, 0.3f}, false}));
-	Step(store);
-	Step(store);
-	const uint64_t rebuilds = WorldOf(store).StaticRebuilds();
-	const uint64_t patches = WorldOf(store).StaticPatches();
-	// A host clears change marks every tick; without it every wall would
-	// still read as freshly written.
-	store.ClearChanges();
-
-	const Vector3 nudged{4.0f + 0.31f, 0.3f, 0.3f};
-	store.Set<Transform>(walls[1], Transform{CFrame{nudged}});
-	Step(store);
-	CHECK(WorldOf(store).StaticRebuilds() == rebuilds);
+	// Within the cells it already covers, it is moved where it is.
+	place(wall, 8.31f, 0.3f);
+	step();
 	CHECK(WorldOf(store).StaticPatches() == patches + 1);
-	const auto &shapes = PipelineInternals::StaticShapes(const_cast<PhysicsWorld &>(WorldOf(store)));
-	CHECK(std::any_of(shapes.begin(), shapes.end(), [&](const auto &shape) {
-		return shape.Shape.Frame.Position == nudged;
-	}));
+	CHECK(WorldOf(store).LooseColliders() == 0);
+	CHECK(under(8.31f) == wall);
 
-	// Crossing into new cells moves the wall to the kinematic grid instead.
-	store.ClearChanges();
-	store.Set<Transform>(walls[1], Transform{CFrame{Vector3{4.0f + 2.3f, 0.3f, 0.3f}}});
-	Step(store);
-	CHECK(WorldOf(store).StaticRebuilds() == rebuilds);
-	CHECK(WorldOf(store).KinematicColliders() == 1);
-}
+	// Into others, and back over where the grid first had it.
+	place(wall, 12.3f, 0.3f);
+	step();
+	CHECK(WorldOf(store).LooseColliders() == 1);
+	CHECK(under(12.3f) == wall);
+	CHECK(under(8.3f) == engine::ecs::NULL_ENTITY);
+	place(wall, 0.0f, -0.6f);
+	step();
+	REQUIRE(WorldOf(store).Pairs().size() == 1);
+	CHECK(WorldOf(store).Pairs()[0].A == crate);
 
-TEST_CASE("adding static geometry rebuilds its index", "[physics][broadphase]") {
-	Store store("broadphase.staticadded");
-	PreparePhysicsWorld(store, UNIT_CELL);
+	// One made and one destroyed in a tick, then one put in the place left.
+	const Entity added = Place(store, Placed{"added", Vector3{20.3f, 0.3f, 0.3f}, false});
+	store.Destroy(wall);
+	step();
+	CHECK(WorldOf(store).StaticColliders() == 2);
+	CHECK(WorldOf(store).Pairs().empty());
+	CHECK(under(20.3f) == added);
+	const Entity again = Place(store, Placed{"again", Vector3{8.3f, 0.3f, 0.3f}, false});
+	store.Remove<Collider>(added);
+	step();
+	CHECK(under(8.3f) == again);
+	CHECK(under(20.3f) == engine::ecs::NULL_ENTITY);
 
-	Place(store, Placed{"crate", Vector3::Zero});
-	Step(store);
-	const uint64_t settled = WorldOf(store).StaticRebuilds();
-
-	Place(store, Placed{"floor", Vector3{0.0f, -0.6f, 0.0f}, false});
-	Step(store);
-
-	CHECK(WorldOf(store).StaticRebuilds() == settled + 1);
-	CHECK(WorldOf(store).StaticColliders() == 1);
+	// What it collides with may change and its place not.
+	Collider collider = *store.Get<Collider>(again);
+	collider.Layer = engine::spatial::LayerMask{2};
+	store.Set<Collider>(again, collider);
+	step();
+	Collider picky = *store.Get<Collider>(crate);
+	picky.Mask = engine::spatial::LayerMask{2};
+	store.Set<Collider>(crate, picky);
+	store.Set<Transform>(crate, Transform{CFrame{Vector3{8.3f, 1.0f, 0.3f}}});
+	step();
 	CHECK(WorldOf(store).Pairs().size() == 1);
+
+	CHECK(WorldOf(store).StaticRebuilds() == built);
 }
 
 TEST_CASE("a collider that gains a motion leaves the static index", "[physics][broadphase]") {
@@ -883,46 +838,59 @@ TEST_CASE("size-only motion delays dynamic tree recovery", "[physics][broadphase
 	CHECK(WorldOf(store).Pairs().size() == 1);
 }
 
-TEST_CASE("the kinematic grid finds the pairs a full static rebuild finds", "[physics][broadphase]") {
-	// Parity: one world keeps movers in the kinematic grid, the other is forced
-	// to rebuild its static grid every tick. Both see the same pairs.
-	Store kept("broadphase.kinematicparity");
-	Store rebuilt("broadphase.rebuildparity");
-	PreparePhysicsWorld(kept, UNIT_CELL);
-	PreparePhysicsWorld(rebuilt, UNIT_CELL);
+TEST_CASE("static colliders edited one at a time pair as ones gathered afresh", "[physics][broadphase]") {
+	// One world keeps its static set up from what changed, the other is made to
+	// read all of it every tick.
+	Store kept("broadphase.editparity");
+	Store gathered("broadphase.gatherparity");
+	std::vector<Entity> walls[2];
+	for (Store *store : {&kept, &gathered})
+		PreparePhysicsWorld(*store, UNIT_CELL);
 
-	std::vector<Entity> walls;
-	for (Store *store : {&kept, &rebuilt}) {
-		walls.clear();
-		for (int index = 0; index < 40; index++)
-			walls.push_back(Place(*store, Placed{"", Vector3{index * 1.5f, 0.0f, 0.0f}, false}));
-		for (int index = 0; index < 20; index++)
-			Place(*store, Placed{"", Vector3{index * 3.0f + 0.4f, 0.8f, 0.0f}});
-	}
-
+	size_t loose = 0, settled = 0;
 	for (int tick = 0; tick < 150; tick++) {
-		for (Store *store : {&kept, &rebuilt}) {
-			store->ClearChanges();
-			// A third of the walls slide back and forth; the rest only every
-			// fortieth tick, so movers both go kinematic and come back.
-			for (size_t index = 0; index < walls.size(); index++) {
-				if (index % 3 != 0 && tick % 40 != 0) continue;
-				const float swing = static_cast<float>((tick + index) % 7) * 0.4f;
-				store->Set<Transform>(
-					walls[index], Transform{CFrame{Vector3{index * 1.5f + swing, 0.0f, 0.0f}}}
-				);
+		for (int side = 0; side < 2; side++) {
+			Store &store = side == 0 ? kept : gathered;
+			std::vector<Entity> &held = walls[side];
+			store.ClearChanges();
+			if (tick % 25 == 0) {
+				// A row of walls, more than the tree may hold beside a small grid.
+				for (int index = 0; index < 1200; index++)
+					held.push_back(Place(store, Placed{"", Vector3{index * 1.5f, 0.0f, tick * 0.5f}, false}));
+				for (int index = 0; index < 20; index++)
+					Place(store, Placed{"", Vector3{index * 3.0f + 0.4f, 0.8f, tick * 0.5f}});
+			}
+			for (size_t index = tick % 3; index < held.size(); index += 7) {
+				const Entity wall = held[index];
+				const Vector3 at = store.Get<Transform>(wall)->Frame.Position;
+				const float swing = static_cast<float>((tick + index) % 7) * 0.4f - 1.2f;
+				if (index % 5 == 0) {
+					store.Destroy(wall);
+					held[index] = held.back();
+					held.pop_back();
+				} else if (index % 5 == 1) {
+					// Let go, and anchored again some ticks later.
+					if (store.Has<Motion>(wall))
+						store.Remove<Motion>(wall);
+					else
+						store.Set<Motion>(wall, Motion{});
+				} else {
+					store.Set<Transform>(wall, Transform{CFrame{at + Vector3{swing, 0.0f, 0.0f}}});
+				}
 			}
 		}
-		PipelineInternals::StaticStale(const_cast<PhysicsWorld &>(WorldOf(rebuilt))) = true;
+		PipelineInternals::StaticStale(const_cast<PhysicsWorld &>(WorldOf(gathered))) = true;
+		const uint64_t before = WorldOf(kept).StaticRebuilds();
 		Step(kept);
-		Step(rebuilt);
+		Step(gathered);
+		settled += WorldOf(kept).StaticRebuilds() - before;
+		loose = std::max(loose, WorldOf(kept).LooseColliders());
+		REQUIRE(WorldOf(kept).StaticColliders() == WorldOf(gathered).StaticColliders());
 		const auto a = WorldOf(kept).Pairs();
-		const auto b = WorldOf(rebuilt).Pairs();
-		REQUIRE(a.size() == b.size());
-		for (size_t at = 0; at < a.size(); at++) {
-			CHECK(a[at].A == b[at].A);
-			CHECK(a[at].B == b[at].B);
-		}
+		const auto b = WorldOf(gathered).Pairs();
+		REQUIRE(std::vector(a.begin(), a.end()) == std::vector(b.begin(), b.end()));
 	}
-	CHECK(WorldOf(kept).KinematicRebuilds() > 0);
+	CHECK(loose > 500);
+	CHECK(settled > 1);
+	CHECK(settled < 20);
 }

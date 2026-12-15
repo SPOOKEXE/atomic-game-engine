@@ -155,7 +155,7 @@ namespace engine::physics {
 				}
 
 				const spatial::QueryResult anchored = QueryStatic(
-					world, candidates, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+					world, candidates, [&](const auto &grid, std::span<uint64_t> into) {
 						return budget ? spatial::OverlapBox(grid, box, a.Mask, into, *budget)
 									  : spatial::OverlapBox(grid, box, a.Mask, into);
 					}

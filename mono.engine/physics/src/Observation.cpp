@@ -119,11 +119,7 @@ namespace engine::physics {
 			 "static_patches",
 			 "physics.index.static-patches",
 			 true},
-			{Field::KinematicRebuilds,
-			 Boundary::BroadPhaseIndex,
-			 "kinematic_rebuilds",
-			 "physics.index.kinematic-rebuilds",
-			 true},
+			{Field::LooseStatics, Boundary::BroadPhaseIndex, "loose_statics", "physics.index.loose-statics"},
 			{Field::DynamicCellMillimetres,
 			 Boundary::BroadPhaseIndex,
 			 "dynamic_cell_millimetres",
@@ -548,7 +544,6 @@ namespace engine::physics {
 			Record->Set(Field::ReinsertedLeaves, 0);
 			Before[0] = world.StaticRebuilds();
 			Before[1] = world.StaticPatches();
-			Before[2] = world.KinematicRebuilds();
 			break;
 		case Boundary::PreSolve:
 			Record->Set(Field::ReusedManifolds, 0);
@@ -588,12 +583,12 @@ namespace engine::physics {
 			break;
 		case Boundary::BroadPhaseIndex:
 			record.Set(Field::DynamicProxies, PipelineInternals::DynamicRecords(world).size());
-			record.Set(Field::StaticProxies, PipelineInternals::StaticRecords(world).size());
+			record.Set(Field::StaticProxies, world.StaticColliders());
 			record.Set(Field::TreeActive, PipelineInternals::DynamicTreeActive(world) ? 1 : 0);
 			record.Set(Field::TreeRebuilds, PipelineInternals::DynamicTree(world).Stats().Rebuilds);
 			record.Set(Field::StaticRebuilds, world.StaticRebuilds() - Before[0]);
 			record.Set(Field::StaticPatches, world.StaticPatches() - Before[1]);
-			record.Set(Field::KinematicRebuilds, world.KinematicRebuilds() - Before[2]);
+			record.Set(Field::LooseStatics, world.LooseColliders());
 			record.Set(
 				Field::DynamicCellMillimetres, Millimetres(PipelineInternals::DynamicIndex(world).CellSize())
 			);

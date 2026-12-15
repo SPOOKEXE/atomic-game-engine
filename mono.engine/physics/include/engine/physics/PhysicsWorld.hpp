@@ -25,6 +25,7 @@
 //
 // @tier L8 · shared
 
+#include <engine/core/IdMap.hpp>
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -37,6 +38,7 @@
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
+#include <engine/spatial/ProxyTree.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -887,11 +889,11 @@ namespace engine::physics {
 			return DynamicRecords.size();
 		}
 
-		// How many colliders the static index held after the last sync.
+		// How many static colliders there were after the last sync.
 		//
 		// @return The static collider count.
 		size_t StaticColliders() const {
-			return StaticRecords.size();
+			return StaticRecords.size() - VacantStatics.size();
 		}
 
 		// How many times the dynamic index has been rebuilt.
@@ -917,25 +919,17 @@ namespace engine::physics {
 			return StaticRebuildCount;
 		}
 
-		// How many times moved anchored colliders were patched into the static
-		// index in place instead of rebuilding it.
+		// How many syncs edited static colliders one at a time.
 		//
 		// @return A counter that only increases.
 		uint64_t StaticPatches() const {
 			return StaticPatchCount;
 		}
 
-		// How many anchored colliders are in the kinematic grid: moved out of
-		// their static cells and not yet still long enough to return.
-		size_t KinematicColliders() const {
-			return KinematicProxies.size();
-		}
-
-		// How many times the kinematic grid was rebuilt for a move.
-		//
-		// @return A counter that only increases.
-		uint64_t KinematicRebuilds() const {
-			return KinematicRebuildCount;
+		// How many static colliders came or moved since the static grid was last
+		// built, and are found through a tree of their own.
+		size_t LooseColliders() const {
+			return LooseStatics.ProxyCount();
 		}
 
 		// What the last solve was made of, and where its time went.
@@ -1023,21 +1017,16 @@ namespace engine::physics {
 		spatial::HashGrid StaticIndex;
 		spatial::HashGrid ContinuousIndex;
 
-		// Anchored colliders that moved out of the cells the static grid holds
-		// them in, in a small grid of their own so a move does not rebuild every
-		// static collider. A mover keeps its static slot, its record and its
-		// stale entry in `StaticIndex`; `StaticMoving` marks the slot so static
-		// queries skip that entry, and `KinematicIndex` holds its current
-		// bounds with `Proxy::Id` the same slot. Movers return to the static
-		// grid by a rebuild once enough of them have been still for
-		// `KINEMATIC_QUIET_SYNCS` syncs, and every full rebuild returns them.
-		spatial::HashGrid KinematicIndex;
-		std::vector<uint8_t> StaticMoving;
-		std::vector<spatial::Proxy> KinematicProxies;
-		std::vector<uint32_t> KinematicAt;
-		std::vector<uint64_t> StaticMovedAt;
-		uint64_t StaticSyncs = 0;
-		uint64_t KinematicRebuildCount = 0;
+		// The static colliders that came or moved since `StaticIndex` was built,
+		// in a tree that takes one at a time. `StaticPlaces` says for each slot
+		// where it is indexed: in the grid, nowhere because it is vacant, or at a
+		// leaf of this tree. The grid's entry for a slot that is not in the grid is
+		// old, and `QueryStatic` drops it. See `src/StaticColliders.hpp`.
+		spatial::ProxyTree LooseStatics;
+		std::vector<uint32_t> StaticPlaces;
+		std::vector<uint32_t> VacantStatics;
+		// How many of the root's colliders were a viewer's own at the last sync.
+		size_t StaticLocals = 0;
 		bool DynamicTreeActive = false;
 		size_t DynamicTreeSettledFrames = 0;
 
@@ -1225,10 +1214,8 @@ namespace engine::physics {
 
 		bool StaticStale = true;
 
-		// Each static collider's position in the static records and index, by
-		// entity id, so a moved anchored part can be patched in place rather
-		// than rebuilding every static collider. Filled by each rebuild.
-		std::unordered_map<uint64_t, uint32_t> StaticSlots;
+		// Each static collider's slot in the static records, by entity id.
+		core::IdMap StaticSlots;
 
 		// Whether the grids size themselves. See `CellSizeMeasured`.
 		//

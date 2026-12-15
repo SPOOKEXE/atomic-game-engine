@@ -176,31 +176,34 @@ static proxies.
 - **The dynamic index is everything with a `scene::Motion`**, rebuilt every
   tick. `MakePart` gives an anchored part neither `RigidBody` nor `Motion`, so
   static geometry is already a separate archetype and the split costs no branch.
-- **The static index is everything else**, rebuilt when the static set changes.
-  Measured at four thousand colliders, not rebuilding it saves 135 microseconds
-  a tick, which is five times what the rest of the sync costs.
+- **The static set is everything else, and it is edited, not gathered again.** A
+  still world costs nothing a tick, and one wall moved costs one wall. The bulk
+  sits in a grid built whole; what came or moved since sits in a tree beside it
+  (`spatial::ProxyTree`), and the grid skips the entries that left. When the
+  loose or the skipped outgrow half the grid, the grid is built again over all
+  of them. Every reader of the static set asks both.
 - **A sleeping body is in the static set**, because `Publish` takes its
   `scene::Motion` away. That is the archetype move sleeping is built on, and it
-  means a scene settling costs one static rebuild per body that drops out -
-  paid once each, while the count of dynamic rows falls.
+  costs one edit for each body that drops out or wakes.
 
-Staleness is decided by two gates, and a reviewer should refuse a change that
+What to edit comes from two lists, and a reviewer should refuse a change that
 removes either:
 
-- `Store::ChangeVersion()`, which only moves for a write through `Set` to an
-  observed component. An unchanged counter means nothing authored has happened
-  and the changed-row walk is skipped. **This is what makes the property hold in
-  a store whose dirty bits nobody clears** - a bare `Scheduler` never calls
-  `ClearChanges`, so `EachChanged` alone would report the same rows forever and
-  rebuild every tick.
-- the changed-row walk itself, over `Transform` and `Collider`, skipping rows
-  that have a `Motion`.
+- `ecs::TakeMembership`, the entities that gained or lost a `Transform`, a
+  `Collider`, a `Motion` or their place in this world. It covers every path rows
+  come and go by, bulk ones included. When it has lost count, and when the
+  number of still colliders held differs from the number the store has, the
+  whole set is gathered afresh.
+- the changed rows of `Transform` and `Collider` without a `Motion`, walked only
+  when `Store::ChangeVersion()` moved. **The counter is what makes the property
+  hold in a store whose dirty bits nobody clears**: a bare `Scheduler` never
+  calls `ClearChanges`, so `EachChanged` alone would list the same rows forever.
 
 **A consumer calling `Store::MarkAllChanged<Transform>()` every tick defeats the
-first gate**, because that claim covers the anchored rows too. The result is
-correct and rebuilds every tick. That is why `IntegrateMotion` does not make the
-claim, and it is the thing to check first when the static rebuild count starts
-climbing with the tick count.
+counter**, because that claim covers the anchored rows too. The result is
+correct and rereads every still collider every tick. That is why
+`IntegrateMotion` does not make the claim, and it is the thing to check first
+when `StaticPatches()` climbs with the tick count.
 
 ## `IntegrateMotion` loads no mass, and marks nothing changed
 
@@ -211,8 +214,8 @@ Two refusals that look like omissions:
   that have one and loads three floats the arithmetic never reads - and it
   silently stops moving all three. The split between `scene::Motion` and
   `scene::RigidBody` exists for this one query.
-- **No `MarkAllChanged<Transform>`.** See the section above: it would rebuild
-  the static index every tick, forever. A consumer needing a replication delta
+- **No `MarkAllChanged<Transform>`.** See the section above: it would reread
+  the static set every tick, forever. A consumer needing a replication delta
   out of an integrated world makes the claim in its own publish step.
   `mono.server`'s `Integrate` does it today and would have to carry it across if
   it ever defers to this system.
@@ -501,11 +504,11 @@ rotational overlap is pushed straight out rather than tipped out.
 out, which `Store::Each` documents as a direct memory write. A write through
 `Set` stamps the row, and `SyncBroadphase` reads those stamps to decide whether
 *static* geometry moved - so a stamp left on a body that later falls asleep, and
-therefore no longer has a `Motion` to exclude it from the static walk, rebuilds
-the static index every tick forever.
+therefore no longer has a `Motion` to exclude it from the static walk, is edited
+every tick forever.
 
 That failure is silent, it only appears once something sleeps, and the counter
-that reveals it is `PhysicsWorld::StaticRebuilds`. Refuse a `Set<Transform>`
+that reveals it is `PhysicsWorld::StaticPatches`. Refuse a `Set<Transform>`
 anywhere in this module.
 
 ## Nothing here reaches `PhysicsWorld` through `Store::Resource` directly

@@ -583,7 +583,7 @@ namespace engine::physics {
 					if (staticSweep && !continuous && !is(first, SweepMode::Discrete) &&
 						reaches[first] > thresholds[first]) {
 						const spatial::QueryResult hits = QueryStatic(
-							*world, found, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+							*world, found, [&](const auto &grid, std::span<uint64_t> into) {
 								return limited ? spatial::OverlapBox(
 													 grid,
 													 proxies[first].Bounds,

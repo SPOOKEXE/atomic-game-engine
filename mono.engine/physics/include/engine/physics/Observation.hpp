@@ -117,7 +117,7 @@ namespace engine::physics {
 		TreeRebuilds,
 		StaticRebuilds,
 		StaticPatches,
-		KinematicRebuilds,
+		LooseStatics,
 		DynamicCellMillimetres,
 		StaticCellMillimetres,
 

@@ -56,7 +56,7 @@ namespace engine::physics {
 			const bool movesB = store.Has<scene::Motion>(pair.B);
 			const auto untested = [&](ecs::Entity entity, bool moves) {
 				return !moves || PhysicsBodyParked(scope.Budget, entity) ||
-					   PipelineInternals::StaticSlots(world).contains(entity.Id);
+					   PipelineInternals::StaticSlots(world).Contains(entity.Id);
 			};
 			if (!untested(pair.A, movesA) || !untested(pair.B, movesB)) return Parting::Apart;
 			if (!movesA && !movesB && !world.Sleeping(pair.A) && !world.Sleeping(pair.B))

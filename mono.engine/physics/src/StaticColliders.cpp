@@ -1,0 +1,417 @@
+#include "StaticColliders.hpp"
+
+#include "ColliderEntry.hpp"
+#include "PipelineInternals.hpp"
+#include "WorkBudgetInternal.hpp"
+
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace engine::physics {
+
+	namespace statics {
+		// Loose colliders and skipped grid entries a world may hold before either
+		// is weighed against the size of its grid.
+		constexpr size_t LOOSE_ALLOWANCE = 1024;
+
+		bool ById(ecs::Entity a, ecs::Entity b) {
+			return a.Id < b.Id;
+		}
+
+		void SortUnique(std::vector<ecs::Entity> &entities) {
+			std::sort(entities.begin(), entities.end(), ById);
+			entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
+		}
+
+		// The colliders of one physics root that cannot move, and one edit of them.
+		struct Editor {
+			ecs::Store &Store;
+			const PhysicsScope &Scope;
+			const ColliderAdmission &Admitted;
+			// arch-waiver ecs-copy: a view of the store's baked shapes for one sync.
+			const scene::CollisionShapes *Baked;
+			// arch-waiver ecs-copy: a view of the root's own state for one sync.
+			PhysicsWorld &World;
+			std::vector<ColliderRecord> &Records = PipelineInternals::StaticRecords(World);
+			std::vector<PlacedCollider> &Shapes = PipelineInternals::StaticShapes(World);
+			std::vector<uint32_t> &Places = PipelineInternals::StaticPlaces(World);
+			std::vector<uint32_t> &Vacant = PipelineInternals::VacantStatics(World);
+			core::IdMap &Slots = PipelineInternals::StaticSlots(World);
+			spatial::HashGrid &Grid = PipelineInternals::StaticIndex(World);
+			spatial::ProxyTree &Loose = PipelineInternals::LooseStatics(World);
+			std::vector<ecs::Entity> &Disturbed = PipelineInternals::Disturbed(World);
+
+			// Puts one entity right, whatever it was and whatever it is now.
+			//
+			// @return Whether it came or went.
+			bool Edit(ecs::Entity entity) {
+				const uint32_t slot = Slots.Find(entity.Id);
+				const auto *transform = Store.Get<scene::Transform>(entity);
+				const auto *collider = Store.Get<scene::Collider>(entity);
+				const bool belongs = transform != nullptr && collider != nullptr &&
+									 !Store.Has<scene::Motion>(entity) && InScope(Store, entity, Scope) &&
+									 Admitted(entity);
+				if (!belongs) {
+					if (slot == core::IdMap::NOTHING) return false;
+					Remove(entity, slot);
+					return true;
+				}
+				if (slot == core::IdMap::NOTHING) {
+					Add(entity, *transform, *collider);
+					return true;
+				}
+				Rewrite(entity, slot, *transform, *collider);
+				return false;
+			}
+
+			// Builds the grid over every collider held, with no slot vacant and
+			// none loose.
+			void Settle() {
+				ENGINE_PROFILE_CAT("physics.index-static", core::ProfileCategory::Physics);
+				CloseGaps();
+				// Sized by what it holds and not by the moving half, because walls
+				// and floors are not the size of crates.
+				RebuildPhysicsGridGenerated(
+					Scope,
+					Grid,
+					Records.size(),
+					[this](std::span<spatial::Proxy> proxies) {
+						for (size_t slot = 0; slot < proxies.size(); slot++)
+							proxies[slot] =
+								spatial::Proxy{slot, ShapeReach(Shapes[slot].Shape), Records[slot].Layer};
+					},
+					World.CellSizeMeasured()
+				);
+				Places.assign(Records.size(), STATIC_IN_GRID);
+				Loose.Clear();
+				PipelineInternals::StaticRebuildCount(World)++;
+			}
+
+			// How many entries of the grid no longer stand for anything.
+			size_t Skipped() const {
+				const size_t held = Records.size() - Vacant.size() - Loose.ProxyCount();
+				return Grid.ProxyCount() - held;
+			}
+
+		  private:
+			void Add(ecs::Entity entity, const scene::Transform &transform, const scene::Collider &collider) {
+				uint32_t slot = static_cast<uint32_t>(Records.size());
+				if (!Vacant.empty()) {
+					slot = Vacant.back();
+					Vacant.pop_back();
+				} else {
+					Places.push_back(STATIC_VACANT);
+				}
+				spatial::Proxy proxy;
+				(void)WriteEntry(
+					proxy, slot, Records, Shapes, Baked, entity, transform, collider, nullptr, 0.0f
+				);
+				Slots.Set(entity.Id, slot);
+				Places[slot] = Loose.Insert(proxy);
+			}
+
+			void Remove(ecs::Entity entity, uint32_t slot) {
+				// An anchored part that was let go holds nothing up any more. A
+				// sleeper leaves by waking, which disturbs nobody by itself.
+				if (Store.Has<scene::Motion>(entity) && !std::binary_search(
+															PipelineInternals::Woken(World).begin(),
+															PipelineInternals::Woken(World).end(),
+															PipelineInternals::RestingOwner(World, entity),
+															ById
+														))
+					Disturbed.push_back(entity);
+				if (Places[slot] != STATIC_IN_GRID) Loose.Remove(Places[slot]);
+				Places[slot] = STATIC_VACANT;
+				Records[slot] = ColliderRecord{};
+				Shapes[slot] = PlacedCollider{};
+				Slots.Erase(entity.Id);
+				Vacant.push_back(slot);
+			}
+
+			void Rewrite(
+				ecs::Entity entity,
+				uint32_t slot,
+				const scene::Transform &transform,
+				const scene::Collider &collider
+			) {
+				const ColliderRecord wasRecord = Records[slot];
+				const PlacedCollider was = Shapes[slot];
+				spatial::Proxy proxy;
+				(void)WriteEntry(
+					proxy, slot, Records, Shapes, Baked, entity, transform, collider, nullptr, 0.0f
+				);
+				if (was.TouchDisabled != Shapes[slot].TouchDisabled)
+					PipelineInternals::ReportState(World).RestingHolds = false;
+				if (!SameEntry(wasRecord, was, Records[slot], Shapes[slot])) Disturbed.push_back(entity);
+				if (Places[slot] != STATIC_IN_GRID)
+					Loose.Move(Places[slot], proxy);
+				else if (wasRecord.Layer != Records[slot].Layer || !Grid.Refit(slot, proxy.Bounds))
+					Places[slot] = Loose.Insert(proxy);
+			}
+
+			// Moves the last colliders into the vacant slots, so the grid's rows
+			// and the slots are one numbering.
+			void CloseGaps() {
+				std::sort(Vacant.begin(), Vacant.end());
+				size_t last = Records.size(), left = Vacant.size();
+				for (size_t at = 0; at < left; at++) {
+					// The gaps at the very end only need cutting off.
+					while (left > at && Vacant[left - 1] + 1 == last) {
+						left--;
+						last--;
+					}
+					if (at == left) break;
+					const uint32_t slot = Vacant[at];
+					last--;
+					Records[slot] = Records[last];
+					Shapes[slot] = Shapes[last];
+					Slots.Set(Records[slot].Owner.Id, slot);
+				}
+				Records.resize(last);
+				Shapes.resize(last);
+				Vacant.clear();
+			}
+		};
+
+		// The old entries of the colliders a fresh gather has to compare: the
+		// sleepers, and whatever touches one.
+		struct WatchedEntry {
+			ecs::Entity Owner;
+			ColliderRecord Record;
+			PlacedCollider Placed;
+		};
+
+		void WatchSleepers(PhysicsWorld &world, std::vector<WatchedEntry> &watched) {
+			watched.clear();
+			const std::vector<RestingBody> &resting = PipelineInternals::Resting(world);
+			const bool asleep = std::any_of(resting.begin(), resting.end(), [](const RestingBody &body) {
+				return body.Asleep;
+			});
+			if (!asleep) return;
+			std::vector<ecs::Entity> owners;
+			for (const RestingBody &body : resting)
+				if (body.Asleep) owners.push_back(body.Owner);
+			for (const CandidatePair &pair : PipelineInternals::TouchingLast(world)) {
+				owners.push_back(pair.A);
+				owners.push_back(pair.B);
+			}
+			SortUnique(owners);
+			for (const ecs::Entity owner : owners) {
+				const uint32_t slot = PipelineInternals::StaticSlots(world).Find(owner.Id);
+				if (slot == core::IdMap::NOTHING) continue;
+				watched.push_back(
+					WatchedEntry{
+						owner,
+						PipelineInternals::StaticRecords(world)[slot],
+						PipelineInternals::StaticShapes(world)[slot],
+					}
+				);
+			}
+		}
+
+		// Reads every static collider of the root again, for a world that was just
+		// loaded, shifted or had its shapes baked anew.
+		void GatherAll(Editor &editor, size_t expected) {
+			ecs::Store &store = editor.Store;
+			std::vector<WatchedEntry> watched;
+			WatchSleepers(editor.World, watched);
+
+			editor.Records.clear();
+			editor.Shapes.clear();
+			editor.Vacant.clear();
+			editor.Slots.Clear();
+			editor.Records.reserve(expected);
+			editor.Shapes.reserve(expected);
+			editor.Slots.Reserve(expected);
+			Scoped(store.Query<const scene::Transform, const scene::Collider>(), editor.Scope)
+				.Each([&](ecs::Entity entity,
+						  const scene::Transform &transform,
+						  const scene::Collider &collider) {
+					// `Store` has no "without this component" query term.
+					if (store.Has<scene::Motion>(entity) || !editor.Admitted(entity)) return;
+					const size_t slot = editor.Records.size();
+					spatial::Proxy proxy;
+					(void)WriteEntry(
+						proxy,
+						slot,
+						editor.Records,
+						editor.Shapes,
+						editor.Baked,
+						entity,
+						transform,
+						collider,
+						nullptr,
+						0.0f
+					);
+					editor.Slots.Set(entity.Id, static_cast<uint32_t>(slot));
+				});
+			editor.Settle();
+
+			const std::vector<ecs::Entity> &woken = PipelineInternals::Woken(editor.World);
+			for (const WatchedEntry &was : watched) {
+				const uint32_t slot = editor.Slots.Find(was.Owner.Id);
+				const bool changed =
+					slot == core::IdMap::NOTHING
+						? store.Has<scene::Motion>(was.Owner) &&
+							  !std::binary_search(
+								  woken.begin(),
+								  woken.end(),
+								  PipelineInternals::RestingOwner(editor.World, was.Owner),
+								  ById
+							  )
+						: !SameEntry(was.Record, was.Placed, editor.Records[slot], editor.Shapes[slot]);
+				if (changed) editor.Disturbed.push_back(was.Owner);
+			}
+		}
+
+		// Whether every collider held still belongs. With the count right, all of
+		// them belonging means the set is the same set, however the tree of
+		// instances around them was relinked.
+		bool MembersHold(const Editor &editor) {
+			for (const ColliderRecord &record : editor.Records) {
+				const ecs::Entity entity = record.Owner;
+				if (entity == ecs::NULL_ENTITY) continue;
+				if (!editor.Store.Has<scene::Transform>(entity) ||
+					!editor.Store.Has<scene::Collider>(entity) || editor.Store.Has<scene::Motion>(entity) ||
+					!InScope(editor.Store, entity, editor.Scope) || !editor.Admitted(entity))
+					return false;
+			}
+			return true;
+		}
+
+		// Adds the still colliders written since the last sync to `changed`.
+		//
+		// `Store::ChangeVersion` moves only for a write through `Set` to an
+		// observed component, so an unchanged counter is nothing to look at.
+		// **A consumer calling `Store::MarkAllChanged<Transform>` every tick
+		// defeats that**, because the claim covers the anchored rows too. It is
+		// why `IntegrateMotion` does not make it.
+		void ListWritten(Editor &editor, std::vector<ecs::Entity> &changed) {
+			ecs::Store &store = editor.Store;
+			const uint64_t version = store.ChangeVersion();
+			if (version == PipelineInternals::StaticChangeVersion(editor.World)) return;
+			PipelineInternals::StaticChangeVersion(editor.World) = version;
+			const size_t before = changed.size();
+			// A row with a `Motion` is in the other index, and one with no
+			// `Collider`, a camera in orbit, is in neither.
+			const auto list = [&](ecs::Entity entity, const auto &) {
+				if (store.Has<scene::Collider>(entity) && !store.Has<scene::Motion>(entity) &&
+					InScope(store, entity, editor.Scope))
+					changed.push_back(entity);
+			};
+			store.EachChanged<const scene::Transform>(list);
+			store.EachChanged<const scene::Collider>(list);
+			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, changed.size() - before);
+		}
+
+		// Whether a write to the tree of instances may have changed which
+		// colliders belong. It cannot for Workspace while no collider is a
+		// viewer's own.
+		bool OwnershipMoved(Editor &editor, size_t local) {
+			size_t &before = PipelineInternals::StaticLocals(editor.World);
+			const bool asks = !editor.Scope.Primary || local != 0 || before != 0;
+			const bool counted = before != local;
+			before = local;
+			if (!asks) return false;
+			bool moved = counted;
+			editor.Store.EachChanged<const ecs::Hierarchy>([&](ecs::Entity, const ecs::Hierarchy &) {
+				moved = true;
+			});
+			editor.Store.EachChanged<const ecs::ClientLocal>([&](ecs::Entity, const ecs::ClientLocal &) {
+				moved = true;
+			});
+			if (!moved) return false;
+			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, editor.Records.size());
+			return !MembersHold(editor);
+		}
+
+		// The journal is Workspace's. A `ViewportFrame` root notices a collider
+		// that came or went by the count alone.
+		bool TakeChanges(ecs::Store &store, const PhysicsScope &scope, std::vector<ecs::Entity> &changed) {
+			changed.clear();
+			if (!scope.Primary) return true;
+			static const core::Name reader("physics.statics");
+			const std::array subjects{
+				ecs::Components::Of<scene::Transform>(),
+				ecs::Components::Of<scene::Collider>(),
+				ecs::Components::Of<scene::Motion>(),
+				ecs::Components::Of<scene::OutsideWorld>(),
+				ecs::Components::Of<scene::PhysicsRootMember>(),
+			};
+			return ecs::TakeMembership(store, reader, subjects, changed);
+		}
+	}
+
+	bool ClientLocalForPhysics(ecs::Store &store, const PhysicsScope &scope, ecs::Entity entity) {
+		// ECS already caps this locality kernel's ancestry depth. Preserve its
+		// marker and RuntimeLocal rules rather than copying them here.
+		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
+		if (store.Has<scene::TerrainChunk>(entity)) return false;
+		return ecs::IsClientLocalInstance(store, entity);
+	}
+
+	void SyncStaticColliders(
+		ecs::Store &store,
+		const PhysicsScope &scope,
+		const ColliderAdmission &admitted,
+		size_t expected,
+		const scene::CollisionShapes *baked
+	) {
+		ENGINE_PROFILE_CAT("physics.sync-statics", core::ProfileCategory::Physics);
+		PhysicsWorld &world = *scope.World;
+		statics::Editor editor{store, scope, admitted, baked, world};
+		editor.Disturbed.clear();
+		std::vector<ecs::Entity> &woken = PipelineInternals::Woken(world);
+		statics::SortUnique(woken);
+
+		static thread_local std::vector<ecs::Entity> changed;
+		bool whole = !statics::TakeChanges(store, scope, changed) || PipelineInternals::StaticStale(world);
+		// What was taken is lost if a work limit ends this step half way, and the
+		// next one then has to look at everything.
+		PipelineInternals::StaticStale(world) = true;
+		whole = statics::OwnershipMoved(editor, admitted.Local) || whole;
+		bool membership = whole;
+		if (!whole) {
+			const size_t moved = changed.size();
+			ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, moved);
+			statics::ListWritten(editor, changed);
+			statics::SortUnique(changed);
+			for (const ecs::Entity entity : changed)
+				membership = editor.Edit(entity) || membership;
+			whole = world.StaticColliders() != expected;
+			if (!whole) {
+				if (!changed.empty()) PipelineInternals::StaticPatchCount(world)++;
+				const size_t allowed = std::max(statics::LOOSE_ALLOWANCE, editor.Grid.ProxyCount() / 2);
+				if (editor.Loose.ProxyCount() > allowed || editor.Skipped() > allowed) editor.Settle();
+			}
+		}
+		if (whole) {
+			statics::GatherAll(editor, expected);
+			PipelineInternals::StaticChangeVersion(world) = store.ChangeVersion();
+			membership = true;
+		}
+		woken.clear();
+		statics::SortUnique(editor.Disturbed);
+		if (membership) {
+			PipelineInternals::RecheckTouching(world) = true;
+			PipelineInternals::ReportState(world).RestingHolds = false;
+		}
+		PipelineInternals::StaticStale(world) = false;
+	}
+}

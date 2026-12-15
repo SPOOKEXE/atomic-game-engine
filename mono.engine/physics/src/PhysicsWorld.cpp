@@ -52,7 +52,7 @@ namespace engine::physics {
 
 	PhysicsWorld::PhysicsWorld(float cellSize)
 		: DynamicIndex(InitialGridCellSize(cellSize)), StaticIndex(InitialGridCellSize(cellSize)),
-		  ContinuousIndex(InitialGridCellSize(cellSize)), KinematicIndex(InitialGridCellSize(cellSize)),
+		  ContinuousIndex(InitialGridCellSize(cellSize)),
 		  // **A size at or below zero means "measure it"**, which is what
 		  // `PreparePhysicsWorld`'s default already passed. Resolve that sentinel
 		  // before the grids, where zero is invalid and correctly diagnostic. An
@@ -92,6 +92,10 @@ namespace engine::physics {
 		Add(stats.BroadphaseBuffers, VectorBytes(StaticRecords));
 		Add(stats.BroadphaseBuffers, VectorBytes(DynamicShapes));
 		Add(stats.BroadphaseBuffers, VectorBytes(StaticShapes));
+		Add(stats.BroadphaseBuffers, VectorBytes(StaticPlaces));
+		Add(stats.BroadphaseBuffers, VectorBytes(VacantStatics));
+		Add(stats.BroadphaseBuffers, {StaticSlots.RetainedBytes(), StaticSlots.RetainedBytes()});
+		Add(stats.BroadphaseBuffers, {LooseStatics.RetainedBytes(), LooseStatics.RetainedBytes()});
 		Add(stats.BroadphaseBuffers, VectorBytes(PairList));
 		Add(stats.BroadphaseBuffers, VectorBytes(PairSourceList));
 		Add(stats.BroadphaseBuffers, VectorBytes(SourcedPairList));

@@ -931,7 +931,7 @@ namespace engine::physics {
 		const ColliderRecord &record = tables.Records[slot];
 		const core::AABB reach = ImpactReach(path, begin, tables.Delta);
 		const spatial::QueryResult hits =
-			QueryStatic(tables.World, scratch, [&](const spatial::HashGrid &grid, std::span<uint64_t> into) {
+			QueryStatic(tables.World, scratch, [&](const auto &grid, std::span<uint64_t> into) {
 				return meter.Limited ? spatial::OverlapBox(grid, reach, record.Mask, into, meter.Budget)
 									 : spatial::OverlapBox(grid, reach, record.Mask, into);
 			});
