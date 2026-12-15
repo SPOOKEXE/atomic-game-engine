@@ -5,7 +5,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
@@ -128,21 +128,13 @@ namespace engine::scene {
 		const CollisionShapes *held = CollisionShapesOf(store);
 		if (held == nullptr) return 0;
 
+		// In text order, which is the order the table is written in.
 		std::vector<core::Name> missing;
-		store.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity,
-																	   const Collider &collider) {
-			if (collider.Shape != ShapeKind::Compound || !collider.Geometry.IsValid()) return;
-			if (!missing.empty() && missing.back() == collider.Geometry) return;
-			if (held->FindCompound(collider.Geometry) == nullptr) missing.push_back(collider.Geometry);
-		});
+		for (const core::Name geometry : ShapedCollidersOf(store).Compounds())
+			if (held->FindCompound(geometry) == nullptr) missing.push_back(geometry);
 		if (missing.empty()) return 0;
 
 		ENGINE_PROFILE_CAT("compound collision", core::ProfileCategory::Physics);
-
-		// By text: the number behind a name depends on what this process
-		// interned first, and the table is written in this order.
-		std::ranges::sort(missing, {}, &core::Name::Text);
-		missing.erase(std::unique(missing.begin(), missing.end()), missing.end());
 
 		std::vector<CompoundBuild> builds;
 		for (const core::Name name : missing) {

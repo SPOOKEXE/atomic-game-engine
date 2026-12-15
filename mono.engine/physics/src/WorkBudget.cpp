@@ -14,6 +14,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
@@ -22,6 +23,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -527,20 +529,13 @@ namespace engine::physics {
 		// a mesh that is only drawn, and the normals, UVs, colours and alphas
 		// of any mesh, are never collided, so they are not physics work.
 		std::unordered_set<core::Name> collided;
-		// One unit per collider, charged once for the walk.
-		uint64_t colliders = 0;
 		// Only colliders in Workspace. A mesh in storage that a Workspace part
 		// names is still admitted below through the name it collides under.
-		store.Query<const scene::Collider>().Without<scene::OutsideWorld, scene::PhysicsRootMember>().Each(
-			[&](ecs::Entity, const scene::Collider &collider) {
-				colliders++;
-				if (collider.Geometry.IsValid() &&
-					(collider.Shape == scene::ShapeKind::Mesh || collider.Shape == scene::ShapeKind::Hull ||
-					 collider.Shape == scene::ShapeKind::Compound))
-					collided.insert(collider.Geometry);
-			}
-		);
-		ChargePhysicsWork(store, PhysicsWorkStage::Admission, colliders);
+		const std::span<const ecs::Entity> editable = scene::ShapedCollidersOf(store).Editable();
+		ChargePhysicsWork(store, PhysicsWorkStage::Admission, editable.size());
+		for (const ecs::Entity entity : editable)
+			if (!store.Has<scene::PhysicsRootMember>(entity))
+				collided.insert(store.Get<scene::Collider>(entity)->Geometry);
 		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
 			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;
 			// A split mesh collides through its cells, which are counted as theirs.

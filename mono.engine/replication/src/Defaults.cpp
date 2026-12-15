@@ -287,6 +287,8 @@ namespace engine::replication {
 			return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
+		// Each machine keeps its own lists of its own colliders.
+		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted

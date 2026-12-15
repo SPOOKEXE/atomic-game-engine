@@ -21,6 +21,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
@@ -709,27 +710,22 @@ namespace engine::scene {
 		// Only colliders in Workspace demand a shape. The mesh they name may
 		// itself sit in storage; demand is keyed by the mesh instance, so it
 		// still bakes.
-		mutableStore.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity entity,
-																			  const Collider &collider) {
-			if (!collider.Geometry.IsValid() ||
-				(collider.Shape != ShapeKind::Mesh && collider.Shape != ShapeKind::Hull &&
-				 collider.Shape != ShapeKind::Compound)) {
-				return;
-			}
+		for (const ecs::Entity entity : ShapedCollidersOf(mutableStore).Editable()) {
+			const Collider &collider = *store.Get<Collider>(entity);
 			// Nothing can collide with, touch or query it.
-			if (collider.Trigger && collider.TouchDisabled && !collider.CanQuery) return;
+			if (collider.Trigger && collider.TouchDisabled && !collider.CanQuery) continue;
 			uint64_t instance = 0;
-			if (!EditableMeshInstanceOf(collider.Geometry, instance)) return;
+			if (!EditableMeshInstanceOf(collider.Geometry, instance)) continue;
 			if (!collider.CanQuery && !store.Has<Motion>(entity)) {
 				const Transform *transform = store.Get<Transform>(entity);
-				if (transform == nullptr) return;
+				if (transform == nullptr) continue;
 				if (!moversKnown) gatherMovers();
 				if (!tooManyMovers) {
 					const core::AABB box = WorldBoundsOf(store, entity, *transform, collider);
 					const bool near = std::any_of(movers.begin(), movers.end(), [&](const core::AABB &mover) {
 						return mover.Overlaps(box);
 					});
-					if (!near) return;
+					if (!near) continue;
 				}
 			}
 			out.push_back(
@@ -737,7 +733,7 @@ namespace engine::scene {
 					instance, collider.Shape == ShapeKind::Hull, collider.Shape == ShapeKind::Compound
 				}
 			);
-		});
+		}
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.Instance < right.Instance;
 		});
@@ -1853,18 +1849,18 @@ namespace engine::scene {
 		std::vector<Cut> cuts;
 		// An owner in storage wants no cells, so any it had are dropped and are
 		// cut again when it returns to Workspace.
-		store.Query<const Collider>().Without<OutsideWorld>().Each([&](ecs::Entity owner,
-																	   const Collider &collider) {
-			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) return;
+		for (const ecs::Entity owner : ShapedCollidersOf(store).Editable()) {
+			const Collider collider = *store.Get<Collider>(owner);
+			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) continue;
 			uint64_t instance = 0;
-			if (!collider.Geometry.IsValid() || !EditableMeshInstanceOf(collider.Geometry, instance)) return;
+			if (!EditableMeshInstanceOf(collider.Geometry, instance)) continue;
 			const ecs::Entity source{instance};
 			const EditableMesh *mesh = store.Alive(source) ? store.Get<EditableMesh>(source) : nullptr;
 			const Transform *transform = store.Get<Transform>(owner);
 			const auto held = cellsOf.find(owner.Id);
 			const bool wanted = mesh != nullptr && transform != nullptr && !store.Has<Motion>(owner) &&
 								EditableMeshSplitsCollision(store, source, *mesh);
-			if (!wanted) return;
+			if (!wanted) continue;
 			bool current = held != cellsOf.end() && !held->second.empty();
 			if (current) {
 				const SplitCollisionCell *row = store.Get<SplitCollisionCell>(held->second.front());
@@ -1872,7 +1868,7 @@ namespace engine::scene {
 			}
 			if (!current) {
 				cuts.push_back(Cut{owner, source});
-				return;
+				continue;
 			}
 			// Follow the owner. Written only when different, so a still world
 			// leaves the static index alone.
@@ -1893,7 +1889,7 @@ namespace engine::scene {
 				}
 			}
 			held->second.clear();
-		});
+		}
 		// Whatever is left belongs to an owner that is gone, no longer splits,
 		// or is being cut again.
 		for (auto &[owner, cells] : cellsOf)

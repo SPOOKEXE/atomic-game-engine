@@ -57,6 +57,7 @@
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -2707,6 +2708,10 @@ namespace engine::scene {
 		 "On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and "
 		 "last failure. Never saved or sent.",
 		 true},
+		{"scene.ShapedColliders",
+		 "Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a "
+		 "compound, kept from what changed. Derived from the colliders. Never saved or sent.",
+		 true},
 		{"scene.SimulatedSubtrees",
 		 "Resource: the subtrees that simulate, which of them joints connect, and the cell list they are "
 		 "checked against. Derived from the tree. Never saved or sent.",
@@ -4084,6 +4089,8 @@ namespace engine::scene {
 		RegisterGpuBodyFieldComponent();
 		// Appended for the same reason: structures that come apart.
 		RegisterBreakComponents();
+		// Appended for the same reason: the colliders that stand for a mesh.
+		RegisterShapedColliders();
 	}
 
 	void RegisterSceneClasses() {
