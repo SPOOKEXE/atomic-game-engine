@@ -135,7 +135,7 @@ local function Build()
 	wall:BakePieces(wallBlock, Vector3.new(10, 8, 1), yard)
 	for index, piece in wall:GetChildren() do
 		if piece:IsA("BasePart") then
-			piece.Color = BRICK:Lerp(STONE, (index * 7 % 5) * 0.12)
+			(piece :: Part).Color = BRICK:Lerp(STONE, (index * 7 % 5) * 0.12)
 		end
 	end
 
@@ -187,7 +187,7 @@ local function CutTower()
 	end
 	-- The lowest layer goes. What stood on it has nothing left under it.
 	for _, piece in standing:GetChildren() do
-		if piece:IsA("BasePart") and piece.Position.Y < 1 then
+		if piece:IsA("BasePart") and (piece :: Part).Position.Y < 1 then
 			felled.Value += standing:BreakPiece(piece)
 		end
 	end
@@ -200,7 +200,7 @@ PhysicsService.PartStruck:Connect(function(news)
 	hardest.Value = math.max(hardest.Value, news.Impulse)
 	local part = news.Part
 	if part ~= nil and part:IsA("BasePart") then
-		part.Color = HOT
+		(part :: Part).Color = HOT
 	end
 end)
 

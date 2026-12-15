@@ -130,7 +130,7 @@ local function BuildRange(mode: Enum.CollisionDetection, x: number, colour: Colo
 	text.Parent = surface
 
 	local function Value(class: string, name: string): any
-		local value = Instance.new(class :: any)
+		local value: any = Instance.new(class :: any)
 		value.Name = name
 		value.Parent = folder
 		return value

@@ -178,12 +178,13 @@ for index = 1, 6 do
 	LetFall(CharacterService:CreateCharacter({ Name = `Bystander{index}`, CFrame = CFrame.new(at) }))
 end
 
-local function Join(player: Player)
-	player.CharacterAdded:Connect(function(character: Model)
-		LetFall(character)
+local function Join(joined: Instance)
+	local player = joined :: Player
+	player.CharacterAdded:Connect(function(character)
+		LetFall(character :: Model)
 	end)
 	if player.Character ~= nil then
-		LetFall(player.Character)
+		LetFall(player.Character :: Model)
 	end
 end
 Players.PlayerAdded:Connect(Join)
