@@ -405,6 +405,12 @@ namespace engine::ecs {
 	//         cannot be created in an adopt-only store.
 	bool SetAttribute(Store &store, Entity instance, core::Name name, const AttributeValue &value);
 
+	// Writes one value the way a save does.
+	void WriteAttributeValue(core::ByteWriter &writer, const AttributeValue &value);
+	// Reads one value `WriteAttributeValue` wrote. A type no attribute holds
+	// reads as `Opaque`; check `reader.Failed()` for a short or bad input.
+	AttributeValue ReadAttributeValue(core::ByteReader &reader);
+
 	// Every attribute an instance carries, by name.
 	//
 	// **Sorted by name rather than in hash order**, because the callers are a

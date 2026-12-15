@@ -973,4 +973,12 @@ namespace engine::ecs {
 	void RegisterAttributeComponents() {
 		Components::Register<AttributeTable>("ecs.AttributeTable", WriteTables, ReadTables);
 	}
+
+	void WriteAttributeValue(core::ByteWriter &writer, const AttributeValue &value) {
+		WriteValue(writer, value);
+	}
+
+	AttributeValue ReadAttributeValue(core::ByteReader &reader) {
+		return ReadValue(reader);
+	}
 }

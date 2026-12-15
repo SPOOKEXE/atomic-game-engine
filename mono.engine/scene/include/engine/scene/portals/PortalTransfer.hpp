@@ -25,6 +25,25 @@ namespace engine::scene {
 	// Maximum owned animation bytes admitted in one portal body.
 	inline constexpr size_t MAXIMUM_PORTAL_ANIMATION_BYTES = 128 * 1024;
 
+	// What a game says about one of its own component types that may travel.
+	struct PortalComponentRule {
+		// Refuses a value read back from a copy. Null admits whatever the
+		// component's codec reads whole.
+		bool (*Valid)(const void *value) = nullptr;
+	};
+
+	// Lets bodies that carry `component` travel. The engine's own rows, tags
+	// (by name) and attributes travel without this.
+	//
+	// The component's registered codec must write and read it whole, and it
+	// must hold no entity handle: a handle names nothing in the other world.
+	// Its value crosses as it is and is never moved through the portal. Call at
+	// startup, before any world transfers.
+	//
+	// @return False for a component with no codec, one the engine already
+	//         copies or keeps behind, or one already registered.
+	bool RegisterPortalComponent(ecs::ComponentId component, PortalComponentRule rule = {});
+
 	// Lossless same-build copy of one component on a portal node.
 	struct PortalComponentCopy {
 		// Registered stable component type name.

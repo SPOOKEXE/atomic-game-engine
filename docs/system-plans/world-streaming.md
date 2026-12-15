@@ -113,11 +113,12 @@ Decisions the build made that the sections below leave open:
   first step (`ReadyCellAt`), and cell rows (`CellMember`, `CellCoverage`,
   `Suspended`) never cross, so the destination's own streaming places what
   arrives. `StreamingMode` crosses as the author set it.
-- What crosses is the fixed list of component types `PortalTransfer.cpp` copies,
-  each owned by `scene`. A game decides what else goes by what it puts under the
-  character or object before it travels. Named tags and attributes are not on
-  the list, so a body that carries them is refused before anything is frozen,
-  and a game cannot add a type of its own.
+- What crosses is the list of component types `PortalTransfer.cpp` copies, each
+  owned by `scene`, plus tags by name, attributes, and any type a game names
+  with `RegisterPortalComponent`. A game's type crosses through its own codec,
+  must hold no entity handle, and may have a check that refuses a value. A row
+  on no list refuses the body before anything is frozen. A destination with no
+  room for another tag refuses it whole.
 - A body that flies or slides from a running cell into a resting one stops at
   the edge with its velocity kept, and goes on from there when somebody comes.
 - One path (8): a world without `Enabled` is one always-loaded cell. Every

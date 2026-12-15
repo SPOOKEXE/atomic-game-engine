@@ -1,5 +1,6 @@
 #include <engine/core/Locale.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/ChangeChannel.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -11,6 +12,7 @@
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Accessories.hpp>
@@ -29,9 +31,12 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <tuple>
 #include <type_traits>
 
@@ -45,9 +50,18 @@ namespace engine::scene {
 		using ecs::NULL_ENTITY;
 		constexpr uint32_t MAGIC = 0x32425450;
 		constexpr size_t MAXIMUM_COMPONENT_BYTES = 8192;
+		// Rows the copy carries in a form of its own rather than as the
+		// component's bytes: a tag mask means nothing without the world's table,
+		// so tags cross by name, and attributes live in a resource, not a row.
+		constexpr std::string_view TAG_NAMES = "scene.Tags";
+		constexpr std::string_view ATTRIBUTES = "ecs.Attributes";
+		constexpr size_t MAXIMUM_ATTRIBUTES = 64;
+		constexpr size_t MAXIMUM_ATTRIBUTE_BYTES = 16384;
+
 		size_t ComponentByteLimit(std::string_view type) {
-			return type == "scene.AnimationBuffer" ? MAXIMUM_PORTAL_ANIMATION_BYTES + 8
-												   : MAXIMUM_COMPONENT_BYTES;
+			if (type == "scene.AnimationBuffer") return MAXIMUM_PORTAL_ANIMATION_BYTES + 8;
+			if (type == ATTRIBUTES) return MAXIMUM_ATTRIBUTE_BYTES;
+			return MAXIMUM_COMPONENT_BYTES;
 		}
 		constexpr size_t MAXIMUM_COMPONENTS = 32;
 		constexpr size_t MAXIMUM_NAME = 256;
@@ -96,7 +110,6 @@ namespace engine::scene {
 			PhysicsProperties,
 			SurfaceAppearance,
 			AuthoredAffordance,
-			Tags,
 			Character,
 			CharacterLimb,
 			CharacterOutfit,
@@ -194,8 +207,6 @@ namespace engine::scene {
 					   Finite(value.Transparency) && value.Surface == -1;
 			else if constexpr (std::is_same_v<T, StreamingOverride>)
 				return value.Mode <= StreamingMode::Children;
-			else if constexpr (std::is_same_v<T, Tags>)
-				return value.Mask == 0; // Nonempty masks require the world's tag-name table.
 			else if constexpr (std::is_same_v<T, PlayerIdentity>)
 				return Finite(value.RespawnTime);
 			else if constexpr (std::is_same_v<T, PlayerLocale> || std::is_same_v<T, LocalizationSource>)
@@ -316,6 +327,126 @@ namespace engine::scene {
 				std::forward<Callback>(callback),
 				std::make_index_sequence<std::tuple_size_v<CopyTypes>>{}
 			);
+		}
+
+		// A component type a game registered, and what it said about it.
+		struct CarriedType {
+			ecs::ComponentId Id;
+			PortalComponentRule Rule;
+		};
+		std::vector<CarriedType> &CarriedTypes() {
+			static std::vector<CarriedType> types;
+			return types;
+		}
+		const CarriedType *CarriedTypeOf(std::string_view type) {
+			for (const CarriedType &carried : CarriedTypes())
+				if (ecs::Components::Describe(carried.Id).Name.Text() == type) return &carried;
+			return nullptr;
+		}
+
+		std::vector<std::byte> OwnedPortalBytes(const ByteWriter &writer) {
+			return {writer.Bytes().begin(), writer.Bytes().end()};
+		}
+
+		// Reads a registered type's bytes into a value of it, which `use` sees
+		// before it is destroyed. False for bytes its codec does not read whole
+		// and the same, or a value its rule refuses.
+		template <class Use>
+		bool ReadCarriedPortalValue(const CarriedType &carried, const PortalComponentCopy &copy, Use &&use) {
+			const auto &descriptor = ecs::Components::Describe(carried.Id);
+			if (!copy.References.empty()) return false;
+			std::vector<std::byte> storage(std::max<size_t>(descriptor.Size, 1) + descriptor.Alignment);
+			void *value = storage.data();
+			size_t room = storage.size();
+			if (std::align(
+					std::max<size_t>(descriptor.Alignment, 1),
+					std::max<size_t>(descriptor.Size, 1),
+					value,
+					room
+				) == nullptr)
+				return false;
+			descriptor.DefaultConstruct(value, 1);
+			ByteReader reader(copy.Bytes);
+			descriptor.Read(reader, value, 1);
+			ByteWriter canonical;
+			bool valid = !reader.Failed() && reader.AtEnd();
+			if (valid) {
+				descriptor.Write(canonical, value, 1);
+				valid = std::ranges::equal(canonical.Bytes(), copy.Bytes) &&
+						(carried.Rule.Valid == nullptr || carried.Rule.Valid(value));
+			}
+			if (valid) use(value);
+			descriptor.Destruct(value, 1);
+			return valid;
+		}
+
+		// The names a tag copy holds, or nothing for a malformed one.
+		std::optional<std::vector<core::Name>> PortalTagNamesOf(const PortalComponentCopy &copy) {
+			ByteReader reader(copy.Bytes);
+			const uint32_t count = reader.ReadUInt32();
+			if (reader.Failed() || count > TagTable::MAXIMUM || !copy.References.empty()) return std::nullopt;
+			std::vector<core::Name> names;
+			for (uint32_t at = 0; at < count; at++)
+				names.emplace_back(ReadText(reader));
+			if (reader.Failed() || !reader.AtEnd()) return std::nullopt;
+			return names;
+		}
+
+		// The attributes a copy holds, by name, or nothing for a malformed one.
+		std::optional<std::vector<std::pair<core::Name, ecs::AttributeValue>>>
+		PortalAttributesOf(const PortalComponentCopy &copy) {
+			ByteReader reader(copy.Bytes);
+			const uint32_t count = reader.ReadUInt32();
+			if (reader.Failed() || count == 0 || count > MAXIMUM_ATTRIBUTES || !copy.References.empty())
+				return std::nullopt;
+			std::vector<std::pair<core::Name, ecs::AttributeValue>> values;
+			for (uint32_t at = 0; at < count; at++) {
+				core::Name name(ReadText(reader));
+				ecs::AttributeValue value = ecs::ReadAttributeValue(reader);
+				if (reader.Failed() || value.Type == ecs::PropertyType::Opaque ||
+					value.Type == ecs::PropertyType::Reference ||
+					(!values.empty() && !(values.back().first.Text() < name.Text())))
+					return std::nullopt;
+				values.emplace_back(name, std::move(value));
+			}
+			if (!reader.AtEnd()) return std::nullopt;
+			return values;
+		}
+
+		// Checks a row carried in a form of its own. `known` says whether the
+		// type is one.
+		bool CheckCarried(const PortalComponentCopy &copy, bool &known) {
+			known = true;
+			if (copy.Type == TAG_NAMES) return PortalTagNamesOf(copy).has_value();
+			if (copy.Type == ATTRIBUTES) return PortalAttributesOf(copy).has_value();
+			if (const CarriedType *carried = CarriedTypeOf(copy.Type))
+				return ReadCarriedPortalValue(*carried, copy, [](const void *) {});
+			known = false;
+			return false;
+		}
+
+		// Writes a row carried in a form of its own onto an arriving entity.
+		bool AdmitCarried(ecs::Store &store, Entity entity, const PortalComponentCopy &copy) {
+			if (copy.Type == TAG_NAMES) {
+				const auto names = PortalTagNamesOf(copy);
+				if (!names) return false;
+				store.Set(entity, Tags{});
+				for (const core::Name &name : *names)
+					if (!AddTag(store, entity, name)) return false;
+				return true;
+			}
+			if (copy.Type == ATTRIBUTES) {
+				const auto values = PortalAttributesOf(copy);
+				if (!values) return false;
+				for (const auto &[name, value] : *values)
+					if (!ecs::SetAttribute(store, entity, name, value)) return false;
+				return true;
+			}
+			if (const CarriedType *carried = CarriedTypeOf(copy.Type))
+				return ReadCarriedPortalValue(*carried, copy, [&](const void *value) {
+					store.SetComponent(entity, carried->Id, value);
+				});
+			return false;
 		}
 
 		bool StructuralOrDerived(ecs::ComponentId id) {
@@ -682,6 +813,35 @@ namespace engine::scene {
 					const auto &descriptor = ecs::Components::Describe(id);
 					PortalComponentCopy copy;
 					copy.Type = std::string(descriptor.Name.Text());
+					if (id == ecs::Components::Assigned<Tags>()) {
+						const uint32_t mask = store.Get<Tags>(entity)->Mask;
+						const auto *table = store.Resource<TagTable>();
+						const std::vector<core::Name> names =
+							table == nullptr ? std::vector<core::Name>{} : table->Describe(mask);
+						if (names.size() != static_cast<size_t>(std::popcount(mask))) {
+							failure = "portal transfer refuses a tag with no name";
+							return false;
+						}
+						ByteWriter writer;
+						writer.WriteUInt32(static_cast<uint32_t>(names.size()));
+						for (const core::Name &name : names)
+							writer.WriteString(name.Text());
+						copy.Bytes = OwnedPortalBytes(writer);
+						body.Nodes[index].Components.push_back(std::move(copy));
+						continue;
+					}
+					if (const CarriedType *carried = CarriedTypeOf(copy.Type)) {
+						ByteWriter writer;
+						descriptor.Write(writer, store.GetComponent(entity, id), 1);
+						copy.Bytes = OwnedPortalBytes(writer);
+						bool known = false;
+						if (!CheckCarried(copy, known) || copy.Bytes.size() > MAXIMUM_COMPONENT_BYTES) {
+							failure = "portal transfer refuses a value of " + copy.Type;
+							return false;
+						}
+						body.Nodes[index].Components.push_back(std::move(copy));
+						continue;
+					}
 					bool valid = true;
 					const bool supported = Dispatch(copy.Type, [&]<class T> {
 						T value{};
@@ -710,6 +870,31 @@ namespace engine::scene {
 						failure =
 							"portal transfer refuses unsupported component, value or external reference: " +
 							copy.Type;
+						return false;
+					}
+					body.Nodes[index].Components.push_back(std::move(copy));
+				}
+				// Attributes travel with the instance they are on, sorted by name.
+				if (std::vector<core::Name> names = ecs::AttributeNames(store, entity); !names.empty()) {
+					std::sort(names.begin(), names.end(), [](const core::Name &a, const core::Name &b) {
+						return a.Text() < b.Text();
+					});
+					ByteWriter writer;
+					writer.WriteUInt32(static_cast<uint32_t>(names.size()));
+					for (const core::Name &name : names) {
+						ecs::AttributeValue value;
+						(void)ecs::GetAttribute(store, entity, name, value);
+						writer.WriteString(name.Text());
+						ecs::WriteAttributeValue(writer, value);
+					}
+					PortalComponentCopy copy;
+					copy.Type = std::string(ATTRIBUTES);
+					copy.Bytes = OwnedPortalBytes(writer);
+					bool known = false;
+					if (names.size() > MAXIMUM_ATTRIBUTES || copy.Bytes.size() > MAXIMUM_ATTRIBUTE_BYTES ||
+						!CheckCarried(copy, known)) {
+						failure = "portal transfer refuses attributes past their bound or of a kind that "
+								  "cannot cross";
 						return false;
 					}
 					body.Nodes[index].Components.push_back(std::move(copy));
@@ -838,10 +1023,11 @@ namespace engine::scene {
 					bytes += 4 + reference.size();
 				}
 				bool valid = false;
-				const bool known = Dispatch(component.Type, [&]<class T> {
+				bool known = Dispatch(component.Type, [&]<class T> {
 					T value{};
 					valid = Decode(component, value);
 				});
+				if (!known) valid = CheckCarried(component, known);
 				if (!known || !valid) {
 					failure = "portal rig component is unsupported or malformed: " + component.Type;
 					return false;
@@ -1028,6 +1214,20 @@ namespace engine::scene {
 		return true;
 	}
 
+	bool RegisterPortalComponent(ecs::ComponentId component, PortalComponentRule rule) {
+		if (!component.IsValid()) return false;
+		const auto &descriptor = ecs::Components::Describe(component);
+		const std::string_view type = descriptor.Name.Text();
+		const bool copied = Dispatch(type, []<class T> {});
+		if (!descriptor.Serialisable || descriptor.Write == nullptr || descriptor.Read == nullptr ||
+			descriptor.DefaultConstruct == nullptr || descriptor.Destruct == nullptr || copied ||
+			type == TAG_NAMES || type == ATTRIBUTES || CarriedTypeOf(type) != nullptr ||
+			StructuralOrDerived(component))
+			return false;
+		CarriedTypes().push_back({component, rule});
+		return true;
+	}
+
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	) {
@@ -1079,7 +1279,7 @@ namespace engine::scene {
 			for (const auto id : defaults)
 				if (!StructuralOrDerived(id)) store.RemoveComponent(entity, id);
 			for (const auto &component : node.Components) {
-				Dispatch(component.Type, [&]<class T> {
+				const bool copied = Dispatch(component.Type, [&]<class T> {
 					T value{};
 					Decode(component, value);
 					size_t at = 0;
@@ -1088,6 +1288,11 @@ namespace engine::scene {
 					});
 					store.Set(entity, value);
 				});
+				if (!copied && !AdmitCarried(store, entity, component)) {
+					rollback();
+					failure = "destination could not admit " + component.Type;
+					return false;
+				}
 			}
 			if (!node.Parent.empty()) store.SetParent(entity, resolve(node.Parent));
 		}

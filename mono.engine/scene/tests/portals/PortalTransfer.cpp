@@ -1,3 +1,4 @@
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
@@ -6,6 +7,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -13,6 +15,7 @@
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -20,6 +23,7 @@
 
 #include <array>
 #include <limits>
+#include <string>
 
 TEST_SUITE_ID("engine.scene.portaltransfer")
 
@@ -499,4 +503,88 @@ TEST_CASE("a portal body arrives with health inside its ceiling", "[scene][porta
 	INFO(failure);
 	REQUIRE(admitted);
 	CHECK(destination.Get<Humanoid>(arrived.Humanoid)->Health == 100);
+}
+
+namespace {
+	// A game's own row, as a game would register it.
+	struct PortalCoins {
+		int32_t Coins = 0;
+		float Heat = 0.0f;
+	};
+	bool CoolEnough(const void *value) {
+		return static_cast<const PortalCoins *>(value)->Heat < 100.0f;
+	}
+}
+
+TEST_CASE(
+	"tags, attributes and a game's own rows cross with a body, and what may not is refused before it moves",
+	"[scene][portal-transfer]"
+) {
+	using engine::core::Name;
+	RegisterSceneClasses();
+	static const engine::ecs::ComponentId coins =
+		engine::ecs::Components::Register<PortalCoins>("test.PortalCoins");
+	engine::ecs::Store source("source"), destination("destination"), full("full");
+	for (engine::ecs::Store *store : {&source, &destination, &full})
+		InstallServices(*store);
+	const auto crate = source.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "crate");
+	REQUIRE(source.SetParent(crate, WorkspaceOf(source)));
+	REQUIRE(AddTag(source, crate, Name("Loot")));
+	REQUIRE(AddTag(source, crate, Name("Heavy")));
+	// The destination numbers its tags its own way.
+	(void)RegisterTag(destination, Name("Other"));
+	engine::ecs::AttributeValue owner;
+	owner.Type = engine::ecs::PropertyType::String;
+	owner.String = "ana";
+	engine::ecs::AttributeValue count;
+	count.Type = engine::ecs::PropertyType::Int32;
+	count.Int32 = 3;
+	REQUIRE(engine::ecs::SetAttribute(source, crate, Name("Owner"), owner));
+	REQUIRE(engine::ecs::SetAttribute(source, crate, Name("Count"), count));
+	source.Set(crate, PortalCoins{7, 20.0f});
+
+	// A row nobody said may travel stops the copy.
+	PortalBodyCopy body;
+	std::string failure;
+	REQUIRE_FALSE(CapturePortalObject(source, crate, body, failure));
+	CHECK(failure.find("test.PortalCoins") != std::string::npos);
+	static const bool registered = RegisterPortalComponent(coins, {CoolEnough});
+	CHECK(registered);
+	CHECK_FALSE(RegisterPortalComponent(coins));
+	CHECK_FALSE(RegisterPortalComponent(engine::ecs::Components::Assigned<Transform>()));
+	CHECK_FALSE(RegisterPortalComponent(engine::ecs::Components::Assigned<CellMember>()));
+
+	const bool captured = CapturePortalObject(source, crate, body, failure);
+	INFO(failure);
+	REQUIRE(captured);
+	engine::core::ByteWriter writer;
+	REQUIRE(WritePortalBody(writer, body));
+	engine::core::ByteReader reader(writer.Bytes());
+	PortalBodyCopy decoded;
+	REQUIRE(ReadPortalBody(reader, decoded));
+	PortalBodyArrival arrival;
+	REQUIRE(AdmitPortalBody(destination, decoded, arrival, failure));
+	CHECK(HasTag(destination, arrival.Root, Name("Loot")));
+	CHECK(HasTag(destination, arrival.Root, Name("Heavy")));
+	CHECK_FALSE(HasTag(destination, arrival.Root, Name("Other")));
+	engine::ecs::AttributeValue read;
+	REQUIRE(engine::ecs::GetAttribute(destination, arrival.Root, Name("Owner"), read));
+	CHECK(read.String == "ana");
+	REQUIRE(engine::ecs::GetAttribute(destination, arrival.Root, Name("Count"), read));
+	CHECK(read.Int32 == 3);
+	REQUIRE(destination.Get<PortalCoins>(arrival.Root) != nullptr);
+	CHECK(destination.Get<PortalCoins>(arrival.Root)->Coins == 7);
+
+	// A value the game refuses stops the copy too.
+	source.Set(crate, PortalCoins{7, 500.0f});
+	REQUIRE_FALSE(CapturePortalObject(source, crate, body, failure));
+	CHECK(failure.find("test.PortalCoins") != std::string::npos);
+
+	// A world with no room for another tag refuses the body and keeps none of it.
+	const auto tagged = full.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "tagged");
+	REQUIRE(full.SetParent(tagged, WorkspaceOf(full)));
+	for (int tag = 0; tag < 32; tag++)
+		REQUIRE(AddTag(full, tagged, Name("t" + std::to_string(tag))));
+	CHECK_FALSE(AdmitPortalBody(full, decoded, arrival, failure));
+	CHECK(full.FindFirstChild(WorkspaceOf(full), "crate") == engine::ecs::NULL_ENTITY);
 }
