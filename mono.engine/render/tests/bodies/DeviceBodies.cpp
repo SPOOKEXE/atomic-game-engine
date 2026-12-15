@@ -9,6 +9,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -193,14 +194,27 @@ TEST_CASE("a column of device boxes stands", "[render][bodies][gpu]") {
 	view.Field.Shapes[0] = BodyShapeOf(scene::GpuBodyShapeKind::Box, {0.25f, 0.25f, 0.25f});
 	for (uint32_t box = 0; box < 10; ++box)
 		AskBurst(view, 1, {0.02f * float(box % 2), -15.7f + 0.55f * float(box), 0.0f}, {0.2f, 0.2f, 0.2f}, 0);
-	RunSteps(device.Render, view, 240);
+	// The same column in full floats, in a field of its own, comes to rest
+	// within 6 mm of the packed one, the top of a 5 m column furthest.
+	GpuBodyFieldView full = view;
+	full.Source = ecs::Entity{8};
+	full.Field.FullPrecision = true;
+	for (uint32_t step = 0; step < 240; ++step)
+		REQUIRE(StepGpuBodies(device.Render, BODY_WORLD, std::array{view, full}, GPU_BODY_STEP_SECONDS));
 	const std::vector<GpuBodyPose> bodies = ReadGpuBodies(device.Render, BODY_WORLD, view.Source);
+	const std::vector<GpuBodyPose> floats = ReadGpuBodies(device.Render, BODY_WORLD, full.Source);
+	CHECK(GpuBodyReportOf(device.Render, BODY_WORLD, view.Source).StateBytes == 32);
+	CHECK(GpuBodyReportOf(device.Render, BODY_WORLD, full.Source).StateBytes == 64);
 	REQUIRE(bodies.size() == 10);
+	REQUIRE(floats.size() == 10);
 	for (uint32_t box = 0; box < 10; ++box) {
 		CHECK(bodies[box].Frame.Position.Y == Catch::Approx(-15.75f + 0.5f * float(box)).margin(0.01));
 		CHECK(std::abs(bodies[box].Frame.Position.X) < 0.05f);
 		CHECK(bodies[box].Asleep);
+		CHECK((bodies[box].Frame.Position - floats[box].Frame.Position).Magnitude() < 0.006f);
+		CHECK(std::abs(glm::dot(bodies[box].Frame.Rotation(), floats[box].Frame.Rotation())) > 0.99999f);
 	}
+	REQUIRE(StepGpuBodies(device.Render, BODY_WORLD, std::array{view}, 0.0f));
 
 	// Taking the bottom away wakes the rest, which land half a metre lower.
 	view.Field.Shapes[1] = view.Field.Shapes[0];

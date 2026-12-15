@@ -32,9 +32,14 @@ the gameplay world; gameplay bodies do not feel device bodies.
 
 ### Where the slices stand
 
+Timings are of one 1/60 s step on an RTX 4090, from `just gpu-body-field-bench`
+in the `bench` preset, sleep off unless stated.
+
 | Slice | State |
 |---|---|
-| X3 | Landed. Boxes, spheres, cylinders, capsules, baked hulls, compounds and meshes inside a field that collides with the world go to the device as one R08 instance each, rows sent only when they change. Each body finds its colliders through the R08 trees, then its contacts; a moved collider wakes what sleeps near it, and a moving one carries what rests on it. `render/tests/bodies/WorldBodies.cpp` rests 200 boxes on a floor, a ball, a ramp and a hull, 160 bodies in a rippled mesh bowl, and 9 boxes on a sliding platform, none deeper than 3 cm |
+| X1 | Landed: spheres, boxes, capsules and hulls. 100,000 mixed bodies cost 1.3 ms falling, 2.9 ms landing and 6.4 ms piled, and 2.0 ms once asleep; 1,000,000 cost 2.7 ms with 31,000 awake and 2.2 ms with 5,000. A pile rests with its lowest centres 9 cm off the floor and 95 of 100 overlaps under 4 cm. Drawing 100,000 at rest adds 3.0 ms to a 1280 by 720 frame. `Rubble` is the demo |
+| X2 | Landed. 32 bytes of state a body packed, 64 as full floats; a ten-box column rests within 6 mm of its full-float twin. Step times match within noise, and work buffers dwarf the state: 246 MB against 249 MB for 100,000 |
+| X3 | Landed. Boxes, spheres, cylinders, capsules, baked hulls, compounds and meshes inside a field that collides with the world go to the device as one R08 instance each, rows sent only when they change. Each body finds its colliders through the R08 trees, then its contacts; a moved collider wakes what sleeps near it, and a moving one carries what rests on it. `render/tests/bodies/WorldBodies.cpp` rests 200 boxes on a floor, a ball, a ramp and a hull, 160 bodies in a rippled mesh bowl, and 9 boxes on a sliding platform, none deeper than 3 cm. 100,000 bodies on 18,432 triangles of hills and 64 pillars cost 1.8 ms falling, 3.2 ms landing, 7.2 ms piled and 2.4 ms asleep, and none fell through |
 
 ### Changed from the notes
 

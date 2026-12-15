@@ -41,13 +41,14 @@ void main() {
 	uint count = 0u;
 
 	if (pair.Info.z != 0u) {
-		// A triangle, touched from whichever side the body is on when its mesh is
-		// open, and only from its front when the mesh is closed.
+		// A triangle, touched from its front, or from its back when its mesh is
+		// open and the whole body is behind it. A body pressed in deeper than
+		// that is still pushed out of the front.
 		uint run = floatBitsToUint(pair.A.w);
 		vec3 ca = pair.A.xyz - a.Position, cb = pair.B.xyz - a.Position, cc = pair.C.xyz - a.Position;
 		vec3 front = normalize(cross(cb - ca, cc - ca));
 		uint edges = run & 7u;
-		if (dot(front, -ca) < -0.5 * own.Size.w * a.Scale) {
+		if (dot(front, -ca) < -own.Size.w * a.Scale) {
 			if ((run & MESH_CLOSED) != 0u) return;
 			vec3 held = cb;
 			cb = cc;

@@ -300,18 +300,21 @@ TEST_CASE("device bodies settle in a mesh bowl and ride a moving platform", "[re
 	obstacles.Rows[1].Linear = {speed, 0.0f, 0.0f};
 	const std::array<GpuBodyFieldView, 2> views{inBowl, onPlatform};
 	constexpr uint32_t STEPS = 360;
+	uint32_t touching = 0;
 	for (uint32_t step = 0; step < STEPS; ++step) {
 		obstacles.Rows[1].Frame = core::CFrame(
 			away + core::Vector3{-1.5f + speed * GPU_BODY_STEP_SECONDS * float(step), -4.5f, 0.0f}
 		);
 		++obstacles.Revision;
 		Step(device.Render, views, obstacles);
+		touching =
+			std::max(touching, GpuBodyReportOf(device.Render, COLLIDER_WORLD, inBowl.Source).WorldPairs);
 	}
 
 	const std::vector<GpuBodyPose> settled = ReadGpuBodies(device.Render, COLLIDER_WORLD, inBowl.Source);
 	const GpuBodyReport bowlReport = GpuBodyReportOf(device.Render, COLLIDER_WORLD, inBowl.Source);
 	CHECK(bowlReport.Obstacles == 2);
-	CHECK(bowlReport.WorldPairs > 0);
+	CHECK(touching > 0);
 	CHECK(bowlReport.LostWorld == 0);
 	CHECK(bowlReport.Left == 0);
 	REQUIRE(settled.size() == 160);

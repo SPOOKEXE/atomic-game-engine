@@ -5,8 +5,13 @@
 // long enough that the wait costs nothing. What each scene was doing is printed
 // beside its times, since a step costs what its contacts cost.
 
+#include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/SceneTarget.hpp>
+#include <engine/render/View.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/scene/DrawInstance.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>
@@ -14,7 +19,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -30,6 +39,9 @@ namespace {
 	struct BodyBench {
 		Renderer Render;
 		GpuBodyFieldView View;
+		// The world's colliders, when the field meets them.
+		GpuBodyObstacles Obstacles;
+		bool World = false;
 
 		BodyBench(uint32_t bodies, core::Vector3 half) {
 			SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
@@ -95,7 +107,13 @@ namespace {
 			SDL_WaitForGPUIdle(device);
 			const auto began = BodyClock::now();
 			for (uint32_t step = 0; step < count; step += 2) {
-				if (!StepGpuBodies(Render, BENCH_WORLD, {&View, 1}, 2 * GPU_BODY_STEP_SECONDS))
+				if (!StepGpuBodies(
+						Render,
+						BENCH_WORLD,
+						{&View, 1},
+						2 * GPU_BODY_STEP_SECONDS,
+						World ? &Obstacles : nullptr
+					))
 					throw std::runtime_error("the device refused a step");
 				SDL_WaitForGPUIdle(device);
 			}
@@ -104,8 +122,8 @@ namespace {
 		void Tell(const char *phase, double milliseconds) {
 			const GpuBodyReport report = Report();
 			std::printf(
-				"%-34s %7.3f ms a step | alive %u awake %u waiting %u | pairs %u contacts %u | lost %u/%u/%u "
-				"uncoloured %u | %u B a body, %.0f MB\n",
+				"%-34s %7.3f ms a step | alive %u awake %u waiting %u | pairs %u contacts %u world %u | lost "
+				"%u/%u/%u/%u uncoloured %u | %u B a body, %.0f MB\n",
 				phase,
 				milliseconds,
 				report.Alive,
@@ -113,9 +131,11 @@ namespace {
 				report.Waiting,
 				report.Pairs,
 				report.Contacts,
+				report.WorldPairs,
 				report.LostPairs,
 				report.LostContacts,
 				report.LostCells,
+				report.LostWorld,
 				report.Uncoloured,
 				report.StateBytes,
 				double(report.DeviceBytes) / 1048576.0
@@ -124,28 +144,34 @@ namespace {
 		}
 
 		GpuBodyReport Report() {
-			StepGpuBodies(Render, BENCH_WORLD, {&View, 1}, 0.0f);
+			StepGpuBodies(Render, BENCH_WORLD, {&View, 1}, 0.0f, World ? &Obstacles : nullptr);
 			return GpuBodyReportOf(Render, BENCH_WORLD, View.Source);
 		}
 
 		// Whether the heap sank or flew apart.
-		void TellHeap(float floor) {
+		// `beneath` is how far below `floor` a centre must be to have fallen
+		// through what was there.
+		void TellHeap(float floor, float beneath = 1e9f) {
 			const std::vector<GpuBodyPose> bodies = ReadGpuBodies(Render, BENCH_WORLD, View.Source);
 			float lowest = 1e9f, highest = -1e9f, fastest = 0.0f;
-			size_t asleep = 0;
+			size_t asleep = 0, under = 0;
 			for (const GpuBodyPose &body : bodies) {
+				under += body.Frame.Position.Y < floor - beneath ? 1 : 0;
 				lowest = std::min(lowest, body.Frame.Position.Y - floor);
 				highest = std::max(highest, body.Frame.Position.Y - floor);
 				fastest = std::max(fastest, body.Velocity.Magnitude());
 				asleep += body.Asleep ? 1 : 0;
 			}
 			std::printf(
-				"  heap of %zu: centres %.3f to %.3f m above the floor, fastest %.3f m/s, %zu asleep\n",
+				"  heap of %zu: centres %.3f to %.3f m above the floor, fastest %.3f m/s, %zu asleep, %zu "
+				"fell "
+				"through\n",
 				bodies.size(),
 				lowest,
 				highest,
 				fastest,
-				asleep
+				asleep,
+				under
 			);
 		}
 	};
@@ -192,4 +218,125 @@ BENCH("GpuBodies | 1,000,000 bodies, mostly asleep", 1) {
 	bench.Steps(540);
 	bench.Tell("ten seconds after", bench.Steps(60));
 	bench.TellHeap(-64.0f);
+}
+
+BENCH("GpuBodies | 100,000 mixed bodies on a mesh terrain and parts", 1) {
+	BodyBench bench(100'000, {24.0f, 64.0f, 24.0f});
+	// Rolling ground of 18,432 triangles, with 64 pillars standing in it.
+	constexpr int CELLS = 96;
+	auto ground = std::make_shared<GpuBodyGeometry>();
+	for (int j = 0; j <= CELLS; ++j)
+		for (int i = 0; i <= CELLS; ++i) {
+			const float x = -24.0f + 48.0f * float(i) / CELLS, z = -24.0f + 48.0f * float(j) / CELLS;
+			ground->Points.push_back({x, -60.0f + 1.5f * std::sin(0.3f * x) * std::cos(0.25f * z), z});
+		}
+	for (int j = 0; j < CELLS; ++j)
+		for (int i = 0; i < CELLS; ++i) {
+			const uint32_t a = j * (CELLS + 1) + i, b = a + 1, c = a + CELLS + 1, d = c + 1;
+			ground->Indices.insert(ground->Indices.end(), {a, c, b, b, c, d});
+		}
+	GpuBodyObstacle floor;
+	floor.Source = ecs::Entity{100};
+	floor.Shape = scene::ShapeKind::Mesh;
+	floor.Geometry = ground;
+	bench.Obstacles.Rows.push_back(floor);
+	for (uint32_t pillar = 0; pillar < 64; ++pillar) {
+		GpuBodyObstacle row;
+		row.Source = ecs::Entity{200 + pillar};
+		row.Frame = core::CFrame(
+			core::Vector3(-21.0f + 6.0f * float(pillar % 8), -57.0f, -21.0f + 6.0f * float(pillar / 8))
+		);
+		row.Extent = {0.5f, 4.0f, 0.5f};
+		bench.Obstacles.Rows.push_back(row);
+	}
+	bench.Obstacles.Revision = 1;
+	bench.World = true;
+	bench.View.Field.CanSleep = false;
+	bench.Burst(100'000, {0.0f, -36.0f, 0.0f}, {23.0f, 19.0f, 23.0f});
+	bench.Tell("falling", bench.Steps(60));
+	bench.Tell("landing", bench.Steps(60));
+	bench.Steps(480);
+	bench.Tell("piled, none allowed to sleep", bench.Steps(60));
+	bench.TellHeap(-60.0f, 1.6f);
+	bench.View.Field.CanSleep = true;
+	++bench.View.DefinitionRevision;
+	bench.Steps(240);
+	bench.Tell("allowed to sleep", bench.Steps(60));
+	bench.TellHeap(-60.0f, 1.6f);
+}
+
+BENCH("GpuBodies | drawing 100,000 bodies at rest, 1280 by 720", 1) {
+	BodyBench bench(100'000, {24.0f, 64.0f, 24.0f});
+	bench.Burst(100'000, {0.0f, -44.0f, 0.0f}, {23.0f, 19.0f, 23.0f});
+	bench.Steps(1200);
+	bench.Tell("settled", bench.Steps(2));
+
+	graph::RenderGraph graph;
+	core::Name offender;
+	if (graph::Build(graph::DefaultPbrDocument(), graph, offender) != graph::PipelineDocumentStatus::Ok ||
+		!bench.Render.SetPipeline(core::Name("body-bench"), graph))
+		throw std::runtime_error("no pipeline to draw with");
+	SceneTarget target{1280, 720};
+	OverlayImage overlay;
+	View view;
+	view.World = BENCH_WORLD.Id;
+	view.WorldName = BENCH_WORLD.Name;
+	view.Pipeline = core::Name("body-bench");
+	view.Target = &target;
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -64.5f, 0.0f};
+	floor.HalfExtent = {24.0f, 0.5f, 24.0f};
+	view.Instances = {&floor, 1};
+	view.CameraFrame = core::CFrame::LookAt({0.0f, -40.0f, 40.0f}, {0.0f, -62.0f, 0.0f});
+	auto *const device = static_cast<SDL_GPUDevice *>(bench.Render.Backend().Device);
+	// Frames drawn one at a time, each waited for, with the bodies still. The
+	// camera sways a little so no frame is a retained picture.
+	uint32_t drawn = 0;
+	const auto look = [&] {
+		const float sway = 0.01f * float(++drawn % 2);
+		view.CameraFrame = core::CFrame::LookAt({sway, -40.0f, 40.0f}, {0.0f, -62.0f, 0.0f});
+	};
+	FrameResult last;
+	const auto frames = [&](bool bodies) {
+		view.Bodies =
+			bodies ? std::span<const GpuBodyFieldView>(&bench.View, 1) : std::span<const GpuBodyFieldView>{};
+		for (uint32_t frame = 0; frame < 10; ++frame) {
+			look();
+			bench.Render.Render({&view, 1}, overlay, nullptr, false);
+		}
+		SDL_WaitForGPUIdle(device);
+		const auto began = BodyClock::now();
+		constexpr uint32_t COUNT = 60;
+		for (uint32_t frame = 0; frame < COUNT; ++frame) {
+			look();
+			last = bench.Render.Render({&view, 1}, overlay, nullptr, false);
+			if (!last.Submitted) throw std::runtime_error("a frame was not drawn");
+			SDL_WaitForGPUIdle(device);
+		}
+		return std::chrono::duration<double, std::milli>(BodyClock::now() - began).count() / COUNT;
+	};
+	// With the bodies first: a view without the field lets it go.
+	const double with = frames(true);
+	const FrameResult full = last;
+	// Set to see what was drawn.
+	if (const char *picture = std::getenv("BODY_BENCH_PICTURE")) {
+		RequestSceneCapture(bench.Render, std::filesystem::path(picture), 0);
+		look();
+		bench.Render.Render({&view, 1}, overlay, nullptr, true);
+		SDL_WaitForGPUIdle(device);
+	}
+	const double without = frames(false);
+	const FrameResult bare = last;
+	std::printf(
+		"a frame without the bodies %7.3f ms (%u draws, %llu triangles), with them %7.3f ms (%u draws, %llu "
+		"triangles)\n",
+		without,
+		bare.DrawCalls,
+		static_cast<unsigned long long>(bare.Triangles),
+		with,
+		full.DrawCalls,
+		static_cast<unsigned long long>(full.Triangles)
+	);
+	std::fflush(stdout);
 }
