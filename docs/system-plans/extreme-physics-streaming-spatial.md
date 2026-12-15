@@ -55,7 +55,7 @@ origin that follows the eye and the bodies, which gives the render the same
 small numbers and also gives them to physics, the wire and saves. Positions stay
 float; nothing switches to double.
 
-**One origin a world.** `scene::WorldOrigin` is a resource: a whole number of
+**One origin a world.** `world::WorldOrigin` is a resource: a whole number of
 steps on each axis and the step, a power of two in metres (1,024 by default). A
 place in the world is `Steps * Step + Transform`. Every `Transform` is relative
 to it, so everything near the origin has float's full precision: 0.25 mm at
@@ -70,12 +70,14 @@ physics, and each owner of world-space state moves its own:
 
 | Owner | What moves |
 |---|---|
-| scene | `Transform`, `PreviousTransform`, streaming leases |
+| scene | `Transform`, `PreviousTransform`, attachments pinned to nothing, streaming leases |
 | physics | Warm-start contact points; the static index rebuilds; nothing wakes and no contact is lost |
 | world | `CellGrid` adds the origin in double, so a cell keeps its coordinate and name across a shift |
 
-An owner registers its part once with `RegisterOriginShift`. State that is
-rebuilt from `Transform` each tick needs nothing.
+An owner registers its part once with `world::RegisterOriginShift`. State that
+is rebuilt from `Transform` each tick needs nothing. `scene::FollowWorldOrigin`
+runs as `scene.world-origin`, which every host that registers the cell
+simulation gets.
 
 **When it moves.** `WorldOrigin::RebaseDistance` is zero by default, which
 means never, so no world changes until it asks. Otherwise, when the reference is
@@ -85,7 +87,7 @@ camera when there are none. Leases spread wider than `RebaseDistance` leave the
 origin where it is and say so in `WorldOrigin::Spread`. Only the authority
 decides; a replica follows.
 
-**Wire.** `scene.WorldOrigin` crosses as a world resource. A replica that
+**Wire.** `world.WorldOrigin` crosses as a world resource. A replica that
 receives a new origin shifts its own world first, then applies the rows that
 came with it, so a row that was not resent is still right and a resent one
 agrees. The authority resends each moved `Transform` once.
@@ -93,16 +95,29 @@ agrees. The authority resends each moved `Transform` once.
 **Render.** Draws `Transform` as it is. The camera stays within
 `RebaseDistance` of the origin, so no eye-relative pass is needed for this slice.
 
-**Saves and bundles.** The origin is saved with the world. A cell bundle records
-the origin it was captured under, and admission moves its rows by the
-difference.
+**Saves and cells.** The origin is saved with the world. A cell stored in
+memory records the origin it left under and comes back moved by the difference.
 
-**The test.** `physics/tests/e2e/WorldOrigin.cpp`: a box slides down a ramp
-into a wall beside a resting stack, once at the origin and once 1,000 km out
-with the origin following it in 16 m steps, so it crosses many shifts. The two
-paths agree to a millimetre, the stack sleeps through every shift, and the same
-contacts begin and end. The same scene in plain float 1,000 km out is shown to
-fail, so the test can tell.
+**The test.** `physics/tests/e2e/WorldOrigin.cpp`: a crate pushed at 18 m/s
+slides into a wall beside a sleeping stack, once at zero and once 1,000 km out
+with the origin following it in 4 m steps. It crossed 7 shifts. The paths agree
+to 0.05 mm, the stack sleeps through every shift, and the same contacts begin
+and end. The same scene in plain float drifts 0.46 m, so the test can tell.
+`replication/tests/WorldOrigin.cpp` moves a replica with its authority,
+`world/tests/WorldOrigin.cpp` checks the shift, the codec and cell names, and
+`physics/tests/e2e/SimulationRings.cpp` brings a stored pile back after a shift.
+
+**Not done yet.**
+
+- Cell bundles and cell records do not carry the origin, so a world that bakes
+  or records cells while its origin is away from zero puts them back off by
+  the difference. Both formats need a version with the origin in it.
+- A world-pinned joint (`Part1` null) is solved against world zero, which a
+  shift moves. Particle fields, wetness strokes, soft bodies and wormhole riders
+  keep world positions of their own and have no part in a shift yet.
+- A shift's rows and its origin are assumed to reach a replica in the same
+  delta. Nothing in `Authority` enforces it; rows that arrived first would move
+  twice.
 
 **Left for a decision.**
 

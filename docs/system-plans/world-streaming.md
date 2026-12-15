@@ -24,6 +24,7 @@ listed under it below.
 | Cells that rest or leave the world while nobody is there | `scene/streaming/CellSimulation.hpp` |
 | What a cell keeps between runs of a server | `game/CellRecord.hpp`, `mono.server/src/CellRecords.cpp` |
 | Travel into a streamed world | `scene/portals/PortalTransfer.hpp`, `ReadyCellAt` |
+| A world origin that follows the leases, cells named across a move (X9) | `world/WorldOrigin.hpp`, `scene/streaming/WorldOrigin.hpp` |
 | World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
