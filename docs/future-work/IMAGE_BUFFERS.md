@@ -2,7 +2,7 @@
 
 `EditableImage` owns row-major RGBA8 pixels. `ContentId` gives the image a
 world-local runtime name such as `editable-image://42`. Use that name in an
-ordinary image slot, including `ImageLabel.Image`, `MeshPart.TextureID`,
+ordinary image slot, including `ImageLabel.Image`, `Material.ColorMap`,
 `Texture.Texture` and `ParticleEmitter.Texture`.
 
 ## raw pixels

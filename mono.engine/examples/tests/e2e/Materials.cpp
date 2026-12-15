@@ -193,9 +193,9 @@ TEST_CASE(
 
 		// The renderer owns material resolution, so the generic scene loader leaves
 		// it unscheduled. Resolve once here to inspect the same derived draw inputs
-		// the client's pre-render phase consumes. Only the two shader exhibits carry
-		// a Material child.
-		REQUIRE(engine::scene::ResolveMaterials(store) == 2);
+		// the client's pre-render phase consumes. The four orbs share one
+		// Material; the triangle, the tablet and two shader exhibits have their own.
+		REQUIRE(engine::scene::ResolveMaterials(store) == 8);
 
 		const Entity sharedAssets =
 			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
@@ -252,7 +252,7 @@ TEST_CASE(
 			const auto *visual = store.Get<engine::scene::Visual>(part);
 			REQUIRE(visual != nullptr);
 			CHECK(visual->Mesh == engine::scene::EditableMeshContentName(store, meshEntity));
-			// No Material child: the default deferred route straight from the maps.
+			// The shared Material names no shader: the default deferred route.
 			const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(part);
 			REQUIRE(appearance != nullptr);
 			CHECK(appearance->ColourMap == contentIds[0]);
@@ -267,7 +267,7 @@ TEST_CASE(
 		}
 	}
 	Store &store = hall.World;
-	REQUIRE(engine::scene::ResolveMaterials(store) == 2);
+	REQUIRE(engine::scene::ResolveMaterials(store) == 8);
 
 	// Each exhibit wears all four outputs of its own script-authored graph.
 	const auto wears = [&](const char *partName, const char *graphName, float emissive) {

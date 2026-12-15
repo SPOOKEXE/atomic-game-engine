@@ -600,9 +600,11 @@ game:GetService("RunService").Heartbeat:Connect(function(delta)
     local part = Instance.new("MeshPart")
     part.Anchored = true
     part.MeshId = "engine.Cube"
-    part.TextureID = "portal-same-name.atex"
     part.Position = Vector3.new(5000, 0, 0)
     part.Parent = workspace
+    local material = Instance.new("Material")
+    material.ColorMap = "portal-same-name.atex"
+    material.Parent = part
 end)
 )"
 								: "return\n");

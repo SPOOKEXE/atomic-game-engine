@@ -1,12 +1,13 @@
 --!strict
 -- PBR texture instancing stress test: one unique 4096-square image on every sphere.
 --
--- The spheres share one EditableImage content id. Compare this run with
+-- The spheres share one Material, and so one EditableImage content id. Compare this run with
 -- PbrTextureUniqueStress to separate instance work from texture residency.
 --
 --     client --script PbrTextureInstanceStress.luau
 
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local TEXTURE_SIZE = 4096
 local SPHERE_COUNT = 100
@@ -26,6 +27,11 @@ assert(
 	"InstancedPbr4K paint was refused"
 )
 
+local material = Instance.new("Material")
+material.Name = "InstancedPbrMaterial"
+material.ColorMap = texture.ContentId
+material.Parent = ReplicatedStorage
+
 local function SpherePosition(index: number): Vector3
 	local column = (index - 1) % GRID_SIDE
 	local row = math.floor((index - 1) / GRID_SIDE)
@@ -44,9 +50,9 @@ for index = 1, SPHERE_COUNT do
 	sphere.Size = Vector3.new(SPHERE_SIZE, SPHERE_SIZE, SPHERE_SIZE)
 	sphere.Position = SpherePosition(index)
 	sphere.Color = Color3.new(1, 1, 1)
-	-- Every part names the same image, so only the sphere and material instance
-	-- count changes while the renderer can share the resident texture.
-	sphere.TextureID = texture.ContentId
+	-- Every part names the same Material, so only the sphere count changes
+	-- while the renderer can share the resident texture.
+	sphere.MaterialInstance = material
 	sphere.Parent = workspace
 end
 

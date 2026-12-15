@@ -804,9 +804,12 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	part.Size = Vector3.new(CHUNK, height, CHUNK)
 	part.Position = Vector3.new(centreX, centreY, centreZ)
 	part.MeshId = mesh.ContentId
-	part.TextureID = image.ContentId
 	part.Color = Color3.new(1, 1, 1)
 	part.Parent = workspace
+
+	local material = Instance.new("Material")
+	material.ColorMap = image.ContentId
+	material.Parent = part
 
 	-- The chunk collides as its mesh (`Mesh`, not `Hull`: a hill's hull would
 	-- fill every valley). The shape is baked on the tick after the mesh is

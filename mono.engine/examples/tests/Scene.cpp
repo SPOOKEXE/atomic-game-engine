@@ -1196,6 +1196,7 @@ TEST_CASE("the planet scene builds a shaded quadsphere out of quadtree leaves", 
 	CHECK(shader.Code.find("colourMap") != std::string::npos);
 	CHECK(shader.Code.find("oceanGlint") != std::string::npos);
 
+	engine::scene::ResolveMaterials(store);
 	size_t meshes = 0;
 	bool foundOcean = false;
 	bool foundLand = false;
@@ -1234,7 +1235,7 @@ TEST_CASE("the planet scene builds a shaded quadsphere out of quadtree leaves", 
 		CHECK(visual->Mesh == engine::scene::EditableMeshContentName(store, entity));
 		CHECK(appearance->ColourMap == engine::scene::EditableImageContentName(store, lutEntity));
 
-		const Entity material = store.FindFirstChild(part, "PlanetMaterial");
+		const Entity material = engine::scene::MaterialOf(store, part);
 		REQUIRE(material != engine::ecs::NULL_ENTITY);
 		const auto *selection = store.Get<engine::scene::MaterialRef>(material);
 		REQUIRE(selection != nullptr);
@@ -1378,8 +1379,8 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 		CHECK(mesh.UVs.size() == mesh.Positions.size());
 	});
 
-	// Each chunk is painted into its own sRGB texture, named by the part's
-	// `TextureID`: 65 by 65 (one texel per vertex), or 260 by 260 once the
+	// Each chunk is painted into its own sRGB texture, named by its
+	// Material's `ColorMap`: 65 by 65 (one texel per vertex), or 260 by 260 once the
 	// chunk is near enough for detail. The image count equals the part count
 	// for the same leak reason as the meshes. The materials are blended from
 	// height, slope and moisture, so a ring of chunks holds many colours.
@@ -1404,6 +1405,7 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 
 	const Entity origin = InScene(store, "Terrain_0_0");
 	REQUIRE(origin != engine::ecs::NULL_ENTITY);
+	engine::scene::ResolveMaterials(store);
 	const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(origin);
 	REQUIRE(appearance != nullptr);
 	const Entity originImage = InScene(store, "TerrainTexture_0_0");

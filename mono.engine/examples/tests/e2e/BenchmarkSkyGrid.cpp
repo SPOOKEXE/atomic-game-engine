@@ -109,9 +109,8 @@ TEST_CASE("SkyGrid PBR is a deterministic eight-variant terrain course", "[examp
 		CHECK(editable->Revision > 0);
 	}
 
-	// Shader-only materials intentionally retain the direct live PBR maps. The
-	// resolve pass both verifies that rule and makes the selected shader visible
-	// on the same draw input the renderer consumes.
+	// The resolve pass puts each ball's maps and shader on the same draw input
+	// the renderer consumes.
 	CHECK(engine::scene::ResolveMaterials(store) == 8);
 
 	const std::array shaderNames{

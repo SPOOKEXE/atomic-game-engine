@@ -318,17 +318,6 @@ local function CreateShaders()
 	end
 end
 
-local function ApplyPbrMaps(part: MeshPart, maps: PbrMaps)
-	part.TextureID = maps.Colour.ContentId
-	part.NormalMap = maps.Normal.ContentId
-	part.RoughnessMap = maps.Roughness.ContentId
-	part.OcclusionMap = maps.Occlusion.ContentId
-	part.MetalnessMap = maps.Metalness.ContentId
-	part.EmissiveMap = maps.Emissive.ContentId
-	part.EmissiveTint = Color3.new(1, 1, 1)
-	part.EmissiveStrength = 0.8
-end
-
 local function BallCentre(index: number): Vector3
 	local row = math.floor((index - 1) / 2)
 	local side = (index - 1) % 2
@@ -381,12 +370,19 @@ local function BuildTerrainBall(index: number, maps: PbrMaps)
 	part.Position = BallCentre(index)
 	part.MeshId = mesh.ContentId
 	part.Color = Color3.new(1, 1, 1)
-	ApplyPbrMaps(part, maps)
+	part.EmissiveTint = Color3.new(1, 1, 1)
+	part.EmissiveStrength = 0.8
 	part.Parent = workspace
 
 	local material = Instance.new("Material")
 	material.Name = `SkyGridMaterial_{index}`
 	material.Shader = STYLES[index].Name
+	material.ColorMap = maps.Colour.ContentId
+	material.NormalMap = maps.Normal.ContentId
+	material.RoughnessMap = maps.Roughness.ContentId
+	material.OcclusionMap = maps.Occlusion.ContentId
+	material.MetalnessMap = maps.Metalness.ContentId
+	material.EmissiveMap = maps.Emissive.ContentId
 	material.Parent = part
 end
 

@@ -12,6 +12,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -76,6 +77,7 @@ TEST_CASE("the path traced room hides its sources behind the camera", "[examples
 		CHECK(ahead(hidden) < -1.0f);
 
 	const Entity mirror = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Mirror");
+	engine::scene::ResolveMaterials(store);
 	const auto *metal = store.Get<engine::scene::SurfaceAppearance>(mirror);
 	REQUIRE(metal != nullptr);
 	CHECK(metal->RoughnessMap.IsValid());

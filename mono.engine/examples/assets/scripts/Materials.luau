@@ -6,8 +6,8 @@
 -- What it exercises:
 --
 -- * Procedural PBR: four stone orbs share six live EditableImage maps (colour,
---   normal, roughness, occlusion, metalness, emissive) on the default deferred
---   route, and each orb is an EditableMesh whose relief samples the same stone
+--   normal, roughness, occlusion, metalness, emissive) through one shared
+--   `Material` on the default deferred route, and each orb is an EditableMesh whose relief samples the same stone
 --   field, so mortar stays recessed in the silhouette.
 -- * Runtime shaders: a `ShaderScript` authored in Luau drives a sphere through
 --   `Material.Shader`, and the same shader shows a `SurfaceCamera` view on the
@@ -19,8 +19,8 @@
 --   EditableImage and the tablet's own EditableMesh.
 -- * Point and spot lights, a computed dusk sky with atmosphere, and fog.
 --
--- In Studio, the graph button on the triangle's or tablet's TextureID opens
--- that graph in the Image Composer.
+-- In Studio, the graph button on the ColorMap of the triangle's or tablet's
+-- Material opens that graph in the Image Composer.
 --
 -- ## Run it
 --
@@ -320,14 +320,24 @@ end
 
 local maps = PaintMaps()
 
+-- One Material for all four orbs. It names no shader, so they draw on the
+-- default deferred route.
+local stoneMaterial = Instance.new("Material")
+stoneMaterial.Name = "StoneMaterial"
+stoneMaterial.ColorMap = maps.Colour.ContentId
+stoneMaterial.NormalMap = maps.Normal.ContentId
+stoneMaterial.RoughnessMap = maps.Roughness.ContentId
+stoneMaterial.OcclusionMap = maps.Occlusion.ContentId
+stoneMaterial.MetalnessMap = maps.Metalness.ContentId
+stoneMaterial.EmissiveMap = maps.Emissive.ContentId
+stoneMaterial.Parent = ReplicatedStorage
+
 local ORB_SIZE = 3.4
 local PEDESTAL_HEIGHT = 0.8
 local ORB_Y = GROUND_LIFT + PEDESTAL_HEIGHT + ORB_SIZE / 2
 local FRONT_ROW = 3
 
--- One stone orb on a pedestal: a relief sphere mesh wearing every shared map.
--- No Material child, so it proves the deferred route straight from MeshPart
--- map properties.
+-- One stone orb on a pedestal: a relief sphere mesh wearing the shared Material.
 local function StoneOrb(name: string, x: number): MeshPart
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = `{name}_ReliefMesh`
@@ -376,12 +386,7 @@ local function StoneOrb(name: string, x: number): MeshPart
 	part.Size = Vector3.new(ORB_SIZE, ORB_SIZE, ORB_SIZE)
 	part.Position = Vector3.new(x, ORB_Y, FRONT_ROW)
 	part.Color = Color3.new(1, 1, 1)
-	part.TextureID = maps.Colour.ContentId
-	part.NormalMap = maps.Normal.ContentId
-	part.RoughnessMap = maps.Roughness.ContentId
-	part.OcclusionMap = maps.Occlusion.ContentId
-	part.MetalnessMap = maps.Metalness.ContentId
-	part.EmissiveMap = maps.Emissive.ContentId
+	part.MaterialInstance = stoneMaterial
 	part.EmissiveTint = Color3.new(1, 1, 1)
 	part.EmissiveStrength = 2.2
 	part.Parent = workspace
@@ -500,13 +505,17 @@ triangle.Anchored = true
 triangle.Size = Vector3.new(SIDE, HEIGHT, 0.05)
 triangle.CFrame = CFrame.new(TRIANGLE_AT)
 triangle.MeshId = triangleMesh.ContentId
-triangle.TextureID = galaxyGraph:GetImage("TextureID")
-triangle.EmissiveMap = galaxyGraph:GetImage("EmissiveMap")
 -- Emission is off until it has a strength; the map then lights the nebula itself.
 triangle.EmissiveStrength = 1.5
-triangle.NormalMap = galaxyGraph:GetImage("NormalMap")
-triangle.RoughnessMap = galaxyGraph:GetImage("RoughnessMap")
 triangle.Parent = workspace
+
+local galaxyMaterial = Instance.new("Material")
+galaxyMaterial.Name = "GalaxyMaterial"
+galaxyMaterial.ColorMap = galaxyGraph:GetImage("TextureID")
+galaxyMaterial.EmissiveMap = galaxyGraph:GetImage("EmissiveMap")
+galaxyMaterial.NormalMap = galaxyGraph:GetImage("NormalMap")
+galaxyMaterial.RoughnessMap = galaxyGraph:GetImage("RoughnessMap")
+galaxyMaterial.Parent = triangle
 
 -- Rune tablet ---------------------------------------------------------------
 
@@ -598,12 +607,16 @@ tablet.Anchored = true
 tablet.Size = Vector3.new(HALF * 2, HALF * 2, 0.05)
 tablet.CFrame = CFrame.new(TABLET_AT) * CFrame.Angles(0, TABLET_YAW, 0)
 tablet.MeshId = tabletMesh.ContentId
-tablet.TextureID = runeGraph:GetImage("TextureID")
-tablet.EmissiveMap = runeGraph:GetImage("EmissiveMap")
 tablet.EmissiveStrength = 1.2
-tablet.NormalMap = runeGraph:GetImage("NormalMap")
-tablet.RoughnessMap = runeGraph:GetImage("RoughnessMap")
 tablet.Parent = workspace
+
+local runeMaterial = Instance.new("Material")
+runeMaterial.Name = "RuneMaterial"
+runeMaterial.ColorMap = runeGraph:GetImage("TextureID")
+runeMaterial.EmissiveMap = runeGraph:GetImage("EmissiveMap")
+runeMaterial.NormalMap = runeGraph:GetImage("NormalMap")
+runeMaterial.RoughnessMap = runeGraph:GetImage("RoughnessMap")
+runeMaterial.Parent = tablet
 Block("RuneTabletStand", Vector3.new(1.6, 0.9, 0.8), Vector3.new(TABLET_AT.X, DAIS_TOP + 0.45, TABLET_AT.Z), DARK_STONE)
 
 -- Lamps ---------------------------------------------------------------------

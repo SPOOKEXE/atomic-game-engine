@@ -35,6 +35,7 @@
 -- edit constants and re-run for a new system, or watch tick 3600 reseed Haven
 -- through the same drop-and-rebuild path an authoring edit would take.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local fog = Instance.new("FogEffect")
@@ -1138,8 +1139,18 @@ end
 
 local live: { [string]: Chunk } = {}
 
--- Whether Haven currently wears the noise-map debug shader. New chunks built
--- inside the debug window pick it up directly so the set never mixes views.
+-- One Material per body, worn by every chunk of it.
+local bodyMaterials: { Material } = {}
+for index, body in Bodies do
+	local material = Instance.new("Material")
+	material.Name = `PlanetMaterial_{body.Name}`
+	material.ColorMap = bodyLuts[index].ContentId
+	material.Shader = if body.GasGiant then gasShader.Name else surfaceShader.Name
+	material.Parent = ReplicatedStorage
+	bodyMaterials[index] = material
+end
+
+-- Whether Haven currently wears the noise-map debug shader.
 local debugMode = false
 
 local function BuildChunk(node: Node, leaves: { [string]: Node })
@@ -1162,15 +1173,8 @@ local function BuildChunk(node: Node, leaves: { [string]: Node })
 	part.Position = centre
 	part.Size = size
 	part.MeshId = mesh.ContentId
-	part.TextureID = bodyLuts[node.Body].ContentId
+	part.MaterialInstance = bodyMaterials[node.Body]
 	part.Parent = workspace
-
-	local material = Instance.new("Material")
-	material.Name = "PlanetMaterial"
-	material.Shader = if body.GasGiant then gasShader.Name
-		elseif node.Body == 1 and debugMode then debugShader.Name
-		else surfaceShader.Name
-	material.Parent = part
 
 	local overlay: SelectionBox? = nil
 	if OVERLAY_ENABLED then
@@ -1207,7 +1211,7 @@ local MAX_VIEW_DISTANCE = 10000
 local HttpService = game:GetService("HttpService")
 local poseRemote = Instance.new("RemoteEvent")
 poseRemote.Name = "DemoViewPose"
-poseRemote.Parent = game:GetService("ReplicatedStorage")
+poseRemote.Parent = ReplicatedStorage
 type ViewPose = { Position: Vector3, Look: Vector3, Fov: number, Tick: number }
 local viewPoses: { [Instance]: ViewPose } = {}
 local poseTick = 0
@@ -1425,22 +1429,14 @@ local function ClearBody(bodyIndex: number)
 	pending = kept
 end
 
--- Swaps Haven between the shaded view and the noise-map debug view. Material
--- shader swaps are property writes, not geometry rebuilds, so the cycle costs
--- nothing but a rebind.
+-- Swaps Haven between the shaded view and the noise-map debug view. Its
+-- chunks share one Material, so the swap is a single property write.
 local function SetHavenDebug(enabled: boolean)
 	if enabled == debugMode then
 		return
 	end
 	debugMode = enabled
-	for _, chunk in live do
-		if chunk.Node.Body == 1 then
-			local material = chunk.Part:FindFirstChild("PlanetMaterial")
-			if material ~= nil then
-				(material :: any).Shader = if enabled then debugShader.Name else surfaceShader.Name
-			end
-		end
-	end
+	bodyMaterials[1].Shader = if enabled then debugShader.Name else surfaceShader.Name
 	print(`planet: Haven debug view {if enabled then "on" else "off"}`)
 end
 

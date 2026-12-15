@@ -71,6 +71,7 @@ local SOLVER_ENUM = if SOLVER == "VBD" then Enum.ClothSolver.VBD else Enum.Cloth
 local FOCUS = false
 
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 Lighting.ClockTime = 14
@@ -1098,13 +1099,19 @@ stretchyGalaxy.InstanceKey = "seamless-galaxy"
 stretchyGalaxy.Parent = workspace
 stretchyGalaxy:SetGraphDocument(SEAMLESS_GALAXY)
 
+-- Every galaxy lattice wears this one Material.
+local galaxyMaterial = Instance.new("Material")
+galaxyMaterial.Name = "SeamlessGalaxyMaterial"
+galaxyMaterial.ColorMap = stretchyGalaxy:GetImage("TextureID")
+galaxyMaterial.EmissiveMap = stretchyGalaxy:GetImage("EmissiveMap")
+galaxyMaterial.NormalMap = stretchyGalaxy:GetImage("NormalMap")
+galaxyMaterial.RoughnessMap = stretchyGalaxy:GetImage("RoughnessMap")
+galaxyMaterial.Parent = ReplicatedStorage
+
 local function Galaxy(lattice: ClothLattice, uvs: Enum.ClothUVMode)
 	lattice.Color = Color3.new(1, 1, 1)
-	lattice.TextureID = stretchyGalaxy:GetImage("TextureID")
-	lattice.EmissiveMap = stretchyGalaxy:GetImage("EmissiveMap")
+	lattice.MaterialInstance = galaxyMaterial
 	lattice.EmissiveStrength = 1.5
-	lattice.NormalMap = stretchyGalaxy:GetImage("NormalMap")
-	lattice.RoughnessMap = stretchyGalaxy:GetImage("RoughnessMap")
 	lattice.UVMode = uvs
 	lattice.TextureScale = STRETCHY_SIZE
 end

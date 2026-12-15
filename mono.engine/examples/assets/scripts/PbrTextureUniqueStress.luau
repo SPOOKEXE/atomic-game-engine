@@ -59,10 +59,14 @@ for index = 1, SPHERE_COUNT do
 	sphere.Size = Vector3.new(SPHERE_SIZE, SPHERE_SIZE, SPHERE_SIZE)
 	sphere.Position = SpherePosition(index)
 	sphere.Color = Color3.new(1, 1, 1)
-	-- TextureID leaves the part on the deferred PBR path, matching the main
-	-- PBR demo while making the colour map the only per-sphere variable.
-	sphere.TextureID = image.ContentId
 	sphere.Parent = workspace
+
+	-- A Material with no shader leaves the part on the deferred PBR path,
+	-- matching the main PBR demo while making the colour map the only
+	-- per-sphere variable.
+	local material = Instance.new("Material")
+	material.ColorMap = image.ContentId
+	material.Parent = sphere
 end
 
 local floor = Instance.new("Part")

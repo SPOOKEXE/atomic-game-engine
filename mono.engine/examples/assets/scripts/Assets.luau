@@ -193,19 +193,23 @@ local textureShow = Instance.new("MeshPart")
 textureShow.Name = "TextureShowpiece"
 textureShow.Anchored = true
 textureShow.MeshId = "engine.Cube"
-textureShow.TextureID = "engine.Checker"
 textureShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 textureShow.CFrame = showpieceFrame(2)
 textureShow.Parent = workspace
+local textureMaterial = Instance.new("Material")
+textureMaterial.ColorMap = "engine.Checker"
+textureMaterial.Parent = textureShow
 
 local gifShow = Instance.new("MeshPart")
 gifShow.Name = "GifShowpiece"
 gifShow.Anchored = true
 gifShow.MeshId = "engine.Cube"
-gifShow.TextureID = "engine.Checker"
 gifShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 gifShow.CFrame = showpieceFrame(3)
 gifShow.Parent = workspace
+local gifMaterial = Instance.new("Material")
+gifMaterial.ColorMap = "engine.Checker"
+gifMaterial.Parent = gifShow
 
 -- **Bay 4 - the same bytes through the interface pass.** A flat pane carrying a
 -- `SurfaceGui`, so the texture is sampled by `interface.frag` rather than by
@@ -350,13 +354,13 @@ RunService.Heartbeat:Connect(function()
 			local flipbook = ContentService:GetFlipbook(texture)
 
 			if flipbook ~= nil and not placedFlipbook then
-				gifShow.TextureID = texture
+				gifMaterial.ColorMap = texture
 				placedFlipbook = true
 				print(
 					`assets: gif bay showing {texture} - {flipbook.Frames} frame(s) at {flipbook.FrameRate} fps`
 				)
 			elseif flipbook == nil and not placedStill then
-				textureShow.TextureID = texture
+				textureMaterial.ColorMap = texture
 				imageLabel.Image = texture
 				placedStill = true
 				print(`assets: texture and image bays showing {texture}`)

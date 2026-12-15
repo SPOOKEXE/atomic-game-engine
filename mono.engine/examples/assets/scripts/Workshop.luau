@@ -10,10 +10,10 @@
 --   rises and falls through `SetVertexPosition`.
 -- - EditableImage painted live: a target redrawn every frame with
 --   `DrawCircle` rings and a sweeping `DrawLine` crosshair on an easel
---   (`MeshPart.TextureID`).
+--   (`Material.ColorMap`).
 -- - Bounded image imports: raw RGBA8 (`ToBase64`/`FromBase64`), PNG and JPEG
 --   from Base64 and from an encoded buffer, shown in a GUI gallery and on
---   each texture consumer: `MeshPart.TextureID` (PNG), a `Texture` face
+--   each texture consumer: `Material.ColorMap` (PNG), a `Texture` face
 --   (raw RGBA8) and a `ParticleEmitter` (JPEG).
 -- - Automatic mesh LOD: a built-in `engine.Sphere` globe and an EditableMesh
 --   relief both request generated decimated levels; the camera companion
@@ -287,15 +287,17 @@ block("EaselLegLeft", Vector3.new(0.2, 4.6, 0.2), Vector3.new(EASEL_X - 1.4, DEC
 block("EaselLegRight", Vector3.new(0.2, 4.6, 0.2), Vector3.new(EASEL_X + 1.4, DECK + 2.3, BENCH_Z - 0.3), Color3.fromRGB(90, 62, 40))
 block("EaselShelf", Vector3.new(3.4, 0.2, 0.6), Vector3.new(EASEL_X, DECK + 1.3, BENCH_Z - 0.1), Color3.fromRGB(90, 62, 40))
 
--- `TextureID` is a `MeshPart` property; a `Part` takes a texture only through
--- a child, which the raw RGBA8 panel below uses.
+-- A `Material` covers the whole part. The raw RGBA8 panel below uses a
+-- `Texture` child instead, which covers one face.
 local canvas = Instance.new("MeshPart")
 canvas.Name = "Target"
 canvas.Anchored = true
 canvas.Size = Vector3.new(3, 3, 0.2)
 canvas.Position = Vector3.new(EASEL_X, DECK + 2.9, BENCH_Z)
-canvas.TextureID = target.ContentId
 canvas.Parent = workspace
+local canvasMaterial = Instance.new("Material")
+canvasMaterial.ColorMap = target.ContentId
+canvasMaterial.Parent = canvas
 
 -- Image imports on every texture consumer ------------------------------------
 
@@ -383,11 +385,13 @@ local SHELF_TOP = DECK + 1.35
 local pngTile = Instance.new("MeshPart")
 pngTile.Name = "PngMeshPart"
 pngTile.MeshId = "engine.Cube"
-pngTile.TextureID = pngBuffer.ContentId
 pngTile.Anchored = true
 pngTile.Size = Vector3.new(1.8, 1.8, 0.3)
 pngTile.Position = Vector3.new(SHELF_X - 2.4, SHELF_TOP + 0.9, BENCH_Z)
 pngTile.Parent = workspace
+local pngMaterial = Instance.new("Material")
+pngMaterial.ColorMap = pngBuffer.ContentId
+pngMaterial.Parent = pngTile
 
 local rawTile = block(
 	"RawTexturePart",

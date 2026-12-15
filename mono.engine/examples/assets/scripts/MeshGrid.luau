@@ -101,6 +101,7 @@
 -- mid-tick - so at the moment this chunk runs the catalogue holds the built-ins
 -- and nothing else. The grid therefore grows on `Heartbeat` as meshes land.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 -- Sky and light ---------------------------------------------------------------
@@ -251,6 +252,20 @@ local function displayedSize(bounds: Vector3): Vector3?
 	)
 end
 
+-- One Material per sheet, shared by everything that wears it.
+local sheetMaterials: { [string]: Material } = {}
+local function sheetMaterial(sheet: string): Material
+	local material = sheetMaterials[sheet]
+	if material == nil then
+		material = Instance.new("Material")
+		material.Name = `Sheet_{sheet}`
+		material.ColorMap = sheet
+		material.Parent = ReplicatedStorage
+		sheetMaterials[sheet] = material
+	end
+	return material
+end
+
 -- Builds one cell. Position is applied separately, because a cell's place
 -- depends on how many others exist and that changes as content lands.
 local function buildCell(mesh: string)
@@ -280,19 +295,19 @@ local function buildCell(mesh: string)
 	-- nothing to put back.
 	--
 	-- `ContentService:GetMeshTextures` is that handle. It answers what the
-	-- geometry is wearing, in submesh order, and setting `TextureID` to one of
-	-- them makes the pairing explicit - the same picture, said out loud. From
-	-- there swapping an outfit is assigning a different name, which is exactly
-	-- what `swatches` below does.
+	-- geometry is wearing, in submesh order, and a `Material` whose `ColorMap`
+	-- is one of them makes the pairing explicit - the same picture, said out
+	-- loud. From there swapping an outfit is naming a different Material, which
+	-- is exactly what `swatches` below does.
 	--
-	-- **A whole-instance override, not a per-submesh one.** `TextureID` replaces
+	-- **A whole-instance override, not a per-submesh one.** `ColorMap` replaces
 	-- the sheet for *every* run in the mesh - Roblox's rule and this engine's -
 	-- so a twenty-submesh character given one sheet wears that sheet all over.
 	-- That is why this takes the first only when there is exactly one: naming
 	-- the first of six would be a deliberate mistake dressed up as a default.
 	local sheets = ContentService:GetMeshTextures(mesh)
 	if #sheets == 1 then
-		part.TextureID = sheets[1]
+		part.MaterialInstance = sheetMaterial(sheets[1])
 	end
 
 	-- The colour is the *untextured* fallback and multiplies with anything
@@ -335,8 +350,8 @@ end
 
 -- **The swap row: one mesh, several sheets.** Whatever the cells above are
 -- wearing, this row proves the two halves are independent - every cube here has
--- the same `MeshId` and a different `TextureID`, so the only thing that differs
--- between them is a string. Change that string and you have changed the outfit.
+-- the same `MeshId` and a different `MaterialInstance`, so the only thing that
+-- differs between them is the sheet. Change that and you have changed the outfit.
 --
 -- **Built from what the models brought with them.** The sheets come from
 -- `GetMeshTextures` over the meshes already placed, so this row costs no content
@@ -377,7 +392,7 @@ local function dressSwatches()
 		-- in sheet, the row would prove nothing about which half is doing the
 		-- work.
 		part.MeshId = "engine.Cube"
-		part.TextureID = sheets[slot]
+		part.MaterialInstance = sheetMaterial(sheets[slot])
 
 		part.Size = Vector3.new(MODEL_SIZE * 0.6, MODEL_SIZE * 0.6, MODEL_SIZE * 0.6)
 		part.CFrame = CFrame.new(
@@ -417,7 +432,7 @@ local absent = Instance.new("MeshPart")
 absent.Name = "MissingTexture"
 absent.Anchored = true
 absent.MeshId = "engine.Cube"
-absent.TextureID = "examples/there-is-no-such-sheet.atex"
+absent.MaterialInstance = sheetMaterial("examples/there-is-no-such-sheet.atex")
 absent.Size = Vector3.new(MODEL_SIZE, MODEL_SIZE, MODEL_SIZE)
 absent.CFrame = CFrame.new(Vector3.new(0, MODEL_SIZE * 0.5 + PEDESTAL_HEIGHT, SPACING * 1.6))
 absent.Parent = workspace

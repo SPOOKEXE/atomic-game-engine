@@ -83,10 +83,12 @@ mirror.MeshId = "engine.Cube"
 mirror.Size = Vector3.new(4.6, 4.2, 0.2)
 mirror.Position = Vector3.new(2, 4.3, -5.9)
 mirror.Color = Color3.fromRGB(245, 245, 245)
-mirror.RoughnessMap = flatMap("MirrorRoughness", 0)
-mirror.MetalnessMap = flatMap("MirrorMetalness", 255)
 mirror.Anchored = true
 mirror.Parent = workspace
+local polish = Instance.new("Material")
+polish.RoughnessMap = flatMap("MirrorRoughness", 0)
+polish.MetalnessMap = flatMap("MirrorMetalness", 255)
+polish.Parent = mirror
 
 -- Behind the camera, out of every frame: the ball the mirror shows, the lamp, and
 -- the post in its beam.

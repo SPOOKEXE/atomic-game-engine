@@ -37,7 +37,7 @@ Two more rules keep C++ tidy:
 | `MeshTracker:RaycastMesh`, `GetVertexPosition(s)`, `GetTriangleVertices` | Answer about the mesh, not about a tracker | methods on `MeshPart` |
 | `MeshTracker:Track*` | Correct | stays |
 | `EditableMesh` | Correct: the owned mesh and its edits | stays, gains `SetGeometryFromMesh` |
-| PBR maps and factors as `MeshPart` properties | A second place to author what `Material` already authors | `Material` only |
+| PBR maps and factors as `MeshPart` properties | A second place to author what a material holds | `Material` only; a part names a shared one through `MaterialInstance` |
 
 ### C++
 
@@ -82,11 +82,13 @@ Scripts see the same groups in both languages under one lower-case `math` global
 Four owners, one direction, each fed by the one before.
 
 1. **Asset**: `assets/Material.hpp`, the `.amat` file. The published set of maps and factors. Nothing at run time writes it.
-2. **Authoring**: a `Material` instance under a part or under `MaterialService`. Every map (colour, normal, occlusion, roughness, metalness, emissive, height, specular, transmission, thickness), every packed channel choice and every factor is a property here and nowhere else.
-3. **Choice**: `MaterialRef` on the part. Which material, nothing about it.
-4. **Resolved row**: `SurfaceAppearance`. Written by resolution from the three above plus per-part overrides a layer or graph makes. The renderer reads this and only this; scripts read it and do not write it.
+2. **Authoring**: a `Material` instance. One that many parts share sits in `ReplicatedStorage`; one for a single part can be its child. There is no `MaterialService`. Every map (colour, normal, occlusion, roughness, metalness, emissive, height, specular, transmission, thickness), every packed channel choice and every factor is a property here and nowhere else.
+3. **Choice**: `MaterialInstance` on the part (`MaterialBinding`). Which `Material`, nothing about it. A part that names none wears its `Material` child, else the default.
+4. **Resolved row**: `SurfaceAppearance`. Resolution writes its maps, channels, factors and shader from the three above. The part writes only what is its own: `SurfaceColor`, `AlphaMode`, `AlphaCutoff`, `EmissiveTint`, `EmissiveStrength`, `ResampleMode`, and its shader overrides `MaterialTexture0`, `MaterialTexture1` and `MaterialParameters`. The renderer reads this and only this. A host that draws resolves once a frame; a server resolves on demand, before an export or a capture.
 
-So `MeshPart` keeps `Color`, `Material`, `Transparency` and `Reflectance`, which every `BasePart` has, and loses `NormalMap` to `Thickness` and `Packed*Channel`. All of the C++ lives in `scene/materials/`. The graphics state (pipelines, descriptor rows) stays in `render`.
+An own map on the `Material` wins, else the asset's. An own factor that differs from the default wins, else the asset's. An empty `ColorMap` in both leaves the mesh's own textures.
+
+So `MeshPart` keeps `Color`, `Material` (the physics surface), `Transparency` and the per-part values above, and loses `TextureID` (`ColorMap` on a `Material`), the other maps, `Packed*Channel`, `SpecularFactor`, `TransmissionFactor`, `IndexOfRefraction` and `Thickness`. `ClothLattice` loses its maps the same way. All of the C++ lives in `scene/materials/`. The graphics state (pipelines, descriptor rows) stays in `render`.
 
 ## 5. Steps
 
