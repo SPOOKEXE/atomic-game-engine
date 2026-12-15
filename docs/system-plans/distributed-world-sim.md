@@ -68,16 +68,21 @@ hosts exit when it dies, so there is no vote to run.
 
 | Fact | Owner |
 |---|---|
-| Cell to shard | The cell table: cell, shard, epoch. The driver writes it |
+| Unit to shard | The cell table: unit, shard, epoch. The driver writes it |
 | Shard to host | Placement, as today |
 | A body | One shard. `BodyKey` is its name across shards |
 | Always-loaded content and services | The **home shard**, which keeps the world's own name |
+
+A **unit** is what is owned and what moves: one cell, or a group of cells that a
+game marked as a box to keep together. A group never has two owners and is never
+moved in part. Groups come from the streaming service. Slice 1a has units of one
+cell only.
 
 A host crash changes no cell's shard. The shard starts again on another host.
 
 **Why two hosts never both own a cell:**
 
-1. Only the driver writes the table. A change raises the cell's epoch and the
+1. Only the driver writes the table. A change raises the unit's epoch and the
    table revision, and is in the driver's journal before anyone is told.
 2. Each tick's Begin carries the table revision. A host on another one fails the
    tick and simulates nothing.
@@ -99,9 +104,11 @@ A host crash changes no cell's shard. The shard starts again on another host.
 | A host | Other shards. The dead one comes back from its checkpoint | That shard's time since the checkpoint, and its running scripts |
 | The driver | What the game put in a DataStore | Everything else. The game is down until it restarts, and the world starts fresh from its file |
 
-**A distributed world keeps nothing of its own between runs.** No cell records
-are written for it, on disk or in a DataStore. What must survive is the game's to
-save. The journal and the checkpoints are in the driver's memory, and are there
+**A distributed world keeps nothing of its own between runs.** A cell that is not
+loaded may be spilled to the disk of its host. The spill saves memory and is
+wiped when the world starts, restarts or closes. It is never read after a crash.
+So a checkpoint has to carry the spilled cells too, or the shard that comes back
+would lose them. What must survive a run is the game's to save. The journal and the checkpoints are in the driver's memory, and are there
 to bring back one dead shard while the driver lives.
 
 **Bodies and a rollback.** The driver keeps a transfer log: body, from, to, tick
@@ -128,9 +135,20 @@ plan changes before anything rests on it.
 
 ## Moving one cell
 
-The unit is a cell with everything joined to it. A cell may move when it rests
-or is empty, holds no player and no open transfer, and neither side is being
-restored. Busy cells come in phase 6. One cell moves at a time.
+What moves is one unit, with everything joined to it. Below, "cell" means that
+unit. It may move when all of it rests or is empty, it holds no player and no
+open transfer, and neither side is being restored. Busy cells come in phase 6.
+One unit moves at a time.
+
+**A spilled cell moves as bytes.** The source reads it from its spill and sends
+it like any other. The destination holds the bytes, or spills them to its own
+disk. No host opens the spill of another one. The source deletes its spilled copy
+at step 7.
+
+**A region marked to stay loaded** (a point with a radius, or a box) stays loaded
+on whichever shard owns it. The mark is part of the world, so it goes to every
+shard, and a move does not unload what it covers. A marked radius that crosses a
+border is kept loaded by each owner for its own cells.
 
 | Step | Who | What | If it fails here |
 |---|---|---|---|
@@ -333,7 +351,8 @@ Stop and rethink when a limit is passed. The limits are proposals.
 ## Settled decisions
 
 1. One driver decides, and the game is down while it is.
-2. A distributed world has no persistence of its own. Games use DataStore.
+2. A distributed world has no persistence of its own. Cells that are not loaded
+   are spilled to disk only while it runs. Games use DataStore.
 3. Scripts outside cells run once, on the home shard.
 4. A crash rolls back only the dead shard. Other shards may remember things it
    forgot.
@@ -342,3 +361,4 @@ Stop and rethink when a limit is passed. The limits are proposals.
 6. Until 5b, things across a border are immovable to each other. Put borders
    where little is pushed around.
 7. All shards wait for the slowest.
+8. A cell or a marked group of cells is owned and moved whole.
