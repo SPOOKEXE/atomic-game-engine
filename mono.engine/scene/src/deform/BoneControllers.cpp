@@ -6,6 +6,7 @@
 
 #include "../PropertyTags.hpp"
 #include "EnumField.hpp"
+#include "SpringBones.hpp"
 
 #include <engine/core/math/Kinematics.hpp>
 #include <engine/core/math/Segments.hpp>
@@ -23,6 +24,7 @@
 #include <engine/scene/deform/InertiaShaping.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -749,6 +751,25 @@ namespace engine::scene {
 			++stepped;
 		}
 		return stepped;
+	}
+
+	void MoveSpringBones(const ecs::Store &store, const Vector3 &delta) {
+		std::lock_guard guard(Lock());
+		for (auto &[key, state] : Springs()) {
+			if (key.first != store.Identity() || HasOwnSpace(store, ecs::Entity{key.second})) continue;
+			for (std::vector<Vector3> *joints :
+				 {&state.Position,
+				  &state.Previous,
+				  &state.Before,
+				  &state.BeforeTarget,
+				  &state.LastTarget,
+				  &state.LastAnimated})
+				for (Vector3 &joint : *joints)
+					joint = joint + delta;
+			state.LastReference.Position = state.LastReference.Position + delta;
+			for (auto &[collider, frame] : state.LastColliders)
+				frame.Position = frame.Position + delta;
+		}
 	}
 
 	size_t SolveBoneControllers(ecs::Store &store) {

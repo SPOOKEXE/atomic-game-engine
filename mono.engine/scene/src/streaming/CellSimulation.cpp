@@ -41,23 +41,7 @@ namespace engine::scene {
 				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
 				return false;
 			}
-			const world::WorldPoint now = world::WorldPointOf(store, {});
-			const core::Vector3 delta{
-				static_cast<float>(activity.Origin[0] - now.X),
-				static_cast<float>(activity.Origin[1] - now.Y),
-				static_cast<float>(activity.Origin[2] - now.Z),
-			};
-			if (delta == core::Vector3{}) return true;
-			const auto move = [&](ecs::Entity entity) {
-				if (auto *placement = store.GetMutable<Transform>(entity))
-					placement->Frame.Position = placement->Frame.Position + delta;
-				if (auto *previous = store.GetMutable<PreviousTransform>(entity))
-					previous->Frame.Position = previous->Frame.Position + delta;
-			};
-			for (const ecs::Entity root : roots) {
-				move(root);
-				store.EachDescendant(root, move);
-			}
+			MoveToWorldOrigin(store, roots, {activity.Origin[0], activity.Origin[1], activity.Origin[2]});
 			return true;
 		}
 
