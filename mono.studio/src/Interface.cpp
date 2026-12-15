@@ -1,6 +1,7 @@
 #include "DockLayout.hpp"
 #include "EditorState.hpp"
 #include "PlayedInput.hpp"
+#include "StreamedWorlds.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -3327,6 +3328,8 @@ namespace studio {
 					const float fraction = static_cast<float>(ExportAssetGrounding.Completed) /
 										   static_cast<float>(ExportAssetGrounding.Requests.size());
 					ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f));
+					if (const auto [cells, in] = CellBundlesIn(ExportAssetGrounding); cells != 0)
+						ImGui::Text("cell bundles: %zu of %zu", in, cells);
 				}
 				if (ImGui::Button("Cancel")) {
 					CancelExport();
@@ -3358,6 +3361,9 @@ namespace studio {
 				case engine::game::WorldImportPhase::Build:
 					label = "building world";
 					break;
+				case engine::game::WorldImportPhase::Cells:
+					label = "loading cell bundles";
+					break;
 				case engine::game::WorldImportPhase::Encode:
 					label = "preparing transfer";
 					break;
@@ -3367,6 +3373,9 @@ namespace studio {
 				}
 				ImGui::TextUnformatted(label);
 				ImGui::ProgressBar(WorldImportFraction.load(std::memory_order_relaxed), ImVec2(-1.0f, 0.0f));
+				// Only this phase waits on somebody else.
+				if (phase == engine::game::WorldImportPhase::Cells && ImGui::Button("Cancel"))
+					State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 			}
 			ImGui::EndPopup();
 		}

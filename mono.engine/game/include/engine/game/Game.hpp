@@ -71,6 +71,8 @@ namespace engine::game {
 		Decode,
 		// Building the standalone ECS contents.
 		Build,
+		// Putting back the cells a partitioned document left in bundles.
+		Cells,
 		// Encoding transferable snapshot bytes.
 		Encode,
 		// Restoring the prepared bytes into the destination universe.
@@ -548,12 +550,30 @@ namespace engine::game {
 		world::Universe &universe, const std::filesystem::path &path, core::Name rename, std::string &error
 	);
 
+	// Puts back what a document left outside itself, on the thread that prepares
+	// the import.
+	//
+	// @param place    The world's name in the document.
+	// @param progress Told how much of it is in, from zero to one.
+	// @return False with `error` set to give the import up.
+	using WorldImportFill = std::function<bool(
+		ecs::Store &store,
+		std::string_view place,
+		const std::function<void(float)> &progress,
+		std::string &error
+	)>;
+
 	// Reads, decodes, and builds a standalone world without touching a universe.
+	//
+	// @param fill Run on the built world, for whoever has a content source.
+	//             Without one a partitioned world is prepared as its document
+	//             is, with its cells still in their bundles.
 	bool PrepareWorldImport(
 		const std::filesystem::path &path,
 		PreparedWorldImport &out,
 		std::string &error,
-		const WorldImportProgress &progress = {}
+		const WorldImportProgress &progress = {},
+		const WorldImportFill &fill = {}
 	);
 
 	// Adds one prepared world to its destination universe on the owning thread.

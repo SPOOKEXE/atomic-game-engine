@@ -46,6 +46,7 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
+#include <atomic>
 #include <client/Videos.hpp>
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineFrames.hpp>
@@ -186,6 +187,9 @@ namespace studio {
 		engine::game::UniverseFileOptions UniverseFileSettings;
 		engine::game::PreparedWorldImport PreparedWorld;
 		struct WorldImportTask {
+			// Set to give up waiting for content. Before `Work`, which reads it
+			// until it ends.
+			std::atomic<bool> Cancelled{false};
 			engine::parallel::Arrival<bool> Prepared{"world import"};
 			engine::parallel::TaskScope Work{
 				"studio.world-import",

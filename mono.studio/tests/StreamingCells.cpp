@@ -3,16 +3,24 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/CellBake.hpp>
+#include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <limits>
+#include <map>
 #include <string>
 #include <studio/Commands.hpp>
 #include <vector>
@@ -37,6 +45,26 @@ namespace {
 
 	template <class T> void Set(Store &store, Entity instance, const char *property, const T &value) {
 		REQUIRE(store.SetProperty(instance, Name(property), &value, sizeof(T)));
+	}
+
+	Entity Make(Store &store, const char *kind, const std::string &name, Entity parent, const Vector3 &at) {
+		const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name(kind)), name);
+		REQUIRE(store.SetParent(made, parent));
+		Set(store, made, "Position", at);
+		return made;
+	}
+
+	// A streamed world with nothing in it.
+	Entity BuildStreamed(Store &store, const Vector3 &cell, float range) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		const Entity service = engine::scene::WorldStreamingServiceOf(store);
+		Set(store, service, "CellSize", cell);
+		Set(store, service, "StreamingRange", range);
+		Set(store, service, "LeaveRange", range + 5.0f);
+		Set(store, service, "NearRange", 5.0f);
+		Set(store, service, "SimulationRange", 10.0f);
+		Set(store, service, "Enabled", true);
+		return workspace;
 	}
 
 	// Runs one recorded edit and answers whether it changed the world.
@@ -190,4 +218,205 @@ TEST_CASE(
 	CHECK(budget.PeakInstances == 1);
 	CHECK(budget.PeakArrivals == 1);
 	CHECK(budget.OverCells == 0);
+}
+
+TEST_CASE(
+	"splitting and merging cells keeps what was set on them, and undo is exact", "[studio][streaming]"
+) {
+	using engine::scene::StreamingCellDeclaration;
+	StreamingJobs jobs;
+	engine::game::RegisterGameClasses();
+	engine::world::Universe universe;
+	const auto world = universe.Create({.Name = Name("Town")});
+	studio::CommandLog commands(universe);
+	Entity sign;
+	universe.Enter(world, [&](Store &store) {
+		const Entity workspace = BuildStreamed(store, {16.0f, 16.0f, 16.0f}, 15.0f);
+		(void)Make(store, "Part", "House", workspace, {1.0f, 1.0f, 1.0f});
+		(void)Make(store, "Part", "Shed", workspace, {9.0f, 1.0f, 1.0f});
+		(void)Make(store, "Part", "Well", workspace, {-33.0f, 1.0f, 1.0f});
+		sign = Make(store, "Part", "Sign", workspace, {1.0f, 2.0f, 1.0f});
+		Set(store, sign, "StreamingMode", Name("AlwaysLoaded"));
+		(void)engine::scene::DeclareCells(store);
+		store.Each<StreamingCellDeclaration>([&](Entity, StreamingCellDeclaration &cell) {
+			if (cell.Coordinate != engine::world::CellCoordinate{-3, 0, 0}) return;
+			cell.Simulation = engine::world::CellSimulation::SuspendWhenEmpty;
+			cell.PriorityBias = 2.5f;
+			cell.Placeholder = sign;
+		});
+	});
+	// Every cell, what is set on it and how many subtrees it has.
+	const auto shape = [&] {
+		std::vector<std::string> out;
+		universe.Enter(world, [&](Store &store) {
+			(void)engine::scene::AssignCells(store);
+			std::vector<studio::StreamingCellRow> rows;
+			studio::StreamingCounters counters;
+			studio::ReadStreamingCells(store, rows, counters);
+			const auto settings = engine::scene::StreamingSettingsOf(store);
+			out.push_back(std::to_string(settings.CellSize.X));
+			for (const auto &row : rows)
+				out.push_back(
+					row.Name + " " + engine::world::Describe(row.Declaration.Simulation) + " " +
+					std::to_string(row.Declaration.PriorityBias) + " " +
+					(row.Declaration.Placeholder == sign ? "sign " : "") + std::to_string(row.Members)
+				);
+		});
+		return out;
+	};
+	studio::ResizedCells resized;
+	const auto resize = [&](bool split) {
+		return Record(universe, world, commands, [&](Store &store) {
+			resized = studio::ResizeStreamingCells(store, world, split, commands);
+			return resized.Refused.empty();
+		});
+	};
+
+	const std::vector<std::string> whole = shape();
+	REQUIRE(whole.size() == 3);
+	REQUIRE(resize(true));
+	CHECK(resized.Before == 2);
+	// The house and the shed part, and the well's cell gives all eight of its
+	// own what was set on it.
+	CHECK(resized.After == 10);
+	CHECK_FALSE(resized.WasBaked);
+	const std::vector<std::string> halves = shape();
+	CHECK(std::count_if(halves.begin(), halves.end(), [](const std::string &row) {
+			  return row.find("2.500000 sign") != std::string::npos;
+		  }) == 8);
+	CHECK(
+		std::ranges::find(
+			halves,
+			"Town/cell/0/0/0 " +
+				std::string(engine::world::Describe(engine::world::CellSimulation::Automatic)) + " 0.000000 1"
+		) != halves.end()
+	);
+
+	// Back together is what it was, and so is every step of undo and redo.
+	REQUIRE(resize(false));
+	CHECK(shape() == whole);
+	REQUIRE(commands.Undo());
+	CHECK(shape() == halves);
+	REQUIRE(commands.Undo());
+	CHECK(shape() == whole);
+	REQUIRE(commands.Redo());
+	CHECK(shape() == halves);
+
+	// Two of the eight set apart: nothing is joined, and nothing is touched.
+	universe.Enter(world, [&](Store &store) {
+		bool first = true;
+		store.Each<StreamingCellDeclaration>([&](Entity, StreamingCellDeclaration &cell) {
+			if (cell.PriorityBias == 0.0f || !first) return;
+			cell.PriorityBias = 7.0f;
+			first = false;
+		});
+	});
+	const std::vector<std::string> apart = shape();
+	CHECK_FALSE(resize(false));
+	CHECK(resized.Refused.find("set differently") != std::string::npos);
+	CHECK(shape() == apart);
+	// Eight metres is the last that can be halved.
+	REQUIRE(resize(true));
+	const std::vector<std::string> smallest = shape();
+	CHECK_FALSE(resize(true));
+	CHECK(resized.Refused.find("4 m") != std::string::npos);
+	CHECK(shape() == smallest);
+}
+
+TEST_CASE("a cell being edited in a running world is neither rested nor stored", "[studio][streaming]") {
+	using engine::world::CellCoordinate;
+	StreamingJobs jobs;
+	engine::game::RegisterGameClasses();
+	Store store("Town");
+	const Entity workspace = BuildStreamed(store, {10.0f, 10.0f, 10.0f}, 15.0f);
+	Set(store, engine::scene::WorldStreamingServiceOf(store), "Simulation", Name("SuspendWhenEmpty"));
+	const Entity far = Make(store, "Part", "Far", workspace, {505.0f, 5.0f, 5.0f});
+	(void)Make(store, "Part", "Other", workspace, {705.0f, 5.0f, 5.0f});
+	(void)engine::scene::DeclareCells(store);
+
+	studio::EditedCells held;
+	const Entity selected[] = {far, far, workspace};
+	// An edit world holds every cell, so there is nothing to hold.
+	studio::HoldEditedCells(store, selected, held);
+	CHECK(held.Cells.empty());
+
+	const auto run = [&](int ticks, std::span<const Entity> selection) {
+		for (int tick = 0; tick < ticks; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			studio::HoldEditedCells(store, selection, held);
+			engine::scene::StepCellSimulation(store, {});
+		}
+		std::map<CellCoordinate, engine::scene::CellRing> rings;
+		const auto *activities = store.Resource<engine::scene::CellActivities>();
+		REQUIRE(activities != nullptr);
+		for (const CellCoordinate cell : {CellCoordinate{50, 0, 0}, CellCoordinate{70, 0, 0}})
+			if (const auto *activity = activities->Find(cell)) rings[cell] = activity->Ring;
+		return rings;
+	};
+	auto rings = run(120, {});
+	CHECK(rings[{50, 0, 0}] == engine::scene::CellRing::Resting);
+	// Longer than one lease lasts, so it was renewed.
+	rings = run(600, selected);
+	CHECK(held.Cells == std::vector{CellCoordinate{50, 0, 0}});
+	CHECK(rings[{50, 0, 0}] == engine::scene::CellRing::Running);
+	CHECK(rings[{70, 0, 0}] == engine::scene::CellRing::Resting);
+	REQUIRE(store.Resource<engine::scene::StreamingLeases>() != nullptr);
+	CHECK(store.Resource<engine::scene::StreamingLeases>()->Leases.size() == 1);
+	// Let go of, it rests again and no lease is left.
+	rings = run(600, {});
+	CHECK(rings[{50, 0, 0}] == engine::scene::CellRing::Resting);
+	CHECK(store.Resource<engine::scene::StreamingLeases>()->Leases.empty());
+}
+
+TEST_CASE("the wormhole preview counts the cells only a mouth asks for", "[studio][streaming]") {
+	StreamingJobs jobs;
+	engine::game::RegisterGameClasses();
+	Store store("Town");
+	const Entity workspace = BuildStreamed(store, {10.0f, 10.0f, 10.0f}, 40.0f);
+	for (int at = 0; at < 4; at++) {
+		(void)Make(store, "Part", "Near", workspace, {5.0f + 10.0f * static_cast<float>(at), 5.0f, 5.0f});
+		(void)Make(store, "Part", "Far", workspace, {1005.0f + 10.0f * static_cast<float>(at), 5.0f, 5.0f});
+	}
+	const Entity here = Make(store, "Wormhole", "Here", workspace, {15.0f, 5.0f, 5.0f});
+	const Entity there = Make(store, "Wormhole", "There", workspace, {1005.0f, 5.0f, 5.0f});
+	for (const Entity mouth : {here, there})
+		Set(store, mouth, "StreamingMode", Name("AlwaysLoaded"));
+	(void)engine::scene::DeclareCells(store);
+	const std::vector<Vector3> path = {
+		{5.0f, 5.0f, 5.0f},
+		{5'000.0f, 5.0f, 5.0f},
+		{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f},
+	};
+
+	// Nothing is linked yet: no cost, and both mouths are told.
+	studio::StreamingPortalCost cost = studio::PreviewPortalCost(store, path);
+	CHECK(cost.Points == 2);
+	CHECK(cost.Mouths == 0);
+	CHECK(cost.PeakCells == 4);
+	CHECK(cost.PeakExtraCells == 0);
+	std::vector<std::string> issues = studio::ValidateStreaming(store);
+	CHECK(std::ranges::count(issues, "Here: this wormhole leads nowhere") == 1);
+	CHECK(std::ranges::count(issues, "There: this wormhole leads nowhere") == 1);
+
+	store.GetMutable<engine::scene::Wormhole>(here)->Destination = there;
+	cost = studio::PreviewPortalCost(store, path);
+	CHECK(cost.Mouths == 2);
+	CHECK(cost.OtherWorlds == 0);
+	CHECK(cost.Worst.Views == 1);
+	CHECK(cost.Worst.Deepest == 1);
+	CHECK(cost.PeakExtraCells > 0);
+	CHECK(cost.PeakExtraCells <= 4);
+	CHECK(cost.PeakExtraInstances == cost.PeakExtraCells);
+	CHECK(cost.PeakCells == 4 + cost.PeakExtraCells);
+	CHECK(cost.Where == path[0]);
+	issues = studio::ValidateStreaming(store);
+	CHECK(std::ranges::none_of(issues, [](const std::string &issue) {
+		return issue.find("wormhole") != std::string::npos;
+	}));
+
+	// A mouth to a world that is not in this game.
+	store.GetMutable<engine::scene::Wormhole>(here)->DestinationWorld = Name("Moon");
+	issues = studio::ValidateStreaming(store, [](Name name) { return name != Name("Moon"); });
+	CHECK(std::ranges::count(issues, "Here: it leads to world 'Moon', which is not here") == 1);
+	CHECK(studio::PreviewPortalCost(store, path).OtherWorlds == 1);
 }

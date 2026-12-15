@@ -1,5 +1,7 @@
 #include "../src/StreamedWorlds.hpp"
 
+#include "../src/StreamingCells.hpp"
+
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -10,11 +12,17 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cdn/LocalPublish.hpp>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -94,5 +102,144 @@ TEST_CASE(
 	content.SetUniverseContent(paths.Processed, {}, signing->Public().ToHex());
 	REQUIRE(open(content, document));
 	CHECK(document == whole);
+
+	// An import of the world alone fills it where it is prepared, and says how
+	// far it is. A cancel ends the wait.
+	REQUIRE(game::ExportWorld(universe, town, folder / "whole.aworld", error));
+	{
+		engine::world::Universe opened;
+		game::GameInfo info;
+		REQUIRE(game::LoadUniverse(opened, folder / "game.auniverse", info, error));
+		REQUIRE(game::ExportWorld(opened, opened.Find(Name("Town")), folder / "cut.aworld", error));
+	}
+	game::PreparedWorldImport prepared;
+	std::vector<float> cellsIn;
+	const auto import = [&](const studio::ContentSources &from, bool go) {
+		return game::PrepareWorldImport(
+			folder / "cut.aworld",
+			prepared,
+			error,
+			[&](game::WorldImportPhase phase, float fraction) {
+				if (phase == game::WorldImportPhase::Cells) cellsIn.push_back(fraction);
+			},
+			[&](Store &store, std::string_view place, const auto &progress, std::string &why) {
+				return studio::FillStreamedWorld(
+					store,
+					place,
+					from,
+					[&](float fraction) {
+						progress(fraction);
+						return go;
+					},
+					why
+				);
+			}
+		);
+	};
+	REQUIRE(import(content, true));
+	CHECK(cellsIn.size() >= 5);
+	CHECK(std::ranges::is_sorted(cellsIn));
+	CHECK(cellsIn.back() == 1.0f);
+	engine::world::Universe imported;
+	const auto copy = game::CommitWorldImport(imported, prepared, Name{}, error);
+	REQUIRE(copy.IsValid());
+	CHECK(game::WriteWorldDocument(imported, copy, error) == whole);
+	CHECK_FALSE(import(content, false));
+	CHECK(error == "cancelled");
+	std::filesystem::remove_all(folder);
+}
+
+TEST_CASE("a rebake keeps the last good bundles until every cell can be baked", "[studio][streaming]") {
+	namespace game = engine::game;
+	using engine::scene::StreamingCellDeclaration;
+	using engine::world::CellCoordinate;
+	using studio::CellBakeState;
+	using studio::WorldBakeStep;
+	game::RegisterGameClasses();
+	const std::filesystem::path folder = std::filesystem::temp_directory_path() / "atomic-studio-rebake";
+	std::filesystem::remove_all(folder);
+	Store store("Town");
+	BuildStreet(store, 4);
+	(void)engine::scene::DeclareCells(store);
+	std::string error;
+	uint64_t history = 1;
+	std::map<CellCoordinate, studio::CellBakeNote> notes;
+	// No time at all, so it goes a cell at a step.
+	const auto bake = [&](bool writes) {
+		studio::WorldBake job = studio::BeginWorldBake(store, "Town", history, writes);
+		WorldBakeStep step = WorldBakeStep::Working;
+		size_t steps = 0;
+		while (step == WorldBakeStep::Working) {
+			step = studio::StepWorldBake(job, store, history, folder, 0.0, error);
+			steps++;
+		}
+		CHECK(steps == job.Baker->Total());
+		notes = studio::CompareBake(store, job.Baker->Report());
+		return step;
+	};
+	const auto row = [&](int x) {
+		Entity found;
+		store.Each<const StreamingCellDeclaration>([&](Entity at, const StreamingCellDeclaration &cell) {
+			if (cell.Coordinate == CellCoordinate{x, 0, 0}) found = at;
+		});
+		REQUIRE(found != engine::ecs::NULL_ENTITY);
+		return found;
+	};
+	const auto roots = [&] {
+		std::vector<std::array<uint8_t, 32>> out;
+		for (int x = 0; x < 4; x++)
+			out.push_back(store.Get<StreamingCellDeclaration>(row(x))->Root);
+		return out;
+	};
+	const auto fileOf = [&](int x) {
+		std::ifstream file(folder / ("cells/Town/" + std::to_string(x) + "_0_0.acell"), std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(file), {});
+	};
+	const auto states = [&] {
+		std::vector<CellBakeState> out;
+		for (int x = 0; x < 4; x++)
+			out.push_back(notes.at({x, 0, 0}).State);
+		return out;
+	};
+
+	// A comparison writes nothing, and a bake writes all.
+	using enum CellBakeState;
+	CHECK(bake(false) == WorldBakeStep::Done);
+	CHECK(states() == std::vector{New, New, New, New});
+	CHECK_FALSE(std::filesystem::exists(folder / "cells"));
+	REQUIRE(bake(true) == WorldBakeStep::Done);
+	const auto good = roots();
+	const std::string goodFile = fileOf(1);
+	REQUIRE_FALSE(goodFile.empty());
+
+	// One house is edited, one goes, and one cell may only hold scenery.
+	const float clear = 0.5f;
+	const auto house = [&](const char *name) {
+		return store.FindFirstChild(engine::scene::WorkspaceOf(store), name);
+	};
+	REQUIRE(store.SetProperty(house("House1"), Name("Transparency"), &clear, sizeof(clear)));
+	store.Destroy(house("House2"));
+	store.GetMutable<StreamingCellDeclaration>(row(3))->Policy = engine::world::CellPolicy::PresentationOnly;
+	CHECK(bake(true) == WorldBakeStep::Failed);
+	CHECK(error.find("Town/cell/3/0/0") != std::string::npos);
+	CHECK(states() == std::vector{Same, Edited, Emptied, Refused});
+	CHECK(notes.at({3, 0, 0}).Why == error);
+	CHECK(roots() == good);
+	CHECK(fileOf(1) == goodFile);
+
+	// Put right, the bake goes through.
+	store.GetMutable<StreamingCellDeclaration>(row(3))->Policy = engine::world::CellPolicy::Streamed;
+	REQUIRE(bake(true) == WorldBakeStep::Done);
+	CHECK(roots()[0] == good[0]);
+	CHECK(roots()[1] != good[1]);
+	CHECK(roots()[2] == std::array<uint8_t, 32>{});
+	CHECK(fileOf(1) != goodFile);
+	CHECK(fileOf(2).empty());
+
+	// An edit while it runs ends it.
+	studio::WorldBake late = studio::BeginWorldBake(store, "Town", history, true);
+	CHECK(studio::StepWorldBake(late, store, history, folder, 0.0, error) == WorldBakeStep::Working);
+	CHECK(studio::StepWorldBake(late, store, history + 1, folder, 0.0, error) == WorldBakeStep::Failed);
+	CHECK(error.find("edited") != std::string::npos);
 	std::filesystem::remove_all(folder);
 }

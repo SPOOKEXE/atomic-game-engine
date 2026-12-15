@@ -1217,6 +1217,7 @@ namespace studio {
 		ImageComposer.reset();
 		// A prepared import owns no universe state, but its result fields belong
 		// to this editor and must outlive the task writing them.
+		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
 		WorldImportActive = false;
 
@@ -3175,7 +3176,8 @@ namespace studio {
 									engine::scene::ResolveVectorField(store, instance),
 									instance,
 									store.ComponentChangeVersion<engine::scene::GpuParticleField>() + 1,
-									store.Time().Elapsed
+									store.Time().Elapsed,
+									engine::world::WorldOriginOf(store)
 								};
 						});
 
@@ -3532,7 +3534,8 @@ namespace studio {
 											instance,
 											store.ComponentChangeVersion<engine::scene::GpuParticleField>() +
 												1,
-											store.Time().Elapsed
+											store.Time().Elapsed,
+											engine::world::WorldOriginOf(store)
 										};
 										localFieldCollected = true;
 									}
@@ -5942,7 +5945,25 @@ namespace studio {
 		ActiveWorldImportPhase.store(engine::game::WorldImportPhase::Read, std::memory_order_relaxed);
 		WorldImportActive = true;
 		State->WorldImport = std::make_unique<EditorState::WorldImportTask>();
-		State->WorldImport->Prepared = State->WorldImport->Work.Start("studio.world-import", [this, path] {
+		const std::atomic<bool> &cancelled = State->WorldImport->Cancelled;
+		const auto cells = [content = Content, &cancelled](
+							   engine::ecs::Store &store,
+							   std::string_view place,
+							   const std::function<void(float)> &progress,
+							   std::string &error
+						   ) {
+			return FillStreamedWorld(
+				store,
+				place,
+				content,
+				[&](float fraction) {
+					progress(fraction);
+					return !cancelled.load(std::memory_order_relaxed);
+				},
+				error
+			);
+		};
+		State->WorldImport->Prepared = State->WorldImport->Work.Start("studio.world-import", [this, path, cells] {
 			return engine::game::PrepareWorldImport(
 				path,
 				PreparedWorld,
@@ -5960,6 +5981,9 @@ namespace studio {
 					case engine::game::WorldImportPhase::Build:
 						overall = 0.50f;
 						break;
+					case engine::game::WorldImportPhase::Cells:
+						overall = 0.55f + 0.25f * fraction;
+						break;
 					case engine::game::WorldImportPhase::Encode:
 						overall = 0.80f + 0.15f * fraction;
 						break;
@@ -5968,7 +5992,8 @@ namespace studio {
 						break;
 					}
 					WorldImportFraction.store(overall, std::memory_order_relaxed);
-				}
+				},
+				cells
 			);
 		});
 		Say("import started: " + path.string());
@@ -6029,11 +6054,6 @@ namespace studio {
 		WorldImportActive = false;
 		WorldImportCommitPending = false;
 		if (!imported.IsValid()) {
-			Say("import failed: " + WorldImportError, LogLevel::Error);
-			return;
-		}
-		if (!RestoreStreamedWorlds(*Universe, {&imported, 1}, Content, WorldImportError)) {
-			Universe->Destroy(imported);
 			Say("import failed: " + WorldImportError, LogLevel::Error);
 			return;
 		}

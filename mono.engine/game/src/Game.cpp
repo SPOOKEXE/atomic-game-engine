@@ -3588,7 +3588,8 @@ namespace engine::game {
 		const std::filesystem::path &path,
 		PreparedWorldImport &out,
 		std::string &error,
-		const WorldImportProgress &progress
+		const WorldImportProgress &progress,
+		const WorldImportFill &fill
 	) {
 		out = {};
 		error.clear();
@@ -3654,6 +3655,16 @@ namespace engine::game {
 		if (!ReadWorldBody(parsed, root, staged, error)) {
 			out = {};
 			return false;
+		}
+		if (fill) {
+			const auto cells = [&](float fraction) {
+				if (progress) progress(WorldImportPhase::Cells, fraction);
+			};
+			cells(0.0f);
+			if (!fill(staged, out.Settings.Name.Text(), cells, error)) {
+				out = {};
+				return false;
+			}
 		}
 
 		if (progress) {

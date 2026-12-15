@@ -1,11 +1,16 @@
 #include "StreamingCells.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/game/CellBake.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/world/CellState.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -14,6 +19,7 @@
 namespace studio {
 	namespace {
 		using engine::core::Name;
+		using engine::core::Vector3;
 		using engine::ecs::Entity;
 		using engine::ecs::NULL_ENTITY;
 		using engine::ecs::Store;
@@ -54,6 +60,93 @@ namespace studio {
 				if (store.Has<engine::scene::StreamingCellDeclaration>(child)) rows.push_back(child);
 			});
 			return rows;
+		}
+
+		// Writes one property as an author would, and records it.
+		//
+		// @return False when it holds that already or will not take it.
+		bool WriteRecorded(
+			Store &store,
+			engine::world::WorldId world,
+			Entity instance,
+			std::string_view name,
+			const engine::game::PropertyValue &after,
+			const char *description,
+			CommandLog &commands
+		) {
+			const Name key(name);
+			const engine::ecs::PropertyDescriptor *property = nullptr;
+			for (const auto &candidate : store.PropertiesOf(instance))
+				if (candidate.Name == key) property = &candidate;
+			engine::game::PropertyValue before;
+			if (property == nullptr || !engine::game::ReadProperty(store, instance, *property, before) ||
+				engine::game::ValuesEqual(before, after) ||
+				!engine::game::WriteAuthoredProperty(store, instance, *property, after))
+				return false;
+			commands.RecordProperty(world, instance, key, before, after, description);
+			return true;
+		}
+
+		engine::game::PropertyValue ReferenceValue(Entity target) {
+			engine::game::PropertyValue value;
+			value.Type = engine::ecs::PropertyType::Reference;
+			value.Reference = target;
+			return value;
+		}
+
+		// What an author may set on a cell, which a split and a merge keep.
+		struct CellChoices {
+			engine::world::CellPolicy Policy = engine::world::CellPolicy::Streamed;
+			engine::world::CellSimulation Simulation = engine::world::CellSimulation::Automatic;
+			float PriorityBias = 0.0f;
+			Entity Placeholder;
+
+			static CellChoices Of(const engine::scene::StreamingCellDeclaration &cell) {
+				return {cell.Policy, cell.Simulation, cell.PriorityBias, cell.Placeholder};
+			}
+			bool operator==(const CellChoices &) const = default;
+		};
+
+		std::set<CellCoordinate> OccupiedCellsOf(const Store &store) {
+			std::set<CellCoordinate> occupied;
+			Readable(store).Each<const engine::scene::CellMember>(
+				[&](Entity, const engine::scene::CellMember &member) { occupied.insert(member.Home); }
+			);
+			return occupied;
+		}
+
+		// Names the mouths that open nothing, and those to a world there is not.
+		void CheckMouths(
+			const Store &store, const std::function<bool(Name)> &worldExists, std::vector<std::string> &issues
+		) {
+			std::array<engine::scene::WormholeState, engine::scene::MAX_SCENE_WORMHOLES> pairs;
+			const size_t count = engine::scene::ResolveWormholes(store, pairs);
+			std::set<uint64_t> open;
+			for (size_t at = 0; at < count; at++) {
+				open.insert(pairs[at].EntityA);
+				open.insert(pairs[at].EntityB);
+			}
+			std::vector<std::pair<uint64_t, std::string>> found;
+			Readable(store).Each<const engine::scene::Wormhole>([&](Entity mouth,
+																	const engine::scene::Wormhole &wormhole) {
+				if (!wormhole.Enabled || store.Has<engine::scene::OutsideWorld>(mouth)) return;
+				const std::string name(store.InstanceNameOf(mouth).Text());
+				if (const Name far = wormhole.DestinationWorld;
+					far.IsValid() && worldExists && !worldExists(far))
+					found.emplace_back(
+						mouth.Id,
+						name + ": it leads to world '" + std::string(far.Text()) + "', which is not here"
+					);
+				else if (!open.contains(mouth.Id))
+					found.emplace_back(
+						mouth.Id,
+						count == pairs.size() ? name + ": past the most wormholes a world draws"
+											  : name + ": this wormhole leads nowhere"
+					);
+			});
+			std::sort(found.begin(), found.end());
+			for (auto &[id, issue] : found)
+				issues.push_back(std::move(issue));
 		}
 	}
 
@@ -128,7 +221,8 @@ namespace studio {
 		}
 	}
 
-	std::vector<std::string> ValidateStreaming(const Store &store) {
+	std::vector<std::string>
+	ValidateStreaming(const Store &store, const std::function<bool(Name)> &worldExists) {
 		std::vector<std::string> issues;
 		const Entity service = engine::scene::WorldStreamingServiceOf(store);
 		if (service == NULL_ENTITY) return issues;
@@ -164,6 +258,7 @@ namespace studio {
 				std::to_string(homeless) +
 				" subtree(s) are in cells nobody declared. Declare cells to stream them"
 			);
+		CheckMouths(store, worldExists, issues);
 		if (!settings.Enabled) return issues;
 		size_t unbaked = 0;
 		for (const Entity row : index.Rows) {
@@ -185,10 +280,7 @@ namespace studio {
 		// The empty cells nobody set anything on go first, each photographed
 		// before it goes, so `DeclareCells` has nothing left to remove unseen.
 		(void)engine::scene::AssignCells(store);
-		std::set<CellCoordinate> occupied;
-		Readable(store).Each<const engine::scene::CellMember>(
-			[&](Entity, const engine::scene::CellMember &member) { occupied.insert(member.Home); }
-		);
+		const std::set<CellCoordinate> occupied = OccupiedCellsOf(store);
 		const std::vector<Entity> before = CellDeclarationsOf(store);
 		std::set<uint64_t> kept;
 		for (const Entity row : before) {
@@ -209,6 +301,205 @@ namespace studio {
 		return result;
 	}
 
+	ResizedCells
+	ResizeStreamingCells(Store &store, engine::world::WorldId world, bool split, CommandLog &commands) {
+		namespace limits = engine::world::cell_limits;
+		const char *const description = split ? "Split streaming cells" : "Merge streaming cells";
+		ResizedCells result;
+		const Entity service = engine::scene::WorldStreamingServiceOf(store);
+		if (service == NULL_ENTITY) {
+			result.Refused = "this world has no WorldStreamingService";
+			return result;
+		}
+		engine::game::PropertyValue size;
+		size.Type = engine::ecs::PropertyType::Vector3;
+		size.Vector3 = engine::scene::StreamingSettingsOf(store).CellSize * (split ? 0.5f : 2.0f);
+		const float shortest = std::min({size.Vector3.X, size.Vector3.Y, size.Vector3.Z});
+		const float longest = std::max({size.Vector3.X, size.Vector3.Y, size.Vector3.Z});
+		if (shortest < limits::MINIMUM_EDGE || longest > limits::MAXIMUM_EDGE) {
+			result.Refused = split ? "a cell edge cannot be shorter than 4 m"
+								   : "a cell edge cannot be longer than 16384 m";
+			return result;
+		}
+
+		// What each new cell is set to. A declared cell with nothing set
+		// still stands against a sibling that was set.
+		const std::vector<Entity> before = CellDeclarationsOf(store);
+		std::map<CellCoordinate, CellChoices> choices;
+		for (const Entity row : before) {
+			const auto &cell = *store.Get<engine::scene::StreamingCellDeclaration>(row);
+			result.WasBaked |= cell.IsBaked();
+			const CellCoordinate at = cell.Coordinate;
+			const CellChoices chosen = CellChoices::Of(cell);
+			if (split) {
+				if (chosen == CellChoices{}) continue;
+				for (int corner = 0; corner < 8; corner++)
+					choices.emplace(
+						CellCoordinate{
+							at.X * 2 + (corner & 1), at.Y * 2 + (corner >> 1 & 1), at.Z * 2 + (corner >> 2)
+						},
+						chosen
+					);
+			} else if (const auto [whole, fresh] =
+						   choices.try_emplace({at.X >> 1, at.Y >> 1, at.Z >> 1}, chosen);
+					   !fresh && whole->second != chosen) {
+				result.Refused = std::string(store.InstanceNameOf(row).Text()) +
+								 " is set differently from a cell it would join. Set them alike first";
+				return result;
+			}
+		}
+		std::erase_if(choices, [](const auto &entry) { return entry.second == CellChoices{}; });
+
+		// Where everything lands is known only on the new grid, so it is written
+		// and taken back when that is too many cells.
+		const Vector3 old = engine::scene::StreamingSettingsOf(store).CellSize;
+		const auto write = [&](const Vector3 &edge) {
+			engine::scene::StreamingSettings settings = *store.Get<engine::scene::StreamingSettings>(service);
+			settings.CellSize = edge;
+			store.Set(service, settings);
+			return engine::scene::AssignCells(store);
+		};
+		const engine::scene::CellAssignment was = engine::scene::AssignCells(store);
+		const engine::scene::CellAssignment now = write(size.Vector3);
+		std::set<CellCoordinate> cells = OccupiedCellsOf(store);
+		for (const auto &[coordinate, chosen] : choices)
+			cells.insert(coordinate);
+		const bool placed = std::all_of(cells.begin(), cells.end(), [](const CellCoordinate &cell) {
+			return engine::world::IsValid(cell);
+		});
+		(void)write(old);
+		if (cells.size() > limits::CELLS_PER_WORLD || !placed || now.Unplaced > was.Unplaced) {
+			result.Refused = cells.size() > limits::CELLS_PER_WORLD
+								 ? "that is " + std::to_string(cells.size()) +
+									   " cells, and a world has at most " +
+									   std::to_string(limits::CELLS_PER_WORLD)
+								 : "something would be past the last cell, or in too many of them";
+			return result;
+		}
+
+		for (const Entity row : before) {
+			// A reference out of a row is not in what is kept of it, so it is an
+			// edit of its own, before the row goes and after it comes.
+			(void)WriteRecorded(
+				store, world, row, "Placeholder", ReferenceValue(NULL_ENTITY), description, commands
+			);
+			commands.RecordDestroy(store, world, row, description);
+			(void)store.DestroyAuthored(row);
+		}
+		(void)WriteRecorded(store, world, service, "CellSize", size, description, commands);
+		(void)engine::scene::DeclareCells(store);
+		for (const Entity row : CellDeclarationsOf(store))
+			cells.erase(store.Get<engine::scene::StreamingCellDeclaration>(row)->Coordinate);
+		for (const CellCoordinate &empty : cells)
+			(void)engine::scene::DeclareCell(store, empty);
+		const std::vector<Entity> after = CellDeclarationsOf(store);
+		for (const Entity row : after) {
+			engine::scene::StreamingCellDeclaration cell =
+				*store.Get<engine::scene::StreamingCellDeclaration>(row);
+			const auto chosen = choices.find(cell.Coordinate);
+			if (chosen != choices.end()) {
+				cell.Policy = chosen->second.Policy;
+				cell.Simulation = chosen->second.Simulation;
+				cell.PriorityBias = chosen->second.PriorityBias;
+				store.Set(row, cell);
+			}
+			commands.RecordCreate(store, world, row, description);
+			if (chosen != choices.end() && chosen->second.Placeholder != NULL_ENTITY)
+				(void)WriteRecorded(
+					store,
+					world,
+					row,
+					"Placeholder",
+					ReferenceValue(chosen->second.Placeholder),
+					description,
+					commands
+				);
+		}
+		result.Before = before.size();
+		result.After = after.size();
+		return result;
+	}
+
+	const char *Describe(CellBakeState state) {
+		switch (state) {
+		case CellBakeState::Same:
+			return "same";
+		case CellBakeState::Edited:
+			return "edited";
+		case CellBakeState::New:
+			return "new";
+		case CellBakeState::Emptied:
+			return "emptied";
+		case CellBakeState::Refused:
+			return "refused";
+		}
+		return "unknown";
+	}
+
+	std::map<CellCoordinate, CellBakeNote>
+	CompareBake(const Store &store, const engine::game::CellBakeReport &report) {
+		std::map<CellCoordinate, CellBakeNote> notes;
+		for (const Entity row : CellDeclarationsOf(store)) {
+			const auto &cell = *store.Get<engine::scene::StreamingCellDeclaration>(row);
+			if (cell.IsBaked()) notes[cell.Coordinate] = {CellBakeState::Emptied, {}};
+		}
+		for (const engine::game::BakedCell &cell : report.Cells) {
+			const auto *declared = store.Alive(cell.Row)
+									   ? store.Get<engine::scene::StreamingCellDeclaration>(cell.Row)
+									   : nullptr;
+			if (declared == nullptr) continue;
+			notes[declared->Coordinate].State = cell.Before == engine::assets::ContentHash{}
+													? CellBakeState::New
+												: cell.Before == cell.Root ? CellBakeState::Same
+																		   : CellBakeState::Edited;
+		}
+		for (const engine::game::RefusedCell &cell : report.Refused)
+			notes[cell.Coordinate] = {CellBakeState::Refused, cell.Why};
+		return notes;
+	}
+
+	void HoldEditedCells(Store &store, std::span<const Entity> selection, EditedCells &held) {
+		constexpr float SECONDS = 4.0f;
+		if (held.World != store.Identity()) {
+			held = {};
+			held.World = store.Identity();
+		}
+		std::set<CellCoordinate> wanted;
+		if (store.HasResource<engine::scene::CellActivities>())
+			for (const Entity instance : selection) {
+				if (wanted.size() == EditedCells::MAXIMUM) break;
+				if (!store.Alive(instance)) continue;
+				const Entity root = engine::scene::CellRootOf(store, instance);
+				if (const auto *member =
+						root == NULL_ENTITY ? nullptr : store.Get<engine::scene::CellMember>(root))
+					wanted.insert(member->Home);
+			}
+		const std::vector<CellCoordinate> cells(wanted.begin(), wanted.end());
+		if (cells == held.Cells && (cells.empty() || store.Time().Tick < held.RenewTick)) return;
+		for (const uint32_t lease : held.Leases)
+			(void)engine::scene::ReleaseStreamingLease(store, lease, NULL_ENTITY);
+		held.Leases.clear();
+		held.Cells = cells;
+		const engine::world::CellGrid grid = engine::scene::StreamingGridOf(store);
+		for (const CellCoordinate &cell : cells) {
+			const engine::core::AABB box = grid.BoundsOf(cell);
+			engine::scene::StreamingLease lease;
+			lease.Centre = box.Centre();
+			// Short of the faces, so the neighbours are not asked for too.
+			lease.HalfExtent = (box.Maximum - box.Minimum) * 0.49f;
+			const float longest = std::max({lease.HalfExtent.X, lease.HalfExtent.Y, lease.HalfExtent.Z});
+			if (longest > engine::scene::MAXIMUM_LEASE_HALF_EXTENT)
+				lease.HalfExtent = lease.HalfExtent * (engine::scene::MAXIMUM_LEASE_HALF_EXTENT / longest);
+			lease.Class = engine::world::CellPriority::Gameplay;
+			lease.Needs = engine::world::CellNeed::Replication | engine::world::CellNeed::Presentation;
+			lease.Purpose = Name("studio edit");
+			if (const uint32_t id = engine::scene::TakeStreamingLease(store, lease, SECONDS); id != 0)
+				held.Leases.push_back(id);
+		}
+		const float step = store.Time().Delta > 0.0f ? store.Time().Delta : 1.0f / 60.0f;
+		held.RenewTick = store.Time().Tick + static_cast<uint64_t>(SECONDS * 0.5f / step);
+	}
+
 	size_t MoveToAlwaysLoaded(
 		Store &store, engine::world::WorldId world, std::span<const Entity> instances, CommandLog &commands
 	) {
@@ -216,21 +507,12 @@ namespace studio {
 		engine::game::PropertyValue after;
 		after.Type = engine::ecs::PropertyType::Enum;
 		after.Name = Name("AlwaysLoaded");
-		for (const Entity instance : instances) {
-			if (!store.Alive(instance)) continue;
-			const engine::ecs::PropertyDescriptor *mode = nullptr;
-			for (const auto &property : store.PropertiesOf(instance))
-				if (property.Name == Name("StreamingMode")) mode = &property;
-			engine::game::PropertyValue before;
-			if (mode == nullptr || !engine::game::ReadProperty(store, instance, *mode, before) ||
-				engine::game::ValuesEqual(before, after) ||
-				!engine::game::WriteAuthoredProperty(store, instance, *mode, after))
-				continue;
-			commands.RecordProperty(
-				world, instance, Name("StreamingMode"), before, after, "Move to always loaded"
-			);
-			changed++;
-		}
+		for (const Entity instance : instances)
+			if (store.Alive(instance) &&
+				WriteRecorded(
+					store, world, instance, "StreamingMode", after, "Move to always loaded", commands
+				))
+				changed++;
 		if (changed != 0) (void)engine::scene::AssignCells(store);
 		return changed;
 	}
@@ -284,5 +566,85 @@ namespace studio {
 		}
 		budget.Touched = static_cast<uint32_t>(std::count(touched.begin(), touched.end(), uint8_t{1}));
 		return budget;
+	}
+
+	StreamingPortalCost PreviewPortalCost(const Store &store, std::span<const engine::core::Vector3> path) {
+		using engine::world::DirectDemand;
+		StreamingPortalCost cost;
+		std::array<engine::scene::WormholeState, engine::scene::MAX_SCENE_WORMHOLES> pairs;
+		const size_t count = engine::scene::ResolveWormholes(store, pairs);
+		for (size_t at = 0; at < count; at++) {
+			if (pairs[at].RemoteSide == engine::scene::WORMHOLE_LOCAL_PAIR)
+				cost.Mouths += 2;
+			else
+				cost.OtherWorlds++;
+		}
+
+		const engine::scene::StreamingSettings settings = engine::scene::StreamingSettingsOf(store);
+		engine::scene::StreamingIndex index;
+		engine::scene::BuildStreamingIndex(store, index);
+		const CellHomes homes = CellHomesOf(store);
+		const std::vector<uint8_t> cold(index.Cells.size(), 0);
+		std::vector<DirectDemand> always;
+		for (uint32_t at = 0; at < index.Cells.size(); at++)
+			if (index.Cells[at].Policy == engine::world::CellPolicy::AlwaysLoaded)
+				always.push_back({.Cell = at});
+		engine::world::CellDemandResolver resolver;
+		std::vector<DirectDemand> direct;
+		// The cells some sources want, one byte each.
+		const auto resolve = [&](std::span<const engine::world::InterestSource> sources) {
+			direct = always;
+			engine::world::AppendReachDemand(index.Grid, index.Reaches, sources, cold, 0, direct);
+			std::vector<engine::world::CellDemand> demands;
+			(void)resolver.Resolve(
+				index.Grid, index.ByCoordinate, index.Cells, sources, direct, cold, 0, demands
+			);
+			std::vector<uint8_t> wanted(index.Cells.size(), 0);
+			for (const engine::world::CellDemand &demand : demands)
+				wanted[demand.Cell] = 1;
+			return wanted;
+		};
+
+		const size_t points = std::min(path.size(), PORTAL_POINTS);
+		for (size_t point = 0; point < points; point++) {
+			const engine::core::Vector3 &at = path[point * path.size() / points];
+			if (!std::isfinite(at.X) || !std::isfinite(at.Y) || !std::isfinite(at.Z)) continue;
+			cost.Points++;
+			engine::world::InterestSource body;
+			body.Name = Name("preview");
+			body.Kind = engine::world::InterestKind::Character;
+			body.Class = engine::world::CellPriority::Gameplay;
+			body.Position = at;
+			body.NearRange = settings.NearRange;
+			body.EnterRange = settings.StreamingRange;
+			body.LeaveRange = settings.LeaveRange;
+			std::vector<engine::world::InterestSource> sources{body};
+			engine::scene::PortalClosure closure;
+			engine::scene::AppendPortalInterest(store, settings, 0, sources, &closure);
+			const std::vector<uint8_t> here = resolve(std::span(sources).first(1));
+			const std::vector<uint8_t> all = sources.size() == 1 ? here : resolve(sources);
+			uint32_t cells = 0;
+			uint32_t extra = 0;
+			uint32_t instances = 0;
+			for (size_t cell = 0; cell < all.size(); cell++) {
+				cells += all[cell];
+				if (all[cell] == 0 || here[cell] != 0) continue;
+				extra++;
+				if (const auto home = homes.Cells.find(index.Cells[cell].Coordinate);
+					home != homes.Cells.end())
+					instances += home->second.second;
+			}
+			if (cost.Points == 1 || extra > cost.PeakExtraCells) cost.Where = at;
+			cost.PeakCells = std::max(cost.PeakCells, cells);
+			cost.PeakExtraCells = std::max(cost.PeakExtraCells, extra);
+			cost.PeakExtraInstances = std::max(cost.PeakExtraInstances, instances);
+			cost.Worst.Views = std::max(cost.Worst.Views, closure.Views);
+			cost.Worst.Arrivals = std::max(cost.Worst.Arrivals, closure.Arrivals);
+			cost.Worst.Deepest = std::max(cost.Worst.Deepest, closure.Deepest);
+			cost.Worst.Cycles = std::max(cost.Worst.Cycles, closure.Cycles);
+			cost.Worst.Hidden = std::max(cost.Worst.Hidden, closure.Hidden);
+			cost.Worst.Clipped = std::max(cost.Worst.Clipped, closure.Clipped);
+		}
+		return cost;
 	}
 }

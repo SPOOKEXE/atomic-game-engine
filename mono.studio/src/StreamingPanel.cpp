@@ -7,7 +7,9 @@
 #include "EditorState.hpp"
 #include "StreamingCells.hpp"
 
+#include <engine/assets/LocalStore.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/CellBake.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -30,6 +32,14 @@ namespace studio {
 		using engine::core::Vector3;
 		using engine::ecs::Entity;
 		using engine::ecs::Store;
+
+		// How long a bake may hold up one frame.
+		constexpr double BAKE_SECONDS = 0.008;
+
+		// Refusals listed above the table. The rest are in their rows.
+		constexpr size_t LISTED_REFUSALS = 12;
+
+		const ImVec4 PROBLEM{1.0f, 0.45f, 0.35f, 1.0f};
 
 		// Cells drawn in one viewport, nearest the eye first.
 		constexpr size_t OVERLAY_CELLS = 512;
@@ -54,6 +64,17 @@ namespace studio {
 			return text;
 		}
 
+		// How many cells a bake found in each state, leaving out the empty ones.
+		std::string NotesText(const std::map<engine::world::CellCoordinate, CellBakeNote> &notes) {
+			std::map<CellBakeState, size_t> counts;
+			for (const auto &[coordinate, note] : notes)
+				counts[note.State]++;
+			std::string text;
+			for (const auto &[state, count] : counts)
+				text += (text.empty() ? "" : "  ") + std::to_string(count) + " " + Describe(state);
+			return text.empty() ? "no cells" : text;
+		}
+
 		bool CellMatches(const StreamingCellRow &row, const std::string &filter) {
 			return filter.empty() || row.Name.find(filter) != std::string::npos;
 		}
@@ -74,13 +95,51 @@ namespace studio {
 	}
 
 	void Editor::DrawWorldStreaming() {
-		if (!ShowWorldStreaming || Universe == nullptr) return;
+		if (Universe == nullptr) return;
+		// A cell being edited in a running world is kept running, and a bake
+		// goes on, whether the panel is open or not.
+		if (StreamingPanel &panel = State->Streaming; SelectionWorld.IsValid() && IsRunning(SelectionWorld))
+			Universe->Enter(SelectionWorld, [&](Store &store) {
+				HoldEditedCells(store, Selection, panel.Edited);
+			});
+		if (StreamingPanel &panel = State->Streaming; panel.Bake) {
+			WorldBakeStep step = WorldBakeStep::Failed;
+			std::string error = "the world is gone or busy";
+			Universe->Enter(panel.BakeWorld, [&](Store &store) {
+				step = StepWorldBake(
+					*panel.Bake,
+					store,
+					Commands->HistoryRevision(),
+					engine::assets::DefaultLocalPaths().Baked,
+					BAKE_SECONDS,
+					error
+				);
+				if (step == WorldBakeStep::Working) return;
+				panel.Notes = CompareBake(store, panel.Bake->Baker->Report());
+				panel.NotesWorld = panel.BakeWorld;
+				panel.NotesHistory = Commands->HistoryRevision();
+			});
+			if (step == WorldBakeStep::Done) {
+				panel.Status = (panel.Bake->Writes ? "baked: " : "compared: ") + NotesText(panel.Notes);
+				if (panel.Bake->Writes) MarkModified();
+			} else if (step == WorldBakeStep::Failed) {
+				panel.Status = std::string(
+								   panel.Bake->Writes ? "not baked, the last bundles stay: "
+													  : "a publish would be refused: "
+							   ) +
+							   error;
+			}
+			if (step != WorldBakeStep::Working) panel.Bake.reset();
+		}
+		if (!ShowWorldStreaming) return;
 		if (!BeginPanel("World Streaming", &ShowWorldStreaming)) {
 			ImGui::End();
 			return;
 		}
 		StreamingPanel &panel = State->Streaming;
 		const bool editable = Active.IsValid() && !IsReplicaWorld(Active) && Commands != nullptr;
+		// Cells are cut from what was authored, never from where play has moved it.
+		const bool authored = editable && !IsRunning(Active);
 
 		// --- read ---------------------------------------------------------------
 		std::vector<StreamingCellRow> rows;
@@ -91,6 +150,13 @@ namespace studio {
 			Universe->Enter(Active, [&](Store &store) {
 				streamed = engine::scene::WorldStreamingServiceOf(store) != engine::ecs::NULL_ENTITY;
 				settings = engine::scene::StreamingSettingsOf(store);
+				const uint64_t version = engine::scene::StreamingDeclarationVersion(store);
+				if (streamed && authored &&
+					(panel.MemberWorld != store.Identity() || panel.MemberVersion != version)) {
+					(void)engine::scene::AssignCells(store);
+					panel.MemberWorld = store.Identity();
+					panel.MemberVersion = version;
+				}
 				ReadStreamingCells(store, rows, counters);
 				if (panel.Recording && panel.Path.size() < StreamingPanel::PATH_POINTS &&
 					(panel.Path.empty() || (panel.Path.back() - CameraFrame.Position).Magnitude() >= 1.0f))
@@ -142,6 +208,22 @@ namespace studio {
 		alwaysLoaded = ImGui::Button("Selection always loaded");
 		ImGui::EndDisabled();
 		ImGui::SameLine();
+		ImGui::BeginDisabled(!authored);
+		const bool split = ImGui::Button("Split");
+		ImGui::SetItemTooltip("Halve CellSize: every cell becomes up to eight");
+		ImGui::SameLine();
+		const bool merge = ImGui::Button("Merge");
+		ImGui::SetItemTooltip("Double CellSize: every eight cells become one");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!authored || !settings.Enabled);
+		bool rebake = ImGui::Button("Rebake");
+		ImGui::SetItemTooltip("Write every cell's bundle. A publish sends them");
+		ImGui::SameLine();
+		const bool compare = ImGui::Button("Compare");
+		ImGui::SetItemTooltip("Find the cells that no longer match their bundle. Writes nothing");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
 		validate = ImGui::Button("Validate");
 		ImGui::SameLine();
 		ImGui::Checkbox("Overlay", &ShowStreamingCells);
@@ -155,6 +237,9 @@ namespace studio {
 		ImGui::BeginDisabled(panel.Path.empty());
 		const bool simulate = ImGui::Button("Budget");
 		ImGui::EndDisabled();
+		ImGui::SameLine();
+		const bool portals = ImGui::Button("Wormhole cost");
+		ImGui::SetItemTooltip("What wormholes add along the path, or at the eye without one");
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(engine::ui::Scaled(160.0f));
 		(void)engine::ui::TextField("##filter", panel.Filter, "filter");
@@ -178,17 +263,53 @@ namespace studio {
 		} else if (panel.Recording) {
 			ImGui::Text("recording the eye: %zu points", panel.Path.size());
 		}
+		if (panel.Portals) {
+			const StreamingPortalCost &cost = *panel.Portals;
+			if (cost.Mouths + cost.OtherWorlds == 0)
+				ImGui::TextUnformatted("wormholes: none open in this world");
+			else
+				ImGui::Text(
+					"wormholes: %u mouths, %u to other worlds  %zu points  at most %u far sides seen, %u to "
+					"arrive at, %u deep  %u loops  %u left out  |  peak %u cells, %u cells and %u instances "
+					"for wormholes, at %.0f %.0f %.0f",
+					cost.Mouths,
+					cost.OtherWorlds,
+					cost.Points,
+					cost.Worst.Views,
+					cost.Worst.Arrivals,
+					cost.Worst.Deepest,
+					cost.Worst.Cycles,
+					cost.Worst.Clipped,
+					cost.PeakCells,
+					cost.PeakExtraCells,
+					cost.PeakExtraInstances,
+					cost.Where.X,
+					cost.Where.Y,
+					cost.Where.Z
+				);
+		}
+		const bool noted = panel.NotesWorld == Active && !panel.Notes.empty();
+		if (noted) {
+			if (Commands != nullptr && panel.NotesHistory != Commands->HistoryRevision())
+				ImGui::TextUnformatted("edited since the last bake or comparison");
+			size_t listed = 0;
+			for (const auto &[coordinate, note] : panel.Notes)
+				if (note.State == CellBakeState::Refused && listed++ < LISTED_REFUSALS)
+					ImGui::TextColored(PROBLEM, "%s", note.Why.c_str());
+			if (listed > LISTED_REFUSALS)
+				ImGui::TextColored(PROBLEM, "and %zu more refused", listed - LISTED_REFUSALS);
+		}
 		if (panel.Validated) {
 			if (panel.Issues.empty()) ImGui::TextUnformatted("no problems found");
 			for (const std::string &issue : panel.Issues)
-				ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s", issue.c_str());
+				ImGui::TextColored(PROBLEM, "%s", issue.c_str());
 		}
 
 		// --- table --------------------------------------------------------------
 		std::optional<engine::world::CellCoordinate> focus;
 		if (ImGui::BeginTable(
 				"##cells",
-				10,
+				11,
 				ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX |
 					ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg
 			)) {
@@ -197,6 +318,7 @@ namespace studio {
 			ImGui::TableSetupColumn("Policy");
 			ImGui::TableSetupColumn("Simulation");
 			ImGui::TableSetupColumn("Bundle");
+			ImGui::TableSetupColumn("Bake");
 			ImGui::TableSetupColumn("State");
 			ImGui::TableSetupColumn("Ring");
 			ImGui::TableSetupColumn("Wanted by");
@@ -232,17 +354,45 @@ namespace studio {
 				else
 					ImGui::TextUnformatted("-");
 				ImGui::TableNextColumn();
-				if (row.Live)
+				if (const auto note = panel.Notes.find(row.Declaration.Coordinate);
+					noted && note != panel.Notes.end()) {
+					if (note->second.State == CellBakeState::Refused) {
+						ImGui::TextColored(PROBLEM, "%s", Describe(note->second.State));
+						ImGui::SetItemTooltip("%s", note->second.Why.c_str());
+					} else {
+						ImGui::TextUnformatted(Describe(note->second.State));
+					}
+				} else {
+					ImGui::TextUnformatted("-");
+				}
+				ImGui::TableNextColumn();
+				if (!row.Live)
+					ImGui::TextUnformatted("-");
+				else if (row.Residency.Failure != engine::world::CellFailure::None)
+					// The revision shown before the failure stays live.
+					ImGui::TextColored(
+						PROBLEM,
+						"%s r%" PRIu64 ": %s, tried %u, again at tick %" PRIu64,
+						engine::world::Describe(row.Residency.Life.State),
+						row.Residency.Life.Revision,
+						engine::world::Describe(row.Residency.Failure),
+						row.Residency.Attempts,
+						row.Residency.RetryTick
+					);
+				else
 					ImGui::Text(
 						"%s r%" PRIu64 "%s",
 						engine::world::Describe(row.Residency.Life.State),
 						row.Residency.Life.Revision,
 						row.Residency.Pinned ? " pinned" : ""
 					);
-				else
-					ImGui::TextUnformatted("-");
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Ring.empty() ? "-" : row.Ring.c_str());
+				ImGui::Text(
+					"%s%s",
+					row.Ring.empty() ? "-" : row.Ring.c_str(),
+					std::ranges::binary_search(panel.Edited.Cells, row.Declaration.Coordinate) ? " edited"
+																							   : ""
+				);
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(row.Live ? ReasonText(row.Residency.Reasons).c_str() : "-");
 				ImGui::TableNextColumn();
@@ -262,35 +412,96 @@ namespace studio {
 			ReplaceSelection(Active, std::move(members));
 		}
 		if (validate && Active.IsValid()) {
-			Universe->Enter(Active, [&](Store &store) { panel.Issues = ValidateStreaming(store); });
+			Universe->Enter(Active, [&](Store &store) {
+				panel.Issues = ValidateStreaming(store, [&](engine::core::Name name) {
+					return Universe->Find(name).IsValid();
+				});
+			});
 			panel.Validated = true;
 		}
 		if (simulate && Active.IsValid())
 			Universe->Enter(Active, [&](Store &store) {
 				panel.Budget = SimulateStreamingBudget(store, panel.Path);
 			});
-		if ((declare || alwaysLoaded) && editable) {
-			const std::vector<Entity> selected = Selection;
-			const auto recording =
-				Commands->TryBeginRecording(declare ? "Declare cells" : "Move to always loaded");
-			size_t changed = 0;
-			if (recording) {
-				Universe->Enter(Active, [&](Store &store) {
-					if (declare) {
-						const DeclaredCells made = DeclareStreamingCells(store, Active, *Commands);
-						changed = made.Declared + made.Removed;
-						panel.Status = std::to_string(made.Declared) + " declared, " +
-									   std::to_string(made.Removed) + " removed";
-					} else {
-						changed = MoveToAlwaysLoaded(store, Active, selected, *Commands);
-						panel.Status = std::to_string(changed) + " always loaded";
-					}
-				});
-				FinishRecording(*recording, changed != 0 ? FinishOperation::Commit : FinishOperation::Cancel);
-			} else {
+		if (portals && Active.IsValid())
+			Universe->Enter(Active, [&](Store &store) {
+				panel.Portals = PreviewPortalCost(
+					store, panel.Path.empty() ? std::vector{CameraFrame.Position} : panel.Path
+				);
+			});
+
+		// One recorded edit. `edit` answers whether it changed the world.
+		const auto record = [&](const char *name, const auto &edit) {
+			const auto recording = Commands->TryBeginRecording(name);
+			if (!recording) {
 				panel.Status = "finish the active edit first";
+				return false;
 			}
-			if (changed != 0) MarkModified();
+			bool changed = false;
+			Universe->Enter(Active, [&](Store &store) { changed = edit(store); });
+			FinishRecording(*recording, changed ? FinishOperation::Commit : FinishOperation::Cancel);
+			if (changed) MarkModified();
+			return true;
+		};
+		const auto declareCells = [&](Store &store) {
+			const DeclaredCells made = DeclareStreamingCells(store, Active, *Commands);
+			panel.Status =
+				std::to_string(made.Declared) + " declared, " + std::to_string(made.Removed) + " removed";
+			return made.Declared + made.Removed != 0;
+		};
+		if (declare && editable) (void)record("Declare cells", declareCells);
+		if (alwaysLoaded && editable) {
+			const std::vector<Entity> selected = Selection;
+			(void)record("Move to always loaded", [&](Store &store) {
+				const size_t changed = MoveToAlwaysLoaded(store, Active, selected, *Commands);
+				panel.Status = std::to_string(changed) + " always loaded";
+				return changed != 0;
+			});
+		}
+		if ((split || merge) && authored)
+			(void)record(split ? "Split cells" : "Merge cells", [&](Store &store) {
+				const ResizedCells resized = ResizeStreamingCells(store, Active, split, *Commands);
+				panel.Status = resized.Refused.empty() ? std::to_string(resized.Before) + " cells became " +
+															 std::to_string(resized.After)
+													   : resized.Refused;
+				// The old bundles are of the old grid.
+				rebake = rebake || resized.WasBaked;
+				return resized.Refused.empty();
+			});
+		if ((rebake || compare) && authored && settings.Enabled && !panel.Bake &&
+			(!rebake || record("Declare cells", declareCells)))
+			Universe->Enter(Active, [&](Store &store) {
+				if (!rebake) (void)engine::scene::AssignCells(store);
+				panel.Bake = BeginWorldBake(
+					store, std::string(Universe->NameOf(Active).Text()), Commands->HistoryRevision(), rebake
+				);
+				panel.BakeWorld = Active;
+			});
+
+		// --- progress -----------------------------------------------------------
+		constexpr const char *BAKE_POPUP = "Cell Bake Progress";
+		if (panel.Bake && !ImGui::IsPopupOpen(BAKE_POPUP)) ImGui::OpenPopup(BAKE_POPUP);
+		ImGui::SetNextWindowSize(ImVec2(engine::ui::Scaled(460.0f), 0.0f), ImGuiCond_Appearing);
+		if (ImGui::BeginPopupModal(
+				BAKE_POPUP, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
+			)) {
+			if (!panel.Bake) {
+				ImGui::CloseCurrentPopup();
+			} else {
+				const size_t done = panel.Bake->Baker->Done();
+				const size_t total = panel.Bake->Baker->Total();
+				ImGui::Text("%s: %zu of %zu cells", panel.Bake->Writes ? "baking" : "comparing", done, total);
+				ImGui::ProgressBar(
+					total == 0 ? 1.0f : static_cast<float>(done) / static_cast<float>(total),
+					ImVec2(-1.0f, 0.0f)
+				);
+				if (ImGui::Button("Cancel")) {
+					panel.Bake.reset();
+					panel.Status = "cancelled, the last bundles stay";
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			ImGui::EndPopup();
 		}
 		ImGui::End();
 	}
