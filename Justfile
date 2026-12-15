@@ -299,6 +299,12 @@ compiler-cache-check:
 linker-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/Linker.cmake
 
+# Build a small tree while other Ninja commands hammer it.
+[group('build-check')]
+[doc("Check that concurrent Ninja commands keep every object's recorded headers.")]
+ninja-lock-check:
+    bash mono.build/tests/NinjaLock.sh
+
 # Compile small, PCH and unity targets through the shared batching helper.
 [group('build-check')]
 [doc("Compile small, PCH and unity targets through the shared batching helper.")]
@@ -457,7 +463,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -626,15 +632,15 @@ deps-check: build
     set -euo pipefail
     cd {{build}}
     missing=0
-    total=0
+    # Through the lock where there is one, so a build in progress is not read halfway.
+    ninja=./mono-ninja-locked
+    [ -x "$ninja" ] || ninja=ninja
+    recorded=$("$ninja" -t deps | sed -nE 's/^([^ ].*): #deps [1-9][0-9]*,.*/\1/p' | sort -u)
     while read -r object; do
-        total=$((total + 1))
-        recorded=$(ninja -t deps "$object" 2>/dev/null | head -1 | grep -oE '#deps [0-9]+' | grep -oE '[0-9]+' || true)
-        if [ "${recorded:-0}" = "0" ]; then
-            missing=$((missing + 1))
-            echo "no recorded headers: $object"
-        fi
-    done < <(find . -name '*.cpp.o' -path '*mono.*')
+        missing=$((missing + 1))
+        echo "no recorded headers: $object"
+    done < <(comm -23 <(find . -name '*.cpp.o' -path '*mono.*' -printf '%P\n' | sort -u) <(printf '%s\n' "$recorded"))
+    total=$(find . -name '*.cpp.o' -path '*mono.*' | wc -l)
     if [ "$missing" -gt 0 ]; then
         echo "deps-check FAILED - $missing of $total first-party object(s) track no headers."
         echo "A header change will not reach them, and the binary will mix struct layouts."
@@ -667,7 +673,9 @@ deps-check: build
 orphan-check: build
     #!/usr/bin/env bash
     set -euo pipefail
-    listing=$(ninja -C {{build}} -n -t cleandead 2>&1 || true)
+    ninja={{build}}/mono-ninja-locked
+    [ -x "$ninja" ] || ninja=ninja
+    listing=$("$ninja" -C {{build}} -n -t cleandead 2>&1 || true)
     # ninja says "N files." when asked and "Cleaning... N files." when doing, so
     # take the count off whichever it printed rather than anchoring on one.
     dead=$(printf '%s\n' "$listing" | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
@@ -711,7 +719,9 @@ orphan-clean:
     total=0
     for dir in .cache/build/*/; do
         [ -f "$dir/build.ninja" ] || continue
-        removed=$(ninja -C "$dir" -t cleandead 2>&1 | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
+        ninja="$dir/mono-ninja-locked"
+        [ -x "$ninja" ] || ninja=ninja
+        removed=$("$ninja" -C "$dir" -t cleandead 2>&1 | grep -oE '[0-9]+ files' | tail -1 | grep -oE '[0-9]+' || true)
         removed=${removed:-0}
         total=$((total + removed))
         printf '  %-12s %s file(s)\n' "$(basename "$dir")" "$removed"
