@@ -17,6 +17,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 
 namespace engine::render {
 	void CollectGpuBodyFields(ecs::Store &store, std::vector<GpuBodyFieldView> &fields) {
@@ -85,10 +86,6 @@ namespace engine::render {
 				   SameFrame(a.Frame, b.Frame) && a.Extent == b.Extent && a.Linear == b.Linear &&
 				   a.Angular == b.Angular && a.Friction == b.Friction && a.Restitution == b.Restitution &&
 				   a.Layer == b.Layer && a.Geometry == b.Geometry;
-		}
-
-		bool Before(const GpuBodyObstacle &a, const GpuBodyObstacle &b) {
-			return a.Source.Id != b.Source.Id ? a.Source.Id < b.Source.Id : a.Part < b.Part;
 		}
 
 		// A baked shape's corners, copied once and shared while the table holds
@@ -268,7 +265,7 @@ namespace engine::render {
 				}
 			}
 		);
-		std::sort(rows.begin(), rows.end(), Before);
+		std::sort(rows.begin(), rows.end(), std::mem_fn(&GpuBodyObstacle::Before));
 
 		// An anchored part moved by a script moves as fast as it went between
 		// the ticks the two collections saw.
@@ -277,9 +274,9 @@ namespace engine::render {
 		bool changed = rows.size() != obstacles.Rows.size();
 		auto before = obstacles.Rows.begin();
 		for (GpuBodyObstacle &row : rows) {
-			while (before != obstacles.Rows.end() && Before(*before, row))
+			while (before != obstacles.Rows.end() && before->Before(row))
 				++before;
-			const bool found = before != obstacles.Rows.end() && !Before(row, *before);
+			const bool found = before != obstacles.Rows.end() && !row.Before(*before);
 			if (found && !store.Has<scene::Motion>(row.Source)) {
 				if (time.Tick == obstacles.Tick) {
 					// The same tick seen again: an edit, or nothing.

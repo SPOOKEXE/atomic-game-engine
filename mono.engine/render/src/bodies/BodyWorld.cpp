@@ -97,10 +97,6 @@ namespace engine::render {
 				   a.Extent == b.Extent && a.Geometry == b.Geometry;
 		}
 
-		bool Before(const GpuBodyObstacle &a, const GpuBodyObstacle &b) {
-			return a.Source.Id != b.Source.Id ? a.Source.Id < b.Source.Id : a.Part < b.Part;
-		}
-
 		// Adds `slot` to sorted runs of dirty rows.
 		void MarkDirty(std::vector<std::pair<uint32_t, uint32_t>> &runs, uint32_t slot) {
 			runs.push_back({slot, slot + 1});
@@ -354,9 +350,9 @@ namespace engine::render {
 				}
 			};
 			for (const GpuBodyObstacle &row : obstacles.Rows) {
-				while (held != Rows.end() && Before(held->Row, row))
+				while (held != Rows.end() && held->Row.Before(row))
 					drop(*held++);
-				const bool found = held != Rows.end() && !Before(row, held->Row);
+				const bool found = held != Rows.end() && !row.Before(held->Row);
 				Held now;
 				if (found) {
 					now = std::move(*held++);

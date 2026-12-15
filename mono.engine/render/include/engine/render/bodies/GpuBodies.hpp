@@ -65,6 +65,11 @@ namespace engine::render {
 		uint32_t Layer = 1;
 		// A hull's or a mesh's corners, shared by every row of the same shape.
 		std::shared_ptr<const GpuBodyGeometry> Geometry;
+
+		// The order `GpuBodyObstacles::Rows` keeps: by source, then part.
+		bool Before(const GpuBodyObstacle &other) const {
+			return Source.Id != other.Source.Id ? Source.Id < other.Source.Id : Part < other.Part;
+		}
 	};
 
 	// Most colliders one world hands its bodies.
