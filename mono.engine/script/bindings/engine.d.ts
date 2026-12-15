@@ -2615,6 +2615,7 @@ declare interface BasePart extends PVInstance {
 	Lod3Distance: number;
 	readonly Mass: number;
 	Material: Enum.Material;
+	MaterialInstance: Material | null;
 	PostProcessEffectNode: string;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
@@ -2777,13 +2778,29 @@ declare interface Attachment extends Instance {
 }
 
 declare interface Material extends Instance {
+	ColorMap: string;
 	Effect: Enum.SurfaceEffect;
+	EmissiveMap: string;
+	HeightMap: string;
+	IndexOfRefraction: number;
 	Keywords: string;
 	MaterialId: string;
 	MaterialTexture0: string;
 	MaterialTexture1: string;
+	MetalnessMap: string;
+	NormalMap: string;
+	OcclusionMap: string;
+	PackedHeightChannel: number;
+	PackedMetalnessChannel: number;
+	PackedOcclusionChannel: number;
+	PackedPbrMap: string;
+	PackedRoughnessChannel: number;
 	Parameters: string;
+	RoughnessMap: string;
 	Shader: string;
+	SpecularFactor: number;
+	Thickness: number;
+	TransmissionFactor: number;
 }
 
 declare interface Humanoid extends Instance {
@@ -3299,6 +3316,7 @@ declare interface ClothLattice extends Instance {
 	EmissiveStrength: number;
 	Height: number;
 	Mass: number;
+	MaterialInstance: Material | null;
 	MetalnessMap: string;
 	NormalMap: string;
 	Rigidity: number;

@@ -1,10 +1,11 @@
 #pragma once
 
-// Which material an instance wears, as a component.
+// What a `Material` instance holds, and which one a part is bound to.
 //
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Entity.hpp>
 
 #include <cstdint>
 
@@ -48,8 +49,8 @@ namespace engine::scene {
 		//
 		// **On the material rather than on the part**, which is what makes it a
 		// decision an author makes once for everything wearing it - the reason
-		// `Material` is an instance at all. A part with no `Material` child is
-		// never visited by the resolve pass and draws with the engine's shader.
+		// `Material` is an instance at all. A part wearing no `Material` draws
+		// with the engine's shader.
 		//
 		// **Defaulted rather than left to the aggregate**, matching
 		// `Visual::Shader` one struct up and for the plainer reason too: every
@@ -70,5 +71,35 @@ namespace engine::scene {
 		core::Name MaterialTexture1 = {};
 		float Parameters[16] = {};
 		uint16_t ParameterMask = 0;
+
+		// The instance's own maps, channels and factors, each over the asset's
+		// when it differs from the default here. An empty `ColourMap` with no
+		// asset leaves a mesh its own textures.
+		//@{
+		core::Name ColourMap = {};
+		core::Name NormalMap = {};
+		core::Name RoughnessMap = {};
+		core::Name OcclusionMap = {};
+		core::Name HeightMap = {};
+		core::Name MetalnessMap = {};
+		core::Name EmissiveMap = {};
+		core::Name PackedPbrMap = {};
+		uint8_t RoughnessChannel = 255;
+		uint8_t OcclusionChannel = 255;
+		uint8_t HeightChannel = 255;
+		uint8_t MetalnessChannel = 255;
+		float SpecularFactor = 1.0f;
+		float TransmissionFactor = 0.0f;
+		float IndexOfRefraction = 1.5f;
+		float Thickness = 0.0f;
+		//@}
+	};
+
+	// The `Material` a part was pointed at with `MaterialInstance`, which wins
+	// over a `Material` child. Only a part that was pointed at one has the row,
+	// so many parts share one Material without holding a copy of it.
+	struct MaterialBinding {
+		// Null, dead or not a `Material` reads as no binding.
+		ecs::Entity Material = ecs::NULL_ENTITY;
 	};
 }

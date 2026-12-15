@@ -144,12 +144,26 @@ namespace client {
 			}
 		);
 
-		RepeatFilter<2> materials;
+		RepeatFilter<12> materials;
 		store.Each<const engine::scene::MaterialRef>(
 			[&out, &seen, &materials](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
-				if (materials.Repeat({material.Asset, material.Shader})) return;
-				Want(out, seen, material.Asset);
-				if (material.Shader.Text().ends_with(".ashader")) Want(out, seen, material.Shader);
+				const std::array<engine::core::Name, 12> names{
+					material.Asset,
+					material.Shader,
+					material.ColourMap,
+					material.NormalMap,
+					material.RoughnessMap,
+					material.OcclusionMap,
+					material.HeightMap,
+					material.MetalnessMap,
+					material.EmissiveMap,
+					material.PackedPbrMap,
+					material.MaterialTexture0,
+					material.MaterialTexture1
+				};
+				if (materials.Repeat(names)) return;
+				for (const engine::core::Name &name : names)
+					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
 			}
 		);
 

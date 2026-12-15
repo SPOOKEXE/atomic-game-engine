@@ -72,9 +72,10 @@ namespace client {
 	//
 	//   * `scene::Visual::Mesh` - a `MeshPart`'s geometry.
 	//   * `scene::SurfaceAppearance::ColourMap` - a part's texture, and the
-	//     field a `Material` instance resolves into, so a material's *sheet* is
-	//     covered by this row rather than by one of its own.
-	//   * `scene::MaterialRef::Asset` - the material itself.
+	//     field an `.amat` asset's *sheet* resolves into, so that is covered by
+	//     this row rather than by one of its own.
+	//   * `scene::MaterialRef` - the asset a `Material` names, and the maps and
+	//     shader textures set on the instance, asked for before a part wears it.
 	//   * `scene::Sound::SoundId` - and audio is here rather than by kind
 	//     because one of this store's own files is a six-minute MP3 that costs a
 	//     decode on arrival.

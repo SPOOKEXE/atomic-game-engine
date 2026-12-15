@@ -1,14 +1,19 @@
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
+#include <iterator>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -39,7 +44,12 @@ namespace engine::scene {
 		// both mean the same thing to a caller - there is nothing here to sample
 		// - and a separate "known to have no texture" state would be a
 		// distinction nothing can act on.
-		MaterialsOf(store).ColourMaps[material.Id()] = maps;
+		MaterialCatalogue &catalogue = MaterialsOf(store);
+		const auto [held, added] = catalogue.ColourMaps.try_emplace(material.Id(), maps);
+		if (added || held->second != maps) {
+			held->second = maps;
+			catalogue.Revision++;
+		}
 		return true;
 	}
 
@@ -51,189 +61,290 @@ namespace engine::scene {
 		return catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material);
 	}
 
+	ecs::Entity MaterialOf(const ecs::Store &store, ecs::Entity part) {
+		if (const MaterialBinding *binding = store.Get<MaterialBinding>(part);
+			binding != nullptr && store.Get<MaterialRef>(binding->Material) != nullptr)
+			return binding->Material;
+		ecs::Entity found = ecs::NULL_ENTITY;
+		store.EachChild(part, [&](ecs::Entity child) {
+			if (store.Has<MaterialRef>(child)) found = child;
+		});
+		return found;
+	}
+
+	core::Name MaterialShaderOf(const ecs::Store &store, ecs::Entity material) {
+		const MaterialRef *held = store.Get<MaterialRef>(material);
+		if (held == nullptr) return {};
+		return held->Shader.IsValid() ? held->Shader : ColourMapOf(store, held->Asset).Shader;
+	}
+
+	ecs::PropertyDescriptor MaterialInstanceProperty() {
+		ecs::PropertyDescriptor property;
+		property.Name = core::Name("MaterialInstance");
+		property.Type = ecs::PropertyType::Reference;
+		property.ReferenceClass = core::Name("Material");
+		property.Nullable = true;
+		property.Size = sizeof(ecs::Entity);
+		// Structural: the first write adds the row and an empty one takes it away.
+		property.Kind = ecs::PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<MaterialBinding>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const MaterialBinding *binding = store.Get<MaterialBinding>(instance);
+			*static_cast<ecs::Entity *>(out) =
+				binding != nullptr && store.Alive(binding->Material) ? binding->Material : ecs::NULL_ENTITY;
+			return true;
+		};
+		property.GetStoredReference = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const MaterialBinding *binding = store.Get<MaterialBinding>(instance);
+			if (binding == nullptr) return false;
+			*static_cast<ecs::Entity *>(out) = binding->Material;
+			return true;
+		};
+		property.PrepareStoredReference =
+			[](ecs::Store &store, ecs::Entity instance, ecs::Entity target) -> ecs::Entity * {
+			if (target != ecs::NULL_ENTITY && !store.Has<MaterialRef>(target)) return nullptr;
+			MaterialBinding *binding = store.GetMutable<MaterialBinding>(instance);
+			return binding == nullptr ? nullptr : &binding->Material;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const ecs::Entity target = *static_cast<const ecs::Entity *>(value);
+			if (target == ecs::NULL_ENTITY) {
+				if (store.Has<MaterialBinding>(instance)) store.Remove<MaterialBinding>(instance);
+				return true;
+			}
+			if (!store.Has<MaterialRef>(target)) return false;
+			store.Set(instance, MaterialBinding{target});
+			return true;
+		};
+		return property;
+	}
+
 	namespace {
+		// Every map, channel and factor, as the row, the instance and the asset
+		// hold it.
+		template <class Body> void EachMap(Body &&body) {
+			using Row = SurfaceAppearance;
+			using Ref = MaterialRef;
+			using Maps = MaterialMaps;
+			body(&Row::ColourMap, &Ref::ColourMap, &Maps::Colour);
+			body(&Row::NormalMap, &Ref::NormalMap, &Maps::Normal);
+			body(&Row::RoughnessMap, &Ref::RoughnessMap, &Maps::Roughness);
+			body(&Row::OcclusionMap, &Ref::OcclusionMap, &Maps::Occlusion);
+			body(&Row::HeightMap, &Ref::HeightMap, &Maps::Height);
+			body(&Row::MetalnessMap, &Ref::MetalnessMap, &Maps::Metalness);
+			body(&Row::EmissiveMap, &Ref::EmissiveMap, &Maps::Emissive);
+			body(&Row::PackedPbrMap, &Ref::PackedPbrMap, &Maps::PackedPbr);
+			body(&Row::RoughnessChannel, &Ref::RoughnessChannel, &Maps::RoughnessChannel);
+			body(&Row::OcclusionChannel, &Ref::OcclusionChannel, &Maps::OcclusionChannel);
+			body(&Row::HeightChannel, &Ref::HeightChannel, &Maps::HeightChannel);
+			body(&Row::MetalnessChannel, &Ref::MetalnessChannel, &Maps::MetalnessChannel);
+			body(&Row::SpecularFactor, &Ref::SpecularFactor, &Maps::SpecularFactor);
+			body(&Row::TransmissionFactor, &Ref::TransmissionFactor, &Maps::TransmissionFactor);
+			body(&Row::IndexOfRefraction, &Ref::IndexOfRefraction, &Maps::IndexOfRefraction);
+			body(&Row::Thickness, &Ref::Thickness, &Maps::Thickness);
+		}
+
+		// What one `Material` comes to. Only the derived fields of `Row` are read,
+		// and its maps only when `Mapped`. The default is a part wearing none.
+		struct Look {
+			SurfaceAppearance Row{};
+			bool Mapped = true;
+		};
+
+		Look LookOf(const ecs::Store &store, const MaterialCatalogue *catalogue, ecs::Entity entity) {
+			const MaterialRef &material = *store.Get<MaterialRef>(entity);
+			const MaterialMaps asset =
+				catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material.Asset);
+			const MaterialRef unset;
+			Look look;
+			// A shader with no asset and no maps of its own leaves the part's.
+			look.Mapped = material.Asset.IsValid() || !material.Shader.IsValid();
+			EachMap([&](auto row, auto own, auto shared) {
+				const bool set = !(material.*own == unset.*own);
+				look.Row.*row = set ? material.*own : asset.*shared;
+				look.Mapped = look.Mapped || set;
+			});
+			look.Row.Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
+			look.Row.Effect = ContentEffectOf(store, entity);
+			look.Row.SharedTexture0 =
+				material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
+			look.Row.SharedTexture1 =
+				material.MaterialTexture1.IsValid() ? material.MaterialTexture1 : asset.Texture1;
+			for (size_t index = 0; index < asset.Parameters.size(); ++index)
+				look.Row.SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
+													   ? material.Parameters[index]
+													   : asset.Parameters[index];
+			look.Row.SharedParameterMask =
+				static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
+			return look;
+		}
+
+		// Gives `part` a look, writing only when its row differs.
+		void Wear(
+			ecs::Store &store,
+			const LayeredShaders *layered,
+			ecs::Entity part,
+			const SurfaceAppearance &row,
+			const Look &look
+		) {
+			// A composed stack keeps its shader here: `ResolveMaterialLayers`
+			// decides it, and writing the base back would redraw the part twice.
+			core::Name shader = look.Row.Shader;
+			if (layered != nullptr && !layered->Parts.empty()) {
+				const auto held = layered->Parts.find(part.Id);
+				if (held != layered->Parts.end() && held->second.Shader == row.Shader) shader = row.Shader;
+			}
+			bool worn = row.Shader == shader && row.Effect == look.Row.Effect &&
+						row.SharedTexture0 == look.Row.SharedTexture0 &&
+						row.SharedTexture1 == look.Row.SharedTexture1 &&
+						row.SharedParameterMask == look.Row.SharedParameterMask &&
+						std::ranges::equal(row.SharedParameters, look.Row.SharedParameters);
+			if (look.Mapped)
+				EachMap([&](auto field, auto, auto) { worn = worn && row.*field == look.Row.*field; });
+			if (worn) return;
+
+			SurfaceAppearance &to = *store.GetMutableImmediate<SurfaceAppearance>(part);
+			if (look.Mapped) EachMap([&](auto field, auto, auto) { to.*field = look.Row.*field; });
+			to.Shader = shader;
+			to.Effect = look.Row.Effect;
+			to.SharedTexture0 = look.Row.SharedTexture0;
+			to.SharedTexture1 = look.Row.SharedTexture1;
+			std::ranges::copy(look.Row.SharedParameters, std::begin(to.SharedParameters));
+			to.SharedParameterMask = look.Row.SharedParameterMask;
+		}
+
+		// Clears the parts `before` names that no longer wear a `Material`, and the
+		// maps of those that still do but whose `Material` stopped giving any.
+		void Undress(
+			ecs::Store &store,
+			const LayeredShaders *layered,
+			std::vector<MaterialCatalogue::WornPart> before,
+			std::vector<MaterialCatalogue::WornPart> now
+		) {
+			const auto earlier = [](const auto &left, const auto &right) {
+				return left.Part.Id < right.Part.Id;
+			};
+			std::ranges::sort(before, earlier);
+			std::ranges::sort(now, earlier);
+			auto still = now.begin();
+			for (const MaterialCatalogue::WornPart &previous : before) {
+				while (still != now.end() && earlier(*still, previous))
+					++still;
+				const bool wearing = still != now.end() && still->Part == previous.Part;
+				if (wearing && (still->Mapped || !previous.Mapped)) continue;
+				// Null for a part that has gone or no longer draws.
+				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(previous.Part);
+				if (row == nullptr) continue;
+				// A look that never gave maps leaves the part's own.
+				Look bare{.Mapped = previous.Mapped};
+				if (wearing) {
+					bare.Row = *row;
+					const SurfaceAppearance unset;
+					EachMap([&](auto field, auto, auto) { bare.Row.*field = unset.*field; });
+				}
+				Wear(store, layered, previous.Part, *row, bare);
+			}
+		}
+
 		size_t ResolveBaseMaterials(ecs::Store &store) {
-			size_t resolved = 0;
+			const MaterialCatalogue *known = store.Resource<MaterialCatalogue>();
+			const LayeredShaders *layered = store.Resource<LayeredShaders>();
+			std::vector<MaterialCatalogue::WornPart> worn;
+			if (known != nullptr) worn.reserve(known->Worn.size());
 
-			// The parents written this pass, so the next one can tell what stopped
-			// having a material. Gathered while writing rather than in a second
-			// walk - the entity is already in hand.
-			std::vector<ecs::Entity> written, mapped;
-
-			// **`Each` and not `EachBatchParallel`, and the difference is the parent
-			// lookup** - `ResolveAttachments` states the argument and this pass has
-			// exactly the same shape. A batched walk is handed columns and no entity,
-			// so there is no handle to ask `ParentOf` about, and the parent's
-			// `SurfaceAppearance` lives in a different archetype from the material's
-			// row either way.
-			//
-			// A world with tens of thousands of material instances would want the
-			// resolved name denormalised by whatever writes it; a world with one per
-			// distinct-looking part does not. Stated rather than measured, which is
-			// the honest label.
-			store.Each<MaterialRef>(
-				[&store, &resolved, &written, &mapped](ecs::Entity entity, MaterialRef &material) {
-					const ecs::Entity parent = store.ParentOf(entity);
-					if (parent == ecs::NULL_ENTITY) {
-						return;
+			// The parts pointed at a `Material`, each shared one worked out once.
+			std::unordered_map<uint64_t, Look> looks;
+			ecs::Entity last = ecs::NULL_ENTITY;
+			const Look *look = nullptr;
+			store.Each<const MaterialBinding, const SurfaceAppearance>(
+				[&](ecs::Entity part, const MaterialBinding &binding, const SurfaceAppearance &row) {
+					if (look == nullptr || binding.Material != last) {
+						if (store.Get<MaterialRef>(binding.Material) == nullptr) return;
+						const auto [held, added] = looks.try_emplace(binding.Material.Id);
+						if (added) held->second = LookOf(store, known, binding.Material);
+						last = binding.Material;
+						look = &held->second;
 					}
-
-					// **A `SurfaceAppearance` is the test rather than a class check**,
-					// which is `ParentPlacement`'s rule one component over: anything that
-					// can be drawn carries one, and asking `IsA("BasePart")` would refuse
-					// something that legitimately has the field.
-					SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(parent);
-					if (appearance == nullptr) {
-						return;
-					}
-
-					// **Written even when it resolves to nothing**, so a material set
-					// back to `None` clears the parent rather than leaving whatever it
-					// last pointed at. That is the case `MaterialRef::Asset` calls the
-					// honest default, and a pass that skipped it would make "None" mean
-					// "keep the previous one".
-					//
-					// A shader-only material is different: it selects a pipeline but
-					// carries no replacement maps, so direct maps on the part remain the
-					// authored answer. This lets a procedural mesh use a live texture and
-					// a `ShaderScript` together without inventing an empty `.amat` asset.
-					if (material.Asset.IsValid() || !material.Shader.IsValid()) {
-						// **All seven together**, because a part half-updated from a material
-						// is worse than one not updated at all: it would draw this
-						// material's colour with the last one's normals.
-						const MaterialMaps maps = ColourMapOf(store, material.Asset);
-						appearance->ColourMap = maps.Colour;
-						appearance->NormalMap = maps.Normal;
-						appearance->RoughnessMap = maps.Roughness;
-						appearance->OcclusionMap = maps.Occlusion;
-						appearance->HeightMap = maps.Height;
-						appearance->MetalnessMap = maps.Metalness;
-						appearance->EmissiveMap = maps.Emissive;
-						appearance->PackedPbrMap = maps.PackedPbr;
-						appearance->RoughnessChannel = maps.RoughnessChannel;
-						appearance->OcclusionChannel = maps.OcclusionChannel;
-						appearance->HeightChannel = maps.HeightChannel;
-						appearance->MetalnessChannel = maps.MetalnessChannel;
-						appearance->SpecularFactor = maps.SpecularFactor;
-						appearance->TransmissionFactor = maps.TransmissionFactor;
-						appearance->IndexOfRefraction = maps.IndexOfRefraction;
-						appearance->Thickness = maps.Thickness;
-						mapped.push_back(parent);
-					}
-
-					// **From the material instance and not from the catalogue**, which
-					// is the one field here that does not come out of a published
-					// `.amat`. A shader is selected on the `Material` in the world -
-					// `MaterialRef::Shader` - because it may name a `ShaderScript` that
-					// only that world contains, and a catalogue keyed by asset name has
-					// nowhere to put an answer that differs per world.
-					const MaterialMaps asset = ColourMapOf(store, material.Asset);
-					appearance->Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
-					appearance->Effect = ContentEffectOf(store, entity);
-					// The asset's values, then the instance's over them.
-					appearance->SharedTexture0 =
-						material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
-					appearance->SharedTexture1 =
-						material.MaterialTexture1.IsValid() ? material.MaterialTexture1 : asset.Texture1;
-					for (size_t index = 0; index < asset.Parameters.size(); ++index)
-						appearance->SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
-																  ? material.Parameters[index]
-																  : asset.Parameters[index];
-					appearance->SharedParameterMask =
-						static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
-					written.push_back(parent);
-					resolved++;
+					worn.push_back({part, look->Mapped});
+					Wear(store, layered, part, row, *look);
 				}
 			);
 
-			std::sort(written.begin(), written.end(), [](ecs::Entity left, ecs::Entity right) {
-				return left.Id < right.Id;
+			// The parts wearing a child. Anything that draws has the row, so it is
+			// the test rather than a class.
+			store.Each<const MaterialRef>([&](ecs::Entity entity, const MaterialRef &) {
+				const ecs::Entity part = store.ParentOf(entity);
+				if (part == ecs::NULL_ENTITY) return;
+				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
+				if (row == nullptr || MaterialOf(store, part) != entity) return;
+				const Look own = LookOf(store, known, entity);
+				worn.push_back({part, own.Mapped});
+				Wear(store, layered, part, *row, own);
 			});
 
-			// **A world that has never had a material does not acquire a catalogue
-			// here.** `ColourMapOf` is deliberately the non-creating reader so this
-			// pass leaves an untouched world untouched, and creating the resource to
-			// store an empty list would undo that for every world in the universe.
-			MaterialCatalogue *catalogue = store.ResourceMutable<MaterialCatalogue>();
-			if (catalogue == nullptr) {
-				if (written.empty()) {
-					return resolved;
-				}
-				catalogue = &MaterialsOf(store);
+			const size_t resolved = worn.size();
+			// A world that never had a material does not acquire a catalogue here.
+			if (known == nullptr && worn.empty()) return 0;
+			MaterialCatalogue &catalogue = MaterialsOf(store);
+			if (worn != catalogue.Worn) {
+				Undress(store, layered, catalogue.Worn, worn);
+				catalogue.Worn = std::move(worn);
 			}
-
-			// Clear the parents that had a material last pass and do not now.
-			//
-			// **Written back even though it resolves to nothing**, which is the same
-			// rule as the `None` case above one level out: the field is derived, so
-			// the pass owns it, and leaving the last value would make "no material"
-			// mean "keep whatever the deleted one said".
-			for (const ecs::Entity previous : catalogue->Resolved) {
-				const bool still = std::binary_search(
-					written.begin(), written.end(), previous, [](ecs::Entity left, ecs::Entity right) {
-						return left.Id < right.Id;
-					}
-				);
-				if (still) {
-					continue;
-				}
-
-				// Null for an entity destroyed since the last pass, for one whose
-				// index has been recycled into a different entity, and for a parent
-				// that no longer draws. All three are misses rather than special
-				// cases.
-				if (SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(previous)) {
-					// Every map, for the reason the write above gives: clearing the
-					// colour and leaving the normals would draw the part untextured
-					// but still bumpy.
-					// A shader-only material never wrote the maps, so they are the part's own.
-					const bool derived =
-						std::find(catalogue->Mapped.begin(), catalogue->Mapped.end(), previous) !=
-						catalogue->Mapped.end();
-					if (derived) {
-						appearance->ColourMap = core::Name{};
-						appearance->NormalMap = core::Name{};
-						appearance->RoughnessMap = core::Name{};
-						appearance->OcclusionMap = core::Name{};
-						appearance->HeightMap = core::Name{};
-						appearance->MetalnessMap = core::Name{};
-						appearance->EmissiveMap = core::Name{};
-						appearance->PackedPbrMap = core::Name{};
-						appearance->RoughnessChannel = 255;
-						appearance->OcclusionChannel = 255;
-						appearance->HeightChannel = 255;
-						appearance->MetalnessChannel = 255;
-						appearance->SpecularFactor = 1.0f;
-						appearance->TransmissionFactor = 0.0f;
-						appearance->IndexOfRefraction = 1.5f;
-						appearance->Thickness = 0.0f;
-					}
-
-					// **And the shader with them**, for the same reason: a part
-					// whose material was deleted would otherwise go on being drawn
-					// by that material's shader, which is the one thing about it
-					// still visible after the textures had gone.
-					appearance->Shader = core::Name{};
-					appearance->Effect = SurfaceEffect::None;
-					appearance->SharedTexture0 = core::Name{};
-					appearance->SharedTexture1 = core::Name{};
-					std::fill(
-						std::begin(appearance->SharedParameters), std::end(appearance->SharedParameters), 0.0f
-					);
-					appearance->SharedParameterMask = 0;
-				}
-			}
-
-			catalogue->Resolved = std::move(written);
-			catalogue->Mapped = std::move(mapped);
 			return resolved;
 		}
 
+		uint64_t FoldStamp(uint64_t hash, uint64_t value) {
+			hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
+			return hash * 0xBF58476D1CE4E5B9ull;
+		}
+
+		template <class T> void FoldMoves(ecs::Store &store, uint64_t &stamp) {
+			store.Observe<T>();
+			stamp = FoldStamp(stamp, store.ComponentChangeVersion<T>());
+			stamp = FoldStamp(stamp, store.ComponentMembershipVersion<T>());
+		}
+
+		// Moves when anything a resolve reads does.
+		uint64_t StampOf(ecs::Store &store, const MaterialCatalogue &catalogue) {
+			uint64_t stamp = FoldStamp(1, catalogue.Revision);
+			FoldMoves<MaterialRef>(store, stamp);
+			FoldMoves<MaterialBinding>(store, stamp);
+			FoldMoves<MaterialLayer>(store, stamp);
+			FoldMoves<ContentEffect>(store, stamp);
+			FoldMoves<SurfaceAppearance>(store, stamp);
+			FoldMoves<ecs::Hierarchy>(store, stamp);
+			// A stack is composed from named text. A world holds few scripts, so
+			// they are read rather than tracking every instance's name. A sum, so
+			// walk order does not matter.
+			uint64_t scripts = 0;
+			store.Each<const ShaderSource>([&](ecs::Entity entity, const ShaderSource &source) {
+				scripts += FoldStamp(
+					FoldStamp(1, entity.Id),
+					uint64_t(store.InstanceNameOf(entity).Id()) << 32 | source.Revision
+				);
+			});
+			return FoldStamp(stamp, scripts) | 1;
+		}
 	}
 
 	size_t ResolveMaterials(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("resolve materials", engine::core::ProfileCategory::ECS);
 		const size_t resolved = ResolveBaseMaterials(store);
 		ResolveMaterialLayers(store);
+		return resolved;
+	}
+
+	size_t SyncMaterials(ecs::Store &store) {
+		if (!store.HasResource<MaterialCatalogue>() && store.CountMatching<MaterialRef>() == 0 &&
+			store.CountMatching<MaterialLayer>() == 0)
+			return 0;
+		MaterialCatalogue &catalogue = MaterialsOf(store);
+		if (catalogue.Stamp == StampOf(store, catalogue)) return catalogue.Worn.size();
+		const size_t resolved = ResolveMaterials(store);
+		// After the pass, so its own writes do not bring it back.
+		MaterialCatalogue &settled = MaterialsOf(store);
+		settled.Stamp = StampOf(store, settled);
 		return resolved;
 	}
 

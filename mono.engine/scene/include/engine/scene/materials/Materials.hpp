@@ -13,47 +13,35 @@
 //
 // ## A `Material` is an instance, not a field
 //
-// `Instance.new("Material")` under a `BasePart`, which is Roblox's arrangement
-// for `SurfaceAppearance` and is what `ROADMAP.md` v0.11's node-based asset
-// pipeline needs: a material that will eventually carry several texture
-// references has to be a *thing* with children, and a `core::Name` field on
-// `BasePart` could never grow one.
+// A material carries textures, factors, a shader and that shader's values, so it
+// is an object in the tree. It is an `Instance` and not a `PVInstance`, because it
+// has no place in the world of its own.
 //
-// **`Attachment`'s shape exactly**, down to the reason: an instance whose only
-// job is to say something about its parent, resolved by one flat pass over one
-// component type. It is an `Instance` and not a `PVInstance` for the same reason
-// an attachment is - it has no place in the world of its own.
+// ## Which parts wear it
+//
+// A part or a `ClothLattice` wears the `Material` its `MaterialInstance` names, so
+// thousands of parts share one kept in `ReplicatedStorage`. One that names none
+// wears a `Material` child, the last of several. `MaterialOf` is that rule, and
+// everything that asks what a part wears goes through it.
 //
 // ## The resolve pass, and what it writes
 //
-// `ResolveMaterials` walks every `MaterialRef` row, looks its asset up in the
-// world's `MaterialCatalogue`, and writes the resulting texture name into the
-// **parent's** `SurfaceAppearance::ColourMap`. That is the field the draw-list
-// pass already reads - `engine::render::CollectInstances` is a batched parallel loop
-// over a fixed signature, and a child lookup is precisely what that shape cannot
-// express, which is the same wall `SurfaceAppearance`'s own comment hits.
+// `ResolveMaterials` works each `Material` out once and writes the answer into the
+// `SurfaceAppearance` of every part wearing it, because the draw collection is a
+// batched walk over a fixed signature and cannot follow a reference. The
+// instance's own value wins where it was set, then the `.amat` asset's, then the
+// default. A value equal to the property's default is not set.
 //
-// **A part with no `Material` child is not visited at all**, so authoring
-// `BasePart.ColorMap` directly still works and still means what it did. A part
-// with both is authored twice and the material wins, because it is the more
-// specific statement.
+// **A part wearing nothing is not visited**, so what `MeshPart.TextureID` and the
+// other map properties wrote stays. A `Material` with a shader and nothing else
+// also leaves those maps alone.
 //
-// **A part that stops having a material is cleared, and the pass costs nothing
-// extra to do it.** Deleting a `Material` child used to leave the colour map it
-// last resolved sitting on the parent for ever, because nothing visits a part
-// that no longer has one - `docs/DEFERRED.md` D00032. The fix is not the pass
-// over every part that entry rejected, which would be a child scan per drawable
-// per tick to correct an editor-time action. It is a **difference between two
-// passes**: the resolve records which parents it wrote, and the next one clears
-// any parent in that record it did not write again. The work is proportional to
-// the number of *materials*, which is what the pass already walks.
+// **A part that stops wearing one is cleared by a difference between two
+// passes.** A destruction hook would miss a `Material` that was moved, a part
+// that was pointed elsewhere and a row that left a living instance.
 //
-// **That covers more than deletion, which is why it is this and not a
-// destruction hook.** A hook on the row leaving would miss a `Material`
-// *reparented* to another part, a `MaterialRef` removed from a still-living
-// instance, and a part whose material was moved under something with no
-// `SurfaceAppearance` - all of which leave the same stale texture and none of
-// which is a destruction.
+// The pass compares before it writes: a `SurfaceAppearance` write redraws the
+// part, asks for its content again and crosses the wire.
 //
 // ## Nothing here reads a material file
 //
@@ -74,6 +62,7 @@
 #include <vector>
 
 namespace engine::ecs {
+	struct PropertyDescriptor;
 	class Store;
 }
 
@@ -160,6 +149,8 @@ namespace engine::scene {
 				   Height.IsValid() || Metalness.IsValid() || Emissive.IsValid() || PackedPbr.IsValid() ||
 				   Shader.IsValid() || Texture0.IsValid() || Texture1.IsValid() || ParameterMask != 0;
 		}
+
+		bool operator==(const MaterialMaps &) const = default;
 	};
 
 	// @since v0.10
@@ -173,26 +164,22 @@ namespace engine::scene {
 		// written onto a component.
 		std::unordered_map<uint32_t, MaterialMaps> ColourMaps;
 
-		// The parents `ResolveMaterials` wrote on its last pass, sorted.
-		//
-		// **This is what lets a part be cleared when its material goes away**
-		// without visiting every part in the world: the next pass writes its own
-		// list and clears whatever is in this one and not in that one.
-		//
-		// **Handles rather than indices, and the generation is load-bearing.**
-		// An entity destroyed between two passes hands its index straight to the
-		// next `Create`, so an index alone would clear the colour map of an
-		// unrelated part that happened to be built in its place. `Store::Get`
-		// checks the generation and answers null for a handle that has been
-		// recycled, which turns that into a miss rather than a wrong write.
-		//
-		// Sorted so the difference is a binary search per entry rather than a
-		// scan, and because two `Material` children on one part would otherwise
-		// have to be de-duplicated by the reader.
-		std::vector<ecs::Entity> Resolved;
+		// Moves when `RecordMaterial` changes what a name resolves to.
+		uint64_t Revision = 0;
 
-		// Those among them whose maps came from a material, and so go with it.
-		std::vector<ecs::Entity> Mapped;
+		// A part wearing a `Material` after the last pass. The handle keeps its
+		// generation, so a recycled index is never cleared by mistake.
+		struct WornPart {
+			ecs::Entity Part;
+			// Its maps came from the material, and so go with it.
+			bool Mapped = false;
+			bool operator==(const WornPart &) const = default;
+		};
+		// In walk order, which repeats while nothing moves.
+		std::vector<WornPart> Worn;
+
+		// What `SyncMaterials` last resolved from. Zero is never.
+		uint64_t Stamp = 0;
 
 		// The colour map a material names, or an invalid name.
 		//
@@ -241,16 +228,41 @@ namespace engine::scene {
 	// @return The texture's name, or an invalid one.
 	MaterialMaps ColourMapOf(const ecs::Store &store, const core::Name &material);
 
-	// Writes every material instance's texture onto the part it hangs off.
+	// The `Material` `part` wears: the one its `MaterialInstance` names, else its
+	// last `Material` child. A name that points at nothing living is no name.
 	//
-	// **`PreSimulation`, ahead of anything that reads a `SurfaceAppearance`**,
-	// which is where `ResolveAttachments` runs and for the same reason: a
-	// consumer reading the derived field on the tick it was authored would
-	// otherwise draw last tick's texture for one frame.
+	// @return The `Material` instance, or `NULL_ENTITY`.
+	ecs::Entity MaterialOf(const ecs::Store &store, ecs::Entity part);
+
+	// The shader a `Material` draws with: its own, else its asset's.
+	//
+	// @param material A `Material` instance, or `NULL_ENTITY`.
+	// @return The shader's name, or an invalid one for the engine's.
+	core::Name MaterialShaderOf(const ecs::Store &store, ecs::Entity material);
+
+	// Writes what every `Material` comes to into the `SurfaceAppearance` of the
+	// parts wearing it, then composes their layers. Writes only rows that differ.
+	//
+	// **Call it on any host before reading a `SurfaceAppearance` that nothing
+	// presents**: a server resolves here, on demand, before a glTF export, a data
+	// capture or a surface read. It looks at every `Material` each time; a host
+	// that draws calls `SyncMaterials` once a frame instead.
 	//
 	// @param store The world.
-	// @return How many material instances resolved onto a parent.
+	// @return How many parts wear a `Material`.
 	size_t ResolveMaterials(ecs::Store &store);
+
+	// `ResolveMaterials`, skipped while nothing it reads has moved. The first call
+	// starts change tracking on those components. A `SurfaceAppearance` that
+	// arrived from a server counts as moved.
+	//
+	// @param store The world.
+	// @return How many parts wear a `Material`.
+	size_t SyncMaterials(ecs::Store &store);
+
+	// `MaterialInstance`: the `Material` a drawable wears, over `MaterialBinding`.
+	// It refuses anything that is not a `Material`.
+	ecs::PropertyDescriptor MaterialInstanceProperty();
 
 	// The `Material` class id, registering the tree if nobody has yet.
 	//

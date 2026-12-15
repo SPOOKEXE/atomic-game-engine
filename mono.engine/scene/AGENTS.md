@@ -12,6 +12,10 @@ installed produce this value, and mean it?** If it needs a device, a swapchain,
 an image format or a shader's struct layout, it belongs in `render`. The tier
 check catches a link to `render` and cannot catch a GPU layout written here.
 
+- `MaterialOf` says which Material a part wears: its `MaterialInstance`, else
+  its last Material child. A frame calls `SyncMaterials`, which returns at once
+  when nothing moved. Code that reads the resolved look outside a frame, on a
+  server or before an export, calls `ResolveMaterials` first.
 - `Visual::Mesh`, `Surface::Material` and a collider's geometry are
   `core::Name`, because they cross a save file and a wire.
 - Nothing that reaches `world::ViewChannel` holds a pointer.

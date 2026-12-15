@@ -8,7 +8,9 @@
 // replaces it: an instance names an asset, a catalogue says what that asset
 // resolves to, and one pass puts the answer where the draw path already looks.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -29,12 +31,15 @@ using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 using engine::scene::ColourMapOf;
+using engine::scene::MaterialBinding;
 using engine::scene::MaterialClass;
 using engine::scene::MaterialMaps;
+using engine::scene::MaterialOf;
 using engine::scene::MaterialRef;
 using engine::scene::RecordMaterial;
 using engine::scene::ResolveMaterials;
 using engine::scene::SurfaceAppearance;
+using engine::scene::SyncMaterials;
 
 namespace {
 	// **Registered before the store exists**, for `TextureCatalogue`'s reason in
@@ -57,6 +62,30 @@ namespace {
 		REQUIRE(ref != nullptr);
 		ref->Asset = asset;
 		return material;
+	}
+
+	Entity Make(Store &store, const char *klass, const char *name) {
+		const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name(klass)), name);
+		REQUIRE(made != NULL_ENTITY);
+		return made;
+	}
+
+	bool Bind(Store &store, Entity part, Entity material) {
+		return store.SetProperty(part, Name("MaterialInstance"), &material, sizeof(material));
+	}
+
+	Entity Bound(const Store &store, Entity part) {
+		Entity held = part;
+		REQUIRE(store.GetProperty(part, Name("MaterialInstance"), &held, sizeof(held)));
+		return held;
+	}
+
+	Name ColourOf(Store &store, Entity part) {
+		return store.Get<SurfaceAppearance>(part)->ColourMap;
+	}
+
+	uint64_t Writes(const Store &store) {
+		return store.ComponentChangeVersion<SurfaceAppearance>();
 	}
 }
 
@@ -310,4 +339,226 @@ TEST_CASE("shader values come from the asset, then the material, then the part",
 	CHECK(drawn.MaterialParameterMask == 0b10);
 	CHECK(drawn.MaterialTexture1 == Name());
 	CHECK_FALSE(store.Get<SurfaceAppearance>(part)->Shader.IsValid());
+}
+
+TEST_CASE("a material's own maps and factors win over its asset's", "[scene][materials]") {
+	Store store = Fresh("materials.own");
+	const Name asset("materials/base.amat");
+	REQUIRE(RecordMaterial(
+		store,
+		asset,
+		{.Colour = Name("asset.colour"),
+		 .Normal = Name("asset.normal"),
+		 .RoughnessChannel = 1,
+		 .SpecularFactor = 0.25f,
+		 .Thickness = 2.0f}
+	));
+	const Entity part = Make(store, "Part", "Wall");
+	const Entity material = Dress(store, part, asset);
+
+	const Name colour("own.colour"), packed("own.packed");
+	REQUIRE(store.SetProperty(material, Name("ColorMap"), &colour, sizeof(colour)));
+	REQUIRE(store.SetProperty(material, Name("PackedPbrMap"), &packed, sizeof(packed)));
+	const int32_t channel = 2, badChannel = 4;
+	REQUIRE(store.SetProperty(material, Name("PackedMetalnessChannel"), &channel, sizeof(channel)));
+	CHECK_FALSE(store.SetProperty(material, Name("PackedMetalnessChannel"), &badChannel, sizeof(badChannel)));
+	const float specular = 0.75f, tooMuch = 1.5f;
+	REQUIRE(store.SetProperty(material, Name("SpecularFactor"), &specular, sizeof(specular)));
+	CHECK_FALSE(store.SetProperty(material, Name("SpecularFactor"), &tooMuch, sizeof(tooMuch)));
+	bool named = false;
+	for (const auto &property : engine::ecs::Classes::Describe(MaterialClass()).Properties)
+		named =
+			named || (property.Name == Name("ColorMap") && property.Type == engine::ecs::PropertyType::Name);
+	CHECK(named);
+
+	REQUIRE(ResolveMaterials(store) == 1);
+	const SurfaceAppearance &row = *store.Get<SurfaceAppearance>(part);
+	CHECK(row.ColourMap == colour);
+	CHECK(row.NormalMap == Name("asset.normal"));
+	CHECK(row.PackedPbrMap == packed);
+	CHECK(row.MetalnessChannel == 2);
+	CHECK(row.RoughnessChannel == 1);
+	CHECK(row.SpecularFactor == 0.75f);
+	CHECK(row.Thickness == 2.0f);
+	CHECK(row.IndexOfRefraction == 1.5f);
+
+	// Back to the default is back to the asset's.
+	const Name none;
+	REQUIRE(store.SetProperty(material, Name("ColorMap"), &none, sizeof(none)));
+	ResolveMaterials(store);
+	CHECK(ColourOf(store, part) == Name("asset.colour"));
+
+	// A shader with maps of its own gives them, and takes them back with it.
+	MaterialRef &ref = *store.GetMutable<MaterialRef>(material);
+	ref = {.Asset = {}, .Shader = Name("toon")};
+	ref.NormalMap = Name("own.normal");
+	ResolveMaterials(store);
+	CHECK(store.Get<SurfaceAppearance>(part)->NormalMap == Name("own.normal"));
+	CHECK_FALSE(ColourOf(store, part).IsValid());
+	store.GetMutable<MaterialRef>(material)->NormalMap = {};
+	ResolveMaterials(store);
+	CHECK_FALSE(store.Get<SurfaceAppearance>(part)->NormalMap.IsValid());
+	CHECK(store.Get<SurfaceAppearance>(part)->Shader == Name("toon"));
+}
+
+TEST_CASE("many parts wear the material they are pointed at", "[scene][materials]") {
+	Store store = Fresh("materials.shared");
+	const Entity oak = Make(store, "Material", "Oak");
+	const Entity pine = Make(store, "Material", "Pine");
+	store.GetMutable<MaterialRef>(oak)->ColourMap = Name("oak");
+	store.GetMutable<MaterialRef>(pine)->ColourMap = Name("pine");
+	const Entity first = Make(store, "Part", "First");
+	const Entity second = Make(store, "MeshPart", "Second");
+	const Entity cloth = Make(store, "ClothLattice", "Cloth");
+
+	CHECK(Bound(store, first) == NULL_ENTITY);
+	CHECK_FALSE(store.Has<MaterialBinding>(first));
+	CHECK_FALSE(Bind(store, first, second));
+	for (const Entity part : {first, second, cloth})
+		REQUIRE(Bind(store, part, oak));
+	CHECK(Bound(store, first) == oak);
+	REQUIRE(SyncMaterials(store) == 3);
+	for (const Entity part : {first, second, cloth})
+		CHECK(ColourOf(store, part) == Name("oak"));
+
+	// Nothing moved, so nothing is written and nothing distrusts the column.
+	const uint64_t still = Writes(store);
+	CHECK(SyncMaterials(store) == 3);
+	CHECK(ResolveMaterials(store) == 3);
+	CHECK(Writes(store) == still);
+
+	// One rebind writes one row.
+	REQUIRE(Bind(store, second, pine));
+	SyncMaterials(store);
+	CHECK(ColourOf(store, second) == Name("pine"));
+	CHECK(Writes(store) == still + 1);
+
+	// A live change shows on every part that shares it.
+	store.GetMutable<MaterialRef>(oak)->ColourMap = Name("oak.worn");
+	SyncMaterials(store);
+	CHECK(ColourOf(store, first) == Name("oak.worn"));
+	CHECK(ColourOf(store, cloth) == Name("oak.worn"));
+	CHECK(ColourOf(store, second) == Name("pine"));
+
+	// A binding wins over a child, which shows once the binding has gone.
+	const Entity child = Make(store, "Material", "Child");
+	store.GetMutable<MaterialRef>(child)->ColourMap = Name("child");
+	REQUIRE(store.SetParent(child, first));
+	SyncMaterials(store);
+	CHECK(MaterialOf(store, first) == oak);
+	CHECK(ColourOf(store, first) == Name("oak.worn"));
+	store.DestroyInstance(oak);
+	SyncMaterials(store);
+	CHECK(Bound(store, first) == NULL_ENTITY);
+	CHECK(MaterialOf(store, first) == child);
+	CHECK(ColourOf(store, first) == Name("child"));
+	CHECK_FALSE(ColourOf(store, cloth).IsValid());
+
+	// A child moved to another part takes its look along.
+	REQUIRE(store.SetParent(child, cloth));
+	SyncMaterials(store);
+	CHECK_FALSE(ColourOf(store, first).IsValid());
+	CHECK(ColourOf(store, cloth) == Name("child"));
+
+	REQUIRE(Bind(store, second, NULL_ENTITY));
+	CHECK_FALSE(store.Has<MaterialBinding>(second));
+	SyncMaterials(store);
+	CHECK_FALSE(ColourOf(store, second).IsValid());
+}
+
+TEST_CASE("a resolve follows a reloaded asset and a row that arrived from a server", "[scene][materials]") {
+	Store store = Fresh("materials.arrivals");
+	const Name asset("materials/live.amat");
+	const Entity material = Make(store, "Material", "Live");
+	store.GetMutable<MaterialRef>(material)->Asset = asset;
+	const Entity part = Make(store, "Part", "Wall");
+	REQUIRE(Bind(store, part, material));
+	SyncMaterials(store);
+	CHECK_FALSE(ColourOf(store, part).IsValid());
+
+	REQUIRE(RecordMaterial(store, asset, {.Colour = Name("first")}));
+	SyncMaterials(store);
+	CHECK(ColourOf(store, part) == Name("first"));
+	REQUIRE(RecordMaterial(store, asset, {.Colour = Name("second")}));
+	SyncMaterials(store);
+	CHECK(ColourOf(store, part) == Name("second"));
+
+	// The server sends its whole row, with what it authored and no maps.
+	SurfaceAppearance arrived;
+	arrived.EmissiveStrength = 3.0f;
+	store.Set(part, arrived);
+	SyncMaterials(store);
+	CHECK(ColourOf(store, part) == Name("second"));
+	CHECK(store.Get<SurfaceAppearance>(part)->EmissiveStrength == 3.0f);
+
+	// After the change marks were cleared between frames too.
+	store.Set(part, arrived);
+	store.ClearChanges();
+	SyncMaterials(store);
+	CHECK(ColourOf(store, part) == Name("second"));
+}
+
+TEST_CASE("a copy shares an outside material and keeps its own inside one", "[scene][materials]") {
+	Store store = Fresh("materials.clone");
+	const Entity shared = Make(store, "Material", "Shared");
+	const Entity model = Make(store, "Model", "House");
+	const Entity wall = Make(store, "Part", "Wall");
+	const Entity roof = Make(store, "Part", "Roof");
+	const Entity tiles = Make(store, "Material", "Tiles");
+	for (const Entity child : {wall, roof, tiles})
+		REQUIRE(store.SetParent(child, model));
+	REQUIRE(Bind(store, wall, shared));
+	REQUIRE(Bind(store, roof, tiles));
+
+	const Entity copy = store.CloneInstance(model);
+	REQUIRE(copy != NULL_ENTITY);
+	const Entity copiedTiles = store.FindFirstChild(copy, "Tiles");
+	REQUIRE(copiedTiles != tiles);
+	CHECK(Bound(store, store.FindFirstChild(copy, "Wall")) == shared);
+	CHECK(Bound(store, store.FindFirstChild(copy, "Roof")) == copiedTiles);
+	CHECK(Bound(store, roof) == tiles);
+}
+
+TEST_CASE("a material and its users survive a snapshot", "[scene][materials]") {
+	Store store = Fresh("materials.snapshot");
+	const Entity material = Make(store, "Material", "Brick");
+	MaterialRef &ref = *store.GetMutable<MaterialRef>(material);
+	ref.Asset = Name("brick.amat");
+	ref.Shader = Name("toon");
+	ref.HeightMap = Name("brick.height");
+	ref.HeightChannel = 3;
+	ref.IndexOfRefraction = 2.0f;
+	const Entity part = Make(store, "Part", "Wall");
+	REQUIRE(Bind(store, part, material));
+
+	engine::core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store loaded = Fresh("materials.snapshot.loaded");
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(loaded.Load(reader));
+	CHECK(Bound(loaded, part) == material);
+	const MaterialRef &held = *loaded.Get<MaterialRef>(material);
+	CHECK(held.Asset == Name("brick.amat"));
+	CHECK(held.HeightMap == Name("brick.height"));
+	CHECK(held.HeightChannel == 3);
+	CHECK(held.IndexOfRefraction == 2.0f);
+
+	// A row from before a material held maps opens with its asset's name.
+	engine::core::ByteWriter older;
+	older.WriteName(Name("old.amat"));
+	older.WriteName(Name("old.shader"));
+	for (int name = 0; name < 3; ++name)
+		older.WriteName(Name());
+	older.WriteUInt16(1);
+	for (int value = 0; value < 16; ++value)
+		older.WriteFloat(4.0f);
+	engine::core::ByteReader old(older.Bytes());
+	MaterialRef read;
+	engine::ecs::Components::Describe(engine::ecs::Components::Of<MaterialRef>()).Read(old, &read, 1);
+	CHECK_FALSE(old.Failed());
+	CHECK(old.Remaining() == 0);
+	CHECK(read.Asset == Name("old.amat"));
+	CHECK(read.Shader == Name("old.shader"));
+	CHECK(read.Parameters[15] == 4.0f);
+	CHECK(read.SpecularFactor == 1.0f);
 }

@@ -918,7 +918,7 @@ namespace client {
 		// `PreRender`, ahead of the pass that reads it - `InstallPresentation`
 		// carries the argument, and this is the same three lines.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);
 		scheduler.Add("sync-rendered-tick", Phase::Replication, SyncVisibility);
@@ -1209,11 +1209,10 @@ namespace client {
 		// through `PreviousTransform`; `studio::PresentationAlpha` is that one.
 		//
 		// Nothing in the tick reads a `SurfaceAppearance`, so the phase this
-		// belongs in is the one its only consumer runs in. It now costs once per
-		// *frame* rather than once per tick, which is a walk of the material
-		// instances - a handful in a scene, against a draw list of thousands.
+		// belongs in is the one its only consumer runs in. A frame in which
+		// no material, part look or shader text moved costs a few revisions.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 
 		scheduler.Add("sync-rendered", Phase::PreRender, SyncVisibility);

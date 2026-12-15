@@ -6,6 +6,7 @@
 
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
 namespace engine::scene::part_detail {
@@ -308,62 +309,60 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// Packed PBR channels remain bytes in the draw column, but scripts carry
+	template <class Held, class Value> Held MemberOwner(Value Held::*);
+
+	// Packed PBR channels remain bytes in their component, but scripts carry
 	// integers. Keeping that conversion here gives every binding the same
 	// four-byte value and reserves 255 as the explicit "not packed" marker.
-	template <uint8_t SurfaceAppearance::*Channel>
-	PropertyDescriptor PackedPbrChannelProperty(const char *name) {
+	template <auto Channel> PropertyDescriptor PackedPbrChannelProperty(const char *name) {
+		using Held = decltype(MemberOwner(Channel));
 		PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = PropertyType::Int32;
 		property.Size = sizeof(int32_t);
 		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SurfaceAppearance>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Held>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
-			*static_cast<int32_t *>(out) = appearance->*Channel;
+			const Held *held = store.Get<Held>(instance);
+			if (held == nullptr) return false;
+			*static_cast<int32_t *>(out) = held->*Channel;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t channel = *static_cast<const int32_t *>(value);
-			if (channel < 0 || (channel > 3 && channel != 255)) {
-				return false;
-			}
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) {
-				return false;
-			}
-			appearance->*Channel = static_cast<uint8_t>(channel);
+			if (channel < 0 || (channel > 3 && channel != 255)) return false;
+			Held *held = store.GetMutableImmediate<Held>(instance);
+			if (held == nullptr) return false;
+			held->*Channel = static_cast<uint8_t>(channel);
 			return true;
 		};
 		return property;
 	}
 
-	template <float SurfaceAppearance::*Factor, int Minimum = 0, int Maximum = 1>
+	// A surface factor that refuses a value outside its range.
+	template <auto Factor, int Minimum = 0, int Maximum = 1>
 	PropertyDescriptor BoundedSurfaceFactorProperty(const char *name) {
+		using Held = decltype(MemberOwner(Factor));
 		PropertyDescriptor property;
 		property.Name = core::Name(name);
 		property.Type = PropertyType::Float;
 		property.Size = sizeof(float);
 		property.Kind = PropertyKind::Field;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SurfaceAppearance>()});
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Held>()});
 		property.Writes = property.Reads;
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const SurfaceAppearance *appearance = store.Get<SurfaceAppearance>(instance);
-			if (appearance == nullptr) return false;
-			*static_cast<float *>(out) = appearance->*Factor;
+			const Held *held = store.Get<Held>(instance);
+			if (held == nullptr) return false;
+			*static_cast<float *>(out) = held->*Factor;
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float factor = *static_cast<const float *>(value);
 			if (!std::isfinite(factor) || factor < float(Minimum) || factor > float(Maximum)) return false;
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			if (appearance == nullptr) return false;
-			appearance->*Factor = factor;
+			Held *held = store.GetMutableImmediate<Held>(instance);
+			if (held == nullptr) return false;
+			held->*Factor = factor;
 			return true;
 		};
 		return property;
@@ -640,7 +639,10 @@ namespace engine::scene::part_detail {
 		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
 		{"Material",
-		 "Material name that sets friction and bounce; the drawn look comes from a Material child."},
+		 "Material name that sets friction and bounce; the drawn look comes from MaterialInstance or a "
+		 "Material child."},
+		{"MaterialInstance",
+		 "The Material this part is drawn with, which many parts can share; empty uses a Material child."},
 		{"SurfaceName",
 		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
 		 "while Material holds the surface."},
@@ -859,12 +861,41 @@ namespace engine::scene::part_detail {
 	};
 
 	constexpr ecs::PropertyDoc MATERIAL_PROPERTY_DOCS[] = {
-		{"MaterialId", "Published material asset the parent draws with; empty draws the default texture."},
+		{"MaterialId", "Published material asset under this Material's own values; empty for none."},
 		{"Shader", "Shader that draws parts wearing this material; empty uses the engine's."},
 		{"Keywords", "Comma-separated shader switches to turn on."},
 		{"MaterialTexture0", "First texture slot the shader declares, over the asset's."},
 		{"MaterialTexture1", "Second texture slot the shader declares, over the asset's."},
 		{"Parameters", "Shader values over the asset's, as index=value pairs joined by semicolons."},
+		{"ColorMap",
+		 "Base colour texture multiplied by Color; empty uses the asset's, then the mesh's own textures."},
+		{"NormalMap", "Normal map texture; empty uses the asset's, then the mesh's normals."},
+		{"RoughnessMap", "Roughness texture; empty uses the asset's, then a constant."},
+		{"MetalnessMap", "Metalness texture; empty uses the asset's, then a constant."},
+		{"OcclusionMap", "Ambient occlusion texture; empty uses the asset's, then a constant."},
+		{"HeightMap",
+		 "Height texture used for a bounded parallax offset; empty uses the asset's, then the plain UVs."},
+		{"EmissiveMap",
+		 "Texture of the light the surface gives off, scaled by the part's EmissiveStrength; empty uses "
+		 "the asset's."},
+		{"PackedPbrMap",
+		 "One texture holding several PBR channels, picked by the Packed*Channel properties; empty uses "
+		 "the asset's."},
+		{"PackedRoughnessChannel",
+		 "PackedPbrMap channel holding roughness, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedOcclusionChannel",
+		 "PackedPbrMap channel holding occlusion, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedHeightChannel",
+		 "PackedPbrMap channel holding height, 0 to 3; 255 uses the asset's, then none."},
+		{"PackedMetalnessChannel",
+		 "PackedPbrMap channel holding metalness, 0 to 3; 255 uses the asset's, then none."},
+		{"SpecularFactor", "Specular reflection strength, 0 to 1; 1, the default, uses the asset's."},
+		{"TransmissionFactor",
+		 "How much light passes through the surface, 0 to 1; 0, the default, uses the asset's."},
+		{"IndexOfRefraction",
+		 "How much light bends passing through the surface, 1 to 3; 1.5, the default, uses the asset's."},
+		{"Thickness",
+		 "Thickness of the volume light passes through, 0 to 1000; 0, the default, uses the asset's."},
 	};
 
 	constexpr ecs::PropertyDoc LIGHT_PROPERTY_DOCS[] = {
@@ -1155,7 +1186,7 @@ namespace engine::scene::part_detail {
 		// **The alpha pair stays on `BasePart`, and the asymmetry is
 		// deliberate.** These say how the alpha of whatever is being sampled
 		// is treated, and a plain `Part` samples something the moment it has
-		// a `Material` child - a cut-out material on a `Part` needs `Clip`
+		// wears a `Material` - a cut-out material on a `Part` needs `Clip`
 		// exactly as one on a `MeshPart` does. They are not *content*, which
 		// is the line the two above fall on the far side of.
 		ecs::Classes::ClampedProperty<&SurfaceAppearance::AlphaCutoff, 0.0f, 1.0f>(basePart, "AlphaCutoff");
@@ -1166,6 +1197,7 @@ namespace engine::scene::part_detail {
 			basePart, "EmissiveStrength"
 		);
 		ecs::Classes::Computed(basePart, ResampleModeProperty());
+		ecs::Classes::Computed(basePart, MaterialInstanceProperty());
 
 		// **`Transparency` has a field to project onto now**, and it arrived
 		// with the sorted pass that makes it mean something rather than
@@ -1455,6 +1487,42 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&MaterialRef::MaterialTexture0>(materialClass, "MaterialTexture0");
 		ecs::Classes::Property<&MaterialRef::MaterialTexture1>(materialClass, "MaterialTexture1");
 		ecs::Classes::Computed(materialClass, MaterialRefParametersProperty());
+
+		// The maps, channels and factors every part wearing it is drawn with.
+		ecs::Classes::Property<&MaterialRef::ColourMap>(materialClass, "ColorMap");
+		ecs::Classes::Property<&MaterialRef::NormalMap>(materialClass, "NormalMap");
+		ecs::Classes::Property<&MaterialRef::RoughnessMap>(materialClass, "RoughnessMap");
+		ecs::Classes::Property<&MaterialRef::MetalnessMap>(materialClass, "MetalnessMap");
+		ecs::Classes::Property<&MaterialRef::OcclusionMap>(materialClass, "OcclusionMap");
+		ecs::Classes::Property<&MaterialRef::HeightMap>(materialClass, "HeightMap");
+		ecs::Classes::Property<&MaterialRef::EmissiveMap>(materialClass, "EmissiveMap");
+		ecs::Classes::Property<&MaterialRef::PackedPbrMap>(materialClass, "PackedPbrMap");
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::RoughnessChannel>("PackedRoughnessChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::OcclusionChannel>("PackedOcclusionChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::HeightChannel>("PackedHeightChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, PackedPbrChannelProperty<&MaterialRef::MetalnessChannel>("PackedMetalnessChannel")
+		);
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::SpecularFactor>("SpecularFactor")
+		);
+		ecs::Classes::Computed(
+			materialClass,
+			BoundedSurfaceFactorProperty<&MaterialRef::TransmissionFactor>("TransmissionFactor")
+		);
+		ecs::Classes::Computed(
+			materialClass,
+			BoundedSurfaceFactorProperty<&MaterialRef::IndexOfRefraction, 1, 3>("IndexOfRefraction")
+		);
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Thickness, 0, 1000>("Thickness")
+		);
 
 		// The light's shared properties. Type-specific controls are declared on
 		// the two classes that consume them, so a point light never offers an

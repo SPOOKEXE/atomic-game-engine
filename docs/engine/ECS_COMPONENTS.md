@@ -310,9 +310,10 @@ state until v0.19.
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
 | `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |
-| `scene.MaterialCatalogue` | 104 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
+| `scene.MaterialBinding` | 8 | 8 | yes | yes | . | . | . | On a drawable pointed at a shared `Material` with `MaterialInstance`: which one. It wins over a `Material` child, and a part that was never pointed at one has no row. |
+| `scene.MaterialCatalogue` | 96 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
 | `scene.MaterialLayer` | 20 | 4 | yes | . | . | . | . | On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it reads, and how it blends over the layers below it. |
-| `scene.MaterialRef` | 88 | 4 | yes | . | yes | . | . | On a `Material` instance: which material asset it names and which shader draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
+| `scene.MaterialRef` | 140 | 4 | yes | . | yes | . | . | On a `Material` instance: the material asset it names, its own maps, channels and factors over that asset's, and the shader that draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
 | `scene.MeshCatalogue` | 280 | 8 | yes | . | . | . | yes | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`. |
 | `scene.MeshCloth` | 88 | 8 | yes | yes | . | . | . | Makes its parent part's mesh cloth of any shape: elasticity, rigidity, wind, damping, collision, self collision, tearing and solver (XPBD or VBD), free under gravity except where its ClothPin children hold it to the part. |
 | `scene.MeshDeformer` | 20 | 4 | yes | . | . | . | . | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers. |
@@ -527,4 +528,4 @@ state until v0.19.
 
 ---
 
-438 components registered by the engine, 0 without a description.
+439 components registered by the engine, 0 without a description.

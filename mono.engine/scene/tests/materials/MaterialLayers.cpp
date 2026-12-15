@@ -252,3 +252,55 @@ TEST_CASE("a stack past the live limit bakes everything under the top seven", "[
 	CHECK(bakes.empty());
 	CHECK_FALSE(world.Store.Get<SurfaceAppearance>(world.Part)->BakedTexture.IsValid());
 }
+
+TEST_CASE("parts sharing a keyworded material draw one surface", "[scene][material]") {
+	World world;
+	ecs::Store &store = world.Store;
+	const auto base = store.CreateInstance(ShaderScriptClass(), "base");
+	REQUIRE(SetShaderSource(
+		store,
+		base,
+		"#pragma keyword COAT\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { o.Roughness = 0.1; }\n"
+	));
+	const auto material = store.CreateInstance(MaterialClass(), "Shared");
+	store.GetMutable<MaterialRef>(material)->Shader = core::Name("base");
+	store.GetMutable<MaterialRef>(material)->Keywords = core::Name("COAT");
+	const auto other = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "other");
+	store.Set(world.Part, MaterialBinding{material});
+	store.Set(other, MaterialBinding{material});
+
+	SyncMaterials(store);
+	const core::Name shader = store.Get<SurfaceAppearance>(world.Part)->Shader;
+	CHECK(shader.Text().starts_with("layers/base/"));
+	CHECK(store.Get<SurfaceAppearance>(other)->Shader == shader);
+	REQUIRE(store.Resource<LayeredShaders>()->Surfaces.size() == 1);
+	CHECK(store.Resource<LayeredShaders>()->Surfaces.begin()->second.Uses == 2);
+
+	// A still stack is not written again, and neither is its part.
+	world.Module("paint", PAINT);
+	const auto layer = world.Layer("paint", 1);
+	SyncMaterials(store);
+	const core::Name stacked = store.Get<SurfaceAppearance>(world.Part)->Shader;
+	CHECK(stacked != shader);
+	const uint64_t writes = store.ComponentChangeVersion<SurfaceAppearance>();
+	ResolveMaterials(store);
+	ResolveMaterials(store);
+	CHECK(store.ComponentChangeVersion<SurfaceAppearance>() == writes);
+
+	// New text for the base shows, though no part or material moved.
+	REQUIRE(SetShaderSource(
+		store,
+		base,
+		"#pragma keyword COAT\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { o.Roughness = 0.9; }\n"
+	));
+	SyncMaterials(store);
+	CHECK(store.Get<SurfaceAppearance>(world.Part)->Shader != stacked);
+
+	// Without its layer and keywords each part draws the plain shader again.
+	store.Destroy(layer);
+	store.GetMutable<MaterialRef>(material)->Keywords = core::Name{};
+	SyncMaterials(store);
+	CHECK(store.Get<SurfaceAppearance>(world.Part)->Shader == core::Name("base"));
+	CHECK(store.Get<SurfaceAppearance>(other)->Shader == core::Name("base"));
+	CHECK(store.Resource<LayeredShaders>()->Surfaces.empty());
+}

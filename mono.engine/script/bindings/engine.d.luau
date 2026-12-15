@@ -2835,6 +2835,7 @@ declare extern type BasePart extends PVInstance with
 	Lod3Distance: number
 	read Mass: number
 	Material: Enum_Material
+	MaterialInstance: Material?
 	read PostProcessEffectNode: string
 	write PostProcessEffectNode: string?
 	RenderFeatureDisableMask: number
@@ -3025,7 +3026,14 @@ declare extern type Attachment extends Instance with
 end
 
 declare extern type Material extends Instance with
+	read ColorMap: string
+	write ColorMap: string?
 	Effect: Enum_SurfaceEffect
+	read EmissiveMap: string
+	write EmissiveMap: string?
+	read HeightMap: string
+	write HeightMap: string?
+	IndexOfRefraction: number
 	read Keywords: string
 	write Keywords: string?
 	read MaterialId: string
@@ -3034,9 +3042,26 @@ declare extern type Material extends Instance with
 	write MaterialTexture0: string?
 	read MaterialTexture1: string
 	write MaterialTexture1: string?
+	read MetalnessMap: string
+	write MetalnessMap: string?
+	read NormalMap: string
+	write NormalMap: string?
+	read OcclusionMap: string
+	write OcclusionMap: string?
+	PackedHeightChannel: number
+	PackedMetalnessChannel: number
+	PackedOcclusionChannel: number
+	read PackedPbrMap: string
+	write PackedPbrMap: string?
+	PackedRoughnessChannel: number
 	Parameters: string
+	read RoughnessMap: string
+	write RoughnessMap: string?
 	read Shader: string
 	write Shader: string?
+	SpecularFactor: number
+	Thickness: number
+	TransmissionFactor: number
 end
 
 declare extern type Humanoid extends Instance with
@@ -3569,6 +3594,7 @@ declare extern type ClothLattice extends Instance with
 	EmissiveStrength: number
 	Height: number
 	Mass: number
+	MaterialInstance: Material?
 	read MetalnessMap: string
 	write MetalnessMap: string?
 	read NormalMap: string

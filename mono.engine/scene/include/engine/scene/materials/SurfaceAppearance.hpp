@@ -92,7 +92,7 @@ namespace engine::scene {
 		uint16_t MaterialParameterMask = 0;
 		//@}
 
-		// **Derived**: what the `Material` child and its asset set, which the
+		// **Derived**: what the part's `Material` and its asset set, which the
 		// part's own values above override float by float when drawn.
 		// `ResolveMaterials` writes them.
 		//@{
@@ -110,7 +110,7 @@ namespace engine::scene {
 		// Which shader this surface is drawn with, or invalid for the engine's.
 		//
 		// **Derived, exactly as the maps above are.** `ResolveMaterials` writes
-		// it from the `Material` child's `MaterialRef::Shader`, so a part is
+		// it from the part's `Material`, `MaterialRef::Shader`, so a part is
 		// authored in one place and the draw-list pass reads one column - the
 		// same arrangement, and the same reason, as `ColourMap`.
 		//
@@ -145,7 +145,7 @@ namespace engine::scene {
 		// The grade this surface's final colour goes through.
 		//
 		// **Derived, exactly as `Shader` is.** `ResolveMaterials` writes it from
-		// the `Material` child's `ContentEffect`, so thermal is chosen once per
+		// the part's `Material`'s `ContentEffect`, so thermal is chosen once per
 		// material and every part wearing it draws thermal.
 		//
 		// @since v0.26
@@ -153,6 +153,9 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason every other `Reserved` gives.
 		uint8_t Reserved[1] = {};
+
+		// Lets a pass that derives fields compare before it writes.
+		bool operator==(const SurfaceAppearance &) const = default;
 	};
 
 }

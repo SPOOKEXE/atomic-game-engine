@@ -1552,16 +1552,14 @@ namespace engine::scene {
 		void ReadMaterialCatalogues(core::ByteReader &, void *destination, size_t count) {
 			auto *catalogues = static_cast<MaterialCatalogue *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				catalogues[index].ColourMaps.clear();
 
-				// **The resolved set has to go with it, and this one is not
+				// **The dressed parts have to go with it, and that is not
 				// merely tidy.** It holds entity handles, and a load replaces
 				// the whole directory - so a handle kept across it names
 				// whatever now sits at that index, and the next pass would
 				// clear the colour map of an unrelated part exactly once,
 				// immediately after loading.
-				catalogues[index].Resolved.clear();
-				catalogues[index].Mapped.clear();
+				catalogues[index] = {};
 			}
 		}
 
@@ -1586,10 +1584,15 @@ namespace engine::scene {
 			}
 		}
 
+		// Starts a row that holds maps. No name is this long, so a row written
+		// before they existed still reads.
+		constexpr uint32_t MATERIAL_ROW_MARK = 0xFFFFFFFFu;
+
 		// A name, so a hand-written pair. The rule this file opens with.
 		void WriteMaterialRefs(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *refs = static_cast<const MaterialRef *>(source);
 			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt32(MATERIAL_ROW_MARK);
 				writer.WriteName(refs[index].Asset);
 
 				// Written the day it was added, which is `WriteVisuals`' lesson:
@@ -1603,13 +1606,41 @@ namespace engine::scene {
 				writer.WriteUInt16(refs[index].ParameterMask);
 				for (const float value : refs[index].Parameters)
 					writer.WriteFloat(value);
+				writer.WriteName(refs[index].ColourMap);
+				writer.WriteName(refs[index].NormalMap);
+				writer.WriteName(refs[index].RoughnessMap);
+				writer.WriteName(refs[index].OcclusionMap);
+				writer.WriteName(refs[index].HeightMap);
+				writer.WriteName(refs[index].MetalnessMap);
+				writer.WriteName(refs[index].EmissiveMap);
+				writer.WriteName(refs[index].PackedPbrMap);
+				writer.WriteUInt8(refs[index].RoughnessChannel);
+				writer.WriteUInt8(refs[index].OcclusionChannel);
+				writer.WriteUInt8(refs[index].HeightChannel);
+				writer.WriteUInt8(refs[index].MetalnessChannel);
+				writer.WriteFloat(refs[index].SpecularFactor);
+				writer.WriteFloat(refs[index].TransmissionFactor);
+				writer.WriteFloat(refs[index].IndexOfRefraction);
+				writer.WriteFloat(refs[index].Thickness);
 			}
 		}
 
 		void ReadMaterialRefs(core::ByteReader &reader, void *destination, size_t count) {
 			auto *refs = static_cast<MaterialRef *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				refs[index].Asset = reader.ReadName();
+				refs[index] = {};
+				const uint32_t first = reader.ReadUInt32();
+				const bool marked = first == MATERIAL_ROW_MARK;
+				if (marked) {
+					refs[index].Asset = reader.ReadName();
+				} else {
+					// The length of the asset's name, which opened an older row.
+					const std::span<const std::byte> text = reader.ReadRawView(first);
+					if (!text.empty())
+						refs[index].Asset = core::Name(
+							std::string_view(reinterpret_cast<const char *>(text.data()), text.size())
+						);
+				}
 				refs[index].Shader = reader.ReadName();
 				refs[index].Keywords = reader.ReadName();
 				refs[index].MaterialTexture0 = reader.ReadName();
@@ -1617,6 +1648,27 @@ namespace engine::scene {
 				refs[index].ParameterMask = reader.ReadUInt16();
 				for (float &value : refs[index].Parameters)
 					value = reader.ReadFloat();
+				if (!marked) continue;
+				refs[index].ColourMap = reader.ReadName();
+				refs[index].NormalMap = reader.ReadName();
+				refs[index].RoughnessMap = reader.ReadName();
+				refs[index].OcclusionMap = reader.ReadName();
+				refs[index].HeightMap = reader.ReadName();
+				refs[index].MetalnessMap = reader.ReadName();
+				refs[index].EmissiveMap = reader.ReadName();
+				refs[index].PackedPbrMap = reader.ReadName();
+				const auto channel = [&reader] {
+					const uint8_t value = reader.ReadUInt8();
+					return value <= 3 ? value : uint8_t{255};
+				};
+				refs[index].RoughnessChannel = channel();
+				refs[index].OcclusionChannel = channel();
+				refs[index].HeightChannel = channel();
+				refs[index].MetalnessChannel = channel();
+				refs[index].SpecularFactor = reader.ReadFloat();
+				refs[index].TransmissionFactor = reader.ReadFloat();
+				refs[index].IndexOfRefraction = reader.ReadFloat();
+				refs[index].Thickness = reader.ReadFloat();
 			}
 		}
 
@@ -2788,8 +2840,12 @@ namespace engine::scene {
 		 "its own final colour goes through, and a shader: a physical particle field's surface shader "
 		 "(`Shader`) or an emitter's, field's or cloud's `Content` hook (`ContentShader`)."},
 		{"scene.MaterialRef",
-		 "On a `Material` instance: which material asset it names and which shader draws the parts "
-		 "wearing it. `ResolveMaterials` reads it onto every such part."},
+		 "On a `Material` instance: the material asset it names, its own maps, channels and factors over "
+		 "that asset's, and the shader that draws the parts wearing it. `ResolveMaterials` reads it onto "
+		 "every such part."},
+		{"scene.MaterialBinding",
+		 "On a drawable pointed at a shared `Material` with `MaterialInstance`: which one. It wins over a "
+		 "`Material` child, and a part that was never pointed at one has no row."},
 		{"scene.MeshCatalogue",
 		 "Resource: what the content pump learned about each loaded mesh - triangle count and the "
 		 "texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`.",
@@ -4135,6 +4191,8 @@ namespace engine::scene {
 		RegisterBreakComponents();
 		// Appended for the same reason: the colliders that stand for a mesh.
 		RegisterShapedColliders();
+		// Appended for the same reason. One handle, so the object representation is the format.
+		ecs::Components::Register<MaterialBinding>("scene.MaterialBinding");
 	}
 
 	void RegisterSceneClasses() {

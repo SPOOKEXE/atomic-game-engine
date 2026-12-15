@@ -809,6 +809,7 @@ namespace engine::scene::part_detail {
 			 {"AlphaCutoff", "AlphaMode", "SurfaceColor", "EmissiveTint", "EmissiveStrength"})
 			TagProperty(basePart, property, "PBR");
 		TagProperty(basePart, "ResampleMode", "Rendering");
+		TagProperty(basePart, "MaterialInstance", "Material");
 
 		for (const std::string_view property :
 			 {"TextureID",

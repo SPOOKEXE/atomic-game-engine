@@ -2536,6 +2536,15 @@ bench-mesh-lod samples="5":
     cmake --build --preset bench --target bench_assets
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.mesh-decimate --samples {{samples}}
 
+# What giving 50,000 parts their Material costs a frame: still, after one factor
+# write, after one part is pointed at another, and resolved on demand.
+[group('bench')]
+[doc("Measure resolving shared Materials onto parts.")]
+material-resolve-bench samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_scene
+    ./.cache/build/bench/bench/bench_scene --suite engine.scene.bench.materials --samples {{samples}}
+
 # Headless whole-rig pose resolution. Profile/canonical diagnostics remain stdout.
 [group('bench-render')]
 [doc("Headless whole-rig pose resolution.")]

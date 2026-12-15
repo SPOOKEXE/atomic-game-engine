@@ -12,6 +12,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
@@ -254,6 +255,7 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SurfaceAppearance::EmissiveStrength, 0.0f, 16.0f>(
 			lattice, "EmissiveStrength"
 		);
+		ecs::Classes::Computed(lattice, MaterialInstanceProperty());
 		TagDeclaredProperties(lattice, core::Name("Physics"));
 		for (const std::string_view property :
 			 {"Color",
@@ -265,7 +267,8 @@ namespace engine::scene {
 			  "RoughnessMap",
 			  "MetalnessMap",
 			  "EmissiveMap",
-			  "EmissiveStrength"})
+			  "EmissiveStrength",
+			  "MaterialInstance"})
 			TagProperty(lattice, property, "Appearance");
 
 		constexpr ecs::PropertyDoc LATTICE_PROPERTY_DOCS[] = {
@@ -308,6 +311,7 @@ namespace engine::scene {
 			{"MetalnessMap", "Metalness image drawn on the cloth."},
 			{"EmissiveMap", "Image whose colour the cloth gives off as light."},
 			{"EmissiveStrength", "How brightly EmissiveMap glows, 0 to 16."},
+			{"MaterialInstance", "The Material the cloth is drawn with; empty uses a Material child."},
 		};
 		ecs::Classes::Document(lattice, LATTICE_PROPERTY_DOCS);
 

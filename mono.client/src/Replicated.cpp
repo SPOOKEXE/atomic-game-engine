@@ -956,7 +956,7 @@ namespace client {
 		// Material children arrive as authored references. Resolve their maps and
 		// shader names before collecting the replica's presentation rows.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
-			(void)engine::scene::ResolveMaterials(world);
+			(void)engine::scene::SyncMaterials(world);
 		});
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
