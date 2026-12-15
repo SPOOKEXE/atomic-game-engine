@@ -2893,6 +2893,15 @@ cell-simulation-bench samples="15":
     cmake --build --preset bench --target bench_game
     ./.cache/build/bench/bench/bench_game --suite engine.game.bench.cellsimulation --samples {{samples}}
 
+# A town of 100,000 and of 1,000,000 parts with 10,000 of them awake: the tick at
+# rest and disturbed, the queries, and the memory a part.
+[group('bench-physics')]
+[doc("Measure a million parts, nearly all still.")]
+million-parts-bench samples="1":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.million-parts --samples {{samples}} --warmup-samples 0
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]
