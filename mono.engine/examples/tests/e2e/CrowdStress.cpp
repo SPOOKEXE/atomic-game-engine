@@ -16,8 +16,8 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 

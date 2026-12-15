@@ -3,9 +3,10 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {

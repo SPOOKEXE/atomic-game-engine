@@ -4,8 +4,8 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/CollisionGroups.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 namespace engine::scene::part_detail {
 

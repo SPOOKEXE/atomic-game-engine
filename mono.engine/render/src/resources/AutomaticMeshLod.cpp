@@ -7,10 +7,10 @@
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/InheritedLod.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <algorithm>
 #include <array>

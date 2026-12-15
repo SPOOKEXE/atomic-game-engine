@@ -25,7 +25,6 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Device.hpp>
@@ -33,6 +32,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>

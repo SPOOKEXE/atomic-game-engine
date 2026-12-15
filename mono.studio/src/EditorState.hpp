@@ -40,11 +40,11 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 
 #include <atomic>

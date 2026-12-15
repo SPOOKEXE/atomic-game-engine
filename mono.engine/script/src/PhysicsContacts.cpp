@@ -2,7 +2,7 @@
 // rules between them, pairs kept apart, and which contact news a part asks for.
 //
 // Surfaces and rules are records in both directions, with the names
-// `scene/content/SurfaceTable.hpp` gives them. A record names only what it
+// `scene/materials/SurfaceTable.hpp` gives them. A record names only what it
 // changes; the rest keeps the engine's defaults, not what was there before.
 //
 // @tier L9 · shared
@@ -16,7 +16,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/ContactReporting.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <array>
 #include <cmath>

@@ -38,7 +38,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -56,6 +55,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>

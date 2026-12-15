@@ -9,7 +9,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>

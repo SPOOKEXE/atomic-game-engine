@@ -52,14 +52,14 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>

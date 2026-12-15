@@ -18,10 +18,10 @@
 #include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/MeshSource.hpp>
 
 #include <algorithm>

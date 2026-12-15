@@ -15,12 +15,12 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

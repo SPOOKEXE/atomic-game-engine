@@ -24,8 +24,8 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>

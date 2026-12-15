@@ -28,7 +28,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Instances.hpp>

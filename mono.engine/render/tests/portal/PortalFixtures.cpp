@@ -23,9 +23,9 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>

@@ -4,13 +4,14 @@
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <array>
 #include <client/ContentDemand.hpp>

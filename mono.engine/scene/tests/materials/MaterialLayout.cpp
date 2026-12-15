@@ -1,7 +1,7 @@
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

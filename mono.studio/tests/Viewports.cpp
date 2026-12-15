@@ -38,7 +38,6 @@
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -52,6 +51,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/ProceduralScene.hpp>

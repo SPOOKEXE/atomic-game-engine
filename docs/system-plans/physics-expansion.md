@@ -778,7 +778,7 @@ Still to do: the batches as a compute dispatch, see
 
 ## Materials and contact rules
 
-Done. `scene/tests/content/SurfaceTable.cpp` and
+Done. `scene/tests/materials/SurfaceTable.cpp` and
 `physics/tests/ContactResponse.cpp` hold it.
 
 A part names one `SurfaceTable` row through `Material` or `SurfaceName`. Per-part

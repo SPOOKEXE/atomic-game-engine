@@ -13,12 +13,13 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 

@@ -17,12 +17,12 @@
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
-#include <engine/scene/content/MaterialLayers.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/ext/matrix_clip_space.hpp>

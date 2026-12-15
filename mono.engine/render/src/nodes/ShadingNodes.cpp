@@ -19,7 +19,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 

@@ -12,7 +12,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/testing/Suite.hpp>
 

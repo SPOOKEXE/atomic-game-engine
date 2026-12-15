@@ -22,7 +22,6 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -35,10 +34,12 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>

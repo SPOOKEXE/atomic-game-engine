@@ -11,7 +11,6 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
@@ -23,9 +22,10 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>

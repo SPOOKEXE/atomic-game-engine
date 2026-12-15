@@ -15,7 +15,7 @@
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>

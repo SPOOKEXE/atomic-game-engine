@@ -8,7 +8,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 #include <glm/geometric.hpp>
 

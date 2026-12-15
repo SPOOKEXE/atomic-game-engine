@@ -8,10 +8,10 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <array>
 #include <string_view>

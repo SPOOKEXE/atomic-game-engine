@@ -14,7 +14,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>

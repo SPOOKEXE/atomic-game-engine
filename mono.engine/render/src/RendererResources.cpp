@@ -40,8 +40,8 @@
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <algorithm>
 

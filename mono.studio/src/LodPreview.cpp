@@ -3,9 +3,9 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/InheritedLod.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <glm/vec4.hpp>
 

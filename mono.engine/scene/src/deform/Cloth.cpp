@@ -9,10 +9,10 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
 #include <array>

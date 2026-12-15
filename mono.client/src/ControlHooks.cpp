@@ -57,9 +57,9 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
 #include <engine/script/Runtime.hpp>

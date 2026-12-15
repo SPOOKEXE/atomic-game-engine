@@ -4,7 +4,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/scene/CollisionGroups.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <optional>
 #include <string>

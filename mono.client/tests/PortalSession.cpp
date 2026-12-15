@@ -21,8 +21,8 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>

@@ -5,6 +5,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/testing/Suite.hpp>

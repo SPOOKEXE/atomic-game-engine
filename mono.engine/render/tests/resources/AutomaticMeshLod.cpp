@@ -7,9 +7,9 @@
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

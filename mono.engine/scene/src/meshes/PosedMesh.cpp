@@ -11,12 +11,12 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 

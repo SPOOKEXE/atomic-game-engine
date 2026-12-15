@@ -8,7 +8,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Signals.hpp>

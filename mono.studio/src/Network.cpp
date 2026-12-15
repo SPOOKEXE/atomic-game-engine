@@ -52,11 +52,11 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/MeshSource.hpp>
 #include <engine/ui/Theme.hpp>
 

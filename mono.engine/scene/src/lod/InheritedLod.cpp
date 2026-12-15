@@ -1,6 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/InheritedLod.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
 
 namespace engine::scene {
 

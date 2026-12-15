@@ -14,7 +14,7 @@
 // @tier L7 · shared
 
 #include <engine/ecs/Entity.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <functional>
 #include <optional>

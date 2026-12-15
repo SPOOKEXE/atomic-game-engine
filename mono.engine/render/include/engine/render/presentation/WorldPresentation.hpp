@@ -18,9 +18,9 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>

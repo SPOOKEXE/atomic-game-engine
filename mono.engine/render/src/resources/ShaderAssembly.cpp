@@ -2,7 +2,7 @@
 
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
-#include <engine/scene/content/MaterialLayout.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <algorithm>
 #include <array>

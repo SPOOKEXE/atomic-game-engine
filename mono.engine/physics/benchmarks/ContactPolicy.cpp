@@ -18,7 +18,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/ContactReporting.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <cstddef>

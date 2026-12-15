@@ -1,4 +1,4 @@
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <algorithm>
 #include <array>

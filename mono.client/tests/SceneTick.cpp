@@ -51,10 +51,10 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>

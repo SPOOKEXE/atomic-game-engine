@@ -3,8 +3,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 
 #include <algorithm>
 #include <array>

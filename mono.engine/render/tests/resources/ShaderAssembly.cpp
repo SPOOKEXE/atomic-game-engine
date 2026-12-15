@@ -8,10 +8,11 @@
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
-#include <engine/scene/content/MaterialLayers.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

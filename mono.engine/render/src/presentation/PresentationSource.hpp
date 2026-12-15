@@ -5,10 +5,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <unordered_map>
 

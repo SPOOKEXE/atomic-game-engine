@@ -33,13 +33,13 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>

@@ -3,8 +3,8 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_gpu.h>

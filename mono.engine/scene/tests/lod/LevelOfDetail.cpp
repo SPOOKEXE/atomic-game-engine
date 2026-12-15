@@ -6,8 +6,8 @@
 // says so on a phone and on a workstation alike.
 
 #include <engine/core/Name.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

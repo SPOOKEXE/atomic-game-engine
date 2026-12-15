@@ -20,9 +20,9 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
 #include <array>

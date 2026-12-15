@@ -16,8 +16,8 @@
 #include <engine/replication/Submission.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 #include <engine/testing/Suite.hpp>

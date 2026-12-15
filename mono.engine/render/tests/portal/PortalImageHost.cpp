@@ -3,7 +3,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>

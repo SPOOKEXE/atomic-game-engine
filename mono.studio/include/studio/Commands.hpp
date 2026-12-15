@@ -66,7 +66,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Document.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/world/Universe.hpp>

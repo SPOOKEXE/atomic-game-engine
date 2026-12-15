@@ -34,7 +34,6 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
@@ -50,6 +49,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
 #include <array>

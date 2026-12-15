@@ -3,8 +3,8 @@
 #include "BoneControllerMethods.hpp"
 
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/ScriptCall.hpp>
 
 #include <glm/gtc/quaternion.hpp>

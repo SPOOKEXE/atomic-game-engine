@@ -14,7 +14,7 @@
 #include <engine/physics/ContactResponse.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/Theme.hpp>

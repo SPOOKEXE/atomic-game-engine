@@ -6,8 +6,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 

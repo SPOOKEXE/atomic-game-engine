@@ -74,11 +74,11 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>

@@ -14,8 +14,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
-#include <engine/scene/content/SurfaceTable.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>

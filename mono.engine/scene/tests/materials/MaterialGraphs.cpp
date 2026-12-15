@@ -1,7 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/content/MaterialGraphs.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

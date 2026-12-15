@@ -7,8 +7,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
-#include <engine/scene/InheritedLod.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/lod/InheritedLod.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

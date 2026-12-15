@@ -8,7 +8,7 @@
 #include <engine/assets/MeshDecimate.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/parallel/Tasks.hpp>
-#include <engine/scene/LevelOfDetail.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <cstddef>

@@ -3,7 +3,8 @@
 
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 TEST_SUITE_ID("engine.render.portalimageruntimecontent")
 TEST_DEPENDS("engine.render.portalimageruntime")

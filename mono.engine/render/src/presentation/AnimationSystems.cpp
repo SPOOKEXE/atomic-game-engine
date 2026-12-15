@@ -2,7 +2,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
-#include <engine/scene/characters/Skinning.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 
 namespace engine::render {
 	void RegisterAnimationPresentationSystems(ecs::Scheduler &scheduler) {

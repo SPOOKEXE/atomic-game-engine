@@ -11,9 +11,9 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/RigExport.hpp>
 #include <engine/script/Runtime.hpp>

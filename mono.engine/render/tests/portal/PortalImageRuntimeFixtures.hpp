@@ -37,12 +37,12 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/content/Materials.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/HostLink.hpp>
 #include <engine/world/Universe.hpp>

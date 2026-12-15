@@ -14,7 +14,7 @@
 //
 // @tier L7 · shared
 
-#include <engine/scene/SurfaceAppearance.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <array>
 #include <cstdint>

@@ -97,7 +97,7 @@ Each leaves the tree building and is one or two commits.
 - [x] 3. Script `math.*` in both languages, declarations, every caller ported, the seven old names removed. `docs/engine/MATH.md` is the reference and has the migration table.
 - [x] 4. `EditableMesh:SetGeometryFromMesh` replaces `GeometryService:ApplyTo`.
 - [x] 5. `GltfService` becomes the `Gltf` global.
-- [ ] 6. `scene/lod/`, `scene/meshes/Skinning.hpp`, `scene/materials/`: header moves only, one batch. About 150 files include one of the nine headers, so it needs a tree with no other open edits in them.
+- [x] 6. `scene/lod/`, `scene/meshes/Skinning.hpp`, `scene/materials/`: header moves only, with their sources and tests, and `MaterialRef` in a header of its own.
 - [x] 7. Split `scene/meshes/PosedMesh.hpp` out of `MeshTracker`; move the mesh queries onto `MeshPart`.
 - [ ] 8. Move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map. Last, alone, and the only large step.
 

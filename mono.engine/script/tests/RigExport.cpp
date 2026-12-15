@@ -6,8 +6,8 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Animation.hpp>
-#include <engine/scene/characters/Skinning.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/RigExport.hpp>
 #include <engine/testing/Suite.hpp>
 
