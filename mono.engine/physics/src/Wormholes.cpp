@@ -365,13 +365,27 @@ namespace engine::physics {
 		}
 
 		// Whether nothing may leave through a side: its mouth is a stand-in, or
-		// the cells around it are not loaded yet (`scene::IsRegionLoaded`).
-		bool Shut(const ecs::Store &store, const Pair &pair, MouthSide side) {
+		// the cells around it are not loaded yet (`scene::IsRegionLoaded`). For the
+		// player whose body it is, or null.
+		bool Shut(const ecs::Store &store, const Pair &pair, MouthSide side, ecs::Entity player) {
 			return Remote(pair, side) || !scene::IsRegionLoaded(
 											 store,
 											 FrameOf(pair, side).Position,
-											 pair.State.LensRadius + scene::PORTAL_ARRIVAL_MARGIN
+											 pair.State.LensRadius + scene::PORTAL_ARRIVAL_MARGIN,
+											 player
 										 );
+		}
+
+		// The player a rider's body is the character of, or null.
+		ecs::Entity PlayerOfRider(const ecs::Store &store, ecs::Entity body) {
+			const ecs::Entity model = store.ParentOf(body);
+			return store.Has<scene::Character>(model) ? scene::PlayerOf(store, model) : ecs::NULL_ENTITY;
+		}
+
+		// The player a client predicts, or null.
+		ecs::Entity PredictedPlayer(const ecs::Store &store) {
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			return local == nullptr ? ecs::NULL_ENTITY : local->Instance;
 		}
 
 		// Advances a rider by `seconds`. A rider that would leave through a
@@ -387,14 +401,15 @@ namespace engine::physics {
 			const Pair &pair,
 			wormhole::WormholeRider &rider,
 			wormhole::RiderAxes &axes,
-			double seconds
+			double seconds,
+			ecs::Entity player
 		) {
 			const wormhole::WormholeRider before = rider;
 			const wormhole::RiderAxes axesBefore = axes;
 			const wormhole::MarchSettings settings = wormhole::RiderSettings(pair.Shape);
 			const wormhole::RiderStep step =
 				wormhole::AdvanceOrientedRider(pair.Shape, rider, axes, seconds, settings);
-			if (!step.Left || !Shut(store, pair, step.LeftSide)) return step;
+			if (!step.Left || !Shut(store, pair, step.LeftSide, player)) return step;
 			rider = before;
 			axes = axesBefore;
 			double part = seconds;
@@ -1005,7 +1020,8 @@ namespace engine::physics {
 						rider.Speed = 0.0;
 				}
 			}
-			const wormhole::RiderStep step = AdvanceHeld(store, *pair, rider, axes, seconds);
+			const wormhole::RiderStep step =
+				AdvanceHeld(store, *pair, rider, axes, seconds, PlayerOfRider(store, entity));
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *pair);
 			if (step.Lost) {
@@ -1116,8 +1132,14 @@ namespace engine::physics {
 			stored.Angular = stored.Angular - entry.Angular;
 			wormhole::WormholeRider rider = started->first;
 			wormhole::RiderAxes axes = started->second;
-			const wormhole::RiderStep step =
-				AdvanceHeld(store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+			const wormhole::RiderStep step = AdvanceHeld(
+				store,
+				*capture.Into,
+				rider,
+				axes,
+				seconds * (1.0 - capture.Fraction),
+				PlayerOfRider(store, entity)
+			);
 			StoreRider(stored, rider, axes);
 			UpdateAuthority(store, entity, stored, *capture.Into);
 			++captured;
@@ -1538,7 +1560,8 @@ namespace engine::physics {
 			rider.Speed = input * walkSpeed;
 		else
 			rider.Speed = 0.0;
-		const wormhole::RiderStep step = AdvanceHeld(store, *pair, rider, axes, seconds);
+		const wormhole::RiderStep step =
+			AdvanceHeld(store, *pair, rider, axes, seconds, PredictedPlayer(store));
 		return SettlePredicted(throat, stored, *pair, rider, axes, step, frame, linear);
 	}
 
@@ -1571,8 +1594,9 @@ namespace engine::physics {
 		StoreShape(stored, *capture.Into);
 		wormhole::WormholeRider rider = started->first;
 		wormhole::RiderAxes axes = started->second;
-		const wormhole::RiderStep step =
-			AdvanceHeld(store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction));
+		const wormhole::RiderStep step = AdvanceHeld(
+			store, *capture.Into, rider, axes, seconds * (1.0 - capture.Fraction), PredictedPlayer(store)
+		);
 		// A capture whose first step is lost stays a rider, as on the authority,
 		// and the next step decides.
 		wormhole::RiderStep settled = step;

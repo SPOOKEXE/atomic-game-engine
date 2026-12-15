@@ -32,6 +32,7 @@
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
+#include <engine/world/CellSpace.hpp>
 #include <engine/world/CellState.hpp>
 
 #include <array>
@@ -382,6 +383,7 @@ namespace engine::game {
 		void Step(Cell &cell, world::CellState to);
 		void Fail(uint32_t cell, world::CellFailure why, uint64_t tick, const std::string &detail);
 		void DropFetch(Cell &cell, const CellSource *source);
+		void FollowRegions(ecs::Store &store);
 		void ObserveMembers(ecs::Store &store);
 		void Admit(const ecs::Store &store);
 		void Fetches(ecs::Store &store, const CellSource *source);
@@ -410,6 +412,11 @@ namespace engine::game {
 		std::vector<world::CellDemand> Wanted;
 		std::vector<uint8_t> WasWanted;
 		std::vector<scene::StreamingEvent> Events;
+		// What the regions ask for, and those that did last time, by number.
+		std::vector<world::CellHold> Holds;
+		std::vector<uint32_t> Held;
+		// The groups this viewer had all of at the last tick, sorted.
+		std::vector<uint32_t> Passed;
 		std::multimap<std::string, Link, std::less<>> Links;
 		std::unordered_map<std::string, ecs::Entity> Anchored;
 		LeaseTable Leases;

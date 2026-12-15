@@ -35,6 +35,10 @@ namespace engine::ecs {
 	class Store;
 }
 
+namespace engine::scene {
+	enum class StreamingEventKind : uint8_t;
+}
+
 namespace engine::gui {
 	enum class VideoEventKind : uint8_t;
 }
@@ -515,14 +519,16 @@ namespace engine::script {
 		VideoEnded,
 		//@}
 
-		// `WorldStreamingService`'s seven, fired on the service. `OriginMoved` takes what to
+		// `WorldStreamingService`'s, fired on the service. `OriginMoved` takes what to
 		// add to a position a script kept, and comes before anything else a script
 		// hears or runs after the move (`Runtime::DeliverOriginMove`), to resting
 		// scripts too. The rest are fired at the barrier from
 		// `scene::StreamingEvents`. The first two take the cell's name and its
 		// revision, `CellFailed` its name and why, `CellSuspended` its name,
 		// `CellResumed` its name and the seconds an `OfflineAdvance` cell is owed, and
-		// `BudgetPressureChanged` whether a budget keeps wanted cells out.
+		// `BudgetPressureChanged` whether a budget keeps wanted cells out. The two
+		// about a player take the player and the `StreamingRegion`, the two about a
+		// region the region. A region that is gone by then is nil.
 		//@{
 		CellActivated,
 		CellDeactivated,
@@ -531,6 +537,10 @@ namespace engine::script {
 		CellSuspended,
 		CellResumed,
 		OriginMoved,
+		PlayerEnteredRegion,
+		PlayerLeftRegion,
+		RegionReady,
+		RegionLeaving,
 		//@}
 	};
 
@@ -547,6 +557,10 @@ namespace engine::script {
 	//
 	// @since v0.27
 	SignalKind VideoSignalOf(gui::VideoEventKind kind);
+
+	// The signal of what happened to a `StreamingRegion`, or nothing for an event
+	// about a cell.
+	std::optional<SignalKind> RegionSignalOf(scene::StreamingEventKind kind);
 
 	// Whether a tree change is a player arriving in or leaving the `Players`
 	// service.

@@ -10,6 +10,7 @@ namespace engine::world {
 
 	namespace {
 		constexpr std::string_view CELL_SEGMENT = "/cell/";
+		constexpr std::string_view GROUP_SEGMENT = "/group/";
 
 		bool Finite(const core::Vector3 &value) {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
@@ -53,7 +54,7 @@ namespace engine::world {
 		const auto inside = [](int32_t axis) {
 			return axis >= -cell_limits::COORDINATE && axis <= cell_limits::COORDINATE;
 		};
-		return inside(coordinate.X) && inside(coordinate.Y) && inside(coordinate.Z);
+		return IsGroup(coordinate) || (inside(coordinate.X) && inside(coordinate.Y) && inside(coordinate.Z));
 	}
 
 	uint64_t CellSpan::Count() const {
@@ -143,9 +144,14 @@ namespace engine::world {
 		if (world.empty() || !IsValid(coordinate)) return {};
 		std::string name;
 		name.reserve(world.size() + CELL_SEGMENT.size() + 3 * 9);
-		name.append(world).append(CELL_SEGMENT).append(std::to_string(coordinate.X));
-		name.append("/").append(std::to_string(coordinate.Y));
-		name.append("/").append(std::to_string(coordinate.Z));
+		name.append(world);
+		if (IsGroup(coordinate)) {
+			name.append(GROUP_SEGMENT).append(std::to_string(coordinate.Y));
+		} else {
+			name.append(CELL_SEGMENT).append(std::to_string(coordinate.X));
+			name.append("/").append(std::to_string(coordinate.Y));
+			name.append("/").append(std::to_string(coordinate.Z));
+		}
 		if (name.size() > cell_limits::NAME_BYTES) return {};
 		return name;
 	}
@@ -153,6 +159,11 @@ namespace engine::world {
 	std::optional<ParsedCellName> ParseCellName(std::string_view text) {
 		if (text.size() > cell_limits::NAME_BYTES) return std::nullopt;
 		// From the right, because a world's own name may hold any of this text.
+		if (const size_t group = text.rfind(GROUP_SEGMENT); group != std::string_view::npos && group != 0) {
+			CellCoordinate coordinate = GroupCell(1);
+			if (ReadAxis(text.substr(group + GROUP_SEGMENT.size()), coordinate.Y) && IsGroup(coordinate))
+				return ParsedCellName{text.substr(0, group), coordinate};
+		}
 		const size_t marker = text.rfind(CELL_SEGMENT);
 		if (marker == std::string_view::npos || marker == 0) return std::nullopt;
 		const std::string_view axes = text.substr(marker + CELL_SEGMENT.size());
@@ -165,7 +176,8 @@ namespace engine::world {
 		parsed.World = text.substr(0, marker);
 		if (!ReadAxis(axes.substr(0, first), parsed.Coordinate.X) ||
 			!ReadAxis(axes.substr(first + 1, second - first - 1), parsed.Coordinate.Y) ||
-			!ReadAxis(axes.substr(second + 1), parsed.Coordinate.Z) || !IsValid(parsed.Coordinate))
+			!ReadAxis(axes.substr(second + 1), parsed.Coordinate.Z) || IsGroup(parsed.Coordinate) ||
+			!IsValid(parsed.Coordinate))
 			return std::nullopt;
 		return parsed;
 	}

@@ -126,10 +126,53 @@ namespace studio {
 
 		std::set<CellCoordinate> OccupiedCellsOf(const Store &store) {
 			std::set<CellCoordinate> occupied;
+			// A group is a cell before anything is in it.
+			const engine::world::CellSpace space = engine::scene::StreamingSpaceOf(store);
+			for (const engine::world::CellGroup &group : space.Groups())
+				occupied.insert(engine::world::GroupCell(group.Number));
 			Readable(store).Each<const engine::scene::CellMember>(
 				[&](Entity, const engine::scene::CellMember &member) { occupied.insert(member.Home); }
 			);
 			return occupied;
+		}
+
+		// Names the regions that do nothing, and why.
+		void CheckRegions(
+			const Store &store,
+			const engine::scene::StreamingRegions &regions,
+			const engine::scene::StreamingSettings &settings,
+			std::vector<std::string> &issues
+		) {
+			std::vector<std::pair<uint64_t, std::string>> found;
+			size_t enabled = 0;
+			Readable(store).Each<const engine::scene::StreamingRegion>(
+				[&](Entity instance, const engine::scene::StreamingRegion &region) {
+					if (!region.Enabled || store.Has<engine::scene::OutsideWorld>(instance)) return;
+					const std::string name(store.InstanceNameOf(instance).Text());
+					enabled++;
+					const auto *counted = regions.Find(region.Number);
+					if (counted != nullptr && counted->Instance == instance) return;
+					const Entity root = engine::scene::StreamedRootOf(store, instance);
+					if (!settings.Enabled)
+						found.emplace_back(
+							instance.Id, name + ": a region does nothing while streaming is off"
+						);
+					else if (root != NULL_ENTITY)
+						found.emplace_back(
+							instance.Id,
+							name + ": it is in '" + std::string(store.InstanceNameOf(root).Text()) +
+								"', which streams itself, so it does nothing. Put it in a folder"
+						);
+				}
+			);
+			std::sort(found.begin(), found.end());
+			for (auto &[id, issue] : found)
+				issues.push_back(std::move(issue));
+			if (enabled > engine::world::cell_limits::REGIONS)
+				issues.push_back(
+					"there are " + std::to_string(enabled) + " regions, and only the first " +
+					std::to_string(engine::world::cell_limits::REGIONS) + " count"
+				);
 		}
 
 		// Names the mouths that open nothing, and those to a world there is not.
@@ -218,6 +261,7 @@ namespace studio {
 		engine::scene::BuildStreamingIndex(store, index);
 		const CellHomes homes = CellHomesOf(store);
 		const auto *activities = store.Resource<engine::scene::CellActivities>();
+		const engine::world::CellSpace space = engine::scene::StreamingSpaceOf(store);
 		std::vector<engine::scene::StreamedSubtree> subtrees;
 		engine::scene::CollectStreamedSubtrees(store, subtrees);
 		counters.Members = homes.Members;
@@ -233,7 +277,7 @@ namespace studio {
 			cell.Row = row;
 			cell.Name = index.Names[at];
 			cell.Declaration = *store.Get<engine::scene::StreamingCellDeclaration>(row);
-			cell.Bounds = index.Grid.BoundsOf(cell.Declaration.Coordinate);
+			cell.Bounds = space.BoundsOf(cell.Declaration.Coordinate).value_or(engine::core::AABB{});
 			if (const auto home = homes.Cells.find(cell.Declaration.Coordinate); home != homes.Cells.end()) {
 				cell.Members = home->second.first;
 				cell.Instances = home->second.second;
@@ -281,6 +325,27 @@ namespace studio {
 		}
 	}
 
+	std::vector<StreamingRegionRow> ReadStreamingRegions(const Store &store) {
+		std::vector<StreamingRegionRow> rows;
+		const engine::scene::StreamingRegions regions = engine::scene::StreamingRegionsOf(store);
+		const auto *activities = store.Resource<engine::scene::CellActivities>();
+		const auto *visits = store.Resource<engine::scene::RegionVisits>();
+		for (const engine::scene::StreamingRegions::Row &region : regions.Rows) {
+			StreamingRegionRow row;
+			row.Instance = region.Instance;
+			row.Name = std::string(store.InstanceNameOf(region.Instance).Text());
+			row.Settings = region.Settings;
+			row.Volume = region.Volume;
+			row.Asked =
+				activities != nullptr && std::ranges::binary_search(activities->Held, region.Settings.Number);
+			if (visits != nullptr)
+				for (const engine::scene::RegionVisits::Visit &visit : visits->Inside)
+					row.Players += visit.Region == region.Settings.Number ? 1 : 0;
+			rows.push_back(std::move(row));
+		}
+		return rows;
+	}
+
 	std::vector<std::string>
 	ValidateStreaming(const Store &store, const std::function<bool(Name)> &worldExists) {
 		std::vector<std::string> issues;
@@ -318,6 +383,7 @@ namespace studio {
 				std::to_string(homeless) +
 				" subtree(s) are in cells nobody declared. Declare cells to stream them"
 			);
+		CheckRegions(store, engine::scene::StreamingRegionsOf(store), settings, issues);
 		CheckMouths(store, worldExists, issues);
 		CheckOrigin(store, settings, index, issues);
 		if (!settings.Enabled) return issues;
@@ -392,6 +458,11 @@ namespace studio {
 			result.WasBaked |= cell.IsBaked();
 			const CellCoordinate at = cell.Coordinate;
 			const CellChoices chosen = CellChoices::Of(cell);
+			// A group is not cut from the grid.
+			if (engine::world::IsGroup(at)) {
+				choices.emplace(at, chosen);
+				continue;
+			}
 			if (split) {
 				if (chosen == CellChoices{}) continue;
 				for (int corner = 0; corner < 8; corner++)
@@ -541,10 +612,13 @@ namespace studio {
 			(void)engine::scene::ReleaseStreamingLease(store, lease, NULL_ENTITY);
 		held.Leases.clear();
 		held.Cells = cells;
-		const engine::world::CellGrid grid = engine::scene::StreamingGridOf(store);
+		const engine::world::CellSpace space = engine::scene::StreamingSpaceOf(store);
 		for (const CellCoordinate &cell : cells) {
-			const engine::core::AABB box = grid.BoundsOf(cell);
+			const auto bounds = space.BoundsOf(cell);
+			if (!bounds) continue;
+			const engine::core::AABB box = *bounds;
 			engine::scene::StreamingLease lease;
+			if (engine::world::IsGroup(cell)) lease.Region = static_cast<uint32_t>(cell.Y);
 			lease.Centre = box.Centre();
 			// Short of the faces, so the neighbours are not asked for too.
 			lease.HalfExtent = (box.Maximum - box.Minimum) * 0.49f;
@@ -599,6 +673,7 @@ namespace studio {
 			if (const auto home = homes.Cells.find(index.Cells[at].Coordinate); home != homes.Cells.end())
 				instances[at] = home->second.second;
 		const float range = settings.StreamingRange * settings.StreamingRange;
+		const engine::scene::StreamingRegions regions = engine::scene::StreamingRegionsOf(store);
 		std::vector<uint8_t> touched(index.Cells.size(), 0);
 		std::vector<uint8_t> wanted(index.Cells.size(), 0);
 		std::vector<uint8_t> previous;
@@ -608,11 +683,18 @@ namespace studio {
 			uint32_t cells = 0;
 			uint32_t held = 0;
 			uint32_t arrivals = 0;
+			std::vector<uint32_t> asked;
+			std::vector<engine::world::CellHold> holds;
+			const std::array sources{PlayerAt(settings, point)};
+			engine::scene::AppendRegionHolds(store, regions, sources, NULL_ENTITY, asked, holds);
 			for (size_t at = 0; at < index.Cells.size(); at++) {
-				const bool always = index.Cells[at].Policy == engine::world::CellPolicy::AlwaysLoaded;
-				wanted[at] = always || engine::world::DistanceSquaredTo(
-										   index.Grid.BoundsOf(index.Cells[at].Coordinate), point
-									   ) <= range;
+				const CellCoordinate &cell = index.Cells[at].Coordinate;
+				wanted[at] = index.Cells[at].Policy == engine::world::CellPolicy::AlwaysLoaded ||
+							 (!engine::world::IsGroup(cell) &&
+							  engine::world::DistanceSquaredTo(index.Grid.BoundsOf(cell), point) <= range) ||
+							 std::ranges::any_of(holds, [&](const engine::world::CellHold &hold) {
+								 return engine::world::HoldsCell(regions.Space, hold, cell, {cell, cell});
+							 });
 				if (wanted[at] == 0) continue;
 				cells++;
 				held += instances[at];
@@ -665,10 +747,17 @@ namespace studio {
 				always.push_back({.Cell = at});
 		engine::world::CellDemandResolver resolver;
 		std::vector<DirectDemand> direct;
+		const engine::scene::StreamingRegions regions = engine::scene::StreamingRegionsOf(store);
 		// The cells some sources want, one byte each.
 		const auto resolve = [&](std::span<const engine::world::InterestSource> sources) {
 			direct = always;
 			engine::world::AppendReachDemand(index.Grid, index.Reaches, sources, cold, 0, direct);
+			std::vector<uint32_t> asked;
+			std::vector<engine::world::CellHold> holds;
+			engine::scene::AppendRegionHolds(store, regions, sources, NULL_ENTITY, asked, holds);
+			engine::world::AppendHoldDemand(
+				regions.Space, index.ByCoordinate, index.Cells, index.Reaches, holds, direct
+			);
 			std::vector<engine::world::CellDemand> demands;
 			(void)resolver.Resolve(
 				index.Grid, index.ByCoordinate, index.Cells, sources, direct, cold, 0, demands

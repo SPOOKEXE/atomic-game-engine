@@ -10,6 +10,13 @@
 --   pads       one at each end of the main street. Standing on it leases the
 --              cells at the other end for half a minute and then sends the player
 --              there, so the far end is in before they arrive
+--   dungeon    under the spawn end of the street, down the ramp behind it. A
+--              `StreamingRegion` that is a cell of its own and loads for those who
+--              go in, so walking over it neither loads it nor sends it
+--   vault      in the dungeon, behind the plate at its far end. Loaded by hand, for
+--              the one player who stands on the plate
+--   mill       kept loaded and running by `KeepLoaded`, so its sails turn for
+--              everybody however far away they are
 --
 -- The client half (`client/DemoCameras/StreamedTown.client.luau`) shows how many
 -- of the town's houses this client holds.
@@ -60,7 +67,20 @@ local ground = Instance.new("Folder")
 ground.Name = "Ground";
 (ground :: any).StreamingMode = "AlwaysLoaded"
 ground.Parent = workspace
-block("Grass", Vector3.new(HALF * 2 + 200, 2, HALF * 2 + 200), CFrame.new(0, -1, 0), Color3.fromRGB(86, 112, 70), ground)
+
+-- The grass is in four pieces around the hole the dungeon's ramp goes down.
+local GRASS = Color3.fromRGB(86, 112, 70)
+local EDGE = HALF + 100
+local DOOR = HALF + 22
+local TOP = DOOR + 28
+local DEEP = 14
+local function grass(x0: number, x1: number, z0: number, z1: number)
+	block("Grass", Vector3.new(x1 - x0, 2, z1 - z0), CFrame.new((x0 + x1) / 2, -1, (z0 + z1) / 2), GRASS, ground)
+end
+grass(-EDGE, EDGE, -EDGE, DOOR)
+grass(-EDGE, EDGE, TOP, EDGE)
+grass(-EDGE, -4, DOOR, TOP)
+grass(4, EDGE, DOOR, TOP)
 block("Street", Vector3.new(12, 0.1, HALF * 2), CFrame.new(0, 0.05, 0), Color3.fromRGB(70, 70, 74), ground)
 block("SpawnLocation", Vector3.new(6, 0.2, 6), CFrame.new(0, 0.2, HALF - 20), Color3.fromRGB(200, 190, 120), ground)
 block("Tower", Vector3.new(14, 160, 14), CFrame.new(40, 80, 0), Color3.fromRGB(170, 176, 190), ground)
@@ -115,6 +135,114 @@ for column = 1, BLOCKS do
 	end
 end
 workspace:SetAttribute("TownHouses", houses)
+
+-- --- the dungeon -----------------------------------------------------------------
+
+local STONE = Color3.fromRGB(92, 90, 98)
+local DARK = Color3.fromRGB(58, 56, 64)
+
+-- The way down is the street's: it has to be there before anybody is near enough
+-- to load what is below.
+local RAMP = TOP - DOOR
+local slope = math.atan2(DEEP, RAMP)
+block(
+	"Ramp",
+	Vector3.new(8, 1, math.sqrt(RAMP * RAMP + DEEP * DEEP)),
+	CFrame.new(0, -DEEP / 2 - 0.55, DOOR + RAMP / 2) * CFrame.Angles(-slope, 0, 0),
+	STONE,
+	ground
+)
+block("Landing", Vector3.new(8, 1, 3), CFrame.new(0, -DEEP - 0.5, DOOR - 1), STONE, ground)
+for _, side in { -1, 1 } do
+	block("Ramp wall", Vector3.new(0.5, DEEP, RAMP + 3), CFrame.new(side * 4.25, -DEEP / 2 - 1, DOOR + RAMP / 2 - 1), DARK, ground)
+end
+
+-- One hall, its floor at `-DEEP` and its door in the south wall.
+local HALL = Vector3.new(40, 8, 80)
+local middle = CFrame.new(0, -DEEP + HALL.Y / 2 - 0.5, DOOR - 2 - HALL.Z / 2)
+
+local dungeon = Instance.new("StreamingRegion")
+dungeon.Name = "Dungeon"
+dungeon.Size = HALL
+dungeon.CFrame = middle
+dungeon.Group = true
+dungeon.Load = Enum.StreamingRegionLoad.Inside
+dungeon.Parent = workspace
+
+local function hall(name: string, size: Vector3, at: Vector3, colour: Color3): Part
+	return block(name, size, middle * CFrame.new(at), colour, workspace)
+end
+local x, y, z = HALL.X / 2, HALL.Y / 2, HALL.Z / 2
+hall("Dungeon floor", Vector3.new(HALL.X, 1, HALL.Z), Vector3.new(0, -y, 0), STONE)
+hall("Dungeon ceiling", Vector3.new(HALL.X, 0.5, HALL.Z), Vector3.new(0, y - 0.25, 0), DARK)
+hall("Dungeon wall", Vector3.new(0.5, HALL.Y, HALL.Z), Vector3.new(0.25 - x, 0, 0), STONE)
+hall("Dungeon wall", Vector3.new(0.5, HALL.Y, HALL.Z), Vector3.new(x - 0.25, 0, 0), STONE)
+hall("Dungeon wall", Vector3.new(HALL.X, HALL.Y, 0.5), Vector3.new(0, 0, 0.25 - z), STONE)
+for _, side in { -1, 1 } do
+	hall("Dungeon wall", Vector3.new(x - 4, HALL.Y, 0.5), Vector3.new(side * (x + 4) / 2, 0, z - 0.25), STONE)
+	for step = 1, 4 do
+		local pillar = hall("Pillar", Vector3.new(1.5, HALL.Y, 1.5), Vector3.new(side * 9, 0, z - step * 14), DARK)
+		local torch = Instance.new("PointLight")
+		torch.Color = Color3.fromRGB(255, 170, 90)
+		torch.Range = 18
+		torch.Parent = pillar
+		-- Loose, so the dungeon has something to bring back as it was left.
+		hall("Barrel", Vector3.new(1.4, 2, 1.4), Vector3.new(side * 13, 2 - y, z - step * 14), Color3.fromRGB(120, 84, 52)).Anchored = false
+	end
+end
+
+-- A room in the hall with a cell of its own. The smaller region owns what both
+-- hold.
+local room = middle * CFrame.new(0, 0, 8 - z)
+local vault = Instance.new("StreamingRegion")
+vault.Name = "Vault"
+vault.Size = Vector3.new(10, 6, 10)
+vault.CFrame = room
+vault.Group = true
+vault.Load = Enum.StreamingRegionLoad.Manual
+vault.Parent = workspace
+local GOLD = Color3.fromRGB(214, 176, 72)
+block("Chest", Vector3.new(3, 2, 2), room * CFrame.new(0, 1.5 - y, -2), GOLD, workspace)
+for _, side in { -1, 1 } do
+	block("Vault wall", Vector3.new(0.4, 5, 9), room * CFrame.new(side * 4.6, -0.5, 0), Color3.fromRGB(120, 108, 72), workspace)
+end
+hall("Vault plate", Vector3.new(4, 0.2, 4), Vector3.new(0, 0.6 - y, 20 - z), GOLD).Touched:Connect(function(other: Instance)
+	local character = other.Parent
+	local player = if character ~= nil then Players:GetPlayerFromCharacter(character :: Model) :: Player? else nil
+	if player ~= nil then
+		streaming:LoadRegion(vault, player)
+	end
+end)
+-- Whoever goes up again has to open it again.
+streaming.PlayerLeftRegion:Connect(function(player: Player, region: StreamingRegion?)
+	if region == dungeon then
+		streaming:UnloadRegion(vault, player)
+	end
+end)
+
+-- --- the mill --------------------------------------------------------------------
+
+local MILL = Vector3.new(-40, 0, 0)
+local mill = Instance.new("Model")
+mill.Name = "Mill"
+block("Mill tower", Vector3.new(10, 24, 10), CFrame.new(MILL + Vector3.new(0, 12, 0)), Color3.fromRGB(206, 198, 182), mill)
+local sails: { Part } = {}
+for index = 1, 2 do
+	local sail = block("Sail", Vector3.new(2, 22, 0.3), CFrame.new(MILL + Vector3.new(0, 20, 6)), Color3.fromRGB(150, 112, 80), mill)
+	sail.CanCollide = false
+	sails[index] = sail
+end
+mill.Parent = workspace
+streaming:KeepLoaded(MILL + Vector3.new(0, 12, 0), 16).Name = "Mill stays"
+local hub = streaming:ToAbsolute(MILL + Vector3.new(0, 20, 6))
+local turned = 0
+RunService.Heartbeat:Connect(function(step: number)
+	turned += step * 0.6
+	local at = CFrame.new(streaming:FromAbsolute(hub))
+	for index, sail in sails do
+		sail.CFrame = at * CFrame.Angles(0, 0, turned + index * math.pi / 2)
+	end
+end)
 
 -- --- the two pads ----------------------------------------------------------------
 

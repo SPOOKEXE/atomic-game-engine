@@ -2272,6 +2272,7 @@ namespace server {
 				}
 
 				Players[client.Index] = Occupant{player, client.Generation};
+				CellInterest::Welcome(store, player);
 
 				// **And a body, which is the other half of admitting somebody.**
 				// A `Player` with no character is a row in a service that nothing
@@ -2711,7 +2712,7 @@ namespace server {
 		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
 	}
 
-	void Server::SurveyCells(const engine::ecs::Store &store) {
+	void Server::SurveyCells(engine::ecs::Store &store) {
 		if (!Cells) Cells = std::make_unique<CellInterest>();
 		std::vector<CellViewer> viewers;
 		viewers.reserve(Players.size());
@@ -2722,6 +2723,7 @@ namespace server {
 			);
 		}
 		Cells->Prepare(store, viewers, store.Time().Tick);
+		Cells->WritePasses(store, viewers, Replication->Authority());
 	}
 
 	bool Server::OpenCells(engine::world::WorldId world) {
@@ -3727,6 +3729,7 @@ namespace server {
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 			if (!store.Alive(player)) return;
 			Players[client.Index] = Occupant{player, client.Generation};
+			CellInterest::Welcome(store, player);
 			// The arrival was rebuilt without a client; its interface copy is made
 			// now, exactly as a fresh join makes one.
 			(void)script::ResetPlayerGui(store, player);

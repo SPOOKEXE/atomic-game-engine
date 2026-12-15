@@ -135,6 +135,7 @@ namespace engine::game {
 			if (bundle.Document.empty()) return refuse("its contents could not be written");
 			bundle.DocumentVersion = FORMAT_VERSION;
 			bundle.EntityCount = static_cast<uint32_t>(written.size());
+			static_assert(world::GroupCell(1).X == CellBundle::GROUP_AXIS);
 			bundle.Coordinate = {declared.Coordinate.X, declared.Coordinate.Y, declared.Coordinate.Z};
 			bundle.CellSize = {grid.Size.X, grid.Size.Y, grid.Size.Z};
 			bundle.Origin = grid.Origin;
@@ -156,7 +157,8 @@ namespace engine::game {
 						"'" + std::string(source.Names.Of(root)) +
 						"' collides, moves or runs a script, so it cannot be in a PresentationOnly cell"
 					);
-				const auto *coverage = store.Get<scene::CellCoverage>(root);
+				const auto *coverage =
+					world::IsGroup(declared.Coordinate) ? nullptr : store.Get<scene::CellCoverage>(root);
 				const world::CellSpan span = coverage != nullptr
 												 ? coverage->Span
 												 : world::CellSpan{declared.Coordinate, declared.Coordinate};

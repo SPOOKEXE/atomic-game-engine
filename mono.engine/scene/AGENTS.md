@@ -1053,3 +1053,15 @@ later. Queries, contacts against running bodies and drawing keep them.
 A stored cell is different. `ecs::Store::Shelve` took its rows, so its handles
 are alive and have no class. `IsRegionLoaded` is how to ask before relying on
 ground being there.
+
+## One query says which cell owns a position
+
+`StreamingSpaceOf(store).OwnerOf(position)`. A group region
+(`streaming/StreamingRegions.hpp`) is a cell that is not on the grid, so
+`StreamingGridOf(store).CoordinateOf` gives the wrong answer inside one. Ask the
+grid only for what is about the grid itself, and never hand a `GroupCell` to it.
+
+A cell's box is `CellSpace::BoundsOf` for the same reason. What asks for a region
+is `AppendRegionHolds`, and whether a player may be in one is `IsRegionOpen`.
+Every place that moves a player's body goes through `HoldAtRegions`: the
+authority after physics, a client's prediction, and the throat of a wormhole.

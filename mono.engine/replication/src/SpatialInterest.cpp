@@ -16,6 +16,8 @@ namespace engine::replication {
 		// How far past its cell a moving group has to be before it changes cell,
 		// as a share of the cell's shortest edge.
 		constexpr float EDGE_SHARE = 1.0f / 16.0f;
+		// The same for something that leaves a group region, in metres.
+		constexpr float REGION_EDGE = 0.5f;
 	}
 
 	const SpatialInterest::ClientState *SpatialInterest::Find(ClientId client) const {
@@ -41,9 +43,9 @@ namespace engine::replication {
 	}
 
 	void SpatialInterest::Regroup(
-		const world::CellGrid &grid, std::vector<SpatialGroup> groups, std::vector<SpatialRow> rows
+		const world::CellSpace &space, std::vector<SpatialGroup> groups, std::vector<SpatialRow> rows
 	) {
-		Grid = grid;
+		Space = space;
 		Groups = std::move(groups);
 		Rows = std::move(rows);
 		for (SpatialRow &row : Rows)
@@ -57,10 +59,12 @@ namespace engine::replication {
 	void SpatialInterest::Move(uint32_t group, const core::Vector3 &position) {
 		if (group >= Groups.size()) return;
 		SpatialGroup &moving = Groups[group];
-		const auto at = Grid.CoordinateOf(position);
+		const auto at = Space.OwnerOf(position);
 		if (!at || *at == moving.Home || !HasRoomFor(*at)) return;
-		const float edge = std::min({Grid.Size.X, Grid.Size.Y, Grid.Size.Z}) * EDGE_SHARE;
-		if (world::DistanceSquaredTo(Grid.BoundsOf(moving.Home), position) < edge * edge) return;
+		const core::Vector3 &size = Space.Grid().Size;
+		const float edge =
+			world::IsGroup(moving.Home) ? REGION_EDGE : std::min({size.X, size.Y, size.Z}) * EDGE_SHARE;
+		if (!world::IsGroup(*at) && Space.DistanceTo(moving.Home, position) < edge) return;
 		if (!moving.Withheld) {
 			Vacate(moving.Home);
 			Occupy(*at);
@@ -71,8 +75,13 @@ namespace engine::replication {
 			CellOf[group] = Index.Find(*at).value_or(EVERYWHERE);
 	}
 
-	void
-	SpatialInterest::Observe(ClientId client, std::span<const world::InterestSource> sources, bool behind) {
+	void SpatialInterest::Observe(
+		ClientId client,
+		std::span<const world::InterestSource> sources,
+		bool behind,
+		std::span<const world::CellHold> holds,
+		ecs::Entity own
+	) {
 		if (!client.IsValid()) return;
 		ClientState &state = Clients[client.Index];
 		if (state.Generation != client.Generation) {
@@ -80,6 +89,8 @@ namespace engine::replication {
 			state.Generation = client.Generation;
 		}
 		state.Sources.assign(sources.begin(), sources.end());
+		state.Holds.assign(holds.begin(), holds.end());
+		state.Own = own;
 		state.Behind = behind ? state.Behind + 1 : 0;
 		state.Keeping = behind ? 0 : state.Keeping + 1;
 		if (state.Behind >= Pressure.ShrinkAfter && state.Scale > Pressure.Minimum) {
@@ -150,8 +161,15 @@ namespace engine::replication {
 				}
 			}
 			Direct.clear();
-			world::AppendReachDemand(Grid, Reaches, Scaled, client.Seen, tick, Direct);
-			(void)Resolver.Resolve(Grid, Index, Cells, Scaled, Direct, client.Seen, tick, Wanted);
+			world::AppendReachDemand(Space.Grid(), Reaches, Scaled, client.Seen, tick, Direct);
+			world::AppendHoldDemand(Space, Index, Cells, Reaches, client.Holds, Direct);
+			const auto own = std::lower_bound(
+				Rows.begin(), Rows.end(), client.Own.Id, [](const SpatialRow &left, uint64_t id) {
+					return left.Entity < id;
+				}
+			);
+			client.OwnGroup = own != Rows.end() && own->Entity == client.Own.Id ? own->Group : EVERYWHERE;
+			(void)Resolver.Resolve(Space.Grid(), Index, Cells, Scaled, Direct, client.Seen, tick, Wanted);
 
 			const size_t before = client.Held.size();
 			size_t kept = 0;
@@ -190,7 +208,7 @@ namespace engine::replication {
 			if (row == Rows.end()) return;
 			if (row->Entity != entity || row->Group == EVERYWHERE) continue;
 			const uint32_t cell = CellOf[row->Group];
-			if (cell == EVERYWHERE) continue;
+			if (cell == EVERYWHERE || (state != nullptr && row->Group == state->OwnGroup)) continue;
 			if (cell == NOWHERE || state == nullptr || state->Seen[cell] == 0) accepted[index] = 0;
 		}
 	}

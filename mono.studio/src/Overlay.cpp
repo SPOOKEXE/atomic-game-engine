@@ -39,6 +39,7 @@
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/spatial/Query.hpp>
 #include <engine/ui/Theme.hpp>
@@ -2342,9 +2343,14 @@ namespace studio {
 					// ray carry on to whatever is behind it, which is what
 					// locking a wall was for.
 					//
+					// A streaming region is left out for the same reason: it is
+					// around what somebody wants to pick. The World Streaming
+					// panel and the Explorer pick it.
+					//
 					// `Visual` rather than a set the editor keeps: locking is
 					// authoring data that survives a save - see
 					// `scene::Visual::Locked`.
+					if (store.Has<engine::scene::StreamingRegion>(entity)) return;
 					if (const auto *visual = store.Get<engine::scene::Visual>(entity);
 						visual != nullptr && visual->Locked) {
 						return;
@@ -2685,6 +2691,7 @@ namespace studio {
 				[&](Entity entity,
 					const engine::scene::Transform &transform,
 					const engine::scene::Bounds &bounds) {
+					if (store.Has<engine::scene::StreamingRegion>(entity)) return;
 					if (const auto *visual = store.Get<engine::scene::Visual>(entity);
 						visual != nullptr && visual->Locked) {
 						return;

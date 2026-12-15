@@ -23,6 +23,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
+#include <engine/world/CellSpace.hpp>
 #include <engine/world/CellSpill.hpp>
 
 #include <array>
@@ -55,6 +56,8 @@ namespace engine::scene {
 	// Returns a stable, human-readable name for a ring.
 	const char *Describe(CellRing ring);
 
+	struct StreamingRegion;
+
 	// One cell that does not always run.
 	struct CellActivity {
 		// Its grid position.
@@ -76,6 +79,9 @@ namespace engine::scene {
 		// the true zero (`world::WorldOrigin`). They move by the difference
 		// when they come back.
 		std::array<double, 3> Origin{};
+		// Whether a region asked for it at the last look. Says when a group is
+		// wanted and when it no longer is.
+		bool Asked = false;
 	};
 
 	// Resource: every cell that does not always run and is declared or has
@@ -84,6 +90,12 @@ namespace engine::scene {
 	struct CellActivities {
 		// The cells, sorted by coordinate.
 		std::vector<CellActivity> Cells;
+		// The groups at the last look, smallest first, and where the world's zero
+		// was then. What is in one is sorted out again when this changes.
+		std::vector<world::CellGroup> Groups;
+		std::array<double, 3> Origin{};
+		// The numbers of the regions that asked for something then, sorted.
+		std::vector<uint32_t> Held;
 
 		// The entry of one cell, or null.
 		const CellActivity *Find(const world::CellCoordinate &cell) const;
@@ -115,7 +127,8 @@ namespace engine::scene {
 
 	// Puts back now every stored cell whose reach holds `position`, so a body
 	// admitted there between two steps lands on ground. The cell comes back
-	// resting, and the next step decides whether it runs.
+	// resting, and the next step decides whether it runs. Not a `Manual` group
+	// nobody has loaded, which only a script brings back.
 	//
 	// @return Whether a cell came back.
 	bool ReadyCellAt(ecs::Store &store, const core::Vector3 &position);
@@ -128,8 +141,14 @@ namespace engine::scene {
 	//
 	// @param declared Its declaration, or null when it has none. Such a cell can
 	//                 rest and is never stored.
-	world::CellSimulation
-	SimulationOf(const StreamingSettings &settings, const StreamingCellDeclaration *declared);
+	// @param region   The region it is the own cell of, or null. An `Inside` or
+	//                 `Manual` group leaves the world unless its declaration says
+	//                 otherwise.
+	world::CellSimulation SimulationOf(
+		const StreamingSettings &settings,
+		const StreamingCellDeclaration *declared,
+		const StreamingRegion *region = nullptr
+	);
 
 	// Whether a cell with this policy leaves the world while nobody is in range.
 	bool MayStore(world::CellSimulation simulation);

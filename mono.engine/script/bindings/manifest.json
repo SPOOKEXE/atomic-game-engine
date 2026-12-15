@@ -5893,6 +5893,33 @@
 			]
 		},
 		{
+			"name": "StreamingRegion",
+			"parent": "PVInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.Pivot", "scene.StreamingRegion", "scene.Transform"],
+			"properties": [
+				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "EntryMargin", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Group", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Load", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingRegionLoad", "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Loaded", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Number", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Shape", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingRegionShape", "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Simulate", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.StreamingRegion"], "writes": ["scene.StreamingRegion"]},
+				{"name": "Size", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Bounds"], "writes": ["scene.Bounds"]},
+				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]}
+			]
+		},
+		{
 			"name": "VehicleController",
 			"parent": "Instance",
 			"constructible": true,
@@ -6159,6 +6186,8 @@
 		{"name": "StreamingCellPolicy", "members": ["Streamed", "AlwaysLoaded", "PresentationOnly"]},
 		{"name": "StreamingCellSimulation", "members": ["Automatic", "AlwaysSimulate", "SuspendWhenEmpty", "UnloadWhenEmpty", "OfflineAdvance"]},
 		{"name": "StreamingMode", "members": ["Automatic", "AlwaysLoaded", "Children"]},
+		{"name": "StreamingRegionLoad", "members": ["Always", "Range", "Inside", "Manual"]},
+		{"name": "StreamingRegionShape", "members": ["Box", "Ball"]},
 		{"name": "StrokeSizingMode", "members": ["FixedSize", "ScaledSize"]},
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},
 		{"name": "SurfaceSizingMode", "members": ["FixedSize", "PixelsPerStud"]},

@@ -267,7 +267,11 @@ namespace engine::script {
 			{"OnTeleport", SignalKind::PlayerTeleport},
 			{"OriginMoved", SignalKind::OriginMoved},
 			{"PlayerAdded", SignalKind::PlayerAdded},
+			{"PlayerEnteredRegion", SignalKind::PlayerEnteredRegion},
+			{"PlayerLeftRegion", SignalKind::PlayerLeftRegion},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"RegionLeaving", SignalKind::RegionLeaving},
+			{"RegionReady", SignalKind::RegionReady},
 			{"Running", SignalKind::HumanoidRunning},
 			{"SendingMessage", SignalKind::TextChatSendingMessage},
 			{"StateChanged", SignalKind::HumanoidStateChanged},
@@ -1243,6 +1247,19 @@ namespace engine::script {
 			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
 		};
 		for (const scene::StreamingEvent &event : news.Events) {
+			if (const auto kind = RegionSignalOf(event.Kind)) {
+				const bool aboutPlayer = event.Player != ecs::NULL_ENTITY;
+				const auto push = [&](Entity about) {
+					if (InstanceAlive(*context.World, about))
+						PushInstance(state, about);
+					else
+						lua_pushnil(state);
+				};
+				if (aboutPlayer) push(event.Player);
+				push(event.Region);
+				fire(*kind, aboutPlayer ? 2 : 1);
+				continue;
+			}
 			const std::string cell = world::CellNameOf(place, event.Coordinate);
 			lua_pushlstring(state, cell.data(), cell.size());
 			if (event.Kind == scene::StreamingEventKind::Failed) {

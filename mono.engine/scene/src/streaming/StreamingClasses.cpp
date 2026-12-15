@@ -7,6 +7,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -46,7 +47,8 @@ namespace engine::scene {
 			 "Distance to anybody within which a cell is simulated, in metres. Counts for cells whose "
 			 "`Simulation` lets them rest."},
 			{"Simulation",
-			 "What a cell does while nobody is within `SimulationRange`, for every cell that leaves its own on "
+			 "What a cell does while nobody is within `SimulationRange`, for every cell that leaves its own "
+			 "on "
 			 "`Automatic`. `Automatic` here is `AlwaysSimulate`."},
 			{"AudioRange", "Distance at which the listener asks for cells, in metres."},
 			{"OriginDistance",
@@ -67,9 +69,12 @@ namespace engine::scene {
 			 "`PresentationOnly` is scenery that each client builds from its own copy of the bundle."},
 			{"Simulation",
 			 "What the cell does while nobody is within `SimulationRange`. `Automatic` takes the service's. "
-			 "`AlwaysSimulate` keeps it going. `SuspendWhenEmpty` stops its bodies, characters, animations and "
-			 "scripts where they are. `UnloadWhenEmpty` also takes the cell out of the world once nobody is in "
-			 "range, and keeps what changed in it. `OfflineAdvance` is that, and `CellResumed` says how long it "
+			 "`AlwaysSimulate` keeps it going. `SuspendWhenEmpty` stops its bodies, characters, animations "
+			 "and "
+			 "scripts where they are. `UnloadWhenEmpty` also takes the cell out of the world once nobody is "
+			 "in "
+			 "range, and keeps what changed in it. `OfflineAdvance` is that, and `CellResumed` says how long "
+			 "it "
 			 "was away."},
 			{"PriorityBias", "Moves the cell within its priority class. Larger loads first."},
 			{"Bundle", "Content name of the cell's baked bundle. Written by a bake."},
@@ -85,18 +90,18 @@ namespace engine::scene {
 			 "own."},
 		};
 
-		bool IsCellVector(const core::Vector3 &value) {
-			for (const float axis : {value.X, value.Y, value.Z})
-				if (!std::isfinite(axis) || axis != std::floor(axis) ||
-					std::abs(axis) > static_cast<float>(world::cell_limits::COORDINATE))
-					return false;
-			return true;
-		}
-
 		world::CellCoordinate CellOfVector(const core::Vector3 &value) {
 			return {
 				static_cast<int32_t>(value.X), static_cast<int32_t>(value.Y), static_cast<int32_t>(value.Z)
 			};
+		}
+
+		bool IsCellVector(const core::Vector3 &value) {
+			// What a float holds of an `int32_t` without overflowing it.
+			constexpr float WHOLE = static_cast<float>(1 << 30);
+			for (const float axis : {value.X, value.Y, value.Z})
+				if (!std::isfinite(axis) || axis != std::floor(axis) || std::abs(axis) > WHOLE) return false;
+			return world::IsValid(CellOfVector(value));
 		}
 
 		core::Vector3 VectorOfCell(const world::CellCoordinate &cell) {
@@ -182,7 +187,8 @@ namespace engine::scene {
 				Component,
 				core::Name,
 				[](const Component &row) {
-					return core::Name(CELL_SIMULATIONS[std::min<size_t>(static_cast<size_t>(row.Simulation), 4)]
+					return core::Name(
+						CELL_SIMULATIONS[std::min<size_t>(static_cast<size_t>(row.Simulation), 4)]
 					);
 				},
 				[](Component &row, const core::Name &value) {
@@ -333,9 +339,9 @@ namespace engine::scene {
 				(void)reader.ReadRaw(cell.Root.data(), cell.Root.size());
 				cell.Placeholder.Id = reader.ReadUInt64();
 				if (policy > static_cast<uint8_t>(world::CellPolicy::PresentationOnly) ||
-					simulation >= CELL_SIMULATIONS.size() ||
-					!std::isfinite(cell.PriorityBias) || !world::IsValid(cell.Coordinate) ||
-					!world::IsValid(cell.Reach.Minimum) || !world::IsValid(cell.Reach.Maximum))
+					simulation >= CELL_SIMULATIONS.size() || !std::isfinite(cell.PriorityBias) ||
+					!world::IsValid(cell.Coordinate) || !world::IsValid(cell.Reach.Minimum) ||
+					!world::IsValid(cell.Reach.Maximum))
 					reader.Fail();
 			}
 		}
@@ -365,6 +371,7 @@ namespace engine::scene {
 		RegisterCellSimulationComponents();
 		RegisterWorldOriginComponents();
 		RegisterWorldShardComponent();
+		RegisterStreamingRegionComponents();
 	}
 
 	ecs::ClassId StreamingCellClass() {
@@ -461,5 +468,6 @@ namespace engine::scene {
 			Classes::Document(owner, STREAMING_MODE_PROPERTY_DOCS);
 		}
 		(void)StreamingCellClass();
+		(void)StreamingRegionClass();
 	}
 }

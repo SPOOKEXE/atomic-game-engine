@@ -34,6 +34,7 @@ namespace engine::scene {
 					writer.WriteUInt8(static_cast<uint8_t>(lease.Needs));
 					writer.WriteUInt64(lease.ExpiryTick);
 					writer.WriteName(lease.Purpose);
+					writer.WriteUInt32(lease.Region);
 				}
 			}
 		}
@@ -59,6 +60,7 @@ namespace engine::scene {
 					lease.Needs = static_cast<world::CellNeed>(reader.ReadUInt8());
 					lease.ExpiryTick = reader.ReadUInt64();
 					lease.Purpose = reader.ReadName();
+					lease.Region = reader.ReadUInt32();
 					if (priority > static_cast<uint8_t>(world::CellPriority::Speculative) ||
 						!IsLeasedBox(lease))
 						reader.Fail();

@@ -72,6 +72,67 @@ namespace studio {
 				}
 		}
 
+		// Draws a region as it stands: the box it is, turned or not, or the three
+		// circles of a ball.
+		void DrawRegion(
+			ImDrawList *list,
+			const PanelProjection &projection,
+			const engine::world::CellVolume &volume,
+			ImU32 colour,
+			float thickness
+		) {
+			const auto line = [&](const Vector3 &from, const Vector3 &to) {
+				glm::vec2 a{};
+				glm::vec2 b{};
+				if (projection.ProjectSegment(
+						volume.Frame.PointToWorldSpace(from), volume.Frame.PointToWorldSpace(to), a, b
+					))
+					list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), colour, thickness);
+			};
+			const Vector3 &half = volume.HalfExtent;
+			if (!volume.Ball) {
+				const auto corner = [&](int bits) {
+					return Vector3{
+						(bits & 1) != 0 ? half.X : -half.X,
+						(bits & 2) != 0 ? half.Y : -half.Y,
+						(bits & 4) != 0 ? half.Z : -half.Z
+					};
+				};
+				for (int from = 0; from < 8; from++)
+					for (int axis = 1; axis < 8; axis <<= 1)
+						if ((from & axis) == 0) line(corner(from), corner(from | axis));
+				return;
+			}
+			constexpr int SEGMENTS = 48;
+			const float radius = std::min({half.X, half.Y, half.Z});
+			for (int plane = 0; plane < 3; plane++) {
+				const auto on = [&](int segment) {
+					const float angle = 6.2831853f * static_cast<float>(segment) / SEGMENTS;
+					const float a = std::cos(angle) * radius;
+					const float b = std::sin(angle) * radius;
+					return plane == 0	? Vector3{a, b, 0.0f}
+						   : plane == 1 ? Vector3{a, 0.0f, b}
+										: Vector3{0.0f, a, b};
+				};
+				for (int segment = 0; segment < SEGMENTS; segment++)
+					line(on(segment), on(segment + 1));
+			}
+		}
+
+		const char *LoadText(engine::scene::RegionLoad load) {
+			switch (load) {
+			case engine::scene::RegionLoad::Always:
+				return "Always";
+			case engine::scene::RegionLoad::Range:
+				return "Range";
+			case engine::scene::RegionLoad::Inside:
+				return "Inside";
+			case engine::scene::RegionLoad::Manual:
+				return "Manual";
+			}
+			return "-";
+		}
+
 		// Draws a level circle.
 		void DrawRange(
 			ImDrawList *list,
@@ -196,6 +257,7 @@ namespace studio {
 
 		// --- read ---------------------------------------------------------------
 		std::vector<StreamingCellRow> rows;
+		std::vector<StreamingRegionRow> regions;
 		StreamingCounters counters;
 		engine::scene::StreamingSettings settings;
 		bool streamed = false;
@@ -211,6 +273,7 @@ namespace studio {
 					panel.MemberVersion = version;
 				}
 				ReadStreamingCells(store, rows, counters);
+				regions = ReadStreamingRegions(store);
 				if (panel.Recording && panel.Path.size() < StreamingPanel::PATH_POINTS &&
 					(panel.Path.empty() || (panel.Path.back() - CameraFrame.Position).Magnitude() >= 1.0f))
 					panel.Path.push_back(CameraFrame.Position);
@@ -358,6 +421,55 @@ namespace studio {
 				ImGui::TextColored(PROBLEM, "%s", issue.c_str());
 		}
 
+		// --- regions ------------------------------------------------------------
+		std::optional<Entity> pickedRegion;
+		if (!regions.empty() && ImGui::BeginTable(
+									"##regions",
+									7,
+									ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable |
+										ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg,
+									ImVec2(
+										0.0f,
+										ImGui::GetTextLineHeightWithSpacing() *
+											static_cast<float>(std::min<size_t>(regions.size(), 6) + 1)
+									)
+								)) {
+			ImGui::TableSetupScrollFreeze(1, 1);
+			for (const char *column : {"Region", "Load", "Cell", "Size", "Simulate", "Asked for", "Players"})
+				ImGui::TableSetupColumn(column);
+			ImGui::TableHeadersRow();
+			for (const StreamingRegionRow &region : regions) {
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::PushID(static_cast<int>(region.Instance.Id));
+				if (ImGui::Selectable(
+						region.Name.c_str(), IsSelected(region.Instance), ImGuiSelectableFlags_SpanAllColumns
+					))
+					pickedRegion = region.Instance;
+				ImGui::PopID();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(LoadText(region.Settings.Load));
+				ImGui::TableNextColumn();
+				if (region.Settings.Group)
+					ImGui::Text("group %u", region.Settings.Number);
+				else
+					ImGui::TextUnformatted("of the grid");
+				ImGui::TableNextColumn();
+				const Vector3 size = region.Volume.HalfExtent * 2.0f;
+				if (region.Volume.Ball)
+					ImGui::Text("ball %.1f m", std::min({size.X, size.Y, size.Z}));
+				else
+					ImGui::Text("%.1f x %.1f x %.1f m", size.X, size.Y, size.Z);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(region.Settings.Simulate ? "yes" : "no");
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(region.Asked ? "yes" : "-");
+				ImGui::TableNextColumn();
+				ImGui::Text("%u", region.Players);
+			}
+			ImGui::EndTable();
+		}
+
 		// --- table --------------------------------------------------------------
 		std::optional<engine::world::CellCoordinate> focus;
 		if (ImGui::BeginTable(
@@ -464,6 +576,7 @@ namespace studio {
 			Universe->Enter(Active, [&](Store &store) { members = CellMembersOf(store, *focus); });
 			ReplaceSelection(Active, std::move(members));
 		}
+		if (pickedRegion && Active.IsValid()) ReplaceSelection(Active, {*pickedRegion});
 		if (validate && Active.IsValid()) {
 			Universe->Enter(Active, [&](Store &store) {
 				panel.Issues = ValidateStreaming(store, [&](engine::core::Name name) {
@@ -570,11 +683,27 @@ namespace studio {
 		StreamingCounters counters;
 		std::vector<engine::world::InterestSource> sources;
 		engine::world::CellGrid grid;
+		std::vector<StreamingRegionRow> regions;
 		Universe->Enter(world, [&](Store &store) {
 			ReadStreamingCells(store, rows, counters);
 			sources = StreamingSourcesOf(store, IsRunning(world), eye);
 			grid = engine::scene::StreamingGridOf(store);
+			regions = ReadStreamingRegions(store);
 		});
+		// A group is drawn as its region and not as the box around that.
+		std::erase_if(rows, [](const StreamingCellRow &row) {
+			return engine::world::IsGroup(row.Declaration.Coordinate);
+		});
+		for (const StreamingRegionRow &region : regions)
+			DrawRegion(
+				list,
+				projection,
+				region.Volume,
+				region.Asked			? IM_COL32(255, 120, 220, 255)
+				: region.Settings.Group ? IM_COL32(120, 200, 255, 230)
+										: IM_COL32(120, 200, 255, 120),
+				IsSelected(region.Instance) ? 3.0f : 1.5f
+			);
 		std::sort(rows.begin(), rows.end(), [&](const StreamingCellRow &a, const StreamingCellRow &b) {
 			return engine::world::DistanceSquaredTo(a.Bounds, eye) <
 				   engine::world::DistanceSquaredTo(b.Bounds, eye);

@@ -13,6 +13,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -260,6 +261,172 @@ streaming.BudgetPressureChanged.Connect((active) => note(String(active)));
 	scene::PublishStreamingEvents(store, {{{3, 0, 0}, StreamingEventKind::Activated, {}, 7}}, false);
 	beat();
 	CHECK(Heard(store) == expected + "+Harbour/cell/3/0/0@7;false;");
+}
+
+TEST_CASE("a script places regions, loads them and hears about them", "[scripting][streaming][region]") {
+	const bool luau = GENERATE(true, false);
+	Store store("Town");
+	BuildRow(store);
+	const Entity ada = scene::AddPlayer(store, "Ada");
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfServer();
+	const Language language = luau ? Language::Luau : Language::JavaScript;
+	const auto runtime = engine::script::MakeRuntime(store, language, limits);
+	REQUIRE(runtime != nullptr);
+	MustRun(
+		*runtime,
+		luau ? R"(
+local streaming = game:GetService('WorldStreamingService')
+local ada = game:GetService('Players'):GetPlayers()[1]
+local spot = Vector3.new(5, 5, 5)
+assert(#streaming:GetRegions() == 0 and streaming:GetRegionAt(spot) == nil)
+local ball = streaming:KeepLoaded(spot, 12)
+assert(ball:IsA('StreamingRegion') and ball.Parent == workspace)
+assert(ball.Shape == Enum.StreamingRegionShape.Ball and ball.Load == Enum.StreamingRegionLoad.Always)
+assert(ball.Size == Vector3.new(24, 24, 24) and ball.Simulate and not ball.Group)
+local box = streaming:KeepLoaded(spot, Vector3.new(4, 6, 8))
+assert(box.Shape == Enum.StreamingRegionShape.Box and box.Size == Vector3.new(4, 6, 8))
+-- It is no cell of its own, so it owns nothing.
+assert(streaming:GetRegionAt(spot) == nil and streaming:GetCellName(spot) == 'Town/cell/0/0/0')
+box.Name = 'Vault'
+box.Group = true
+box.Load = 'Manual'
+assert(streaming:GetRegionAt(spot) == box and streaming:GetCellName(spot) == 'Town/group/2')
+assert(streaming:GetCellName(spot + Vector3.new(3, 0, 0)) == 'Town/cell/0/0/0')
+local all = streaming:GetRegions()
+assert(#all == 2 and all[1] == ball and all[2] == box)
+assert(not streaming:IsRegionReady(box, ada), 'nobody opened it for them')
+streaming:LoadRegion(box, ada)
+assert(streaming:IsRegionReady(box, ada))
+streaming:UnloadRegion(box, ada)
+assert(not streaming:IsRegionReady(box, ada) and not box.Loaded)
+streaming:LoadRegion(box)
+assert(box.Loaded and streaming:IsRegionReady(box, ada))
+for _, bad in {
+	function() streaming:KeepLoaded(Vector3.new(0 / 0, 0, 0), 5) end,
+	function() streaming:KeepLoaded(spot, -1) end,
+	function() streaming:KeepLoaded(spot, 1 / 0) end,
+	function() streaming:KeepLoaded(spot, 5000) end,
+	function() streaming:KeepLoaded(spot, Vector3.new(1, 0, 1)) end,
+	function() streaming:LoadRegion(ball) end,
+	function() streaming:LoadRegion(workspace) end,
+	function() streaming:LoadRegion(box, workspace) end,
+} do
+	assert(not pcall(bad), 'refused')
+end
+local heard = ''
+local function note(text) heard ..= text .. ';' workspace:SetAttribute('Heard', heard) end
+local function name(region) return if region then region.Name else 'nothing' end
+streaming.PlayerEnteredRegion:Connect(function(player, region) note(player.Name .. '>' .. name(region)) end)
+streaming.PlayerLeftRegion:Connect(function(player, region) note(player.Name .. '<' .. name(region)) end)
+streaming.RegionReady:Connect(function(region) note('+' .. name(region)) end)
+streaming.RegionLeaving:Connect(function(region) note('-' .. name(region)) end)
+)"
+			 : R"(
+const streaming = game.GetService('WorldStreamingService');
+const ada = game.GetService('Players').GetPlayers()[0];
+const check = (ok, why) => { if (!ok) throw new Error(why); };
+const spot = Vector3.new(5, 5, 5);
+check(streaming.GetRegions().length === 0 && streaming.GetRegionAt(spot) == null, 'none');
+const ball = streaming.KeepLoaded(spot, 12);
+check(ball.IsA('StreamingRegion') && ball.Parent.Name === 'Workspace', 'a ball');
+check(ball.Size.X === 24 && ball.Simulate && !ball.Group, 'as large as asked');
+const box = streaming.KeepLoaded(spot, Vector3.new(4, 6, 8));
+check(box.Size.Z === 8, 'a box');
+check(streaming.GetRegionAt(spot) == null && streaming.GetCellName(spot) === 'Town/cell/0/0/0', 'the grid');
+box.Name = 'Vault';
+box.Group = true;
+box.Load = 'Manual';
+check(streaming.GetRegionAt(spot).Name === 'Vault' && streaming.GetCellName(spot) === 'Town/group/2', 'the group');
+const all = streaming.GetRegions();
+check(all.length === 2 && all[0].Name === 'KeepLoaded' && all[1].Name === 'Vault', 'both');
+check(!streaming.IsRegionReady(box, ada), 'nobody opened it');
+streaming.LoadRegion(box, ada);
+check(streaming.IsRegionReady(box, ada), 'opened');
+streaming.UnloadRegion(box, ada);
+check(!streaming.IsRegionReady(box, ada) && !box.Loaded, 'closed');
+streaming.LoadRegion(box);
+check(box.Loaded && streaming.IsRegionReady(box, ada), 'for everybody');
+for (const bad of [
+	() => streaming.KeepLoaded(Vector3.new(NaN, 0, 0), 5),
+	() => streaming.KeepLoaded(spot, -1),
+	() => streaming.KeepLoaded(spot, Infinity),
+	() => streaming.KeepLoaded(spot, 5000),
+	() => streaming.KeepLoaded(spot, Vector3.new(1, 0, 1)),
+	() => streaming.LoadRegion(ball),
+	() => streaming.LoadRegion(workspace),
+	() => streaming.LoadRegion(box, workspace),
+]) {
+	let refused = false;
+	try { bad(); } catch (e) { refused = true; }
+	check(refused, 'refused');
+}
+let heard = '';
+const note = (text) => { heard += text + ';'; workspace.SetAttribute('Heard', heard); };
+const name = (region) => region ? region.Name : 'nothing';
+streaming.PlayerEnteredRegion.Connect((player, region) => note(player.Name + '>' + name(region)));
+streaming.PlayerLeftRegion.Connect((player, region) => note(player.Name + '<' + name(region)));
+streaming.RegionReady.Connect((region) => note('+' + name(region)));
+streaming.RegionLeaving.Connect((region) => note('-' + name(region)));
+)"
+	);
+	const scene::StreamingRegions regions = scene::StreamingRegionsOf(store);
+	REQUIRE(regions.Rows.size() == 2);
+	const Entity vault = regions.Rows[1].Instance;
+	const auto said = [&](scene::StreamingEventKind kind, Entity region, Entity player) {
+		scene::StreamingEvent event;
+		event.Coordinate = world::GroupCell(2);
+		event.Kind = kind;
+		event.Region = region;
+		event.Player = player;
+		return event;
+	};
+	using enum scene::StreamingEventKind;
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	scene::PublishStreamingEvents(
+		store,
+		{said(RegionReady, vault, {}),
+		 said(PlayerEnteredRegion, vault, ada),
+		 said(PlayerLeftRegion, {}, ada)},
+		false
+	);
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	CHECK(Heard(store) == "+Vault;Ada>Vault;Ada<nothing;");
+	scene::PublishStreamingEvents(store, {said(RegionLeaving, vault, {})}, false);
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	CHECK(Heard(store) == "+Vault;Ada>Vault;Ada<nothing;-Vault;");
+
+	// A world has only so many, and the script that asks for one more is told.
+	const char *const fill = luau ? R"(
+local streaming = game:GetService('WorldStreamingService')
+while #streaming:GetRegions() < 256 do streaming:KeepLoaded(Vector3.zero, 1) end
+local ok, why = pcall(function() streaming:KeepLoaded(Vector3.zero, 1) end)
+assert(not ok and string.find(why, '256'), why)
+)"
+								  : R"(
+{
+	const streaming = game.GetService('WorldStreamingService');
+	const zero = Vector3.new(0, 0, 0);
+	while (streaming.GetRegions().length < 256) streaming.KeepLoaded(zero, 1);
+	let why = '';
+	try { streaming.KeepLoaded(zero, 1); } catch (e) { why = String(e); }
+	if (!why.includes('256')) throw new Error('told why: ' + why);
+}
+)";
+	MustRun(*runtime, fill);
+
+	// None of it is a client's to do.
+	Store copy("Town");
+	BuildRow(copy);
+	copy.SetAdoptOnly(true);
+	limits.Role = engine::script::HostRole::OfClient();
+	const auto client = engine::script::MakeRuntime(copy, language, limits);
+	REQUIRE(client != nullptr);
+	CHECK_FALSE(client->Run(
+		luau ? "game:GetService('WorldStreamingService'):KeepLoaded(Vector3.zero, 5)"
+			 : "game.GetService('WorldStreamingService').KeepLoaded(Vector3.new(0, 0, 0), 5)"
+	));
+	CHECK(client->LastError().find("server's") != std::string::npos);
 }
 
 TEST_CASE("a script in a resting cell is paused, and one put away starts again", "[scripting][streaming]") {

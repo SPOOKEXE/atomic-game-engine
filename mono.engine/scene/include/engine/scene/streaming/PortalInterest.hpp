@@ -86,6 +86,10 @@ namespace engine::scene {
 	// a body can be put there. Always true for a world that does not stream, and
 	// scenery is never waited for.
 	//
-	// @param reach Metres around `at` that have to be loaded.
-	bool IsRegionLoaded(const ecs::Store &store, const core::Vector3 &at, float reach);
+	// @param reach  Metres around `at` that have to be loaded.
+	// @param player Who it is for, or null for something that is nobody's. A group
+	//               region also has to be open to them (`IsRegionOpen`).
+	bool IsRegionLoaded(
+		const ecs::Store &store, const core::Vector3 &at, float reach, ecs::Entity player = ecs::NULL_ENTITY
+	);
 }

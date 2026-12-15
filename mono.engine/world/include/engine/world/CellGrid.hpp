@@ -3,8 +3,9 @@
 // Which streaming cell a position is in, and what that cell is called.
 //
 // A cell is one box of an axis-aligned grid. Its identity is its name,
-// `<World>/cell/<x>/<y>/<z>`, and that is the only form a file or a message
-// carries. The integer coordinate exists inside one process, after parsing.
+// `<World>/cell/<x>/<y>/<z>`, or `<World>/group/<n>` for a group region, and that
+// is the only form a file or a message carries. The integer coordinate exists inside one process, after
+// parsing.
 //
 // Cell dimensions are a world setting. A different size is a different set of
 // cells and needs a new bake; nothing here reinterprets an old coordinate.
@@ -46,6 +47,11 @@ namespace engine::world {
 		inline constexpr size_t CELLS_PER_SOURCE = 4'096;
 		// Cells one coverage box may span.
 		inline constexpr size_t COVERAGE_CELLS = 4'096;
+		// Regions one world may have, and the highest number one is named by.
+		inline constexpr size_t REGIONS = 256;
+		inline constexpr uint32_t REGION_NUMBER = 1 << 20;
+		// Furthest a region reaches from its middle on one of its axes, in metres.
+		inline constexpr float REGION_HALF_EXTENT = 4'096.0f;
 	}
 
 	// One cell's integer position on the grid.
@@ -61,7 +67,22 @@ namespace engine::world {
 		constexpr auto operator<=>(const CellCoordinate &) const = default;
 	};
 
-	// Whether every axis is inside `cell_limits::COORDINATE`.
+	// The cell that is a group region's own (`CellSpace.hpp`). It is off the grid,
+	// so no position and no span of cells ever comes to it by coordinate.
+	//
+	// @param number From one to `cell_limits::REGION_NUMBER`.
+	constexpr CellCoordinate GroupCell(uint32_t number) {
+		return {1 << 30, static_cast<int32_t>(number), 0};
+	}
+
+	// Whether a coordinate is one of those. `CellGrid` says nothing about such a
+	// cell; `CellSpace` knows where it is.
+	constexpr bool IsGroup(const CellCoordinate &coordinate) {
+		return coordinate.X == 1 << 30 && coordinate.Z == 0 && coordinate.Y >= 1 &&
+			   coordinate.Y <= static_cast<int32_t>(cell_limits::REGION_NUMBER);
+	}
+
+	// Whether every axis is inside `cell_limits::COORDINATE`, or it is a group's.
 	bool IsValid(const CellCoordinate &coordinate);
 
 	// An inclusive box of cells.

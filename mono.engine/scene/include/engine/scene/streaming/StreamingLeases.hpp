@@ -52,6 +52,9 @@ namespace engine::scene {
 		uint64_t ExpiryTick = 0;
 		// What the script called it, for a diagnostic.
 		core::Name Purpose;
+		// The number of a region it keeps loaded whatever that says itself, or
+		// zero for none.
+		uint32_t Region = 0;
 	};
 
 	// Resource: every live lease, by id.
@@ -92,11 +95,19 @@ namespace engine::scene {
 		Suspended,
 		// The authority simulates it again.
 		Resumed,
+		// A player's character went into a region, or out of it. See
+		// `StreamingRegions.hpp`.
+		PlayerEnteredRegion,
+		PlayerLeftRegion,
+		// A group somebody wants is all here.
+		RegionReady,
+		// Nobody wants a group any more, so it goes after the grace time.
+		RegionLeaving,
 	};
 
 	// One thing that happened at a publication barrier.
 	struct StreamingEvent {
-		// The cell.
+		// The cell. A region's own for what happened to a region.
 		world::CellCoordinate Coordinate;
 		// What happened.
 		StreamingEventKind Kind = StreamingEventKind::Activated;
@@ -107,6 +118,11 @@ namespace engine::scene {
 		// Ticks it stood still, when an `OfflineAdvance` cell resumed. Zero for
 		// any other, which is owed nothing.
 		uint64_t Away = 0;
+		// The `StreamingRegion` it is about, when it is about one. Null once that
+		// is gone.
+		ecs::Entity Region{};
+		// The player, when it is about one.
+		ecs::Entity Player{};
 	};
 
 	// How long a resumed `OfflineAdvance` cell stood still, in seconds of

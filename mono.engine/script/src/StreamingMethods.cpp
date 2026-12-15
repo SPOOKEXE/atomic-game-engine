@@ -5,13 +5,17 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/CellGrid.hpp>
+#include <engine/world/CellSpace.hpp>
 #include <engine/world/CellState.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -102,7 +106,7 @@ namespace engine::script {
 		void GetCellName(ScriptCall &call) {
 			RequireStreamingService(call, "GetCellName");
 			const core::Vector3 place = ReadPlace(call, 0, "GetCellName");
-			const auto cell = scene::StreamingGridOf(call.World()).CoordinateOf(place);
+			const auto cell = scene::StreamingSpaceOf(call.World()).OwnerOf(place);
 			const std::string name =
 				cell ? world::CellNameOf(scene::StreamedPlaceOf(call.World()), *cell) : std::string();
 			if (name.empty())
@@ -116,11 +120,18 @@ namespace engine::script {
 			const core::Vector3 centre = ReadPlace(call, 0, "GetCellsInRegion");
 			const core::Vector3 half = ReadHalfExtent(call, 1, "GetCellsInRegion");
 			const ecs::Store &store = call.World();
-			const world::CellSpan span =
-				scene::StreamingGridOf(store).ClampedSpanOf(core::AABB(centre - half, centre + half));
+			const world::CellSpace space = scene::StreamingSpaceOf(store);
+			const core::AABB box(centre - half, centre + half);
+			const world::CellSpan span = space.Grid().ClampedSpanOf(box);
 			std::vector<std::string> names;
 			EachCell(store, [&](Entity, const scene::StreamingCellDeclaration &cell) {
 				const world::CellSpan &reach = cell.Reach;
+				if (world::IsGroup(cell.Coordinate)) {
+					const world::CellGroup *group = space.GroupOf(cell.Coordinate);
+					if (group == nullptr || !group->Volume.Touches(box)) return;
+					names.push_back(world::CellNameOf(scene::StreamedPlaceOf(store), cell.Coordinate));
+					return;
+				}
 				if (span.Minimum.X <= reach.Maximum.X && span.Maximum.X >= reach.Minimum.X &&
 					span.Minimum.Y <= reach.Maximum.Y && span.Maximum.Y >= reach.Minimum.Y &&
 					span.Minimum.Z <= reach.Maximum.Z && span.Maximum.Z >= reach.Minimum.Z)
@@ -291,6 +302,118 @@ namespace engine::script {
 			call.ReturnValue(record);
 		}
 
+		// The regions that count. Numbers those a script has only just made, where
+		// this host may.
+		scene::StreamingRegions RegionsNow(ScriptCall &call) {
+			if (IsAuthority(call)) (void)scene::NumberRegions(call.World());
+			return scene::StreamingRegionsOf(call.World());
+		}
+
+		void KeepLoaded(ScriptCall &call) {
+			RequireStreamingService(call, "KeepLoaded");
+			if (!IsAuthority(call)) call.Raise("KeepLoaded is the server's to call");
+			ecs::Store &store = call.World();
+			const core::Vector3 centre = ReadPlace(call, 0, "KeepLoaded");
+			ecs::AttributeValue extent;
+			call.ReadAttribute(1, extent);
+			scene::StreamingRegion settings;
+			core::Vector3 half;
+			if (extent.Type == ecs::PropertyType::Vector3) {
+				half = extent.Vector3 * 0.5f;
+			} else {
+				const float radius = static_cast<float>(call.AsNumber(1));
+				half = {radius, radius, radius};
+				settings.Shape = scene::RegionShape::Ball;
+			}
+			if (!world::CellVolume{core::CFrame(centre), half}.IsValid())
+				call.Raise("KeepLoaded needs a radius up to 4096, or a size up to 8192 on each axis");
+			if (RegionsNow(call).Rows.size() >= world::cell_limits::REGIONS)
+				call.Raise("KeepLoaded: this world has the 256 regions it may have");
+			const Entity region = store.CreateInstance(scene::StreamingRegionClass(), "KeepLoaded");
+			if (region == ecs::NULL_ENTITY) call.Raise("KeepLoaded: this world takes no more instances");
+			store.GetMutable<scene::Transform>(region)->Frame = core::CFrame(centre);
+			store.Set(region, scene::Bounds{half});
+			store.Set(region, settings);
+			if (!store.SetParent(region, scene::WorkspaceOf(store))) {
+				store.DestroyInstance(region);
+				call.Raise("KeepLoaded: this world has no Workspace");
+			}
+			(void)scene::NumberRegions(store);
+			call.ReturnInstance(region);
+		}
+
+		void GetRegions(ScriptCall &call) {
+			RequireStreamingService(call, "GetRegions");
+			std::vector<Entity> found;
+			for (const scene::StreamingRegions::Row &row : RegionsNow(call).Rows)
+				found.push_back(row.Instance);
+			call.ReturnInstances(found);
+		}
+
+		void GetRegionAt(ScriptCall &call) {
+			RequireStreamingService(call, "GetRegionAt");
+			const core::Vector3 place = ReadPlace(call, 0, "GetRegionAt");
+			const scene::StreamingRegions regions = RegionsNow(call);
+			const auto owner = regions.Space.OwnerOf(place);
+			const auto *region = owner ? regions.Of(*owner) : nullptr;
+			if (region == nullptr)
+				call.ReturnNil();
+			else
+				call.ReturnInstance(region->Instance);
+		}
+
+		// The region a method is about.
+		Entity ReadRegion(ScriptCall &call, const char *method) {
+			const Entity region = call.AsInstance(0);
+			if (!call.World().Has<scene::StreamingRegion>(region))
+				call.Raise((std::string(method) + " needs a StreamingRegion").c_str());
+			return region;
+		}
+
+		// The player a method is for, or null when it was left out.
+		Entity ReadRegionPlayer(ScriptCall &call, const char *method) {
+			if (call.Arguments() < 2 || call.IsNil(1)) return ecs::NULL_ENTITY;
+			const Entity player = call.AsInstance(1);
+			if (!call.World().IsA(player, ecs::Classes::Find(core::Name("Player"))))
+				call.Raise((std::string(method) + " needs a Player, or nothing for everybody").c_str());
+			return player;
+		}
+
+		void IsRegionReady(ScriptCall &call) {
+			RequireStreamingService(call, "IsRegionReady");
+			const Entity region = ReadRegion(call, "IsRegionReady");
+			Entity player = ReadRegionPlayer(call, "IsRegionReady");
+			if (!IsAuthority(call)) {
+				const auto *local = call.World().Resource<scene::LocalPlayer>();
+				player = local == nullptr ? ecs::NULL_ENTITY : local->Instance;
+			}
+			const scene::StreamingRegions regions = RegionsNow(call);
+			bool ready = false;
+			for (const scene::StreamingRegions::Row &row : regions.Rows)
+				if (row.Instance == region) ready = scene::IsRegionOpen(call.World(), row, player);
+			call.ReturnBoolean(ready);
+		}
+
+		void LoadManualRegion(ScriptCall &call, const char *method, bool loaded) {
+			RequireStreamingService(call, method);
+			const std::string named(method);
+			if (!IsAuthority(call)) call.Raise((named + " is the server's to call").c_str());
+			const Entity region = ReadRegion(call, method);
+			const Entity player = ReadRegionPlayer(call, method);
+			if (call.World().Get<scene::StreamingRegion>(region)->Load != scene::RegionLoad::Manual)
+				call.Raise((named + " needs a region whose Load is Manual").c_str());
+			if (!scene::SetRegionLoaded(call.World(), region, player, loaded))
+				call.Raise((named + ": one player has at most 16 regions loaded for them alone").c_str());
+		}
+
+		void LoadRegion(ScriptCall &call) {
+			LoadManualRegion(call, "LoadRegion", true);
+		}
+
+		void UnloadRegion(ScriptCall &call) {
+			LoadManualRegion(call, "UnloadRegion", false);
+		}
+
 		ScriptValue AbsoluteRecord(const world::WorldPoint &point) {
 			ScriptValue record(ValueTag::Map);
 			record.Entries = {
@@ -338,6 +461,12 @@ namespace engine::script {
 			{"RequestRegion", RequestRegion},
 			{"ReleaseRegion", ReleaseRegion},
 			{"GetStreamingStatistics", GetStreamingStatistics},
+			{"KeepLoaded", KeepLoaded},
+			{"GetRegions", GetRegions},
+			{"GetRegionAt", GetRegionAt},
+			{"IsRegionReady", IsRegionReady},
+			{"LoadRegion", LoadRegion},
+			{"UnloadRegion", UnloadRegion},
 			{"GetOrigin", GetOrigin},
 			{"ToAbsolute", ToAbsolute},
 			{"FromAbsolute", FromAbsolute},

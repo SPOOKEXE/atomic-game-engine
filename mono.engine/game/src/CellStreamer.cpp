@@ -13,7 +13,9 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -796,6 +798,38 @@ namespace engine::game {
 		);
 	}
 
+	// A viewer of another process' world finds out for itself who it plays went in
+	// and out of, and which groups it has come to have.
+	void CellStreamer::FollowRegions(Store &store) {
+		const auto *replica = store.Resource<world::Replica>();
+		const auto *local = store.Resource<scene::LocalPlayer>();
+		if (replica == nullptr || !replica->Active || local == nullptr || !store.Alive(local->Instance))
+			return;
+		const scene::StreamingRegions regions = scene::StreamingRegionsOf(store);
+		if (regions.Rows.empty() && Passed.empty() && !store.HasResource<scene::RegionVisits>()) return;
+		scene::StepRegionVisits(store, regions, local->Instance, Events);
+		std::vector<uint32_t> passed;
+		if (const auto *passes = store.Get<scene::RegionPasses>(local->Instance))
+			for (const uint32_t number : passes->Numbers)
+				if (number != 0) passed.push_back(number);
+		std::sort(passed.begin(), passed.end());
+		const auto say = [&](uint32_t number, scene::StreamingEventKind kind) {
+			const scene::StreamingRegions::Row *region = regions.Find(number);
+			scene::StreamingEvent event;
+			event.Coordinate = world::GroupCell(number);
+			event.Kind = kind;
+			if (region != nullptr) event.Region = region->Instance;
+			Events.push_back(event);
+		};
+		for (const uint32_t number : passed)
+			if (!std::binary_search(Passed.begin(), Passed.end(), number))
+				say(number, scene::StreamingEventKind::RegionReady);
+		for (const uint32_t number : Passed)
+			if (!std::binary_search(passed.begin(), passed.end(), number))
+				say(number, scene::StreamingEventKind::RegionLeaving);
+		Passed = std::move(passed);
+	}
+
 	void CellStreamer::Tick(
 		Store &store, const CellSource *source, std::span<const world::InterestSource> sources
 	) {
@@ -824,6 +858,17 @@ namespace engine::game {
 					);
 		}
 		world::AppendReachDemand(Index.Grid, Index.Reaches, sources, WasWanted, tick, direct);
+		if (store.Query<const scene::StreamingRegion>().Count() != 0 || !Held.empty()) {
+			const scene::StreamingRegions regions = scene::StreamingRegionsOf(store);
+			const auto *local = store.Resource<scene::LocalPlayer>();
+			Holds.clear();
+			scene::AppendRegionHolds(
+				store, regions, sources, local == nullptr ? NULL_ENTITY : local->Instance, Held, Holds
+			);
+			world::AppendHoldDemand(
+				regions.Space, Index.ByCoordinate, Index.Cells, Index.Reaches, Holds, direct
+			);
+		}
 		Current.Demand = Resolver.Resolve(
 			Index.Grid, Index.ByCoordinate, Index.Cells, sources, direct, WasWanted, tick, Wanted
 		);
@@ -874,6 +919,7 @@ namespace engine::game {
 		std::sort(Busy.begin(), Busy.end());
 
 		if (Options.Role == CellRole::Viewer) {
+			FollowRegions(store);
 			ObserveMembers(store);
 			Admit(store);
 			Fetches(store, source);
@@ -1135,8 +1181,7 @@ namespace engine::game {
 			BakedCell baked;
 			std::string why;
 			const bool matches = source != nullptr && source->Knows(cell.Bundle.Text()) &&
-								 baker->Encode(store, row, baked, why) &&
-								 baked.Root.Digest == cell.Root;
+								 baker->Encode(store, row, baked, why) && baked.Root.Digest == cell.Root;
 			if (matches) {
 				report.Scenery++;
 				continue;

@@ -226,7 +226,7 @@ state until v0.19.
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
-| `scene.CellActivities` | 24 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
+| `scene.CellActivities` | 96 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
 | `scene.CellCoverage` | 24 | 4 | yes | yes | . | . | . | On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the cell is loaded for a viewer who can only see the far end. |
 | `scene.CellMember` | 12 | 4 | yes | yes | . | . | . | On the root of an authored subtree: the streaming cell its pivot was authored in. Written by `AssignCells` from authored placements and not moved as the subtree moves. |
 | `scene.CellResidency` | 64 | 8 | yes | . | yes | . | yes | On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and last failure. Never saved or sent. |
@@ -352,6 +352,9 @@ state until v0.19.
 | `scene.RagdollLimb` | 84 | 4 | yes | . | . | . | . | On a `RagdollLimb`: the bone one limb moves, the bone it hangs from, its shape, share of the mass, joint limits and self-collision group. Saved by name. |
 | `scene.RagdollPose` | 88 | 4 | yes | yes | . | . | . | On a bone a limb turns, where the character is drawn: the limb's place, the animated pose under it and how much of each shows. |
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
+| `scene.RegionGrants` | 64 | 4 | yes | yes | . | . | . | On a `Player`: the `Manual` regions a script loaded for them alone, by number. |
+| `scene.RegionPasses` | 128 | 4 | yes | yes | . | . | . | On a `Player` who plays from another machine: the group regions that machine has all of, by number. Written by the host from what the machine has acknowledged. |
+| `scene.RegionVisits` | 24 | 8 | yes | . | . | . | yes | Resource: which player's character is in which region. Saved and never sent. |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
@@ -370,7 +373,7 @@ state until v0.19.
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
-| `scene.SimulatedSubtrees` | 328 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
+| `scene.SimulatedSubtrees` | 352 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
 | `scene.SkinContact` | 56 | 4 | yes | . | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
 | `scene.SkinContactLog` | 32 | 8 | . | . | . | . | yes | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
@@ -391,6 +394,7 @@ state until v0.19.
 | `scene.StreamingEvents` | 40 | 8 | yes | . | . | . | yes | Resource: cells that appeared, went or failed at the last publication barriers, read by each script runtime with a cursor. Never saved. |
 | `scene.StreamingLeases` | 32 | 8 | yes | . | . | . | yes | Resource: regions scripts asked to keep loaded, each with an owner and an expiry tick. |
 | `scene.StreamingOverride` | 1 | 1 | yes | yes | . | . | . | On an instance whose `StreamingMode` is not `Automatic`: kept out of every cell, or kept loaded with each child placed on its own. |
+| `scene.StreamingRegion` | 16 | 4 | yes | . | . | . | . | On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its own. |
 | `scene.StreamingSettings` | 68 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
@@ -523,4 +527,4 @@ state until v0.19.
 
 ---
 
-434 components registered by the engine, 0 without a description.
+438 components registered by the engine, 0 without a description.

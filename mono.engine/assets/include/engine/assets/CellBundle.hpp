@@ -137,11 +137,15 @@ namespace engine::assets {
 		static constexpr size_t MAXIMUM_ANCHORS = 16'384;
 		static constexpr size_t MAXIMUM_REFERENCES = 65'536;
 		static constexpr int32_t MAXIMUM_COORDINATE = 1 << 20;
+		// The first axis of a group region's own cell, which is off the grid. The
+		// second is its number and the third is zero.
+		static constexpr int32_t GROUP_AXIS = 1 << 30;
 		static constexpr double MAXIMUM_ORIGIN = static_cast<double>(uint64_t{1} << 48);
 
-		// The cell's canonical name, `<World>/cell/<x>/<y>/<z>`.
+		// The cell's canonical name, `<World>/cell/<x>/<y>/<z>` or
+		// `<World>/group/<number>`.
 		std::string Cell;
-		// Its grid position, X, Y, Z.
+		// Its grid position, X, Y, Z, or a group's (`GROUP_AXIS`).
 		std::array<int32_t, 3> Coordinate{};
 		// The grid it was cut by, so a resized world cannot load an old bake.
 		std::array<float, 3> CellSize{};
@@ -190,6 +194,6 @@ namespace engine::assets {
 	// The world half is escaped, so a world called `../x` stays one path
 	// component below `cells/`.
 	//
-	// @return The name, `cells/<world>/<x>_<y>_<z>.acell`.
+	// @return The name, `cells/<world>/<x>_<y>_<z>.acell`, or `group_<number>.acell` there.
 	std::string CellBundleName(std::string_view world, const std::array<int32_t, 3> &coordinate);
 }

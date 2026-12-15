@@ -228,6 +228,14 @@ world file or a script never reaches this class.
 A checkpoint does hold what was spilled: the bytes are read back when the world
 is written, because another host cannot open this one's disk.
 
+## A group region is a cell off the grid
+
+`GroupCell(number)` has a coordinate no grid position has, so every list, name
+and file that goes by a coordinate takes it as it is. Only its place is special:
+`CellSpace::OwnerOf` and `CellSpace::BoundsOf` know it and `CellGrid` does not.
+A world that divides its cells between hosts asks `OwnerOf` for the cell and
+divides a group by where its middle is, never by its coordinate.
+
 ## Two kinds of failure, and they are not the same
 
 | | Caught | Blast radius |

@@ -7,6 +7,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -24,11 +25,12 @@ namespace engine::scene {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
-		// The world box of one placed instance.
+		// The world box of one placed instance. A region is a place and no thing.
 		std::optional<core::AABB> PlacedBounds(const ecs::Store &store, ecs::Entity instance) {
 			const Transform *placed = store.Get<Transform>(instance);
 			const Bounds *size = store.Get<Bounds>(instance);
-			if (placed == nullptr || size == nullptr) return std::nullopt;
+			if (placed == nullptr || size == nullptr || store.Has<StreamingRegion>(instance))
+				return std::nullopt;
 			const core::CFrame &frame = placed->Frame;
 			const core::Vector3 right = frame.VectorToWorldSpace({size->HalfExtent.X, 0.0f, 0.0f});
 			const core::Vector3 up = frame.VectorToWorldSpace({0.0f, size->HalfExtent.Y, 0.0f});
@@ -78,7 +80,8 @@ namespace engine::scene {
 				ecs::Classes::Describe(store.ClassOf(instance)).RuntimeLocal ||
 				store.IsA(instance, cameraClass) || store.IsA(instance, terrainClass))
 				return StreamPlace::Outside;
-			if (mode == StreamingMode::Children || store.IsA(instance, folderClass))
+			if (mode == StreamingMode::Children || store.IsA(instance, folderClass) ||
+				store.Has<StreamingRegion>(instance))
 				return StreamPlace::Holder;
 			return store.IsA(instance, placedClass) ? StreamPlace::Root : StreamPlace::Outside;
 		}
@@ -121,14 +124,20 @@ namespace engine::scene {
 
 		// What every subtree root should carry. Roots without a cell are counted
 		// and left out.
-		std::vector<Placement> PlaceRoots(const ecs::Store &store, CellAssignment &report) {
-			const world::CellGrid grid = StreamingGridOf(store);
+		std::vector<Placement>
+		PlaceRoots(const ecs::Store &store, const world::CellSpace &space, CellAssignment &report) {
+			const world::CellGrid &grid = space.Grid();
 			std::vector<Placement> placements;
 			EachStreamableRoot(store, [&](ecs::Entity root, bool character) {
 				if (character) return;
-				const std::optional<CellCoordinate> home = grid.CoordinateOf(StreamingPivotOf(store, root));
+				const std::optional<CellCoordinate> home = space.OwnerOf(StreamingPivotOf(store, root));
 				if (!home) {
 					report.Unplaced++;
+					return;
+				}
+				// A group has what is in it whole, however far that sticks out.
+				if (world::IsGroup(*home)) {
+					placements.push_back({root, *home, {*home, *home}});
 					return;
 				}
 				CellSpan span{*home, *home};
@@ -224,7 +233,8 @@ namespace engine::scene {
 	CellAssignment AssignCells(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("scene.AssignCells", core::ProfileCategory::ECS);
 		CellAssignment report;
-		WriteMembership(store, PlaceRoots(store, report), report);
+		(void)NumberRegions(store);
+		WriteMembership(store, PlaceRoots(store, StreamingSpaceOf(store), report), report);
 		return report;
 	}
 
@@ -238,8 +248,10 @@ namespace engine::scene {
 	DeclareCell(ecs::Store &store, const CellCoordinate &coordinate, std::optional<CellSpan> reach) {
 		const ecs::Entity service = WorldStreamingServiceOf(store);
 		if (service == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
-		const std::string name = "Cell " + std::to_string(coordinate.X) + " " + std::to_string(coordinate.Y) +
-								 " " + std::to_string(coordinate.Z);
+		const std::string name = world::IsGroup(coordinate)
+									 ? "Group " + std::to_string(coordinate.Y)
+									 : "Cell " + std::to_string(coordinate.X) + " " +
+										   std::to_string(coordinate.Y) + " " + std::to_string(coordinate.Z);
 		const ecs::Entity row = store.CreateInstance(StreamingCellClass(), name);
 		StreamingCellDeclaration cell;
 		cell.Coordinate = coordinate;
@@ -252,7 +264,9 @@ namespace engine::scene {
 	CellAssignment DeclareCells(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("scene.DeclareCells", core::ProfileCategory::ECS);
 		CellAssignment report;
-		std::vector<Placement> placements = PlaceRoots(store, report);
+		(void)NumberRegions(store);
+		const world::CellSpace space = StreamingSpaceOf(store);
+		std::vector<Placement> placements = PlaceRoots(store, space, report);
 		const ecs::Entity service = WorldStreamingServiceOf(store);
 		if (service == ecs::NULL_ENTITY) {
 			WriteMembership(store, placements, report);
@@ -260,6 +274,13 @@ namespace engine::scene {
 		}
 
 		std::map<CellCoordinate, CellSpan> occupied;
+		// A group is declared with nothing in it yet, because a running world puts
+		// things in it.
+		for (const world::CellGroup &group : space.Groups())
+			occupied.try_emplace(
+				world::GroupCell(group.Number),
+				CellSpan{world::GroupCell(group.Number), world::GroupCell(group.Number)}
+			);
 		for (const Placement &placement : placements) {
 			const auto [entry, fresh] = occupied.try_emplace(placement.Home, placement.Span);
 			if (fresh) continue;

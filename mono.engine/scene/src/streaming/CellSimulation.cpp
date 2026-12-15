@@ -16,6 +16,7 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
@@ -34,8 +35,9 @@ namespace engine::scene {
 		// Puts a stored cell's instances back, moved by however far the
 		// world's origin went while they were away.
 		//
+		// @param back Appended to: the roots that came back.
 		// @return False when they could not be read back, which loses them.
-		bool Unstore(ecs::Store &store, CellActivity &activity) {
+		bool Unstore(ecs::Store &store, CellActivity &activity, std::vector<ecs::Entity> *back = nullptr) {
 			std::vector<std::byte> bytes = std::exchange(activity.Contents, {});
 			const std::shared_ptr<world::SpilledCell> spilled = std::exchange(activity.Spilled, nullptr);
 			activity.Instances = 0;
@@ -47,6 +49,7 @@ namespace engine::scene {
 				return false;
 			}
 			MoveToWorldOrigin(store, roots, {activity.Origin[0], activity.Origin[1], activity.Origin[2]});
+			if (back != nullptr) back->insert(back->end(), roots.begin(), roots.end());
 			return true;
 		}
 
@@ -92,6 +95,8 @@ namespace engine::scene {
 			std::array<uint64_t, 3> Links{};
 			uint64_t Declarations = 0;
 			StreamingIndex Index;
+			// The groups among those.
+			std::vector<CellCoordinate> Groups;
 			// By root id.
 			std::vector<SimulatedSubtree> Subtrees;
 			std::vector<Entity> Rows;
@@ -219,6 +224,41 @@ namespace engine::scene {
 			out.Links = links;
 		}
 
+		// Reads the declared cells again when they have changed.
+		void RefreshIndex(const ecs::Store &store, SimulatedSubtrees &out) {
+			const uint64_t version = StreamingDeclarationVersion(store);
+			if (out.Declarations == version) return;
+			BuildStreamingIndex(store, out.Index);
+			out.Declarations = version;
+			out.Groups.clear();
+			for (const world::DeclaredCell &cell : out.Index.Cells)
+				if (world::IsGroup(cell.Coordinate)) out.Groups.push_back(cell.Coordinate);
+		}
+
+		// The regions of the world, each with a number and each group with its
+		// declaration.
+		StreamingRegions SettleRegions(ecs::Store &store, SimulatedSubtrees &subtrees) {
+			if (subtrees.Groups.empty() && store.Query<const StreamingRegion>().Count() == 0)
+				return {{}, world::CellSpace{StreamingGridOf(store), {}}, 0};
+			(void)NumberRegions(store);
+			StreamingRegions regions = StreamingRegionsOf(store);
+			const bool matches =
+				std::all_of(
+					subtrees.Groups.begin(),
+					subtrees.Groups.end(),
+					[&](const CellCoordinate &cell) { return regions.Space.GroupOf(cell) != nullptr; }
+				) &&
+				std::all_of(
+					regions.Space.Groups().begin(),
+					regions.Space.Groups().end(),
+					[&](const world::CellGroup &group) {
+						return subtrees.Index.ByCoordinate.Find(world::GroupCell(group.Number)).has_value();
+					}
+				);
+			if (!matches && DeclareRegionGroups(store, regions)) RefreshIndex(store, subtrees);
+			return regions;
+		}
+
 		// Distance from a cell to a source, now or at any point it is heading to.
 		float DistanceTo(const core::AABB &bounds, const world::InterestSource &source) {
 			const core::AABB grown{bounds.Minimum - source.HalfExtent, bounds.Maximum + source.HalfExtent};
@@ -240,6 +280,47 @@ namespace engine::scene {
 																		 : CellSpan{cell, cell};
 		}
 
+		// How much further than its margin a player is when an `Inside` group is
+		// read ahead, in metres.
+		constexpr float GROUP_READ_AHEAD = 32.0f;
+
+		// Whether two lists say the same groups, the first one moved by `delta`.
+		// Moving the origin rounds a middle and is no change.
+		bool SameGroups(
+			std::span<const world::CellGroup> before,
+			std::span<const world::CellGroup> now,
+			const core::Vector3 &delta
+		) {
+			constexpr float SAME_PLACE = 0.05f;
+			return std::equal(
+				before.begin(),
+				before.end(),
+				now.begin(),
+				now.end(),
+				[&](const world::CellGroup &left, world::CellGroup right) {
+					const core::Vector3 apart =
+						left.Volume.Frame.Position + delta - right.Volume.Frame.Position;
+					right.Volume.Frame.Position = left.Volume.Frame.Position;
+					return left == right && apart.Dot(apart) <= SAME_PLACE * SAME_PLACE;
+				}
+			);
+		}
+
+		// Puts a subtree in the cell that owns where it stands.
+		//
+		// Only into a group and out of one. A thing that was authored in a grid
+		// cell keeps that one as its home wherever it moves.
+		void Rehome(ecs::Store &store, const world::CellSpace &space, Entity root) {
+			const auto *member = store.Get<CellMember>(root);
+			if (member == nullptr) return;
+			const auto owner = space.OwnerOf(StreamingPivotOf(store, root));
+			if (!owner || *owner == member->Home ||
+				(!world::IsGroup(*owner) && !world::IsGroup(member->Home)))
+				return;
+			store.Set(root, CellMember{*owner});
+			if (store.Has<CellCoverage>(root)) store.Remove<CellCoverage>(root);
+		}
+
 		// One step over one world.
 		struct CellStep {
 			ecs::Store &Store;
@@ -247,14 +328,20 @@ namespace engine::scene {
 			CellActivities &Activities;
 			const CellSimulationHost &Host;
 			const StreamingSettings Settings;
-			const world::CellGrid Grid;
-			const uint64_t Tick;
+			const StreamingRegions Regions;
+			const world::CellSpace &Space = Regions.Space;
+			const world::CellGrid &Grid = Regions.Space.Grid();
+			const uint64_t Tick = Store.Time().Tick;
 			std::vector<world::InterestSource> Sources;
 			std::vector<StreamingEvent> Events;
 			// The cell each subtree is in, in their order.
 			std::vector<CellCoordinate> Cells;
 			// Cells a moving body is about to touch.
 			std::vector<CellSpan> Touched;
+			// Groups the middle of a moving body is about to be in.
+			std::vector<CellCoordinate> TouchedGroups;
+			// What the regions ask for.
+			std::vector<world::CellHold> Holds;
 
 			const StreamingCellDeclaration *DeclarationOf(const CellCoordinate &cell) const {
 				const auto at = Subtrees.Index.ByCoordinate.Find(cell);
@@ -263,6 +350,64 @@ namespace engine::scene {
 
 			CellActivity *ActivityOf(const CellCoordinate &cell) const {
 				return const_cast<CellActivity *>(Activities.Find(cell));
+			}
+
+			CellSimulation SimulationOfCell(const CellCoordinate &cell) const {
+				const StreamingRegions::Row *region = Regions.Of(cell);
+				return SimulationOf(
+					Settings, DeclarationOf(cell), region == nullptr ? nullptr : &region->Settings
+				);
+			}
+
+			// Finds out what the regions ask for.
+			void Ask() {
+				AppendRegionHolds(Store, Regions, Sources, NULL_ENTITY, Activities.Held, Holds);
+			}
+
+			// When the groups have changed, puts everything in the cell that owns
+			// it now. A stored group that is gone or somewhere else comes back
+			// first, because what is in it stands where it did.
+			//
+			// @return Whether the world changed.
+			bool Regroup() {
+				const world::WorldPoint zero = world::WorldPointOf(Store, {});
+				const std::array<double, 3> before =
+					std::exchange(Activities.Origin, {zero.X, zero.Y, zero.Z});
+				const core::Vector3 delta{
+					static_cast<float>(before[0] - zero.X),
+					static_cast<float>(before[1] - zero.Y),
+					static_cast<float>(before[2] - zero.Z)
+				};
+				const auto now = Space.Groups();
+				if (SameGroups(Activities.Groups, now, delta)) {
+					// Kept as it was otherwise, so many small moves are one.
+					for (world::CellGroup &group : Activities.Groups)
+						group.Volume.Frame.Position = group.Volume.Frame.Position + delta;
+					return false;
+				}
+				for (CellActivity &activity : Activities.Cells) {
+					if (activity.Ring != CellRing::Stored || !world::IsGroup(activity.Coordinate)) continue;
+					const auto was = std::find_if(
+						Activities.Groups.begin(),
+						Activities.Groups.end(),
+						[&](const world::CellGroup &group) {
+							return world::GroupCell(group.Number) == activity.Coordinate;
+						}
+					);
+					const world::CellGroup *is = Space.GroupOf(activity.Coordinate);
+					if (is != nullptr && was != Activities.Groups.end() &&
+						SameGroups({&*was, 1}, {is, 1}, delta))
+						continue;
+					PutBack(activity);
+				}
+				Activities.Groups.assign(now.begin(), now.end());
+				std::vector<Entity> members;
+				Store.Each<const CellMember>([&](Entity root, const CellMember &) {
+					members.push_back(root);
+				});
+				for (const Entity root : members)
+					Rehome(Store, Space, root);
+				return true;
 			}
 
 			// Marks what is off the grid. No cell can have it.
@@ -289,9 +434,9 @@ namespace engine::scene {
 			std::optional<CellCoordinate> CellOf(const SimulatedSubtree &subtree) const {
 				if (subtree.Lead != NULL_ENTITY)
 					if (const auto *placed = Store.Get<Transform>(subtree.Lead))
-						return Grid.CoordinateOf(placed->Frame.Position);
+						return Space.OwnerOf(placed->Frame.Position);
 				if (const auto *member = Store.Get<CellMember>(subtree.Root)) return member->Home;
-				return Grid.CoordinateOf(StreamingPivotOf(Store, subtree.Root));
+				return Space.OwnerOf(StreamingPivotOf(Store, subtree.Root));
 			}
 
 			// Finds out where every subtree is, and keeps one entry for each cell
@@ -323,8 +468,7 @@ namespace engine::scene {
 					keep(&cell);
 					const bool was = held != Activities.Cells.end() && held->Coordinate == cell;
 					const bool stored = was && held->Ring == CellRing::Stored;
-					if (stored ||
-						SimulationOf(Settings, DeclarationOf(cell)) != CellSimulation::AlwaysSimulate) {
+					if (stored || SimulationOfCell(cell) != CellSimulation::AlwaysSimulate) {
 						if (was)
 							kept.push_back(std::move(*held));
 						else
@@ -339,6 +483,10 @@ namespace engine::scene {
 			// Measures every cell against everybody, and starts or stops it.
 			void Measure() {
 				for (CellActivity &activity : Activities.Cells) {
+					if (world::IsGroup(activity.Coordinate)) {
+						MeasureGroup(activity);
+						continue;
+					}
 					const StreamingCellDeclaration *declared = DeclarationOf(activity.Coordinate);
 					const CellSpan reach = ReachOf(declared, activity.Coordinate);
 					const core::AABB cell = Grid.BoundsOf(activity.Coordinate);
@@ -360,28 +508,72 @@ namespace engine::scene {
 						soon = soon || distance <= reached * READ_AHEAD;
 						if (near && wanted) break;
 					}
-					if (activity.Spilled != nullptr) {
-						if (soon)
-							activity.Spilled->ReadAhead();
-						else
-							activity.Spilled->Cool();
+					for (const world::CellHold &hold : Holds) {
+						if (near && wanted) break;
+						if (hold.Group || !world::HoldsCell(Space, hold, activity.Coordinate, reach))
+							continue;
+						wanted = true;
+						near = near || hold.Runs;
 					}
-					if (wanted || near) activity.WantedTick = Tick;
-					if (activity.Ring == CellRing::Stored || near == running) continue;
-					activity.Ring = near ? CellRing::Running : CellRing::Resting;
-					// Only a cell that is to be caught up is owed the time.
-					const bool owed =
-						near && SimulationOf(Settings, declared) == CellSimulation::OfflineAdvance;
-					Say(activity,
-						near ? StreamingEventKind::Resumed : StreamingEventKind::Suspended,
-						owed ? Tick - activity.SinceTick : 0);
-					activity.SinceTick = Tick;
+					Put(activity, near, wanted, soon || wanted);
 				}
+			}
+
+			// A group is wanted when its own region asks for it and by nothing else.
+			void MeasureGroup(CellActivity &activity) {
+				const StreamingRegions::Row *region = Regions.Of(activity.Coordinate);
+				const auto hold = std::find_if(Holds.begin(), Holds.end(), [&](const world::CellHold &held) {
+					return held.Group && world::GroupCell(held.Number) == activity.Coordinate;
+				});
+				const bool asked = region != nullptr && hold != Holds.end();
+				float nearest = std::numeric_limits<float>::max();
+				if (region != nullptr)
+					for (const world::InterestSource &source : Sources)
+						nearest = std::min(nearest, region->Volume.DistanceTo(source.Position));
+				const float range =
+					Settings.SimulationRange * (activity.Ring == CellRing::Running ? LEAVE_SIMULATION : 1.0f);
+				const bool soon = region != nullptr && region->Settings.Load != RegionLoad::Manual &&
+								  nearest <= region->Settings.EntryMargin + GROUP_READ_AHEAD;
+				const bool in = activity.Ring != CellRing::Stored;
+				Put(activity, asked && (hold->Runs || nearest <= range), asked, asked || soon);
+				if (activity.Asked == asked || (asked && !in)) return;
+				activity.Asked = asked;
+				if (region != nullptr)
+					Events.push_back(
+						{.Coordinate = activity.Coordinate,
+						 .Kind = asked ? StreamingEventKind::RegionReady : StreamingEventKind::RegionLeaving,
+						 .Region = region->Instance}
+					);
+			}
+
+			// Starts or stops a cell.
+			//
+			// @param near   Whether it is to run.
+			// @param wanted Whether it is to be in the world.
+			// @param soon   Whether it may be wanted soon.
+			void Put(CellActivity &activity, bool near, bool wanted, bool soon) {
+				if (activity.Spilled != nullptr) {
+					if (soon)
+						activity.Spilled->ReadAhead();
+					else
+						activity.Spilled->Cool();
+				}
+				if (wanted || near) activity.WantedTick = Tick;
+				if (activity.Ring == CellRing::Stored || near == (activity.Ring == CellRing::Running)) return;
+				activity.Ring = near ? CellRing::Running : CellRing::Resting;
+				// Only a cell that is to be caught up is owed the time.
+				const bool owed =
+					near && SimulationOfCell(activity.Coordinate) == CellSimulation::OfflineAdvance;
+				Say(activity,
+					near ? StreamingEventKind::Resumed : StreamingEventKind::Suspended,
+					owed ? Tick - activity.SinceTick : 0);
+				activity.SinceTick = Tick;
 			}
 
 			// Where the bodies that run can get to before the next step.
 			void Follow() {
 				Touched.clear();
+				TouchedGroups.clear();
 				const bool stored = std::any_of(
 					Activities.Cells.begin(), Activities.Cells.end(), [](const CellActivity &activity) {
 						return activity.Ring == CellRing::Stored;
@@ -390,28 +582,46 @@ namespace engine::scene {
 				if (!stored) return;
 				const float ahead =
 					static_cast<float>(CELL_SIMULATION_INTERVAL + 1) * std::max(Store.Time().Delta, 0.0f);
-				const auto touch = [&](const core::Vector3 &from, const core::Vector3 &to, float around) {
-					const core::Vector3 margin{around, around, around};
-					const core::AABB swept{
-						{std::min(from.X, to.X), std::min(from.Y, to.Y), std::min(from.Z, to.Z)},
-						{std::max(from.X, to.X), std::max(from.Y, to.Y), std::max(from.Z, to.Z)}
+				// A player's own body never brings a group back: its region says when
+				// they may come in.
+				std::vector<uint32_t> played;
+				if (!Space.Groups().empty())
+					EachPlayedSubtree([&](size_t at) { played.push_back(static_cast<uint32_t>(at)); });
+				const auto touch =
+					[&](Entity body, const core::Vector3 &from, const core::Vector3 &to, float around) {
+						if (!Space.Groups().empty()) {
+							const auto *owner = OwnerOf(Subtrees, body);
+							if (owner == nullptr ||
+								std::find(played.begin(), played.end(), owner->second) == played.end())
+								for (int step = 0; step <= 4; step++)
+									if (const auto cell = Space.OwnerOf(
+											from + (to - from) * (static_cast<float>(step) * 0.25f)
+										);
+										cell && world::IsGroup(*cell))
+										TouchedGroups.push_back(*cell);
+						}
+						const core::Vector3 margin{around, around, around};
+						const core::AABB swept{
+							{std::min(from.X, to.X), std::min(from.Y, to.Y), std::min(from.Z, to.Z)},
+							{std::max(from.X, to.X), std::max(from.Y, to.Y), std::max(from.Z, to.Z)}
+						};
+						if (const auto span = Grid.SpanOf({swept.Minimum - margin, swept.Maximum + margin}))
+							Touched.push_back(*span);
 					};
-					if (const auto span = Grid.SpanOf({swept.Minimum - margin, swept.Maximum + margin}))
-						Touched.push_back(*span);
-				};
 				Store.Query<const Motion, const Transform>().Without<Suspended, OutsideWorld>().Each(
 					[&](Entity body, const Motion &motion, const Transform &placed) {
 						const Bounds *size = Store.Get<Bounds>(body);
 						const float radius = size == nullptr ? 0.0f : size->HalfExtent.Magnitude();
 						const core::Vector3 &at = placed.Frame.Position;
-						touch(at, at + motion.Linear * ahead, radius + STORED_MARGIN);
+						touch(body, at, at + motion.Linear * ahead, radius + STORED_MARGIN);
 					}
 				);
 				// Something in a throat comes out at either mouth.
-				Store.Each<const WormholeRider>([&](Entity, const WormholeRider &rider) {
+				Store.Each<const WormholeRider>([&](Entity body, const WormholeRider &rider) {
 					for (const Entity mouth : {rider.MouthA, rider.MouthB})
 						if (const Transform *placed = Store.Get<Transform>(mouth))
 							touch(
+								body,
 								placed->Frame.Position,
 								placed->Frame.Position,
 								rider.Size.Magnitude() + PORTAL_ARRIVAL_MARGIN * 2.0f
@@ -420,6 +630,9 @@ namespace engine::scene {
 			}
 
 			bool IsTouched(const CellActivity &activity) const {
+				if (world::IsGroup(activity.Coordinate))
+					return std::find(TouchedGroups.begin(), TouchedGroups.end(), activity.Coordinate) !=
+						   TouchedGroups.end();
 				const CellSpan reach = ReachOf(DeclarationOf(activity.Coordinate), activity.Coordinate);
 				return std::any_of(Touched.begin(), Touched.end(), [&](const CellSpan &span) {
 					return reach.Minimum.X <= span.Maximum.X && reach.Maximum.X >= span.Minimum.X &&
@@ -429,7 +642,11 @@ namespace engine::scene {
 			}
 
 			void PutBack(CellActivity &activity) {
-				(void)Unstore(Store, activity);
+				std::vector<Entity> back;
+				(void)Unstore(Store, activity, &back);
+				// The groups may have changed while a grid cell was away.
+				for (const Entity root : back)
+					Rehome(Store, Space, root);
 				activity.Ring = CellRing::Resting;
 				activity.WantedTick = Tick;
 				Say(activity, StreamingEventKind::Activated);
@@ -445,8 +662,11 @@ namespace engine::scene {
 				for (CellActivity &activity : Activities.Cells) {
 					if (activity.Ring != CellRing::Stored) continue;
 					const bool unwritten = activity.Spilled != nullptr && activity.Spilled->Failed();
-					const bool urgent = unwritten || IsTouched(activity) || IsClose(activity) ||
-										!MayStore(SimulationOf(Settings, DeclarationOf(activity.Coordinate)));
+					// Somebody is at the door of a group, so it does not wait its turn.
+					const bool urgent = unwritten || IsTouched(activity) ||
+										!MayStore(SimulationOfCell(activity.Coordinate)) ||
+										(world::IsGroup(activity.Coordinate) ? activity.WantedTick == Tick
+																			 : IsClose(activity));
 					if (!urgent && (activity.WantedTick != Tick || budget <= 0)) continue;
 					budget--;
 					PutBack(activity);
@@ -545,7 +765,7 @@ namespace engine::scene {
 					if (leaving.size() >= static_cast<size_t>(Settings.ActivationsPerTick)) break;
 					if (activity.Ring != CellRing::Resting || Tick - activity.WantedTick <= grace) continue;
 					const StreamingCellDeclaration *declared = DeclarationOf(activity.Coordinate);
-					if (declared == nullptr || !MayStore(SimulationOf(Settings, declared))) continue;
+					if (declared == nullptr || !MayStore(SimulationOfCell(activity.Coordinate))) continue;
 					if (IsTouched(activity)) continue;
 					leaving.push_back(&activity);
 				}
@@ -578,7 +798,7 @@ namespace engine::scene {
 					} else if (const auto *member = Store.Get<CellMember>(subtree.Root)) {
 						cell = member->Home;
 					} else {
-						cell = Grid.CoordinateOf(subtree.Pivot);
+						cell = Space.OwnerOf(subtree.Pivot);
 					}
 					if (!cell) continue;
 					for (size_t index = 0; index < leaving.size(); index++)
@@ -619,9 +839,17 @@ namespace engine::scene {
 		};
 
 		bool AnyCellMayRest(
-			const StreamingSettings &settings, const ecs::Store &store, const StreamingIndex &index
+			const StreamingSettings &settings,
+			const ecs::Store &store,
+			const StreamingIndex &index,
+			const StreamingRegions &regions
 		) {
 			if (SimulationOf(settings, nullptr) != CellSimulation::AlwaysSimulate) return true;
+			if (std::any_of(regions.Rows.begin(), regions.Rows.end(), [](const StreamingRegions::Row &row) {
+					return row.Settings.Group && (row.Settings.Load == RegionLoad::Inside ||
+												  row.Settings.Load == RegionLoad::Manual);
+				}))
+				return true;
 			return std::any_of(index.Rows.begin(), index.Rows.end(), [&](Entity row) {
 				return SimulationOf(settings, store.Get<StreamingCellDeclaration>(row)) !=
 					   CellSimulation::AlwaysSimulate;
@@ -650,13 +878,26 @@ namespace engine::scene {
 					writer.WriteRaw(bytes.data(), bytes.size());
 					for (const double axis : cell.Origin)
 						writer.WriteDouble(axis);
+					writer.WriteUInt8(cell.Asked ? 1 : 0);
 				}
+				writer.WriteUInt32(static_cast<uint32_t>(rows[row].Groups.size()));
+				for (const world::CellGroup &group : rows[row].Groups) {
+					writer.WriteUInt32(group.Number);
+					writer.WriteRaw(&group.Volume.Frame, sizeof(group.Volume.Frame));
+					writer.WriteRaw(&group.Volume.HalfExtent, sizeof(group.Volume.HalfExtent));
+					writer.WriteUInt8(group.Volume.Ball ? 1 : 0);
+				}
+				for (const double axis : rows[row].Origin)
+					writer.WriteDouble(axis);
+				writer.WriteUInt32(static_cast<uint32_t>(rows[row].Held.size()));
+				for (const uint32_t number : rows[row].Held)
+					writer.WriteUInt32(number);
 			}
 		}
 
 		void ReadActivities(core::ByteReader &reader, void *destination, size_t count) {
 			// Bytes one cell takes with nothing stored.
-			constexpr size_t LEAST = 3 * 4 + 1 + 2 * 8 + 2 * 4 + 3 * 8;
+			constexpr size_t LEAST = 3 * 4 + 1 + 2 * 8 + 2 * 4 + 3 * 8 + 1;
 			auto *rows = static_cast<CellActivities *>(destination);
 			for (size_t row = 0; row < count; row++) {
 				rows[row] = {};
@@ -686,9 +927,33 @@ namespace engine::scene {
 						axis = reader.ReadDouble();
 						if (!std::isfinite(axis)) reader.Fail();
 					}
+					const uint8_t asked = reader.ReadUInt8();
+					if (asked > 1) reader.Fail();
+					cell.Asked = asked == 1;
 					if (reader.Failed()) return;
 					rows[row].Cells.push_back(std::move(cell));
 				}
+				const uint32_t groups = reader.ReadUInt32();
+				if (groups > world::cell_limits::REGIONS) reader.Fail();
+				for (uint32_t index = 0; index < groups && !reader.Failed(); index++) {
+					world::CellGroup group;
+					group.Number = reader.ReadUInt32();
+					(void)reader.ReadRaw(&group.Volume.Frame, sizeof(group.Volume.Frame));
+					(void)reader.ReadRaw(&group.Volume.HalfExtent, sizeof(group.Volume.HalfExtent));
+					const uint8_t ball = reader.ReadUInt8();
+					group.Volume.Ball = ball == 1;
+					if (ball > 1 || !group.Volume.IsValid()) reader.Fail();
+					rows[row].Groups.push_back(group);
+				}
+				for (double &axis : rows[row].Origin) {
+					axis = reader.ReadDouble();
+					if (!std::isfinite(axis)) reader.Fail();
+				}
+				const uint32_t numbers = reader.ReadUInt32();
+				if (numbers > world::cell_limits::REGIONS) reader.Fail();
+				for (uint32_t index = 0; index < numbers && !reader.Failed(); index++)
+					rows[row].Held.push_back(reader.ReadUInt32());
+				if (!std::is_sorted(rows[row].Held.begin(), rows[row].Held.end())) reader.Fail();
 			}
 		}
 	}
@@ -714,15 +979,21 @@ namespace engine::scene {
 		return at != Cells.end() && at->Coordinate == cell ? &*at : nullptr;
 	}
 
-	world::CellSimulation
-	SimulationOf(const StreamingSettings &settings, const StreamingCellDeclaration *declared) {
+	world::CellSimulation SimulationOf(
+		const StreamingSettings &settings,
+		const StreamingCellDeclaration *declared,
+		const StreamingRegion *region
+	) {
 		const CellSimulation world = settings.Simulation == CellSimulation::Automatic
 										 ? CellSimulation::AlwaysSimulate
 										 : settings.Simulation;
 		if (declared == nullptr)
 			return world == CellSimulation::AlwaysSimulate ? world : CellSimulation::SuspendWhenEmpty;
 		if (declared->Policy != world::CellPolicy::Streamed) return CellSimulation::AlwaysSimulate;
-		return declared->Simulation == CellSimulation::Automatic ? world : declared->Simulation;
+		if (declared->Simulation != CellSimulation::Automatic) return declared->Simulation;
+		return region != nullptr && (region->Load == RegionLoad::Inside || region->Load == RegionLoad::Manual)
+				   ? CellSimulation::UnloadWhenEmpty
+				   : world;
 	}
 
 	bool AnythingRests(ecs::Store &store) {
@@ -733,8 +1004,12 @@ namespace engine::scene {
 		auto *activities = store.ResourceMutable<CellActivities>();
 		const auto *subtrees = store.Resource<SimulatedSubtrees>();
 		if (activities == nullptr || subtrees == nullptr) return false;
-		const std::optional<CellCoordinate> cell = StreamingGridOf(store).CoordinateOf(position);
+		const StreamingRegions regions = StreamingRegionsOf(store);
+		const std::optional<CellCoordinate> cell = regions.Space.OwnerOf(position);
 		if (!cell) return false;
+		if (const StreamingRegions::Row *region = regions.Of(*cell);
+			region != nullptr && region->Settings.Load == RegionLoad::Manual && !region->Settings.Loaded)
+			return false;
 		std::vector<StreamingEvent> events;
 		for (CellActivity &activity : activities->Cells) {
 			if (activity.Ring != CellRing::Stored) continue;
@@ -742,7 +1017,10 @@ namespace engine::scene {
 			const auto *declared =
 				at ? store.Get<StreamingCellDeclaration>(subtrees->Index.Rows[*at]) : nullptr;
 			if (!ReachOf(declared, activity.Coordinate).Contains(*cell)) continue;
-			(void)Unstore(store, activity);
+			std::vector<Entity> back;
+			(void)Unstore(store, activity, &back);
+			for (const Entity root : back)
+				Rehome(store, regions.Space, root);
 			activity.Ring = CellRing::Resting;
 			activity.WantedTick = store.Time().Tick;
 			if (declared != nullptr)
@@ -807,12 +1085,10 @@ namespace engine::scene {
 
 		if (!store.HasResource<SimulatedSubtrees>()) store.SetResource(SimulatedSubtrees{});
 		SimulatedSubtrees subtrees = std::move(*store.ResourceMutable<SimulatedSubtrees>());
-		if (const uint64_t version = StreamingDeclarationVersion(store); subtrees.Declarations != version) {
-			BuildStreamingIndex(store, subtrees.Index);
-			subtrees.Declarations = version;
-		}
+		RefreshIndex(store, subtrees);
 		const StreamingSettings settings = StreamingSettingsOf(store);
-		if (!sharded && (!settings.Enabled || !AnyCellMayRest(settings, store, subtrees.Index))) {
+		StreamingRegions regions = SettleRegions(store, subtrees);
+		if (!sharded && (!settings.Enabled || !AnyCellMayRest(settings, store, subtrees.Index, regions))) {
 			if (active) {
 				WakeEveryCell(store);
 			} else {
@@ -825,9 +1101,11 @@ namespace engine::scene {
 
 		CellActivities activities;
 		if (active) activities = std::move(*store.ResourceMutable<CellActivities>());
-		CellStep step{store, subtrees, activities, host, settings, StreamingGridOf(store), store.Time().Tick};
-		RefreshSubtrees(store, subtrees);
+		CellStep step{store, subtrees, activities, host, settings, std::move(regions)};
 		AppendSimulationInterest(store, settings, host.Viewed, step.Sources);
+		step.Ask();
+		(void)step.Regroup();
+		RefreshSubtrees(store, subtrees);
 		step.Occupy();
 		step.Measure();
 		step.Follow();
@@ -853,6 +1131,12 @@ namespace engine::scene {
 	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, const CellSimulationHost &host) {
 		// Every host that streams cells gets the origin too, ahead of the cells.
 		RegisterWorldOriginSystem(scheduler);
+		scheduler.Add(
+			"scene.regions",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) { StepPlayersAtRegions(store); },
+			ecs::SystemOrder{{}, {}, {}, {"physics.contacts", "wormhole.ride"}}
+		);
 		scheduler.Add(
 			"scene.cellSimulation",
 			ecs::Phase::PreSimulation,

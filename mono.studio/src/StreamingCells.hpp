@@ -12,6 +12,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellGrid.hpp>
 #include <engine/world/Universe.hpp>
@@ -53,6 +54,22 @@ namespace studio {
 		std::string Ring;
 	};
 
+	// One `StreamingRegion`, as the panel lists it.
+	struct StreamingRegionRow {
+		engine::ecs::Entity Instance;
+		std::string Name;
+		engine::scene::StreamingRegion Settings;
+		engine::world::CellVolume Volume;
+		// Whether anything asks for it now, in a running world.
+		bool Asked = false;
+		// Players in it.
+		uint32_t Players = 0;
+	};
+
+	// Every region that counts, by number. Those that do not are in
+	// `ValidateStreaming`.
+	std::vector<StreamingRegionRow> ReadStreamingRegions(const engine::ecs::Store &store);
+
 	// How many cells are in each state, for the counters line.
 	struct StreamingCounters {
 		uint32_t Declared = 0;
@@ -84,8 +101,8 @@ namespace studio {
 	// What is wrong with a world's streaming, one line each. Empty when nothing
 	// is. Looks at settings that contradict each other, cells that are declared
 	// twice or past the limit, content with no cell, cells a published world
-	// would need baked, wormholes that lead nowhere, and spawns or content farther
-	// apart than one world origin serves.
+	// would need baked, wormholes that lead nowhere, regions that do not count, and
+	// spawns or content farther apart than one world origin serves.
 	//
 	// @param worldExists Whether a wormhole may name that world. Empty asks
 	//                    nobody.
@@ -166,8 +183,8 @@ namespace studio {
 		static constexpr size_t MAXIMUM = 16;
 	};
 
-	// In a running world whose cells may rest, leases the home cells of what is
-	// selected, so none is put to rest or stored under an edit. Gives back the
+	// In a running world whose cells may rest, leases the home cells and groups of
+	// what is selected, so none is put to rest or stored under an edit. Gives back the
 	// leases of cells nothing selected is in. Does nothing to an edit world,
 	// which holds every cell.
 	void HoldEditedCells(

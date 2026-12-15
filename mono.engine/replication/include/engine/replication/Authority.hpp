@@ -676,6 +676,16 @@ namespace engine::replication {
 		// @param client The client to ask about.
 		// @return Its status, or an empty record for an unknown handle.
 		ClientStatus StatusOf(ClientId client) const;
+
+		// Whether a client has some entities, by what it has acknowledged: each one
+		// made there, and the first value of each of the components confirmed.
+		//
+		// @param components Those that matter to the caller. One that does not
+		//                   cross counts as there.
+		bool Delivered(
+			ClientId client, std::span<const ecs::Entity> entities, std::span<const core::Name> components
+		) const;
+
 		// Whether any admitted client needs an initial or continuing snapshot stream.
 		bool HasPendingSnapshots() const;
 		// Applies the same configured interest selector used by component publication.
@@ -989,6 +999,10 @@ namespace engine::replication {
 			void EraseSorted(std::span<const uint64_t> entities);
 
 			bool Contains(uint64_t entity) const;
+
+			// Whether no value of `entity` has been acknowledged since it came into
+			// the client's view.
+			bool AwaitsFirst(uint64_t entity) const;
 
 			void Clear() {
 				Rows.clear();

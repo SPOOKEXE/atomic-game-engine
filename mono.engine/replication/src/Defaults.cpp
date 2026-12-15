@@ -289,6 +289,8 @@ namespace engine::replication {
 			return true;
 		// And so is which shard of a distributed world it runs.
 		if (component == "scene.WorldShard") return true;
+		// Each machine finds out for itself who is in which region.
+		if (component == "scene.RegionVisits") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
 		// Each machine keeps its own lists of its own colliders.

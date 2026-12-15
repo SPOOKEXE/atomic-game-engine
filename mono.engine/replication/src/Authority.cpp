@@ -312,6 +312,11 @@ namespace engine::replication {
 		return seat != Rows.end() && seat->Entity == entity;
 	}
 
+	bool Authority::OutstandingSet::AwaitsFirst(uint64_t entity) const {
+		const auto seat = SeatFor(Rows, entity);
+		return seat != Rows.end() && seat->Entity == entity && seat->Value.Initial;
+	}
+
 	Authority::Authority(const AuthoritySettings &settings) : Settings_(settings) {
 		if (Settings_.ChunkBytes > LARGEST_CHUNK) {
 			ENGINE_WARN(
@@ -4254,6 +4259,24 @@ namespace engine::replication {
 
 	void Authority::HoldConsumedInput(ClientId client, uint64_t through) {
 		if (Client *found = Reach(client); found != nullptr) found->ConsumedHold = through;
+	}
+
+	bool Authority::Delivered(
+		ClientId client, std::span<const ecs::Entity> entities, std::span<const core::Name> components
+	) const {
+		const Client *found = Reach(client);
+		if (found == nullptr || Owed(*found) != 0 || found->AwaitingSnapshotRevision > found->AppliedRevision)
+			return false;
+		for (const ecs::Entity entity : entities)
+			if (!found->Known.contains(entity.Id)) return false;
+		for (size_t slot = 0; slot < Components.size() && slot < found->Unconfirmed.size(); slot++) {
+			if (std::find(components.begin(), components.end(), Components[slot]) == components.end())
+				continue;
+			const OutstandingSet &unconfirmed = found->Unconfirmed[slot];
+			for (const ecs::Entity entity : entities)
+				if (unconfirmed.AwaitsFirst(entity.Id)) return false;
+		}
+		return true;
 	}
 
 	Authority::ClientStatus Authority::StatusOf(ClientId client) const {

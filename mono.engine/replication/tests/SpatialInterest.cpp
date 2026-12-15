@@ -12,6 +12,7 @@
 #include <engine/replication/Replica.hpp>
 #include <engine/replication/SpatialInterest.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/CellSpace.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -491,4 +492,88 @@ TEST_CASE("cells coming and going survive a bad link", "[replication][spatial]")
 		CHECK(wire.Client.Get<Thing>(thing)->Value == wire.Server.Get<Thing>(thing)->Value);
 	}
 	CHECK(held == 15);
+}
+
+TEST_CASE("a group region is sent to whom it is asked for, whatever is in range", "[replication][spatial]") {
+	using engine::core::CFrame;
+	using engine::world::CellHold;
+	using engine::world::CellSpace;
+	using engine::world::GroupCell;
+	// Three things in one grid cell: two in a region, and the player's own body.
+	Street street(1, 3);
+	const CellSpace space(GRID, {{5, {CFrame(Vector3{32.0f, 8.0f, 32.0f}), {8.0f, 8.0f, 8.0f}}}});
+	const CellCoordinate region = GroupCell(5);
+	const auto regroup = [&] {
+		std::vector<SpatialRow> rows{
+			{street.Things[0].Id, 0}, {street.Things[1].Id, 0}, {street.Things[2].Id, 1}
+		};
+		std::sort(rows.begin(), rows.end(), [](const SpatialRow &left, const SpatialRow &right) {
+			return left.Entity < right.Entity;
+		});
+		street.Interest.Regroup(
+			space, {{region, {region, region}, false}, {{0, 0, 0}, {{0, 0, 0}, {0, 0, 0}}, false}}, rows
+		);
+	};
+	regroup();
+	Authority authority{AuthoritySettings{}};
+	street.Attach(authority);
+	Viewer above(authority);
+	const std::vector<InterestSource> sources{Near({32.0f, 32.0f, 32.0f})};
+	const std::vector<Entity> inside{street.Things[0], street.Things[1]};
+	const std::vector<Name> values{Name("spatial_interest_test.Thing")};
+	uint64_t tick = 0;
+	std::vector<CellHold> holds;
+	Entity own;
+	const auto publish = [&](bool received) {
+		street.Interest.Observe(above.Handle, sources, false, holds, own);
+		street.Interest.Freeze(++tick);
+		authority.Publish(street.Server, tick);
+		street.Server.ClearChanges();
+		if (received) above.Receive(authority);
+	};
+	const auto settle = [&] {
+		for (int step = 0; step < 8; step++)
+			publish(true);
+	};
+	// Standing right over it is not asking for it.
+	settle();
+	CHECK(above.Holds(street) == std::vector<uint32_t>{2});
+	CHECK_FALSE(authority.Delivered(above.Handle, inside, values));
+	CHECK(authority.Delivered(above.Handle, std::vector{street.Things[2]}, values));
+
+	CellHold hold;
+	hold.Number = 5;
+	hold.Group = true;
+	holds.push_back(hold);
+	// Sent is not yet there.
+	publish(false);
+	CHECK_FALSE(authority.Delivered(above.Handle, inside, values));
+	above.Receive(authority);
+	settle();
+	CHECK(above.Holds(street) == std::vector<uint32_t>{0, 1, 2});
+	CHECK(authority.Delivered(above.Handle, inside, values));
+	// What changes later does not take it back.
+	street.Server.Set<Thing>(street.Things[0], Thing{7, 0, {}});
+	publish(false);
+	CHECK(authority.Delivered(above.Handle, inside, values));
+	above.Receive(authority);
+	CHECK_FALSE(authority.Delivered(ClientId{9, 1}, inside, values));
+
+	// The body that walks in and stays there when the region is let go is still
+	// its player's, and nobody else's.
+	own = street.Things[2];
+	street.Interest.Move(1, {32.0f, 8.0f, 32.0f});
+	holds.clear();
+	settle();
+	CHECK(above.Holds(street) == std::vector<uint32_t>{2});
+	own = {};
+	settle();
+	CHECK(above.Holds(street).empty());
+	// It leaves the region a little past the edge of it.
+	street.Interest.Move(1, {40.2f, 8.0f, 32.0f});
+	settle();
+	CHECK(above.Holds(street).empty());
+	street.Interest.Move(1, {41.0f, 8.0f, 32.0f});
+	settle();
+	CHECK(above.Holds(street) == std::vector<uint32_t>{2});
 }

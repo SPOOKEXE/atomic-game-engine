@@ -1666,6 +1666,16 @@ namespace engine::script {
 			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
 		};
 		for (const scene::StreamingEvent &event : news.Events) {
+			if (const auto kind = RegionSignalOf(event.Kind)) {
+				const bool aboutPlayer = event.Player != ecs::NULL_ENTITY;
+				const auto made = [&](ecs::Entity about) {
+					return InstanceAlive(*bound.World, about) ? MakeJsInstance(context, about) : JS_NULL;
+				};
+				JSValue named[2] = {made(aboutPlayer ? event.Player : event.Region), JS_NULL};
+				if (aboutPlayer) named[1] = made(event.Region);
+				fire(*kind, aboutPlayer ? 2 : 1, named);
+				continue;
+			}
 			const std::string cell = world::CellNameOf(place, event.Coordinate);
 			if (event.Kind == scene::StreamingEventKind::Suspended ||
 				event.Kind == scene::StreamingEventKind::Resumed) {
@@ -1971,6 +1981,12 @@ namespace engine::script {
 			JS_CGETSET_DEF("CellSuspended", InstanceTreeSignal<SignalKind::CellSuspended>, nullptr),
 			JS_CGETSET_DEF("CellResumed", InstanceTreeSignal<SignalKind::CellResumed>, nullptr),
 			JS_CGETSET_DEF("OriginMoved", InstanceTreeSignal<SignalKind::OriginMoved>, nullptr),
+			JS_CGETSET_DEF(
+				"PlayerEnteredRegion", InstanceTreeSignal<SignalKind::PlayerEnteredRegion>, nullptr
+			),
+			JS_CGETSET_DEF("PlayerLeftRegion", InstanceTreeSignal<SignalKind::PlayerLeftRegion>, nullptr),
+			JS_CGETSET_DEF("RegionReady", InstanceTreeSignal<SignalKind::RegionReady>, nullptr),
+			JS_CGETSET_DEF("RegionLeaving", InstanceTreeSignal<SignalKind::RegionLeaving>, nullptr),
 			JS_CGETSET_DEF(
 				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
 			),

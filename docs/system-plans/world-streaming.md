@@ -7,14 +7,17 @@ bundles, put back whole before play, sent to each client only where that client
 is, filled in with scenery each client builds for itself, and seen or entered
 through a wormhole. Phase 6 is built: a cell can stop simulating while nobody is
 near it, and leave the world for the disk while nobody is in range. Nothing of
-that outlives the run: a world that starts again starts from its file. Phase 7 is built where travel meets cells, and phase 8 found
-nothing left to remove. The Studio panel is built; its limits are listed under
-it below.
+that outlives the run: a world that starts again starts from its file. Regions
+are built: boxes and balls that stay loaded, load by distance, load for who goes
+in, or load when a script says so. Phase 7 is built where travel meets cells, and
+phase 8 found nothing left to remove. The Studio panel is built; its limits are
+listed under it below.
 
 | Part | Where it is |
 |---|---|
 | Cell names, grid, spans, state machine, demand order | `world/CellGrid.hpp`, `CellState.hpp`, `CellDemand.hpp` |
 | Settings, declared cells, membership, interest sources, leases, events | `scene/streaming/` |
+| Regions, groups and the one query for who owns a position | `world/CellSpace.hpp`, `scene/streaming/StreamingRegions.hpp` |
 | Bundle format and its limits | `assets/CellBundle.hpp`, fuzzed by `just cell-fuzz` |
 | Bake, partitioned world files | `game/CellBake.hpp`, `UniverseFileOptions::BakedCells` |
 | Requests, checking, staging, publication, eviction | `game/CellStreamer.hpp` |
@@ -28,7 +31,7 @@ it below.
 | World Streaming panel and overlay in Studio | `mono.studio/src/StreamingCells.hpp`, `StreamingPanel.cpp` |
 | `WorldStreamingService` in Luau and JavaScript | `script/src/StreamingMethods.cpp` |
 | Publishing and opening in Studio | `mono.studio/src/StreamedWorlds.hpp` |
-| Example | `StreamedTown.luau` |
+| Example | `StreamedTown.luau`, with a dungeon, a vault in it and a mill that stays loaded |
 
 Decisions the build made that the sections below leave open:
 
@@ -148,8 +151,14 @@ Decisions the build made that the sections below leave open:
   many arrive together and where it passes `MaximumActiveCells`. Picking a cell
   selects its members. The overlay draws the nearest 512 cells coloured by what
   they do, pinned ones thicker, everything the picked cell's contents touch, the
-  range at which each player loads and lets go, what wormholes show them, and
-  the box of every lease. In an edit world the player is the edit camera.
+  range at which each player loads and lets go, what wormholes show them, the
+  box of every lease, and every region as the turned box or ball it is, brighter
+  when it is a group and pink while it is asked for. In an edit world the player is the edit camera.
+- Regions have a table of their own above the cells: load rule, whether it is a
+  cell of its own, size, whether it is asked for and how many players are in it.
+  A region is placed and resized with the same gizmos as a part. It is picked in
+  that table or the Explorer and never by a click in the view, where it is around
+  what one wants to pick. Validate names a region that does nothing and why.
 - Split halves `CellSize` and Merge doubles it, because the grid is even. A
   cell's policy, simulation, priority and placeholder go to all eight cells it
   becomes, so a split and a merge give back what was there. A merge of cells set
@@ -166,8 +175,8 @@ Decisions the build made that the sections below leave open:
   middle ends a bake.
 - A cell's row keeps its baked root until a whole bake succeeds, so editing a
   cell never changes what is published. In a running world whose cells may rest,
-  the cells of the selection (16 at most) are leased, so none is rested or stored
-  under an edit. A cell that failed to load shows why, how often it was tried and
+  the cells and groups of the selection (16 at most) are leased, so none is rested
+  or stored under an edit. A cell that failed to load shows why, how often it was tried and
   when it is tried again.
 - Wormhole cost says what wormholes add along the recorded path, or at the eye:
   far sides seen and arrived at, how deep, loops, and cells and instances wanted
@@ -195,6 +204,9 @@ Decisions the build made that the sections below leave open:
 4. Choose `Simulation` for the world and for cells that differ:
    `SuspendWhenEmpty` for most, `UnloadWhenEmpty` for large ones nobody visits
    often, `OfflineAdvance` where scripts catch up through `CellResumed`.
+   Put a `StreamingRegion` with `Group` and `Load` set to `Inside` around a
+   dungeon or an interior, and one with `Always` around what must run with
+   nobody near.
 5. Compare, and put right any cell it refuses. Then Publish. Publishing bakes
    the cells, and the server checks the bundles against its world at start.
 6. Record a path through the busiest part and read Budget against
@@ -399,8 +411,8 @@ plain settings and copied requests.
 Each cell has a stable `CellName`, a world-space bound, and a content reference.
 The initial implementation uses an axis-aligned grid because it gives constant
 time lookup, predictable neighboring cells, and straightforward authoring.
-Irregular authored regions may be added as an index over the same cell records,
-not as a separate streaming mechanism.
+Regions, below, are the one other kind of cell, over the same records and not a
+separate streaming mechanism.
 
 A canonical generated name should contain the world name and signed integer
 coordinates, for example `Rings/cell/-12/0/7`. An author may assign a readable
@@ -449,6 +461,74 @@ Hierarchy crossing between independently unloadable cells is rejected unless
 the child is promoted into the parent's cell or both are placed in an
 always-loaded group. An unload must never leave a live child naming a removed
 parent.
+
+### Regions and groups
+
+A `StreamingRegion` is a box or a ball that a developer places, resizes and
+names like any other instance, or that a script makes. It says when what is in it
+is loaded:
+
+| `Load` | Loaded |
+|---|---|
+| `Always` | as long as the region is there |
+| `Range` | by distance, as cells are |
+| `Inside` | while a player is in it or within its `EntryMargin` |
+| `Manual` | while a script says so, for everybody or for one player |
+
+Without `Group` it asks for the grid cells it touches, by a real box or ball test,
+beside whatever else asks for them.
+
+With `Group` it is a cell of its own. This is how it goes beyond a grid-only
+index, and why it has to: a box cut to grid cells would take the ground around a
+dungeon with it, and a town above shares its cells with the dungeon below. What
+is kept from the grid is everything behind the index. A group has a
+`CellCoordinate` off the grid, `world::GroupCell(number)`, so its declaration,
+members, bundle, activity, spill file, bundle requests, replication unit, events
+and name (`Town/group/3`) are a cell's, in the same lists and through the same
+code. There is no second loader and no second owner.
+
+**One query says who owns a position**: `world::CellSpace::OwnerOf`, from
+`scene::StreamingSpaceOf`. It asks the groups first and the grid after them.
+Membership, resting, storing, what a client is sent, arrivals, Studio and the
+shards of a distributed world all ask it and nothing else.
+
+- **The edge.** The streaming pivot decides, as it does between two cells.
+  Whatever is inside with its pivot belongs to the group whole, even where it
+  sticks out, and something whose pivot is outside never does.
+- **Overlap.** The smallest box owns the position, and the lower number when two
+  are the same size. So a vault inside a dungeon is a group of its own.
+- **Turned boxes** are tested in their own space.
+- A region counts under Workspace, in folders and in other regions. Inside
+  something that itself streams it would go with it, so there it is ignored and
+  Validate says so. What is in a region's own subtree is placed one by one.
+- A world has 256 regions at most, each reaching at most 4,096 m from its middle
+  on an axis. More are ignored in the order of their numbers, and the log,
+  Validate and the script that made one say so.
+- `Number` is what names a region in a cell's name. The engine gives it once and
+  saves it. A copy gets a new one.
+
+A range source never reaches into an `Inside` or `Manual` group: walking over a
+dungeon or along its wall does not load it, send it or run it. A body that is not
+a player's and whose middle is about to get in brings it back first, so nothing
+falls through a floor that is not there.
+
+**A player is held at the edge** of any group that is not all there for them: not
+in the world yet, not loaded by the script, or not yet with their machine. The
+server holds the body, so it is true whatever the client does. It knows what the
+client has from what the client has acknowledged, for every part of the group
+that stands still and collides, and writes the groups that are complete on the
+player (`RegionPasses`). The client's own prediction stops at the same edge by
+the same row. Somebody put into the middle of such a group stands still there
+until it is complete. A wormhole whose far mouth is in the box counts as being at
+the door: it loads while somebody can go or see through, and the rider waits in
+the throat.
+
+When the last player has left, the group rests, and after `GraceSeconds` it goes
+to the spill like any cell, under the same handles on return.
+
+`PlayerEnteredRegion(player, region)`, `PlayerLeftRegion(player, region)`,
+`RegionReady(region)` and `RegionLeaving(region)` tell a script. `RegionLeaving`
+comes when nobody wants the group any more, a whole grace time before it goes.
 
 ### Authored bundles
 
@@ -562,8 +642,8 @@ Distance is measured to cell bounds, not cell centers. Large cells therefore do
 not disappear while the viewer still stands inside them.
 
 The initial spatial query uses integer grid spans and visits only intersecting
-cells. It must not scan every declared cell per player per tick. Irregular cells
-later require a shared spatial index with explicit rebuild invalidation.
+cells. It must not scan every declared cell per player per tick. Regions are at
+most 256, so they are asked one by one.
 
 ### Priority order
 
@@ -682,7 +762,7 @@ budgets allow eviction, the owner:
 4. removes the authored subtree in hierarchy-safe order;
 5. releases physics, navigation, audio, and render residency through current
    owners;
-6. records persistent mutations before discarding their live rows;
+6. gives the cell's rows to the spill before discarding them;
 7. marks the cell absent only after every required release succeeds.
 
 An entity referenced by an active lease, handoff, persistent transaction, or
@@ -960,9 +1040,17 @@ operations are:
 | `RequestRegion(centre, size, seconds, options)` | A lease number, or nil when the owner holds too many |
 | `ReleaseRegion(lease)` | Whether the lease was there |
 | `GetStreamingStatistics()` | Counts for the whole world |
+| `KeepLoaded(centre, radius or size)` | A new `StreamingRegion` that keeps its cells loaded and running. Server only |
+| `GetRegions()` | Every region that counts, by number |
+| `GetRegionAt(position)` | The group region that owns a position, or nil |
+| `IsRegionReady(region, player)` | Whether a group is all here: in the world, and on the machine of that player or of the client that asks |
+| `LoadRegion(region, player)` and `UnloadRegion(region, player)` | Loads a `Manual` region, for everybody without a player. Server only |
 
-The events are `CellActivated`, `CellDeactivated`, `CellFailed` and
-`BudgetPressureChanged`.
+The events are `CellActivated`, `CellDeactivated`, `CellFailed`,
+`CellSuspended`, `CellResumed`, `BudgetPressureChanged`, `OriginMoved`, and for
+regions `PlayerEnteredRegion`, `PlayerLeftRegion`, `RegionReady` and
+`RegionLeaving`. A region moves by its `CFrame` and `Size` and goes with
+`Destroy`, as any instance does.
 
 The simple case is `RequestRegion` with a region and a time. The `Player` and
 `Priority` options are server-only and raise an error on a client.
@@ -1079,7 +1167,7 @@ Candidate order is:
 3. cooled presentation-only cells;
 4. distant audio and optional quality data;
 5. decoded artifacts whose source bytes remain cached;
-6. inactive simulation cells that have completed persistence;
+6. resting simulation cells the spill has taken;
 7. never an active safety, travel, edit, or transaction pin.
 
 Within a class use last demanded tick, rebuild cost, bytes freed, then stable
@@ -1497,8 +1585,8 @@ The first implementation does not include:
 
 ## Decisions to keep visible
 
-- Grid cells are the first spatial index. Add irregular regions only after a
-  measured authored case needs them.
+- Grid cells are the first spatial index. A group region is the only other kind of
+  cell, and one query says which of them owns a position.
 - Client presentation streaming ships before server simulation streaming.
 - The engine keeps nothing of a running world past that run. Only a game's own
   DataStore writes outlive it.

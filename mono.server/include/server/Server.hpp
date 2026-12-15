@@ -753,7 +753,7 @@ namespace server {
 
 		// Settles which streaming cells each player is near. Only the publish
 		// path may call it, as for `SurveyVisibility`.
-		void SurveyCells(const engine::ecs::Store &store);
+		void SurveyCells(engine::ecs::Store &store);
 
 		// Puts one project world's streaming cells in place, before its physics
 		// and scripts see it.

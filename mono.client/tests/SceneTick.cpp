@@ -1345,9 +1345,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// settled before any of them, and the world origin follows its reference
 	// before that. Seats are settled before that
 	// step and carry who sits in them after physics, and so are ragdolls, whose
-	// bones are posed before collection. The physics hooks close each tick's
-	// query record last.
-	REQUIRE(timings.size() == 59);
+	// bones are posed before collection. Who is in which streaming region is
+	// settled after physics. The physics hooks close each tick's query record last.
+	REQUIRE(timings.size() == 60);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

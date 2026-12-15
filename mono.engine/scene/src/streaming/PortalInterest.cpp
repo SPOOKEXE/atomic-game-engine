@@ -4,6 +4,7 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 
 #include <algorithm>
 #include <array>
@@ -256,12 +257,16 @@ namespace engine::scene {
 			out[index].Kind = InterestKind::Portal;
 	}
 
-	bool IsRegionLoaded(const ecs::Store &store, const core::Vector3 &at, float reach) {
+	bool IsRegionLoaded(const ecs::Store &store, const core::Vector3 &at, float reach, ecs::Entity player) {
 		const StreamingSettings settings = StreamingSettingsOf(store);
 		if (!settings.Enabled) return true;
-		const world::CellGrid grid = StreamingGridOf(store);
+		const StreamingRegions regions = StreamingRegionsOf(store);
+		if (const auto owner = regions.Space.OwnerOf(at))
+			if (const StreamingRegions::Row *region = regions.Of(*owner);
+				region != nullptr && !IsRegionOpen(store, *region, player))
+				return false;
 		const core::Vector3 margin{reach, reach, reach};
-		const auto span = grid.SpanOf({at - margin, at + margin});
+		const auto span = regions.Space.Grid().SpanOf({at - margin, at + margin});
 		// Somewhere no cell can be has nothing to wait for.
 		if (!span) return true;
 		bool loaded = true;

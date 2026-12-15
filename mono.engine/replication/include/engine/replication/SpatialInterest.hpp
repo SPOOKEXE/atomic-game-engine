@@ -18,9 +18,11 @@
 #include <engine/replication/Authority.hpp>
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/CellGrid.hpp>
+#include <engine/world/CellSpace.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <span>
 #include <vector>
@@ -78,16 +80,18 @@ namespace engine::replication {
 
 		// Replaces what is grouped and where. Clients keep the cells they have.
 		//
-		// @param rows Sorted by entity, once each. A row naming no group is
-		//             treated as ungrouped.
-		void
-		Regroup(const world::CellGrid &grid, std::vector<SpatialGroup> groups, std::vector<SpatialRow> rows);
+		// @param space Who owns which position. A grid alone is one.
+		// @param rows  Sorted by entity, once each. A row naming no group is
+		//              treated as ungrouped.
+		void Regroup(
+			const world::CellSpace &space, std::vector<SpatialGroup> groups, std::vector<SpatialRow> rows
+		);
 
 		// Puts a group where it has moved to.
 		//
 		// One just past the edge of its cell stays in that cell, so something
-		// standing on an edge is not sent and dropped in turns. A position no
-		// cell holds leaves it where it was.
+		// standing on an edge is not sent and dropped in turns. Going into a group
+		// region counts at once. A position no cell holds leaves it where it was.
 		void Move(uint32_t group, const core::Vector3 &position);
 
 		// Says what one client is near. Replaces what was said before and holds
@@ -96,7 +100,16 @@ namespace engine::replication {
 		// @param sources Read and copied. A client with none is sent ungrouped
 		//                entities only.
 		// @param behind  Whether its link failed to carry the last publish.
-		void Observe(ClientId client, std::span<const world::InterestSource> sources, bool behind);
+		// @param holds   What regions ask for on its behalf, whatever its range.
+		// @param own     An entity of the group that is the client itself, which it
+		//                is sent wherever it is, or null.
+		void Observe(
+			ClientId client,
+			std::span<const world::InterestSource> sources,
+			bool behind,
+			std::span<const world::CellHold> holds = {},
+			ecs::Entity own = ecs::NULL_ENTITY
+		);
 
 		// Drops a client that left.
 		void Forget(ClientId client);
@@ -128,6 +141,10 @@ namespace engine::replication {
 		struct ClientState {
 			uint32_t Generation = 0;
 			std::vector<world::InterestSource> Sources;
+			std::vector<world::CellHold> Holds;
+			ecs::Entity Own;
+			// The group `Own` is in, settled by `Freeze`.
+			uint32_t OwnGroup = std::numeric_limits<uint32_t>::max();
 			// Sorted, so a cell list that changed under it can be read again.
 			std::vector<world::CellCoordinate> Held;
 			// One byte per cell of `Cells`.
@@ -146,7 +163,7 @@ namespace engine::replication {
 		void ListCells();
 
 		SpatialPressure Pressure;
-		world::CellGrid Grid;
+		world::CellSpace Space;
 		std::vector<SpatialGroup> Groups;
 		std::vector<SpatialRow> Rows;
 		// Groups in each cell.

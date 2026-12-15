@@ -8,6 +8,7 @@
 #include <engine/game/CellStreamer.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -175,16 +176,33 @@ namespace {
 		REQUIRE(store.RestoreReference(index.Rows[0], Name("Placeholder"), sign));
 	}
 
+	// The same, with the last tree in a room of its own.
+	void FillRoom(ecs::Store &store) {
+		FillScenery(store);
+		const Entity room = store.CreateInstance(scene::StreamingRegionClass(), "Room");
+		REQUIRE(store.SetParent(room, scene::WorkspaceOf(store)));
+		store.Set(room, scene::Transform{core::CFrame(core::Vector3{305.0f, 5.0f, 5.0f})});
+		store.Set(room, scene::Bounds{{4.0f, 4.0f, 4.0f}});
+		scene::StreamingRegion settings;
+		settings.Group = true;
+		settings.Load = scene::RegionLoad::Inside;
+		store.Set(room, settings);
+		scene::DeclareCells(store);
+		store.Each<scene::StreamingCellDeclaration>([](Entity, scene::StreamingCellDeclaration &cell) {
+			cell.Policy = world::CellPolicy::PresentationOnly;
+		});
+	}
+
 	// A replica holding what the host sends of that world.
 	struct Viewer {
-		BakedTown Town{FillScenery};
+		BakedTown Town;
 		world::Universe Universe;
 		world::WorldId Id;
 		std::vector<Entity> Rows;
 		CellStreamer Streamer;
 		CellSource Source = Town.Content.Source();
 
-		Viewer() {
+		explicit Viewer(void (*fill)(ecs::Store &) = FillScenery) : Town{fill} {
 			std::string error;
 			Id = ReadWorldDocument(Universe, Town.Partitioned, {}, error);
 			REQUIRE(Id.IsValid());
@@ -653,4 +671,31 @@ TEST_CASE("a budget keeps the nearest cells and says so", "[game][streaming]") {
 		CHECK(viewer.Trees() <= 2);
 	}
 	CHECK(active() == std::vector<size_t>{2, 3});
+}
+
+TEST_CASE("a client reads a group region's bundle when its player goes in", "[game][streaming][region]") {
+	Viewer viewer(FillRoom);
+	const auto look = [&](const core::Vector3 &at, world::InterestKind kind) {
+		for (int tick = 0; tick < 60; tick++) {
+			viewer.Enter([&](ecs::Store &store) {
+				store.AdvanceTick(0.1f);
+				world::InterestSource source;
+				source.Name = Name("somebody");
+				source.Kind = kind;
+				source.Position = at;
+				source.EnterRange = 12.0f;
+				source.LeaveRange = 16.0f;
+				viewer.Streamer.Tick(store, &viewer.Source, {&source, 1});
+			});
+			viewer.Town.Content.DeliverAll();
+		}
+		return viewer.Trees();
+	};
+	using enum world::InterestKind;
+	// A camera that follows a body is beside it here as elsewhere.
+	CHECK(look({205.0f, 5.0f, 5.0f}, Character) == 1);
+	CHECK(look({305.0f, 14.5f, 5.0f}, Character) == 0);
+	CHECK(look({305.0f, 11.0f, 5.0f}, Character) == 1);
+	CHECK(look({305.0f, 5.0f, 5.0f}, Audio) == 0);
+	CHECK(look({5.0f, 5.0f, 5.0f}, Character) == 1);
 }

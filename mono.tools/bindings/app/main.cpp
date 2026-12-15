@@ -1217,6 +1217,20 @@ declare extern type CellSignal with
 	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.PlayerEnteredRegion` and `PlayerLeftRegion`. The region
+-- is nil when it was destroyed.
+declare extern type RegionVisitSignal with
+	function Connect(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.RegionReady`, called with a group that is all here, and
+-- `RegionLeaving`, with one nobody wants any more.
+declare extern type RegionSignal with
+	function Connect(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellResumed`, called with the cell and the seconds of
 -- simulation it stood still if it is `OfflineAdvance`, else zero.
 declare extern type CellResumedSignal with
@@ -4239,6 +4253,21 @@ declare task: {
 				out << "\tCellResumed: CellResumedSignal\n";
 				out << "\tBudgetPressureChanged: StateActiveSignal\n";
 				out << "\tOriginMoved: OriginMovedSignal\n";
+				out << "\tPlayerEnteredRegion: RegionVisitSignal\n";
+				out << "\tPlayerLeftRegion: RegionVisitSignal\n";
+				out << "\tRegionReady: RegionSignal\n";
+				out << "\tRegionLeaving: RegionSignal\n";
+				out << "\t-- Makes a region that stays loaded and running until it is destroyed: a ball of\n";
+				out << "\t-- a radius, or a box of a size. Server only.\n";
+				out << "\tfunction KeepLoaded(self, centre: Vector3, extent: number | Vector3): "
+					   "StreamingRegion\n";
+				out << "\tfunction GetRegions(self): { StreamingRegion }\n";
+				out << "\tfunction GetRegionAt(self, position: Vector3): StreamingRegion?\n";
+				out << "\tfunction IsRegionReady(self, region: StreamingRegion, player: Player?): boolean\n";
+				out << "\t-- For a region whose `Load` is `Manual`, for everybody without a player. Server "
+					   "only.\n";
+				out << "\tfunction LoadRegion(self, region: StreamingRegion, player: Player?): ()\n";
+				out << "\tfunction UnloadRegion(self, region: StreamingRegion, player: Player?): ()\n";
 				out << "\t-- Places as plain numbers, which a move of the origin does not change. Save and\n";
 				out << "\t-- send these rather than a Vector3.\n";
 				out << "\tfunction GetOrigin(self): { X: number, Y: number, Z: number }\n";
@@ -6611,6 +6640,16 @@ declare interface CellSignal {
 	Once(handler: (cell: string) => void): RBXScriptConnection;
 }
 
+declare interface RegionVisitSignal {
+	Connect(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface RegionSignal {
+	Connect(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
 declare interface CellResumedSignal {
 	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
 	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
@@ -7547,6 +7586,20 @@ declare const task: {
 				out << "\treadonly CellResumed: CellResumedSignal;\n";
 				out << "\treadonly BudgetPressureChanged: StateActiveSignal;\n";
 				out << "\treadonly OriginMoved: OriginMovedSignal;\n";
+				out << "\treadonly PlayerEnteredRegion: RegionVisitSignal;\n";
+				out << "\treadonly PlayerLeftRegion: RegionVisitSignal;\n";
+				out << "\treadonly RegionReady: RegionSignal;\n";
+				out << "\treadonly RegionLeaving: RegionSignal;\n";
+				out << "\t// Makes a region that stays loaded and running until it is destroyed: a ball of\n";
+				out << "\t// a radius, or a box of a size. Server only.\n";
+				out << "\tKeepLoaded(centre: Vector3, extent: number | Vector3): StreamingRegion;\n";
+				out << "\tGetRegions(): StreamingRegion[];\n";
+				out << "\tGetRegionAt(position: Vector3): StreamingRegion | undefined;\n";
+				out << "\tIsRegionReady(region: StreamingRegion, player?: Player): boolean;\n";
+				out << "\t// For a region whose `Load` is `Manual`, for everybody without a player. Server "
+					   "only.\n";
+				out << "\tLoadRegion(region: StreamingRegion, player?: Player): void;\n";
+				out << "\tUnloadRegion(region: StreamingRegion, player?: Player): void;\n";
 				out << "\t// Places as plain numbers, which a move of the origin does not change. Save and\n";
 				out << "\t// send these rather than a Vector3.\n";
 				out << "\tGetOrigin(): { X: number; Y: number; Z: number };\n";

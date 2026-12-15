@@ -2708,6 +2708,14 @@ namespace engine::scene {
 		 "On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and "
 		 "last failure. Never saved or sent.",
 		 true},
+		{"scene.RegionGrants",
+		 "On a `Player`: the `Manual` regions a script loaded for them alone, by number."},
+		{"scene.RegionPasses",
+		 "On a `Player` who plays from another machine: the group regions that machine has all of, by "
+		 "number. Written by the host from what the machine has acknowledged."},
+		{"scene.RegionVisits",
+		 "Resource: which player's character is in which region. Saved and never sent.",
+		 true},
 		{"scene.ShapedColliders",
 		 "Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a "
 		 "compound, kept from what changed. Derived from the colliders. Never saved or sent.",
@@ -2732,6 +2740,9 @@ namespace engine::scene {
 		{"scene.StreamingSettings",
 		 "On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do "
 		 "and the budgets."},
+		{"scene.StreamingRegion",
+		 "On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its "
+		 "own."},
 		{"scene.Suspended",
 		 "Tag on a body, character, animation or script in a streaming cell that rests: physics, animation "
 		 "and the script runtimes leave it as it is. Never sent."},

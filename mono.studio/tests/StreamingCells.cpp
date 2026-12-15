@@ -13,6 +13,7 @@
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
@@ -470,4 +471,124 @@ TEST_CASE("validate says when one world is too wide for one origin", "[studio][s
 	const Entity mouth = store.CreateInstance(engine::ecs::Classes::Find(Name("Wormhole")), "Gate");
 	store.GetMutable<engine::scene::Wormhole>(mouth)->DestinationWorld = Name("Moon");
 	CHECK(says("OriginDistance does nothing while a wormhole to another world keeps") == 1);
+}
+
+TEST_CASE("the panel knows regions and groups", "[studio][streaming][region]") {
+	using engine::world::CellCoordinate;
+	using engine::world::GroupCell;
+	StreamingJobs jobs;
+	engine::game::RegisterGameClasses();
+	engine::world::Universe universe;
+	const auto world = universe.Create({.Name = Name("Town")});
+	studio::CommandLog commands(universe);
+	Entity floor;
+	Entity dungeon;
+	Entity workspace;
+	const auto region = [&](Store &store, const char *name, const Vector3 &at, const Vector3 &size) {
+		const Entity made = store.CreateInstance(engine::scene::StreamingRegionClass(), name);
+		REQUIRE(store.SetParent(made, workspace));
+		store.GetMutable<engine::scene::Transform>(made)->Frame.Position = at;
+		Set(store, made, "Size", size);
+		return made;
+	};
+	universe.Enter(world, [&](Store &store) {
+		workspace = BuildStreamed(store, {16.0f, 16.0f, 16.0f}, 12.0f);
+		(void)Make(store, "Part", "Street", workspace, {8.0f, 14.0f, 8.0f});
+		floor = Make(store, "Part", "Floor", workspace, {8.0f, 2.0f, 8.0f});
+		dungeon = region(store, "Dungeon", {8.0f, 4.0f, 8.0f}, {12.0f, 6.0f, 12.0f});
+		Set(store, dungeon, "Group", true);
+		Set(store, dungeon, "Load", Name("Inside"));
+		const Entity mill = region(store, "Mill", {208.0f, 8.0f, 8.0f}, {10.0f, 10.0f, 10.0f});
+		Set(store, mill, "Shape", Name("Ball"));
+		(void)Make(store, "Part", "Sail", workspace, {208.0f, 8.0f, 8.0f});
+	});
+	const auto declare = [&](Store &store) {
+		const studio::DeclaredCells made = studio::DeclareStreamingCells(store, world, commands);
+		return made.Declared + made.Removed != 0;
+	};
+	REQUIRE(Record(universe, world, commands, declare));
+	std::vector<studio::StreamingCellRow> rows;
+	const auto names = [&] {
+		std::vector<std::string> out;
+		studio::StreamingCounters counters;
+		universe.Enter(world, [&](Store &store) { studio::ReadStreamingCells(store, rows, counters); });
+		for (const auto &row : rows)
+			out.push_back(row.Name);
+		std::sort(out.begin(), out.end());
+		return out;
+	};
+	const std::vector<std::string> whole{"Town/cell/0/0/0", "Town/cell/13/0/0", "Town/group/1"};
+	CHECK(names() == whole);
+	for (const auto &row : rows)
+		if (row.Declaration.Coordinate == GroupCell(1)) {
+			CHECK(row.Members == 1);
+			CHECK(row.Bounds.Minimum == Vector3{2.0f, 1.0f, 2.0f});
+		}
+	universe.Enter(world, [&](Store &store) {
+		const auto regions = studio::ReadStreamingRegions(store);
+		REQUIRE(regions.size() == 2);
+		CHECK((regions[0].Name == "Dungeon" && regions[0].Settings.Group && regions[0].Instance == dungeon));
+		CHECK((regions[1].Name == "Mill" && regions[1].Volume.Ball && !regions[1].Asked));
+		CHECK(studio::CellMembersOf(store, GroupCell(1)) == std::vector{floor});
+
+		// Somebody on the street asks for the street and the mill, and only
+		// somebody in the dungeon for that.
+		const std::vector<Vector3> street{{8.0f, 14.0f, 8.0f}};
+		CHECK(studio::SimulateStreamingBudget(store, street).PeakCells == 2);
+		CHECK(studio::PreviewPortalCost(store, street).PeakCells == 2);
+		const std::vector<Vector3> below{{8.0f, 4.0f, 8.0f}};
+		CHECK(studio::SimulateStreamingBudget(store, below).PeakCells == 3);
+		CHECK(studio::PreviewPortalCost(store, below).PeakCells == 3);
+	});
+
+	// An empty group keeps its cell, and cells of another size leave it alone.
+	universe.Enter(world, [&](Store &store) { Set(store, floor, "Position", Vector3{8.0f, 14.0f, 8.0f}); });
+	CHECK_FALSE(Record(universe, world, commands, declare));
+	CHECK(names() == whole);
+	universe.Enter(world, [&](Store &store) {
+		Set(store, floor, "Position", Vector3{8.0f, 2.0f, 8.0f});
+		for (const auto &row : rows)
+			if (row.Declaration.Coordinate == GroupCell(1)) Set(store, row.Row, "PriorityBias", 2.0f);
+	});
+	REQUIRE(Record(universe, world, commands, [&](Store &store) {
+		const studio::ResizedCells resized = studio::ResizeStreamingCells(store, world, false, commands);
+		INFO(resized.Refused);
+		CHECK(resized.Refused.empty());
+		return true;
+	}));
+	CHECK(names() == std::vector<std::string>{"Town/cell/0/0/0", "Town/cell/6/0/0", "Town/group/1"});
+	for (const auto &row : rows)
+		if (row.Declaration.Coordinate == GroupCell(1)) CHECK(row.Declaration.PriorityBias == 2.0f);
+
+	universe.Enter(world, [&](Store &store) {
+		// Editing what is in a group holds the group, which nothing else would.
+		Set(store, engine::scene::WorldStreamingServiceOf(store), "GraceSeconds", 0.1f);
+		const auto step = [&](int ticks, std::span<const Entity> selection) {
+			static studio::EditedCells held;
+			for (int tick = 0; tick < ticks; tick++) {
+				store.AdvanceTick(1.0f / 60.0f);
+				studio::HoldEditedCells(store, selection, held);
+				engine::scene::StepCellSimulation(store, {});
+			}
+		};
+		step(30, {});
+		CHECK_FALSE(store.ClassOf(floor).IsValid());
+		REQUIRE(engine::scene::ReadyCellAt(store, {8.0f, 4.0f, 8.0f}));
+		const Entity selected[] = {floor};
+		step(120, selected);
+		CHECK(store.ClassOf(floor).IsValid());
+
+		// What cannot count is said, with the reason.
+		const Entity car = Make(store, "Model", "Car", workspace, {});
+		const Entity lost = region(store, "Boot", {0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
+		REQUIRE(store.SetParent(lost, car));
+		(void)engine::scene::NumberRegions(store);
+		const auto says = [&](std::string_view part) {
+			return std::ranges::count_if(studio::ValidateStreaming(store), [&](const std::string &issue) {
+				return issue.find(part) != std::string::npos;
+			});
+		};
+		CHECK(says("Boot: it is in 'Car', which streams itself") == 1);
+		CHECK(says("Dungeon:") == 0);
+	});
 }

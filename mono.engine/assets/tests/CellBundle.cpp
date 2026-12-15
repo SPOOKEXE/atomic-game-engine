@@ -118,6 +118,17 @@ TEST_CASE("a cell bundle has one encoding and comes back whole", "[assets][cell]
 
 	CHECK(assets::CellBundleName("Town", {-12, 0, 7}) == "cells/Town/-12_0_7.acell");
 	CHECK(assets::CellBundleName("../a b", {0, 0, 0}) == "cells/%2E%2E%2Fa%20b/0_0_0.acell");
+
+	// A group region's own cell is off the grid, and nothing else that far is.
+	const std::array<int32_t, 3> group{CellBundle::GROUP_AXIS, 3, 0};
+	CHECK(assets::CellBundleName("Town", group) == "cells/Town/group_3.acell");
+	town.Coordinate = group;
+	CHECK(town.Validate() == CellBundleStatus::Malformed);
+	for (assets::CellRoot &root : town.Roots)
+		root.CoverageMinimum = root.CoverageMaximum = group;
+	CHECK(town.Validate() == CellBundleStatus::Ok);
+	town.Coordinate[1] = 0;
+	CHECK(town.Validate() == CellBundleStatus::OverLimit);
 }
 
 TEST_CASE("a damaged cell bundle is refused with its reason", "[assets][cell]") {

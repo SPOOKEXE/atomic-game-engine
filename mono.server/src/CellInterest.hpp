@@ -9,6 +9,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/replication/SpatialInterest.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -21,6 +22,10 @@
 
 namespace engine::ecs {
 	class Store;
+}
+
+namespace engine::replication {
+	class Authority;
 }
 
 namespace server {
@@ -43,6 +48,22 @@ namespace server {
 		// A world that does not stream costs one lookup, and everything in it is
 		// everybody's.
 		void Prepare(const engine::ecs::Store &store, std::span<const CellViewer> viewers, uint64_t tick);
+
+		// Says that a player's machine has no group region yet, so they are let into
+		// none before the first publish.
+		static void Welcome(engine::ecs::Store &store, engine::ecs::Entity player);
+
+		// Writes on each player which groups their machine has all of, so nobody
+		// is let into one that is not there for them (`scene::RegionPasses`). After
+		// `Prepare`, before the publish that carries it.
+		//
+		// A group once had is kept for as long as it is asked for: a part a script
+		// puts in it later does not stop who is already inside.
+		void WritePasses(
+			engine::ecs::Store &store,
+			std::span<const CellViewer> viewers,
+			const engine::replication::Authority &authority
+		);
 
 		// As `SpatialInterest::Narrow`. Safe on every publishing lane.
 		//
@@ -85,12 +106,27 @@ namespace server {
 		};
 
 		void Regroup(const engine::ecs::Store &store);
+
+		// What somebody stands on in a group, sorted: the parts that collide and
+		// are no bodies.
+		struct Ground {
+			std::vector<engine::ecs::Entity> Still;
+			// Those something moved since the last publish, whose place is new
+			// again before it is confirmed.
+			std::vector<engine::ecs::Entity> Moved;
+		};
+		Ground GroundOf(const engine::ecs::Store &store, uint32_t number) const;
 		void FollowMoves(const engine::ecs::Store &store);
 
 		engine::replication::SpatialInterest Spatial;
 		bool Streaming = false;
 		Key Taken;
 		engine::scene::StreamingSettings Settings;
+		engine::scene::StreamingRegions Regions;
+		// Whose positions `Spatial` goes by.
+		engine::world::CellSpace Space;
+		// What is in each group region, by its number.
+		std::map<uint32_t, std::vector<engine::ecs::Entity>> Contents;
 		std::vector<engine::scene::StreamedSubtree> Subtrees;
 		// The group each lead moves, and how far its pivot is from the lead.
 		struct Mover {
@@ -106,8 +142,12 @@ namespace server {
 			std::vector<engine::world::InterestSource> Body;
 			// What `Body`'s positions are relative to.
 			engine::world::WorldOrigin Origin;
+			// The regions that asked for something for it, sorted by number.
+			std::vector<uint32_t> Held;
 		};
 		std::map<uint32_t, Standing> Bodies;
 		std::vector<engine::world::InterestSource> Sources;
+		std::vector<engine::world::CellHold> Holds;
+		std::vector<uint32_t> WindowHeld;
 	};
 }

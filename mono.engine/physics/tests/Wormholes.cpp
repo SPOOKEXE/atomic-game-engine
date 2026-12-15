@@ -30,6 +30,8 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/testing/Suite.hpp>
@@ -1032,6 +1034,34 @@ TEST_CASE("Nothing comes out of a mouth whose cells are not loaded", "[physics][
 	store.Set(row, loaded);
 	throat.Run(0.5);
 	CHECK_FALSE(store.Has<WormholeRider>(ball));
+	store.Set(row, loaded);
+	throat.Run(0.5);
+	CHECK_FALSE(store.Has<WormholeRider>(ball));
 	CHECK(throat.At(ball).X > 50.0f);
 	CHECK(throat.At(ball).Z > 0.5f);
+
+	// A mouth in a group region waits for that one, however ready the ground
+	// around it is.
+	const Entity room = store.CreateInstance(StreamingRegionClass(), "Room");
+	REQUIRE(store.SetParent(room, WorkspaceOf(store)));
+	store.Set(room, Transform{CFrame(store.Get<Transform>(throat.B)->Frame.Position)});
+	StreamingRegion settings;
+	settings.Group = true;
+	settings.Load = RegionLoad::Inside;
+	store.Set(room, settings);
+	REQUIRE(NumberRegions(store));
+	CellActivities activities;
+	CellActivity stored;
+	stored.Coordinate = engine::world::GroupCell(store.Get<StreamingRegion>(room)->Number);
+	stored.Ring = CellRing::Stored;
+	activities.Cells.push_back(stored);
+	store.SetResource(activities);
+	const Entity second = throat.Ball({0.0f, 0.0f, -0.6f}, {0.0f, 0.0f, 8.0f});
+	REQUIRE(store.SetParent(second, WorkspaceOf(store)));
+	throat.Run(1.5);
+	REQUIRE(store.Has<WormholeRider>(second));
+	CHECK(store.Get<WormholeRider>(second)->AuthoritySide == 1);
+	store.ResourceMutable<CellActivities>()->Cells.clear();
+	throat.Run(0.5);
+	CHECK_FALSE(store.Has<WormholeRider>(second));
 }

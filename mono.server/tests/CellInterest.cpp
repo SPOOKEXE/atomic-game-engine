@@ -5,11 +5,13 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/replication/Authority.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -145,4 +147,61 @@ TEST_CASE("who is sent which cells does not change when the origin moves", "[ser
 	REQUIRE(engine::world::ShiftWorldOrigin(store, {-21, 0, 1}));
 	cells.Prepare(store, viewers, 3);
 	CHECK(street.SentTo(cells, client) == std::vector{19, 20, 21});
+}
+
+TEST_CASE(
+	"a dungeon is sent to those who go in, and lets them in once it is there", "[server][streaming][region]"
+) {
+	Street street;
+	Store &store = street.World;
+	// Under the second house, in the same cell.
+	const Entity floor = street.Make("Part", "Floor", {48.0f, -20.0f, 4.0f});
+	const Entity region = street.Make("StreamingRegion", "Dungeon", {48.0f, -16.0f, 4.0f});
+	store.GetMutable<Bounds>(region)->HalfExtent = {10.0f, 6.0f, 10.0f};
+	auto settings = *store.Get<StreamingRegion>(region);
+	settings.Group = true;
+	settings.Load = RegionLoad::Inside;
+	store.Set(region, settings);
+	(void)DeclareCells(store);
+
+	const Entity player = AddPlayer(store, "Player1");
+	REQUIRE(LoadCharacter(store, player, CFrame{Vector3{48.0f, 4.0f, 16.0f}}) != engine::ecs::NULL_ENTITY);
+	const Entity root = store.Get<Character>(CharacterOf(store, player))->Root;
+	server::CellInterest::Welcome(store, player);
+	const ClientId client{0, 1};
+	const std::array viewers{server::CellViewer{client, player, false}};
+	server::CellInterest cells;
+	const auto sent = [&](Entity what) {
+		std::array<uint8_t, 1> accepted{1};
+		cells.Narrow(client, std::array{what}, accepted);
+		return accepted[0] != 0;
+	};
+	uint64_t tick = 0;
+	const auto look = [&](const Vector3 &at) {
+		store.GetMutable<Transform>(root)->Frame.Position = at;
+		cells.Prepare(store, viewers, ++tick);
+	};
+	look({48.0f, 4.0f, 4.0f});
+	CHECK(street.SentTo(cells, client) == std::vector{0, 1, 2});
+	CHECK_FALSE(sent(floor));
+	// The region itself is everybody's, so a client knows its edge.
+	CHECK(sent(region));
+	// Past its wall on the outside, and then at its door.
+	look({63.0f, -16.0f, 4.0f});
+	CHECK_FALSE(sent(floor));
+	look({61.0f, -16.0f, 4.0f});
+	CHECK(sent(floor));
+	// The player's own body is always theirs, and the row that lets them in is not
+	// there before their machine has the floor.
+	look({48.0f, -16.0f, 4.0f});
+	CHECK(sent(root));
+	engine::replication::Authority authority{engine::replication::AuthoritySettings{}};
+	cells.WritePasses(store, viewers, authority);
+	CHECK(*store.Get<RegionPasses>(player) == RegionPasses{});
+	const StreamingRegions regions = StreamingRegionsOf(store);
+	REQUIRE(regions.Rows.size() == 1);
+	CHECK_FALSE(IsRegionOpen(store, regions.Rows[0], player));
+	CHECK(IsRegionOpen(store, regions.Rows[0], engine::ecs::NULL_ENTITY));
+	look({48.0f, 4.0f, 4.0f});
+	CHECK_FALSE(sent(floor));
 }

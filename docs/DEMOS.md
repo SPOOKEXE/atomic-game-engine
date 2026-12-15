@@ -31,7 +31,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `WormholeLab`, `WormholeDoors`, `WormholeBalls`, `WormholeBreath`, `WormholeFlythrough`, `WormholeLight` | Wormholes in one world: the lens, flat doorways, physics through every mouth shape, a throat that changes size, a long throat, light through a doorway. |
 | `WormholeHub`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. |
 | `Teleport` | `TeleportService` between servers: alone, as a party, to a private server, and asked for by a client. Run `scripts/demos/run-teleport.sh`. |
-| `StreamedTown` | A town two kilometres across of which each client is sent only the cells near it, with pads that load the far end before they send a player there. Run it with `SCENE=StreamedTown.luau scripts/demos/run-local-server.sh 1`. |
+| `StreamedTown` | A town two kilometres across of which each client is sent only the cells near it, with pads that load the far end before they send a player there, a dungeon under the street that only those who go down are sent, a vault in it opened for one player, and a mill kept running for everybody. Run it with `SCENE=StreamedTown.luau scripts/demos/run-local-server.sh 1`. |
 | `NonEuclidean`, `Hallway`, `Tunnels`, `Portals-1-world` | Spaces that are larger or smaller inside than outside. |
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |

@@ -43,6 +43,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
@@ -123,6 +124,16 @@ namespace client {
 				histories[index] = {};
 		}
 
+		void HoldPredictionAtRegions(
+			const Store &store, LocalPlayerPrediction &prediction, const engine::core::Vector3 &from
+		) {
+			const engine::scene::StreamingRegions regions = engine::scene::StreamingRegionsOf(store);
+			if (regions.Space.Groups().empty()) return;
+			(void)engine::scene::HoldAtRegions(
+				store, regions, prediction.Player, from, prediction.Frame.Position, prediction.Linear
+			);
+		}
+
 		// Advances the local prediction by one move.
 		//
 		// **With a store, through the bound controller's `Step`** - the same Luau
@@ -140,6 +151,9 @@ namespace client {
 		// prediction is steered along the throat by the move instead of
 		// stepped (`physics::StepPredictedThroat`), held at a stand-in's edge
 		// for the authority's handoff. Without a store a riding pose holds.
+		//
+		// **Not into a group region this machine does not have all of**, as
+		// `scene::StepPlayersAtRegions` holds the body on the authority.
 		//
 		// @return Whether the bound `Step`, or the throat, advanced it.
 		bool AdvanceLocalPlayerPrediction(
@@ -180,6 +194,8 @@ namespace client {
 							*store, prediction.Throat, before, prediction.Frame, prediction.Linear, delta
 						)
 					);
+				if (store != nullptr && !prediction.Throat.Riding)
+					HoldPredictionAtRegions(*store, prediction, before.Position);
 				return stepped;
 			};
 			if (store != nullptr) {

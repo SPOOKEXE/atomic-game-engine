@@ -58,6 +58,11 @@ namespace engine::assets {
 			return std::tie(reference.Item, reference.Component, reference.Property, reference.Target);
 		}
 
+		bool IsGroupCoordinate(const std::array<int32_t, 3> &coordinate) {
+			return coordinate[0] == CellBundle::GROUP_AXIS && coordinate[2] == 0 && coordinate[1] >= 1 &&
+				   coordinate[1] <= CellBundle::MAXIMUM_COORDINATE;
+		}
+
 		CellBundleStatus CheckCoordinate(const std::array<int32_t, 3> &coordinate) {
 			for (const int32_t axis : coordinate)
 				if (axis < -CellBundle::MAXIMUM_COORDINATE || axis > CellBundle::MAXIMUM_COORDINATE)
@@ -145,7 +150,8 @@ namespace engine::assets {
 		using enum CellBundleStatus;
 		CellBundleStatus status = CheckName(Cell, true);
 		if (status != Ok) return status;
-		if (status = CheckCoordinate(Coordinate); status != Ok) return status;
+		const bool group = IsGroupCoordinate(Coordinate);
+		if (status = CheckCoordinate(Coordinate); !group && status != Ok) return status;
 		for (const float edge : CellSize)
 			if (!std::isfinite(edge) || edge <= 0.0f) return Malformed;
 		for (const double axis : Origin) {
@@ -181,8 +187,14 @@ namespace engine::assets {
 		for (const CellRoot &root : Roots) {
 			if (status = CheckName(root.Name, true); status != Ok) return status;
 			if (status = CheckName(root.Parent, true); status != Ok) return status;
-			if (status = CheckCoordinate(root.CoverageMinimum); status != Ok) return status;
-			if (status = CheckCoordinate(root.CoverageMaximum); status != Ok) return status;
+			if (group) {
+				// What is in a group is in no other cell, however far it sticks out.
+				if (root.CoverageMinimum != Coordinate || root.CoverageMaximum != Coordinate)
+					return Malformed;
+			} else {
+				if (status = CheckCoordinate(root.CoverageMinimum); status != Ok) return status;
+				if (status = CheckCoordinate(root.CoverageMaximum); status != Ok) return status;
+			}
 			if (!item(root.Item)) return Malformed;
 			for (size_t axis = 0; axis < 3; ++axis)
 				if (root.CoverageMinimum[axis] > root.CoverageMaximum[axis]) return Malformed;
@@ -361,6 +373,8 @@ namespace engine::assets {
 				name.push_back(DIGITS[byte & 0x0Fu]);
 			}
 		}
+		if (IsGroupCoordinate(coordinate))
+			return name.append("/group_").append(std::to_string(coordinate[1])).append(".acell");
 		name.append("/").append(std::to_string(coordinate[0]));
 		name.append("_").append(std::to_string(coordinate[1]));
 		name.append("_").append(std::to_string(coordinate[2]));

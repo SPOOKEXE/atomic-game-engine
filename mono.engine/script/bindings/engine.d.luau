@@ -597,6 +597,20 @@ declare extern type CellSignal with
 	function Once(self, handler: (cell: string) -> ()): RBXScriptConnection
 end
 
+-- `WorldStreamingService.PlayerEnteredRegion` and `PlayerLeftRegion`. The region
+-- is nil when it was destroyed.
+declare extern type RegionVisitSignal with
+	function Connect(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (player: Player, region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
+-- `WorldStreamingService.RegionReady`, called with a group that is all here, and
+-- `RegionLeaving`, with one nobody wants any more.
+declare extern type RegionSignal with
+	function Connect(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+	function Once(self, handler: (region: StreamingRegion?) -> ()): RBXScriptConnection
+end
+
 -- `WorldStreamingService.CellResumed`, called with the cell and the seconds of
 -- simulation it stood still if it is `OfflineAdvance`, else zero.
 declare extern type CellResumedSignal with
@@ -1016,6 +1030,12 @@ declare extern type Enum_StreamingCellSimulation extends EnumItem with
 end
 
 declare extern type Enum_StreamingMode extends EnumItem with
+end
+
+declare extern type Enum_StreamingRegionLoad extends EnumItem with
+end
+
+declare extern type Enum_StreamingRegionShape extends EnumItem with
 end
 
 declare extern type Enum_StrokeSizingMode extends EnumItem with
@@ -1744,6 +1764,16 @@ declare Enum: {
 		Automatic: Enum_StreamingMode,
 		AlwaysLoaded: Enum_StreamingMode,
 		Children: Enum_StreamingMode,
+	},
+	StreamingRegionLoad: {
+		Always: Enum_StreamingRegionLoad,
+		Range: Enum_StreamingRegionLoad,
+		Inside: Enum_StreamingRegionLoad,
+		Manual: Enum_StreamingRegionLoad,
+	},
+	StreamingRegionShape: {
+		Box: Enum_StreamingRegionShape,
+		Ball: Enum_StreamingRegionShape,
 	},
 	StrokeSizingMode: {
 		FixedSize: Enum_StrokeSizingMode,
@@ -5144,6 +5174,19 @@ declare extern type WorldStreamingService extends Service with
 	CellResumed: CellResumedSignal
 	BudgetPressureChanged: StateActiveSignal
 	OriginMoved: OriginMovedSignal
+	PlayerEnteredRegion: RegionVisitSignal
+	PlayerLeftRegion: RegionVisitSignal
+	RegionReady: RegionSignal
+	RegionLeaving: RegionSignal
+	-- Makes a region that stays loaded and running until it is destroyed: a ball of
+	-- a radius, or a box of a size. Server only.
+	function KeepLoaded(self, centre: Vector3, extent: number | Vector3): StreamingRegion
+	function GetRegions(self): { StreamingRegion }
+	function GetRegionAt(self, position: Vector3): StreamingRegion?
+	function IsRegionReady(self, region: StreamingRegion, player: Player?): boolean
+	-- For a region whose `Load` is `Manual`, for everybody without a player. Server only.
+	function LoadRegion(self, region: StreamingRegion, player: Player?): ()
+	function UnloadRegion(self, region: StreamingRegion, player: Player?): ()
 	-- Places as plain numbers, which a move of the origin does not change. Save and
 	-- send these rather than a Vector3.
 	function GetOrigin(self): { X: number, Y: number, Z: number }
@@ -5241,6 +5284,17 @@ declare extern type StreamingCell extends Instance with
 	ReachMaximum: Vector3
 	ReachMinimum: Vector3
 	Simulation: Enum_StreamingCellSimulation
+end
+
+declare extern type StreamingRegion extends PVInstance with
+	Enabled: boolean
+	EntryMargin: number
+	Group: boolean
+	Load: Enum_StreamingRegionLoad
+	Loaded: boolean
+	Shape: Enum_StreamingRegionShape
+	Simulate: boolean
+	Size: Vector3
 end
 
 declare extern type VehicleController extends Instance with
@@ -7108,6 +7162,7 @@ type CreatableInstances = {
 	ChatChannel: ChatChannel,
 	ChatMember: ChatMember,
 	StreamingCell: StreamingCell,
+	StreamingRegion: StreamingRegion,
 	VehicleController: VehicleController,
 	WheelConstraint: WheelConstraint,
 	Seat: Seat,

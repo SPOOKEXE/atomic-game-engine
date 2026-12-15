@@ -900,6 +900,8 @@ declare namespace Enum {
 	interface StreamingCellPolicy extends EnumItem { readonly __enum: "StreamingCellPolicy"; }
 	interface StreamingCellSimulation extends EnumItem { readonly __enum: "StreamingCellSimulation"; }
 	interface StreamingMode extends EnumItem { readonly __enum: "StreamingMode"; }
+	interface StreamingRegionLoad extends EnumItem { readonly __enum: "StreamingRegionLoad"; }
+	interface StreamingRegionShape extends EnumItem { readonly __enum: "StreamingRegionShape"; }
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
@@ -1568,6 +1570,16 @@ declare namespace Enum {
 		readonly Automatic: StreamingMode;
 		readonly AlwaysLoaded: StreamingMode;
 		readonly Children: StreamingMode;
+	};
+	const StreamingRegionLoad: {
+		readonly Always: StreamingRegionLoad;
+		readonly Range: StreamingRegionLoad;
+		readonly Inside: StreamingRegionLoad;
+		readonly Manual: StreamingRegionLoad;
+	};
+	const StreamingRegionShape: {
+		readonly Box: StreamingRegionShape;
+		readonly Ball: StreamingRegionShape;
 	};
 	const StrokeSizingMode: {
 		readonly FixedSize: StrokeSizingMode;
@@ -4798,6 +4810,19 @@ declare interface WorldStreamingService extends Service {
 	readonly CellResumed: CellResumedSignal;
 	readonly BudgetPressureChanged: StateActiveSignal;
 	readonly OriginMoved: OriginMovedSignal;
+	readonly PlayerEnteredRegion: RegionVisitSignal;
+	readonly PlayerLeftRegion: RegionVisitSignal;
+	readonly RegionReady: RegionSignal;
+	readonly RegionLeaving: RegionSignal;
+	// Makes a region that stays loaded and running until it is destroyed: a ball of
+	// a radius, or a box of a size. Server only.
+	KeepLoaded(centre: Vector3, extent: number | Vector3): StreamingRegion;
+	GetRegions(): StreamingRegion[];
+	GetRegionAt(position: Vector3): StreamingRegion | undefined;
+	IsRegionReady(region: StreamingRegion, player?: Player): boolean;
+	// For a region whose `Load` is `Manual`, for everybody without a player. Server only.
+	LoadRegion(region: StreamingRegion, player?: Player): void;
+	UnloadRegion(region: StreamingRegion, player?: Player): void;
 	// Places as plain numbers, which a move of the origin does not change. Save and
 	// send these rather than a Vector3.
 	GetOrigin(): { X: number; Y: number; Z: number };
@@ -4881,6 +4906,17 @@ declare interface StreamingCell extends Instance {
 	ReachMaximum: Vector3;
 	ReachMinimum: Vector3;
 	Simulation: Enum.StreamingCellSimulation;
+}
+
+declare interface StreamingRegion extends PVInstance {
+	Enabled: boolean;
+	EntryMargin: number;
+	Group: boolean;
+	Load: Enum.StreamingRegionLoad;
+	Loaded: boolean;
+	Shape: Enum.StreamingRegionShape;
+	Simulate: boolean;
+	Size: Vector3;
 }
 
 declare interface VehicleController extends Instance {
@@ -5924,6 +5960,16 @@ declare interface CellSignal {
 	Once(handler: (cell: string) => void): RBXScriptConnection;
 }
 
+declare interface RegionVisitSignal {
+	Connect(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (player: Player, region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
+declare interface RegionSignal {
+	Connect(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+	Once(handler: (region: StreamingRegion | null) => void): RBXScriptConnection;
+}
+
 declare interface CellResumedSignal {
 	Connect(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
 	Once(handler: (cell: string, seconds: number) => void): RBXScriptConnection;
@@ -6462,6 +6508,7 @@ declare const Instance: {
 		(className: "ChatChannel", parent?: Instance): ChatChannel;
 		(className: "ChatMember", parent?: Instance): ChatMember;
 		(className: "StreamingCell", parent?: Instance): StreamingCell;
+		(className: "StreamingRegion", parent?: Instance): StreamingRegion;
 		(className: "VehicleController", parent?: Instance): VehicleController;
 		(className: "WheelConstraint", parent?: Instance): WheelConstraint;
 		(className: "Seat", parent?: Instance): Seat;
