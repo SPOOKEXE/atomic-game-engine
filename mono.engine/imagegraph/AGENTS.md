@@ -28,6 +28,6 @@ uses no wall clock, ambient randomness or renderer state.
 
 ## Keep execution out of this module
 
-Future GPU work belongs in `render`; editor interaction belongs in Studio;
+GPU evaluation lives in `render`; editor interaction belongs in Studio;
 asset decoding and file access belong in host adapters. Do not add a dependency
 up the layer stack to make one of those paths convenient.
