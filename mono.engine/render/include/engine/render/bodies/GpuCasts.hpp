@@ -1,5 +1,8 @@
 #pragma once
 
+// arch-waiver public-header: forward API. Effects and game hosts cast at device
+// bodies through it; the module's own tests and bench are its callers so far.
+
 // Rays and swept balls cast at device bodies and the colliders they rest on, a
 // batch at a time on the device.
 //
