@@ -264,7 +264,7 @@ namespace engine::parallel {
 		// | 128 | 23 | 15-34 us |
 		//
 		// The wide rows wait on the slowest of twenty-three threads, so they are
-		// the ones a loaded machine moves. `parallel/AGENTS.md` has the rest.
+		// the ones a loaded machine moves.
 		//
 		// **At 8 the default floor pays for the cheap body.** Three float adds
 		// per row, `engine.ecs.bench.iteration`, default grain: `EachParallel`
