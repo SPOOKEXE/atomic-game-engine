@@ -13,13 +13,14 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace engine::world {
 
 	namespace {
-		// Guards both registries below: a world may be built while others tick.
+		// Guards the registries below: a world may be built while others tick.
 		std::shared_mutex &RegistryLock() {
 			static std::shared_mutex lock;
 			return lock;
@@ -41,6 +42,11 @@ namespace engine::world {
 		std::map<std::string, HeldFeature, std::less<>> &OriginHolds() {
 			static std::map<std::string, HeldFeature, std::less<>> holds;
 			return holds;
+		}
+
+		std::unordered_map<core::Name, OriginPlace> &OriginPlaces() {
+			static std::unordered_map<core::Name, OriginPlace> places;
+			return places;
 		}
 
 		bool PowerOfTwoStep(float step) {
@@ -157,6 +163,32 @@ namespace engine::world {
 		if (at != shifts.end() && at->first == owner) return false;
 		shifts.insert(at, {std::string(owner), shift});
 		return true;
+	}
+
+	std::optional<core::Vector3> MoveBetween(const WorldOrigin &from, const WorldOrigin &to) {
+		// At zero a step says nothing.
+		constexpr std::array<int64_t, 3> HOME{};
+		if (from.Step != to.Step && from.Steps != HOME && to.Steps != HOME) return std::nullopt;
+		const float step = from.Steps == HOME ? to.Step : from.Step;
+		std::array<float, 3> metres{};
+		for (size_t axis = 0; axis < 3; axis++) {
+			const int64_t steps = from.Steps[axis] - to.Steps[axis];
+			if (steps < -MAXIMUM_SHIFT_STEPS || steps > MAXIMUM_SHIFT_STEPS) return std::nullopt;
+			metres[axis] = static_cast<float>(steps) * step;
+		}
+		return core::Vector3{metres[0], metres[1], metres[2]};
+	}
+
+	bool RegisterOriginPlace(core::Name component, OriginPlace place) {
+		if (!component.IsValid() || place == nullptr) return false;
+		const std::unique_lock guard(RegistryLock());
+		return OriginPlaces().try_emplace(component, place).second;
+	}
+
+	OriginPlace OriginPlaceOf(core::Name component) {
+		const std::shared_lock guard(RegistryLock());
+		const auto found = OriginPlaces().find(component);
+		return found == OriginPlaces().end() ? nullptr : found->second;
 	}
 
 	bool RegisterOriginHold(std::string_view feature, OriginHold holds) {

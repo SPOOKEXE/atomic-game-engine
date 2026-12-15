@@ -4,6 +4,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -42,7 +43,8 @@ namespace engine::replication {
 		ecs::Store &store,
 		const Delta &delta,
 		const std::function<bool(core::Name, ecs::Entity)> &allow,
-		const std::function<bool(core::Name)> &resourceAllow
+		const std::function<bool(core::Name)> &resourceAllow,
+		const core::Vector3 &moved
 	) {
 		WriteOutcome outcome;
 		static const core::LogCategory rowTrace("replication-row");
@@ -97,6 +99,8 @@ namespace engine::replication {
 			const bool traceComponent = traceRows && component.Component.Text() == "scene.Humanoid";
 			core::ByteReader values(component.Values);
 			std::vector<std::byte> scratch(descriptor.Size);
+			const world::OriginPlace place =
+				moved == core::Vector3{} ? nullptr : world::OriginPlaceOf(component.Component);
 
 			for (const ecs::Entity entity : component.Entities) {
 				const bool resource = entity == ecs::NULL_ENTITY;
@@ -154,6 +158,7 @@ namespace engine::replication {
 					outcome.Status = ApplyStatus::Malformed;
 					return outcome;
 				}
+				if (place != nullptr && !resource) place(scratch.data(), moved);
 
 				uint64_t beforeHash = 0;
 				uint64_t incomingHash = 0;
@@ -258,6 +263,7 @@ namespace engine::replication {
 	) {
 		Delta delta;
 		delta.Tick = tick;
+		delta.Origin = OriginOf(store);
 
 		// **One part, and marked final.** A submission is small by construction
 		// - it is what one client owns - so the splitting `Authority` does for a

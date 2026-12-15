@@ -3,6 +3,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 
@@ -319,6 +320,16 @@ namespace engine::replication {
 		Tracks.erase(entity);
 	}
 
+	void SnapshotBuffer::Translate(const core::Vector3 &delta) {
+		for (auto &[entity, track] : Tracks)
+			for (Pose &pose : track.Ring) {
+				pose.Frame.Position = pose.Frame.Position + delta;
+				if (pose.CoordinateChart)
+					pose.CoordinateChart->Frame =
+						world::ShiftedMap(pose.CoordinateChart->Frame, pose.CoordinateChart->Scale, delta);
+			}
+	}
+
 	void SnapshotBuffer::Clear() {
 		Tracks.clear();
 		RenderTicks = 0.0;
@@ -358,6 +369,9 @@ namespace engine::replication {
 
 	void RegisterReplicationComponents() {
 		ecs::Components::Document(REPLICATION_COMPONENT_DOCS);
+		(void)world::RegisterOriginShift("replication", [](ecs::Store &store, const core::Vector3 &delta) {
+			if (auto *buffer = store.ResourceMutable<SnapshotBuffer>()) buffer->Translate(delta);
+		});
 
 		ecs::Components::Register<SnapshotBuffer>(
 			"replication.SnapshotBuffer",

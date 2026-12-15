@@ -13,6 +13,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/replication/Authority.hpp>
 #include <engine/replication/Observation.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1639,6 +1640,7 @@ namespace engine::replication {
 		}
 		world.Tick = tick;
 		world.Revision = ObservationRound;
+		world.Origin = OriginOf(store);
 		client.AwaitingSnapshotRevision = world.Revision;
 		client.SnapshotRetryRound = 0;
 
@@ -1653,6 +1655,7 @@ namespace engine::replication {
 			preface.Bytes = Capture(store, Preceding, true, lane.Visible);
 			preface.Tick = tick;
 			preface.Revision = ObservationRound;
+			preface.Origin = world.Origin;
 		}
 
 		client.Known.clear();
@@ -1866,6 +1869,7 @@ namespace engine::replication {
 			staged.Bytes = Capture(store, Preceding, true);
 		staged.Tick = tick;
 		staged.Revision = ObservationRound;
+		staged.Origin = OriginOf(store);
 		staged.Overlay = true;
 		client.AwaitingSnapshotRevision = staged.Revision;
 		client.SnapshotRetryRound = 0;
@@ -1912,6 +1916,7 @@ namespace engine::replication {
 				piece.Stage = staged.Overlay ? SnapshotStage::Overlay : static_cast<SnapshotStage>(stage);
 				piece.Tick = staged.Tick;
 				piece.Revision = staged.Revision;
+				piece.Origin = staged.Origin;
 				client.IssuedRevision = std::max(client.IssuedRevision, staged.Revision);
 				piece.TotalBytes = static_cast<uint32_t>(staged.Bytes.size());
 				piece.Offset = static_cast<uint32_t>(staged.Sent);
@@ -2132,6 +2137,7 @@ namespace engine::replication {
 		piece.BaselineRevision = delta.BaselineRevision;
 		piece.Baseline = delta.Baseline;
 		piece.ConsumedInput = delta.ConsumedInput;
+		piece.Origin = delta.Origin;
 
 		size_t emittedAt = NOWHERE;
 
@@ -3176,6 +3182,7 @@ namespace engine::replication {
 		Delta delta;
 		delta.Tick = tick;
 		delta.Revision = ObservationRound;
+		delta.Origin = OriginOf(store);
 		delta.BaselineRevision = client.AppliedRevision;
 		delta.Baseline = client.Applied;
 		delta.ConsumedInput = client.ConsumedInput;
@@ -4163,7 +4170,17 @@ namespace engine::replication {
 			uint32_t values = 0;
 			for (const ComponentDelta &component : delta.Components)
 				values += static_cast<uint32_t>(component.Entities.size());
-			const WriteOutcome outcome = WriteComponents(store, delta, allow);
+			// A claim made before the client heard of a move is relative to
+			// where the origin was.
+			world::WorldOrigin claimed;
+			claimed.Steps = delta.Origin.Steps;
+			claimed.Step = delta.Origin.Step;
+			const auto moved = world::MoveBetween(claimed, world::WorldOriginOf(store));
+			if (!moved) {
+				Stats_.Refused++;
+				continue;
+			}
+			const WriteOutcome outcome = WriteComponents(store, delta, allow, {}, *moved);
 			Stats_.Unowned += outcome.Refused;
 			if (Observations != nullptr) {
 				const ExchangeIdentity identity{

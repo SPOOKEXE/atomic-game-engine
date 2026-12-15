@@ -195,6 +195,7 @@ namespace engine::replication {
 		// would destroy everything it does not mention - which on a re-snapshot
 		// is the entire world the client already holds, wiped a moment before
 		// being sent it again.
+		FollowOrigin(store, chunk.Origin);
 		const bool preface = Stage != SnapshotStage::World;
 		std::vector<core::Name> resources;
 
@@ -298,30 +299,33 @@ namespace engine::replication {
 		return true;
 	}
 
-	bool Replica::FollowOrigin(ecs::Store &store, const replication::Delta &delta, uint64_t revision) {
-		static const core::Name ORIGIN("world.WorldOrigin");
+	void Replica::FollowOrigin(ecs::Store &store, const MessageOrigin &arriving) {
+		world::WorldOrigin held = world::WorldOriginOf(store);
+		const bool home = arriving.Steps == std::array<int64_t, 3>{};
+		if (arriving.Steps == held.Steps && (home || arriving.Step == held.Step)) return;
+
 		static const bool registered = (world::RegisterWorldOriginTypes(), true);
 		(void)registered;
-		for (const ComponentDelta &component : delta.Components) {
-			if (component.Component != ORIGIN || component.Entities.size() != 1 ||
-				component.Entities.front() != ecs::NULL_ENTITY)
-				continue;
-			if (ResourceTick(ORIGIN) > revision) return true;
-			core::ByteReader reader(component.Values);
-			world::WorldOrigin arriving;
-			ecs::Components::Describe(ecs::Components::Of<world::WorldOrigin>()).Read(reader, &arriving, 1);
-			if (reader.Failed()) return false;
-			const world::WorldOrigin held = world::WorldOriginOf(store);
-			// A new step means a new world, which arrives whole.
-			if (arriving.Step != held.Step) return true;
+		const auto moveTo = [&store](const std::array<int64_t, 3> &target) {
+			world::WorldOrigin now = world::WorldOriginOf(store);
 			std::array<int64_t, 3> steps{};
 			for (size_t axis = 0; axis < 3; axis++)
-				steps[axis] = arriving.Steps[axis] - held.Steps[axis];
-			// A move one shift cannot make is left to the rows themselves.
-			(void)world::ShiftWorldOrigin(store, steps);
-			return true;
+				steps[axis] = target[axis] - now.Steps[axis];
+			if (world::ShiftWorldOrigin(store, steps)) return;
+			// Farther than one shift goes. What this world holds is past any
+			// use there, and the authority sends what it holds again.
+			now.Steps = target;
+			store.SetResource(now);
+		};
+		// Steps of another size are counted from zero.
+		if (!home && arriving.Step != held.Step) {
+			moveTo({});
+			held = world::WorldOriginOf(store);
+			held.Step = arriving.Step;
+			held.RebaseDistance = 0.0f;
+			store.SetResource(held);
 		}
-		return true;
+		moveTo(arriving.Steps);
 	}
 
 	ApplyStatus Replica::Apply(ecs::Store &store, replication::Delta &delta) {
@@ -354,13 +358,9 @@ namespace engine::replication {
 			return ApplyStatus::Malformed;
 		}
 
-		// A new origin moves this world before the rows that came with it are
-		// written, so a row that was resent agrees and one that was not is
-		// still right.
-		if (!FollowOrigin(store, delta, revision)) {
-			Stats_.Malformed++;
-			return ApplyStatus::Malformed;
-		}
+		// Before the rows, so one that was sent again agrees and one that was
+		// not is still right.
+		FollowOrigin(store, delta.Origin);
 
 		std::vector<core::Name> resources;
 		const WriteOutcome outcome = WriteComponents(store, delta, {}, [&](core::Name component) {

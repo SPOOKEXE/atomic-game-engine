@@ -14,6 +14,7 @@
 // @tier L12 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
@@ -102,13 +103,16 @@ namespace engine::replication {
 	//              server→client case where the sender is the authority.
 	// @param resourceAllow Optional filter for decoded resource rows only.
 	//                      Entity rows still use only `allow`.
+	// @param moved What to add to the delta's positions to have them relative
+	//              to this world's origin, for a sender that has another.
 	// @return What was written and what was not.
 	// @since v0.13
 	WriteOutcome WriteComponents(
 		ecs::Store &store,
 		const Delta &delta,
 		const std::function<bool(core::Name, ecs::Entity)> &allow = {},
-		const std::function<bool(core::Name)> &resourceAllow = {}
+		const std::function<bool(core::Name)> &resourceAllow = {},
+		const core::Vector3 &moved = {}
 	);
 
 	// Builds a delta carrying named components of named entities.

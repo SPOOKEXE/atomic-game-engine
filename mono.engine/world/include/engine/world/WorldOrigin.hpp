@@ -11,11 +11,13 @@
 //
 // @tier L4 · shared
 
+#include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace engine::ecs {
@@ -93,6 +95,24 @@ namespace engine::world {
 	// the origin it rounds as float does.
 	core::Vector3 LocalPositionOf(const WorldOrigin &origin, const WorldPoint &point);
 	core::Vector3 LocalPositionOf(const ecs::Store &store, const WorldPoint &point);
+
+	// What to add to a position relative to `from` to have it relative to `to`.
+	//
+	// @return Nothing when the two are away from zero by different steps, or
+	//         farther apart than `MAXIMUM_SHIFT_STEPS`.
+	std::optional<core::Vector3> MoveBetween(const WorldOrigin &from, const WorldOrigin &to);
+
+	// Moves the world-space positions in one value of a component.
+	using OriginPlace = void (*)(void *value, const core::Vector3 &delta);
+
+	// Says how a component's values move, for one that arrives relative to
+	// another origin and is moved before it is written.
+	//
+	// @return False for an invalid name, a null function, or a name taken.
+	bool RegisterOriginPlace(core::Name component, OriginPlace place);
+
+	// How a component's values move, or null when they hold no place.
+	OriginPlace OriginPlaceOf(core::Name component);
 
 	// Moves one owner's world-space state by `delta` metres. Called by
 	// `ShiftWorldOrigin` after the origin has moved by `-delta`.

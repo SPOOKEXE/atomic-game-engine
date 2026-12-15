@@ -495,11 +495,10 @@ namespace engine::replication {
 		//         one could not be resolved.
 		bool ExpandPoses(replication::Delta &delta, uint64_t revision, bool &whole);
 
-		// Moves the world to the origin `delta` carries, if it carries a newer
-		// one, through `world::ShiftWorldOrigin`.
-		//
-		// @return `false` when the origin's bytes are malformed.
-		bool FollowOrigin(ecs::Store &store, const replication::Delta &delta, uint64_t revision);
+		// Moves the world to the origin a message was written under, through
+		// `world::ShiftWorldOrigin`, so its rows can be written as they are. An
+		// older message moves it back, and the next one forward again.
+		void FollowOrigin(ecs::Store &store, const MessageOrigin &arriving);
 
 		// Fired the moment the preface lands. See `OnPreface`.
 		std::function<void(ecs::Store &)> Preface_;

@@ -413,6 +413,10 @@ namespace engine::scene {
 	void RegisterWorldOriginComponents() {
 		world::RegisterWorldOriginTypes();
 		(void)world::RegisterOriginShift("scene", ShiftScene);
+		(void)world::RegisterOriginPlace(
+			core::Name("scene.Transform"),
+			[](void *value, const Vector3 &delta) { Move(static_cast<Transform *>(value)->Frame, delta); }
+		);
 		// Clouds and rain are a function of the place, so moving the numbers
 		// would move the weather.
 		(void)world::RegisterOriginHold("weather", HasRow<WeatherCompute>);

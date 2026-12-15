@@ -1089,6 +1089,7 @@ namespace engine::replication {
 			size_t Sent = 0;
 			uint64_t Tick = 0;
 			uint64_t Revision = 0;
+			MessageOrigin Origin;
 			bool Overlay = false;
 		};
 

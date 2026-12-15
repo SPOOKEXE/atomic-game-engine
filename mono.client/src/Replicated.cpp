@@ -50,6 +50,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <client/DefaultChat.hpp>
@@ -772,7 +773,22 @@ namespace client {
 		}
 	}
 
+	namespace {
+		// Moves the predicted character with a world's origin. A prediction
+		// across a portal needs nothing here: a world with a mouth to another
+		// world holds its origin.
+		void ShiftPrediction(Store &store, const engine::core::Vector3 &delta) {
+			auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
+			if (prediction == nullptr) return;
+			prediction->Frame.Position = prediction->Frame.Position + delta;
+			prediction->PendingTransit = engine::world::ShiftedMap(prediction->PendingTransit, 1.0f, delta);
+			engine::core::CFrame &entry = prediction->Throat.Rider.Entry;
+			entry.Position = entry.Position + delta;
+		}
+	}
+
 	void RegisterClientPredictionComponents() {
+		(void)engine::world::RegisterOriginShift("client.prediction", ShiftPrediction);
 		engine::ecs::Components::Register<LocalPlayerPrediction>(
 			"client.LocalPlayerPrediction", WriteLocalPlayerPredictions, ReadLocalPlayerPredictions
 		);

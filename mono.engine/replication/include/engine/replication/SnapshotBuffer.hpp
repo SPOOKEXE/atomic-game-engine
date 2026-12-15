@@ -361,6 +361,12 @@ namespace engine::replication {
 		// @param entity The entity to drop.
 		void Forget(ecs::Entity entity);
 
+		// Moves every held pose by `delta`, with a world's origin, so what is
+		// drawn between two of them does not cross the distance it moved.
+		//
+		// @param delta How far every position went, in metres.
+		void Translate(const core::Vector3 &delta);
+
 		// Drops everything, including the render clock.
 		//
 		// For a rejoin, where the ticks held describe a world that no longer

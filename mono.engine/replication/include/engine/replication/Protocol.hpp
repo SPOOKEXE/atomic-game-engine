@@ -7,6 +7,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <array>
 #include <cstddef>
@@ -120,7 +121,26 @@ namespace engine::replication {
 	// as a resource value; snapshots still carry the table whole.
 	// Version 19 gives a teleport handoff and a portal route the destination's
 	// address (`game::TeleportHandoff::Address`, `game::PortalSessionMessage::Address`).
-	inline constexpr uint16_t PROTOCOL_VERSION = 19;
+	// Version 20 gives every snapshot chunk and delta, in both directions, the
+	// origin its positions are relative to (`Delta::Origin`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 20;
+
+	// The world origin a message's positions are relative to, in
+	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
+	//
+	// On every message rather than only beside a change, because messages are
+	// lost and reordered and a position alone does not say which zero it means.
+	struct MessageOrigin {
+		// Whole steps from the world's true zero.
+		std::array<int64_t, 3> Steps{};
+		// Metres in one step. Says nothing while `Steps` is all zero.
+		float Step = world::DEFAULT_ORIGIN_STEP;
+
+		bool operator==(const MessageOrigin &) const = default;
+	};
+
+	// The origin a world's positions are relative to now.
+	MessageOrigin OriginOf(const ecs::Store &store);
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {
@@ -196,6 +216,10 @@ namespace engine::replication {
 
 		// Publication identity, independent of the simulation clock.
 		uint64_t Revision = 0;
+
+		// The origin when the snapshot was taken, which may be older than the
+		// one its last chunk is sent under.
+		MessageOrigin Origin;
 	};
 
 	// One component's changed rows, for one publication.
@@ -265,6 +289,9 @@ namespace engine::replication {
 
 		// Last fully acknowledged publication used to build this delta.
 		uint64_t BaselineRevision = 0;
+
+		// What every position in `Components` is relative to.
+		MessageOrigin Origin;
 	};
 
 	// Which entities a client holds, and the three ways that changes.
