@@ -122,7 +122,10 @@ namespace engine::assets {
 		// "ACEL", so a wrong file fails on its first four bytes.
 		static constexpr uint32_t MAGIC = 0x4C454341;
 		// The layout below. An unknown one is refused whole.
-		static constexpr uint16_t VERSION = 1;
+		static constexpr uint16_t VERSION = 2;
+		// The same without `Origin`, which is how a cell baked at the world's
+		// own zero is written, and the only way it may be.
+		static constexpr uint16_t VERSION_AT_ZERO = 1;
 
 		// Hard ceilings. Checked before anything is allocated for them.
 		static constexpr size_t MAXIMUM_BYTES = 64u * 1024u * 1024u;
@@ -134,6 +137,7 @@ namespace engine::assets {
 		static constexpr size_t MAXIMUM_ANCHORS = 16'384;
 		static constexpr size_t MAXIMUM_REFERENCES = 65'536;
 		static constexpr int32_t MAXIMUM_COORDINATE = 1 << 20;
+		static constexpr double MAXIMUM_ORIGIN = static_cast<double>(uint64_t{1} << 48);
 
 		// The cell's canonical name, `<World>/cell/<x>/<y>/<z>`.
 		std::string Cell;
@@ -141,6 +145,9 @@ namespace engine::assets {
 		std::array<int32_t, 3> Coordinate{};
 		// The grid it was cut by, so a resized world cannot load an old bake.
 		std::array<float, 3> CellSize{};
+		// What every position in the document is relative to, in metres from
+		// the world's zero.
+		std::array<double, 3> Origin{};
 		// The version of the document format inside. `game` decides what it reads.
 		uint32_t DocumentVersion = 0;
 		// Instances in the document.

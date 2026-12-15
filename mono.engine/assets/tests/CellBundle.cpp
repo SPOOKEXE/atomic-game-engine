@@ -41,6 +41,13 @@ namespace {
 		return bundle;
 	}
 
+	// The same cell, baked while the world's origin was elsewhere.
+	CellBundle FarTown() {
+		CellBundle bundle = Town();
+		bundle.Origin = {1'048'576.0, 0.0, -4'096.0};
+		return bundle;
+	}
+
 	std::vector<std::byte> Encoded(CellBundle bundle) {
 		bundle.Sort();
 		core::ByteWriter writer;
@@ -50,10 +57,10 @@ namespace {
 
 	// The payload behind a header that matches it, for reaching a field a writer
 	// would never produce.
-	std::vector<std::byte> Sealed(std::span<const std::byte> payload) {
+	std::vector<std::byte> Sealed(std::span<const std::byte> payload, uint16_t version) {
 		core::ByteWriter writer;
 		writer.WriteUInt32(CellBundle::MAGIC);
-		writer.WriteUInt16(CellBundle::VERSION);
+		writer.WriteUInt16(version);
 		writer.WriteUInt16(0);
 		writer.WriteUInt64(payload.size());
 		const assets::ContentHash root = assets::Hasher::Of(payload);
@@ -91,6 +98,24 @@ TEST_CASE("a cell bundle has one encoding and comes back whole", "[assets][cell]
 	CHECK(refused.Size() == 0);
 	CHECK(Encoded(shuffled) == bytes);
 
+	// Where it is relative to is written only when that is not the world's
+	// zero, so a bake from before there was an origin is this one's bytes.
+	CHECK(std::to_integer<int>(bytes[4]) == CellBundle::VERSION_AT_ZERO);
+	CellBundle far = FarTown();
+	far.Sort();
+	const std::vector<std::byte> away = Encoded(far);
+	CHECK(std::to_integer<int>(away[4]) == CellBundle::VERSION);
+	CHECK(away.size() == bytes.size() + 24);
+	REQUIRE(CellBundle::Read(away, read) == CellBundleStatus::Ok);
+	CHECK(read == far);
+	// Either one's payload under the other's version is another cell or none.
+	const auto under = [](std::span<const std::byte> file, uint16_t version) {
+		CellBundle out;
+		return CellBundle::Read(Sealed(file.subspan(CELL_PAYLOAD), version), out);
+	};
+	CHECK(under(away, CellBundle::VERSION_AT_ZERO) != CellBundleStatus::Ok);
+	CHECK(under(bytes, CellBundle::VERSION) != CellBundleStatus::Ok);
+
 	CHECK(assets::CellBundleName("Town", {-12, 0, 7}) == "cells/Town/-12_0_7.acell");
 	CHECK(assets::CellBundleName("../a b", {0, 0, 0}) == "cells/%2E%2E%2Fa%20b/0_0_0.acell");
 }
@@ -113,20 +138,25 @@ TEST_CASE("a damaged cell bundle is refused with its reason", "[assets][cell]") 
 	damaged.back() ^= std::byte{1};
 	CHECK(ReadInto(damaged) == CellBundleStatus::RootMismatch);
 
-	// Every prefix of the payload behind a header that agrees with it.
-	const std::span<const std::byte> payload = std::span(whole).subspan(CELL_PAYLOAD);
-	for (size_t length = 0; length < payload.size(); ++length)
-		REQUIRE(ReadInto(Sealed(payload.first(length))) == CellBundleStatus::Malformed);
+	const std::vector<std::byte> away = Encoded(FarTown());
+	for (const auto &[file, version] :
+		 {std::pair{&whole, CellBundle::VERSION_AT_ZERO}, std::pair{&away, CellBundle::VERSION}}) {
+		CAPTURE(version);
+		// Every prefix of the payload behind a header that agrees with it.
+		const std::span<const std::byte> payload = std::span(*file).subspan(CELL_PAYLOAD);
+		for (size_t length = 0; length < payload.size(); ++length)
+			REQUIRE(ReadInto(Sealed(payload.first(length), version)) == CellBundleStatus::Malformed);
 
-	// Every byte of the payload set to each extreme. Nothing may crash, and what
-	// is accepted has to be canonical.
-	for (size_t index = 0; index < payload.size(); ++index) {
-		for (const std::byte value : {std::byte{0}, std::byte{0xFF}}) {
-			std::vector<std::byte> hostile(payload.begin(), payload.end());
-			hostile[index] = value;
-			const std::vector<std::byte> sealed = Sealed(hostile);
-			CellBundle read;
-			if (CellBundle::Read(sealed, read) == CellBundleStatus::Ok) REQUIRE(Encoded(read) == sealed);
+		// Every byte of the payload set to each extreme. Nothing may crash, and
+		// what is accepted has to be canonical.
+		for (size_t index = 0; index < payload.size(); ++index) {
+			for (const std::byte value : {std::byte{0}, std::byte{0xFF}}) {
+				std::vector<std::byte> hostile(payload.begin(), payload.end());
+				hostile[index] = value;
+				const std::vector<std::byte> sealed = Sealed(hostile, version);
+				CellBundle read;
+				if (CellBundle::Read(sealed, read) == CellBundleStatus::Ok) REQUIRE(Encoded(read) == sealed);
+			}
 		}
 	}
 }
@@ -147,6 +177,10 @@ TEST_CASE("a cell bundle refuses fields past their limits or out of order", "[as
 		{"NaN size",
 		 Malformed,
 		 [](CellBundle &cell) { cell.CellSize[1] = std::numeric_limits<float>::quiet_NaN(); }},
+		{"origin not a number",
+		 Malformed,
+		 [](CellBundle &cell) { cell.Origin[2] = std::numeric_limits<double>::quiet_NaN(); }},
+		{"origin past the edge", OverLimit, [](CellBundle &cell) { cell.Origin[0] = 1e18; }},
 		{"zero size", Malformed, [](CellBundle &cell) { cell.CellSize[1] = 0.0f; }},
 		{"too many entities", OverLimit, [](CellBundle &cell) { cell.EntityCount = 65'537; }},
 		{"requires itself", Malformed, [](CellBundle &cell) { cell.RequiredCells = {cell.Cell}; }},

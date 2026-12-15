@@ -156,12 +156,40 @@ namespace engine::scene {
 			one.template operator()<SkinContactState>();
 		}
 
+		// Where a placement goes when the origin moves the other way by `delta`,
+		// and what to keep of it in double if that leaves it far behind.
+		struct MovedPlacement {
+			Vector3 After;
+			std::optional<world::FarPlace> Far;
+		};
+
+		// @param origin The origin after the move.
+		MovedPlacement MovedFrom(
+			const WorldOrigin &origin,
+			const world::FarPlace *kept,
+			const Vector3 &position,
+			const Vector3 &delta
+		) {
+			const WorldPoint zero = world::WorldPointOf(origin, {});
+			const bool same = kept != nullptr && kept->Written == position;
+			const WorldPoint at = same ? WorldPoint{kept->At[0], kept->At[1], kept->At[2]}
+									   : WorldPoint{
+											 zero.X + double{position.X} + double{delta.X},
+											 zero.Y + double{position.Y} + double{delta.Y},
+											 zero.Z + double{position.Z} + double{delta.Z},
+										 };
+			MovedPlacement moved{same ? world::LocalPositionOf(origin, at) : position + delta, std::nullopt};
+			const float reach =
+				std::max({std::abs(moved.After.X), std::abs(moved.After.Y), std::abs(moved.After.Z)});
+			if (reach > world::EXACT_REACH) moved.Far = world::FarPlace{{at.X, at.Y, at.Z}, moved.After};
+			return moved;
+		}
+
 		// Every placement. One the origin leaves far behind keeps where it was
 		// in double, and gets it back when the origin returns, so a trip out
 		// and home moves nothing.
 		void MovePlacements(ecs::Store &store, OwnSpaces &spaces, const Vector3 &delta) {
 			const WorldOrigin origin = world::WorldOriginOf(store);
-			const WorldPoint zero = world::WorldPointOf(origin, {});
 			std::vector<std::pair<Entity, world::FarPlace>> far;
 			std::vector<Entity> near;
 			// Placements that did not go by exactly `delta`: where that would
@@ -176,20 +204,12 @@ namespace engine::scene {
 				if (spaces.Holds(entity)) return;
 				Vector3 &position = placement.Frame.Position;
 				const auto *kept = store.Get<world::FarPlace>(entity);
-				const bool same = kept != nullptr && kept->Written == position;
-				const WorldPoint at = same ? WorldPoint{kept->At[0], kept->At[1], kept->At[2]}
-										   : WorldPoint{
-												 zero.X + double{position.X} + double{delta.X},
-												 zero.Y + double{position.Y} + double{delta.Y},
-												 zero.Z + double{position.Z} + double{delta.Z},
-											 };
+				const MovedPlacement moved = MovedFrom(origin, kept, position, delta);
 				const Vector3 rounded = position + delta;
-				const Vector3 after = same ? world::LocalPositionOf(origin, at) : rounded;
-				if (!(after == rounded)) restored.push_back({entity, rounded, after});
-				position = after;
-				const float reach = std::max({std::abs(after.X), std::abs(after.Y), std::abs(after.Z)});
-				if (reach > world::EXACT_REACH)
-					far.emplace_back(entity, world::FarPlace{{at.X, at.Y, at.Z}, after});
+				if (!(moved.After == rounded)) restored.push_back({entity, rounded, moved.After});
+				position = moved.After;
+				if (moved.Far)
+					far.emplace_back(entity, *moved.Far);
 				else if (kept != nullptr)
 					near.push_back(entity);
 			});
@@ -343,7 +363,8 @@ namespace engine::scene {
 	}
 
 	void MoveToWorldOrigin(ecs::Store &store, std::span<const ecs::Entity> roots, const WorldPoint &from) {
-		const WorldPoint now = world::WorldPointOf(store, {});
+		const WorldOrigin origin = world::WorldOriginOf(store);
+		const WorldPoint now = world::WorldPointOf(origin, {});
 		const Vector3 delta{
 			static_cast<float>(from.X - now.X),
 			static_cast<float>(from.Y - now.Y),
@@ -356,7 +377,15 @@ namespace engine::scene {
 			EachRowType([&]<class Row>() {
 				if (auto *row = store.GetMutable<Row>(entity)) Move(*row, delta);
 			});
-			if (auto *placement = store.GetMutable<Transform>(entity)) Move(placement->Frame, delta);
+			if (auto *placement = store.GetMutable<Transform>(entity)) {
+				const auto *kept = store.Get<world::FarPlace>(entity);
+				const MovedPlacement moved = MovedFrom(origin, kept, placement->Frame.Position, delta);
+				placement->Frame.Position = moved.After;
+				if (moved.Far)
+					store.Set(entity, *moved.Far);
+				else if (kept != nullptr)
+					store.Remove<world::FarPlace>(entity);
+			}
 			if (const auto *point = store.Get<Attachment>(entity))
 				store.Set(entity, Moved(store, entity, *point, delta));
 		};

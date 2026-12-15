@@ -99,6 +99,10 @@ namespace engine::assets {
 				writer.WriteInt32(axis);
 		}
 
+		bool AtWorldZero(const std::array<double, 3> &origin) {
+			return origin == std::array<double, 3>{};
+		}
+
 		void WriteCellHash(core::ByteWriter &writer, const ContentHash &hash) {
 			writer.WriteRaw(hash.Digest.data(), hash.Digest.size());
 		}
@@ -144,6 +148,10 @@ namespace engine::assets {
 		if (status = CheckCoordinate(Coordinate); status != Ok) return status;
 		for (const float edge : CellSize)
 			if (!std::isfinite(edge) || edge <= 0.0f) return Malformed;
+		for (const double axis : Origin) {
+			if (!std::isfinite(axis)) return Malformed;
+			if (std::abs(axis) > MAXIMUM_ORIGIN) return OverLimit;
+		}
 		if (EntityCount > MAXIMUM_ENTITIES || RequiredCells.size() > MAXIMUM_REQUIRED_CELLS ||
 			Assets.size() > MAXIMUM_ASSETS || Roots.size() > MAXIMUM_ROOTS ||
 			Anchors.size() > MAXIMUM_ANCHORS || References.size() > MAXIMUM_REFERENCES ||
@@ -208,6 +216,10 @@ namespace engine::assets {
 		WriteAxes(payload, bundle.Coordinate);
 		for (const float edge : bundle.CellSize)
 			payload.WriteFloat(edge);
+		const bool atZero = AtWorldZero(bundle.Origin);
+		if (!atZero)
+			for (const double axis : bundle.Origin)
+				payload.WriteDouble(axis);
 		payload.WriteUInt32(bundle.DocumentVersion);
 		payload.WriteUInt32(bundle.EntityCount);
 
@@ -246,7 +258,7 @@ namespace engine::assets {
 		if (payload.Size() > MAXIMUM_BYTES - CELL_HEADER_BYTES) return false;
 
 		writer.WriteUInt32(MAGIC);
-		writer.WriteUInt16(VERSION);
+		writer.WriteUInt16(atZero ? VERSION_AT_ZERO : VERSION);
 		writer.WriteUInt16(0);
 		writer.WriteUInt64(payload.Size());
 		WriteCellHash(writer, Hasher::Of(payload.Bytes()));
@@ -262,7 +274,7 @@ namespace engine::assets {
 		const uint16_t version = header.ReadUInt16();
 		const uint16_t reserved = header.ReadUInt16();
 		if (header.Failed() || magic != MAGIC) return Malformed;
-		if (version != VERSION) return UnsupportedVersion;
+		if (version != VERSION && version != VERSION_AT_ZERO) return UnsupportedVersion;
 		const uint64_t length = header.ReadUInt64();
 		const ContentHash root = ReadCellHash(header);
 		if (header.Failed() || reserved != 0 || length != header.Remaining()) return Malformed;
@@ -277,6 +289,11 @@ namespace engine::assets {
 		bundle.Coordinate = ReadAxes(reader);
 		for (float &edge : bundle.CellSize)
 			edge = reader.ReadFloat();
+		if (version != VERSION_AT_ZERO) {
+			for (double &axis : bundle.Origin)
+				axis = reader.ReadDouble();
+			if (AtWorldZero(bundle.Origin)) return Malformed;
+		}
 		bundle.DocumentVersion = reader.ReadUInt32();
 		bundle.EntityCount = reader.ReadUInt32();
 

@@ -12,14 +12,17 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/SourceCache.hpp>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -76,6 +79,17 @@ namespace engine::game {
 			if (count <= limit && count <= reader.Remaining() / smallest) return count;
 			reader.Fail();
 			return 0;
+		}
+
+		using Metres = std::array<double, 3>;
+
+		world::WorldPoint PointOf(const Metres &metres) {
+			return {metres[0], metres[1], metres[2]};
+		}
+
+		Metres OriginOf(const Store &store) {
+			const world::WorldPoint at = world::WorldPointOf(store, {});
+			return {at.X, at.Y, at.Z};
 		}
 
 		CellRecordStatus CheckName(std::string_view name, bool required) {
@@ -152,12 +166,73 @@ namespace engine::game {
 			return named;
 		}
 
+		// Writes one subtree as if the world's origin were `at`, which loses
+		// nothing a row far from the world's own has in `world::FarPlace`.
+		//
+		// @param leaving As `WriteInstanceForestDocument`.
+		// @return The document, or empty.
+		std::string WriteSubtreeAt(
+			Store &store,
+			Entity root,
+			const Metres &at,
+			std::vector<InstanceDocumentExternalReference> *leaving
+		) {
+			std::vector<InstanceDocumentIdentity> written;
+			std::string document = WriteInstanceForestDocument(store, {&root, 1}, &written, leaving);
+			const Metres now = OriginOf(store);
+			if (document.empty() || at == now) return document;
+
+			// In a world of its own, so nothing in this one is seen to move.
+			Store aside("cell record");
+			world::WorldOrigin origin;
+			for (size_t axis = 0; axis < 3; axis++)
+				origin.Steps[axis] = static_cast<int64_t>(at[axis] / double{origin.Step});
+			aside.SetResource(origin);
+			PreparedInstanceForest forest;
+			std::vector<Entity> roots;
+			std::vector<InstanceDocumentIdentity> made;
+			const Entity none;
+			std::string error;
+			if (!PrepareInstanceForest(document, forest, error) ||
+				!RestoreInstanceForest(aside, forest, {&none, 1}, false, error, roots, &made))
+				return {};
+			std::unordered_map<uint32_t, Entity> live;
+			for (const InstanceDocumentIdentity &identity : written)
+				live.emplace(identity.LocalId, identity.Instance);
+			for (const InstanceDocumentIdentity &identity : made)
+				if (const auto from = live.find(identity.LocalId); from != live.end())
+					if (const auto *far = store.Get<world::FarPlace>(from->second))
+						aside.Set(identity.Instance, *far);
+			scene::MoveToWorldOrigin(aside, roots, PointOf(now));
+			return WriteInstanceForestDocument(aside, roots);
+		}
+
+		// What a cell's record is relative to: the world's origin, or for a cell
+		// far from it the whole step nearest the cell.
+		Metres RecordOriginOf(const Store &store, const CellCoordinate &cell) {
+			const Metres now = OriginOf(store);
+			const core::Vector3 size = scene::StreamingGridOf(store).Size;
+			const Metres corner{double{size.X} * cell.X, double{size.Y} * cell.Y, double{size.Z} * cell.Z};
+			Metres nearest;
+			bool far = false;
+			for (size_t axis = 0; axis < 3; axis++) {
+				constexpr double STEP = world::DEFAULT_ORIGIN_STEP;
+				nearest[axis] = std::round(corner[axis] / STEP) * STEP;
+				far = far || std::abs(corner[axis] - now[axis]) > world::EXACT_REACH;
+			}
+			// A world that has not moved is written as it is.
+			return far && now != Metres{} ? nearest : now;
+		}
+
 		// Writes one subtree down.
 		//
+		// @param at What its positions are relative to.
 		// @return False for one no document holds.
-		bool DescribeSubtree(Store &store, CellLedger &ledger, Entity root, CellRecordEntry &out) {
+		bool DescribeSubtree(
+			Store &store, CellLedger &ledger, Entity root, const Metres &at, CellRecordEntry &out
+		) {
 			std::vector<InstanceDocumentExternalReference> leaving;
-			out.Document = WriteInstanceForestDocument(store, {&root, 1}, nullptr, &leaving);
+			out.Document = WriteSubtreeAt(store, root, at, &leaving);
 			if (out.Document.empty()) return false;
 			out.Parent = AuthoredNameOf(store, store.ParentOf(root), NULL_ENTITY);
 			for (const InstanceDocumentExternalReference &reference : leaving) {
@@ -296,7 +371,7 @@ namespace engine::game {
 				const TrackedSubtree tracked = ledger.Tracked[at];
 				if (!tracked.Recorded || !storable(store, *tracked.Recorded)) continue;
 				CellRecordEntry entry;
-				if (DescribeSubtree(store, ledger, tracked.Root, entry))
+				if (DescribeSubtree(store, ledger, tracked.Root, {}, entry))
 					FindTracked(ledger, tracked.Root)->Authored = HashOf(entry);
 			}
 		}
@@ -392,6 +467,10 @@ namespace engine::game {
 			return CellRecordStatus::Malformed;
 		if (Entries.size() > MAXIMUM_ENTRIES || Removed.size() > MAXIMUM_ENTRIES)
 			return CellRecordStatus::OverLimit;
+		for (const double axis : Origin) {
+			if (!std::isfinite(axis)) return CellRecordStatus::Malformed;
+			if (std::abs(axis) > MAXIMUM_ORIGIN) return CellRecordStatus::OverLimit;
+		}
 		const auto worst = [](CellRecordStatus a, CellRecordStatus b) {
 			return a != CellRecordStatus::Ok ? a : b;
 		};
@@ -431,6 +510,10 @@ namespace engine::game {
 		payload.WriteUInt64(record.Revision);
 		payload.WriteUInt64(record.SavedTick);
 		payload.WriteUInt32(record.DocumentVersion);
+		const bool atZero = record.Origin == Metres{};
+		if (!atZero)
+			for (const double axis : record.Origin)
+				payload.WriteDouble(axis);
 		WriteDigest(payload, record.Base);
 		payload.WriteUInt32(static_cast<uint32_t>(record.Removed.size()));
 		for (const std::string &origin : record.Removed)
@@ -451,7 +534,7 @@ namespace engine::game {
 		}
 		if (payload.Bytes().size() > MAXIMUM_BYTES) return false;
 		writer.WriteUInt32(MAGIC);
-		writer.WriteUInt16(VERSION);
+		writer.WriteUInt16(atZero ? VERSION_AT_ZERO : VERSION);
 		writer.WriteUInt16(0);
 		writer.WriteUInt64(payload.Bytes().size());
 		WriteDigest(writer, assets::Hasher::Of(payload.Bytes()));
@@ -463,7 +546,8 @@ namespace engine::game {
 		if (bytes.size() < RECORD_HEADER_BYTES) return CellRecordStatus::Malformed;
 		core::ByteReader header(bytes.first(RECORD_HEADER_BYTES));
 		if (header.ReadUInt32() != MAGIC) return CellRecordStatus::Malformed;
-		if (header.ReadUInt16() != VERSION) return CellRecordStatus::UnsupportedVersion;
+		const uint16_t version = header.ReadUInt16();
+		if (version != VERSION && version != VERSION_AT_ZERO) return CellRecordStatus::UnsupportedVersion;
 		if (header.ReadUInt16() != 0) return CellRecordStatus::Malformed;
 		const uint64_t length = header.ReadUInt64();
 		const assets::ContentHash root = ReadDigest(header);
@@ -478,6 +562,11 @@ namespace engine::game {
 		record.Revision = reader.ReadUInt64();
 		record.SavedTick = reader.ReadUInt64();
 		record.DocumentVersion = reader.ReadUInt32();
+		if (version != VERSION_AT_ZERO) {
+			for (double &axis : record.Origin)
+				axis = reader.ReadDouble();
+			if (record.Origin == Metres{}) return CellRecordStatus::Malformed;
+		}
 		record.Base = ReadDigest(reader);
 		const uint32_t removed = ReadCount(reader, MAXIMUM_ENTRIES, 4);
 		for (uint32_t at = 0; at < removed && !reader.Failed(); at++)
@@ -632,6 +721,7 @@ namespace engine::game {
 					error = "'" + entry.Origin + "' could not be put back: " + error;
 					return false;
 				}
+				scene::MoveToWorldOrigin(store, roots, PointOf(read.Record.Origin));
 				tracked.Root = roots.front();
 				std::map<uint32_t, Entity> items;
 				for (const InstanceDocumentIdentity &identity : made)
@@ -723,6 +813,7 @@ namespace engine::game {
 		record.Revision = ledger.Revision + 1;
 		record.SavedTick = store.Time().Tick;
 		record.DocumentVersion = FORMAT_VERSION;
+		record.Origin = RecordOriginOf(store, cell);
 		if (const auto *declared = Storable(store).DeclarationOf(store, cell))
 			record.Base.Digest = declared->Root;
 
@@ -735,10 +826,16 @@ namespace engine::game {
 			if (alive && !store.ClassOf(tracked.Root).IsValid()) continue;
 			if (alive && scene::StreamedRootOf(store, tracked.Root) == tracked.Root) {
 				CellRecordEntry entry;
-				if (IsCharacterOfPlayer(store, tracked.Root) ||
-					!DescribeSubtree(store, ledger, tracked.Root, entry) ||
-					(!tracked.Moved && !tracked.Authored.IsZero() && HashOf(entry) == tracked.Authored))
+				if (IsCharacterOfPlayer(store, tracked.Root)) continue;
+				// What it was authored as was hashed at the world's zero.
+				const bool compared = !tracked.Moved && !tracked.Authored.IsZero();
+				if (compared && (!DescribeSubtree(store, ledger, tracked.Root, {}, entry) ||
+								 HashOf(entry) == tracked.Authored))
 					continue;
+				if (!compared || record.Origin != Metres{}) {
+					entry = {};
+					if (!DescribeSubtree(store, ledger, tracked.Root, record.Origin, entry)) continue;
+				}
 				entry.Origin = tracked.Origin;
 				record.Entries.push_back(std::move(entry));
 				continue;

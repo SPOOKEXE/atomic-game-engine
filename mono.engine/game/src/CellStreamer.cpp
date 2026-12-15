@@ -13,6 +13,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -602,6 +603,7 @@ namespace engine::game {
 				store, prepared.Forest, parents, Options.Role == CellRole::Viewer, error, roots, &made
 			))
 			return CellFailure::PublicationRefused;
+		scene::MoveToWorldOrigin(store, roots, {bundle.Origin[0], bundle.Origin[1], bundle.Origin[2]});
 		if (!cell.Roots.empty()) {
 			RemoveCell(store, cell);
 			Counted.Replaced++;

@@ -25,6 +25,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/world/CellGrid.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -102,13 +103,17 @@ namespace engine::game {
 	struct CellRecord {
 		// "ACRD".
 		static constexpr uint32_t MAGIC = 0x44524341;
-		static constexpr uint16_t VERSION = 1;
+		static constexpr uint16_t VERSION = 2;
+		// The same without `Origin`, which is how a record relative to the
+		// world's own zero is written, and the only way it may be.
+		static constexpr uint16_t VERSION_AT_ZERO = 1;
 
 		// Hard ceilings, checked before anything is allocated for them.
 		static constexpr size_t MAXIMUM_BYTES = 64u * 1024u * 1024u;
 		static constexpr size_t MAXIMUM_NAME_BYTES = 4'096;
 		static constexpr size_t MAXIMUM_ENTRIES = 65'536;
 		static constexpr size_t MAXIMUM_REFERENCES = 65'536;
+		static constexpr double MAXIMUM_ORIGIN = static_cast<double>(uint64_t{1} << 48);
 
 		// The cell's place on the grid.
 		world::CellCoordinate Coordinate;
@@ -118,6 +123,9 @@ namespace engine::game {
 		uint64_t SavedTick = 0;
 		// The version of the instance documents inside.
 		uint32_t DocumentVersion = 0;
+		// What every position in the documents is relative to, in metres from
+		// the world's zero.
+		std::array<double, 3> Origin{};
 		// The cell's bundle at the time, or zero. For whoever reads a record by
 		// hand: the entries name what they replace.
 		assets::ContentHash Base;

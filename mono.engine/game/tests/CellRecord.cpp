@@ -7,10 +7,13 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/game/CellRecord.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <map>
 
 TEST_SUITE_ID("engine.game.cellrecord")
@@ -51,8 +54,10 @@ namespace {
 	struct Run : CellWorld {
 		CellRecordReport Report;
 
-		explicit Run(const Disk &disk) {
+		// @param outpost Whether the world file has a cell a thousand kilometres out.
+		explicit Run(const Disk &disk, bool outpost = false) {
 			Populate();
+			if (outpost) (void)Part("Beacon", Workspace, {999'427.0f, 5.0f, 5.0f});
 			REQUIRE(Set(scene::WorldStreamingServiceOf(World), "Simulation", core::Name("PersistAndUnload")));
 			(void)scene::DeclareCells(World);
 			std::string error;
@@ -176,6 +181,60 @@ TEST_CASE("a cell is the same after a restart, and only what changed is kept", "
 	CHECK(copy.Resource<CellLedger>()->Tracked == fourth.World.Resource<CellLedger>()->Tracked);
 }
 
+TEST_CASE("a record is in its place wherever the origin was and is", "[game][streaming]") {
+	// A thousand kilometres, where a float holds six centimetres.
+	constexpr std::array<int64_t, 3> OUT{976, 0, 0};
+	constexpr std::array<int64_t, 3> HOME{-976, 0, 0};
+	Disk disk;
+	{
+		Run first(disk);
+		REQUIRE(world::ShiftWorldOrigin(first.World, {3, 0, -2}));
+		first.Stop(disk);
+		// Nothing but the origin changed.
+		CHECK(disk.Kept.empty());
+
+		REQUIRE(first.Set(first.Near, "Position", Vector3{6.1234f - 3'072.0f, 5.0f, 5.0f + 2'048.0f}));
+		const float kept = first.At("Near").X + 3'072.0f;
+		first.Stop(disk);
+		CHECK(disk.Kept.size() == 1);
+		const CellRecord moved = disk.Read("Town/cell/0/0/0");
+		CHECK(moved.Origin == std::array<double, 3>{3'072.0, 0.0, -2'048.0});
+		CHECK(std::to_integer<int>(disk.Kept.at("Town/cell/0/0/0")[4]) == CellRecord::VERSION);
+		Run second(disk);
+		CHECK(second.Report.Restored == 1);
+		CHECK(second.At("Near").X == kept);
+		CHECK(second.At("Near").Z == 5.0f);
+		// And back at zero it is written as it always was.
+		second.Stop(disk);
+		CHECK(std::to_integer<int>(disk.Kept.at("Town/cell/0/0/0")[4]) == CellRecord::VERSION_AT_ZERO);
+	}
+	disk.Kept.clear();
+	{
+		// What changed by the zero is written from far out and loses no bit, and
+		// so does what was made out there.
+		Run first(disk, true);
+		REQUIRE(first.Set(first.Near, "Position", Vector3{6.1234f, 5.0f, 5.0f}));
+		REQUIRE(world::ShiftWorldOrigin(first.World, OUT));
+		(void)first.Part("Crate", first.Workspace, {3.0123f, 5.0f, 5.0f});
+		first.Stop(disk);
+		CHECK(disk.Kept.size() == 2);
+	}
+	Run second(disk, true);
+	CHECK(second.Report.Restored == 2);
+	CHECK(second.At("Near").X == 6.1234f);
+	REQUIRE(world::ShiftWorldOrigin(second.World, OUT));
+	CHECK(second.At("Crate").X == 3.0123f);
+	REQUIRE(world::ShiftWorldOrigin(second.World, HOME));
+	CHECK(second.At("Near").X == 6.1234f);
+
+	CellRecord record = disk.Read("Town/cell/0/0/0");
+	core::ByteWriter writer;
+	record.Origin[1] = std::numeric_limits<double>::infinity();
+	CHECK_FALSE(CellRecord::Write(writer, record));
+	record.Origin[1] = 1e18;
+	CHECK(record.Validate() == CellRecordStatus::OverLimit);
+}
+
 TEST_CASE("a record that cannot be read is kept, and its cell stays loaded", "[game][streaming]") {
 	Disk disk;
 	{
@@ -195,7 +254,7 @@ TEST_CASE("a record that cannot be read is kept, and its cell stays loaded", "[g
 		CHECK(CellRecord::Read(bent, read) != CellRecordStatus::Ok);
 	}
 	std::vector<std::byte> newer = whole;
-	newer[4] = std::byte{2};
+	newer[4] = std::byte{CellRecord::VERSION + 1};
 	CHECK(CellRecord::Read(newer, read) == CellRecordStatus::UnsupportedVersion);
 
 	disk.Kept[key] = newer;

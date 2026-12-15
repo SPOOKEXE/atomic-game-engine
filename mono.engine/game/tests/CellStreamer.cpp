@@ -8,10 +8,12 @@
 #include <engine/game/CellStreamer.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <limits>
 #include <map>
 #include <set>
@@ -275,6 +277,66 @@ TEST_CASE("a staged load is the world the document was cut from", "[game][stream
 		for (size_t cell = 0; cell < again.Cells.size(); cell++)
 			CHECK(again.Cells[cell].Root == town.Report.Cells[cell].Root);
 	});
+}
+
+TEST_CASE("a cell baked under one origin is in its place under another", "[game][streaming]") {
+	using Steps = std::array<int64_t, 3>;
+	BakedTown town(FillTown);
+	BakedTown away([](ecs::Store &store) {
+		FillTown(store);
+		REQUIRE(world::ShiftWorldOrigin(store, {3, 0, -2}));
+	});
+	REQUIRE(away.Report.Cells.size() == town.Report.Cells.size());
+	// A bundle holds the origin it was baked under, so its hash differs.
+	const auto withoutRoots = [](std::string text) {
+		constexpr std::string_view OPEN = "name=\"BundleRoot\" type=\"string\">";
+		for (size_t at = 0; (at = text.find(OPEN, at)) != std::string::npos;) {
+			at += OPEN.size();
+			text.erase(at, text.find('<', at) - at);
+		}
+		return text;
+	};
+	const std::string authored = withoutRoots(town.Whole);
+	CHECK(withoutRoots(away.Whole) != authored);
+
+	for (const Steps &origin : {Steps{}, Steps{3, 0, -2}, Steps{-7, 1, 1}}) {
+		CAPTURE(origin);
+		world::Universe loaded;
+		std::string error;
+		const world::WorldId id = ReadWorldDocument(loaded, away.Partitioned, {}, error);
+		REQUIRE(id.IsValid());
+		Shelf shelf;
+		shelf.Content = away.Content.Content;
+		const auto moveTo = [](ecs::Store &store, const Steps &to) {
+			Steps steps = world::WorldOriginOf(store).Steps;
+			for (size_t axis = 0; axis < 3; axis++)
+				steps[axis] = to[axis] - steps[axis];
+			REQUIRE(world::ShiftWorldOrigin(store, steps));
+		};
+		loaded.Enter(id, [&](ecs::Store &store) {
+			// The document says which origin it was written under.
+			REQUIRE(world::WorldOriginOf(store).Steps == Steps{3, 0, -2});
+			moveTo(store, origin);
+			CellStreamer streamer({.Role = CellRole::Authority, .Retry = {}});
+			const CellSource source = shelf.Source();
+			REQUIRE(streamer.LoadAll(store, source, [&] { return shelf.Deliver(0); }, error));
+			CHECK(scene::AssignCells(store).Members == 64);
+			moveTo(store, {});
+		});
+		CHECK((withoutRoots(Document(loaded, id)) == authored));
+	}
+
+	for (const auto &[from, to] :
+		 {std::pair{" x=\"3\"", " x=\"3.5\""}, std::pair{"step=\"1024\"", "step=\"1000\""}}) {
+		std::string damaged = away.Whole;
+		const size_t at = damaged.find(from);
+		REQUIRE(at != std::string::npos);
+		damaged.replace(at, std::string_view(from).size(), to);
+		world::Universe none;
+		std::string error;
+		CHECK_FALSE(ReadWorldDocument(none, damaged, {}, error).IsValid());
+		CHECK(error.find("WorldOrigin") != std::string::npos);
+	}
 }
 
 TEST_CASE("a staged load is whole or the world is as it was read", "[game][streaming]") {

@@ -38,6 +38,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -86,6 +87,7 @@ namespace engine::game {
 		// would make a file's meaning depend on which build wrote it.
 		constexpr std::string_view ASSET_PIPELINES = "AssetPipelines";
 		constexpr std::string_view PROCEDURAL_AUTHORITY = "ProceduralAuthority";
+		constexpr std::string_view WORLD_ORIGIN = "WorldOrigin";
 		constexpr std::string_view BAKED_PROCEDURAL_REFERENCES = "BakedProceduralReferences";
 
 		// One instance and its subtree, on its own. See
@@ -1481,6 +1483,38 @@ namespace engine::game {
 			}
 		}
 
+		// What every position in the document is relative to. Left out at the
+		// world's zero, which is where an authored world is.
+		void WriteDocumentOrigin(XmlWriter &writer, const Store &store) {
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			if (origin.Steps == std::array<int64_t, 3>{}) return;
+			writer.Open(WORLD_ORIGIN);
+			writer.Attribute("x", std::to_string(origin.Steps[0]));
+			writer.Attribute("y", std::to_string(origin.Steps[1]));
+			writer.Attribute("z", std::to_string(origin.Steps[2]));
+			writer.Attribute("step", std::to_string(static_cast<int64_t>(origin.Step)));
+			writer.Close();
+		}
+
+		bool ReadDocumentOrigin(const XmlElement &element, Store &store, std::string &error) {
+			const auto number = [&](std::string_view name, int64_t &into) {
+				const std::string_view text = element.Attribute(name);
+				const auto read = std::from_chars(text.data(), text.data() + text.size(), into);
+				return read.ec == std::errc{} && read.ptr == text.data() + text.size();
+			};
+			world::WorldOrigin origin = world::WorldOriginOf(store);
+			int64_t step = 0;
+			const bool whole = number("x", origin.Steps[0]) && number("y", origin.Steps[1]) &&
+							   number("z", origin.Steps[2]) && number("step", step);
+			origin.Step = static_cast<float>(step);
+			if (!whole || !world::IsValid(origin)) {
+				error = "the document's WorldOrigin is not one a world can have";
+				return false;
+			}
+			store.SetResource(origin);
+			return true;
+		}
+
 		bool EncodeBakedReferences(
 			const Store &store, const Numbering &numbering, std::vector<uint8_t> &bytes, std::string &error
 		) {
@@ -1870,6 +1904,7 @@ namespace engine::game {
 	) {
 		RegisterGameClasses();
 
+		WriteDocumentOrigin(writer, store);
 		WriteSources(writer, store);
 		WriteAssetPipelines(writer, store);
 		WritePhysicsDocument(writer, store);
@@ -1940,6 +1975,11 @@ namespace engine::game {
 
 			if (child->Name == PHYSICS_DOCUMENT) {
 				ReadPhysicsDocument(document, *child, store);
+				continue;
+			}
+
+			if (child->Name == WORLD_ORIGIN) {
+				if (!ReadDocumentOrigin(*child, store, error)) return false;
 				continue;
 			}
 

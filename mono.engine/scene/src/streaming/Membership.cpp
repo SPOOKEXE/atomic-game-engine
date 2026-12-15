@@ -8,6 +8,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -198,11 +199,14 @@ namespace engine::scene {
 	}
 
 	core::Vector3 StreamingPivotOf(const ecs::Store &store, ecs::Entity root) {
-		// A model nobody placed still sits at the world origin, which is not
-		// where its parts are.
+		// A model nobody placed still sits at zero, which is not where its
+		// parts are: the world's zero, or the origin's when it was made after
+		// the origin moved.
 		const Transform *placed = store.Get<Transform>(root);
 		const bool sized = store.Has<Bounds>(root);
-		if (placed != nullptr && (sized || placed->Frame.Position != core::Vector3{}))
+		if (placed != nullptr &&
+			(sized || (placed->Frame.Position != core::Vector3{} &&
+					   placed->Frame.Position != world::LocalPositionOf(store, world::WorldPoint{}))))
 			return PivotOf(store, root).Position;
 		const std::optional<core::AABB> bounds = SubtreeBoundsOf(store, root);
 		return bounds ? bounds->Centre() : core::Vector3{};

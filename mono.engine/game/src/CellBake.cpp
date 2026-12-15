@@ -136,6 +136,7 @@ namespace engine::game {
 			bundle.EntityCount = static_cast<uint32_t>(written.size());
 			bundle.Coordinate = {declared.Coordinate.X, declared.Coordinate.Y, declared.Coordinate.Z};
 			bundle.CellSize = {grid.Size.X, grid.Size.Y, grid.Size.Z};
+			bundle.Origin = grid.Origin;
 
 			std::unordered_map<uint64_t, uint32_t> items;
 			for (const InstanceDocumentIdentity &identity : written) {

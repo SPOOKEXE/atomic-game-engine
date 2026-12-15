@@ -58,10 +58,10 @@ namespace {
 
 	// The same payload under a header that matches it, so a mutation reaches the
 	// fields and is not stopped at the root.
-	std::vector<std::byte> Sealed(std::span<const std::byte> payload) {
+	std::vector<std::byte> Sealed(std::span<const std::byte> payload, uint16_t version) {
 		core::ByteWriter writer;
 		writer.WriteUInt32(CellBundle::MAGIC);
-		writer.WriteUInt16(CellBundle::VERSION);
+		writer.WriteUInt16(version);
 		writer.WriteUInt16(0);
 		writer.WriteUInt64(payload.size());
 		const assets::ContentHash root = assets::Hasher::Of(payload);
@@ -85,7 +85,10 @@ extern "C" int LLVMFuzzerInitialize(int *argumentCount, char ***arguments) {
 	CellBundle empty;
 	empty.Cell = "W/cell/0/0/0";
 	empty.CellSize = {4.0f, 4.0f, 4.0f};
-	for (const auto &[name, bundle] : {std::pair{"empty", empty}, std::pair{"mixed", Seed()}}) {
+	CellBundle far = Seed();
+	far.Origin = {1'048'576.0, 0.0, -4'096.0};
+	for (const auto &[name, bundle] :
+		 {std::pair{"empty", empty}, std::pair{"mixed", Seed()}, std::pair{"far", far}}) {
 		const std::vector<std::byte> bytes = Encode(bundle);
 		Check(bytes);
 		// Seeds are payloads: the target seals them.
@@ -98,6 +101,7 @@ extern "C" int LLVMFuzzerInitialize(int *argumentCount, char ***arguments) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *input, size_t size) {
 	const std::span<const std::byte> bytes = std::as_bytes(std::span(input, size));
 	Check(bytes);
-	Check(Sealed(bytes));
+	for (const uint16_t version : {CellBundle::VERSION_AT_ZERO, CellBundle::VERSION})
+		Check(Sealed(bytes, version));
 	return 0;
 }
