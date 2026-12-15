@@ -3,8 +3,8 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: a proposal, nothing built.** "What exists" was read in the code. The
-rest is proposed unless it says otherwise.
+**Status: approved. Slice 1a is being built in v0.27, the rest is v0.28.** "What
+exists" was read in the code. The rest is proposed unless it says otherwise.
 
 ## The idea
 
@@ -26,6 +26,10 @@ keeps one table that says which shard owns which cell.
 
 A shard is a world, so placement, checkpoints, ticks, replication and body
 transfer already work on it. There is no second world type.
+
+One driver thread decides and steps every shard. A shard runs on another thread
+of the same process, in another process or on another machine, and is stepped by
+the same commands in each case.
 
 Settled by the user: one origin for each world. Very far regions are separate
 worlds joined by portals. Scripts see positions relative to the origin, with a
@@ -49,10 +53,6 @@ signal when it moves.
 
 Gaps found while reading:
 
-- `OpenCellRecords` returns early on a supervised host, so hosted worlds keep no
-  cell records.
-- Runtime subtrees are named `#<n>` by a counter in each world. Two shards would
-  both make `#7`.
 - A restored world can hold a body that had already left for another world.
   `mono.server/AGENTS.md` says so.
 - A transfer carries one subtree: 128 nodes, 256 KB, 16 active for each world.
@@ -68,7 +68,7 @@ hosts exit when it dies, so there is no vote to run.
 
 | Fact | Owner |
 |---|---|
-| Cell to shard | The cell table: cell, shard, epoch, state. The driver writes it |
+| Cell to shard | The cell table: cell, shard, epoch. The driver writes it |
 | Shard to host | Placement, as today |
 | A body | One shard. `BodyKey` is its name across shards |
 | Always-loaded content and services | The **home shard**, which keeps the world's own name |
@@ -78,16 +78,17 @@ A host crash changes no cell's shard. The shard starts again on another host.
 **Why two hosts never both own a cell:**
 
 1. Only the driver writes the table. A change raises the cell's epoch and the
-   table revision. It is journalled before anyone is told.
+   table revision, and is in the driver's journal before anyone is told.
 2. Each tick's Begin carries the table revision. A host on another one fails the
    tick and simulates nothing.
 3. A host cannot start a tick without Begin, so one cut off from the driver
    stands still. Distribution is refused when ticks are not coordinated.
-4. Each grant of a shard has a run number that is never reused. Traffic, border
-   records and checkpoints carry it, and the driver drops old ones. The process
-   index exists today. Stamping it on everything does not.
-5. Records of cells and DataStore writes go through the driver. A host never
-   writes them to its own disk.
+4. Each grant of a shard has a run number that is never reused. Begin carries it
+   and a host that knows the shard under another one fails the tick. The driver
+   takes a shard from a live host only by closing its link, and never reads a
+   closed link, so nothing sent under an old grant is applied.
+5. DataStore writes go through the driver. A host never writes them to its own
+   disk.
 6. A host with no Begin for 2 seconds stops serving clients, so nobody watches a
    frozen copy of a world that runs elsewhere.
 
@@ -96,7 +97,12 @@ A host crash changes no cell's shard. The shard starts again on another host.
 | What dies | What survives | What is lost |
 |---|---|---|
 | A host | Other shards. The dead one comes back from its checkpoint | That shard's time since the checkpoint, and its running scripts |
-| The driver | The journalled table, DataStore, cell records it wrote | Everything else. The game is down until it restarts, as today |
+| The driver | What the game put in a DataStore | Everything else. The game is down until it restarts, and the world starts fresh from its file |
+
+**A distributed world keeps nothing of its own between runs.** No cell records
+are written for it, on disk or in a DataStore. What must survive is the game's to
+save. The journal and the checkpoints are in the driver's memory, and are there
+to bring back one dead shard while the driver lives.
 
 **Bodies and a rollback.** The driver keeps a transfer log: body, from, to, tick
 and sealed bytes. An entry stays until both shards have a checkpoint newer than
@@ -117,8 +123,8 @@ paged, so a range costs page slots and not rows. All shards must load the world
 file with the same handles. The first version loads all of it, then drops
 cells it does not own.
 
-This is the riskiest assumption here, so slice 1a proves it. If it fails, cells
-move as records, copies need a handle map, and the client rebuilds at borders.
+This is the riskiest assumption here, so slice 1a proves it. If it fails, this
+plan changes before anything rests on it.
 
 ## Moving one cell
 
@@ -139,8 +145,7 @@ restored. Busy cells come in phase 6. One cell moves at a time.
 
 Other cases:
 
-- **The driver dies before 5**: the table says source. **After 5**: the table
-  says destination, and the journal has the bytes.
+- **The driver dies**: the game is down and the world starts fresh.
 - **A message twice or late**: epoch and hash are compared. The recorded answer is
   given again and nothing is repeated.
 - **The bytes do not match**: abort. A cell that failed three times stays and is
@@ -161,10 +166,10 @@ The server opens the route early, by distance to the border as `PortalApproach`
 does for a mouth. The body commits past a band and must come back through it to
 return, so standing on the line does nothing.
 
-- Until slice 3b the new host is a new replica. LocalScripts restart and client
-  state is lost at a border.
-- From 3b the client keeps its world: same handles, so the new host's snapshot
-  is applied onto what is there and scripts run on.
+- **The client keeps its world.** Handles are the same everywhere, so the new
+  host's snapshot is applied onto what is there. LocalScripts never restart at a
+  border. They see instances stream in and out, as they do walking about a
+  streamed world on one host.
 - When its host dies, a client redials it and then goes to the driver, as now.
   About 30 seconds when the machine vanished without closing the connection.
 - Copies reach one margin past the border. The margin must be at least the
@@ -173,9 +178,9 @@ return, so standing on the line does nothing.
 ## Ticks and determinism
 
 All shards step together. The slowest one sets the pace, and a failed tick is
-failed for all. A cancelled tick can leave two shards one apart, so every
-exchange carries both clocks and the driver catches the late one up before the
-next.
+failed for all. Their tick counts are not equal for ever: a cancelled tick can leave two
+shards one apart, and a restored one is behind by its rollback. So an exchange
+carries both clocks, and nothing compares the tick of one shard with another's.
 
 | Guaranteed | Not guaranteed |
 |---|---|
@@ -210,6 +215,18 @@ players are usually too far apart for the origin to follow anyway.
 | Writing to a copy | Raises, naming the owner, as a client write does now |
 | Finding something in a far cell | `nil`, as for a stored cell |
 | Moving a body far across the world by script | A transfer at the next barrier. The handle stays valid |
+
+**What a script author does.** Any instance can leave and come back, so watch
+for it instead of keeping it:
+
+- Find things by tag: `CollectionService:GetInstanceAddedSignal` and
+  `GetInstanceRemovedSignal`, or `ChildAdded` and `ChildRemoving` on a model.
+- Use `WaitForChild` with a time limit for something that may be in a far cell.
+- Set a thing up when it is added and clean up when it is removed. Expect both
+  more than once.
+- A script in a cell starts from the top when its cell moves or its shard comes
+  back. Keep what must last in attributes, and what must outlive the server in a
+  DataStore.
 
 A game has to choose distribution. Studio's validation lists scripts outside
 cells and joints that cross a border before anybody turns it on. Until phase 5
@@ -267,11 +284,10 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | Slice | What it adds | The test that proves it |
 |---|---|---|
 | **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `world` e2e: two host processes run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
-| 1b | Cell records and checkpoints for shards. Players are sent to the shard that owns their spawn | `mono.server`: kill a host, both halves are whole after. Restart the driver, records are back |
+| 1b | Players are sent to the shard that owns their spawn | `mono.server`: kill a host with players on it, they return to a whole world |
 | 2a | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
-| 2b | Players cross. LocalScripts restart | A client walks over the border and back at 0 to 150 ms. Every input counts once |
-| 3a | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
-| 3b | The client keeps its world | A LocalScript counter survives 20 crossings |
+| 2b | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
+| 3 | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | 4 | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
 | 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
@@ -314,18 +330,15 @@ Stop and rethink when a limit is passed. The limits are proposals.
 - Transactions over several shards. DataStore compare-and-set stays the tool.
 - Making one crowded cell faster. A cell is the smallest thing that moves.
 
-## Decisions for the user
+## Settled decisions
 
-1. **One driver decides, and the game is down while it is.** Recommended: yes.
-   It is so today, and the other choice is a consensus system.
-2. **Scripts outside cells run once, on the home shard.** Recommended: yes. Once
-   in each shard would write saves and give rewards several times.
-3. **A crash rolls back only the dead shard.** Recommended: yes, with the
-   transfer log. Other shards may remember things the dead one forgot. Rolling
-   back everybody is consistent and costs every player that time.
-4. **Ship slice 2b while LocalScripts restart at a border.** Recommended: yes,
-   as experimental. Otherwise players cross only from 3b.
-5. **Until 5b, things across a border are immovable to each other.** Recommended:
-   yes. Put borders where little is pushed around.
-6. **All shards wait for the slowest.** Recommended: yes. Letting them drift
-   gives up ghosts that are current and crossings on a known tick.
+1. One driver decides, and the game is down while it is.
+2. A distributed world has no persistence of its own. Games use DataStore.
+3. Scripts outside cells run once, on the home shard.
+4. A crash rolls back only the dead shard. Other shards may remember things it
+   forgot.
+5. LocalScripts never restart at a border. Games watch for instances that come
+   and go.
+6. Until 5b, things across a border are immovable to each other. Put borders
+   where little is pushed around.
+7. All shards wait for the slowest.
