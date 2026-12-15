@@ -13,9 +13,10 @@
 --   * Continuous bounces it there and then, and it flies on for the rest of the
 --     step
 --
--- In front of each pane a ball rallies up and down between two plates and
+-- In front of each pane a ball rallies along the ground between two walls and
 -- crosses the gap twice a step. Discrete loses it at once, Swept spends a step
--- at every plate, and Continuous keeps the beat.
+-- at every wall, and Continuous keeps the beat. Under both the ball stays on
+-- the ground: a wall turning it back neither lifts it nor sinks it.
 --
 -- Features exercised: `BasePart.CollisionDetection`, `PhysicsService` surfaces.
 --
@@ -51,8 +52,11 @@ local SHOT_SECONDS = 0.16
 local PANE_Z = -6
 local GUN_Z = 22
 local RALLY_Z = 2
-local RALLY_Y = 2
 local RALLY_HALF = 1.25
+-- The rally ball's radius: the height it rolls at.
+local RALLY_Y = 0.2
+-- Off the ground by more than this, the rally is lost.
+local RALLY_LIFT = 0.05
 
 local function Block(name: string, parent: Instance, size: Vector3, at: Vector3, colour: Color3, surface: string?): Part
 	local part = Instance.new("Part")
@@ -94,15 +98,15 @@ local function BuildRange(mode: Enum.CollisionDetection, x: number, colour: Colo
 	-- Low enough that a shot coming back flies over it.
 	Block("Gun", folder, Vector3.new(1.4, 1.4, 3), Vector3.new(x, 1.5, GUN_Z), Color3.fromRGB(70, 76, 88))
 	for _, side in { -1, 1 } do
-		local at = Vector3.new(x - 3.5, RALLY_Y + side * RALLY_HALF, RALLY_Z)
-		Block("Plate", folder, Vector3.new(2, 0.1, 2), at, colour, "Lossless")
+		local at = Vector3.new(x - 3.5 + side * RALLY_HALF, 0.5, RALLY_Z)
+		Block("Wall", folder, Vector3.new(0.1, 1, 2), at, colour, "Lossless")
 	end
 
 	local rally = Instance.new("Part")
 	rally.Name = "Rally"
 	rally.Shape = Enum.PartType.Ball
 	rally.Size = Vector3.new(0.4, 0.4, 0.4)
-	rally.Position = Vector3.new(x - 3.5, RALLY_Y - RALLY_HALF + 0.25, RALLY_Z)
+	rally.Position = Vector3.new(x - 3.5, RALLY_Y, RALLY_Z)
 	rally.Color = Color3.fromRGB(250, 210, 70)
 	rally.SurfaceName = "Lossless"
 	rally.CollisionDetection = mode
@@ -184,7 +188,7 @@ local function Fire()
 	end
 end
 
--- The rallies are served once the plates stand in the physics world: a world's
+-- The rallies are served once the walls stand in the physics world: a world's
 -- first step has nothing yet to check a fast body against.
 local served = false
 
@@ -194,7 +198,7 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	if not served and elapsed > 0.25 then
 		served = true
 		for _, range in ranges do
-			range.Rally:SetLinearVelocity(Vector3.new(0, RALLY_SPEED, 0))
+			range.Rally:SetLinearVelocity(Vector3.new(RALLY_SPEED, 0, 0))
 		end
 	end
 	for index = #shots, 1, -1 do
@@ -213,7 +217,9 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 		Fire()
 	end
 	for _, range in ranges do
-		if range.Rallying.Value and math.abs(range.Rally.Position.Y - RALLY_Y) > RALLY_HALF then
+		local at = range.Rally.Position
+		local out = math.abs(at.X - (range.X - 3.5)) > RALLY_HALF or math.abs(at.Y - RALLY_Y) > RALLY_LIFT
+		if range.Rallying.Value and out then
 			range.Rallying.Value = false
 		end
 		range.Text.Text = `{range.Mode.Name}`
