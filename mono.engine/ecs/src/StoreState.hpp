@@ -543,6 +543,9 @@ namespace engine::ecs {
 	// Tells the membership journal that a row answers to another handle.
 	void NoteRenamed(StoreState &state, Entity from, Entity to);
 
+	// Hands the journal's readers the writes that are about to be cleared.
+	void NoteCleared(StoreState &state);
+
 	// Takes a directory slot from one half of the index space.
 	//
 	// @param state The world to allocate in.

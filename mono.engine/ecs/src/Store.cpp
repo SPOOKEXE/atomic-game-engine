@@ -1900,6 +1900,7 @@ namespace engine::ecs {
 
 	void Store::ClearChanges() {
 		RequireOwningThread("ClearChanges");
+		NoteCleared(*State);
 
 		const ComponentId id = Components::Of<DirtyBits>();
 		for (Archetype &table : State->Tables) {

@@ -365,7 +365,11 @@ namespace engine::physics {
 				ecs::Components::Of<scene::OutsideWorld>(),
 				ecs::Components::Of<scene::PhysicsRootMember>(),
 			};
-			return ecs::TakeMembership(store, reader, subjects, changed);
+			// Writes made since the last step and cleared by the host before this
+			// one, a script's or a listener's, are in the list too.
+			return ecs::TakeMembership(
+				store, reader, subjects, changed, std::span(subjects).first(2), subjects[2]
+			);
 		}
 	}
 

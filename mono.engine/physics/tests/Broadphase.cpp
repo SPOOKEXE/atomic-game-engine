@@ -894,3 +894,32 @@ TEST_CASE("static colliders edited one at a time pair as ones gathered afresh", 
 	CHECK(settled > 1);
 	CHECK(settled < 20);
 }
+
+TEST_CASE(
+	"a wall moved after the step and before the marks are cleared is found where it went",
+	"[physics][broadphase]"
+) {
+	// As a script's heartbeat and a listener run: after the broad phase of one
+	// tick, and the host clears the change marks before the next.
+	Store store("broadphase.latewrites");
+	PreparePhysicsWorld(store, UNIT_CELL);
+	const Entity wall = Place(store, Placed{"wall", Vector3{8.3f, 0.3f, 0.3f}, false});
+	const auto found = [&](float x) {
+		const auto hit = engine::physics::Raycast(
+			store, engine::core::Ray{Vector3{x, 5.0f, 0.3f}, Vector3{0.0f, -1.0f, 0.0f}}, 20.0f
+		);
+		return hit.has_value() && hit->Owner == wall;
+	};
+	for (int tick = 0; tick < 4; tick++) {
+		store.ClearChanges();
+		Step(store);
+	}
+	REQUIRE(found(8.3f));
+	const uint64_t built = WorldOf(store).StaticRebuilds();
+	store.Set<Transform>(wall, Transform{CFrame{Vector3{20.3f, 0.3f, 0.3f}}});
+	store.ClearChanges();
+	Step(store);
+	CHECK(found(20.3f));
+	CHECK_FALSE(found(8.3f));
+	CHECK(WorldOf(store).StaticRebuilds() == built);
+}

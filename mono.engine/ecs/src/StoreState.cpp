@@ -325,6 +325,27 @@ namespace engine::ecs {
 		}
 	}
 
+	void NoteCleared(StoreState &state) {
+		MembershipJournal *journal = JournalOf(state);
+		if (journal == nullptr) return;
+		for (MembershipJournal::Reader &reader : journal->Readers) {
+			if (reader.Lost) continue;
+			for (const ComponentId written : reader.Written) {
+				if (written.Index >= state.ChangedEntities.size()) continue;
+				for (const Entity entity : state.ChangedEntities[written.Index]) {
+					const EntityId key = EntityId::Of(entity);
+					if (!state.Directory.Alive(key.Index, key.Generation)) continue;
+					const EntityLocation at = *state.Directory.Locate(key.Index);
+					if (at.Archetype == EntityLocation::NO_ARCHETYPE ||
+						(reader.Without.IsValid() &&
+						 state.Tables[at.Archetype].Set().Contains(reader.Without)))
+						continue;
+					reader.Add(entity);
+				}
+			}
+		}
+	}
+
 	void MarkRootChanged(StoreState &state, ClassId id) {
 		std::vector<uint64_t> &byClass = state.Roots.ByClass;
 		for (const ClassId ancestor : Classes::Describe(id).Ancestry) {

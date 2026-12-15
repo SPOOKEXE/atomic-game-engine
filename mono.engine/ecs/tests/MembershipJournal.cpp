@@ -11,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <random>
 #include <set>
@@ -181,4 +182,38 @@ TEST_CASE("a promoted row is listed under both of its handles", "[ecs][journal]"
 	REQUIRE(replica.Promote(guess, real));
 	REQUIRE(cache.Update(replica));
 	CHECK(cache.Held == std::set<uint64_t>{real.Id});
+}
+
+TEST_CASE("a write is listed once it is cleared, for the reader that asked", "[ecs][journal]") {
+	Ready();
+	Store store("journal.written");
+	store.Observe<Motion>();
+	const ComponentId motion[]{Components::Of<Motion>()};
+	const ComponentId still = Components::Of<Still>();
+	std::vector<Entity> changed, plain;
+	const Entity moved = store.Create(), held = store.Create(), gone = store.Create();
+	for (const Entity entity : {moved, held, gone})
+		store.Set(entity, Motion{});
+	store.Set(held, Still{});
+	CHECK_FALSE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
+	CHECK_FALSE(TakeMembership(store, Name("plain"), motion, plain));
+	store.ClearChanges();
+	(void)TakeMembership(store, Name("writes"), motion, changed, motion, still);
+
+	for (const Entity entity : {moved, held, gone})
+		store.Set(entity, Motion{});
+	// Still in the change marks, so it is not for the journal to tell.
+	REQUIRE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
+	CHECK(changed.empty());
+	store.Remove<Motion>(gone);
+	store.Destroy(gone);
+	store.ClearChanges();
+	REQUIRE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
+	CHECK(std::count(changed.begin(), changed.end(), moved) == 1);
+	CHECK(std::count(changed.begin(), changed.end(), held) == 0);
+	REQUIRE(TakeMembership(store, Name("plain"), motion, plain));
+	CHECK(std::count(plain.begin(), plain.end(), moved) == 0);
+	store.ClearChanges();
+	REQUIRE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
+	CHECK(changed.empty());
 }

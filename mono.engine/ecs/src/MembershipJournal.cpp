@@ -8,16 +8,14 @@
 
 namespace engine::ecs {
 
-	namespace {
-		void Append(MembershipJournal::Reader &reader, Entity entity) {
-			if (reader.Lost) return;
-			if (reader.Unread.size() >= MembershipJournal::CAPACITY) {
-				reader.Lost = true;
-				reader.Unread = {};
-				return;
-			}
-			reader.Unread.push_back(entity);
+	void MembershipJournal::Reader::Add(Entity entity) {
+		if (Lost) return;
+		if (Unread.size() >= CAPACITY) {
+			Lost = true;
+			Unread = {};
+			return;
 		}
+		Unread.push_back(entity);
 	}
 
 	void MembershipJournal::Note(const ComponentSet &from, const ComponentSet &to, Entity entity) {
@@ -27,17 +25,22 @@ namespace engine::ecs {
 				std::any_of(reader.Subjects.begin(), reader.Subjects.end(), [&](ComponentId id) {
 					return from.Contains(id) != to.Contains(id);
 				});
-			if (moved) Append(reader, entity);
+			if (moved) reader.Add(entity);
 		}
 	}
 
 	void MembershipJournal::Note(Entity entity) {
 		for (Reader &reader : Readers)
-			Append(reader, entity);
+			reader.Add(entity);
 	}
 
 	bool TakeMembership(
-		Store &store, core::Name reader, std::span<const ComponentId> subjects, std::vector<Entity> &changed
+		Store &store,
+		core::Name reader,
+		std::span<const ComponentId> subjects,
+		std::vector<Entity> &changed,
+		std::span<const ComponentId> written,
+		ComponentId without
 	) {
 		changed.clear();
 		if (!store.HasResource<MembershipJournal>()) store.SetResource(MembershipJournal{});
@@ -46,11 +49,14 @@ namespace engine::ecs {
 			return at.Name == reader;
 		});
 		if (found == readers.end()) {
-			readers.push_back({reader, {}, {}, true});
+			readers.push_back({.Name = reader});
 			found = std::prev(readers.end());
 		}
-		if (!std::equal(found->Subjects.begin(), found->Subjects.end(), subjects.begin(), subjects.end())) {
+		if (!std::ranges::equal(found->Subjects, subjects) || !std::ranges::equal(found->Written, written) ||
+			found->Without != without) {
 			found->Subjects.assign(subjects.begin(), subjects.end());
+			found->Written.assign(written.begin(), written.end());
+			found->Without = without;
 			found->Lost = true;
 		}
 		const bool complete = !found->Lost;
