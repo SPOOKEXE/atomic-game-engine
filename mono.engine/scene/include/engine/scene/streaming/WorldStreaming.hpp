@@ -248,6 +248,16 @@ namespace engine::scene {
 	// remove it while its cell is empty.
 	bool IsUntouchedCell(const StreamingCellDeclaration &cell);
 
+	// Makes the `StreamingCell` of one cell, with nothing set on it.
+	//
+	// @param reach The cells its contents touch, or the cell alone.
+	// @return Null when the world has no service.
+	ecs::Entity DeclareCell(
+		ecs::Store &store,
+		const world::CellCoordinate &coordinate,
+		std::optional<world::CellSpan> reach = std::nullopt
+	);
+
 	// As `AssignCells`, then makes the `StreamingCell` instances match: one for
 	// each occupied cell, and none for an empty one nobody has edited.
 	CellAssignment DeclareCells(ecs::Store &store);

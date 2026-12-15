@@ -234,6 +234,21 @@ namespace engine::scene {
 			   cell.Placeholder == ecs::NULL_ENTITY;
 	}
 
+	ecs::Entity
+	DeclareCell(ecs::Store &store, const CellCoordinate &coordinate, std::optional<CellSpan> reach) {
+		const ecs::Entity service = WorldStreamingServiceOf(store);
+		if (service == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
+		const std::string name = "Cell " + std::to_string(coordinate.X) + " " + std::to_string(coordinate.Y) +
+								 " " + std::to_string(coordinate.Z);
+		const ecs::Entity row = store.CreateInstance(StreamingCellClass(), name);
+		StreamingCellDeclaration cell;
+		cell.Coordinate = coordinate;
+		cell.Reach = reach.value_or(CellSpan{coordinate, coordinate});
+		store.Set(row, cell);
+		(void)store.SetParent(row, service);
+		return row;
+	}
+
 	CellAssignment DeclareCells(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("scene.DeclareCells", core::ProfileCategory::ECS);
 		CellAssignment report;
@@ -287,7 +302,6 @@ namespace engine::scene {
 			occupied.erase(found);
 		}
 
-		const ecs::ClassId cellClass = StreamingCellClass();
 		for (const auto &[coordinate, reach] : occupied) {
 			if (declared >= world::cell_limits::CELLS_PER_WORLD) {
 				// No cell, so the subtree is not streamed and stays loaded.
@@ -297,14 +311,7 @@ namespace engine::scene {
 				report.Refused++;
 				continue;
 			}
-			const std::string name = "Cell " + std::to_string(coordinate.X) + " " +
-									 std::to_string(coordinate.Y) + " " + std::to_string(coordinate.Z);
-			const ecs::Entity row = store.CreateInstance(cellClass, name);
-			StreamingCellDeclaration cell;
-			cell.Coordinate = coordinate;
-			cell.Reach = reach;
-			store.Set(row, cell);
-			(void)store.SetParent(row, service);
+			(void)DeclareCell(store, coordinate, reach);
 			declared++;
 			report.Declared++;
 		}
