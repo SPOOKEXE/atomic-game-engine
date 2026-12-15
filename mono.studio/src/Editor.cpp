@@ -935,10 +935,6 @@ namespace studio {
 			const engine::core::Name owner =
 				GameImageOwner(name, GameInterfaceImageOwner, GameInterfaceImageFallbackOwner);
 			image.Texture = Renderer.TextureHandle(name, owner);
-			if (image.Texture == nullptr && owner.IsValid() && GameInterfaceImageFallbackOwner.IsValid()) {
-				owner = GameInterfaceImageFallbackOwner;
-				image.Texture = Renderer.TextureHandle(name, owner);
-			}
 			image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
 			if (image.Texture == nullptr) {
 				return image;
