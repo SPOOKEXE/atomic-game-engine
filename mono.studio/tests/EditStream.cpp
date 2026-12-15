@@ -26,6 +26,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -275,6 +276,80 @@ TEST_CASE("references and UI imports cross editors whole or not at all", "[studi
 			REQUIRE(subject != nullptr);
 			CHECK(subject->Target == receiverSubject);
 		});
+	}
+
+	SECTION("a duplicated part and an undone delete wear the shared Material on every editor") {
+		Fixture jobs;
+		Session session;
+		REQUIRE(session.Connect());
+		auto &host = session.Host;
+		Entity material, wall;
+		host.Worlds.Enter(host.Scene, [&](Store &store) {
+			material = store.CreateInstance(engine::scene::MaterialClass(), "Brick");
+			REQUIRE(store.SetParent(material, host.Workspace()));
+			host.Log.RecordCreate(store, host.Scene, material, "Create Brick");
+		});
+		// The worn Material sits outside the copied model, two levels from its root.
+		host.Worlds.Enter(host.Scene, [&](Store &store) {
+			const Entity model = store.CreateInstance(engine::ecs::Classes::Find(Name("Model")), "House");
+			REQUIRE(store.SetParent(model, host.Workspace()));
+			wall = store.CreateInstance(engine::scene::PartClass(), "Wall");
+			REQUIRE(store.SetParent(wall, model));
+			REQUIRE(store.SetProperty(wall, Name("MaterialInstance"), &material, sizeof(material)));
+			host.Log.RecordCreate(store, host.Scene, model, "Duplicate House");
+		});
+		session.Settle();
+		const auto worn = [](Editor &editor) {
+			const Entity part = editor.Find({"Workspace", "House", "Wall"});
+			const Entity brick = editor.Find({"Workspace", "Brick"});
+			REQUIRE(part != NULL_ENTITY);
+			REQUIRE(brick != NULL_ENTITY);
+			editor.Worlds.Enter(editor.Scene, [&](Store &store) {
+				CHECK(engine::scene::MaterialOf(store, part) == brick);
+			});
+		};
+		worn(session.Guest);
+
+		host.Worlds.Enter(host.Scene, [&](Store &store) {
+			const Entity model = store.ParentOf(wall);
+			host.Log.RecordDestroy(store, host.Scene, model, "Delete House");
+			store.DestroyInstance(model);
+		});
+		session.Settle();
+		REQUIRE(session.Guest.Find({"Workspace", "House"}) == NULL_ENTITY);
+		REQUIRE(host.Log.Undo());
+		session.Settle();
+		worn(host);
+		worn(session.Guest);
+
+		// The part is not in the deleted subtree; the Material it wears is.
+		host.Worlds.Enter(host.Scene, [&](Store &store) {
+			host.Log.RecordDestroy(store, host.Scene, material, "Delete Brick");
+			store.DestroyInstance(material);
+		});
+		session.Settle();
+		REQUIRE(session.Guest.Find({"Workspace", "Brick"}) == NULL_ENTITY);
+		REQUIRE(host.Log.Undo());
+		session.Settle();
+		worn(host);
+		worn(session.Guest);
+	}
+
+	SECTION("a subtree lands without a reference its editor cannot place") {
+		Fixture jobs;
+		Editor receiver;
+		(void)receiver.Workspace();
+		EditRecord record;
+		record.Kind = studio::CommandKind::Create;
+		record.World = "Scene";
+		record.OldParent = {"Workspace"};
+		record.Document = "<Instance format=\"3\"><Item id=\"1\" class=\"Part\" name=\"Wall\"/></Instance>";
+		record.DocumentReferences.push_back({"MaterialInstance", {"Workspace", "Gone"}, 1, {}});
+		const auto decoded = studio::DecodeEdits(studio::EncodeEdits({&record, 1}));
+		REQUIRE(decoded.has_value());
+		CHECK(decoded->front().DocumentReferences.front().Item == 1);
+		CHECK(studio::ApplyEdits(receiver.Log, receiver.Worlds, *decoded) == 1);
+		CHECK(receiver.Find({"Workspace", "Wall"}) != NULL_ENTITY);
 	}
 
 	SECTION("a malformed property rejects its complete node waypoint") {

@@ -9,6 +9,7 @@
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
@@ -20,6 +21,8 @@
 #include <studio/Commands.hpp>
 #include <studio/InstancePath.hpp>
 #include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace studio {
@@ -835,7 +838,32 @@ namespace studio {
 				);
 			}
 		} else {
-			command.Document = engine::game::WriteInstanceDocument(store, root, &identities);
+			std::vector<engine::game::InstanceDocumentExternalReference> external;
+			command.Document =
+				engine::game::WriteInstanceForestDocument(store, {&root, 1}, &identities, &external);
+			// A forest refuses a transient root, which this still has to rebuild.
+			if (command.Document.empty())
+				command.Document = engine::game::WriteInstanceDocument(store, root, &identities);
+			command.DocumentReferences.clear();
+			// Many parts share one Material, so each target is looked up once.
+			std::unordered_map<Entity, std::pair<InstancePath, bool>> targets;
+			for (const auto &reference : external) {
+				const auto [target, added] = targets.try_emplace(reference.Target);
+				if (added) {
+					target->second.first = PathOf(store, reference.Target);
+					target->second.second =
+						ResolveUniquePath(store, target->second.first) == reference.Target;
+				}
+				command.DocumentReferences.push_back(
+					{reference.Property,
+					 Track(command.World, reference.Target),
+					 target->second.first,
+					 target->second.second,
+					 reference.Item,
+					 reference.Component}
+				);
+			}
+			CaptureMaterialUsers(command, store, identities);
 		}
 		command.DocumentBindings.clear();
 		for (const auto &identity : identities) {
@@ -843,6 +871,28 @@ namespace studio {
 			if (found != Ids.end())
 				command.DocumentBindings.push_back({identity.LocalId, EditId{found->second}});
 		}
+	}
+
+	void CommandLog::CaptureMaterialUsers(
+		Command &command, Store &store, std::span<const engine::game::InstanceDocumentIdentity> identities
+	) {
+		command.IncomingReferences.clear();
+		std::unordered_map<Entity, uint32_t> materials;
+		for (const auto &identity : identities)
+			if (store.Has<engine::scene::MaterialRef>(identity.Instance))
+				materials.emplace(identity.Instance, identity.LocalId);
+		if (materials.empty()) return;
+		std::unordered_set<Entity> inside;
+		for (const auto &identity : identities)
+			inside.insert(identity.Instance);
+		store.Each<const engine::scene::MaterialBinding>([&](Entity owner,
+															 const engine::scene::MaterialBinding &binding) {
+			const auto found = materials.find(binding.Material);
+			if (found == materials.end() || inside.contains(owner)) return;
+			command.IncomingReferences.push_back(
+				{Track(command.World, owner), engine::core::Name("MaterialInstance"), {}, found->second}
+			);
+		});
 	}
 
 	void CommandLog::RecordCreate(Store &store, WorldId world, Entity created, std::string description) {
@@ -1417,10 +1467,11 @@ namespace studio {
 				if (rebuilding) {
 					std::vector<engine::ecs::StoredReferenceUpdate> restored;
 					restored.reserve(command.IncomingReferences.size());
-					for (const auto &reference : command.DocumentReferences) {
-						const Entity target = ResolveInWorld(reference.Target, command.World);
-						if (target == NULL_ENTITY || !store.Alive(target)) return;
-					}
+					if (command.SingleNodeDocument)
+						for (const auto &reference : command.DocumentReferences) {
+							const Entity target = ResolveInWorld(reference.Target, command.World);
+							if (target == NULL_ENTITY || !store.Alive(target)) return;
+						}
 					// The parent may itself have been rebuilt since, which is
 					// what the id table is for. A parent that no longer resolves
 					// rebuilds as a root rather than refusing - the subtree is
@@ -1443,14 +1494,30 @@ namespace studio {
 						ENGINE_WARN("undo could not rebuild '{}': {}", command.Description, error);
 						return;
 					}
+					std::unordered_map<uint32_t, Entity> items;
+					if (!command.SingleNodeDocument &&
+						(!command.DocumentReferences.empty() || !command.IncomingReferences.empty()))
+						for (const auto &identity : identities)
+							items.emplace(identity.LocalId, identity.Instance);
 					for (const auto &reference : command.DocumentReferences) {
 						const Entity target = ResolveInWorld(reference.Target, command.World);
-						if (store.RestoreReference(rebuilt, reference.Property, target)) continue;
-						if (command.SingleNodeDocument)
+						if (command.SingleNodeDocument) {
+							if (store.RestoreReference(rebuilt, reference.Property, target)) continue;
 							store.Destroy(rebuilt);
-						else
-							store.DestroyInstance(rebuilt);
-						return;
+							return;
+						}
+						const auto holder = items.find(reference.Item);
+						std::string reason = "its target is gone";
+						if (holder == items.end() || target == NULL_ENTITY || !store.Alive(target) ||
+							!engine::game::WriteForestReference(
+								store, holder->second, reference.Property, reference.Component, target, reason
+							))
+							ENGINE_WARN(
+								"'{}' came back without its {}: {}",
+								command.Description,
+								reference.Property.Text(),
+								reason
+							);
 					}
 					for (const EditId childId : command.AdditionalChildren) {
 						const Entity child = ResolveInWorld(childId, command.World);
@@ -1469,11 +1536,18 @@ namespace studio {
 						if (!store.GetStoredReference(owner, reference.Property, current)) continue;
 						// A peer's rebuild names no local handle. The owner holds either
 						// nothing or the handle of its own deleted copy.
+						// A subtree's destroyed members are dead handles the same way.
 						const bool foreign = command.DestroyedSubject == NULL_ENTITY;
+						Entity target = rebuilt;
+						if (!command.SingleNodeDocument) {
+							const auto item = items.find(reference.Item);
+							if (item == items.end()) continue;
+							target = item->second;
+						}
 						if (foreign ? current != NULL_ENTITY && store.Alive(current)
 									: current != command.DestroyedSubject)
 							continue;
-						restored.push_back({owner, reference.Property, current, rebuilt});
+						restored.push_back({owner, reference.Property, current, target});
 					}
 					bool referencesRestored = false;
 					try {

@@ -65,6 +65,18 @@ namespace studio {
 		constexpr uint16_t HANDSHAKE_VERSION = 5;
 		// Version 4 plus incoming references on single-node rebuilds.
 		constexpr uint16_t INCOMING_EDIT_VERSION = 6;
+		// Version 6 plus the document item of each reference, for subtrees.
+		constexpr uint16_t SUBTREE_EDIT_VERSION = 7;
+
+		// The most parts outside a subtree one rebuild points back at its
+		// Materials on a peer. Each costs a path and a lookup at both ends.
+		constexpr size_t MAXIMUM_MATERIAL_USERS = 1024;
+
+		// Whether a record is a subtree with references beside its document.
+		bool SubtreeReferences(const EditRecord &record) {
+			return !record.SingleNodeDocument &&
+				   (!record.DocumentReferences.empty() || !record.IncomingReferences.empty());
+		}
 
 		// The most records one waypoint may carry.
 		//
@@ -171,15 +183,20 @@ namespace studio {
 					for (const auto &reference : record.DocumentReferences) {
 						writer.WriteString(reference.Property);
 						WritePath(writer, reference.Target);
+						if (version == SUBTREE_EDIT_VERSION) {
+							writer.WriteUInt32(reference.Item);
+							writer.WriteString(reference.Component);
+						}
 					}
 					WritePath(writer, record.BeforeReference);
 					WritePath(writer, record.AfterReference);
 				}
-				if (version == INCOMING_EDIT_VERSION) {
+				if (version >= INCOMING_EDIT_VERSION) {
 					writer.WriteUInt32(static_cast<uint32_t>(record.IncomingReferences.size()));
 					for (const auto &reference : record.IncomingReferences) {
 						writer.WriteString(reference.Property);
 						WritePath(writer, reference.Owner);
+						if (version == SUBTREE_EDIT_VERSION) writer.WriteUInt32(reference.Item);
 					}
 				}
 			}
@@ -241,6 +258,11 @@ namespace studio {
 						if (reader.Failed() || reference.Property.empty() ||
 							!ReadPath(reader, reference.Target) || reference.Target.empty())
 							return false;
+						if (version == SUBTREE_EDIT_VERSION) {
+							reference.Item = reader.ReadUInt32();
+							reference.Component = reader.ReadString();
+							if (reader.Failed()) return false;
+						}
 						record.DocumentReferences.push_back(std::move(reference));
 					}
 					if (!ReadPath(reader, record.BeforeReference) || !ReadPath(reader, record.AfterReference))
@@ -250,12 +272,13 @@ namespace studio {
 						record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference);
 					if ((record.SingleNodeDocument && record.Kind != CommandKind::Create &&
 						 record.Kind != CommandKind::Destroy) ||
-						(!record.SingleNodeDocument && !record.DocumentReferences.empty()) ||
+						(!record.SingleNodeDocument && !record.DocumentReferences.empty() &&
+						 (version < SUBTREE_EDIT_VERSION || record.Kind != CommandKind::Create)) ||
 						(!referenceProperty &&
 						 (!record.BeforeReference.empty() || !record.AfterReference.empty())))
 						return false;
 				}
-				if (version == INCOMING_EDIT_VERSION) {
+				if (version >= INCOMING_EDIT_VERSION) {
 					const uint32_t incoming = reader.ReadUInt32();
 					if (reader.Failed() || incoming > MAXIMUM_RECORDS) return false;
 					record.IncomingReferences.reserve(incoming);
@@ -265,10 +288,12 @@ namespace studio {
 						if (reader.Failed() || reference.Property.empty() ||
 							!ReadPath(reader, reference.Owner) || reference.Owner.empty())
 							return false;
+						if (version == SUBTREE_EDIT_VERSION) reference.Item = reader.ReadUInt32();
 						record.IncomingReferences.push_back(std::move(reference));
 					}
 					if (!record.IncomingReferences.empty() &&
-						(record.Kind != CommandKind::Create || !record.SingleNodeDocument))
+						(record.Kind != CommandKind::Create ||
+						 (version < SUBTREE_EDIT_VERSION && !record.SingleNodeDocument)))
 						return false;
 				}
 
@@ -400,8 +425,11 @@ namespace studio {
 			std::any_of(message.Records.begin(), message.Records.end(), [](const EditRecord &record) {
 				return !record.IncomingReferences.empty();
 			});
+		const bool subtree = message.Kind == EditFrame::Waypoint &&
+							 std::any_of(message.Records.begin(), message.Records.end(), SubtreeReferences);
 		const bool v5 = message.Kind == EditFrame::V5Hello || message.Kind == EditFrame::V5Welcome;
 		const uint16_t version = v5			? HANDSHAKE_VERSION
+								 : subtree	? SUBTREE_EDIT_VERSION
 								 : incoming ? INCOMING_EDIT_VERSION
 								 : extended ? EDIT_VERSION
 											: LEGACY_EDIT_VERSION;
@@ -509,7 +537,7 @@ namespace studio {
 		}
 		const uint16_t version = reader.ReadUInt16();
 		if (version != EDIT_VERSION && version != LEGACY_EDIT_VERSION && version != HANDSHAKE_VERSION &&
-			version != INCOMING_EDIT_VERSION)
+			version != INCOMING_EDIT_VERSION && version != SUBTREE_EDIT_VERSION)
 			return std::nullopt;
 
 		const uint8_t kind = reader.ReadUInt8();
@@ -519,7 +547,7 @@ namespace studio {
 		const bool v5 = kind == static_cast<uint8_t>(EditFrame::V5Hello) ||
 						kind == static_cast<uint8_t>(EditFrame::V5Welcome);
 		if ((version == HANDSHAKE_VERSION) != v5) return std::nullopt;
-		if (version == INCOMING_EDIT_VERSION && kind != static_cast<uint8_t>(EditFrame::Waypoint))
+		if (version >= INCOMING_EDIT_VERSION && kind != static_cast<uint8_t>(EditFrame::Waypoint))
 			return std::nullopt;
 
 		EditMessage message;
@@ -679,6 +707,52 @@ namespace studio {
 		return std::move(message->Records);
 	}
 
+	namespace {
+		// Names what a created subtree refers to outside its document. A path two
+		// instances share is left out: the subtree is worth more than its look.
+		void DescribeSubtreeReferences(
+			CommandLog &log, const Store &store, const Command &command, EditRecord &record
+		) {
+			size_t lost = 0;
+			for (const auto &reference : command.DocumentReferences) {
+				if (reference.TargetPath.empty() || !reference.TargetPathUnique ||
+					record.DocumentReferences.size() >= MAXIMUM_RECORDS) {
+					++lost;
+					continue;
+				}
+				record.DocumentReferences.push_back(
+					{std::string(reference.Property.Text()),
+					 reference.TargetPath,
+					 reference.Item,
+					 std::string(reference.Component.Text())}
+				);
+			}
+			for (const auto &reference : command.IncomingReferences) {
+				const Entity owner = log.Resolve(reference.Owner);
+				if (record.IncomingReferences.size() >= MAXIMUM_MATERIAL_USERS) {
+					++lost;
+					continue;
+				}
+				const InstancePath path = PathOf(store, owner);
+				if (path.empty() || ResolveUniquePath(store, path) != owner) {
+					++lost;
+					continue;
+				}
+				record.IncomingReferences.push_back(
+					{std::string(reference.Property.Text()), path, reference.Item}
+				);
+			}
+			if (lost > 0)
+				ENGINE_WARN(
+					"team create: '{}' reaches the other editors without {} reference(s): their names are "
+					"not "
+					"unique, or there are too many",
+					command.Description,
+					lost
+				);
+		}
+	}
+
 	std::vector<EditRecord>
 	DescribeEdits(CommandLog &log, engine::world::Universe &universe, std::span<const Command> commands) {
 		std::vector<EditRecord> records;
@@ -747,16 +821,19 @@ namespace studio {
 						(command.AfterReference && record.AfterReference.empty()))
 						usable = false;
 				}
-				for (const auto &reference : command.DocumentReferences) {
-					const InstancePath target = reference.TargetPath.empty()
-													? PathOf(store, log.Resolve(reference.Target))
-													: reference.TargetPath;
-					if (target.empty()) {
-						usable = false;
-						return;
+				if (!command.SingleNodeDocument && command.Kind == CommandKind::Create)
+					DescribeSubtreeReferences(log, store, command, record);
+				if (command.SingleNodeDocument)
+					for (const auto &reference : command.DocumentReferences) {
+						const InstancePath target = reference.TargetPath.empty()
+														? PathOf(store, log.Resolve(reference.Target))
+														: reference.TargetPath;
+						if (target.empty()) {
+							usable = false;
+							return;
+						}
+						record.DocumentReferences.push_back({std::string(reference.Property.Text()), target});
 					}
-					record.DocumentReferences.push_back({std::string(reference.Property.Text()), target});
-				}
 				// Only a rebuild restores references into itself; a destroy clears them.
 				if (command.Kind == CommandKind::Create && command.SingleNodeDocument) {
 					for (const auto &reference : command.IncomingReferences) {
@@ -779,10 +856,11 @@ namespace studio {
 				}
 			});
 
-			const bool carriesReferences = (command.Kind == CommandKind::Property &&
-											command.After.Type == engine::ecs::PropertyType::Reference) ||
-										   !command.DocumentReferences.empty() ||
-										   !record.IncomingReferences.empty();
+			const bool carriesReferences =
+				(command.Kind == CommandKind::Property &&
+				 command.After.Type == engine::ecs::PropertyType::Reference) ||
+				(command.SingleNodeDocument &&
+				 (!command.DocumentReferences.empty() || !record.IncomingReferences.empty()));
 			if (!usable) {
 				if (carriesReferences || rawWaypoint) {
 					ENGINE_WARN(
@@ -808,7 +886,9 @@ namespace studio {
 					if (command.AfterReference && ResolveUniquePath(store, record.AfterReference) !=
 													  log.Resolve(command.AfterReference))
 						unique = false;
-					for (size_t index = 0; index < command.DocumentReferences.size(); ++index) {
+					for (size_t index = 0;
+						 command.SingleNodeDocument && index < command.DocumentReferences.size();
+						 ++index) {
 						const auto &reference = command.DocumentReferences[index];
 						const bool targetUnique =
 							reference.TargetPath.empty()
@@ -818,7 +898,9 @@ namespace studio {
 						if (!targetUnique) unique = false;
 					}
 					for (const auto &reference : record.IncomingReferences)
-						if (ResolveUniquePath(store, reference.Owner) == NULL_ENTITY) unique = false;
+						if (command.SingleNodeDocument &&
+							ResolveUniquePath(store, reference.Owner) == NULL_ENTITY)
+							unique = false;
 				});
 				if (!unique) {
 					ENGINE_WARN(
@@ -859,10 +941,13 @@ namespace studio {
 			return rawWaypoint ||
 				   (record.Kind == CommandKind::Property &&
 					record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
-				   !record.DocumentReferences.empty() || !record.IncomingReferences.empty();
+				   (record.SingleNodeDocument &&
+					(!record.DocumentReferences.empty() || !record.IncomingReferences.empty()));
 		};
 		// Builds the local command for one record, resolving its paths now.
-		const auto prepare = [&](const EditRecord &record, Command &command) -> Prepared {
+		// The `last` try lets a subtree land without the references that still name
+		// nothing.
+		const auto prepare = [&](const EditRecord &record, Command &command, bool last) -> Prepared {
 			if (rawWaypoint && record.Kind == CommandKind::Create) {
 				std::string error;
 				if (!engine::game::ValidateInstanceDocument(record.Document, error)) {
@@ -930,7 +1015,7 @@ namespace studio {
 					const bool referenceRecord =
 						(record.Kind == CommandKind::Property &&
 						 record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
-						!record.DocumentReferences.empty();
+						(record.SingleNodeDocument && !record.DocumentReferences.empty());
 					const Entity found = (referenceRecord || rawWaypoint) ? ResolveUniquePath(store, path)
 																		  : ResolvePath(store, path);
 					if (found == NULL_ENTITY) {
@@ -977,7 +1062,7 @@ namespace studio {
 				const bool referenceRecord =
 					(record.Kind == CommandKind::Property &&
 					 record.PropertyType == static_cast<uint8_t>(engine::ecs::PropertyType::Reference)) ||
-					!record.DocumentReferences.empty();
+					(record.SingleNodeDocument && !record.DocumentReferences.empty());
 				if (!track(
 						record.OldParent,
 						command.OldParent,
@@ -1002,21 +1087,51 @@ namespace studio {
 				}
 				for (const auto &reference : record.DocumentReferences) {
 					EditId target;
-					if (!track(reference.Target, target, true)) {
+					if (!record.SingleNodeDocument) {
+						const Entity found = ResolveUniquePath(store, reference.Target);
+						if (found != NULL_ENTITY)
+							target = log.Track(world, found);
+						else if (last) {
+							ENGINE_WARN(
+								"team create: '{}' landed without its {}",
+								record.Description,
+								reference.Property
+							);
+							continue;
+						}
+					} else {
+						(void)track(reference.Target, target, true);
+					}
+					if (!target) {
 						usable = false;
 						return;
 					}
 					command.DocumentReferences.push_back(
-						{engine::core::Name(reference.Property), target, {}}
+						{engine::core::Name(reference.Property),
+						 target,
+						 {},
+						 false,
+						 reference.Item,
+						 reference.Component.empty() ? engine::core::Name{}
+													 : engine::core::Name(reference.Component)}
 					);
 				}
 				for (const auto &reference : record.IncomingReferences) {
 					EditId owner;
-					if (!track(reference.Owner, owner, true)) {
+					if (!record.SingleNodeDocument) {
+						const Entity found = ResolveUniquePath(store, reference.Owner);
+						if (found == NULL_ENTITY && last) continue;
+						if (found != NULL_ENTITY) owner = log.Track(world, found);
+					} else {
+						(void)track(reference.Owner, owner, true);
+					}
+					if (!owner) {
 						usable = false;
 						return;
 					}
-					command.IncomingReferences.push_back({owner, engine::core::Name(reference.Property), {}});
+					command.IncomingReferences.push_back(
+						{owner, engine::core::Name(reference.Property), {}, reference.Item}
+					);
 				}
 			});
 
@@ -1029,12 +1144,12 @@ namespace studio {
 		std::vector<Command> commands(records.size());
 		std::vector<Prepared> states(records.size());
 		for (size_t index = 0; index < records.size(); ++index) {
-			states[index] = prepare(records[index], commands[index]);
+			states[index] = prepare(records[index], commands[index], false);
 			if (states[index] == Prepared::Reject) return reject();
 		}
 		for (size_t index = 0; index < records.size(); ++index) {
 			const EditRecord &record = records[index];
-			if (states[index] == Prepared::Unresolved) states[index] = prepare(record, commands[index]);
+			if (states[index] == Prepared::Unresolved) states[index] = prepare(record, commands[index], true);
 			if (states[index] == Prepared::Reject) return reject();
 			if (states[index] == Prepared::Skip) continue;
 			const bool strict = strictRecord(record);

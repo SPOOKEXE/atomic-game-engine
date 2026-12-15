@@ -83,6 +83,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine::game {
+	struct InstanceDocumentIdentity;
+}
+
 namespace studio {
 
 	// An editor-owned name for an instance that outlives the instance.
@@ -249,7 +253,8 @@ namespace studio {
 		// Tracked identities belonging to the serialized subtree.
 		std::vector<DocumentBinding> DocumentBindings;
 
-		// A reference from a single-node document to a surviving instance.
+		// A reference from the document to an instance outside it. A single-node
+		// rebuild needs every one; a subtree lands without one whose target is gone.
 		struct DocumentReference {
 			// The reference property on the rebuilt node.
 			engine::core::Name Property;
@@ -259,10 +264,15 @@ namespace studio {
 			std::vector<std::string> TargetPath;
 			// Whether the captured target path was unique before mutation.
 			bool TargetPathUnique = false;
+			// The document item holding the reference. Zero in a single-node document.
+			uint32_t Item = 0;
+			// The saved script component the property is a field of, if it is one.
+			engine::core::Name Component{};
 		};
-		// References omitted from a single-node document.
+		// References the document itself cannot carry.
 		std::vector<DocumentReference> DocumentReferences;
-		// A surviving instance which referred to the destroyed node.
+		// A surviving instance which referred to the destroyed node, or, for a
+		// subtree, a part wearing a `Material` inside it.
 		struct IncomingReference {
 			// Stable editor identity of the owner.
 			EditId Owner;
@@ -270,8 +280,10 @@ namespace studio {
 			engine::core::Name Property;
 			// Owner path before destruction, for peer publication.
 			std::vector<std::string> OwnerPath;
+			// The document item referred to. Zero in a single-node document.
+			uint32_t Item = 0;
 		};
-		// Incoming references to restore when rebuilding a single node.
+		// Incoming references to restore when rebuilding the document.
 		std::vector<IncomingReference> IncomingReferences;
 		// Children attached after the original deletion and detached by a later redo.
 		std::vector<EditId> AdditionalChildren;
@@ -1105,6 +1117,13 @@ namespace studio {
 		bool Apply(Command &command, bool forward);
 		bool ApplyWorldRename(const Command &command, bool forward);
 		void CaptureInstanceDocument(Command &command, engine::ecs::Store &store, engine::ecs::Entity root);
+		// Notes the parts outside a subtree that wear a `Material` inside it, so a
+		// rebuild can point them back at the new one.
+		void CaptureMaterialUsers(
+			Command &command,
+			engine::ecs::Store &store,
+			std::span<const engine::game::InstanceDocumentIdentity> identities
+		);
 		void FinalizeWorldRename(engine::world::WorldId world, engine::core::Name previous);
 
 		// Points an id at a different entity, after a rebuild gave it one.

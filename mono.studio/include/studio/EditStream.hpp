@@ -126,27 +126,34 @@ namespace studio {
 		// Existing parents receiving the imported document roots.
 		std::vector<InstancePath> UiImportParents;
 
-		// One reference from a single-node document to an existing instance.
+		// One reference from the document to an existing instance. A subtree
+		// still lands when one of these cannot be resolved.
 		struct DocumentReference {
 			// Property on the rebuilt node.
 			std::string Property;
 			// Target path in the world before this waypoint.
 			InstancePath Target;
+			// The document item holding the reference. Zero for a single node.
+			uint32_t Item = 0;
+			// The saved script component the property is a field of, if any.
+			std::string Component;
 		};
-		// References omitted from a single-node document.
+		// References the document itself cannot carry.
 		std::vector<DocumentReference> DocumentReferences;
 		// Whether the document excludes children which survive the action.
 		bool SingleNodeDocument = false;
 
-		// One existing instance whose reference a single-node rebuild restores.
+		// One existing instance whose reference a rebuild restores.
 		struct IncomingReference {
 			// Reference property on the owner.
 			std::string Property;
 			// Owner path in the world before this record.
 			InstancePath Owner;
+			// The document item referred to. Zero for a single node.
+			uint32_t Item = 0;
 		};
-		// References into a rebuilt single-node document, which undoing its
-		// deletion must point back at the rebuilt instance.
+		// References into a rebuilt document, which undoing its deletion must
+		// point back at the rebuilt instance.
 		std::vector<IncomingReference> IncomingReferences;
 
 		// Which property changed, by name.
