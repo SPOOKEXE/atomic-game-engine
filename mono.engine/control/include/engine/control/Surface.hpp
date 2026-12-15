@@ -339,7 +339,7 @@ namespace engine::control {
 		//
 		// `class_list` and `class_get` read the classes this process actually
 		// registered; `script_check` type-checks Luau against the generated
-		// declarations without running any of it. **Nothing here evaluates a
+		// declarations without running any of it. **Neither evaluates a
 		// script**, and `features/Script.hpp` says why in full: a tool runs
 		// inside the frame and there is no thread here to interrupt a loop from.
 		//

@@ -1,5 +1,8 @@
 #pragma once
 
+// arch-waiver public-header: forward graph API. A host that runs ang graphs registers
+// these, and no program does yet.
+
 // The engine's basic logical, scalar, comparison, flow and conversion nodes as
 // ang node definitions.
 //

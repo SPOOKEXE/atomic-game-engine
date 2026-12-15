@@ -9,6 +9,7 @@
 
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
+#include "capture/SpatialDepth.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Texture.hpp>
@@ -23,7 +24,6 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>

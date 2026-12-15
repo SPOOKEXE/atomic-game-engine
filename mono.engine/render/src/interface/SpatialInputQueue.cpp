@@ -1,4 +1,5 @@
-#include <engine/render/capture/SpatialDepth.hpp>
+#include "capture/SpatialDepth.hpp"
+
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/interface/SpatialInputQueue.hpp>
 

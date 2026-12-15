@@ -1,14 +1,14 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "capture/CaptureRecordValidation.hpp"
+#include "capture/DataCaptureQueue.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
-#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <glm/gtc/packing.hpp>
 

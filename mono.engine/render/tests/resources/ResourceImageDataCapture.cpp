@@ -1,9 +1,8 @@
 // Data capture: noise, R8 provenance, source depth and normal planes,
 // snapshot binding and mesh UV interpolation.
 #include "ResourceImageFixture.hpp"
-
-#include <engine/render/capture/DataCaptureQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
+#include "capture/DataCaptureQueue.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 TEST_SUITE_ID("engine.render.resourceimagedatacapture")
 

@@ -1,3 +1,5 @@
+#include "raytrace/PathTracer.hpp"
+
 #include "RayScene.hpp"
 #include "ReferencePicture.hpp"
 #include "RendererState.hpp"
@@ -6,7 +8,6 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>

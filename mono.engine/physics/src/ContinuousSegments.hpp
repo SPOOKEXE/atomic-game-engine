@@ -57,6 +57,7 @@ namespace engine::physics {
 	// What the continuous pass gathered, by packed body slot.
 	struct SweepTables {
 		const ecs::Store &Store;
+		// arch-waiver ecs-copy: a reference for one pass, which the store outlives.
 		const PhysicsWorld &World;
 		std::span<const PlacedCollider> Shapes;
 		std::span<const ColliderRecord> Records;

@@ -1,4 +1,5 @@
-#include <engine/render/raytrace/Bvh.hpp>
+
+#include "raytrace/Bvh.hpp"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>

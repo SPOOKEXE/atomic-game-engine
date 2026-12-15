@@ -1,9 +1,10 @@
+#include "HeldCharacters.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
-#include <engine/physics/HeldCharacters.hpp>
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>

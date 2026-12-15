@@ -2,10 +2,11 @@
 // a white furnace, each kind of light's irradiance, and an image that depends
 // on its seed and its sample count alone.
 
+#include "raytrace/PathTracer.hpp"
+
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Mesh.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/geometric.hpp>

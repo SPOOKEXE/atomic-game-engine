@@ -1,5 +1,6 @@
 #include "RenderFixture.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
@@ -9,7 +10,6 @@
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>

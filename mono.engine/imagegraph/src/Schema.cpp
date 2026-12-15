@@ -1,5 +1,6 @@
+#include "Schema.hpp"
+
 #include <engine/imagegraph/Document.hpp>
-#include <engine/imagegraph/Schema.hpp>
 
 #include <algorithm>
 #include <initializer_list>

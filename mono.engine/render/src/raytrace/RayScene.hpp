@@ -11,9 +11,9 @@
 // Private to the renderer. `GeometryRays` and `PathTracer` are its two users.
 
 #include "RendererAccess.hpp"
+#include "raytrace/GeometryScene.hpp"
 
 #include <engine/render/SceneLight.hpp>
-#include <engine/render/raytrace/GeometryScene.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <SDL3/SDL_gpu.h>

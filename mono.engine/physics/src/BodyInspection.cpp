@@ -20,7 +20,7 @@ namespace engine::physics {
 
 	std::vector<BodyMass> InspectBodyMasses(ecs::Store &store) {
 		std::vector<BodyMass> rows;
-		const PhysicsWorld *world = store.Resource<PhysicsWorld>();
+		const PhysicsWorld *world = HasPhysicsWorld(store) ? store.Resource<PhysicsWorld>() : nullptr;
 		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 
 		if (world != nullptr)

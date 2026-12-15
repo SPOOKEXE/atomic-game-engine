@@ -2,8 +2,8 @@
 
 #include "../RenderFixture.hpp"
 #include "PortalReleaseTrace.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>

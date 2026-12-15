@@ -1,11 +1,12 @@
 // A repeatable, headless Vulkan capture profile for the v0.25 Stage 4 gate.
 
+#include "capture/DataCaptureQueue.hpp"
+
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>

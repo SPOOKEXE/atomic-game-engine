@@ -349,9 +349,12 @@ namespace engine::scene {
 		// One step over one world.
 		struct CellStep {
 			ecs::Store &Store;
+			// arch-waiver ecs-copy: a reference for one step, which the store outlives.
 			SimulatedSubtrees &Subtrees;
+			// arch-waiver ecs-copy: a reference for one step, which the store outlives.
 			CellActivities &Activities;
 			const CellSimulationHost &Host;
+			// arch-waiver ecs-copy: read once per step, so every cell meets the same rules.
 			const StreamingSettings Settings;
 			const StreamingRegions Regions;
 			const world::CellSpace &Space = Regions.Space;

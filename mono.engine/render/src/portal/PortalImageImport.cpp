@@ -2,18 +2,18 @@
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 #include "portal/PortalImageSamples.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalGeometry.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <atomic>

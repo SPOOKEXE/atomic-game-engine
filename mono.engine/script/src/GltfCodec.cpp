@@ -1,10 +1,11 @@
-// See `engine/script/GltfCodec.hpp`.
+// See `GltfCodec.hpp`.
 //
 // The JSON document is built as a `ScriptValue` and written by `WriteJsonText`,
 // so it follows the same number and key rules as `HttpService:JSONEncode`.
 
-#include <engine/script/GltfCodec.hpp>
-#include <engine/script/Json.hpp>
+#include "GltfCodec.hpp"
+
+#include "Json.hpp"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/mat4x4.hpp>

@@ -1,10 +1,10 @@
 // Resident eye images: first use, camera following, directional samples,
 // resize and body composition against retained walls.
 #include "ResourceImageFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/scene/portals/PortalTransform.hpp>
 
 TEST_SUITE_ID("engine.render.resourceimageeyeimages")

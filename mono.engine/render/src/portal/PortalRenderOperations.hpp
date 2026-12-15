@@ -1,13 +1,13 @@
 #pragma once
 
+#include "portal/PortalCaptureTreeQueue.hpp"
 #include "portal/PortalResidentImages.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <cstdint>
 #include <memory>

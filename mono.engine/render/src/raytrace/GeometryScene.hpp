@@ -25,8 +25,9 @@
 //
 // @tier L12 · client
 
+#include "raytrace/Bvh.hpp"
+
 #include <engine/core/types/CFrame.hpp>
-#include <engine/render/raytrace/Bvh.hpp>
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>

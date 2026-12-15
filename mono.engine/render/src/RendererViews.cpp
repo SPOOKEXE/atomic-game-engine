@@ -5,6 +5,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/SpatialDepth.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -28,7 +29,6 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
-#include <engine/render/capture/SpatialDepth.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>

@@ -3,6 +3,9 @@
 
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
+#include "raytrace/PathTracer.hpp"
+#include "resources/BakeShader.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -11,9 +14,6 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
-#include <engine/render/resources/BakeShader.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>

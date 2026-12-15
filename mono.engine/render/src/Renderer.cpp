@@ -7,6 +7,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/BlendSupport.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "raytrace/RayScene.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -29,7 +30,6 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/MissingTexture.hpp>

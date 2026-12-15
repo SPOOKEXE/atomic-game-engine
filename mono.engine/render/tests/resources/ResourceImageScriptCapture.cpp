@@ -1,7 +1,6 @@
 // Second surface eligibility and script capture byte retention.
 #include "ResourceImageFixture.hpp"
-
-#include <engine/render/capture/DataCaptureQueue.hpp>
+#include "capture/DataCaptureQueue.hpp"
 
 TEST_SUITE_ID("engine.render.resourceimagescriptcapture")
 

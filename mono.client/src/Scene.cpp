@@ -1,3 +1,4 @@
+#include "DefaultChat.hpp"
 #include "EffectsPresentation.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -71,7 +72,6 @@
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>

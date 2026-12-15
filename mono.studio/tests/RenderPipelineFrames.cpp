@@ -1,9 +1,10 @@
+#include "RenderPipelineFrames.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <studio/RenderPipelineFrames.hpp>
 
 TEST_SUITE_ID("studio.renderpipelineframes")
 TEST_DEPENDS("engine.render.pipelinerecords")

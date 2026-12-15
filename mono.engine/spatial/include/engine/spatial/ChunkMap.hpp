@@ -1,5 +1,7 @@
 #pragma once
 
+// arch-waiver public-header: forward spatial API. No module partitions by chunk yet.
+
 // A partition of proxies into sparse cubic chunks, rebuilt from scratch.
 //
 // **This is a partition and not a second index.** `HashGrid` answers "what is

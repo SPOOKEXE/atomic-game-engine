@@ -503,7 +503,7 @@ Done in software, on compute shaders. Hardware tracing is a reported capability
 that is never available, because SDL_GPU has no acceleration structures.
 
 A view's world is held as two levels of BVH
-(`mono.engine/render/include/engine/render/raytrace/GeometryScene.hpp`): one tree a
+(`mono.engine/render/src/raytrace/GeometryScene.hpp`): one tree a
 mesh and one over the instances. Moves refit, and only arrivals or a worn tree
 rebuild, all inside a budget a frame. Skinned and editable meshes refit to their
 pose, and cutouts let rays through their holes. The CPU and the device walk the

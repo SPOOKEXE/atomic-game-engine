@@ -223,6 +223,8 @@ namespace engine::render {
 		uint32_t BlockCount = 0;
 
 		// The world's origin the blocks are relative to.
+		//
+		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin Origin;
 
 		// Monotonically identifies the collected presentation state.

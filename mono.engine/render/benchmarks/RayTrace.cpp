@@ -1,13 +1,14 @@
 // Real geometry rays (R08): the trees on the CPU, then rays and the reference
 // picture on the device. Run with `just ray-trace-bench`.
 
+#include "raytrace/GeometryRays.hpp"
+#include "raytrace/GeometryScene.hpp"
+#include "raytrace/PathTracer.hpp"
+
 #include <engine/assets/Mesh.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SceneTarget.hpp>
 #include <engine/render/presentation/WorldView.hpp>
-#include <engine/render/raytrace/GeometryRays.hpp>
-#include <engine/render/raytrace/GeometryScene.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <SDL3/SDL.h>

@@ -6090,7 +6090,7 @@ namespace studio {
 
 		// Whether the viewport labels each character with its simulation tier,
 		// reason and step interval. A replica's labels come from its authority's
-		// rows; see `studio/SimulationInspection.hpp`.
+		// rows; see `mono.studio/src/SimulationInspection.hpp`.
 		bool ShowCharacterTiers = false;
 
 		// Whether the viewport shows the ground rings for the configured LOD

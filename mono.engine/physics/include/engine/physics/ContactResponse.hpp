@@ -102,6 +102,8 @@ namespace engine::physics {
 			static constexpr uint32_t ANYTHING = core::Name::INVALID;
 		};
 
+		// arch-waiver ecs-copy: the table the rows below were built from, compared with
+		// the store's to decide whether to build them again.
 		scene::SurfaceTable Source;
 		std::vector<Row> Rows;
 		std::vector<Rule> Rules;

@@ -3,11 +3,11 @@
 #include "SecondSurfaceDepth.hpp"
 #include "capture/AmbientOcclusionCapture.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 #include <bit>

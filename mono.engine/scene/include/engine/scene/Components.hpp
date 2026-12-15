@@ -2,12 +2,8 @@
 
 // The Basic Components: what a thing in a world is made of.
 //
-// One definition each, for every program. Before this module the client and the
-// server each carried their own `Transform` and their own position component,
-// which was deliberate only while there was nowhere shared to put them -
-// `mono.client/AGENTS.md` and `mono.server/include/server/Simulation.hpp` both
-// said so in as many words. Two definitions of one fact is the debt this
-// module exists to pay off.
+// One definition each, for every program. A `Transform` the client and the
+// server each defined would be two definitions of one fact.
 //
 // **Every transform here is world space and nothing propagates it.** The
 // instance tree is organisational, exactly as Roblox's is: parenting a part to

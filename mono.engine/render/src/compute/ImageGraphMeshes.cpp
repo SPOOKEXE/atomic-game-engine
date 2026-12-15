@@ -1,3 +1,5 @@
+#include "resources/TextureBand.hpp"
+
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/Profiling.hpp>
@@ -5,7 +7,6 @@
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
-#include <engine/render/resources/TextureBand.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 

@@ -1,6 +1,7 @@
+#include "Schema.hpp"
+
 #include <engine/graphcore/Compile.hpp>
 #include <engine/imagegraph/Document.hpp>
-#include <engine/imagegraph/Schema.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

@@ -2,6 +2,7 @@
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "SimulationInspection.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -33,7 +34,6 @@
 #include <studio/Editor.hpp>
 #include <studio/Projection.hpp>
 #include <studio/PropertySelection.hpp>
-#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>
 

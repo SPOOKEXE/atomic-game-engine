@@ -1,9 +1,9 @@
 // Transparent layers, peeled glass, oblique floor canvases and copied portal
 // layers around the current body.
 #include "ResourceImageFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <SDL3/SDL_gpu.h>
 

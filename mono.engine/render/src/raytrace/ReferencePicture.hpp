@@ -10,8 +10,7 @@
 // not depend on how late the device was.
 
 #include "RendererAccess.hpp"
-
-#include <engine/render/raytrace/PathTracer.hpp>
+#include "raytrace/PathTracer.hpp"
 
 #include <SDL3/SDL_gpu.h>
 

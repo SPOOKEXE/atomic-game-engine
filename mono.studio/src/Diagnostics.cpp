@@ -20,6 +20,7 @@
 #include "FrameGraphSnapshot.hpp"
 #include "FrameGraphTable.hpp"
 #include "ProfilerFlame.hpp"
+#include "SimulationInspection.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
@@ -44,7 +45,6 @@
 #include <limits>
 #include <studio/Diagnostics.hpp>
 #include <studio/Editor.hpp>
-#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <vector>

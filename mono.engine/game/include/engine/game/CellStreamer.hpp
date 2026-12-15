@@ -399,8 +399,12 @@ namespace engine::game {
 		void Lease(const std::vector<core::Name> &names, int step);
 
 		CellStreamerSettings Options;
+		// arch-waiver ecs-copy: the settings this streamer last read, taken again when the
+		// declared version moves.
 		scene::StreamingSettings Settings;
 		scene::StreamingIndex Index;
+		// arch-waiver ecs-copy: the declarations `Index` was built from, in its order,
+		// taken again when the declared version moves.
 		std::vector<scene::StreamingCellDeclaration> Declared;
 		uint64_t DeclaredVersion = 0;
 		bool HasIndex = false;

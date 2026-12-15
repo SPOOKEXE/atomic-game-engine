@@ -1,3 +1,4 @@
+#include "PhysicsInspection.hpp"
 #include "PhysicsProfiler.hpp"
 #include "ProfilerFlame.hpp"
 
@@ -10,7 +11,6 @@
 #include <optional>
 #include <string>
 #include <studio/Editor.hpp>
-#include <studio/PhysicsInspection.hpp>
 
 namespace studio {
 	namespace {

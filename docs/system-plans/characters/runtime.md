@@ -484,7 +484,7 @@ that tick covered), and the counter `character.tier.promotions`.
 `CharacterService:GetStatistics()` returns the gauges to a script, for display
 only.
 
-Studio shows tiers in three places (`studio/SimulationInspection.hpp`):
+Studio shows tiers in three places (`mono.studio/src/SimulationInspection.hpp`):
 View > Character Tiers labels each character's root part with its tier,
 reason and interval in the tier's colour; the Properties panel's Simulation
 section on a selected `Humanoid`, character model or part inside one lists

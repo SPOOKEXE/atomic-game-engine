@@ -1,4 +1,5 @@
-#include <engine/render/raytrace/GeometryScene.hpp>
+#include "raytrace/GeometryScene.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>

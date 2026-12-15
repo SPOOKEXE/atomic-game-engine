@@ -3,9 +3,8 @@
 // The overarching simulation: every world, and when each one ticks.
 //
 // A universe owns worlds. It does not own game state - a world's storage is the
-// world's - and it never hands a world's store to anybody. `ecs/AGENTS.md` says
-// this layer "hands out identifiers, never stores"; that sentence is what this
-// class is.
+// world's - and it never hands a world's store to anybody: it hands out
+// identifiers, never stores.
 //
 // **The driver tick is a barrier and one parallel step:**
 //

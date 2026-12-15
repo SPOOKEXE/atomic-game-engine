@@ -2,8 +2,9 @@
 
 #include "Proxy.hpp"
 
+#include "BodySurface.hpp"
+
 #include <engine/core/math/Mesh.hpp>
-#include <engine/deform/BodySurface.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -1,5 +1,6 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
+#include "BodySurface.hpp"
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
 #include "OriginShift.hpp"
@@ -10,7 +11,6 @@
 #include "WorldLease.hpp"
 
 #include <engine/assets/Builtin.hpp>
-#include <engine/deform/BodySurface.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Scheduler.hpp>

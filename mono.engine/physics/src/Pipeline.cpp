@@ -10,6 +10,7 @@
 #include "StaticColliders.hpp"
 #include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
+#include "WorldOriginShift.hpp"
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -28,7 +29,6 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/physics/WorldOriginShift.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>

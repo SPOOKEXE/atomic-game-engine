@@ -1,3 +1,4 @@
+#include "DefaultChat.hpp"
 #include "EffectsPresentation.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -54,7 +55,6 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>

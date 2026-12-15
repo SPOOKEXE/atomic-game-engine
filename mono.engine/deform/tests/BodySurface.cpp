@@ -2,7 +2,8 @@
 // part-way poses between two steps, the walk from a hint finding what the tree
 // finds, and a query that skips a region.
 
-#include <engine/deform/BodySurface.hpp>
+#include "BodySurface.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>

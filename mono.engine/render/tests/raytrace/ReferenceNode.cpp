@@ -3,10 +3,10 @@
 // frame's own sky, and held against what the rasteriser drew beside it.
 
 #include "../RenderFixture.hpp"
+#include "raytrace/PathTracer.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/raytrace/PathTracer.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/geometric.hpp>

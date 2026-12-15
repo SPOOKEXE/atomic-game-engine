@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "resources/TextureBand.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
@@ -7,7 +8,6 @@
 #include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/resources/EditableImages.hpp>
-#include <engine/render/resources/TextureBand.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/editable/EditableImage.hpp>

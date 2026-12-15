@@ -1,10 +1,11 @@
+#include "HeldCharacters.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
-#include <engine/physics/HeldCharacters.hpp>
 #include <engine/physics/PairFilter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
@@ -279,7 +280,7 @@ namespace engine::physics {
 			const Entity root = scene::RootOfHumanoid(store, humanoid);
 			const scene::Collider *capsule = store.Get<scene::Collider>(root);
 			const scene::CharacterHold *hold = store.Get<scene::CharacterHold>(root);
-			if (capsule == nullptr || hold == nullptr || !store.HasResource<PhysicsWorld>()) return false;
+			if (capsule == nullptr || hold == nullptr || !HasPhysicsWorld(store)) return false;
 			std::vector<Entity> ignored = bodies;
 			ignored.push_back(root);
 			std::sort(ignored.begin(), ignored.end(), OlderBody);

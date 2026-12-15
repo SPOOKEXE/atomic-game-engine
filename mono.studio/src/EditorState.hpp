@@ -14,6 +14,7 @@
 #include "LocalizationPanel.hpp"
 #include "PhysicsSettings.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
+#include "RenderPipelineFrames.hpp"
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
@@ -49,7 +50,6 @@
 #include <atomic>
 #include <client/Videos.hpp>
 #include <studio/Editor.hpp>
-#include <studio/RenderPipelineFrames.hpp>
 #include <unordered_map>
 #include <vector>
 
@@ -170,6 +170,10 @@ namespace studio {
 		engine::render::LightPathGeometry LightPathProbes;
 		std::unordered_map<std::string, Editor::PreviewBounds> PreviewMeshBounds;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> ContentTextureFacts;
+		// The shapes of the mounted content, merged into each world as it opens.
+		//
+		// arch-waiver ecs-copy: content belongs to the editor and every world gets its own
+		// copy.
 		engine::scene::CollisionShapes ContentShapes;
 		engine::imagegraph::Content ImageGraphContent;
 		std::unordered_map<uint64_t, Editor::AppliedImageGraph> AppliedImageGraphs;

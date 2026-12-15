@@ -2,6 +2,8 @@
 // pairs touching, what each joint carries, the destruction counters, and the
 // problems listed before play.
 
+#include "PhysicsInspection.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -29,7 +31,6 @@
 #include <cmath>
 #include <limits>
 #include <string>
-#include <studio/PhysicsInspection.hpp>
 
 TEST_SUITE_ID("studio.physicsinspection")
 TEST_DEPENDS("engine.physics.breakreports")

@@ -1,4 +1,4 @@
-# L10 [shared]. What a game file is, and nothing about what reads one.
+# L12 [shared]. What a game file is, and nothing about what reads one.
 #
 # **Shared rather than client**, which is the whole reason it is a module and
 # not part of `mono.studio`. The studio writes a game file, a dedicated server

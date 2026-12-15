@@ -1,3 +1,5 @@
+#include "raytrace/GeometryRays.hpp"
+
 #include "RayScene.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -5,7 +7,6 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/render/raytrace/GeometryRays.hpp>
 
 #include <glm/geometric.hpp>
 

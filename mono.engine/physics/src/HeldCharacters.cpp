@@ -1,7 +1,8 @@
+#include "HeldCharacters.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
-#include <engine/physics/HeldCharacters.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -87,7 +88,7 @@ namespace engine::physics {
 	std::optional<CFrame>
 	FindStandingFrame(const ecs::Store &store, Entity root, const StandingSearch &search) {
 		const scene::Collider *collider = store.Get<scene::Collider>(root);
-		if (collider == nullptr || !store.HasResource<PhysicsWorld>()) return std::nullopt;
+		if (collider == nullptr || !HasPhysicsWorld(store)) return std::nullopt;
 		scene::Collider capsule = *collider;
 		if (const auto *hold = store.Get<scene::CharacterHold>(root)) capsule.Mask = hold->Mask;
 		if (capsule.Shape == scene::ShapeKind::Capsule) {

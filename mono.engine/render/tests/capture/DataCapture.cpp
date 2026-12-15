@@ -3,6 +3,7 @@
 #include "capture/CaptureRecordValidation.hpp"
 #include "capture/DataCaptureCompact.hpp"
 #include "capture/DataCapturePacking.hpp"
+#include "capture/DataCaptureQueue.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -10,7 +11,6 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/DataCapture.hpp>
-#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/ScriptDataCaptureBridge.hpp>
 #include <engine/scene/Components.hpp>

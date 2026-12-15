@@ -55,6 +55,7 @@
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
+#include "GltfCodec.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
@@ -101,7 +102,6 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
-#include <engine/script/GltfCodec.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/PlayerGui.hpp>

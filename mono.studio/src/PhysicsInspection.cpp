@@ -1,3 +1,5 @@
+#include "PhysicsInspection.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -20,7 +22,6 @@
 #include <cstdio>
 #include <functional>
 #include <optional>
-#include <studio/PhysicsInspection.hpp>
 
 namespace studio {
 	using engine::ecs::Entity;

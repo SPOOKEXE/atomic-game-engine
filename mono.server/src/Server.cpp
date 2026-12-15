@@ -1,6 +1,7 @@
 #include "CellInterest.hpp"
 #include "CellOpening.hpp"
 #include "ObservationSink.hpp"
+#include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
@@ -97,7 +98,6 @@
 #include <network/SessionKey.hpp>
 #include <optional>
 #include <server/ContentRelay.hpp>
-#include <server/PortalApproach.hpp>
 #include <server/PortalJournal.hpp>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>

@@ -1,3 +1,5 @@
+#include "SimulationInspection.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -5,7 +7,6 @@
 #include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
-#include <studio/SimulationInspection.hpp>
 
 namespace studio {
 	using engine::ecs::Entity;

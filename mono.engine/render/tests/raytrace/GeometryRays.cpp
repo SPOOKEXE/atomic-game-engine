@@ -1,10 +1,11 @@
 // Batched geometry rays on a real device: the same hits the CPU finds, and an
 // interface that never waits and never grows without end.
 
+#include "raytrace/GeometryRays.hpp"
+
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Mesh.hpp>
-#include <engine/render/raytrace/GeometryRays.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/testing/Suite.hpp>
 

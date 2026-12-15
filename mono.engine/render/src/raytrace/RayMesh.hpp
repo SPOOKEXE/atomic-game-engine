@@ -3,9 +3,10 @@
 // Reads a resident mesh as the geometry rays trace, whatever its vertex format,
 // and poses one on the CPU as `instance.glsl` poses it on the device.
 
+#include "raytrace/GeometryScene.hpp"
+
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/types/CFrame.hpp>
-#include <engine/render/raytrace/GeometryScene.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 
 #include <span>

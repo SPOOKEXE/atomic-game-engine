@@ -2,8 +2,10 @@
 // accessor reads back its stored values, a skeleton decodes from where its
 // joints sit in the scene, and malformed scenes and bytes are refused by name.
 
-#include <engine/script/GltfCodec.hpp>
-#include <engine/script/Json.hpp>
+#include "GltfCodec.hpp"
+
+#include "Json.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>

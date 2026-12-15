@@ -4503,7 +4503,7 @@
         "name": "class_get"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {
@@ -9236,7 +9236,7 @@
         "name": "class_get"
       },
       "script_check": {
-        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this surface will not run a script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
+        "description": "Type-checks Luau against the engine's generated declarations, without running any of it. Give `source` for a draft or `path` for a file in the repository. Every diagnostic the editor's language server would show comes back here, because both go through the same declaration file. Nothing is evaluated: this tool will not run the script, because a tool runs inside the program's frame and there is nothing here that could interrupt a loop.",
         "inputSchema": {
           "properties": {
             "path": {

@@ -1,10 +1,10 @@
+#include "capture/DataCaptureQueue.hpp"
 #include "capture/ViewRecording.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
-#include <engine/render/capture/DataCaptureQueue.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 
 #include <glm/gtc/matrix_inverse.hpp>

@@ -2,11 +2,12 @@
 // interest is a sphere around it, reached from every side, and the nearest
 // mouth within reach wins.
 
+#include "PortalApproach.hpp"
+
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <server/PortalApproach.hpp>
 #include <vector>
 
 TEST_SUITE_ID("server.portalapproach")

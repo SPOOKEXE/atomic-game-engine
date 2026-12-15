@@ -1,9 +1,9 @@
 // Resource image requests, resident adoption, export ownership, reuse, eviction,
 // capture groups, token cancellation and ambient occlusion capture.
 #include "ResourceImageFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/render/portal/PortalImageQueue.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 TEST_SUITE_ID("engine.render.resourceimage")
 

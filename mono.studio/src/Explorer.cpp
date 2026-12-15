@@ -1,4 +1,5 @@
 #include "EditorState.hpp"
+#include "SimulationInspection.hpp"
 #include "SourceEditor.hpp"
 
 #include <engine/core/Paths.hpp>
@@ -23,7 +24,6 @@
 #include <studio/Complete.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
-#include <studio/SimulationInspection.hpp>
 #include <studio/Widgets.hpp>
 #include <unordered_map>
 #include <unordered_set>

@@ -10,6 +10,7 @@
 #include "capture/AmbientOcclusionCapture.hpp"
 #include "capture/DataCaptureCompact.hpp"
 #include "portal/PortalResidentImages.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Metrics.hpp>
@@ -29,7 +30,6 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>

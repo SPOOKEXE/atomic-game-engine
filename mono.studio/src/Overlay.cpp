@@ -10,6 +10,7 @@
 
 #include "GuiInputText.hpp"
 #include "LodPreview.hpp"
+#include "SimulationInspection.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Raycast.hpp>
@@ -59,7 +60,6 @@
 #include <string>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
-#include <studio/SimulationInspection.hpp>
 #include <studio/TeamCreate.hpp>
 #include <studio/Viewports.hpp>
 #include <vector>

@@ -1,3 +1,5 @@
+#include "DefaultChat.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -6,7 +8,6 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 
-#include <client/DefaultChat.hpp>
 #include <optional>
 #include <string>
 #include <vector>
@@ -17,7 +18,7 @@ namespace client {
 		// The window. Built from gui instances in PlayerGui; reads the log
 		// through ChatService.MessageReceived and channels from the tree.
 		constexpr std::string_view LUAU_SOURCE =
-			R"LUAU(-- The engine's default chat window. See client/DefaultChat.hpp.
+			R"LUAU(-- The engine's default chat window. See mono.client/src/DefaultChat.hpp.
 local Players = game:GetService('Players')
 local UserInputService = game:GetService('UserInputService')
 -- Absent in a world that never installed the gui services.
@@ -247,7 +248,7 @@ screen.Parent = playerGui
 		// The same window for a JavaScript world, line for line where the two
 		// languages allow it.
 		constexpr std::string_view JAVASCRIPT_SOURCE =
-			R"JS(// The engine's default chat window. See client/DefaultChat.hpp.
+			R"JS(// The engine's default chat window. See mono.client/src/DefaultChat.hpp.
 const Players = game.GetService('Players');
 const UserInputService = game.GetService('UserInputService');
 const ChatService = game.GetService('ChatService');

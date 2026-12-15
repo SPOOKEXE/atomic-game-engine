@@ -4,10 +4,8 @@
 //
 // **imgui's default font is a 13px bitmap and it shows.** Proportional, no
 // hinting, no real monospace - which is fine for a debug overlay and wrong for
-// something somebody looks at all day. `mono.studio/AGENTS.md` listed "no
-// monospace font" as a deferred gap with the reason being that a font is a file
-// this repository did not have and a licence somebody had to choose. It has
-// both now.
+// something somebody looks at all day. The fonts here are files
+// this repository ships, with their licences.
 //
 // **Four families, all libre, all vendored.** `mono.vendor/fonts/` holds the
 // files and their licences, and `docs/THIRD_PARTY_NOTICES.md` records them. They are

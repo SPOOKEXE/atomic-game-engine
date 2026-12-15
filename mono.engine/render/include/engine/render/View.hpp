@@ -481,6 +481,8 @@ namespace engine::render {
 
 		// The origin the blocks in `Particles` are relative to. The resident
 		// particles move when it does.
+		//
+		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin ParticleOrigin;
 
 		// How many blocks the world's pool has ever handed out, from

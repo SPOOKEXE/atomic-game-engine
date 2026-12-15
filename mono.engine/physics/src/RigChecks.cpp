@@ -1,7 +1,7 @@
 #include "ConvexQuery.hpp"
+#include "HeldCharacters.hpp"
 
 #include <engine/ecs/Store.hpp>
-#include <engine/physics/HeldCharacters.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/RigChecks.hpp>
 #include <engine/physics/Shapes.hpp>
@@ -217,8 +217,7 @@ namespace engine::physics {
 
 			const Entity root = scene::RootOfHumanoid(store, humanoid);
 			const scene::Transform *placed = store.Get<scene::Transform>(root);
-			if (placed == nullptr || scene::HoldOf(store, humanoid) != nullptr ||
-				!store.HasResource<PhysicsWorld>())
+			if (placed == nullptr || scene::HoldOf(store, humanoid) != nullptr || !HasPhysicsWorld(store))
 				continue;
 			std::vector<Entity> ignored = scene::RagdollBodies(store, controller);
 			ignored.push_back(root);

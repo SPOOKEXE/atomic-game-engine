@@ -2,10 +2,11 @@
 // car, three kinds of driver make it do the same, and nobody climbs out into a
 // wall.
 
+#include "HeldCharacters.hpp"
+
 #include "fixtures/VehicleWorld.hpp"
 
 #include <engine/physics/Characters.hpp>
-#include <engine/physics/HeldCharacters.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Characters.hpp>

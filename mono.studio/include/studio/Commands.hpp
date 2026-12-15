@@ -5,11 +5,9 @@
 
 // Undo and redo, as a log of what the author asked for.
 //
-// **The editor applied every action straight to the store until v0.7**, which
-// `mono.studio/AGENTS.md` recorded as deferred with the reason attached: a
-// half-undo covering property edits and not deletions would be worse than none,
-// because the one thing an undo stack has to be is trustworthy. This is the
-// whole of it rather than the easy half.
+// Every edit goes through it, deletions included: an undo that covered only
+// some of them would be worse than none, because the one thing an undo stack
+// has to be is trustworthy.
 //
 // ## Nothing here is world state
 //
@@ -161,6 +159,7 @@ namespace studio {
 	// @since v0.27
 	struct WorldPhysicsTables {
 		engine::spatial::CollisionGroups Groups;
+		// arch-waiver ecs-copy: an undo record holds the table as it was.
 		engine::scene::SurfaceTable Surfaces;
 
 		// Reads both from an entered world.

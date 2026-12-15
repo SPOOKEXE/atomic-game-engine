@@ -1,9 +1,9 @@
 #include "RenderFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/graph/PipelineDocument.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/gtc/quaternion.hpp>

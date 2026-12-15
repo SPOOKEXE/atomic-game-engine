@@ -1,7 +1,7 @@
 // Payload capture trees, recursive tree publication, endpoint bindings and retained body authorization.
 #include "PortalImageRuntimeFixtures.hpp"
+#include "portal/PortalCaptureTreeQueue.hpp"
 
-#include <engine/render/portal/PortalCaptureTreeQueue.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
 
 TEST_SUITE_ID("engine.render.portalimageruntimetrees")

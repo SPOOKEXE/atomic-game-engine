@@ -6,6 +6,8 @@
 // this file only projects, drags and records. A handle drag edits the component
 // live and lands as one undo entry when the button is let go.
 
+#include "PhysicsInspection.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -18,7 +20,6 @@
 #include <imgui.h>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
-#include <studio/PhysicsInspection.hpp>
 #include <studio/Viewports.hpp>
 #include <utility>
 

@@ -1,4 +1,5 @@
-#include <engine/render/raytrace/GeometryScene.hpp>
+
+#include "raytrace/GeometryScene.hpp"
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>

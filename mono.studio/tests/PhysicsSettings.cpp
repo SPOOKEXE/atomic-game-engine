@@ -2,6 +2,7 @@
 // clicks a person makes, the world they change, undo, redo and the saved file.
 
 #include "PanelPicture.hpp"
+#include "PhysicsInspection.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -25,7 +26,6 @@
 #include <string>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
-#include <studio/PhysicsInspection.hpp>
 #include <studio/Projection.hpp>
 
 TEST_SUITE_ID("studio.physics_settings")

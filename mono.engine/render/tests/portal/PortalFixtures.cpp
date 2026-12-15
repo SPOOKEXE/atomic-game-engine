@@ -2,6 +2,7 @@
 // owner draws, sharing one installed PBR graph.
 
 #include "../RenderFixture.hpp"
+#include "resources/ResourceImageQueue.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -16,7 +17,6 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>

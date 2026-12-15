@@ -1,8 +1,9 @@
-// See `engine/deform/BodySurface.hpp`.
+// See `BodySurface.hpp`.
+
+#include "BodySurface.hpp"
 
 #include <engine/core/math/Boxes.hpp>
 #include <engine/core/math/Triangles.hpp>
-#include <engine/deform/BodySurface.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 
 #include <algorithm>

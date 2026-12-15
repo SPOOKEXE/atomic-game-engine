@@ -8,7 +8,8 @@
 //
 // Malformed scenes and bytes raise with the codec's reason.
 
-#include <engine/script/GltfCodec.hpp>
+#include "GltfCodec.hpp"
+
 #include <engine/script/ScriptCall.hpp>
 
 #include <array>

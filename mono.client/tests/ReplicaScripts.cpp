@@ -15,6 +15,8 @@
 // populated the world before `BuildReplicatedWorld` would be testing
 // `RunWorldScripts`, which is the host path and not this one.
 
+#include "DefaultChat.hpp"
+
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -40,7 +42,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <client/DefaultChat.hpp>
 #include <client/Replicated.hpp>
 #include <fstream>
 #include <iterator>

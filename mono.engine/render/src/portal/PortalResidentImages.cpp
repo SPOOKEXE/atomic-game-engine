@@ -1,7 +1,8 @@
 #include "portal/PortalResidentImages.hpp"
 
+#include "resources/ResourceImageQueue.hpp"
+
 #include <engine/render/Renderer.hpp>
-#include <engine/render/resources/ResourceImageQueue.hpp>
 
 #include <algorithm>
 

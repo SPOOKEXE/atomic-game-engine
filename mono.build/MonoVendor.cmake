@@ -1237,9 +1237,8 @@ add_library(Vendor::quickjs ALIAS qjs)
 # picoquic and quicly require picotls, lsquic requires BoringSSL which requires
 # Go, quiche is Rust, mvfst depends on folly, and msquic brings its own event
 # loop with Schannel on Windows and OpenSSL elsewhere. This one takes a callback
-# table, so the crypto is `engine::net::quic` over Crypto++ and the fresh-clone
-# rule in `mono.vendor/AGENTS.md` survives - CMake, Ninja and a C++ compiler and
-# nothing else.
+# table, so the crypto is `engine::net::quic` over Crypto++ and the transport
+# needs only CMake, Ninja and a C++ compiler.
 #
 # **Every entry point takes an explicit `ngtcp2_tstamp`.** That is not a
 # convenience, it is the only shape compatible with `net`'s rule that time is
