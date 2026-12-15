@@ -23,10 +23,10 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("client.wormhole.render")
@@ -206,20 +206,31 @@ namespace {
 		size_t SideB = 0;
 	};
 
-	// Every lensed pixel's hue against the library's side for its ray.
-	Agreement CompareSides(const render::SceneCaptureResult &image, const ShapeCase &shapeCase) {
-		const wormhole::WormholeShape shape{
+	wormhole::WormholeShape ShapeOf(const ShapeCase &shapeCase) {
+		return {
 			.Kind = shapeCase.Kind,
 			.Size = {shapeCase.Size.X, shapeCase.Size.Y, shapeCase.Size.Z},
 			.Depth = DEPTH,
 			.Softness = SOFTNESS,
 		};
+	}
+
+	// The library is pure, so its marches are split over this many threads.
+	constexpr uint32_t MARCH_THREADS = 4;
+
+	// Every lensed pixel's hue against the library's side for its ray.
+	//
+	// @param sphereTable The baked lens of a sphere, read in place of marching.
+	Agreement CompareSides(
+		const render::SceneCaptureResult &image,
+		const ShapeCase &shapeCase,
+		const wormhole::LensTable &sphereTable
+	) {
+		const wormhole::WormholeShape shape = ShapeOf(shapeCase);
 		const double lens = wormhole::DefaultLensRadius(shape);
-		std::optional<wormhole::LensTable> table;
-		if (shape.Kind == wormhole::ShapeKind::Sphere) table = wormhole::BakeLensTable(shape, lens, 256, 256);
+		const wormhole::LensTable *table = shape.Kind == wormhole::ShapeKind::Sphere ? &sphereTable : nullptr;
 		const glm::dvec3 centre{MOUTH.X, MOUTH.Y, MOUTH.Z};
-		Agreement agreement;
-		for (uint32_t y = 0; y < image.Height; ++y) {
+		const auto compareRow = [&](uint32_t y, Agreement &agreement) {
 			for (uint32_t x = 0; x < image.Width; ++x) {
 				const PixelRay ray = RayAt(image, x, y);
 				if (!HitsSphere(ray, centre, lens)) continue;
@@ -243,6 +254,24 @@ namespace {
 				agreement.Agreeing += hue == expected;
 				agreement.SideB += hue == Hue::RoomB;
 			}
+		};
+		std::array<Agreement, MARCH_THREADS> parts;
+		{
+			std::vector<std::jthread> workers;
+			for (uint32_t worker = 0; worker < MARCH_THREADS; ++worker)
+				workers.emplace_back([&, worker] {
+					Agreement part;
+					for (uint32_t y = worker; y < image.Height; y += MARCH_THREADS)
+						compareRow(y, part);
+					parts[worker] = part;
+				});
+		}
+		Agreement agreement;
+		for (const Agreement &part : parts) {
+			agreement.Lensed += part.Lensed;
+			agreement.Classified += part.Classified;
+			agreement.Agreeing += part.Agreeing;
+			agreement.SideB += part.SideB;
 		}
 		return agreement;
 	}
@@ -316,7 +345,9 @@ TEST_CASE(
 	options.Width = WIDTH;
 	options.Height = HEIGHT;
 	options.MaximumFrames = int(FRAMES * shots.size());
-	options.MaximumFrameRate = FRAME_RATE;
+	// Each frame steps the world one interval, drawn as fast as they come.
+	options.MaximumFrameRate = 0;
+	options.CaptureFrameSchedule = {1.0f / float(FRAME_RATE)};
 	options.ScriptPath = scene.string();
 	REQUIRE(client.Initialise(options));
 	REQUIRE(client.Run() == 0);
@@ -324,6 +355,9 @@ TEST_CASE(
 	REQUIRE(subscription.Failure().empty());
 	REQUIRE(frames.size() == shots.size());
 
+	const wormhole::WormholeShape sphere = ShapeOf(SHAPES[0]);
+	const auto sphereTable = wormhole::BakeLensTable(sphere, wormhole::DefaultLensRadius(sphere), 256, 256);
+	REQUIRE(sphereTable);
 	for (size_t index = 0; index < shots.size(); ++index) {
 		const Shot &shot = shots[index];
 		const auto &image = frames[index]->Image;
@@ -353,7 +387,7 @@ TEST_CASE(
 			CHECK(green.Matching * 100 >= green.Samples * 95);
 			continue;
 		}
-		const Agreement agreement = CompareSides(image, SHAPES[shot.Shape]);
+		const Agreement agreement = CompareSides(image, SHAPES[shot.Shape], *sphereTable);
 		std::cout << "wormhole golden " << name << ": lensed=" << agreement.Lensed
 				  << " classified=" << agreement.Classified << " agreeing=" << agreement.Agreeing
 				  << " side-b=" << agreement.SideB << '\n';
