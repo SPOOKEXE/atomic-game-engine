@@ -422,10 +422,11 @@ set(TRACY_ENABLE         ${MONO_TRACY} CACHE BOOL "" FORCE)
 set(TRACY_ON_DEMAND      ON  CACHE BOOL "" FORCE)
 set(TRACY_ONLY_LOCALHOST ON  CACHE BOOL "" FORCE)
 set(TRACY_NO_BROADCAST   ON  CACHE BOOL "" FORCE)
-# Tracy reads and parses `/proc/kallsyms` before an on-demand session is
-# attached. Linux builds use a patched tree so the scan waits until connection,
-# while user-space callstacks and crash backtraces stay enabled. The recipe is a
-# Bash script, so other platforms retain the pinned source directly.
+# Tracy reads and parses `/proc/kallsyms` and sleeps 200 ms to calibrate its
+# timer before an on-demand session is attached. Linux builds use a patched tree
+# so both wait until connection, while user-space callstacks and crash backtraces
+# stay enabled. The recipe is a Bash script, so other platforms retain the pinned
+# source directly.
 if(MONO_TRACY AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# Every patch in the directory, so adding one reconfigures existing builds.
 	file(GLOB mono_tracy_patches CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/mono.vendor/patches/tracy/*.patch")
