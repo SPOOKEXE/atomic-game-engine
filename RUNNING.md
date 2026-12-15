@@ -8,13 +8,8 @@ This is the command index for this checkout: use `just` from the repository root
 documentation generators can update checked-in reference files.
 
 `just clean-build <preset>` previews the size of one build tree. Add `yes` to
-delete it, for example `just clean-build dev-quick yes`. Other presets and
+delete it, for example `just clean-build release yes`. Other presets and
 shared caches are untouched. `just build-prune` previews all non-default builds.
-
-For repeated test runs, `just preset=dev-quick test-pre-commit` uses Tracy's
-fallback timer and avoids hardware timer calibration on every test process.
-It needs a separate build, and its timer reads cost more. Use `dev` or `profile`
-for profiler measurements.
 
 Every Linux preset builds with GCC, and configure refuses any other compiler.
 Only the fuzz recipes use `clang++-21`, because libFuzzer needs it. If a build
@@ -30,7 +25,7 @@ Native GCC/Linux builds use thin archives for first-party static libraries when
 the selected archiver supports them. The archives reference objects in the build
 tree; packaged executables contain the linked code. Configure with
 `cmake --preset dev -DMONO_THIN_ARCHIVES=OFF` when you need standalone `.a` files.
-The `dev`, `dev-quick` and benchmark presets also use thin archives for the
+The `dev` and benchmark presets also use thin archives for the
 build-only SPIRV-Tools, SPIRV-Cross, HarfBuzz, Luau, ImGui, spdlog and
 Roblox-file compression libraries. Set
 `-DMONO_THIN_VENDOR_ARCHIVES=OFF` to keep those archives standalone; setting
@@ -94,7 +89,6 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | Preset | Use |
 |---|---|
 | `dev` | Default development build. |
-| `dev-quick` | Development tests with the fallback Tracy timer. |
 | `release` | Optimized shipping-cost build. |
 | `profile` | Instrumented profiling build. |
 | `server` | Headless server-only build. |
