@@ -7,6 +7,7 @@
 #include <engine/physics/OwnedStep.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -45,13 +46,20 @@ TEST_CASE("a client steps what its player owns and gives way to the server", "[p
 	const ecs::Entity crate = world.Box({-10, 5, 0}, {0.5f, 0.5f, 0.5f}, 10.0f);
 	const ecs::Entity ada = scene::AddPlayer(world.Store, "Ada");
 	REQUIRE(scene::SetNetworkOwner(world.Store, mine.Chassis, ada));
+	// A character's root is the server's to place even when its player owns it.
+	const ecs::Entity root = world.Box({-14, 5, 0}, {0.5f, 0.5f, 0.5f}, 10.0f);
+	world.Store.Set(root, scene::CharacterRoot{});
+	world.Store.Set(root, scene::NetworkOwner{ada});
+	// A replica holds no `WheelState`; a wheel without one would not roll.
+	for (const ecs::Entity joint : mine.Joints)
+		world.Store.Remove<scene::WheelState>(joint);
 	scene::PrepareGravity(world.Store);
 	const std::vector<ecs::Entity> parts = scene::ConstrainedAssembly(world.Store, mine.Chassis);
 	REQUIRE(parts.size() == 5);
 	for (const ecs::Entity part : parts)
 		world.Store.Set(part, scene::Motion{{0, 0, -6}, {}});
 
-	std::vector<ecs::Entity> others{crate, theirs.Chassis};
+	std::vector<ecs::Entity> others{crate, root, theirs.Chassis};
 	others.insert(others.end(), theirs.Wheels.begin(), theirs.Wheels.end());
 	std::vector<scene::Transform> placed;
 	std::vector<scene::Motion> moving;

@@ -2,6 +2,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -49,6 +50,9 @@ namespace engine::physics {
 				}
 				owned.insert(owned.end(), assembly.Parts.begin(), assembly.Parts.end());
 			}
+			// A character held in an owned seat moves with its player's intent,
+			// never with a claim, so it is the server's to place.
+			std::erase_if(owned, [&](Entity part) { return store.Has<scene::CharacterRoot>(part); });
 			std::sort(owned.begin(), owned.end(), OlderBody);
 			owned.erase(std::unique(owned.begin(), owned.end()), owned.end());
 			// A body the server put to sleep arrives without `Motion`; the owner
@@ -112,6 +116,18 @@ namespace engine::physics {
 														   const scene::VehicleController &row) {
 				if (Holds(owned, row.Chassis)) vehicles.push_back(controller);
 			});
+			// `WheelState` does not cross the wire, and a wheel without one is
+			// not driven.
+			std::vector<Entity> bare;
+			store.Query<const scene::Constraint, const scene::VehicleWheel>()
+				.Without<scene::WheelState>()
+				.Each([&](Entity wheel, const scene::Constraint &joint, const scene::VehicleWheel &) {
+					Entity chassis, body;
+					if (scene::JointBodies(store, joint, chassis, body) && Holds(owned, chassis))
+						bare.push_back(wheel);
+				});
+			for (const Entity wheel : bare)
+				store.Set(wheel, scene::WheelState{});
 			for (const Entity controller : vehicles) {
 				const scene::VehicleController &row = *store.Get<scene::VehicleController>(controller);
 				if (controller != driven) {

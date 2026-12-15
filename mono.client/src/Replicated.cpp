@@ -18,6 +18,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Integrate.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -42,6 +43,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -403,6 +405,43 @@ namespace client {
 			return std::nullopt;
 		}
 
+		// Whether `entity` is a body this client stepped for its player in the
+		// last tick (`Client::SubmitOwned`), whose row is then this machine's
+		// latest. A host that steps nothing, as Studio's Play does, has none.
+		bool SteppedHere(const Store &store, Entity entity) {
+			const auto *stepped = store.Resource<engine::physics::OwnedStep>();
+			return stepped != nullptr &&
+				   std::binary_search(
+					   stepped->Bodies.begin(), stepped->Bodies.end(), entity, [](Entity a, Entity b) {
+						   return a.Id < b.Id;
+					   }
+				   );
+		}
+
+		// `OwnedStep` is this session's run-ahead: a world saved with it would
+		// step bodies from a tick that never happened, so nothing is kept.
+		void WriteOwnedSteps(engine::core::ByteWriter &, const void *, size_t) {}
+		void ReadOwnedSteps(engine::core::ByteReader &, void *destination, size_t count) {
+			auto *steps = static_cast<engine::physics::OwnedStep *>(destination);
+			for (size_t index = 0; index < count; index++)
+				steps[index] = engine::physics::OwnedStep{};
+		}
+
+		// The local character's root and where its seat holds it, when it sits on
+		// a body this client steps. It is drawn there rather than where the
+		// authority last had it, or it would trail its own car.
+		std::optional<std::pair<Entity, CFrame>> SeatedHere(const Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			if (local == nullptr) return std::nullopt;
+			const auto *rig =
+				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, local->Instance));
+			if (rig == nullptr || !store.Has<engine::scene::CharacterHold>(rig->Root)) return std::nullopt;
+			const Entity seat = engine::scene::SeatOf(store, rig->Humanoid);
+			if (seat == engine::ecs::NULL_ENTITY || !SteppedHere(store, store.ParentOf(seat)))
+				return std::nullopt;
+			return std::pair{rig->Root, engine::scene::SeatedFrame(store, seat)};
+		}
+
 		// Publishes where the replica's own character is drawn this frame, which
 		// is the prediction rather than the authority's row, so the camera script
 		// (through `BasePart:GetRenderCFrame`) keeps the eye on the body it sees
@@ -424,6 +463,11 @@ namespace client {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const bool riding = prediction != nullptr && prediction->Active && prediction->Throat.Riding &&
 								store.Alive(prediction->Root);
+			const auto seated = SeatedHere(store);
+			if (seated && (prediction == nullptr || !prediction->Active)) {
+				drawn.Root = seated->first;
+				drawn.Frame = seated->second;
+			}
 			if (prediction != nullptr && prediction->Active) {
 				drawn.Root = prediction->Root;
 				drawn.Frame = PredictionPresentationFrame(store, *prediction);
@@ -591,6 +635,7 @@ namespace client {
 			const auto *prediction = store.Resource<LocalPlayerPrediction>();
 			const CFrame presented =
 				prediction && prediction->Active ? PredictionPresentationFrame(store, *prediction) : CFrame{};
+			const auto seated = SeatedHere(store);
 
 			// Which optional components the current row's table carries. Rows of
 			// one table arrive together and their component list is the same
@@ -599,7 +644,7 @@ namespace client {
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
-					 LodCustom = false, LodSettings = false, Effects = false;
+					 LodCustom = false, LodSettings = false, Effects = false, Owned = false;
 			} optional;
 			const auto columnsFor = [&store, &optional](Entity entity) {
 				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
@@ -618,11 +663,12 @@ namespace client {
 				optional.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
 				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
 				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
+				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
 			};
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
 				.Each(
-					[drawList, buffer, &store, reckonSeconds, &presented, &optional, &columnsFor](
+					[drawList, buffer, &store, reckonSeconds, &presented, &seated, &optional, &columnsFor](
 						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
 					) {
 						if (!visual.Visible) {
@@ -642,7 +688,12 @@ namespace client {
 						} else {
 							interpolated = buffer->Sample(entity);
 						}
-						const std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
+						// What this client steps is drawn as its last step left it.
+						if (optional.Owned && SteppedHere(store, entity)) predicted = transform.Frame;
+						if (seated && entity == seated->first) predicted = seated->second;
+						if (seated && limb != nullptr && limb->Root == seated->first)
+							predicted = seated->second * engine::scene::CharacterLimbFrame(store, *limb);
 						if (predicted.has_value()) {
 							interpolated = predicted;
 						}
@@ -731,6 +782,9 @@ namespace client {
 		engine::ecs::Components::Register<NativePlayerPrediction>(
 			"client.NativePlayerPrediction", WriteNativePredictions, ReadNativePredictions
 		);
+		engine::ecs::Components::Register<engine::physics::OwnedStep>(
+			"client.OwnedStep", WriteOwnedSteps, ReadOwnedSteps
+		);
 	}
 
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
@@ -795,9 +849,9 @@ namespace client {
 		// Per-world state belongs in the store.
 		store.SetResource(SnapshotBuffer{interpolation});
 
-		// A replica advances no physics, but its local camera still has to query
-		// the walls the authority sent. The broadphase is derived presentation
-		// state here: it indexes received colliders and never moves a body.
+		// A replica steps only the bodies its player owns (`Client::SubmitOwned`),
+		// and its local camera has to query the walls the authority sent. The
+		// broadphase indexes received colliders and moves no other body.
 		engine::physics::PreparePhysicsWorld(store);
 		// The fall the local prediction applies until the authority's
 		// replicated `scene::Gravity` arrives.

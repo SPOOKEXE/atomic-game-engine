@@ -11,6 +11,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -38,6 +39,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -631,6 +633,58 @@ TEST_CASE("what is drawn is interpolated between two received ticks", "[client][
 			previous = drawn;
 		}
 	}
+}
+
+TEST_CASE("a body this client steps is drawn from its step, with its driver on it", "[client][replication]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	const Entity player = store.Resource<engine::scene::LocalPlayer>()->Instance;
+	const Entity humanoid =
+		store.Get<engine::scene::Character>(store.Get<engine::scene::PlayerCharacters>(player)->Active)
+			->Humanoid;
+	const Entity mine = store.CreateInstance(engine::scene::PartClass(), "Car");
+	REQUIRE(store.SetParent(mine, engine::scene::WorkspaceOf(store)));
+	const Entity theirs = replica.Spawn();
+	store.Set(mine, engine::scene::NetworkOwner{player});
+	store.SetResource(engine::physics::OwnedStep{.Player = player, .Bodies = {mine}});
+	store.Set(theirs, engine::scene::NetworkOwner{store.Create()});
+	const auto drawn = [&](Entity entity) {
+		const auto &instances = replica.Instances();
+		const auto found = std::find_if(instances.begin(), instances.end(), [entity](const auto &instance) {
+			return instance.Source == entity.Id;
+		});
+		REQUIRE(found != instances.end());
+		return found->Frame.Position;
+	};
+	const auto receive = [&](uint64_t tick) {
+		for (const Entity body : {mine, theirs})
+			store.GetMutable<Transform>(body)->Frame = CFrame(Vector3{static_cast<float>(tick), 0, 0});
+		client::RecordReplicatedTick(store, tick);
+		replica.DrawFrames(FRAMES_PER_TICK);
+	};
+	for (uint64_t tick = 1; tick <= 12; tick++)
+		receive(tick);
+	// Somebody else's body trails by the interpolation delay; this one does not.
+	CHECK(drawn(theirs).X < 12.0f);
+	CHECK(drawn(mine).X == Approx(12.0f));
+
+	// A driver seated on it goes where the step put the seat, not where the
+	// authority last had the character.
+	const Entity seat = store.CreateInstance(engine::scene::AttachmentClass(), "Seat");
+	store.Set(seat, engine::scene::Attachment{CFrame(Vector3{0, 1, 0}), {}});
+	store.Set(seat, engine::scene::Seat{.Occupant = humanoid});
+	REQUIRE(store.SetParent(seat, mine));
+	store.Set(root, engine::scene::CharacterHold{.By = seat, .Humanoid = humanoid});
+	client::ReconcileLocalPlayerPrediction(store, 12, {});
+	receive(13);
+	const Vector3 sitting = engine::scene::SeatedFrame(store, seat).Position;
+	CHECK(sitting.X == Approx(13.0f));
+	CHECK((drawn(root) - sitting).Magnitude() < 0.001f);
+	const auto *pose = store.Resource<engine::scene::RenderPose>();
+	REQUIRE(pose != nullptr);
+	CHECK(pose->Root == root);
+	CHECK((pose->Frame.Position - sitting).Magnitude() < 0.001f);
 }
 
 TEST_CASE(

@@ -14,9 +14,10 @@
 // the client had the body in its last `OWNED_HISTORY` steps is the server
 // overruling it, and then the whole assembly takes the server's rows.
 //
-// A replica holds no `VehicleIntent`, so a driver sitting in a seat of an owned
-// vehicle drives it here with the direction they walk, as `scene::DriveSeats`
-// does on the server.
+// A replica holds no `VehicleIntent` and no `WheelState`, so a driver sitting in
+// a seat of an owned vehicle drives it here with the direction they walk, as
+// `scene::DriveSeats` does on the server. A character's root is never stepped:
+// the server places it from its player's intent and takes no claim for it.
 //
 // @tier L8 · shared
 

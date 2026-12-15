@@ -527,6 +527,10 @@ namespace client {
 		void SubmitMove(double nowSeconds);
 		std::optional<uint64_t> InputTickAt(uint64_t localTick) const;
 
+		// Steps what the local player owns (`physics::StepOwned`) with the move
+		// just sent, and sends the server where that left it, stamped `tick`.
+		void SubmitOwned(const engine::game::MoveInput &move, uint64_t tick, double nowSeconds);
+
 		// Gathers what the F4 panel shows, and moves the rate window on.
 		//
 		// **Not `const`, and not idempotent.** A byte *rate* is a derivative and

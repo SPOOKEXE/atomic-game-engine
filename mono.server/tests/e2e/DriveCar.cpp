@@ -1,6 +1,7 @@
 // A player on another machine drives the driving range's car: walks up to it,
-// steers it with the keys that walk, cannot put it somewhere else by saying so,
-// gets out, and is seen to fall limp by a second player.
+// steers it with the keys that walk, steps it on its own machine once it owns it,
+// cannot put it somewhere else by saying so, gets out, and is seen to fall limp
+// by a second player.
 //
 // One real server and two clients over UDP, on DrivingRange.luau with a few lines
 // after it that hand the car over and knock the player down.
@@ -9,15 +10,21 @@
 
 #include "../fixtures/ReplicationRemote.hpp"
 
+#include <engine/physics/OwnedStep.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/replication/Submission.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <iterator>
 
 TEST_SUITE_ID("server.e2e.drive-car")
@@ -96,6 +103,9 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 
 	Remote first;
 	REQUIRE(first.Start(0, WriteRange().string(), {"--seconds", "90"}));
+	// This player's machine steps what it owns, as `client::Client` does.
+	engine::physics::PreparePhysicsWorld(first.World);
+	scene::PrepareGravity(first.World);
 	REQUIRE(first.Join(400));
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
@@ -137,7 +147,47 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 		return at(first).Z < parked.Z - 6.0f && at(second).Z < parked.Z - 6.0f && Flag(first, "Owned");
 	}));
 
-	// It is this player's to place now, and a place a long way off is not believed.
+	// It is this player's to step now, as `Client::SubmitOwned` does once a tick:
+	// here it steers right while the keys it sends go straight on, and both
+	// players see the car turn, which only its claims can have done.
+	engine::physics::OwnedStep owned;
+	uint64_t tick = 0;
+	const auto next = [&] { return tick = std::max(tick + 1, first.Link->Applied()); };
+	const std::array<Name, 2> state{Name("scene.Transform"), Name("scene.Motion")};
+	const float straight = second.World.Get<Transform>(chassis)->Frame.LookVector().X;
+	size_t steps = 0, sent = 0;
+	auto due = std::chrono::steady_clock::now();
+	const bool turned = first.Wait(
+		[&] {
+			first.Walk({0, 0, -1});
+			second.Tick();
+			for (int late = 0; late < 4 && std::chrono::steady_clock::now() >= due; late++) {
+				due += std::chrono::microseconds(16667);
+				first.World.AdvanceTick(1.0f / 60.0f);
+				const std::span<const Entity> stepped =
+					engine::physics::StepOwned(first.World, owned, first.Mine, {0.6f, 0, -0.8f});
+				steps++;
+				if (!stepped.empty() &&
+					first.Link->SubmitState(
+						engine::replication::BuildSubmission(first.World, next(), stepped, state), first.Now
+					))
+					sent++;
+			}
+			due = std::max(due, std::chrono::steady_clock::now() - std::chrono::milliseconds(50));
+			return steps > 60 && second.World.Get<Transform>(chassis)->Frame.LookVector().X > straight + 0.3f;
+		},
+		6000
+	);
+	INFO("steps " << steps << ", sent " << sent << ", corrections " << owned.Corrections);
+	REQUIRE(turned);
+	CHECK(sent * 10 >= steps * 9);
+	CHECK(owned.Corrections <= 1);
+	CHECK(Flag(first, "Owned"));
+	CHECK(first.World.Get<Transform>(chassis)->Frame.LookVector().X > straight + 0.3f);
+	CHECK(std::abs(at(first).Y - parked.Y) < 0.3f);
+	CHECK((at(first) - at(second)).Magnitude() < 4.0f);
+
+	// It is this player's to place, and a place a long way off is not believed.
 	const Vector3 claimed{90, 40, 90};
 	const std::array<Entity, 1> entities{chassis};
 	const std::array<Name, 1> components{Name("scene.Transform")};
@@ -148,10 +198,7 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 		scratch.CreateAt(chassis);
 		scratch.Set(chassis, Transform{CFrame(claimed)});
 		(void)first.Link->SubmitState(
-			engine::replication::BuildSubmission(
-				scratch, first.Link->Applied() + claims, entities, components
-			),
-			first.Now
+			engine::replication::BuildSubmission(scratch, next(), entities, components), first.Now
 		);
 		claims++;
 		farthest = std::max(farthest, (at(second) - parked).Magnitude());

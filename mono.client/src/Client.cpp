@@ -53,6 +53,7 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/OwnedStep.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
@@ -62,6 +63,7 @@
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
+#include <engine/replication/Submission.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -2600,6 +2602,7 @@ namespace client {
 				(void)RecordPortalPredictionInput(store, tick, move, store.Time().Delta);
 				PredictLocalPlayerMove(store, move, store.Time().Delta);
 			});
+			SubmitOwned(move, tick, nowSeconds);
 
 			// **Cleared once the tap is actually on the wire**, and not when it
 			// was read. A submission that failed has not told the server
@@ -2616,6 +2619,25 @@ namespace client {
 				}
 			});
 		}
+	}
+
+	void Client::SubmitOwned(const engine::game::MoveInput &move, uint64_t tick, double nowSeconds) {
+		engine::replication::Delta claim;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			const engine::ecs::Entity player = local == nullptr ? engine::ecs::NULL_ENTITY : local->Instance;
+			if (!store.HasResource<engine::physics::OwnedStep>())
+				store.SetResource(engine::physics::OwnedStep{});
+			const std::span<const engine::ecs::Entity> stepped = engine::physics::StepOwned(
+				store, *store.ResourceMutable<engine::physics::OwnedStep>(), player, move.Direction
+			);
+			if (stepped.empty()) return;
+			const std::array<engine::core::Name, 2> state{
+				engine::core::Name("scene.Transform"), engine::core::Name("scene.Motion")
+			};
+			claim = engine::replication::BuildSubmission(store, tick, stepped, state);
+		});
+		if (!claim.Components.empty()) (void)Connection->SubmitState(claim, nowSeconds);
 	}
 
 	void Client::PollServer(double nowSeconds, bool presentationReady) {

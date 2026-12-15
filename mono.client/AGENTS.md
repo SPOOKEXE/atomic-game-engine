@@ -154,9 +154,13 @@ it beside the demo.
 
 Four things about it are deliberate and each hides a real failure:
 
-- **Nothing there advances the world.** Everything in it arrived. A simulation
-  system would be this process disagreeing with the authority once per tick, and
-  the disagreement grows rather than corrects. **Running a script is not
+- **Nothing there advances the world, except what its player owns.** Everything
+  else in it arrived. A simulation system would be this process disagreeing with
+  the authority once per tick, and the disagreement grows rather than corrects.
+  What `scene::NetworkOwner` gives this player is the other way round: the
+  authority takes this client's word for it. After each move `Client::SubmitOwned`
+  steps those bodies alone (`physics::StepOwned`), sends their rows, and draws
+  them and a driver seated on them from the step. **Running a script is not
   advancing the world**, which is why the VM below is not an exception to this:
   every write a script could make into a row is refused by `ecs::Store`.
 - **Nor is dead-reckoning a body that the buffer has run out of ticks for**, and
@@ -213,7 +217,7 @@ surface cameras, presented membership) are left out.
 | `character-control` | yes | no | The host submits the move and predicts it (`PredictLocalPlayerMove`). |
 | `character.link` | yes | no | `scene.Character` arrives linked; reclaiming an orphan destroys an authority row. |
 | `move-camera` | fallback eye only | no | The replica has no fallback eye. |
-| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `physics.query-record`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's. `RecordReplicatedTick` syncs the broadphase for camera queries. |
+| `physics.simulation`, `physics.contacts`, `physics.editable-mesh`, `physics.query-record`, `scene.world-membership`, `scene.world-membership.late`, `scene.gravity` | yes | no | Bodies are the server's, but for what this player owns, which `Client::SubmitOwned` steps. `RecordReplicatedTick` syncs the broadphase for camera queries. |
 | `wormhole.ride` | yes | no | Steps simulated bodies. The local character's prediction rides a throat in its own steps instead (below). |
 | `wormhole.frames`, `scene.terrain` | yes | no | Frame boxes and terrain chunks are authority rows that arrive. |
 | `scene.ownership` | yes | no | Ownership is the host's answer (`scene/Ownership.hpp`). |

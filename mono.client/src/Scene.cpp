@@ -1088,6 +1088,10 @@ namespace client {
 		{"client.NativePlayerPrediction",
 		 "The replay clock and retained inputs the client reconciles its natively predicted player against.",
 		 true},
+		{"client.OwnedStep",
+		 "The bodies the local player owns as this client last stepped them, with their recent places, so "
+		 "an arriving row is told apart from the authority overruling them. Never saved.",
+		 true},
 	};
 
 	void RegisterClientComponents() {
