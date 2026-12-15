@@ -97,6 +97,8 @@ TEST_CASE("device particles stay in their place when the origin moves", "[render
 		settings->Lifetime = core::NumberRange{4.0f, 4.0f};
 		settings->Speed = core::NumberRange{4.0f, 8.0f};
 		settings->LightInfluence = 0.0f;
+		settings->NoiseStrength = 60.0f;
+		settings->NoiseFrequency = 0.37f;
 
 		render::View view = OriginView(181);
 		const CapturedImage empty = Draw(fixture, view);

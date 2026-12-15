@@ -807,6 +807,38 @@ TEST_CASE("resident force modules accelerate and cap a particle", "[effects]") {
 	CHECK(speed <= 1.001f);
 }
 
+TEST_CASE("noise stays where it is in the world when the origin moves", "[effects][world-origin]") {
+	Store still("effects_test"), moved("effects_test");
+	for (Store *store : {&still, &moved}) {
+		auto &settings = Settings(*store, MakeEmitter(*store));
+		settings.Rate = 60.0f;
+		settings.Lifetime = NumberRange{10.0f, 10.0f};
+		settings.NoiseStrength = 40.0f;
+		settings.NoiseFrequency = 0.37f;
+		settings.NoiseScrollSpeed = 2.0f;
+	}
+	float apart = 0.0f;
+	for (int tick = 0; tick < 60; tick++) {
+		if (tick == 20) REQUIRE(engine::world::ShiftWorldOrigin(moved, {1, 0, 0}));
+		if (tick == 40) REQUIRE(engine::world::ShiftWorldOrigin(moved, {0, -1, 1}));
+		Frame(still, 1.0f / 60.0f);
+		Frame(moved, 1.0f / 60.0f);
+		const auto *here = still.Resource<ParticleSystem>();
+		const auto *there = moved.Resource<ParticleSystem>();
+		REQUIRE(here->Statistics.Live == there->Statistics.Live);
+		for (size_t at = 0; at < here->Statistics.Live; at++) {
+			const engine::world::WorldPoint place =
+				engine::world::WorldPointOf(moved, there->States[at].Position);
+			const Vector3 other{
+				static_cast<float>(place.X), static_cast<float>(place.Y), static_cast<float>(place.Z)
+			};
+			apart = std::max(apart, (other - here->States[at].Position).Magnitude());
+		}
+	}
+	CHECK(still.Resource<ParticleSystem>()->Statistics.Live > 40);
+	CHECK(apart < 0.01f);
+}
+
 TEST_CASE("particle force controls survive component serialisation", "[effects]") {
 	engine::effects::RegisterEffectComponents();
 

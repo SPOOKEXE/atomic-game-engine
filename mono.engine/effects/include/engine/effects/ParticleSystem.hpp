@@ -65,6 +65,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -216,6 +217,10 @@ namespace engine::effects {
 	// @return The half-extent, or zero.
 	core::Vector3 HalfExtentOf(const ecs::Store &store, ecs::Entity emitter);
 
+	// `EmitterBlock::NoisePhase` of a noise with this frequency in a world whose
+	// position zero is at `origin`. Zero at the world's own zero.
+	core::Vector3 NoisePhaseAt(const world::WorldPoint &origin, float frequency);
+
 	// One live emitter's runtime state, beside the sampled curves.
 	//
 	// **Everything the step needs and nothing else**, which is the whole of why
@@ -271,6 +276,10 @@ namespace engine::effects {
 		float RadialAcceleration = 0.0f;
 		float TangentialAcceleration = 0.0f;
 		//@}
+
+		// What each axis of the noise adds to its angle so that the pattern stays
+		// where it is in the world when the origin moves. See `NoisePhaseAt`.
+		core::Vector3 NoisePhase;
 
 		// Which tenancy of this run of the pool the block is on.
 		//

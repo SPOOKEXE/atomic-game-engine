@@ -412,6 +412,7 @@ namespace engine::effects {
 				block.NoiseStrength = emitter.NoiseStrength;
 				block.NoiseFrequency = emitter.NoiseFrequency;
 				block.NoiseScrollSpeed = emitter.NoiseScrollSpeed;
+				block.NoisePhase = NoisePhaseAt(world::WorldPointOf(store, {}), emitter.NoiseFrequency);
 				block.RadialAcceleration = emitter.RadialAcceleration;
 				block.TangentialAcceleration = emitter.TangentialAcceleration;
 				block.Locked = emitter.LockedToPart;
@@ -1588,6 +1589,20 @@ namespace engine::effects {
 		return live;
 	}
 
+	core::Vector3 NoisePhaseAt(const world::WorldPoint &origin, float frequency) {
+		// The factors are those of the noise in `ProceduralForce` and
+		// `particle-step.comp`.
+		const auto angle = [&](double metres) {
+			const double turns = std::fmod(metres * double{frequency}, 2.0 * std::numbers::pi);
+			return std::isfinite(turns) ? static_cast<float>(turns) : 0.0f;
+		};
+		return {
+			angle(origin.Y * 1.7 + origin.Z * 2.3),
+			angle(origin.Z * 1.3 + origin.X * 2.1),
+			angle(origin.X * 1.9 + origin.Y * 1.5),
+		};
+	}
+
 	// --- the step ------------------------------------------------------------
 
 	namespace {
@@ -1645,11 +1660,13 @@ namespace engine::effects {
 			if (block.NoiseStrength != 0.0f) {
 				const Vector3 point = state.Position * block.NoiseFrequency;
 				const float phase = state.Age * block.NoiseScrollSpeed;
-				force = force + Vector3{
-									std::sin(point.Y * 1.7f + point.Z * 2.3f + phase),
-									std::sin(point.Z * 1.3f + point.X * 2.1f + phase * 1.11f),
-									std::sin(point.X * 1.9f + point.Y * 1.5f + phase * 1.23f),
-								} * block.NoiseStrength;
+				const Vector3 angles{
+					point.Y * 1.7f + point.Z * 2.3f + phase,
+					point.Z * 1.3f + point.X * 2.1f + phase * 1.11f,
+					point.X * 1.9f + point.Y * 1.5f + phase * 1.23f,
+				};
+				const Vector3 at = angles + block.NoisePhase;
+				force = force + Vector3{std::sin(at.X), std::sin(at.Y), std::sin(at.Z)} * block.NoiseStrength;
 			}
 			return force;
 		}

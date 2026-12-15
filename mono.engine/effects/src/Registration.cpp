@@ -261,7 +261,8 @@ namespace engine::effects {
 	}
 
 	namespace {
-		// Moves live particles and recorded trail points with a world's origin.
+		// Moves live particles, the noise that pushes them and recorded trail
+		// points with a world's origin.
 		// An emitter's own frame and the ribbons are worked out again from the
 		// instances, which the scene moves.
 		void ShiftEffects(ecs::Store &store, const core::Vector3 &delta) {
@@ -270,6 +271,11 @@ namespace engine::effects {
 					state.Position = state.Position + delta;
 				for (ParticleInstance &instance : particles->Instances)
 					instance.Position = instance.Position + delta;
+				const world::WorldPoint origin = world::WorldPointOf(store, {});
+				for (EmitterBlock &block : particles->Blocks) {
+					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
+					if (block.NoiseStrength != 0.0f) block.Revision++;
+				}
 			}
 			store.Each<Trail>([&](ecs::Entity entity, Trail &trail) {
 				if (scene::HasOwnSpace(store, entity)) return;

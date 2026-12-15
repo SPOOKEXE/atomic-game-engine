@@ -169,7 +169,7 @@ namespace engine::render {
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
-		constexpr uint32_t PARTICLE_PARAM_WORDS = 72;
+		constexpr uint32_t PARTICLE_PARAM_WORDS = 75;
 		constexpr uint32_t PARTICLE_TIMELINE_MAX_WORDS = 16u * 1024u * 1024u / sizeof(uint32_t);
 		constexpr uint32_t PARTICLE_PARAM_ROTATION = 0;
 		constexpr uint32_t PARTICLE_PARAM_POSITION = 4;
@@ -214,6 +214,7 @@ namespace engine::render {
 		constexpr uint32_t PARTICLE_PARAM_FIELD_FLAGS = 69;
 		constexpr uint32_t PARTICLE_PARAM_TIMELINE_OFFSET = 70;
 		constexpr uint32_t PARTICLE_PARAM_TIMELINE_SCALE = 71;
+		constexpr uint32_t PARTICLE_PARAM_NOISE_PHASE = 72;
 
 		// The four curves, in a second table indexed by block. Words rather than
 		// floats because the colour curve is packed RGB and the other three are
@@ -272,7 +273,7 @@ namespace engine::render {
 			"the four curves must fit inside one row of the table"
 		);
 		static_assert(
-			PARTICLE_PARAM_SHAPE_DIRECTION < PARTICLE_PARAM_WORDS,
+			PARTICLE_PARAM_NOISE_PHASE + 3 == PARTICLE_PARAM_WORDS,
 			"the parameters must fit inside one row of the table"
 		);
 
@@ -368,6 +369,7 @@ namespace engine::render {
 												(field.TwoDimensional ? 4u : 0u);
 			words[PARTICLE_PARAM_TIMELINE_OFFSET] = timelineOffset;
 			PutFloat(words, PARTICLE_PARAM_TIMELINE_SCALE, block.FlipbookTimelineScale);
+			PutVector(words, PARTICLE_PARAM_NOISE_PHASE, block.NoisePhase);
 		}
 
 		// Fills one row of the curve table.
