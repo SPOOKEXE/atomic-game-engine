@@ -69,10 +69,15 @@ namespace engine::physics {
 		}
 
 		// What `part` stands, or null when nothing is asked of it. A piece that fell
-		// has broken already.
+		// has broken already, and limits that are not finite or are below zero ask
+		// for nothing.
 		const scene::BreakLimits *LimitsOf(const ecs::Store &store, ecs::Entity part) {
 			if (!store.Alive(part) || store.Has<scene::FallenPiece>(part)) return nullptr;
-			return store.Get<scene::BreakLimits>(part);
+			const scene::BreakLimits *limits = store.Get<scene::BreakLimits>(part);
+			if (limits == nullptr) return nullptr;
+			for (const float value : {limits->Impulse, limits->Stress, limits->StressSeconds})
+				if (!std::isfinite(value) || value < 0.0f) return nullptr;
+			return limits;
 		}
 
 		// One over the mass a part moves with: its assembly's, and zero for

@@ -448,6 +448,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `physics-cell-size-counterbalance [samples]` | Repeat pile, stack, scattered and mixed-scale cell orders in fresh processes. Default: `5`. |
 | `physics-cell-size-sweep [samples]` | Compare grid cells on the dense pile and stacked/scattered controls. Default: `5`. |
 | `physics-contact-policy-bench [samples]` | Measure what contact reports and contact rules cost a tick of 4,000 awake boxes. Default: `20`. |
+| `physics-destruction-soak` | Shoot down twelve rounds of walls with refused groups, limits that are not numbers and welds to removed parts, and check each destruction limit holds and memory comes back. |
 | `physics-destruction-bench [samples]` | Measure breakable structures of 512 and 4,096 pieces standing, struck and coming down. Default: `20`. |
 | `physics-pile-cell-bench [samples]` | Compare candidate counts and stage costs for the deterministic 4,000-body pile. Default: `1`. |
 | `physics-rigid-quality [only] [large] [ticks] [replay]` | Measure rigid solver time and stack quality. Defaults: empty, `0`, `60`, `240`. |

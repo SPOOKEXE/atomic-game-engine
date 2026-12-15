@@ -6,9 +6,11 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/BreakReport.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -18,6 +20,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.breakreports")
@@ -170,6 +174,7 @@ TEST_CASE(
 	struct Outcome {
 		std::vector<uint64_t> Reports;
 		std::vector<Vector3> Places;
+		std::vector<float> Turns;
 		bool operator==(const Outcome &) const = default;
 	};
 	const auto run = [](uint32_t workers) {
@@ -201,6 +206,8 @@ TEST_CASE(
 			world.Store.Each<const scene::Transform, const scene::Simulated>(
 				[&](Entity, const scene::Transform &placed, const scene::Simulated &) {
 					outcome.Places.push_back(placed.Frame.Position);
+					const auto turn = placed.Frame.Rotation();
+					outcome.Turns.insert(outcome.Turns.end(), {turn.w, turn.x, turn.y, turn.z});
 				}
 			);
 		}
@@ -209,5 +216,110 @@ TEST_CASE(
 	};
 	const Outcome one = run(1);
 	CHECK_FALSE(one.Reports.empty());
-	CHECK(one == run(4));
+	CHECK(one == run(2));
+	CHECK(one == run(5));
+}
+
+// A long run of hostile content: a group over its piece limit, limits that are
+// not numbers or below zero, welds to removed parts and to themselves, and
+// rounds of walls shot down and cleared away. Every limit holds each tick, and
+// the world gives back what each round took. Run with `just physics-destruction-soak`.
+TEST_CASE("destruction stays bounded under hostile content, round after round", "[.][destruction-soak]") {
+	World world;
+	constexpr scene::DestructionLimits LIMITS{.PiecesPerTick = 16, .FallenPieces = 96, .GroupPieces = 200};
+	world.Store.SetResource(LIMITS);
+	const size_t parts = world.Store.CountMatching<const scene::Transform>();
+	const auto stats = [&] {
+		return physics::PhysicsWorldOfRoot(world.Store, ecs::NULL_ENTITY)->MemoryStats().Total();
+	};
+	size_t retained = 0;
+	uint64_t refused = 0;
+
+	for (int round = 0; round < 12; round++) {
+		const Entity group = world.Store.CreateInstance(ecs::Classes::Find(Name("BreakGroup")), "Round");
+		REQUIRE(world.Store.SetParent(group, world.Workspace));
+		scene::BreakGroup policy;
+		policy.DebrisLifetime = 1.5f;
+		world.Store.Set(group, policy);
+		// Two walls of 128 pieces in one group: over `GroupPieces`, so it refuses to break.
+		for (const float z : {0.0f, -4.0f}) {
+			const Entity whole = world.Box({0, 2, z}, {16, 4, 0.5f}, 128.0f, true);
+			world.Store.Set(whole, scene::BreakLimits{5.0f, 0.0f, 0.0f});
+			REQUIRE(scene::BakePieces(world.Store, group, whole, {16, 8, 1}, world.Floor) == 128);
+		}
+		CHECK(scene::BreakPieces(world.Store, group, {}).Refused);
+		// A wall in its own group that does break.
+		const Entity wall = world.Store.CreateInstance(ecs::Classes::Find(Name("BreakGroup")), "Wall");
+		REQUIRE(world.Store.SetParent(wall, world.Workspace));
+		world.Store.Set(wall, policy);
+		const Entity whole = world.Box({0, 2, 6}, {12, 4, 0.5f}, 96.0f, true);
+		world.Store.Set(whole, scene::BreakLimits{5.0f, 0.0f, 0.0f});
+		REQUIRE(scene::BakePieces(world.Store, wall, whole, {12, 8, 1}, world.Floor) == 96);
+		// Limits that are no limit at all, on parts that are struck.
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		std::vector<Entity> odd;
+		for (const scene::BreakLimits limits :
+			 {scene::BreakLimits{nan, nan, nan}, scene::BreakLimits{-1.0f, -1.0f, -1.0f},
+			  scene::BreakLimits{std::numeric_limits<float>::infinity(), nan, -2.0f}}) {
+			const Entity part = world.Box({-12.0f + 3.0f * static_cast<float>(odd.size()), 1, 10}, {2, 2, 2}, 1, true);
+			world.Store.Set(part, limits);
+			REQUIRE(world.Store.SetParent(part, wall));
+			odd.push_back(part);
+		}
+		// Welds to a part that is gone and to the part itself.
+		const Entity gone = world.Box({20, 1, 20}, {1, 1, 1}, 1, false);
+		world.Store.DestroyInstance(gone);
+		for (const Entity other : {gone, odd[0]}) {
+			const Entity weld =
+				world.Store.CreateInstance(ecs::Classes::Find(Name("WeldConstraint")), "WeldConstraint");
+			world.Store.Set(weld, scene::WeldConstraint{odd[0], other});
+			REQUIRE(world.Store.SetParent(weld, odd[0]));
+		}
+		// Balls at everything.
+		std::vector<Entity> balls;
+		for (int at = 0; at < 60; at++) {
+			const float x = static_cast<float>(at % 15) - 7.0f;
+			const float y = 0.5f + static_cast<float>(at / 15);
+			const Entity ball = world.Box({x, y, 10.0f}, {0.6f, 0.6f, 0.6f}, 20.0f, false);
+			REQUIRE(physics::SetLinearVelocity(world.Store, ball, {0, 0, -18}));
+			balls.push_back(ball);
+		}
+		for (int at = 0; at < 3; at++) {
+			const Entity ball = world.Box({-12.0f + 3.0f * static_cast<float>(at), 1, 14}, {0.6f, 0.6f, 0.6f}, 50.0f, false);
+			REQUIRE(physics::SetLinearVelocity(world.Store, ball, {0, 0, -25}));
+			balls.push_back(ball);
+		}
+
+		for (int tick = 0; tick < 240; tick++) {
+			const std::vector<BreakReport> reports = world.Tick();
+			CHECK(reports.size() <= physics::MAXIMUM_BREAK_REPORTS);
+			for (const BreakReport &report : reports)
+				CHECK(std::find(odd.begin(), odd.end(), report.Part) == odd.end());
+			CHECK(world.Fallen() <= LIMITS.FallenPieces);
+			CHECK(world.Store.Resource<scene::DestructionState>()->TickPieces <= LIMITS.PiecesPerTick);
+		}
+		const auto &state = *world.Store.Resource<scene::DestructionState>();
+		CHECK(state.Released > 0);
+		// Each blow on the large group is refused again, and none of it falls.
+		CHECK(state.Refused > refused);
+		refused = state.Refused;
+		size_t fellFromLarge = 0;
+		world.Store.Each<const scene::FallenPiece>([&](Entity piece, const scene::FallenPiece &) {
+			fellFromLarge += scene::BreakGroupOf(world.Store, piece) == group ? 1 : 0;
+		});
+		CHECK(fellFromLarge == 0);
+
+		// Clear the round away; the world is back to where it started.
+		for (const Entity ball : balls)
+			if (world.Store.Alive(ball)) world.Store.DestroyInstance(ball);
+		world.Store.DestroyInstance(group);
+		world.Store.DestroyInstance(wall);
+		for (int tick = 0; tick < 4; tick++)
+			(void)world.Tick();
+		CHECK(world.Store.CountMatching<const scene::Transform>() == parts);
+		CHECK(world.Fallen() == 0);
+		const size_t now = stats().RetainedBytes;
+		if (round == 2) retained = now;
+		if (round > 2) CHECK(now <= retained + retained / 4);
+	}
 }

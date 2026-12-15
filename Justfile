@@ -2946,6 +2946,14 @@ physics-contact-policy-bench samples="20":
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.contact-policy --samples {{samples}}
 
+# Hostile destruction content, round after round, checked every tick.
+[group('bench-physics')]
+[doc("Shoot down rounds of walls with hostile limits and welds, and check every destruction limit holds.")]
+physics-destruction-soak:
+    cmake --preset release-tests > /dev/null
+    cmake --build --preset release-tests --target test_physics
+    ./.cache/build/release-tests/tests/test_physics '[destruction-soak]'
+
 # A breakable wall standing, struck once and coming down.
 [group('bench-physics')]
 [doc("Measure what breakable structures cost standing and breaking.")]
