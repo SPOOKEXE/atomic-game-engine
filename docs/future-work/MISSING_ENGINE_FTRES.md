@@ -342,6 +342,14 @@ First useful slices: a four-wheel vehicle on rough ground, then a character
 falling down stairs and recovering. Verify against moving platforms and
 networked ownership changes before adding tuning-heavy specialist models.
 
+Vehicles and ragdolls are built: a car of ordinary parts with `WheelConstraint`s
+and a `VehicleController`, driven through one lease by a seated player, a bot, a
+script or a replay; whole-assembly ownership the server judges and takes back;
+and a `RagdollController` that makes a character go limp on the shared solver and
+get up where there is room. `DrivingRange.luau` shows both. What they miss is in
+"Vehicles" and "Character ragdolls" in the
+[physics plan](../system-plans/physics-expansion.md). Buoyancy is not built.
+
 ### P05. Bounded destruction and breakable assemblies
 
 P2 for destruction games; P3 otherwise. Planned in the physics plan.

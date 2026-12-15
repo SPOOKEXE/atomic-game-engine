@@ -611,6 +611,13 @@ capsule pose (overlap and support check), copies root velocity, disables the
 bodies and resumes `Step`; with no safe pose the character stays ragdolled.
 Place files save configuration, not a collapsed pose.
 
+Built in v0.27.0, as "Character ragdolls" in the
+[physics plan](../physics-expansion.md#character-ragdolls) says. The whole rig
+goes limp rather than a masked part of it: a bone with no limb keeps what the
+animator last gave it. The character is held through `CharacterHold`, the same
+hold a seat uses, and the limbs are written back to the bones by
+`scene::PoseRagdolls` on each viewer.
+
 ### Swim and seat
 
 Climbing is built: a `Climbable` hit from `MoveCharacter` lets the motor rise
@@ -618,6 +625,12 @@ and the `Climbing` state follow. Swim and seat each become a motor path in
 `CharacterController.Motor` plus a state, with an engine query where needed
 (water volume lookup, seat attachment) returning facts into `ctx`; policy
 stays in Luau.
+
+Seat is built in v0.27.0, not as a motor path: a `Seat` holds its occupant
+through `CharacterHold`, the capsule rides where the seat is, and the occupant's
+walking intent becomes the vehicle's (`scene::DriveTowards`). Jump leaves, beside
+the vehicle where there is room. `Animate.luau` plays the sit pose for the
+`Seated` state. Swim is still to do.
 
 ### Authored state graphs
 

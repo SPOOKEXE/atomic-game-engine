@@ -181,4 +181,5 @@ input otherwise.
 | Studio tier labels, Simulation inspector (tier, animator tracks), joint cap view | built in v0.26.2 |
 | Intent actions and acknowledgements, shared-control mixer, outfit editing (`ApplyOutfit`, registered presets, textures, scale), a `StarterCharacter` model | later, see [runtime.md](runtime.md#later) |
 | JavaScript controller modules, Studio "Reset PlayerModule" | later, see [player-scripts.md](player-scripts.md) |
-| Layered clothing, ragdoll, swim and seat, tracked poses, retargeting, node-graph authoring | later, see [runtime.md](runtime.md#later) and [animation.md](animation.md#later) |
+| Ragdolls that get up where there is room, seats that drive a vehicle | built in v0.27.0, see [runtime.md](runtime.md#ragdoll-handoff) |
+| Layered clothing, swim, tracked poses, retargeting, node-graph authoring | later, see [runtime.md](runtime.md#later) and [animation.md](animation.md#later) |

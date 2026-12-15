@@ -600,6 +600,36 @@ Network authority for a vehicle covers its complete constrained assembly.
 Ownership cannot be split wheel by wheel. The server validates speed, force,
 possession, and divergence, and may revoke authority atomically.
 
+Built. `scene/vehicles/Vehicles.hpp` holds the parts: a `VehicleController`
+names the chassis, and every `WheelConstraint` whose `Attachment0` is on the
+chassis or on a part welded to it is one of its wheels. A `WheelConstraint` is a
+`Constraint` with the axle free about X and 0.2 m of sprung travel on Y, so the
+suspension is the joint solver's and the tyre is an ordinary contact. Each step,
+`physics/src/Vehicles.cpp` turns the controller's `VehicleIntent` into each
+wheel's steering (Ackermann about the unsteered axle) and motor speed and torque,
+and writes `WheelState` after it: ground, contact, compression, load, spin and
+slip. Nothing else moves a body.
+
+`VehicleIntent` is held through one lease at a time, a player, a bot, a script or
+a replay, as a character's is. A `Seat` on the chassis gives a sitting
+character's walking intent to the car (`scene/vehicles/Seats.hpp`); a script
+drives with `VehicleController:Drive` and `:StopDriving`. The same commands give
+the same car the same motion whoever writes them.
+
+Authority is whole: `scene::SetNetworkOwner` on any part hands over every part
+joined to it, or refuses. On the server, `physics::OwnedStateGuard` judges each
+claimed assembly before the step: speed, acceleration, divergence from where the
+server had it, and joints pulled apart. A bad claim is put back whole; too many
+in a row, or a player who no longer drives, and the server takes the car back.
+
+`VehicleIntent` and `WheelState` are not replicated. A client sees the car's
+bodies move and reads zeros for the wheel state. A client that owns a car does
+not yet simulate it locally: what it may send is judged, but nothing in the
+client writes it. The raycast-wheel mode is not built.
+
+`DrivingRange.luau` has a car to walk up to and drive, and one a script drives
+round a circle.
+
 ## Character ragdolls
 
 The character plan keeps the default upright character on one kinematic capsule.
@@ -629,6 +659,27 @@ character ragdolled rather than teleporting through geometry.
 
 Player respawn, camera, possession, and input routing remain in `Players` and
 client bindings. Physics reports the bodies and character state only.
+
+Built. A `RagdollController` under a character's model (`Active`, `AutoRecover`,
+`MinimumTime`, `RestSpeed`, `Mass`; read-only `Limp`, `Blocked`, `Revision`)
+switches it. Its `RagdollLimb` children name each limb's bone, parent bone,
+group, shape, size, offset, joint limits in degrees and mass share, at most 32;
+with none it uses six R6 limbs. `physics/src/Ragdolls.cpp` makes the limbs in
+`character.ragdolls` before the step, from the pose the rig has and the root's
+motion, joined by limited ball sockets on the shared solver. Limbs of one named
+group do not collide with each other. The capsule is held (`CharacterHold`) and
+follows the limbs; the humanoid's state is `Ragdoll`. A world holds at most 256
+limp at once.
+
+It gets up once it has been down `MinimumTime` and the limbs move slower than
+`RestSpeed`, at the nearest place within four metres the capsule fits with
+nothing solid on the way, and with the limbs' momentum. With no such place it
+stays down and `Blocked`, and looks again every 15 ticks. A dead character stays
+limp.
+
+The limbs replicate as ordinary parts. Every viewer poses the rig from them in
+`pose-ragdolls`, blending in and out over 0.25 s. The server poses nothing, so a
+character that goes limp on the server does so from its rest pose.
 
 ## Triggers and contact events
 
@@ -896,8 +947,9 @@ Studio adds editing and diagnostics over the same ECS rows:
 - collider shape, centre of mass, inertia, and assembly-root overlays
 - sleeping, CCD, trigger, island, and network-owner visual modes
 - live contact points, normals, impulses, and material-pair inspection
-- vehicle suspension and wheel-contact diagnostics
-- ragdoll limit preview and recovery-volume validation
+- done: vehicle suspension and wheel-contact diagnostics, the overlay's Wheels
+- done: ragdoll limit preview, the overlay's Ragdoll Limbs, and recovery-volume
+  validation in the problem list
 
 Properties and Components edit the registered instance data directly. Gizmos
 queue the same property mutations as numeric fields, participate in undo, and
@@ -911,7 +963,9 @@ until the physics revision changes.
 The Problems tab lists today: joints without an attachment or with one that is
 not on a part, welds missing a part, limits whose lower end is above the upper,
 actuators without a force or torque cap, break limits that are negative or not
-finite, break groups over the world's limits, and all 32 collision groups taken.
+finite, break groups over the world's limits, what `physics::CheckVehicles` and
+`physics::CheckRagdolls` find wrong with a vehicle or a ragdoll, and all 32
+collision groups taken.
 
 Studio validates missing attachments, cross-world endpoints, contradictory
 rigid cycles, invalid limits, unbounded motors, unsupported CCD shapes, collision
@@ -1022,13 +1076,29 @@ thin wall, moving platform and portal seam, without tunnelling or unbounded work
 
 ### Phase 5: vehicles and ragdolls
 
-- build the neutral vehicle controller and physical-wheel reference vehicle
-- validate whole-assembly authority transfer
-- build ragdoll activation, self-collision groups, and recovery
-- connect character state without adding player data to physics
+Done, as in [Vehicles](#vehicles) and [Character ragdolls](#character-ragdolls).
 
-Acceptance requires human, bot, and replay drivers to use the same intent and
-produce the same authoritative results.
+- done: the neutral vehicle controller and physical-wheel reference vehicle
+- done: whole-assembly authority, judged, put back and taken back
+- done: ragdoll activation, self-collision groups, and recovery
+- done: character state (`Seated`, `Ragdoll`) with no player data in physics
+
+Accepted by `physics/tests/Vehicles.cpp` ("the same intent drives the same car
+whoever writes it"), `physics/tests/HeldCharacters.cpp` for a seated driver of
+each kind, and `server/tests/e2e/DriveCar.cpp`: a player on another machine walks
+to `DrivingRange`'s car, drives it with the keys that walk, is not believed when
+it claims the car is elsewhere, and is seen by a second player to fall limp and
+get up.
+
+`just vehicle-ragdoll-bench` (`bench`, Ryzen 9 9900X, 23 workers, median of six
+runs on a loaded machine), one step at 60 Hz:
+
+| Scene | Step |
+|---|---|
+| 64 cars driving on four floor materials | 58 us |
+| The same 64 cars parked, handbrake on | 14 us |
+| 64 ragdolls of six limbs, at rest | 62 us |
+| The same 64 characters standing | 14 us |
 
 ### Phase 6: destruction seam and tooling
 
@@ -1097,6 +1167,8 @@ ragdoll self-collision.
 - CCD contact events match discrete event semantics
 
 ### Vehicles and ragdolls
+
+All in `physics/tests/{Vehicles,Ragdolls,HeldCharacters,OwnedState,RigChecks}.cpp`.
 
 - suspension settles under known chassis mass
 - steering, motor, and brake inputs are fixed-tick deterministic
