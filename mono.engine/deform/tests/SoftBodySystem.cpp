@@ -832,7 +832,8 @@ TEST_CASE("max distance and a backstop hold MeshCloth vertices near their animat
 namespace {
 	// Two 9 x 9 sheets over one ball, the outer 0.4 above the inner on layer
 	// 1 with `mass` and `coupling`. Returns the closest the two sheets' middles
-	// came after landing and the height of the inner sheet's middle.
+	// came after landing and the mean height of the inner sheet's middle since: the
+	// sheets still bounce, so one tick's height says little.
 	std::pair<float, float> Layered(
 		float mass, float coupling, bool hammock = false, scene::ClothSolver solver = scene::ClothSolver::XPBD
 	) {
@@ -872,19 +873,19 @@ namespace {
 		auto *limits = sheet.Store.GetMutable<scene::ClothLimits>(outer);
 		limits->Layer = 1;
 		limits->LayerCoupling = coupling;
-		float closest = 1e9f;
-		for (int i = 0; i < 240; ++i) {
+		float closest = 1e9f, height = 0.0f;
+		constexpr int LANDED = 60, TICKS = 240;
+		for (int i = 0; i < TICKS; ++i) {
 			sheet.Run(1);
-			if (i < 60) continue;
+			if (i < LANDED) continue;
 			const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
 			const auto b = deform::DeformedVertices(sheet.Store, outer);
 			REQUIRE(a);
 			REQUIRE(b);
 			closest = std::min(closest, (*b)[4 * 9 + 4].Y - (*a)[4 * 9 + 4].Y);
+			height += (*a)[4 * 9 + 4].Y;
 		}
-		// How far the inner sheet's middle sank.
-		const auto a = deform::DeformedVertices(sheet.Store, sheet.Cloth);
-		return {closest, (*a)[4 * 9 + 4].Y};
+		return {closest, height / float(TICKS - LANDED)};
 	}
 }
 
