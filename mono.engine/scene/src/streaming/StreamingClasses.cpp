@@ -8,6 +8,7 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 
 #include <algorithm>
@@ -363,6 +364,7 @@ namespace engine::scene {
 		RegisterStreamingLeaseComponents();
 		RegisterCellSimulationComponents();
 		RegisterWorldOriginComponents();
+		RegisterWorldShardComponent();
 	}
 
 	ecs::ClassId StreamingCellClass() {

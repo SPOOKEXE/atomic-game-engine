@@ -17,6 +17,7 @@
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -90,6 +91,8 @@ namespace engine::scene {
 			std::vector<Entity> Rows;
 			// Each row's subtree, by row id.
 			std::vector<std::pair<uint64_t, uint32_t>> Owners;
+			// What simulates and is always loaded, which no cell holds.
+			std::vector<Entity> Lasting;
 		};
 
 		SimulatedSubtrees::Key KeyOf(const ecs::Store &store) {
@@ -107,11 +110,14 @@ namespace engine::scene {
 			out.Subtrees.clear();
 			out.Rows.clear();
 			out.Owners.clear();
+			out.Lasting.clear();
 			std::vector<std::pair<Entity, Entity>> found;
 			const auto take = [&](Entity row) {
 				if (store.Has<OutsideWorld>(row)) return;
 				if (const Entity root = StreamedRootOf(store, row); root != NULL_ENTITY)
 					found.emplace_back(root, row);
+				else
+					out.Lasting.push_back(row);
 			};
 			store.Each<const Motion>([&](Entity row, const Motion &) { take(row); });
 			store.Each<const Humanoid>([&](Entity row, const Humanoid &) { take(row); });
@@ -277,6 +283,15 @@ namespace engine::scene {
 				return const_cast<CellActivity *>(Activities.Find(cell));
 			}
 
+			// Marks what is off the grid. No cell can have it.
+			static constexpr CellCoordinate NOWHERE{std::numeric_limits<int32_t>::max(), 0, 0};
+
+			// Whether another shard simulates what is in a cell. What is in no
+			// cell is the home shard's.
+			static bool IsForeign(const WorldShard &shard, const CellCoordinate &cell) {
+				return cell == NOWHERE ? !shard.IsHome() : !shard.Owns(cell);
+			}
+
 			bool Runs(const CellCoordinate &cell) const {
 				const CellActivity *activity = ActivityOf(cell);
 				return activity == nullptr || activity->Ring == CellRing::Running;
@@ -303,11 +318,9 @@ namespace engine::scene {
 				Cells.clear();
 				Cells.reserve(Subtrees.Subtrees.size());
 				std::vector<CellCoordinate> known;
-				// A coordinate no cell can have marks what is in none.
-				const CellCoordinate nowhere{std::numeric_limits<int32_t>::max(), 0, 0};
 				for (const SimulatedSubtree &subtree : Subtrees.Subtrees) {
-					const CellCoordinate cell = CellOf(subtree).value_or(nowhere);
-					if (cell != nowhere && (known.empty() || known.back() != cell)) known.push_back(cell);
+					const CellCoordinate cell = CellOf(subtree).value_or(NOWHERE);
+					if (cell != NOWHERE && (known.empty() || known.back() != cell)) known.push_back(cell);
 					Cells.push_back(cell);
 				}
 				for (const world::DeclaredCell &cell : Subtrees.Index.Cells)
@@ -467,6 +480,14 @@ namespace engine::scene {
 				for (size_t at = 0; at < Cells.size(); at++)
 					if (Runs(Cells[at])) runs[Subtrees.Subtrees[at].Set] = 1;
 				EachPlayedSubtree([&](size_t at) { runs[Subtrees.Subtrees[at].Set] = 1; });
+				// A shard's borders are closed, so a set stops where any of it got out.
+				if (const auto *shard = Store.Resource<WorldShard>()) {
+					for (size_t at = 0; at < Cells.size(); at++)
+						if (IsForeign(*shard, Cells[at])) runs[Subtrees.Subtrees[at].Set] = 0;
+					if (!shard->IsHome())
+						for (const Entity row : Subtrees.Lasting)
+							if (!Store.Has<Suspended>(row)) Store.Set(row, Suspended{});
+				}
 				for (SimulatedSubtree &subtree : Subtrees.Subtrees) {
 					const uint8_t resting = runs[subtree.Set] == 0 ? 1 : 0;
 					if (subtree.Resting == resting) continue;
@@ -791,7 +812,9 @@ namespace engine::scene {
 		if (!active && (row == nullptr || !row->Enabled)) return;
 		if (const auto *replica = store.Resource<world::Replica>(); replica != nullptr && replica->Active)
 			return;
-		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0) return;
+		// A shard that was just opened closes its borders at once.
+		const bool sharded = store.HasResource<WorldShard>();
+		if (store.Time().Tick % CELL_SIMULATION_INTERVAL != 0 && (active || !sharded)) return;
 		ExpireStreamingLeases(store);
 		ENGINE_PROFILE_CAT("scene.StepCellSimulation", core::ProfileCategory::ECS);
 
@@ -802,7 +825,7 @@ namespace engine::scene {
 			subtrees.Declarations = version;
 		}
 		const StreamingSettings settings = StreamingSettingsOf(store);
-		if (!settings.Enabled || !AnyCellMayRest(settings, store, subtrees.Index)) {
+		if (!sharded && (!settings.Enabled || !AnyCellMayRest(settings, store, subtrees.Index))) {
 			if (active) {
 				WakeEveryCell(store);
 			} else {

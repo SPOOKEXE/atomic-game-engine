@@ -2735,6 +2735,9 @@ namespace engine::scene {
 		{"scene.Suspended",
 		 "Tag on a body, character, animation or script in a streaming cell that rests: physics, animation "
 		 "and the script runtimes leave it as it is. Never sent."},
+		{"scene.WorldShard",
+		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",

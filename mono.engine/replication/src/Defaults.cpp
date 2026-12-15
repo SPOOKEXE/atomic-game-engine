@@ -285,6 +285,8 @@ namespace engine::replication {
 		if (component == "scene.Suspended" || component == "scene.CellActivities" ||
 			component == "scene.SimulatedSubtrees")
 			return true;
+		// And so is which shard of a distributed world it runs.
+		if (component == "scene.WorldShard") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
 		// Each machine keeps its own lists of its own colliders.
