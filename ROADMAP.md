@@ -89,7 +89,7 @@ ENGINE:
 - [x] Resumable tasks: work waiting for data is put aside and its worker takes other work, and idle workers help a nested `Jobs::For` ([design](docs/system-plans/resumable-tasks.md)).
 - [x] Replication send ordering scales with changed rows: `Authority::Steady` on StressScripts with 3 clients went from 6.4 ms to 3.5-3.9 ms, and 10 changed rows of 10,000 from 391 us to 37 us (`just changed-rows-bench`). Open measurements are in [replication](docs/system-plans/replication.md).
 
-DATA-GEN:
+DATA-GEN (atomic-data-generation repository):
 - [_] [data-gen](docs/system-plans/data-gen.md)
 
 ### v0.28
