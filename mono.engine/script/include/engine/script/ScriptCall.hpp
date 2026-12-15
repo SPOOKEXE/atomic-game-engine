@@ -771,8 +771,7 @@ namespace engine::script {
 		// Drops every connection whose subject is this entity, and releases the
 		// VM's own refs for them.
 		//
-		// **The `Forget` shape `script/AGENTS.md` predicted, arriving with the
-		// caller that needed it.** `SignalTable::DropSubject` hands back a list of
+		// `SignalTable::DropSubject` hands back a list of
 		// `CallbackRef`, and only a VM knows what one means - so the shared half
 		// is a request and the per-language half is `lua_unref` against an index
 		// into `JsContext::Callables`. `TweenService:Create` is the caller: a
@@ -786,9 +785,8 @@ namespace engine::script {
 		// The same for an entity **and everything under it**, before it is
 		// destroyed.
 		//
-		// **The `Forget(subtree)` shape `script/AGENTS.md` predicted, and it is
-		// what made `Destroy` and `ClearAllChildren` neutral.** Those two were
-		// named as not a straight lift because the interesting half of each is
+		// **This is what makes `Destroy` and `ClearAllChildren` neutral.** The
+		// interesting half of each is
 		// per-language by construction: `ForgetSubtree` takes a callback that is
 		// `lua_unref` on one side and an index into `JsContext::Callables` on the
 		// other. What actually crosses is an entity and a request to forget it,

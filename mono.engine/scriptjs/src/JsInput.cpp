@@ -5,7 +5,7 @@
 // reach at v0.16 - its stack is `ActionStack` and its handler crosses as a
 // `CallbackRef` - and this language had no input pump at all, so a JavaScript
 // `BindAction` would have taken a function and forgotten it. That is the failure
-// `script/AGENTS.md` names twice over: `InputChanged` was reachable and silent
+// `script/AGENTS.md` names: `InputChanged` was reachable and silent
 // for six versions, and `CollectionService` has no `GetInstanceAddedSignal`
 // precisely so that it cannot happen again.
 //

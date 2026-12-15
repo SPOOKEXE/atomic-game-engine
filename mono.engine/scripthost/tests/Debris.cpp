@@ -257,9 +257,9 @@ TEST_CASE("a full queue destroys its oldest item early", "[scripting][debris]") 
 
 TEST_CASE("a debris deadline and a wait of the same length come due together", "[scripting][debris]") {
 	// **One arithmetic, asserted from both sides.** `script/AGENTS.md` states
-	// that a debris deadline is a tick number "computed by the same
-	// `ceil(seconds / delta)` `task.wait` uses" - and until v0.18 that sentence
-	// was true only because three files happened to contain the same four lines.
+	// that a debris deadline is a tick number from the same `TicksFor` as
+	// `task.wait` - and until v0.18 that was true only because three files
+	// happened to contain the same four lines.
 	// `TicksFor` had a copy in `DebrisService.cpp`, one in `LuauTask.cpp` and one
 	// in `JsSurface.cpp`, each taking a different handle to the same world, so
 	// the claim was a convention nothing checked.

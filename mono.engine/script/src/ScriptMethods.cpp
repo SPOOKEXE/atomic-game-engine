@@ -11,8 +11,7 @@
 // no per-VM instance method table any longer: `LuauInstances.cpp` keeps the property
 // surface, the signal branches and `Instance.new`, and `JsSurface.cpp` keeps
 // their JavaScript twins, and neither holds a method. Three of the twenty were
-// named in `script/AGENTS.md` as not a straight lift and each is answered here
-// rather than skipped -
+// not a straight lift, and each is answered here rather than skipped -
 //
 //   - **`Destroy` and `ClearAllChildren`** mutate the tree under a walk and
 //     release the VM's own refs while doing it. What crosses is an entity and a

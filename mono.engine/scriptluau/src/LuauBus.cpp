@@ -117,7 +117,7 @@ namespace engine::script {
 			// table, the key, the value and the stringified key at the same
 			// time - so a table nested five deep already wants more than the VM
 			// promised, and `CODEC_MAX_DEPTH` allows sixteen. `ReadHostValue`
-			// grows for exactly this reason and `script/AGENTS.md` records what
+			// grows for exactly this reason and `scriptluau/AGENTS.md` records what
 			// overrunning looked like: an illegal instruction from a script that
 			// merely nested a table.
 			if (lua_checkstack(state, 8) == 0) {

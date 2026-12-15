@@ -1379,9 +1379,8 @@ TEST_CASE("an attribute written outside any script reaches a listener", "[script
 // expensive kind.
 //
 // **Handlers record into the world rather than into a global**, because both
-// VMs freeze their globals - `script/AGENTS.md` calls that the design rather
-// than a hardening pass. A part's `Name` is appended to, which records order as
-// well as count in one readable value.
+// VMs freeze their globals, as `script/AGENTS.md` requires. A part's `Name` is appended to, which records
+// order as well as count in one readable value.
 namespace {
 	// One gui event, spelled out.
 	engine::gui::GuiEvent
