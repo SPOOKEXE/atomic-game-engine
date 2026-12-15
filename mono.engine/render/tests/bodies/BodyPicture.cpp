@@ -9,6 +9,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/testing/Suite.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,8 @@
 
 using namespace engine;
 using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.bodypicture");
 
 namespace {
 	struct Pictures {

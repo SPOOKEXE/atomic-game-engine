@@ -3,6 +3,7 @@
 
 #include <engine/core/Random.hpp>
 #include <engine/render/bodies/GpuCasts.hpp>
+#include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +18,8 @@
 
 using namespace engine;
 using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.bodycasts");
 
 namespace {
 	constexpr GpuBodyWorld CAST_WORLD{13, {}};

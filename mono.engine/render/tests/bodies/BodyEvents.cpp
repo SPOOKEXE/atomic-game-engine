@@ -2,6 +2,7 @@
 #include "bodies/BodyShapes.hpp"
 
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +21,8 @@
 
 using namespace engine;
 using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.bodyevents");
 
 namespace {
 	constexpr GpuBodyWorld EVENT_WORLD{11, {}};
