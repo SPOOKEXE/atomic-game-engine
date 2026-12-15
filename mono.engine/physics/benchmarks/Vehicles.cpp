@@ -10,6 +10,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/physics/Characters.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/testing/Bench.hpp>
@@ -94,8 +95,11 @@ namespace vehicles_bench {
 				Store.Set(controller, row);
 				Controllers.push_back(controller);
 			}
-			// Long enough that the limp ones have come to rest.
-			Run(4.0f);
+			// Long enough that the last of the limp ones is asleep.
+			Run(12.0f);
+			if (limp && Store.Resource<engine::physics::PhysicsWorld>()->SleepingBodies() <
+							COUNT * engine::scene::R6RagdollLimbs().size())
+				throw std::runtime_error("vehicles: a ragdoll is still moving");
 			size_t down = 0;
 			for (const Entity controller : Controllers)
 				down += Store.Get<engine::scene::RagdollController>(controller)->Limp ? 1 : 0;

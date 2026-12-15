@@ -1146,7 +1146,7 @@ runs on a loaded machine), one step at 60 Hz:
 |---|---|
 | 64 cars driving on four floor materials | 58 us |
 | The same 64 cars parked, handbrake on | 14 us |
-| 64 ragdolls of six limbs, at rest | 62 us |
+| 64 ragdolls of six limbs, all asleep | 34 us |
 | The same 64 characters standing | 14 us |
 
 ### Phase 6: destruction seam and tooling
