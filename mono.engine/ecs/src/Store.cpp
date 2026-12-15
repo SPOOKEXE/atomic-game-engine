@@ -203,7 +203,7 @@ namespace engine::ecs {
 				"store '{}': the authoritative index range is exhausted at {} indices. Nothing wraps "
 				"into the predicted range, so this is a refusal rather than a collision.",
 				StoreName,
-				SparseSet::AUTHORITATIVE_INDICES
+				State->Directory.IsSplit() ? SparseSet::BLOCK_INDICES : SparseSet::AUTHORITATIVE_INDICES
 			);
 		}
 		return entity;
@@ -224,6 +224,23 @@ namespace engine::ecs {
 			);
 		}
 		return entity;
+	}
+
+	bool Store::SplitHandles(uint32_t block) {
+		RequireOwningThread("SplitHandles");
+		return State->Directory.Split(block);
+	}
+
+	bool Store::HandlesSplit() const {
+		return State->Directory.IsSplit();
+	}
+
+	uint32_t Store::HandleBlock() const {
+		return State->Directory.MintBlock();
+	}
+
+	uint32_t Store::HandleBlockOf(Entity entity) {
+		return EntityId::Of(entity).Index >> SparseSet::BLOCK_BITS;
 	}
 
 	bool Store::IsPredicted(Entity entity) {
@@ -458,26 +475,19 @@ namespace engine::ecs {
 		// The directory rather than the tables, because an entity carrying no
 		// components at all is in no table and is still an entity.
 		//
-		// Both regions, authoritative first. Walking to `Capacity()` alone would
-		// miss every predicted entity - silently, since a directory with none
-		// behaves identically - which is exactly the shape of bug a second
-		// region introduces.
-		const size_t capacity = State->Directory.Capacity();
-		for (uint32_t index = 0; index < capacity; index++) {
-			if (!State->Directory.Live(index)) {
-				continue;
+		// Every region, in order of index. Walking to `Capacity()` alone would
+		// miss the rest silently, since a directory with none behaves identically.
+		const auto walk = [&](uint32_t base, size_t issued) {
+			for (uint32_t local = 0; local < issued; local++) {
+				const uint32_t index = base + local;
+				if (State->Directory.Live(index))
+					body(EntityId::Pack(index, State->Directory.Generation(index)));
 			}
-			body(EntityId::Pack(index, State->Directory.Generation(index)));
-		}
-
-		const size_t predicted = State->Directory.PredictedCapacity();
-		for (uint32_t local = 0; local < predicted; local++) {
-			const uint32_t index = SparseSet::PREDICTED_BASE + local;
-			if (!State->Directory.Live(index)) {
-				continue;
-			}
-			body(EntityId::Pack(index, State->Directory.Generation(index)));
-		}
+		};
+		walk(0, State->Directory.Capacity());
+		for (const SparseSet::BlockMark &mark : State->Directory.BlockMarks())
+			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
+		walk(SparseSet::PREDICTED_BASE, State->Directory.PredictedCapacity());
 	}
 
 	std::string_view Store::NameOf(Entity entity) const {

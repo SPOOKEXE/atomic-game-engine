@@ -410,8 +410,9 @@ namespace engine::ecs {
 		// that mints authoritative entities of its own *and* adopts them from
 		// somebody else will still eventually be told to adopt one it already
 		// has - the index ranges separate an authority from a replica, not two
-		// authorities from each other. A replica mints from the predicted range
-		// and adopts everything else, and that pair does not collide.
+		// authorities from each other, unless both were split with
+		// `SplitHandles`. A replica mints from the predicted range and adopts
+		// everything else, and that pair does not collide.
 		//
 		// @param entity The exact handle to bring into being.
 		// @return `false` when that handle is already live here.
@@ -429,6 +430,32 @@ namespace engine::ecs {
 		// @param entity The exact handle to reserve.
 		// @return `false` when anything lives at that index.
 		bool Reserve(Entity entity);
+
+		// Makes this store one of several that run one world, and picks the block
+		// of indices it mints handles from.
+		//
+		// What is here already keeps its handle. Everything minted later comes from
+		// `block`, so stores with different blocks never issue the same handle and
+		// a handle means the same thing in all of them. Every such store must hold
+		// the same handles when it is split, which loading one file gives.
+		//
+		// A snapshot carries the split and the block. Called again, it only changes
+		// the block. Block zero mints after what was loaded, so at most one store
+		// of a world may use it.
+		//
+		// @param block The block, below `SparseSet::BLOCKS`.
+		// @return `false` for a block that does not exist, or a store that already
+		//         issued more handles than one block holds.
+		bool SplitHandles(uint32_t block);
+
+		// Whether `SplitHandles` was called here, or came with a snapshot.
+		bool HandlesSplit() const;
+
+		// The block this store mints from. Zero when it is not split.
+		uint32_t HandleBlock() const;
+
+		// The block an authoritative handle was minted from, in a split world.
+		static uint32_t HandleBlockOf(Entity entity);
 
 		// What this store's directory has issued, for a store that replaces it.
 		//
@@ -2555,8 +2582,9 @@ namespace engine::ecs {
 		//
 		// Version 9 preserves pending component and tree change feeds. Version
 		// 10 carries the definition of every described component tagged `saved`
-		// or `replicated`.
-		static constexpr uint32_t SNAPSHOT_VERSION = 11;
+		// or `replicated`. Version 12 carries the blocks of a store that was split
+		// with `SplitHandles`. Any other store is still written as version 11.
+		static constexpr uint32_t SNAPSHOT_VERSION = 12;
 
 		// The number of tables this world holds.
 		//

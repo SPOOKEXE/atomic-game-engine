@@ -846,12 +846,15 @@ namespace engine::ecs {
 		// A list cannot be longer than the entities that could be in it, so
 		// anything past that is a cycle rather than a long list. The ceiling is
 		// recomputed per call because the directory grows.
-		const size_t ceiling = state.Directory.Capacity() + state.Directory.PredictedCapacity() + 1;
+		size_t ceiling = state.Directory.Capacity() + state.Directory.PredictedCapacity() + 1;
 		size_t stepped = 0;
 
 		Entity child = node->FirstChild;
 		while (child != NULL_ENTITY) {
-			if (++stepped > ceiling) {
+			// The other blocks of a split directory are only counted by a list long
+			// enough to need them.
+			if (++stepped > ceiling && state.Directory.IsSplit()) ceiling = state.Directory.IssuedCount() + 1;
+			if (stepped > ceiling) {
 				// Loud, because the tree is corrupt and every later walk of it
 				// is wrong in a way that will not name this moment. The two
 				// handles are what a reader needs: the parent whose list loops,

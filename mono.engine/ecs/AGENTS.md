@@ -343,6 +343,13 @@ Three consequences worth knowing before touching this:
   the predicted range. Retiring a prediction is a promotion or a deliberate
   destroy.
 
+**`Store::SplitHandles` cuts the authoritative range into 128 blocks**, for one
+world that several stores run together. Block zero holds what all of them loaded,
+and each store mints from a block of its own, so a handle means the same thing in
+every one of them. Each used block is one more page region. A store that was not
+split has none of them, and its snapshot is still written as version 11. Anything
+walking the directory has to walk `SparseSet::BlockMarks` as well.
+
 `SetAdoptOnly` did not go away and still does its job: a replica may not mint an
 *authoritative* entity, because that index is the authority's to hand out. What
 changed is that minting a *predicted* one is legal, and the two are different

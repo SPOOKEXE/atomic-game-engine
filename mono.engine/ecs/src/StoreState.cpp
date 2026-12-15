@@ -486,12 +486,8 @@ namespace engine::ecs {
 
 	const void *GetComponent(const StoreState &state, Entity entity, ComponentId id) {
 		const EntityId key = EntityId::Of(entity);
-		if (!state.Directory.Alive(key.Index, key.Generation) || !id.IsValid()) {
-			return nullptr;
-		}
-
-		const EntityLocation *location = state.Directory.Locate(key.Index);
-		if (location->Archetype == EntityLocation::NO_ARCHETYPE) {
+		const EntityLocation *location = state.Directory.Locate(key.Index, key.Generation);
+		if (location == nullptr || !id.IsValid() || location->Archetype == EntityLocation::NO_ARCHETYPE) {
 			return nullptr;
 		}
 

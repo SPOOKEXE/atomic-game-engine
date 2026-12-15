@@ -38,12 +38,16 @@
 // can mint an entity of its own without colliding with one the authority
 // minted. See `EntityRange` and `SparseSet::PREDICTED_BASE`.
 //
+// **A directory can also be split into blocks**, for one world that several
+// stores run together. The authoritative half is then cut into equal blocks, and
+// each store mints from its own. See `SparseSet::Split`.
+//
 // @tier L3 · shared
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace engine::core {
@@ -170,6 +174,51 @@ namespace engine::ecs {
 		// out of the top of it.
 		static constexpr uint32_t PREDICTED_INDICES = NO_INDEX - PREDICTED_BASE;
 
+		// Indices in one block of a split directory.
+		static constexpr uint32_t BLOCK_BITS = 24;
+		static constexpr uint32_t BLOCK_INDICES = uint32_t{1} << BLOCK_BITS;
+
+		// Blocks the authoritative range is cut into. Block zero holds what every
+		// store of the world loaded, and the others are minted from.
+		static constexpr uint32_t BLOCKS = AUTHORITATIVE_INDICES / BLOCK_INDICES;
+
+		// How far one block had issued, for a restore.
+		struct BlockMark {
+			uint32_t Block = 0;
+			size_t Issued = 0;
+		};
+
+		// Cuts the authoritative range into blocks and picks the one to mint from.
+		//
+		// What is already here stays in block zero at the same index. From then on
+		// `Allocate` takes authoritative indices from `mint` only, so stores that
+		// mint from different blocks never issue the same handle. A block costs
+		// nothing until it is used. Called again, it only changes `mint`.
+		//
+		// A directory stays split until it is destroyed. One that was never split
+		// has one range and pays nothing for this.
+		//
+		// @param mint The block to mint from, below `BLOCKS`.
+		// @return False when `mint` is out of range, or more than one block of
+		//         indices was issued already. Nothing has changed then.
+		bool Split(uint32_t mint);
+
+		// Whether the authoritative range is cut into blocks.
+		bool IsSplit() const {
+			return !Blocks.empty();
+		}
+
+		// The block `Allocate` mints from. Zero when not split.
+		uint32_t MintBlock() const {
+			return Mint;
+		}
+
+		// How far each used block past zero has issued, in order of block.
+		std::vector<BlockMark> BlockMarks() const;
+
+		// The same as `Capacity() + PredictedCapacity()`, with every block.
+		size_t IssuedCount() const;
+
 		// Reports whether an index was minted by a replica's prediction.
 		//
 		// @param index The index to classify.
@@ -230,6 +279,15 @@ namespace engine::ecs {
 		// @return The location, or `nullptr` when the index is not live.
 		const EntityLocation *Locate(uint32_t index) const;
 
+		// Where a row is, when the index is live at a generation.
+		//
+		// `Alive` and `Locate` in one look at the slot.
+		//
+		// @param index      The index to locate.
+		// @param generation The generation the handle was issued with.
+		// @return The location, or `nullptr` when that handle is not live.
+		const EntityLocation *Locate(uint32_t index, uint32_t generation) const;
+
 		// Records where a live index's row is.
 		//
 		// @param index    The index to relocate. Ignored when not live.
@@ -248,7 +306,8 @@ namespace engine::ecs {
 		// The directory's high-water mark, which is what a caller sizing a
 		// parallel array wants. **Counts the authoritative range only**, because
 		// the predicted range is 2³¹ indices further up and nothing sizes an
-		// array across the gap - a caller that wants both walks both.
+		// array across the gap - a caller that wants both walks both. In a split
+		// directory this is block zero, and `BlockMarks` has the rest.
 		//
 		// @return The highest authoritative index issued, plus one.
 		size_t Capacity() const {
@@ -284,16 +343,14 @@ namespace engine::ecs {
 			return CoveredSlots(RegionFor(range));
 		}
 
-		// Bytes both regions' pages are holding.
+		// Bytes every region's pages are holding.
 		//
 		// The same fee `ResidentSlots` reports, in the unit a whole-world total
 		// has to be summed in: a caller adding directory pages to column
 		// capacity cannot multiply by a slot size it is not allowed to see.
 		//
-		// @return The resident bytes across both regions.
-		size_t ResidentBytes() const {
-			return (CoveredSlots(Authority) + CoveredSlots(Predicted)) * sizeof(Slot);
-		}
+		// @return The resident bytes across all regions.
+		size_t ResidentBytes() const;
 
 		// Puts one index back at a generation and liveness, for a restore.
 		//
@@ -321,7 +378,9 @@ namespace engine::ecs {
 		//
 		// @param issued          The authoritative high-water mark to restore.
 		// @param predictedIssued The predicted high-water mark, region-local.
-		void FinishRestore(size_t issued, size_t predictedIssued);
+		// @param blocks          The mark of each used block of a split directory.
+		//                        Blocks it does not name are dropped.
+		void FinishRestore(size_t issued, size_t predictedIssued, std::span<const BlockMark> blocks = {});
 
 		// Saves the free-slot order and page epochs needed to replay future
 		// allocations. A free list in the order `FinishRestore` rebuilds is only
@@ -374,14 +433,16 @@ namespace engine::ecs {
 		// generation below it, so a handle the earlier directory issued cannot
 		// name an entity minted here. `Adopt` and `Restore` still take the exact
 		// generation they are given, which is how a restore keeps an instance's
-		// own handle.
+		// own handle. In a split directory, the pages of the other blocks that
+		// exist here are raised too.
 		//
 		// @param floor          The other directory's `NextUnissuedGeneration`.
 		// @param authorityPages The other directory's authoritative `PagesEverHeld`.
 		// @param predictedPages The other directory's predicted `PagesEverHeld`.
 		void Succeed(uint32_t floor, size_t authorityPages, size_t predictedPages);
 
-		// Frees every index in both ranges and releases every page.
+		// Frees every index in every range and releases every page. A split
+		// directory stays split.
 		//
 		// Generations advance rather than resetting, and each page's epoch
 		// outlives its memory, so a handle from before the clear does not come
@@ -403,9 +464,9 @@ namespace engine::ecs {
 		};
 		static_assert(sizeof(Slot) == sizeof(SlotLayoutWithoutMarker));
 
-		// One page of slots. Held by pointer so that a page address is stable
-		// once allocated.
-		using Page = std::vector<Slot>;
+		// One page of `SizeOf` slots. Held by pointer so that a page address is
+		// stable once allocated.
+		using Page = std::unique_ptr<Slot[]>;
 
 		// One range's pages, free list and high-water mark.
 		//
@@ -417,7 +478,14 @@ namespace engine::ecs {
 		// mints a predicted entity allocates no page at all for that region,
 		// because the first one is only made on the first index that needs it.
 		struct Region {
-			std::deque<std::unique_ptr<Page>> Pages;
+			// The absolute index of its first slot, and how many it may issue.
+			uint32_t Base = 0;
+			uint32_t Owned = AUTHORITATIVE_INDICES;
+
+			Region() = default;
+			Region(uint32_t base, uint32_t owned) : Base(base), Owned(owned) {}
+
+			std::vector<Page> Pages;
 			std::vector<uint32_t> FreeList;
 			// Newest and oldest nodes of the emergency list, respectively.
 			uint32_t EmergencyHead = NO_INDEX;
@@ -449,32 +517,52 @@ namespace engine::ecs {
 		// subtly different from the others.
 		static Seat SeatOf(uint32_t local);
 
-		// An absolute index as an offset inside its own region.
-		static constexpr uint32_t LocalOf(uint32_t index) {
-			return index >= PREDICTED_BASE ? index - PREDICTED_BASE : index;
-		}
-
 		// How many slots a page holds, which depends only on whether it is the
 		// first.
 		static uint32_t SizeOf(size_t page) {
 			return page == 0 ? FIRST_PAGE_SIZE : PAGE_SIZE;
 		}
 
-		// The region an absolute index belongs to.
-		Region &RegionOf(uint32_t index) {
-			return index >= PREDICTED_BASE ? Predicted : Authority;
+		// Every slot of one page a region holds.
+		static std::span<Slot> SlotsOf(const Region &region, size_t page) {
+			return {region.Pages[page].get(), SizeOf(page)};
 		}
-		const Region &RegionOf(uint32_t index) const {
-			return index >= PREDICTED_BASE ? Predicted : Authority;
+
+		// The region an absolute index belongs to, or null for a block of a split
+		// directory that nothing has used.
+		const Region *RegionAt(uint32_t index) const {
+			if (index >= PREDICTED_BASE) return &Predicted;
+			if (Blocks.empty()) return &Authority;
+			// Both read before choosing, because which block comes next is not
+			// something a branch predictor can learn.
+			const Region *block = Blocks[index >> BLOCK_BITS].get();
+			return index < BLOCK_INDICES ? &Authority : block;
+		}
+
+		// The same for an index whose region exists.
+		Region &RegionOf(uint32_t index) {
+			return const_cast<Region &>(*RegionAt(index));
 		}
 
 		// The region a caller named.
-		Region &RegionFor(EntityRange range) {
-			return range == EntityRange::Predicted ? Predicted : Authority;
-		}
 		const Region &RegionFor(EntityRange range) const {
 			return range == EntityRange::Predicted ? Predicted : Authority;
 		}
+
+		// Calls `body` with every region that exists: authoritative, predicted,
+		// then blocks in order. It allocates nothing, so a refusal can use it.
+		template <class Body> void EachRegion(Body &&body) {
+			body(Authority);
+			body(Predicted);
+			for (const auto &block : Blocks)
+				if (block != nullptr) body(*block);
+		}
+		template <class Body> void EachRegion(Body &&body) const {
+			const_cast<SparseSet *>(this)->EachRegion([&](const Region &region) { body(region); });
+		}
+
+		// Makes the region of a block that has none yet.
+		Region &ReachBlock(uint32_t block);
 
 		// The slot for an index, allocating pages up to it.
 		Slot &Reach(uint32_t index);
@@ -493,7 +581,7 @@ namespace engine::ecs {
 		// when they surface. Purging the free list eagerly is the O(FreeList)
 		// pass inside `Free` that the whole directory exists to avoid.
 		void ReleaseEmptyTail(Region &region);
-		void ReserveRebuild(EntityRange range, size_t issued, uint32_t adopted = NO_INDEX);
+		void ReserveRebuild(Region &region, size_t issued, uint32_t adopted = NO_INDEX);
 
 		// Emergency links live in the Location words of marked dead slots.
 		void PushEmergency(Region &region, uint32_t index) noexcept;
@@ -503,10 +591,10 @@ namespace engine::ecs {
 		// Records a page's highest generation before its memory goes back.
 		static void RecordEpoch(Region &region, size_t page);
 
-		// Rebuilds one range's free list and counts its live slots.
+		// Rebuilds one region's free list and counts its live slots.
 		//
-		// @return How many of that range's slots came back live.
-		size_t RebuildFreeList(EntityRange range, size_t issued);
+		// @return How many of that region's slots came back live.
+		size_t RebuildFreeList(Region &region, size_t issued);
 
 		// How far one region's pages actually reach.
 		//
@@ -516,7 +604,11 @@ namespace engine::ecs {
 		static size_t CoveredSlots(const Region &region);
 
 		Region Authority;
-		Region Predicted;
+		Region Predicted{PREDICTED_BASE, PREDICTED_INDICES};
+		// One entry a block when split, null where unused. Entry zero is always
+		// null, because `Authority` is block zero.
+		std::vector<std::unique_ptr<Region>> Blocks;
+		uint32_t Mint = 0;
 		size_t Live_ = 0;
 		// Raw restores leave counters and free lists unfinished until FinishRestore.
 		bool RestorePending = false;

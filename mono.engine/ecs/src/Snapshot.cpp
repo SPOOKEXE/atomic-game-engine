@@ -222,6 +222,9 @@ namespace engine::ecs {
 		// directory of any size. A larger world writes every slot.
 		constexpr uint64_t MAXIMUM_RUN_SLOTS = uint64_t{1} << 22;
 
+		// What a store that is not split is written as.
+		constexpr uint32_t UNSPLIT_VERSION = 11;
+
 		constexpr uint64_t SLOT_BYTES = 5;
 		constexpr uint64_t RUN_BYTES = 9;
 
@@ -230,7 +233,16 @@ namespace engine::ecs {
 		// Whichever is smaller of one entry a slot and one entry a run. A world
 		// sent to a client near one corner of it is mostly free slots, and
 		// those are a few runs.
-		void WriteSlots(const SparseSet &directory, uint32_t base, size_t count, core::ByteWriter &writer) {
+		//
+		// @param runSlots What runs may still stand for. Several lists can share one
+		//                 budget, and the reader has to be given the same.
+		void WriteSlots(
+			const SparseSet &directory,
+			uint32_t base,
+			size_t count,
+			core::ByteWriter &writer,
+			uint64_t &runSlots
+		) {
 			const auto eachRun = [&](const auto &visit) {
 				for (size_t at = 0; at < count;) {
 					const auto index = static_cast<uint32_t>(base + at);
@@ -246,8 +258,9 @@ namespace engine::ecs {
 				}
 			};
 			uint64_t runs = 0;
-			if (count <= MAXIMUM_RUN_SLOTS) eachRun([&](uint32_t, uint32_t, bool) { runs++; });
+			if (count <= runSlots) eachRun([&](uint32_t, uint32_t, bool) { runs++; });
 			if (runs != 0 && runs * RUN_BYTES < count * SLOT_BYTES) {
+				runSlots -= count;
 				writer.WriteUInt64(count | SLOT_RUNS);
 				eachRun([&](uint32_t length, uint32_t generation, bool live) {
 					writer.WriteUInt32(length);
@@ -271,14 +284,19 @@ namespace engine::ecs {
 		//
 		// @return How many slots there were, or nothing for a malformed list.
 		std::optional<size_t> ReadSlots(
-			SparseSet &directory, uint32_t base, uint64_t limit, uint32_t version, core::ByteReader &reader
+			SparseSet &directory,
+			uint32_t base,
+			uint64_t limit,
+			uint32_t version,
+			core::ByteReader &reader,
+			uint64_t &runSlots
 		) {
 			const uint64_t header = reader.ReadUInt64();
 			const bool runs = version >= 11 && (header & SLOT_RUNS) != 0;
 			const uint64_t count = runs ? header & ~SLOT_RUNS : header;
 			if (reader.Failed() || count > limit) return std::nullopt;
-			if (runs ? count > MAXIMUM_RUN_SLOTS : count > reader.Remaining() / SLOT_BYTES)
-				return std::nullopt;
+			if (runs ? count > runSlots : count > reader.Remaining() / SLOT_BYTES) return std::nullopt;
+			if (runs) runSlots -= count;
 			for (uint64_t at = 0; at < count;) {
 				const uint64_t length = runs ? reader.ReadUInt32() : 1;
 				const uint32_t generation = reader.ReadUInt32();
@@ -425,7 +443,8 @@ namespace engine::ecs {
 		// --- the header, now that the component table is complete ---
 
 		writer.WriteUInt64(SNAPSHOT_MAGIC);
-		writer.WriteUInt32(Store::SNAPSHOT_VERSION);
+		const bool split = state.Directory.IsSplit();
+		writer.WriteUInt32(split ? Store::SNAPSHOT_VERSION : UNSPLIT_VERSION);
 		writer.WriteString(name);
 
 		writer.WriteUInt32(static_cast<uint32_t>(mentioned.size()));
@@ -468,8 +487,28 @@ namespace engine::ecs {
 		// **Two lists, one per index region.** The regions are 2³¹ indices apart
 		// and each starts from its own base, so one list over the whole space
 		// would be two billion entries of nothing. See `WriteSlots`.
-		WriteSlots(state.Directory, 0, state.Directory.Capacity(), writer);
-		WriteSlots(state.Directory, SparseSet::PREDICTED_BASE, state.Directory.PredictedCapacity(), writer);
+		uint64_t sharedRuns = MAXIMUM_RUN_SLOTS;
+		uint64_t predictedRuns = MAXIMUM_RUN_SLOTS;
+		WriteSlots(state.Directory, 0, state.Directory.Capacity(), writer, sharedRuns);
+		WriteSlots(
+			state.Directory,
+			SparseSet::PREDICTED_BASE,
+			state.Directory.PredictedCapacity(),
+			writer,
+			predictedRuns
+		);
+		if (split) {
+			const std::vector<SparseSet::BlockMark> marks = state.Directory.BlockMarks();
+			uint64_t blockRuns = MAXIMUM_RUN_SLOTS;
+			writer.WriteUInt32(state.Directory.MintBlock());
+			writer.WriteUInt32(static_cast<uint32_t>(marks.size()));
+			for (const SparseSet::BlockMark &mark : marks) {
+				writer.WriteUInt32(mark.Block);
+				WriteSlots(
+					state.Directory, mark.Block * SparseSet::BLOCK_INDICES, mark.Issued, writer, blockRuns
+				);
+			}
+		}
 
 		state.Directory.WriteAllocationState(writer);
 		writer.WriteRaw(body.Bytes().data(), body.Size());
@@ -598,18 +637,60 @@ namespace engine::ecs {
 				return ordinal < resolved.size() ? resolved[ordinal] : ComponentId{};
 			};
 
+			// A store stays split, so an ordinary snapshot loaded into a split one
+			// has to fit in block zero.
+			const bool split = version >= 12;
+			if (split && !state.Directory.Split(0)) {
+				ENGINE_ERROR("store '{}': too many handles were issued here to split it.", name);
+				return refuse();
+			}
+
 			// Two lists, one per index region - see `SaveSnapshot`.
-			const auto issued =
-				ReadSlots(state.Directory, 0, SparseSet::AUTHORITATIVE_INDICES, version, reader);
+			uint64_t sharedRuns = MAXIMUM_RUN_SLOTS;
+			uint64_t predictedRuns = MAXIMUM_RUN_SLOTS;
+			const auto issued = ReadSlots(
+				state.Directory,
+				0,
+				state.Directory.IsSplit() ? SparseSet::BLOCK_INDICES : SparseSet::AUTHORITATIVE_INDICES,
+				version,
+				reader,
+				sharedRuns
+			);
 			const auto predicted = issued ? ReadSlots(
 												state.Directory,
 												SparseSet::PREDICTED_BASE,
 												SparseSet::PREDICTED_INDICES,
 												version,
-												reader
+												reader,
+												predictedRuns
 											)
 										  : std::nullopt;
-			if (!predicted) {
+			std::vector<SparseSet::BlockMark> blocks;
+			uint64_t runSlots = MAXIMUM_RUN_SLOTS;
+			bool blocksRead = predicted.has_value();
+			if (blocksRead && split) {
+				blocksRead = state.Directory.Split(reader.ReadUInt32());
+				const uint32_t count = reader.ReadUInt32();
+				blocksRead = blocksRead && !reader.Failed() && count < SparseSet::BLOCKS;
+				for (uint32_t at = 0; at < count && blocksRead; at++) {
+					// Ascending, so none is given twice and block zero never is.
+					const uint32_t block = reader.ReadUInt32();
+					blocksRead = !reader.Failed() && block < SparseSet::BLOCKS &&
+								 block > (blocks.empty() ? 0 : blocks.back().Block);
+					if (!blocksRead) break;
+					const auto marked = ReadSlots(
+						state.Directory,
+						block * SparseSet::BLOCK_INDICES,
+						SparseSet::BLOCK_INDICES,
+						version,
+						reader,
+						runSlots
+					);
+					blocksRead = marked.has_value();
+					if (blocksRead) blocks.push_back({block, *marked});
+				}
+			}
+			if (!blocksRead) {
 				ENGINE_ERROR("store '{}': snapshot has an invalid entity directory.", name);
 				return refuse();
 			}
@@ -617,7 +698,7 @@ namespace engine::ecs {
 			if (reader.Failed()) {
 				return refuse();
 			}
-			state.Directory.FinishRestore(*issued, *predicted);
+			state.Directory.FinishRestore(*issued, *predicted, blocks);
 			if (!state.Directory.ReadAllocationState(reader, version >= 11)) {
 				ENGINE_ERROR("store '{}': snapshot has invalid allocation state.", name);
 				return refuse();
@@ -831,6 +912,10 @@ namespace engine::ecs {
 		StoreState scratch;
 		std::string scratchName = "apply.scratch";
 		if (!LoadSnapshot(scratch, scratchName, reader)) {
+			return false;
+		}
+
+		if (scratch.Directory.IsSplit() && !state.Directory.IsSplit() && !state.Directory.Split(0)) {
 			return false;
 		}
 

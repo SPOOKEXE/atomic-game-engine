@@ -3293,6 +3293,14 @@ scheduler-timing-bench samples="5":
             ./.cache/build/bench/bench/bench_ecs --suite engine.ecs.bench.scheduler --samples {{samples}}
     done
 
+# What splitting a store's handles between the shards of one world costs it.
+[group('bench-engine')]
+[doc("What splitting a store's handles between the shards of one world costs it.")]
+handle-range-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_ecs
+    ./.cache/build/bench/bench/bench_ecs --suite engine.ecs.bench.handleranges --samples {{samples}}
+
 # Compare synchronous descendant-removal fan-out at several hierarchy depths.
 [group('bench-engine')]
 [doc("Compare synchronous descendant-removal fan-out at several hierarchy depths.")]
