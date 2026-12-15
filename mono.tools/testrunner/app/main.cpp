@@ -22,6 +22,18 @@
 namespace fs = std::filesystem;
 using namespace testrunner;
 
+// Suites to run at once when nobody says: half the hardware threads, which is
+// one a physical core where cores carry two, and never fewer than eight.
+//
+// Suites wait on devices and timers for part of their time, and some use several
+// threads. Measured with the GPU cases on 12 cores and 24 threads, everything but
+// the one longest suite ended after 134 s with 8 workers, 98 s with 12 and 85 s
+// with 16, with the GPU far from busy. So there is no separate limit for GPU
+// suites, and 12 leaves half the threads to the desktop.
+static size_t DefaultJobs() {
+	return std::max<size_t>(8, std::thread::hardware_concurrency() / 2);
+}
+
 int main(int argc, char **argv) {
 	const auto started = std::chrono::steady_clock::now();
 	engine::core::Arguments arguments("testrunner", "Runs the test suites a change could have affected.");
@@ -34,7 +46,9 @@ int main(int argc, char **argv) {
 	arguments.Flag("gpu-tests", "Run every suite, including headless GPU cases");
 	arguments.Value("tier", "NAME", "Only suites declaring TEST_TIER(NAME), such as fast");
 	arguments.Value("slow", "MODE", "[slow] cases: include (default), skip or only");
-	arguments.Value("jobs", "N", "Discovery and suite workers (default: 8; 1 is one after another)");
+	arguments.Value(
+		"jobs", "N", "Discovery and suite workers (default: half the hardware threads, at least 8)"
+	);
 	arguments.Flag("list", "List suites and signatures, run nothing");
 	arguments.Flag("verbose", "Name every skipped suite");
 
@@ -98,7 +112,7 @@ int main(int argc, char **argv) {
 	const fs::path reportDirectory =
 		arguments.Get("report") ? fs::path(std::string(*arguments.Get("report"))) : fs::path(".cache");
 
-	const int requested = static_cast<int>(arguments.GetNumber("jobs", 8.0));
+	const int requested = static_cast<int>(arguments.GetNumber("jobs", static_cast<double>(DefaultJobs())));
 	const auto jobs = static_cast<size_t>(std::max(requested, 1));
 	std::vector<Suite> suites;
 	try {
