@@ -56,6 +56,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/PropertyType.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -350,6 +351,10 @@ namespace engine::script {
 			double Elapsed = 0.0;
 		};
 
+		// Moves where every tween of a placement starts and ends by how far
+		// the world's origin has gone since this was last asked.
+		void FollowOrigin(const ecs::Store &store);
+
 		Record *Find(ecs::Entity tween);
 		const Record *Find(ecs::Entity tween) const;
 
@@ -359,5 +364,8 @@ namespace engine::script {
 		// In creation order, which is the order `Advance` walks. A vector
 		// rather than a map for that reason alone: the order is the guarantee.
 		std::vector<Record> Records;
+
+		// Where the world's zero was when `FollowOrigin` was last asked.
+		world::WorldPoint Origin;
 	};
 }

@@ -335,7 +335,8 @@ namespace engine::deform {
 			const PlaneSource &planes = {}
 		);
 
-		// Moves every particle by `offset` without giving it velocity.
+		// Moves every particle, and what its anchors pull to, by `offset`
+		// without giving it velocity.
 		void Translate(const Vector3 &offset);
 
 		size_t Count() const {

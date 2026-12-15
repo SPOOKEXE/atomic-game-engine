@@ -107,6 +107,14 @@ namespace engine::deform {
 		Refit();
 	}
 
+	void BodySurface::Translate(const Vector3 &offset) {
+		for (std::vector<Vector3> *corners : {&Was, &Now})
+			for (Vector3 &corner : *corners)
+				corner = corner + offset;
+		PosedTime = NAN;
+		Refit();
+	}
+
 	void BodySurface::Rebuild(const std::vector<Vector3> &posed, const std::vector<uint16_t> &labels) {
 		// Weld by position at a scale relative to the mesh's size.
 		float extent = 0.0f;

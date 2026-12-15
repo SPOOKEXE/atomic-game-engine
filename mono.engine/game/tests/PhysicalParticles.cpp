@@ -14,11 +14,13 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 
 TEST_SUITE_ID("engine.game.physicalparticles")
 TEST_DEPENDS("engine.weather.runtime")
@@ -396,4 +398,43 @@ TEST_CASE("a particle on a slope rolls downhill along the surface", "[game][part
 		x = at.X;
 	}
 	CHECK_FALSE(drop.One().Resting);
+}
+
+TEST_CASE("live particles move with the world's origin to the bit", "[game][particles][world-origin]") {
+	Register();
+	World still("particles.still", scene::ParticleResponse::Bounce);
+	World moved("particles.moved", scene::ParticleResponse::Bounce);
+	for (World *world : {&still, &moved}) {
+		world::WorldOrigin origin;
+		origin.Step = 16.0f;
+		world->Store.SetResource(origin);
+		world->Run(100);
+	}
+	REQUIRE(Same(Particles(still.Store), Particles(moved.Store)));
+	REQUIRE(Particles(still.Store).size() > 20);
+	REQUIRE(world::ShiftWorldOrigin(moved.Store, {2, 0, -1}));
+
+	// In the air and resting, now and a second on, 32 m over and 16 m back.
+	const auto agree = [&] {
+		std::vector<scene::PhysicalParticle> back = Particles(moved.Store);
+		for (scene::PhysicalParticle &particle : back) {
+			particle.Position[0] += int64_t{32} << 16;
+			particle.Position[2] -= int64_t{16} << 16;
+		}
+		return back;
+	};
+	CHECK(Same(Particles(still.Store), agree()));
+	still.Run(60);
+	moved.Run(60);
+	const auto after = agree();
+	const auto &before = Particles(still.Store);
+	REQUIRE(after.size() == before.size());
+	int64_t apart = 0;
+	for (size_t index = 0; index < before.size(); index++) {
+		REQUIRE(after[index].Id == before[index].Id);
+		for (size_t axis = 0; axis < 3; axis++)
+			apart = std::max(apart, std::abs(after[index].Position[axis] - before[index].Position[axis]));
+	}
+	// Rays against the slab are float, so a landing may round differently.
+	CHECK(apart < 65536 / 100);
 }

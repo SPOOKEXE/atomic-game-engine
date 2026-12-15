@@ -193,6 +193,10 @@ namespace engine::deform {
 			Positions[i] = Positions[i] + offset;
 			Previous[i] = Previous[i] + offset;
 		}
+		for (Anchor &anchor : Anchors) {
+			anchor.Target = anchor.Target + offset;
+			if (anchor.From) *anchor.From = *anchor.From + offset;
+		}
 	}
 
 	void ParticleSystem::Tether(std::span<const uint32_t> held, float slack, bool alongLinks) {

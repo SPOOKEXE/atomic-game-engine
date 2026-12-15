@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
@@ -18,6 +19,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -523,6 +525,22 @@ namespace engine::deform {
 		}
 	}
 
+	namespace {
+		// Moves this world's strands with its origin.
+		void ShiftStrands(ecs::Store &store, const Vector3 &delta) {
+			StrandWorld *world = StrandWorldOf(store, false);
+			if (world == nullptr) return;
+			for (auto &[parent, set] : world->Sets) {
+				if (scene::HasOwnSpace(store, ecs::Entity{parent})) continue;
+				set.System.Translate(delta);
+				detail::MoveFrame(set.LastParent, delta);
+				detail::MoveFrame(set.LastReference, delta);
+				detail::MoveFrames(set.LastFrames, delta);
+				detail::MoveFrames(set.LastColliderFrames, delta);
+			}
+		}
+	}
+
 	size_t StepStrands(ecs::Store &store, float dt, bool present) {
 		StrandWorld &world = *StrandWorldOf(store, true);
 		std::map<uint64_t, std::pair<ecs::Entity, std::vector<ecs::Entity>>> byParent;
@@ -561,6 +579,7 @@ namespace engine::deform {
 
 	void RegisterStrandSystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.strands", ecs::Phase::Simulation)) return;
+		(void)world::RegisterOriginShift("deform.strands", ShiftStrands);
 		// After physics and scripts have moved what strands hang from and meet.
 		scheduler.Add(
 			"deform.strands",

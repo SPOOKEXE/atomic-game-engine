@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
@@ -22,6 +23,7 @@
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -140,12 +142,15 @@ namespace engine::deform {
 			return scene::TargetFrameOf(store, target);
 		}
 
+		// What a group's cloth is built from. With `moved`, what it will be
+		// once every lattice has moved that far.
 		uint64_t SignatureOf(
 			const ecs::Store &store,
 			ecs::Entity group,
 			const std::vector<ecs::Entity> &lattices,
 			const std::vector<ecs::Entity> &seams,
-			const std::vector<ecs::Entity> &anchors
+			const std::vector<ecs::Entity> &anchors,
+			const Vector3 &moved = Vector3()
 		) {
 			uint64_t hash = 1469598103934665603ull;
 			hash = Mix(hash, &group.Id, sizeof(group.Id));
@@ -154,6 +159,7 @@ namespace engine::deform {
 				// TearStretch is read each step, so changing it keeps the cloth.
 				scene::ClothLattice row = *store.Get<scene::ClothLattice>(e);
 				row.TearStretch = 0.0f;
+				row.Origin.Position = row.Origin.Position + moved;
 				hash = Mix(hash, &row, sizeof(row));
 			}
 			for (const ecs::Entity e : seams) {
@@ -798,6 +804,49 @@ namespace engine::deform {
 		}
 	}
 
+	namespace {
+		// What a group is made of, each sorted by entity.
+		struct GroupPieces {
+			std::vector<ecs::Entity> Lattices, Seams, Anchors;
+		};
+
+		GroupPieces PiecesOf(ecs::Store &store, ecs::Entity group) {
+			GroupPieces pieces;
+			store.EachDescendant(group, [&](ecs::Entity e) {
+				if (store.Get<scene::ClothLattice>(e)) pieces.Lattices.push_back(e);
+				if (store.Get<scene::ClothSeam>(e)) pieces.Seams.push_back(e);
+				if (store.Get<scene::ClothAnchor>(e)) pieces.Anchors.push_back(e);
+			});
+			for (std::vector<ecs::Entity> *list : {&pieces.Lattices, &pieces.Seams, &pieces.Anchors})
+				std::sort(list->begin(), list->end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			return pieces;
+		}
+
+		// Moves this world's cloth with its origin. The lattices' own rows
+		// are the scene's to move, after this (shifts run by owner's name), so
+		// a group whose rows have not changed since it was built is told what
+		// they will be and is not built again.
+		void ShiftCloth(ecs::Store &store, const Vector3 &delta) {
+			WorldState *world = WorldOf(store, false);
+			if (world == nullptr) return;
+			for (auto &[id, state] : world->Groups) {
+				const ecs::Entity group{id};
+				if (!store.Alive(group) || scene::HasOwnSpace(store, group)) continue;
+				const auto [lattices, seams, anchors] = PiecesOf(store, group);
+				if (SignatureOf(store, group, lattices, seams, anchors) == state.Signature)
+					state.Signature = SignatureOf(store, group, lattices, seams, anchors, delta);
+				state.System.Translate(delta);
+				for (AnchorSlot &anchor : state.Anchors) {
+					if (anchor.Target == ecs::NULL_ENTITY) detail::MovePoints(anchor.Offsets, delta);
+					detail::MovePoints(anchor.LastTargets, delta);
+				}
+				detail::MoveFrames(state.LastFrames, delta);
+				detail::MoveFrames(state.LastColliderFrames, delta);
+				detail::MoveFrame(state.Reference, delta);
+			}
+		}
+	}
+
 	size_t StepCloth(ecs::Store &store, float dt, bool present) {
 		WorldState &world = *WorldOf(store, true);
 		std::vector<ecs::Entity> groups;
@@ -836,16 +885,7 @@ namespace engine::deform {
 		};
 		for (const ecs::Entity group : groups) {
 			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
-			std::vector<ecs::Entity> lattices, seams, anchors;
-			store.EachDescendant(group, [&](ecs::Entity e) {
-				if (store.Get<scene::ClothLattice>(e)) lattices.push_back(e);
-				if (store.Get<scene::ClothSeam>(e)) seams.push_back(e);
-				if (store.Get<scene::ClothAnchor>(e)) anchors.push_back(e);
-			});
-			auto byId = [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; };
-			std::sort(lattices.begin(), lattices.end(), byId);
-			std::sort(seams.begin(), seams.end(), byId);
-			std::sort(anchors.begin(), anchors.end(), byId);
+			const auto [lattices, seams, anchors] = PiecesOf(store, group);
 
 			GroupState &state = world.Groups[group.Id];
 			const uint64_t signature = SignatureOf(store, group, lattices, seams, anchors);
@@ -973,6 +1013,7 @@ namespace engine::deform {
 
 	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.cloth", ecs::Phase::Simulation)) return;
+		(void)world::RegisterOriginShift("deform.cloth", ShiftCloth);
 		// After physics has moved its bodies and scripts have moved theirs, so
 		// cloth is swept against where parts went this tick, not last tick.
 		scheduler.Add(

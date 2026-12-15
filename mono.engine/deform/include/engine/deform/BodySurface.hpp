@@ -89,6 +89,10 @@ namespace engine::deform {
 			const std::vector<uint16_t> &labels
 		);
 
+		// Moves the whole surface by `offset`, its last pose too, so it does
+		// not count as motion.
+		void Translate(const Vector3 &offset);
+
 		// The nearest point to `point` on the surface `t` of the way through
 		// the step (0 its start, 1 its end). `hint` is a triangle to start
 		// from (UINT32_MAX for none); `skipRegion` leaves out one region's

@@ -18,6 +18,8 @@
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Tweens.hpp>
 
@@ -240,6 +242,8 @@ namespace engine::script {
 		if (!store.Alive(target)) {
 			return ecs::NULL_ENTITY;
 		}
+		// The goals are in today's coordinates, so the records have to be too.
+		FollowOrigin(store);
 		if (Records.size() >= MAXIMUM) {
 			// At the cap, the oldest *finished* record is reclaimed - see
 			// `MAXIMUM` for why a finished one, and why refusing is the right
@@ -285,6 +289,7 @@ namespace engine::script {
 	}
 
 	bool TweenTable::Play(ecs::Store &store, ecs::Entity tween) {
+		FollowOrigin(store);
 		Record *record = Find(tween);
 		if (record == nullptr || !store.Alive(record->Target)) {
 			return false;
@@ -369,9 +374,45 @@ namespace engine::script {
 		return record != nullptr ? record->State : TweenState::Cancelled;
 	}
 
+	void TweenTable::FollowOrigin(const ecs::Store &store) {
+		const world::WorldPoint now = world::WorldPointOf(store, {});
+		const core::Vector3 delta{
+			static_cast<float>(Origin.X - now.X),
+			static_cast<float>(Origin.Y - now.Y),
+			static_cast<float>(Origin.Z - now.Z)
+		};
+		Origin = now;
+		if (delta == core::Vector3{}) return;
+		static const core::Name POSITION("Position");
+		static const core::Name CFRAME("CFrame");
+		for (Record &record : Records) {
+			// An instance with no placement has no position in the world, and
+			// one in a `ViewportFrame` has its own.
+			if (!store.Alive(record.Target) || !store.Has<scene::Transform>(record.Target) ||
+				scene::HasOwnSpace(store, record.Target))
+				continue;
+			for (TweenGoal &goal : record.Goals)
+				for (std::byte *end : {goal.Start, goal.Goal}) {
+					if (goal.Property == POSITION && goal.Type == ecs::PropertyType::Vector3) {
+						core::Vector3 position;
+						std::memcpy(&position, end, sizeof(position));
+						position = position + delta;
+						std::memcpy(end, &position, sizeof(position));
+					} else if (goal.Property == CFRAME && goal.Type == ecs::PropertyType::CFrame) {
+						core::CFrame frame;
+						std::memcpy(&frame, end, sizeof(frame));
+						frame.Position = frame.Position + delta;
+						std::memcpy(end, &frame, sizeof(frame));
+					}
+				}
+		}
+	}
+
 	void TweenTable::Advance(
 		ecs::Store &store, float delta, std::vector<ecs::Entity> &completed, std::vector<ecs::Entity> &dropped
 	) {
+		FollowOrigin(store);
+
 		// **One pass in creation order**, and both out-lists are appended in
 		// that order too - which is what makes two tweens finishing on one tick
 		// fire in the order the scripts made them.

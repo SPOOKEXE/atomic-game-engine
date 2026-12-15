@@ -2,6 +2,7 @@
 
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
@@ -28,6 +29,7 @@
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1782,8 +1784,43 @@ namespace engine::deform {
 		return stepped;
 	}
 
+	namespace {
+		// Moves this world's soft bodies, and the surfaces they press on, with
+		// its origin.
+		void ShiftSoftBodies(ecs::Store &store, const Vector3 &delta) {
+			WorldState *world = WorldOf(store, false);
+			if (world == nullptr) return;
+			const auto stays = [&](uint64_t id) { return scene::HasOwnSpace(store, ecs::Entity{id}); };
+			for (auto &[id, state] : world->Bodies) {
+				if (stays(id)) continue;
+				state.System.Translate(delta);
+				detail::MovePoints(state.Rest, delta);
+				for (std::array<float, 5> &pin : state.Pins) {
+					pin[0] += delta.X;
+					pin[1] += delta.Y;
+					pin[2] += delta.Z;
+				}
+				detail::MoveFrames(state.LastFrames, delta);
+				detail::MoveFrames(state.LastColliderFrames, delta);
+				detail::MovePoints(state.LastTargets, delta);
+				detail::MoveFrame(state.Reference, delta);
+				if (!state.Tissue) continue;
+				detail::MovePoints(state.Tissue->Targets, delta);
+				detail::MovePoints(state.Tissue->Places, delta);
+				for (detail::TissueRegion &region : state.Tissue->Regions) {
+					detail::MovePoints(region.LastTargets, delta);
+					detail::MoveFrame(region.Reference, delta);
+				}
+			}
+			for (auto *surfaces : {&world->Surfaces, &world->Layers})
+				for (auto &[id, surface] : *surfaces)
+					if (!stays(id)) surface.Translate(delta);
+		}
+	}
+
 	void RegisterSoftBodySystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.softbody", ecs::Phase::Simulation)) return;
+		(void)world::RegisterOriginShift("deform.softbody", ShiftSoftBodies);
 		// After physics and scripts have moved what soft bodies press against.
 		scheduler.Add(
 			"deform.softbody",
