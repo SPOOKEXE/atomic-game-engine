@@ -2,16 +2,9 @@
 
 // Invariants, checked or compiled out.
 //
-// `core/AGENTS.md` listed assertions among the things `core` owns from the
-// first version of that file, and until v0.19 there was no such facility.
-//
-// **What the engine had instead was one `assert()`**, at
-// `render/src/resources/ResourcePreview.hpp:34`, and every other module in the tree with
-// no invariant check at all. That is the telling part: a facility nobody has is
-// a facility nobody reaches for, and `<cassert>` was not what people wanted. It
-// says nothing about the value that was wrong, writes to a stream nothing else
-// in this engine writes to, and interleaves with a frame's output when it fires
-// on a job worker.
+// Used in place of `<cassert>`, which says nothing about the value that was
+// wrong, writes to a stream nothing else in this engine writes to, and
+// interleaves with a frame's output when it fires on a job worker.
 //
 // ## Three macros, and the difference between them is what `release` does
 //

@@ -25,7 +25,7 @@
 // snapshots. One section of it, `--- instances ---` onward, is the Roblox
 // object model: classes, the tree, and properties reached by name. They are one
 // class because they are one set of rows read two ways, and `AGENTS.md` in this
-// directory carries the argument and the measurement. What matters at the top
+// directory carries the argument. What matters at the top
 // of the file is the rule that keeps them apart at compile time: **this header
 // does not include `Classes.hpp`**, so a consumer that iterates a column does
 // not compile the class tree.
