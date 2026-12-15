@@ -133,6 +133,9 @@ namespace studio {
 				 }
 			 }});
 
+		// Joins the two selected parts; see `ConnectSelection`.
+		run({.Menu = "Insert", .Label = "Constraint", .Draw = [this] { DrawConnectMenu(); }});
+
 		// --- World ----------------------------------------------------------
 		command("World", "", "New World...", Action::NewWorld);
 		run({.Menu = "World", .Label = "Scenes", .Divider = true, .Draw = [this] {
@@ -221,6 +224,11 @@ namespace studio {
 		toggle("View", "Viewport Diagnostics", "Sleep and Islands", &ShowPhysicsSleep);
 		toggle("View", "Viewport Diagnostics", "Wheels", &ShowPhysicsVehicles);
 		toggle("View", "Viewport Diagnostics", "Ragdoll Limbs", &ShowPhysicsRagdolls);
+		toggle("View", "Viewport Diagnostics", "Inertia", &ShowPhysicsInertia);
+		toggle("View", "Viewport Diagnostics", "Assembly Roots", &ShowPhysicsAssemblies);
+		toggle("View", "Viewport Diagnostics", "Continuous Collision", &ShowPhysicsContinuous);
+		toggle("View", "Viewport Diagnostics", "Triggers", &ShowPhysicsTriggers);
+		toggle("View", "Viewport Diagnostics", "Network Owners", &ShowPhysicsOwners);
 		run({.Menu = "View", .Label = "Collider Shape", .Section = "Viewport Diagnostics", .Draw = [this] {
 				 DrawColliderShapeMenu();
 			 }});

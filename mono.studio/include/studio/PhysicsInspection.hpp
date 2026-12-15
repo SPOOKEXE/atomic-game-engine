@@ -8,6 +8,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/Constraints.hpp>
@@ -109,6 +110,26 @@ namespace studio {
 		bool Vehicles = false;
 		// The limbs a standing ragdoll would make, and its joints' limits.
 		bool Ragdolls = false;
+		// Each turning body's radius of gyration about the world axes, both ways
+		// from its centre of mass.
+		bool Inertia = false;
+		// A line from each welded part to its assembly's root, and a mark on
+		// the root.
+		bool Assemblies = false;
+		// Simulated parts that continuous collision sweeps, outlined: `Swept`
+		// in amber and `Continuous` in red.
+		bool Continuous = false;
+		// Trigger colliders, outlined.
+		bool Triggers = false;
+		// Simulated parts outlined grey for the server and in one colour per
+		// owning player otherwise.
+		bool Owners = false;
+
+		// Whether anything is asked for.
+		bool Any() const {
+			return Contacts || Joints || Mass || Sleep || Vehicles || Ragdolls || Inertia || Assemblies ||
+				   Continuous || Triggers || Owners;
+		}
 	};
 
 	// One world-space segment, coloured as imgui's `IM_COL32` packs it.
@@ -128,31 +149,85 @@ namespace studio {
 		size_t limit
 	);
 
-	// One end of one limited axis of a constraint, which the viewport lets an
-	// author drag.
-	struct LimitHandle {
+	// What one constraint handle edits.
+	enum class HandleKind : uint8_t {
+		// One end of a limited axis.
+		Limit,
+		// Where a driven axis pulls to: `Target` along a linear axis, or its
+		// turn about X.
+		Target,
+		// An actuator's `LinearVelocity` or `AngularVelocity`.
+		Speed,
+		// `BreakForce` and `BreakTorque`, on a log scale: a value v is a load of
+		// 10^v - 1, so one drag reaches from a newton to a meganewton.
+		BreakForce,
+		BreakTorque,
+	};
+
+	// One handle of a constraint, which the viewport lets an author drag.
+	struct ConstraintHandle {
+		HandleKind Kind = HandleKind::Limit;
 		uint8_t Axis = 0;
 		bool Angular = false;
+		// For a limit, the upper end.
 		bool Upper = false;
-		// Where it is drawn, and the way it moves as its limit grows: along the
-		// axis for a linear limit, round it for an angular one.
+		// Where it is drawn, and how far it moves in the world for one unit of
+		// `Value`.
 		engine::core::Vector3 Position;
 		engine::core::Vector3 Direction;
-		// What the limit is now, in metres or radians.
+		// What it edits now, in metres, radians, per second, or the log load.
 		float Value = 0.0f;
 	};
 
-	// The handles of `joint`, whose first attachment sits at `frame`.
-	std::vector<LimitHandle>
-	LimitHandles(const engine::scene::Constraint &joint, const engine::core::CFrame &frame);
+	// The handles of `joint`, whose first attachment sits at `frame`: each
+	// limited axis's two ends, each driven axis's target, each actuator's speed,
+	// and the two break loads.
+	std::vector<ConstraintHandle>
+	ConstraintHandles(const engine::scene::Constraint &joint, const engine::core::CFrame &frame);
 
-	// How far a handle's limit moves when the pointer moves `along` pixels on
+	// How far a handle's value moves when the pointer moves `along` pixels on
 	// screen, where one unit of the handle's direction spans `unit` pixels.
 	// Zero for a direction seen end on.
-	float LimitDragDelta(float along, float unit);
+	float HandleDragDelta(float along, float unit);
 
-	// `joint` with one handle's limit at `value`, kept on its side of the other
-	// end. Nothing for a value that is not finite.
+	// `joint` with one handle at `value`: a limit kept on its side of the other
+	// end and an angle within a half turn, a break load at zero or more. Nothing
+	// for a value that is not finite.
 	std::optional<engine::scene::Constraint>
-	WithLimit(const engine::scene::Constraint &joint, const LimitHandle &handle, float value);
+	WithHandle(const engine::scene::Constraint &joint, const ConstraintHandle &handle, float value);
+
+	// One handle of an attachment: an arrow along one of its axes, or a point on
+	// the ring that turns it about one. Turning a constraint's first attachment
+	// is how its axis is aimed.
+	struct AttachmentHandle {
+		uint8_t Axis = 0;
+		bool Turn = false;
+		engine::core::Vector3 Position;
+		// One metre along the arrow, or one radian round the ring.
+		engine::core::Vector3 Direction;
+	};
+
+	// The handles of an attachment at `world`.
+	std::vector<AttachmentHandle> AttachmentHandles(const engine::core::CFrame &world);
+
+	// The attachment frame, in its part's space, after `handle` moved `amount`
+	// metres or radians from `local`, along or about the attachment's own axis.
+	// Nothing for an amount that is not finite.
+	std::optional<engine::core::CFrame>
+	MovedAttachment(const engine::core::CFrame &local, const AttachmentHandle &handle, float amount);
+
+	// Joins two parts with a new instance of `klass`. A `WeldConstraint` names
+	// the parts; any other constraint gets an Attachment on each part, both at
+	// the point halfway between them and facing the world's axes, so a hinge
+	// turns about world X until its attachment is turned. The joint goes under
+	// `first`.
+	//
+	// @return What was made, the joint last, or nothing when either part is not
+	//         a placed part, the two are one, or `klass` is not a constraint.
+	std::vector<engine::ecs::Entity> ConnectParts(
+		engine::ecs::Store &store,
+		engine::ecs::Entity first,
+		engine::ecs::Entity second,
+		engine::ecs::ClassId klass
+	);
 }

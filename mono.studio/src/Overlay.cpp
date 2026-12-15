@@ -828,7 +828,7 @@ namespace studio {
 					ImVec2(slot.X, slot.Y), ImVec2(slot.X + slot.Width, slot.Y + slot.Height), true
 				);
 				const bool onGizmo = DrawGizmo(index, panel);
-				const bool onLimit = DrawLimitHandles(index, panel);
+				const bool onLimit = DrawPhysicsHandles(index, panel);
 				if ((onGizmo || onLimit) && index == PendingPick.Viewport) {
 					overHandle = true;
 				}

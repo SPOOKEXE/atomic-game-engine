@@ -952,9 +952,15 @@ Studio adds editing and diagnostics over the same ECS rows:
 - done: the problem list finds rigid weld and joint cycles, moving shapes that
   continuous collision cannot sweep, and ragdoll limbs that meet at rest without
   a collision group keeping them apart
-- constraint creation tools and attachment gizmos
-- axis, target, motor, and break-threshold handles
-- inertia, assembly-root, CCD, trigger, and network-owner visual modes
+- done: Insert > Constraint joins the two selected parts with a weld or any
+  attachment constraint, making an attachment on each halfway between them, as
+  one undo step
+- done: handles on a selected constraint for its target, actuator speed and
+  break force and torque (on a log scale), and turn rings on its first
+  attachment that aim its axis; a selected attachment has move arrows and turn
+  rings along its own axes
+- done: inertia (radius of gyration), assembly-root, CCD (swept in amber,
+  continuous in red), trigger, and network-owner viewport modes
 - live impulses and material-pair inspection in the viewport
 - done: vehicle suspension and wheel-contact diagnostics, the overlay's Wheels
 - done: ragdoll limit preview, the overlay's Ragdoll Limbs, and recovery-volume
@@ -1131,8 +1137,11 @@ drag handles. A collapse gives the same reports, places and turns with 1, 2 and
 5 workers. `just physics-destruction-soak` shoots down twelve rounds of walls
 with a group over its piece limit, limits that are not numbers or below zero,
 and welds to removed parts and to themselves, and checks every destruction
-limit each tick and that memory comes back each round. Open: axis, target,
-motor and break-threshold handles; the Studio views were checked headless only.
+limit each tick and that memory comes back each round. Constraint handles
+cover limits, target, speed and break loads; attachments move and turn in the
+viewport; Insert > Constraint joins two parts; inertia, assembly roots, CCD,
+triggers and network owners have viewport modes. Open: the Studio views were
+checked headless only.
 
 ## Focused test plan
 

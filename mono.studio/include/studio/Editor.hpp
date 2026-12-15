@@ -5989,7 +5989,8 @@ namespace studio {
 		// The viewport physics overlay, each part off by default: contact points
 		// and normals, joints with their axes and limits, centres of mass, bodies
 		// awake or asleep by sleeping set, wheels on the ground, and the limbs and
-		// limits of ragdolls. See `PhysicsOverlay.cpp`.
+		// limits of ragdolls, radii of gyration, assembly roots, swept bodies,
+		// triggers and network owners. See `PhysicsOverlay.cpp`.
 		//@{
 		bool ShowPhysicsContacts = false;
 		bool ShowPhysicsJoints = false;
@@ -5997,25 +5998,46 @@ namespace studio {
 		bool ShowPhysicsSleep = false;
 		bool ShowPhysicsVehicles = false;
 		bool ShowPhysicsRagdolls = false;
+		bool ShowPhysicsInertia = false;
+		bool ShowPhysicsAssemblies = false;
+		bool ShowPhysicsContinuous = false;
+		bool ShowPhysicsTriggers = false;
+		bool ShowPhysicsOwners = false;
 		//@}
 
 		// Draws the physics overlay into one viewport.
 		void DrawPhysicsOverlay(size_t viewport, const PanelProjection &panel);
 
-		// Draws the limit handles of the one selected constraint while joints are
+		// Draws the handles of the one selected constraint (limits, target,
+		// speed, break loads, and its first attachment's turn rings, which aim
+		// its axis) or attachment (move arrows and turn rings) while joints are
 		// shown, and drags them. Whether the pointer is on one or dragging it.
-		bool DrawLimitHandles(size_t viewport, const PanelProjection &panel);
+		bool DrawPhysicsHandles(size_t viewport, const PanelProjection &panel);
 
-		// The limit handle being dragged: which, the limit and pointer where the
-		// drag began, and the constraint's bytes then for undo.
-		struct LimitHandleDrag {
-			Entity Joint;
+		// The physics handle being dragged: the instance it edits, whether that
+		// is an attachment, which handle, where it was drawn and which way it
+		// moved when the drag began, its value then, the pointer then, and the
+		// component's bytes then for undo.
+		struct PhysicsHandleDrag {
+			Entity Target;
+			bool Point = false;
 			int Handle = -1;
+			engine::core::Vector3 Position;
+			engine::core::Vector3 Direction;
 			float From = 0.0f;
 			float Mouse[2] = {};
+			// An attachment's frame in its part's space when the drag began.
+			engine::core::CFrame Start;
 			std::vector<std::byte> Before;
 		};
-		LimitHandleDrag LimitDrag;
+		PhysicsHandleDrag HandleDrag;
+
+		// Joins the two selected parts with a new instance of `klass`, as one
+		// undo step, and selects the joint. See `ConnectParts`.
+		void ConnectSelection(engine::ecs::ClassId klass);
+
+		// The Model menu's constraint creation entries.
+		void DrawConnectMenu();
 
 		// Whether the viewport labels visible mesh instances with their selected
 		// level of detail.
